@@ -24,10 +24,13 @@ function scripted(answers: Answer[]): ControllerClient & { sent: (string | null)
   };
 }
 const at = (second: number) => new Date(Date.UTC(2026, 10, 29, 12, 0, second));
-const home: CycleScreen = { remember: true, render: async (_status: ControlStatus, inspect: (query: Envelope['payload']) => Promise<Envelope>) => {
-  const list = await inspect({ kind: 'list' });
-  return html`<p>lista de ${list.controller_run_id}</p>`;
-} };
+const home: CycleScreen = {
+  remember: true,
+  render: async (_status: ControlStatus, inspect: (query: Envelope['payload']) => Promise<Envelope>) => {
+    const list = await inspect({ kind: 'list' });
+    return html`<p>lista de ${list.controller_run_id}</p>`;
+  },
+};
 
 test('with no good answer since start there is no observation and no content', async () => {
   const logs: Record<string, unknown>[] = [];
@@ -74,7 +77,10 @@ test('a controller that restarted mid-cycle is asked again once from status, wit
   assert.deepEqual(client.sent.slice(2), [null, 'run-1', null, 'run-2']);
   assert.ok(observation.state === 'available' && observation.restartedAt?.getTime() === at(2).getTime());
   assert.equal(String(content), '<p>lista de run-2</p>');
-  assert.deepEqual(logs.map(entry => entry.state), ['available', 'restarted']);
+  assert.deepEqual(
+    logs.map(entry => entry.state),
+    ['available', 'restarted'],
+  );
 });
 
 test('a new run id between page loads is a restart too, and a second restart in one cycle is unavailable', async () => {
@@ -86,12 +92,23 @@ test('a new run id between page loads is a restart too, and a second restart in 
   assert.ok(restarted.observation.state === 'available' && restarted.observation.restartedAt?.getTime() === at(2).getTime());
   const twice = await cycle(client, at(3), home);
   assert.equal(twice.observation.state, 'unavailable');
-  assert.deepEqual(logs.map(entry => entry.state), ['available', 'restarted', 'unavailable']);
+  assert.deepEqual(
+    logs.map(entry => entry.state),
+    ['available', 'restarted', 'unavailable'],
+  );
 });
 
 test('a channel closed without an answer is incompatible, and a failure of the screen itself is not the controller', async () => {
   const cycle = observer(() => {});
   const { observation } = await cycle(scripted([new ControllerError('incompatible')]), at(1), home);
   assert.equal(observation.state, 'incompatible');
-  await assert.rejects(cycle(scripted(['run-1']), at(2), { remember: false, render: async () => { throw new Error('bug'); } }), /bug/);
+  await assert.rejects(
+    cycle(scripted(['run-1']), at(2), {
+      remember: false,
+      render: async () => {
+        throw new Error('bug');
+      },
+    }),
+    /bug/,
+  );
 });
