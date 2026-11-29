@@ -10,7 +10,7 @@ import { openControl } from '../../src/control/index.js';
 import type { AccessDependencies, AccessView, Control, ControlStatus, ListView, WorkView } from '../../src/control/index.js';
 import type { GitHubAccess } from '../../src/platform/github/index.js';
 import type { OwnPullRequestObservation } from '../../src/code-repository/index.js';
-import { githubDoubles, manualClock, remoteIssue, type Remote } from '../control/doubles.js';
+import { githubDoubles, manualClock, remoteIssue, ticket, type Remote } from '../control/doubles.js';
 import { app, executionDoubles, facts, ownPull, type Activation, type Script } from '../control/publication-doubles.js';
 import { jiraHttpWorld, jiraOrigin, type HttpCard } from './jira-http-world.js';
 import { untilHolds } from '../runner/budget.js';
@@ -34,8 +34,12 @@ repositories:
   - {repository: acme/project, base: main, installationId: 2, workflows: false, label: ready-for-agent}
 `;
 const v1 = `schemaVersion: 1\n${header}`;
-const v2 = (discover: boolean) => `schemaVersion: 2\n${header}ticketSources:
-  - {tracker: github, repository: acme/project, discover: true}
+// One tracker per repository: GitHub feeds acme/tickets, the Jira project routes to acme/project.
+const v2 = (
+  discover: boolean,
+) => `schemaVersion: 2\n${header}  - {repository: acme/tickets, base: main, installationId: 2, workflows: false, label: ready-for-agent}
+ticketSources:
+  - {tracker: github, repository: acme/tickets, discover: true}
   - tracker: jira
     discover: ${discover}
     siteId: site-A
@@ -47,6 +51,12 @@ const v2 = (discover: boolean) => `schemaVersion: 2\n${header}ticketSources:
     routes:
       - {componentId: '10022', repository: acme/project}
 `;
+/** An issue of acme/tickets, the GitHub source beside the Jira one. */
+const tracked = (number: number, overrides: Parameters<typeof remoteIssue>[1] = {}) =>
+  remoteIssue(number, {
+    ref: ticket(number, { repository: 'acme/tickets', repositoryId: 4, url: `https://github.com/acme/tickets/issues/${number}` }),
+    ...overrides,
+  });
 const pag = (id: string, key: string): HttpCard => ({
   id,
   key,
@@ -174,7 +184,14 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: { r
     assert.equal(configuration.valid, true, JSON.stringify(configuration));
     if (!configuration.valid) throw new Error('unreachable');
     const composed = composeProductionAccess({ root, github: githubBoundary.github, effective: configuration.effective, jira: { transport } });
-    const tracker = { ...github.tracker, checkAccess: async () => ({ status: 'ok' }) as never };
+    // The GitHub double lists every issue as acme/project's: here each repository lists its own, under its own id.
+    const listCandidates: typeof github.tracker.listCandidates = async scope => {
+      const listing = await github.tracker.listCandidates(scope);
+      if (listing.kind !== 'observed') return listing;
+      const candidates = listing.candidates.filter(candidate => candidate.repository === scope.repository);
+      return { ...listing, repositoryId: scope.repository === 'acme/tickets' ? 4 : 3, candidates };
+    };
+    const tracker = { ...github.tracker, listCandidates, checkAccess: async () => ({ status: 'ok' }) as never };
     const access: AccessDependencies = {
       ...composed,
       tracker,
@@ -271,8 +288,8 @@ function onlyAllowedJira(world: ReturnType<typeof jiraHttpWorld>) {
     assert.ok(request.startsWith('GET ') || /^POST \/rest\/api\/3\/(search\/jql|issue\/\d+\/(comment|remotelink))$/.test(request), request);
 }
 
-test('v2 with GitHub acme/project#42 and Jira PAG-42 to the same destination: two Works with distinct origins; the Card runs to its answer, PR, merge, link and notice', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(42, { blockedBy: [41] }), remoteIssue(41, { labels: [] })] };
+test('v2 with GitHub acme/tickets#42 and Jira PAG-42 routed to acme/project: two Works with distinct origins; the Card runs to its answer, PR, merge, link and notice', async t => {
+  const remote: Remote = { pulls: {}, issues: [tracked(42, { blockedBy: [41] }), tracked(41, { labels: [] })] };
   const h = await harness(t, {
     remote,
     cards: [pag('81042', 'PAG-42')],
@@ -285,13 +302,13 @@ test('v2 with GitHub acme/project#42 and Jira PAG-42 to the same destination: tw
   await h.start(v2(true));
   await h.settle('both Tickets admitted', async () => (await h.works()).length === 2);
   const [github, jira] = [(await h.githubWork())!, (await h.jiraWork())!];
-  assert.deepEqual([github.ticket.tracker, github.ticket.number, github.repository.repository], ['github', 42, 'acme/project']);
+  assert.deepEqual([github.ticket.tracker, github.ticket.number, github.repository.repository], ['github', 42, 'acme/tickets']);
   assert.equal(jira.ticket.tracker, 'jira');
   if (jira.ticket.tracker !== 'jira') return;
   assert.deepEqual([jira.ticket.key, jira.ticket.issueId, jira.ticket.siteId, jira.repository.repository], ['PAG-42', '81042', 'site-A', 'acme/project']);
-  assert.notEqual(github.work_id, jira.work_id, 'same apparent number and destination, two identities');
+  assert.notEqual(github.work_id, jira.work_id, 'same apparent number, two identities');
 
-  // The Jira Work asks; the Question goes to its origin Card (never to acme/project#42) and the answer comes from the Card.
+  // The Jira Work asks; the Question goes to its origin Card (never to acme/tickets#42) and the answer comes from the Card.
   await h.settle('Question published on the Card', async () => h.world.posted('81042').some(text => text.startsWith('[Software Factory · Pergunta Q-1]')));
   h.world.write('81042', '/factory sim, preserve a API');
   await h.settle('answered, resumed, published and linked', async () => (await h.status()).jiraLinks?.confirmed === 1);
@@ -461,7 +478,7 @@ test('factory doctor diagnoses the Jira account beside GitHub: permissions as fa
 });
 
 test("an exact /factory cancel on the Card cancels only that Card's Work, with its reply on the Card; the GitHub Work of the same number is untouched", async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(42, { blockedBy: [41] }), remoteIssue(41, { labels: [] })] };
+  const remote: Remote = { pulls: {}, issues: [tracked(42, { blockedBy: [41] }), tracked(41, { labels: [] })] };
   const h = await harness(t, {
     remote,
     cards: [pag('81042', 'PAG-42')],

@@ -185,7 +185,16 @@ const v3 = `schemaVersion: 3\n${header.replace(
   '  spec: {provider: example, model: spec-model}\n  triager: {provider: example, model: triager-model}\n',
 )}ticketSources:
   - {tracker: github, repository: equipe/payments-api, discover: true, triage: {}}
-  - {tracker: github, repository: equipe/checkout-web, discover: true}
+  - tracker: jira
+    discover: true
+    siteId: site-A
+    url: https://equipe.atlassian.net
+    email: fabrica@example.org
+    tokenFile: credentials/jira-token
+    projectId: '10011'
+    label: factory-ready
+    routes:
+      - {componentId: '10021', repository: equipe/checkout-web}
   - tracker: jira
     discover: true
     siteId: site-A
@@ -195,7 +204,7 @@ const v3 = `schemaVersion: 3\n${header.replace(
     projectId: '10010'
     label: factory-ready
     routes:
-      - {componentId: '10022', repository: equipe/payments-api}
+      - {componentId: '10022', repository: equipe/checkout-web}
     triage: {needsTriage: triar}
 `;
 async function triageInstallation(missing: ('rg' | 'bwrap')[]) {
