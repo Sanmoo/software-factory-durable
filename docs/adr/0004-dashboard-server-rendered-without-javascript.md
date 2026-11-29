@@ -1,0 +1,9 @@
+# 0004. O Painel é HTML renderizado no servidor, sem JavaScript e sem bundler
+
+Status: aceita (spec do Painel v1, #90).
+
+**Contexto.** O Painel é a interface web de leitura do estado da fábrica. A release é autocontida: o operador não compila nem roda `npm install`, e o build copia só o `.js` emitido pelo `tsc`, sem bundler. As telas mostram saída capturada de ferramentas, que é dado não confiável. Foram comparados HTML renderizado no servidor, com ou sem htmx, uma SPA com Vite e Preact sem bundler (#52).
+
+**Decisão.** O Painel serve HTML renderizado no servidor sobre `node:http`, sem dependência nova de runtime. Não há JavaScript nas páginas: a atualização periódica é um `<meta http-equiv="refresh">` pausável por link. Todo HTML nasce de um único template etiquetado (`html`) que escapa toda interpolação e devolve o tipo marcado `Html`; o servidor só aceita esse tipo como corpo, e uma regra de ESLint proíbe construí-lo fora do arquivo do template. Toda resposta leva `Content-Security-Policy: default-src 'none'; style-src 'self'`. O único estático é a folha de estilo, mantida como constante de texto num arquivo `.ts`.
+
+**Razão.** É a opção que não muda o build da release e se testa sem browser: marcação, `meta refresh` e cabeçalhos são observáveis por HTTP. Uma SPA pediria bundler, uma API JSON, uma zona de cliente nos gates e browser real nos testes; Preact sem bundler ainda pediria a API JSON e um tsconfig de browser. O custo do HTML no servidor é o escape manual, e por isso ele é garantia de tipo e não disciplina: sem JavaScript, o CSP bloqueia qualquer script mesmo se o escape falhar. O operador sentiu a recarga de página no protótipo e a aprovou (#59). Se a escrita futura pesar (formulários, CSRF), trocar o servidor HTTP ou acrescentar um script de melhoria progressiva fica contido no módulo do Painel e pede revisão deste ADR.
