@@ -11,6 +11,7 @@ import {
   type LambdaServiceFactory,
 } from '../sandbox/index.js';
 import { builderBudgetMaximumFactor, builderBudgetV1, defaultWorkerThinkingLevel, workerThinkingLevels, type Diagnostic } from '../contracts/index.js';
+import { dashboardSchema } from './dashboard-configuration.js';
 
 /**
  * Whether Triage is on in this installation: `off` when no Ticket source carries a `triage` block (every schema 1 or 2
@@ -157,6 +158,7 @@ const common = {
   concurrency: positive.default(1),
   pollingSeconds: positive.default(60),
   retentionDays: positive.default(30),
+  dashboard: dashboardSchema,
 };
 type Common = { repositories: { repository: string }[]; dependencyRepositories: { repository: string }[] };
 const exclusive = <T extends Common>(value: T) =>
