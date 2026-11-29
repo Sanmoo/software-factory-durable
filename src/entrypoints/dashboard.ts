@@ -1,4 +1,5 @@
 import { lstat, readFile, realpath } from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
 import { basename, join, resolve } from 'node:path';
 import { parseDocument } from 'yaml';
 import { serveDashboard } from '../dashboard/index.js';
@@ -52,9 +53,10 @@ async function start(root: string) {
   }).catch((error: NodeJS.ErrnoException) =>
     refuse(error.code === 'EADDRINUSE' ? 'DASHBOARD_PORT_IN_USE' : 'DASHBOARD_LISTEN_FAILED', `The Painel cannot listen on ${host}:${port}.`),
   );
-  const address = server.address();
+  const bound = server.address() as AddressInfo;
+  const address = bound.family === 'IPv6' ? `[${bound.address}]:${bound.port}` : `${bound.address}:${bound.port}`;
   const release = releaseInstallationRoot() === undefined ? 'development' : basename(applicationRoot());
-  log({ event: 'started', address: typeof address === 'object' && address ? `${address.address}:${address.port}` : null, release, auth: auth !== undefined });
+  log({ event: 'started', address, release, auth: auth !== undefined });
   if (auth && !isLoopback(host)) log({ event: 'warning', message: 'serve só HTTP; senha trafega em claro sem TLS externo ou rede cifrada' });
   return server;
 }
