@@ -660,7 +660,7 @@ export async function main(input: string[]): Promise<number> {
             service: {
               ...unit,
               registered: false,
-              nextStep: `Administrator: systemctl --user daemon-reload && systemctl --user start ${unit.unit} (same lock as the foreground run).`,
+              nextStep: `Administrator: systemctl --user daemon-reload && systemctl --user start ${unit.unit} (same lock as the foreground run); the Painel's ${unit.dashboard.unit} starts on its own, in any order.`,
             },
           }
         : {}),
@@ -669,7 +669,7 @@ export async function main(input: string[]): Promise<number> {
     console.log(
       json
         ? JSON.stringify(result)
-        : `Prepared ${result.root}; created: ${result.created.join(', ') || 'none'}.${unit ? ` Service definition ${unit.state}: ${unit.path} (not started).` : ''}\n${result.diagnostics.code}: preparation is not runtime qualification. Run doctor --json for details.`,
+        : `Prepared ${result.root}; created: ${result.created.join(', ') || 'none'}.${unit ? ` Service definitions ${unit.state}: ${unit.path}, ${unit.dashboard.state}: ${unit.dashboard.path} (not started).` : ''}\n${result.diagnostics.code}: preparation is not runtime qualification. Run doctor --json for details.`,
     );
     return 0;
   } catch {
