@@ -39,8 +39,9 @@ schemaVersion: 2
 repositories:
   - {repository: equipe/payments-api, base: main, installationId: 456, workflows: false}
   - {repository: equipe/checkout-web, base: main, installationId: 456, workflows: false}
+  - {repository: equipe/ops-tools, base: main, installationId: 456, workflows: false}
 ticketSources:
-  - {tracker: github, repository: equipe/payments-api, discover: true}
+  - {tracker: github, repository: equipe/ops-tools, discover: true}
   - tracker: jira
     discover: true
     siteId: site-A                       # nome estável escolhido por você para este site
@@ -59,6 +60,10 @@ ticketSources:
 
 - No v2, um repositório só é origem GitHub se aparecer em `ticketSources` com `tracker: github`.
   Rotas só podem apontar para repositórios de `repositories` (nunca para `dependencyRepositories`).
+- No schema 3, um repositório recebe Tickets de um único tracker: um repositório que é fonte GitHub e
+  também destino de rota Jira faz a configuração ser recusada, com o caminho das duas fontes, mesmo
+  quando uma delas tem `discover: false`. GitHub e Jira convivem na mesma instalação em repositórios
+  diferentes; vários projetos Jira podem rotear para o mesmo repositório, e um projeto para vários.
 - Um Card é admitido quando tem a etiqueta, está no projeto, os componentes levam a **um único**
   destino e os bloqueadores visíveis (`is blocked by`) estão em *Done*. Rota ausente, destinos
   divergentes ou bloqueador aberto viram um aviso no Card; leitura incompleta fica só no diagnóstico

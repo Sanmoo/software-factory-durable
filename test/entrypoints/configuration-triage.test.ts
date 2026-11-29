@@ -77,8 +77,7 @@ test('`triage: {}` on a source turns Triage on there with the four default label
   const configuration = await effective(
     v3({
       sources: `  - {tracker: github, repository: equipe/payments-api, discover: true, triage: {}}
-  - {tracker: github, repository: equipe/checkout-web, discover: true}
-${jiraSource('    triage: {needsTriage: triar, wontfix: recusado}\n')}`,
+${jiraSource().replace("projectId: '10010'", "projectId: '10011'")}${jiraSource('    triage: {needsTriage: triar, wontfix: recusado}\n')}`,
     }),
   );
   assert.deepEqual(configuration.triage, { status: 'on' });
@@ -93,6 +92,30 @@ ${jiraSource('    triage: {needsTriage: triar, wontfix: recusado}\n')}`,
   assert.deepEqual(
     triageSources(configuration).map(source => source.tracker),
     ['github', 'jira'],
+  );
+});
+
+test('a repository takes Tickets from one tracker: a GitHub source that is also a Jira route destination is refused at both sources', async () => {
+  const github = (discover: boolean, repository = 'equipe/checkout-web') => `  - {tracker: github, repository: ${repository}, discover: ${discover}}\n`;
+  const both = ['CONFIGURATION_INVALID:ticketSources.0.repository', 'CONFIGURATION_INVALID:ticketSources.1.routes.0.repository'];
+  assert.deepEqual(await refusedPaths(v3({ sources: github(true) + jiraSource() })), both);
+  assert.deepEqual(await refusedPaths(v3({ sources: github(false) + jiraSource() })), both);
+  assert.deepEqual(await refusedPaths(v3({ sources: github(true) + jiraSource().replace('discover: true', 'discover: false') })), both);
+  assert.deepEqual(await refusedPaths(v3({ sources: jiraSource() + github(true, 'Equipe/Checkout-Web') })), [
+    'CONFIGURATION_INVALID:ticketSources.1.repository',
+    'CONFIGURATION_INVALID:ticketSources.0.routes.0.repository',
+  ]);
+  // Schema 2 keeps accepting it.
+  assert.equal((await effective(`${older[2].replace('equipe/payments-api, discover', 'equipe/checkout-web, discover')}${jiraSource()}`)).schemaVersion, 2);
+});
+
+test('GitHub and Jira share an installation on different repositories, and Jira projects share and split destinations freely', async () => {
+  const several = jiraSource("      - {componentId: '10022', repository: equipe/payments-api}\n");
+  const another = jiraSource().replace("projectId: '10010'", "projectId: '10011'");
+  assert.equal((await effective(v3({ sources: several + another }))).ticketSources.length, 2);
+  assert.equal(
+    (await effective(v3({ sources: `  - {tracker: github, repository: equipe/payments-api, discover: true}\n${jiraSource()}` }))).ticketSources.length,
+    2,
   );
 });
 

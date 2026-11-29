@@ -242,6 +242,21 @@ function sourceIssues(value: { repositories: { repository: string }[]; ticketSou
   });
 }
 type SourceV2 = z.infer<typeof githubSource> | z.infer<typeof jiraSource>;
+/** Schema 3: the Ticket sources of a repository are all of one tracker, whatever their `discover`; both sides of a clash are reported. */
+function oneTrackerIssues(value: { ticketSources: SourceV2[] }, context: z.RefinementCtx) {
+  const message = 'A repository takes Tickets from one tracker: GitHub or Jira, never both';
+  value.ticketSources.forEach((source, index) => {
+    if (source.tracker !== 'github') return;
+    const routes = value.ticketSources.flatMap((jira, jiraIndex) =>
+      jira.tracker === 'jira'
+        ? jira.routes.flatMap((route, routeIndex) =>
+            route.repository.toLowerCase() === source.repository.toLowerCase() ? [['ticketSources', jiraIndex, 'routes', routeIndex, 'repository']] : [],
+          )
+        : [],
+    );
+    if (routes.length) [['ticketSources', index, 'repository'], ...routes].forEach(path => context.addIssue({ code: 'custom', path, message }));
+  });
+}
 
 // v3: Triage. Everything below exists only in a schema 3 config.yaml; schemas 1 and 2 keep refusing these sections.
 const unique = (values: string[]) => new Set(values).size === values.length;
@@ -302,6 +317,7 @@ const schemaV3 = z
   })
   .refine(exclusive, exclusiveIssue)
   .superRefine(sourceIssues)
+  .superRefine(oneTrackerIssues)
   .superRefine((value, context) => {
     value.ticketSources.forEach((source, index) => {
       if (!source.triage) return;

@@ -77,6 +77,9 @@ Dono da leitura de tickets e de suas dependências nativas no GitHub.
 **Ticket**:
 Pedido e referência de especificação em um único repositório, composto pelo corpo e por seus comentários.
 
+**Ticket source**:
+Origem configurada de onde a instalação recebe Tickets: um repositório do GitHub ou um projeto do Jira. As Ticket sources de um repositório são todas do mesmo tracker.
+
 ## dashboard
 
 Dono da interface web que mostra o estado da fábrica.

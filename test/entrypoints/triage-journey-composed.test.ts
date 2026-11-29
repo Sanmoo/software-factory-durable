@@ -46,7 +46,6 @@ const githubYaml = `${head}ticketSources:
   - {tracker: github, repository: acme/project, discover: true, triage: {}}
 `;
 const jiraYaml = `${head}ticketSources:
-  - {tracker: github, repository: acme/project, discover: true}
   - tracker: jira
     discover: true
     siteId: site-A
