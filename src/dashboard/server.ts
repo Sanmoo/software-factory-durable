@@ -1,7 +1,8 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { controllerClient, observe } from './controller.js';
+import { controllerClient } from './controller.js';
 import { html, type Html } from './html.js';
+import { observer } from './observation.js';
 import { page } from './page.js';
 import { routes } from './routes.js';
 import { stylesheet } from './style.js';
@@ -34,7 +35,8 @@ function send(response: ServerResponse, status: number, body?: Html) {
   response.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-length': Buffer.byteLength(text) }).end(text);
 }
 
-async function answer(request: IncomingMessage, response: ServerResponse, options: DashboardOptions, expected: Buffer | undefined) {
+type Cycle = ReturnType<typeof observer>;
+async function answer(request: IncomingMessage, response: ServerResponse, options: DashboardOptions, expected: Buffer | undefined, cycle: Cycle) {
   const [path = '/', search = ''] = (request.url ?? '/').split('?', 2);
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     response.setHeader('allow', 'GET, HEAD');
@@ -53,11 +55,11 @@ async function answer(request: IncomingMessage, response: ServerResponse, option
     return;
   }
   await options.beforeCycle();
-  await screen(response, path, search, options.endpoint);
+  await screen(response, path, search, options.endpoint, cycle);
 }
 
 /** A page load: its route, then `status`, then the screen's own queries with the run id `status` answered with. */
-async function screen(response: ServerResponse, path: string, search: string, endpoint: string) {
+async function screen(response: ServerResponse, path: string, search: string, endpoint: string, cycle: Cycle) {
   const route = routes.map(({ pattern, screen }) => ({ match: path.match(pattern), screen })).find(candidate => candidate.match);
   if (!route?.match)
     return send(
@@ -66,18 +68,12 @@ async function screen(response: ServerResponse, path: string, search: string, en
       html`<!doctype html><title>Não encontrado · Painel</title>
         <p>Página não encontrada. <a href="/">Painel</a></p>`,
     );
-  const client = controllerClient(endpoint);
-  const observation = await observe(client, new Date());
+  const { match } = route;
   const query = new URLSearchParams(search);
-  const content =
-    observation.state === 'available'
-      ? await route.screen.render({
-          match: route.match,
-          query,
-          status: observation.status,
-          inspect: payload => client.inspect(payload, observation.status.controller_run_id),
-        })
-      : html``;
+  const { observation, content } = await cycle(controllerClient(endpoint), new Date(), {
+    remember: path === '/',
+    render: (status, inspect) => route.screen.render({ match, query, status, inspect }),
+  });
   const refresh = query.get('refresh') === 'off' ? 'off' : route.screen.refresh;
   send(response, 200, page({ title: route.screen.title, path, refresh, observation, content }));
 }
@@ -85,6 +81,7 @@ async function screen(response: ServerResponse, path: string, search: string, en
 /** The Painel's HTTP server, not yet listening: GET and HEAD only, HTTP Basic when configured, a CSP on every answer. */
 export function serveDashboard(options: DashboardOptions): Server {
   const expected = options.auth ? digest(`${options.auth.username}:${options.auth.password}`) : undefined;
+  const cycle = observer(options.log);
   const server = createServer((request, response) => {
     const started = performance.now();
     response.setHeader('content-security-policy', securityPolicy);
@@ -97,7 +94,7 @@ export function serveDashboard(options: DashboardOptions): Server {
         ms: Math.round(performance.now() - started),
       }),
     );
-    answer(request, response, options, expected).catch(() => {
+    answer(request, response, options, expected, cycle).catch(() => {
       if (!response.headersSent) send(response, 500);
       else response.destroy();
     });

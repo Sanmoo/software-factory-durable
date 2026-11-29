@@ -1,44 +1,45 @@
 import { randomUUID } from 'node:crypto';
-import type { ControlStatus } from '../control/index.js';
-import { connect, protocolVersion, type Envelope } from '../protocol/index.js';
-import type { Observation } from './page.js';
-
-/** The Painel's only way to the controller: it can send `inspect` and nothing else, which is what keeps it read-only. */
-export interface ControllerClient {
-  inspect(query: Envelope['payload'], runId: string | null): Promise<Envelope>;
-}
+import { connect, protocolVersion } from '../protocol/index.js';
+import { ControllerError, type ControllerClient } from './observation.js';
 
 export const queryDeadlineMs = 5000;
+/** Calls `expire` once the query's deadline passes; the returned function cancels it. */
+export type Deadline = (expire: () => void) => () => void;
+const fiveSeconds: Deadline = expire => {
+  const timer = setTimeout(expire, queryDeadlineMs);
+  return () => clearTimeout(timer);
+};
 
-/** One `inspect` per connection to `<root>/run/control.sock`, closed at the deadline. */
-export function controllerClient(endpoint: string): ControllerClient {
+/**
+ * One `inspect` per connection to `<root>/run/control.sock`, closed at the deadline. A socket that cannot be reached and a
+ * deadline that fires are `unavailable`; a channel that closes or answers out of protocol is `incompatible`.
+ */
+export function controllerClient(endpoint: string, deadline: Deadline = fiveSeconds): ControllerClient {
   return {
     async inspect(query, runId) {
-      const channel = await connect(endpoint, 'local-operator');
-      const deadline = setTimeout(() => channel.close(), queryDeadlineMs);
+      const channel = await connect(endpoint, 'local-operator').catch(() => {
+        throw new ControllerError('unavailable');
+      });
+      let expired = false;
+      const cancel = deadline(() => {
+        expired = true;
+        channel.close();
+      });
       const id = randomUUID();
       try {
         await channel.send({ protocol_version: protocolVersion, controller_run_id: runId, message_id: id, reply_to: null, kind: 'inspect', payload: query });
         for await (const response of channel.messages) {
-          if (response.reply_to !== id || !response.controller_run_id) throw new Error('INVALID_RESPONSE');
+          if (response.reply_to !== id || !response.controller_run_id) break;
           return response;
         }
-        throw new Error('CONNECTION_LOST');
+        throw new Error('closed without an answer');
+      } catch {
+        // The deadline closes the channel too, so only the flag tells it apart from a controller that hung up.
+        throw new ControllerError(expired ? 'unavailable' : 'incompatible');
       } finally {
-        clearTimeout(deadline);
+        cancel();
         channel.close();
       }
     },
   };
-}
-
-/** The first step of every page load: `status` with no run id; the screen's own queries then carry `status.controller_run_id`. */
-export async function observe(client: ControllerClient, observedAt: Date): Promise<Observation> {
-  try {
-    const response = await client.inspect({ kind: 'status' }, null);
-    if (response.kind === 'view') return { state: 'available', status: response.payload as unknown as ControlStatus, observedAt };
-  } catch {
-    // Every failure to reach the controller is the same unavailable observation here.
-  }
-  return { state: 'unavailable', observedAt };
 }

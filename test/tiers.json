@@ -3,7 +3,7 @@
   "files": {
     "test/entrypoints/dashboard-web.test.ts": {
       "slow": true,
-      "reason": "Starts the real factory web ten times and the real controller once, over real HTTP and the control socket. ~11 s alone."
+      "reason": "Starts the real factory web ten times and the real controller twice, over real HTTP and the control socket. ~22 s alone."
     },
     "test/entrypoints/normal-oauth.test.ts": {
       "slow": true,
