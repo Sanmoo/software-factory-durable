@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   aggregateUsage,
+  bootConsumption,
   captureState,
   trimEntry,
   chainOf,
@@ -365,4 +366,16 @@ test('A7: the Builder of a LOST Execution is measured from the session its invoc
   assert.deepEqual([unfound.measurement, unfound.code, unfound.tokens, unfound.session.state], ['unavailable', 'SESSION_NOT_RECORDED', null, 'unknown']);
   const removed = usageActivity(lost, { state: 'lost', code: 'SESSION_FILE_MISSING' }, new Set(), true);
   assert.deepEqual([removed.measurement, removed.code], ['unavailable', 'SESSION_REMOVED_BY_CLEANUP']);
+});
+
+test('the boot consumption of a Work that went through two kinds of sandbox names both and sums their measured boots', () => {
+  const boot = (id: string, seconds: number) =>
+    ({ boot: id, begin: 'start', end: 'end', size: 's', startedAt: at, endedAt: at, seconds, state: 'measured' }) as const;
+  const view = bootConsumption([
+    { status: 'reported', name: 'First sandbox', unit: 'first-seconds', boots: [boot('a', 10)] },
+    { status: 'reported', name: 'Second sandbox', unit: 'second-seconds', boots: [boot('b', 5)] },
+    { status: 'reported', name: 'First sandbox', unit: 'first-seconds', boots: [boot('c', 1)] },
+  ]);
+  assert.deepEqual([view.sandboxes, view.seconds, view.measured], [['First sandbox', 'Second sandbox'], 16, 3]);
+  assert.deepEqual(bootConsumption([{ status: 'unavailable', code: 'BOOT_USAGE_NOT_MEASURED' }]).sandboxes, []);
 });

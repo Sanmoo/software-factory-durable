@@ -147,7 +147,7 @@ test('the usage of a Work shows every boot the sandbox reports and their accumul
   const h = await harness(t, [], {
     usage: environment => {
       asked.push(environment);
-      return { status: 'reported', unit: 'sandbox-seconds', boots };
+      return { status: 'reported', name: 'Some sandbox', unit: 'sandbox-seconds', boots };
     },
   });
   await h.completed();
@@ -156,6 +156,7 @@ test('the usage of a Work shows every boot the sandbox reports and their accumul
   const usage = view.works[0]!;
   assert.deepEqual(asked, [work.execution!.dispatch.environment]);
   assert.deepEqual(usage.boots, {
+    sandboxes: ['Some sandbox'],
     unit: 'sandbox-seconds',
     seconds: 690.5,
     measured: 2,
@@ -180,14 +181,14 @@ test('a boot with unknown seconds makes the Work total a lower bound: unknown is
     boot('b', { seconds: null, state: 'unknown', endedAt: null }),
     boot('c', { seconds: null, state: 'running', end: null, endedAt: null }),
   ];
-  const h = await harness(t, [], { usage: () => ({ status: 'reported', unit: 'sandbox-seconds', boots }) });
+  const h = await harness(t, [], { usage: () => ({ status: 'reported', name: 'Some sandbox', unit: 'sandbox-seconds', boots }) });
   await h.completed();
   const usage = ((await h.control.inspect({ kind: 'usage' })) as UsageView).works[0]!;
   assert.deepEqual(
     [usage.boots!.seconds, usage.boots!.measured, usage.boots!.unknown, usage.boots!.running, usage.boots!.lowerBound, usage.boots!.measurement],
     [600, 1, 1, 1, true, 'partial'],
   );
-  const only = await harness(t, [], { usage: () => ({ status: 'reported', unit: 'sandbox-seconds', boots: [boots[1]!] }) });
+  const only = await harness(t, [], { usage: () => ({ status: 'reported', name: 'Some sandbox', unit: 'sandbox-seconds', boots: [boots[1]!] }) });
   await only.completed();
   const none = ((await only.control.inspect({ kind: 'usage' })) as UsageView).works[0]!.boots!;
   assert.deepEqual([none.seconds, none.lowerBound, none.measurement], [null, true, 'unavailable'], 'nothing measured is not zero seconds');

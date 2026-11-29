@@ -21,8 +21,11 @@ export type BootUsage = {
   seconds: number | null;
   state: 'measured' | 'running' | 'unknown' | 'not-run';
 };
-/** `unit` names what a second of this sandbox is (shown as given). `unavailable`: this sandbox does not measure boots (never an empty list). */
-export type BootUsageReport = { status: 'reported'; unit: string; boots: BootUsage[] } | { status: 'unavailable'; code: string };
+/**
+ * `name` is the sandbox's display name and `unit` names what a second of it is (both shown as given). `unavailable`: this sandbox does not
+ * measure boots (never an empty list).
+ */
+export type BootUsageReport = { status: 'reported'; name: string; unit: string; boots: BootUsage[] } | { status: 'unavailable'; code: string };
 
 /**
  * v2 ticket 14 (V2-32): builds of the environment base, per environment key. `builds` counts the builds this installation requested for

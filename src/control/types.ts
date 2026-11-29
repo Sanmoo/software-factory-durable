@@ -2482,6 +2482,8 @@ export type WorkUsageView = {
  * could be measured (`code` says why when the sandbox gave no report). `items`: the latest boots as reported (`omitted` earlier ones).
  */
 export type BootConsumptionView = {
+  /** The display names of every sandbox that reported boots of the Work, each once, in report order. */
+  sandboxes: string[];
   unit: string | null;
   seconds: number | null;
   measured: number;
