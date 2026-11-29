@@ -71,7 +71,8 @@ test(
           'repositories: []',
           'repositories: [{repository: acme/project, base: main, installationId: 2, workflows: false}]\n' +
             'dependencyRepositories: [{repository: acme/deps, installationId: 2}]\npollingSeconds: 30',
-        ),
+        )
+        .replace('ticketSources: []', 'ticketSources: [{tracker: github, repository: acme/project, discover: true}]'),
     );
     const cli = async <Command extends keyof Views>(...args: [Command, ...string[]]) => {
       const result = await invoke(root, args).result;

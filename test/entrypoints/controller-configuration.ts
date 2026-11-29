@@ -7,15 +7,17 @@ export async function prepareController(root: string): Promise<void> {
   await setup(root);
   await writeFile(
     join(root, 'config.yaml'),
-    `schemaVersion: 1
+    `schemaVersion: 3
 operators: []
 models:
   builder: {provider: synthetic, model: unused}
   standards: {provider: synthetic, model: unused}
   spec: {provider: synthetic, model: unused}
+  triager: {provider: synthetic, model: unused}
 githubApp: {appId: 1, privateKeyFile: credentials/unused.pem}
 sandbox: {schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
 repositories: []
+ticketSources: []
 `,
     { mode: 0o600 },
   );

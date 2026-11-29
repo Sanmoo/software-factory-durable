@@ -15,12 +15,13 @@ import type { JiraHttpExchange, JiraHttpResult } from '../../src/issue-tracker/i
 // decides eligible / blocked / unverifiable / not-candidate. No Work, no comment, no dispatch: the only requests are reads.
 const sentinel = 'synthetic-jira-token-SENTINEL';
 const origin = 'https://equipe.atlassian.net';
-const yaml = `schemaVersion: 2
+const yaml = `schemaVersion: 3
 operators: [operator-one]
 models:
   builder: {provider: example, model: builder-model}
   standards: {provider: example, model: standards-model}
   spec: {provider: example, model: spec-model}
+  triager: {provider: example, model: triager-model}
 githubApp: {appId: 123, privateKeyFile: credentials/app.pem}
 sandbox: {schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
 repositories:

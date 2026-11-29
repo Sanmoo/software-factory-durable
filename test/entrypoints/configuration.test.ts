@@ -5,14 +5,17 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-const configuration = `schemaVersion: 1
+const configuration = `schemaVersion: 3
 operators: [operator-one]
 models:
   builder: {provider: example, model: builder-model}
   standards: {provider: example, model: standards-model}
   spec: {provider: example, model: spec-model}
+  triager: {provider: example, model: triager-model}
 githubApp: {appId: 123, privateKeyFile: credentials/app.pem}
 sandbox: {schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
+ticketSources:
+  - {tracker: github, repository: owner/project, discover: true}
 repositories:
   - repository: owner/project
     base: main
@@ -44,6 +47,7 @@ test('doctor validates complete YAML and reports only approved defaults and expl
     builder: { provider: 'example', model: 'builder-model' },
     standards: { provider: 'example', model: 'standards-model' },
     spec: { provider: 'example', model: 'spec-model' },
+    triager: { provider: 'example', model: 'triager-model', thinkingLevel: 'max' },
   });
   assert.deepEqual(effective.repositories, [
     { repository: 'owner/project', base: 'main', installationId: 456, workflows: false, label: 'ready-for-agent', correctionLimit: 3, recoveryLimit: 3 },
@@ -61,7 +65,7 @@ test('doctor validates complete YAML and reports only approved defaults and expl
 
 test('invalid configuration is rejected as a whole without echoing secrets or exposing partial effective settings', async () => {
   const invalid = [
-    ['schema version', configuration.replace('schemaVersion: 1', 'schemaVersion: 2')],
+    ['schema version', configuration.replace('schemaVersion: 3', 'schemaVersion: 4')],
     ['operator omitted', configuration.replace('operators: [operator-one]\n', '')],
     ['model omitted', configuration.replace('  spec: {provider: example, model: spec-model}\n', '')],
     ['workflow choice omitted', configuration.replace('    workflows: false\n', '')],

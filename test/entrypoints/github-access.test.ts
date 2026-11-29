@@ -234,7 +234,8 @@ test('authenticated doctor is owned by the controller and never persists grants 
   await prepareController(options.root);
   const config = (await readFile(join(options.root, 'config.yaml'), 'utf8'))
     .replace('credentials/unused.pem', 'credentials/app.pem')
-    .replace('repositories: []', 'repositories: [{repository: acme/project, base: main, installationId: 2, workflows: false}]');
+    .replace('repositories: []', 'repositories: [{repository: acme/project, base: main, installationId: 2, workflows: false}]')
+    .replace('ticketSources: []', 'ticketSources: [{tracker: github, repository: acme/project, discover: true}]');
   await writeFile(join(options.root, 'config.yaml'), config);
   const unavailable = await invoke(options.root, ['doctor', '--authenticated'], options.root).result;
   assert.equal(unavailable.code, 3);
