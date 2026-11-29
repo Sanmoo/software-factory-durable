@@ -74,8 +74,9 @@ async function screen(response: ServerResponse, path: string, search: string, en
     remember: path === '/',
     render: (status, inspect) => route.screen.render({ match, query, status, inspect }),
   });
-  const refresh = query.get('refresh') === 'off' ? 'off' : route.screen.refresh;
-  send(response, 200, page({ title: route.screen.title, path, refresh, observation, content }));
+  const asked = query.get('refresh');
+  const refresh = asked === 'off' || asked === 'on' ? asked : route.screen.refresh;
+  send(response, 200, page({ title: route.screen.title, path, query, refresh, observation, content }));
 }
 
 /** The Painel's HTTP server, not yet listening: GET and HEAD only, HTTP Basic when configured, a CSP on every answer. */

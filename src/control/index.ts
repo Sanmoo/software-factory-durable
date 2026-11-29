@@ -42,6 +42,8 @@ export type {
   RetentionView,
   ExplicitCleanupPlan,
 } from './types.js';
+// What the Painel's history, logs and capture-read screens render.
+export type { EvidenceState, HistoryView, LogPageView, LogsView } from './types.js';
 // Ticket 39: pure interpretation of the active base rules (merge-blocking or not, with source and reason) for evidence recipes and views.
 export { interpretBaseRules, evaluateChecks } from './rules/checks.js';
 export { githubOnly, ticketKey, ticketLabel } from './rules/admission.js';
