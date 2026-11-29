@@ -318,6 +318,22 @@ async function launch(root: string, upgrade?: string[], entry: './controller.js'
   }
 }
 
+async function login(args: string[], installation: string | undefined): Promise<number> {
+  // Strict explicit root only; never accept an auth file, provider, key, JSON
+  // output, environment/profile default or silently canonicalize aliases.
+  if (
+    args.length !== 3 ||
+    args[1] !== '--root' ||
+    !args[2]?.startsWith('/') ||
+    resolve(args[2]) !== args[2] ||
+    (installation !== undefined && args[2] !== installation)
+  ) {
+    console.error(JSON.stringify({ code: installation !== undefined && args[2] !== installation ? 'RELEASE_ROOT_MISMATCH' : 'INVALID_ARGUMENTS' }));
+    return 2;
+  }
+  return firstHumanLogin(args[2]);
+}
+
 export async function main(input: string[]): Promise<number> {
   let args = input;
   if (args.length === 1 && args[0] === '--help') {
@@ -328,21 +344,7 @@ export async function main(input: string[]): Promise<number> {
   const installation = releaseInstallationRoot();
   // `triages` and `triage ...` have their own command table (triage-cli.ts).
   if (isTriageCommand(command)) return triageCommand(args, { installation, exchange });
-  if (command === 'login') {
-    // Strict explicit root only; never accept an auth file, provider, key, JSON
-    // output, environment/profile default or silently canonicalize aliases.
-    if (
-      args.length !== 3 ||
-      args[1] !== '--root' ||
-      !args[2]?.startsWith('/') ||
-      resolve(args[2]) !== args[2] ||
-      (installation !== undefined && args[2] !== installation)
-    ) {
-      console.error(JSON.stringify({ code: installation !== undefined && args[2] !== installation ? 'RELEASE_ROOT_MISMATCH' : 'INVALID_ARGUMENTS' }));
-      return 2;
-    }
-    return firstHumanLogin(args[2]);
-  }
+  if (command === 'login') return login(args, installation);
   // A release serves exactly its own installation root (releases/<id> of it); a development checkout uses --root or the cwd.
   let root = installation ?? resolve('.');
   let service = false;
