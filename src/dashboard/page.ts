@@ -23,11 +23,19 @@ function strip(status: ControlStatus): Html {
     <span>Cleanup pendente <b>${status.delivery.cleanup.pending}</b></span>`;
 }
 
-function freshness(observation: Observation, path: string, refresh: 'on' | 'off'): Html {
+/** This page with its query kept and `refresh` set, so a toggle never loses a filter or a page position. */
+function withRefresh(path: string, query: URLSearchParams, refresh: 'on' | 'off'): string {
+  const kept = new URLSearchParams(query);
+  kept.set('refresh', refresh);
+  return `${path}?${kept}`;
+}
+
+function freshness(observation: Observation, path: string, query: URLSearchParams, refresh: 'on' | 'off'): Html {
   const toggle =
     refresh === 'on'
-      ? html`atualiza a cada ${refreshSeconds} s · <a href="${path}?refresh=off">pausar</a>`
-      : html`atualização automática desligada · <a href="${path}?refresh=off">atualizar agora</a> · <a href="${path}">ligar</a>`;
+      ? html`atualiza a cada ${refreshSeconds} s · <a href="${withRefresh(path, query, 'off')}">pausar</a>`
+      : html`atualização automática desligada · <a href="${withRefresh(path, query, 'off')}">atualizar agora</a> ·
+          <a href="${withRefresh(path, query, 'on')}">ligar</a>`;
   if (observation.state === 'available')
     return html`<div class="fresh">
       Observado às <b>${instant(observation.observedAt)}</b>
@@ -46,12 +54,14 @@ function freshness(observation: Observation, path: string, refresh: 'on' | 'off'
 export interface PageInput {
   title: string;
   path: string;
+  /** The request's query string, kept by the refresh toggles. */
+  query?: URLSearchParams;
   refresh: 'on' | 'off';
   observation: Observation;
   content: Html;
 }
 /** Every screen: the global strip from `status`, the controller's state and observation instant, and the content when there is one. */
-export function page({ title, path, refresh, observation, content }: PageInput): Html {
+export function page({ title, path, query = new URLSearchParams(), refresh, observation, content }: PageInput): Html {
   // While the controller is out, the last good copy is shown dimmed; the server passes content only for the screen that keeps one.
   const shown =
     observation.state === 'available' ? { status: observation.status, stale: false } : observation.last && { status: observation.last.status, stale: true };
@@ -70,7 +80,7 @@ export function page({ title, path, refresh, observation, content }: PageInput):
           ${shown ? strip(shown.status) : null}
           <a href="/usage">Uso</a>
         </header>
-        ${freshness(observation, path, refresh)}
+        ${freshness(observation, path, query, refresh)}
         <main>${shown ? content : null}</main>
       </body>
     </html>`;
