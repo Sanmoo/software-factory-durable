@@ -50,6 +50,11 @@ async function answer(request: IncomingMessage, response: ServerResponse, option
       .end(stylesheet);
     return;
   }
+  await screen(response, path, search, options.endpoint);
+}
+
+/** A page load: its route, then `status`, then the screen's own queries with the run id `status` answered with. */
+async function screen(response: ServerResponse, path: string, search: string, endpoint: string) {
   const route = routes.map(({ pattern, screen }) => ({ match: path.match(pattern), screen })).find(candidate => candidate.match);
   if (!route?.match)
     return send(
@@ -58,7 +63,7 @@ async function answer(request: IncomingMessage, response: ServerResponse, option
       html`<!doctype html><title>Não encontrado · Painel</title>
         <p>Página não encontrada. <a href="/">Painel</a></p>`,
     );
-  const client = controllerClient(options.endpoint);
+  const client = controllerClient(endpoint);
   const observation = await observe(client, new Date());
   const query = new URLSearchParams(search);
   const content =

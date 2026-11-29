@@ -34,18 +34,18 @@ async function readDashboard(root: string): Promise<DashboardConfiguration> {
   return parsed.data;
 }
 
+async function readAuth(root: string, auth: NonNullable<DashboardConfiguration['auth']>) {
+  const password = await readDashboardPassword(root, auth.passwordFile);
+  if (password.status !== 'ok') refuse('DASHBOARD_PASSWORD_INVALID', `The password file ${auth.passwordFile} is ${password.reason}; run factory doctor.`);
+  return { username: auth.username, password: password.password };
+}
+
 async function start(root: string) {
   const dashboard = await readDashboard(root);
   const { host, port } = dashboard.listen;
   if (!isLoopback(host) && !dashboard.auth)
     refuse('DASHBOARD_EXPOSED_WITHOUT_AUTH', `The Painel would listen on ${host}, outside loopback, without auth; set dashboard.auth or a loopback host.`);
-  let auth: { username: string; password: string } | undefined;
-  if (dashboard.auth) {
-    const password = await readDashboardPassword(root, dashboard.auth.passwordFile);
-    if (password.status !== 'ok')
-      refuse('DASHBOARD_PASSWORD_INVALID', `The password file ${dashboard.auth.passwordFile} is ${password.reason}; run factory doctor.`);
-    auth = { username: dashboard.auth.username, password: password.password };
-  }
+  const auth = dashboard.auth && (await readAuth(root, dashboard.auth));
   const server = serveDashboard({ endpoint: resolve(root, 'run', 'control.sock'), ...(auth ? { auth } : {}), log });
   await new Promise<void>((done, failed) => {
     server.once('error', failed);
