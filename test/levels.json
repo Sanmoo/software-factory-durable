@@ -36,6 +36,7 @@
     "test/control/triage-settlement-rules.test.ts",
     "test/control/triage-publication-rules.test.ts",
     "test/control/triage-verdict-rules.test.ts",
+    "test/dashboard/page.test.ts",
     "test/runner/architecture.test.ts",
     "test/runner/avoided-terms.test.ts",
     "test/runner/complexity.test.ts",
