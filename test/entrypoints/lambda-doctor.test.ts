@@ -7,12 +7,13 @@ import { doctor } from '../../src/entrypoints/doctor.js';
 import { lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 
 // v2 ticket 02: `factory doctor` of a Lambda installation, composed in-process over the in-memory account (the CLI itself would run `aws`).
-const configuration = (sandbox: string, concurrency = 1) => `schemaVersion: 1
+const configuration = (sandbox: string, concurrency = 1) => `schemaVersion: 3
 operators: [operator-one]
 models:
   builder: {provider: example, model: builder-model}
   standards: {provider: example, model: standards-model}
   spec: {provider: example, model: spec-model}
+  triager: {provider: example, model: triager-model}
 githubApp: {appId: 123, privateKeyFile: credentials/app.pem}
 sandbox: ${sandbox}
 concurrency: ${concurrency}
@@ -21,6 +22,8 @@ repositories:
     base: main
     installationId: 456
     workflows: false
+ticketSources:
+  - {tracker: github, repository: owner/project, discover: true}
 `;
 async function diagnose(t: { after(fn: () => unknown): void }, yaml: string, fake = lambdaAccountFake(), hostTools: readonly string[] = ['ssh', 'websocat']) {
   const root = await mkdtemp(join(tmpdir(), 'factory-lambda-doctor-'));

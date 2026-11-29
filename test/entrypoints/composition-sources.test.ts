@@ -8,22 +8,27 @@ import { composeProductionAccess, type JiraSiteAccess } from '../../src/entrypoi
 import type { GitHubAccess } from '../../src/platform/github/index.js';
 import type { JiraRequest } from '../../src/issue-tracker/index.js';
 
-// Jira ticket 01 (spec §1, §7 "Coexistência"): v1 composes GitHub only, never opening a Jira credential nor creating a Jira client; v2
-// composes the Jira adapter beside it, selected by the Ticket's origin, with discovery of new Jira Tickets as configured (ticket 10).
+// Jira ticket 01 (spec §1, §7 "Coexistência"): GitHub sources alone compose GitHub only, never opening a Jira credential nor creating
+// a Jira client; a Jira source composes the Jira adapter beside it, selected by the Ticket's origin, with discovery of new Jira Tickets as configured (ticket 10).
 const sentinel = 'SYNTHETIC-JIRA-TOKEN-0f6c';
 const header = `operators: [operator-one]
 models:
   builder: {provider: example, model: builder-model}
   standards: {provider: example, model: standards-model}
   spec: {provider: example, model: spec-model}
+  triager: {provider: example, model: triager-model}
 githubApp: {appId: 123, privateKeyFile: credentials/app.pem}
 sandbox: {schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
 repositories:
   - {repository: equipe/checkout-web, base: main, installationId: 456, workflows: false}
   - {repository: equipe/payments-api, base: main, installationId: 456, workflows: false}
 `;
-const v1 = `schemaVersion: 1\n${header}`;
-const v2 = `schemaVersion: 2\n${header}ticketSources:
+const githubOnly = `schemaVersion: 3\n${header}ticketSources:
+  - {tracker: github, repository: equipe/checkout-web, discover: true}
+  - {tracker: github, repository: equipe/payments-api, discover: true}
+`;
+// One tracker per repository: GitHub feeds equipe/payments-api, the Jira project routes to equipe/checkout-web.
+const withJira = `schemaVersion: 3\n${header}ticketSources:
   - {tracker: github, repository: equipe/payments-api, discover: true}
   - tracker: jira
     discover: true
@@ -34,7 +39,7 @@ const v2 = `schemaVersion: 2\n${header}ticketSources:
     projectId: '10010'
     label: factory-ready
     routes:
-      - {componentId: '10022', repository: equipe/payments-api}
+      - {componentId: '10022', repository: equipe/checkout-web}
 `;
 
 /** GitHub boundary that records every call and answers each read as unavailable (nothing reaches the network). */
@@ -94,8 +99,8 @@ const githubTicket = {
 };
 const jiraTicket = { tracker: 'jira' as const, siteId: 'site-A', issueId: '81017', key: 'PAG-42', url: 'https://equipe.atlassian.net/browse/PAG-42' };
 
-test('YAML v1 composes GitHub only: GitHub calls are recorded, no Jira client is created and no Jira credential is read', async () => {
-  const { root, effective } = await installation(v1);
+test('GitHub sources alone compose GitHub only: GitHub calls are recorded, no Jira client is created and no Jira credential is read', async () => {
+  const { root, effective } = await installation(githubOnly);
   try {
     const { github, calls } = recordingGitHub();
     const jira = recordingJira();
@@ -115,8 +120,8 @@ test('YAML v1 composes GitHub only: GitHub calls are recorded, no Jira client is
   }
 });
 
-test('YAML v2 composes the Jira adapter beside GitHub, reads the token only on a Jira request and composes Jira discovery as configured', async () => {
-  const { root, effective } = await installation(v2);
+test('a Jira source composes the Jira adapter beside GitHub, reads the token only on a Jira request and composes Jira discovery as configured', async () => {
+  const { root, effective } = await installation(withJira);
   try {
     const { github, calls } = recordingGitHub();
     const jira = recordingJira();
@@ -132,7 +137,7 @@ test('YAML v2 composes the Jira adapter beside GitHub, reads the token only on a
           projectId: '10010',
           label: 'factory-ready',
           discover: true,
-          routes: [{ componentId: '10022', repository: 'equipe/payments-api' }],
+          routes: [{ componentId: '10022', repository: 'equipe/checkout-web' }],
           linkTypes: [],
         },
       ],
@@ -167,7 +172,7 @@ test('YAML v2 composes the Jira adapter beside GitHub, reads the token only on a
 });
 
 test('the Jira token file is refused when it is not a private regular file of this user', async () => {
-  const { root, effective } = await installation(v2);
+  const { root, effective } = await installation(withJira);
   try {
     await chmod(join(root, 'credentials', 'jira-token'), 0o644);
     const jira = recordingJira();
@@ -180,10 +185,7 @@ test('the Jira token file is refused when it is not a private regular file of th
 });
 
 // The `triage` block reaches the Control only through `triageSources(effective)`.
-const v3 = `schemaVersion: 3\n${header.replace(
-  '  spec: {provider: example, model: spec-model}\n',
-  '  spec: {provider: example, model: spec-model}\n  triager: {provider: example, model: triager-model}\n',
-)}ticketSources:
+const v3 = `schemaVersion: 3\n${header}ticketSources:
   - {tracker: github, repository: equipe/payments-api, discover: true, triage: {}}
   - tracker: jira
     discover: true

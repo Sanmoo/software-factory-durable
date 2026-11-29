@@ -42,7 +42,8 @@ test('CLI list/show expose one durable Work per eligible Ticket across repeated 
     join(root, 'config.yaml'),
     (await readFile(join(root, 'config.yaml'), 'utf8'))
       .replace('credentials/unused.pem', 'credentials/app.pem')
-      .replace('repositories: []', 'repositories: [{repository: acme/project, base: main, installationId: 2, workflows: false}]\npollingSeconds: 1'),
+      .replace('repositories: []', 'repositories: [{repository: acme/project, base: main, installationId: 2, workflows: false}]\npollingSeconds: 1')
+      .replace('ticketSources: []', 'ticketSources: [{tracker: github, repository: acme/project, discover: true}]'),
   );
   const cli = async <Command extends keyof Views>(...args: [Command, ...string[]]) => {
     const result = await invoke(root, args, root).result;

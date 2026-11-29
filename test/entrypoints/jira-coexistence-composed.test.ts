@@ -28,16 +28,19 @@ models:
   builder: {provider: example, model: builder-model}
   standards: {provider: example, model: standards-model}
   spec: {provider: example, model: spec-model}
+  triager: {provider: example, model: triager-model}
 githubApp: {appId: 1, privateKeyFile: credentials/app.pem}
 sandbox: {schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
 repositories:
   - {repository: acme/project, base: main, installationId: 2, workflows: false, label: ready-for-agent}
 `;
-const v1 = `schemaVersion: 1\n${header}`;
+const githubOnly = `schemaVersion: 3\n${header}ticketSources:
+  - {tracker: github, repository: acme/project, discover: true}
+`;
 // One tracker per repository: GitHub feeds acme/tickets, the Jira project routes to acme/project.
-const v2 = (
+const withJira = (
   discover: boolean,
-) => `schemaVersion: 2\n${header}  - {repository: acme/tickets, base: main, installationId: 2, workflows: false, label: ready-for-agent}
+) => `schemaVersion: 3\n${header}  - {repository: acme/tickets, base: main, installationId: 2, workflows: false, label: ready-for-agent}
 ticketSources:
   - {tracker: github, repository: acme/tickets, discover: true}
   - tracker: jira
@@ -130,7 +133,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: { r
   const world = jiraHttpWorld(options.cards);
   const githubBoundary = unreachableGitHub();
   const execution = executionDoubles(remote, options.scripts);
-  // Every Jira site the composition creates and every credential read the host transport makes (v1 must show none).
+  // Every Jira site the composition creates and every credential read the host transport makes (a GitHub-only installation must show none).
   const sites: string[] = [];
   let credentialReads = 0;
   const transport = (site: JiraSiteAccess): JiraTransport => {
@@ -288,7 +291,7 @@ function onlyAllowedJira(world: ReturnType<typeof jiraHttpWorld>) {
     assert.ok(request.startsWith('GET ') || /^POST \/rest\/api\/3\/(search\/jql|issue\/\d+\/(comment|remotelink))$/.test(request), request);
 }
 
-test('v2 with GitHub acme/tickets#42 and Jira PAG-42 routed to acme/project: two Works with distinct origins; the Card runs to its answer, PR, merge, link and notice', async t => {
+test('GitHub acme/tickets#42 and Jira PAG-42 routed to acme/project: two Works with distinct origins; the Card runs to its answer, PR, merge, link and notice', async t => {
   const remote: Remote = { pulls: {}, issues: [tracked(42, { blockedBy: [41] }), tracked(41, { labels: [] })] };
   const h = await harness(t, {
     remote,
@@ -299,7 +302,7 @@ test('v2 with GitHub acme/tickets#42 and Jira PAG-42 routed to acme/project: two
       { kind: 'publish', publish: publishJira, end: 'success' },
     ],
   });
-  await h.start(v2(true));
+  await h.start(withJira(true));
   await h.settle('both Tickets admitted', async () => (await h.works()).length === 2);
   const [github, jira] = [(await h.githubWork())!, (await h.jiraWork())!];
   assert.deepEqual([github.ticket.tracker, github.ticket.number, github.repository.repository], ['github', 42, 'acme/tickets']);
@@ -361,7 +364,7 @@ test('discover: false admits no new Card of the source, yet the existing Work ke
       { kind: 'publish', publish: publishJira, end: 'success' },
     ],
   });
-  await h.start(v2(true));
+  await h.start(withJira(true));
   await h.settle('Question published on the Card', async () => h.world.posted('81042').some(text => text.startsWith('[Software Factory · Pergunta Q-1]')));
   await h.stop();
 
@@ -369,7 +372,7 @@ test('discover: false admits no new Card of the source, yet the existing Work ke
   cards.push(pag('81043', 'PAG-43'));
   const searches = () => h.world.requests().filter(request => request === 'POST /rest/api/3/search/jql').length;
   const before = searches();
-  await h.start(v2(false));
+  await h.start(withJira(false));
   assert.equal(h.access().sources?.find(source => source.tracker === 'jira')?.discover, false);
   h.world.write('81042', '/factory sim, preserve a API');
   await h.settle('answered on the persisted Card, resumed, published and linked', async () => (await h.status()).jiraLinks?.confirmed === 1);
@@ -425,7 +428,7 @@ test('discover: false admits no new Card of the source, yet the existing Work ke
   assert.deepEqual(await h.leaks(), { views: false, stored: false, prompts: false, comments: false });
 });
 
-test('YAML v1: the GitHub flow runs to delivery without creating a Jira client, reading the Jira token or calling Jira', async t => {
+test('without a Jira source, the GitHub flow runs to delivery without creating a Jira client, reading the Jira token or calling Jira', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(42)] };
   const h = await harness(t, {
     remote,
@@ -435,7 +438,7 @@ test('YAML v1: the GitHub flow runs to delivery without creating a Jira client, 
       { kind: 'publish', publish: publishGitHub(42), end: 'success' },
     ],
   });
-  await h.start(v1);
+  await h.start(githubOnly);
   assert.equal(h.access().trackers?.jira, undefined);
   await h.settle('GitHub Work published', async () => (await h.githubWork())?.pullRequest?.number === 4);
   h.mergeAll();
@@ -445,7 +448,7 @@ test('YAML v1: the GitHub flow runs to delivery without creating a Jira client, 
     (await h.works()).map(work => work.ticket.tracker),
     ['github'],
   );
-  // The marked Card exists in the Jira double (the v2 tests show it is listed and admitted there): here nothing reached it.
+  // The marked Card exists in the Jira double (the tests with a Jira source show it is listed and admitted there): here nothing reached it.
   assert.deepEqual([h.sites, h.credentialReads(), h.world.exchanges.length], [[], 0, 0]);
   assert.equal((await h.status()).jiraNotices, undefined);
   assert.equal((await h.status()).jiraLinks, undefined);
@@ -453,7 +456,7 @@ test('YAML v1: the GitHub flow runs to delivery without creating a Jira client, 
 
 test('factory doctor diagnoses the Jira account beside GitHub: permissions as facts; a missing token blocks with a local diagnostic and nothing else', async t => {
   const h = await harness(t, { remote: { pulls: {}, issues: [] }, cards: [], scripts: [] });
-  await h.start(v2(true));
+  await h.start(withJira(true));
   const granted = (await h.doctor()).jiraResults!;
   assert.deepEqual(
     granted.map(item => [item.siteId, item.projectId, item.status, item.code]),
@@ -484,12 +487,12 @@ test("an exact /factory cancel on the Card cancels only that Card's Work, with i
     cards: [pag('81042', 'PAG-42')],
     scripts: [{ kind: 'ask', head: 'd'.repeat(40), question: 'Preservo a API v1?', questionId: qid }],
   });
-  await h.start(v2(false));
+  await h.start(withJira(false));
   await h.settle('GitHub Ticket admitted', async () => (await h.githubWork()) !== undefined);
   assert.equal(await h.jiraWork(), undefined, 'discover:false from the start: the marked Card is never admitted');
   assert.ok(!h.world.requests().includes('POST /rest/api/3/search/jql'));
   await h.stop();
-  await h.start(v2(true));
+  await h.start(withJira(true));
   await h.settle('Question published on the Card', async () => h.world.posted('81042').some(text => text.startsWith('[Software Factory · Pergunta Q-1]')));
   h.world.write('81042', '/factory cancel', 'acc-human');
   await h.settle(

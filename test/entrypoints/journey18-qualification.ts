@@ -1043,12 +1043,13 @@ async function preflight(issue: number, save: (name: string, data: unknown) => P
   await pin(pins.repository, { nodeId, repositoryId });
   const model = { provider: 'openai', model: 'gpt-6-luna' };
   const configuration = {
-    schemaVersion: 1,
+    schemaVersion: 3,
     operators: [operator],
-    models: { builder: model, standards: model, spec: model },
+    models: { builder: model, standards: model, spec: model, triager: model },
     githubApp,
     sandbox,
     repositories: [{ ...repository, correctionLimit: 3, recoveryLimit: 3 }],
+    ticketSources: [{ tracker: 'github', repository: repository.repository, discover: true }],
     dependencyRepositories: [],
     concurrency: 1,
     pollingSeconds,
