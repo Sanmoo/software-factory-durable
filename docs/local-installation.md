@@ -29,7 +29,7 @@ nulos), com `repositories: []`, `ticketSources: []` e `operators: []`; seu diagn
 ## `config.yaml`
 
 A release lê um único schema, `schemaVersion: 3`. Qualquer outro valor, ou a ausência dele, é recusado
-com `CONFIGURATION_SCHEMA_VERSION_NOT_3` em `schemaVersion`, sem avaliar o resto do documento.
+com `CONFIGURATION_SCHEMA_VERSION_NOT_3` em `schemaVersion`; do resto do documento, só a seção `sandbox` ainda é avaliada.
 
 Exemplo sintético estruturalmente completo; não acessa os serviços indicados:
 

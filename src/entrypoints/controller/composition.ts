@@ -165,7 +165,7 @@ export type JiraSiteAccess = JiraHostSite;
 /**
  * Owner access: GitHub and, only when the configuration names Jira sources, the Jira adapter beside it (selected by the
  * Ticket's persisted origin, never by its destination). `repositories` stay the executable destinations; `sources` the Ticket sources.
- * Without Jira sources no Jira client is created and no Jira credential is opened. Jira ticket 10: a Jira source's `discover` is composed as configured;
+ * Without Jira sources no Jira client is created and no Jira credential is opened. A Jira source's `discover` is composed as configured;
  * `discover: false` stops only NEW admissions of that source (the adapter stays composed, so existing Works keep their origin).
  */
 export function composeProductionAccess(input: {

@@ -328,7 +328,7 @@ function triagePublications(
 const pollingJira = (options: { access?: AccessDependencies | undefined; polling?: PollingOptions | undefined }) =>
   options.polling ? options.access?.trackers?.jira : undefined;
 
-/** Jira ticket 10: each configured Jira source, through its own adapter (a read of the account's project permissions). */
+/** Each configured Jira source, through its own adapter (a read of the account's project permissions). */
 async function jiraAccessResults(access: AccessDependencies) {
   const jiraResults = [];
   const jira = access.trackers?.jira;

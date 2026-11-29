@@ -129,7 +129,7 @@ async function jiraSubject(access: AccessDependencies, source: JiraSource, ticke
 /** The source a request was discovered in, while its `triage` block is on and the Host can serve it. */
 export function triageSourceOf(access: AccessDependencies, request: Pick<TriageRequest, 'source'>): TicketSource | undefined {
   const { source } = request;
-  return access.sources?.find(item =>
+  return access.sources.find(item =>
     item.triage?.available !== true
       ? false
       : source.tracker === 'github'

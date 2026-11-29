@@ -58,8 +58,12 @@ test('sources and destinations are independent', async () => {
   if (!configuration.valid) return;
   assert.equal(configuration.effective.schemaVersion, 3);
   assert.deepEqual(
-    configuration.effective.repositories.map(item => item.repository),
-    ['equipe/checkout-web', 'equipe/payments-api', 'equipe/ledger'],
+    configuration.effective.repositories.map(item => [item.repository, item.label]),
+    [
+      ['equipe/checkout-web', 'ready-for-agent'],
+      ['equipe/payments-api', 'implement-me'],
+      ['equipe/ledger', 'ready-for-agent'],
+    ],
   );
   assert.deepEqual(configuration.effective.ticketSources, [
     { tracker: 'github', repository: 'equipe/payments-api', discover: true },

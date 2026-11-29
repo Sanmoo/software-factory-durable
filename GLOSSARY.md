@@ -72,7 +72,7 @@ Ambiente isolado e descartável em que o Triager lê código durante uma Triage;
 
 ## issue-tracker
 
-Dono da leitura de tickets e de suas dependências nativas no GitHub.
+Dono da leitura de tickets e de suas dependências nativas no GitHub e no Jira.
 
 **Ticket**:
 Pedido e referência de especificação em um único repositório, composto pelo corpo e por seus comentários.

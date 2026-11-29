@@ -8,8 +8,8 @@ import { composeProductionAccess, type JiraSiteAccess } from '../../src/entrypoi
 import type { GitHubAccess } from '../../src/platform/github/index.js';
 import type { JiraRequest } from '../../src/issue-tracker/index.js';
 
-// Jira ticket 01 (spec §1, §7 "Coexistência"): GitHub sources alone compose GitHub only, never opening a Jira credential nor creating
-// a Jira client; a Jira source composes the Jira adapter beside it, selected by the Ticket's origin, with discovery of new Jira Tickets as configured (ticket 10).
+// GitHub sources alone compose GitHub only, never opening a Jira credential nor creating
+// a Jira client; a Jira source composes the Jira adapter beside it, selected by the Ticket's origin, with discovery of new Jira Tickets as configured.
 const sentinel = 'SYNTHETIC-JIRA-TOKEN-0f6c';
 const header = `operators: [operator-one]
 models:
