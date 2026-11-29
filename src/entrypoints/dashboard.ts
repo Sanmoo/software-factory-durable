@@ -50,11 +50,10 @@ const launcherDigest = (root: string) =>
 const releaseReplacedExit = 75;
 
 /** Ends the process when the launcher it started under changed or vanished, so the service unit restarts it on the new release. */
-async function releaseGuard(root: string): Promise<(() => Promise<void>) | undefined> {
+async function releaseGuard(root: string): Promise<() => Promise<void>> {
   const started = await launcherDigest(root);
-  if (started === undefined) return undefined;
   return async () => {
-    if ((await launcherDigest(root)) === started) return;
+    if (started === undefined || (await launcherDigest(root)) === started) return;
     log({ code: 'RELEASE_REPLACED', message: 'release trocada; inicie de novo' });
     process.exit(releaseReplacedExit);
   };
@@ -66,8 +65,7 @@ async function start(root: string) {
   if (!isLoopback(host) && !dashboard.auth)
     refuse('DASHBOARD_EXPOSED_WITHOUT_AUTH', `The Painel would listen on ${host}, outside loopback, without auth; set dashboard.auth or a loopback host.`);
   const auth = dashboard.auth && (await readAuth(root, dashboard.auth));
-  const beforeCycle = await releaseGuard(root);
-  const server = serveDashboard({ endpoint: resolve(root, 'run', 'control.sock'), ...(auth ? { auth } : {}), ...(beforeCycle ? { beforeCycle } : {}), log });
+  const server = serveDashboard({ endpoint: resolve(root, 'run', 'control.sock'), ...(auth ? { auth } : {}), beforeCycle: await releaseGuard(root), log });
   await new Promise<void>((done, failed) => {
     server.once('error', failed);
     server.listen(port, host, done);

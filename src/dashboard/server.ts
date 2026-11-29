@@ -14,7 +14,7 @@ export interface DashboardOptions {
   /** One stderr line; never a body, a header, an attempted user or a controller answer. */
   log(entry: Record<string, unknown>): void;
   /** Runs before each query cycle; the composition root ends the process here when the release was replaced. */
-  beforeCycle?(): Promise<void>;
+  beforeCycle(): Promise<void>;
 }
 
 const securityPolicy = "default-src 'none'; style-src 'self'";
@@ -52,7 +52,7 @@ async function answer(request: IncomingMessage, response: ServerResponse, option
       .end(stylesheet);
     return;
   }
-  await options.beforeCycle?.();
+  await options.beforeCycle();
   await screen(response, path, search, options.endpoint);
 }
 
