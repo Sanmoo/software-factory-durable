@@ -2108,7 +2108,8 @@ export type ListView = {
   dispatchReason: DispatchReason | null;
   slots: { capacity: number; held: number };
   queues: { normal: string[]; repair: string[] };
-  works: WorkView[];
+  /** Each Work with its phase, computed by the same rule as `show`'s chain. */
+  works: (WorkView & { phase: ChainView['phase'] })[];
   selection: Selection;
   polling: PollingView;
   limitations: string[];
