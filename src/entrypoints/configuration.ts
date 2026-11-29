@@ -14,9 +14,8 @@ import { builderBudgetMaximumFactor, builderBudgetV1, defaultWorkerThinkingLevel
 import { dashboardSchema } from './dashboard-configuration.js';
 
 /**
- * Whether Triage is on in this installation: `off` when no Ticket source carries a `triage` block (every schema 1 or 2
- * config.yaml), `unavailable` when a source asks for it and the Host lacks a prerequisite of the Investigation Environment (the
- * Sandbox module probes the Host), `on` otherwise.
+ * Whether Triage is on in this installation: `off` when no Ticket source carries a `triage` block, `unavailable` when a source asks
+ * for it and the Host lacks a prerequisite of the Investigation Environment (the Sandbox module probes the Host), `on` otherwise.
  */
 export type TriageAvailability = { status: 'off' } | { status: 'on' } | { status: 'unavailable'; missing: InvestigationPrerequisite[] };
 /** `sources`: how many Ticket sources carry a `triage` block. The Host is probed only when one does. */
@@ -125,49 +124,18 @@ const dependencyRepository = z.strictObject({
   installationId: positive,
 });
 /**
- * config.yaml schema version declared in the release manifest (metadata.formats.configuration) and compared by `upgrade rollback`.
- * Jira ticket 01 keeps it at 1 (the release manifest and the rollback guard are unchanged); ticket 02 replaces that single number by
- * the supported set below.
+ * The one config.yaml schema version this release reads, declared in the release manifest (metadata.formats.configuration) and
+ * compared by `upgrade rollback`.
  */
-export const configurationSchemaVersion = 1;
-/**
- * Every config.yaml schema version this release validates: 1 (repositories are the GitHub Ticket sources), 2 (`ticketSources`) and
- * 3 (Triage, with `models.triager`, the `triage` block of a source, `triager`, `mcpServers` and `mcpProfiles`).
- */
-export const configurationSchemaVersions = [1, 2, 3] as const;
-const common = {
-  // Login, or {login, id}: the pinned immutable GitHub user id (comments then match by id only; spec §11.3 authorized operator).
-  operators: z
-    .array(z.union([login, z.strictObject({ login, id: positive })]))
-    .refine(values => new Set(values.map(value => (typeof value === 'string' ? value : value.login).toLowerCase())).size === values.length)
-    .refine(values => {
-      const ids = values.flatMap(value => (typeof value === 'string' ? [] : [value.id]));
-      return new Set(ids).size === ids.length;
-    }),
-  models: z.strictObject({ builder: model, standards: model, spec: model }),
-  githubApp: z.strictObject({
-    appId: positive,
-    privateKeyFile: credentialFile,
-  }),
-  sandbox: z.unknown(),
-  repositories: z.array(repository).refine(values => new Set(values.map(value => value.repository.toLowerCase())).size === values.length),
-  dependencyRepositories: z
-    .array(dependencyRepository)
-    .default([])
-    .refine(values => new Set(values.map(value => value.repository.toLowerCase())).size === values.length),
-  concurrency: positive.default(1),
-  pollingSeconds: positive.default(60),
-  retentionDays: positive.default(30),
-  dashboard: dashboardSchema,
-};
+export const configurationSchemaVersion = 3;
 type Common = { repositories: { repository: string }[]; dependencyRepositories: { repository: string }[] };
-const exclusive = <T extends Common>(value: T) =>
+const exclusive = (value: Common) =>
   !value.dependencyRepositories.some(dependency =>
     value.repositories.some(executable => executable.repository.toLowerCase() === dependency.repository.toLowerCase()),
   );
 const exclusiveIssue = { path: ['dependencyRepositories'], message: 'A repository is either executable or dependency-only, never both' };
 
-// v2 (Jira ticket 01, spec §1): Ticket sources, separate from executable destinations. IDs are numeric strings; the Jira origin is
+// Ticket sources, separate from executable destinations. IDs are numeric strings; the Jira origin is
 // HTTPS and nothing but an origin; the token is a credentials/ file read on the host only (never here).
 const numericId = z.string().regex(/^[1-9][0-9]{0,17}$/);
 const jiraOrigin = text.refine(value => {
@@ -178,7 +146,25 @@ const jiraOrigin = text.refine(value => {
     return false;
   }
 }, 'Jira url must be an https origin (no path, query, fragment or credentials)');
-const githubSource = z.strictObject({ tracker: z.literal('github'), repository: repository.shape.repository, discover: z.boolean() });
+const unique = (values: string[]) => new Set(values).size === values.length;
+/**
+ * The `triage` block of a Ticket source: present, it asks for Triage there (`triage: {}` uses the default names of
+ * docs/agents/triage-labels.md). The ready-for-agent role is never named here: it is always the admission label of the destination.
+ */
+const triageLabels = (label: typeof text) =>
+  z.strictObject({
+    needsTriage: label.default('needs-triage'),
+    needsInfo: label.default('needs-info'),
+    readyForHuman: label.default('ready-for-human'),
+    wontfix: label.default('wontfix'),
+  });
+const githubSource = z.strictObject({
+  tracker: z.literal('github'),
+  repository: repository.shape.repository,
+  discover: z.boolean(),
+  triage: triageLabels(text).optional(),
+});
+const jiraLabel = text.regex(/^\S+$/);
 const jiraSource = z.strictObject({
   tracker: z.literal('jira'),
   discover: z.boolean(),
@@ -187,7 +173,8 @@ const jiraSource = z.strictObject({
   email: text.regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/),
   tokenFile: credentialFile,
   projectId: numericId,
-  label: text.regex(/^\S+$/),
+  label: jiraLabel,
+  triage: triageLabels(jiraLabel).optional(),
   routes: z
     .array(z.strictObject({ componentId: numericId, repository: repository.shape.repository }))
     .min(1)
@@ -199,13 +186,8 @@ const jiraSource = z.strictObject({
     .default([])
     .refine(values => new Set(values.map(value => value.id)).size === values.length, 'Each link type ID is indicated once'),
 });
-const schemaV1 = z.strictObject({ schemaVersion: z.literal(1), ...common }).refine(exclusive, exclusiveIssue);
-const schemaV2 = z
-  .strictObject({ schemaVersion: z.literal(2), ...common, ticketSources: z.array(z.discriminatedUnion('tracker', [githubSource, jiraSource])) })
-  .refine(exclusive, exclusiveIssue)
-  .superRefine(sourceIssues);
-/** Schema 2 and 3: what the Ticket sources must hold together (destinations, one source per origin, one account and catalogue per site). */
-function sourceIssues(value: { repositories: { repository: string }[]; ticketSources: SourceV2[] }, context: z.RefinementCtx) {
+/** What the Ticket sources must hold together (destinations, one source per origin, one account and catalogue per site). */
+function sourceIssues(value: { repositories: { repository: string }[]; ticketSources: TicketSourceConfiguration[] }, context: z.RefinementCtx) {
   const executable = new Set(value.repositories.map(item => item.repository.toLowerCase()));
   const destination = (name: string, path: (string | number)[]) => {
     if (!executable.has(name.toLowerCase()))
@@ -241,9 +223,8 @@ function sourceIssues(value: { repositories: { repository: string }[]; ticketSou
     linkTypesOf.set(source.siteId, indications);
   });
 }
-type SourceV2 = z.infer<typeof githubSource> | z.infer<typeof jiraSource>;
-/** Schema 3: the Ticket sources of a repository are all of one tracker, whatever their `discover`; both sides of a clash are reported. */
-function oneTrackerIssues(value: { ticketSources: SourceV2[] }, context: z.RefinementCtx) {
+/** The Ticket sources of a repository are all of one tracker, whatever their `discover`; both sides of a clash are reported. */
+function oneTrackerIssues(value: { ticketSources: TicketSourceConfiguration[] }, context: z.RefinementCtx) {
   const message = 'A repository takes Tickets from one tracker: GitHub or Jira, never both';
   value.ticketSources.forEach((source, index) => {
     if (source.tracker !== 'github') return;
@@ -258,22 +239,7 @@ function oneTrackerIssues(value: { ticketSources: SourceV2[] }, context: z.Refin
   });
 }
 
-// v3: Triage. Everything below exists only in a schema 3 config.yaml; schemas 1 and 2 keep refusing these sections.
-const unique = (values: string[]) => new Set(values).size === values.length;
 const byId = (values: { id: string }[]) => unique(values.map(value => value.id));
-/**
- * The `triage` block of a Ticket source: present, it asks for Triage there (`triage: {}` uses the default names of
- * docs/agents/triage-labels.md). The ready-for-agent role is never named here: it is always the admission label of the destination.
- */
-const triageLabels = (label: typeof text) =>
-  z.strictObject({
-    needsTriage: label.default('needs-triage'),
-    needsInfo: label.default('needs-info'),
-    readyForHuman: label.default('ready-for-human'),
-    wontfix: label.default('wontfix'),
-  });
-const githubSourceV3 = githubSource.extend({ triage: triageLabels(text).optional() });
-const jiraSourceV3 = jiraSource.extend({ triage: triageLabels(jiraSource.shape.label).optional() });
 /** The `triager` role: configured like the others, with the reasoning level made explicit (default: the maximum; there is no `off`). */
 const triagerModel = model.extend({ thinkingLevel: z.enum(workerThinkingLevels).default(defaultWorkerThinkingLevel) });
 const identifier = text.regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
@@ -305,12 +271,33 @@ const triager = z.strictObject({
   /** The active MCP Profiles, for every Triage of the installation. */
   mcpProfiles: z.array(identifier).default([]).refine(unique, 'Each MCP Profile is activated once'),
 });
-const schemaV3 = z
+const schema = z
   .strictObject({
-    schemaVersion: z.literal(3),
-    ...common,
-    models: z.strictObject({ ...common.models.shape, triager: triagerModel }),
-    ticketSources: z.array(z.discriminatedUnion('tracker', [githubSourceV3, jiraSourceV3])),
+    schemaVersion: z.literal(configurationSchemaVersion),
+    // Login, or {login, id}: the pinned immutable GitHub user id (comments then match by id only; spec §11.3 authorized operator).
+    operators: z
+      .array(z.union([login, z.strictObject({ login, id: positive })]))
+      .refine(values => new Set(values.map(value => (typeof value === 'string' ? value : value.login).toLowerCase())).size === values.length)
+      .refine(values => {
+        const ids = values.flatMap(value => (typeof value === 'string' ? [] : [value.id]));
+        return new Set(ids).size === ids.length;
+      }),
+    models: z.strictObject({ builder: model, standards: model, spec: model, triager: triagerModel }),
+    githubApp: z.strictObject({
+      appId: positive,
+      privateKeyFile: credentialFile,
+    }),
+    sandbox: z.unknown(),
+    repositories: z.array(repository).refine(values => new Set(values.map(value => value.repository.toLowerCase())).size === values.length),
+    dependencyRepositories: z
+      .array(dependencyRepository)
+      .default([])
+      .refine(values => new Set(values.map(value => value.repository.toLowerCase())).size === values.length),
+    concurrency: positive.default(1),
+    pollingSeconds: positive.default(60),
+    retentionDays: positive.default(30),
+  dashboard: dashboardSchema,
+ticketSources: z.array(z.discriminatedUnion('tracker', [githubSource, jiraSource])),
     mcpServers: z.array(mcpServer).default([]).refine(byId, 'Each MCP server id is registered once'),
     mcpProfiles: z.array(mcpProfile).default([]).refine(byId, 'Each MCP Profile id is registered once'),
     triager: triager.prefault({}),
@@ -340,41 +327,23 @@ const schemaV3 = z
         context.addIssue({ code: 'custom', path: ['triager', 'mcpProfiles', index], message: 'Only a registered MCP Profile is activated' });
     });
   });
-type Schema = z.infer<typeof schemaV1> | z.infer<typeof schemaV2> | z.infer<typeof schemaV3>;
-/** The effective configuration's Ticket sources (v1: every executable repository is a GitHub source with discovery on). */
-export type TicketSourceConfiguration = z.infer<typeof githubSourceV3> | z.infer<typeof jiraSourceV3>;
-/** The effective `triager` block (the release defaults under a schema 1 or 2 config.yaml, where nothing uses them). */
+export type TicketSourceConfiguration = z.infer<typeof githubSource> | z.infer<typeof jiraSource>;
 export type TriagerConfiguration = z.infer<typeof triager>;
 export type McpServerConfiguration = z.infer<typeof mcpServer>;
 export type McpProfileConfiguration = z.infer<typeof mcpProfile>;
-type Models = z.infer<typeof common.models> & { triager?: z.infer<typeof triagerModel> };
-/** What only schema 3 configures, as schemas 1 and 2 leave it: no `triage` block, no `triager` role, no MCP, the default limits. */
-function triageSections(input: Schema): {
-  models: Models;
-  ticketSources: TicketSourceConfiguration[];
-  triager: TriagerConfiguration;
-  mcpServers: McpServerConfiguration[];
-  mcpProfiles: McpProfileConfiguration[];
-} {
-  if (input.schemaVersion === 3) return input;
-  const ticketSources =
-    input.schemaVersion === 2
-      ? input.ticketSources
-      : input.repositories.map(item => ({ tracker: 'github' as const, repository: item.repository, discover: true }));
-  return { models: input.models, ticketSources, triager: triager.parse({}), mcpServers: [], mcpProfiles: [] };
-}
-/** One shape for every version: `ticketSources` is derived for v1 and the Triage sections for v1 and v2, so composition never branches on the YAML version. */
-function normalized(input: Schema) {
-  const { models, ticketSources, triager, mcpServers, mcpProfiles } = triageSections(input);
-  return { ...input, models, ticketSources, triager, mcpServers, mcpProfiles };
-}
-const schemas = { 2: schemaV2, 3: schemaV3 };
-/** The YAML version selects ONE schema (an unknown one is read as schema 1, which refuses it); issues of the others are never reported. */
-const schemaOf = (version: unknown) => (version === 2 || version === 3 ? schemas[version] : schemaV1);
 
 /** A top-level field of the parsed YAML, before any schema (undefined when the document is not an object or lacks it). */
 const fieldOf = (input: unknown, key: string): unknown =>
   input && typeof input === 'object' && key in input ? (input as Record<string, unknown>)[key] : undefined;
+
+/** Why a document is refused. Schemas 1 and 2 no longer exist: any version but the one read is refused as such, and nothing else of it is reported. */
+function configurationErrors(input: unknown, error: z.ZodError) {
+  if (fieldOf(input, 'schemaVersion') !== configurationSchemaVersion) return [{ code: 'CONFIGURATION_SCHEMA_VERSION_NOT_3', path: 'schemaVersion' }];
+  return error.issues.map(issue => ({
+    code: issue.code === 'too_big' && issue.path.includes('builderBudget') ? 'BUILDER_BUDGET_ABOVE_MAXIMUM' : 'CONFIGURATION_INVALID',
+    path: issue.path.join('.'),
+  }));
+}
 
 /** `guestAssets`: the pin of a verified release (trusted composition data), never read from the YAML. */
 /** `triageHost`: what the Host lacks to triage; the real PATH and user systemd by default, a double in tests. */
@@ -413,8 +382,7 @@ export async function readConfiguration(
       versions: sandbox.versions,
     };
   }
-  const version = fieldOf(input, 'schemaVersion');
-  const parsed = schemaOf(version).safeParse(input);
+  const parsed = schema.safeParse(input);
   // V2-30: the sandbox adapter compares the installation's Builder concurrency with its own capacity (unknown when the rest is invalid).
   const sandbox = await sandboxOf().validate(fieldOf(input, 'sandbox'), parsed.success ? { concurrency: parsed.data.concurrency } : {});
   const validatedSandbox = sandbox.configuration;
@@ -424,19 +392,11 @@ export async function readConfiguration(
       versions: sandbox.versions,
       configuration: {
         valid: false as const,
-        errors: [
-          ...(!parsed.success
-            ? parsed.error.issues.map(issue => ({
-                code: issue.code === 'too_big' && issue.path.includes('builderBudget') ? 'BUILDER_BUDGET_ABOVE_MAXIMUM' : 'CONFIGURATION_INVALID',
-                path: issue.path.join('.'),
-              }))
-            : []),
-          ...(!validatedSandbox.valid ? validatedSandbox.errors : []),
-        ],
+        errors: [...(parsed.success ? [] : configurationErrors(input, parsed.error)), ...(!validatedSandbox.valid ? validatedSandbox.errors : [])],
       },
     };
   }
-  const effective = normalized(parsed.data);
+  const effective = parsed.data;
   // A `triage` block only turns on where the Host can run the Investigation Environment; the diagnostic says what is missing.
   const triage = await triageAvailability(effective.ticketSources.filter(source => source.triage).length, triageHost ?? createInvestigationHostProbe());
   return {

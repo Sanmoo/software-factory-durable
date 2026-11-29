@@ -140,7 +140,7 @@ function unreadView(ticket: TicketRef, facts: Unread, latest: TriageRequest | un
 
 export function createTriageDiscovery(deps: { session: Session; access: AccessDependencies }) {
   const { session, access } = deps;
-  const configured = (access.sources ?? []).filter(source => source.triage !== undefined);
+  const configured = access.sources.filter(source => source.triage !== undefined);
   const views = new Map<string, TriageSourcePollView>(
     configured.map(source => [
       triageSourceKey(refOf(source)),

@@ -36,6 +36,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
       tracker: github.tracker,
       repository: github.repository,
       repositories: [{ ...scope, ...limits }],
+      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
       operators: ['operator-one'],
       factoryApp: async () => app,
     },

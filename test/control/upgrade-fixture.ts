@@ -127,7 +127,13 @@ export async function storageWithPendingQuestion(storagePath: string, options: {
     storagePath,
     runtimeInventory: 'empty',
     execution: ports(cessation),
-    access: { tracker: github.tracker, repository: github.repository, repositories: [scope], operators: ['operator-one'] },
+    access: {
+      tracker: github.tracker,
+      repository: github.repository,
+      repositories: [scope],
+      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+      operators: ['operator-one'],
+    },
     polling: { intervalSeconds: 60, clock: time.clock },
   });
   const stop = new AbortController();
@@ -298,7 +304,13 @@ export async function storageStoppedWithLiveActivity(storagePath: string) {
     storagePath,
     runtimeInventory: 'empty',
     execution: ports(false, true),
-    access: { tracker: github.tracker, repository: github.repository, repositories: [scope], operators: ['operator-one'] },
+    access: {
+      tracker: github.tracker,
+      repository: github.repository,
+      repositories: [scope],
+      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+      operators: ['operator-one'],
+    },
     polling: { intervalSeconds: 60, clock: time.clock },
   });
   const stop = new AbortController();
@@ -326,7 +338,13 @@ export async function reconcilingRun(storagePath: string) {
     storagePath,
     runtimeInventory: 'empty',
     execution: ports(true),
-    access: { tracker: github.tracker, repository: github.repository, repositories: [scope], operators: ['operator-one'] },
+    access: {
+      tracker: github.tracker,
+      repository: github.repository,
+      repositories: [scope],
+      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+      operators: ['operator-one'],
+    },
     polling: { intervalSeconds: 60, clock: time.clock },
   });
   const stop = new AbortController();

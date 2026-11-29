@@ -97,6 +97,7 @@ test('AC1/AC2/AC6 composition: real adapters discover absence, the Builder publi
       tracker: createIssueTracker({ github, scopes: [worldScope], dependencyScopes: [] }),
       repository: createCodeRepository({ github }),
       repositories: [worldScope],
+      sources: [{ tracker: 'github', repository: worldScope.repository, discover: true }],
       operators: ['operator-one'],
       factoryApp: () => github.appIdentity(worldScope),
     },

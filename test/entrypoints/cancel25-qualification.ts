@@ -421,7 +421,13 @@ async function controlFor(phase: 'run' | 'new', events: { call: string; [key: st
     // Recipe decision: root/environments holds only earlier qualification resources and, for `new`, this storage's own environment whose boot
     // ceased (checked by the phase guard); none runs for this storage.
     runtimeInventory: 'empty',
-    access: { tracker, repository: codeRepository, repositories: [repository], dependencyRepositories: [] },
+    access: {
+      tracker,
+      repository: codeRepository,
+      repositories: [repository],
+      sources: [{ tracker: 'github', repository: repository.repository, discover: true }],
+      dependencyRepositories: [],
+    },
     polling: { intervalSeconds: pollingSeconds },
     execution,
   });

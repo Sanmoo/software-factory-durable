@@ -133,6 +133,7 @@ test('AC1-AC7 composed: after ticket 14 links the own draft PR, the owner loop e
       tracker: createIssueTracker({ github, scopes: [worldScope], dependencyScopes: [] }),
       repository: createCodeRepository({ github }),
       repositories: [worldScope],
+      sources: [{ tracker: 'github', repository: worldScope.repository, discover: true }],
       operators: ['operator-one'],
       factoryApp: () => github.appIdentity(worldScope),
     },

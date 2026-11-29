@@ -644,6 +644,7 @@ async function child(step: Step) {
     access: {
       tracker: guardedTracker,
       repositories: [repository],
+      sources: [{ tracker: 'github', repository: repository.repository, discover: true }],
       dependencyRepositories: [],
       operators: preflight.operators,
       factoryApp: () => github.appIdentity(repository),

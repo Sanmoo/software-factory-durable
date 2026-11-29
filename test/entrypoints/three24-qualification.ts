@@ -659,7 +659,13 @@ async function runControl(save: (name: string, data: unknown) => Promise<void>) 
   const control = await openControl({
     storagePath: `${observations}/control.sqlite`,
     runtimeInventory: 'empty',
-    access: { tracker, repository: codeRepository, repositories: [repository], dependencyRepositories: [] },
+    access: {
+      tracker,
+      repository: codeRepository,
+      repositories: [repository],
+      sources: [{ tracker: 'github', repository: repository.repository, discover: true }],
+      dependencyRepositories: [],
+    },
     polling: { intervalSeconds: pollingSeconds },
     execution: ports,
   });

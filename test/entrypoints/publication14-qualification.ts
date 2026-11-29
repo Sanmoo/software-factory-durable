@@ -504,6 +504,7 @@ export async function runPhase(phase: Phase) {
             },
           },
           repositories: [repository],
+          sources: [{ tracker: 'github', repository: repository.repository, discover: true }],
           dependencyRepositories: [],
           factoryApp: () => github.appIdentity(repository),
         },

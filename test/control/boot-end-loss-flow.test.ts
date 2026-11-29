@@ -52,6 +52,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: { t
           readLostMarkers: async () => ({ state: 'complete' as const, observedAt: '2026-11-21T10:00:01.000Z', markers: [] }),
         },
         repositories: [{ ...scope, ...(options.timeoutSeconds ? { timeoutSeconds: options.timeoutSeconds } : {}) }],
+        sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
         operators: ['operator-one'],
         factoryApp: async () => app,
       },

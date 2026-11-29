@@ -555,7 +555,13 @@ export async function runPhase(phase: Phase) {
       const control = await openControl({
         storagePath: `${observations}/control.sqlite`,
         runtimeInventory: 'empty',
-        access: { tracker, repository: codeRepository, repositories: [repository], dependencyRepositories: [] },
+        access: {
+          tracker,
+          repository: codeRepository,
+          repositories: [repository],
+          sources: [{ tracker: 'github', repository: repository.repository, discover: true }],
+          dependencyRepositories: [],
+        },
         polling: { intervalSeconds: 30 },
         execution: ports,
       });

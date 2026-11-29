@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readConfiguration } from '../../src/entrypoints/configuration.js';
 
-// Jira ticket 01 (spec §1): YAML v1 keeps its meaning; `ticketSources` separates Ticket sources from executable destinations.
+// `ticketSources` separates Ticket sources from executable destinations.
 const common = `operators: [operator-one]
 models:
   builder: {provider: example, model: builder-model}
@@ -19,7 +19,6 @@ repositories:
 dependencyRepositories:
   - {repository: equipe/shared-docs, installationId: 456}
 `;
-const v1 = `schemaVersion: 1\n${common}`;
 const jira = `  - tracker: jira
     discover: true
     siteId: site-A
@@ -52,29 +51,6 @@ async function read(yaml: string) {
     await rm(root, { recursive: true, force: true });
   }
 }
-
-test('YAML v1 keeps every executable repository as a GitHub Ticket source with its own label', async () => {
-  const configuration = await read(v1);
-  assert.equal(configuration.valid, true);
-  if (!configuration.valid) return;
-  assert.equal(configuration.effective.schemaVersion, 1);
-  assert.deepEqual(
-    configuration.effective.repositories.map(item => [item.repository, item.label]),
-    [
-      ['equipe/checkout-web', 'ready-for-agent'],
-      ['equipe/payments-api', 'implement-me'],
-    ],
-  );
-  assert.deepEqual(configuration.effective.ticketSources, [
-    { tracker: 'github', repository: 'equipe/checkout-web', discover: true },
-    { tracker: 'github', repository: 'equipe/payments-api', discover: true },
-  ]);
-});
-
-test('YAML v1 refuses a ticketSources section (only v2 separates sources)', async () => {
-  const configuration = await read(`${v1}ticketSources: []\n`);
-  assert.equal(configuration.valid, false);
-});
 
 test('sources and destinations are independent', async () => {
   const configuration = await read(v3);

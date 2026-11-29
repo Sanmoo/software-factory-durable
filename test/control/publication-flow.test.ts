@@ -25,7 +25,14 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
       storagePath,
       runtimeInventory: 'empty',
       execution: execution.ports,
-      access: { tracker: github.tracker, repository: github.repository, repositories: [scope], operators: ['operator-one'], factoryApp: async () => app },
+      access: {
+        tracker: github.tracker,
+        repository: github.repository,
+        repositories: [scope],
+        sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+        operators: ['operator-one'],
+        factoryApp: async () => app,
+      },
       polling: { intervalSeconds: 60, clock: time.clock },
     });
     const stop = new AbortController();

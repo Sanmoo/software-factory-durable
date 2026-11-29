@@ -181,7 +181,7 @@ export function createPoller(deps: {
       candidates: null,
     },
   }));
-  const sources: SourceState[] = (deps.access.sources ?? []).flatMap(source =>
+  const sources: SourceState[] = deps.access.sources.flatMap(source =>
     source.tracker === 'jira'
       ? [
           {
@@ -231,10 +231,9 @@ export function createPoller(deps: {
   const transient = new Set(['POLLING_QUERY_FAILED', 'GITHUB_TRANSPORT_UNAVAILABLE', 'GITHUB_QUERY_FAILED', 'GITHUB_READ_FAILED']);
   type Pending = { ref: GitHubTicketRef; configured: ConfiguredRepository; ticket: GitHubTicketRef; observedAt: string; label: { id: number; name: string } };
   type Outcome = { view: CandidateView; waitSeconds?: number; failed?: boolean };
-  // v1 (no sources): every executable repository discovers. v2: only a GitHub source with `discover: true` admits new Tickets; the round
+  // Only a GitHub source with `discover: true` admits new Tickets; the round
   // still lists and re-evaluates the repository, so Works already admitted keep being tracked.
   const discovers = (configured: ConfiguredRepository) =>
-    !deps.access.sources ||
     deps.access.sources.some(
       source => source.tracker === 'github' && source.discover && source.repository.toLowerCase() === configured.repository.toLowerCase(),
     );

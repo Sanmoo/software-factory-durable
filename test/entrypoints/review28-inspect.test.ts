@@ -20,7 +20,12 @@ async function storage(t: { after(fn: () => Promise<void>): void }) {
   const control = await openControl({
     storagePath: path,
     runtimeInventory: 'empty',
-    access: { tracker: github.tracker, repository: github.repository, repositories: [scope] },
+    access: {
+      tracker: github.tracker,
+      repository: github.repository,
+      repositories: [scope],
+      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+    },
     polling: { intervalSeconds: 60, clock: time.clock },
   });
   const stop = new AbortController();

@@ -32,7 +32,12 @@ async function world(t: { after(fn: () => Promise<void>): void }, remote: Partia
   await initializeSlots(session);
   const github = githubDoubles({ issues: [remoteIssue(3)], pulls: {}, pullRequests: { 7: observedPull() }, ...remote });
   let now = 0;
-  const access = { tracker: github.tracker, repository: github.repository, repositories: [scope] };
+  const access = {
+    tracker: github.tracker,
+    repository: github.repository,
+    repositories: [scope],
+    sources: [{ tracker: 'github' as const, repository: scope.repository, discover: true }],
+  };
   const clock = { monotonic: () => now };
   const tracker = createChecksTracker({ session, access, readWorks: () => readWorks(session), busy: () => false, clock, minIntervalMs: 60000 });
   let installation: 'settled' | 'reconciliation-required' = 'settled';
@@ -202,6 +207,7 @@ test('V-12: an intent committed before a crash is discovered from the flag after
     access: {
       tracker: h.github.tracker,
       repositories: [scope],
+      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
       repository: {
         ...h.github.repository,
         setDraft: async (...args) => {
@@ -480,11 +486,21 @@ test('review LOW: aborted after the intent and before sending: discovered as nev
     installation: () => 'settled',
     clock: { monotonic: () => 1e9 },
     dependencies: dependencies(h.session),
-    access: { tracker: h.github.tracker, repositories: [scope], repository: h.github.repository },
+    access: {
+      tracker: h.github.tracker,
+      repositories: [scope],
+      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+      repository: h.github.repository,
+    },
   });
   const tracker = createChecksTracker({
     session: h.session,
-    access: { tracker: h.github.tracker, repository: h.github.repository, repositories: [scope] },
+    access: {
+      tracker: h.github.tracker,
+      repository: h.github.repository,
+      repositories: [scope],
+      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+    },
     readWorks: () => readWorks(h.session),
     busy: () => false,
   });

@@ -163,9 +163,9 @@ export async function composeRuntimeInventory(input: {
 /** Host access of one configured Jira site, given to its transport only: the credential is read lazily from the installation root. */
 export type JiraSiteAccess = JiraHostSite;
 /**
- * Owner access: GitHub as before and, only when the v2 configuration names Jira sources, the Jira adapter beside it (selected by the
+ * Owner access: GitHub and, only when the configuration names Jira sources, the Jira adapter beside it (selected by the
  * Ticket's persisted origin, never by its destination). `repositories` stay the executable destinations; `sources` the Ticket sources.
- * On YAML v1 no Jira client is created and no Jira credential is opened. Jira ticket 10: a Jira source's `discover` is composed as configured;
+ * Without Jira sources no Jira client is created and no Jira credential is opened. Jira ticket 10: a Jira source's `discover` is composed as configured;
  * `discover: false` stops only NEW admissions of that source (the adapter stays composed, so existing Works keep their origin).
  */
 export function composeProductionAccess(input: {
@@ -175,9 +175,9 @@ export function composeProductionAccess(input: {
     repositories: ConfiguredRepository[];
     dependencyRepositories: readonly { repository: string; installationId: number }[];
     operators: (string | { login: string; id?: number })[];
-    ticketSources?: readonly TicketSourceConfiguration[];
-    /** Whether Triage is on in this installation (absent = off: schemas 1 and 2, and callers predating Triage). */
-    triage?: TriageAvailability;
+    ticketSources: readonly TicketSourceConfiguration[];
+    /** Whether Triage is on in this installation. */
+    triage: TriageAvailability;
   };
   /**
    * Production: the host HTTPS REST v3 transport of each Jira site (ticket 03). Tests substitute the whole transport, or only its raw
@@ -191,13 +191,11 @@ export function composeProductionAccess(input: {
     installationId: entry.installationId,
     workflows: false,
   }));
-  const configured =
-    effective.ticketSources ?? effective.repositories.map(item => ({ tracker: 'github' as const, repository: item.repository, discover: true }));
+  const configured = effective.ticketSources;
   // The `triage` block of a source, on only where `triageSources` says so. A block the Host cannot serve stays on the
   // source as not available: its requests are kept and `needs-triage` still suspends admission, but nothing is created or investigated.
-  const triageOn = new Set<unknown>(triageSources({ triage: input.effective.triage ?? { status: 'off' }, ticketSources: configured }));
-  const triageOf = (source: (typeof configured)[number]) =>
-    'triage' in source && source.triage ? { triage: { ...source.triage, available: triageOn.has(source) } } : {};
+  const triageOn = new Set<unknown>(triageSources({ triage: effective.triage, ticketSources: configured }));
+  const triageOf = (source: (typeof configured)[number]) => (source.triage ? { triage: { ...source.triage, available: triageOn.has(source) } } : {});
   const sources: TicketSource[] = configured.map(source =>
     source.tracker === 'github'
       ? { tracker: 'github', repository: source.repository, discover: source.discover, ...triageOf(source) }
@@ -221,7 +219,7 @@ export function composeProductionAccess(input: {
     ? createJiraTracker({
         // Each source lists by its entry label and, with a `triage` block, by its needs-triage label too.
         scopes: jiraSources.flatMap(source =>
-          [source.label, ...('triage' in source && source.triage ? [source.triage.needsTriage] : [])].map(label => ({
+          [source.label, ...(source.triage ? [source.triage.needsTriage] : [])].map(label => ({
             tracker: 'jira' as const,
             siteId: source.siteId,
             url: source.url,
@@ -544,14 +542,14 @@ export async function composeProductionTriage(input: {
     triager: TriagerConfiguration;
     mcpServers: readonly McpServerConfiguration[];
     mcpProfiles: readonly McpProfileConfiguration[];
-    models: { triager?: { provider: string; model: string; thinkingLevel?: WorkerThinkingLevel | undefined } | undefined };
+    models: { triager: { provider: string; model: string; thinkingLevel?: WorkerThinkingLevel | undefined } };
     repositories: readonly GitHubScope[];
   };
   github: GitHubAccess;
 }): Promise<{ status: 'off' } | { status: 'composed'; ports: TriagePorts } | { status: 'refused'; code: 'WORKER_PROFILE_UNSUPPORTED'; roles: ['triager'] }> {
   const { effective, root } = input;
   const model = effective.models.triager;
-  if (effective.triage.status !== 'on' || !model) return { status: 'off' };
+  if (effective.triage.status !== 'on') return { status: 'off' };
   if (model.provider !== productionProfile.model.providerId || model.model !== productionProfile.model.modelId)
     return { status: 'refused', code: 'WORKER_PROFILE_UNSUPPORTED', roles: ['triager'] };
   const triager = createTriager({

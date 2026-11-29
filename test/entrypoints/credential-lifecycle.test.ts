@@ -99,7 +99,12 @@ test(
     const control = await openControl({
       storagePath,
       runtimeInventory: 'empty',
-      access: { tracker: tracker.tracker, repository: tracker.repository, repositories: [scope] },
+      access: {
+        tracker: tracker.tracker,
+        repository: tracker.repository,
+        repositories: [scope],
+        sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+      },
       polling: { intervalSeconds: 60, clock: time.clock },
       execution: {
         configuration: {},

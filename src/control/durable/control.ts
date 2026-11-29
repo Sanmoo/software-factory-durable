@@ -320,7 +320,7 @@ function triagePublications(
   stopped: () => boolean,
 ): Pick<TriagePublications, 'pass'> & Partial<TriagePublications> {
   // Without a `triage` block in some source no request is live (the sweep abandons them), so the pass has nothing to read.
-  if (!access || !polling || !access.sources?.some(source => source.triage)) return { pass: async () => {} };
+  if (!access || !polling || !access.sources.some(source => source.triage)) return { pass: async () => {} };
   const paused = async () => (await readInstallation(session)).paused;
   return createTriagePublications({ session, stopped, paused, publishers: { github: githubTriagePublisher(access), jira: jiraTriagePublisher(access) } });
 }
@@ -328,11 +328,11 @@ function triagePublications(
 const pollingJira = (options: { access?: AccessDependencies | undefined; polling?: PollingOptions | undefined }) =>
   options.polling ? options.access?.trackers?.jira : undefined;
 
-/** Jira ticket 10: each configured Jira source, through its own adapter (a read of the account's project permissions; never on YAML v1). */
+/** Jira ticket 10: each configured Jira source, through its own adapter (a read of the account's project permissions). */
 async function jiraAccessResults(access: AccessDependencies) {
   const jiraResults = [];
   const jira = access.trackers?.jira;
-  for (const source of access.sources ?? [])
+  for (const source of access.sources)
     if (source.tracker === 'jira' && jira)
       jiraResults.push(await jira.checkAccess({ tracker: 'jira', siteId: source.siteId, url: source.url, projectId: source.projectId, label: source.label }));
   return jiraResults;

@@ -19,7 +19,12 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
     const control = await openControl({
       storagePath,
       runtimeInventory: 'empty',
-      access: { tracker: github.tracker, repository: github.repository, repositories: [scope] },
+      access: {
+        tracker: github.tracker,
+        repository: github.repository,
+        repositories: [scope],
+        sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+      },
       polling: { intervalSeconds: 60, clock: time.clock },
     });
     const stop = new AbortController();
@@ -237,7 +242,13 @@ test('AC6: access preflight covers dependency-only repositories separately from 
   const control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
     runtimeInventory: 'empty',
-    access: { tracker, repository, repositories: [scope], dependencyRepositories: [{ repository: 'other/lib', installationId: 6, workflows: false }] },
+    access: {
+      tracker,
+      repository,
+      repositories: [scope],
+      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+      dependencyRepositories: [{ repository: 'other/lib', installationId: 6, workflows: false }],
+    },
   });
   const view = (await control.inspect({ kind: 'access' })) as AccessView;
   assert.equal(view.kind, 'access');

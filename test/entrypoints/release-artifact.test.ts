@@ -72,6 +72,7 @@ test('build: one exclusive archive with checksum and manifest pinning Node/SDKs/
   );
   assert.ok(metadata.skillPacks.every((pack: { licenses: unknown[]; credits: string }) => pack.licenses.length > 0 && pack.credits));
   assert.equal(metadata.protocol.version, 1);
+  assert.deepEqual(metadata.formats.configuration, [3], 'the only config.yaml schema the release reads');
   assert.ok(metadata.guestProfile.apkPackages.includes('docker'));
   assert.equal(metadata.runtime.lockfileSha256, sha(await readFile('package-lock.json')));
   assert.ok(metadata.runtime.packages.length > 100);

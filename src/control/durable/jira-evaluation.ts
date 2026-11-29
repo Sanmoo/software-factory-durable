@@ -326,7 +326,7 @@ export async function evaluateJiraWork(input: {
 
 /** The operator's link type indications of a site (validated identical on every source of the site); none when no source names it. */
 export function jiraLinkTypesOf(access: Pick<AccessDependencies, 'sources'>, siteId: string): readonly JiraLinkTypeIndication[] {
-  return access.sources?.find((source): source is JiraSource => source.tracker === 'jira' && source.siteId === siteId)?.linkTypes ?? [];
+  return access.sources.find((source): source is JiraSource => source.tracker === 'jira' && source.siteId === siteId)?.linkTypes ?? [];
 }
 
 /** Jira ticket 04: the ORIGIN source of a Jira Work (site + project recorded at admission) in the configuration in force; undefined when gone. */
@@ -334,7 +334,7 @@ export function jiraSourceOf(access: Pick<AccessDependencies, 'sources'>, work: 
   if (work.ticket.tracker !== 'jira' || work.authorization.source !== 'jira-rest') return undefined;
   const { siteId } = work.ticket,
     { projectId } = work.authorization.basis;
-  return access.sources?.find((source): source is JiraSource => source.tracker === 'jira' && source.siteId === siteId && source.projectId === projectId);
+  return access.sources.find((source): source is JiraSource => source.tracker === 'jira' && source.siteId === siteId && source.projectId === projectId);
 }
 const notComposed = (siteId: string): JiraUnavailable => ({
   kind: 'unavailable',

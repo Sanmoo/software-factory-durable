@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -267,4 +267,24 @@ test('v2 ticket 01: sandbox.adapter selects the installation adapter; Gondolin n
     false,
     'v2 ticket 06: the adapter is composed; an invalid profile is a configuration error only',
   );
+});
+
+test('the config.yaml written by `factory setup` is a valid schema 3 once its blanks are filled, with no Ticket source', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'factory-config-setup-'));
+  try {
+    assert.equal(spawnSync(process.execPath, [resolve('dist/src/entrypoints/cli.js'), 'setup', '--root', root, '--json']).status, 0);
+    const template = await readFile(join(root, 'config.yaml'), 'utf8');
+    const { report } = await diagnose(
+      template
+        .replace('operators: []', 'operators: [operator-one]')
+        .replaceAll('{ provider: null, model: null }', '{ provider: example, model: some-model }')
+        .replace('appId: null', 'appId: 123'),
+    );
+    assert.equal(report.configuration.valid, true, JSON.stringify(report.configuration));
+    assert.equal(report.configuration.effective.schemaVersion, 3);
+    assert.deepEqual(report.configuration.effective.ticketSources, []);
+    assert.equal(report.configuration.effective.models.triager.model, 'some-model');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

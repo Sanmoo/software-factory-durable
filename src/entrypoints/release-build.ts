@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { protocolVersion } from '../protocol/index.js';
 import { controlStorageCompatibility, factorySkillPackIds } from '../contracts/index.js';
 import { createSandbox, prepareReleaseGondolinSdk, verifyGondolinSdk, gondolinSdkProfile } from '../sandbox/index.js';
-import { configurationSchemaVersions } from './configuration.js';
+import { configurationSchemaVersion } from './configuration.js';
 import {
   applicationRoot,
   inventoryTree,
@@ -622,7 +622,7 @@ export async function buildRelease(input: BuildInput) {
       },
       formats: {
         releaseManifest: 1,
-        configuration: [...configurationSchemaVersions],
+        configuration: [configurationSchemaVersion],
         sandboxConfiguration: 1,
         sandboxProfile: productionProfile.sandboxProfile,
         controlStorage: 'Pi Durable SqliteStorage on node:sqlite (FULL synchronous)',

@@ -168,7 +168,13 @@ export async function ownerRun(input: {
   const control = await openControl({
     storagePath: input.storagePath,
     runtimeInventory: { kind: 'listed', observedAt: new Date().toISOString(), environments: [], cache: [], unknown: [] },
-    access: { tracker: doubles.tracker as never, repository: doubles.codeRepository as never, repositories: [repository], dependencyRepositories: [] },
+    access: {
+      tracker: doubles.tracker as never,
+      repository: doubles.codeRepository as never,
+      repositories: [repository],
+      sources: [{ tracker: 'github', repository: repository.repository, discover: true }],
+      dependencyRepositories: [],
+    },
     polling: { intervalSeconds: 1 },
     execution: doubles.ports(detailPorts(input.recordsRoot), input.now),
   });

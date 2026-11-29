@@ -20,7 +20,12 @@ const control = await openControl({
   storagePath,
   runtimeInventory: 'empty',
   execution: doubles.ports,
-  access: { tracker: github.tracker, repository: github.repository, repositories: [{ ...scope, ...(mode === 'none' ? {} : { timeoutSeconds: 120 }) }] },
+  access: {
+    tracker: github.tracker,
+    repository: github.repository,
+    repositories: [{ ...scope, ...(mode === 'none' ? {} : { timeoutSeconds: 120 }) }],
+    sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+  },
   polling: { intervalSeconds: 60, clock: time.clock },
 });
 void control.run(new AbortController().signal);

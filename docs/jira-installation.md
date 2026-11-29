@@ -1,13 +1,13 @@
 # Jira Cloud como origem de Tickets
 
-Uma instalação com `config.yaml` **schemaVersion 2** pode receber Tickets de um projeto Jira Cloud ao
+Uma instalação pode receber Tickets de um projeto Jira Cloud ao
 lado do GitHub. O Card marcado vira um Trabalho num repositório GitHub já autorizado como destino; a
 conversa (perguntas, respostas, cancelamento) acontece no Card; o PR continua no GitHub e o Card recebe
 um *remote link* para ele e um aviso quando o merge é confirmado. A Factory **nunca** escreve status,
 responsável ou resolução no Jira.
 
-No YAML **schemaVersion 1** nada disso existe: nenhum cliente Jira é criado e nenhum arquivo de
-credencial Jira é aberto. Para manter só o GitHub, não é preciso mudar nada.
+Sem fonte Jira em `ticketSources` nada disso existe: nenhum cliente Jira é criado e nenhum arquivo de
+credencial Jira é aberto.
 
 ## 1. Preparar a conta e o token (no host)
 
@@ -31,11 +31,11 @@ reinício). Ele vai apenas no cabeçalho de autenticação para a origem configu
 prompts, no agente, em observações, Records, comentários, logs, `status` ou `doctor`. Valores com
 formato de token (`ATATT…`) dentro do `config.yaml` fazem a configuração inteira ser recusada.
 
-## 2. Configurar a fonte (`config.yaml` v2)
+## 2. Configurar a fonte (`config.yaml`)
 
 ```yaml
-schemaVersion: 2
-# ... operators, models, githubApp, sandbox como no v1 ...
+schemaVersion: 3
+# ... operators, models, githubApp, sandbox como na instalação local ...
 repositories:
   - {repository: equipe/payments-api, base: main, installationId: 456, workflows: false}
   - {repository: equipe/checkout-web, base: main, installationId: 456, workflows: false}
@@ -58,9 +58,9 @@ ticketSources:
       - {id: '10501', blocks: none}      # nunca bloqueia
 ```
 
-- No v2, um repositório só é origem GitHub se aparecer em `ticketSources` com `tracker: github`.
+- Um repositório só é origem GitHub se aparecer em `ticketSources` com `tracker: github`.
   Rotas só podem apontar para repositórios de `repositories` (nunca para `dependencyRepositories`).
-- No schema 3, um repositório recebe Tickets de um único tracker: um repositório que é fonte GitHub e
+- Um repositório recebe Tickets de um único tracker: um repositório que é fonte GitHub e
   também destino de rota Jira faz a configuração ser recusada, com o caminho das duas fontes, mesmo
   quando uma delas tem `discover: false`. GitHub e Jira convivem na mesma instalação em repositórios
   diferentes; vários projetos Jira podem rotear para o mesmo repositório, e um projeto para vários.

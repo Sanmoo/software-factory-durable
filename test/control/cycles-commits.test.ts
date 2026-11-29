@@ -46,7 +46,12 @@ async function harness(t: { after(fn: () => Promise<void> | void): void }, optio
         : { kind: 'unknown', observedAt: new Date().toISOString(), code: 'GITHUB_TRANSPORT_UNAVAILABLE', nextStep: 'synthetic', revocation: 'revoked' };
     },
   };
-  const access: AccessDependencies = { tracker: github.tracker, repository, repositories: [scope] };
+  const access: AccessDependencies = {
+    tracker: github.tracker,
+    repository,
+    repositories: [scope],
+    sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+  };
   const interrupts: string[] = [];
   const deliveryDesk = createDeliveryDesk({
     session,

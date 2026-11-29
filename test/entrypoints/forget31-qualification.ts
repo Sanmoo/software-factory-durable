@@ -266,6 +266,7 @@ export async function forgetOwnerRun(input: {
       tracker: trackerOf(doubles, input.ticket, input.label, input.steps.includes('new')) as never,
       repository: doubles.codeRepository as never,
       repositories: [repository],
+      sources: [{ tracker: 'github', repository: repository.repository, discover: true }],
       dependencyRepositories: [],
     },
     polling: { intervalSeconds: 1 },

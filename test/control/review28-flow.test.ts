@@ -324,7 +324,12 @@ async function harness(
     storagePath: join(dir, 'control.sqlite'),
     runtimeInventory: 'empty',
     execution: execution.ports,
-    access: { tracker: github.tracker, repository: github.repository, repositories: [{ ...scope, ...limits }] },
+    access: {
+      tracker: github.tracker,
+      repository: github.repository,
+      repositories: [{ ...scope, ...limits }],
+      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+    },
     polling: { intervalSeconds: 60, clock: time.clock },
   });
   const stop = new AbortController();

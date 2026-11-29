@@ -582,6 +582,7 @@ async function runControl(phase: ControlPhase, save: Save, operator: { login: st
     access: {
       tracker,
       repositories: [repository],
+      sources: [{ tracker: 'github', repository: repository.repository, discover: true }],
       dependencyRepositories: [],
       operators: [operator],
       factoryApp: () => github.appIdentity(repository),

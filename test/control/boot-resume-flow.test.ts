@@ -38,7 +38,14 @@ async function waiting(t: { after(fn: () => Promise<void>): void }, after: (gues
     storagePath: join(dir, 'control.sqlite'),
     runtimeInventory: 'empty',
     execution: { ...execution.ports, calendar: { now: () => Date.now() + calendar } },
-    access: { tracker: github.tracker, repository: github.repository, repositories: [scope], operators: ['operator-one'], factoryApp: async () => app },
+    access: {
+      tracker: github.tracker,
+      repository: github.repository,
+      repositories: [scope],
+      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+      operators: ['operator-one'],
+      factoryApp: async () => app,
+    },
     polling: { intervalSeconds: 60, clock: time.clock },
   });
   const stop = new AbortController();

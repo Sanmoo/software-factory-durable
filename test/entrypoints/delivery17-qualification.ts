@@ -323,6 +323,7 @@ async function owner(phase: 'deliver' | 'retry') {
         },
       },
       repositories: [repository],
+      sources: [{ tracker: 'github', repository: repository.repository, discover: true }],
       dependencyRepositories: [],
     },
     polling: { intervalSeconds: pollingSeconds },

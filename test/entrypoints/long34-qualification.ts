@@ -567,7 +567,13 @@ export async function runPhase(phase: Phase) {
         control = await openControl({
           storagePath: `${observations}/control.sqlite`,
           runtimeInventory: ownInventory(await inventoryRuntime(factoryRoot), preexisting, new Date().toISOString()),
-          access: { tracker, repository: codeRepository, repositories: [repository], dependencyRepositories: [] },
+          access: {
+            tracker,
+            repository: codeRepository,
+            repositories: [repository],
+            sources: [{ tracker: 'github', repository: repository.repository, discover: true }],
+            dependencyRepositories: [],
+          },
           polling: { intervalSeconds: 60 },
           // credentialRenewal ABSENT: the production policy (600 s before expiry). No timeout: the repository has none.
           execution: {
