@@ -36,7 +36,7 @@ export const storageDeclarations = {
 };
 export type StorageDeclaration = false | { format: number; migratesFrom: number[] };
 /**
- * A release tree `releases/<id>` with a valid manifest; `storage` false omits the ticket-33 declaration (a pre-33 release: format 1 only), by
+ * A release tree `releases/<id>` with a valid manifest; `storage` false omits the storage declaration (a release operating format 1 only), by
  * default this checkout's. `configurationSchema` null omits the configuration declaration; by default this checkout's.
  */
 export async function fakeRelease(

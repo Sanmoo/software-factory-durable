@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readConfiguration, triageSources } from '../../src/entrypoints/configuration.js';
@@ -47,8 +47,7 @@ async function read(yaml: string, triageHost: InvestigationHostProbe = capable) 
   const root = await mkdtemp(join(tmpdir(), 'factory-config-triage-'));
   try {
     await writeFile(join(root, 'config.yaml'), yaml);
-    const result = await readConfiguration(root, undefined, { triageHost });
-    return { ...result, bytes: await readFile(join(root, 'config.yaml'), 'utf8') };
+    return await readConfiguration(root, undefined, { triageHost });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

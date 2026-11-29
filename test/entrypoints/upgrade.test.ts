@@ -16,7 +16,7 @@ import {
   writeFormatThree,
   writeFormatTwo,
 } from '../control/upgrade-fixture.js';
-import { installation, storageDeclarations } from './upgrade-fixture.js';
+import { configuration, installation, storageDeclarations } from './upgrade-fixture.js';
 import { remainingMs, untilHolds } from '../runner/budget.js';
 
 // I-local (ticket 33): the real upgrade logic against an installation root with real manifests/launchers of synthetic release trees and a
@@ -356,6 +356,7 @@ test('rollback applies the same pre-checks as apply (pause, stop, environments, 
   await storageWithPendingQuestion(fixture.context.storagePath);
   await chmod(fixture.context.storagePath, 0o600);
   assert.equal((await upgrade(fixture.context, 'apply')).code, 'UPGRADE_COMPLETED');
+  assert.equal(await readFile(join(fixture.root, 'config.yaml'), 'utf8'), configuration, 'apply leaves config.yaml byte for byte');
   const control = await openControl({ storagePath: fixture.context.storagePath, runtimeInventory: 'unknown' });
   await control.accept({ request_id: 'unpause-y', operation: 'unpause', origin: 'local-cli' });
   const aborted = new AbortController();
@@ -371,6 +372,7 @@ test('rollback applies the same pre-checks as apply (pause, stop, environments, 
   await again.run(stopped.signal);
   assert.equal((await upgrade(fixture.context, 'rollback')).code, 'UPGRADE_ROLLED_BACK');
   assert.equal(sha(await readFile(join(fixture.root, 'factory'))), fixture.previous.manifest.launcher.sha256);
+  assert.equal(await readFile(join(fixture.root, 'config.yaml'), 'utf8'), configuration, 'rollback leaves config.yaml byte for byte');
   // No storage at all: the format a release would operate is unknown, so the rollback is refused.
   const fresh = await installation({ previousStorage: true });
   t.after(() => rm(fresh.root, { recursive: true, force: true }));

@@ -84,7 +84,7 @@ export type AccessView = {
   scope: 'authenticated';
   results: { tracker: AccessDiagnostic; repository: AccessDiagnostic }[];
   dependencyResults: AccessDiagnostic[];
-  /** Jira ticket 10: one diagnosis per configured Jira source (absent without Jira sources). */
+  /** One diagnosis per configured Jira source (absent without Jira sources). */
   jiraResults?: JiraAccessDiagnostic[];
 };
 /** Per-repository limits of the validated configuration (spec §11.2): defaults 3/3, timeout absent (no implicit cut). */
@@ -108,7 +108,7 @@ export type AccessDependencies = {
   operators?: (string | { login: string; id?: number })[];
   /** Ticket 14: resolves the Factory App's bot identity (lazy, safe read); null/absent = unknown, and then nothing is publishable. */
   factoryApp?: () => Promise<FactoryAppIdentity | null>;
-  /** Jira ticket 01: the configured Ticket sources. */
+  /** The configured Ticket sources. */
   sources: TicketSource[];
   /** Jira ticket 01: adapters of the other origins, selected by the Ticket's persisted `tracker` (`tracker` above stays the GitHub one). */
   trackers?: { jira?: JiraOriginTracker };

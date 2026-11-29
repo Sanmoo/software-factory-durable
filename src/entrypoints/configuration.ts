@@ -128,8 +128,7 @@ const dependencyRepository = z.strictObject({
  * compared by `upgrade rollback`.
  */
 export const configurationSchemaVersion = 3;
-type Common = { repositories: { repository: string }[]; dependencyRepositories: { repository: string }[] };
-const exclusive = (value: Common) =>
+const exclusive = (value: { repositories: { repository: string }[]; dependencyRepositories: { repository: string }[] }) =>
   !value.dependencyRepositories.some(dependency =>
     value.repositories.some(executable => executable.repository.toLowerCase() === dependency.repository.toLowerCase()),
   );
@@ -274,7 +273,7 @@ const triager = z.strictObject({
 const schema = z
   .strictObject({
     schemaVersion: z.literal(configurationSchemaVersion),
-    // Login, or {login, id}: the pinned immutable GitHub user id (comments then match by id only; spec §11.3 authorized operator).
+    // Login, or {login, id}: the pinned immutable GitHub user id (comments then match by id only).
     operators: z
       .array(z.union([login, z.strictObject({ login, id: positive })]))
       .refine(values => new Set(values.map(value => (typeof value === 'string' ? value : value.login).toLowerCase())).size === values.length)
@@ -296,8 +295,8 @@ const schema = z
     concurrency: positive.default(1),
     pollingSeconds: positive.default(60),
     retentionDays: positive.default(30),
-  dashboard: dashboardSchema,
-ticketSources: z.array(z.discriminatedUnion('tracker', [githubSource, jiraSource])),
+    dashboard: dashboardSchema,
+    ticketSources: z.array(z.discriminatedUnion('tracker', [githubSource, jiraSource])),
     mcpServers: z.array(mcpServer).default([]).refine(byId, 'Each MCP server id is registered once'),
     mcpProfiles: z.array(mcpProfile).default([]).refine(byId, 'Each MCP Profile id is registered once'),
     triager: triager.prefault({}),
@@ -336,7 +335,7 @@ export type McpProfileConfiguration = z.infer<typeof mcpProfile>;
 const fieldOf = (input: unknown, key: string): unknown =>
   input && typeof input === 'object' && key in input ? (input as Record<string, unknown>)[key] : undefined;
 
-/** Why a document is refused. Schemas 1 and 2 no longer exist: any version but the one read is refused as such, and nothing else of it is reported. */
+/** Why a document is refused: any schema version but the one read is refused as such, in place of the document's other schema issues. */
 function configurationErrors(input: unknown, error: z.ZodError) {
   if (fieldOf(input, 'schemaVersion') !== configurationSchemaVersion) return [{ code: 'CONFIGURATION_SCHEMA_VERSION_NOT_3', path: 'schemaVersion' }];
   return error.issues.map(issue => ({

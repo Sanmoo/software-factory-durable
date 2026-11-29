@@ -3,7 +3,7 @@ import { lstat, open } from 'node:fs/promises';
 import { join } from 'node:path';
 
 /**
- * Jira ticket 01: the Jira API token of a configured site, read on the host only when a Jira request needs it (never without a Jira source,
+ * The Jira API token of a configured site, read on the host only when a Jira request needs it (never without a Jira source,
  * never by the configuration check, never handed to Control, prompts or the agent). Same discipline as the GitHub App key: private
  * directories, no symlink followed, a private regular file of this user with one link and a bounded size.
  */

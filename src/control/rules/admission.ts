@@ -11,7 +11,7 @@ export type HoldCode =
   | 'PUBLICATION_UNKNOWN'
   | 'FOREIGN_PULL_REQUEST'
   | 'GLOBAL_PAUSE'
-  /** Jira ticket 01: the repository is not a GitHub Ticket source with discovery on (`ticketSources`); existing Works are unaffected. */
+  /** The repository is not a GitHub Ticket source with discovery on (`ticketSources`); existing Works are unaffected. */
   | 'SOURCE_DISCOVERY_DISABLED'
   /** `needs-triage` present in a source with a `triage` block suspends admission by the admission label. */
   | 'ADMISSION_SUSPENDED_BY_TRIAGE'

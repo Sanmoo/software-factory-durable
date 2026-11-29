@@ -147,7 +147,7 @@ atualização segue `factory upgrade` com a migração explícita que `factory u
 `migration.required`: os passos do formato atual até o da release, em ordem e separados por vírgula
 (`--migrate factory-storage-3-to-4` a partir do formato 3,
 `--migrate factory-storage-2-to-3,factory-storage-3-to-4` a partir do 2). O rollback é pré-checado
-contra dados **e** `config.yaml`: um `config.yaml` v2 não volta para release que só aceita v1.
+contra dados **e** `config.yaml`: o `config.yaml` não volta para release que não declara o schema dele.
 
 ## Limites da evidência
 
