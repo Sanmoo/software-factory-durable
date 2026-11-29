@@ -211,9 +211,9 @@ test(
       assert.ok(text.includes(shown), `${shown}\n${text}`);
     const paused = await (await fetch(`${base}/?refresh=off`)).text();
     assert.ok(!paused.includes('http-equiv="refresh"') && paused.includes('atualizar agora'));
-    const history = await (await fetch(`${base}/works/no-such-work/history`)).text();
+    const history = await (await fetch(`${base}/works/00000000-0000-4000-8000-000000000000/history`)).text();
     assert.ok(history.includes('Trabalho não encontrado') && !history.includes('http-equiv="refresh"'), history);
-    const turnedOn = await (await fetch(`${base}/works/no-such-work/logs?refresh=on`)).text();
+    const turnedOn = await (await fetch(`${base}/works/00000000-0000-4000-8000-000000000000/logs?refresh=on`)).text();
     assert.ok(turnedOn.includes('http-equiv="refresh"'), 'a screen that starts paused can be turned on');
     first.owner.kill('SIGTERM');
     await first.exit;
