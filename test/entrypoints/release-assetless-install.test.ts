@@ -44,6 +44,7 @@ test('#62: a release built without guest assets distributes none and is verified
 });
 
 test('#62: with the Lambda adapter nothing requires guest assets; with Gondolin doctor blocks and run refuses before the storage opens', async () => {
+  assert.equal(prepared.status, 0, prepared.stderr);
   const configuration = completed(await readFile(join(root, 'config.yaml'), 'utf8'));
   assert.match(configuration, new RegExp(gondolinSandbox));
   await writeFile(join(root, 'credentials', 'github-app.pem'), 'synthetic-never-read', { mode: 0o600 });
