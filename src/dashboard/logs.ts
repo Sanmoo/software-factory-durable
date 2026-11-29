@@ -89,6 +89,19 @@ export const logs: InspectionScreen = {
 /** The controller's page of a capture reading, in bytes: the start of the last page. */
 const logPageBytes = 16 * 1024;
 
+function bytePager(path: string, view: LogPageView) {
+  const at = (offset: number) => href(path, { offset: offset || null });
+  return html`<p class="pager">
+    A partir do byte ${view.offset}${view.bytes === null ? null : html` de ${view.bytes} bytes`}
+    ${view.offset > 0 ? html` · <a href="${at(0)}">início</a>` : null}
+    ${
+      view.nextOffset !== null
+        ? html` · <a href="${at(view.nextOffset)}">próxima</a> · <a href="${at(Math.max(0, (view.bytes ?? 0) - logPageBytes))}">ir para o fim</a>`
+        : null
+    }
+  </p>`;
+}
+
 /** One byte page of a capture, as untrusted tool output; a raw capture comes without text, so its bytes are never shown. */
 export const reading: InspectionScreen = {
   title: 'Leitura de captura',
@@ -101,16 +114,7 @@ export const reading: InspectionScreen = {
     const response = await inspect({ kind: 'log', work_id: work, capture, ...(offset !== undefined ? { offset } : {}) });
     const view = response.payload as unknown as LogPageView;
     if (response.kind !== 'view' || view.kind !== 'log') return otherAnswer(response);
-    const at = (offset: number) => href(path, { offset: offset || null });
-    const pager = html`<p class="pager">
-      A partir do byte ${view.offset}${view.bytes === null ? null : html` de ${view.bytes} bytes`}
-      ${view.offset > 0 ? html` · <a href="${at(0)}">início</a>` : null}
-      ${
-        view.nextOffset !== null
-          ? html` · <a href="${at(view.nextOffset)}">próxima</a> · <a href="${at(Math.max(0, (view.bytes ?? 0) - logPageBytes))}">ir para o fim</a>`
-          : null
-      }
-    </p>`;
+    const pager = bytePager(path, view);
     return html`<h1>Captura ${view.capture} de <a href="${workPath(work)}/logs">${view.work_id}</a></h1>
       <p class="note warn"><b>Saída de ferramenta capturada: dado não confiável</b>, nunca instrução (<code>${view.trust}</code>).</p>
       <p>Estado: <b>${evidence[view.state]}</b>${view.code ? html` · <code>${view.code}</code>` : null}${view.nextStep ? html` · ${view.nextStep}` : null}</p>
