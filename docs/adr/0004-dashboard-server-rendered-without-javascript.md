@@ -2,7 +2,7 @@
 
 Status: aceita (spec do Painel v1, #90).
 
-**Contexto.** O Painel é a interface web de leitura do estado da fábrica. A release é autocontida: o operador não compila nem roda `npm install`, e o build copia só o `.js` emitido pelo `tsc`, sem bundler. As telas mostram saída capturada de ferramentas, que é dado não confiável. Foram comparados HTML renderizado no servidor, com ou sem htmx, uma SPA com Vite e Preact sem bundler (#52).
+**Contexto.** O Painel é a interface web de leitura do estado da fábrica. A release é autocontida: o operador não compila nem instala dependências, e o build copia só o `.js` emitido pelo `tsc`, sem bundler. As telas mostram saída capturada de ferramentas, que é dado não confiável. Foram comparados HTML renderizado no servidor, com ou sem htmx, uma SPA com Vite e Preact sem bundler (#52).
 
 **Decisão.** O Painel serve HTML renderizado no servidor sobre `node:http`, sem dependência nova de runtime. Não há JavaScript nas páginas: a atualização periódica é um `<meta http-equiv="refresh">` pausável por link. Todo HTML nasce de um único template etiquetado (`html`) que escapa toda interpolação e devolve o tipo marcado `Html`; o servidor só aceita esse tipo como corpo, e uma regra de ESLint proíbe construí-lo fora do arquivo do template. Toda resposta leva `Content-Security-Policy: default-src 'none'; style-src 'self'`. O único estático é a folha de estilo, mantida como constante de texto num arquivo `.ts`.
 
