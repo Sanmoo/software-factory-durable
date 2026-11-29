@@ -9,13 +9,14 @@ import { firstFactoryOAuthLogin } from '../workers/index.js';
 
 const directories = ['releases', 'assets', 'credentials', 'data', 'environments', 'run'];
 const initialConfiguration = `# Complete explicit operators, models and GitHub App references before operation.
-# No repositories are authorized by setup. Never put secret values in this file.
-schemaVersion: 1
+# No repositories or Ticket sources are authorized by setup. Never put secret values in this file.
+schemaVersion: 3
 operators: []
 models:
   builder: { provider: null, model: null }
   standards: { provider: null, model: null }
   spec: { provider: null, model: null }
+  triager: { provider: null, model: null }
 githubApp:
   appId: null
   privateKeyFile: credentials/github-app.pem
@@ -23,6 +24,7 @@ sandbox:
   schemaVersion: 1
   profile: gondolin-qemu-alpine-dev-v1
 repositories: []
+ticketSources: []
 `;
 
 export async function setup(root: string): Promise<{ root: string; created: string[] }> {

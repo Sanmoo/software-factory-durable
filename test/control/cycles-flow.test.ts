@@ -124,7 +124,12 @@ async function harness(
       storagePath,
       runtimeInventory: 'empty',
       execution,
-      access: { tracker: github.tracker, repository: github.repository, repositories: [scope] },
+      access: {
+        tracker: github.tracker,
+        repository: github.repository,
+        repositories: [scope],
+        sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+      },
       polling: { intervalSeconds: 60, clock: time.clock },
     });
     const stop = new AbortController();

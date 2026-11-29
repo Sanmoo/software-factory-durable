@@ -101,6 +101,7 @@ test('AC1-AC7 composed: the controller converts its own linked draft PR to ready
       tracker: createIssueTracker({ github, scopes: [worldScope], dependencyScopes: [] }),
       repository: createCodeRepository({ github }),
       repositories: [worldScope],
+      sources: [{ tracker: 'github', repository: worldScope.repository, discover: true }],
       operators: ['operator-one'],
       factoryApp: () => github.appIdentity(worldScope),
     },

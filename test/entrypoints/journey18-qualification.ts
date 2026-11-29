@@ -612,6 +612,7 @@ export function guardAccess(access: AccessDependencies, phase: OwnerPhase, issue
   };
   return {
     repositories: access.repositories,
+    sources: access.repositories.map(item => ({ tracker: 'github' as const, repository: item.repository, discover: true })),
     ...(access.dependencyRepositories ? { dependencyRepositories: access.dependencyRepositories } : {}),
     ...(access.operators ? { operators: access.operators } : {}),
     ...(access.factoryApp ? { factoryApp: access.factoryApp } : {}),

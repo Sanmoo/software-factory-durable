@@ -268,7 +268,13 @@ export async function runPhase(phase: Phase) {
         storagePath: `${observations}/control.sqlite`,
         // Recipe decision: root/environments holds only earlier qualification resources (q05/q06/q09), none owned by THIS new storage.
         runtimeInventory: 'empty',
-        access: { tracker, repository: codeRepository, repositories: [repository], dependencyRepositories: [] },
+        access: {
+          tracker,
+          repository: codeRepository,
+          repositories: [repository],
+          sources: [{ tracker: 'github', repository: repository.repository, discover: true }],
+          dependencyRepositories: [],
+        },
         polling: { intervalSeconds: 30 },
         execution: {
           configuration,

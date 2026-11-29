@@ -36,6 +36,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Scr
         tracker: github.tracker,
         repository: github.repository,
         repositories: [{ ...scope, ...(options.timeoutSeconds ? { timeoutSeconds: options.timeoutSeconds } : {}) }],
+        sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
         operators: ['operator-one'],
       },
       polling: { intervalSeconds: 60, clock: time.clock },
@@ -303,7 +304,12 @@ async function reopen(t: { after(fn: () => Promise<void>): void }, storagePath: 
     storagePath,
     runtimeInventory: 'empty',
     execution: budgetDoubles([]).ports,
-    access: { tracker: github.tracker, repository: github.repository, repositories: [{ ...scope, ...(timeoutSeconds ? { timeoutSeconds } : {}) }] },
+    access: {
+      tracker: github.tracker,
+      repository: github.repository,
+      repositories: [{ ...scope, ...(timeoutSeconds ? { timeoutSeconds } : {}) }],
+      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+    },
     polling: { intervalSeconds: 60, clock: time.clock },
   });
   return { control, time };

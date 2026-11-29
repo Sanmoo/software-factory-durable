@@ -320,7 +320,13 @@ export async function runPhase(phase: Phase) {
           },
         },
       };
-      const access = { tracker, repository: codeRepository, repositories: [repository], dependencyRepositories: [] };
+      const access = {
+        tracker,
+        repository: codeRepository,
+        repositories: [repository],
+        sources: [{ tracker: 'github' as const, repository: repository.repository, discover: true }],
+        dependencyRepositories: [],
+      };
       const model = await provider.startProvider();
       try {
         // Recipe decision: root/environments holds only earlier qualification resources, none owned by THIS new storage.

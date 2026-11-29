@@ -55,6 +55,7 @@ async function harness(
       tracker: github.tracker,
       repository: github.repository,
       repositories: [{ ...scope, ...(options.timeoutSeconds ? { timeoutSeconds: options.timeoutSeconds } : {}) }],
+      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
       operators: ['operator-one'],
       factoryApp: async () => app,
     },

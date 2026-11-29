@@ -19,7 +19,12 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
     const control = await openControl({
       storagePath,
       runtimeInventory: 'empty',
-      access: { tracker: github.tracker, repository: github.repository, repositories: [scope] },
+      access: {
+        tracker: github.tracker,
+        repository: github.repository,
+        repositories: [scope],
+        sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+      },
       polling: { intervalSeconds: 60, clock: time.clock, ...polling },
     });
     await before?.(control);

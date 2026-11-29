@@ -489,8 +489,8 @@ test('R-UPG: phases in order once; apply only after a compatible check with noth
 });
 
 test("R-CAND preflight configuration: the setup template is replaced, the recipe's own text is kept, any other edit refuses", () => {
-  const expected = cand.configurationText({ schemaVersion: 1, operators: [{ login: 'Sanmoo', id: 1 }] });
-  assert.equal(expected, '{\n "schemaVersion": 1,\n "operators": [\n  {\n   "login": "Sanmoo",\n   "id": 1\n  }\n ]\n}\n');
+  const expected = cand.configurationText({ schemaVersion: 3, operators: [{ login: 'Sanmoo', id: 1 }] });
+  assert.equal(expected, '{\n "schemaVersion": 3,\n "operators": [\n  {\n   "login": "Sanmoo",\n   "id": 1\n  }\n ]\n}\n');
   const template = '# Complete explicit operators, models and GitHub App references before operation.\noperators: []\nrepositories: []\n';
   assert.equal(cand.configurationState(template, expected), 'template');
   assert.equal(cand.configurationState(expected, expected), 'recipe', 'written by an earlier revision of this recipe (qcand34-v2)');

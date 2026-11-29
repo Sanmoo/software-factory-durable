@@ -146,7 +146,12 @@ async function harness(
       storagePath,
       runtimeInventory: inventory,
       execution: execution.ports,
-      access: { tracker: github.tracker, repository: github.repository, repositories: [scope] },
+      access: {
+        tracker: github.tracker,
+        repository: github.repository,
+        repositories: [scope],
+        sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+      },
       polling: { intervalSeconds: 60, clock: time.clock },
     });
     const stop = new AbortController();
@@ -349,7 +354,12 @@ test('without execution boundaries dispatch stays closed exactly as before (EXEC
   const control = await openControl({
     storagePath: join(dir, 'c.sqlite'),
     runtimeInventory: 'empty',
-    access: { tracker: github.tracker, repository: github.repository, repositories: [scope] },
+    access: {
+      tracker: github.tracker,
+      repository: github.repository,
+      repositories: [scope],
+      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+    },
     polling: { intervalSeconds: 60, clock: time.clock },
   });
   const stop = new AbortController();

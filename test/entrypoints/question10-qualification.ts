@@ -334,7 +334,14 @@ async function runControl(phase: 'ask' | 'resume', save: (name: string, data: un
     // Recipe decision: root/environments holds only earlier qualification resources (q05/q06/q09) and, for `resume`, this storage's own
     // environment whose boot ceased (checked before opening); none is running for this storage.
     runtimeInventory: 'empty',
-    access: { tracker, repository: codeRepository, repositories: [repository], dependencyRepositories: [], operators: pinned },
+    access: {
+      tracker,
+      repository: codeRepository,
+      repositories: [repository],
+      sources: [{ tracker: 'github', repository: repository.repository, discover: true }],
+      dependencyRepositories: [],
+      operators: pinned,
+    },
     polling: { intervalSeconds: 30 },
     execution,
   }));

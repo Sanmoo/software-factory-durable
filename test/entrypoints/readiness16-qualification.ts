@@ -416,6 +416,7 @@ export async function runPhase(phase: Phase) {
           tracker: readOnlyTracker(tracker, log),
           repository: markReadyOnly(codeRepository, log, claim),
           repositories: [repository],
+          sources: [{ tracker: 'github', repository: repository.repository, discover: true }],
           dependencyRepositories: [],
         },
       });

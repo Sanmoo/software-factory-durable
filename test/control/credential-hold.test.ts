@@ -31,7 +31,12 @@ test('review 3: even when the hold commit fails, the held Execution still withdr
     storagePath: join(dir, 'control.sqlite'),
     runtimeInventory: 'empty',
     execution: doubles.ports,
-    access: { tracker: github.tracker, repository: github.repository, repositories: [scope] },
+    access: {
+      tracker: github.tracker,
+      repository: github.repository,
+      repositories: [scope],
+      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+    },
     polling: { intervalSeconds: 60, clock: time.clock },
   });
   const stop = new AbortController();

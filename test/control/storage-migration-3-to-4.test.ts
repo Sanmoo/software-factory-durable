@@ -151,7 +151,13 @@ test('after the migration the Control runs on the same Works and Question, publi
     storagePath: path,
     runtimeInventory: 'unknown',
     polling: { intervalSeconds: 60, clock: time.clock },
-    access: { tracker: github.tracker, repository: github.repository, repositories: [scope], operators: ['operator-one'] },
+    access: {
+      tracker: github.tracker,
+      repository: github.repository,
+      repositories: [scope],
+      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+      operators: ['operator-one'],
+    },
   });
   const stop = new AbortController();
   const running = control.run(stop.signal);

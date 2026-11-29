@@ -568,6 +568,7 @@ async function runControl(
     access: {
       tracker,
       repositories: [repository],
+      sources: [{ tracker: 'github', repository: repository.repository, discover: true }],
       dependencyRepositories: [],
       operators,
       factoryApp: () => github.appIdentity(repository),

@@ -20,6 +20,8 @@ export const effective = {
   dependencyRepositories: [],
   operators: ['operator-one'],
   concurrency: 1,
+  ticketSources: [{ tracker: 'github' as const, repository: worldScope.repository, discover: true }],
+  triage: { status: 'off' as const },
   sandbox: { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' },
 };
 

@@ -23,15 +23,18 @@ perfil confiável aprovado; não prometemos instalador resistente a atacantes lo
 
 Setup retorna `SETUP_PREPARED` quando preparou/preservou recursos próprios e inclui
 `diagnostics`. O exemplo inicial é **deliberadamente incompleto** (models e App ID
-nulos), com `repositories: []` e `operators: []`; seu diagnóstico não é verde.
+nulos), com `repositories: []`, `ticketSources: []` e `operators: []`; seu diagnóstico não é verde.
 É preciso completar a configuração, não assumir que preparação é início operacional.
 
-## YAML schemaVersion 1
+## `config.yaml`
+
+A release lê um único schema, `schemaVersion: 3`. Qualquer outro valor, ou a ausência dele, é recusado
+com `CONFIGURATION_SCHEMA_VERSION_NOT_3` em `schemaVersion`, sem avaliar o resto do documento.
 
 Exemplo sintético estruturalmente completo; não acessa os serviços indicados:
 
 ```yaml
-schemaVersion: 1
+schemaVersion: 3
 operators: [operador-github] # [] explícito não autoriza comentários remotos
 models:
   builder:
@@ -40,6 +43,7 @@ models:
     credentialFile: credentials/model.json # opcional; somente referência
   standards: {provider: provedor-explicito, model: modelo-standards, thinkingLevel: high} # opcional; ver abaixo
   spec: {provider: provedor-explicito, model: modelo-spec}
+  triager: {provider: provedor-explicito, model: modelo-triager} # obrigatório, mesmo sem Triagem; thinkingLevel padrão max
 githubApp:
   appId: 123
   privateKeyFile: credentials/github-app.pem
@@ -51,6 +55,8 @@ repositories:
     base: main
     installationId: 456
     workflows: false # escolha obrigatória: true ou false, nunca presumida
+ticketSources: # sempre explícito; [] é válido e não admite Ticket nenhum
+  - {tracker: github, repository: owner/repo, discover: true}
 ```
 
 `models.<papel>.thinkingLevel` (opcional) é o nível de raciocínio do modelo naquele papel:
@@ -103,25 +109,20 @@ Configuração inválida não produz `effective`, aplicação parcial, escrita d
 ou substituição pelo perfil pessoal. Alterações operacionais futuras entram por
 reinício, não hot reload; este incremento nunca aplica configuração ao controlador.
 
-## YAML schemaVersion 2 (fontes de Tickets e Jira)
+## Fontes de Tickets
 
-O schemaVersion 2 acrescenta `ticketSources`, que separa as origens de Tickets (GitHub e Jira Cloud)
-dos repositórios executáveis. Configuração do Jira no host (URL, e-mail, arquivo de token, permissões
-mínimas), suspensão com `discover: false` e recuperação de acesso: ver
-[Jira Cloud como origem de Tickets](jira-installation.md). O schemaVersion 1 continua válido e não
-abre credencial Jira.
+`ticketSources` separa as origens de Tickets (GitHub e Jira Cloud) dos repositórios executáveis. Um
+repositório executável só recebe Tickets do GitHub se aparecer ali com `tracker: github`; sem fonte,
+ele é válido e não admite nada. Configuração do Jira no host (URL, e-mail, arquivo de token,
+permissões mínimas), suspensão com `discover: false` e recuperação de acesso: ver
+[Jira Cloud como origem de Tickets](jira-installation.md). Sem fonte Jira, nenhuma credencial Jira é
+aberta.
 
-## YAML schemaVersion 3 (Triagem)
+## Triagem
 
-O schemaVersion 3 acrescenta a configuração da Triagem. Os schemaVersion 1 e 2 continuam válidos, com
-a Triagem desligada, e recusam estas seções; o upgrade nunca edita o `config.yaml`. Adotar o
-schemaVersion 3 fecha o rollback para uma release que não o valida.
+A Triagem é ligada por fonte, com o bloco `triage`. O upgrade nunca edita o `config.yaml`.
 
 ```yaml
-schemaVersion: 3
-models:
-  # builder, standards e spec como antes
-  triager: {provider: provedor-explicito, model: modelo-triager} # obrigatório; thinkingLevel padrão max, sem off
 ticketSources:
   - tracker: github
     repository: organizacao/projeto
@@ -391,7 +392,7 @@ tracker/repositório com origem, instante, identidade, completude, limitações,
 metadados de concessão sem segredo, causa/ação e espera de rate limit quando
 pertinente. Resultado bloqueado retorna exit 3; observações bem-sucedidas retornam
 0, **sem qualificar escrita não exercida, runtime ou barreiras de merge/CI**.
-Com fontes Jira no schemaVersion 2, `jiraResults` traz o diagnóstico da conta Jira de cada fonte
+Com fontes Jira, `jiraResults` traz o diagnóstico da conta Jira de cada fonte
 (ver [Jira Cloud como origem de Tickets](jira-installation.md#3-conferir-o-acesso)); resultado Jira
 bloqueado também retorna exit 3.
 Sem `--authenticated`, o doctor conserva o comportamento offline acima.

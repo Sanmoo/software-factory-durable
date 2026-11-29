@@ -136,7 +136,14 @@ test('format 2 → 3 → 4: the explicit migration is one commit that preserves 
       storagePath: path,
       runtimeInventory: 'unknown',
       polling: { intervalSeconds: 60, clock: time.clock },
-      access: { tracker: github.tracker, repository: github.repository, repositories: [scope], operators: ['operator-one'], trackers: { jira: jira.tracker } },
+      access: {
+        tracker: github.tracker,
+        repository: github.repository,
+        repositories: [scope],
+        sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+        operators: ['operator-one'],
+        trackers: { jira: jira.tracker },
+      },
     }).then(control => ({ control, time }));
   };
   const rounds = async (control: Control, time: ReturnType<typeof manualClock>, count: number) => {

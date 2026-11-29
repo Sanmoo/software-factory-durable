@@ -66,11 +66,23 @@ const refusedPaths = async (yaml: string) => {
 };
 
 test('schema 3 without a triage block is valid and changes no source: Triage is off', async () => {
-  const configuration = await effective(v3());
+  let probed = false;
+  const result = await read(v3(), async () => {
+    probed = true;
+    return ['bwrap'];
+  });
+  assert.equal(result.configuration.valid, true, JSON.stringify(result.configuration));
+  if (!result.configuration.valid) return;
+  const configuration = result.configuration.effective;
   assert.equal(configuration.schemaVersion, 3);
   assert.deepEqual(configuration.ticketSources, [{ tracker: 'github', repository: 'equipe/payments-api', discover: true }]);
   assert.deepEqual(configuration.triage, { status: 'off' });
   assert.deepEqual(triageSources(configuration), []);
+  assert.equal(probed, false, 'a host that cannot triage is not even diagnosed when no source asks for Triage');
+  assert.equal(
+    result.checks.some(check => check.id.startsWith('triage')),
+    false,
+  );
 });
 
 test('`triage: {}` on a source turns Triage on there with the four default label names', async () => {
@@ -105,8 +117,6 @@ test('a repository takes Tickets from one tracker: a GitHub source that is also 
     'CONFIGURATION_INVALID:ticketSources.1.repository',
     'CONFIGURATION_INVALID:ticketSources.0.routes.0.repository',
   ]);
-  // Schema 2 keeps accepting it.
-  assert.equal((await effective(`${older[2].replace('equipe/payments-api, discover', 'equipe/checkout-web, discover')}${jiraSource()}`)).schemaVersion, 2);
 });
 
 test('GitHub and Jira share an installation on different repositories, and Jira projects share and split destinations freely', async () => {
@@ -168,10 +178,6 @@ test('models.triager defaults thinkingLevel to max; `off` and an absent models.t
 test('models.triager is the release profile like every other role', () => {
   const supported = { provider: productionProfile.model.providerId, model: productionProfile.model.modelId };
   const models = { builder: supported, standards: supported, spec: supported };
-  assert.deepEqual(
-    productionModelChecks(models).map(check => check.id),
-    ['worker-profile:builder', 'worker-profile:standards', 'worker-profile:spec'],
-  );
   assert.deepEqual(
     productionModelChecks({ ...models, triager: { provider: 'example', model: 'other' } }).map(check => [check.id, check.status]),
     [
@@ -247,43 +253,10 @@ test('`factory doctor` checks the token file of a registered MCP server as a cre
   assert.equal((await check())[0]?.status, 'ok');
 });
 
-test('a schema 1 or 2 config.yaml stays valid under this release with Triage off, and is never edited', async () => {
-  for (const version of [1, 2] as const) {
-    let probed = false;
-    const result = await read(older[version], async () => {
-      probed = true;
-      return ['bwrap'];
-    });
-    assert.equal(result.configuration.valid, true, JSON.stringify(result.configuration));
-    if (!result.configuration.valid) return;
-    const configuration = result.configuration.effective;
-    assert.equal(configuration.schemaVersion, version);
-    assert.deepEqual(configuration.triage, { status: 'off' });
-    assert.deepEqual(triageSources(configuration), []);
-    assert.equal(
-      configuration.ticketSources.some(source => source.triage !== undefined),
-      false,
-    );
-    assert.equal(configuration.models.triager, undefined);
-    assert.deepEqual([configuration.mcpServers, configuration.mcpProfiles, configuration.triager.mcpProfiles], [[], [], []]);
-    assert.equal(probed, false, 'a host that cannot triage is not even diagnosed when no source asks for Triage');
-    assert.equal(
-      result.checks.some(check => check.id.startsWith('triage')),
-      false,
-    );
-    assert.equal(result.bytes, older[version], 'config.yaml is byte for byte what the operator wrote');
-  }
-});
-
-test('the Triage sections are refused in a schema 1 or 2 config.yaml (adopting them is adopting schema 3)', async () => {
-  const withTriage = '  - {tracker: github, repository: equipe/payments-api, discover: true, triage: {}}\n';
-  assert.equal(
-    (await read(older[2].replace('  - {tracker: github, repository: equipe/payments-api, discover: true}\n', withTriage))).configuration.valid,
-    false,
-  );
-  for (const section of ['triager: {capacity: 1}\n', 'mcpServers: []\n', 'mcpProfiles: []\n'])
-    for (const version of [1, 2] as const) assert.equal((await read(`${older[version]}${section}`)).configuration.valid, false, `${version}: ${section}`);
-  assert.equal((await read(older[1].replace(roles, `${roles}  triager: {provider: example, model: triager-model}\n`))).configuration.valid, false);
+test('schema 1, schema 2 and an unknown or absent schemaVersion are refused as such: this release reads only schema 3', async () => {
+  const unknown = v3().replace('schemaVersion: 3', 'schemaVersion: 4');
+  for (const yaml of [older[1], older[2], unknown, v3().replace('schemaVersion: 3\n', ''), `${older[1]}unknownSection: true\n`])
+    assert.deepEqual(await refusedPaths(yaml), ['CONFIGURATION_SCHEMA_VERSION_NOT_3:schemaVersion'], yaml);
 });
 
 const triaged = v3({ sources: '  - {tracker: github, repository: equipe/payments-api, discover: true, triage: {}}\n' });

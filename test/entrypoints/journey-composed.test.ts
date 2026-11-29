@@ -35,6 +35,8 @@ const effective = {
   dependencyRepositories: [],
   operators: ['operator-one'],
   concurrency: 1,
+  ticketSources: [{ tracker: 'github' as const, repository: repository.repository, discover: true }],
+  triage: { status: 'off' as const },
   sandbox: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
 };
 

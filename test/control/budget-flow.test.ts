@@ -39,7 +39,13 @@ async function harness(
       storagePath,
       runtimeInventory: 'empty',
       execution: execution.ports,
-      access: { tracker: github.tracker, repository: github.repository, repositories: [{ ...scope, ...limits }], operators: ['operator-one'] },
+      access: {
+        tracker: github.tracker,
+        repository: github.repository,
+        repositories: [{ ...scope, ...limits }],
+        sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+        operators: ['operator-one'],
+      },
       polling: { intervalSeconds: 60, clock: time.clock },
     });
     const stop = new AbortController();
@@ -405,7 +411,13 @@ test('AC2 (ticket 26): an owner stop after preparation but before any start requ
     storagePath: h.storagePath,
     runtimeInventory: 'empty',
     execution: budgetDoubles([]).ports,
-    access: { tracker: h.github.tracker, repository: h.github.repository, repositories: [{ ...scope, correctionLimit: 1 }], operators: ['operator-one'] },
+    access: {
+      tracker: h.github.tracker,
+      repository: h.github.repository,
+      repositories: [{ ...scope, correctionLimit: 1 }],
+      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+      operators: ['operator-one'],
+    },
     polling: { intervalSeconds: 60, clock: time.clock },
   });
   const stop = new AbortController();

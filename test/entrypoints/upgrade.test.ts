@@ -16,7 +16,7 @@ import {
   writeFormatThree,
   writeFormatTwo,
 } from '../control/upgrade-fixture.js';
-import { configuration, installation, storageDeclarations } from './upgrade-fixture.js';
+import { installation, storageDeclarations } from './upgrade-fixture.js';
 import { remainingMs, untilHolds } from '../runner/budget.js';
 
 // I-local (ticket 33): the real upgrade logic against an installation root with real manifests/launchers of synthetic release trees and a
@@ -29,8 +29,6 @@ const child = 'dist/test/entrypoints/upgrade-crash-child.js';
 const fromOne = 'factory-storage-1-to-2,factory-storage-2-to-3,factory-storage-3-to-4';
 const fromTwo = 'factory-storage-2-to-3,factory-storage-3-to-4';
 const fromThree = 'factory-storage-3-to-4';
-/** A v2 config.yaml (ticketSources), valid for this release and for no release before the Jira origin. */
-const configurationTwo = configuration.replace('schemaVersion: 1', 'schemaVersion: 2') + 'ticketSources: []\n';
 async function rootWithFormatOne(t: { after(fn: () => Promise<void>): void }, options: Parameters<typeof installation>[0] = {}, format: 1 | 2 | 3 = 1) {
   const fixture = await installation(options);
   t.after(() => rm(fixture.root, { recursive: true, force: true }));
@@ -46,9 +44,8 @@ async function rootWithFormatOne(t: { after(fn: () => Promise<void>): void }, op
 /** A format-2 storage (pending published Question) under a previous release of the format-2 era. */
 const rootWithFormatTwo = (t: { after(fn: () => Promise<void>): void }, options: Parameters<typeof installation>[0] = {}) =>
   rootWithFormatOne(t, { previousStorage: storageDeclarations.formatTwo, ...options }, 2);
-/** A format-3 storage (pending published Question) under a previous release that knows the Jira origin and no Triage (configuration 1 and 2). */
-const rootWithFormatThree = (t: { after(fn: () => Promise<void>): void }) =>
-  rootWithFormatOne(t, { previousStorage: storageDeclarations.formatThree, previousConfigurationSchema: [1, 2] }, 3);
+/** A format-3 storage (pending published Question) under a previous release that knows the Jira origin and no Triage. */
+const rootWithFormatThree = (t: { after(fn: () => Promise<void>): void }) => rootWithFormatOne(t, { previousStorage: storageDeclarations.formatThree }, 3);
 const snapshot = async (root: string, storagePath: string) => ({
   launcher: sha(await readFile(join(root, 'factory'))),
   journal: await readJournal(root),
@@ -411,14 +408,13 @@ test("after an interruption, only a run that performed ticket 26's boot reconcil
   assert.equal((await stopOf()).status, 'ok');
 });
 
-test('rollback pre-checks config.yaml by its ACTUAL schema version against what the previous release declares', async t => {
+test("rollback pre-checks the config.yaml's schema version against what the previous release declares", async t => {
   // Undeclared, or declared but not the YAML's version: refused, the current selection kept.
-  for (const [declared, yaml, code] of [
-    [null, configuration, 'ROLLBACK_CONFIGURATION_UNVERIFIABLE'],
-    [2, configuration, 'ROLLBACK_CONFIGURATION_INCOMPATIBLE'],
-    [1, configurationTwo, 'ROLLBACK_CONFIGURATION_INCOMPATIBLE'],
+  for (const [declared, code] of [
+    [null, 'ROLLBACK_CONFIGURATION_UNVERIFIABLE'],
+    [2, 'ROLLBACK_CONFIGURATION_INCOMPATIBLE'],
   ] as const) {
-    const fixture = await installation({ previousStorage: true, previousConfigurationSchema: declared, configuration: yaml });
+    const fixture = await installation({ previousStorage: true, previousConfigurationSchema: declared });
     t.after(() => rm(fixture.root, { recursive: true, force: true }));
     await storageWithPendingQuestion(fixture.context.storagePath);
     await chmod(fixture.context.storagePath, 0o600);
@@ -429,8 +425,8 @@ test('rollback pre-checks config.yaml by its ACTUAL schema version against what 
     assert.match(refused.nextStep, /correct forward/);
     assert.deepEqual(await snapshot(fixture.root, fixture.context.storagePath), before, 'nothing changed (selection, journal, storage)');
   }
-  // A v1 YAML under a previous release that declares 1 (every release before the Jira origin) or a list containing it: rolled back.
-  for (const declared of [1, [1, 2]]) {
+  // A previous release that declares the YAML's version, as a number or in a list: rolled back.
+  for (const declared of [3, [2, 3]]) {
     const fixture = await installation({ previousStorage: true, previousConfigurationSchema: declared });
     t.after(() => rm(fixture.root, { recursive: true, force: true }));
     await storageWithPendingQuestion(fixture.context.storagePath);
@@ -441,13 +437,13 @@ test('rollback pre-checks config.yaml by its ACTUAL schema version against what 
   }
 });
 
-test('after 2→4 with a v2 config.yaml, rollback refuses on data AND configuration at once, changing nothing', async t => {
-  const { root, context, target } = await rootWithFormatTwo(t, { configuration: configurationTwo });
+test("after 2→4, rollback to a release that does not declare the config.yaml's schema refuses on data AND configuration at once, changing nothing", async t => {
+  const { root, context, target } = await rootWithFormatTwo(t, { previousConfigurationSchema: 1 });
   assert.equal((await upgrade(context, 'apply', { migrate: fromTwo })).code, 'UPGRADE_COMPLETED');
   const before = await snapshot(root, context.storagePath);
   const refused = await upgrade(context, 'rollback');
   assert.deepEqual([refused.code, blocked(refused)], ['ROLLBACK_FORMAT_UNSUPPORTED', ['rollback:storage', 'rollback:configuration']]);
-  assert.match(refused.checks.find(item => item.id === 'rollback:configuration')!.message, /schema version 2; release mvp-32\.1 validates only 1/);
+  assert.match(refused.checks.find(item => item.id === 'rollback:configuration')!.message, /schema version 3; release mvp-32\.1 validates only 1/);
   assert.deepEqual(await snapshot(root, context.storagePath), before);
   assert.equal(sha(await readFile(join(root, 'factory'))), target.manifest.launcher.sha256);
 });

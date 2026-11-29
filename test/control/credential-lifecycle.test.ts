@@ -37,7 +37,12 @@ async function harness(
     storagePath: path,
     runtimeInventory: 'empty',
     execution: doubles.ports,
-    access: { tracker: github.tracker, repository: github.repository, repositories },
+    access: {
+      tracker: github.tracker,
+      repository: github.repository,
+      repositories,
+      sources: repositories.map(item => ({ tracker: 'github' as const, repository: item.repository, discover: true })),
+    },
     polling: { intervalSeconds: 60, clock: time.clock },
   });
   const stop = new AbortController();

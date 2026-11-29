@@ -37,6 +37,8 @@ const effective = {
   dependencyRepositories: [],
   operators: ['operator-one'],
   concurrency: 1,
+  ticketSources: [{ tracker: 'github' as const, repository: repository.repository, discover: true }],
+  triage: { status: 'off' as const },
   sandbox: { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' },
 };
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');

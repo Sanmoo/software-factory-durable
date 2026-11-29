@@ -144,6 +144,7 @@ test('AC1/AC7 (control flow): merge observed during an activity delivers, interr
         tracker: github.tracker,
         repository: { ...github.repository, readOwnMerge: delivery.repository.readOwnMerge!, cleanupBranch: delivery.repository.cleanupBranch! },
         repositories: [scope],
+        sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
       },
       polling: { intervalSeconds: 60, clock: time.clock },
     });

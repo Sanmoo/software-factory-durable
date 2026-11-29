@@ -45,7 +45,13 @@ async function reopen(
     storagePath: join(dir, 'control.sqlite'),
     runtimeInventory: options.inventory ?? 'empty',
     execution: doubles.ports,
-    access: { tracker: github.tracker, repository: github.repository, repositories: [scope], operators: ['operator-one'] },
+    access: {
+      tracker: github.tracker,
+      repository: github.repository,
+      repositories: [scope],
+      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+      operators: ['operator-one'],
+    },
     polling: { intervalSeconds: 60, clock: time.clock },
   });
   const before = (await control.inspect({ kind: 'status' })) as ControlStatus;

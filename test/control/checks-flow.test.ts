@@ -101,7 +101,12 @@ async function world(t: { after(fn: () => Promise<void>): void }, remote: Partia
   let now = 0;
   const tracker = createChecksTracker({
     session,
-    access: { tracker: github.tracker, repository: github.repository, repositories: [scope] },
+    access: {
+      tracker: github.tracker,
+      repository: github.repository,
+      repositories: [scope],
+      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+    },
     readWorks: () => readWorks(session),
     busy: id => busy.has(id),
     perPass: 2,
