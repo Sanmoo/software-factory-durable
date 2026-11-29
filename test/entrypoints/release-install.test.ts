@@ -141,6 +141,7 @@ test('foreground run and the explicitly requested user service use the same stab
   assert.match(text, /^NoNewPrivileges=yes$/m);
   assert.doesNotMatch(text, /^(User|Group|AmbientCapabilities|CapabilityBoundingSet|ExecStartPre)=/m);
   assert.doesNotMatch(text, /sudo|--root/);
+  assert.match(await readFile(result.service.dashboard.path, 'utf8'), new RegExp(`^ExecStart=${root}/factory web$`, 'm'));
   // Only absolute canonical directories, and only together with --service.
   assert.equal(factory(root, ['setup', '--service', '--service-directory', 'relative', '--json'], decoys).status, 2);
   assert.equal(factory(root, ['setup', '--service', '--service-directory', `${units}/../units`, '--json'], decoys).status, 2);

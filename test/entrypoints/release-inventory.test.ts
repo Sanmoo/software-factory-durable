@@ -418,6 +418,23 @@ test('service unit: default directory comes from the account database, never HOM
   await assert.rejects(setupService('/srv/factory', '/tmp/a/../units'), /SERVICE_DIRECTORY_UNSUPPORTED/);
 });
 
+test('service unit: the Painel gets its own unit with the controller hash, restarted on failure and independent of the controller', async () => {
+  await workspace(async units => {
+    const created = await setupService('/srv/factory', units);
+    const hash = created.unit.slice('software-factory-'.length, -'.service'.length);
+    assert.deepEqual(created.dashboard, { unit: `software-factory-web-${hash}.service`, path: join(units, `software-factory-web-${hash}.service`), state: 'created' });
+    const text = await readFile(created.dashboard.path, 'utf8');
+    for (const line of ['ExecStart=/srv/factory/factory web', 'Restart=on-failure', 'RestartSec=5', 'StartLimitIntervalSec=0', 'UMask=0077', 'NoNewPrivileges=yes'])
+      assert.match(text, new RegExp(`^${line}$`, 'm'));
+    assert.match(text, /^\[Unit\][^[]*^StartLimitIntervalSec=0$/m);
+    assert.doesNotMatch(text, /^(Requires|After|Wants|BindsTo)=/m);
+    assert.equal((await setupService('/srv/factory', units)).dashboard.state, 'preserved');
+    await writeFile(created.dashboard.path, '# operator edited\n');
+    await assert.rejects(setupService('/srv/factory', units), /SERVICE_UNIT_CONFLICT/);
+    assert.equal(await readFile(created.dashboard.path, 'utf8'), '# operator edited\n');
+  });
+});
+
 test('skill packs shipped are exactly the registered ones (factorySkillPackIds), each verified; unregistered or missing packs refuse', async () => {
   await workspace(async root => {
     await mkdir(join(root, 'packs', 'p1'), { recursive: true });
