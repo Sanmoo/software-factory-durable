@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { spawn } from 'node:child_process';
-import { appendFile, chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, appendFile, chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { connect, createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -81,7 +81,7 @@ test('without a controller factory web serves GET and HEAD with a CSP on every a
   const home = await fetch(`${base}/`);
   const text = await home.text();
   assert.equal(home.status, 200);
-  assert.ok(text.includes('Controlador indisponível'), text);
+  assert.ok(text.includes('Controlador indisponível') && text.includes('Sem observação'), text);
   assert.ok(text.includes('<meta http-equiv="refresh" content="10" />'));
   assert.ok(!/<script/i.test(text));
   const style = await fetch(`${base}/style.css`);
@@ -147,6 +147,7 @@ test('with auth every route answers 401 before any connection to the controller,
   const text = await allowed.text();
   assert.equal(allowed.status, 200);
   assert.equal(connections, 1);
+  assert.ok(text.includes('Controlador incompatível'), 'a channel closed without an answer is not an unavailable controller');
   assert.ok(!text.includes(password));
   run.child.kill('SIGTERM');
   assert.equal((await run.exit).code, 0);
@@ -154,32 +155,42 @@ test('with auth every route answers 401 before any connection to the controller,
   assert.ok(!run.stderr().includes(password) && !run.stderr().includes('intruso'), run.stderr());
 });
 
-test('with the controller running, / shows the global strip from status', { timeout: remainingMs() }, async t => {
+test('the real controller observed available, then unavailable with its last status, then restarted, one stderr line each', { timeout: remainingMs() }, async t => {
   const world = await githubWorld(t, { issues: [], pulls: [] });
   const root = world.root;
   await prepareController(root);
   await appendFile(join(root, 'config.yaml'), 'dashboard: {listen: {port: 0}}\n');
-  const owner = spawn(process.execPath, [resolve('dist/src/entrypoints/cli.js'), 'run', '--root', root], {
-    env: { PATH: `${root}:${process.env.PATH ?? ''}`, HOME: '/forbidden-personal-profile' },
-    stdio: 'ignore',
-    detached: true,
-  });
-  const ownerExit = ended(owner, () => 'controller');
-  t.after(async () => {
-    owner.kill('SIGTERM');
-    await ownerExit;
-  });
+  const controller = () => {
+    const owner = spawn(process.execPath, [resolve('dist/src/entrypoints/cli.js'), 'run', '--root', root], {
+      env: { PATH: `${root}:${process.env.PATH ?? ''}`, HOME: '/forbidden-personal-profile' },
+      stdio: 'ignore',
+      detached: true,
+    });
+    const exit = ended(owner, () => 'controller');
+    t.after(async () => {
+      owner.kill('SIGTERM');
+      await exit;
+    });
+    return { owner, exit };
+  };
+  const first = controller();
+  // The Painel starts once the controller listens, so its first observation is the available one.
+  await untilHolds('controller listening', () => access(join(root, 'run', 'control.sock')).then(() => true, () => false));
   const run = web(root);
   t.after(async () => {
     run.child.kill('SIGTERM');
     await run.exit;
   });
   const base = await run.address();
-  let text = '';
-  await untilHolds('controller observed', async () => {
-    text = await (await fetch(`${base}/`)).text();
-    return text.includes('Observado às');
-  });
+  const observed = async (shown: string) => {
+    let text = '';
+    await untilHolds(shown, async () => {
+      text = await (await fetch(`${base}/`)).text();
+      return text.includes(shown);
+    });
+    return text;
+  };
+  let text = await observed('Observado às');
   for (const shown of [
     'despacho',
     'Slots <b>0/',
@@ -192,6 +203,19 @@ test('with the controller running, / shows the global strip from status', { time
     assert.ok(text.includes(shown), `${shown}\n${text}`);
   const paused = await (await fetch(`${base}/?refresh=off`)).text();
   assert.ok(!paused.includes('http-equiv="refresh"') && paused.includes('atualizar agora'));
+  first.owner.kill('SIGTERM');
+  await first.exit;
+  text = await observed('Controlador indisponível');
+  assert.ok(text.includes('mostrando a última observação') && text.includes('<body class="stale">') && text.includes('Slots <b>0/'), text);
+  await fetch(`${base}/`);
+  controller();
+  text = await observed('controlador reiniciado às');
+  assert.ok(!text.includes('stale'), text);
+  assert.deepEqual(
+    run.lines().filter(line => line.event === 'controller').map(line => line.state),
+    ['available', 'unavailable', 'restarted'],
+    run.stderr(),
+  );
 });
 
 test('factory web exits with a stable code when the installation launcher is replaced or removed', { timeout: remainingMs() }, async t => {

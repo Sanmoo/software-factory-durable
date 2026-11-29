@@ -6,7 +6,7 @@ a{color:inherit}code,pre{font:12px/1.5 ui-monospace,monospace}h1{font-size:1.35r
 main{padding:0 1.25rem;max-width:1400px}small{color:var(--mut)}
 .strip{position:sticky;top:0;display:flex;flex-wrap:wrap;gap:1.2rem;align-items:center;padding:.55rem 1.25rem;background:var(--fg);color:var(--bg)}.strip .brand{font-weight:700;text-decoration:none}
 .fresh{padding:.45rem 1.25rem;border-bottom:1px solid var(--line);font-size:13px}.fresh.warn{background:var(--warnbg);color:var(--warn)}.fresh.bad{background:var(--badbg);color:var(--bad)}
-.stale main{opacity:.55}
+.stale main,.stale .strip{opacity:.55}
 .chip{display:inline-block;padding:0 .45rem;border-radius:99px;font-size:12px;white-space:nowrap;border:1px solid var(--line);color:var(--mut)}
 .good{color:var(--good)}.wait{color:var(--wait)}.warn{color:var(--warn)}.bad{color:var(--bad)}.run{color:var(--run)}
 .chip.good{background:var(--goodbg);border-color:transparent}.chip.wait{background:var(--waitbg);border-color:transparent}.chip.warn{background:var(--warnbg);border-color:transparent}.chip.bad{background:var(--badbg);border-color:transparent}.chip.run{background:var(--runbg);border-color:transparent}

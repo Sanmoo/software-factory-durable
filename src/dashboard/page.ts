@@ -1,8 +1,13 @@
 import type { ControlStatus } from '../control/index.js';
 import { html, type Html } from './html.js';
 
-/** What this request learned from the controller: `status` when it answered, at the instant of the request. */
-export type Observation = { state: 'available'; status: ControlStatus; observedAt: Date } | { state: 'unavailable'; observedAt: Date };
+/**
+ * What this request learned from the controller, at the instant of the request: `status` when it answered (and when the current
+ * run was first seen replacing another), otherwise why not, since when, and the last good `status` if there ever was one.
+ */
+export type Observation =
+  | { state: 'available'; status: ControlStatus; observedAt: Date; restartedAt?: Date }
+  | { state: 'unavailable' | 'incompatible'; observedAt: Date; since: Date; last?: { status: ControlStatus; observedAt: Date } };
 
 export const refreshSeconds = 10;
 export const instant = (at: Date) => `${at.toISOString().slice(0, 19).replace('T', ' ')} UTC`;
@@ -23,9 +28,19 @@ function freshness(observation: Observation, path: string, refresh: 'on' | 'off'
     refresh === 'on'
       ? html`atualiza a cada ${refreshSeconds} s · <a href="${path}?refresh=off">pausar</a>`
       : html`atualização automática desligada · <a href="${path}?refresh=off">atualizar agora</a> · <a href="${path}">ligar</a>`;
-  return observation.state === 'available'
-    ? html`<div class="fresh">Observado às <b>${instant(observation.observedAt)}</b> · ${toggle}</div>`
-    : html`<div class="fresh bad"><b>Controlador indisponível</b> às ${instant(observation.observedAt)} · ${toggle}</div>`;
+  if (observation.state === 'available')
+    return html`<div class="fresh">
+      Observado às <b>${instant(observation.observedAt)}</b>
+      ${observation.restartedAt ? html` · controlador reiniciado às <b>${instant(observation.restartedAt)}</b>` : null} · ${toggle}
+    </div>`;
+  const why =
+    observation.state === 'unavailable'
+      ? html`<b>Controlador indisponível</b> desde <b>${instant(observation.since)}</b>`
+      : html`<b>Controlador incompatível ou caiu durante a consulta; reinicie o <code>factory web</code> da release atual</b>`;
+  const last = observation.last
+    ? html`mostrando a última observação, de <b>${instant(observation.last.observedAt)}</b>`
+    : html`<b>Sem observação</b>: nenhuma resposta do controlador desde que o Painel iniciou`;
+  return html`<div class="fresh bad">${why} · ${last} · ${toggle}</div>`;
 }
 
 export interface PageInput {
@@ -35,8 +50,11 @@ export interface PageInput {
   observation: Observation;
   content: Html;
 }
-/** Every screen: the global strip from `status`, the observation instant, and the content only when the controller answered. */
+/** Every screen: the global strip from `status`, the controller's state and observation instant, and the content when there is one. */
 export function page({ title, path, refresh, observation, content }: PageInput): Html {
+  // While the controller is out, the last good copy is shown dimmed; the server passes content only for the screen that keeps one.
+  const shown =
+    observation.state === 'available' ? { status: observation.status, stale: false } : observation.last && { status: observation.last.status, stale: true };
   return html`<!doctype html>
     <html lang="pt-BR">
       <head>
@@ -46,14 +64,14 @@ export function page({ title, path, refresh, observation, content }: PageInput):
         ${refresh === 'on' ? html`<meta http-equiv="refresh" content="${refreshSeconds}" />` : null}
         <link rel="stylesheet" href="/style.css" />
       </head>
-      <body>
+      ${shown?.stale ? html`<body class="stale">` : html`<body>`}
         <header class="strip">
           <a class="brand" href="/">Painel</a>
-          ${observation.state === 'available' ? strip(observation.status) : null}
+          ${shown ? strip(shown.status) : null}
           <a href="/usage">Uso</a>
         </header>
         ${freshness(observation, path, refresh)}
-        <main>${observation.state === 'available' ? content : null}</main>
+        <main>${shown ? content : null}</main>
       </body>
     </html>`;
 }
