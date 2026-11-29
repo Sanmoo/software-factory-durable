@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { basename, join, resolve } from 'node:path';
@@ -40,13 +41,33 @@ async function readAuth(root: string, auth: NonNullable<DashboardConfiguration['
   return { username: auth.username, password: password.password };
 }
 
+/** SHA-256 of `<root>/factory`, undefined when it is absent (a development checkout has none). Reads only the launcher. */
+const launcherDigest = (root: string) =>
+  readFile(join(root, 'factory')).then(
+    bytes => createHash('sha256').update(bytes).digest('hex'),
+    () => undefined,
+  );
+const releaseReplacedExit = 75;
+
+/** Ends the process when the launcher it started under changed or vanished, so the service unit restarts it on the new release. */
+async function releaseGuard(root: string): Promise<(() => Promise<void>) | undefined> {
+  const started = await launcherDigest(root);
+  if (started === undefined) return undefined;
+  return async () => {
+    if ((await launcherDigest(root)) === started) return;
+    log({ code: 'RELEASE_REPLACED', message: 'release trocada; inicie de novo' });
+    process.exit(releaseReplacedExit);
+  };
+}
+
 async function start(root: string) {
   const dashboard = await readDashboard(root);
   const { host, port } = dashboard.listen;
   if (!isLoopback(host) && !dashboard.auth)
     refuse('DASHBOARD_EXPOSED_WITHOUT_AUTH', `The Painel would listen on ${host}, outside loopback, without auth; set dashboard.auth or a loopback host.`);
   const auth = dashboard.auth && (await readAuth(root, dashboard.auth));
-  const server = serveDashboard({ endpoint: resolve(root, 'run', 'control.sock'), ...(auth ? { auth } : {}), log });
+  const beforeCycle = await releaseGuard(root);
+  const server = serveDashboard({ endpoint: resolve(root, 'run', 'control.sock'), ...(auth ? { auth } : {}), ...(beforeCycle ? { beforeCycle } : {}), log });
   await new Promise<void>((done, failed) => {
     server.once('error', failed);
     server.listen(port, host, done);
