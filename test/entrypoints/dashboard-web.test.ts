@@ -82,7 +82,7 @@ test('without a controller factory web serves GET and HEAD with a CSP on every a
   const text = await home.text();
   assert.equal(home.status, 200);
   assert.ok(text.includes('Controlador indisponível'), text);
-  assert.ok(text.includes('<meta http-equiv="refresh" content="10">'));
+  assert.ok(text.includes('<meta http-equiv="refresh" content="10" />'));
   assert.ok(!/<script/i.test(text));
   const style = await fetch(`${base}/style.css`);
   assert.deepEqual([style.status, style.headers.get('content-type')], [200, 'text/css; charset=utf-8']);
