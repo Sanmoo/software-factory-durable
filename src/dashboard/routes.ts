@@ -18,11 +18,14 @@ export interface Screen {
   render(request: ScreenRequest): Promise<Html>;
 }
 
+import { workDetail } from './work.js';
+
 const home: Screen = { title: 'De quem é a vez', refresh: 'on', render: async () => html`` };
 
 /** The Painel's routes, matched against the path without its query string; `/style.css` is served apart. */
 export const routes: { pattern: RegExp; screen: Screen }[] = [
   { pattern: /^\/$/, screen: home },
+  { pattern: /^\/works\/([^/]+)$/, screen: workDetail },
   { pattern: /^\/works\/([^/]+)\/usage$/, screen: workUsage },
   { pattern: /^\/usage$/, screen: installationUsage },
 ];
