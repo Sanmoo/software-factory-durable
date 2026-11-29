@@ -35,6 +35,18 @@ async function attempt(client: ControllerClient, screen: CycleScreen) {
   return { status, content: await screen.render(status, payload => query(client, payload, status.controller_run_id)) };
 }
 
+/** One cycle from `status`, redone once from `status` when the controller restarted under it. */
+async function settled(client: ControllerClient, screen: CycleScreen) {
+  try {
+    return { ...(await attempt(client, screen)), stale: false };
+  } catch (error) {
+    if (!(error instanceof ControllerError && error.state === 'stale')) throw error;
+    return { ...(await attempt(client, screen)), stale: true };
+  }
+}
+
+type Cycle = { observation: Observation; content: Html };
+
 /**
  * The page-load cycle with the Painel's only memory, two fixed positions: the last good `status` and the last good home content.
  * Each change of the controller's state writes one `log` line; a cycle that changes nothing writes none.
@@ -48,33 +60,28 @@ export function observer(log: (entry: Record<string, unknown>) => void) {
   const enter = (next: string, at: Date) => {
     if (next !== state) log({ event: 'controller', state: next, at: at.toISOString() });
   };
-  return async function cycle(client: ControllerClient, observedAt: Date, screen: CycleScreen): Promise<{ observation: Observation; content: Html }> {
-    let answered;
-    let stale = false;
-    try {
-      try {
-        answered = await attempt(client, screen);
-      } catch (error) {
-        if (!(error instanceof ControllerError && error.state === 'stale')) throw error;
-        stale = true;
-        answered = await attempt(client, screen);
-      }
-    } catch (error) {
-      if (!(error instanceof ControllerError)) throw error;
-      // A controller that restarts again within one cycle is not settled enough to answer: the same as unreachable.
-      const next = error.state === 'incompatible' ? 'incompatible' : 'unavailable';
-      if (state === undefined || state === 'available') since = observedAt;
-      enter(next, observedAt);
-      state = next;
-      return { observation: { state: next, observedAt, since, ...(last ? { last } : {}) }, content: screen.remember && last ? home : html`` };
-    }
+  const answered = (observedAt: Date, screen: CycleScreen, { status, content, stale }: Awaited<ReturnType<typeof settled>>): Cycle => {
     // A restart is its own transition, also when it ends an unavailability: one line, not two.
-    const restarted = stale || (last !== undefined && last.status.controller_run_id !== answered.status.controller_run_id);
+    const restarted = stale || (last !== undefined && last.status.controller_run_id !== status.controller_run_id);
     if (restarted) restartedAt = observedAt;
     enter(restarted ? 'restarted' : 'available', observedAt);
     state = 'available';
-    last = { status: answered.status, observedAt };
-    if (screen.remember) home = answered.content;
-    return { observation: { state: 'available', status: answered.status, observedAt, ...(restartedAt ? { restartedAt } : {}) }, content: answered.content };
+    last = { status, observedAt };
+    if (screen.remember) home = content;
+    return { observation: { state: 'available', status, observedAt, ...(restartedAt ? { restartedAt } : {}) }, content };
   };
+  const unanswered = (observedAt: Date, screen: CycleScreen, error: unknown): Cycle => {
+    if (!(error instanceof ControllerError)) throw error;
+    // A controller that restarts again within one cycle is not settled enough to answer: the same as unreachable.
+    const next = error.state === 'incompatible' ? 'incompatible' : 'unavailable';
+    if (state === undefined || state === 'available') since = observedAt;
+    enter(next, observedAt);
+    state = next;
+    return { observation: { state: next, observedAt, since, ...(last ? { last } : {}) }, content: screen.remember && last ? home : html`` };
+  };
+  return (client: ControllerClient, observedAt: Date, screen: CycleScreen): Promise<Cycle> =>
+    settled(client, screen).then(
+      result => answered(observedAt, screen, result),
+      error => unanswered(observedAt, screen, error),
+    );
 }

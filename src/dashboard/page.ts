@@ -64,7 +64,7 @@ export function page({ title, path, refresh, observation, content }: PageInput):
         ${refresh === 'on' ? html`<meta http-equiv="refresh" content="${refreshSeconds}" />` : null}
         <link rel="stylesheet" href="/style.css" />
       </head>
-      ${shown?.stale ? html`<body class="stale">` : html`<body>`}
+      ${shown?.stale ? html`<body class="stale"></body>` : html`<body></body>`}
         <header class="strip">
           <a class="brand" href="/">Painel</a>
           ${shown ? strip(shown.status) : null}
