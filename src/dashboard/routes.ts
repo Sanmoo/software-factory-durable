@@ -1,6 +1,7 @@
 import type { ControlStatus } from '../control/index.js';
 import type { Envelope } from '../protocol/index.js';
 import { html, type Html } from './html.js';
+import { installationUsage, workUsage } from './usage.js';
 
 export interface ScreenRequest {
   /** The groups of the route pattern (a Work id, a capture). */
@@ -20,4 +21,8 @@ export interface Screen {
 const home: Screen = { title: 'De quem é a vez', refresh: 'on', render: async () => html`` };
 
 /** The Painel's routes, matched against the path without its query string; `/style.css` is served apart. */
-export const routes: { pattern: RegExp; screen: Screen }[] = [{ pattern: /^\/$/, screen: home }];
+export const routes: { pattern: RegExp; screen: Screen }[] = [
+  { pattern: /^\/$/, screen: home },
+  { pattern: /^\/works\/([^/]+)\/usage$/, screen: workUsage },
+  { pattern: /^\/usage$/, screen: installationUsage },
+];

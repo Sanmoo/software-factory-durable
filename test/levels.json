@@ -37,6 +37,7 @@
     "test/control/triage-publication-rules.test.ts",
     "test/control/triage-verdict-rules.test.ts",
     "test/dashboard/page.test.ts",
+    "test/dashboard/usage.test.ts",
     "test/runner/architecture.test.ts",
     "test/runner/avoided-terms.test.ts",
     "test/runner/complexity.test.ts",

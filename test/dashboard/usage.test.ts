@@ -1,0 +1,207 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { ControlStatus, UsageView } from '../../src/control/index.js';
+import type { Envelope } from '../../src/protocol/index.js';
+import type { Screen } from '../../src/dashboard/routes.js';
+import { installationUsage, workUsage } from '../../src/dashboard/usage.js';
+
+const tokens = (total: number) => ({ input: total - 30, output: 10, cacheRead: 11, cacheWrite: 9, total });
+const cost = (total: number) => ({ total, unit: 'sdk-catalog-estimate' as const, currency: 'USD' });
+const activity = (executionId: string, measurement: 'complete' | 'partial' | 'unavailable', total: number | null) => ({
+  executionId,
+  role: 'builder' as const,
+  round: 1,
+  attempt: 2,
+  invocationId: `inv-${executionId}`,
+  outcome: 'succeeded',
+  session: { sessionId: `ses-${executionId}`, mode: 'continued', state: 'complete' as const },
+  models: [{ provider: 'anthropic', model: 'model-a' }],
+  measurement,
+  code: measurement === 'unavailable' ? 'SESSION_NOT_RECORDED' : null,
+  carriedEntries: 3,
+  entries: 7,
+  failedOrAborted: 1,
+  tokens: total === null ? null : tokens(total),
+  cost: total === null ? null : cost(total / 1000),
+});
+const aggregate = (measurement: 'complete' | 'partial' | 'unavailable', total: number | null) => ({
+  measurement,
+  activities: 3,
+  measured: 2,
+  unavailable: 1,
+  tokens: total === null ? null : tokens(total),
+  cost: total === null ? null : cost(total / 1000),
+});
+const counter = { limit: 3, granted: 1, effectiveLimit: 4, consumed: 2, reserved: 0 as const, reservedBy: null, available: 2, exhausted: false };
+
+function usageView(scope: 'installation' | 'work'): UsageView {
+  return {
+    kind: 'usage',
+    scope,
+    at: '2026-11-29T12:00:00.000Z',
+    works: [
+      {
+        work_id: 'work-1',
+        ticket: 'acme/repo#7',
+        activities: [activity('exec-a', 'complete', 1234), activity('exec-b', 'partial', 5678), activity('exec-c', 'unavailable', null)],
+        byRole: { builder: aggregate('partial', 6912), standards: aggregate('unavailable', null), spec: aggregate('complete', 400) },
+        total: aggregate('partial', 7312),
+        budget: { corrections: counter, recoveries: counter, continuations: null, grants: 1 },
+        time: { executions: 3, measuredMs: 125000, lowerBoundMs: 4000, unknown: 1, measurement: 'partial' },
+        boots: {
+          sandboxes: ['Lambda Cloud', 'Gondolin'],
+          unit: 'vm-second',
+          seconds: 3960,
+          measured: 2,
+          running: 1,
+          unknown: 0,
+          notRun: 0,
+          lowerBound: true,
+          measurement: 'partial',
+          code: null,
+          omitted: 4,
+          items: [
+            {
+              boot: 'boot-1',
+              begin: 'start',
+              end: 'planned-swap',
+              size: 'gpu_1x_a10',
+              startedAt: '2026-11-29T10:00:00Z',
+              endedAt: '2026-11-29T11:00:00Z',
+              seconds: 3600,
+              state: 'measured',
+            },
+            {
+              boot: 'boot-2',
+              begin: 'planned-swap',
+              end: null,
+              size: 'gpu_1x_a10',
+              startedAt: '2026-11-29T11:00:00Z',
+              endedAt: null,
+              seconds: null,
+              state: 'running',
+            },
+          ],
+        },
+      },
+    ],
+    total: aggregate('partial', 7312),
+    page: { cursor: 0, limit: 50, returned: 1, filtered: 1, total: 51, nextCursor: 50, fitted: false },
+    slots: { capacity: 3, held: 1 },
+    resources: { state: 'unavailable', code: 'ADAPTER_RESOURCE_METRICS_NOT_OBSERVED', note: 'Adapter RAM/CPU are not measured.' },
+    ...(scope === 'installation'
+      ? {
+          environmentBuilds: {
+            status: 'reported' as const,
+            builds: 5,
+            omitted: 0,
+            keys: [
+              {
+                key: 'env-key-1',
+                name: 'node-24',
+                builds: 5,
+                works: 2,
+                last: { requestedAt: '2026-11-28T09:00:00Z', settledAt: null, outcome: 'requested' as const },
+              },
+            ],
+          },
+        }
+      : {}),
+    limitations: ['Figures are SDK estimates.'],
+  };
+}
+
+async function render(screen: Screen, path: string, view: unknown, search = '') {
+  const queries: Envelope['payload'][] = [];
+  const match = path.match(path === '/usage' ? /^\/usage$/ : /^\/works\/([^/]+)\/usage$/)!;
+  const text = String(
+    await screen.render({
+      match,
+      query: new URLSearchParams(search),
+      status: {} as ControlStatus,
+      inspect: async query => {
+        queries.push(query);
+        return { protocol_version: 1, controller_run_id: 'run-1', message_id: 'm', reply_to: 'q', kind: 'view', payload: view as Envelope['payload'] };
+      },
+    }),
+  );
+  return { text, queries };
+}
+
+test('complete, partial and unavailable usage are told apart, and unavailable is never a zero', async () => {
+  const { text, queries } = await render(workUsage, '/works/work-1/usage', usageView('work'));
+  assert.deepEqual(queries, [{ kind: 'usage', work_id: 'work-1' }]);
+  const row = (id: string) => text.slice(text.indexOf(`<td>${id}</td>`), text.indexOf('</tr>', text.indexOf(`<td>${id}</td>`)));
+  assert.ok(row('exec-a').includes('>1234<') && !row('exec-a').includes('≥'));
+  assert.ok(row('exec-b').includes('≥ 5678'));
+  assert.ok(row('exec-c').includes('indisponível'));
+  assert.ok(!/>\s*0\s*</.test(row('exec-c')), 'an unavailable activity shows no zero');
+});
+
+test('the cost is labelled as the SDK estimate, not an invoice', async () => {
+  const { text } = await render(workUsage, '/works/work-1/usage', usageView('work'));
+  assert.ok(text.includes('estimativa do SDK, não fatura'));
+});
+
+test('the sandbox compute shows the sandboxes, a readable boot time and a table per boot, with no monetary value', async () => {
+  const { text } = await render(workUsage, '/works/work-1/usage', usageView('work'));
+  const compute = text.slice(text.indexOf('Computação do sandbox'), text.indexOf('Total desta página'));
+  for (const shown of ['Lambda Cloud', 'Gondolin', '≥ 1h 6min', 'boot-1', 'planned-swap', 'gpu_1x_a10', '1h 0min', 'em execução'])
+    assert.ok(compute.includes(shown), shown);
+  assert.ok(!/USD|\$/.test(compute));
+});
+
+test('the installation usage shows the environment base builds and pages by cursor', async () => {
+  const { text, queries } = await render(installationUsage, '/usage', usageView('installation'), 'cursor=50');
+  assert.deepEqual(queries, [{ kind: 'usage', cursor: 50 }]);
+  assert.ok(text.includes('node-24') && text.includes('env-key-1'));
+  assert.ok(text.includes('href="/usage?cursor=50"'), 'the next page follows nextCursor');
+  assert.ok(text.includes('href="/usage"'), 'the first page');
+});
+
+test('a Work the controller does not know shows its answer and next step', async () => {
+  const { text } = await render(workUsage, '/works/nope/usage', { kind: 'work-not-found', work_id: 'nope', nextStep: 'use `factory list`' });
+  assert.ok(text.includes('work-not-found') && text.includes('use `factory list`'));
+});
+
+// The discriminants choose which view or variant the page draws, so they keep their values.
+const discriminants = new Set(['kind', 'status', 'scope']);
+/** Every text and number leaf of the view but the discriminants, replaced by what `mark` makes of its index. */
+function relabel(value: unknown, mark: (index: number, leaf: string | number, path: string) => string | number, counter = { next: 0 }, path = ''): unknown {
+  if (Array.isArray(value)) return value.map((item, index) => relabel(item, mark, counter, `${path}.${index}`));
+  if (value && typeof value === 'object')
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, discriminants.has(key) ? item : relabel(item, mark, counter, `${path}.${key}`)]),
+    );
+  if (typeof value === 'string' || typeof value === 'number') return mark(counter.next++, value, path);
+  return value;
+}
+// The Slots repeat `status`; Triages are not shown by the Painel.
+const omitted = ['slots', 'triage'];
+const views = [
+  { screen: workUsage, path: '/works/work-1/usage', view: usageView('work') },
+  { screen: installationUsage, path: '/usage', view: usageView('installation') },
+];
+
+test('a hostile text in any leaf of the usage view never reaches the page raw', async () => {
+  for (const { screen, path, view } of views) {
+    const hostile = relabel(view, (index, leaf) => (typeof leaf === 'string' ? `<script>"x${index}"&'</script>` : leaf));
+    const { text } = await render(screen, path, hostile);
+    assert.ok(!text.includes('<script>'), path);
+  }
+});
+
+test('every leaf of the usage view appears on its page', async () => {
+  for (const { screen, path, view } of views) {
+    const marked = relabel(Object.fromEntries(Object.entries(view).filter(([key]) => !omitted.includes(key))), (index, leaf) =>
+      typeof leaf === 'string' ? `leaf${index}x` : 900000 + index,
+    );
+    const { text } = await render(screen, path, marked);
+    const missing: string[] = [];
+    relabel(marked, (_, leaf, at) => {
+      if (!text.includes(String(leaf))) missing.push(at);
+      return leaf;
+    });
+    assert.deepEqual(missing, [], path);
+  }
+});
