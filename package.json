@@ -10,6 +10,7 @@
   "packageManager": "npm@11.19.0",
   "scripts": {
     "build": "npm run clean && tsc -p tsconfig.json && npm run prepare:sdk",
+    "prototype:painel": "node prototypes/painel-v1/server.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "watch": "tsc -p tsconfig.json --watch",
     "check:architecture": "depcruise --config .dependency-cruiser.cjs --output-type err-long . && eslint . --max-warnings 0",
