@@ -422,9 +422,20 @@ test('service unit: the Painel gets its own unit with the controller hash, resta
   await workspace(async units => {
     const created = await setupService('/srv/factory', units);
     const hash = created.unit.slice('software-factory-'.length, -'.service'.length);
-    assert.deepEqual(created.dashboard, { unit: `software-factory-web-${hash}.service`, path: join(units, `software-factory-web-${hash}.service`), state: 'created' });
+    assert.deepEqual(created.dashboard, {
+      unit: `software-factory-web-${hash}.service`,
+      path: join(units, `software-factory-web-${hash}.service`),
+      state: 'created',
+    });
     const text = await readFile(created.dashboard.path, 'utf8');
-    for (const line of ['ExecStart=/srv/factory/factory web', 'Restart=on-failure', 'RestartSec=5', 'StartLimitIntervalSec=0', 'UMask=0077', 'NoNewPrivileges=yes'])
+    for (const line of [
+      'ExecStart=/srv/factory/factory web',
+      'Restart=on-failure',
+      'RestartSec=5',
+      'StartLimitIntervalSec=0',
+      'UMask=0077',
+      'NoNewPrivileges=yes',
+    ])
       assert.match(text, new RegExp(`^${line}$`, 'm'));
     assert.match(text, /^\[Unit\][^[]*^StartLimitIntervalSec=0$/m);
     assert.doesNotMatch(text, /^(Requires|After|Wants|BindsTo)=/m);
