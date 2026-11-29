@@ -242,6 +242,142 @@ one-shot real e seus limites estão em
 `run`, status operacional e demais comandos da spec ainda não são implementados
 neste ticket: são recusados com `INVALID_ARGUMENTS`, não simulados com sucesso.
 
+## Painel (`factory web`)
+
+O [Painel](../GLOSSARY.md) é a interface web só de leitura do estado da fábrica e dos seus Trabalhos: as mesmas
+leituras de `status`, `list`, `show`, `history`, `logs` e `usage`, em HTML renderizado no servidor e sem JavaScript
+([ADR 0004](adr/0004-dashboard-server-rendered-without-javascript.md)). Roda em processo próprio, cliente do mesmo
+`run/control.sock` da CLI, e não escreve nada: não responde Perguntas, não pausa, não cancela.
+
+### Configuração
+
+O bloco `dashboard` do `config.yaml` é opcional em qualquer `schemaVersion` e não muda a versão. Ausente, vale o padrão:
+
+```yaml
+dashboard:
+  listen: {host: 127.0.0.1, port: 8420}   # padrão; port 0 pede uma porta livre ao sistema
+  auth:                                   # ausente = sem autenticação
+    username: operador                    # um único usuário, sem ':'
+    passwordFile: credentials/dashboard-password
+```
+
+- `host` aceita só IP literal (IPv4 ou IPv6), nunca nome: se a escuta é loopback (`127.0.0.0/8` ou `::1`) não depende de DNS.
+- `passwordFile` é um arquivo regular sob `credentials/`, modo exatamente `0600`, com a senha em claro de 16 caracteres ou
+  mais; a quebra de linha final é ignorada. Não há hash nem comando para definir a senha. Gere uma senha nova, usada só
+  aqui, e grave-a com:
+
+  ```sh
+  (umask 077 && head -c 18 /dev/urandom | base64 > <raiz>/credentials/dashboard-password)
+  ```
+
+- **Rotação:** editar o arquivo e reiniciar o `factory web`. O `config.yaml` e a senha são lidos uma vez, na partida.
+- Fora do loopback sem `auth`, o `factory web` recusa iniciar. No loopback sem `auth`, sobe aberto e sem aviso.
+- Uma release anterior ao Painel recusa um `config.yaml` com o bloco: só importa num rollback.
+
+O `doctor` valida só o estático e nunca imprime a senha. Bloco inválido é `INVALID_CONFIGURATION` (exit 2), como qualquer
+campo. Com o bloco válido, dois checks:
+
+| Check | Bloqueado quando |
+| --- | --- |
+| `dashboard:listen` | `listen.host` fora do loopback sem `auth`. `ok` não prova que o Painel roda nem que a porta está livre. |
+| `dashboard:password-file` (só com `auth`) | O arquivo falta, não é regular, não tem modo `0600` ou tem menos de 16 caracteres. |
+
+Um check bloqueado dá `PREREQUISITES_MISSING` (exit 3).
+
+### Partida, parada e logs
+
+```sh
+<raiz>/factory web [--root <raiz>]
+```
+
+Em primeiro plano, sem outra flag (`--json` é `INVALID_ARGUMENTS`). Sobe e fica de pé com ou sem controlador, em qualquer
+ordem. Só recusa iniciar por erro próprio, com exit 2 e uma linha JSON `{code, message}` em stderr:
+
+| Código | Causa |
+| --- | --- |
+| `CONFIGURATION_UNREADABLE` | `config.yaml` ausente, não regular ou YAML inválido. |
+| `CONFIGURATION_INVALID` | Bloco `dashboard` inválido; a mensagem nomeia os campos, nunca os valores. |
+| `DASHBOARD_EXPOSED_WITHOUT_AUTH` | Escuta fora do loopback sem `auth`. |
+| `DASHBOARD_PASSWORD_INVALID` | Arquivo de senha ausente, sem modo `0600` ou curto; rodar `doctor`. |
+| `DASHBOARD_PORT_IN_USE` | Porta ocupada. Não há lock: é isso que impede uma segunda instância. |
+| `DASHBOARD_LISTEN_FAILED` | Outra falha ao escutar no endereço. |
+| `DASHBOARD_START_FAILED` | A raiz da instalação não pode ser lida. |
+
+SIGTERM ou Ctrl+C param de aceitar conexões, esperam as respostas em curso por até 5 s e saem com 0.
+
+Os logs vão só para stderr, uma linha JSON por evento, sem arquivo nem retenção própria:
+
+- partida: `{"event":"started","address","release","auth"}` (`release` é `development` num checkout);
+- escuta fora do loopback com `auth`: `{"event":"warning"}` com "serve só HTTP; senha trafega em claro sem TLS externo ou
+  rede cifrada" (o `doctor` não alerta para isso);
+- cada requisição: `{"event":"request","method","path","status","ms"}`, com o caminho sem query string;
+- cada falha de autenticação: `{"event":"authentication-failed","at","peer"}`;
+- troca de release: `{"code":"RELEASE_REPLACED","message":"release trocada; inicie de novo"}`.
+
+Nunca saem corpo, cabeçalhos `Authorization`/`Cookie`, o usuário tentado nem conteúdo do controlador.
+
+O servidor atende só `GET` e `HEAD` (outro método é `405`; rota desconhecida, `404`), até 16 conexões. Com `auth`, toda
+rota, inclusive `/style.css`, exige HTTP Basic e responde `401` antes de consultar o controlador. Não há login, cookie nem
+logout: para sair, feche o navegador. Não há endpoint de saúde; um proxy que sonde o Painel trata o `401` como sinal de vida.
+
+### Estados do controlador
+
+Cada carga de página consulta o controlador na hora, sem cache, com prazo de 5 s por consulta. A faixa do topo distingue:
+
+| Estado | Quando | O que a tela mostra |
+| --- | --- | --- |
+| Disponível | O controlador respondeu. | O conteúdo, com o instante da observação. |
+| Indisponível | Socket ausente, conexão recusada ou prazo estourado. | "Controlador indisponível desde <instante>". A tela principal mostra a última observação boa, esmaecida e datada; as outras, só a faixa. |
+| Reiniciado | O controlador mudou de execução no meio do ciclo. | Refaz o ciclo uma vez e avisa "controlador reiniciado às <instante>". |
+| Incompatível | O canal fechou sem resposta. | Pede para reiniciar o `factory web` da release atual. |
+| Sem observação | Nenhuma resposta boa desde que o Painel subiu. | Aviso próprio, sem conteúdo. |
+
+Uma linha de log por transição (indisponível, voltou, reiniciou), nunca uma por ciclo. Indisponível nunca é lista vazia.
+
+### Unidade de serviço e upgrade
+
+`setup --service` grava, além da unidade do controlador, `software-factory-web-<hash>.service` (mesmo hash), sem iniciar nem
+habilitar e com as mesmas regras de não sobrescrever (`SERVICE_UNIT_CONFLICT`; texto igual é `preserved`). Na saída JSON,
+ela aparece em `service.dashboard`. A unidade roda `<raiz>/factory web` com `Restart=on-failure`, `RestartSec=5`,
+`StartLimitIntervalSec=0`, `UMask=0077` e `NoNewPrivileges=yes`, sem `Requires`/`After` para o controlador:
+
+```sh
+systemctl --user daemon-reload
+systemctl --user start software-factory-web-<hash>.service   # independente da unidade do controlador
+```
+
+Na partida, o Painel guarda o SHA-256 de `<raiz>/factory` e o confere a cada carga de página. Quando o `upgrade` troca o
+lançador (ou ele some), o Painel registra `RELEASE_REPLACED` e sai com exit 75; a unidade o reinicia 5 s depois pela
+release nova. O upgrade não ganha passo. Em primeiro plano, inicie o `factory web` de novo.
+
+### Acesso remoto e TLS
+
+A fábrica serve só HTTP; não tem TLS próprio nem lê `X-Forwarded-*`. Para acessar de outra máquina, escolha um arranjo:
+
+1. **Túnel SSH para o loopback (recomendado).** Mantenha `listen.host: 127.0.0.1`; na máquina do navegador,
+   `ssh -N -L 8420:127.0.0.1:8420 <conta>@<host>` e abra `http://127.0.0.1:8420/`. O túnel autentica e cifra; sem `auth`, qualquer conta do host alcança o loopback.
+2. **Proxy reverso com TLS na mesma máquina.** Escuta em loopback e `auth` ligada; o proxy termina o TLS e encaminha para
+   `127.0.0.1:8420`.
+3. **VPN.** `listen.host` é o IP da interface da VPN, com `auth` ligada (obrigatória fora do loopback); a cifra é a da rede.
+
+Loopback atrás de um proxy é exposição externa que a fábrica não enxerga: ela vê só conexões de `127.0.0.1`, então não
+recusa a partida, não imprime o aviso e o `doctor` não reporta. Ligar `auth` nesse arranjo é responsabilidade do Operador.
+
+### Roteiro de aceite numa instalação real
+
+1. `<raiz>/factory setup --service --json`: `service.dashboard.state` é `created`. Com o controlador parado, iniciar a
+   unidade do Painel (ou `<raiz>/factory web`) e abrir `/`: aparece "sem observação".
+2. Com o controlador de pé, percorrer as telas de um Trabalho real: principal (`/`), detalhe (`/works/<work>`),
+   histórico (`/works/<work>/history`), logs (`/works/<work>/logs`), leitura de uma captura (`/works/<work>/logs/<captura>`),
+   Uso do Trabalho (`/works/<work>/usage`) e Uso da instalação (`/usage`).
+3. Parar o controlador: a tela principal fica esmaecida com o instante do dado; as outras mostram só a faixa. Subir de novo:
+   aparece "controlador reiniciado" e depois o conteúdo.
+4. Com `auth`: `curl -i http://127.0.0.1:8420/` recebe `401`; `curl -i -u operador http://127.0.0.1:8420/` entra. Com
+   `listen.host` fora do loopback e sem `auth`: `factory web` sai com `DASHBOARD_EXPOSED_WITHOUT_AUTH` e o `doctor` bloqueia
+   `dashboard:listen`.
+5. Com a unidade de pé, fazer `upgrade` para outra release: o Painel registra `RELEASE_REPLACED`, e
+   `journalctl --user -u software-factory-web-<hash>.service` mostra o reinício pela release nova.
+
 ## Diagnóstico autenticado pelo proprietário (incremento 04)
 
 Com o controlador disponível, `factory doctor --authenticated --root <raiz>
