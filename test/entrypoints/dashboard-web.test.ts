@@ -95,8 +95,8 @@ test('without a controller factory web serves GET and HEAD with a CSP on every a
   assert.equal(missing.status, 404);
   for (const response of [home, style, head, posted, missing]) assert.equal(response.headers.get('content-security-policy'), policy);
   // One stderr line per request, without the query string; it is written once the answer is sent.
-  await fetch(`${base}/works/x?secret=x`);
-  await untilHolds('request logged', () => run.lines().some(line => line.event === 'request' && line.status === 404 && line.path === '/works/x'));
+  await fetch(`${base}/works/x/nowhere?secret=x`);
+  await untilHolds('request logged', () => run.lines().some(line => line.event === 'request' && line.status === 404 && line.path === '/works/x/nowhere'));
   assert.ok(!run.stderr().includes('secret=x'));
   run.child.kill('SIGTERM');
   assert.equal((await run.exit).code, 0, run.stderr());
