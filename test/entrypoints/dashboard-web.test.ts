@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { spawn } from 'node:child_process';
 import { appendFile, chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createServer, type Server } from 'node:net';
+import { connect, createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { ended, remainingMs, untilHolds } from '../runner/budget.js';
@@ -192,4 +192,59 @@ test('with the controller running, / shows the global strip from status', { time
     assert.ok(text.includes(shown), `${shown}\n${text}`);
   const paused = await (await fetch(`${base}/?refresh=off`)).text();
   assert.ok(!paused.includes('http-equiv="refresh"') && paused.includes('atualizar agora'));
+});
+
+test('factory web exits with a stable code when the installation launcher is replaced or removed', { timeout: remainingMs() }, async t => {
+  for (const swap of [(launcher: string) => writeFile(launcher, '#!/bin/sh\n# next release\n'), (launcher: string) => rm(launcher)]) {
+    const root = await installation(t, 'dashboard: {listen: {port: 0}}\n');
+    const launcher = join(root, 'factory');
+    await writeFile(launcher, '#!/bin/sh\n# current release\n', { mode: 0o755 });
+    const run = web(root);
+    t.after(async () => {
+      run.child.kill('SIGTERM');
+      await run.exit;
+    });
+    const base = await run.address();
+    assert.equal((await fetch(`${base}/`)).status, 200);
+    await swap(launcher);
+    await fetch(`${base}/`).catch(() => undefined);
+    assert.equal((await run.exit).code, 75, run.stderr());
+    assert.deepEqual(run.lines().at(-1), { code: 'RELEASE_REPLACED', message: 'release trocada; inicie de novo' });
+  }
+});
+
+test('on SIGTERM factory web stops accepting, finishes the answer in flight and exits 0', { timeout: remainingMs() }, async t => {
+  const root = await installation(t, 'dashboard: {listen: {port: 0}}\n');
+  // A raw socket in the controller's place that holds every query until the test lets it go.
+  const held: Socket[] = [];
+  const endpoint = join(root, 'run', 'control.sock');
+  const socket = await new Promise<Server>(done => {
+    const server = createServer(connection => held.push(connection)).listen(endpoint, () => done(server));
+  });
+  t.after(() => new Promise<void>(done => socket.close(() => done())));
+  await chmod(endpoint, 0o600);
+  const run = web(root);
+  t.after(async () => {
+    run.child.kill('SIGTERM');
+    await run.exit;
+  });
+  const base = new URL(await run.address());
+  const inFlight = fetch(base);
+  await untilHolds('query held by the controller socket', () => held.length === 1);
+  run.child.kill('SIGTERM');
+  await untilHolds(
+    'factory web stopped accepting',
+    () =>
+      new Promise<boolean>(done => {
+        const probe = connect(Number(base.port), base.hostname);
+        probe.once('connect', () => {
+          probe.destroy();
+          done(false);
+        });
+        probe.once('error', () => done(true));
+      }),
+  );
+  for (const connection of held) connection.destroy();
+  assert.equal((await inFlight).status, 200);
+  assert.equal((await run.exit).code, 0, run.stderr());
 });
