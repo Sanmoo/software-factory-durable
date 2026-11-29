@@ -14,6 +14,12 @@ const privateSdkAlias = {
   selector: ":matches(ImportDeclaration,ExportNamedDeclaration,ExportAllDeclaration,ImportExpression)[source.value='#factory-pi']",
   message: 'The private SDK alias is confined to Workers, like the upstream SDK.',
 };
+// The Painel's escape guarantee: only the `html` template of src/dashboard/html.ts builds `Html`, never a cast or a constructor.
+const htmlByTemplateOnly = [
+  "TSAsExpression[typeAnnotation.typeName.name='Html']",
+  "TSTypeAssertion[typeAnnotation.typeName.name='Html']",
+  "NewExpression[callee.name='Html']",
+].map(selector => ({ selector, message: 'Html is built only by the html template of src/dashboard/html.ts, which escapes every interpolation.' }));
 // v2 (V2-03): Control decides by the capabilities the sandbox declares; it never names an adapter or its service (comments are not code).
 const sandboxNames = '/gondolin|lambda|microvm|qemu/i';
 const capabilitiesOnly = [`Identifier[name=${sandboxNames}]`, `Literal[value=${sandboxNames}]`, `TemplateElement[value.raw=${sandboxNames}]`].map(selector => ({
@@ -41,16 +47,16 @@ export default [
   {
     files: ['**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'],
     languageOptions: { parser: tsParser, ecmaVersion: 'latest', sourceType: 'module' },
-    rules: { 'no-restricted-syntax': ['error', ...loadingRestrictions] },
+    rules: { 'no-restricted-syntax': ['error', ...loadingRestrictions, ...htmlByTemplateOnly] },
   },
   {
     files: ['src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'],
     ignores: ['src/workers/**'],
-    rules: { 'no-restricted-syntax': ['error', ...loadingRestrictions, privateSdkAlias] },
+    rules: { 'no-restricted-syntax': ['error', ...loadingRestrictions, privateSdkAlias, ...htmlByTemplateOnly] },
   },
   {
     files: ['src/control/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'],
-    rules: { 'no-restricted-syntax': ['error', ...loadingRestrictions, privateSdkAlias, ...capabilitiesOnly] },
+    rules: { 'no-restricted-syntax': ['error', ...loadingRestrictions, privateSdkAlias, ...capabilitiesOnly, ...htmlByTemplateOnly] },
   },
   {
     files: ['src/control/rules/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'],
@@ -60,6 +66,7 @@ export default [
         ...loadingRestrictions,
         privateSdkAlias,
         ...capabilitiesOnly,
+        ...htmlByTemplateOnly,
         {
           selector: 'Identifier[name=/^(Date|performance|process|global|globalThis|setTimeout|setInterval|setImmediate)$/]',
           message: 'Pure Control rules use injected data/time, not ambient clocks or I/O.',
@@ -68,4 +75,6 @@ export default [
       ],
     },
   },
+  // The template itself is the one place that constructs Html.
+  { files: ['src/dashboard/html.ts'], rules: { 'no-restricted-syntax': ['error', ...loadingRestrictions, privateSdkAlias] } },
 ];

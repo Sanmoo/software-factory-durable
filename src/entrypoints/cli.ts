@@ -14,7 +14,7 @@ import { releaseInstallationRoot } from './release.js';
 import { blockedReferencePattern as blockedReference, blockedStartCodePattern, startRetryRemedies } from '../contracts/index.js';
 
 const usage =
-  'factory <setup|doctor|cleanup-images [<image name>] [--yes]|run|status|list [--cursor <n> --limit <n>]|show <work> [--cursor <n> --limit <n>]|history <work>|logs <work> [--after <capture>] [--read <capture> [--offset <n>]]|usage [<work>]|question <id>|pause|unpause|answer <question> <text>|grant <work> (--corrections <n>|--recoveries <n>|--continuations <n>)|update-scope <work> --reason <text>|authorize-readiness <work> --reason <text>|repair <work> --reason <text>|reevaluate-publication <work> --reason <text>|cancel <work>|resume <work> [--override-blocked-recovery <reference> --request-id <id>|--new-review-round --request-id <id>|--retry-blocked-start <code> [--remedy <recreate-artifact-seed|repair-disk|replace-disk>] --request-id <id>]|reopen <work>|new <owner/repo#number> [--keep-predecessor-pr]|cleanup <work> --select <logs,sessions,environment,remote-branch> [--yes]|cleanup-confirm <work> <plan>|forget <work> [--yes]|forget-confirm <work> <plan>|request <id>|' +
+  'factory <setup|doctor|cleanup-images [<image name>] [--yes]|run|web|status|list [--cursor <n> --limit <n>]|show <work> [--cursor <n> --limit <n>]|history <work>|logs <work> [--after <capture>] [--read <capture> [--offset <n>]]|usage [<work>]|question <id>|pause|unpause|answer <question> <text>|grant <work> (--corrections <n>|--recoveries <n>|--continuations <n>)|update-scope <work> --reason <text>|authorize-readiness <work> --reason <text>|repair <work> --reason <text>|reevaluate-publication <work> --reason <text>|cancel <work>|resume <work> [--override-blocked-recovery <reference> --request-id <id>|--new-review-round --request-id <id>|--retry-blocked-start <code> [--remedy <recreate-artifact-seed|repair-disk|replace-disk>] --request-id <id>]|reopen <work>|new <owner/repo#number> [--keep-predecessor-pr]|cleanup <work> --select <logs,sessions,environment,remote-branch> [--yes]|cleanup-confirm <work> <plan>|forget <work> [--yes]|forget-confirm <work> <plan>|request <id>|' +
   triageUsage +
   '|upgrade <check|apply|status|resume|rollback> [--migrate <id>]> [--root <installation>] [--json] [--request-id <id>] [doctor --authenticated] [setup --service [--service-directory <absolute dir>]] [history|logs: --execution <id> --role <builder|standards|spec> --limit <n>; history: --cursor <n>]; factory login --root <canonical-absolute-installation>';
 const upgradeUsage =
@@ -298,8 +298,9 @@ async function operational(
   }
 }
 
-async function launch(root: string, upgrade?: string[]): Promise<number> {
-  const child = spawn(process.execPath, [fileURLToPath(new URL('./controller.js', import.meta.url)), root, ...(upgrade ? ['upgrade', ...upgrade] : [])], {
+/** Runs the controller (`run`, `upgrade`) or the Painel (`web`) in its own process, so this CLI never loads their import graph. */
+async function launch(root: string, upgrade?: string[], entry: './controller.js' | './dashboard.js' = './controller.js'): Promise<number> {
+  const child = spawn(process.execPath, [fileURLToPath(new URL(entry, import.meta.url)), root, ...(upgrade ? ['upgrade', ...upgrade] : [])], {
     stdio: 'inherit',
   });
   const terminate = () => child.kill('SIGTERM');
@@ -385,6 +386,7 @@ export async function main(input: string[]): Promise<number> {
     'doctor',
     'cleanup-images',
     'run',
+    'web',
     'status',
     'list',
     'show',
@@ -554,6 +556,8 @@ export async function main(input: string[]): Promise<number> {
     }
   }
   if (serviceDirectory !== undefined && !service) valid = false;
+  // `factory web` takes no flag but `--root`: listen and auth come only from config.yaml.
+  if (command === 'web' && json) valid = false;
   // Ticket 41: an override is an explicit decision with its own identity (deduplicated across crashes): `--request-id` is required.
   if (override !== undefined && requestId === undefined) valid = false;
   // Ticket 51: the same for a new review round; it is never combined with an override (two different decisions).
@@ -580,6 +584,7 @@ export async function main(input: string[]): Promise<number> {
   }
   try {
     if (command === 'run') return await launch(root);
+    if (command === 'web') return await launch(root, undefined, './dashboard.js');
     if (
       command === 'status' ||
       command === 'list' ||

@@ -179,6 +179,53 @@ test('architecture gate enforces worker composition and CLI type-only access to 
   );
 });
 
+test('the Painel reaches neither Records, the Sandbox, Workers nor a platform zone, and Control only by type', async () => {
+  for (const zone of ['records', 'sandbox', 'workers', 'platform/host', 'platform/github'])
+    for (const [from, rule] of [
+      ['src/dashboard/screen.ts', 'zone:dashboard'],
+      ['src/entrypoints/dashboard.ts', 'composition:dashboard'],
+    ] as const)
+      await rejects(
+        { [`src/${zone}/index.ts`]: 'export const reach = () => 1;', [from]: `export { reach } from '../${zone}/index.js';` },
+        rule,
+        from,
+        `src/${zone}/index.ts`,
+      );
+  for (const from of ['src/dashboard/screen.ts', 'src/entrypoints/dashboard.ts'])
+    await rejects(
+      { 'src/control/index.ts': 'export const run = () => 1;', [from]: "export { run } from '../control/index.js';" },
+      'dashboard-control-types-only',
+      from,
+      'src/control/index.ts',
+    );
+  const typed = await analyze({
+    'src/control/index.ts': 'export type ControlStatus = { paused: boolean };',
+    'src/dashboard/index.ts': "import type { ControlStatus } from '../control/index.js'; export const paused = (status: ControlStatus) => status.paused;",
+    'src/entrypoints/dashboard.ts': "export { paused } from '../dashboard/index.js';",
+  });
+  assert.deepEqual(typed.violations, []);
+});
+
+test('Html is built only by the template: a cast or a constructor elsewhere is refused', async () => {
+  for (const source of [
+    "export const page = '<b>x</b>' as unknown as Html;",
+    "export const page = <Html>(<unknown>'<b>x</b>');",
+    "export const page = new Html('<b>x</b>');",
+  ])
+    for (const path of ['src/dashboard/screen.ts', 'src/control/durable/view.ts', 'src/control/rules/view.ts', 'src/workers/tool.ts']) {
+      const result = await syntaxViolations(path, source);
+      assert.ok(
+        result.messages.some(message => message.ruleId === 'no-restricted-syntax' && /html template/.test(message.message)),
+        `${path}: ${source}`,
+      );
+    }
+  const template = await syntaxViolations(
+    'src/dashboard/html.ts',
+    "class Html { constructor(readonly text: string) {} } export const page = new Html('<b>x</b>');",
+  );
+  assert.equal(template.status, 0);
+});
+
 async function syntaxViolations(path: string, source: string) {
   const root = await mkdtemp(join(tmpdir(), 'factory-syntax-'));
   try {

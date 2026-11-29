@@ -1,5 +1,17 @@
 // Static dependency analysis only; no application module is loaded by this gate.
-const zones = ['contracts', 'protocol', 'records', 'platform/github', 'platform/host', 'issue-tracker', 'code-repository', 'sandbox', 'workers', 'control'];
+const zones = [
+  'contracts',
+  'protocol',
+  'records',
+  'platform/github',
+  'platform/host',
+  'issue-tracker',
+  'code-repository',
+  'sandbox',
+  'workers',
+  'control',
+  'dashboard',
+];
 
 const allowed = {
   contracts: [],
@@ -12,9 +24,11 @@ const allowed = {
   sandbox: ['contracts', 'protocol', 'records', 'platform/host'],
   workers: ['contracts', 'protocol', 'records', 'platform/host', 'sandbox'],
   control: ['contracts', 'issue-tracker', 'code-repository', 'sandbox', 'workers', 'records'],
+  // Control only by type (rule dashboard-control-types-only): the Painel reads view types, never Control code.
+  dashboard: ['contracts', 'protocol', 'control'],
 };
 
-const classified = `^(src|test)/(${zones.join('|')})/|^src/entrypoints/(cli|triage-cli|setup|doctor|image-cleanup|configuration|dashboard-configuration|release|release-build)\\.ts$|^src/entrypoints/(controller|worker|adapter|triager)(\\.ts$|/)|^test/(entrypoints|architecture|runner)/|^scripts/(test-runner|agent-checks)/|^(\\.dependency-cruiser\\.cjs|eslint\\.config\\.mjs)$`;
+const classified = `^(src|test)/(${zones.join('|')})/|^src/entrypoints/(cli|triage-cli|setup|doctor|image-cleanup|configuration|dashboard-configuration|release|release-build)\\.ts$|^src/entrypoints/(controller|worker|adapter|triager|dashboard)(\\.ts$|/)|^test/(entrypoints|architecture|runner)/|^scripts/(test-runner|agent-checks)/|^(\\.dependency-cruiser\\.cjs|eslint\\.config\\.mjs)$`;
 
 const compositions = {
   cli: ['contracts', 'protocol', 'records', 'sandbox', 'control', 'workers'],
@@ -23,11 +37,19 @@ const compositions = {
   adapter: ['contracts', 'sandbox', 'protocol', 'records'],
   // Spec #68 §6: the agent of a Triager attempt runs the Workers session with the shell of the Sandbox's Investigation Environment.
   triager: ['contracts', 'workers', 'sandbox', 'protocol', 'records'],
+  // `factory web`: the Painel and the parser of its own config.yaml block, never the Sandbox the rest of the configuration names.
+  dashboard: ['contracts', 'protocol', 'dashboard'],
 };
 const entrypoint = role =>
   role === 'cli'
     ? '^src/entrypoints/(cli|triage-cli|setup|doctor|image-cleanup|configuration|dashboard-configuration|release|release-build)\\.ts$'
     : `^src/entrypoints/${role}(\\.ts$|/)`;
+
+// Entrypoint files a composition may reach besides its own.
+const compositionFiles = {
+  controller: '^src/entrypoints/(configuration|release)\\.ts$',
+  dashboard: '^src/entrypoints/(dashboard-configuration|release)\\.ts$',
+};
 
 module.exports = {
   forbidden: [
@@ -39,7 +61,7 @@ module.exports = {
       from: { path: entrypoint(role) },
       to: {
         path: '^src/',
-        pathNot: `^src/(${destinations.join('|')})/|${entrypoint(role)}${role === 'controller' ? '|^src/entrypoints/(configuration|release)\\.ts$' : ''}`,
+        pathNot: `^src/(${destinations.join('|')})/|${entrypoint(role)}${compositionFiles[role] ? `|${compositionFiles[role]}` : ''}`,
       },
     })),
     {
@@ -47,6 +69,12 @@ module.exports = {
       severity: 'error',
       from: { path: '^src/entrypoints/(cli|triage-cli|doctor|image-cleanup|configuration|dashboard-configuration|release|release-build)\\.ts$' },
       to: { path: '^src/workers/' },
+    },
+    {
+      name: 'dashboard-control-types-only',
+      severity: 'error',
+      from: { path: '^src/(dashboard/|entrypoints/dashboard\\.ts$)' },
+      to: { path: '^src/control/', dependencyTypesNot: ['type-only'] },
     },
     { name: 'cli-control-types-only', severity: 'error', from: { path: entrypoint('cli') }, to: { path: '^src/control/', dependencyTypesNot: ['type-only'] } },
     {
