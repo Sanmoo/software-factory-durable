@@ -1,0 +1,218 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { ControlStatus, LogsView, ShowView, UsageView } from '../../src/control/index.js';
+import { routes } from '../../src/dashboard/routes.js';
+import type { Envelope } from '../../src/protocol/index.js';
+import { hostile, hostileView, markedView } from './leaf-walk.js';
+
+const execution = (executionId: string, extra: object) => ({
+  executionId,
+  mode: 'initial',
+  state: 'ended',
+  phase: 'completed',
+  purpose: 'implementation',
+  outcome: 'COMPLETED',
+  code: null,
+  environment: `env-${executionId}`,
+  boot: `boot-${executionId}`,
+  startedAt: '2026-11-29T10:00:00.000Z',
+  endedAt: '2026-11-29T11:06:00.000Z',
+  charge: null,
+  duration: 'measured',
+  verification: null,
+  recoveries: 0,
+  reviews: [],
+  ...extra,
+});
+
+const show = {
+  kind: 'work',
+  work: {
+    work_id: 'w-1',
+    cycle: 1,
+    predecessor: null,
+    ticket: { repository: 'acme/app', number: 7 },
+    repository: { repository: 'acme/app', repositoryId: 11, base: 'main' },
+    result: 'open',
+    queue: { category: 'normal', sequence: 3, pending: false },
+    impediments: [{ code: 'RECOVERY_BLOCKED', scope: 'work', nextStep: 'Run factory resume w-1.' }],
+    dependencies: { latest: { conclusion: 'satisfied' }, lastComplete: null },
+    dispatch: { state: 'held', reasons: ['IMPEDIMENT'] },
+    execution: { executionId: 'e-2', state: 'ended', dispatch: { phase: 'completed' } },
+    readiness: null,
+    pullRequest: { number: 12, url: 'https://github.com/acme/app/pull/12' },
+    admittedAt: '2026-11-29T09:00:00.000Z',
+    pendingRecovery: null,
+    history: [{ at: '2026-11-29T09:00:00.000Z', event: 'admitted', origin: 'github-polling', sequence: 1 }],
+  },
+  lastPolled: { ticket: { repository: 'acme/app', number: 7 }, observedAt: '2026-11-29T12:00:00.000Z' },
+  questions: [
+    {
+      questionId: 'q-1',
+      executionId: 'e-1',
+      state: 'open',
+      content: { question: 'Which base?', context: 'ctx' },
+      publication: { state: 'published', comment: { commentId: 5, url: 'https://github.com/acme/app/issues/7#c5' } },
+    },
+  ],
+  chain: {
+    ticket: { repository: 'acme/app', number: 7, url: 'https://github.com/acme/app/issues/7' },
+    work: { work_id: 'w-1', cycle: 1, predecessor: null, result: 'open', admittedAt: '2026-11-29T09:00:00.000Z', branch: 'factory/w-1' },
+    phase: { code: 'blocked', waitingFor: 'impediment:RECOVERY_BLOCKED', nextStep: 'Run factory resume w-1.' },
+    lastActivity: null,
+    executions: [
+      execution('e-1', {
+        reviews: [
+          {
+            round: 1,
+            attempt: 1,
+            kind: 'initial',
+            conclusion: 'approved',
+            reviewers: [{ role: 'standards', state: 'concluded', attempt: 1, conclusion: 'approved', source: null, opinion: null }],
+          },
+        ],
+      }),
+      execution('e-2', { mode: 'recovery', purpose: 'recovery', outcome: null, state: 'started', endedAt: null, duration: 'running' }),
+    ],
+    questions: [],
+    references: [],
+    observations: [],
+  },
+  omitted: null,
+} as unknown as ShowView;
+
+const usage = {
+  kind: 'usage',
+  scope: 'work',
+  works: [
+    {
+      work_id: 'w-1',
+      activities: [
+        { executionId: 'e-1', role: 'builder', measurement: 'complete', tokens: { total: 1200 } },
+        { executionId: 'e-2', role: 'builder', measurement: 'partial', tokens: { total: 300 } },
+      ],
+      boots: {
+        items: [
+          { boot: 'boot-e-1', state: 'measured', seconds: 3960 },
+          { boot: 'boot-e-2', state: 'running', seconds: null },
+        ],
+      },
+    },
+  ],
+} as unknown as UsageView;
+
+const logs = {
+  kind: 'logs',
+  captures: [{ capture: 'c-1', executionId: 'e-1', role: 'builder', callId: 'call-9', state: 'truncated' }],
+} as unknown as LogsView;
+
+const status = { controller_run_id: 'run-1' } as ControlStatus;
+const route = routes.find(candidate => candidate.pattern.test('/works/w-1'))!;
+
+async function rendered(path: string, views: { show: unknown; usage?: unknown; logs?: unknown }) {
+  const asked: Envelope['payload'][] = [];
+  const answer = (payload: unknown) =>
+    (payload ? { kind: 'view', payload } : { kind: 'error', payload: { code: 'DIAGNOSTIC_UNAVAILABLE', nextStep: 'Retry.' } }) as unknown as Envelope;
+  const text = String(
+    await route.screen.render({
+      match: path.match(route.pattern)!,
+      query: new URLSearchParams(),
+      status,
+      async inspect(query) {
+        asked.push(query);
+        return answer(views[query.kind as 'show' | 'usage' | 'logs']);
+      },
+    }),
+  );
+  return { text, asked };
+}
+
+test('the Work detail asks show, usage and logs of that Work', async () => {
+  const { asked } = await rendered('/works/w-1', { show });
+  assert.deepEqual(
+    asked.map(query => [query.kind, query.work_id]),
+    [
+      ['show', 'w-1'],
+      ['usage', 'w-1'],
+      ['logs', 'w-1'],
+    ],
+  );
+});
+
+test('the Work detail always shows the six dimensions by name', async () => {
+  const { text } = await rendered('/works/w-1', { show });
+  for (const name of ['Dependência', 'Fila', 'Execução', 'Espera', 'Bloqueio', 'Revisão humana']) assert.ok(text.includes(`<dt>${name}</dt>`), name);
+  for (const value of ['satisfied', 'fora da fila', 'RECOVERY_BLOCKED', 'impediment:RECOVERY_BLOCKED']) assert.ok(text.includes(value), value);
+});
+
+test('each Execution has its state, result, duration, reviews, tokens, boot time and links to its captures and history', async () => {
+  const { text } = await rendered('/works/w-1', { show, usage, logs });
+  const [first, second] = text.split('Execução <b>').slice(1) as [string, string];
+  for (const shown of [
+    'ended',
+    'COMPLETED',
+    '1h 6min',
+    'rodada 1',
+    'approved',
+    'tokens 1200',
+    'boot 1h 6min',
+    'href="/works/w-1/logs/c-1"',
+    'call-9',
+    'href="/works/w-1/history?execution=e-1"',
+  ])
+    assert.ok(first.includes(shown), shown);
+  for (const shown of ['started', 'em curso', 'tokens ≥ 300', 'boot ≥ 0min', 'href="/works/w-1/history?execution=e-2"'])
+    assert.ok(second.includes(shown), shown);
+  for (const link of ['href="/works/w-1/history"', 'href="/works/w-1/logs"', 'href="/works/w-1/usage"']) assert.ok(text.includes(link), link);
+  assert.ok(text.includes('Which base?') && text.includes('q-1'), 'the Questions of the Work');
+});
+
+test('without usage the tokens and the boot time are unavailable, never zero', async () => {
+  const { text } = await rendered('/works/w-1', { show });
+  const first = text.split('Execução <b>')[1]!;
+  assert.ok(first.includes('tokens indisponível') && first.includes('boot indisponível'), first);
+});
+
+test('what show left out is named, with the page that shows it', async () => {
+  const omitted = { history: 40, previousExecutions: 3, questions: 2, executions: {}, nextSteps: ['Run factory history w-1.'] };
+  const { text } = await rendered('/works/w-1', { show: { ...show, omitted } });
+  for (const shown of ['40 entradas do histórico', '3 Execuções anteriores', '2 Perguntas', 'Run factory history w-1.']) assert.ok(text.includes(shown), shown);
+});
+
+test('a Work not found and a forgotten Work have their own screens with the next step', async () => {
+  const missing = await rendered('/works/w-9', { show: { kind: 'work-not-found', work_id: 'w-9', nextStep: 'Run factory list.' } });
+  assert.ok(missing.text.includes('não encontrado') && missing.text.includes('Run factory list.'));
+  assert.deepEqual(
+    missing.asked.map(query => query.kind),
+    ['show'],
+  );
+  const forgotten = await rendered('/works/w-8', {
+    show: {
+      kind: 'work-forgotten',
+      work_id: 'w-8',
+      memory: { work_id: 'w-8', result: 'delivered', cycle: 2 },
+      notRecoverable: ['logs'],
+      nextStep: 'Run factory new.',
+    },
+  });
+  for (const shown of ['esquecido', 'Run factory new.', 'delivered', 'logs']) assert.ok(forgotten.text.includes(shown), shown);
+  assert.ok(!forgotten.text.includes('não encontrado'));
+});
+
+test('no text of the show view reaches the page unescaped', async () => {
+  for (const view of [
+    show,
+    { kind: 'work-not-found', work_id: 'x', nextStep: 'y' },
+    { kind: 'work-forgotten', work_id: 'x', memory: { a: 'b' }, notRecoverable: ['c'], nextStep: 'd' },
+  ]) {
+    const { text } = await rendered('/works/w-1', { show: { ...hostileView(view), kind: view.kind }, usage: hostileView(usage), logs: hostileView(logs) });
+    assert.ok(!text.includes(hostile) && !/<script/i.test(text));
+  }
+});
+
+test('every field of the show view appears on the page, except the Work history that is its own screen', async () => {
+  const { view, markers } = markedView(show);
+  const { text } = await rendered('/works/w-1', { show: { ...view, kind: 'work' } });
+  const missing = [...markers].filter(([marker, path]) => path !== 'kind' && !path.startsWith('work.history.') && !text.includes(marker));
+  assert.deepEqual(missing, []);
+});

@@ -26,6 +26,7 @@ export type {
   ControlReceipt,
   ControlStatus,
   ListView,
+  LogsView,
   ShowView,
   WorkView,
   PollingView,
