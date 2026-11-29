@@ -13,6 +13,7 @@ import { readLambdaImageBuilds, type LambdaImageBuildEntry } from './image-ledge
  * (`docs/lambda-installation.md`).
  */
 export const lambdaUsageUnit = 'microvm-seconds';
+export const lambdaSandboxName = 'Lambda MicroVMs';
 
 /** The size of a boot as one label (what the guest sees and the quota counts first; the image's baseline after). */
 export const lambdaSizeLabel = (size: LambdaBootRecord['size']) =>
@@ -47,7 +48,7 @@ export async function lambdaEnvironmentUsage(root: string, environment: Environm
   if (!/^env-[a-f0-9]{64}$/.test(environment) || !(await isLambdaEnvironment(root, environment)))
     return { status: 'unavailable', code: 'BOOT_USAGE_NOT_MEASURED' };
   try {
-    return { status: 'reported', unit: lambdaUsageUnit, boots: (await listLambdaBoots(root, environment)).map(lambdaBootUsage) };
+    return { status: 'reported', name: lambdaSandboxName, unit: lambdaUsageUnit, boots: (await listLambdaBoots(root, environment)).map(lambdaBootUsage) };
   } catch {
     // An unreadable boot record is not an empty history.
     return { status: 'unavailable', code: 'BOOT_RECORDS_UNREADABLE' };

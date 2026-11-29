@@ -736,6 +736,7 @@ export function bootConsumption(reports: readonly (BootUsageReport | null)[], li
   const lowerBound = running + unknown > 0 || (reported.length > 0 && code !== null);
   const nothing = reported.length === 0 || (measured === 0 && lowerBound);
   return {
+    sandboxes: [...new Set(reported.map(report => report.name))],
     unit: reported[0]?.unit ?? null,
     seconds: nothing ? null : milliseconds / 1000,
     measured,

@@ -82,6 +82,7 @@ async function harness(
         },
         usage: async () => ({
           status: 'reported',
+          name: 'Some sandbox',
           unit: 'MicroVM-seconds',
           boots: boots.map((boot, index) =>
             index === boots.length - 1

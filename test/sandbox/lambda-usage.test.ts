@@ -68,6 +68,7 @@ test('each boot is reported with identity, reasons, size, start, end and seconds
   const secondVm = microvm();
   const report = await usage();
   assert.equal(report.unit, 'microvm-seconds');
+  assert.equal(report.name, 'Lambda MicroVMs');
   assert.deepEqual(
     report.boots.map(boot => [boot.boot, boot.begin, boot.end, boot.state]),
     [
