@@ -39,7 +39,7 @@ test('the global strip shows dispatch, Slots, queues, impediments, open Question
     'href="/style.css"',
   ])
     assert.ok(text.includes(shown), shown);
-  assert.ok(text.includes('<meta http-equiv="refresh" content="10">'));
+  assert.ok(text.includes('<meta http-equiv="refresh" content="10" />'));
   assert.ok(text.includes('href="/?refresh=off"'), 'the automatic refresh can be paused');
   assert.ok(!/<script/i.test(text));
 });
