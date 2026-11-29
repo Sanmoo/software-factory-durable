@@ -76,3 +76,10 @@ Dono da leitura de tickets e de suas dependências nativas no GitHub.
 
 **Ticket**:
 Pedido e referência de especificação em um único repositório, composto pelo corpo e por seus comentários.
+
+## dashboard
+
+Dono da interface web que mostra o estado da fábrica.
+
+**Dashboard** (Painel):
+Interface web só de leitura do estado da fábrica e dos seus Trabalhos, servida por `factory web`; não é "UI", "console" nem "portal".
