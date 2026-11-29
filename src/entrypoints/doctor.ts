@@ -2,6 +2,7 @@ import { constants, lstat, realpath, access } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { Diagnostic } from '../contracts/index.js';
 import { readConfiguration } from './configuration.js';
+import { dashboardDiagnostics } from './dashboard-configuration.js';
 import { guestAssetsRequirement, inspectRelease, productionModelChecks, productionProfile } from './release.js';
 import {
   capacityDiagnostic,
@@ -13,6 +14,11 @@ import {
   type LambdaServiceFactory,
 } from '../sandbox/index.js';
 
+/** What a valid configuration itself asks of the installation: the production model roles of a release and the Painel block. */
+async function effectiveDiagnostics(root: string, released: boolean, configuration: Awaited<ReturnType<typeof readConfiguration>>['configuration']) {
+  if (!configuration.valid) return [];
+  return [...(released ? productionModelChecks(configuration.effective.models) : []), ...(await dashboardDiagnostics(root, configuration.effective.dashboard))];
+}
 /** `lambdaService` (v2 ticket 02): composition input for a Lambda installation's account diagnosis (the `aws` CLI by default).
  * `lambdaHostTool`: composition input for its host tool diagnosis (`ssh`, `websocat`; the real PATH by default). */
 export async function doctor(
@@ -24,7 +30,7 @@ export async function doctor(
   const release = await inspectRelease(canonicalRoot);
   const { configuration, checks: configurationChecks, versions } = await readConfiguration(canonicalRoot, release.guestAssets, options);
   const checks: Diagnostic[] = [...release.checks, ...configurationChecks];
-  if (release.release && configuration.valid) checks.push(...productionModelChecks(configuration.effective.models));
+  checks.push(...(await effectiveDiagnostics(canonicalRoot, release.release !== null, configuration)));
   // Ticket 24: configured Slots x guest limits against what the host shows NOW (virtual limits are not reservations or proven capacity).
   // v2 ticket 02: host memory and prepared environments are the Gondolin adapter's; a Lambda installation's capacity is its account quota,
   // diagnosed by its own validate above.
