@@ -166,7 +166,7 @@ test('incompatibility is refused before any change: not paused, unclean stop, un
     { mode: 0o600 },
   );
   await writeFile(join(bad.root, 'environments', environment, 'ready.json'), JSON.stringify({ environment }), { mode: 0o600 });
-  await writeFile(join(bad.root, 'config.yaml'), 'schemaVersion: 1\n', { mode: 0o600 });
+  await writeFile(join(bad.root, 'config.yaml'), 'schemaVersion: 3\n', { mode: 0o600 });
   const snapshotBad = await snapshot(bad.root, bad.context.storagePath);
   const refused = await upgrade(bad.context, 'apply', { migrate: fromOne });
   assert.equal(refused.code, 'UPGRADE_INCOMPATIBLE');
