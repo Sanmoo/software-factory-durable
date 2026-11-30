@@ -1,6 +1,6 @@
 import type { EvidenceState, LogPageView, LogsView } from '../control/index.js';
 import { html } from './html.js';
-import { filterQuery, filters, href, limitations, otherAnswer, position, workPath, type InspectionScreen } from './inspection.js';
+import { decoded, filterQuery, filters, href, limitations, otherAnswer, position, workPath, type InspectionScreen } from './inspection.js';
 
 /** Each evidence state in full, as the operator reads it. */
 export const evidence: Record<EvidenceState, string> = {
@@ -45,7 +45,7 @@ export const logs: InspectionScreen = {
   title: 'Capturas',
   refresh: 'off',
   async render({ match, query, inspect }) {
-    const work = decodeURIComponent(match[1]!);
+    const work = decoded(match[1]!);
     const path = `${workPath(work)}/logs`;
     const after = query.get('after');
     const response = await inspect({ kind: 'logs', work_id: work, ...filterQuery(query), ...(after ? { after } : {}) });
@@ -107,8 +107,8 @@ export const reading: InspectionScreen = {
   title: 'Leitura de captura',
   refresh: 'off',
   async render({ match, query, inspect }) {
-    const work = decodeURIComponent(match[1]!);
-    const capture = decodeURIComponent(match[2]!);
+    const work = decoded(match[1]!);
+    const capture = decoded(match[2]!);
     const path = `${workPath(work)}/logs/${encodeURIComponent(capture)}`;
     const offset = position(query.get('offset'));
     const response = await inspect({ kind: 'log', work_id: work, capture, ...(offset !== undefined ? { offset } : {}) });

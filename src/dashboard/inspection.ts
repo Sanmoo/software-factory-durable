@@ -28,6 +28,15 @@ export function filterQuery(query: URLSearchParams): { execution?: string; role?
   return { ...(execution ? { execution } : {}), ...(role ? { role } : {}) };
 }
 
+/** A path segment as the route matched it, decoded; a malformed escape is kept as written, so the controller answers not found. */
+export function decoded(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
 /** `/works/<work>/...`: the Work id as the route matched it. */
 export const workPath = (work: string) => `/works/${encodeURIComponent(work)}`;
 

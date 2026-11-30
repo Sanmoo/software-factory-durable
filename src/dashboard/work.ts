@@ -3,6 +3,7 @@ import type { Envelope } from '../protocol/index.js';
 import { dimensions } from './dimensions.js';
 import { fullData } from './full-data.js';
 import { html, type Html } from './html.js';
+import { decoded } from './inspection.js';
 
 type WorkShow = Extract<ShowView, { kind: 'work' }>;
 type Execution = WorkShow['chain']['executions'][number];
@@ -143,14 +144,6 @@ function gone(show: Exclude<ShowView, WorkShow>): Html {
         <p>Não recuperável: ${show.notRecoverable.join(', ')}</p>
         <p>${show.nextStep}</p>
         ${fullData(show, new Set(['kind', 'work_id', 'notRecoverable', 'nextStep']))}`;
-}
-
-function decoded(text: string): string {
-  try {
-    return decodeURIComponent(text);
-  } catch {
-    return text;
-  }
 }
 
 // Typed by its place in `routes`, which imports it: importing `Screen` back would be a cycle.
