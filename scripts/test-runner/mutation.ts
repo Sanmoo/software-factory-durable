@@ -7,7 +7,7 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { identifySurvivors, matchSurvivors, parseTolerance, survives, type Mutant, type Survivor } from './mutants.ts';
+import { detected, identifySurvivors, matchSurvivors, parseTolerance, survives, type Mutant, type Survivor } from './mutants.ts';
 import { readLevels } from './steps.ts';
 
 export const scope = 'src/control/rules';
@@ -49,7 +49,7 @@ export async function scanMutation(root: string, env: NodeJS.ProcessEnv): Promis
   const survivors: Survivor[] = [];
   for (const [file, mutants] of byFile)
     survivors.push(...identifySurvivors(file.replace(/^dist\//, '').replace(/\.js$/, '.ts'), await readFile(join(root, file), 'utf8'), mutants));
-  const killed = results.filter(result => result.status === 'Killed' || result.status === 'Timeout').length;
+  const killed = results.filter(result => detected(result.status)).length;
   const surviving = results.filter(result => survives(result.status)).length;
   return {
     findings: matchSurvivors(survivors, tolerated),
