@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ModelRuntime } from '#factory-pi';
-import { qualifyOAuth, reviewerBudget } from '../../src/workers/oauth-qualification.js';
+import { builderBudget, qualifyOAuth, reviewerBudget } from '../../src/workers/oauth-qualification.js';
 import { composeOpinion } from '../../src/workers/review.js';
 
 // Ticket 57 (pilot 2, #126): the Spec reviewer sessions ended `aborted`/WORKER_QUALIFICATION_CLOSED at their 49th model request (the Host's
@@ -103,4 +103,71 @@ test('ticket 57: an interrupted reviewer opinion names its cause: own budget, pr
   assert.deepEqual([opinion('tools').conclusion, opinion('tools').code], ['cancelled', 'REVIEWER_BUDGET_EXHAUSTED']);
   assert.deepEqual([opinion('provider').conclusion, opinion('provider').code], ['failure', 'WORKER_PROVIDER_UNAVAILABLE']);
   assert.deepEqual([opinion().conclusion, opinion().code], ['cancelled', 'REVIEWER_INTERRUPTED']);
+});
+
+// #109: the SDK `bash` returns `structuredContent.output` with the full output (up to 1 MiB) besides the truncated text the model sees; it
+// never enters the session or the model context, so measuring it closed every Builder whose `go test` printed more than 256 KiB.
+test('#109: a tool result whose full output exceeds toolBytes keeps the session; one whose model content exceeds it names the limit', async () => {
+  const run = async (content: string, structured: string) => {
+    const gate = qualifyOAuth(
+      runtime().value,
+      new AbortController().signal,
+      () => true,
+      () => {},
+      builderBudget,
+    );
+    const tool = gate.tool({
+      name: 'bash',
+      execute: async () => ({ content: [{ type: 'text', text: content }], details: undefined, structuredContent: { output: structured } }),
+    } as never);
+    const result = await tool.execute('call', { command: 'go test ./e2e' }, undefined, undefined, undefined as never).then(
+      value => value as { content: unknown; structuredContent?: unknown },
+      (error: Error) => error,
+    );
+    return { gate, result };
+  };
+  const big = 'x'.repeat(builderBudget.toolBytes + 1);
+  const kept = await run('truncated tail', big);
+  assert.ok(!(kept.result instanceof Error));
+  assert.deepEqual(kept.result.content, [{ type: 'text', text: 'truncated tail' }]);
+  assert.equal(kept.result.structuredContent, undefined, 'the full output stays only in the host spill file');
+  assert.deepEqual([kept.gate.failed(), kept.gate.limit()], [false, null]);
+
+  const refused = await run(big, 'x');
+  assert.match(String(refused.result), /WORKER_QUALIFICATION_CLOSED/);
+  assert.deepEqual([refused.gate.failed(), refused.gate.limit(), refused.gate.exhausted()], [true, 'tool-bytes', null]);
+});
+
+test('#109: a context or provider stream above its byte limit names that limit', async () => {
+  const context = runtime();
+  const gate = qualifyOAuth(
+    context.value,
+    new AbortController().signal,
+    () => true,
+    () => {},
+    builderBudget,
+  );
+  assert.throws(
+    () => context.value.streamSimple(model as never, { messages: ['x'.repeat(builderBudget.contextBytes)] } as never, {}),
+    /WORKER_QUALIFICATION_CLOSED/,
+  );
+  assert.equal(gate.limit(), 'context-bytes');
+
+  let onEvent: ((data: unknown) => Promise<void>) | undefined;
+  const provider = {
+    streamSimple: (_m: unknown, _c: unknown, options: { onProviderStreamEvent(data: unknown): Promise<void> }) => {
+      onEvent = options.onProviderStreamEvent;
+      return { push() {}, end() {} };
+    },
+  } as unknown as ModelRuntime;
+  const streamed = qualifyOAuth(
+    provider,
+    new AbortController().signal,
+    () => true,
+    () => {},
+    builderBudget,
+  );
+  provider.streamSimple(model as never, { messages: [] } as never, {});
+  await assert.rejects(onEvent!('x'.repeat(builderBudget.providerBytes)), /WORKER_QUALIFICATION_CLOSED/);
+  assert.equal(streamed.limit(), 'provider-bytes');
 });
