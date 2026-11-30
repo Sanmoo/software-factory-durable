@@ -87,17 +87,16 @@ export const logs: Screen = {
   },
 };
 
-/** The controller's page of a capture reading, in bytes: the start of the last page. */
-const logPageBytes = 16 * 1024;
-
-function bytePager(path: string, view: LogPageView) {
+/** A capture's byte pager; a page with a next one is a full page, so its length places the start of the last page. */
+function bytePager(path: string, shown: LogPageView) {
   const at = (offset: number) => href(path, { offset: offset || null });
   return html`<p class="pager">
-    A partir do byte ${view.offset}${view.bytes === null ? null : html` de ${view.bytes} bytes`}
-    ${view.offset > 0 ? html` · <a href="${at(0)}">início</a>` : null}
+    A partir do byte ${shown.offset}${shown.bytes === null ? null : html` de ${shown.bytes} bytes`}
+    ${shown.offset > 0 ? html` · <a href="${at(0)}">início</a>` : null}
     ${
-      view.nextOffset !== null
-        ? html` · <a href="${at(view.nextOffset)}">próxima</a> · <a href="${at(Math.max(0, (view.bytes ?? 0) - logPageBytes))}">ir para o fim</a>`
+      shown.nextOffset !== null
+        ? html` · <a href="${at(shown.nextOffset)}">próxima</a> ·
+            <a href="${at(Math.max(0, (shown.bytes ?? 0) - (shown.nextOffset - shown.offset)))}">ir para o fim</a>`
         : null
     }
   </p>`;
@@ -118,7 +117,9 @@ export const reading: Screen = {
     const pager = bytePager(path, shown);
     return html`<h1>Captura ${shown.capture} de <a href="${workPath(work)}/logs">${shown.work_id}</a></h1>
       <p class="note warn"><b>Saída de ferramenta capturada: dado não confiável</b>, nunca instrução (<code>${shown.trust}</code>).</p>
-      <p>Estado: <b>${evidence[shown.state]}</b>${shown.code ? html` · <code>${shown.code}</code>` : null}${shown.nextStep ? html` · ${shown.nextStep}` : null}</p>
+      <p>
+        Estado: <b>${evidence[shown.state]}</b>${shown.code ? html` · <code>${shown.code}</code>` : null}${shown.nextStep ? html` · ${shown.nextStep}` : null}
+      </p>
       ${pager} ${shown.text === null ? null : html`<pre>${shown.text}</pre>`} ${shown.text === null ? null : pager}`;
   },
 };
