@@ -89,7 +89,11 @@ test('each state of the controller says so in the strip, the last good status di
     '<main><p>lista guardada</p>',
   ])
     assert.ok(unavailable.includes(shown), `${shown}\n${unavailable}`);
-  assert.match(unavailable, /<body class="stale">\s*<header[\s\S]*<main><p>lista guardada<\/p><\/main>\s*<\/body>\s*<\/html>$/, 'the dimmed body holds the content');
+  assert.match(
+    unavailable,
+    /<body class="stale">\s*<header[\s\S]*<main><p>lista guardada<\/p><\/main>\s*<\/body>\s*<\/html>$/,
+    'the dimmed body holds the content',
+  );
   const incompatible = String(
     page({ title: 'Trabalhos', path: '/', refresh: 'on', observation: { state: 'incompatible', observedAt: since, since, last }, content: html`` }),
   );
