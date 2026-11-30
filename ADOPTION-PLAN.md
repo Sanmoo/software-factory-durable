@@ -32,7 +32,7 @@ Todo quality gate está **pendente** na árvore medida. Uma ferramenta existente
 | Secrets | nenhum versionado | pendente (ausente) | S5 |
 | Static metrics | só `no-cycles` | pendente (parcial) | S6 |
 | E2E tests | nenhum | **bloqueado** | — |
-| Mutation | nenhum | pendente (decisão aberta) | S7 (emenda de 2026-11-30) |
+| Mutation | nenhum | pendente (decisão aberta) | S7 (adotado em 2026-11-30) |
 
 ## Entry Points, modos, orçamento, cadência (todas as etapas)
 
@@ -719,7 +719,13 @@ Aprovada pelo mantenedor no grilling de #42; a aprovação é o comentário de d
   - Execução completa, sem resultados incrementais: 407 s. Execução incremental sem mudança nas regras nem nos testes: 9 s. Um teste enfraquecido refaz só os mutantes que ele cobre (169 numa das medições).
   - Folga da noturna: 2 h menos os cerca de 14 min da validação integral atual. Uma execução completa cabe nela.
   - A primeira medição não passava `--test-reporter=tap` ao node:test: o tap runner recebia a saída spec, e todo mutante morto aparecia como erro de runtime. A configuração adotada passa o reporter; os números acima são dela.
-- **Achados tolerados**: os 7.443, em `scripts/test-runner/mutation-tolerated.json`, cada um com a decisão "anterior à adoção, a matar (#118)". Nenhum foi classificado como equivalente na adoção: classificar 7.443 mutantes à mão não cabia na etapa. Um sobrevivente que se mostrar equivalente ao ser tratado em #118 troca a decisão para "equivalente", com a justificativa.
+- **Achados tolerados**: os 7.443, em `scripts/test-runner/mutation-tolerated.json`, cada um com a decisão "anterior à adoção, a matar"; matá-los é #118. Nenhum foi classificado como equivalente na adoção: classificar 7.443 mutantes à mão não cabia na etapa. Um sobrevivente que se mostrar equivalente ao ser tratado em #118 troca a decisão para "equivalente", com a justificativa.
 - **Regra de aperto**: um teste que mata um mutante tolerado remove a entrada na mesma mudança revisada; uma entrada obsoleta falha. Um sobrevivente novo é morto por um teste unit, ou tolerado por decisão explícita do mantenedor. Um mutante tolerado cujo código muda (por exemplo, o corpo de uma função num `BlockStatement`) ganha identidade nova: a mudança que o altera atualiza a entrada.
-- **Atenção**: a lista tem uma entrada por linha (cerca de 2 MB), para que a remoção de uma entrada seja uma linha do diff.
+- **Atenção**:
+  - a lista tem uma entrada por linha (cerca de 2 MB), para que a remoção de uma entrada seja uma linha do diff;
+  - o trecho de cada identidade é o JavaScript que o tsc emite: uma troca de versão do TypeScript ou de `tsconfig.json` que mude o código emitido das regras renomeia entradas em massa (obsoletas mais sobreviventes novos), e a mesma mudança re-identifica a lista, sem acrescentar sobrevivente;
+  - `appliesTo` inclui `test/**`: com o último Mutation vermelho, toda mudança que toca um teste, até de integração, fica bloqueada até o tratamento.
+- **Regressão**: `test:ci` verde (2712 testes, 503 s de 900 s).
+- **Adotados**: Mutation, com a Gate Proof em [GATE-PROOFS.md](GATE-PROOFS.md).
+- **Continuam pendentes**: nenhum. **Bloqueado**: E2E tests. O engineering harness continua **não estabelecido** enquanto E2E estiver bloqueado.
 

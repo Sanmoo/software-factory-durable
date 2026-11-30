@@ -29,6 +29,7 @@ export interface Entry extends Survivor {
 
 /** A mutant the unit level does not kill; a Timeout is detected, and an invalid mutant (compile or runtime error) proves nothing. */
 export const survives = (status: string) => status === 'Survived' || status === 'NoCoverage';
+export const detected = (status: string) => status === 'Killed' || status === 'Timeout';
 
 const normalize = (code: string) => code.replace(/\s+/g, ' ').trim();
 
