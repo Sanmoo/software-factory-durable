@@ -5,6 +5,7 @@ import { html } from '../../src/dashboard/html.js';
 import { page } from '../../src/dashboard/page.js';
 import { routes } from '../../src/dashboard/routes.js';
 import type { Envelope } from '../../src/protocol/index.js';
+import { hostileView, markedView } from './leaf-walk.js';
 
 /** Renders the screen routed at `url`, answering its one query with `answer`; returns the HTML and the query it sent. */
 async function render(url: string, answer: unknown, kind: 'view' | 'error' = 'view') {
@@ -176,50 +177,30 @@ for (const [state, code, label] of [
   });
 
 // Closed vocabularies the screens translate (covered by the case tables above), so a walk leaves them as they are.
-const vocabularies = new Set(['kind', 'state', 'format']);
-/** The view with every other string and number leaf replaced by `leaf`; `skip` names keys left out entirely. */
-function walk(value: unknown, leaf: (value: string | number) => string | number, skip: Set<string> = new Set(), key = ''): unknown {
-  if (Array.isArray(value)) return value.map(item => walk(item, leaf, skip, key));
-  if (value && typeof value === 'object')
-    return Object.fromEntries(Object.entries(value).flatMap(([name, item]) => (skip.has(name) ? [] : [[name, walk(item, leaf, skip, name)]])));
-  return (typeof value === 'string' && !vocabularies.has(key)) || typeof value === 'number' ? leaf(value) : value;
-}
-
+const vocabularies = ['kind', 'state', 'format'];
 const screens = [
   // `links` repeats the entry's own identities (executionId, questionId...), which the entry's detail already shows.
-  { url: '/works/work-7/history', view: history, omitted: new Set(['links']) },
+  { url: '/works/work-7/history', view: history, keep: new Set([...vocabularies, 'links']) },
   {
     url: '/works/work-7/logs',
     view: { ...logs, listing: { state: 'incomplete', code: 'C', nextStep: 'N', preservedEvidence: 3 } },
-    omitted: new Set<string>(),
+    keep: new Set(vocabularies),
   },
-  { url: '/works/work-7/logs/cap-1', view: reading, omitted: new Set<string>() },
+  { url: '/works/work-7/logs/cap-1', view: reading, keep: new Set(vocabularies) },
 ];
 
-for (const { url, view } of screens)
+for (const { url, view, keep } of screens)
   test(`${url} never lets a hostile text out unescaped`, async () => {
-    const hostile = `<script>alert("x")</script>&'`;
-    const { text } = await render(
-      url,
-      walk(view, leaf => (typeof leaf === 'string' ? hostile : leaf)),
-    );
+    const { text } = await render(url, hostileView(view, keep));
     assert.ok(!text.includes('<script>') && !text.includes(`"x"`), text);
   });
 
-for (const { url, view, omitted } of screens)
+for (const { url, view, keep } of screens)
   test(`${url} shows every field of its view`, async () => {
-    const marks: string[] = [];
-    const marked = walk(
-      view,
-      leaf => {
-        const mark = typeof leaf === 'string' ? `m${marks.length}q` : 70001 + marks.length;
-        marks.push(String(mark));
-        return mark;
-      },
-      omitted,
-    );
-    const { text } = await render(url, marked);
-    for (const mark of marks) assert.ok(text.includes(mark), `${mark} of ${JSON.stringify(marked)}`);
+    const marked = markedView(view, keep);
+    const { text } = await render(url, marked.view);
+    const missing = [...marked.markers].filter(([marker]) => !text.includes(marker)).map(([, path]) => path);
+    assert.deepEqual(missing, []);
   });
 
 test('a page whose refresh is off offers to refresh now and to turn it on, keeping its filters and position', () => {

@@ -4,6 +4,7 @@ import type { ControlStatus, UsageView } from '../../src/control/index.js';
 import type { Envelope } from '../../src/protocol/index.js';
 import type { Screen } from '../../src/dashboard/screen.js';
 import { installationUsage, workUsage } from '../../src/dashboard/usage.js';
+import { hostileView, markedView } from './leaf-walk.js';
 
 const tokens = (total: number) => ({ input: total - 30, output: 10, cacheRead: 11, cacheWrite: 9, total });
 const cost = (total: number) => ({ total, unit: 'sdk-catalog-estimate' as const, currency: 'USD' });
@@ -166,16 +167,6 @@ test('a Work the controller does not know shows its answer and next step', async
 
 // The discriminants choose which view or variant the page draws, so they keep their values.
 const discriminants = new Set(['kind', 'status', 'scope']);
-/** Every text and number leaf of the view but the discriminants, replaced by what `mark` makes of its index. */
-function relabel(value: unknown, mark: (index: number, leaf: string | number, path: string) => string | number, counter = { next: 0 }, path = ''): unknown {
-  if (Array.isArray(value)) return value.map((item, index) => relabel(item, mark, counter, `${path}.${index}`));
-  if (value && typeof value === 'object')
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, discriminants.has(key) ? item : relabel(item, mark, counter, `${path}.${key}`)]),
-    );
-  if (typeof value === 'string' || typeof value === 'number') return mark(counter.next++, value, path);
-  return value;
-}
 // The Slots repeat `status`; Triages are not shown by the Painel.
 const omitted = ['slots', 'triage'];
 const views = [
@@ -185,23 +176,16 @@ const views = [
 
 test('a hostile text in any leaf of the usage view never reaches the page raw', async () => {
   for (const { screen, path, view } of views) {
-    const hostile = relabel(view, (index, leaf) => (typeof leaf === 'string' ? `<script>"x${index}"&'</script>` : leaf));
-    const { text } = await render(screen, path, hostile);
+    const { text } = await render(screen, path, hostileView(view, discriminants));
     assert.ok(!text.includes('<script>'), path);
   }
 });
 
 test('every leaf of the usage view appears on its page', async () => {
   for (const { screen, path, view } of views) {
-    const marked = relabel(Object.fromEntries(Object.entries(view).filter(([key]) => !omitted.includes(key))), (index, leaf) =>
-      typeof leaf === 'string' ? `leaf${index}x` : 900000 + index,
-    );
-    const { text } = await render(screen, path, marked);
-    const missing: string[] = [];
-    relabel(marked, (_, leaf, at) => {
-      if (!text.includes(String(leaf))) missing.push(at);
-      return leaf;
-    });
+    const marked = markedView(Object.fromEntries(Object.entries(view).filter(([key]) => !omitted.includes(key))), discriminants);
+    const { text } = await render(screen, path, marked.view);
+    const missing = [...marked.markers].filter(([marker]) => !text.includes(marker)).map(([, at]) => at);
     assert.deepEqual(missing, [], path);
   }
 });
