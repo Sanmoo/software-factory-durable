@@ -14,7 +14,9 @@ const project = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 export interface Proof {
   id: string;
   gate: string;
-  tier: 'fast' | 'ci';
+  tier: 'fast' | 'ci' | 'full';
+  /** Test filters of the run: a full-tier proof runs integral validation's checks, but only the tests its violation needs. */
+  filters?: string[];
   /** The single deliberate violation, applied to the change branch of the copy. */
   violation: string;
   apply(copy: Copy): void;
@@ -151,6 +153,21 @@ export const proofs: Proof[] = [
       ),
   },
   {
+    id: 'mutation',
+    gate: 'Mutation',
+    tier: 'full',
+    filters: ['test/control/budget-rules.test.ts'],
+    location: 'src/control/rules/budget.ts timeoutReached: EqualityOperator',
+    violation:
+      'drop the two assertions at the exact timeout from test/control/budget-rules.test.ts, so the `>=` to `>` mutant of timeoutReached survives the unit level',
+    apply: copy =>
+      copy.edit('test/control/budget-rules.test.ts', text =>
+        text
+          .replace('  assert.equal(timeoutReached(120, 120000), true);\n', '')
+          .replace("  assert.equal(classifyOverrun({ timeoutSeconds: 60, measuredMs: 60000, lowerBoundMs: null }), 'proven');\n", ''),
+      ),
+  },
+  {
     id: 'vulnerabilities',
     isolated: true,
     gate: 'Dependency vulnerabilities',
@@ -181,11 +198,17 @@ function run(proof: Proof, shared: Copy): Evidence {
   const copy = proof.isolated ? disposableCopy(project, `proof-${proof.id}`) : shared;
   try {
     proof.apply(copy);
-    const entryPoint = `scripts/test-runner/run ${proof.tier}`;
-    const result = spawnSync(join(copy.dir, 'scripts/test-runner/run'), [proof.tier], {
+    const args = [proof.tier, ...(proof.filters ?? [])];
+    const entryPoint = `scripts/test-runner/run ${args.join(' ')}`;
+    const result = spawnSync(join(copy.dir, 'scripts/test-runner/run'), args, {
       cwd: copy.dir,
       encoding: 'utf8',
-      env: { ...process.env, FACTORY_INTEGRAL_RECORD: join(copy.dir, '.integral-result.json'), VALIDATION_BASE: 'main' },
+      env: {
+        ...process.env,
+        FACTORY_INTEGRAL_RECORD: join(copy.dir, '.integral-result.json'),
+        FACTORY_MUTATION_INCREMENTAL: join(copy.dir, '.mutation-incremental.json'),
+        VALIDATION_BASE: 'main',
+      },
     });
     const report = `${result.stdout}${result.stderr}`;
     let verdict = attribute({ exitCode: result.status, report }, proof.gate, proof.location);

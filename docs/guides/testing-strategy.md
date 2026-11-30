@@ -12,6 +12,8 @@ Os testes fixam o comportamento observado da fábrica: um teste de regressão re
 - **Integration**: todo outro arquivo de teste. Dirige um contexto contra processos, sistema de arquivos e armazenamento reais; só sistemas de terceiros são dublês na fronteira: o GitHub pelo `gh` local de `test/entrypoints/github-world-fixture.ts`, o Jira pelo mundo HTTP de `test/entrypoints/jira-http-world.ts` atrás do transporte real do adapter, a fonte MCP local de `test/control/mcp-source-fixture.ts` e provedores de modelo roteirizados. Os fluxos de Control usam os dublês de tracker de `test/control/doubles.ts` e `test/control/jira-doubles.ts`.
 - As receitas reais `*-qualification` ficam fora dos níveis e dos Entry Points.
 
+O quality gate **Mutation** mede a força do nível unit sobre as regras puras do Controller (`src/control/rules`): a validação integral muta essas regras e só os testes unit podem matar cada mutante. Os sobreviventes da adoção estão em [mutation-tolerated.json](../../scripts/test-runner/mutation-tolerated.json), um a um; um sobrevivente novo falha, e um teste que passa a matar um mutante tolerado remove a entrada dele na mesma mudança. O código fora de `src/control/rules` não é mutado.
+
 Um comportamento novo é testado no nível mais baixo que o prova. Um teste unit não ganha I/O para "testar de verdade": vira integration e sai de `test/levels.json`. Uma falha de arquivo é reportada sob o quality gate do seu nível.
 
 ## Entry Points

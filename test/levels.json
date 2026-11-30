@@ -46,6 +46,7 @@
     "test/runner/avoided-terms.test.ts",
     "test/runner/complexity.test.ts",
     "test/runner/lint-suppressions.test.ts",
+    "test/runner/mutants.test.ts",
     "test/runner/proof-attribution.test.ts",
     "test/runner/secrets.test.ts",
     "test/runner/selection.test.ts",

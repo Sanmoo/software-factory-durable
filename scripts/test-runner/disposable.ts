@@ -45,7 +45,7 @@ export function disposableCopy(project: string, name: string, fixture: (copy: Co
   writeFileSync(join(dir, '.git/objects/info/alternates'), `${objects}\n`);
   git('update-ref', 'refs/heads/main', inProject('rev-parse', 'HEAD'));
   git('reset', '-q');
-  writeFileSync(join(dir, '.git/info/exclude'), '.integral-result.json\n');
+  writeFileSync(join(dir, '.git/info/exclude'), '.integral-result.json\n.mutation-incremental.json\n');
   fixture(copy);
   copy.commit('base');
   git('switch', '-q', '-c', 'change');
