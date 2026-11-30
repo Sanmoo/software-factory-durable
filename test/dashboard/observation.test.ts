@@ -82,12 +82,14 @@ test('a refused home list is shown but never kept as the last observation', asyn
 test('a controller that restarted mid-cycle is asked again once from status, with the restart instant', async () => {
   const logs: Record<string, unknown>[] = [];
   const cycle = observer(entry => logs.push(entry));
-  const client = scripted(['run-1', 'run-1', 'run-1', 'stale', 'run-2', 'run-2']);
+  const client = scripted(['run-1', 'run-1', 'run-1', 'stale', 'run-2', 'run-2', 'run-2', 'run-2']);
   await cycle(client, at(1), home);
   const { observation, content } = await cycle(client, at(2), home);
   assert.deepEqual(client.sent.slice(2), [null, 'run-1', null, 'run-2']);
   assert.ok(observation.state === 'available' && observation.restartedAt?.getTime() === at(2).getTime());
   assert.equal(String(content), '<p>lista de run-2</p>');
+  const next = await cycle(client, at(3), home);
+  assert.ok(next.observation.state === 'available' && !('restartedAt' in next.observation), 'the restart is told only by the cycle that saw it');
   assert.deepEqual(
     logs.map(entry => entry.state),
     ['available', 'restarted'],

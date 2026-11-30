@@ -63,19 +63,17 @@ export function observer(log: (entry: Record<string, unknown>) => void) {
   let since = new Date(0);
   let last: { status: ControlStatus; observedAt: Date } | undefined;
   let home = html``;
-  let restartedAt: Date | undefined;
   const enter = (next: string, at: Date) => {
     if (next !== state) log({ event: 'controller', state: next, at: at.toISOString() });
   };
   const answered = (observedAt: Date, screen: CycleScreen, { status, content, good, stale }: Awaited<ReturnType<typeof settled>>): Cycle => {
     // A restart is its own transition, also when it ends an unavailability: one line, not two.
     const restarted = stale || (last !== undefined && last.status.controller_run_id !== status.controller_run_id);
-    if (restarted) restartedAt = observedAt;
     enter(restarted ? 'restarted' : 'available', observedAt);
     state = 'available';
     last = { status, observedAt };
     if (screen.remember && good) home = content;
-    return { observation: { state: 'available', status, observedAt, ...(restartedAt ? { restartedAt } : {}) }, content };
+    return { observation: { state: 'available', status, observedAt, ...(restarted ? { restartedAt: observedAt } : {}) }, content };
   };
   const unanswered = (observedAt: Date, screen: CycleScreen, error: unknown): Cycle => {
     if (!(error instanceof ControllerError)) throw error;
