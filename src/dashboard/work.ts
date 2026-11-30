@@ -3,7 +3,7 @@ import type { Envelope } from '../protocol/index.js';
 import { dimensions } from './dimensions.js';
 import { fullData } from './full-data.js';
 import { html, type Html } from './html.js';
-import { decoded } from './inspection.js';
+import { decoded, otherAnswer } from './inspection.js';
 import type { Screen } from './screen.js';
 
 type WorkShow = Extract<ShowView, { kind: 'work' }>;
@@ -156,7 +156,7 @@ export const workDetail: Screen = {
     const base = `/works/${encodeURIComponent(work_id)}`;
     const response = await inspect({ kind: 'show', work_id });
     const show = view<ShowView>(response);
-    if (!show) return html`<p class="note bad">${String(response.payload.code)}: ${String(response.payload.nextStep)}</p>`;
+    if (!show) return otherAnswer(response);
     if (show.kind !== 'work') return gone(show);
     const [usage, logs] = await Promise.all([inspect({ kind: 'usage', work_id }), inspect({ kind: 'logs', work_id })]);
     return detail(base, show, view<UsageView>(usage), view<LogsView>(logs));

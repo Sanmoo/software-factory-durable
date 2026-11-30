@@ -161,7 +161,7 @@ test('the installation usage shows the environment base builds and pages by curs
 
 test('a Work the controller does not know shows its answer and next step', async () => {
   const { text } = await render(workUsage, '/works/nope/usage', { kind: 'work-not-found', work_id: 'nope', nextStep: 'use `factory list`' });
-  assert.ok(text.includes('work-not-found') && text.includes('use `factory list`'));
+  assert.ok(text.includes('Trabalho não encontrado') && text.includes('use `factory list`'), text);
 });
 
 // The discriminants choose which view or variant the page draws, so they keep their values.
