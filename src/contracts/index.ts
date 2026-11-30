@@ -5,11 +5,6 @@ export interface Diagnostic {
   nextStep: string;
 }
 
-/** Each `gh` call of the GitHub adapter gets a private scratch directory `run/<prefix><mkdtemp suffix>` as its home and configuration. */
-export const githubScratchPrefix = 'github-';
-/** A leftover of it (gh may write state after the adapter removed it) is the Factory's own, never an unknown resource. */
-export const githubScratchPattern = new RegExp(`^${githubScratchPrefix}[A-Za-z0-9]{6}$`);
-
 export interface GitHubScope {
   repository: string;
   installationId: number;
@@ -382,4 +377,5 @@ export {
 export { declaresCapability, sandboxCapabilityNames, type SandboxCapabilities, type SandboxCapabilityName } from './sandbox-capabilities.js';
 export { effectDescriptionLimit, effectTextWithheld, type ChannelDropOutcome, type ChannelReport, type IndeterminateEffect } from './channel-report.js';
 export { lostMarkerPattern, lostMarkerPrefix, lostMarkerRef } from './loss-marker.js';
+export { githubScratchPattern, githubScratchPrefix } from './github-scratch.js';
 export type { BootUsage, BootUsageReport, EnvironmentBuildReport, EnvironmentBuilds } from './boot-usage.js';

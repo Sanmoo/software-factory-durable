@@ -20,6 +20,14 @@ const listing = async (path: string) =>
     throw error;
   });
 
+/** An own entry of run/ has the expected kind for its name and belongs to the process's user; a symlink never qualifies. */
+async function ownRunEntry(path: string, name: string): Promise<boolean> {
+  const kind = ownSockets.includes(name) ? 'socket' : githubScratchPattern.test(name) ? 'directory' : null;
+  if (!kind) return false;
+  const info = await lstat(path).catch(() => null);
+  return !!info && info.uid === process.getuid?.() && (kind === 'socket' ? info.isSocket() : info.isDirectory());
+}
+
 /**
  * Ticket 26 (spec §5.2 boot step 3): read-only host inventory of the installation's own runtime resources, taken by the composition after the
  * exclusive lock and before the storage opens, even when every previous adapter/owner is dead. Environments carry the attribution read from
@@ -66,15 +74,7 @@ export async function inventoryRuntime(root: string): Promise<RuntimeListing> {
   }
   // Own endpoints (an obsolete socket is inert: no process listens through a file) and the GitHub adapter's scratch directories are known; anything else in run/ is unknown, never ignored.
   for (const name of (await listing(join(canonical, 'run'))).sort()) {
-    if (ownSockets.includes(name)) {
-      const info = await lstat(join(canonical, 'run', name)).catch(() => null);
-      if (info?.isSocket() && info.uid === process.getuid?.()) continue;
-    }
-    if (githubScratchPattern.test(name)) {
-      const info = await lstat(join(canonical, 'run', name)).catch(() => null);
-      if (info?.isDirectory() && info.uid === process.getuid?.()) continue;
-    }
-    unknown.push(`run/${name}`);
+    if (!(await ownRunEntry(join(canonical, 'run', name), name))) unknown.push(`run/${name}`);
   }
   return { environments, cache, unknown };
 }
