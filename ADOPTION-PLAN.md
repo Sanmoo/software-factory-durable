@@ -725,7 +725,8 @@ Aprovada pelo mantenedor no grilling de #42; a aprovação é o comentário de d
   - a lista tem uma entrada por linha (cerca de 2 MB), para que a remoção de uma entrada seja uma linha do diff;
   - o trecho de cada identidade é o JavaScript que o tsc emite: uma troca de versão do TypeScript ou de `tsconfig.json` que mude o código emitido das regras renomeia entradas em massa (obsoletas mais sobreviventes novos), e a mesma mudança re-identifica a lista, sem acrescentar sobrevivente;
   - `appliesTo` inclui `test/**`: com o último Mutation vermelho, toda mudança que toca um teste, até de integração, fica bloqueada até o tratamento.
-- **Regressão**: `test:ci` verde (2712 testes, 503 s de 900 s).
+- **Regressão**: `test:ci` verde (2712 testes, 504 s de 900 s).
+- **Integração**: pelo PR #120 (ADR 0003).
 - **Adotados**: Mutation, com a Gate Proof em [GATE-PROOFS.md](GATE-PROOFS.md).
 - **Continuam pendentes**: nenhum. **Bloqueado**: E2E tests. O engineering harness continua **não estabelecido** enquanto E2E estiver bloqueado.
 
