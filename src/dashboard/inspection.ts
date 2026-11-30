@@ -11,6 +11,13 @@ export function href(path: string, params: Params = {}): string {
   return text ? `${path}?${text}` : path;
 }
 
+/** Seconds as the operator reads them: "1h 6min", "12min 5s", "5s". */
+export function readable(seconds: number): string {
+  const whole = Math.round(seconds);
+  const [hours, minutes, rest] = [Math.floor(whole / 3600), Math.floor((whole % 3600) / 60), whole % 60];
+  return hours ? `${hours}h ${minutes}min` : minutes ? `${minutes}min ${rest}s` : `${rest}s`;
+}
+
 /** A non-negative integer from the query string, else absent (the controller then starts at the beginning). */
 export const position = (value: string | null) => (value !== null && /^\d+$/.test(value) ? Number(value) : undefined);
 

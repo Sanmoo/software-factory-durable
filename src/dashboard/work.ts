@@ -3,18 +3,12 @@ import type { Envelope } from '../protocol/index.js';
 import { dimensions } from './dimensions.js';
 import { fullData } from './full-data.js';
 import { html, type Html } from './html.js';
-import { decoded, otherAnswer } from './inspection.js';
+import { decoded, otherAnswer, readable } from './inspection.js';
 import type { Screen } from './screen.js';
 
 type WorkShow = Extract<ShowView, { kind: 'work' }>;
 type Execution = WorkShow['chain']['executions'][number];
 type WorkUsage = UsageView['works'][number];
-
-/** Seconds as the operator reads them: "1h 6min", "12min". */
-export function readable(seconds: number): string {
-  const minutes = Math.floor(seconds / 60);
-  return minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}min` : `${minutes}min`;
-}
 
 const view = <T>(response: Envelope): T | undefined => (response.kind === 'view' ? (response.payload as unknown as T) : undefined);
 
