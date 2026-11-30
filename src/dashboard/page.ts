@@ -74,7 +74,7 @@ export function page({ title, path, query = new URLSearchParams(), refresh, obse
         ${refresh === 'on' ? html`<meta http-equiv="refresh" content="${refreshSeconds}" />` : null}
         <link rel="stylesheet" href="/style.css" />
       </head>
-      ${shown?.stale ? html`<body class="stale"></body>` : html`<body></body>`}
+      <body${shown?.stale ? html` class="stale"` : null}>
         <header class="strip">
           <a class="brand" href="/">Painel</a>
           ${shown ? strip(shown.status) : null}
