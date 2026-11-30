@@ -1,6 +1,6 @@
 import type { HistoryView } from '../control/index.js';
 import { html } from './html.js';
-import { filterQuery, filters, href, limitations, otherAnswer, position, workPath, type InspectionScreen, type Params } from './inspection.js';
+import { decoded, filterQuery, filters, href, limitations, otherAnswer, position, workPath, type InspectionScreen, type Params } from './inspection.js';
 
 type Entry = HistoryView['entries'][number];
 const value = (item: unknown) => (typeof item === 'object' && item !== null ? JSON.stringify(item) : String(item));
@@ -35,7 +35,7 @@ export const history: InspectionScreen = {
   title: 'Histórico',
   refresh: 'off',
   async render({ match, query, inspect }) {
-    const work = decodeURIComponent(match[1]!);
+    const work = decoded(match[1]!);
     const path = `${workPath(work)}/history`;
     const cursor = position(query.get('cursor'));
     const response = await inspect({ kind: 'history', work_id: work, ...filterQuery(query), ...(cursor !== undefined ? { cursor } : {}) });

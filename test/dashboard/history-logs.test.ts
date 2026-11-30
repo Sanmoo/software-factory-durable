@@ -94,6 +94,13 @@ test('the logs screen lists the captures of a page, links each to its reading an
   assert.ok(!text.includes('não prova'), 'a complete listing carries no warning');
 });
 
+for (const url of ['/works/%E0%A4%A', '/works/%E0%A4%A/history', '/works/%E0%A4%A/logs', '/works/%E0%A4%A/logs/%ZZ', '/works/%E0%A4%A/usage'])
+  test(`${url}, malformed, asks the controller for the Work as written and shows its answer`, async () => {
+    const { text, sent } = await render(url, { kind: 'work-not-found', work_id: '%E0%A4%A', nextStep: 'use `factory list`' });
+    assert.equal((sent[0] as { work_id?: string }).work_id, '%E0%A4%A');
+    assert.ok(text.includes('use `factory list`'), text);
+  });
+
 for (const [state, label] of [
   ['complete', 'íntegra'],
   ['truncated', 'exibição truncada, íntegra disponível'],

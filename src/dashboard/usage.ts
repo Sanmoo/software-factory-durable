@@ -2,6 +2,7 @@ import type { UsageView } from '../control/index.js';
 import type { Envelope } from '../protocol/index.js';
 import { fullData } from './full-data.js';
 import { html, type Html } from './html.js';
+import { decoded } from './inspection.js';
 
 /** The part of a route's request these screens read (the route table imports the screens, so they cannot import its types). */
 interface UsageRequest {
@@ -265,7 +266,7 @@ async function answer(request: UsageRequest, query: Envelope['payload']): Promis
 export const workUsage: UsageScreen = {
   title: 'Uso do Trabalho',
   refresh: 'on',
-  render: request => answer(request, { kind: 'usage', work_id: decodeURIComponent(request.match[1]!) }),
+  render: request => answer(request, { kind: 'usage', work_id: decoded(request.match[1]!) }),
 };
 
 export const installationUsage: UsageScreen = {
