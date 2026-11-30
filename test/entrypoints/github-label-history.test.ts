@@ -31,6 +31,33 @@ const labelEvent = (id: number, event: 'labeled' | 'unlabeled', name: string, ex
   ...extra,
 });
 
+test('readLabelHistory takes as the App\'s own a change whose actor is its bot user, with or without the App named on the event', async t => {
+  const bot = { id: 41898282, login: 'factory-app[bot]', type: 'Bot' };
+  const world = await compose(t, {
+    issues: [
+      issue(3, {
+        timeline: [
+          labelEvent(11, 'labeled', 'wontfix', { actor: bot }),
+          labelEvent(12, 'unlabeled', 'needs-triage', { actor: { id: 77, login: 'other[bot]', type: 'Bot' } }),
+          { id: 13, event: 'closed', created_at: '2026-11-20T10:01:00Z', actor: bot, performed_via_github_app: null },
+        ],
+      }),
+    ],
+    pulls: [],
+  });
+  const history = await world.tracker.readLabelHistory!(ticket);
+  assert.equal(history.kind, 'observed');
+  if (history.kind !== 'observed') return;
+  assert.deepEqual(
+    history.events.map(event => event.ownApp),
+    [true, false],
+  );
+  assert.deepEqual(
+    history.closures?.map(event => event.ownApp),
+    [true],
+  );
+});
+
 test('readLabelHistory reports every label change of the timeline in order, with who made it, under a read-only grant', async t => {
   const world = await compose(t, {
     issues: [

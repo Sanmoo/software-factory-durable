@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -62,6 +63,12 @@ const resources = (systemPrompt: string): ResourceLoader => ({
   async reload() {},
 });
 
+/**
+ * The roots of worker profiles the credential store must stay out of. The one of the Works' workers only exists once a Work has run, and
+ * the store refuses a root that does not exist: an absent one has nothing to keep apart and is left out.
+ */
+export const workerProfileRoots = (factoryRoot: string): string[] => [join(factoryRoot, 'r'), join(factoryRoot, 'triage')].filter(path => existsSync(path));
+
 /** The profile's model runtime: the Factory OAuth store for the release profile, the profile's own key otherwise. Never a personal one. */
 async function openRuntime(options: TriagerSessionOptions, secrets: string[], signal: AbortSignal) {
   const { profile } = options;
@@ -85,7 +92,7 @@ async function openRuntime(options: TriagerSessionOptions, secrets: string[], si
     excludedRoots: {
       source: fileURLToPath(new URL('../../../', import.meta.url)).replace(/\/$/, ''),
       guest: join(options.factoryRoot, 'environments'),
-      profiles: [join(options.factoryRoot, 'r'), join(options.factoryRoot, 'triage')],
+      profiles: workerProfileRoots(options.factoryRoot),
     },
     records: { registerSecret: register },
     // No owner of a Sandbox stands behind a Triager: the session itself withholds any tool result carrying a registered value.

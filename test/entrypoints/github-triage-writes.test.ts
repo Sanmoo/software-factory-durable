@@ -68,8 +68,8 @@ test('the four writes go as one comment, relative label operations and a not_pla
   assert.deepEqual(
     history.events.map(event => [event.action, event.label, event.ownApp, event.viaApp]),
     [
-      ['added', 'wontfix', true, 1],
-      ['removed', 'needs-triage', true, 1],
+      ['added', 'wontfix', true, null],
+      ['removed', 'needs-triage', true, null],
     ],
   );
   assert.deepEqual(

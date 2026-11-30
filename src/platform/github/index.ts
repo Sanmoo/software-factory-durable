@@ -154,7 +154,7 @@ export interface GitHubAccess {
   /** The configured App identity: comments it performed carry `performed_via_github_app.id === appId` (question discovery). */
   readonly appId: number;
   /** Ticket 14: the App's bot user (`<slug>[bot]` from GET /app, its user id read with an installation token of `scope`); null when unknown. */
-  appIdentity(scope: GitHubScope): Promise<{ login: string; id: number } | null>;
+  appIdentity(scope: GitHubScope, purpose?: 'publication-read' | 'tracker-read'): Promise<{ login: string; id: number } | null>;
   /**
    * The Question write: one POST of an issue comment under a fresh reduced `question-publish` grant (issues:write, this repository only).
    * Never retried. `unknown` (transport loss, 5xx, unexpected success payload) means the comment may exist: discover it before posting again.
@@ -1031,8 +1031,8 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
   return {
     revoke: revokeToken,
     appId: options.appId,
-    async appIdentity(scope) {
-      const read = await this.read(scope, 'publication-read', async session => {
+    async appIdentity(scope, purpose = 'publication-read') {
+      const read = await this.read(scope, purpose, async session => {
         if (!appSlug) throw new InvalidGitHubObservation();
         const user = z
           .object({ login: z.literal(`${appSlug}[bot]`), id: z.number().int().positive().safe(), type: z.literal('Bot') })

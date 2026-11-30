@@ -195,7 +195,9 @@ export async function runTriagerAgent(
       });
     } catch (error) {
       // Allowlisted codes only: never an exception text, provider output or a path.
-      const code = error instanceof Error && /^[A-Z][A-Z0-9_]{2,63}$/.test(error.message) ? error.message : 'TRIAGER_SESSION_FAILED';
+      // A refusal thrown as a bare `{ code }` (the credential store's) names itself too, instead of ending as the generic failure.
+      const named = error instanceof Error ? error.message : (error as { code?: unknown } | null)?.code;
+      const code = typeof named === 'string' && /^[A-Z][A-Z0-9_]{2,63}$/.test(named) ? named : 'TRIAGER_SESSION_FAILED';
       completion = { status: 'failure', code };
     }
     await ask('triager-completed', completion).catch(() => {});
