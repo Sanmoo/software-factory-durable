@@ -196,6 +196,22 @@ export async function workerOwnerEndpoint(root: string, context: WorkerLaunch['c
 }
 
 const reference = z.strictObject({ workId: z.string(), id: z.uuid() });
+// #109: the code of a Builder closed by a byte limit of its qualification says which one.
+const limitCodes = {
+  'tool-bytes': 'WORKER_TOOL_RESULT_LIMIT',
+  'context-bytes': 'WORKER_CONTEXT_LIMIT',
+  'provider-bytes': 'WORKER_PROVIDER_OUTPUT_LIMIT',
+} as const;
+/** An own interrupted Builder: its budget count, a provider failure or a byte limit, else a plain interruption. */
+function builderInterruptedCode(result: {
+  budgetExhausted?: 'requests' | 'tools' | undefined;
+  providerUnavailable?: true | undefined;
+  limitExceeded?: keyof typeof limitCodes | undefined;
+}): string {
+  if (result.budgetExhausted) return 'WORKER_BUDGET_EXHAUSTED';
+  if (result.providerUnavailable) return 'WORKER_PROVIDER_UNAVAILABLE';
+  return result.limitExceeded ? limitCodes[result.limitExceeded] : 'WORKER_INTERRUPTED';
+}
 const startedInvocation = z.strictObject({ executionId: z.string(), invocationId: z.string() });
 const askedSchema = workerQuestionSchema.extend({ acknowledged: z.boolean() });
 const completedSchema = z.discriminatedUnion('status', [
@@ -444,6 +460,7 @@ function superviseWorker(
             opinion: z.record(z.string(), z.json()).optional(),
             budgetExhausted: z.enum(['requests', 'tools']).optional(),
             providerUnavailable: z.literal(true).optional(),
+            limitExceeded: z.enum(['tool-bytes', 'context-bytes', 'provider-bytes']).optional(),
           }),
           z.strictObject({ kind: z.literal('worker-result'), status: z.literal('failure'), code: z.string() }),
           z.strictObject({
@@ -486,11 +503,9 @@ function superviseWorker(
               code:
                 result.status !== 'interrupted'
                   ? 'WORKER_EXECUTION_UNCERTAIN'
-                  : own && request.context.role === 'builder' && result.budgetExhausted
-                    ? 'WORKER_BUDGET_EXHAUSTED'
-                    : own && request.context.role === 'builder' && result.providerUnavailable
-                      ? 'WORKER_PROVIDER_UNAVAILABLE'
-                      : 'WORKER_INTERRUPTED',
+                  : own && request.context.role === 'builder'
+                    ? builderInterruptedCode(result)
+                    : 'WORKER_INTERRUPTED',
             });
           secretReceiver.close();
         })();

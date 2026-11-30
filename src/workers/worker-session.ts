@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { lstat, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { openFactoryOAuth } from './factory-oauth.js';
-import { budgetFor, qualifyOAuth } from './oauth-qualification.js';
+import { budgetFor, qualifyOAuth, type QualificationLimit } from './oauth-qualification.js';
 import {
   createAgentSession,
   createExtensionRuntime,
@@ -103,6 +103,21 @@ export function createWorkerSession(options: Options) {
       const receipt = await startWorker(options.profile, options.records, snapshot);
       return executeSession(options, snapshot, receipt);
     },
+  };
+}
+
+/** Why an interrupted qualified session closed (Host facts, never a model claim). Ticket 48: its own request/tool count. Ticket 57: a model
+ * request failed without a Host abort (reviewers too: their cause reaches Control in the opinion code). #109: a byte limit (tool result,
+ * context, provider stream), never masked as a plain interruption. */
+function closure(qualification: ReturnType<typeof qualifyOAuth> | undefined) {
+  const budgetExhausted = qualification?.exhausted() ?? null;
+  return { budgetExhausted, providerUnavailable: !budgetExhausted && qualification?.providerFailed() === true, limitExceeded: qualification?.limit() ?? null };
+}
+function builderClosure(budgetExhausted: 'requests' | 'tools' | null, providerUnavailable: boolean, limitExceeded: QualificationLimit | null) {
+  return {
+    ...(budgetExhausted ? { budgetExhausted } : {}),
+    ...(providerUnavailable ? { providerUnavailable: true as const } : {}),
+    ...(limitExceeded ? { limitExceeded } : {}),
   };
 }
 
@@ -457,18 +472,14 @@ export async function executeSession(options: Options, invocation: Invocation, r
         }
         const status = signal.aborted || interrupted || qualification?.failed() ? ('interrupted' as const) : ('completed' as const);
         const sessionFile = manager.getSessionFile() ?? null;
-        // Ticket 48: a session closed by its own request/tool count says so (the Host's count, never a model claim). Ticket 57: so does a session
-        // whose model request failed without a Host abort (reviewers too: their cause reaches Control in the opinion code).
-        const budgetExhausted = status === 'interrupted' ? (qualification?.exhausted() ?? null) : null;
-        const providerUnavailable = status === 'interrupted' && !budgetExhausted && qualification?.providerFailed() === true;
+        const { budgetExhausted, providerUnavailable, limitExceeded } = closure(status === 'interrupted' ? qualification : undefined);
         if (role === 'builder' || !invocation.review)
           return {
             status,
             receipt,
             sessionFile: manager.getSessionFile(),
             ...(role === 'builder' ? { sessionTools: [...tools].sort() } : {}),
-            ...(role === 'builder' && budgetExhausted ? { budgetExhausted } : {}),
-            ...(role === 'builder' && providerUnavailable ? { providerUnavailable: true as const } : {}),
+            ...(role === 'builder' ? builderClosure(budgetExhausted, providerUnavailable, limitExceeded) : {}),
           };
         // Reviewer: the complete opinion from the FINAL assistant message is preserved durably BEFORE any notification.
         const last = [...session.messages].reverse().find(message => message.role === 'assistant');

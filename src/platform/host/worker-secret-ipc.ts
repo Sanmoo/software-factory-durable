@@ -51,6 +51,8 @@ const ownerLifecycleSchema = z.union([
     // without a Host abort.
     budgetExhausted: z.enum(['requests', 'tools']).optional(),
     providerUnavailable: z.literal(true).optional(),
+    // #109: one closed by a byte limit of its qualification (tool result, context, provider stream).
+    limitExceeded: z.enum(['tool-bytes', 'context-bytes', 'provider-bytes']).optional(),
   }),
   z.strictObject({ kind: z.literal('worker-result'), status: z.literal('failure'), code: z.string().regex(/^[A-Z_]{1,128}$/) }),
   z.strictObject({

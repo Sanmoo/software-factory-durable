@@ -79,6 +79,8 @@ export function budgetFor(role: string, modelBudget: string | undefined, overrid
   if (modelBudget === 'reviewer-v1' && (role === 'standards' || role === 'spec')) return reviewerBudget;
   return oauthQualification;
 }
+/** #109: the byte limit that closed a qualified session. */
+export type QualificationLimit = 'tool-bytes' | 'context-bytes' | 'provider-bytes';
 const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value) ?? '');
 const unavailable = () => new Error('WORKER_QUALIFICATION_CLOSED');
 type Stream = ReturnType<ModelRuntime['streamSimple']>;
@@ -103,6 +105,13 @@ export function qualifyOAuth(
   // Ticket 57: a model request ended in error while the Host had NOT aborted this session (provider, transport or credential failure inside
   // the request). Host fact for the result's cause; the native SDK never retries it (maxRetries 0, SDK retry disabled).
   let providerFailed = false;
+  // #109: which byte limit closed the session (Host fact); null = closed for another reason or open.
+  let limit: QualificationLimit | null = null;
+  const over = (bytes: number, max: number, name: QualificationLimit) => {
+    if (bytes <= max) return false;
+    if (!failed) limit = name;
+    return true;
+  };
   const close = () => {
     failed = true;
     abort();
@@ -141,7 +150,7 @@ export function qualifyOAuth(
       model.provider !== 'openai' ||
       model.id !== 'gpt-6-luna' ||
       model.api !== 'openai-responses' ||
-      size(context) > limits.contextBytes
+      over(size(context), limits.contextBytes, 'context-bytes')
     )
       throw close();
     const stream = native(model, context, {
@@ -155,7 +164,7 @@ export function qualifyOAuth(
       async onProviderStreamEvent(data) {
         providerBytes += size(data); // awaited by native Responses BEFORE normalization
         check();
-        if (providerBytes > limits.providerBytes) throw close();
+        if (over(providerBytes, limits.providerBytes, 'provider-bytes')) throw close();
       },
     });
     const push = stream.push.bind(stream),
@@ -179,6 +188,7 @@ export function qualifyOAuth(
     failed: () => failed,
     exhausted: () => exhausted,
     providerFailed: () => providerFailed,
+    limit: () => limit,
     tool(tool: ToolDefinition): ToolDefinition {
       return {
         ...tool,
@@ -186,7 +196,7 @@ export function qualifyOAuth(
           const count = ++tools; // before delegate/adapter, including concurrent calls
           check();
           if (count > limits.tools && !failed) exhausted = 'tools';
-          if (count > limits.tools || size(args[1]) > limits.toolBytes) throw close();
+          if (count > limits.tools || over(size(args[1]), limits.toolBytes, 'tool-bytes')) throw close();
           const [callId, input, callerSignal, onUpdate, context] = args;
           const toolSignal = callerSignal ? AbortSignal.any([signal, callerSignal]) : signal;
           const checkTool = () => {
@@ -196,14 +206,16 @@ export function qualifyOAuth(
           const update: typeof onUpdate = onUpdate
             ? result => {
                 checkTool();
-                if (size(result) > limits.toolBytes) throw close();
+                if (over(size(result), limits.toolBytes, 'tool-bytes')) throw close();
                 onUpdate(result);
               }
             : undefined;
           checkTool();
-          const result = await tool.execute(callId, input, toolSignal, update, context);
+          // #109: `structuredContent` (the SDK bash's full output, up to 1 MiB) never enters the session or the model context; it is
+          // dropped (the full output stays in the Host spill file) and only what the model receives is measured.
+          const { structuredContent: _full, ...result } = await tool.execute(callId, input, toolSignal, update, context);
           checkTool();
-          if (size(result) > limits.toolBytes) throw close();
+          if (over(size(result), limits.toolBytes, 'tool-bytes')) throw close();
           return result;
         },
       };
