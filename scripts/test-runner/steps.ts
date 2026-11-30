@@ -180,6 +180,12 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
   };
   /** Compile once. A fresh tree needs tsc → prepare:sdk → tsc (the #factory-pi types live in the staged SDK). */
   const compile = async (tier: Tier, signal: AbortSignal): Promise<StepResult[]> => {
+    // The skill packs the Workers and the release build read are built from git before anything else (scripts/skill-pack/materialize.ts).
+    const packs = await tool('prepare-skill-packs', ['scripts/skill-pack/materialize.ts'], signal);
+    if (!packs.ok) return [packs];
+    return [packs, ...(await compileSources(tier, signal))];
+  };
+  const compileSources = async (tier: Tier, signal: AbortSignal): Promise<StepResult[]> => {
     if (tier !== 'fast') await rm(join(root, 'dist'), { recursive: true, force: true });
     const first = await tsc(tier === 'fast', signal);
     if (first.ok) return [first, await prepare(signal)];

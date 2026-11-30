@@ -9,3 +9,6 @@
 /.scratch/factory-development-sdk-v3/
 
 /.scratch/factory-development-gondolin-v1/
+
+# Built from assets/skill-pack-source and the trees of assets/skill-pack-versions.json (scripts/skill-pack/materialize.ts).
+/assets/skill-pack/
