@@ -2,8 +2,8 @@ import type { ControlStatus } from '../control/index.js';
 import { html, type Html } from './html.js';
 
 /**
- * What this request learned from the controller, at the instant of the request: `status` when it answered (and when the current
- * run was first seen replacing another), otherwise why not, since when, and the last good `status` if there ever was one.
+ * What this request learned from the controller, at the instant of the request: `status` when it answered (and `restartedAt` when
+ * this very cycle saw a new run replace another), otherwise why not, since when, and the last good `status` if there ever was one.
  */
 export type Observation =
   | { state: 'available'; status: ControlStatus; observedAt: Date; restartedAt?: Date }
