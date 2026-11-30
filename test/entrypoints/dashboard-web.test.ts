@@ -253,6 +253,21 @@ test('factory web exits with a stable code when the installation launcher is rep
   }
 });
 
+test('factory web exits on a replaced launcher with no page open, within one refresh period', { timeout: remainingMs() }, async t => {
+  const root = await installation(t, 'dashboard: {listen: {port: 0}}\n');
+  const launcher = join(root, 'factory');
+  await writeFile(launcher, '#!/bin/sh\n# current release\n', { mode: 0o755 });
+  const run = web(root);
+  t.after(async () => {
+    run.child.kill('SIGTERM');
+    await run.exit;
+  });
+  await run.address();
+  await writeFile(launcher, '#!/bin/sh\n# next release\n');
+  assert.equal((await run.exit).code, 75, run.stderr());
+  assert.deepEqual(run.lines().at(-1), { code: 'RELEASE_REPLACED', message: 'release trocada; inicie de novo' });
+});
+
 test('on SIGTERM factory web stops accepting, finishes the answer in flight and exits 0', { timeout: remainingMs() }, async t => {
   const root = await installation(t, 'dashboard: {listen: {port: 0}}\n');
   // A raw socket in the controller's place that holds every query until the test lets it go.

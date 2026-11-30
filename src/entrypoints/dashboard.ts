@@ -3,7 +3,7 @@ import { lstat, readFile, realpath } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { basename, join, resolve } from 'node:path';
 import { parseDocument } from 'yaml';
-import { serveDashboard } from '../dashboard/index.js';
+import { refreshSeconds, serveDashboard } from '../dashboard/index.js';
 import { dashboardSchema, isLoopback, readDashboardPassword, type DashboardConfiguration } from './dashboard-configuration.js';
 import { applicationRoot, releaseInstallationRoot } from './release.js';
 
@@ -65,7 +65,10 @@ async function start(root: string) {
   if (!isLoopback(host) && !dashboard.auth)
     refuse('DASHBOARD_EXPOSED_WITHOUT_AUTH', `The Painel would listen on ${host}, outside loopback, without auth; set dashboard.auth or a loopback host.`);
   const auth = dashboard.auth && (await readAuth(root, dashboard.auth));
-  const server = serveDashboard({ endpoint: resolve(root, 'run', 'control.sock'), ...(auth ? { auth } : {}), beforeCycle: await releaseGuard(root), log });
+  const beforeCycle = await releaseGuard(root);
+  const server = serveDashboard({ endpoint: resolve(root, 'run', 'control.sock'), ...(auth ? { auth } : {}), beforeCycle, log });
+  // With no tab open no page load runs the check, so a timer runs it too; unref'd, it never keeps the process alive by itself.
+  setInterval(() => void beforeCycle(), refreshSeconds * 1000).unref();
   await new Promise<void>((done, failed) => {
     server.once('error', failed);
     server.listen(port, host, done);
