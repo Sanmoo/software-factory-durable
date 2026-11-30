@@ -31,7 +31,7 @@ const labelEvent = (id: number, event: 'labeled' | 'unlabeled', name: string, ex
   ...extra,
 });
 
-test('readLabelHistory takes as the App\'s own a change whose actor is its bot user, with or without the App named on the event', async t => {
+test("readLabelHistory takes as the App's own a change whose actor is its bot user, with or without the App named on the event", async t => {
   const bot = { id: 41898282, login: 'factory-app[bot]', type: 'Bot' };
   const world = await compose(t, {
     issues: [
