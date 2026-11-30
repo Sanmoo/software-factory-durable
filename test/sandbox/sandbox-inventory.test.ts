@@ -69,12 +69,12 @@ test('inventoryRuntime knows a leftover GitHub scratch directory of its own user
     await mkdir(join(root, 'run'), { mode: 0o700 });
     await mkdir(join(root, 'run', 'github-abc123', '.local', 'state', 'gh'), { recursive: true, mode: 0o700 });
     await writeFile(join(root, 'run', 'github-abc123', '.local', 'state', 'gh', 'device-id'), 'x');
-    await mkdir(join(root, 'run', 'qualquer-coisa'), { mode: 0o700 });
+    await mkdir(join(root, 'run', 'other-entry'), { mode: 0o700 });
     await writeFile(join(root, 'run', 'github-file01'), '');
     await symlink(join(root, 'run', 'github-abc123'), join(root, 'run', 'github-link01'));
     await mkdir(join(root, 'run', 'github-toolong'), { mode: 0o700 });
     const listed = await inventoryRuntime(root);
-    assert.deepEqual(listed.unknown, ['run/github-file01', 'run/github-link01', 'run/github-toolong', 'run/qualquer-coisa']);
+    assert.deepEqual(listed.unknown, ['run/github-file01', 'run/github-link01', 'run/github-toolong', 'run/other-entry']);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
