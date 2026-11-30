@@ -4,7 +4,7 @@ import { html, type Html } from './html.js';
  * The "Dados completos" pairs: every leaf of `value` as key path and value, except the paths the screen already placed. A placed path
  * names a field or a whole subtree, with `*` standing for any array index (`works.*.activities.*.tokens`).
  */
-export function fullData(value: unknown, placed: ReadonlySet<string>): Html {
+export function fullData(value: unknown, placed: ReadonlySet<string>, summary = 'Dados completos'): Html {
   const pairs: Html[] = [];
   const walk = (item: unknown, path: string[]) => {
     if (placed.has(path.map(key => (/^\d+$/.test(key) ? '*' : key)).join('.'))) return;
@@ -22,7 +22,7 @@ export function fullData(value: unknown, placed: ReadonlySet<string>): Html {
   };
   walk(value, []);
   return html`<details>
-    <summary>Dados completos</summary>
+    <summary>${summary}</summary>
     <dl class="kv">${pairs}</dl>
   </details>`;
 }
