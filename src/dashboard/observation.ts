@@ -32,7 +32,14 @@ async function attempt(client: ControllerClient, screen: CycleScreen) {
   const response = await query(client, { kind: 'status' }, null);
   if (response.kind !== 'view') throw new ControllerError('incompatible');
   const status = response.payload as unknown as ControlStatus;
-  return { status, content: await screen.render(status, payload => query(client, payload, status.controller_run_id)) };
+  // Only content drawn from views is worth keeping: a refusal shown now is never the last observation.
+  let good = true;
+  const content = await screen.render(status, async payload => {
+    const answer = await query(client, payload, status.controller_run_id);
+    if (answer.kind !== 'view') good = false;
+    return answer;
+  });
+  return { status, content, good };
 }
 
 /** One cycle from `status`, redone once from `status` when the controller restarted under it. */
@@ -60,14 +67,14 @@ export function observer(log: (entry: Record<string, unknown>) => void) {
   const enter = (next: string, at: Date) => {
     if (next !== state) log({ event: 'controller', state: next, at: at.toISOString() });
   };
-  const answered = (observedAt: Date, screen: CycleScreen, { status, content, stale }: Awaited<ReturnType<typeof settled>>): Cycle => {
+  const answered = (observedAt: Date, screen: CycleScreen, { status, content, good, stale }: Awaited<ReturnType<typeof settled>>): Cycle => {
     // A restart is its own transition, also when it ends an unavailability: one line, not two.
     const restarted = stale || (last !== undefined && last.status.controller_run_id !== status.controller_run_id);
     if (restarted) restartedAt = observedAt;
     enter(restarted ? 'restarted' : 'available', observedAt);
     state = 'available';
     last = { status, observedAt };
-    if (screen.remember) home = content;
+    if (screen.remember && good) home = content;
     return { observation: { state: 'available', status, observedAt, ...(restartedAt ? { restartedAt } : {}) }, content };
   };
   const unanswered = (observedAt: Date, screen: CycleScreen, error: unknown): Cycle => {
