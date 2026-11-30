@@ -2,7 +2,7 @@ import type { UsageView } from '../control/index.js';
 import type { Envelope } from '../protocol/index.js';
 import { fullData } from './full-data.js';
 import { html, type Html } from './html.js';
-import { decoded } from './inspection.js';
+import { decoded, otherAnswer } from './inspection.js';
 import type { Screen, ScreenRequest } from './screen.js';
 
 
@@ -250,7 +250,7 @@ async function answer(request: ScreenRequest, query: Envelope['payload']): Promi
   const response = await request.inspect(query);
   const payload = response.payload as Record<string, unknown>;
   if (response.kind === 'view' && payload.kind === 'usage') return usageOf(payload as unknown as UsageView);
-  return html`<p class="note bad"><code>${String(payload.code ?? payload.kind)}</code> ${String(payload.nextStep ?? '')}</p>`;
+  return otherAnswer(response);
 }
 
 export const workUsage: Screen = {

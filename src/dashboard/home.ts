@@ -2,6 +2,7 @@ import type { ListView } from '../control/index.js';
 import { dimensions } from './dimensions.js';
 import { fullData } from './full-data.js';
 import { html, type Html } from './html.js';
+import { otherAnswer } from './inspection.js';
 import type { Screen } from './screen.js';
 
 type ListWork = ListView['works'][number];
@@ -56,7 +57,7 @@ export const home: Screen = {
     const pages: ListView[] = [];
     for (let cursor: number | null = 0; cursor !== null && pages.length < maxPages;) {
       const response = await inspect(cursor ? { kind: 'list', cursor } : { kind: 'list' });
-      if (response.kind !== 'view') return html`<p class="note bad">${String(response.payload.code)}: ${String(response.payload.nextStep)}</p>`;
+      if (response.kind !== 'view') return otherAnswer(response);
       pages.push(response.payload as unknown as ListView);
       cursor = pages.at(-1)!.page.nextCursor;
     }
