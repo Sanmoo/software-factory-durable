@@ -44,6 +44,12 @@ test('the global strip shows dispatch, Slots, queues, impediments, open Question
   assert.ok(!/<script/i.test(text));
 });
 
+test('a closed dispatch shows the reason the controller gives', () => {
+  const closed = { ...status, dispatch: 'closed', dispatchReason: 'RECONCILIATION_REQUIRED' } as ControlStatus;
+  const text = String(page({ title: 'Trabalhos', path: '/', refresh: 'on', observation: { state: 'available', status: closed, observedAt }, content: html`` }));
+  assert.ok(text.includes('despacho fechado') && text.includes('RECONCILIATION_REQUIRED'), text);
+});
+
 test('a paused dispatch and a paused refresh are shown as such', () => {
   const paused = { ...status, paused: true, dispatch: 'closed' } as ControlStatus;
   const text = String(
