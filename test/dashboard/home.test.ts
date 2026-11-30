@@ -144,7 +144,7 @@ test('the Installation block carries the rest of status and of list', async () =
   const installation = text.split('<summary>Instalação</summary>')[1]!;
   for (const shown of ['status.storage.state', 'healthy', 'list.selection.mode', 'list.polling.repositories.0.completeness', 'Only GitHub Works.', 'w-0'])
     assert.ok(installation.includes(shown), shown);
-  assert.ok(!installation.includes('status.slots') && !installation.includes('list.works'));
+  assert.ok(!installation.includes('status.slots') && !installation.includes('status.dispatch') && !installation.includes('list.works'));
 });
 
 test('no text of status or list reaches the page unescaped', async () => {
@@ -156,8 +156,9 @@ test('no text of status or list reaches the page unescaped', async () => {
 test('every field of status and list appears on the main screen, except the other fields of a Work and the list header', async () => {
   const marked = markedView({ status, list: list([blocked, queued, delivered]) });
   const { text } = await rendered(() => ({ ...marked.view.list, kind: 'list' }), marked.view.status);
-  // A Work's other fields belong to its detail; the list header repeats status; the page shows only as the incomplete-list warning.
-  const left = /^list\.(kind|paused|dispatch|dispatchReason|slots|queues|page)(\.|$)|^list\.works\.\d+\.(?!work_id|ticket|phase)/;
+  // A Work's other fields belong to its detail; the list header repeats status; the page shows only as the incomplete-list warning;
+  // the strip translates `status.dispatch` into words.
+  const left = /^status\.dispatch$|^list\.(kind|paused|dispatch|dispatchReason|slots|queues|page)(\.|$)|^list\.works\.\d+\.(?!work_id|ticket|phase)/;
   const missing = [...marked.markers].filter(([marker, path]) => !left.test(path) && !text.includes(marker));
   assert.deepEqual(missing, []);
 });
