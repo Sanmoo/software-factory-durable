@@ -132,6 +132,23 @@ async function acquireLock(path: string, waitSeconds: number): Promise<() => Pro
   };
 }
 
+/** Fixed environment of every host git; with a token, the `gh` credential helper keeps its configuration in the private home, telemetry off. */
+export function gitEnvironment(home: string, token?: string): Record<string, string> {
+  return {
+    PATH: '/usr/bin:/bin',
+    LANG: 'C',
+    LC_ALL: 'C',
+    HOME: home,
+    XDG_CONFIG_HOME: home,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_LFS_SKIP_SMUDGE: '1',
+    GIT_ATTR_NOSYSTEM: '1',
+    ...(token ? { GH_TOKEN: token, GH_HOST: 'github.com', GH_CONFIG_DIR: home, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', GH_TELEMETRY: '0' } : {}),
+  };
+}
+
 export function createCheckouts(options: {
   root: string;
   fetch: RepositoryFetchCredentials;
@@ -145,19 +162,7 @@ export function createCheckouts(options: {
   /** `lock`: the repository's git lock, held by `flock` for the lifetime of THIS git process (it survives a controller crash with it). */
   async function run(args: string[], cwd: string, home: string, token?: string, timeout = 600000, lock?: string) {
     // Fixed argv/env; output never recorded (it could echo remote text). Exit code is the observation.
-    const env: Record<string, string> = {
-      PATH: '/usr/bin:/bin',
-      LANG: 'C',
-      LC_ALL: 'C',
-      HOME: home,
-      XDG_CONFIG_HOME: home,
-      GIT_CONFIG_NOSYSTEM: '1',
-      GIT_CONFIG_GLOBAL: '/dev/null',
-      GIT_TERMINAL_PROMPT: '0',
-      GIT_LFS_SKIP_SMUDGE: '1',
-      GIT_ATTR_NOSYSTEM: '1',
-      ...(token ? { GH_TOKEN: token, GH_HOST: 'github.com', GH_CONFIG_DIR: home, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' } : {}),
-    };
+    const env = gitEnvironment(home, token);
     const fixed = [
       '-c',
       'core.hooksPath=/dev/null',

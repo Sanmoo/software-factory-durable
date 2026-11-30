@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { githubScratchPattern } from '../contracts/index.js';
 import { metadata, ownerSchema, privateDirectory } from './lifecycle.js';
 
 export type RuntimeListing = {
@@ -63,11 +64,15 @@ export async function inventoryRuntime(root: string): Promise<RuntimeListing> {
     }
     cache.push({ repositoryId: Number(match[1]), state });
   }
-  // Own endpoints (an obsolete socket is inert: no process listens through a file) are known; anything else in run/ is unknown, never ignored.
+  // Own endpoints (an obsolete socket is inert: no process listens through a file) and the GitHub adapter's scratch directories are known; anything else in run/ is unknown, never ignored.
   for (const name of (await listing(join(canonical, 'run'))).sort()) {
     if (ownSockets.includes(name)) {
       const info = await lstat(join(canonical, 'run', name)).catch(() => null);
       if (info?.isSocket() && info.uid === process.getuid?.()) continue;
+    }
+    if (githubScratchPattern.test(name)) {
+      const info = await lstat(join(canonical, 'run', name)).catch(() => null);
+      if (info?.isDirectory() && info.uid === process.getuid?.()) continue;
     }
     unknown.push(`run/${name}`);
   }

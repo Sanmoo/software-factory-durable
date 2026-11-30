@@ -6,7 +6,7 @@ import { join, isAbsolute } from 'node:path';
 import { sign } from 'node:crypto';
 import { z } from 'zod';
 import type { AccessDiagnostic, BuilderCredentials, GitHubScope, RepositoryFetchCredentials, RevocationResult } from '../../contracts/index.js';
-import { lostMarkerPattern } from '../../contracts/index.js';
+import { githubScratchPrefix, lostMarkerPattern } from '../../contracts/index.js';
 
 const version = '2026-03-10';
 const permissions = {
@@ -427,6 +427,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
             GH_NO_UPDATE_NOTIFIER: '1',
             GH_NO_EXTENSION_UPDATE_NOTIFIER: '1',
             NO_COLOR: '1',
+            GH_TELEMETRY: '0', // its state would land in the scratch directory, even after it is removed
           },
         },
         (error, stdout) => {
@@ -724,7 +725,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
       nextStep: 'GitHub gave no conclusive answer; the token may still be valid until its expiresAt. Not repeated automatically; not proof of cessation.',
     };
     try {
-      directory = await mkdtemp(join(options.root, 'run', 'github-'));
+      directory = await mkdtemp(join(options.root, 'run', githubScratchPrefix));
       let output;
       try {
         output = await ghExec(directory, token, 'DELETE', '/installation/token');
@@ -819,7 +820,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
     };
     const steps = writeSteps[request.what];
     try {
-      directory = await mkdtemp(join(options.root, 'run', 'github-'));
+      directory = await mkdtemp(join(options.root, 'run', githubScratchPrefix));
       await verifyRepository(scope, session(scope, directory, grant));
       sent = true;
       const response = await gh(scope, directory, grant.token, request.endpoint, grant.repositoryId, request.input, request.method);
@@ -923,7 +924,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
         ? 'The reopen may have been applied: read the pull request (its state) before any repetition; never resend blindly.'
         : 'The conversion may have been applied: read the pull request (its draft flag) before any repetition; never resend blindly.';
     try {
-      directory = await mkdtemp(join(options.root, 'run', 'github-'));
+      directory = await mkdtemp(join(options.root, 'run', githubScratchPrefix));
       // The single-use grant serves this one mutation only (repository identity was verified at issuance), then its self-revocation.
       let output: { stdout: string; failed: boolean };
       try {
@@ -1122,7 +1123,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
         revocation = (await revokeToken(grant.token)).kind;
       };
       try {
-        directory = await mkdtemp(join(options.root, 'run', 'github-'));
+        directory = await mkdtemp(join(options.root, 'run', githubScratchPrefix));
         const reads = session(scope, directory, grant);
         await verifyRepository(scope, reads);
         const own = directory;
@@ -1251,7 +1252,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
         );
       try {
         const grant = await issue(scope, purpose);
-        directory = await mkdtemp(join(options.root, 'run', 'github-'));
+        directory = await mkdtemp(join(options.root, 'run', githubScratchPrefix));
         const client = session(scope, directory, grant);
         await verifyRepository(scope, client);
         const limitations = await inspect(client);
@@ -1302,7 +1303,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
             throw error;
           }
         }
-        directory = await mkdtemp(join(options.root, 'run', 'github-'));
+        directory = await mkdtemp(join(options.root, 'run', githubScratchPrefix));
         const client = session(scope, directory, grant!);
         if (fresh) await verifyRepository(scope, client);
         grants.set(key, grant!);
