@@ -5,7 +5,6 @@ import { html, type Html } from './html.js';
 import { decoded, otherAnswer, position, readable, view, workPath } from './inspection.js';
 import type { Screen, ScreenRequest } from './screen.js';
 
-
 type WorkUsage = UsageView['works'][number];
 type Aggregate = WorkUsage['total'];
 type Activity = WorkUsage['activities'][number];

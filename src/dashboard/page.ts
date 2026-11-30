@@ -14,9 +14,9 @@ export const instant = (at: Date) => `${at.toISOString().slice(0, 19).replace('T
 
 function strip(status: ControlStatus): Html {
   return html`<span class="chip ${status.paused ? 'bad' : 'good'}"
-      >${status.paused ? 'pausado' : `despacho ${status.dispatch === 'open' ? 'aberto' : 'fechado'}`}${status.dispatchReason
-        ? html` <code>${status.dispatchReason}</code>`
-        : null}</span
+      >${status.paused ? 'pausado' : `despacho ${status.dispatch === 'open' ? 'aberto' : 'fechado'}`}${
+        status.dispatchReason ? html` <code>${status.dispatchReason}</code>` : null
+      }</span
     >
     <span>Slots <b>${status.slots.held}/${status.slots.capacity}</b></span>
     <span>Fila <b>${status.queues.normal}</b> normal · <b>${status.queues.repair}</b> reparo</span>
