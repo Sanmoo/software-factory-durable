@@ -441,7 +441,7 @@ process.exit(result.status ?? 1);
   if (method !== 'DELETE') { if (args[args.indexOf('--input') + 1] !== '-') process.exit(19); let input = ''; for await (const data of process.stdin) input += data; request = JSON.parse(input); trace.request = request; }
   const fault = world.triageFault;
   const name = method === 'DELETE' ? decodeURIComponent(url.pathname.split('/labels/')[1]) : undefined;
-  const event = extra => ({ id: 70000 + (found.timeline ?? []).length + 1, created_at: new Date().toISOString(), actor: { id: 41898282, login: 'factory-app[bot]', type: 'Bot' }, performed_via_github_app: { id: 1 }, ...extra });
+  const event = extra => ({ id: 70000 + (found.timeline ?? []).length + 1, created_at: new Date().toISOString(), actor: { id: 41898282, login: 'factory-app[bot]', type: 'Bot' }, performed_via_github_app: null, ...extra });
   if (known?.permissions?.issues !== 'write') { status = 403; body = { message: 'Resource not accessible by integration' }; }
   else if (!found || (name !== undefined && !found.labels.some(l => l.name.toLowerCase() === name.toLowerCase()))) { status = 404; body = { message: 'Not Found' }; }
   else {

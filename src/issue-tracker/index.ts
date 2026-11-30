@@ -73,40 +73,47 @@ const labelEventSchema = z.object({
   performed_via_github_app: z.object({ id: z.number().int().positive().safe() }).passthrough().nullable().optional(),
 });
 const closureEventSchema = labelEventSchema.omit({ label: true }).extend({ event: z.enum(['closed', 'reopened']) });
-/** Who made a timeline change: the actor GitHub names, the App it was performed through, and whether that is this installation's bot. */
-function eventAuthor(event: { actor?: CommentAuthorRef | null | undefined; performed_via_github_app?: { id: number } | null | undefined }, appId: number) {
+/** This installation's App as a timeline author: its id and, when it could be read, the user id of its bot. */
+type OwnApp = { appId: number; botId: number | null };
+/**
+ * Who made a timeline change: the actor GitHub names, the App it was performed through, and whether that is this installation's bot.
+ * GitHub leaves `performed_via_github_app` null on the label and closing events of an installation token, so the bot's own user id
+ * (which no person and no other App can act as) identifies them.
+ */
+function eventAuthor(event: { actor?: CommentAuthorRef | null | undefined; performed_via_github_app?: { id: number } | null | undefined }, own: OwnApp) {
   const actor = event.actor ? { id: event.actor.id, login: event.actor.login, type: event.actor.type } : null;
   const viaApp = event.performed_via_github_app?.id ?? null;
-  return { actor, viaApp, ownApp: viaApp === appId && actor?.type === 'Bot' };
+  const byOwnBot = viaApp === own.appId || (viaApp === null && own.botId !== null && actor?.id === own.botId);
+  return { actor, viaApp, ownApp: byOwnBot && actor?.type === 'Bot' };
 }
 const verified = <T>(parsed: { success: true; data: T } | { success: false }): T => {
   if (!parsed.success) throw new InvalidGitHubObservation();
   return parsed.data;
 };
 /** A label change of the timeline, or undefined for another kind of entry. */
-function labelEventOf(kind: string, entry: unknown, appId: number): LabelEvent | undefined {
+function labelEventOf(kind: string, entry: unknown, own: OwnApp): LabelEvent | undefined {
   if (kind !== 'labeled' && kind !== 'unlabeled') return undefined;
   const data = verified(labelEventSchema.safeParse(entry));
   const action = data.event === 'labeled' ? 'added' : 'removed';
-  return { eventId: String(data.id), action, label: data.label.name, at: data.created_at, ...eventAuthor(data, appId) };
+  return { eventId: String(data.id), action, label: data.label.name, at: data.created_at, ...eventAuthor(data, own) };
 }
 /** A closing or reopening of the timeline, or undefined for another kind of entry. */
-function closureEventOf(kind: string, entry: unknown, appId: number): ClosureEvent | undefined {
+function closureEventOf(kind: string, entry: unknown, own: OwnApp): ClosureEvent | undefined {
   if (kind !== 'closed' && kind !== 'reopened') return undefined;
   const data = verified(closureEventSchema.safeParse(entry));
-  return { eventId: String(data.id), action: data.event, at: data.created_at, ...eventAuthor(data, appId) };
+  return { eventId: String(data.id), action: data.event, at: data.created_at, ...eventAuthor(data, own) };
 }
 /**
  * The label changes and the closings of a timeline, in its order. One such entry that cannot be verified fails the whole read (never a
  * shorter history); every other kind of entry is skipped unread.
  */
-function timelineEvents(timeline: unknown[], appId: number): { events: LabelEvent[]; closures: ClosureEvent[] } {
+function timelineEvents(timeline: unknown[], own: OwnApp): { events: LabelEvent[]; closures: ClosureEvent[] } {
   const events: LabelEvent[] = [];
   const closures: ClosureEvent[] = [];
   for (const entry of timeline) {
     const kind = verified(z.object({ event: z.string() }).safeParse(entry)).event;
-    const label = labelEventOf(kind, entry, appId);
-    const closure = closureEventOf(kind, entry, appId);
+    const label = labelEventOf(kind, entry, own);
+    const closure = closureEventOf(kind, entry, own);
     if (label) events.push(label);
     if (closure) closures.push(closure);
   }
@@ -151,6 +158,8 @@ const graphLimitations = [
 ];
 
 export function createIssueTracker(options: { github: GitHubAccess; scopes?: GitHubTrackerScope[]; dependencyScopes?: GitHubScope[] }): IssueTracker {
+  // The user id of the App's bot, kept once read; while unknown, only `performed_via_github_app` identifies the App.
+  let botId: number | null = null;
   const unavailable = (repository: string, read: Extract<GitHubRead<unknown>, { ok: false }>): TrackerUnavailable => ({
     kind: 'unavailable',
     source: 'github-rest',
@@ -571,9 +580,11 @@ export function createIssueTracker(options: { github: GitHubAccess; scopes?: Git
     async readLabelHistory(ticket) {
       const scope = executableScope(ticket);
       if (!scope) return notConfigured(ticket);
+      botId ??= (await options.github.appIdentity(scope, 'tracker-read'))?.id ?? null;
+      const own = { appId: options.github.appId, botId };
       const read = await options.github.read(scope, 'tracker-read', async session => {
         if (session.repositoryId !== ticket.repositoryId) throw new InvalidGitHubObservation();
-        return timelineEvents(await session.list(`/repos/${scope.repository}/issues/${ticket.number}/timeline`), options.github.appId);
+        return timelineEvents(await session.list(`/repos/${scope.repository}/issues/${ticket.number}/timeline`), own);
       });
       if (!read.ok) return unavailable(scope.repository, read);
       return {
