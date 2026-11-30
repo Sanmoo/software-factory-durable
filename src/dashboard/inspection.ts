@@ -37,6 +37,9 @@ export function decoded(text: string): string {
   }
 }
 
+/** The payload of a `view` answer, else absent. */
+export const view = <T>(response: Envelope): T | undefined => (response.kind === 'view' ? (response.payload as unknown as T) : undefined);
+
 /** `/works/<work>/...`: the Work id as the route matched it. */
 export const workPath = (work: string) => `/works/${encodeURIComponent(work)}`;
 

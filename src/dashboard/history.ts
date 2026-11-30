@@ -1,6 +1,6 @@
 import type { HistoryView } from '../control/index.js';
 import { html } from './html.js';
-import { decoded, filterQuery, filters, href, limitations, otherAnswer, position, workPath, type Params } from './inspection.js';
+import { decoded, filterQuery, filters, href, limitations, otherAnswer, position, view, workPath, type Params } from './inspection.js';
 import type { Screen } from './screen.js';
 
 type Entry = HistoryView['entries'][number];
@@ -40,12 +40,12 @@ export const history: Screen = {
     const path = `${workPath(work)}/history`;
     const cursor = position(query.get('cursor'));
     const response = await inspect({ kind: 'history', work_id: work, ...filterQuery(query), ...(cursor !== undefined ? { cursor } : {}) });
-    const view = response.payload as unknown as HistoryView;
-    if (response.kind !== 'view' || view.kind !== 'history') return otherAnswer(response);
-    const filter = { execution: view.filter.execution, role: view.filter.role };
-    const executions = view.entries.flatMap(entry => (entry.executionId ? [entry.executionId] : []));
-    return html`<h1>Histórico de <a href="${workPath(work)}">${view.work_id}</a></h1>
-      ${filters(path, filter, executions)} ${pager(path, filter, view.page)}
+    const shown = view<HistoryView>(response);
+    if (shown?.kind !== 'history') return otherAnswer(response);
+    const filter = { execution: shown.filter.execution, role: shown.filter.role };
+    const executions = shown.entries.flatMap(entry => (entry.executionId ? [entry.executionId] : []));
+    return html`<h1>Histórico de <a href="${workPath(work)}">${shown.work_id}</a></h1>
+      ${filters(path, filter, executions)} ${pager(path, filter, shown.page)}
       <table class="t">
         <thead>
           <tr>
@@ -58,9 +58,9 @@ export const history: Screen = {
           </tr>
         </thead>
         <tbody>
-          ${view.entries.map(entry => row(path, filter, entry))}
+          ${shown.entries.map(entry => row(path, filter, entry))}
         </tbody>
       </table>
-      ${pager(path, filter, view.page)} ${limitations(view.limitations)}`;
+      ${pager(path, filter, shown.page)} ${limitations(shown.limitations)}`;
   },
 };

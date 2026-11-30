@@ -2,7 +2,7 @@ import type { ListView } from '../control/index.js';
 import { dimensions } from './dimensions.js';
 import { fullData } from './full-data.js';
 import { html, type Html } from './html.js';
-import { otherAnswer } from './inspection.js';
+import { otherAnswer, workPath } from './inspection.js';
 import type { Screen } from './screen.js';
 
 type ListWork = ListView['works'][number];
@@ -33,7 +33,7 @@ const title = ({ result, phase }: ListWork) => phase.nextStep ?? results[result]
 
 function row(work: ListWork): Html {
   return html`<li>
-    <b>${title(work)}</b> <span class="chip">${work.phase.code}</span> <a href="/works/${encodeURIComponent(work.work_id)}">${work.work_id}</a>
+    <b>${title(work)}</b> <span class="chip">${work.phase.code}</span> <a href="${workPath(work.work_id)}">${work.work_id}</a>
     <small>${work.ticket.repository}#${work.ticket.number}</small>
     ${dimensions(work, work.phase)
       .filter(dimension => !dimension.neutral)

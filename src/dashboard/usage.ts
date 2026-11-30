@@ -2,7 +2,7 @@ import type { UsageView } from '../control/index.js';
 import type { Envelope } from '../protocol/index.js';
 import { fullData } from './full-data.js';
 import { html, type Html } from './html.js';
-import { decoded, otherAnswer, readable } from './inspection.js';
+import { decoded, otherAnswer, position, readable, view, workPath } from './inspection.js';
 import type { Screen, ScreenRequest } from './screen.js';
 
 
@@ -147,7 +147,7 @@ function computeOf(boots: Boots | undefined): Html {
 }
 
 function workOf(work: WorkUsage): Html {
-  return html`<h2><a href="/works/${encodeURIComponent(work.work_id)}">${work.ticket}</a> <small>${work.work_id}</small></h2>
+  return html`<h2><a href="${workPath(work.work_id)}">${work.ticket}</a> <small>${work.work_id}</small></h2>
     ${tokensOf(work)}${budgetOf(work)}
     <h2>Computação do sandbox</h2>
     ${computeOf(work.boots)}`;
@@ -243,9 +243,8 @@ function usageOf(view: UsageView): Html {
 
 async function answer(request: ScreenRequest, query: Envelope['payload']): Promise<Html> {
   const response = await request.inspect(query);
-  const payload = response.payload as Record<string, unknown>;
-  if (response.kind === 'view' && payload.kind === 'usage') return usageOf(payload as unknown as UsageView);
-  return otherAnswer(response);
+  const usage = view<UsageView>(response);
+  return usage?.kind === 'usage' ? usageOf(usage) : otherAnswer(response);
 }
 
 export const workUsage: Screen = {
@@ -258,7 +257,7 @@ export const installationUsage: Screen = {
   title: 'Uso da instalação',
   refresh: 'on',
   render: request => {
-    const cursor = request.query.get('cursor') ?? '';
-    return answer(request, { kind: 'usage', ...(/^\d+$/.test(cursor) ? { cursor: Number(cursor) } : {}) });
+    const cursor = position(request.query.get('cursor'));
+    return answer(request, { kind: 'usage', ...(cursor !== undefined ? { cursor } : {}) });
   },
 };

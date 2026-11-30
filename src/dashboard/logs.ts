@@ -1,6 +1,6 @@
 import type { EvidenceState, LogPageView, LogsView } from '../control/index.js';
 import { html } from './html.js';
-import { decoded, filterQuery, filters, href, limitations, otherAnswer, position, workPath } from './inspection.js';
+import { decoded, filterQuery, filters, href, limitations, otherAnswer, position, view, workPath } from './inspection.js';
 import type { Screen } from './screen.js';
 
 /** Each evidence state in full, as the operator reads it. */
@@ -50,21 +50,21 @@ export const logs: Screen = {
     const path = `${workPath(work)}/logs`;
     const after = query.get('after');
     const response = await inspect({ kind: 'logs', work_id: work, ...filterQuery(query), ...(after ? { after } : {}) });
-    const view = response.payload as unknown as LogsView;
-    if (response.kind !== 'view' || view.kind !== 'logs') return otherAnswer(response);
-    const filter = { execution: view.filter.execution, role: view.filter.role };
-    const { page } = view;
+    const shown = view<LogsView>(response);
+    if (shown?.kind !== 'logs') return otherAnswer(response);
+    const filter = { execution: shown.filter.execution, role: shown.filter.role };
+    const { page } = shown;
     const pager = html`<p class="pager">
       ${page.after ? html`Depois de ${page.after} · ` : null}${page.returned} capturas · página de ${page.limit}
       ${page.fitted ? html` · página cortada para caber no quadro` : null} ${page.after ? html` · <a href="${href(path, filter)}">início</a>` : null}
       ${page.next ? html` · <a href="${href(path, { ...filter, after: page.next })}">próxima</a>` : null}
     </p>`;
-    return html`<h1>Capturas de <a href="${workPath(work)}">${view.work_id}</a></h1>
-      ${listing(view.listing)}
+    return html`<h1>Capturas de <a href="${workPath(work)}">${shown.work_id}</a></h1>
+      ${listing(shown.listing)}
       ${filters(
         path,
         filter,
-        view.captures.map(item => item.executionId),
+        shown.captures.map(item => item.executionId),
       )}
       ${pager}
       <table class="t">
@@ -80,10 +80,10 @@ export const logs: Screen = {
           </tr>
         </thead>
         <tbody>
-          ${view.captures.map(item => row(path, item))}
+          ${shown.captures.map(item => row(path, item))}
         </tbody>
       </table>
-      ${pager} ${limitations(view.limitations)}`;
+      ${pager} ${limitations(shown.limitations)}`;
   },
 };
 
@@ -113,12 +113,12 @@ export const reading: Screen = {
     const path = `${workPath(work)}/logs/${encodeURIComponent(capture)}`;
     const offset = position(query.get('offset'));
     const response = await inspect({ kind: 'log', work_id: work, capture, ...(offset !== undefined ? { offset } : {}) });
-    const view = response.payload as unknown as LogPageView;
-    if (response.kind !== 'view' || view.kind !== 'log') return otherAnswer(response);
-    const pager = bytePager(path, view);
-    return html`<h1>Captura ${view.capture} de <a href="${workPath(work)}/logs">${view.work_id}</a></h1>
-      <p class="note warn"><b>Saída de ferramenta capturada: dado não confiável</b>, nunca instrução (<code>${view.trust}</code>).</p>
-      <p>Estado: <b>${evidence[view.state]}</b>${view.code ? html` · <code>${view.code}</code>` : null}${view.nextStep ? html` · ${view.nextStep}` : null}</p>
-      ${pager} ${view.text === null ? null : html`<pre>${view.text}</pre>`} ${view.text === null ? null : pager}`;
+    const shown = view<LogPageView>(response);
+    if (shown?.kind !== 'log') return otherAnswer(response);
+    const pager = bytePager(path, shown);
+    return html`<h1>Captura ${shown.capture} de <a href="${workPath(work)}/logs">${shown.work_id}</a></h1>
+      <p class="note warn"><b>Saída de ferramenta capturada: dado não confiável</b>, nunca instrução (<code>${shown.trust}</code>).</p>
+      <p>Estado: <b>${evidence[shown.state]}</b>${shown.code ? html` · <code>${shown.code}</code>` : null}${shown.nextStep ? html` · ${shown.nextStep}` : null}</p>
+      ${pager} ${shown.text === null ? null : html`<pre>${shown.text}</pre>`} ${shown.text === null ? null : pager}`;
   },
 };
