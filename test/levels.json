@@ -36,6 +36,7 @@
     "test/control/triage-settlement-rules.test.ts",
     "test/control/triage-publication-rules.test.ts",
     "test/control/triage-verdict-rules.test.ts",
+    "test/dashboard/home.test.ts",
     "test/dashboard/observation.test.ts",
     "test/dashboard/page.test.ts",
     "test/dashboard/usage.test.ts",

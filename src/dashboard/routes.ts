@@ -1,6 +1,7 @@
 import type { ControlStatus } from '../control/index.js';
 import type { Envelope } from '../protocol/index.js';
-import { html, type Html } from './html.js';
+import type { Html } from './html.js';
+import { home } from './home.js';
 import { installationUsage, workUsage } from './usage.js';
 
 export interface ScreenRequest {
@@ -19,8 +20,6 @@ export interface Screen {
 }
 
 import { workDetail } from './work.js';
-
-const home: Screen = { title: 'De quem é a vez', refresh: 'on', render: async () => html`` };
 
 /** The Painel's routes, matched against the path without its query string; `/style.css` is served apart. */
 export const routes: { pattern: RegExp; screen: Screen }[] = [

@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { ControlStatus, ListView } from '../../src/control/index.js';
+import { turn } from '../../src/dashboard/home.js';
+import { page } from '../../src/dashboard/page.js';
+import { routes } from '../../src/dashboard/routes.js';
+import type { Envelope } from '../../src/protocol/index.js';
+import { hostile, hostileView, markedView } from './leaf-walk.js';
+
+type ListWork = ListView['works'][number];
+
+test('each Work falls in the group the rule gives, evaluated in order', () => {
+  const cases: [ListWork['result'], string, string | null, string][] = [
+    ['delivered', 'delivered', null, 'Encerrados'],
+    ['delivered', 'delivered-cleanup-pending', 'cleanup', 'Encerrados'],
+    ['cancelled', 'blocked', 'impediment:X', 'Encerrados'],
+    ['closed-unmerged', 'idle', null, 'Sua vez'],
+    ['open', 'awaiting-answer', 'question:q-1', 'Sua vez'],
+    ['open', 'blocked', 'impediment:RECOVERY_BLOCKED', 'Sua vez'],
+    ['open', 'awaiting-human', 'human-review-and-merge', 'Sua vez'],
+    ['open', 'awaiting-human', 'readiness', 'Vez da fábrica'],
+    ['open', 'executing', null, 'Vez da fábrica'],
+    ['open', 'reviewing', null, 'Vez da fábrica'],
+    ['open', 'queued', 'slot-or-dependencies', 'Vez da fábrica'],
+    ['open', 'queued-repair', 'slot-or-dependencies', 'Vez da fábrica'],
+    ['open', 'publication-pending', null, 'Vez da fábrica'],
+    ['open', 'idle', null, 'Vez da fábrica'],
+  ];
+  for (const [result, code, waitingFor, group] of cases)
+    assert.equal(turn({ result, phase: { code, waitingFor, nextStep: null } } as ListWork), group, `${result} ${code} ${waitingFor}`);
+});
+
+const work = (work_id: string, extra: object) => ({
+  work_id,
+  cycle: 1,
+  ticket: { repository: 'acme/app', number: Number(work_id.slice(2)) },
+  result: 'open',
+  queue: { category: 'normal', sequence: 3, pending: false },
+  impediments: [],
+  dependencies: { latest: { conclusion: 'satisfied' }, lastComplete: null },
+  dispatch: { state: 'held', reasons: [] },
+  execution: null,
+  readiness: null,
+  pullRequest: null,
+  pendingRecovery: null,
+  phase: { code: 'idle', waitingFor: null, nextStep: null },
+  ...extra,
+});
+
+const blocked = work('w-1', {
+  impediments: [{ code: 'RECOVERY_BLOCKED', scope: 'work', nextStep: 'Run factory resume w-1.' }],
+  phase: { code: 'blocked', waitingFor: 'impediment:RECOVERY_BLOCKED', nextStep: 'Run factory resume w-1.' },
+});
+const queued = work('w-2', {
+  queue: { category: 'repair', sequence: 4, pending: true },
+  phase: { code: 'queued-repair', waitingFor: 'slot-or-dependencies', nextStep: null },
+});
+const delivered = work('w-3', { result: 'delivered', phase: { code: 'delivered', waitingFor: null, nextStep: null } });
+
+const page0 = { cursor: 0, limit: 50, returned: 3, filtered: 3, total: 3, nextCursor: null, fitted: false };
+const list = (works: object[], extra: object = {}) =>
+  ({
+    kind: 'list',
+    paused: false,
+    dispatch: 'open',
+    dispatchReason: null,
+    slots: { capacity: 2, held: 0 },
+    queues: { normal: [], repair: ['w-2'] },
+    works,
+    selection: { mode: 'fifo', candidates: 1 },
+    polling: { repositories: [{ repository: 'acme/app', completeness: 'complete' }] },
+    limitations: ['Only GitHub Works.'],
+    forgotten: [{ work_id: 'w-0', result: 'cancelled' }],
+    page: page0,
+    ...extra,
+  }) as unknown as ListView;
+
+const status = {
+  controller_run_id: 'run-1',
+  paused: false,
+  dispatch: 'open',
+  dispatchReason: null,
+  slots: { capacity: 2, held: 0 },
+  queues: { normal: 0, repair: 1 },
+  impediments: { works: 1, codes: { RECOVERY_BLOCKED: 1 } },
+  questions: { open: 0, answered: 0, unpublished: 0 },
+  delivery: { cleanup: { waiting: 0, pending: 0, complete: 1 } },
+  storage: { state: 'healthy', path: 'data/control.sqlite' },
+} as unknown as ControlStatus;
+
+const route = routes.find(candidate => candidate.pattern.test('/'))!;
+
+async function rendered(pages: (cursor: number | null) => unknown, at: ControlStatus = status) {
+  const asked: Envelope['payload'][] = [];
+  const content = await route.screen.render({
+    match: '/'.match(route.pattern)!,
+    query: new URLSearchParams(),
+    status: at,
+    async inspect(query) {
+      asked.push(query);
+      return { kind: 'view', payload: pages((query.cursor as number | undefined) ?? null) } as unknown as Envelope;
+    },
+  });
+  const text = String(page({ title: 't', path: '/', refresh: 'on', observation: { state: 'available', status: at, observedAt: new Date(0) }, content }));
+  return { text, asked };
+}
+
+const section = (text: string, group: string) => text.split(`<h2>${group}`)[1]!.split('<h2>')[0]!;
+
+test('the main screen shows the Works by whose turn it is, titled by the next step or a label of the phase', async () => {
+  const { text } = await rendered(() => list([blocked, queued, delivered]));
+  const yours = section(text, 'Sua vez');
+  assert.ok(yours.includes('Run factory resume w-1.') && yours.includes('w-1') && yours.includes('acme/app#1'), yours);
+  const factory = section(text, 'Vez da fábrica');
+  assert.ok(factory.includes('Na fila de reparo') && factory.includes('w-2'), factory);
+  assert.ok(section(text, 'Encerrados').includes('w-3'));
+});
+
+test('beside each Work only the dimensions that stand out, by name', async () => {
+  const { text } = await rendered(() => list([blocked, queued]));
+  const yours = section(text, 'Sua vez');
+  assert.ok(yours.includes('Bloqueio') && yours.includes('RECOVERY_BLOCKED') && yours.includes('Espera'), yours);
+  for (const neutral of ['Dependência', 'Fila', 'Execução', 'Revisão humana']) assert.ok(!yours.includes(neutral), neutral);
+  const factory = section(text, 'Vez da fábrica');
+  assert.ok(factory.includes('Fila') && factory.includes('reparo #4'), factory);
+});
+
+test('the list follows the next cursor and warns when ten pages do not reach the end', async () => {
+  const paged = (cursor: number | null) =>
+    list([work(`w-${(cursor ?? 0) + 10}`, {})], { page: { ...page0, cursor: cursor ?? 0, total: 30, nextCursor: (cursor ?? 0) + 1 } });
+  const { text, asked } = await rendered(paged);
+  assert.deepEqual(
+    asked.map(query => query.cursor),
+    [undefined, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+  );
+  assert.ok(text.includes('w-19') && text.includes('lista incompleta') && text.includes('10 de 30'), text);
+  const ended = await rendered(cursor => (cursor ? list([delivered]) : list([blocked], { page: { ...page0, nextCursor: 1 } })));
+  assert.equal(ended.asked.length, 2);
+  assert.ok(ended.text.includes('w-3') && !ended.text.includes('lista incompleta'));
+});
+
+test('the Installation block carries the rest of status and of list', async () => {
+  const { text } = await rendered(() => list([blocked]));
+  const installation = text.split('<summary>Instalação</summary>')[1]!;
+  for (const shown of ['status.storage.state', 'healthy', 'list.selection.mode', 'list.polling.repositories.0.completeness', 'Only GitHub Works.', 'w-0'])
+    assert.ok(installation.includes(shown), shown);
+  assert.ok(!installation.includes('status.slots') && !installation.includes('list.works'));
+});
+
+test('no text of status or list reaches the page unescaped', async () => {
+  const hostileStatus = hostileView(status);
+  const { text } = await rendered(() => ({ ...hostileView(list([blocked, queued, delivered])), kind: 'list' }), hostileStatus);
+  assert.ok(!text.includes(hostile) && !/<script/i.test(text));
+});
+
+test('every field of status and list appears on the main screen, except the other fields of a Work and the list header', async () => {
+  const marked = markedView({ status, list: list([blocked, queued, delivered]) });
+  const { text } = await rendered(() => ({ ...marked.view.list, kind: 'list' }), marked.view.status);
+  // A Work's other fields belong to its detail; the list header repeats status; the page shows only as the incomplete-list warning.
+  const left = /^list\.(kind|paused|dispatch|dispatchReason|slots|queues|page)(\.|$)|^list\.works\.\d+\.(?!work_id|ticket|phase)/;
+  const missing = [...marked.markers].filter(([marker, path]) => !left.test(path) && !text.includes(marker));
+  assert.deepEqual(missing, []);
+});
