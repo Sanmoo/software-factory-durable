@@ -406,7 +406,8 @@ export async function executeSession(options: Options, invocation: Invocation, r
         sessionManager: manager,
         settingsManager: SettingsManager.inMemory({
           retry: { enabled: false, provider: { maxRetries: 0 } },
-          compaction: { enabled: false },
+          // The Pi compacts the conversation near the model's context window, and once after the provider refuses one as too large.
+          compaction: { enabled: true },
           cacheWarming: 'off',
         }),
       });

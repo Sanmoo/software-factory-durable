@@ -30,7 +30,8 @@ export const builderBudget = Object.freeze({
   requests: builderBudgetV1.requests,
   tools: builderBudgetV1.toolCalls,
   promptBytes: 16384,
-  contextBytes: 2 * 1024 * 1024,
+  // The Pi compacts the session itself; the model's context window, not a Host byte count, bounds the context.
+  contextBytes: Number.POSITIVE_INFINITY,
   toolBytes: 262144,
   providerBytes: 16 * 1024 * 1024,
   deadlineMs: builderBudgetV1.requestTimeoutMinutes * 60 * 1000,
@@ -57,7 +58,8 @@ export const reviewerBudget = Object.freeze({
   requests: reviewerBudgetV1.requests,
   tools: reviewerBudgetV1.toolCalls,
   promptBytes: 16384,
-  contextBytes: 2 * 1024 * 1024,
+  // The Pi compacts the session itself; the model's context window, not a Host byte count, bounds the context.
+  contextBytes: Number.POSITIVE_INFINITY,
   toolBytes: 262144,
   providerBytes: 16 * 1024 * 1024,
   deadlineMs: reviewerBudgetV1.requestTimeoutMinutes * 60 * 1000,
@@ -95,11 +97,29 @@ export function budgetFor(role: string, modelBudget: string | undefined, overrid
   return laterRoleBudget(role, modelBudget);
 }
 /** #109: the byte limit that closed a qualified session. */
-export type QualificationLimit = 'tool-bytes' | 'context-bytes' | 'provider-bytes';
+export type QualificationLimit = 'tool-bytes' | 'context' | 'provider-bytes';
+/** The provider's own refusal of a request above the model's context window (OpenAI Responses wording). */
+const contextOverflow = /context[_ ]length[_ ]exceeded|exceeds the context window|maximum context length/i;
+/** What the Pi sees instead of the raw provider text: fixed, and matched by its own overflow detection. */
+const overflowMessage = 'Your input exceeds the context window of this model.';
 const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value) ?? '');
 const unavailable = () => new Error('WORKER_QUALIFICATION_CLOSED');
 type Stream = ReturnType<ModelRuntime['streamSimple']>;
 type Message = Awaited<ReturnType<Stream['result']>>;
+const isFailure = (message: Message) => message.stopReason === 'error' || message.stopReason === 'aborted' || message.errorMessage !== undefined;
+const refusedAsTooLarge = (message: Message) => message.stopReason === 'error' && contextOverflow.test(message.errorMessage ?? '');
+/** A failed response without any provider text: only its usage and time survive. */
+const closedMessage = (message: Message): Message => ({
+  role: 'assistant',
+  content: [],
+  api: 'openai-responses',
+  provider: 'openai',
+  model: 'gpt-6-luna',
+  usage: structuredClone(message.usage),
+  stopReason: 'error',
+  errorMessage: 'WORKER_SESSION_CLOSED_BY_HOST',
+  timestamp: message.timestamp,
+});
 
 /** Native agent/accumulator/stream retained. Only this runtime instance's
  * public request/stream boundaries are narrowed before auth and persistence. */
@@ -122,6 +142,9 @@ export function qualifyOAuth(
   let providerFailed = false;
   // #109: which byte limit closed the session (Host fact); null = closed for another reason or open.
   let limit: QualificationLimit | null = null;
+  // The last model response was the provider's context-window refusal: the Pi compacts and retries once; if the session ends on it, the
+  // context closed the session.
+  let overflowed = false;
   const over = (bytes: number, max: number, name: QualificationLimit) => {
     if (bytes <= max) return false;
     if (!failed) limit = name;
@@ -136,24 +159,20 @@ export function qualifyOAuth(
     if (failed || signal.aborted || !publicInputIsSafe()) throw close();
   };
   const safeMessage = (message: Message): Message => {
-    if (message.stopReason === 'error' || message.stopReason === 'aborted' || message.errorMessage !== undefined) {
-      if (!failed && message.stopReason !== 'aborted' && !signal.aborted) providerFailed = true;
-      failed = true;
-      return {
-        role: 'assistant',
-        content: [],
-        api: 'openai-responses',
-        provider: 'openai',
-        model: 'gpt-6-luna',
-        // Ticket 60: a closed label either way; a Host abort or Host close (budget, owner, critical tool) is never labelled the provider's.
-        usage: structuredClone(message.usage),
-        stopReason: 'error',
-        errorMessage: providerFailed ? 'WORKER_PROVIDER_UNAVAILABLE' : 'WORKER_SESSION_CLOSED_BY_HOST',
-        timestamp: message.timestamp,
-      };
+    if (!isFailure(message)) {
+      overflowed = false;
+      return structuredClone(message);
     }
-    return structuredClone(message);
+    if (!failed && !signal.aborted && refusedAsTooLarge(message)) {
+      overflowed = true;
+      return { ...closedMessage(message), errorMessage: overflowMessage };
+    }
+    if (!failed && message.stopReason !== 'aborted' && !signal.aborted) providerFailed = true;
+    failed = true;
+    // Ticket 60: a closed label either way; a Host abort or Host close (budget, owner, critical tool) is never labelled the provider's.
+    return { ...closedMessage(message), errorMessage: providerFailed ? 'WORKER_PROVIDER_UNAVAILABLE' : 'WORKER_SESSION_CLOSED_BY_HOST' };
   };
+
   const native = runtime.streamSimple.bind(runtime);
   runtime.streamSimple = (model, context, options) => {
     // Freeze/count BEFORE calling native (whose lazy setup begins auth immediately).
@@ -165,7 +184,7 @@ export function qualifyOAuth(
       model.provider !== 'openai' ||
       model.id !== 'gpt-6-luna' ||
       model.api !== 'openai-responses' ||
-      over(size(context), limits.contextBytes, 'context-bytes')
+      over(size(context), limits.contextBytes, 'context')
     )
       throw close();
     const stream = native(model, context, {
@@ -173,7 +192,8 @@ export function qualifyOAuth(
       ...(options?.sessionId === undefined ? {} : { sessionId: options.sessionId }),
       maxRetries: 0,
       timeoutMs: limits.deadlineMs,
-      cacheRetention: 'none',
+      // The provider's short prompt cache keyed by the session: each request resends the whole conversation.
+      cacheRetention: 'short',
       // #48: the role's reasoning level is a Host fact of every request, never whatever the session happened to pass.
       reasoning: thinkingLevel,
       async onProviderStreamEvent(data) {
@@ -200,10 +220,10 @@ export function qualifyOAuth(
   };
   return {
     check,
-    failed: () => failed,
+    failed: () => failed || overflowed,
     exhausted: () => exhausted,
     providerFailed: () => providerFailed,
-    limit: () => limit,
+    limit: () => limit ?? (overflowed ? ('context' as const) : null),
     tool(tool: ToolDefinition): ToolDefinition {
       return {
         ...tool,
