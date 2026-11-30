@@ -459,7 +459,10 @@ export function decideDiscovery(input: {
     };
   }
   const own = classified.filter(item => item.own).map(item => item.candidate);
-  const foreign = classified.filter(item => !item.own).map(item => item.candidate);
+  // The own PR of another Work of this installation (associated to this Ticket only because someone mentioned it there) is not unknown.
+  const sibling = (candidate: CandidateFacts) =>
+    (input.others ?? []).some(other => classifyCandidate(candidate, { ...expect, workId: other.workId, branch: other.branch }).own);
+  const foreign = classified.filter(item => !item.own && !sibling(item.candidate)).map(item => item.candidate);
   const blocked = (reasons: string[], pullRequest: CandidateFacts | null = null): DiscoveryDecision => ({
     outcome: 'blocked',
     reasons,

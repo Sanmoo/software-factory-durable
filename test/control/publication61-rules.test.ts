@@ -373,3 +373,44 @@ test('A6: a live basis whose verified commit Control knows to be on the own bran
       'publishes it; otherwise the operator decides explicitly (a new Execution reproduces the work from the Ticket).',
   );
 });
+
+// The own pull request of ANOTHER Work of this installation, associated to this Work's Ticket only by a cross-reference (a human or a Builder
+// mentioned the Ticket on it), is not an unknown pull request: it classifies as that Work's own. Anything else still holds or blocks.
+test('a sibling Work own pull request associated to the Ticket is not unknown; a look-alike still is', () => {
+  const sibling = [{ workId: b.workId, branch: b.branch, heads: [b.head] }];
+  const before = decideDiscovery({
+    expect: expectOf(a),
+    attempted: false,
+    refsBefore: main,
+    others: sibling,
+    observation: { ...observed(a, main), candidates: [own(b)] },
+  });
+  assert.ok(before.outcome !== 'held' && !before.reasons.some(reason => reason.startsWith('UNKNOWN_PULL_REQUEST')), JSON.stringify(before));
+  const held = decideDiscovery({
+    expect: expectOf(a),
+    attempted: false,
+    refsBefore: main,
+    others: [],
+    observation: { ...observed(a, main), candidates: [own(b)] },
+  });
+  assert.deepEqual([held.outcome, held.reasons], ['held', [`UNKNOWN_PULL_REQUEST:${b.pull}`]], 'without the sibling Work it is held as before');
+
+  const now = { ...main, [`refs/heads/${a.branch}`]: a.head };
+  const linked = decideDiscovery({
+    expect: expectOf(a),
+    attempted: true,
+    refsBefore: main,
+    others: sibling,
+    observation: { ...observed(a, now), candidates: [own(a), own(b)] },
+  });
+  assert.deepEqual([linked.outcome, linked.reasons], ['linked', []]);
+  const lookAlike = { ...own(b), author: { id: 7, login: 'someone', type: 'User' } };
+  const blocked = decideDiscovery({
+    expect: expectOf(a),
+    attempted: true,
+    refsBefore: main,
+    others: sibling,
+    observation: { ...observed(a, now), candidates: [own(a), lookAlike] },
+  });
+  assert.deepEqual([blocked.outcome, blocked.reasons], ['blocked', [`UNKNOWN_PULL_REQUEST:${b.pull}`]], 'the sibling marker alone adopts nothing');
+});
