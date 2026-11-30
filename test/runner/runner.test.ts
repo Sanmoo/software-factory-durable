@@ -57,6 +57,10 @@ function fakeSteps(overrides: Partial<Steps> = {}) {
       events.push('audit');
       return { name: 'npm audit', ms: 1, ok: true, check: 'vulnerabilities', findings: [] };
     },
+    mutation: async () => {
+      events.push('mutation');
+      return { name: 'stryker', ms: 1, ok: true, check: 'mutation', findings: [] };
+    },
     listTests: async () => ['test/a.test.ts', 'test/slow.test.ts', 'test/serial.test.ts'],
     loadTimings: async () => ({}),
     saveTimings: async () => {
@@ -463,6 +467,47 @@ test('integral validation runs every check even after one fails, and records eac
   assert.match(outcome.report, /covered unit-tests \[Unit tests\]: by integral-pass/);
   assert.match(outcome.report, /covered integration-tests \[Integration tests\]: by integral-pass/);
   assert.match(outcome.report, /FAILURE: quality gate Types \(types\): TS2345 at src\/a\.ts:1/);
+});
+
+const mutationCheck = {
+  id: 'mutation',
+  gate: 'Mutation',
+  tier: 'full',
+  appliesTo: ['src/control/rules/**', 'test/**'],
+  scope: 'whole',
+  cadence: 'periodic',
+  cron: '30 3 * * *',
+  protectionBetweenRuns: 'p',
+  residualRisk: 'r',
+  costSeconds: 10,
+};
+
+test('integral validation runs Mutation after the tests and records it; a survivor fails under the Mutation quality gate', async () => {
+  const survivor = { rule: 'mutation:survived', location: 'src/control/rules/budget.ts timeoutReached: EqualityOperator `a >= b` → `a > b`' };
+  const { steps, events, integrals } = fakeSteps({
+    loadPolicy: async () => fixturePolicy({ checks: [...fixturePolicy().checks, mutationCheck] }),
+    mutation: async () => {
+      events.push('mutation');
+      return { name: 'stryker', ms: 1, ok: false, check: 'mutation', findings: [survivor] };
+    },
+  });
+  const outcome = await runTier({ tier: 'full', filters: [], seed: 3 }, steps);
+  assert.equal(outcome.exitCode, 1);
+  assert.ok(events.indexOf('mutation') > events.findLastIndex(event => event.startsWith('run ')), 'after both test passes');
+  assert.equal(integrals[0]!.checks.mutation, 'failed');
+  assert.match(outcome.report, /FAILURE: quality gate Mutation \(mutation\): mutation:survived at src\/control\/rules\/budget\.ts timeoutReached/);
+});
+
+test('validation by change never runs Mutation: it reports the last integral result, which blocks a change to the rules', async () => {
+  const { steps, events } = fakeSteps({
+    loadPolicy: async () => fixturePolicy({ checks: [...fixturePolicy().checks, mutationCheck] }),
+    changedSet: async base => ({ files: ['src/control/rules/budget.ts'], deleted: [], base }),
+    loadIntegral: async () => ({ policyVersion: 'v', commit: 'deadbeefcafe0', finishedAt: '2026-11-21T03:30:00Z', checks: { mutation: 'failed' } }),
+    staticAnalysis: async () => [{ name: 'depcruise', ms: 1, ok: true, check: 'boundaries', graph: graphOf({ 'src/control/rules/budget.ts': [] }) }],
+  });
+  const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
+  assert.ok(!events.includes('mutation'));
+  assert.match(outcome.report, /FAILURE: periodic check mutation \(quality gate Mutation\) failed in the last integral validation/);
 });
 
 test('finding parsers: tsc lines, ESLint JSON with the pure-rules marker, the documentary checker JSON', () => {

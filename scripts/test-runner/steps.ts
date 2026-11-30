@@ -364,6 +364,19 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
         output: findings.map(f => `${f.rule}: ${f.location}`).join('\n'),
       };
     },
+    // A child process: Stryker spawns its own workers, and a budget abort stops the whole group.
+    mutation: async signal => {
+      const exit = await execute(node, ['scripts/test-runner/mutation.ts', '--json'], root, childEnv, signal);
+      const result = mutationResult(exit.output);
+      return {
+        name: 'stryker',
+        ms: exit.ms,
+        ok: exit.code === 0 && !result.findings.length,
+        check: 'mutation',
+        findings: result.findings,
+        output: [result.summary, ...result.findings.map(f => `${f.rule}: ${f.location}`)].join('\n'),
+      };
+    },
     loadLevels: async () => {
       const unit = new Set((await readLevels(root)).unit);
       return file => (unit.has(file) ? 'unit' : 'integration');
@@ -523,6 +536,17 @@ export async function scanSuppressions(root: string): Promise<{ rule: string; lo
   const directives = [];
   for (const file of files) directives.push(...directivesOf(file, await readFile(join(root, file), 'utf8')));
   return matchSuppressions(directives, entries);
+}
+
+/** The last line of `mutation.ts --json` (Stryker's progress comes before it), or a finding naming why there is none. */
+export function mutationResult(output: string): { findings: { rule: string; location: string }[]; summary: string } {
+  try {
+    const result = JSON.parse(output.trimEnd().split('\n').at(-1) ?? '') as { findings: { rule: string; location: string }[]; summary: string };
+    if (Array.isArray(result.findings) && typeof result.summary === 'string') return result;
+  } catch {
+    /* not the checker's result */
+  }
+  return { findings: [{ rule: 'mutation-unavailable', location: output.trimEnd().slice(-200) }], summary: 'mutation not measured' };
 }
 
 /** npm audit's JSON: one finding per vulnerable package at high or critical severity, or undefined when it is not an audit report. */

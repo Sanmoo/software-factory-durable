@@ -36,6 +36,9 @@ const outcome = await runTier(
     audit: async () => {
       throw new Error('unused');
     },
+    mutation: async () => {
+      throw new Error('unused');
+    },
     loadLevels: async () => () => 'integration',
     listTests: async () => [],
     loadTimings: async () => ({}),

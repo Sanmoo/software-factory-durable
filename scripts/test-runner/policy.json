@@ -165,6 +165,19 @@
       "protectionBetweenRuns": "validation by change runs the affected tests in their declared order",
       "residualRisk": "an order dependence between tests stays unseen until the next night",
       "costSeconds": 600
+    },
+    {
+      "$comment": "Stryker over the compiled src/control/rules/** (the pure Controller rules), mutants killed by the unit level only, incremental between nights (scripts/test-runner/mutation.ts); costSeconds is a run without incremental results (measured 407 s, 15459 mutants), a night with unchanged rules reuses them in about 10 s. Every surviving mutant is matched one by one to scripts/test-runner/mutation-tolerated.json.",
+      "id": "mutation",
+      "gate": "Mutation",
+      "tier": "full",
+      "appliesTo": ["src/control/rules/**", "test/**"],
+      "scope": "whole",
+      "cadence": "periodic",
+      "cron": "30 3 * * *",
+      "protectionBetweenRuns": "validation by change runs the affected unit tests of the rules; a weakened test or an untested new branch passes them",
+      "residualRisk": "a mutant of the rules that the unit level stops killing stays unseen until the next night; code outside src/control/rules/** is never mutated, so the strength of its tests is not measured",
+      "costSeconds": 410
     }
   ]
 }

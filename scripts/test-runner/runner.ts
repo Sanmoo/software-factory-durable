@@ -68,6 +68,8 @@ export interface Steps {
   runFile(file: string, run: FileRun, signal: AbortSignal): Promise<FileResult>;
   /** The Dependency vulnerabilities check (npm audit over the lockfile), run when the plan selects it. */
   audit(signal: AbortSignal): Promise<StepResult>;
+  /** The Mutation check (Stryker over the compiled rules, killed by the unit level), run when integral validation selects it. */
+  mutation(signal: AbortSignal): Promise<StepResult>;
 }
 
 export interface Outcome {
@@ -161,6 +163,14 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
     let sandbox: { path: string; cleanup(): Promise<void> } | undefined, shared: { path: string; cleanup(): Promise<void> } | undefined;
     let plan: ValidationPlan | undefined;
     const outcomes: Record<string, 'passed' | 'failed' | 'not run'> = {};
+    const selects = (id: string) => !controller.signal.aborted && plan?.entries.some(entry => entry.check.id === id && entry.decision === 'run') === true;
+    /** A check step run outside the static stage: reported with the static steps, its findings under its quality gate. */
+    const record = (step: StepResult) => {
+      summary.static.push(step);
+      if (!step.ok && step.output) steps.log(step.output.trimEnd());
+      summary.failures.push(...staticFailures([step], policy));
+      if (step.check) outcomes[step.check] = step.ok ? 'passed' : 'failed';
+    };
     try {
       const change = mode === 'change' ? await steps.changedSet(policy.base) : { files: [], deleted: [] };
       const documentationOnly = mode === 'change' && isDocumentation(policy, change);
@@ -191,17 +201,7 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
             ' scripts/test-runner/policy.json for this change, or split it.';
         }
         // Dependency vulnerabilities runs before the tests when the plan selects it; its failure stops validation by change like a static one.
-        if (
-          plan.entries.some(entry => entry.check.id === 'vulnerabilities' && entry.decision === 'run') &&
-          !controller.signal.aborted &&
-          summary.validation.inconclusive === undefined
-        ) {
-          const audited = await steps.audit(controller.signal);
-          summary.static.push(audited);
-          if (!audited.ok && audited.output) steps.log(audited.output.trimEnd());
-          summary.failures.push(...staticFailures([audited], policy));
-          outcomes.vulnerabilities = audited.ok ? 'passed' : 'failed';
-        }
+        if (selects('vulnerabilities') && summary.validation.inconclusive === undefined) record(await steps.audit(controller.signal));
       }
       const proceed = !controller.signal.aborted && summary.validation?.inconclusive === undefined && (mode === 'integral' || !summary.failures.length);
       if (proceed) {
@@ -258,6 +258,8 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
             summary.failures.push(check ? `quality gate ${check.gate} (${check.id}): ${result.file} failed` : `${result.file} failed`);
           }
         if (!summary.filtered && !controller.signal.aborted) await steps.saveTimings(timings);
+        // Mutation runs over the compiled tree the lanes ran on, after them: its mutants are killed by the unit level only.
+        if (selects('mutation')) record(await steps.mutation(controller.signal));
       }
     } finally {
       if (timer) clearTimeout(timer);

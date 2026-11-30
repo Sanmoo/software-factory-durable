@@ -32,7 +32,7 @@ Todo quality gate está **pendente** na árvore medida. Uma ferramenta existente
 | Secrets | nenhum versionado | pendente (ausente) | S5 |
 | Static metrics | só `no-cycles` | pendente (parcial) | S6 |
 | E2E tests | nenhum | **bloqueado** | — |
-| Mutation | nenhum | pendente (decisão aberta) | — |
+| Mutation | nenhum | pendente (decisão aberta) | S7 (emenda de 2026-11-30) |
 
 ## Entry Points, modos, orçamento, cadência (todas as etapas)
 
@@ -127,7 +127,7 @@ Vem depois de S4 porque as identidades dos achados na árvore usam linha e colun
 ## Fora das etapas
 
 - **E2E tests — bloqueado.** O Contract pede cenários que dirigem a CLI `factory` da release construída e que, juntos, alcançam todos os contextos. A fixture de release tem assets de guest sintéticos e não bootáveis, e Builder e revisores precisam de sessões reais de modelo sob autorização por execução. **Para desbloquear**: uma release com os assets de guest reais e bootáveis, credenciais de modelo e autorização por execução para a rodada E2E. Quando houver: @cucumber/cucumber fixado, features em Gherkin português (`# language: pt`), você aprova os cenários antes das step definitions.
-- **Mutation — pendente.** Em #24, o Stryker 10.1.1 gerou 58.473 mutantes, e o tap runner não tem cobertura por teste (cerca de 12 h só no nível unit). **Decisão aberta**: um runner com cobertura por teste, uma cadência e um orçamento mais longos para a execução sobre o código inteiro, ou um escopo menor aprovado por emenda. A contagem é medida de novo quando a etapa existir.
+- **Mutation — decidido na emenda de 2026-11-30 (S7, abaixo).** Em #24, o Stryker 10.1.1 gerou 58.473 mutantes sobre `src/` inteiro, e a estimativa era de cerca de 12 h só no nível unit. O mantenedor escolheu o escopo menor, `src/control/rules/**`.
 
 ## Expectativa de estabelecimento
 
@@ -693,3 +693,33 @@ A re-medição do S6 no `main` depois do S5 achou 435 funções acima de 10, con
 - **Integração**: pelo PR #39 (ADR 0003).
 - **Adotados**: Static metrics; todos os quality gates já adotados provados de novo nesta árvore — [GATE-PROOFS.md](GATE-PROOFS.md). Rehearsal dos modos: 4/4.
 - **Continuam pendentes**: Mutation. **Bloqueado**: E2E tests. Com isso as etapas S1–S6 do plano terminam, e o engineering harness **não está estabelecido**, como a expectativa de estabelecimento previa.
+
+### Emenda aprovada (2026-11-30): S7, Mutation sobre `src/control/rules/**`
+
+Aprovada pelo mantenedor no grilling de #42; a aprovação é o comentário de decisões naquela issue. Sem ADR: estreitar ou ampliar o escopo depois é barato.
+
+- **Escopo**: só `src/control/rules/**`, as regras puras do Controller, pelo mesmo glob da regra `pure-rules-imports`; um arquivo novo de regra entra sem mudar a política. Os caminhos "runner com cobertura por teste" (troca o runner do nível unit) e "cadência maior sobre o código inteiro" (ocupa a máquina por cerca de 12 h) foram descartados.
+- **Quem mata**: só o nível unit (`test/levels.json`), nunca o nível integration.
+- **Cadência**: check periódico da validação integral (a noturna das 03:30, teto `RuntimeMaxSec=2h`), com o modo incremental do Stryker. Bloqueante como os demais periódicos: um sobrevivente não tolerado na última validação integral fecha o `test:ci` de uma mudança no escopo do check.
+- **Tolerância**: um a um, com catraca, no padrão de `lint-tolerated.json` e `static-metrics-tolerated.json`. Um sobrevivente sem entrada falha; uma entrada que já não sobrevive falha como obsoleta. Sem limiar de score.
+- **Identidade de um mutante**: arquivo, a função que o contém (a identidade do Static metrics), o mutador e o trecho de código normalizado antes e depois da mutação, nunca a linha; dois mutantes com a mesma identidade na mesma função se distinguem pela ordem.
+- **Linha de base**: todo sobrevivente da medição entra na lista. Equivalentes levam a decisão "equivalente"; os demais, "anterior à adoção, a matar", com a issue de acompanhamento.
+- **Risco residual**: o código fora de `src/control/rules/**` não é mutado; a força dos testes dele não é medida por nenhum quality gate. Entre duas noites, um teste enfraquecido das regras passa na validação por mudança.
+
+### S7 — concluída em 2026-11-30
+
+- **Mudou**:
+  - O quality gate Mutation: Stryker 10.1.1 com o tap runner (`@stryker-mutator/core` e `@stryker-mutator/tap-runner` fixados), em `scripts/test-runner/mutation.ts`. Ele muta o código compilado de `src/control/rules/**` em `dist/`, onde o nível unit roda: os tipos já foram apagados e nunca são mutados. O tap runner mede a cobertura por arquivo de teste, então cada mutante roda só os arquivos unit que o alcançam (`coverageAnalysis: perTest`); a estimativa de 12 h de #24 não usava essa cobertura.
+  - O check `mutation` na política de seleção, `cadence: periodic`, com `cron`, `protectionBetweenRuns` e `residualRisk`. A validação integral o roda depois das duas passadas de testes; a validação por mudança só reporta o último resultado integral.
+  - O arquivo incremental fica fora do versionamento, ao lado do registro integral: `$XDG_STATE_HOME/software-factory/nightly-tests/mutation-incremental.json`, ou `FACTORY_MUTATION_INCREMENTAL`.
+  - A identidade e a catraca em `scripts/test-runner/mutants.ts`, com testes do nível unit. A Gate Proof foi adicionada; as provas aceitam o tier full, com filtro de testes.
+  - Ponteiro em `docs/guides/testing-strategy.md`.
+- **Medição** (8 CPUs, carga da máquina entre 9 e 12 durante as execuções):
+  - 42 arquivos, 15.459 mutantes. 8.016 mortos pelo nível unit. 7.443 não mortos: 2.303 sobrevivem a um teste unit que os cobre, e 5.140 não têm teste unit que os alcance (NoCoverage).
+  - Execução completa, sem resultados incrementais: 407 s. Execução incremental sem mudança nas regras nem nos testes: 9 s. Um teste enfraquecido refaz só os mutantes que ele cobre (169 numa das medições).
+  - Folga da noturna: 2 h menos os cerca de 14 min da validação integral atual. Uma execução completa cabe nela.
+  - A primeira medição não passava `--test-reporter=tap` ao node:test: o tap runner recebia a saída spec, e todo mutante morto aparecia como erro de runtime. A configuração adotada passa o reporter; os números acima são dela.
+- **Achados tolerados**: os 7.443, em `scripts/test-runner/mutation-tolerated.json`, cada um com a decisão "anterior à adoção, a matar (#118)". Nenhum foi classificado como equivalente na adoção: classificar 7.443 mutantes à mão não cabia na etapa. Um sobrevivente que se mostrar equivalente ao ser tratado em #118 troca a decisão para "equivalente", com a justificativa.
+- **Regra de aperto**: um teste que mata um mutante tolerado remove a entrada na mesma mudança revisada; uma entrada obsoleta falha. Um sobrevivente novo é morto por um teste unit, ou tolerado por decisão explícita do mantenedor. Um mutante tolerado cujo código muda (por exemplo, o corpo de uma função num `BlockStatement`) ganha identidade nova: a mudança que o altera atualiza a entrada.
+- **Atenção**: a lista tem uma entrada por linha (cerca de 2 MB), para que a remoção de uma entrada seja uma linha do diff.
+
