@@ -295,7 +295,8 @@ export const reviewVerdictFormat =
 /**
  * Versioned Factory skill packs shipped with this release (from v13 on one pack serves every role: its manifest names the role of each skill and prompt). A published pack is never edited: a change appends a new id (the pack
  * decides its own guest paths and, in its manifest, which session protocols it supports). Consumers derive their enum/registry from this
- * list, so renumbering or adding a version is a data change here plus the pack directory.
+ * list. The repository holds only the current pack (assets/skill-pack-source); the published ones are git trees listed in
+ * assets/skill-pack-versions.json, built into assets/skill-pack/<id>/ (docs/adr/0005-skill-packs-built-from-git.md).
  */
 export const factorySkillPackIds = [
   'factory-skills-v1',
