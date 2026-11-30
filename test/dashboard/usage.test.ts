@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ControlStatus, UsageView } from '../../src/control/index.js';
 import type { Envelope } from '../../src/protocol/index.js';
-import type { Screen } from '../../src/dashboard/routes.js';
+import type { Screen } from '../../src/dashboard/screen.js';
 import { installationUsage, workUsage } from '../../src/dashboard/usage.js';
 
 const tokens = (total: number) => ({ input: total - 30, output: 10, cacheRead: 11, cacheWrite: 9, total });

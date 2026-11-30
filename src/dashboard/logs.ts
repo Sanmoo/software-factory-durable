@@ -1,6 +1,7 @@
 import type { EvidenceState, LogPageView, LogsView } from '../control/index.js';
 import { html } from './html.js';
-import { decoded, filterQuery, filters, href, limitations, otherAnswer, position, workPath, type InspectionScreen } from './inspection.js';
+import { decoded, filterQuery, filters, href, limitations, otherAnswer, position, workPath } from './inspection.js';
+import type { Screen } from './screen.js';
 
 /** Each evidence state in full, as the operator reads it. */
 export const evidence: Record<EvidenceState, string> = {
@@ -41,7 +42,7 @@ function row(path: string, item: LogsView['captures'][number]) {
 }
 
 /** A Work's captures, one page at a time by capture, filtered by Execution and role; each links to its reading. */
-export const logs: InspectionScreen = {
+export const logs: Screen = {
   title: 'Capturas',
   refresh: 'off',
   async render({ match, query, inspect }) {
@@ -103,7 +104,7 @@ function bytePager(path: string, view: LogPageView) {
 }
 
 /** One byte page of a capture, as untrusted tool output; a raw capture comes without text, so its bytes are never shown. */
-export const reading: InspectionScreen = {
+export const reading: Screen = {
   title: 'Leitura de captura',
   refresh: 'off',
   async render({ match, query, inspect }) {

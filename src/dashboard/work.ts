@@ -4,6 +4,7 @@ import { dimensions } from './dimensions.js';
 import { fullData } from './full-data.js';
 import { html, type Html } from './html.js';
 import { decoded } from './inspection.js';
+import type { Screen } from './screen.js';
 
 type WorkShow = Extract<ShowView, { kind: 'work' }>;
 type Execution = WorkShow['chain']['executions'][number];
@@ -146,12 +147,11 @@ function gone(show: Exclude<ShowView, WorkShow>): Html {
         ${fullData(show, new Set(['kind', 'work_id', 'notRecoverable', 'nextStep']))}`;
 }
 
-// Typed by its place in `routes`, which imports it: importing `Screen` back would be a cycle.
 /** `/works/<work>`: the six dimensions, the timeline of Executions, the Questions and the links to history, captures and Usage. */
-export const workDetail = {
+export const workDetail: Screen = {
   title: 'Trabalho',
-  refresh: 'on' as const,
-  async render({ match, inspect }: { match: RegExpMatchArray; inspect(query: Envelope['payload']): Promise<Envelope> }): Promise<Html> {
+  refresh: 'on',
+  async render({ match, inspect }) {
     const work_id = decoded(match[1]!);
     const base = `/works/${encodeURIComponent(work_id)}`;
     const response = await inspect({ kind: 'show', work_id });

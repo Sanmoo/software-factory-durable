@@ -1,13 +1,6 @@
 import type { Envelope } from '../protocol/index.js';
 import { html, type Html } from './html.js';
 
-/** A screen of one Work's inspection, as the route table takes it (declared here, not imported, so no cycle forms with it). */
-export interface InspectionScreen {
-  title: string;
-  refresh: 'off';
-  render(request: { match: RegExpMatchArray; query: URLSearchParams; inspect(query: Envelope['payload']): Promise<Envelope> }): Promise<Html>;
-}
-
 export type Params = Record<string, string | number | null | undefined>;
 
 /** A Painel path with the given query parameters, in order, leaving out the absent ones. */

@@ -1,6 +1,7 @@
 import type { HistoryView } from '../control/index.js';
 import { html } from './html.js';
-import { decoded, filterQuery, filters, href, limitations, otherAnswer, position, workPath, type InspectionScreen, type Params } from './inspection.js';
+import { decoded, filterQuery, filters, href, limitations, otherAnswer, position, workPath, type Params } from './inspection.js';
+import type { Screen } from './screen.js';
 
 type Entry = HistoryView['entries'][number];
 const value = (item: unknown) => (typeof item === 'object' && item !== null ? JSON.stringify(item) : String(item));
@@ -31,7 +32,7 @@ function pager(path: string, filter: Params, page: HistoryView['page']) {
 }
 
 /** A Work's history, one cursor page at a time, filtered by Execution and role. */
-export const history: InspectionScreen = {
+export const history: Screen = {
   title: 'Histórico',
   refresh: 'off',
   async render({ match, query, inspect }) {

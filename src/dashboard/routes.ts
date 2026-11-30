@@ -1,26 +1,8 @@
-import type { ControlStatus } from '../control/index.js';
-import type { Envelope } from '../protocol/index.js';
 import { history } from './history.js';
-import type { Html } from './html.js';
 import { home } from './home.js';
-import { installationUsage, workUsage } from './usage.js';
 import { logs, reading } from './logs.js';
-
-export interface ScreenRequest {
-  /** The groups of the route pattern (a Work id, a capture). */
-  match: RegExpMatchArray;
-  query: URLSearchParams;
-  status: ControlStatus;
-  /** A further `inspect` of this page load, carrying the run id `status` answered with. */
-  inspect(query: Envelope['payload']): Promise<Envelope>;
-}
-export interface Screen {
-  title: string;
-  /** Whether the page refreshes itself by default; `?refresh=off` pauses it. */
-  refresh: 'on' | 'off';
-  render(request: ScreenRequest): Promise<Html>;
-}
-
+import type { Screen } from './screen.js';
+import { installationUsage, workUsage } from './usage.js';
 import { workDetail } from './work.js';
 
 /** The Painel's routes, matched against the path without its query string; `/style.css` is served apart. */
