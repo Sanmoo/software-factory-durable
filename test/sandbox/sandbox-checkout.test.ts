@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile, access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { createCheckouts } from '../../src/sandbox/checkout.js';
+import { createCheckouts, gitEnvironment } from '../../src/sandbox/checkout.js';
 
 // Real git on temporary local fixture repositories; GitHub is substituted by a file:// upstream and a credential double.
 // Proves host preparation behaviour, NOT the real GitHub fetch or guest use.
@@ -65,6 +65,13 @@ async function world(t: { after(fn: () => Promise<void>): void }) {
 }
 
 const request = (repository: string, repositoryId: number, branch: string) => ({ repository, repositoryId, installationId: 2, base: 'main', branch });
+
+test('the gh credential helper runs with its configuration in the private home and telemetry off; without a token there is no gh', () => {
+  const env = gitEnvironment('/private/home', 'secret');
+  assert.equal(env.GH_CONFIG_DIR, '/private/home');
+  assert.equal(env.GH_TELEMETRY, '0');
+  assert.equal(gitEnvironment('/private/home').GH_TOKEN, undefined);
+});
 
 test('AC2/AC3: Factory-exclusive bare cache, then an independent no-hardlinks clone with a GitHub origin and its own branch; no repo or personal hooks/filters', async t => {
   const w = await world(t);

@@ -273,7 +273,9 @@ process.exit(result.status ?? 1);
   const native = process.env.NATIVE_FIXTURE === '1'; // App HTTPS stand-in only.
   if (args[0] !== 'api' || !args.includes('--include') || !args.includes('X-GitHub-Api-Version: 2026-03-10') || args[args.indexOf('--hostname') + 1] !== 'github.com') process.exit(9);
   if (app !== endpoint.startsWith('/app') || (app && !native)) process.exit(13);
-  const allowedEnv = ['NATIVE_FIXTURE','PATH','LANG','LC_ALL','GH_TOKEN','GH_HOST','GH_CONFIG_DIR','HOME','XDG_CONFIG_HOME','GH_PROMPT_DISABLED','GH_NO_UPDATE_NOTIFIER','GH_NO_EXTENSION_UPDATE_NOTIFIER','NO_COLOR'];
+  const allowedEnv = ['NATIVE_FIXTURE','PATH','LANG','LC_ALL','GH_TOKEN','GH_HOST','GH_CONFIG_DIR','HOME','XDG_CONFIG_HOME','GH_PROMPT_DISABLED','GH_NO_UPDATE_NOTIFIER','GH_NO_EXTENSION_UPDATE_NOTIFIER','NO_COLOR','GH_TELEMETRY'];
+  // An isolated configuration directory is the Factory's own: gh must not write telemetry state into it.
+  if (process.env.GH_CONFIG_DIR && process.env.GH_TELEMETRY !== '0') process.exit(9);
   if (Object.keys(process.env).some(k => !allowedEnv.includes(k)) || args.some(a => token && a.includes(token))) process.exit(9);
   if (!app && !token.startsWith('synthetic-installation-secret-')) process.exit(13);
   const world = JSON.parse(readFileSync(${JSON.stringify(worldFile)}, 'utf8'));
