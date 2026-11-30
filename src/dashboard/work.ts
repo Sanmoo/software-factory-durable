@@ -1,16 +1,13 @@
 import type { LogsView, ShowView, UsageView } from '../control/index.js';
-import type { Envelope } from '../protocol/index.js';
 import { dimensions } from './dimensions.js';
 import { fullData } from './full-data.js';
 import { html, type Html } from './html.js';
-import { decoded, otherAnswer, readable } from './inspection.js';
+import { decoded, otherAnswer, readable, view, workPath } from './inspection.js';
 import type { Screen } from './screen.js';
 
 type WorkShow = Extract<ShowView, { kind: 'work' }>;
 type Execution = WorkShow['chain']['executions'][number];
 type WorkUsage = UsageView['works'][number];
-
-const view = <T>(response: Envelope): T | undefined => (response.kind === 'view' ? (response.payload as unknown as T) : undefined);
 
 function duration(execution: Execution): string {
   if (execution.duration === 'running') return 'em curso';
@@ -147,7 +144,7 @@ export const workDetail: Screen = {
   refresh: 'on',
   async render({ match, inspect }) {
     const work_id = decoded(match[1]!);
-    const base = `/works/${encodeURIComponent(work_id)}`;
+    const base = workPath(work_id);
     const response = await inspect({ kind: 'show', work_id });
     const show = view<ShowView>(response);
     if (!show) return otherAnswer(response);
