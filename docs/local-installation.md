@@ -328,11 +328,12 @@ Cada carga de página consulta o controlador na hora, sem cache, com prazo de 5 
 | --- | --- | --- |
 | Disponível | O controlador respondeu. | O conteúdo, com o instante da observação. |
 | Indisponível | Socket ausente, conexão recusada ou prazo estourado. | "Controlador indisponível desde <instante>". A tela principal mostra a última observação boa, esmaecida e datada; as outras, só a faixa. |
-| Reiniciado | O controlador mudou de execução no meio do ciclo. | Refaz o ciclo uma vez e avisa "controlador reiniciado às <instante>". |
+| Reiniciado | O controlador mudou de execução no meio do ciclo, ou responde com um run id diferente do da última observação. | No meio do ciclo, refaz o ciclo uma vez. Avisa "controlador reiniciado às <instante>" só na carga que detectou o reinício. |
 | Incompatível | O canal fechou sem resposta. | Pede para reiniciar o `factory web` da release atual. |
 | Sem observação | Nenhuma resposta boa desde que o Painel subiu. | Aviso próprio, sem conteúdo. |
 
-Uma linha de log por transição (indisponível, voltou, reiniciou), nunca uma por ciclo. Indisponível nunca é lista vazia.
+Uma linha de log no stderr por transição, nunca uma por ciclo: `{"event":"controller","state":"<estado>","at":"<instante ISO>"}`,
+com `state` `available`, `unavailable`, `incompatible` ou `restarted`. Indisponível nunca é lista vazia.
 
 ### Unidade de serviço e upgrade
 
@@ -346,7 +347,8 @@ systemctl --user daemon-reload
 systemctl --user start software-factory-web-<hash>.service   # independente da unidade do controlador
 ```
 
-Na partida, o Painel guarda o SHA-256 de `<raiz>/factory` e o confere a cada carga de página. Quando o `upgrade` troca o
+Na partida, o Painel guarda o SHA-256 de `<raiz>/factory` e o confere a cada carga de página e, sem nenhuma aba aberta, a
+cada 10 s. Quando o `upgrade` troca o
 lançador (ou ele some), o Painel registra `RELEASE_REPLACED` e sai com exit 75; a unidade o reinicia 5 s depois pela
 release nova. O upgrade não ganha passo. Em primeiro plano, inicie o `factory web` de novo.
 
@@ -375,7 +377,8 @@ recusa a partida, não imprime o aviso e o `doctor` não reporta. Ligar `auth` n
 4. Com `auth`: `curl -i http://127.0.0.1:8420/` recebe `401`; `curl -i -u operador http://127.0.0.1:8420/` entra. Com
    `listen.host` fora do loopback e sem `auth`: `factory web` sai com `DASHBOARD_EXPOSED_WITHOUT_AUTH` e o `doctor` bloqueia
    `dashboard:listen`.
-5. Com a unidade de pé, fazer `upgrade` para outra release: o Painel registra `RELEASE_REPLACED`, e
+5. Com a unidade de pé, mesmo sem nenhuma aba aberta, fazer `upgrade` para outra release: em até 10 s o Painel registra
+   `RELEASE_REPLACED`, e
    `journalctl --user -u software-factory-web-<hash>.service` mostra o reinício pela release nova.
 
 ## Diagnóstico autenticado pelo proprietário (incremento 04)
