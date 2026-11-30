@@ -1,8 +1,8 @@
-import type { ControlStatus, ListView } from '../control/index.js';
-import type { Envelope } from '../protocol/index.js';
+import type { ListView } from '../control/index.js';
 import { dimensions } from './dimensions.js';
 import { fullData } from './full-data.js';
 import { html, type Html } from './html.js';
+import type { Screen } from './screen.js';
 
 type ListWork = ListView['works'][number];
 type Turn = 'Sua vez' | 'Vez da fábrica' | 'Encerrados';
@@ -48,12 +48,11 @@ const placed = new Set([
   ...['kind', 'paused', 'dispatch', 'dispatchReason', 'slots', 'queues', 'works', 'page'].map(path => `list.${path}`),
 ]);
 
-// Typed by its place in `routes`, which imports it: importing `Screen` back would be a cycle.
 /** `/`: the Works by whose turn it is, from `list` followed up to ten pages, then the "Instalação" block. */
-export const home = {
+export const home: Screen = {
   title: 'De quem é a vez',
-  refresh: 'on' as const,
-  async render({ status, inspect }: { status: ControlStatus; inspect(query: Envelope['payload']): Promise<Envelope> }): Promise<Html> {
+  refresh: 'on',
+  async render({ status, inspect }) {
     const pages: ListView[] = [];
     for (let cursor: number | null = 0; cursor !== null && pages.length < maxPages;) {
       const response = await inspect(cursor ? { kind: 'list', cursor } : { kind: 'list' });

@@ -3,18 +3,8 @@ import type { Envelope } from '../protocol/index.js';
 import { fullData } from './full-data.js';
 import { html, type Html } from './html.js';
 import { decoded } from './inspection.js';
+import type { Screen, ScreenRequest } from './screen.js';
 
-/** The part of a route's request these screens read (the route table imports the screens, so they cannot import its types). */
-interface UsageRequest {
-  match: RegExpMatchArray;
-  query: URLSearchParams;
-  inspect(query: Envelope['payload']): Promise<Envelope>;
-}
-interface UsageScreen {
-  title: string;
-  refresh: 'on';
-  render(request: UsageRequest): Promise<Html>;
-}
 
 type WorkUsage = UsageView['works'][number];
 type Aggregate = WorkUsage['total'];
@@ -256,20 +246,20 @@ function usageOf(view: UsageView): Html {
     ${fullData(view, placed)}`;
 }
 
-async function answer(request: UsageRequest, query: Envelope['payload']): Promise<Html> {
+async function answer(request: ScreenRequest, query: Envelope['payload']): Promise<Html> {
   const response = await request.inspect(query);
   const payload = response.payload as Record<string, unknown>;
   if (response.kind === 'view' && payload.kind === 'usage') return usageOf(payload as unknown as UsageView);
   return html`<p class="note bad"><code>${String(payload.code ?? payload.kind)}</code> ${String(payload.nextStep ?? '')}</p>`;
 }
 
-export const workUsage: UsageScreen = {
+export const workUsage: Screen = {
   title: 'Uso do Trabalho',
   refresh: 'on',
   render: request => answer(request, { kind: 'usage', work_id: decoded(request.match[1]!) }),
 };
 
-export const installationUsage: UsageScreen = {
+export const installationUsage: Screen = {
   title: 'Uso da instalação',
   refresh: 'on',
   render: request => {
