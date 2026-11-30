@@ -98,14 +98,14 @@ for (const [state, label] of [
   ['complete', 'íntegra'],
   ['truncated', 'exibição truncada, íntegra disponível'],
   ['partial', 'captura incompleta'],
-  ['removed', 'removida pela limpeza'],
-  ['expired', 'expirada pela retenção'],
+  ['removed', 'removida pela retenção'],
+  ['expired', 'expirada'],
   ['absent', 'ausente'],
-  ['unknown', 'não estabelecido'],
+  ['unknown', 'estado não estabelecido (não prova ausência)'],
 ] as const)
   test(`a ${state} capture is listed as ${label}`, async () => {
     const { text } = await render('/works/work-7/logs', { ...logs, captures: [capture('cap-1', state)] });
-    assert.ok(text.includes(label));
+    assert.ok(text.includes(`<td>${label}</td>`), text);
   });
 
 for (const state of ['incomplete', 'unavailable'] as const)
@@ -159,13 +159,13 @@ test('a raw capture reading never shows bytes', async () => {
 
 for (const [state, code, label] of [
   ['partial', 'CAPTURE_INCOMPLETE', 'captura incompleta'],
-  ['removed', 'CAPTURE_REMOVED_BY_EXPLICIT_CLEANUP', 'removida pela limpeza'],
-  ['expired', 'CAPTURE_EXPIRED_BY_RETENTION', 'expirada pela retenção'],
+  ['removed', 'CAPTURE_REMOVED_BY_EXPLICIT_CLEANUP', 'removida pela retenção'],
+  ['expired', 'CAPTURE_EXPIRED_BY_RETENTION', 'expirada'],
   ['absent', 'CAPTURE_NOT_FOUND', 'ausente'],
 ] as const)
   test(`a ${state} capture reads as ${label} with its code`, async () => {
     const { text } = await render('/works/work-7/logs/cap-1', { ...reading, state, code, text: null, nextOffset: null });
-    assert.ok(text.includes(label) && text.includes(code));
+    assert.ok(text.includes(`<b>${label}</b>`) && text.includes(code));
   });
 
 // Closed vocabularies the screens translate (covered by the case tables above), so a walk leaves them as they are.

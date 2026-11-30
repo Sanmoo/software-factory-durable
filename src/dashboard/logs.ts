@@ -7,8 +7,8 @@ export const evidence: Record<EvidenceState, string> = {
   complete: 'íntegra',
   truncated: 'exibição truncada, íntegra disponível',
   partial: 'captura incompleta',
-  removed: 'removida pela limpeza',
-  expired: 'expirada pela retenção',
+  removed: 'removida pela retenção',
+  expired: 'expirada',
   absent: 'ausente',
   unknown: 'estado não estabelecido (não prova ausência)',
 };
