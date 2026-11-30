@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ModelRuntime } from '#factory-pi';
-import { builderBudget, qualifyOAuth, reviewerBudget } from '../../src/workers/oauth-qualification.js';
+import { builderBudget, qualifyOAuth, reviewerBudget, triagerBudget } from '../../src/workers/oauth-qualification.js';
 import { composeOpinion } from '../../src/workers/review.js';
 
 // Ticket 57 (pilot 2, #126): the Spec reviewer sessions ended `aborted`/WORKER_QUALIFICATION_CLOSED at their 49th model request (the Host's
@@ -145,13 +145,13 @@ test('#109: a context or provider stream above its byte limit names that limit',
     new AbortController().signal,
     () => true,
     () => {},
-    builderBudget,
+    triagerBudget,
   );
   assert.throws(
-    () => context.value.streamSimple(model as never, { messages: ['x'.repeat(builderBudget.contextBytes)] } as never, {}),
+    () => context.value.streamSimple(model as never, { messages: ['x'.repeat(triagerBudget.contextBytes)] } as never, {}),
     /WORKER_QUALIFICATION_CLOSED/,
   );
-  assert.equal(gate.limit(), 'context-bytes');
+  assert.equal(gate.limit(), 'context');
 
   let onEvent: ((data: unknown) => Promise<void>) | undefined;
   const provider = {
@@ -170,4 +170,60 @@ test('#109: a context or provider stream above its byte limit names that limit',
   provider.streamSimple(model as never, { messages: [] } as never, {});
   await assert.rejects(onEvent!('x'.repeat(builderBudget.providerBytes)), /WORKER_QUALIFICATION_CLOSED/);
   assert.equal(streamed.limit(), 'provider-bytes');
+});
+
+/** A runtime whose native stream records the request options and what the wrapper pushes on. */
+function recording() {
+  const options: Record<string, unknown>[] = [];
+  const pushed: Pushed[] = [];
+  const value = {
+    streamSimple: (_model: unknown, _context: unknown, given: Record<string, unknown>) => {
+      options.push(given);
+      return {
+        push(event: Pushed) {
+          pushed.push(event);
+        },
+        end() {},
+      };
+    },
+  } as unknown as ModelRuntime;
+  return { value, options, pushed };
+}
+const open = (r: ReturnType<typeof recording>) =>
+  r.value.streamSimple(model as never, { messages: [] } as never, { sessionId: 's' }) as unknown as { push(event: unknown): void };
+const answered = { ...failedMessage('error'), stopReason: 'stop', errorMessage: undefined };
+
+test('the Builder context is bounded by the Pi compaction, not a byte count; requests use the short prompt cache keyed by the session', () => {
+  for (const budget of [builderBudget, reviewerBudget]) {
+    const r = recording();
+    const gate = qualifyOAuth(
+      r.value,
+      new AbortController().signal,
+      () => true,
+      () => {},
+      budget,
+    );
+    r.value.streamSimple(model as never, { messages: ['x'.repeat(8 * 1024 * 1024)] } as never, { sessionId: 's' });
+    assert.deepEqual([gate.failed(), gate.limit()], [false, null]);
+    assert.deepEqual([r.options[0]!.cacheRetention, r.options[0]!.sessionId], ['short', 's']);
+  }
+});
+
+test('a context-window refusal reaches the Pi so it compacts and retries; the session closes on it only when it ends there', () => {
+  const r = recording();
+  const gate = qualifyOAuth(
+    r.value,
+    new AbortController().signal,
+    () => true,
+    () => {},
+    builderBudget,
+  );
+  const refused = { ...failedMessage('error'), errorMessage: 'Your input exceeds the context window of this model. raw provider text' };
+  open(r).push({ type: 'error', reason: 'error', error: refused });
+  assert.equal(r.pushed[0]!.error!.errorMessage, 'Your input exceeds the context window of this model.', 'fixed text, never the raw one');
+  assert.doesNotThrow(() => gate.check(), 'the compaction request is allowed');
+  open(r).push({ type: 'done', reason: 'stop', message: answered });
+  assert.deepEqual([gate.failed(), gate.limit(), gate.providerFailed()], [false, null, false], 'recovered by the Pi');
+  open(r).push({ type: 'error', reason: 'error', error: refused });
+  assert.deepEqual([gate.failed(), gate.limit(), gate.providerFailed()], [true, 'context', false], 'the session ended on it');
 });

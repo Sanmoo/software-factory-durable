@@ -199,7 +199,7 @@ const reference = z.strictObject({ workId: z.string(), id: z.uuid() });
 // #109: the code of a Builder closed by a byte limit of its qualification says which one.
 const limitCodes = {
   'tool-bytes': 'WORKER_TOOL_BYTES_LIMIT',
-  'context-bytes': 'WORKER_CONTEXT_LIMIT',
+  context: 'WORKER_CONTEXT_LIMIT',
   'provider-bytes': 'WORKER_PROVIDER_OUTPUT_LIMIT',
 } as const;
 /** An own interrupted Builder: its budget count, a provider failure or a byte limit, else a plain interruption. */
@@ -460,7 +460,7 @@ function superviseWorker(
             opinion: z.record(z.string(), z.json()).optional(),
             budgetExhausted: z.enum(['requests', 'tools']).optional(),
             providerUnavailable: z.literal(true).optional(),
-            limitExceeded: z.enum(['tool-bytes', 'context-bytes', 'provider-bytes']).optional(),
+            limitExceeded: z.enum(['tool-bytes', 'context', 'provider-bytes']).optional(),
           }),
           z.strictObject({ kind: z.literal('worker-result'), status: z.literal('failure'), code: z.string() }),
           z.strictObject({
