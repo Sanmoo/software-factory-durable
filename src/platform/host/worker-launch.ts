@@ -198,7 +198,7 @@ export async function workerOwnerEndpoint(root: string, context: WorkerLaunch['c
 const reference = z.strictObject({ workId: z.string(), id: z.uuid() });
 // #109: the code of a Builder closed by a byte limit of its qualification says which one.
 const limitCodes = {
-  'tool-bytes': 'WORKER_TOOL_RESULT_LIMIT',
+  'tool-bytes': 'WORKER_TOOL_BYTES_LIMIT',
   'context-bytes': 'WORKER_CONTEXT_LIMIT',
   'provider-bytes': 'WORKER_PROVIDER_OUTPUT_LIMIT',
 } as const;
