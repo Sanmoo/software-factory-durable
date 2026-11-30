@@ -70,7 +70,10 @@ test('the gh credential helper runs with its configuration in the private home a
   const env = gitEnvironment('/private/home', 'secret');
   assert.equal(env.GH_CONFIG_DIR, '/private/home');
   assert.equal(env.GH_TELEMETRY, '0');
-  assert.deepEqual(Object.keys(gitEnvironment('/private/home')).filter(key => key.startsWith('GH_')), []);
+  assert.deepEqual(
+    Object.keys(gitEnvironment('/private/home')).filter(key => key.startsWith('GH_')),
+    [],
+  );
 });
 
 test('AC2/AC3: Factory-exclusive bare cache, then an independent no-hardlinks clone with a GitHub origin and its own branch; no repo or personal hooks/filters', async t => {
