@@ -161,7 +161,7 @@ test('each Execution has its state, result, duration, reviews, tokens, boot time
     'href="/works/w-1/history?execution=e-1"',
   ])
     assert.ok(first.includes(shown), shown);
-  for (const shown of ['started', 'em curso', 'tokens ≥ 300', 'boot ≥ 0min', 'href="/works/w-1/history?execution=e-2"'])
+  for (const shown of ['started', 'em curso', 'tokens ≥ 300', 'boot ≥ 0s', 'href="/works/w-1/history?execution=e-2"'])
     assert.ok(second.includes(shown), shown);
   for (const link of ['href="/works/w-1/history"', 'href="/works/w-1/logs"', 'href="/works/w-1/usage"']) assert.ok(text.includes(link), link);
   assert.ok(text.includes('Which base?') && text.includes('q-1'), 'the Questions of the Work');

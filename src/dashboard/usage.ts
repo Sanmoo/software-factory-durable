@@ -2,7 +2,7 @@ import type { UsageView } from '../control/index.js';
 import type { Envelope } from '../protocol/index.js';
 import { fullData } from './full-data.js';
 import { html, type Html } from './html.js';
-import { decoded, otherAnswer } from './inspection.js';
+import { decoded, otherAnswer, readable } from './inspection.js';
 import type { Screen, ScreenRequest } from './screen.js';
 
 
@@ -21,11 +21,6 @@ const unavailable = 'indisponível';
 const amount = (value: number | null | undefined, measurement: Measurement) =>
   measurement === 'unavailable' || value === null || value === undefined ? unavailable : measurement === 'partial' ? `≥ ${value}` : String(value);
 
-function readable(seconds: number): string {
-  const whole = Math.round(seconds);
-  const [hours, minutes, rest] = [Math.floor(whole / 3600), Math.floor((whole % 3600) / 60), whole % 60];
-  return hours ? `${hours}h ${minutes}min` : minutes ? `${minutes}min ${rest}s` : `${rest}s`;
-}
 const span = (seconds: number, raw: string, prefix = '') => html`<span title="${raw}">${prefix}${readable(seconds)}</span>`;
 
 const tokenColumns = html`<th class="r">Entrada</th>
