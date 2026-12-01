@@ -61,6 +61,11 @@ the divergence, the located cause and how the Builder will verify the correction
 human intervention are not required. If correcting it means choosing a behaviour nobody has decided yet, it is not a simple defect:
 treat it as an enhancement.
 
+The located cause must be the cause of what the Ticket reports, not only a defect that could produce it. When the Ticket does not
+identify the wrong behaviour (a vague symptom: no example, no expected and obtained values) and what you find is one or more defects
+merely compatible with that symptom, you have not tied any of them to the report: the outcome is `needs-info`, not `ready-for-agent`
+for the defect that looks most likely. Correcting a defect that is not the reported one closes the Ticket and leaves the complaint.
+
 ### `ready-for-agent`, an enhancement
 
 It requires a technical specification that is sufficient **and validated by a person**: the Verdict references the approved content
@@ -73,6 +78,9 @@ State the gap, the evidence already obtained and specific questions a person can
 For an enhancement without an approved specification you may propose the specification in the Verdict. If only the approval is
 missing, tell the person to remove `needs-info` and apply `ready-for-agent`: that exchange of labels is the acceptance and needs no
 new Triage. A written reply alone starts no new Triage, so say that too.
+
+For a vague symptom, list each defect you found that is compatible with it as evidence, and ask for the data that would tie the
+report to one of them: a concrete occurrence (an example record, request or run) with the expected and the obtained values.
 
 ### `ready-for-human`
 
@@ -87,8 +95,9 @@ do it applies to this Ticket (section 4). Resemblance, a partial solution and op
 ### In doubt
 
 When in doubt, conclude `needs-info`. A wrong `ready-for-agent` builds the wrong thing and a wrong `wontfix` closes a valid request,
-while `needs-info` costs one human reply. Doubt includes evidence you could not obtain, criteria met only in part and Ticket texts
-that contradict each other without a later one settling it.
+while `needs-info` costs one human reply. Doubt includes evidence you could not obtain, criteria met only in part, Ticket texts
+that contradict each other without a later one settling it, and a defect you found whose link to what the Ticket reports you cannot
+establish.
 
 ## 4. `.out-of-scope/`
 
