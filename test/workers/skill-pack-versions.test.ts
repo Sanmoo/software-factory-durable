@@ -23,9 +23,20 @@ test('every registered pack is built, and each published one is exactly its git 
 });
 
 test('the source changes only under a new id, and the id it replaces is published as its tree on main', async t => {
+  // The remote main first: the local main ref of a shared clone is nobody's to update.
+  const base = ['origin/main', 'main'].find(ref => {
+    try {
+      return Boolean(git('rev-parse', '--verify', '-q', `${ref}:${skillPackSource}`));
+    } catch {
+      return false;
+    }
+  });
   let main: { id: string; tree: string };
   try {
-    main = { id: (JSON.parse(git('show', `main:${skillPackSource}/manifest.json`)) as { id: string }).id, tree: git('rev-parse', `main:${skillPackSource}`) };
+    main = {
+      id: (JSON.parse(git('show', `${base}:${skillPackSource}/manifest.json`)) as { id: string }).id,
+      tree: git('rev-parse', `${base}:${skillPackSource}`),
+    };
   } catch {
     return t.skip('no main with the single source in this clone');
   }
