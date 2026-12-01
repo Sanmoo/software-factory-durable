@@ -227,7 +227,7 @@ export function pull(number: number, overrides: Partial<WorldPull> = {}): WorldP
   };
 }
 
-/** `pollingRounds`: the controller's polling clock in every process of this world (see polling-rounds-clock). */
+/** `pollingRounds`: the controller's polling clock in every process of this world (see test/control/polling-rounds-clock). */
 export async function githubWorld(
   t: { after(fn: () => Promise<void> | void): void },
   initial: World,
@@ -588,7 +588,7 @@ exec /usr/bin/env -u PWD -u OLDPWD -u SHLVL /usr/bin/flock --exclusive ${JSON.st
   const preload = join(root, 'native-fixture.mjs');
   await writeFile(
     preload,
-    `import { installNativeAppFixture } from ${JSON.stringify(pathToFileURL(resolve('dist/test/entrypoints/native-app-fixture.js')).href)}; installNativeAppFixture(${JSON.stringify(executable)}, ${JSON.stringify(scenario)});${options.pollingRounds ? `\n(await import(${JSON.stringify(pathToFileURL(resolve('dist/test/entrypoints/polling-rounds-clock.js')).href)})).pollingRounds(${options.pollingRounds});` : ''}`,
+    `import { installNativeAppFixture } from ${JSON.stringify(pathToFileURL(resolve('dist/test/entrypoints/native-app-fixture.js')).href)}; installNativeAppFixture(${JSON.stringify(executable)}, ${JSON.stringify(scenario)});${options.pollingRounds ? `\n(await import(${JSON.stringify(pathToFileURL(resolve('dist/test/control/polling-rounds-clock.js')).href)})).pollingRounds(${options.pollingRounds});` : ''}`,
   );
   await writeFile(
     join(root, 'flock'),
