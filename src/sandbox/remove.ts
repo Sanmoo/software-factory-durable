@@ -1,4 +1,4 @@
-import { lstat, mkdir, open, opendir, readFile, readdir, realpath, rm, rmdir, unlink } from 'node:fs/promises';
+import { chmod, lstat, mkdir, open, opendir, readFile, readdir, realpath, rm, rmdir, unlink } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { cleanupAuthorizationSchema, cleanupRequestSchema, cleanupRuntime, removedSchema, runtimeRemovalSchema } from './cleanup-records.js';
@@ -30,7 +30,11 @@ async function safeTree(path: string, device: number): Promise<void> {
     const info = await lstat(child);
     if (info.uid !== process.getuid?.() || info.dev !== device || (info.isFile() && info.nlink !== 1)) throw new UnsafeResource();
     // Unlink child symlinks themselves, never walk their targets.
-    if (info.isDirectory() && !info.isSymbolicLink()) await safeTree(child, device);
+    if (info.isDirectory() && !info.isSymbolicLink()) {
+      // A guest may leave its own directories read-only (Go's module cache); rm cannot empty them until their owner may write again.
+      if ((info.mode & 0o700) !== 0o700) await chmod(child, info.mode | 0o700);
+      await safeTree(child, device);
+    }
   }
 }
 

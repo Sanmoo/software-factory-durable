@@ -96,7 +96,7 @@ test('AC5: the Builder credential reaches guest commands as explicit GH_TOKEN/gh
   assert.equal(user.trim(), '[/bin/bash]', 'the user command sees an empty stdin, as before');
 });
 
-test('AC5: without a delivered credential the guest argv/stdin has no credential prelude and no token variables', async t => {
+test('without a delivered credential the guest argv/stdin has no credential prelude and no token variables', async t => {
   const h = await harness(t);
   const output = await h.run('echo "${GH_TOKEN-unset}"');
   assert.equal(output.trim(), 'unset');
@@ -149,9 +149,9 @@ test('ticket 20 AC2: a renewed credential reaches only NEW commands; a command a
   h.holder.token = undefined;
   assert.equal((await h.run('echo "${GH_TOKEN-unset}"')).trim(), 'unset');
   assert.deepEqual(
-    [h.seen[2]!.argv.length, h.seen[2]!.stdin],
-    [13, ''],
-    'no credential prelude (env -i + Factory commit identity + PATH + HOME + bash -c home prelude + command)',
+    [h.seen[2]!.argv.at(-3), h.seen[2]!.stdin],
+    ['mkdir -p "$HOME"; exec /bin/bash -c "$1"', ''],
+    'the home prelude, not the credential prelude, and an empty stdin',
   );
 });
 

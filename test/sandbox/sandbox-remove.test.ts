@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readdir, rm, readFile, readlink, writeFile, lstat, symlink, link, open, type FileHandle } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readdir, rm, readFile, readlink, writeFile, lstat, symlink, link, open, type FileHandle } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createSandbox, type EnvironmentRef } from '../../src/sandbox/index.js';
 
 const workId = 'remove-work';
@@ -124,6 +124,27 @@ test('Sandbox.remove deletes only stopped owned operational resources and preser
     assert.equal(JSON.parse(await readFile(join(f.path, 'started.json'), 'utf8')).boot, boot);
     assert.equal(JSON.parse(await readFile(join(f.directory, 'owner.json'), 'utf8')).workId, workId);
   } finally {
+    await f.close();
+  }
+});
+
+test('Sandbox.remove deletes a workspace whose guest left read-only directories, as a Go module cache in the guest HOME does', async () => {
+  const f = await fixture();
+  const cache = join(f.directory, 'workspace', 'home', 'go', 'pkg', 'mod', 'example.com', 'module@v1.0.0');
+  try {
+    await mkdir(cache, { recursive: true, mode: 0o700 });
+    await writeFile(join(cache, 'go.mod'), 'module example.com/module\n');
+    await chmod(cache, 0o555);
+    await chmod(dirname(cache), 0o555);
+    const result = await f.sandbox.remove({ environment, cleanup });
+    assert.deepEqual(
+      result.resources.find(resource => resource.resource === 'workspace'),
+      { resource: 'workspace', status: 'removed' },
+    );
+    assert.equal(await absent(join(f.directory, 'workspace')), true);
+  } finally {
+    await chmod(dirname(cache), 0o700).catch(() => {});
+    await chmod(cache, 0o700).catch(() => {});
     await f.close();
   }
 });
