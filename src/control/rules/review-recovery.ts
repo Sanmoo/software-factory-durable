@@ -272,9 +272,10 @@ export function preservedReviewContext(rounds: readonly ReviewRoundView[], maxBy
 }
 
 /**
- * Reviewers share the Execution's boot (spec §5.6): its confirmed cessation is theirs. A round interrupted before both opinions were incorporated
+ * Reviewers share the Execution's boot: its confirmed cessation is theirs. A round interrupted before both opinions were incorporated
  * keeps every complete opinion already recorded; a reviewer still requested/started is recorded failed (`EXECUTION_INTERRUPTED`, cessation
- * `boot-ceased`) — never adopted, re-delivered or concluded green. Partial recovery of a round is ticket 28; the Work recovers through the queue.
+ * `boot-ceased`) — never adopted, re-delivered or concluded green. Re-obtaining a single reviewer is the partial round recovery above; the
+ * Work recovers through the queue.
  */
 export function settleInterruptedReviews(rounds: readonly ReviewRoundView[], now: string) {
   for (const round of rounds) {

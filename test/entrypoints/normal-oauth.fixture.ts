@@ -38,9 +38,9 @@ export async function normalOAuth(root: string, identity: { workId: string; envi
       /WORKER_LAUNCH_INVALID/,
     );
   }
-  // Ticket 19: no implicit clock cut. The Host deadline is an explicit policy; only the `deadline` mode sets one. What it proves is
+  // No implicit clock cut. The Host deadline is an explicit policy; only the `deadline` mode sets one. What it proves is
   // that the explicit value cuts a held provider request, not its length: the preload elapses that deadline once the request is held.
-  // Ticket 37: `held-ack` proves the fail-closed path of an ACK the owner never sends; the Host policy shortens the 5000 ms wait
+  // `held-ack` proves the fail-closed path of an ACK the owner never sends; the Host policy shortens the 5000 ms wait
   // (whose default is proven in secret-ipc.test.ts) instead of really waiting it.
   const handle = await workers.activate({
     context,

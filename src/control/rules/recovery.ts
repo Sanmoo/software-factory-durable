@@ -231,7 +231,7 @@ export type InterruptionSettlement =
   | { decision: 'requeued' | 'blocked'; code: string | null; start: { kind: 'not-started' | 'uncertain'; detail: string } }
   | { decision: 'started'; start: { kind: 'confirmed'; detail: string } };
 /**
- * How an interrupted Execution is settled once its cessation was observed (spec §5.3/§5.4). Unconfirmed cessation keeps the Slot (local
+ * How an interrupted Execution is settled once its cessation was observed (confirmed or not). Unconfirmed cessation keeps the Slot (local
  * uncertainty); before the activation request no worker can have started, so only then is the reservation released. With confirmed cessation
  * a proven non-start requeues (same queue position) unless its held cause blocks; an uncertain start blocks for a decision; a confirmed start
  * goes on to the end of the Execution (`endDecision`).

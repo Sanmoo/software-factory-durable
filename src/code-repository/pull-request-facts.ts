@@ -15,7 +15,7 @@ export type ClassicChecks = (
   | { kind: 'none'; evidence: 'BRANCH_NOT_PROTECTED' | 'STATUS_CHECKS_NOT_ENFORCED' }
   | { kind: 'required'; strict: boolean; enforcement: string; checks: RequiredCheck[] }
 ) & { settings: ClassicSettings | null };
-/** Ticket 39: the parameters of the rules that can affect a human PR merge (GitHub REST ruleset rule parameters), as facts. */
+/** The parameters of the rules that can affect a human PR merge (GitHub REST ruleset rule parameters), as facts. */
 export type RuleParameters =
   | { kind: 'update'; updateAllowsFetchAndMerge: boolean }
   | {
@@ -29,7 +29,7 @@ export type RuleParameters =
     }
   | { kind: 'required_deployments'; environments: string[] };
 /** One ACTIVE rule GitHub applies to the base (repository, organization or enterprise ruleset); `statusChecks` for required_status_checks,
- * `parameters` for update/pull_request/required_deployments (ticket 39).
+ * `parameters` for update/pull_request/required_deployments (what can still block a human merge).
  * `unparsed`: this rule (only this one) did not match the expected shape; its type is kept when readable ('unparsed' otherwise). */
 export type BranchRule = {
   type: string;
