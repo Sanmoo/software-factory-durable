@@ -244,6 +244,11 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
           for (const entry of testEntries)
             if (entry.decision === 'run') outcomes[entry.check.id] = entry.files.some(file => failedFirst.has(file)) ? 'failed' : 'passed';
         if (mode === 'integral') outcomes['integral-pass'] = firstOk ? 'passed' : 'failed';
+        // A declared family runs inside the integral pass; its periodic check is the outcome of its files there.
+        for (const check of mode === 'integral' ? policy.checks.filter(item => item.familyRoots) : []) {
+          const family = first.flatMap(item => item.files).filter(file => matchesAny(file.file, check.appliesTo));
+          if (family.length) outcomes[check.id] = family.every(file => file.ok) ? 'passed' : 'failed';
+        }
         if (tier === 'full') {
           const seed = options.seed ?? Math.floor(Math.random() * 2 ** 31);
           summary.seed = seed;

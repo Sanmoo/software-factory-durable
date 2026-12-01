@@ -321,3 +321,77 @@ test('a test module a test runs as a process counts as imported by it: the test 
   assert.ok(!selected(['src/workers/w.ts']).includes('test/control/crash.test.ts'));
   assert.deepEqual(classifyComposition('test/control/crash.test.ts', sources, roots.edges), { entrypoints: [], unresolved: false, reads: [] });
 });
+
+// A family of test files declared by the policy (familyRoots): validation by change runs it only when the change touches the import
+// closure of those roots or the family's own test modules; otherwise it is left to its periodic check.
+const familyPolicy = parsePolicy(
+  {
+    ...(policy.raw as Record<string, unknown>),
+    checks: [
+      ...(policy.raw as { checks: unknown[] }).checks,
+      {
+        id: 'release-family',
+        gate: 'Tests',
+        tier: 'full',
+        appliesTo: ['test/entrypoints/release-artifact.test.ts'],
+        familyRoots: ['src/entrypoints/release-build.ts', 'src/entrypoints/release.ts'],
+        scope: 'whole',
+        cadence: 'periodic',
+        cron: '30 3 * * *',
+        protectionBetweenRuns: 'p',
+        residualRisk: 'r',
+        costSeconds: 50,
+      },
+    ],
+  },
+  'family policy text',
+);
+const packaging = graph({
+  'src/entrypoints/cli.ts': ['src/control/b.ts'],
+  'src/entrypoints/release-build.ts': ['src/packaging/p.ts'],
+  'src/entrypoints/release.ts': [],
+  'src/packaging/p.ts': [],
+  'src/control/b.ts': [],
+  'test/entrypoints/release-artifact.test.ts': ['src/entrypoints/release-build.ts', 'test/entrypoints/release-fixture.ts'],
+  'test/entrypoints/release-fixture.ts': [],
+  'test/control/b.test.ts': ['src/control/b.ts'],
+  'test/other.test.ts': [],
+});
+const packagingSources = new Map([
+  ['test/entrypoints/release-artifact.test.ts', "spawnSync(join(root, 'releases', id, 'dist/src/entrypoints/cli.js'));"],
+  ['test/entrypoints/release-fixture.ts', ''],
+  ['test/control/b.test.ts', ''],
+  ['test/other.test.ts', ''],
+]);
+const packagingTests = ['test/entrypoints/release-artifact.test.ts', 'test/control/b.test.ts', 'test/other.test.ts'];
+const familyPlan = (files: string[], integral?: IntegralRecord) =>
+  planValidation('change', familyPolicy, change(files), packaging, packagingTests, integral, undefined, packagingSources);
+
+test('a declared family runs by change only when the change touches the closure of its roots or its own test modules', () => {
+  assert.deepEqual(filesOf(familyPlan(['src/control/b.ts']), 'tests'), ['test/control/b.test.ts'], 'a composition test of cli.ts, but no packaging change');
+  assert.ok((filesOf(familyPlan(['src/packaging/p.ts']), 'tests') as string[]).includes('test/entrypoints/release-artifact.test.ts'));
+  assert.ok((filesOf(familyPlan(['src/entrypoints/release.ts']), 'tests') as string[]).includes('test/entrypoints/release-artifact.test.ts'));
+  assert.deepEqual(filesOf(familyPlan(['test/entrypoints/release-fixture.ts']), 'tests'), ['test/entrypoints/release-artifact.test.ts']);
+  for (const shared of ['package.json', 'scripts/test-runner/runner.ts'])
+    assert.ok((filesOf(familyPlan([shared]), 'tests') as string[]).includes('test/entrypoints/release-artifact.test.ts'), shared);
+});
+
+test('a failed family check blocks a change that affects the family, even when it leaves the family to the night, and no other', () => {
+  const integral: IntegralRecord = { policyVersion: 'v', commit: 'c', finishedAt: 't', checks: { 'release-family': 'failed' } };
+  const blocking = (files: string[]) => {
+    const entry = familyPlan(files, integral).entries.find(item => item.check.id === 'release-family');
+    return entry?.decision === 'periodic' && entry.blocking;
+  };
+  assert.equal(blocking(['src/control/b.ts']), true);
+  assert.equal(blocking(['src/packaging/p.ts']), true);
+  assert.equal(blocking(['src/entrypoints/release.ts']), true, 'the change runs the family');
+  assert.equal(blocking(['test/other.test.ts']), false);
+});
+
+test('integral validation runs the family check; the policy refuses family roots on a check that is not periodic', () => {
+  const plan = planValidation('integral', familyPolicy, change([]), packaging, packagingTests, undefined);
+  assert.equal(plan.entries.find(entry => entry.check.id === 'release-family')?.decision, 'run');
+  const raw = JSON.parse(JSON.stringify(familyPolicy.raw));
+  raw.checks.find((check: { id: string }) => check.id === 'tests').familyRoots = ['src/entrypoints/release.ts'];
+  assert.throws(() => parsePolicy(raw, 'x'), /tests: familyRoots belong to a periodic check/);
+});

@@ -666,3 +666,63 @@ test('an unreadable test/levels.json is a precondition failure, before lock or c
   assert.match(outcome.report, /LEVELS_INVALID/);
   assert.deepEqual(events, ['deps', 'manifest']);
 });
+
+const familyCheck = {
+  id: 'release-family',
+  gate: 'Integration tests',
+  tier: 'full',
+  appliesTo: ['test/serial.test.ts'],
+  familyRoots: ['src/entrypoints/release.ts'],
+  scope: 'whole',
+  cadence: 'periodic',
+  cron: '30 3 * * *',
+  protectionBetweenRuns: 'p',
+  residualRisk: 'r',
+  costSeconds: 10,
+};
+const withFamily = { loadPolicy: async () => fixturePolicy({ checks: [...fixturePolicy().checks, familyCheck] }) };
+
+test("integral validation records a declared family's outcome from its files in the integral pass", async () => {
+  const green = fakeSteps(withFamily);
+  await runTier({ tier: 'full', filters: [], seed: 3 }, green.steps);
+  assert.equal(green.integrals[0]!.checks['release-family'], 'passed');
+  const red = fakeSteps({ ...withFamily, runFile: async file => ({ file, ms: 1, ok: file !== 'test/serial.test.ts', counts }) });
+  const outcome = await runTier({ tier: 'full', filters: [], seed: 3 }, red.steps);
+  assert.equal(red.integrals[0]!.checks['release-family'], 'failed');
+  assert.match(outcome.report, /ran release-family \[Integration tests\]: failed \(whole input\)/);
+});
+
+test('a family that failed at night blocks a change in its scope, which leaves the family to the night, and no other change', async () => {
+  const changeOf = (files: string[]) =>
+    fakeSteps({
+      ...withFamily,
+      changedSet: async () => changed(files),
+      loadIntegral: async () => ({ policyVersion: 'v', commit: 'deadbeefcafe0', finishedAt: '2026-11-21T03:30:00Z', checks: { 'release-family': 'failed' } }),
+      staticAnalysis: async () => [
+        {
+          name: 'depcruise',
+          ms: 1,
+          ok: true,
+          check: 'boundaries',
+          graph: graphOf({
+            'src/entrypoints/release.ts': [],
+            'src/b.ts': [],
+            'test/a.test.ts': [],
+            'test/slow.test.ts': [],
+            'test/serial.test.ts': ['src/b.ts'],
+          }),
+        },
+      ],
+    });
+  const inScope = changeOf(['src/b.ts']);
+  const blocked = await runTier({ tier: 'ci', filters: [] }, inScope.steps);
+  assert.equal(blocked.exitCode, 1);
+  assert.match(blocked.report, /FAILURE: periodic check release-family \(quality gate Integration tests\) failed in the last integral validation/);
+  const outOfScope = changeOf(['test/a.test.ts']);
+  const free = await runTier({ tier: 'ci', filters: [] }, outOfScope.steps);
+  assert.equal(free.exitCode, 0, free.report);
+  assert.deepEqual(
+    outOfScope.events.filter(event => event.startsWith('run ')),
+    ['run test/a.test.ts'],
+  );
+});

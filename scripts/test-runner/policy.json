@@ -1,6 +1,6 @@
 {
   "$comment": "Selection policy of the full Entry Point (scripts/test-runner/run ci = validation by change, full = integral validation). Read by scripts/test-runner/selection.ts. Changing this file widens validation by change to every check. Approved in ADOPTION-PLAN.md. A composition test (one that runs a src/entrypoints/* root as a process) is selected by the import closure of the roots it runs, found by scanning its source: see Composition test in docs/guides/testing-strategy.md.",
-  "version": 2,
+  "version": 3,
   "budgetSeconds": 900,
   "base": "main",
   "core": ["src/control/**", "src/workers/**"],
@@ -148,6 +148,25 @@
       "protectionBetweenRuns": "validation by change runs every affected test file of each level under its own quality gate, Unit tests and Integration tests (changed files, their importers, and the composition tests whose entrypoints' import closure holds a changed file)",
       "residualRisk": "the real-disk sandbox tests (FACTORY_SANDBOX_TEST_ROOT) and the full-only files in test/tiers.json run only here; a break they alone see stays unseen until the next night; a test that runs a module as a process through a path the source scan cannot read is selected by change only through its imports",
       "costSeconds": 900
+    },
+    {
+      "$comment": "The release family (declared by list, never inferred): it proves packaging and installation, which change rarely. Validation by change runs it only when the change touches the import closure of release-build or release, or of the family's own test modules; package.json, package-lock.json and scripts/** widen the selection to every test. Otherwise it runs in the integral pass, whose outcome for these files is recorded under this check.",
+      "id": "release-family",
+      "gate": "Integration tests",
+      "tier": "full",
+      "appliesTo": [
+        "test/entrypoints/release-artifact.test.ts",
+        "test/entrypoints/release-assetless-install.test.ts",
+        "test/entrypoints/release-install.test.ts",
+        "test/entrypoints/release-upgrade.test.ts"
+      ],
+      "familyRoots": ["src/entrypoints/release-build.ts", "src/entrypoints/release.ts"],
+      "scope": "whole",
+      "cadence": "periodic",
+      "cron": "30 3 * * *",
+      "protectionBetweenRuns": "validation by change runs the release family when the change touches the import closure of release-build or release, the family's own test modules, package.json, package-lock.json or scripts/**",
+      "residualRisk": "a change in src/ that breaks only the packaged artifact stays unseen until the next night",
+      "costSeconds": 157
     },
     {
       "id": "random-order",
