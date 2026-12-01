@@ -74,3 +74,12 @@ test('a declared family names, by list, test files and roots that exist: renamin
   for (const check of families)
     for (const file of [...check.appliesTo, ...check.familyRoots!]) assert.ok(!file.includes('*') && existsSync(file), `${check.id}: ${file}`);
 });
+
+test('the canonical change sentinel holds the five canonical changes against 180 s, each naming files that exist', () => {
+  const sentinel = policy.checks.find(check => check.canonicalChanges);
+  assert.equal(sentinel?.id, 'canonical-change-cost');
+  assert.equal(sentinel.gate, 'Validation cost');
+  assert.equal(sentinel.limitSeconds, 180);
+  assert.equal(sentinel.canonicalChanges!.length, 5);
+  for (const change of sentinel.canonicalChanges!) for (const file of change.files) assert.ok(existsSync(file), `${change.name}: ${file}`);
+});

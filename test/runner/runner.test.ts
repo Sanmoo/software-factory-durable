@@ -631,6 +631,61 @@ test('validation by change never judges test cost: a failed last night blocks th
   assert.match(outcome.report, /FAILURE: periodic check test-file-cost \(quality gate Validation cost\) failed in the last integral validation/);
 });
 
+const sentinelCheck = {
+  ...testCostCheck,
+  id: 'canonical-change-cost',
+  limitSeconds: 10,
+  canonicalChanges: [{ name: 'one line in b', files: ['src/b.ts'] }],
+};
+
+test("integral validation estimates each canonical change with the ci planner and the night's times, running no test again", async () => {
+  const fake = fakeSteps({
+    loadPolicy: async () => fixturePolicy({ checks: [...fixturePolicy().checks, sentinelCheck] }),
+    staticAnalysis: async () => {
+      fake.advance(4_000);
+      return [
+        {
+          name: 'depcruise',
+          ms: 4_000,
+          ok: true,
+          check: 'boundaries',
+          graph: graphOf({ 'src/b.ts': [], 'test/a.test.ts': ['src/b.ts'], 'test/slow.test.ts': ['src/b.ts'], 'test/serial.test.ts': [] }),
+        },
+      ];
+    },
+    runFile: async file => {
+      fake.events.push(`run ${file}`);
+      return { file, ms: 7_000, ok: true, counts };
+    },
+  });
+  const { steps, events, integrals } = fake;
+  const outcome = await runTier({ tier: 'full', filters: [], seed: 3 }, steps);
+  assert.equal(outcome.exitCode, 1);
+  assert.equal(events.filter(event => event.startsWith('run ')).length, 6, 'the sentinel runs no test');
+  assert.equal(integrals[0]!.checks['canonical-change-cost'], 'failed');
+  // a and slow (7 s each) over the 8 lanes, after the 4 s static stage.
+  assert.match(outcome.report, /\n {2}over one line in b: 11\.0 s \(static 4\.0 s, tests 7\.0 s over 2 files\)\n/);
+  assert.match(
+    outcome.report,
+    /FAILURE: quality gate Validation cost \(canonical-change-cost\): canonical-cost:over-limit at one line in b: estimated 11\.0 s, over the 10 s limit/,
+  );
+});
+
+test('a canonical change over the limit last night blocks the next change in its scope', async () => {
+  const { steps } = fakeSteps({
+    loadPolicy: async () => fixturePolicy({ checks: [...fixturePolicy().checks, sentinelCheck] }),
+    loadIntegral: async () => ({
+      policyVersion: 'v',
+      commit: 'deadbeefcafe0',
+      finishedAt: '2026-11-21T03:30:00Z',
+      checks: { 'canonical-change-cost': 'failed' },
+    }),
+  });
+  const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
+  assert.equal(outcome.exitCode, 1);
+  assert.match(outcome.report, /FAILURE: periodic check canonical-change-cost \(quality gate Validation cost\) failed in the last integral validation/);
+});
+
 test('finding parsers: tsc lines, ESLint JSON with the pure-rules marker, the documentary checker JSON', () => {
   assert.deepEqual(tscFindings('src/a.ts(3,7): error TS2345: Argument of type'), [{ rule: 'TS2345', location: 'src/a.ts:3' }]);
   assert.deepEqual(
