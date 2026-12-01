@@ -90,10 +90,7 @@ export function dependencyCountProblem(
         'cannot be detected. Nothing is released; the operator must verify the relations on GitHub (or the REST version/compatibility).',
     };
   const summary = parsed.data;
-  if (
-    summary.total_blocked_by === listed &&
-    (read.invalid || read.repeated || summary.blocked_by === read.edges.filter(edge => edge.state === 'open').length)
-  )
+  if (summary.total_blocked_by === listed && (read.invalid || read.repeated || summary.blocked_by === read.edges.filter(edge => edge.state === 'open').length))
     return undefined;
   return {
     code: 'DEPENDENCY_COUNT_MISMATCH',
@@ -125,7 +122,9 @@ export function nodeIdentityProblem(
   };
 }
 
-const samplePage = z.array(z.object({ id: z.number().int().positive(), number: z.number().int().positive(), pull_request: z.unknown().optional() }).passthrough());
+const samplePage = z.array(
+  z.object({ id: z.number().int().positive(), number: z.number().int().positive(), pull_request: z.unknown().optional() }).passthrough(),
+);
 
 /** The issue a dependency-only preflight probes: the first entry of one sample page that is not a pull request. */
 export function dependencySample(
