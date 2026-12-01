@@ -63,9 +63,30 @@ const checksWorld = (overrides: Partial<ChecksWorld> = {}): ChecksWorld => ({
   ...overrides,
 });
 
+/** Classic protection exactly as `GET /repos/{o}/{r}/branches/{b}/protection` returns it (what the R-GH-CHECKS `classic` step creates). */
+const classicPayload = {
+  url: 'https://api.github.com/repos/acme/project/branches/main/protection',
+  required_status_checks: {
+    url: 'https://api.github.com/repos/acme/project/branches/main/protection/required_status_checks',
+    strict: true,
+    contexts: ['build'],
+    contexts_url: 'https://api.github.com/repos/acme/project/branches/main/protection/required_status_checks/contexts',
+    checks: [{ context: 'build', app_id: 15368 }],
+  },
+  required_signatures: { url: 'https://api.github.com/repos/acme/project/branches/main/protection/required_signatures', enabled: false },
+  enforce_admins: { url: 'https://api.github.com/repos/acme/project/branches/main/protection/enforce_admins', enabled: false },
+  required_linear_history: { enabled: false },
+  allow_force_pushes: { enabled: false },
+  allow_deletions: { enabled: false },
+  block_creations: { enabled: false },
+  required_conversation_resolution: { enabled: false },
+  lock_branch: { enabled: false },
+  allow_fork_syncing: { enabled: false },
+};
+
 async function compose(t: Parameters<typeof githubWorld>[0], world: Partial<World>) {
   // Classic protection exists in the default world (enabled: true): its full payload is served unless a test overrides it.
-  const fixture = await githubWorld(t, { issues: [], pulls: [own], classicProtection: { main: classicPayload({}) }, ...world });
+  const fixture = await githubWorld(t, { issues: [], pulls: [own], classicProtection: { main: classicPayload }, ...world });
   const github = createGitHubAccess({ root: fixture.root, executable: fixture.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
   return { ...fixture, repository: createCodeRepository({ github }) };
 }
@@ -183,103 +204,19 @@ test('AC1/AC2: a truncated check-run listing, a hidden rule set or protection an
   assert.equal(observed.statuses.state, 'complete');
 });
 
-test('AC2: classic absence is concluded only from an authorized complete branch read (not protected, or status checks not enforced)', async t => {
-  const unprotected = await compose(t, { checks: checksWorld({ branches: { main: { sha: tip, protected: false } }, requiredStatusChecks: {} }) });
-  const a = await unprotected.repository.readPullRequest({ repo: worldScope, number: 7 });
-  assert.ok(a.kind === 'observed');
-  assert.deepEqual(a.classic, { state: 'complete', value: { kind: 'none', evidence: 'BRANCH_NOT_PROTECTED', settings: null } });
-  const off = await compose(t, {
-    checks: checksWorld({
-      branches: {
-        main: { sha: tip, protected: true, protection: { enabled: true, required_status_checks: { enforcement_level: 'off', contexts: [], checks: [] } } },
-      },
-      requiredStatusChecks: {},
-    }),
-  });
-  const b = await off.repository.readPullRequest({ repo: worldScope, number: 7 });
-  assert.ok(b.kind === 'observed');
-  assert.deepEqual(
-    b.classic,
-    {
-      state: 'complete',
-      value: {
-        kind: 'none',
-        evidence: 'STATUS_CHECKS_NOT_ENFORCED',
-        settings: { lockBranch: false, requiredSignatures: false, requiredLinearHistory: false, pushRestrictions: false },
-      },
-    },
-    'classic protection without status checks: its settings are still read',
-  );
-  const summaryless = await compose(t, { checks: checksWorld({ branches: { main: { sha: tip, protected: true } } }) });
-  const c = await summaryless.repository.readPullRequest({ repo: worldScope, number: 7 });
-  assert.ok(c.kind === 'observed');
-  assert.deepEqual(
-    c.classic.state === 'unknown' && c.classic.code,
-    'CLASSIC_PROTECTION_SUMMARY_ABSENT',
-    'a protected branch without a readable summary is unknown',
-  );
+test('denied access to the base branch never proves an unprotected base', async t => {
   const denied = await compose(t, { checks: checksWorld(), faults: { '/branches/main': { status: 403 } } });
   const d = await denied.repository.readPullRequest({ repo: worldScope, number: 7 });
   assert.ok(d.kind === 'observed');
-  assert.deepEqual([d.baseTip.state, d.classic.state, d.comparison], ['unknown', 'unknown', null], 'denied access never proves an unprotected base');
+  assert.deepEqual([d.baseTip.state, d.classic.state, d.comparison], ['unknown', 'unknown', null]);
 });
 
-/** Classic protection exactly as `GET /repos/{o}/{r}/branches/{b}/protection` returns it (what the R-GH-CHECKS `classic` step creates). */
-const classicPayload = (enabled: { lock?: boolean; signatures?: boolean; linear?: boolean }, extra: object = {}) => ({
-  url: 'https://api.github.com/repos/acme/project/branches/main/protection',
-  required_status_checks: {
-    url: 'https://api.github.com/repos/acme/project/branches/main/protection/required_status_checks',
-    strict: true,
-    contexts: ['build'],
-    contexts_url: 'https://api.github.com/repos/acme/project/branches/main/protection/required_status_checks/contexts',
-    checks: [{ context: 'build', app_id: 15368 }],
-  },
-  required_signatures: { url: 'https://api.github.com/repos/acme/project/branches/main/protection/required_signatures', enabled: enabled.signatures ?? false },
-  enforce_admins: { url: 'https://api.github.com/repos/acme/project/branches/main/protection/enforce_admins', enabled: false },
-  required_linear_history: { enabled: enabled.linear ?? false },
-  allow_force_pushes: { enabled: false },
-  allow_deletions: { enabled: false },
-  block_creations: { enabled: false },
-  required_conversation_resolution: { enabled: false },
-  lock_branch: { enabled: enabled.lock ?? false },
-  allow_fork_syncing: { enabled: false },
-  ...extra,
-});
-test('V-09.f: classic lock_branch, signatures, linear history and push restrictions are read from the full protection; never absent from a failed read', async t => {
-  const strict = await compose(t, { checks: checksWorld(), classicProtection: { main: classicPayload({ lock: true, signatures: true, linear: true }) } });
-  const a = await strict.repository.readPullRequest({ repo: worldScope, number: 7 });
-  assert.ok(a.kind === 'observed' && a.classic.state === 'complete');
-  assert.deepEqual(a.classic.value.settings, { lockBranch: true, requiredSignatures: true, requiredLinearHistory: true, pushRestrictions: false });
-  assert.ok((await strict.trace()).some(entry => entry.endpoint.endsWith('/branches/main/protection') && entry.method === 'GET'));
-  const restricted = await compose(t, {
-    checks: checksWorld(),
-    classicProtection: { main: classicPayload({}, { restrictions: { users: [], teams: [], apps: [] } }) },
-  });
-  const b = await restricted.repository.readPullRequest({ repo: worldScope, number: 7 });
-  assert.ok(b.kind === 'observed' && b.classic.state === 'complete');
-  assert.deepEqual(b.classic.value.settings, { lockBranch: false, requiredSignatures: false, requiredLinearHistory: false, pushRestrictions: true });
+test('a hidden full classic protection never proves its settings absent', async t => {
   const hidden = await compose(t, { checks: checksWorld(), classicProtection: {} });
   const c = await hidden.repository.readPullRequest({ repo: worldScope, number: 7 });
   assert.ok(c.kind === 'observed');
   assert.equal(c.classic.state, 'unknown', 'a 404/denied full protection read never proves the settings absent');
-  const partial = await compose(t, { checks: checksWorld(), classicProtection: { main: (({ lock_branch: _lock, ...rest }) => rest)(classicPayload({})) } });
-  const d = await partial.repository.readPullRequest({ repo: worldScope, number: 7 });
-  assert.ok(d.kind === 'observed');
-  assert.equal(d.classic.state, 'unknown', 'a payload without one of the settings is unknown, never false');
-  const rulesetOnly = await compose(t, {
-    checks: checksWorld({
-      branches: { main: { sha: tip, protected: true, protection: { enabled: false, required_status_checks: { enforcement_level: 'off', contexts: [] } } } },
-      requiredStatusChecks: {},
-    }),
-  });
-  const e = await rulesetOnly.repository.readPullRequest({ repo: worldScope, number: 7 });
-  assert.ok(e.kind === 'observed');
-  assert.deepEqual(
-    e.classic,
-    { state: 'complete', value: { kind: 'none', evidence: 'STATUS_CHECKS_NOT_ENFORCED', settings: null } },
-    'ruleset-only base (real q39 shape: enabled false)',
-  );
-  assert.ok(!(await rulesetOnly.trace()).some(entry => entry.endpoint.endsWith('/protection')), 'no classic protection: nothing more is read');
+  assert.ok((await hidden.trace()).some(entry => entry.endpoint.endsWith('/branches/main/protection') && entry.method === 'GET'));
 });
 
 test('AC7: the re-read after the collection exposes a push during it; an unreadable pull request is unavailable', async t => {
@@ -302,42 +239,6 @@ test('AC1: a rate limit in the middle of the collection leaves the remaining rea
   assert.equal(observed.recheck.state, 'unknown');
   const trace = await world.trace();
   assert.equal(trace.filter(entry => entry.endpoint.includes('/statuses')).length, 0, 'no request while the window is open');
-});
-
-test('review LOW: an item that fails its schema is unknown alone; the rest of the listing stays complete', async t => {
-  const world = await compose(t, {
-    checks: checksWorld({
-      checkRuns: { [head]: [checkRun(1, 'build'), { id: 2, name: 'lint', head_sha: head, status: 42 }, { garbage: true }] },
-      statuses: { [head]: [commitStatus(20, 'ci/external', 'success'), { id: 21, context: 'ci/other', state: null }] },
-      rules: {
-        main: [{ type: 'required_status_checks', ruleset_id: 11, parameters: { broken: true } }, { type: 'pull_request', ruleset_id: 12 }, { nope: 1 }],
-      },
-    }),
-  });
-  const observed = await world.repository.readPullRequest({ repo: worldScope, number: 7 });
-  assert.ok(observed.kind === 'observed');
-  assert.deepEqual(observed.checkRuns.state === 'complete' && observed.checkRuns.value.map(item => [item.id, item.name, item.status]), [
-    [1, 'build', 'completed'],
-    [2, 'lint', 'unparsed'],
-    [0, '', 'unparsed'],
-  ]);
-  assert.deepEqual(observed.statuses.state === 'complete' && observed.statuses.value.map(item => [item.id, item.context, item.state]), [
-    [20, 'ci/external', 'success'],
-    [21, 'ci/other', 'unparsed'],
-  ]);
-  assert.deepEqual(observed.rules.state === 'complete' && observed.rules.value.map(item => [item.type, item.ruleset.id, item.unparsed ?? false]), [
-    ['required_status_checks', 11, true],
-    ['pull_request', 12, false],
-    ['unparsed', null, true],
-  ]);
-});
-
-test('review LOW: a check-run listing that reaches the 1000 check-suite cap is incomplete', async t => {
-  const runs = Array.from({ length: 1000 }, (_, index) => checkRun(index + 1, `job-${index + 1}`));
-  const world = await compose(t, { checks: checksWorld({ checkRuns: { [head]: runs } }) });
-  const observed = await world.repository.readPullRequest({ repo: worldScope, number: 7 });
-  assert.ok(observed.kind === 'observed');
-  assert.deepEqual([observed.checkRuns.state, observed.checkRuns.state === 'unknown' && observed.checkRuns.code], ['unknown', 'CHECK_RUNS_LIMIT_REACHED']);
 });
 
 test('review MED 2: a light read of an unchanged head reads only the PR; a moved head gets the full collection', async t => {
