@@ -1,4 +1,5 @@
 /.worktrees/
+/.claude/
 /.agent-check-tmp/
 /node_modules/
 /dist/

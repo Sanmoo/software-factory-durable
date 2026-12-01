@@ -28,7 +28,7 @@ const capabilitiesOnly = [`Identifier[name=${sandboxNames}]`, `Literal[value=${s
 }));
 
 export default [
-  { ignores: ['node_modules/**', 'dist/**', '.git/**', '.worktrees/**', '.scratch/**'] },
+  { ignores: ['node_modules/**', 'dist/**', '.git/**', '.worktrees/**', '.claude/**', '.scratch/**'] },
   // A suppression that no longer suppresses anything fails: its entry in scripts/test-runner/lint-tolerated.json is void.
   { linterOptions: { reportUnusedDisableDirectives: 'error' } },
   // The ecosystem's rule set (adopted in S2 of ADOPTION-PLAN.md); the architecture rules below stay as they were.
