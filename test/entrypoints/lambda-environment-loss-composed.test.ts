@@ -38,7 +38,10 @@ async function leaveSession(root: string, context: Parameters<LambdaWorkerLaunch
       provider: 'p',
       model: 'm',
       stopReason,
-      usage: n === 1 ? { input: 30, output: 20, cacheRead: 10, cacheWrite: 0, totalTokens: 60 } : { input: 3, output: 2, cacheRead: 1, cacheWrite: 0, totalTokens: 6 },
+      usage:
+        n === 1
+          ? { input: 30, output: 20, cacheRead: 10, cacheWrite: 0, totalTokens: 60 }
+          : { input: 3, output: 2, cacheRead: 1, cacheWrite: 0, totalTokens: 6 },
     },
   });
   await writeFile(
@@ -53,7 +56,12 @@ async function leaveSession(root: string, context: Parameters<LambdaWorkerLaunch
 test('the environment dies under a running Builder: nothing of the agent happens after the confirmed cessation, Control ends the activation as a loss, and the substitute session gets the package, is made to publish by the gate and asks; the answer moves the Work forward', async t => {
   const lambda = await lambdaWorld(t, { body: 'Add docs/FACTORY_SMOKE.md and deploy it.' });
   const { world, fake, guests, watch } = lambda;
-  const origin = { commits: [tip], token: (token: string) => token.startsWith('synthetic-installation-secret-'), push: lambda.markerPush, tip: lambda.branchTip };
+  const origin = {
+    commits: [tip],
+    token: (token: string) => token.startsWith('synthetic-installation-secret-'),
+    push: lambda.markerPush,
+    tip: lambda.branchTip,
+  };
   guests.world.origins[remoteUrl] = origin;
   // ONE ordered log of everything the gate is about: model requests, tool calls, and the instant the SERVICE confirms the cessation.
   const log: string[] = [];
@@ -88,7 +96,13 @@ test('the environment dies under a running Builder: nothing of the agent happens
   };
   const launcher: LambdaWorkerLauncher = async (request, endpoint, signal, _secrets, relay) => {
     const context = request.context;
-    const turn = launched.push({ role: context.role, phaseId: context.phaseId, boot: context.bootRef, executionId: context.executionId, prompt: request.prompt });
+    const turn = launched.push({
+      role: context.role,
+      phaseId: context.phaseId,
+      boot: context.bootRef,
+      executionId: context.executionId,
+      prompt: request.prompt,
+    });
     const tools = createSandbox({ root: world.root, toolEndpoint: endpoint });
     let calls = 0;
     const bash = async (command: string, handler?: (guest: FakeGuest, environment: Record<string, string>) => number | Promise<number>) => {
@@ -430,7 +444,12 @@ test('the environment dies under a running Builder: nothing of the agent happens
 test('a Builder that fails with unpublished work loses the boot visibly: the holder stays armed for the terminate hook, the boot ends as a loss, and the substitute package names the cause', async t => {
   const lambda = await lambdaWorld(t, { body: 'Add docs/FACTORY_SMOKE.md.' });
   const { world, fake, guests } = lambda;
-  guests.world.origins[remoteUrl] = { commits: [tip], token: token => token.startsWith('synthetic-installation-secret-'), tip: () => null, push: lambda.markerPush };
+  guests.world.origins[remoteUrl] = {
+    commits: [tip],
+    token: token => token.startsWith('synthetic-installation-secret-'),
+    tip: () => null,
+    push: lambda.markerPush,
+  };
   // The guest's terminate hook runs when the SERVICE ends the MicroVM: whether a holder was still armed then is what `keepMarker` decides.
   const hooks: { microvmId: string; pushed: boolean }[] = [];
   const service: LambdaServiceFactory = profile => {
