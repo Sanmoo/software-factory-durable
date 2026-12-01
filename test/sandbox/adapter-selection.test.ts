@@ -70,6 +70,17 @@ test('an unknown adapter or a list of adapters is invalid; each adapter refuses 
     adapter: 'gondolin',
     errors: [{ code: 'SANDBOX_CONFIGURATION_INVALID', path: 'sandbox.memoryMiB' }],
   });
+  // No arbitrary hypervisor flags and no profile but the one this release ships.
+  assert.deepEqual(selectSandboxAdapter({ ...existing, qemuArgs: ['-enable-kvm'] }), {
+    status: 'refused',
+    adapter: 'gondolin',
+    errors: [{ code: 'SANDBOX_CONFIGURATION_INVALID', path: 'sandbox' }],
+  });
+  assert.deepEqual(selectSandboxAdapter({ ...existing, profile: 'tcg-fallback' }), {
+    status: 'refused',
+    adapter: 'gondolin',
+    errors: [{ code: 'SANDBOX_CONFIGURATION_INVALID', path: 'sandbox.profile' }],
+  });
   assert.deepEqual(selectSandboxAdapter(undefined), {
     status: 'refused',
     adapter: 'gondolin',
