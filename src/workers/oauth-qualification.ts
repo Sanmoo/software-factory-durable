@@ -16,7 +16,6 @@ import {
  * input maximum, not the total. Above 272,000 tokens the provider prices the whole request higher; accepted.
  */
 export const oauthContextWindow = 922_000;
-export const oauthSessionModel = <M extends { contextWindow: number }>(model: M): M => ({ ...model, contextWindow: oauthContextWindow });
 
 /** Invocation-local qualification limits, NOT an admission/billing scheduler.
  * Observed parsed bytes/deadline do not bound remote output, billing, RSS or

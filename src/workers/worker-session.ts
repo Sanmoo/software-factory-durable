@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { lstat, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { openFactoryOAuth } from './factory-oauth.js';
-import { budgetFor, oauthSessionModel, qualifyOAuth, type QualificationLimit } from './oauth-qualification.js';
+import { budgetFor, oauthContextWindow, qualifyOAuth, type QualificationLimit } from './oauth-qualification.js';
 import {
   createAgentSession,
   createExtensionRuntime,
@@ -96,10 +96,10 @@ export function sessionRefusal(
 }
 
 /** The profile's catalog model; an OAuth session gets the Factory's context window instead of the catalog's. */
-function sessionModel(runtime: ModelRuntime, profile: ReviewerProfile, oauth: boolean) {
+export function sessionModel(runtime: ModelRuntime, profile: ReviewerProfile, oauth: boolean) {
   const model = runtime.getModel(profile.providerId, profile.modelId);
   if (!model || (oauth && model.api !== 'openai-responses')) throw new Error('WORKER_MODEL_UNAVAILABLE');
-  return oauth ? oauthSessionModel(model) : model;
+  return oauth ? { ...model, contextWindow: oauthContextWindow } : model;
 }
 
 /** Private SDK component seam; not host activation or process proof. */
