@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  classifyComposition,
   dependents,
   estimatedSeconds,
   matchesAny,
@@ -20,7 +21,6 @@ const policy: Policy = parsePolicy(
     core: ['src/control'],
     sharedConfiguration: ['package.json', 'tsconfig.json', 'scripts/test-runner/**'],
     documentation: ['**/*.md'],
-    runtimeDependents: { tests: ['test/entrypoints/**'], on: ['src/**'] },
     checks: [
       { id: 'types', gate: 'Types', tier: 'fast', appliesTo: ['**/*.ts'], scope: 'whole', cadence: 'change', costSeconds: 10 },
       { id: 'pointers', gate: 'Guide pointers', tier: 'fast', appliesTo: ['**'], scope: 'whole', cadence: 'change', costSeconds: 1 },
@@ -63,11 +63,11 @@ test('dependents are transitive over the reverse graph', () => {
   assert.deepEqual(dependents(['src/control/rules/a.ts'], g.edges), ['src/control/b.ts', 'test/control/b.test.ts']);
 });
 
-test('a change selects its dependents without widening, plus runtime dependents, and nothing else', () => {
+test('a change selects its dependents without widening, and nothing else, whatever the folder', () => {
   const plan = planValidation('change', policy, change(['src/control/rules/a.ts']), g, tests, undefined);
   assert.equal(plan.widened, undefined);
   const run = plan.entries.find(entry => entry.check.id === 'tests');
-  assert.deepEqual(run?.decision === 'run' && run.files, ['test/control/b.test.ts', 'test/entrypoints/cli.test.ts']);
+  assert.deepEqual(run?.decision === 'run' && run.files, ['test/control/b.test.ts']);
 });
 
 test('a documentation-only change makes code checks not applicable but keeps Guide pointers', () => {
@@ -135,7 +135,7 @@ test('a failed periodic check blocks a change that verifies files in its scope, 
 
 test('estimated cost scales an affected-tests check by the share of tests it selects; over budget is reported', () => {
   const plan = planValidation('change', policy, change(['src/control/rules/a.ts']), g, tests, undefined);
-  assert.equal(estimatedSeconds(plan, tests), 10 + 1 + (60 * 2) / 3);
+  assert.equal(estimatedSeconds(plan, tests), 10 + 1 + (60 * 1) / 3);
   const wide = planValidation('change', { ...policy, budgetSeconds: 50 }, change(['package.json']), g, tests, undefined);
   assert.ok(estimatedSeconds(wide, tests) > 50);
 });
@@ -197,7 +197,7 @@ test('a level is unit or integration; a level-bound tests check selects only the
   assert.throws(() => parsePolicy({ ...raw, checks: [{ ...raw.checks[2], level: 'e2e' }] }, 'x'), /unit-tests: level must be unit or integration/);
   const plan = planValidation('change', leveled, change(['src/control/rules/a.ts']), g, tests, undefined, levelOf);
   assert.deepEqual(filesOf(plan, 'unit-tests'), ['test/control/b.test.ts']);
-  assert.deepEqual(filesOf(plan, 'integration-tests'), ['test/entrypoints/cli.test.ts']);
+  assert.equal(filesOf(plan, 'integration-tests'), 'not-applicable');
   const widened = planValidation('change', leveled, change(['package.json']), g, tests, undefined, levelOf);
   assert.deepEqual(filesOf(widened, 'unit-tests'), ['test/control/b.test.ts', 'test/other.test.ts']);
   assert.deepEqual(filesOf(widened, 'integration-tests'), ['test/entrypoints/cli.test.ts']);
@@ -207,11 +207,117 @@ test('a level is unit or integration; a level-bound tests check selects only the
 
 test("estimated cost: each level-bound check costs its share of its own level's tests", () => {
   const plan = planValidation('change', leveled, change(['src/control/rules/a.ts']), g, tests, undefined, levelOf);
-  assert.equal(estimatedSeconds(plan, tests, levelOf), 10 + 1 + (6 * 1) / 2 + (60 * 1) / 1);
+  assert.equal(estimatedSeconds(plan, tests, levelOf), 10 + 1 + (6 * 1) / 2);
   const noUnits = planValidation('change', leveled, change(['package.json']), g, tests, undefined, () => 'integration');
   assert.equal(
     estimatedSeconds(noUnits, tests, () => 'integration'),
     10 + 1 + 0 + 60,
     'an empty level costs nothing',
   );
+});
+
+// Composition tests: a test that runs a composition root (src/entrypoints/*) as a process is selected by that root's import closure.
+const roots = graph({
+  'src/entrypoints/cli.ts': ['src/control/b.ts'],
+  'src/entrypoints/worker.ts': ['src/workers/w.ts'],
+  'src/control/b.ts': ['src/control/rules/a.ts'],
+  'src/control/rules/a.ts': [],
+  'src/workers/w.ts': [],
+  'src/other.ts': [],
+  'test/workers/cli.test.ts': [],
+  'test/workers/via-fixture.test.ts': ['test/workers/cli-fixture.ts'],
+  'test/workers/cli-fixture.ts': ['src/other.ts'],
+  'test/workers/dynamic.test.ts': [],
+  'test/workers/both.test.ts': [],
+  'test/workers/reads.test.ts': [],
+  'test/entrypoints/imports.test.ts': ['src/entrypoints/cli.ts'],
+  'test/control/crash.test.ts': [],
+  'test/control/crash-child.ts': ['src/other.ts'],
+});
+const sources = new Map(
+  Object.entries({
+    'test/workers/cli.test.ts': "spawn(process.execPath, [resolve('dist/src/entrypoints/cli.js'), 'run']);",
+    'test/workers/via-fixture.test.ts': "import { runCli } from './cli-fixture.js';",
+    'test/workers/cli-fixture.ts': "export const runCli = () => fork(new URL('../../src/entrypoints/cli.js', import.meta.url));",
+    'test/workers/dynamic.test.ts': 'fork(`dist/src/entrypoints/${name}.js`);',
+    'test/workers/both.test.ts': "fork('dist/src/entrypoints/cli.js'); fork('dist/src/entrypoints/worker.js');",
+    'test/workers/reads.test.ts': "readFileSync('src/entrypoints/worker.ts', 'utf8');",
+    'test/entrypoints/imports.test.ts': "import { run } from '../../src/entrypoints/cli.js';\nconst { x } = await import('../../src/entrypoints/cli.js');",
+    'test/control/crash.test.ts': "spawn(process.execPath, [fileURLToPath(new URL('./crash-child.js', import.meta.url))]);",
+    'test/control/crash-child.ts': "import { other } from '../../src/other.js';",
+  }),
+);
+const rootTests = [...sources.keys()].filter(file => file.endsWith('.test.ts'));
+const selected = (files: string[]) =>
+  filesOf(planValidation('change', policy, change(files), roots, rootTests, undefined, undefined, sources), 'tests') as string[];
+
+test('a test that runs an entrypoint, itself or through an imported fixture, is a composition test of that entrypoint', () => {
+  assert.deepEqual(classifyComposition('test/workers/cli.test.ts', sources, roots.edges), {
+    entrypoints: ['src/entrypoints/cli.ts'],
+    unresolved: false,
+    reads: [],
+  });
+  assert.deepEqual(classifyComposition('test/workers/via-fixture.test.ts', sources, roots.edges), {
+    entrypoints: ['src/entrypoints/cli.ts'],
+    unresolved: false,
+    reads: [],
+  });
+  assert.deepEqual(classifyComposition('test/workers/both.test.ts', sources, roots.edges).entrypoints, ['src/entrypoints/cli.ts', 'src/entrypoints/worker.ts']);
+});
+
+test('an entrypoint path built at run time cannot be resolved: the test is a composition test of every source', () => {
+  assert.deepEqual(classifyComposition('test/workers/dynamic.test.ts', sources, roots.edges), { entrypoints: [], unresolved: true, reads: [] });
+});
+
+test('importing an entrypoint, statically or dynamically, is not running it; naming its source reads it as data', () => {
+  assert.deepEqual(classifyComposition('test/entrypoints/imports.test.ts', sources, roots.edges), { entrypoints: [], unresolved: false, reads: [] });
+  assert.deepEqual(classifyComposition('test/workers/reads.test.ts', sources, roots.edges), {
+    entrypoints: [],
+    unresolved: false,
+    reads: ['src/entrypoints/worker.ts'],
+  });
+});
+
+test("a composition test is selected only when the change touches its entrypoints' closure; the union for several", () => {
+  assert.deepEqual(selected(['src/control/rules/a.ts']), [
+    'test/entrypoints/imports.test.ts',
+    'test/workers/both.test.ts',
+    'test/workers/cli.test.ts',
+    'test/workers/dynamic.test.ts',
+    'test/workers/via-fixture.test.ts',
+  ]);
+  assert.deepEqual(selected(['src/workers/w.ts']), ['test/workers/both.test.ts', 'test/workers/dynamic.test.ts']);
+});
+
+test('a test that only reads an entrypoint as data is selected when that file changes, never by its closure', () => {
+  assert.deepEqual(selected(['src/entrypoints/worker.ts']), ['test/workers/both.test.ts', 'test/workers/dynamic.test.ts', 'test/workers/reads.test.ts']);
+  assert.ok(!selected(['src/workers/w.ts']).includes('test/workers/reads.test.ts'));
+});
+
+test('a test that runs no entrypoint, even under test/entrypoints/, is selected only by the import graph', () => {
+  assert.equal(
+    selected(['src/other.ts']).toString(),
+    ['test/control/crash.test.ts', 'test/workers/dynamic.test.ts', 'test/workers/via-fixture.test.ts'].toString(),
+  );
+  assert.equal(selected(['src/workers/w.ts']).includes('test/entrypoints/imports.test.ts'), false);
+});
+
+test('the plan says, per composition test, which entrypoint and changed file selected it, or that none did', () => {
+  const plan = planValidation('change', policy, change(['src/workers/w.ts']), roots, rootTests, undefined, undefined, sources);
+  assert.deepEqual(plan.composition, [
+    {
+      test: 'test/workers/both.test.ts',
+      entrypoints: ['src/entrypoints/cli.ts', 'src/entrypoints/worker.ts'],
+      trigger: { entrypoint: 'src/entrypoints/worker.ts', file: 'src/workers/w.ts' },
+    },
+    { test: 'test/workers/cli.test.ts', entrypoints: ['src/entrypoints/cli.ts'] },
+    { test: 'test/workers/dynamic.test.ts', entrypoints: 'unresolved', trigger: { entrypoint: 'unresolved', file: 'src/workers/w.ts' } },
+    { test: 'test/workers/via-fixture.test.ts', entrypoints: ['src/entrypoints/cli.ts'] },
+  ]);
+});
+
+test('a test module a test runs as a process counts as imported by it: the test depends on what that module imports', () => {
+  assert.ok(selected(['src/other.ts']).includes('test/control/crash.test.ts'));
+  assert.ok(!selected(['src/workers/w.ts']).includes('test/control/crash.test.ts'));
+  assert.deepEqual(classifyComposition('test/control/crash.test.ts', sources, roots.edges), { entrypoints: [], unresolved: false, reads: [] });
 });

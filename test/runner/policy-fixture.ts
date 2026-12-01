@@ -9,7 +9,6 @@ export function fixturePolicy(overrides: Record<string, unknown> = {}): Policy {
     core: [],
     sharedConfiguration: ['package.json'],
     documentation: ['**/*.md'],
-    runtimeDependents: { tests: [], on: [] },
     checks: [
       { id: 'types', gate: 'Types', tier: 'fast', appliesTo: ['src/**', 'test/**'], scope: 'whole', cadence: 'change', costSeconds: 1 },
       { id: 'lint', gate: 'Lint', tier: 'fast', appliesTo: ['src/**', 'test/**'], scope: 'whole', cadence: 'change', costSeconds: 1 },

@@ -59,6 +59,8 @@ export interface Steps {
   saveIntegral(record: IntegralRecord): Promise<void>;
   headCommit(): Promise<string>;
   listTests(): Promise<string[]>;
+  /** The code files under test/ (tests and their fixtures) by path, scanned for the entrypoints they run. */
+  readTestSources(): Promise<Map<string, string>>;
   /** test/levels.json: the level of each test file (unit when declared, integration otherwise). */
   loadLevels(): Promise<(file: string) => Level>;
   loadTimings(): Promise<Record<string, number>>;
@@ -183,7 +185,10 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
       const listed = await steps.listTests();
       if (mode !== undefined) {
         const graph = summary.static.find(step => step.graph)?.graph;
-        plan = planValidation(mode, policy, change, graph, listed, mode === 'change' ? await steps.loadIntegral() : undefined, levelOf);
+        plan =
+          mode === 'change'
+            ? planValidation(mode, policy, change, graph, listed, await steps.loadIntegral(), levelOf, await steps.readTestSources())
+            : planValidation(mode, policy, change, graph, listed, undefined, levelOf);
         summary.validation = {
           plan,
           base: 'base' in change ? `${change.base}${change.compared ? ` (compared ${change.compared.slice(0, 12)})` : ''}` : undefined,

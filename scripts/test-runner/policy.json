@@ -1,5 +1,5 @@
 {
-  "$comment": "Selection policy of the full Entry Point (scripts/test-runner/run ci = validation by change, full = integral validation). Read by scripts/test-runner/selection.ts. Changing this file widens validation by change to every check. Approved in ADOPTION-PLAN.md.",
+  "$comment": "Selection policy of the full Entry Point (scripts/test-runner/run ci = validation by change, full = integral validation). Read by scripts/test-runner/selection.ts. Changing this file widens validation by change to every check. Approved in ADOPTION-PLAN.md. A composition test (one that runs a src/entrypoints/* root as a process) is selected by the import closure of the roots it runs, found by scanning its source: see Composition test in docs/guides/testing-strategy.md.",
   "version": 2,
   "budgetSeconds": 900,
   "base": "main",
@@ -24,11 +24,6 @@
     ".github/**"
   ],
   "documentation": ["**/*.md", "docs/**/*.json", "docs/**/*.jsonl", "docs/**/*.txt", "docs/**/*.log", "docs/**/*.patch", "docs/**/*.yaml", ".scratch/**"],
-  "runtimeDependents": {
-    "$comment": "Composition tests reach the built entrypoints as processes (dist/src/entrypoints/*), an edge the import graph cannot see: they depend on every source file.",
-    "tests": ["test/entrypoints/**", "test/runner/**"],
-    "on": ["src/**"]
-  },
   "checks": [
     {
       "id": "types",
@@ -150,8 +145,8 @@
       "scope": "whole",
       "cadence": "periodic",
       "cron": "30 3 * * *",
-      "protectionBetweenRuns": "validation by change runs every affected test file of each level under its own quality gate, Unit tests and Integration tests (changed files, their importers, and every composition test when any source changes)",
-      "residualRisk": "the real-disk sandbox tests (FACTORY_SANDBOX_TEST_ROOT) and the full-only files in test/tiers.json run only here; a break they alone see stays unseen until the next night",
+      "protectionBetweenRuns": "validation by change runs every affected test file of each level under its own quality gate, Unit tests and Integration tests (changed files, their importers, and the composition tests whose entrypoints' import closure holds a changed file)",
+      "residualRisk": "the real-disk sandbox tests (FACTORY_SANDBOX_TEST_ROOT) and the full-only files in test/tiers.json run only here; a break they alone see stays unseen until the next night; a test that runs a module as a process through a path the source scan cannot read is selected by change only through its imports",
       "costSeconds": 900
     },
     {

@@ -243,6 +243,14 @@ function validationLines(validation: ValidationSummary): string[] {
     lines.push(
       plan.widened ? `selection widened: ${plan.widened}` : `selection: ${plan.affected?.length ?? 0} affected files (changed files and their dependents)`,
     );
+  for (const item of plan.composition ?? []) {
+    const runs = item.entrypoints === 'unresolved' ? 'an entrypoint it cannot resolve (any source)' : item.entrypoints.join(', ');
+    lines.push(
+      item.trigger
+        ? `  composition test ${item.test} selected: runs ${runs}; ${item.trigger.file} changed in the closure of ${item.trigger.entrypoint}`
+        : `  composition test ${item.test} not selected: runs ${runs}; no changed file in its closure`,
+    );
+  }
   lines.push(`estimated cost: ${Math.round(validation.estimatedSeconds)} s`);
   for (const entry of plan.entries) {
     const label = `${entry.check.id} [${entry.check.gate}]`;

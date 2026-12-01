@@ -44,6 +44,7 @@ const outcome = await runTier(
     },
     loadLevels: async () => () => 'integration',
     listTests: async () => [],
+    readTestSources: async () => new Map(),
     loadTimings: async () => ({}),
     saveTimings: async () => {},
     sandboxRoot: async () => {
