@@ -72,6 +72,13 @@ Lista **apenas exceções** de tempo e paralelismo. Arquivo sem entrada é paral
 
 ## Regras para quem escreve teste
 
+- O arquivo de teste tem o nome do comportamento ou do módulo que prova (`test-cost.test.ts`, `skill-pack-v10.test.ts`),
+  nunca de um ticket, review ou prova. Um cenário novo entra no arquivo existente desse comportamento; não se cria um
+  arquivo por ticket. O `fast` recusa, sob o quality gate Lint (passo `test-naming`, de
+  [test-naming.ts](../../scripts/test-runner/test-naming.ts)), arquivo de teste com palavra de letras coladas a número
+  (`ghchecks34`, `forget31`; `v10`, versão de módulo, passa), primeira palavra `review` ou sufixo `-qualification`. Os que
+  já existiam estão em [test-naming-tolerated.json](../../scripts/test-runner/test-naming-tolerated.json), lista que só
+  encolhe: apagar ou renomear um deles exige tirar a entrada, e uma entrada sem arquivo falha pedindo a remoção.
 - Lento (segundos sozinho) ou não paralelizável: entrada no manifesto com justificativa, no mesmo commit.
 - Flake é bug do teste: corrigir, ou quarentena explícita com ticket. Nunca retry.
 - Relógio falso (`mock.timers`, tempo/prazo injetado) em vez de `sleep`; temporizador interno fixo
