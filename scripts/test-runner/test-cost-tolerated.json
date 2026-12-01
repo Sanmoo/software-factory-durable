@@ -1,0 +1,71 @@
+{
+ "$comment": "Tolerance policy of the test file ceiling of the Validation cost quality gate: each test file the integral validation measures over 15 s, with its recorded time in seconds and the reason it stays. A ratchet that only shrinks: a file past 120% of its recorded time, no longer over the ceiling or deleted fails the gate. Changed only by a reviewed change; a run never rewrites it. Read by scripts/test-runner/test-cost.ts.",
+ "schemaVersion": 1,
+ "entries": [
+  {
+   "file": "test/entrypoints/admission-cli.test.ts",
+   "seconds": 17.2,
+   "reason": "Composition test: runs the compiled entrypoints as processes across several scenarios; cutting it is the test pyramid cleanup spec. Measured on the night of 2026-12-01."
+  },
+  {
+   "file": "test/entrypoints/controller-ownership.test.ts",
+   "seconds": 17.5,
+   "reason": "Composition test: runs the compiled entrypoints as processes across several scenarios; cutting it is the test pyramid cleanup spec. Measured on the night of 2026-12-01."
+  },
+  {
+   "file": "test/entrypoints/dashboard-web.test.ts",
+   "seconds": 19.8,
+   "reason": "Composition test: runs the compiled entrypoints as processes across several scenarios; cutting it is the test pyramid cleanup spec. Measured on the night of 2026-12-01."
+  },
+  {
+   "file": "test/entrypoints/forget31-recipe-storage.test.ts",
+   "seconds": 23.5,
+   "reason": "Composition test: runs the compiled entrypoints as processes across several scenarios; cutting it is the test pyramid cleanup spec. Measured on the night of 2026-12-01."
+  },
+  {
+   "file": "test/entrypoints/github-checks-reads.test.ts",
+   "seconds": 17.6,
+   "reason": "Composition test: runs the compiled entrypoints as processes across several scenarios; cutting it is the test pyramid cleanup spec. Measured on the night of 2026-12-01."
+  },
+  {
+   "file": "test/entrypoints/journey-composed.test.ts",
+   "seconds": 17.8,
+   "reason": "Composition test: runs the compiled entrypoints as processes across several scenarios; cutting it is the test pyramid cleanup spec. Measured on the night of 2026-12-01."
+  },
+  {
+   "file": "test/entrypoints/normal-edit.test.ts",
+   "seconds": 23.3,
+   "reason": "Composition test: runs the compiled entrypoints as processes across several scenarios; cutting it is the test pyramid cleanup spec. Measured on the night of 2026-12-01."
+  },
+  {
+   "file": "test/entrypoints/normal-oauth.test.ts",
+   "seconds": 24.9,
+   "reason": "Composition test: runs the compiled entrypoints as processes across several scenarios; cutting it is the test pyramid cleanup spec. Measured on the night of 2026-12-01."
+  },
+  {
+   "file": "test/entrypoints/release-artifact.test.ts",
+   "seconds": 48.5,
+   "reason": "Release family: builds and installs the packaged artifact as a user would; its cost is the packaging itself. Measured on the night of 2026-12-01."
+  },
+  {
+   "file": "test/entrypoints/release-assetless-install.test.ts",
+   "seconds": 43.8,
+   "reason": "Release family: builds and installs the packaged artifact as a user would; its cost is the packaging itself. Measured on the night of 2026-12-01."
+  },
+  {
+   "file": "test/entrypoints/release-install.test.ts",
+   "seconds": 29.8,
+   "reason": "Release family: builds and installs the packaged artifact as a user would; its cost is the packaging itself. Measured on the night of 2026-12-01."
+  },
+  {
+   "file": "test/entrypoints/release-upgrade.test.ts",
+   "seconds": 35.3,
+   "reason": "Release family: builds and installs the packaged artifact as a user would; its cost is the packaging itself. Measured on the night of 2026-12-01."
+  },
+  {
+   "file": "test/entrypoints/triage-intervention-cli.test.ts",
+   "seconds": 21.0,
+   "reason": "Composition test: runs the compiled entrypoints as processes across several scenarios; cutting it is the test pyramid cleanup spec. Measured on the night of 2026-12-01."
+  }
+ ]
+}

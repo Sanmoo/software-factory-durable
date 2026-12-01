@@ -14,6 +14,7 @@ import type { FileRun, Steps } from './runner.ts';
 import { matchSecrets, parseTolerance as parseSecretsTolerance, readGitleaks, type SecretFinding } from './secrets.ts';
 import { parsePolicy, type IntegralRecord } from './selection.ts';
 import { scanStaticMetrics } from './static-metrics.ts';
+import { judgeTestCost, parseTestCostTolerance } from './test-cost.ts';
 
 /** The handoff's Node prefix, applied to every child: no inherited NODE_OPTIONS/compile cache. */
 export function childEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -401,6 +402,25 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
         check: 'mutation',
         findings: result.findings,
         output: [result.summary, ...result.findings.map(f => `${f.rule}: ${f.location}`)].join('\n'),
+      };
+    },
+    testCost: async (measured, tests) => {
+      const started = Date.now();
+      let result;
+      try {
+        const tolerated = parseTestCostTolerance(JSON.parse(await readFile(join(root, 'scripts/test-runner/test-cost-tolerated.json'), 'utf8')));
+        result = judgeTestCost(measured, tolerated, file => tests.includes(file));
+      } catch (error) {
+        result = { findings: [{ rule: 'test-cost-tolerance-unreadable', location: (error as Error).message }], section: [] };
+      }
+      return {
+        name: 'test-file-cost',
+        ms: Date.now() - started,
+        ok: !result.findings.length,
+        check: 'test-file-cost',
+        findings: result.findings,
+        section: result.section,
+        output: result.findings.map(f => `${f.rule}: ${f.location}`).join('\n'),
       };
     },
     loadLevels: async () => {
