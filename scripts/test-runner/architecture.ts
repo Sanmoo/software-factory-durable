@@ -34,6 +34,15 @@ export function readCruise(output: string): { violations: Violation[]; graph: Gr
   return { violations, graph: { edges, unresolved: unresolved.sort() } };
 }
 
+/** The finding for a cruise that could not be read: what the reader refused, how dependency-cruiser ended and the end of what it printed. */
+export function cruiseUnreadable(error: unknown, code: number | null, output: string): { rule: string; location: string } {
+  const ended = code === null ? 'killed' : `exit ${code}`;
+  return {
+    rule: 'cruise-unreadable',
+    location: `${(error as Error).message}; dependency-cruiser ${ended}; output ends: ${output.slice(-200).trim() || '(empty)'}`,
+  };
+}
+
 /** Node built-ins and packages through which a module performs I/O (the Unit tests level performs none). */
 const ioBuiltin = /^(node:)?(fs|fs\/promises|child_process|net|http|https|http2|dgram|tls|worker_threads|cluster|sqlite|dns|readline|inspector)$/;
 const ioPackage = /^node_modules\/@earendil-works\/(pi-durable|gondolin|chord|pi-coding-agent|pi-mcp)\//;

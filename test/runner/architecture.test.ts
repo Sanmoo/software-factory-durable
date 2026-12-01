@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { impureUnits, readCruise } from '../../scripts/test-runner/architecture.ts';
+import { cruiseUnreadable, impureUnits, readCruise } from '../../scripts/test-runner/architecture.ts';
 import { gateOf, parsePolicy } from '../../scripts/test-runner/selection.ts';
 
 const dep = (resolved: string, extra: Record<string, boolean> = {}) => ({ resolved, couldNotResolve: false, coreModule: false, followable: true, ...extra });
@@ -29,6 +29,23 @@ test('the graph keeps project modules and their project imports; unresolvable im
 
 test('a non-cruise document is refused rather than read as an empty graph', () => {
   assert.throws(() => readCruise('{"modules": "x"}'), /not a dependency-cruiser JSON result/);
+});
+
+test('a cruise that is not valid JSON is reported with the parse error, the exit and the end of the output, never the configuration', () => {
+  const output = '{"modules": [{"source": "src/a.ts"\nFATAL ERROR: heap out of memory';
+  let caught: unknown;
+  try {
+    readCruise(output);
+  } catch (error) {
+    caught = error;
+  }
+  const finding = cruiseUnreadable(caught, 134, output);
+  assert.equal(finding.rule, 'cruise-unreadable');
+  assert.match(finding.location, /JSON/);
+  assert.match(finding.location, /exit 134/);
+  assert.match(finding.location, /FATAL ERROR: heap out of memory$/);
+  assert.doesNotMatch(finding.location, /\.dependency-cruiser\.cjs/);
+  assert.match(cruiseUnreadable(new Error('x'), null, '').location, /killed.*\(empty\)/);
 });
 
 test('findings are attributed to their quality gate by rule prefix, longest prefix first', () => {
