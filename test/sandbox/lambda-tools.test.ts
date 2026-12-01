@@ -1,8 +1,9 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createRecords } from '../../src/records/index.js';
 import { createSandbox, type BootRef, type EnvironmentRef, type ReadResult, type ToolCall, type ToolContext } from '../../src/sandbox/index.js';
 import { accountClock, lambdaAccountFake } from './lambda-service-fake.js';
@@ -219,6 +220,7 @@ test('Builder Bash runs in the guest with progress while the command still runs,
     GIT_COMMITTER_NAME: 'Software Factory Builder',
     GIT_COMMITTER_EMAIL: 'software-factory-builder@users.noreply.invalid',
     PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+    HOME: '/workspace/home',
   });
   const ran = guest.executions.at(-1)!;
   assert.deepEqual({ user: ran.user, environmentNames: ran.environmentNames }, { user: 'builder', environmentNames: [] });
@@ -429,9 +431,12 @@ test('a call whose connection ends because the environment died is never reporte
   assert.equal(report.unrecoverable, null);
 });
 
-test('the channel prelude of a Builder command, run by a real bash: only the fixed environment and the credential, stderr merged, Git answered from memory', () => {
+test('the channel prelude of a Builder command, run by a real bash: only the fixed environment and the credential, stderr merged, Git answered from memory', t => {
+  // The fixed guest HOME is a guest path; this host run gives it a temp directory to create.
+  const home = join(mkdtempSync(join(tmpdir(), 'channel-home-')), 'home');
+  t.after(() => rmSync(dirname(home), { recursive: true, force: true }));
   const run = (command: string, environment: Record<string, string>) => {
-    const argv = ['-c', channelPrelude, 'factory-builder', command, ...commitIdentityEnv(), `PATH=${guestPath}`];
+    const argv = ['-c', channelPrelude, 'factory-builder', command, ...commitIdentityEnv(), `PATH=${guestPath}`, `HOME=${home}`];
     assert.ok(!argv.join('\n').includes(builderToken));
     return spawnSync('/bin/bash', argv, { env: environment, encoding: 'utf8', timeout: remainingMs() });
   };
@@ -459,16 +464,18 @@ test('the channel prelude of a Builder command, run by a real bash: only the fix
     'GIT_CONFIG_KEY_0',
     'GIT_CONFIG_VALUE_0',
     'GIT_TERMINAL_PROMPT',
+    'HOME',
     'PATH',
   ]);
   assert.ok(lines.includes(`GH_TOKEN=${builderToken}`) && lines.includes('GIT_AUTHOR_NAME=Software Factory Builder') && lines.includes(`PATH=${guestPath}`));
   // Git asks the in-memory helper and gets the token of this command's environment; nothing is configured in any file.
   const filled = run("printf 'protocol=https\\nhost=github.com\\n\\n' | git credential fill", { ...ambient, GH_TOKEN: builderToken });
   assert.match(filled.stdout, new RegExp(`^username=x-access-token$[\\s\\S]*^password=${builderToken}$`, 'm'));
-  const without = run('env', ambient);
+  const without = run('env; test -d "$HOME" && echo home-created', ambient);
   assert.deepEqual(
-    without.stdout.split('\n').filter(line => /^(GH_|GIT_CONFIG|GIT_TERMINAL|STRAY|HOME|SSH_)/.test(line)),
-    [],
+    without.stdout.split('\n').filter(line => /^(GH_|GIT_CONFIG|GIT_TERMINAL|STRAY|HOME|SSH_|home-)/.test(line)),
+    [`HOME=${home}`, 'home-created'],
+    'the fixed HOME replaces the ambient one, created by the prelude',
   );
 });
 

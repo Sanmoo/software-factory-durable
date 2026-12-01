@@ -37,8 +37,11 @@ for (const mode of ['complete', 'binary', 'capture-failure', 'transport-loss', '
           'GIT_COMMITTER_NAME=Software Factory Builder',
           'GIT_COMMITTER_EMAIL=software-factory-builder@users.noreply.invalid',
           'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+          'HOME=/workspace/home',
           '/bin/bash',
           '-c',
+          'mkdir -p "$HOME"; exec /bin/bash -c "$1"',
+          'factory-builder',
           "printf 'syn''thetic-se''cret'; printf 'tail π' >&2",
         ]);
         assert.deepEqual(options.env, {});

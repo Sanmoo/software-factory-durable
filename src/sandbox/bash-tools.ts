@@ -25,7 +25,7 @@ export type BashProgress = z.infer<typeof bashProgressSchema>;
 // Guest-only fixed prelude (never run on the host). The token arrives on stdin, never in argv or the exec wire environment, and is exported
 // only to this command's process tree as GH_TOKEN plus a gh credential helper for GitHub HTTPS (spec §8: no stored secret, no remote URL).
 export const credentialPrelude =
-  'IFS= read -r GH_TOKEN || exit 97; export GH_TOKEN; export GH_HOST=github.com GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 ' +
+  'mkdir -p "$HOME"; IFS= read -r GH_TOKEN || exit 97; export GH_TOKEN; export GH_HOST=github.com GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 ' +
   'GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.https://github.com.helper "GIT_CONFIG_VALUE_0=!/usr/bin/gh auth git-credential" ' +
   'GH_CONFIG_DIR="${GH_CONFIG_DIR:-/tmp/factory-gh-config}"; exec /bin/bash -c "$1"';
 
@@ -34,7 +34,7 @@ export const credentialPrelude =
  * the Lambda adapter). Guest-only, never run on the host. The reduced token is the command's explicit PROCESS ENVIRONMENT (`GH_TOKEN`,
  * delivered by the channel for this one program): it is in no argument, no stdin and no guest file. The prelude merges stderr into
  * stdout in the guest (the channel streams one ordered output), drops every inherited variable except the credential (the session's
- * ambient environment is not part of the contract), exports the given `NAME=value` arguments (commit identity, PATH) and, when there is
+ * ambient environment is not part of the contract), exports the given `NAME=value` arguments (commit identity, PATH, HOME) and, when there is
  * a credential, the Git credential helper that answers from that variable in memory. The helper is the shell function the clone uses;
  * `gh` (in the guest image since Operator decision 4) reads the same `GH_TOKEN`. NOT PROVEN in a real guest.
  */
@@ -43,6 +43,7 @@ export const channelPrelude = [
   'for name in $(compgen -e); do [ "$name" = GH_TOKEN ] || unset "$name" 2>/dev/null; done',
   'command=$1; shift',
   'for entry in "$@"; do export "$entry"; done',
+  'mkdir -p "$HOME"',
   'if [ -n "${GH_TOKEN:-}" ]; then export GH_TOKEN GH_HOST=github.com GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 ' +
     'GIT_CONFIG_KEY_0=credential.https://github.com.helper \'GIT_CONFIG_VALUE_0=!f() { test "$1" = get && printf "username=x-access-token\\npassword=%s\\n" "$GH_TOKEN"; }; f\' ' +
     'GH_CONFIG_DIR=/tmp/factory-gh-config; else unset GH_TOKEN; fi',
@@ -54,6 +55,11 @@ export const bashResultIndeterminate = 'BASH_RESULT_INDETERMINATE';
 
 /** Fixed guest PATH exported to every Builder/guest command (Alpine guest profile directories). */
 export const guestPath = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
+/** Fixed guest HOME of every Builder command: tools derive their caches from it (Go: GOPATH, GOCACHE). Outside the checkout, so it is in no
+ * content snapshot or publication, and on the workspace disk, so it lasts between the commands of an Execution. */
+export const guestHome = '/workspace/home';
+/** Without a credential: create HOME, then the command alone (`$0` stays /bin/bash, as with the credential prelude). */
+const homePrelude = 'mkdir -p "$HOME"; exec /bin/bash -c "$1"';
 /** Fixed Factory commit identity of every Builder command (never a human's, never chosen by the model); only Host configuration may replace it. */
 export const factoryCommitIdentity = Object.freeze({ name: 'Software Factory Builder', email: 'software-factory-builder@users.noreply.invalid' });
 const identityPart = /^[A-Za-z0-9 ._@+-]{1,128}$/;
@@ -145,11 +151,12 @@ export function boundBashTools(options: ReadBinding & { vm: GuestOwner }, valid:
       // A fixed, EXPORTED guest PATH (ticket 14 real run): with `env -i` bash only has an unexported default PATH, so child programs that
       // resolve executables from their environment (gh resolving git) found none. Never the host's PATH.
       const channel = options.guestConventions === 'ssh-channel';
+      const fixed = [...identity, `PATH=${guestPath}`, `HOME=${guestHome}`];
       const argv = channel
-        ? ['/bin/bash', '-c', channelPrelude, 'factory-builder', call.command, ...identity, `PATH=${guestPath}`]
+        ? ['/bin/bash', '-c', channelPrelude, 'factory-builder', call.command, ...fixed]
         : credential === undefined
-          ? ['/usr/bin/env', '-i', ...identity, `PATH=${guestPath}`, '/bin/bash', '-c', call.command]
-          : ['/usr/bin/env', '-i', ...identity, `PATH=${guestPath}`, '/bin/bash', '-c', credentialPrelude, 'factory-builder-credential', call.command];
+          ? ['/usr/bin/env', '-i', ...fixed, '/bin/bash', '-c', homePrelude, 'factory-builder', call.command]
+          : ['/usr/bin/env', '-i', ...fixed, '/bin/bash', '-c', credentialPrelude, 'factory-builder-credential', call.command];
       const process = options.vm.exec(argv, {
         stdout: 'pipe',
         stderr: 'pipe',
