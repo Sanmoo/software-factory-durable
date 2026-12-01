@@ -16,7 +16,7 @@ import { untilHolds } from '../runner/budget.js';
 // The one real crash of the recovery mechanism: a REAL controller child process (Control + Pi Durable/SQLite + Records) is SIGKILLed with a
 // tool call in flight and its doubled boot left active; a NEW Control boots on the same storage/Records and reconciles. The other cut points
 // (reservation, spawn, receipt, local uncertainty, Question, preparation in flight, review round) are decisions over durable facts, proven
-// as pure rules in recovery-rules and review-recovery-rules. Doubled: Sandbox host (file-backed), Builder, credentials, GitHub. Not evidence
+// as pure rules in recovery-rules and partial-review-recovery-rules. Doubled: Sandbox host (file-backed), Builder, credentials, GitHub. Not evidence
 // of a VM/systemd/worker/model/GitHub (the real-boundary recipe is recovery26-qualification.ts).
 
 async function crash(dir: string, mode: string) {

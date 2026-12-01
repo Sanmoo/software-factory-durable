@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { existsSync, readFileSync } from 'node:fs';
+import { parseManifest } from '../../scripts/test-runner/lib.ts';
 import { parsePolicy, planValidation } from '../../scripts/test-runner/selection.ts';
 
 const text = readFileSync('scripts/test-runner/policy.json', 'utf8');
@@ -73,6 +74,9 @@ test('a declared family names, by list, test files and roots that exist: renamin
   );
   for (const check of families)
     for (const file of [...check.appliesTo, ...check.familyRoots!]) assert.ok(!file.includes('*') && existsSync(file), `${check.id}: ${file}`);
+  // A family test in the full tier would never run in validation by change, whatever the change touches.
+  const manifest = parseManifest(JSON.parse(readFileSync('test/tiers.json', 'utf8')), existsSync);
+  for (const check of families) for (const file of check.appliesTo) assert.ok(!manifest.get(file)?.full, `${check.id}: ${file} is full in test/tiers.json`);
 });
 
 test('the canonical change sentinel holds the five canonical changes against 180 s, each naming files that exist', () => {
