@@ -1,75 +1,22 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { until } from '../runner/budget.js';
-import { createGitHubAccess } from '../../src/platform/github/index.js';
-import { openControl, type ExecutionPorts, type ListView, type UsageView, type WorkView } from '../../src/control/index.js';
-import { composeProductionAccess, composeProductionExecution } from '../../src/entrypoints/controller/composition.js';
-import { productionProfile } from '../../src/entrypoints/release.js';
+import type { UsageView } from '../../src/control/index.js';
 import type { ReviewOpinion } from '../../src/contracts/index.js';
 import { createSandbox, type LambdaWorkerLauncher, type ReadResult, type ToolCall } from '../../src/sandbox/index.js';
-import { manualClock } from '../control/doubles.js';
 import { gate, summary } from '../control/publication-doubles.js';
-import { accountClock, accountImageWait, lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
-import { lambdaGuestFake, type FakeGuest } from '../sandbox/lambda-guest-fake.js';
-import { githubWorld, issue, worldScope } from './github-world-fixture.js';
+import type { lambdaGuestFake, FakeGuest } from '../sandbox/lambda-guest-fake.js';
+import { builderGh, lambdaWorld, remoteUrl, runComposedControl, tip } from './lambda-composed-fixture.js';
 
-// v2 ticket 06, composed level: ONE owner run of the PRODUCTION composition with the Lambda adapter selected, over the in-memory AWS account
-// (`lambda-service-fake.ts`), the in-process guest behind the channel seam (`lambda-guest-fake.ts`) and the gh world fixture. Real:
-// Control, Pi Durable, SQLite, the Lambda adapter (image, boot, channel, boot owner, role-bound tools, channel observations, evidence
-// collection, Remove), the Workers facade and the Builder credentials. Substituted: the AWS account, the guest, and the WORKER PROCESS
-// (agent SDK + model), scripted here through the same owner endpoint, tool endpoint and notifications a real worker uses.
-// No AWS call, no ssh/websocat, no VM, no model. Dublê não comprova fronteira substituída.
-const tip = 'b'.repeat(40),
-  first = 'c'.repeat(40),
+// The Lambda journey, over the shared composed setup (`lambda-composed-fixture.ts`): a Work without external waits goes from its Ticket to
+// its draft PR in one boot. The worker processes are scripted here through the same owner endpoint, tool endpoint and notifications a real
+// worker uses. What only this scenario proves: the happy path of a boot (reviews, preservation gate, same-boot publication, evidence,
+// Stop, Remove, usage). The loss variants are `lambda-environment-loss-composed.test.ts`. Dublê não comprova fronteira substituída.
+const first = 'c'.repeat(40),
   head = 'd'.repeat(40);
-const remoteUrl = 'https://github.com/acme/project.git';
-const pullRequestRule = { type: 'pull_request', ruleset_id: 1, ruleset_source_type: 'Repository', ruleset_source: 'acme/project' };
-const model = { provider: productionProfile.model.providerId, model: productionProfile.model.modelId };
-const repository = { ...worldScope, correctionLimit: 3, recoveryLimit: 3 };
-const effective = {
-  models: { builder: model, standards: model, spec: model },
-  repositories: [repository],
-  dependencyRepositories: [],
-  operators: ['operator-one'],
-  concurrency: 1,
-  ticketSources: [{ tracker: 'github' as const, repository: repository.repository, discover: true }],
-  triage: { status: 'off' as const },
-  sandbox: { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' },
-};
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
-
-/** What the Builder's `gh`/`git` do at GitHub with the token of their process environment (the gh world fixture answers). */
-function builderGh(executable: string, token: string, endpoint: string, body: object): Promise<number> {
-  return new Promise(resolve => {
-    const child = execFile(
-      executable,
-      [
-        'api',
-        '--hostname',
-        'github.com',
-        '--method',
-        'POST',
-        '--include',
-        '-H',
-        'Accept: application/vnd.github+json',
-        '-H',
-        'X-GitHub-Api-Version: 2026-03-10',
-        '--input',
-        '-',
-        '--',
-        endpoint,
-      ],
-      { env: { PATH: process.env.PATH ?? '', GH_TOKEN: token }, encoding: 'utf8' },
-      (_error, stdout) => resolve(Number(/^HTTP\/[\d.]+ (\d{3})/.exec(stdout)?.[1] ?? 0)),
-    );
-    child.stdin?.end(JSON.stringify(body));
-  });
-}
 
 /**
  * The scripted worker processes of the journey. Each one is what the boot owner launches for an invocation: it reports its start, uses
@@ -184,7 +131,7 @@ function scriptedWorkers(input: { root: string; executable: string; guests: Retu
         await bash(
           `gh pr create --repo acme/project --draft --base main --head ${branch} --title "Factory smoke" --body-file /artifacts/publication/pr-body.md`,
           async (guest, environment) => {
-            // v2 ticket 07: the publication leaves a scratch file in the checkout (untracked, not ignored): the preservation gate must see it.
+            // The publication leaves a scratch file in the checkout (untracked, not ignored): the preservation gate must see it.
             guest.worktree.untracked = 1;
             effects.push({
               kind: 'pr',
@@ -204,7 +151,7 @@ function scriptedWorkers(input: { root: string; executable: string; guests: Retu
       return { started, completed, deliver: async () => false };
     }
     if (context.phaseId === 'builder-preservation') {
-      // v2 ticket 07: the Builder the preservation gate returned a refusal to: it removes the leftover and ends its turn.
+      // The Builder the preservation gate returned a refusal to: it removes the leftover and ends its turn.
       const completed = (async () => {
         await bash('rm -f /workspace/checkout/pr-body.tmp', guest => {
           guest.worktree.untracked = 0;
@@ -287,24 +234,12 @@ function scriptedWorkers(input: { root: string; executable: string; guests: Retu
   return { launcher, launched, effects };
 }
 
-test('v2 ticket 06: with the Lambda adapter, a Work without external waits goes from the Ticket to its draft PR in ONE boot of the production composition, then Stop and Remove', async t => {
-  const world = await githubWorld(t, {
-    issues: [issue(3, { title: 'Factory smoke', body: 'Add docs/FACTORY_SMOKE.md. Validation: test -f docs/FACTORY_SMOKE.md' })],
-    pulls: [],
-    refs: {},
-    rulesets: { 1: { enforcement: 'active', current_user_can_bypass: 'never' } },
-    comments: [],
-    checks: {
-      branches: { main: { sha: tip, protected: true, protection: { enabled: false, required_status_checks: { enforcement_level: 'off', contexts: [] } } } },
-      rules: { main: [pullRequestRule] },
-      checkRuns: { [head]: [] },
-      statuses: { [head]: [] },
-      compare: { [`${tip}...${head}`]: { status: 'ahead', ahead_by: 1, behind_by: 0 } },
-    },
+test('with the Lambda adapter, a Work without external waits goes from the Ticket to its draft PR in ONE boot of the production composition, then Stop and Remove', async t => {
+  const lambda = await lambdaWorld(t, {
+    body: 'Add docs/FACTORY_SMOKE.md. Validation: test -f docs/FACTORY_SMOKE.md',
+    checks: { checkRuns: { [head]: [] }, statuses: { [head]: [] }, compare: { [`${tip}...${head}`]: { status: 'ahead', ahead_by: 1, behind_by: 0 } } },
   });
-  const github = createGitHubAccess({ root: world.root, executable: world.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
-  const fake = lambdaAccountFake();
-  const guests = lambdaGuestFake(fake);
+  const { world, fake, guests } = lambda;
   // `origin` accepts the reduced installation token the host mints for the clone (one per start), never a fixed secret of the guest.
   const cloneTokens: string[] = [];
   guests.world.origins[remoteUrl] = {
@@ -313,70 +248,24 @@ test('v2 ticket 06: with the Lambda adapter, a Work without external waits goes 
       cloneTokens.push(token);
       return token.startsWith('synthetic-installation-secret-');
     },
-    // v2 ticket 07: `ls-remote` from the guest answers what the gh world holds for the branch at that instant.
-    tip: async branch => {
-      let sha: string | null = null;
-      await world.update(state => {
-        sha = state.refs?.[branch] ?? null;
-      });
-      return sha;
-    },
+    tip: lambda.branchTip,
   };
-  const clock = accountClock(fake);
   const workers = scriptedWorkers({ root: world.root, executable: world.executable, guests });
-  const composed = await composeProductionExecution({
-    root: world.root,
-    effective,
-    guestAssets: { directory: join(world.root, 'guest'), manifestSha256: 'a'.repeat(64) },
-    github,
-    lambda: { service: fake.service, transport: guests.transport, clock, imageWait: accountImageWait(clock), workerLauncher: workers.launcher },
+  const { ports, control, running, stop, time, settle } = await runComposedControl(t, lambda, {
+    launcher: workers.launcher,
+    describe: value => ({
+      held: value?.execution?.held,
+      end: value?.execution?.end,
+      phase: value?.execution?.dispatch.phase,
+      impediments: value?.impediments,
+      publication: value?.publication && { state: value.publication.state, reasons: value.publication.reasons },
+      verification: value?.execution?.review?.verification,
+      launched: workers.launched.map(item => `${item.role}:${item.phaseId}`),
+      effects: workers.effects,
+    }),
   });
-  assert.equal(composed.status, 'composed', JSON.stringify(composed));
-  if (composed.status !== 'composed') return;
-  const ports: ExecutionPorts = composed.ports;
   // Control decides from the declared capabilities only; the adapter's profile never reaches it.
   assert.deepEqual([ports.sandbox.capabilities?.persistentDisk, ports.sandbox.capabilities?.docker, ports.configuration], [false, true, null]);
-  const dir = await mkdtemp(join(tmpdir(), 'factory-lambda-journey-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const time = manualClock();
-  const control = await openControl({
-    storagePath: join(dir, 'control.sqlite'),
-    runtimeInventory: 'empty',
-    execution: ports,
-    access: composeProductionAccess({ github, effective }),
-    polling: { intervalSeconds: 60, clock: time.clock },
-  });
-  const stop = new AbortController();
-  const running = control.run(stop.signal);
-  t.after(async () => {
-    if (!stop.signal.aborted) {
-      stop.abort();
-      await running;
-    }
-  });
-  const work = async () => ((await control.inspect({ kind: 'list' })) as ListView).works[0] as WorkView | undefined;
-  let lastSeen = '';
-  const settle = (label: string, predicate: (value: WorkView | undefined) => boolean | undefined) =>
-    until(
-      () => `${label} ${lastSeen}`,
-      async () => {
-        const value = await work();
-        if (predicate(value)) return value!;
-        lastSeen = JSON.stringify({
-          held: value?.execution?.held,
-          end: value?.execution?.end,
-          phase: value?.execution?.dispatch.phase,
-          impediments: value?.impediments,
-          publication: value?.publication && { state: value.publication.state, reasons: value.publication.reasons },
-          verification: value?.execution?.review?.verification,
-          launched: workers.launched.map(item => `${item.role}:${item.phaseId}`),
-          effects: workers.effects,
-        });
-        if (time.isSleeping()) time.advance();
-        return undefined;
-      },
-      10,
-    );
 
   const published = await settle('published', value => value?.publication?.state === 'published');
   const executions = [...published.previousExecutions, published.execution!];
@@ -408,7 +297,7 @@ test('v2 ticket 06: with the Lambda adapter, a Work without external waits goes 
     [execution.review!.verification!.status, execution.review!.verification!.treatments],
     ['verified', [{ round: 1, role: 'spec', findingId: 'S1', outcome: 'fixed' }]],
   );
-  // Decision 1A: the review identity was computed in the guest by the fixed host-run program, before and after each round.
+  // The review identity was computed in the guest by the fixed host-run program, before and after each round.
   const guest = guests.guestOf(fake.account.microvms[0]!.microvmId)!;
   const programs = guest.executions.map(item => item.program);
   assert.equal(programs.filter(name => name === 'proposal-identity').length >= 4, true, programs.join(','));
@@ -435,7 +324,7 @@ test('v2 ticket 06: with the Lambda adapter, a Work without external waits goes 
     false,
     'no credential in a guest file',
   );
-  // v2 ticket 07 (V2-05..V2-09): before the boot ended for the waits on GitHub, the gate ran IN the guest (fixed program, as the Builder user,
+  // Before the boot ended for the waits on GitHub, the gate ran IN the guest (fixed program, as the Builder user,
   // credential only in its environment, never in its text). It refused the leftover file, the refusal went back to the Builder in the same
   // boot with the one fast-forward push allowed, and only the accepted gate let the MicroVM be terminated. The confirmed commit is on the Work.
   const gates = guest.executions.filter(item => item.program === 'preservation-gate');
@@ -478,7 +367,7 @@ test('v2 ticket 06: with the Lambda adapter, a Work without external waits goes 
   assert.equal(execution.credential?.purpose, 'builder-publish');
   const publishing = workers.launched.find(item => item.phaseId === 'builder-publication')!;
   assert.deepEqual(publishing.pushPolicy, { branch: published.branch, head, remote: remoteUrl, expected: null });
-  // Final review, must-fix 2 (V2-07): the working Builder may publish work in progress at any time, with the one unforced push of HEAD.
+  // The working Builder may publish work in progress at any time, with the one unforced push of HEAD.
   assert.deepEqual(workers.launched.find(item => item.phaseId === 'builder-initial')!.pushPolicy, {
     branch: published.branch,
     head: tip,
@@ -497,7 +386,7 @@ test('v2 ticket 06: with the Lambda adapter, a Work without external waits goes 
   // No workspace on the host and no mounted bare cache; no checkpoint other than the Git remote.
   const entries = await readdir(world.root);
   assert.equal(entries.includes('environments') || entries.includes('cache'), false, entries.join(','));
-  // v2 ticket 12: the loss marker holder follows the Builder's grant: armed at each delivery, ended at each withdrawal.
+  // The loss marker holder follows the Builder's grant: armed at each delivery, ended at each withdrawal.
   assert.deepEqual([...new Set(programs)].sort(), [
     'artifact-seed',
     'boot-ready',
@@ -523,7 +412,7 @@ test('v2 ticket 06: with the Lambda adapter, a Work without external waits goes 
     'runMicrovm',
     'terminateMicrovm',
   ]);
-  // Decision 2c: the evidence was collected over the channel BEFORE the stop, into the protected Records of the Work.
+  // The evidence was collected over the channel BEFORE the stop, into the protected Records of the Work.
   const environment = execution.dispatch.environment!,
     boot = execution.dispatch.boot!;
   const record = JSON.parse(await readFile(join(world.root, 'lambda', 'works', environment, 'boots', boot, 'boot.json'), 'utf8')) as {
@@ -536,7 +425,7 @@ test('v2 ticket 06: with the Lambda adapter, a Work without external waits goes 
   assert.deepEqual((await readdir(evidence)).sort(), ['review', 'spec']);
   assert.equal(await readFile(join(evidence, 'spec', 'v1', 'ticket.json'), 'utf8'), '{"body":"Add docs/FACTORY_SMOKE.md"}');
 
-  // Remove (V2-02, partial): nothing is left running; the host runtime of the boot goes, the removal is recorded, branch and PR are untouched.
+  // Remove: nothing is left running; the host runtime of the boot goes, the removal is recorded, branch and PR are untouched.
   // The Control is still running: the pass that published goes on reading the PR, its checks and the Ticket. Remove is judged once that
   // pass ended and the poller sleeps on the manual clock, or one of those reads lands in the window and is taken for a request of Remove.
   await time.sleeping();
@@ -560,7 +449,7 @@ test('v2 ticket 06: with the Lambda adapter, a Work without external waits goes 
     refs = { ...state.refs };
   });
   assert.deepEqual(refs, { [published.branch!]: head }, 'the Work branch stays where the Builder pushed it');
-  // v2 ticket 14 (V2-32): the Work's consumption is the service's own seconds of its boot, still shown after Remove, next to tokens and budgets.
+  // The Work's consumption is the service's own seconds of its boot, still shown after Remove, next to tokens and budgets.
   const microvm = fake.account.microvms[0]!;
   const usage = (await control.inspect({ kind: 'usage' })) as UsageView;
   const consumed = usage.works[0]!.boots!;
@@ -572,7 +461,7 @@ test('v2 ticket 06: with the Lambda adapter, a Work without external waits goes 
     consumed.items.map(item => [item.boot, item.begin, item.end, item.size, item.startedAt, item.endedAt]),
     [[boot, 'start', 'end', '4096 MiB / 2 vCPU (baseline 1024 MiB)', new Date(microvm.startedAt).toISOString(), new Date(microvm.terminatedAt!).toISOString()]],
   );
-  // Remove deleted the environment's `image.json` (v2 ticket 15): the build of the key stays in the ledger, and no Work holds the key any more.
+  // Remove deleted the environment's `image.json`: the build of the key stays in the ledger, and no Work holds the key any more.
   const imageKey = (JSON.parse((await readFile(join(world.root, 'lambda', 'image-builds.jsonl'), 'utf8')).split('\n')[0]!) as { key: string }).key;
   assert.ok(usage.environmentBuilds?.status === 'reported');
   assert.deepEqual(

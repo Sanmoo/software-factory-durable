@@ -13,7 +13,7 @@ import { readLambdaChannelLog } from '../../src/sandbox/lambda/boot.js';
 // v2 ticket 10 (V2-15, mandatory gate; the continuity proof failed its absence: I2): the adapter watches the ENVIRONMENT through the
 // service at the profile's interval and, on confirmed cessation, cancels the call in flight and denies every later one. Sandbox level:
 // the real tool owner of a Lambda boot over the in-memory account and the in-process guest. No AWS call, no ssh, no VM. What it does NOT
-// cover: worker processes and Control (see `test/entrypoints/lambda-environment-death-composed.test.ts`).
+// cover: worker processes and Control (see `test/entrypoints/lambda-environment-loss-composed.test.ts`).
 const interval = 45;
 const configuration = { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme', observationIntervalSeconds: interval };
 const pinned = {

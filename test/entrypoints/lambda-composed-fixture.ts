@@ -1,0 +1,179 @@
+import { execFile } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { TestContext } from 'node:test';
+import { until } from '../runner/budget.js';
+import { createGitHubAccess } from '../../src/platform/github/index.js';
+import { openControl, type ExecutionPorts, type ListView, type WorkView } from '../../src/control/index.js';
+import { composeProductionAccess, composeProductionExecution } from '../../src/entrypoints/controller/composition.js';
+import { productionProfile } from '../../src/entrypoints/release.js';
+import type { LambdaServiceFactory, LambdaWorkerLauncher } from '../../src/sandbox/index.js';
+import { manualClock } from '../control/doubles.js';
+import { accountClock, accountImageWait, lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
+import { lambdaGuestFake } from '../sandbox/lambda-guest-fake.js';
+import { manualObservationTimer } from '../sandbox/lambda-observation-timer.js';
+import { githubWorld, issue, worldScope, type ChecksWorld } from './github-world-fixture.js';
+
+// The composed Lambda scenarios share ONE setup: an owner run of the PRODUCTION composition with the Lambda adapter selected, over the
+// in-memory AWS account (`lambda-service-fake.ts`), the in-process guest behind the channel seam (`lambda-guest-fake.ts`) and the gh world
+// fixture. Real: Control, Pi Durable, SQLite, the Lambda adapter, the Workers facade and the Builder credentials. Substituted: the AWS
+// account, the guest and the WORKER PROCESS (agent SDK + model), which each scenario scripts through the launcher it passes.
+// No AWS call, no ssh/websocat, no VM, no model. Dublê não comprova fronteira substituída.
+export const tip = 'b'.repeat(40);
+export const remoteUrl = 'https://github.com/acme/project.git';
+export const observationIntervalSeconds = 20;
+const pullRequestRule = { type: 'pull_request', ruleset_id: 1, ruleset_source_type: 'Repository', ruleset_source: 'acme/project' };
+const model = { provider: productionProfile.model.providerId, model: productionProfile.model.modelId };
+const repository = { ...worldScope, correctionLimit: 3, recoveryLimit: 3 };
+export const effective = {
+  models: { builder: model, standards: model, spec: model },
+  repositories: [repository],
+  dependencyRepositories: [],
+  operators: ['operator-one'],
+  concurrency: 1,
+  ticketSources: [{ tracker: 'github' as const, repository: repository.repository, discover: true }],
+  triage: { status: 'off' as const },
+  sandbox: { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme', observationIntervalSeconds },
+};
+
+/** The world of one Ticket (#3) on a protected `main` at `tip`, the in-memory account, its guests and the manual watch of the boots. */
+export async function lambdaWorld(t: TestContext, input: { body: string; checks?: Partial<ChecksWorld> }) {
+  const world = await githubWorld(t, {
+    issues: [issue(3, { title: 'Factory smoke', body: input.body })],
+    pulls: [],
+    refs: {},
+    rulesets: { 1: { enforcement: 'active', current_user_can_bypass: 'never' } },
+    comments: [],
+    checks: {
+      branches: { main: { sha: tip, protected: true, protection: { enabled: false, required_status_checks: { enforcement_level: 'off', contexts: [] } } } },
+      rules: { main: [pullRequestRule] },
+      checkRuns: {},
+      statuses: {},
+      compare: {},
+      ...input.checks,
+    },
+  });
+  const github = createGitHubAccess({ root: world.root, executable: world.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const fake = lambdaAccountFake();
+  const guests = lambdaGuestFake(fake);
+  const clock = accountClock(fake);
+  const watch = manualObservationTimer(milliseconds => {
+    fake.account.clock.now += milliseconds;
+  });
+  /** What a push of the loss marker holder does on `origin`: the ref appears in the gh world Control reads (await `pushes` before reading). */
+  const pushes: Promise<void>[] = [];
+  const markerPush = (ref: string, sha: string) => {
+    pushes.push(
+      world.update(state => {
+        state.factoryRefs = { ...state.factoryRefs, [ref]: sha };
+      }),
+    );
+  };
+  /** `ls-remote` from the guest answers what the gh world holds for the branch at that instant. */
+  const branchTip = async (branch: string) => {
+    let sha: string | null = null;
+    await world.update(state => {
+      sha = state.refs?.[branch] ?? null;
+    });
+    return sha;
+  };
+  return { world, github, fake, guests, clock, watch, pushes, markerPush, branchTip };
+}
+
+/**
+ * Composes the production execution over `lambdaWorld` with the scenario's worker launcher and runs Control on it. `settle` polls the Work
+ * until `predicate` holds, moving the poller's manual clock; with `jumpCalendar` set it also jumps the calendar a persisted recovery wait
+ * runs on (never slept).
+ */
+export async function runComposedControl(
+  t: TestContext,
+  lambda: Awaited<ReturnType<typeof lambdaWorld>>,
+  input: { launcher: LambdaWorkerLauncher; service?: LambdaServiceFactory; describe: (value: WorkView | undefined) => unknown },
+) {
+  const { world, github, fake, guests, clock, watch } = lambda;
+  const composed = await composeProductionExecution({
+    root: world.root,
+    effective,
+    guestAssets: { directory: join(world.root, 'guest'), manifestSha256: 'a'.repeat(64) },
+    github,
+    lambda: {
+      service: input.service ?? fake.service,
+      transport: guests.transport,
+      clock,
+      imageWait: accountImageWait(clock),
+      workerLauncher: input.launcher,
+      observationTimer: watch.timer,
+    },
+  });
+  if (composed.status !== 'composed') throw new Error(`not composed: ${JSON.stringify(composed)}`);
+  const ports: ExecutionPorts = composed.ports;
+  const dir = await mkdtemp(join(tmpdir(), 'factory-lambda-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const time = manualClock();
+  const session = { jumpCalendar: false, calendar: 0 };
+  const control = await openControl({
+    storagePath: join(dir, 'control.sqlite'),
+    runtimeInventory: 'empty',
+    execution: { ...ports, calendar: { now: () => Date.now() + session.calendar } },
+    access: composeProductionAccess({ github, effective }),
+    polling: { intervalSeconds: 60, clock: time.clock },
+  });
+  const stop = new AbortController();
+  const running = control.run(stop.signal);
+  t.after(async () => {
+    if (!stop.signal.aborted) {
+      stop.abort();
+      await running;
+    }
+  });
+  const work = async () => ((await control.inspect({ kind: 'list' })) as ListView).works[0] as WorkView | undefined;
+  let lastSeen = '';
+  const settle = (label: string, predicate: (value: WorkView | undefined) => boolean | undefined) =>
+    until(
+      () => `${label} ${lastSeen}`,
+      async () => {
+        const value = await work();
+        if (predicate(value)) return value!;
+        lastSeen = JSON.stringify(input.describe(value));
+        if (time.isSleeping()) {
+          if (session.jumpCalendar) session.calendar += 60000;
+          time.advance();
+        }
+        return undefined;
+      },
+      10,
+    );
+  return { ports, control, running, stop, time, session, work, settle };
+}
+
+/** All the Executions of a Work, the previous ones first. */
+export const executionsOf = (value: WorkView | undefined) => [...(value?.previousExecutions ?? []), ...(value?.execution ? [value.execution] : [])];
+
+/** What the Builder's `gh`/`git` do at GitHub with the token of their process environment (the gh world fixture answers). */
+export function builderGh(executable: string, token: string, endpoint: string, body: object): Promise<number> {
+  return new Promise(resolve => {
+    const child = execFile(
+      executable,
+      [
+        'api',
+        '--hostname',
+        'github.com',
+        '--method',
+        'POST',
+        '--include',
+        '-H',
+        'Accept: application/vnd.github+json',
+        '-H',
+        'X-GitHub-Api-Version: 2026-03-10',
+        '--input',
+        '-',
+        '--',
+        endpoint,
+      ],
+      { env: { PATH: process.env.PATH ?? '', GH_TOKEN: token }, encoding: 'utf8' },
+      (_error, stdout) => resolve(Number(/^HTTP\/[\d.]+ (\d{3})/.exec(stdout)?.[1] ?? 0)),
+    );
+    child.stdin?.end(JSON.stringify(body));
+  });
+}
