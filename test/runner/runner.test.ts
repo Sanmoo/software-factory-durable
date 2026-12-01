@@ -63,6 +63,7 @@ function fakeSteps(overrides: Partial<Steps> = {}) {
     },
     testCost: async () => ({ name: 'test-file-cost', ms: 1, ok: true, check: 'test-file-cost' }),
     listTests: async () => ['test/a.test.ts', 'test/slow.test.ts', 'test/serial.test.ts'],
+    readTestSources: async () => new Map(),
     loadTimings: async () => ({}),
     saveTimings: async () => {
       events.push('timings');
@@ -398,6 +399,47 @@ test('validation by change runs the affected tests only and says the result cove
     /periodic integral-pass \[Regression suite\]: left to integral validation \(30 3 \* \* \*\); last integral result: not recorded/,
   );
   assert.match(outcome.report, /RESULT: PASS \(validation by change: the 1 affected files only, not the whole application\)/);
+});
+
+test('the report of validation by change says why each composition test was selected or not', async () => {
+  const { steps, events } = fakeSteps({
+    changedSet: async () => changed(['src/workers/w.ts']),
+    staticAnalysis: async () => [
+      {
+        name: 'depcruise',
+        ms: 1,
+        ok: true,
+        check: 'boundaries',
+        graph: graphOf({
+          'src/entrypoints/cli.ts': ['src/control/b.ts'],
+          'src/entrypoints/worker.ts': ['src/workers/w.ts'],
+          'src/control/b.ts': [],
+          'src/workers/w.ts': [],
+          'test/a.test.ts': [],
+          'test/slow.test.ts': [],
+          'test/serial.test.ts': [],
+        }),
+      },
+    ],
+    readTestSources: async () =>
+      new Map([
+        ['test/a.test.ts', "fork('dist/src/entrypoints/worker.js');"],
+        ['test/slow.test.ts', "spawn(process.execPath, ['dist/src/entrypoints/cli.js']);"],
+        ['test/serial.test.ts', ''],
+      ]),
+  });
+  const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
+  assert.equal(outcome.exitCode, 0, outcome.report);
+  assert.deepEqual(
+    events.filter(event => event.startsWith('run ')),
+    ['run test/a.test.ts'],
+  );
+  assert.match(
+    outcome.report,
+    /composition test test\/a\.test\.ts selected: runs src\/entrypoints\/worker\.ts; src\/workers\/w\.ts changed in the closure of src\/entrypoints\/worker\.ts/,
+  );
+  assert.match(outcome.report, /composition test test\/slow\.test\.ts not selected: runs src\/entrypoints\/cli\.ts; no changed file in its closure/);
+  assert.doesNotMatch(outcome.report, /composition test test\/serial/);
 });
 
 test('a documentation-only change runs only the documentation checks and reports the rest as not applicable', async () => {

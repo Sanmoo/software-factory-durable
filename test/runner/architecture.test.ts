@@ -64,7 +64,6 @@ test('findings are attributed to their quality gate by rule prefix, longest pref
       core: [],
       sharedConfiguration: [],
       documentation: [],
-      runtimeDependents: { tests: [], on: [] },
       checks: [
         {
           id: 'boundaries',

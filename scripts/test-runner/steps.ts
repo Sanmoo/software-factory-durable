@@ -92,12 +92,12 @@ export function execute(command: string, args: readonly string[], cwd: string, e
   });
 }
 
-async function testSources(directory: string, root: string): Promise<string[]> {
+async function testSources(directory: string, root: string, pattern = /\.test\.ts$/): Promise<string[]> {
   const found: string[] = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
-    if (entry.isDirectory()) found.push(...(await testSources(path, root)));
-    else if (entry.name.endsWith('.test.ts')) found.push(relative(root, path));
+    if (entry.isDirectory()) found.push(...(await testSources(path, root, pattern)));
+    else if (pattern.test(entry.name)) found.push(relative(root, path));
   }
   return found;
 }
@@ -450,6 +450,10 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
         // Only sources with a compiled output; stale dist files of deleted tests never run.
         .filter(source => existsSync(join(root, distFile(source))))
         .sort(),
+    readTestSources: async () => {
+      const files = await testSources(join(root, 'test'), root, /\.(?:[cm]?[jt]s|[jt]sx)$/);
+      return new Map(await Promise.all(files.map(async file => [file, await readFile(join(root, file), 'utf8')] as const)));
+    },
     loadTimings: async () => {
       try {
         return JSON.parse(await readFile(timingsPath, 'utf8')) as Record<string, number>;

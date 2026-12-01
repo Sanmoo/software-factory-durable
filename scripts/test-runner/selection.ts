@@ -32,7 +32,6 @@ export interface Policy {
   core: string[];
   sharedConfiguration: string[];
   documentation: string[];
-  runtimeDependents: { tests: string[]; on: string[] };
   checks: Check[];
   policyVersion: string;
   raw: unknown;
@@ -61,17 +60,25 @@ export type Entry =
   | { check: Check; decision: 'not-applicable' }
   | { check: Check; decision: 'periodic'; last: LastIntegral; blocking: boolean }
   | { check: Check; decision: 'covered'; by: string };
+/** Why a composition test was selected: the entrypoint whose closure holds a changed file (`unresolved`: any source). */
+export interface CompositionDecision {
+  test: string;
+  entrypoints: string[] | 'unresolved';
+  trigger?: { entrypoint: string; file: string };
+}
 export interface ValidationPlan {
   mode: Mode;
   policyVersion: string;
   widened: string | undefined;
   affected: string[] | undefined;
   entries: Entry[];
+  /** Validation by change with a reduced selection: each composition test and why it was selected or not. */
+  composition?: CompositionDecision[];
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const strings = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === 'string');
-const topKeys = new Set(['$comment', 'version', 'budgetSeconds', 'base', 'core', 'sharedConfiguration', 'documentation', 'runtimeDependents', 'checks']);
+const topKeys = new Set(['$comment', 'version', 'budgetSeconds', 'base', 'core', 'sharedConfiguration', 'documentation', 'checks']);
 const checkKeys = new Set([
   'id',
   'gate',
@@ -97,8 +104,6 @@ export function parsePolicy(value: unknown, text: string): Policy {
   if (typeof value.budgetSeconds !== 'number' || value.budgetSeconds <= 0) problems.push('budgetSeconds must be positive');
   if (typeof value.base !== 'string' || !value.base) problems.push('base must name a branch');
   for (const key of ['core', 'sharedConfiguration', 'documentation'] as const) if (!strings(value[key])) problems.push(`${key} must be a list of globs`);
-  const runtime = value.runtimeDependents;
-  if (!isRecord(runtime) || !strings(runtime.tests) || !strings(runtime.on)) problems.push('runtimeDependents needs tests and on globs');
   const ids = new Set<string>();
   if (!Array.isArray(value.checks) || !value.checks.length) problems.push('checks must be a non-empty list');
   else
@@ -172,6 +177,103 @@ export function dependents(files: readonly string[], edges: ReadonlyMap<string, 
   return [...seen].filter(file => !files.includes(file)).sort();
 }
 
+/** Files `files` import, transitively, themselves included. */
+function closure(files: readonly string[], edges: ReadonlyMap<string, readonly string[]>, within: (file: string) => boolean = () => true): string[] {
+  const seen = new Set(files),
+    queue = [...files];
+  for (let next = queue.shift(); next !== undefined; next = queue.shift())
+    for (const target of edges.get(next) ?? [])
+      if (!seen.has(target) && within(target)) {
+        seen.add(target);
+        queue.push(target);
+      }
+  return [...seen];
+}
+
+/** What a test runs as a process: entrypoints it executes, whether a mention cannot be resolved, entrypoint sources it reads as data. */
+export interface Composition {
+  entrypoints: string[];
+  unresolved: boolean;
+  reads: string[];
+}
+
+const importSpecifier = /\b(?:from|import)\s*\(?\s*(['"`])(?:(?!\1).)*\1/g;
+
+/**
+ * The test modules (under test/) each test source names by a compiled path outside an import, which it runs as a process: an edge
+ * the import graph cannot see. A path resolves to the one source it ends with; a path that fits none or several is no test module.
+ */
+export function executedModules(sources: ReadonlyMap<string, string>): Map<string, string[]> {
+  const modules = [...sources.keys()];
+  const runs = new Map<string, string[]>();
+  for (const [file, text] of sources) {
+    const found = new Set<string>();
+    for (const [, path, extension] of text.replace(importSpecifier, '').matchAll(/([\w.-]+(?:\/[\w.-]+)*)\.(m?js)\b/g)) {
+      const tail = `${path!.replace(/^(?:\.{1,2}\/)*(?:dist\/)?/, '')}.${extension === 'js' ? 'ts' : 'mjs'}`;
+      const matches = modules.filter(module => module === tail || module.endsWith(`/${tail}`));
+      if (matches.length === 1 && matches[0] !== file) found.add(matches[0]!);
+    }
+    if (found.size) runs.set(file, [...found].sort());
+  }
+  return runs;
+}
+
+/** The import graph plus the test modules each test source runs as a process. */
+export function withExecutedModules(edges: ReadonlyMap<string, readonly string[]>, sources: ReadonlyMap<string, string>): Map<string, string[]> {
+  const result = new Map([...edges].map(([module, imports]) => [module, [...imports]]));
+  for (const [file, runs] of executedModules(sources)) result.set(file, [...new Set([...(result.get(file) ?? []), ...runs])].sort());
+  return result;
+}
+
+/**
+ * Scans a test and the local modules it imports or runs (not src/) for the entrypoints it runs. Import specifiers are loading, not
+ * running, and are left out (the graph already sees them); a compiled path (`.js`) is run, a source path (`.ts`) is read as data.
+ * `edges` is the import graph with the executed test modules (withExecutedModules).
+ */
+export function classifyComposition(test: string, sources: ReadonlyMap<string, string>, edges: ReadonlyMap<string, readonly string[]>): Composition {
+  const found: Composition = { entrypoints: [], unresolved: false, reads: [] };
+  for (const file of closure([test], edges, target => sources.has(target))) {
+    const text = (sources.get(file) ?? '').replace(importSpecifier, '');
+    for (const mention of text.matchAll(/src\/entrypoints(?:\/([\w/.-]*?)\.(js|ts)\b)?/g)) {
+      const module = `src/entrypoints/${mention[1]}.ts`;
+      if (mention[1] === undefined || !edges.has(module)) found.unresolved = true;
+      else (mention[2] === 'js' ? found.entrypoints : found.reads).push(module);
+    }
+  }
+  return { entrypoints: [...new Set(found.entrypoints)].sort(), unresolved: found.unresolved, reads: [...new Set(found.reads)].sort() };
+}
+
+/** The composition tests among `tests` the change selects, each with why it was selected or not. */
+function compositionDecisions(
+  tests: readonly string[],
+  files: readonly string[],
+  edges: ReadonlyMap<string, readonly string[]>,
+  sources: ReadonlyMap<string, string>,
+): { selected: string[]; decisions: CompositionDecision[] } {
+  const selected: string[] = [],
+    decisions: CompositionDecision[] = [];
+  for (const test of tests) {
+    const found = classifyComposition(test, sources, edges);
+    if (found.reads.some(file => files.includes(file))) selected.push(test);
+    if (!found.unresolved && !found.entrypoints.length) continue;
+    const triggers = found.unresolved
+      ? files.filter(file => file.startsWith('src/')).map(file => ({ entrypoint: 'unresolved', file }))
+      : found.entrypoints.flatMap(entrypoint =>
+          closure([entrypoint], edges)
+            .filter(file => files.includes(file))
+            .map(file => ({ entrypoint, file })),
+        );
+    const decision: CompositionDecision = { test, entrypoints: found.unresolved ? 'unresolved' : found.entrypoints };
+    const [trigger] = triggers;
+    if (trigger) {
+      decision.trigger = trigger;
+      selected.push(test);
+    }
+    decisions.push(decision);
+  }
+  return { selected, decisions };
+}
+
 const code = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const inGraphRoots = (file: string) => /^(src|test|scripts)\//.test(file);
 
@@ -207,6 +309,7 @@ export function planValidation(
   tests: readonly string[],
   integral: IntegralRecord | undefined,
   levelOf: (file: string) => Level = () => 'integration',
+  sources: ReadonlyMap<string, string> = new Map(),
 ): ValidationPlan {
   const allTests = [...tests].sort();
   const testsOf = (check: Check) => (check.level ? allTests.filter(file => levelOf(file) === check.level) : allTests);
@@ -224,11 +327,14 @@ export function planValidation(
     };
   const widened = wideningReason(change, policy, graph);
   const files = change.files ?? [];
-  let affected: string[] | undefined;
+  let affected: string[] | undefined, composition: CompositionDecision[] | undefined;
   if (widened === undefined) {
-    const set = new Set([...files, ...dependents(files, graph?.edges ?? new Map())]);
-    if ([...set].some(file => matchesAny(file, policy.runtimeDependents.on)))
-      for (const test of allTests) if (matchesAny(test, policy.runtimeDependents.tests)) set.add(test);
+    const edges = withExecutedModules(graph?.edges ?? new Map(), sources);
+    const set = new Set([...files, ...dependents(files, edges)]);
+    // The graph cannot see a test that runs an entrypoint as a process: it depends on the closure of that entrypoint.
+    const runtime = compositionDecisions(allTests, files, edges, sources);
+    for (const test of runtime.selected) set.add(test);
+    composition = runtime.decisions;
     affected = [...set].sort();
   }
   const deleted = change.deleted ?? [];
@@ -254,7 +360,7 @@ export function planValidation(
     if (check.scope === 'changed') return { check, decision: 'run', scope: 'changed', files: files.filter(file => !deleted.includes(file)).sort() };
     return { check, decision: 'run', scope: 'whole', files: [] };
   });
-  return { mode, policyVersion: policy.policyVersion, widened, affected, entries };
+  return { mode, policyVersion: policy.policyVersion, widened, affected, entries, ...(composition ? { composition } : {}) };
 }
 
 /** The quality gate a finding of `rule` reported by `check` belongs to. */
