@@ -1,4 +1,4 @@
-import type { ControlInput, ControlReceipt, ExecutionPorts, ListView, ShowView, WorkView } from '../../src/control/index.js';
+import type { ControlInput, ControlReceipt, ExecutionPorts, ListView, PollingClock, ShowView, WorkView } from '../../src/control/index.js';
 import { prepareAuthority } from './delivery17-qualification.js';
 import { copyRecords, localDoubles } from './retention30-qualification.js';
 
@@ -242,6 +242,8 @@ export async function forgetOwnerRun(input: {
   requestPrefix: string;
   deadlineMs?: number;
   repositoryName?: string;
+  /** A test drives the owner loop: its polling clock, and how a condition is awaited (by default real 1 s polling bounded by the deadline). */
+  polling?: { clock: PollingClock; wait: (stage: string, done: () => Promise<boolean>) => Promise<void> };
 }): Promise<RunResult> {
   const { openControl } = await import('../../src/control/index.js');
   const { detailPorts } = await import('../../src/entrypoints/controller/composition.js');
@@ -269,13 +271,14 @@ export async function forgetOwnerRun(input: {
       sources: [{ tracker: 'github', repository: repository.repository, discover: true }],
       dependencyRepositories: [],
     },
-    polling: { intervalSeconds: 1 },
+    polling: { intervalSeconds: 1, ...(input.polling ? { clock: input.polling.clock } : {}) },
     execution: ports,
   });
   const stop = new AbortController();
   const running = control.run(stop.signal);
   const deadline = Date.now() + (input.deadlineMs ?? phaseDeadlineMs);
-  const wait = async (done: () => Promise<boolean>) => {
+  const wait = async (stage: string, done: () => Promise<boolean>) => {
+    if (input.polling) return input.polling.wait(stage, done);
     while (Date.now() < deadline && !(await done())) await new Promise(resolve => setTimeout(resolve, 250));
   };
   const show = async () => (await control.inspect({ kind: 'show', work_id: input.workId })) as ShowView;
@@ -287,7 +290,7 @@ export async function forgetOwnerRun(input: {
     const status = await control.inspect({ kind: 'status' });
     return 'retention' in status ? (status.retention?.sweeps ?? 0) : 0;
   };
-  await wait(async () => (await sweeps()) >= 1);
+  await wait('boot sweep', async () => (await sweeps()) >= 1);
   const result: Omit<RunResult, 'calls' | 'recordsForget' | 'environmentPort' | 'deadlineReached'> = { before: (await show()).kind };
   if (input.steps.includes('forget') || input.steps.includes('cleanup-environment-then-forget')) {
     let receipt = await accept({ request_id: `${input.requestPrefix}-plan-1`, operation: 'forget-plan', work_id: input.workId });
@@ -303,7 +306,7 @@ export async function forgetOwnerRun(input: {
           work_id: input.workId,
           plan_id: cleanupId,
         });
-      await wait(async () => {
+      await wait('explicit environment cleanup consumed', async () => {
         const view = await show();
         return view.kind === 'work' && view.work.cleanup?.explicit?.consumed === true;
       });
@@ -318,7 +321,7 @@ export async function forgetOwnerRun(input: {
         work_id: input.workId,
         plan_id: planned.planId,
       });
-      await wait(async () => {
+      await wait('forget settled', async () => {
         const view = await show();
         return (
           view.kind === 'work-forgotten' ||
@@ -337,7 +340,7 @@ export async function forgetOwnerRun(input: {
   }
   // A polling round AFTER the steps lists the same Ticket (label present): it must answer `existing`, never admit it again.
   const cycles = (await list()).polling.cycles;
-  await wait(async () => (await list()).polling.cycles >= cycles + 2);
+  await wait('two polling rounds after the steps', async () => (await list()).polling.cycles >= cycles + 2);
   const after = await list();
   result.candidate = after.polling.repositories.flatMap(repo => repo.candidates ?? []).find(item => item.ticket.number === input.ticket.number) ?? null;
   result.shown = await show();

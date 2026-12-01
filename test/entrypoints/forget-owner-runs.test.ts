@@ -6,14 +6,28 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRecords, inspectWorkRecords, preserveEvidence } from '../../src/records/index.js';
 import { cancelWithSuccessor, markCleaned, markDelivered, seedPublishedWork, store } from '../control/delivery-fixture.js';
-import { ticket } from '../control/doubles.js';
+import { manualClock, ticket } from '../control/doubles.js';
+import { untilHolds } from '../runner/budget.js';
 import { copyRecords } from './retention30-qualification.js';
 import { environmentPort, forgetOwnerRun, verdict, type CaseObservation } from './forget31-qualification.js';
 
-// Ticket 31 recipe core on TEMPORARY fixtures (never the real root): a delivered Work (cleanup complete) and a cancelled cycle with an open
+// The forget recipe core on TEMPORARY fixtures (never the real root): a delivered Work (cleanup complete) and a cancelled cycle with an open
 // successor, their Records copied privately, real owner runs through the public `openControl` (CLI accept/inspect path) with the production
 // detail ports, local doubles for every remote port, and the verdict (met; a no-op is not met). Proves the recipe can work offline.
+// The owner loop runs on a controlled polling clock: a polling round starts only when a waited condition does not hold yet and the
+// poller sleeps, so no wait depends on real time; the bound is the runner's budget.
 const label = { id: 55, name: 'ready-for-agent' };
+
+function drivenPolling() {
+  const time = manualClock();
+  const wait = (stage: string, done: () => Promise<boolean>) =>
+    untilHolds(stage, async () => {
+      if (await done()) return true;
+      if (time.isSleeping()) time.advance();
+      return false;
+    });
+  return { clock: time.clock, wait };
+}
 
 async function source(dir: string, name: string, number: number, kind: 'delivered' | 'cancelled') {
   const path = join(dir, `${name}-source`);
@@ -49,7 +63,6 @@ async function source(dir: string, name: string, number: number, kind: 'delivere
     label,
     now: Date.now(),
     repositoryName: 'acme/project',
-    deadlineMs: 20000,
     before: await inspectWorkRecords(recordsRoot, work_id),
   };
 }
@@ -60,9 +73,9 @@ test('recipe core: delivered and cancelled Works forgotten on copies through the
   const d = await source(dir, 'delivered', 3, 'delivered');
   const c = await source(dir, 'cancelled', 18, 'cancelled');
   assert.ok(d.before.present && d.before.files >= 8 && c.before.present);
-  const runDA = await forgetOwnerRun({ ...d, steps: ['forget'], requestPrefix: 't-d-a' });
+  const runDA = await forgetOwnerRun({ ...d, steps: ['forget'], requestPrefix: 't-d-a', polling: drivenPolling() });
   assert.equal((runDA.shown as { kind: string }).kind, 'work-forgotten', JSON.stringify(runDA).slice(0, 2000));
-  const runCA = await forgetOwnerRun({ ...c, steps: ['cleanup-environment-then-forget'], requestPrefix: 't-c-a' });
+  const runCA = await forgetOwnerRun({ ...c, steps: ['cleanup-environment-then-forget'], requestPrefix: 't-c-a', polling: drivenPolling() });
   assert.equal((runCA.shown as { kind: string }).kind, 'work-forgotten', JSON.stringify(runCA).slice(0, 3000));
   assert.deepEqual(
     runCA.environmentPort.map(item => item.split(':')[0]),
@@ -76,8 +89,8 @@ test('recipe core: delivered and cancelled Works forgotten on copies through the
   assert.equal((await guarded.remove({ environment: 'env-x' })).status, 'failure');
   assert.equal((await guarded.preserve({ environment: 'env-x' })).status, 'failed');
   assert.equal((await guarded.remove({ environment: 'env-y' })).status, 'success');
-  const runDB = await forgetOwnerRun({ ...d, steps: ['new'], requestPrefix: 't-d-b' });
-  const runCB = await forgetOwnerRun({ ...c, steps: [], requestPrefix: 't-c-b' });
+  const runDB = await forgetOwnerRun({ ...d, steps: ['new'], requestPrefix: 't-d-b', polling: drivenPolling() });
+  const runCB = await forgetOwnerRun({ ...c, steps: [], requestPrefix: 't-c-b', polling: drivenPolling() });
   const observed = async (input: typeof d, runA: typeof runDA, runB: typeof runDA): Promise<CaseObservation> => {
     const after = await inspectWorkRecords(input.recordsRoot, input.workId);
     const tree = (value: typeof after) => ({ present: value.present, leftover: value.leftover, files: value.files, completeness: value.completeness });
