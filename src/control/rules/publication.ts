@@ -356,19 +356,25 @@ export function liveBasisRecoverable(
   publication: Pick<PublicationView, 'state' | 'reasons' | 'verified' | 'branch' | 'discoveries' | 'attempts' | 'reconciliation'>,
   preservation: { branch: string; heads: readonly string[] } | null | undefined,
 ): boolean {
-  return (
-    publication.state === 'blocked' &&
-    publication.reasons.includes(unpublishedBeforeStop) &&
-    undecidedRead(publication.reasons) &&
-    !publicationAttempted({ publication: publication as PublicationView }) &&
-    verifiedHeadOnOrigin(publication, preservation)
-  );
+  return liveBlockUndecided(publication) && verifiedHeadOnOrigin(publication, preservation);
 }
+/** A live-basis block only because the read in the boot decided nothing, whose verified head was never attempted. */
+const liveBlockUndecided = (publication: Pick<PublicationView, 'state' | 'reasons' | 'verified' | 'attempts' | 'reconciliation'>) =>
+  publication.state === 'blocked' &&
+  publication.reasons.includes(unpublishedBeforeStop) &&
+  undecidedRead(publication.reasons) &&
+  !publicationAttempted({ publication: publication as PublicationView });
+/**
+ * #124: such a block whose latest discovery never saw the own branch (the read itself failed, e.g. rate limited): nothing is known about the
+ * commit, so `origin` is read again after cessation. A read that saw the branch settles it: lifted at the verified head, a dead end elsewhere.
+ */
+export const liveBlockUnread = (publication: Pick<PublicationView, 'state' | 'reasons' | 'verified' | 'discoveries' | 'attempts' | 'reconciliation'>) =>
+  liveBlockUndecided(publication) && publication.discoveries.at(-1)?.branch.state === 'unknown';
 /** A6: the next step of a live-basis block Control could not avoid, by what is known (an incomplete read never proves the commit is gone). */
 export const unpublishedBeforeStopStep = (head: string, reasons: readonly string[]) =>
   `The verified commit ${head} was not published before its boot ended (${reasons.join(', ')}) and Control has not confirmed it on the Work branch on origin; ` +
-  'the sandbox keeps no disk, so the commit survives only if it was pushed there. If a preservation gate confirms it, the block lifts by itself and the ordinary discovery ' +
-  'publishes it; otherwise the operator decides explicitly (a new Execution reproduces the work from the Ticket).';
+  'the sandbox keeps no disk, so the commit survives only if it was pushed there. If a preservation gate or a later read of origin confirms it, the block lifts by itself ' +
+  'and the ordinary discovery publishes it; otherwise the operator decides explicitly (a new Execution reproduces the work from the Ticket).';
 /**
  * Ticket 61: whether an operator may ask for a re-evaluation of the blocked publication: blocked ONLY by re-evaluable reasons, after an
  * attempt of the verified head, with the request's refs snapshot (the window the rule is re-applied to). A6 (`liveBasis`): or a recoverable
@@ -846,11 +852,7 @@ export function publicationStep(work: WorkFacts): PublicationStep {
   const last = [work.execution, ...[...(work.previousExecutions ?? [])].reverse()].find(item => item?.end) ?? null;
   if (!last?.end || last.end.cessation !== 'confirmed') return { kind: 'none' };
   const publication = work.publication ?? null;
-  // Ticket 61: a block is settled, except for ONE discovery an operator explicitly asked for (re-evaluation of the same window).
-  if (publication?.state === 'blocked')
-    return publication.reevaluation?.state === 'pending' && publicationAttempted(work)
-      ? { kind: 'discover', trigger: 'after-publication', attempted: true }
-      : { kind: 'none' };
+  if (publication?.state === 'blocked') return blockedStep(work, publication);
   if (publication?.state === 'diverged') {
     const divergence = publication.divergences?.at(-1);
     return divergence && divergence.state === 'awaiting-answer'
@@ -866,6 +868,14 @@ export function publicationStep(work: WorkFacts): PublicationStep {
     return { kind: 'discover', trigger: attempted ? 'after-publication' : 'verified', attempted };
   }
   return { kind: 'none' };
+}
+
+/** Ticket 61: a block is settled, except for ONE discovery an operator explicitly asked for, and (#124) a live-basis block never read. */
+function blockedStep(work: WorkFacts, publication: PublicationView): PublicationStep {
+  if (liveBlockUnread(publication)) return { kind: 'discover', trigger: 'verified', attempted: false };
+  return publication.reevaluation?.state === 'pending' && publicationAttempted(work)
+    ? { kind: 'discover', trigger: 'after-publication', attempted: true }
+    : { kind: 'none' };
 }
 
 /** The Execution a publication activation resumes from: the verified basis itself (completed), or an earlier publication activation of
