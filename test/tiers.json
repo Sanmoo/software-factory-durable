@@ -103,7 +103,7 @@
     },
     "test/entrypoints/triage-intervention-cli.test.ts": {
       "slow": true,
-      "reason": "Ten Triage worlds (real Control, SQLite and Triager sessions under the scripted provider), each driven through 3 to 15 spawns of the real CLI over the controller socket. 14 s for the file alone (2026-11-25)."
+      "reason": "Eight Triage worlds (real Control, SQLite and Triager sessions under the scripted provider), each driven through 3 to 15 spawns of the real CLI over the controller socket; the decisions of `triage complete` are unit rules. 50 s for the file alone under a load average of 15 (2026-12-01)."
     },
     "test/entrypoints/triage-cli.test.ts": {
       "slow": true,
