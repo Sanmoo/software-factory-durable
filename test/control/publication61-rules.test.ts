@@ -372,6 +372,7 @@ test('A6: a live basis whose verified commit Control knows to be on the own bran
   assert.deepEqual(step124(live()), { kind: 'none' }, 'the branch was read: the commit is not there');
   assert.deepEqual(step124(live({ ...unread, reasons: [unpublishedBeforeStop, 'PROMPT_TOO_LARGE'] })), { kind: 'none' });
   assert.deepEqual(step124(live({ ...unread, ...attempted(a) })), { kind: 'none' });
+  assert.deepEqual(step124(live({ discoveries: [] })), { kind: 'none' }, 'a block with no recorded read is not re-read by itself');
   // The block that remains says what is known: an incomplete read never proves that the commit is gone.
   const step = unpublishedBeforeStopStep(a.head, ['REFS_UNKNOWN:GITHUB_QUERY_FAILED']);
   assert.equal(
