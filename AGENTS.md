@@ -43,6 +43,8 @@ Toda mudança entra em `main` somente por pull request, com review e merge human
 ([ADR 0003](docs/adr/0003-integration-by-pull-request.md)). Isso substitui, neste repositório, o fluxo
 global de conclusão que integra por fast-forward.
 
+- Por padrão, cada novo trabalho de desenvolvimento é feito numa worktree nova em `.worktrees/`, com `node_modules` próprio; o
+  checkout principal não é alterado.
 - Trabalhar numa branch própria, nunca em `main`. Com `npm run test:ci` verde, fazer push da branch e
   abrir o PR sem pedir confirmação. O corpo do PR traz a síntese, o resultado de `npm run test:ci` e
   `Closes #n`.
