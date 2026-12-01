@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { resolve } from 'node:path';
 import { guardFixtureNetwork } from '../adapter-fixture-network-guard.js';
+import { oauthDeadlineMs } from './oauth-deadline.js';
 const root = resolve(process.env.TMPDIR!, '../../../..');
 guardFixtureNetwork(root, true);
 for (const name of ['readFileSync', 'writeFileSync', 'lstatSync', 'statSync', 'existsSync', 'realpathSync'] as const) {
@@ -18,6 +19,17 @@ for (const name of ['readFileSync', 'writeFileSync', 'lstatSync', 'statSync', 'e
 const { syncBuiltinESMExports } = await import('node:module');
 syncBuiltinESMExports();
 const mode = JSON.parse(fs.readFileSync(root + '/oauth-mode', 'utf8')) as string;
+// The `deadline` mode's clock: the worker's timers of the explicit Host deadline elapse once the provider request is held, not in real time.
+const deadlines: AbortController[] = [];
+if (mode === 'deadline') {
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  AbortSignal.timeout = (ms: number) => {
+    if (ms !== oauthDeadlineMs) return timeout(ms);
+    const deadline = new AbortController();
+    deadlines.push(deadline);
+    return deadline.signal;
+  };
+}
 const counts: { auth: number; http: number; model: number; token: number; thirdRequestDenied?: boolean } = { auth: 0, http: 0, model: 0, token: 0 };
 const save = () => fs.writeFileSync(root + '/oauth-counts', JSON.stringify(counts), { mode: 0o600 });
 save();
@@ -100,6 +112,7 @@ globalThis.fetch = async (input, init) => {
   }
   if (mode === 'http429' || mode === 'http500')
     return new Response(JSON.stringify({ error: { message: 'unknown-http-secret-body', type: 'synthetic' } }), { status: mode === 'http429' ? 429 : 500 });
+  if (mode === 'deadline') assert.ok(deadlines.length > 0, 'the Host deadline reached the worker');
   if (mode === 'deadline' || mode === 'abort')
     return new Promise<Response>((_resolve, reject) => {
       const timer = setInterval(() => {}, 100);
@@ -111,6 +124,7 @@ globalThis.fetch = async (input, init) => {
         },
         { once: true },
       );
+      if (mode === 'deadline') for (const deadline of deadlines) deadline.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
     });
   const item = {
     id: 'fc_synthetic',

@@ -13,9 +13,10 @@ import { githubWorld } from './github-world-fixture.js';
 const policy = "default-src 'none'; style-src 'self'";
 const password = 'correct-horse-battery-staple';
 
-function web(root: string, args: string[] = []) {
+function web(root: string, args: string[] = [], options: { refreshClock?: boolean } = {}) {
+  const clock = options.refreshClock ? { NODE_OPTIONS: `--import=${resolve('dist/test/entrypoints/dashboard-refresh-clock.js')}` } : {};
   const child = spawn(process.execPath, [resolve('dist/src/entrypoints/cli.js'), 'web', '--root', root, ...args], {
-    env: { PATH: `${root}:${process.env.PATH ?? ''}`, HOME: '/forbidden-personal-profile' },
+    env: { PATH: `${root}:${process.env.PATH ?? ''}`, HOME: '/forbidden-personal-profile', ...clock },
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: true,
   });
@@ -257,13 +258,15 @@ test('factory web exits on a replaced launcher with no page open, within one ref
   const root = await installation(t, 'dashboard: {listen: {port: 0}}\n');
   const launcher = join(root, 'factory');
   await writeFile(launcher, '#!/bin/sh\n# current release\n', { mode: 0o755 });
-  const run = web(root);
+  const run = web(root, [], { refreshClock: true });
   t.after(async () => {
     run.child.kill('SIGTERM');
     await run.exit;
   });
   await run.address();
   await writeFile(launcher, '#!/bin/sh\n# next release\n');
+  // One refresh period passes on the Painel's clock (dashboard-refresh-clock), with no page load.
+  process.kill(-run.child.pid!, 'SIGUSR2');
   assert.equal((await run.exit).code, 75, run.stderr());
   assert.deepEqual(run.lines().at(-1), { code: 'RELEASE_REPLACED', message: 'release trocada; inicie de novo' });
 });

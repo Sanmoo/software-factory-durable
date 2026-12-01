@@ -2,9 +2,7 @@ import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createWorkers } from '../../src/workers/index.js';
-
-/** Worker startup up to its first provider request is ~1-3 s under an 8-way loaded ci lane; 30 s was idle waiting. */
-export const oauthDeadlineMs = 8_000;
+import { oauthDeadlineMs } from '../sandbox/fixtures/oauth-deadline.js';
 
 /** `invocationId` differs per activation when several modes share one boot (ticket 37); the mode is the one the adapter selected. */
 export async function normalOAuth(root: string, identity: { workId: string; environmentRef: string; bootRef: string }, invocationId = 'oauth-review') {
@@ -40,9 +38,8 @@ export async function normalOAuth(root: string, identity: { workId: string; envi
       /WORKER_LAUNCH_INVALID/,
     );
   }
-  // Ticket 19: no implicit clock cut. The Host deadline is an explicit policy; only the `deadline` mode sets one. Ticket 37: what it
-  // proves is that the explicit value cuts a held provider request, not its length; it only has to outlast the worker's startup up
-  // to that first request (the preload holds it until the abort).
+  // Ticket 19: no implicit clock cut. The Host deadline is an explicit policy; only the `deadline` mode sets one. What it proves is
+  // that the explicit value cuts a held provider request, not its length: the preload elapses that deadline once the request is held.
   // Ticket 37: `held-ack` proves the fail-closed path of an ACK the owner never sends; the Host policy shortens the 5000 ms wait
   // (whose default is proven in secret-ipc.test.ts) instead of really waiting it.
   const handle = await workers.activate({
