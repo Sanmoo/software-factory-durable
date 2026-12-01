@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { parsePolicy } from '../../scripts/test-runner/selection.ts';
 
 const text = readFileSync('scripts/test-runner/policy.json', 'utf8');
@@ -53,4 +53,14 @@ test("every periodic check's recorded cadence is the schedule the versioned time
     'integral validation covers the integrated line (origin/main)',
   );
   assert.match(readFileSync('scripts/test-runner/nightly', 'utf8'), /^scripts\/test-runner\/run full /m, 'the timer calls integral validation');
+});
+
+test('a declared family names, by list, test files and roots that exist: renaming one fails here, not silently', () => {
+  const families = policy.checks.filter(check => check.familyRoots);
+  assert.deepEqual(
+    families.map(check => check.id),
+    ['release-family'],
+  );
+  for (const check of families)
+    for (const file of [...check.appliesTo, ...check.familyRoots!]) assert.ok(!file.includes('*') && existsSync(file), `${check.id}: ${file}`);
 });

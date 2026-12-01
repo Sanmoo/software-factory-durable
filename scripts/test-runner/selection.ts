@@ -22,6 +22,12 @@ export interface Check {
   coveredBy?: string;
   /** An affected-tests check bound to one test level (test/levels.json). */
   level?: Level;
+  /**
+   * A periodic check over a family of test files, its appliesTo (declared, never inferred). Validation by change runs the family only
+   * when the change touches the import closure of these roots or of the family's own test modules; integral validation records the
+   * family's outcome in the integral pass under this check.
+   */
+  familyRoots?: string[];
 }
 /** The test level of a file: unit when test/levels.json declares it, integration otherwise. */
 export type Level = 'unit' | 'integration';
@@ -93,6 +99,7 @@ const checkKeys = new Set([
   'gateByRule',
   'coveredBy',
   'level',
+  'familyRoots',
   '$comment',
 ]);
 
@@ -124,6 +131,8 @@ export function parsePolicy(value: unknown, text: string): Policy {
       if (typeof raw.costSeconds !== 'number' || raw.costSeconds < 0) at('needs costSeconds');
       if (raw.cadence === 'periodic' && [raw.cron, raw.protectionBetweenRuns, raw.residualRisk].some(item => typeof item !== 'string' || !item))
         at('a periodic check needs cron, protectionBetweenRuns and residualRisk');
+      if ('familyRoots' in raw && (raw.cadence !== 'periodic' || !strings(raw.familyRoots) || !(raw.familyRoots as string[]).length))
+        at('familyRoots belong to a periodic check and name its roots');
       if ('level' in raw && raw.level !== 'unit' && raw.level !== 'integration') at('level must be unit or integration');
       if ('gateByRule' in raw && (!isRecord(raw.gateByRule) || !Object.values(raw.gateByRule).every(item => typeof item === 'string')))
         at('gateByRule maps rule prefixes to gates');
@@ -327,21 +336,30 @@ export function planValidation(
     };
   const widened = wideningReason(change, policy, graph);
   const files = change.files ?? [];
-  let affected: string[] | undefined, composition: CompositionDecision[] | undefined;
+  let affected: string[] | undefined, reached: string[] | undefined, composition: CompositionDecision[] | undefined;
   if (widened === undefined) {
     const edges = withExecutedModules(graph?.edges ?? new Map(), sources);
     const set = new Set([...files, ...dependents(files, edges)]);
     // The graph cannot see a test that runs an entrypoint as a process: it depends on the closure of that entrypoint.
     const runtime = compositionDecisions(allTests, files, edges, sources);
     for (const test of runtime.selected) set.add(test);
-    composition = runtime.decisions;
-    affected = [...set].sort();
+    // A family runs whole when the change touches its roots' closure or its own test modules, and is left to its periodic check otherwise.
+    const deferred = new Set<string>();
+    for (const check of policy.checks) {
+      if (!check.familyRoots) continue;
+      const family = allTests.filter(test => matchesAny(test, check.appliesTo));
+      const triggers = [...closure(check.familyRoots, edges), ...closure(family, edges, file => !file.startsWith('src/'))];
+      for (const test of family) (triggers.some(file => files.includes(file)) ? set : deferred).add(test);
+    }
+    reached = [...set].sort();
+    composition = runtime.decisions.filter(decision => !deferred.has(decision.test));
+    affected = reached.filter(file => !deferred.has(file));
   }
   const deleted = change.deleted ?? [];
   const entries = policy.checks.map((check): Entry => {
     if (check.cadence === 'periodic') {
       const last = lastIntegral(check, integral);
-      const inScope = affected === undefined || affected.some(file => matchesAny(file, check.appliesTo));
+      const inScope = reached === undefined || reached.some(file => matchesAny(file, check.appliesTo));
       return { check, decision: 'periodic', last, blocking: last.outcome === 'failed' && inScope };
     }
     if (affected === undefined)
