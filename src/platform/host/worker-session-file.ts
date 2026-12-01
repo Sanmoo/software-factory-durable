@@ -3,6 +3,7 @@ import { constants, type Stats } from 'node:fs';
 import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { z } from 'zod';
+import { fileName, sessionFileLimits, sessionRefSchema, type HostSessionRef } from './worker-session-ref.js';
 
 /**
  * Ticket 11 (spec §5.5/§6.1): confined Host access to a Builder session preserved by its boot owner (Pi SessionManager JSONL v3) under the
@@ -11,38 +12,7 @@ import { z } from 'zod';
  * be a regular single-link file of this uid, not group/world-writable (the SDK writes it with the process umask; the private directories keep
  * it unreadable to others), within the size bound, whose first line is the session header. Nothing is repaired or followed.
  */
-export const sessionFileLimits = Object.freeze({ maxBytes: 64 * 1024 * 1024 });
-const segment = /^[A-Za-z0-9_-]{1,128}$/;
-const fileName = /^[A-Za-z0-9._-]{1,200}\.jsonl$/;
-export const sessionRefSchema = z.strictObject({
-  ref: z
-    .string()
-    .max(1024)
-    .refine(value => {
-      const parts = value.split('/');
-      return (
-        parts.length === 6 &&
-        parts[0] === 'r' &&
-        segment.test(parts[1]!) &&
-        /^w-[A-Za-z0-9]{1,64}$/.test(parts[2]!) &&
-        parts[3] === 'profile' &&
-        parts[4] === 'sessions' &&
-        fileName.test(parts[5]!)
-      );
-    }),
-  sessionId: z.string().regex(/^[A-Za-z0-9-]{1,128}$/),
-  sha256: z.string().regex(/^[0-9a-f]{64}$/),
-  bytes: z.number().int().positive().max(sessionFileLimits.maxBytes),
-  format: z.literal('pi-session-jsonl-v3'),
-  profile: z.strictObject({
-    sdkProfile: z.string().min(1).max(128),
-    providerId: z.string().min(1).max(128),
-    modelId: z.string().min(1).max(128),
-    skillPack: z.string().max(64).nullable(),
-    tools: z.array(z.string().regex(/^[a-z_]{1,32}$/)).max(16),
-  }),
-});
-export type HostSessionRef = z.infer<typeof sessionRefSchema>;
+export { sessionFileLimits, sessionRefSchema, type HostSessionRef } from './worker-session-ref.js';
 
 async function privateDirectory(path: string) {
   const info = await lstat(path);

@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { workerLaunchSchema } from '../../../src/platform/host/worker-bootstrap.js';
+
+const context = {
+  workId: 'work',
+  executionId: 'execution',
+  invocationId: 'invocation',
+  role: 'standards',
+  environmentRef: 'env',
+  bootRef: 'boot',
+  phaseId: 'review',
+};
+const oauth = {
+  id: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3',
+  systemPrompt: 'Read only the synthetic source.',
+  auth: 'factory-oauth',
+  providerId: 'openai',
+  modelId: 'gpt-6-luna',
+  api: 'openai-responses',
+};
+const legacy = {
+  id: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3',
+  systemPrompt: 'Private Edit fixture.',
+  providerId: 'offline-fixture',
+  modelId: 'reader',
+  apiKey: 'synthetic-key',
+  provider: {
+    api: 'openai-completions',
+    baseUrl: 'https://offline.invalid',
+    models: [
+      {
+        id: 'reader',
+        name: 'Reader',
+        reasoning: false,
+        input: ['text'],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: 100000,
+        maxTokens: 1000,
+      },
+    ],
+  },
+};
+const launch = (profile: object, extra: object = {}) => workerLaunchSchema.safeParse({ context, knownSecrets: [], prompt: 'Read.', profile, ...extra }).success;
+
+test('an OAuth launch takes the fixed provider, model and API, and no credential, endpoint, environment or fallback of its own', () => {
+  assert.equal(launch(oauth), true);
+  for (const override of [
+    { modelId: 'other' },
+    { providerId: 'other' },
+    { api: 'openai-completions' },
+    { apiKey: 'forbidden' },
+    { provider: {} },
+    { baseUrl: 'https://invalid.example' },
+    { authFile: '/forbidden' },
+    { env: {} },
+    { fallback: true },
+  ])
+    assert.equal(launch({ ...oauth, ...override }), false, JSON.stringify(override));
+});
+
+test('the edit source bound is a whole number of bytes from 0 to 8192, or absent', () => {
+  const builder = { context: { ...context, role: 'builder' } };
+  for (const value of [0, 1, 8192]) assert.equal(launch(legacy, { ...builder, editSourceMaxBytes: value }), true, String(value));
+  assert.equal(launch(legacy, builder), true);
+  assert.equal(launch(legacy, { editSourceMaxBytes: 8192 }), true, 'a reviewer launch may carry a bound; its session is not offered Edit');
+  for (const value of [-1, 8193, 0.5, NaN, Infinity, '8192', null])
+    assert.equal(launch(legacy, { ...builder, editSourceMaxBytes: value }), false, String(value));
+});

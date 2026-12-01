@@ -6,6 +6,7 @@ import { createRecords } from '../records/index.js';
 import type { ReadResult, ToolContext, ToolProjection } from '../sandbox/index.js';
 import { startWorker } from './worker-start.js';
 import { createQuestionSender, createSecretPublisher, deliverSchema, workerBootstrapSchema } from '../platform/host/index.js';
+import { containsSecret } from './secret-scan.js';
 import type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
 
 /** The fixed entrypoint's own IPC (no new channel): the suspended Builder's handoff notice out, the Host directive in. */
@@ -178,12 +179,7 @@ export async function run(input: unknown, parentSignal: AbortSignal, ipc?: Worke
   const publicProfile = 'apiKey' in bootstrap.profile ? (({ apiKey: _key, ...rest }) => rest)(bootstrap.profile) : bootstrap.profile;
   // Traverse only this schema-bounded public tree, before any JSON escaping.
   // Reject rather than rewrite the prompt or profile passed to the native SDK.
-  const containsSecret = (value: unknown): boolean => {
-    if (typeof value === 'string') return secrets.some(secret => value.includes(secret));
-    if (value !== null && typeof value === 'object') return Object.values(value).some(containsSecret);
-    return false;
-  };
-  if (containsSecret({ prompt: bootstrap.prompt, profile: publicProfile })) {
+  if (containsSecret({ prompt: bootstrap.prompt, profile: publicProfile }, secrets)) {
     throw new Error('WORKER_BOOTSTRAP_INVALID');
   }
   const invocation = {
@@ -263,13 +259,11 @@ export async function run(input: unknown, parentSignal: AbortSignal, ipc?: Worke
           profile: bootstrap.profile,
           records,
           sandbox: tools.sandbox,
-          ...(questions
-            ? { questions: { send: question => questions.ask(question), containsSecret: text => secrets.some(secret => text.includes(secret)) } }
-            : {}),
+          ...(questions ? { questions: { send: question => questions.ask(question), containsSecret: text => containsSecret(text, secrets) } } : {}),
           oauth: {
             factoryRoot: bootstrap.recordsRoot,
             acknowledgeSecrets: secretPublisher.acknowledgeSecrets,
-            publicInputIsSafe: () => !containsSecret({ prompt: bootstrap.prompt, profile: publicProfile }),
+            publicInputIsSafe: () => !containsSecret({ prompt: bootstrap.prompt, profile: publicProfile }, secrets),
             registerSecret(value) {
               records.registerSecret(value);
               if (!secrets.includes(value)) secrets.push(value);

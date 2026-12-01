@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import { lstat, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { openFactoryOAuth } from './factory-oauth.js';
-import { budgetFor, oauthContextWindow, qualifyOAuth, type QualificationLimit } from './oauth-qualification.js';
+import { budgetFor, oauthContextWindow, promptWithinLimits, qualifyOAuth, type QualificationLimit } from './oauth-qualification.js';
+import { editOffered } from './session-ref.js';
 import {
   createAgentSession,
   createExtensionRuntime,
@@ -147,7 +148,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
   // repository's optional timeout enforced by the controller. `limits` still bounds requests/tools/bytes (request timeout included).
   const deadline = invocation.deadlineMs === undefined ? [] : [AbortSignal.timeout(invocation.deadlineMs)];
   const signal = oauth ? AbortSignal.any([invocation.signal, qualificationAbort.signal, ...deadline]) : invocation.signal;
-  if (oauth && (!options.oauth || Buffer.byteLength(invocation.prompt) > limits.promptBytes)) throw new Error('WORKER_QUALIFICATION_CLOSED');
+  if (oauth && (!options.oauth || !promptWithinLimits(invocation.prompt, limits))) throw new Error('WORKER_QUALIFICATION_CLOSED');
   // Explicit Factory resources only: the verified pack (guest-readable copies under /artifacts) or nothing; never a personal profile.
   // One pack serves every role: the session is offered only the skills and prompts its manifest gives this role.
   const selected = invocation.skillPack !== undefined ? skillPacks[invocation.skillPack] : undefined;
@@ -281,7 +282,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
       const observer = createReadObserver();
       // Ticket 13: the Host ledger of the Builder's own tool calls and real Bash results (the only source of gate evidence).
       const ledger = invocation.handoff?.rounds ? createToolLedger() : undefined;
-      const editEnabled = invocation.context.role === 'builder' && invocation.editSourceMaxBytes !== undefined;
+      const editEnabled = editOffered(invocation.context.role, invocation.editSourceMaxBytes);
       const customTools: ToolDefinition[] =
         invocation.context.role === 'builder'
           ? [

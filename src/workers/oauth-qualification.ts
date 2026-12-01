@@ -92,6 +92,8 @@ export type QualificationLimits = {
   readonly providerBytes: number;
   readonly deadlineMs: number;
 };
+/** An OAuth session's first prompt fits the prompt bound of its limits (UTF-8 bytes); above it the worker closes before auth. */
+export const promptWithinLimits = (prompt: string, limits: QualificationLimits) => Buffer.byteLength(prompt) <= limits.promptBytes;
 /** Budgets of the roles added after the Builder and the Reviewers, by `role:budget`. */
 const roleBudgets: Readonly<Record<string, QualificationLimits>> = { 'triager:triager-v1': triagerBudget };
 const laterRoleBudget = (role: string, modelBudget: string | undefined) => roleBudgets[`${role}:${modelBudget}`] ?? oauthQualification;

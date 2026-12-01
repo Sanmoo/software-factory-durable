@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { builderBudgetMaximumFactor, builderBudgetV1, factorySkillPackIds, workerThinkingLevels } from '../../contracts/index.js';
-import { sessionRefSchema } from './worker-session-file.js';
+import { sessionRefSchema } from './worker-session-ref.js';
 
 const identifier = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/);
 const text = z.string().min(1).max(4096);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ModelRuntime } from '#factory-pi';
-import { builderBudget, qualifyOAuth, reviewerBudget, triagerBudget } from '../../src/workers/oauth-qualification.js';
+import { builderBudget, oauthQualification, promptWithinLimits, qualifyOAuth, reviewerBudget, triagerBudget } from '../../src/workers/oauth-qualification.js';
 import { composeOpinion } from '../../src/workers/review.js';
 
 // Ticket 57 (pilot 2, #126): the Spec reviewer sessions ended `aborted`/WORKER_QUALIFICATION_CLOSED at their 49th model request (the Host's
@@ -226,4 +226,38 @@ test('a context-window refusal reaches the Pi so it compacts and retries; the se
   assert.deepEqual([gate.failed(), gate.limit(), gate.providerFailed()], [false, null, false], 'recovered by the Pi');
   open(r).push({ type: 'error', reason: 'error', error: refused });
   assert.deepEqual([gate.failed(), gate.limit(), gate.providerFailed()], [true, 'context', false], 'the session ended on it');
+});
+
+test('tool arguments above toolBytes close the session naming that limit, before the tool runs', async () => {
+  const gate = qualifyOAuth(
+    runtime().value,
+    new AbortController().signal,
+    () => true,
+    () => {},
+    oauthQualification,
+  );
+  let ran = 0;
+  const tool = gate.tool({
+    name: 'read',
+    execute: async () => {
+      ran++;
+      return { content: [], details: undefined };
+    },
+  } as never);
+  const result = await tool.execute('call', { path: 'x'.repeat(oauthQualification.toolBytes) }, undefined, undefined, undefined as never).then(
+    () => null,
+    (error: Error) => error,
+  );
+  assert.match(String(result), /WORKER_QUALIFICATION_CLOSED/);
+  assert.equal(ran, 0);
+  assert.deepEqual([gate.failed(), gate.limit(), gate.exhausted()], [true, 'tool-bytes', null]);
+});
+
+test('an OAuth prompt fits its bound in UTF-8 bytes, not characters', () => {
+  assert.equal(oauthQualification.promptBytes, 4096);
+  assert.equal(promptWithinLimits('x'.repeat(4096), oauthQualification), true);
+  assert.equal(promptWithinLimits('x'.repeat(4097), oauthQualification), false);
+  assert.equal(promptWithinLimits('π'.repeat(2048), oauthQualification), true, '4096 bytes');
+  assert.equal(promptWithinLimits('π'.repeat(2049), oauthQualification), false, '2049 characters, 4098 bytes');
+  assert.equal(promptWithinLimits('x'.repeat(16384), builderBudget), true);
 });

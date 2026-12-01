@@ -24,9 +24,13 @@ export function builderToolNames(policies: {
     'bash',
     'ask_user',
     ...(policies.copyOutput === true || policies.skillPack !== undefined ? ['read'] : []),
-    ...(policies.editSourceMaxBytes !== undefined ? ['edit'] : []),
+    ...(editOffered('builder', policies.editSourceMaxBytes) ? ['edit'] : []),
     ...(policies.handoff ? ['handoff'] : []),
   ].sort();
+}
+/** A session is offered the native Edit only as a Builder with a Host edit source bound; a reviewer never is, whatever the bound. */
+export function editOffered(role: string, editSourceMaxBytes: number | undefined): boolean {
+  return role === 'builder' && editSourceMaxBytes !== undefined;
 }
 /** Fields of a recorded session profile that differ from the planned one (empty = compatible). */
 export function compareSessionProfile(recorded: SessionProfile, planned: SessionProfile): string[] {
