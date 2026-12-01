@@ -18,8 +18,6 @@ import {
   sameReviewProfile,
   undiscovered,
 } from '../../src/control/rules/review-recovery.js';
-import { pendingReviewerReservations, settleReviewerReservations } from '../../src/control/durable/review-recovery.js';
-import type { WorkRecord } from '../../src/control/durable/admission.js';
 import { reviewerRetriesPerRound, type ProposalHandoff, type ProposalIdentity, type ReviewOpinion } from '../../src/contracts/index.js';
 import type { ExecutionView, ReviewerView, ReviewRoundView } from '../../src/control/types.js';
 
@@ -376,52 +374,6 @@ test('review HIGH 2: the carry compares a normalized pack identity, with the PRO
   );
 });
 
-test('review HIGH 1 (records before ticket 57): reconciliation settles an outstanding retry reservation — receipt consumes once, proven absence releases, uncertainty keeps', () => {
-  const make = () => {
-    const value = round(1, {
-      spec: {
-        state: 'started',
-        attempt: 2,
-        invocationId: 'spec-e1-r1a2',
-        opinion: null,
-        cessation: null,
-        charge: { counter: 'recoveries', state: 'reserved', settledAt: null },
-      },
-    });
-    const execution = { executionId: 'e1', review: { rounds: [value] } } as unknown as ExecutionView;
-    const work = { budget: { recoveries: { limit: 3, granted: 0, consumed: 0, reserved: 'spec-e1-r1a2' } }, history: [] } as unknown as WorkRecord;
-    return { execution, work, reviewer: value.reviewers.spec };
-  };
-  const consumed = make();
-  assert.deepEqual(pendingReviewerReservations(consumed.execution), [{ round: 1, role: 'spec', invocationId: 'spec-e1-r1a2' }]);
-  assert.deepEqual(settleReviewerReservations(consumed.work, consumed.execution, { cessation: 'confirmed', receipt: () => ({ kind: 'receipt', id: 'r9' }) }), [
-    { invocationId: 'spec-e1-r1a2', outcome: 'consumed' },
-  ]);
-  assert.deepEqual(
-    [consumed.work.budget!.recoveries.consumed, consumed.work.budget!.recoveries.reserved, consumed.reviewer.charge?.state, consumed.reviewer.receiptId],
-    [1, null, 'consumed', 'r'],
-  );
-  assert.deepEqual(
-    settleReviewerReservations(consumed.work, consumed.execution, { cessation: 'confirmed', receipt: () => ({ kind: 'receipt', id: 'r9' }) }),
-    [],
-    'consumed once',
-  );
-  const released = make();
-  settleReviewerReservations(released.work, released.execution, { cessation: 'confirmed', receipt: () => ({ kind: 'absent' }) });
-  assert.deepEqual(
-    [released.work.budget!.recoveries.consumed, released.work.budget!.recoveries.reserved, released.reviewer.charge?.state],
-    [0, null, 'released'],
-  );
-  for (const input of [
-    { cessation: 'confirmed' as const, receipt: () => ({ kind: 'uncertain' as const, code: 'X' }) },
-    { cessation: 'unconfirmed' as const, receipt: () => ({ kind: 'absent' as const }) },
-  ]) {
-    const kept = make();
-    assert.deepEqual(settleReviewerReservations(kept.work, kept.execution, input), [{ invocationId: 'spec-e1-r1a2', outcome: 'kept' }]);
-    assert.deepEqual([kept.work.budget!.recoveries.reserved, kept.reviewer.charge?.state], ['spec-e1-r1a2', 'reserved'], 'never settled by guess');
-  }
-});
-
 test('ticket 26 composition: a reviewer recorded interrupted with the boot (failed/boot-ceased, no opinion) is an unrecorded outcome — looked up in Records, carried if found', () => {
   const settled = round(4, { standards: { state: 'failed', opinion: null, failure: { code: 'EXECUTION_INTERRUPTED' }, cessation: 'boot-ceased' } });
   assert.deepEqual(undiscovered(settled), ['standards']);
@@ -445,4 +397,51 @@ test('operator decision 2026-11-15: opinions are carried ONLY after an operation
   assert.equal(carryBasis({ previousExecutionId: 'e1', reason: 'ADMINISTRATIVE_STOP', code: 'ADMINISTRATIVE_STOP' }), null);
   assert.equal(carryBasis(null), null);
   assert.equal(carryBasis(undefined), null);
+});
+
+test('the preserved review state reads the last review round, fences its body beyond any backtick run and degrades to the bound', () => {
+  const finding = (id: string, summary: string) => ({
+    id,
+    basis: 'heuristic' as const,
+    reference: 'r',
+    location: { path: '/workspace/checkout/a.md' },
+    summary,
+  });
+  const reviewed = round(4, {
+    standards: { opinion: opinion('standards', 4, { conclusion: 'findings', findings: [finding('H1', `\`\`\`\`${'x'.repeat(400)}`)] }) },
+  });
+  const exemption = { ...round(5), kind: 'exemption' as const };
+  const full = preservedReviewContext([round(3), reviewed, exemption])!;
+  assert.match(
+    full,
+    /^PRESERVED REVIEW STATE of the previous Execution — round 4 \(reviewing; conclusion not concluded; delivery to the previous Builder session: not-requested\)\. /,
+  );
+  assert.match(full, new RegExp(`Content ${'7'.repeat(64)} at HEAD ${'b'.repeat(40)}\\.`));
+  assert.match(full, /keeps the valid opinions if the proposal is unchanged/);
+  assert.match(
+    full,
+    /\n`{5}\n\[\{"role":"standards","conclusion":"findings","findings":\[\{"id":"H1","basis":"heuristic","location":\{"path":"\/workspace\/checkout\/a.md"\},"summary":"`{4}x{296}"\}\]\},\{"role":"spec","conclusion":"clean","findings":\[\]\}\]\n`{5}$/,
+  );
+  assert.match(preservedReviewContext([reviewed], 12000, { carry: false })!, /the Factory obtains new opinions of both reviewers; treat the findings/);
+  const head = full.slice(0, full.indexOf('\n') + 1);
+  const ids = preservedReviewContext([reviewed], Buffer.byteLength(head) + 200)!;
+  assert.ok(ids.endsWith('```\n[{"role":"standards","conclusion":"findings","findings":["H1"]},{"role":"spec","conclusion":"clean","findings":[]}]\n```'));
+  const bare = preservedReviewContext([reviewed], Buffer.byteLength(head) + 100)!;
+  assert.ok(bare.endsWith('```\n[{"role":"standards","conclusion":"findings"},{"role":"spec","conclusion":"clean"}]\n```'));
+  assert.equal(preservedReviewContext([exemption]), null, 'an exemption is never a review round to preserve');
+});
+
+test('two review profiles match only when both have no pack, or the same pack name and manifest, and the same reviewer policy', () => {
+  const none = { skillPack: null, reviewer: {} };
+  assert.equal(sameReviewProfile(none, { skillPack: undefined, reviewer: { modelBudget: undefined } }), true);
+  assert.equal(sameReviewProfile(none, profile), false);
+  assert.equal(sameReviewProfile(profile, none), false);
+  assert.equal(sameReviewProfile(profile, { ...profile, skillPack: { name: 'factory/skill-pack/v6', manifestSha256: 'f'.repeat(64) } }), false);
+  assert.equal(sameReviewProfile(profile, { ...profile, reviewer: { modelBudget: 'reviewer-v1', imageSourceMaxBytes: 1 } }), false);
+  assert.equal(sameReviewProfile(profile, { ...profile, reviewer: { modelBudget: 'reviewer-v2' } }), false);
+  assert.equal(
+    sameReviewProfile({ skillPack: 'v5', reviewer: {} }, { skillPack: 'v5', reviewer: {} }),
+    false,
+    'no manifest on either side is never shown equal',
+  );
 });

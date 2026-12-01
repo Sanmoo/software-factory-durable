@@ -4,7 +4,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
-import type { Control, ExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
+import type { Control, ExecutionPorts, ExecutionView, ListView, ReviewerView, WorkView } from '../../src/control/types.js';
+import { pendingReviewerReservations, settleReviewerReservations } from '../../src/control/durable/review-recovery.js';
+import type { WorkRecord } from '../../src/control/durable/admission.js';
 import type { ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
 import type { BuilderDirective, HandoffEvent, Invocation, OpinionObservation } from '../../src/workers/index.js';
 import { foreignPull, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
@@ -755,4 +757,51 @@ test('q28 recipe world: issue #3 (labeled, with the ticket 14 draft PR attached)
   assert.equal(mine?.ticket.number, 6);
   assert.equal(recipeWork([{ ...h.work, ticket: { ...h.work.ticket, number: 3, repositoryId: 1256893534 } }]), undefined);
   assert.equal(verdict(h.work.execution!, h.shown!.budget).checks.find(item => item.name === 'execution-ended')!.ok, true);
+});
+
+test('reconciliation settles an outstanding reviewer retry reservation recorded before retries left the Work recoveries: receipt consumes once, proven absence releases, uncertainty keeps', () => {
+  const make = () => {
+    const reviewer = (role: 'standards' | 'spec', attempt: number) => ({
+      invocationId: `${role}-e1-r1a${attempt}`,
+      state: 'started',
+      receiptId: 'r',
+      opinion: null,
+      cessation: null,
+    });
+    const spec = { ...reviewer('spec', 2), charge: { counter: 'recoveries', state: 'reserved', settledAt: null } } as ReviewerView;
+    const execution = {
+      executionId: 'e1',
+      review: { rounds: [{ round: 1, reviewers: { standards: reviewer('standards', 1), spec } }] },
+    } as unknown as ExecutionView;
+    const work = { budget: { recoveries: { limit: 3, granted: 0, consumed: 0, reserved: 'spec-e1-r1a2' } }, history: [] } as unknown as WorkRecord;
+    return { execution, work, reviewer: spec };
+  };
+  const consumed = make();
+  assert.deepEqual(pendingReviewerReservations(consumed.execution), [{ round: 1, role: 'spec', invocationId: 'spec-e1-r1a2' }]);
+  assert.deepEqual(settleReviewerReservations(consumed.work, consumed.execution, { cessation: 'confirmed', receipt: () => ({ kind: 'receipt', id: 'r9' }) }), [
+    { invocationId: 'spec-e1-r1a2', outcome: 'consumed' },
+  ]);
+  assert.deepEqual(
+    [consumed.work.budget!.recoveries.consumed, consumed.work.budget!.recoveries.reserved, consumed.reviewer.charge?.state, consumed.reviewer.receiptId],
+    [1, null, 'consumed', 'r'],
+  );
+  assert.deepEqual(
+    settleReviewerReservations(consumed.work, consumed.execution, { cessation: 'confirmed', receipt: () => ({ kind: 'receipt', id: 'r9' }) }),
+    [],
+    'consumed once',
+  );
+  const released = make();
+  settleReviewerReservations(released.work, released.execution, { cessation: 'confirmed', receipt: () => ({ kind: 'absent' }) });
+  assert.deepEqual(
+    [released.work.budget!.recoveries.consumed, released.work.budget!.recoveries.reserved, released.reviewer.charge?.state],
+    [0, null, 'released'],
+  );
+  for (const input of [
+    { cessation: 'confirmed' as const, receipt: () => ({ kind: 'uncertain' as const, code: 'X' }) },
+    { cessation: 'unconfirmed' as const, receipt: () => ({ kind: 'absent' as const }) },
+  ]) {
+    const kept = make();
+    assert.deepEqual(settleReviewerReservations(kept.work, kept.execution, input), [{ invocationId: 'spec-e1-r1a2', outcome: 'kept' }]);
+    assert.deepEqual([kept.work.budget!.recoveries.reserved, kept.reviewer.charge?.state], ['spec-e1-r1a2', 'reserved'], 'never settled by guess');
+  }
 });
