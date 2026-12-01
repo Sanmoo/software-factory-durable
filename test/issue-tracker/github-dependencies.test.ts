@@ -101,7 +101,11 @@ test('a node read under another identity is reported: drift of the root, an inva
     [read, 4],
   ] as const) {
     const problem = nodeIdentityProblem(root, issue, repositoryId, ticket);
-    assert.deepEqual([problem?.code, problem?.issueId, problem?.repository], ['DEPENDENCY_ROOT_MISMATCH', 7001, 'acme/project'], JSON.stringify([issue, repositoryId]));
+    assert.deepEqual(
+      [problem?.code, problem?.issueId, problem?.repository],
+      ['DEPENDENCY_ROOT_MISMATCH', 7001, 'acme/project'],
+      JSON.stringify([issue, repositoryId]),
+    );
     assert.match(problem!.nextStep, /acme\/project#1 no longer carries the related qualified identity/);
   }
   const blocker = { repository: 'acme/deps', number: 2, issueId: 8002, nodeId: 'I_8002', edge: {} };
@@ -123,5 +127,6 @@ test('the preflight samples the first issue of the page, skipping pull requests;
     assert.ok('code' in unverified && unverified.code === 'DEPENDENCY_ACCESS_UNVERIFIED', JSON.stringify(page));
     assert.match(unverified.nextStep, /acme\/deps: .*no issue.*not verified; no issue or relation is created/i);
   }
-  for (const page of [{}, [{ id: 0, number: 1 }], [{ id: 1 }], null]) assert.deepEqual(dependencySample('acme/deps', page), { invalid: true }, JSON.stringify(page));
+  for (const page of [{}, [{ id: 0, number: 1 }], [{ id: 1 }], null])
+    assert.deepEqual(dependencySample('acme/deps', page), { invalid: true }, JSON.stringify(page));
 });
