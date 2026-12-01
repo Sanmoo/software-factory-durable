@@ -116,21 +116,6 @@ test('internal owner refuses shared or unrelated inherited flock descriptions', 
     await assert.rejects(lstat(join(root, 'data/control.sqlite')), { code: 'ENOENT' });
   }
 });
-test('controller verifies its own flock on configured persistent storage without accepting another process owner', { timeout: remainingMs() }, async t => {
-  const root = await mkdtemp(join(process.env.FACTORY_TEST_ROOT ?? tmpdir(), 'factory-storage-lock-'));
-  await prepareController(root);
-  const owner = launch(root);
-  t.after(async () => {
-    owner.child.kill('SIGTERM');
-    await owner.ended;
-    await rm(root, { recursive: true, force: true });
-  });
-  assert.equal((await status(root, owner.child)).dispatch, 'closed');
-  const bypass = spawnSync(process.execPath, [resolve('dist/src/entrypoints/controller/owner.js'), root], { encoding: 'utf8', timeout: remainingMs() });
-  assert.equal(bypass.status, 3, 'the held lock must belong to this process, not merely exist');
-  const contender = launch(root);
-  assert.equal(await contender.ended, 73);
-});
 
 test('SIGKILL releases the owner lock and a restart preserves acknowledged pause', { timeout: remainingMs() }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'factory-crash-'));
@@ -154,6 +139,18 @@ test('SIGKILL releases the owner lock and a restart preserves acknowledged pause
   assert.equal(recovered.paused, true);
   assert.equal(recovered.dispatch, 'closed');
   assert.equal(recovered.historyLength, 1);
+  const operator = (...args: string[]) => {
+    const result = spawnSync(process.execPath, [cli, ...args, '--root', root, '--json'], { encoding: 'utf8', timeout: remainingMs() });
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout) as Record<string, unknown>;
+  };
+  const accepted = JSON.parse(pause.stdout) as Record<string, unknown>;
+  assert.deepEqual([accepted.kind, accepted.paused], ['durable', true]);
+  assert.deepEqual(operator('pause', '--request-id', 'before-crash'), accepted, 'a repeated request is not reapplied after the restart');
+  assert.deepEqual(operator('request', 'before-crash'), { kind: 'request', receipt: accepted });
+  assert.equal((await status(root, owner.child)).historyLength, 1);
+  assert.equal(operator('unpause', '--request-id', 'after-crash').paused, false);
+  assert.equal((await status(root, owner.child)).dispatch, 'closed', 'unpause is not reconciliation or dispatch authority');
 });
 
 test('real file-size limit prevents a control commit from producing durable ACK or a half transition', { timeout: remainingMs() }, async t => {

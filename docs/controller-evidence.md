@@ -122,7 +122,7 @@ públicas reais dentro de um subprocesso sob flock; não substitui persistência
 
 | Subcaso V-01/V-11 | Expectativa e observado | Fonte |
 | --- | --- | --- |
-| Pausa/reinício limpo | Recibo durável, pausa e uma entrada de histórico preservados; reenvio recupera o mesmo recibo; unpause não libera despacho | `controller.test.ts` |
+| Pausa/reinício limpo | Recibo durável, pausa e uma entrada de histórico preservados; reenvio recupera o mesmo recibo; unpause não libera despacho | `controller-ownership.test.ts` (reinício após SIGKILL), `operational-cli.test.ts` (SIGTERM → 0) |
 | Exclusividade/aliases | Mesmo path, alias symlink da raiz e path normalizado recusam segundo proprietário; inode do lock permanece; owner interno sem flock recusa abertura | `controller-ownership.test.ts` |
 | Crash de processo | SIGKILL somente no owner temporário; novo processo adquire lock, recupera pausa confirmada e continua com despacho fechado | `controller-ownership.test.ts` |
 | Falha de commit | `prlimit --fsize=0:0` **somente no PID temporário** impede escrita SQLite; nenhuma confirmação durável; saída não limpa; reabertura mostra pausa/histórico/pedido sem transição parcial | `controller-ownership.test.ts` |
