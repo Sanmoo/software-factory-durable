@@ -1,6 +1,6 @@
 // TEST ONLY. Seeds a Work whose own draft pull request ticket 14 linked, as a typed ticket 14 `PublicationView`, directly in a real Pi
 // Durable/SQLite store: the storage-real tracker tests need many Works in exact publication states. The real ticket 14 flow that produces
-// this record is exercised end to end by test/entrypoints/github-checks-composed.test.ts.
+// this record is exercised end to end by test/entrypoints/journey-composed.test.ts.
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { works } from '../../src/control/durable/admission.js';
 import type { Session } from '../../src/control/durable/store.js';
