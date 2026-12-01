@@ -1,9 +1,11 @@
 // Synthetic GitHub boundary for ticket 17 adapter tests: a local executable stands in for gh/GitHub (and, through installNativeAppFixture,
 // for the App HTTPS endpoints). Never used with real credentials, never connects to a network, and is NOT evidence of the real boundary.
 import { generateKeyPairSync } from 'node:crypto';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { underWorldLock } from './github-world-fixture.js';
 import { installNativeAppFixture } from './native-app-fixture.js';
 
 export type DeliveryPull = {
@@ -69,10 +71,28 @@ export async function deliveryWorld(t: { after(fn: () => Promise<void> | void): 
   await writeFile(traceFile, '');
   await writeFile(revokedFile, '');
   const executable = join(root, 'gh');
+  // Same mechanism as the GitHub world fixture: each gh request's read-modify-write of world.json and the test's update run under
+  // this lock, and every write is an atomic rename. App (JWT) requests come from the in-process native fixture through spawnSync and
+  // only read the world, so they skip the lock (no deadlock with an update that holds it across the event loop).
+  const worldLock = join(root, 'world.lock');
+  const standIn = join(root, 'gh-delivery-stand-in');
   await writeFile(
     executable,
     `#!${process.execPath}
-import { readFileSync, appendFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+const args = process.argv.slice(2);
+const run = process.env.NATIVE_FIXTURE === '1' ? [process.execPath, ${JSON.stringify(standIn)}, ...args]
+  : ['/usr/bin/flock', '--exclusive', ${JSON.stringify(worldLock)}, process.execPath, ${JSON.stringify(standIn)}, ...args];
+const result = spawnSync(run[0], run.slice(1), { stdio: 'inherit' });
+process.exit(result.status ?? 1);
+`,
+    { mode: 0o700 },
+  );
+  await writeFile(
+    standIn,
+    `#!${process.execPath}
+import { readFileSync, appendFileSync, writeFileSync, renameSync } from 'node:fs';
+const saveWorld = value => { const temporary = ${JSON.stringify(worldFile)} + '.' + process.pid; writeFileSync(temporary, JSON.stringify(value)); renameSync(temporary, ${JSON.stringify(worldFile)}); };
 const args = process.argv.slice(2);
 const endpoint = args.at(-1);
 const method = args[args.indexOf('--method') + 1];
@@ -114,7 +134,7 @@ else if (path === '/graphql' && method === 'POST') {
   if (world.graphqlUnavailable) body = { errors: [{ extensions: { code: 'undefinedField', fieldName: 'updateRefs' }, message: "Field 'updateRefs' doesn't exist on type 'Mutation'" }] };
   else if (world.refs[branch] !== update.beforeOid) body = { data: { updateRefs: null }, errors: [{ type: 'UNPROCESSABLE', message: 'A ref was not at its expected beforeOid' }] };
   else { delete world.refs[branch]; body = { data: { updateRefs: { clientMutationId: null } } }; }
-  writeFileSync(${JSON.stringify(worldFile)}, JSON.stringify(world));
+  saveWorld(world);
   if (world.deleteTransportLost) { appendFileSync(${JSON.stringify(traceFile)}, JSON.stringify(trace) + '\\n'); process.exit(2); }
   appendFileSync(${JSON.stringify(traceFile)}, JSON.stringify(trace) + '\\n');
   // GraphQL answers carry no REST API-version header.
@@ -138,7 +158,7 @@ else if (/^\\/pulls\\/\\d+$/.test(rest) && method === 'GET') {
   if (!token.startsWith('synthetic-installation-secret-')) process.exit(13);
   const branch = decodeURIComponent(rest.slice('/git/refs/heads/'.length));
   status = world.deleteStatus ?? (branch in world.refs ? 204 : 422); raw = status === 204 ? '' : undefined; body = { message: 'Reference does not exist' };
-  if ((status === 204 || world.deleteAnyway || world.deleteTransportLost) && branch in world.refs) { delete world.refs[branch]; writeFileSync(${JSON.stringify(worldFile)}, JSON.stringify(world)); }
+  if ((status === 204 || world.deleteAnyway || world.deleteTransportLost) && branch in world.refs) { delete world.refs[branch]; saveWorld(world); }
   if (world.deleteTransportLost) { appendFileSync(${JSON.stringify(traceFile)}, JSON.stringify(trace) + '\\n'); process.exit(2); }
 } else process.exit(16);
 appendFileSync(${JSON.stringify(traceFile)}, JSON.stringify(trace) + '\\n');
@@ -158,9 +178,13 @@ process.exit(status >= 200 && status < 300 ? 0 : 1);
       return JSON.parse(await readFile(worldFile, 'utf8')) as DeliveryWorld;
     },
     async update(change: (world: DeliveryWorld) => void) {
-      const world = JSON.parse(await readFile(worldFile, 'utf8')) as DeliveryWorld;
-      change(world);
-      await writeFile(worldFile, JSON.stringify(world));
+      await underWorldLock(worldLock, () => {
+        const world = JSON.parse(readFileSync(worldFile, 'utf8')) as DeliveryWorld;
+        change(world);
+        const temporary = `${worldFile}.update`;
+        writeFileSync(temporary, JSON.stringify(world));
+        renameSync(temporary, worldFile);
+      });
     },
     async revoked(): Promise<string[]> {
       return (await readFile(revokedFile, 'utf8')).split('\n').filter(Boolean);
