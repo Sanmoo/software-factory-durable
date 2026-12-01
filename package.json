@@ -59,5 +59,8 @@
       "types": "./src/workers/image-mime.d.ts",
       "default": "./.scratch/factory-development-sdk-v3/image-mime.js"
     }
+  },
+  "overrides": {
+    "cross-spawn": "7.1.2"
   }
 }
