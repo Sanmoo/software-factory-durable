@@ -257,13 +257,13 @@ test('Builder composition has host-fixed lexical Write and independent host-gate
   assert.match(source, /return createWriteTool\(cwd, options\)/);
   assert.doesNotMatch(source, /\bany\b|process\.env|sdkProfile|input\.mutationQueueMode|ctx\??\.mutationQueueMode|createEditTool/);
   const worker = await readFile('src/workers/worker-session.ts', 'utf8');
-  // Exact host policy: an explicit zero-byte budget enables Edit too; neither
+  // Exact host policy (the `editOffered` rule, Unit-tested): an explicit zero-byte budget enables Edit too; neither
   // model args nor context fields can opt in, and reviewers remain read-only.
   // OAuth composition adds a containing try block; layout is not policy (the Format quality gate owns it).
   // Preserve the exact complete gate/brace sequence in its source shape.
   assert.ok(
     sourceShape(worker).includes(
-      sourceShape(`  const editEnabled = invocation.context.role === 'builder' && invocation.editSourceMaxBytes !== undefined;
+      sourceShape(`  const editEnabled = editOffered(invocation.context.role, invocation.editSourceMaxBytes);
   const customTools: ToolDefinition[] = invocation.context.role === 'builder'
     ? [builderWrite(invocation.context, options.sandbox, critical), builderBash(invocation.context, options.sandbox, critical, copyOutput,
       ledger ? (callId, observation) => ledger.bash(callId, observation) : undefined,
