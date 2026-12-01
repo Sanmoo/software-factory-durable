@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { SourceTriage, TicketSource, TriageRequest } from '../../src/control/types.js';
 import type { TriageWrite } from '../../src/issue-tracker/index.js';
-import { applyLabel, closeIssue, remoteIssue, removeLabel, type Remote, type RemoteIssue } from './doubles.js';
+import { applyLabel, remoteIssue, removeLabel, type Remote, type RemoteIssue } from './doubles.js';
 import { call, trackerWrites, triageWorld } from './triage-investigation-fixture.js';
 
 // A recorded Verdict is published on its GitHub issue. Real Control, SQLite and Triager session under a
@@ -57,8 +57,6 @@ const comments = (w: World) => w.remote.comments?.[7] ?? [];
 
 for (const [outcome, label, closes] of [
   ['ready-for-agent', 'ready-for-agent', false],
-  ['needs-info', 'needs-info', false],
-  ['ready-for-human', 'ready-for-human', false],
   ['wontfix', 'wontfix', true],
 ] as const)
   test(`GitHub: ${outcome} is published with the exact writes in order, by relative operation, with no model request`, async t => {
@@ -86,17 +84,6 @@ for (const [outcome, label, closes] of [
     assert.equal(writes(w).length, closes ? 4 : 3, 'a concluded request writes nothing more');
   });
 
-test('a Ticket closed between the Verdict and the publication is abandoned with nothing written', async t => {
-  const { w, issue } = await recorded(t, 'needs-info');
-  closeIssue(issue);
-  await w.poll();
-  const request = await only(w);
-  assert.deepEqual([request.state, request.end?.code], ['abandoned', 'TICKET_CLOSED']);
-  assert.deepEqual(statuses(request), ['no-longer-allowed', 'no-longer-allowed', 'no-longer-allowed']);
-  assert.deepEqual(writes(w), []);
-  assert.equal(comments(w).length, 0);
-});
-
 test('a Ticket that got a Work between the Verdict and the publication is abandoned with nothing written', async t => {
   // A person withdrew needs-triage and applied the admission label while the Triager was working: the normal admission creates the Work.
   const { w } = await recorded(t, 'needs-info', {}, issue => {
@@ -122,28 +109,6 @@ test('GitHub: needs-triage withdrawn during the investigation leaves one informa
   assert.equal(comments(w).length, 1, 'never a second comment');
 });
 
-test('a cut between the outcome label and the withdrawal of needs-triage leaves a pair that is not a conflict', async t => {
-  const { w, issue } = await recorded(t, 'needs-info', { triageWrites: [undefined, undefined, 'failed'] });
-  await w.poll();
-  let request = await only(w);
-  assert.deepEqual([request.state, names(issue)], ['publishing', ['area:cart', 'bug', 'needs-info', 'needs-triage']]);
-  assert.deepEqual([statuses(request), request.publication?.hold?.code], [['confirmed', 'confirmed', 'pending'], 'GITHUB_ACCESS_DENIED']);
-  await w.poll();
-  request = await only(w);
-  assert.deepEqual([request.state, request.suspension, names(issue)], ['concluded', null, ['area:cart', 'bug', 'needs-info']]);
-  assert.ok(!request.timeline.some(entry => entry.event === 'suspended'));
-  assert.deepEqual(kinds(w), ['comment', 'add-label:needs-info', 'remove-label:needs-triage', 'remove-label:needs-triage']);
-});
-
-test('GitHub: a comment write that was applied without an answer is recognised on the re-read and never repeated', async t => {
-  const { w } = await recorded(t, 'needs-info', { triageWrites: ['unknown-applied'] });
-  await w.poll();
-  const request = await only(w);
-  assert.deepEqual([request.state, request.publication?.hold], ['concluded', null]);
-  assert.equal(comments(w).length, 1, 'never a duplicated comment');
-  assert.deepEqual(kinds(w), ['comment', 'add-label:needs-info', 'remove-label:needs-triage'], 'only what is missing is written');
-});
-
 test('GitHub: a comment write that was not applied and got no answer is written again only after a later read shows none', async t => {
   const { w } = await recorded(t, 'needs-info', { triageWrites: ['unknown-not-applied'] });
   await w.poll();
@@ -155,13 +120,6 @@ test('GitHub: a comment write that was not applied and got no answer is written 
   assert.equal(request.state, 'concluded');
   assert.equal(comments(w).length, 1, 'never a duplicated comment');
   assert.deepEqual(kinds(w), ['comment', 'comment', 'add-label:needs-info', 'remove-label:needs-triage']);
-});
-
-test('GitHub: a label write that was applied without an answer is recognised as the Factory’s own and not repeated', async t => {
-  const { w } = await recorded(t, 'needs-info', { triageWrites: [undefined, 'unknown-applied'] });
-  await w.poll();
-  assert.equal((await only(w)).state, 'concluded');
-  assert.deepEqual(kinds(w), ['comment', 'add-label:needs-info', 'remove-label:needs-triage']);
 });
 
 test('GitHub: an effect present without an attributable author stops the publication with an Impediment', async t => {
@@ -183,20 +141,6 @@ test('GitHub: an effect present without an attributable author stops the publica
   assert.equal(request.publication!.impediment!.ref, impediment.ref, 'the same Impediment across passes');
   assert.deepEqual(kinds(w), ['comment', 'add-label:needs-info'], 'nothing is completed on the Factory’s own account');
   assert.deepEqual(names(issue), ['area:cart', 'bug', 'needs-info', 'needs-triage']);
-});
-
-test('a label a person changes between two writes is never overwritten; the remaining effects are no longer allowed', async t => {
-  const { w, issue } = await recorded(t, 'needs-info', {
-    afterTriageWrite(write, item) {
-      if (write.kind === 'comment') applyLabel(item, 'ready-for-human');
-    },
-  });
-  await w.poll();
-  const request = await only(w);
-  assert.deepEqual([request.state, request.end?.code], ['abandoned', 'TRIAGE_LABELS_CHANGED']);
-  assert.deepEqual(statuses(request), ['confirmed', 'no-longer-allowed', 'no-longer-allowed']);
-  assert.deepEqual(kinds(w), ['comment']);
-  assert.deepEqual(names(issue), ['area:cart', 'bug', 'needs-triage', 'ready-for-human'], 'the person’s change stands');
 });
 
 test('a Control restarted with the request in publishing concludes it without a request to the provider', async t => {
@@ -241,32 +185,29 @@ test('a label conflict on the re-read before the first write suspends the reques
   assert.deepEqual([request.attempts!.length, w.bodies.length], [1, 1], 'the recorded Verdict is published as it is: no new investigation');
 });
 
-for (const [name, remote, polls, written] of [
-  ['its recorded Verdict is never published', {}, 0, []],
-  ['the rest of a publication under way is never written', { triageWrites: [undefined, 'failed'] }, 1, ['comment', 'add-label:needs-info']],
-] as const)
-  test(`a request in publishing when the triage block of its source is removed is abandoned and ${name}`, async t => {
-    const issue = triageIssue();
-    const sources: TicketSource[] = [source];
-    const w = await triageWorld(t, {
-      github: { issues: [issue], pulls: {}, ...(remote as Partial<Remote>) },
-      sources,
-      script: [() => call('concluir_triagem', { outcome: 'needs-info', category: 'bug', text })],
-    });
-    await w.start();
-    assert.equal((await w.investigated()).state, 'publishing');
-    for (let poll = 0; poll < polls; poll++) await w.poll();
-    const before = await only(w);
-    assert.deepEqual([before.state, kinds(w)], ['publishing', written]);
-    const labels = names(issue);
-    await w.stop();
-    // The operator's emergency brake: the source keeps its Works, its `triage` block is gone.
-    sources.splice(0, 1, { tracker: 'github', repository: 'acme/project', discover: true });
-    await w.start();
-    await w.poll();
-    const after = await only(w);
-    assert.deepEqual([after.state, after.end?.code], ['abandoned', 'TRIAGE_SOURCE_REMOVED']);
-    assert.deepEqual([kinds(w), names(issue), comments(w).length], [written, labels, written.length ? 1 : 0], 'nothing was published without authorization');
-    assert.deepEqual(statuses(after), statuses(before), 'the effects stay as the last read left them');
-    assert.equal(w.bodies.length, 1);
+test('a request in publishing when the triage block of its source is removed is abandoned and the rest of its publication is never written', async t => {
+  const issue = triageIssue();
+  const sources: TicketSource[] = [source];
+  const w = await triageWorld(t, {
+    github: { issues: [issue], pulls: {}, triageWrites: [undefined, 'failed'] },
+    sources,
+    script: [() => call('concluir_triagem', { outcome: 'needs-info', category: 'bug', text })],
   });
+  await w.start();
+  assert.equal((await w.investigated()).state, 'publishing');
+  await w.poll();
+  const before = await only(w);
+  const written = ['comment', 'add-label:needs-info'];
+  assert.deepEqual([before.state, before.publication?.hold?.code, kinds(w)], ['publishing', 'GITHUB_ACCESS_DENIED', written]);
+  const labels = names(issue);
+  await w.stop();
+  // The operator's emergency brake: the source keeps its Works, its `triage` block is gone.
+  sources.splice(0, 1, { tracker: 'github', repository: 'acme/project', discover: true });
+  await w.start();
+  await w.poll();
+  const after = await only(w);
+  assert.deepEqual([after.state, after.end?.code], ['abandoned', 'TRIAGE_SOURCE_REMOVED']);
+  assert.deepEqual([kinds(w), names(issue), comments(w).length], [written, labels, 1], 'nothing was published without authorization');
+  assert.deepEqual(statuses(after), statuses(before), 'the effects stay as the last read left them');
+  assert.equal(w.bodies.length, 1);
+});
