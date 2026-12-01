@@ -351,6 +351,10 @@ test('static stage: depcruise waits for compile (staged SDK, build output), the 
         events.push('suppressions');
         return { name: 'lint-suppressions', ms: 1, ok: true };
       },
+      naming: async () => {
+        events.push('naming');
+        return { name: 'test-naming', ms: 1, ok: true };
+      },
       format: async () => {
         events.push('format');
         return { name: 'prettier', ms: 1, ok: true };
@@ -369,7 +373,7 @@ test('static stage: depcruise waits for compile (staged SDK, build output), the 
     finishCompile();
     assert.deepEqual(
       (await result).map(step => step.name),
-      ['tsc', 'eslint', 'depcruise', 'guide-pointers', 'avoided-terms', 'lint-suppressions', 'prettier', 'gitleaks', 'static-metrics'],
+      ['tsc', 'eslint', 'depcruise', 'guide-pointers', 'avoided-terms', 'lint-suppressions', 'test-naming', 'prettier', 'gitleaks', 'static-metrics'],
     );
     assert.ok(events.indexOf('depcruise') > events.indexOf('compile end'));
   }
