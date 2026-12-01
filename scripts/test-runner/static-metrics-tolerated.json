@@ -2399,8 +2399,8 @@
   {
    "file": "src/workers/worker-session.ts",
    "function": "executeSession",
-   "complexity": 117,
-   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 127; reduzida a 125 em #48 e a 117 em #109."
+   "complexity": 114,
+   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 127; reduzida a 125 em #48, a 117 em #109 e a 114 em #138."
   },
   {
    "file": "src/workers/worker-session.ts",

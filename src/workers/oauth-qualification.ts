@@ -9,6 +9,15 @@ import {
   type WorkerThinkingLevel,
 } from '../contracts/index.js';
 
+/**
+ * Context window of the OAuth profile's gpt-6-luna sessions: the provider's input maximum
+ * (https://developers.openai.com/api/docs/models/gpt-6-luna: 1,050,000 window, 922,000 input), replacing the Pi catalog's 272,000 for
+ * `openai-responses`. The Pi compacts when the next request passes `contextWindow − reserveTokens`, so the window it is given is the
+ * input maximum, not the total. Above 272,000 tokens the provider prices the whole request higher; accepted.
+ */
+export const oauthContextWindow = 922_000;
+export const oauthSessionModel = <M extends { contextWindow: number }>(model: M): M => ({ ...model, contextWindow: oauthContextWindow });
+
 /** Invocation-local qualification limits, NOT an admission/billing scheduler.
  * Observed parsed bytes/deadline do not bound remote output, billing, RSS or
  * physical cessation. The built-in ChatGPT route omits max_output_tokens. */
