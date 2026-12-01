@@ -1,6 +1,6 @@
 {
   "$comment": "Selection policy of the full Entry Point (scripts/test-runner/run ci = validation by change, full = integral validation). Read by scripts/test-runner/selection.ts. Changing this file widens validation by change to every check. Approved in ADOPTION-PLAN.md.",
-  "version": 1,
+  "version": 2,
   "budgetSeconds": 900,
   "base": "main",
   "core": ["src/control/**", "src/workers/**"],
@@ -178,6 +178,19 @@
       "protectionBetweenRuns": "validation by change runs the affected unit tests of the rules; a weakened test or an untested new branch passes them",
       "residualRisk": "a mutant of the rules that the unit level stops killing stays unseen until the next night; code outside src/control/rules/** is never mutated, so the strength of its tests is not measured",
       "costSeconds": 410
+    },
+    {
+      "$comment": "Test file ceiling (scripts/test-runner/test-cost.ts): a test file the integral validation measures over 15 s fails unless scripts/test-runner/test-cost-tolerated.json tolerates it; a tolerated file that worsens past 120% of its recorded time, falls under the ceiling or no longer exists fails too. Judges only the times of that night's first pass and runs no test.",
+      "id": "test-file-cost",
+      "gate": "Validation cost",
+      "tier": "full",
+      "appliesTo": ["src/**", "test/**"],
+      "scope": "whole",
+      "cadence": "periodic",
+      "cron": "30 3 * * *",
+      "protectionBetweenRuns": "none: validation by change never judges test times, measured under the load of the day",
+      "residualRisk": "a test file that crosses the ceiling or worsens is seen only by the next night, after the change that slowed it is integrated",
+      "costSeconds": 1
     }
   ]
 }

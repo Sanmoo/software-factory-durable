@@ -14,6 +14,8 @@ Os testes fixam o comportamento observado da fábrica: um teste de regressão re
 
 O quality gate **Mutation** mede a força do nível unit sobre as regras puras do Controller (`src/control/rules`): a validação integral muta essas regras e só os testes unit podem matar cada mutante. Os sobreviventes da adoção estão em [mutation-tolerated.json](../../scripts/test-runner/mutation-tolerated.json), um a um; um sobrevivente novo falha, e um teste que passa a matar um mutante tolerado remove a entrada dele na mesma mudança. O código fora de `src/control/rules` não é mutado.
 
+O quality gate **Validation cost** é periódico e roda na validação integral, depois dos testes, sem executar teste nenhum. Seu teto por arquivo usa só os tempos medidos naquela noite (nunca os de uma validação por mudança, medidos sob a carga do dia): um arquivo de teste acima de **15 s** falha, a menos que esteja em [test-cost-tolerated.json](../../scripts/test-runner/test-cost-tolerated.json) com o tempo registrado e o motivo. A lista é uma catraca que só encolhe: um tolerado que passa de 120% do tempo registrado falha, e uma entrada cujo arquivo ficou abaixo do teto ou deixou de existir falha pedindo a remoção. A margem de 20% é um palpite de uma única noite medida; mudá-la é decisão versionada. O relatório noturno lista os arquivos acima do teto com o tempo medido, o registrado e o estado, e uma falha bloqueia a validação por mudança seguinte, como a de todo periódico.
+
 Um comportamento novo é testado no nível mais baixo que o prova. Um teste unit não ganha I/O para "testar de verdade": vira integration e sai de `test/levels.json`. Uma falha de arquivo é reportada sob o quality gate do seu nível.
 
 ## Entry Points

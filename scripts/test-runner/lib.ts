@@ -145,6 +145,8 @@ export interface StepResult {
   check?: string;
   findings?: { rule: string; location: string }[];
   graph?: Graph;
+  /** Lines this step adds to the report. */
+  section?: string[];
 }
 export interface ValidationSummary {
   plan: ValidationPlan;
@@ -211,6 +213,7 @@ export function formatReport(summary: RunSummary): string {
     .slice(0, 10)
     .forEach((file, index) => lines.push(`  ${index + 1}. ${seconds(file.ms)} s ${file.file}`));
   if (summary.validation) lines.push(...validationLines(summary.validation));
+  for (const step of summary.static) lines.push(...(step.section ?? []));
   for (const failure of summary.failures) lines.push(`FAILURE: ${failure}`);
   const scope =
     summary.validation?.plan.mode === 'change'

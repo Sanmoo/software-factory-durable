@@ -70,6 +70,8 @@ export interface Steps {
   audit(signal: AbortSignal): Promise<StepResult>;
   /** The Mutation check (Stryker over the compiled rules, killed by the unit level), run when integral validation selects it. */
   mutation(signal: AbortSignal): Promise<StepResult>;
+  /** The test file ceiling of Validation cost over the times this integral validation measured; it runs no test. */
+  testCost(measured: Readonly<Record<string, number>>, tests: readonly string[]): Promise<StepResult>;
 }
 
 export interface Outcome {
@@ -258,6 +260,9 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
             summary.failures.push(check ? `quality gate ${check.gate} (${check.id}): ${result.file} failed` : `${result.file} failed`);
           }
         if (!summary.filtered && !controller.signal.aborted) await steps.saveTimings(timings);
+        // Only tonight's first pass: never the times of a validation by change, measured under the day's load.
+        if (selects('test-file-cost'))
+          record(await steps.testCost(Object.fromEntries(first.flatMap(item => item.files.map(file => [file.file, file.ms]))), listed));
         // Mutation runs over the compiled tree the lanes ran on, after them: its mutants are killed by the unit level only.
         if (selects('mutation')) record(await steps.mutation(controller.signal));
       }
