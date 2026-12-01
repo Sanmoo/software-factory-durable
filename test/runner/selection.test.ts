@@ -59,6 +59,51 @@ test('globs: ** spans directories, * stays within one', () => {
   assert.ok(!matchesAny('src/control/a.ts', ['src/*.ts']));
 });
 
+test('globs: {a,b} matches either alternative', () => {
+  assert.ok(matchesAny('test/x.test.ts', ['{src,test}/**/*.{ts,mjs}']));
+  assert.ok(matchesAny('src/a.mjs', ['{src,test}/**/*.{ts,mjs}']));
+  assert.ok(!matchesAny('src/a.json', ['{src,test}/**/*.{ts,mjs}']));
+  assert.ok(!matchesAny('scripts/a.ts', ['{src,test}/**/*.{ts,mjs}']));
+});
+
+const withFormat = parsePolicy(
+  {
+    version: 1,
+    budgetSeconds: 100,
+    base: 'main',
+    core: [],
+    sharedConfiguration: ['package.json'],
+    documentation: ['**/*.md'],
+    checks: [
+      { id: 'types', gate: 'Types', tier: 'fast', appliesTo: ['{src,test}/**'], scope: 'whole', cadence: 'change', costSeconds: 10 },
+      { id: 'format', gate: 'Format', tier: 'fast', appliesTo: ['{src,test}/**/*.ts'], scope: 'changed', cadence: 'change', costSeconds: 10 },
+    ],
+  },
+  'policy text',
+);
+const formatOf = (plan: ReturnType<typeof planValidation>) => plan.entries.find(entry => entry.check.id === 'format');
+
+test('a changed-scope check analyzes, by change, only the changed files that still exist and that it applies to', () => {
+  const edges = graph({ 'src/a.ts': [], 'src/b.ts': [], 'src/data.json': [], 'test/a.test.ts': ['src/a.ts'] });
+  const plan = planValidation('change', withFormat, change(['src/a.ts', 'src/data.json', 'src/b.ts'], ['src/b.ts']), edges, [], undefined);
+  assert.deepEqual(formatOf(plan), { check: formatOf(plan)!.check, decision: 'run', scope: 'changed', files: ['src/a.ts'] });
+  const types = plan.entries.find(entry => entry.check.id === 'types');
+  assert.equal(types?.decision === 'run' && types.scope, 'whole');
+});
+
+test('a changed-scope check with no changed file it applies to does not run, and the plan says why', () => {
+  const plan = planValidation('change', withFormat, change(['src/data.json']), graph({ 'src/data.json': [] }), [], undefined);
+  assert.deepEqual(formatOf(plan), { check: formatOf(plan)!.check, decision: 'not-applicable', reason: 'no changed file it applies to' });
+});
+
+test('a change that widens to everything, and integral validation, run a changed-scope check over the whole tree', () => {
+  for (const plan of [
+    planValidation('change', withFormat, change(['package.json', 'src/a.ts']), graph({}), [], undefined),
+    planValidation('integral', withFormat, change([]), undefined, [], undefined),
+  ])
+    assert.deepEqual(formatOf(plan), { check: formatOf(plan)!.check, decision: 'run', scope: 'whole', files: [] });
+});
+
 test('dependents are transitive over the reverse graph', () => {
   assert.deepEqual(dependents(['src/control/rules/a.ts'], g.edges), ['src/control/b.ts', 'test/control/b.test.ts']);
 });

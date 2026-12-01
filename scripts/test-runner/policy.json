@@ -1,6 +1,6 @@
 {
   "$comment": "Selection policy of the full Entry Point (scripts/test-runner/run ci = validation by change, full = integral validation). Read by scripts/test-runner/selection.ts. Changing this file widens validation by change to every check. A file that matches documentation is never shared configuration (a .md under scripts/ is documentation). Approved in ADOPTION-PLAN.md. A composition test (one that runs a src/entrypoints/* root as a process) is selected by the import closure of the roots it runs, found by scanning its source: see Composition test in docs/guides/testing-strategy.md.",
-  "version": 4,
+  "version": 5,
   "budgetSeconds": 900,
   "base": "main",
   "core": ["src/control/**", "src/workers/**"],
@@ -34,11 +34,12 @@
       "costSeconds": 40
     },
     {
+      "$comment": "ESLint (eslint.config.mjs). Validation by change lints the changed files it applies to; a change to shared configuration and integral validation, the whole tree.",
       "id": "lint",
       "gate": "Lint",
       "tier": "fast",
-      "appliesTo": ["src/**", "test/**", "scripts/**"],
-      "scope": "whole",
+      "appliesTo": ["{src,test,scripts}/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}", "*.{mjs,cjs}"],
+      "scope": "changed",
       "cadence": "change",
       "costSeconds": 15,
       "gateByRule": { "no-restricted-syntax:pure-rules": "Dependency rule" }
@@ -63,12 +64,12 @@
       "costSeconds": 3
     },
     {
-      "$comment": "Prettier in check mode (.prettierrc.json; traversal exclusions in .prettierignore). The fast Entry Point checks the changed files; the full one the whole tree.",
+      "$comment": "Prettier in check mode (.prettierrc.json; traversal exclusions in .prettierignore). The fast Entry Point and validation by change check the changed files it applies to; a change to shared configuration and integral validation, the whole tree.",
       "id": "format",
       "gate": "Format",
       "tier": "fast",
-      "appliesTo": ["src/**", "test/**", "scripts/**", "*.mjs", "*.cjs"],
-      "scope": "whole",
+      "appliesTo": ["{src,test,scripts}/**/*.{ts,mts,cts,js,mjs,cjs}", "*.{mjs,cjs}"],
+      "scope": "changed",
       "cadence": "change",
       "costSeconds": 10
     },

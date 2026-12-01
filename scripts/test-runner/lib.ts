@@ -257,7 +257,7 @@ function validationLines(validation: ValidationSummary): string[] {
     if (entry.decision === 'run') {
       const scope = entry.scope === 'whole' ? 'whole input' : `${entry.scope}, ${entry.files.length} files`;
       lines.push(`  ran ${label}: ${validation.outcomes[entry.check.id] ?? 'not run'} (${scope})`);
-    } else if (entry.decision === 'not-applicable') lines.push(`  not applicable ${label}: no affected input`);
+    } else if (entry.decision === 'not-applicable') lines.push(`  not applicable ${label}: ${entry.reason ?? 'no affected input'}`);
     else if (entry.decision === 'covered') lines.push(`  covered ${label}: by ${entry.by}`);
     else
       lines.push(
