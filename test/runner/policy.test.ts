@@ -20,6 +20,7 @@ const gateFloor = [
   'Secrets',
   'Avoided terms',
   'Guide pointers',
+  'Validation cost',
 ];
 
 test('the versioned policy is valid and every finding is attributed to a quality gate of the Gate Floor (the periodic passes over both levels: the regression suite)', () => {
