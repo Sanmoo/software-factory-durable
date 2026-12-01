@@ -33,7 +33,7 @@ function invoke(root: string, args: string[]) {
 const qid = '0b9c6a52-3d3e-4c8f-9a51-000000000042';
 
 test(
-  'AC4/AC5: `factory answer` identifies the request before sending, is idempotent by identity, and is indeterminate (never assumed) when the controller is down',
+  '`factory answer` identifies the request before sending, is idempotent by identity, and is indeterminate (never assumed) when the controller is down',
   { timeout: remainingMs() },
   async t => {
     const world = await githubWorld(t, { issues: [], pulls: [] });
@@ -43,15 +43,6 @@ test(
       const result = await invoke(root, args).result;
       return { ...result, json: result.stdout ? JSON.parse(result.stdout) : undefined };
     };
-    for (const bad of [
-      ['answer', qid],
-      ['answer', 'not-a-uuid', 'yes'],
-      ['answer', qid, ' padded'],
-      ['answer', qid, 'x'.repeat(2001)],
-      ['answer', qid, 'a', 'b'],
-    ]) {
-      assert.equal((await cli(...bad)).code, 2, bad.join(' '));
-    }
     const offline = await cli('answer', qid, 'Use docs/a.md', '--request-id', 'answer-offline');
     assert.equal(offline.code, 4);
     assert.match(offline.stderr, /REQUEST_IDENTIFIED.*answer-offline/);

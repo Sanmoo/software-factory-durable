@@ -9,7 +9,7 @@ import { githubWorld } from './github-world-fixture.js';
 import { seedInspectedWork } from '../control/inspection-fixture.js';
 import { main } from '../../src/entrypoints/cli.js';
 
-// Ticket 29 composition: real CLI, controller owner under flock, protocol socket and Pi Durable/SQLite seeded with a Work of four Executions.
+// Composition: real CLI, controller owner under flock, protocol socket and Pi Durable/SQLite seeded with a Work of four Executions.
 // A development checkout composes no execution: Records/usage observation are honestly unavailable (exit 3), never an empty list or a zero.
 function invoke(root: string, args: string[]) {
   const child = spawn(process.execPath, [resolve('dist/src/entrypoints/cli.js'), ...args, '--root', root, '--json'], {
@@ -34,7 +34,7 @@ function invoke(root: string, args: string[]) {
 }
 
 test(
-  'AC1-AC3/AC6: history/logs/usage/show over the socket, read-only, with stable codes for invalid, not found, unavailable and offline',
+  'history/logs/usage/show over the socket, read-only, with stable codes for invalid, not found, unavailable and offline',
   { timeout: remainingMs() },
   async t => {
     const world = await githubWorld(t, { issues: [], pulls: [] });
@@ -50,37 +50,21 @@ test(
         error: result.stderr ? JSON.parse(result.stderr.trim().split('\n').at(-1)!) : undefined,
       };
     };
-    // Argument validation happens before any connection: checked in-process on the real `main` (no controller, nothing read).
+    // Argument validation happens before any connection (which arguments are valid: cli-arguments.test.ts): checked in-process on the real
+    // `main` (no controller, nothing read).
     const errors: string[] = [];
     const original = console.error;
     console.error = (line: string) => {
       errors.push(line);
     };
     try {
-      for (const bad of [
-        ['history'],
-        ['history', 'not-a-uuid'],
-        ['history', work, '--limit', '0'],
-        ['history', work, '--limit', '201'],
-        ['history', work, '--role', 'judge'],
-        ['history', work, '--cursor', '-1'],
-        ['logs', work, '--read', 'not-a-uuid'],
-        ['logs', work, '--offset', '3'],
-        ['logs', work, '--read', work, '--role', 'builder'],
-        ['usage', 'not-a-uuid'],
-        ['history', work, '--read', work],
-        ['usage', work, '--limit', '3'],
-        ['logs', work, '--cursor', '1'],
-        ['list', '--after', work],
-        ['show', work, '--role', 'spec'],
-      ]) {
-        errors.length = 0;
-        assert.equal(await main([...bad, '--root', root, '--json']), 2, bad.join(' '));
-        assert.equal(JSON.parse(errors.at(-1)!).code, 'INVALID_ARGUMENTS', bad.join(' '));
-      }
+      assert.equal(await main(['history', work, '--limit', '0', '--root', root, '--json']), 2);
     } finally {
       console.error = original;
     }
+    const invalid = JSON.parse(errors.at(-1)!);
+    assert.equal(invalid.code, 'INVALID_ARGUMENTS');
+    assert.match(invalid.message, /reevaluate-publication <work> --reason <text>/, 'the usage names every command');
     const offline = await cli('history', work);
     assert.equal(offline.code, 3);
     assert.deepEqual([offline.error.code, offline.error.scope, offline.error.outcome], ['CONTROLLER_UNAVAILABLE', 'installation', 'unavailable']);

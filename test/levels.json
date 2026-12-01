@@ -50,6 +50,7 @@
     "test/control/triage-publication-rules.test.ts",
     "test/control/triage-verdict-rules.test.ts",
     "test/dashboard/history-logs.test.ts",
+    "test/entrypoints/cli-arguments.test.ts",
     "test/entrypoints/configuration-schema.test.ts",
     "test/dashboard/home.test.ts",
     "test/dashboard/observation.test.ts",
