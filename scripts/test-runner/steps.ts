@@ -3,7 +3,7 @@ import { existsSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { availableParallelism, homedir, loadavg, tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
-import { impureUnits, readCruise } from './architecture.ts';
+import { cruiseUnreadable, impureUnits, readCruise } from './architecture.ts';
 import { changedSet, gitIn } from './changes.ts';
 import { avoidedTerms, findAvoided } from './avoided-terms.ts';
 import { directivesOf, matchSuppressions, parseTolerance as parseLintTolerance } from './lint-suppressions.ts';
@@ -45,6 +45,8 @@ export function fileEnvironment(childEnv: NodeJS.ProcessEnv, run: FileRun): Node
 interface Exit {
   code: number | null;
   output: string;
+  /** Standard output alone: what a tool's machine-readable result is read from, so a warning on stderr cannot corrupt it. */
+  stdout: string;
   ms: number;
 }
 
@@ -54,7 +56,8 @@ export function execute(command: string, args: readonly string[], cwd: string, e
     // Own process group so a budget abort also stops grandchildren (adapters, controllers, release launchers).
     const child = spawn(command, [...args], { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     const chunks: Buffer[] = [];
-    child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
+    const out: Buffer[] = [];
+    child.stdout.on('data', (chunk: Buffer) => (chunks.push(chunk), out.push(chunk)));
     child.stderr.on('data', (chunk: Buffer) => chunks.push(chunk));
     const kill = () => {
       try {
@@ -69,7 +72,12 @@ export function execute(command: string, args: readonly string[], cwd: string, e
     child.once('exit', kill);
     child.once('close', code => {
       signal.removeEventListener('abort', kill);
-      resolve({ code: code ?? child.exitCode, output: Buffer.concat(chunks).toString('utf8'), ms: Date.now() - started });
+      resolve({
+        code: code ?? child.exitCode,
+        output: Buffer.concat(chunks).toString('utf8'),
+        stdout: Buffer.concat(out).toString('utf8'),
+        ms: Date.now() - started,
+      });
     });
   });
 }
@@ -228,18 +236,21 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
         return linted(files === 'all' ? 'eslint' : `eslint (changed: ${analyzedNames(files)})`, [...eslint, ...(files === 'all' ? ['.'] : files)]);
       };
       const depcruise = async (): Promise<StepResult[]> => {
-        const step = await tool(
-          'depcruise',
+        const exit = await execute(
+          node,
           ['node_modules/dependency-cruiser/bin/dependency-cruiser.mjs', '--config', '.dependency-cruiser.cjs', '--output-type', 'json', '.'],
+          root,
+          childEnv,
           signal,
         );
+        const step = { name: 'depcruise', ms: exit.ms, ok: exit.code === 0, output: exit.output };
         try {
-          const { violations, graph } = readCruise(step.output ?? '');
+          const { violations, graph } = readCruise(exit.stdout);
           const findings = [
             ...violations.map(item => ({ rule: item.rule, location: `${item.from} → ${item.to}` })),
             // The Unit tests level: a declared unit test reaches no runtime I/O (test/levels.json; reported under Unit tests).
             ...(await readLevels(root).then(
-              levels => impureUnits(step.output ?? '', levels.unit),
+              levels => impureUnits(exit.stdout, levels.unit),
               (error: Error) => [{ rule: 'unit-levels-invalid', location: `test/levels.json: ${error.message}` }],
             )),
           ];
@@ -253,8 +264,8 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
               output: findings.map(f => `${f.rule}: ${f.location}`).join('\n'),
             },
           ];
-        } catch {
-          return [{ ...step, ok: false, check: 'boundaries', findings: [{ rule: 'cruise-unreadable', location: '.dependency-cruiser.cjs' }] }];
+        } catch (error) {
+          return [{ ...step, ok: false, check: 'boundaries', findings: [cruiseUnreadable(error, exit.code, exit.output)] }];
         }
       };
       const compiled = async (): Promise<StepResult[]> =>
@@ -304,7 +315,7 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
       const secrets = async (): Promise<StepResult> => {
         const started = Date.now();
         const result = await scanSecrets(root, childEnv, signal).catch(error => ({
-          findings: [{ rule: 'secrets-tolerance-unreadable', location: String((error as Error).message) }],
+          findings: [{ rule: 'secrets-scan-failed', location: String((error as Error).message) }],
           summary: 'gitleaks not run',
         }));
         return {
@@ -483,7 +494,12 @@ export async function scanSecrets(
 ): Promise<{ findings: { rule: string; location: string }[]; summary: string }> {
   const binary = await gitleaksBinary(root, env, signal);
   if ('problem' in binary) return { findings: [{ rule: 'scanner-unavailable', location: binary.problem }], summary: binary.problem };
-  const policy = parseSecretsTolerance(JSON.parse(await readFile(join(root, 'scripts/test-runner/secrets-tolerated.json'), 'utf8')));
+  const policyPath = 'scripts/test-runner/secrets-tolerated.json';
+  const policy = await readFile(join(root, policyPath), 'utf8')
+    .then(text => parseSecretsTolerance(JSON.parse(text)))
+    .catch((error: Error) => error);
+  if (policy instanceof Error)
+    return { findings: [{ rule: 'secrets-tolerance-unreadable', location: `${policyPath}: ${policy.message}` }], summary: 'gitleaks not run' };
   const report = ['--no-banner', '--exit-code', '0', '--report-format', 'json', '--report-path', '-', '--log-level', 'error'];
   const history = await execute(binary.path, ['git', ...report, '--log-opts=HEAD', '.'], root, env, signal);
   if (history.code !== 0) return { findings: [{ rule: 'scanner-failed', location: history.output.slice(0, 200) }], summary: 'gitleaks git failed' };
@@ -493,8 +509,11 @@ export async function scanSecrets(
     const staging = await mkdtemp(join(tmpdir(), 'sf-secrets-'));
     try {
       for (const file of pending) {
+        const content = await readFile(join(root, file)).catch((error: Error) => error);
+        if (content instanceof Error)
+          return { findings: [{ rule: 'secrets-scan-unreadable', location: `${file}: ${content.message}` }], summary: 'gitleaks dir not run' };
         await mkdir(dirname(join(staging, file)), { recursive: true });
-        await writeFile(join(staging, file), await readFile(join(root, file)));
+        await writeFile(join(staging, file), content);
       }
       const tree = await execute(binary.path, ['dir', ...report, staging], root, env, signal);
       if (tree.code !== 0) return { findings: [{ rule: 'scanner-failed', location: tree.output.slice(0, 200) }], summary: 'gitleaks dir failed' };

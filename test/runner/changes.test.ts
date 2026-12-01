@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { changedSet } from '../../scripts/test-runner/changes.ts';
-import { uncommittedFiles } from '../../scripts/test-runner/steps.ts';
+import { scanSecrets, uncommittedFiles } from '../../scripts/test-runner/steps.ts';
 
 function repository() {
   const dir = mkdtempSync(join(tmpdir(), 'sf-changes-'));
@@ -92,4 +92,38 @@ test('the uncommitted files of the Secrets scan leave out a nested repository, w
   execFileSync('git', ['init', '-q'], { cwd: join(repo.dir, 'tools/agent-a') });
   writeFileSync(join(repo.dir, 'tools/agent-a/inner.ts'), 'x');
   assert.deepEqual(await uncommittedFiles(repo.dir, process.env, new AbortController().signal), ['a.ts', 'new.ts']);
+});
+
+/** A repository the Secrets scan can run in: the pinned scanner of this checkout and the given tolerance policy. */
+function scannable(policy: string) {
+  const repo = repository();
+  copyFileSync('mise.toml', join(repo.dir, 'mise.toml'));
+  mkdirSync(join(repo.dir, 'scripts/test-runner'), { recursive: true });
+  repo.write('scripts/test-runner/secrets-tolerated.json', policy);
+  repo.commit('base');
+  return repo;
+}
+
+test('an unreadable tolerance policy fails the Secrets scan under its own rule, naming the policy', async t => {
+  const repo = scannable('{');
+  t.after(repo.cleanup);
+  const { findings } = await scanSecrets(repo.dir, process.env, new AbortController().signal);
+  assert.deepEqual(
+    findings.map(item => item.rule),
+    ['secrets-tolerance-unreadable'],
+  );
+  assert.match(findings[0]!.location, /^scripts\/test-runner\/secrets-tolerated\.json: /);
+});
+
+test('a file the Secrets scan cannot read fails it under another rule, naming the file', async t => {
+  const repo = scannable('{"entries": []}');
+  t.after(repo.cleanup);
+  repo.write('locked.ts');
+  chmodSync(join(repo.dir, 'locked.ts'), 0o000);
+  const { findings } = await scanSecrets(repo.dir, process.env, new AbortController().signal);
+  assert.deepEqual(
+    findings.map(item => item.rule),
+    ['secrets-scan-unreadable'],
+  );
+  assert.match(findings[0]!.location, /^locked\.ts: EACCES/);
 });
