@@ -8,6 +8,7 @@ import {
   triageCommentMarker,
   type EffectFact,
   type PublicationFacts,
+  type RouteFallback,
 } from '../../src/control/rules/triage-publication.js';
 import { boundTicketComments, ticketCommentsBound } from '../../src/control/rules/ticket-comments.js';
 import { intendedChanges, verdictTextMaxBytes, type TriageIntendedEffect } from '../../src/control/rules/triage-verdict.js';
@@ -248,6 +249,33 @@ test('the comment of a Card says what happens to its route, and the suggestion w
   assert.match(body, /replaces `needs-info` with `factory-ready`/);
   const informative = comment({ mode: 'informative', route: { ...labels, kind: 'adds', componentId: '10022', repository: 'acme/project' } });
   assert.ok(informative.kind === 'comment' && !informative.body.includes('**Route:**'), 'a recommendation promises no edit');
+});
+
+test('the comment of a Card that falls to needs-info names the reason of each fallback and suggests only what there is', () => {
+  const labels = { admission: 'factory-ready', needsInfo: 'needs-info' };
+  const body = (code: RouteFallback['code'], componentId: string | null, repository: string | null) => {
+    const result = comment({ route: { ...labels, kind: 'fallback', code, componentId, repository } });
+    return result.kind === 'comment' ? result.body : '';
+  };
+  for (const [code, reason] of [
+    ['TRIAGE_ROUTE_DIVERGENT', 'the components of the Card, with the one the Triager identified, route to more than one repository'],
+    ['TRIAGE_COMPONENTS_UNREADABLE', 'the Factory could not read the components of the Card completely'],
+    ['TRIAGE_COMPONENT_NOT_IDENTIFIED', 'the Card has no component that routes to a repository and the Triager identified no single one'],
+    ['TRIAGE_COMPONENT_NOT_ROUTED', 'the component the Triager identified does not route to an authorized repository'],
+    ['TRIAGE_COMPONENT_NOT_WRITTEN', 'Jira refused the edit that adds the component'],
+  ] as const) {
+    const text = body(code, null, null);
+    assert.ok(text.includes(`applies \`needs-info\` instead because ${reason}. The Triager suggested no component.`), code);
+    assert.ok(text.startsWith(triageCommentMarker(id)), code);
+  }
+  assert.match(
+    body('TRIAGE_COMPONENT_NOT_ROUTED', '10030', null),
+    /because the component the Triager identified does not route to an authorized repository\. Suggested component: 10030\. A person/,
+  );
+  assert.match(
+    body('TRIAGE_COMPONENTS_UNREADABLE', '10021', 'acme/other'),
+    /Suggested component: 10021, which routes to the repository `acme\/other`\. A person/,
+  );
 });
 
 test('the largest Verdict comment a Triage publishes reaches the Builder whole in both origins, with later comments beside it', () => {
