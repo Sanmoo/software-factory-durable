@@ -1,37 +1,12 @@
 import { lstat, readFile } from 'node:fs/promises';
 import { BlockList, isIP } from 'node:net';
 import { join } from 'node:path';
-import { z } from 'zod';
 import type { Diagnostic } from '../contracts/index.js';
+import type { DashboardConfiguration } from './configuration-schema.js';
 
 // Kept apart from configuration.ts so the Painel composition reads its block without reaching the Sandbox.
 
-/** The optional `dashboard` block of config.yaml: where the Painel listens and its single HTTP Basic user. */
-export const dashboardSchema = z
-  .strictObject({
-    // An IP literal only, so whether the address is loopback never depends on DNS. Port 0 asks the system for a free one.
-    listen: z
-      .strictObject({
-        host: z
-          .string()
-          .refine(value => isIP(value) !== 0, 'The Painel host is an IPv4 or IPv6 literal')
-          .default('127.0.0.1'),
-        port: z.number().int().min(0).max(65535).default(8420),
-      })
-      .prefault({}),
-    auth: z
-      .strictObject({
-        username: z
-          .string()
-          .min(1)
-          .max(256)
-          .refine(value => !value.includes(':'), 'An HTTP Basic username has no colon'),
-        passwordFile: z.string().regex(/^credentials\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/),
-      })
-      .optional(),
-  })
-  .prefault({});
-export type DashboardConfiguration = z.infer<typeof dashboardSchema>;
+export { dashboardSchema, type DashboardConfiguration } from './configuration-schema.js';
 
 const loopback = new BlockList();
 loopback.addSubnet('127.0.0.0', 8, 'ipv4');
