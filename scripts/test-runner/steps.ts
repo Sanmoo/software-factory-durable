@@ -45,8 +45,9 @@ export function fileEnvironment(childEnv: NodeJS.ProcessEnv, run: FileRun): Node
 interface Exit {
   code: number | null;
   output: string;
-  /** Standard output alone: what a tool's machine-readable result is read from, so a warning on stderr cannot corrupt it. */
+  /** Each stream alone: a tool's machine-readable result is read from stdout, so a warning on stderr cannot corrupt it. */
   stdout: string;
+  stderr: string;
   ms: number;
 }
 
@@ -55,10 +56,17 @@ export function execute(command: string, args: readonly string[], cwd: string, e
   return new Promise((resolve, reject) => {
     // Own process group so a budget abort also stops grandchildren (adapters, controllers, release launchers).
     const child = spawn(command, [...args], { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    const chunks: Buffer[] = [];
-    const out: Buffer[] = [];
-    child.stdout.on('data', (chunk: Buffer) => (chunks.push(chunk), out.push(chunk)));
-    child.stderr.on('data', (chunk: Buffer) => chunks.push(chunk));
+    const combined: Buffer[] = [];
+    const collect = (stream: NodeJS.ReadableStream) => {
+      const own: Buffer[] = [];
+      stream.on('data', (chunk: Buffer) => {
+        own.push(chunk);
+        combined.push(chunk);
+      });
+      return own;
+    };
+    const stdout = collect(child.stdout);
+    const stderr = collect(child.stderr);
     const kill = () => {
       try {
         if (child.pid) process.kill(-child.pid, 'SIGKILL');
@@ -74,8 +82,9 @@ export function execute(command: string, args: readonly string[], cwd: string, e
       signal.removeEventListener('abort', kill);
       resolve({
         code: code ?? child.exitCode,
-        output: Buffer.concat(chunks).toString('utf8'),
-        stdout: Buffer.concat(out).toString('utf8'),
+        output: Buffer.concat(combined).toString('utf8'),
+        stdout: Buffer.concat(stdout).toString('utf8'),
+        stderr: Buffer.concat(stderr).toString('utf8'),
         ms: Date.now() - started,
       });
     });
@@ -259,7 +268,7 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
             },
           ];
         } catch (error) {
-          return [{ ...step, ok: false, check: 'boundaries', findings: [cruiseUnreadable(error, exit.code, exit.output)] }];
+          return [{ ...step, ok: false, check: 'boundaries', findings: [cruiseUnreadable(error, exit.code, exit.stderr)] }];
         }
       };
       const compiled = async (): Promise<StepResult[]> =>

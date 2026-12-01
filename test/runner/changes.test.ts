@@ -5,7 +5,7 @@ import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { changedSet } from '../../scripts/test-runner/changes.ts';
-import { scanSecrets, uncommittedFiles } from '../../scripts/test-runner/steps.ts';
+import { execute, scanSecrets, uncommittedFiles } from '../../scripts/test-runner/steps.ts';
 
 function repository() {
   const dir = mkdtempSync(join(tmpdir(), 'sf-changes-'));
@@ -115,7 +115,8 @@ test('an unreadable tolerance policy fails the Secrets scan under its own rule, 
   assert.match(findings[0]!.location, /^scripts\/test-runner\/secrets-tolerated\.json: /);
 });
 
-test('a file the Secrets scan cannot read fails it under another rule, naming the file', async t => {
+// root reads through file modes, so the scenario does not exist for it.
+test('a file the Secrets scan cannot read fails it under another rule, naming the file', { skip: process.getuid?.() === 0 }, async t => {
   const repo = scannable('{"entries": []}');
   t.after(repo.cleanup);
   repo.write('locked.ts');
@@ -126,4 +127,10 @@ test('a file the Secrets scan cannot read fails it under another rule, naming th
     ['secrets-scan-unreadable'],
   );
   assert.match(findings[0]!.location, /^locked\.ts: EACCES/);
+});
+
+test('a process result keeps each stream apart from the combined output', async () => {
+  const script = "process.stdout.write('{}'); process.stderr.write('warning')";
+  const exit = await execute(process.execPath, ['-e', script], '.', process.env, new AbortController().signal);
+  assert.deepEqual([exit.code, exit.stdout, exit.stderr, exit.output.length], [0, '{}', 'warning', 9]);
 });

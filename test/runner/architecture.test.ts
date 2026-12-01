@@ -31,21 +31,28 @@ test('a non-cruise document is refused rather than read as an empty graph', () =
   assert.throws(() => readCruise('{"modules": "x"}'), /not a dependency-cruiser JSON result/);
 });
 
-test('a cruise that is not valid JSON is reported with the parse error, the exit and the end of the output, never the configuration', () => {
-  const output = '{"modules": [{"source": "src/a.ts"\nFATAL ERROR: heap out of memory';
-  let caught: unknown;
+const refusal = (output: string) => {
   try {
     readCruise(output);
   } catch (error) {
-    caught = error;
+    return error;
   }
-  const finding = cruiseUnreadable(caught, 134, output);
+  return assert.fail('the cruise was read');
+};
+
+test('a cruise that is not valid JSON is reported with the parse error, the exit and the error dependency-cruiser printed', () => {
+  const stderr =
+    '\n<--- Last few GCs --->\n[1:0x2] 2636 ms: Mark-Compact\nFATAL ERROR: Reached heap limit\n----- Native stack trace -----\n 1: 0x931db0 [node]\n';
+  const finding = cruiseUnreadable(refusal('{"modules": [{"source": "src/a.ts"'), 134, stderr);
   assert.equal(finding.rule, 'cruise-unreadable');
-  assert.match(finding.location, /JSON/);
-  assert.match(finding.location, /exit 134/);
-  assert.match(finding.location, /FATAL ERROR: heap out of memory$/);
+  assert.match(finding.location, /JSON.*; dependency-cruiser exit 134: FATAL ERROR: Reached heap limit$/);
   assert.doesNotMatch(finding.location, /\.dependency-cruiser\.cjs/);
-  assert.match(cruiseUnreadable(new Error('x'), null, '').location, /killed.*\(empty\)/);
+});
+
+test('an unreadable cruise names the configuration only when dependency-cruiser blames it; a killed one that printed nothing says so', () => {
+  const blamed = cruiseUnreadable(refusal(''), 1, "\n  ERROR: Can't open config file '.dependency-cruiser.cjs' for reading. Does it exist?\n         - hint\n");
+  assert.match(blamed.location, /exit 1: ERROR: Can't open config file '\.dependency-cruiser\.cjs' for reading\. Does it exist\?$/);
+  assert.match(cruiseUnreadable(refusal(''), null, '').location, /dependency-cruiser killed: nothing on stderr$/);
 });
 
 test('findings are attributed to their quality gate by rule prefix, longest prefix first', () => {

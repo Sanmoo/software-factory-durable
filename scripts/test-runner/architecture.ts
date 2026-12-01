@@ -34,13 +34,14 @@ export function readCruise(output: string): { violations: Violation[]; graph: Gr
   return { violations, graph: { edges, unresolved: unresolved.sort() } };
 }
 
-/** The finding for a cruise that could not be read: what the reader refused, how dependency-cruiser ended and the end of what it printed. */
-export function cruiseUnreadable(error: unknown, code: number | null, output: string): { rule: string; location: string } {
-  const ended = code === null ? 'killed' : `exit ${code}`;
-  return {
-    rule: 'cruise-unreadable',
-    location: `${(error as Error).message}; dependency-cruiser ${ended}; output ends: ${output.slice(-200).trim() || '(empty)'}`,
-  };
+/**
+ * The finding for a cruise that could not be read: what the reader refused, how dependency-cruiser ended and the error it
+ * printed (its first stderr line naming one, which is where it blames its configuration or the runtime reports an abort).
+ */
+export function cruiseUnreadable(error: unknown, code: number | null, stderr: string): { rule: string; location: string } {
+  const lines = stderr.split('\n').map(line => line.trim());
+  const printed = lines.find(line => /error/i.test(line)) ?? lines.find(Boolean) ?? 'nothing on stderr';
+  return { rule: 'cruise-unreadable', location: `${(error as Error).message}; dependency-cruiser ${code === null ? 'killed' : `exit ${code}`}: ${printed}` };
 }
 
 /** Node built-ins and packages through which a module performs I/O (the Unit tests level performs none). */
