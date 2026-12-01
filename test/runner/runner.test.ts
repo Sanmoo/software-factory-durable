@@ -465,6 +465,29 @@ test('a documentation-only change runs only the checks that read documentation, 
   assert.match(outcome.report, /ran secrets \[Secrets\]: passed/);
 });
 
+test('validation by change hands a changed-scope check only the changed files it applies to; integral validation, the whole tree', async () => {
+  const policy = fixturePolicy();
+  policy.checks = policy.checks.map(check => (check.id === 'lint' ? { ...check, scope: 'changed', appliesTo: ['src/**/*.ts'] } : check));
+  const handed: (Readonly<Record<string, readonly string[]>> | undefined)[] = [];
+  const run = async (tier: 'ci' | 'full', change: Change & { base: string }) => {
+    const { steps } = fakeSteps({
+      loadPolicy: async () => policy,
+      changedSet: async () => change,
+      staticAnalysis: async (_tier, _signal, _part, changed) => {
+        handed.push(changed);
+        return [{ name: 'depcruise', ms: 1, ok: true, check: 'boundaries', graph: graphOf({ 'src/a.ts': [], 'src/b.ts': [], 'test/a.test.ts': [] }) }];
+      },
+    });
+    return runTier({ tier, filters: [], seed: 1 }, steps);
+  };
+  await run('ci', { files: ['src/a.ts', 'src/b.ts', 'test/a.test.ts'], deleted: ['src/b.ts'], base: 'main' });
+  const none = await run('ci', { files: ['test/a.test.ts'], deleted: [], base: 'main' });
+  await run('ci', { files: ['package.json', 'src/a.ts'], deleted: [], base: 'main' });
+  await run('full', changed([]));
+  assert.deepEqual(handed, [{ lint: ['src/a.ts'] }, { lint: [] }, {}, undefined]);
+  assert.match(none.report, /not applicable lint \[Lint\]: no changed file it applies to/);
+});
+
 test('required validation over the approved budget is inconclusive: non-zero, the unverified scope named, no test started', async () => {
   const { steps, events } = fakeSteps({ loadPolicy: async () => fixturePolicy({ budgetSeconds: 10 }) });
   const outcome = await runTier({ tier: 'ci', filters: [] }, steps);

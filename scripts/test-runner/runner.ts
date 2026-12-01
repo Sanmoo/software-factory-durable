@@ -11,8 +11,10 @@ import {
   type StepResult,
   type Tier,
 } from './lib.ts';
+import { judgeCanonicalChanges } from './cost-sentinel.ts';
 import type { MachineLock } from './lock.ts';
 import {
+  changedScope,
   estimatedSeconds,
   gateOf,
   matchesAny,
@@ -52,8 +54,16 @@ export interface Steps {
   loadManifest(): Promise<Manifest>;
   loadPolicy(): Promise<Policy>;
   acquireLock(tier: Tier): Promise<MachineLock>;
-  /** A list of check ids: only those (a documentation-only change: Guide pointers, Secrets, Avoided terms when GLOSSARY.md changed). */
-  staticAnalysis(tier: Tier, signal: AbortSignal, part?: 'all' | readonly string[]): Promise<StepResult[]>;
+  /**
+   * `part`, a list of check ids: only those (a documentation-only change: Guide pointers, Secrets, Avoided terms when GLOSSARY.md changed).
+   * `changed`, by change: the files each changed-scope check analyzes (none: it does not run); a check left out runs over the whole tree.
+   */
+  staticAnalysis(
+    tier: Tier,
+    signal: AbortSignal,
+    part?: 'all' | readonly string[],
+    changed?: Readonly<Record<string, readonly string[]>>,
+  ): Promise<StepResult[]>;
   changedSet(base: string): Promise<Change & { base: string; compared?: string }>;
   loadIntegral(): Promise<IntegralRecord | undefined>;
   saveIntegral(record: IntegralRecord): Promise<void>;
@@ -181,13 +191,24 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
       const documentationChecks = documentationOnly
         ? planValidation('change', policy, change, undefined, [], undefined).entries.flatMap(entry => (entry.decision === 'run' ? [entry.check.id] : []))
         : 'all';
-      summary.static = await steps.staticAnalysis(tier, controller.signal, documentationChecks);
+      const scoped =
+        mode === 'change'
+          ? Object.fromEntries(
+              policy.checks
+                .filter(check => check.scope === 'changed')
+                .map(check => [check.id, changedScope(check, policy, change)] as const)
+                .filter((item): item is [string, string[]] => item[1] !== 'whole'),
+            )
+          : undefined;
+      const staticStarted = steps.now();
+      summary.static = await steps.staticAnalysis(tier, controller.signal, documentationChecks, scoped);
+      const staticMs = steps.now() - staticStarted;
       for (const step of summary.static) if (!step.ok && step.output) steps.log(step.output.trimEnd());
       summary.failures.push(...staticFailures(summary.static, policy));
       for (const step of summary.static) if (step.check) outcomes[step.check] = outcomes[step.check] === 'failed' || !step.ok ? 'failed' : 'passed';
       const listed = await steps.listTests();
+      const graph = summary.static.find(step => step.graph)?.graph;
       if (mode !== undefined) {
-        const graph = summary.static.find(step => step.graph)?.graph;
         plan =
           mode === 'change'
             ? planValidation(mode, policy, change, graph, listed, await steps.loadIntegral(), levelOf, await steps.readTestSources())
@@ -274,8 +295,34 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
           }
         if (!summary.filtered && !controller.signal.aborted) await steps.saveTimings(timings);
         // Only tonight's first pass: never the times of a validation by change, measured under the day's load.
-        if (selects('test-file-cost'))
-          record(await steps.testCost(Object.fromEntries(first.flatMap(item => item.files.map(file => [file.file, file.ms]))), listed));
+        const measured = Object.fromEntries(first.flatMap(item => item.files.map(file => [file.file, file.ms])));
+        if (selects('test-file-cost')) record(await steps.testCost(measured, listed));
+        // The canonical changes are planned as validation by change would plan them, with tonight's graph and times; nothing runs.
+        if (selects('canonical-change-cost')) {
+          const sentinelStarted = steps.now();
+          const sources = await steps.readTestSources();
+          const judged = judgeCanonicalChanges({
+            policy,
+            graph,
+            tests: listed,
+            levelOf,
+            sources,
+            manifest,
+            cpus: steps.cpus,
+            measured,
+            staticSteps: summary.static,
+            staticMs,
+          });
+          record({
+            name: 'canonical-change-cost',
+            ms: steps.now() - sentinelStarted,
+            ok: !judged.findings.length,
+            check: 'canonical-change-cost',
+            findings: judged.findings,
+            section: judged.section,
+            output: judged.findings.map(f => `${f.rule}: ${f.location}`).join('\n'),
+          });
+        }
         // Mutation runs over the compiled tree the lanes ran on, after them: its mutants are killed by the unit level only.
         if (selects('mutation')) record(await steps.mutation(controller.signal));
       }

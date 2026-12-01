@@ -15,6 +15,7 @@ import { matchSecrets, parseTolerance as parseSecretsTolerance, readGitleaks, ty
 import { parsePolicy, type IntegralRecord } from './selection.ts';
 import { scanStaticMetrics } from './static-metrics.ts';
 import { judgeTestCost, parseTestCostTolerance } from './test-cost.ts';
+import { judgeTestNames, parseTestNamingTolerance } from './test-naming.ts';
 
 /** The handoff's Node prefix, applied to every child: no inherited NODE_OPTIONS/compile cache. */
 export function childEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -111,6 +112,7 @@ export interface StaticParts {
   pointers(): Promise<StepResult>;
   avoided(): Promise<StepResult>;
   suppressions(): Promise<StepResult>;
+  naming(): Promise<StepResult>;
   format(): Promise<StepResult>;
   secrets(): Promise<StepResult>;
   metrics(): Promise<StepResult>;
@@ -122,18 +124,19 @@ export interface StaticParts {
  */
 export async function composeStatic(parts: StaticParts): Promise<StepResult[]> {
   const compiling = parts.compile();
-  const [compiled, linted, cruised, pointed, avoided, suppressed, formatted, scanned, measured] = await Promise.all([
+  const [compiled, linted, cruised, pointed, avoided, suppressed, named, formatted, scanned, measured] = await Promise.all([
     compiling,
     parts.lint(),
     compiling.then(() => parts.depcruise()),
     parts.pointers(),
     parts.avoided(),
     parts.suppressions(),
+    parts.naming(),
     parts.format(),
     parts.secrets(),
     parts.metrics(),
   ]);
-  return [...compiled, linted, ...cruised, pointed, avoided, suppressed, formatted, scanned, measured];
+  return [...compiled, linted, ...cruised, pointed, avoided, suppressed, named, formatted, scanned, measured];
 }
 
 /** The files the Format quality gate checks; .prettierignore holds its traversal exclusions. */
@@ -227,11 +230,13 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
     checkDependencies: () => checkInstalledDependencies(root),
     loadManifest: async () => parseManifest(JSON.parse(await readFile(join(root, 'test/tiers.json'), 'utf8')), file => existsSync(join(root, file))),
     acquireLock: tier => acquireMachineLock(machineLockPath(env), { pid: process.pid, tier, root }, log),
-    staticAnalysis: async (tier, signal, part = 'all') => {
+    staticAnalysis: async (tier, signal, part = 'all', changed) => {
       const pointers = async (): Promise<StepResult> => {
         const step = await tool('guide-pointers', ['scripts/agent-checks/check.mjs', '--docs-only'], signal);
         return { ...step, check: 'guide-pointers', findings: pointerFindings(step.output ?? '') ?? [] };
       };
+      // The files a changed-set step analyzes: handed by validation by change, the changed files in the fast Entry Point, else the whole tree.
+      const filesOf = async (check: string): Promise<readonly string[] | 'all'> => changed?.[check] ?? (tier === 'fast' ? changedLintable(signal) : 'all');
       const eslint = ['node_modules/eslint/bin/eslint.js', '--max-warnings', '0', '--format', 'json'];
       const linted = async (name: string, args: readonly string[]): Promise<StepResult> => {
         const step = await tool(name, args, signal);
@@ -239,8 +244,7 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
         return { ...step, check: 'lint', findings: findings ?? [], ...(findings ? { output: findings.map(f => `${f.location} ${f.rule}`).join('\n') } : {}) };
       };
       const lint = async (): Promise<StepResult> => {
-        if (tier !== 'fast') return linted('eslint', [...eslint, '.']);
-        const files = await changedLintable(signal);
+        const files = await filesOf('lint');
         if (files !== 'all' && !files.length) return { name: 'eslint (no changed files)', ms: 0, ok: true, check: 'lint' };
         return linted(files === 'all' ? 'eslint' : `eslint (changed: ${analyzedNames(files)})`, [...eslint, ...(files === 'all' ? ['.'] : files)]);
       };
@@ -304,10 +308,23 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
           output: findings.map(f => `${f.rule}: ${f.location}`).join('\n'),
         };
       };
-      // The Format quality gate: check mode only (it never rewrites); the changed files in the fast Entry Point, the whole tree otherwise.
+      // Test file names, under the Lint quality gate, over the whole tree in both Entry Points.
+      const naming = async (): Promise<StepResult> => {
+        const started = Date.now();
+        const findings = await scanTestNames(root).catch(error => [{ rule: 'test-naming-tolerance-unreadable', location: String((error as Error).message) }]);
+        return {
+          name: 'test-naming',
+          ms: Date.now() - started,
+          ok: !findings.length,
+          check: 'lint',
+          findings,
+          output: findings.map(f => `${f.rule}: ${f.location}`).join('\n'),
+        };
+      };
+      // The Format quality gate: check mode only (it never rewrites); over the files of filesOf.
       const format = async (): Promise<StepResult> => {
         const prettier = ['node_modules/prettier/bin/prettier.cjs', '--list-different', '--no-error-on-unmatched-pattern'];
-        const files = tier === 'fast' ? await changedLintable(signal) : 'all';
+        const files = await filesOf('format');
         if (files !== 'all' && !files.length) return { name: 'prettier (no changed files)', ms: 0, ok: true, check: 'format', findings: [] };
         const step = await tool(
           files === 'all' ? 'prettier' : `prettier (changed: ${analyzedNames(files)})`,
@@ -365,6 +382,7 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
         pointers,
         avoided,
         suppressions,
+        naming,
         format,
         secrets,
         metrics,
@@ -602,6 +620,16 @@ export async function scanSuppressions(root: string): Promise<{ rule: string; lo
   const directives = [];
   for (const file of files) directives.push(...directivesOf(file, await readFile(join(root, file), 'utf8')));
   return matchSuppressions(directives, entries);
+}
+
+/** The tracked and untracked files under test/ against scripts/test-runner/test-naming-tolerated.json. */
+export async function scanTestNames(root: string): Promise<{ rule: string; location: string }[]> {
+  const tolerated = parseTestNamingTolerance(JSON.parse(await readFile(join(root, 'scripts/test-runner/test-naming-tolerated.json'), 'utf8')));
+  const listed = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z', 'test'], { cwd: root, encoding: 'utf8' }).split('\0');
+  return judgeTestNames(
+    listed.filter(file => file && existsSync(join(root, file))),
+    tolerated,
+  );
 }
 
 /** The last line of `mutation.ts --json` (Stryker's progress comes before it), or a finding naming why there is none. */

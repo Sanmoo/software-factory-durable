@@ -63,7 +63,7 @@ export interface LastIntegral {
 }
 export type Entry =
   | { check: Check; decision: 'run'; scope: 'whole' | 'affected' | 'changed'; files: string[] }
-  | { check: Check; decision: 'not-applicable' }
+  | { check: Check; decision: 'not-applicable'; reason?: string }
   | { check: Check; decision: 'periodic'; last: LastIntegral; blocking: boolean }
   | { check: Check; decision: 'covered'; by: string };
 /** Why a composition test was selected: the entrypoint whose closure holds a changed file (`unresolved`: any source). */
@@ -152,10 +152,14 @@ export function parsePolicy(value: unknown, text: string): Policy {
 
 /** A policy glob (`**`, `*`) as an anchored regular expression. */
 export function globToRegExp(glob: string): RegExp {
-  let pattern = '';
+  let pattern = '',
+    braced = false;
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i]!;
-    if (c === '*' && glob[i + 1] === '*') {
+    if (c === '{' || c === '}' || (c === ',' && braced)) {
+      if (c !== ',') braced = c === '{';
+      pattern += c === '{' ? '(?:' : c === '}' ? ')' : '|';
+    } else if (c === '*' && glob[i + 1] === '*') {
       const slash = glob[i + 2] === '/';
       pattern += slash ? '(?:.*/)?' : '.*';
       i += slash ? 2 : 1;
@@ -304,6 +308,15 @@ export function wideningReason(change: Change, policy: Policy, graph: Graph | un
   return undefined;
 }
 
+/**
+ * The files a check of scope `changed` analyzes by change: the changed files that still exist and that it applies to; `whole` when
+ * the change widens validation to everything before the graph is read (an unknown change set or shared configuration).
+ */
+export function changedScope(check: Check, policy: Policy, change: Change): string[] | 'whole' {
+  if (change.widened !== undefined || change.files.some(file => matchesAny(file, policy.sharedConfiguration))) return 'whole';
+  return change.files.filter(file => !change.deleted.includes(file) && matchesAny(file, check.appliesTo)).sort();
+}
+
 function lastIntegral(check: Check, integral: IntegralRecord | undefined): LastIntegral {
   const outcome = integral?.checks[check.id];
   if (integral === undefined || outcome === undefined) return { outcome: 'not recorded' };
@@ -366,20 +379,20 @@ export function planValidation(
       const inScope = reached === undefined || reached.some(file => reads(check, file));
       return { check, decision: 'periodic', last, blocking: last.outcome === 'failed' && inScope };
     }
-    if (affected === undefined)
-      return {
-        check,
-        decision: 'run',
-        scope: check.scope === 'changed' ? 'changed' : 'whole',
-        files: check.scope === 'affected-tests' ? testsOf(check) : check.scope === 'changed' ? files.filter(file => !deleted.includes(file)).sort() : [],
-      };
+    if (check.scope === 'changed') {
+      const scoped = changedScope(check, policy, change);
+      if (scoped === 'whole') return { check, decision: 'run', scope: 'whole', files: [] };
+      return scoped.length
+        ? { check, decision: 'run', scope: 'changed', files: scoped }
+        : { check, decision: 'not-applicable', reason: 'no changed file it applies to' };
+    }
+    if (affected === undefined) return { check, decision: 'run', scope: 'whole', files: check.scope === 'affected-tests' ? testsOf(check) : [] };
     if (!affected.some(file => reads(check, file))) return { check, decision: 'not-applicable' };
     if (check.scope === 'affected-tests') {
       const own = testsOf(check);
       const selected = affected.filter(file => own.includes(file) && !deleted.includes(file));
       return selected.length ? { check, decision: 'run', scope: 'affected', files: selected } : { check, decision: 'not-applicable' };
     }
-    if (check.scope === 'changed') return { check, decision: 'run', scope: 'changed', files: files.filter(file => !deleted.includes(file)).sort() };
     return { check, decision: 'run', scope: 'whole', files: [] };
   });
   return { mode, policyVersion: policy.policyVersion, widened, affected, entries, ...(composition ? { composition } : {}) };
