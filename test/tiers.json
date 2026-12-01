@@ -119,7 +119,7 @@
     },
     "test/control/recovery-crash.test.ts": {
       "slow": true,
-      "reason": "Real SIGKILL of a controller child process at eight recovery cut points, then a new Control on the same storage (testing.md: real crashes stay out of fast)."
+      "reason": "The one real SIGKILL of a controller child process with a tool call in flight, then a new Control on the same storage through the recovery Execution and a restart (testing.md: real crashes stay out of fast)."
     },
     "test/entrypoints/triager-agent.test.ts": {
       "slow": true,

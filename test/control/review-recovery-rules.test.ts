@@ -16,6 +16,7 @@ import {
   maxReviewerRetries,
   reviewProfile,
   sameReviewProfile,
+  settleInterruptedReviews,
   undiscovered,
 } from '../../src/control/rules/review-recovery.js';
 import { reviewerRetriesPerRound, type ProposalHandoff, type ProposalIdentity, type ReviewOpinion } from '../../src/contracts/index.js';
@@ -444,4 +445,35 @@ test('two review profiles match only when both have no pack, or the same pack na
     false,
     'no manifest on either side is never shown equal',
   );
+});
+
+test('a review round interrupted with its boot: every reviewer still running is recorded failed/boot-ceased, never concluded; a complete opinion stays; a concluded round is untouched', () => {
+  const interrupted = round(1, {
+    standards: { state: 'started', opinion: null, endedAt: null, cessation: null },
+    spec: { state: 'requested', opinion: null, receiptId: null, endedAt: null, cessation: null },
+  });
+  const unconfirmed = round(2, { standards: { cessation: 'unconfirmed' }, spec: {} });
+  unconfirmed.reasons = ['EXECUTION_INTERRUPTED'];
+  const concludedRound = { ...round(3, { spec: { state: 'started', opinion: null, cessation: null } }), state: 'concluded' as const };
+  settleInterruptedReviews([interrupted, unconfirmed, concludedRound], 'then');
+  for (const reviewer of [interrupted.reviewers.standards, interrupted.reviewers.spec])
+    assert.deepEqual(
+      [reviewer.state, reviewer.endedAt, reviewer.failure, reviewer.cessation, reviewer.opinion],
+      ['failed', 'then', { code: 'EXECUTION_INTERRUPTED' }, 'boot-ceased', null],
+    );
+  assert.deepEqual([interrupted.reasons, interrupted.conclusion], [['EXECUTION_INTERRUPTED'], null]);
+  assert.deepEqual(
+    [
+      unconfirmed.reviewers.standards.state,
+      unconfirmed.reviewers.standards.endedAt,
+      unconfirmed.reviewers.standards.failure,
+      unconfirmed.reviewers.standards.cessation,
+    ],
+    ['ended', 'now', { code: 'EXECUTION_INTERRUPTED' }, 'boot-ceased'],
+    'an ended reviewer whose cessation was unconfirmed keeps its end and opinion, and is also marked interrupted; the shared boot ceased',
+  );
+  assert.equal(unconfirmed.reviewers.standards.opinion?.conclusion, 'clean');
+  assert.equal(unconfirmed.reviewers.spec.cessation, 'completion-observed', 'a complete opinion already recorded is kept as is');
+  assert.deepEqual(unconfirmed.reasons, ['EXECUTION_INTERRUPTED'], 'the reason is recorded once');
+  assert.deepEqual([concludedRound.reviewers.spec.state, concludedRound.reasons], ['started', []]);
 });
