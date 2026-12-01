@@ -42,6 +42,9 @@
     "typescript": "6.0.3",
     "typescript-eslint": "8.72.1"
   },
+  "overrides": {
+    "cross-spawn": "7.1.2"
+  },
   "imports": {
     "#factory-pi": {
       "types": "@earendil-works/pi-coding-agent",
