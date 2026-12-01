@@ -27,7 +27,7 @@
     },
     "test/entrypoints/release-upgrade.test.ts": {
       "full": true,
-      "reason": "Extracts the run's real release build next to a previous release and runs the explicit migration and switch: 188 s in the ci lane (2026-12-01). Cheap coverage in ci: upgrade (every UPGRADE_* and rollback decision in process) and the storage migration tests. Nightly only: the journey through the built launcher."
+      "reason": "Extracts the run's real release build next to a previous release and runs the explicit migration and switch: 188 s in the ci lane (2026-12-01). Cheap coverage in ci: upgrade (every UPGRADE_* and rollback decision in process, the 3→4 step byte for byte and its rollback refusal included) and the storage migration tests. Nightly only: the journey through the built launcher."
     },
     "test/architecture/architecture-gate.test.ts": {
       "slow": true,
