@@ -118,7 +118,13 @@ const github: Tracker = {
 };
 const labelDone = [own, unattributed, absent];
 test('GitHub: `triage complete` accepts a Ticket that closed or got a Work, discarding the withdrawal of needs-triage, and refuses a state-label conflict', () => {
-  const discardedWithdrawal = { published: [['comment', 'confirmed'], ['add-label', 'confirmed']], discarded: [['remove-label', 'no-longer-allowed', false]] };
+  const discardedWithdrawal = {
+    published: [
+      ['comment', 'confirmed'],
+      ['add-label', 'confirmed'],
+    ],
+    discarded: [['remove-label', 'no-longer-allowed', false]],
+  };
   assert.deepEqual(complete(github, { open: false, labels: ['needs-info', 'needs-triage'], effects: labelDone }), {
     next: { action: 'end', to: 'abandoned', code: 'TICKET_CLOSED' },
     ...discardedWithdrawal,
