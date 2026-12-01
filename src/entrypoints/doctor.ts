@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import type { Diagnostic } from '../contracts/index.js';
 import { readConfiguration } from './configuration.js';
 import { dashboardDiagnostics } from './dashboard-configuration.js';
-import { guestAssetsRequirement, inspectRelease, productionModelChecks, productionProfile } from './release.js';
+import { applicationRoot, guestAssetsRequirement, inspectRelease, productionModelChecks, productionProfile } from './release.js';
 import {
   capacityDiagnostic,
   environmentIdentityDiagnostic,
@@ -27,7 +27,7 @@ export async function doctor(
 ) {
   const canonicalRoot = await realpath(root).catch(() => resolve(root));
   // Release first: only a verified release contributes its guest asset pin and production worker profile (ticket 32).
-  const release = await inspectRelease(canonicalRoot);
+  const release = await inspectRelease(canonicalRoot, applicationRoot());
   const { configuration, checks: configurationChecks, versions } = await readConfiguration(canonicalRoot, release.guestAssets, options);
   const checks: Diagnostic[] = [...release.checks, ...configurationChecks];
   checks.push(...(await effectiveDiagnostics(canonicalRoot, release.release !== null, configuration)));

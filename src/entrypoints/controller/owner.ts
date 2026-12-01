@@ -4,7 +4,7 @@ import { upgradeBlocksStart } from './upgrade.js';
 import { serveControl } from './serve.js';
 import { controllerPaths, startFailureCause, verifyControllerLock } from '../../platform/host/index.js';
 import { readConfiguration } from '../configuration.js';
-import { inspectRelease } from '../release.js';
+import { applicationRoot, inspectRelease } from '../release.js';
 import { composeProductionAccess, composeProductionExecution, composeProductionTriage, composeRuntimeInventory, composeTriageDetails } from './composition.js';
 import { createGitHubAccess } from '../../platform/github/index.js';
 
@@ -44,7 +44,7 @@ async function own(root: string): Promise<number> {
   await verifyControllerLock(paths.lockPath);
   // A distributed release must verify (every distributed byte, guest assets included, location, explicit selection, private Node) BEFORE
   // storage; a development checkout carries no release and composes no execution (EXECUTION_NOT_ENABLED).
-  const release = await inspectRelease(paths.root);
+  const release = await inspectRelease(paths.root, applicationRoot());
   const blocked = release.checks.filter(check => check.status === 'blocked');
   if (blocked.length > 0) {
     console.error(

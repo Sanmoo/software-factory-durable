@@ -846,7 +846,7 @@ async function main(args: string[]): Promise<number> {
   }
   const paths = await controllerPaths(rootArgument);
   await verifyControllerLock(paths.lockPath);
-  const release = await inspectRelease(paths.root);
+  const release = await inspectRelease(paths.root, applicationRoot());
   if (!release.manifest) {
     console.error(
       JSON.stringify({

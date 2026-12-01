@@ -9,22 +9,25 @@
       "slow": true,
       "reason": "18 modes, each forking a whole adapter→owner→Node24 worker chain (the deadline mode now waits 8 s, held-ack 50 ms; ticket 37). ~25 s alone."
     },
-    "test/entrypoints/normal-edit.test.ts": { "slow": true, "reason": "14 modes, each forking a whole adapter→owner→Node24 worker chain. ~27 s alone." },
-    "test/entrypoints/release-assetless-install.test.ts": {
+    "test/entrypoints/normal-edit.test.ts": {
       "slow": true,
-      "reason": "#62: builds the run's release without guest assets (real release builder, once per runner run), extracts it and runs its launcher with the private Node."
+      "reason": "14 modes, each forking a whole adapter→owner→Node24 worker chain. ~27 s alone."
+    },
+    "test/entrypoints/release-assetless-install.test.ts": {
+      "full": true,
+      "reason": "Builds a real release without guest assets (once per runner run), extracts it and runs its launcher: 144 s in the ci lane (2026-12-01, #126). Cheap coverage in ci: release-verification (an assetless release, release:assets-required) and release-composition (RELEASE_GUEST_ASSETS_ABSENT). Nightly only: a real build distributing no assets and taking the asset pin whole or not at all."
     },
     "test/entrypoints/release-install.test.ts": {
-      "slow": true,
-      "reason": "Extracts the run's shared release build (release-fixture, built once per runner run) and runs its launcher with the private Node. Builds it itself when it is the first of the three release files."
+      "full": true,
+      "reason": "Extracts the run's real release build and runs its launcher with the private Node: 178 s in the ci lane (2026-12-01, #126). Cheap coverage in ci: release-verification (release:* and permissions:* checks), release-composition (WORKER_PROFILE_UNSUPPORTED), release-inventory (service unit), controller-ownership (lock). Nightly only: release:node ok with the private Node, and the composition refusal reaching the CLI as CONFIGURATION_UNSUPPORTED."
     },
     "test/entrypoints/release-artifact.test.ts": {
-      "slow": true,
-      "reason": "Extracts and tampers copies of the run's shared release build (built once per runner run by the first release file)."
+      "full": true,
+      "reason": "Builds the real release (release-fixture, once per runner run) and extracts and tampers copies of it: 189 s in the ci lane (2026-12-01, #126). Cheap coverage in ci: release-verification (integrity, missing manifest, location, selection, assets) and release-inventory (inventory, output and manifest refusals). Nightly only: the manifest pins of a real build and the CLI RELEASE_ROOT_MISMATCH refusal."
     },
     "test/entrypoints/release-upgrade.test.ts": {
-      "slow": true,
-      "reason": "Extracts the run's shared release build next to a previous release and runs the explicit migration and switch."
+      "full": true,
+      "reason": "Extracts the run's real release build next to a previous release and runs the explicit migration and switch: 188 s in the ci lane (2026-12-01, #126). Cheap coverage in ci: upgrade (every UPGRADE_* and rollback decision in process) and the storage migration tests. Nightly only: the journey through the built launcher."
     },
     "test/architecture/architecture-gate.test.ts": {
       "slow": true,
@@ -35,15 +38,21 @@
       "reason": "Real controller processes under flock with SIGKILL and restart over the same storage. ~13 s alone."
     },
     "test/workers/sdk-profile.test.ts": {
-      "slow": true,
-      "reason": "Copies the 40 MB pinned SDK into a private project and prepares it four times. ~7 s alone, ~40 s under 8-way load."
+      "full": true,
+      "reason": "Copies the 40 MB pinned SDK into a private project and prepares it four times: 92 s in the ci lane (2026-12-01, #126). Every ci run prepares and verifies the real profile in the prepare-sdk step. Nightly only: the SDK_STAGING_DRIFT and SDK_FACADE_DRIFT refusals, which need the pinned SDK copy."
     },
     "test/sandbox/gondolin-sdk-profile.test.ts": {
-      "slow": true,
-      "reason": "Copies and hashes the Gondolin distribution in nine private fixtures. ~7 s alone, ~40 s under 8-way load."
+      "full": true,
+      "reason": "Copies and hashes the pinned Gondolin distribution (407 files) in nine private fixtures: 107 s in the ci lane (2026-12-01, #126). Every ci run prepares and verifies the real profile in the prepare-sdk step. Nightly only: the GONDOLIN_* refusals, which need the pinned distribution copy."
     },
-    "test/workers/public-bash-copy.test.ts": { "slow": true, "reason": "Five full adapter→owner→Node24 native Bash forks. ~10 s alone." },
-    "test/workers/worker-image-process.test.ts": { "slow": true, "reason": "One fixed-worker Node per image format and variant (8 spawns). ~9 s alone." },
+    "test/workers/public-bash-copy.test.ts": {
+      "slow": true,
+      "reason": "Five full adapter→owner→Node24 native Bash forks. ~10 s alone."
+    },
+    "test/workers/worker-image-process.test.ts": {
+      "slow": true,
+      "reason": "One fixed-worker Node per image format and variant (8 spawns). ~9 s alone."
+    },
     "test/entrypoints/github-checks-reads.test.ts": {
       "slow": true,
       "reason": "9 reads through the gh fixture, each ~10 gh spawns; the 1000-suite cap test pages 10 times. 18.8 s alone at load 12, 26 s in the ci lane (2026-11-15)."

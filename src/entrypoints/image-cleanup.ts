@@ -1,7 +1,7 @@
 import { realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { readConfiguration } from './configuration.js';
-import { inspectRelease } from './release.js';
+import { applicationRoot, inspectRelease } from './release.js';
 import { cleanupLambdaImages, type ImageCleanupResult, type LambdaServiceFactory } from '../sandbox/index.js';
 
 /**
@@ -20,7 +20,7 @@ export async function cleanupImages(
   options: { image?: string | undefined; confirm: boolean; lambdaService?: LambdaServiceFactory },
 ): Promise<ImageCleanupReport> {
   const canonicalRoot = await realpath(root).catch(() => resolve(root));
-  const release = await inspectRelease(canonicalRoot);
+  const release = await inspectRelease(canonicalRoot, applicationRoot());
   const { configuration } = await readConfiguration(canonicalRoot, release.guestAssets, options.lambdaService ? { lambdaService: options.lambdaService } : {});
   if (!configuration.valid) return { status: 'refused', code: 'CONFIGURATION_INVALID', root: canonicalRoot, images: [] };
   const result = await cleanupLambdaImages({
