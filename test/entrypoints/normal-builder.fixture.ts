@@ -49,10 +49,8 @@ export async function normalBuilder(root: string, context: { workId: string; env
     const receipt = JSON.parse(await readFile(join(root, context.workId, 'evidence', started.receipt.id, 'output'), 'utf8')).event;
     assert.equal(receipt.suppliedContext.role, 'builder');
     assert.notEqual(receipt.observedProcess.pid, process.pid);
-    const tag = Buffer.from(context.bootRef.slice(5).replaceAll('-', ''), 'hex').toString('base64url');
-    const runtime = join(root, 'r', tag);
-    const launch = (await readdir(runtime)).find(name => name.startsWith('w-'))!;
-    const sessions = join(runtime, launch, 'profile', 'sessions');
+    // This activation's own worker directory (its receipt names it), not the first w-* of the boot.
+    const sessions = join(receipt.profileDirectory, 'sessions');
     const session = (await readdir(sessions, { recursive: true })).find(name => name.endsWith('.jsonl'))!;
     const transcript = await readFile(join(sessions, session), 'utf8');
     assert.doesNotMatch(transcript, /synthetic-secret|synthetic-key/);
@@ -66,7 +64,7 @@ export async function normalBuilder(root: string, context: { workId: string; env
     const sandbox = createSandbox({ root });
     const mkdir = { name: 'write' as const, operation: 'mkdir' as const, path: '/workspace/nested', callId: 'role-deny' };
     for (const role of ['standards', 'spec'] as const) {
-      const reviewer = { ...invocation.context, role, invocationId: `${role}-05` };
+      const reviewer = { ...invocation.context, role, invocationId: `${role}-builder` };
       assert.deepEqual(await sandbox.executeTool(reviewer, mkdir), { status: 'failure', code: 'WRITE_ROLE_DENIED' });
       assert.deepEqual(await sandbox.executeTool({ ...reviewer, role: 'builder' }, mkdir), { status: 'failure', code: 'STALE_TOOL_CONTEXT' });
     }
