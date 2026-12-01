@@ -35,7 +35,10 @@ function invoke(root: string, args: string[], fixturePath: string) {
 type Views = { list: ListView; status: ControlStatus; show: ShowView };
 
 test('CLI list/show expose one durable Work per eligible Ticket across repeated polling and controller restart', async t => {
-  const world = await githubWorld(t, { issues: [issue(1), issue(2), issue(3, { labels: [] })], pulls: [pull(20, { body: 'Fixes #2' })] });
+  // Each owner run polls three rounds back to back on its polling clock, then sleeps until stopped: no real 1 s wait between rounds.
+  const world = await githubWorld(t, { issues: [issue(1), issue(2), issue(3, { labels: [] })], pulls: [pull(20, { body: 'Fixes #2' })] }, 'world', {
+    pollingRounds: 3,
+  });
   const root = world.root;
   await prepareController(root);
   await writeFile(
@@ -80,10 +83,9 @@ test('CLI list/show expose one durable Work per eligible Ticket across repeated 
       },
     };
   }
-  // The owner polls every second, and a new round renews the current attempt before it re-evaluates dependencies: a `list` landing
-  // mid-round rightly reports DEPENDENCIES_NOT_CURRENT. Assertions about a settled round take a list whose own snapshot shows the
-  // poller sleeping: its polling view is computed with the Works' reasons, after the Works were read with only one storage read in
-  // between, which no polling round (several gh calls) can start and finish within.
+  // A new round renews the current attempt before it re-evaluates dependencies: a `list` landing mid-round rightly reports
+  // DEPENDENCIES_NOT_CURRENT. Assertions about a settled round take a list whose own snapshot shows the poller sleeping (after its
+  // third round it sleeps until stopped).
   const settledList = () =>
     until(
       'a list between two polling rounds',
@@ -143,7 +145,7 @@ test('CLI list/show expose one durable Work per eligible Ticket across repeated 
     ],
   );
   const status = (await cli('status')).json!;
-  assert.deepEqual([status.works.total, status.queues.normal, status.historyLength, status.polling.intervalSeconds], [2, 2, 0, 1]);
+  assert.deepEqual([status.works.total, status.queues.normal, status.historyLength, status.polling.intervalSeconds, status.polling.cycles], [2, 2, 0, 1, 3]);
   await running.stop();
 
   const trace = await world.trace();

@@ -209,8 +209,9 @@ test('ticket 20 AC4: a renewal racing a withdrawal is revoked without being deli
 
 test('ticket 20 AC5: a failed renewal is recorded and never retried blindly; the activity is neither restarted nor recovered just to renew; revocation is not cessation', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  // The initial grant expires as it is issued, so its renewal is due at once and every observation below is past its expiry.
   const h = await harness(t, remote, {
-    lifetimeMs: () => 1100,
+    lifetimeMs: () => 0,
     beforeExpirySeconds: 1,
     issue: sequence => (sequence === 2 ? 'unknown' : 'ok'),
     stopCessation: false,
@@ -218,8 +219,8 @@ test('ticket 20 AC5: a failed renewal is recorded and never retried blindly; the
   await h.time.sleeping();
   await h.until(async () => (await h.work())?.execution?.credentialLifecycle.renewal === 'stopped', 2000);
   // Past the initial expiry: the expired grant is not renewed again, nothing is replayed, the Execution keeps its state.
-  await new Promise(resolve => setTimeout(resolve, 1300));
   const execution = (await h.work())!.execution!;
+  assert.ok(Date.parse(execution.credentialIssuance!.metadata!.expiresAt) <= Date.now(), 'observed past the initial expiry');
   assert.deepEqual([execution.state, execution.held, execution.credentialLifecycle.renewalStop], ['started', null, 'GITHUB_TOKEN_ISSUANCE_UNKNOWN']);
   assert.deepEqual(
     [execution.credentialRenewals.length, execution.credentialRenewals[0]!.outcome, execution.credentialRenewals[0]!.code],
@@ -232,6 +233,11 @@ test('ticket 20 AC5: a failed renewal is recorded and never retried blindly; the
   );
   h.doubles.complete();
   await h.until(async () => (await h.work())?.execution?.dispatch.phase === 'stopped');
+  assert.deepEqual(
+    h.doubles.kinds().filter(kind => kind === 'issue' || kind === 'activate'),
+    ['issue', 'activate', 'issue'],
+    'still one renewal attempt once the activity ended: no renewal loop past the expiry',
+  );
   const ended = (await h.work())!.execution!;
   // The known grant was revoked, yet cessation is not confirmed: the Slot stays held (revocation/expiry never prove cessation).
   assert.deepEqual([ended.credentialIssuance!.revocation, ended.end!.cessation, ended.slot.held], ['revoked', 'unconfirmed', true]);
