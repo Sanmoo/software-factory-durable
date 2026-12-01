@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { blockerDirection, evaluateJiraCandidate, routeTicket, type JiraBlockerFacts } from '../../src/control/rules/jira-admission.js';
+import {
+  blockerDirection,
+  evaluateJiraCandidate,
+  jiraBlockersConclusion,
+  routeTicket,
+  ticketUnverifiable,
+  type JiraBlockerFacts,
+} from '../../src/control/rules/jira-admission.js';
 
 // Jira ticket 03 (spec §3 steps 1-3): pure rules deciding whether a Jira candidate may start. No I/O, no clock: callers pass facts.
 const routes = [
@@ -187,4 +194,174 @@ test('the operator indication by link type ID resolves a custom or ambiguous typ
   assert.equal(evaluation.decision, 'blocked');
   assert.match(evaluation.reasons[0]!.nextStep, /linkTypes/);
   assert.match(evaluation.reasons[0]!.nextStep, /10500/);
+});
+
+test('divergent destinations are listed in name order, whatever the order of the routes', () => {
+  assert.deepEqual(routeTicket({ components: ['10021', '10022'], routes: [...routes].reverse(), authorizedRepositories: authorized }), {
+    kind: 'divergent',
+    repositories: ['equipe/checkout-web', 'equipe/payments-api'],
+  });
+});
+
+test("Jira's built-in non-blocking types never block; one with an edited name or label is custom", () => {
+  const builtIn = [
+    { id: '20001', name: 'Duplicate', inward: 'is duplicated by', outward: 'duplicates' },
+    { id: '20002', name: 'Cloners', inward: 'is cloned by', outward: 'clones' },
+    { id: '20003', name: 'Issue split', inward: 'split from', outward: 'split to' },
+    { id: '20004', name: 'Polaris work item link', inward: 'is implemented by', outward: 'implements' },
+  ];
+  for (const type of builtIn) assert.deepEqual(blockerDirection({ catalogue: [type], link: link(type, 'inward') }), { kind: 'not-blocker' }, type.name);
+  for (const edited of [
+    { ...relates, name: 'Relates (team)' },
+    { ...relates, inward: 'related to' },
+    { ...relates, outward: 'related to' },
+  ])
+    assert.deepEqual(
+      blockerDirection({ catalogue: [edited], link: link(edited, 'inward') }),
+      { kind: 'needs-operator', code: 'JIRA_LINK_TYPE_CUSTOM', linkId: '811', typeId: '10003' },
+      JSON.stringify(edited),
+    );
+});
+
+test('any label that speaks of blocking, in English or Portuguese, makes a non-standard type ambiguous', () => {
+  for (const type of [
+    { id: '10600', name: 'Gate', inward: 'is blocked by', outward: 'gates' },
+    { id: '10601', name: 'Bloqueio', inward: 'depende de', outward: 'libera' },
+  ])
+    assert.deepEqual(
+      blockerDirection({ catalogue: [blocks, type], link: link(type, 'inward') }),
+      { kind: 'needs-operator', code: 'JIRA_LINK_DIRECTION_AMBIGUOUS', linkId: '811', typeId: type.id },
+      type.name,
+    );
+  assert.deepEqual(blockerDirection({ catalogue: [relates], link: link(blocks, 'inward') }), {
+    kind: 'unverifiable',
+    code: 'JIRA_LINK_TYPE_INCONSISTENT',
+    linkId: '811',
+  });
+});
+
+test('each link reason tells the operator what to declare, by link type ID', () => {
+  const reasons = evaluateJiraCandidate({
+    labelPresent: true,
+    route: single,
+    links: [
+      { kind: 'needs-operator', code: 'JIRA_LINK_TYPE_CUSTOM', linkId: '811', typeId: '10200' },
+      { kind: 'needs-operator', code: 'JIRA_LINK_DIRECTION_AMBIGUOUS', linkId: '812', typeId: '10000' },
+      { kind: 'unverifiable', code: 'JIRA_LINK_TYPE_INCONSISTENT', linkId: '813' },
+      { kind: 'not-blocker' },
+    ],
+    blockers: visible([]),
+  }).reasons;
+  assert.deepEqual(reasons, [
+    {
+      code: 'JIRA_LINK_TYPE_CUSTOM',
+      linkId: '811',
+      nextStep:
+        "The Card has a custom link type (ID 10200) whose blocking meaning is unknown; the operator must declare it in the Jira source's linkTypes ({ id: '10200', blocks: inward | outward | none }) or remove the link.",
+    },
+    {
+      code: 'JIRA_LINK_DIRECTION_AMBIGUOUS',
+      linkId: '812',
+      nextStep:
+        "The site's Blocks link type (ID 10000) is edited or duplicated, so its direction is ambiguous; the operator must declare it in the Jira source's linkTypes ({ id: '10000', blocks: inward | outward | none }) or remove the link.",
+    },
+    {
+      code: 'JIRA_LINK_TYPE_INCONSISTENT',
+      linkId: '813',
+      nextStep: "A link of the Card disagrees with the site's link type catalogue; nothing is concluded, the next poll reads it again.",
+    },
+  ]);
+});
+
+test('route and blocker reasons carry their safe next step; an unavailable read keeps its wait only when one was observed', () => {
+  const route = (kind: 'none' | 'unverifiable') => evaluateJiraCandidate({ labelPresent: true, route: { kind }, links: [], blockers: visible([]) }).reasons;
+  assert.deepEqual(route('none'), [
+    { code: 'JIRA_ROUTE_NONE', nextStep: 'No component of the Card routes to an authorized repository; set one routed component or adjust the routes.' },
+  ]);
+  assert.deepEqual(route('unverifiable'), [
+    { code: 'JIRA_COMPONENTS_UNVERIFIABLE', nextStep: 'The component list could not be read completely; nothing is concluded, the next poll reads it again.' },
+  ]);
+  assert.deepEqual(
+    evaluateJiraCandidate({ labelPresent: true, route: { kind: 'divergent', repositories: ['equipe/a', 'equipe/b'] }, links: [], blockers: visible([]) })
+      .reasons,
+    [
+      {
+        code: 'JIRA_ROUTE_DIVERGENT',
+        repositories: ['equipe/a', 'equipe/b'],
+        nextStep: "The Card's components route to different repositories (equipe/a, equipe/b); keep components that route to one repository.",
+      },
+    ],
+  );
+  const blocker = (facts: JiraBlockerFacts) => evaluateJiraCandidate({ labelPresent: true, route: single, links: [], blockers: facts }).reasons;
+  assert.deepEqual(blocker(visible([{ issueId: '70202', key: 'OPS-9', statusCategory: 'new' }])), [
+    {
+      code: 'JIRA_BLOCKER_NOT_DONE',
+      blocker: { issueId: '70202', key: 'OPS-9' },
+      nextStep: 'A visible blocker of the Card is not in a Done status category; finish it or remove the "is blocked by" link.',
+    },
+  ]);
+  assert.deepEqual(blocker({ kind: 'unavailable', code: 'JIRA_RATE_LIMITED', waitSeconds: 30, nextStep: 'Retry after 30 s.' }), [
+    {
+      code: 'JIRA_BLOCKERS_UNVERIFIABLE',
+      observedCode: 'JIRA_RATE_LIMITED',
+      waitSeconds: 30,
+      nextStep: 'The visible blockers could not be verified (JIRA_RATE_LIMITED); this never releases the Card. Retry after 30 s.',
+    },
+  ]);
+  assert.equal('waitSeconds' in blocker({ kind: 'unavailable', code: 'JIRA_TIMEOUT', nextStep: 'x' })[0]!, false);
+});
+
+test('a known impediment beside an unverifiable fact blocks the candidate', () => {
+  const mixed = evaluateJiraCandidate({
+    labelPresent: true,
+    route: { kind: 'none' },
+    links: [],
+    blockers: { kind: 'unavailable', code: 'JIRA_TIMEOUT', nextStep: 'x' },
+  });
+  assert.equal(mixed.decision, 'blocked');
+  assert.deepEqual(codes(mixed), ['JIRA_ROUTE_NONE', 'JIRA_BLOCKERS_UNVERIFIABLE']);
+});
+
+test('a Ticket that could not be re-read concludes nothing, keeping its observed code and any wait', () => {
+  assert.deepEqual(ticketUnverifiable({ code: 'JIRA_RATE_LIMITED', waitSeconds: 0, nextStep: 'Retry now.' }), {
+    decision: 'unverifiable',
+    reasons: [
+      {
+        code: 'JIRA_TICKET_UNVERIFIABLE',
+        observedCode: 'JIRA_RATE_LIMITED',
+        waitSeconds: 0,
+        nextStep: 'The Card could not be re-read (JIRA_RATE_LIMITED); nothing is concluded. Retry now.',
+      },
+    ],
+  });
+  assert.deepEqual(ticketUnverifiable({ code: 'JIRA_NOT_FOUND', nextStep: 'Check the Card.' }).reasons, [
+    {
+      code: 'JIRA_TICKET_UNVERIFIABLE',
+      observedCode: 'JIRA_NOT_FOUND',
+      nextStep: 'The Card could not be re-read (JIRA_NOT_FOUND); nothing is concluded. Check the Card.',
+    },
+  ]);
+});
+
+test('for an admitted Work, the blockers alone are satisfied, pending on known blockers, or inconclusive and possibly incomplete', () => {
+  const notDone = visible([{ issueId: '70202', key: 'OPS-9', statusCategory: 'indeterminate' }]);
+  const custom = { kind: 'needs-operator' as const, code: 'JIRA_LINK_TYPE_CUSTOM' as const, linkId: '811', typeId: '10200' };
+  const unavailable: JiraBlockerFacts = { kind: 'unavailable', code: 'JIRA_TIMEOUT', nextStep: 'x' };
+  const summary = (input: Parameters<typeof jiraBlockersConclusion>[0]) => {
+    const { conclusion, completeness, reasons } = jiraBlockersConclusion(input);
+    return [conclusion, completeness, reasons.map(reason => reason.code)];
+  };
+  assert.deepEqual(jiraBlockersConclusion({ links: [], blockers: visible([{ issueId: '70202', key: 'OPS-9', statusCategory: 'done' }]) }), {
+    conclusion: 'satisfied',
+    completeness: 'complete',
+    reasons: [],
+  });
+  assert.deepEqual(summary({ links: [], blockers: notDone }), ['pending', 'complete', ['JIRA_BLOCKER_NOT_DONE']]);
+  assert.deepEqual(summary({ links: [custom], blockers: notDone }), ['inconclusive', 'complete', ['JIRA_LINK_TYPE_CUSTOM', 'JIRA_BLOCKER_NOT_DONE']]);
+  assert.deepEqual(summary({ links: [], blockers: unavailable }), ['inconclusive', 'incomplete', ['JIRA_BLOCKERS_UNVERIFIABLE']]);
+  assert.deepEqual(summary({ links: [custom], blockers: unavailable }), [
+    'inconclusive',
+    'incomplete',
+    ['JIRA_LINK_TYPE_CUSTOM', 'JIRA_BLOCKERS_UNVERIFIABLE'],
+  ]);
 });

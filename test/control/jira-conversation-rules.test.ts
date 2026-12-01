@@ -229,3 +229,101 @@ test('a comment without an observed author never answers nor cancels; an invalid
     code: 'JIRA_COMMENT_ADF_INVALID',
   });
 });
+
+test('every installation command is unsupported from a Card; an answer at the length limit is still an answer', () => {
+  for (const word of ['resume', 'repair', 'reopen', 'help'])
+    assert.deepEqual(parseJiraCommand(`/factory ${word}`), { kind: 'guide', code: 'JIRA_COMMAND_UNSUPPORTED' }, word);
+  const longest = 'x'.repeat(2000);
+  assert.deepEqual(parseJiraCommand(`/factory ${longest}`), { kind: 'free', text: longest });
+});
+
+test('Windows and old Mac line ends read as plain new lines; a reserved header after leading blanks is still reserved', () => {
+  assert.deepEqual(parseJiraCommand('/factory sim\r\nmantenha\ra API'), { kind: 'free', text: 'sim\nmantenha\na API' });
+  assert.deepEqual(parseJiraCommand('  [Software Factory · Pergunta Q-17]\n/factory sim'), { kind: 'reserved' });
+});
+
+test('a reference or command word counts only at the start of the command, as a whole word', () => {
+  const free = (rest: string) => assert.deepEqual(parseJiraCommand(`/factory ${rest}`), { kind: 'free', text: rest }, rest);
+  free('xq17: sim');
+  free('see q17 first');
+  free('q17x');
+  free('please cancel');
+  for (const incomplete of ['q17', 'q1 sim'])
+    assert.deepEqual(parseJiraCommand(`/factory ${incomplete}`), { kind: 'guide', code: 'JIRA_COMMAND_INCOMPLETE' }, incomplete);
+  for (const bad of ['answer xq17 sim', 'answer q17x sim'])
+    assert.deepEqual(parseJiraCommand(`/factory ${bad}`), { kind: 'guide', code: 'JIRA_COMMAND_INCOMPLETE' }, bad);
+  assert.deepEqual(parseJiraCommand('/factory answer   Q-17   sim'), { kind: 'answer', ref: 'Q-17', text: 'sim' });
+});
+
+test('a comment created at the instant a Question was asked does not answer it; open references are listed in number order', () => {
+  assert.deepEqual(jiraCommentDecision({ comment: comment('/factory sim', { createdAt: t0, updatedAt: t0 }), questions: [q17] }), {
+    kind: 'guide',
+    code: 'JIRA_NO_OPEN_QUESTION',
+    refs: [],
+  });
+  const q9 = { ...q17, questionId: 'qid-9', ref: 'Q-9' };
+  const q10 = { ...q17, questionId: 'qid-10', ref: 'Q-10' };
+  assert.deepEqual(jiraCommentDecision({ comment: comment('/factory sim'), questions: [q10, q9] }), {
+    kind: 'guide',
+    code: 'JIRA_QUESTION_AMBIGUOUS',
+    refs: ['Q-9', 'Q-10'],
+  });
+});
+
+test('the published Question text, line by line, with and without context', () => {
+  const tail = [
+    'Answer in a NEW comment that starts with one of:',
+    '/factory <your answer>   (only while this is the single open question of this Card)',
+    '/factory q17: <your answer>',
+    '/factory answer Q-17 <your answer>',
+    'Comments without that prefix are conversation and are not read as instructions. An edited comment is ignored: post a new one. ' +
+      'The first valid answer is final. Answering does not start an agent directly: the Work returns to its queue position.',
+  ];
+  const opening = [
+    '[Software Factory · Pergunta Q-17]',
+    'The Software Factory needs an answer to continue the Work of this Card. It no longer occupies a Slot.',
+    'Question:',
+    'Preservo a API v1?',
+  ];
+  assert.deepEqual(jiraQuestionComment({ ref: 'Q-17', question: 'Preservo a API v1?', context: 'O Card não diz.\nNem o PR.' }).lines, [
+    ...opening,
+    'Context:',
+    'O Card não diz.',
+    'Nem o PR.',
+    ...tail,
+  ]);
+  assert.deepEqual(jiraQuestionComment({ ref: 'Q-17', question: 'Preservo a API v1?', context: '' }).lines, [...opening, ...tail]);
+});
+
+test('each guidance reply names the comment, explains its code and lists the open references or none', () => {
+  const explanation = {
+    JIRA_COMMAND_INCOMPLETE: 'the command is incomplete; use `/factory q<n>: <answer>` or `/factory answer Q-<n> <answer>`.',
+    JIRA_COMMAND_UNSUPPORTED: "this command is not available from a Card; only answers to this Card's questions are.",
+    JIRA_ANSWER_INVALID: 'the answer is too long or carries control characters.',
+    JIRA_NO_OPEN_QUESTION: 'this Card has no open question it could answer.',
+    JIRA_QUESTION_AMBIGUOUS: 'several questions of this Card are open; name one with `/factory q<n>: <answer>`.',
+    JIRA_QUESTION_NOT_OPEN_HERE: 'that reference is not an open question of this Card.',
+    JIRA_COMMENT_EDITED: 'the comment was edited before the Factory read it; post the instruction again in a new comment.',
+    JIRA_CANCEL_INVALID: 'to cancel the Work of this Card, comment exactly `/factory cancel` with nothing else; it never reaches another Card.',
+  } as const;
+  for (const [code, text] of Object.entries(explanation))
+    assert.deepEqual(
+      jiraGuidanceComment({ ref: 'R-1', code: code as keyof typeof explanation, refs: [], commentId: '10077' }).lines,
+      ['[Software Factory · Orientação R-1]', `Comment 10077 was not applied: ${text}`, 'Open questions of this Card: none.', 'Nothing changed in the Work.'],
+      code,
+    );
+});
+
+test('the cancellation reply says what was recorded, that it was already cancelled, or why it could not be', () => {
+  const lines = (outcome: 'accepted' | 'already-satisfied' | 'not-applied', reason: string | null) =>
+    jiraCancelComment({ ref: 'R-1', commentId: '10077', outcome, reason }).lines;
+  const opening = ['[Software Factory · Cancelamento R-1]', 'Comment 10077:'];
+  assert.deepEqual(lines('accepted', null), [
+    ...opening,
+    'Cancellation recorded: the Work of this Card takes no new action, publication or renewal; a running activity is stopped.',
+    'Nothing on GitHub (branch, pull request) is undone, and a later merge of its own pull request still counts as delivered.',
+  ]);
+  assert.deepEqual(lines('already-satisfied', 'ALREADY_CANCELLED'), [...opening, 'The Work of this Card was already cancelled; nothing changed.']);
+  assert.deepEqual(lines('not-applied', 'WORK_DELIVERED'), [...opening, 'The Work of this Card could not be cancelled (WORK_DELIVERED); nothing changed.']);
+  assert.deepEqual(lines('not-applied', null), [...opening, 'The Work of this Card could not be cancelled (NOT_APPLIED); nothing changed.']);
+});

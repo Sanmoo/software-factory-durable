@@ -150,3 +150,81 @@ test('Jira ticket 09: the delivery notice is ONE line led by its reserved header
     "another Work's header is not a prefix match",
   );
 });
+
+test('a custom or ambiguous link type is a Card-visible impediment too', () => {
+  for (const code of ['JIRA_LINK_TYPE_CUSTOM', 'JIRA_LINK_DIRECTION_AMBIGUOUS'] as const)
+    assert.deepEqual(
+      impedimentNotice({ evaluation: { decision: 'blocked', reasons: [{ code, linkId: '811', nextStep: 'Declare it.' }] }, cardReread: true, notified: null }),
+      { kind: 'notify', reasonKey: code, steps: ['Declare it.'] },
+    );
+});
+
+test('the reason key lists each communicable code once, in code order, with divergent repositories in name order', () => {
+  const evaluation: JiraEvaluation = {
+    decision: 'blocked',
+    reasons: [
+      { code: 'JIRA_ROUTE_DIVERGENT', repositories: ['equipe/b', 'equipe/a'], nextStep: 'Keep one repository.' },
+      { ...blockerA.reasons[0]! },
+      { ...blockerA.reasons[0]!, blocker: { issueId: '70302', key: 'SEC-11' } },
+    ],
+  };
+  assert.deepEqual(impedimentNotice({ evaluation, cardReread: true, notified: null }), {
+    kind: 'notify',
+    reasonKey: 'JIRA_BLOCKER_NOT_DONE+JIRA_ROUTE_DIVERGENT(equipe/a,equipe/b)',
+    steps: ['Keep one repository.', 'A visible blocker is not Done.'],
+  });
+});
+
+test('eligible and unverifiable Cards stay local without a reason key, even when a known code is among the reasons', () => {
+  assert.deepEqual(impedimentNotice({ evaluation: { decision: 'eligible', repository: 'equipe/a', reasons: [] }, cardReread: true, notified: null }), {
+    kind: 'local',
+    code: 'JIRA_NOTICE_ELIGIBLE',
+    reasonKey: null,
+  });
+  assert.deepEqual(impedimentNotice({ evaluation: { decision: 'unverifiable', reasons: none.reasons }, cardReread: true, notified: null }), {
+    kind: 'local',
+    code: 'JIRA_NOTICE_UNVERIFIABLE',
+    reasonKey: null,
+  });
+});
+
+test('one step naming a neighbour is enough to make the audience uncertain; a neighbour key is matched literally', () => {
+  const leaking: JiraEvaluation = {
+    decision: 'blocked',
+    reasons: [none.reasons[0]!, { ...blockerA.reasons[0]!, nextStep: 'Finish SEC-10 first.' }],
+  };
+  assert.deepEqual(impedimentNotice({ evaluation: leaking, cardReread: true, notified: null }), {
+    kind: 'local',
+    code: 'JIRA_NOTICE_AUDIENCE_UNCERTAIN',
+    reasonKey: 'JIRA_BLOCKER_NOT_DONE+JIRA_ROUTE_NONE',
+  });
+  const dotted: JiraEvaluation = {
+    decision: 'blocked',
+    reasons: [{ ...blockerA.reasons[0]!, blocker: { issueId: '70301', key: 'SEC.10' }, nextStep: 'Unrelated to SEC10.' }],
+  };
+  assert.equal(impedimentNotice({ evaluation: dotted, cardReread: true, notified: null }).kind, 'notify');
+  // An empty neighbour key matches nothing.
+  const keyless: JiraEvaluation = { decision: 'blocked', reasons: [{ ...blockerA.reasons[0]!, blocker: { issueId: '70301', key: '' } }] };
+  assert.equal(impedimentNotice({ evaluation: keyless, cardReread: true, notified: null }).kind, 'notify');
+});
+
+test('the impediment comment lists every step between its fixed opening and closing lines', () => {
+  assert.deepEqual(impedimentComment({ ref: 'I-1', steps: ['Set a component.', 'Finish the blocker.'] }).lines, [
+    '[Software Factory · Impedimento I-1]',
+    'The Software Factory did not start a Work for this Card:',
+    '- Set a component.',
+    '- Finish the blocker.',
+    'This notice is not repeated while the same impediment persists; the next poll reads the Card again.',
+  ]);
+});
+
+test('reconciliation reads the header past leading blanks and ignores own comments whose body was not observed', () => {
+  const indented = { commentId: '105', accountId: 'acc-factory', text: `  ${expected.lines.join('\n')}`, restricted: false };
+  assert.deepEqual(commentReconciliation({ listing: { kind: 'complete', comments: [indented] }, account: 'acc-factory', expected }), {
+    kind: 'pending',
+    code: 'JIRA_COMMENT_SIMILAR',
+    candidates: ['105'],
+  });
+  const unread = { commentId: '106', accountId: 'acc-factory', text: null, restricted: false };
+  assert.deepEqual(commentReconciliation({ listing: { kind: 'complete', comments: [unread] }, account: 'acc-factory', expected }), { kind: 'absent' });
+});
