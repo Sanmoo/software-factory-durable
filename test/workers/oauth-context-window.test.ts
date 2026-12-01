@@ -4,9 +4,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ModelRuntime } from '#factory-pi';
-import { oauthSessionModel } from '../../src/workers/oauth-qualification.js';
+import { sessionModel } from '../../src/workers/worker-session.js';
+import type { ReviewerProfile } from '../../src/workers/worker-start.js';
 
-test('the OAuth session model compacts against the provider input maximum, not the catalog window', async t => {
+test('an OAuth session gets the provider input maximum as its context window; a key session keeps the catalog window', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'oauth-window-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const runtime = await ModelRuntime.create({
@@ -16,11 +17,12 @@ test('the OAuth session model compacts against the provider input maximum, not t
     allowModelNetwork: false,
     refreshOnCreate: false,
   });
+  const profile = { providerId: 'openai', modelId: 'gpt-6-luna' } as ReviewerProfile;
   const catalog = runtime.getModel('openai', 'gpt-6-luna');
   assert.ok(catalog);
-  assert.equal(catalog.api, 'openai-responses');
-  const model = oauthSessionModel(catalog);
+  assert.notEqual(catalog.contextWindow, 922_000, 'the catalog value is not the source of the window');
+  const model = sessionModel(runtime, profile, true);
   assert.equal(model.contextWindow, 922_000);
   assert.deepEqual({ ...model, contextWindow: catalog.contextWindow }, catalog, 'only the window changes');
-  assert.notEqual(catalog.contextWindow, 922_000, 'the catalog value is not the source of the window');
+  assert.equal(sessionModel(runtime, profile, false), catalog);
 });
