@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { questionMarkerPrefix, replyMarkerPrefix, type GitHubScope } from '../contracts/index.js';
 import { InvalidGitHubObservation, UnverifiedGitHubAccess, readPermissions, type GitHubAccess, type GitHubRead } from '../platform/github/index.js';
 import { commentFact, commentSchema, commentsAfter, ownMarked, timelineEvents } from './github-ticket-facts.js';
+import { blockedByEdges, dependencyCountProblem, dependencySample, edgeRepository, edgeSchema, nodeIdentityProblem, type Edge } from './github-dependencies.js';
 export * from './tracker-types.js';
 export * from './jira-types.js';
 export { createJiraTracker, jiraInputsOf } from './jira.js';
@@ -33,36 +34,11 @@ const issueSchema = z.object({
   body: z.string().max(262144).nullable().optional(),
 });
 type Issue = z.infer<typeof issueSchema>;
-const summarySchema = z.object({ blocked_by: z.number().int().nonnegative().safe(), total_blocked_by: z.number().int().nonnegative().safe() });
-const edgeSchema = z.object({
-  id: z.number().int().positive().safe(),
-  node_id: z.string().min(1).max(256),
-  number: z.number().int().positive().safe(),
-  html_url: z.string().url(),
-  repository_url: z.string().url(),
-  state: z.enum(['open', 'closed']),
-  state_reason: z.string().max(64).nullable().optional(),
-  pull_request: z.unknown().optional(),
-});
-type Edge = z.infer<typeof edgeSchema>;
 const maxGraphNodes = 100;
 const maxCommentPages = 10;
 const questionMarker = (questionId: string) => `<!-- ${questionMarkerPrefix}${questionId} -->`;
 const replyMarker = (replyId: string) => `<!-- ${replyMarkerPrefix}${replyId} -->`;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const repositoryName = /^https:\/\/api\.github\.com\/repos\/([a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+)$/;
-/** Canonical repository of an issue payload; html_url must name the same repository and number (no pull request, no foreign URL). */
-function edgeRepository(edge: Edge): string | undefined {
-  const repository = repositoryName.exec(edge.repository_url)?.[1];
-  if (
-    !repository ||
-    repository.split('/').some(part => part === '.' || part === '..') ||
-    edge.pull_request !== undefined ||
-    edge.html_url.toLowerCase() !== `https://github.com/${repository}/issues/${edge.number}`.toLowerCase()
-  )
-    return undefined;
-  return repository;
-}
 const graphLimitations = [
   'Only native blocked_by relations are read; prose, "Depends on", labels, duplicates and the inverse blocking relation are never substitutes.',
   'Reads of issues and pages are not an atomic remote snapshot; later changes are seen by the next evaluation.',
@@ -194,16 +170,11 @@ export function createIssueTracker(options: { github: GitHubAccess; scopes?: Git
         continue;
       }
       const issue = issueRead.value;
-      const rootMismatch = !item.edge && (issueRead.repositoryId !== ticket.repositoryId || issue.number !== ticket.number);
-      if (issue.id !== item.issueId || issue.node_id !== item.nodeId || rootMismatch) {
+      const identityProblem = nodeIdentityProblem(item, issue, issueRead.repositoryId, ticket);
+      if (identityProblem) {
         const node = fromEdge(item, role, issueRead.repositoryId);
         if (node) nodes.set(node.issueId, node);
-        problems.push({
-          code: item.edge ? 'INVALID_DEPENDENCY_RELATION' : 'DEPENDENCY_ROOT_MISMATCH',
-          issueId: item.issueId,
-          repository: item.repository,
-          nextStep: `${item.repository}#${item.number} no longer carries the related qualified identity (transfer/renumbering?); operator must inspect it on GitHub.`,
-        });
+        problems.push(identityProblem);
         continue;
       }
       const node: DependencyNode = {
@@ -227,67 +198,16 @@ export function createIssueTracker(options: { github: GitHubAccess; scopes?: Git
         problems.push(unavailable(item, listing, 'Native blocked_by'));
         continue;
       }
-      const edges: Edge[] = [];
-      let invalid = 0,
-        repeated = 0;
-      for (const entry of listing.value) {
-        const parsed = edgeSchema.safeParse(entry);
-        const repository = parsed.success ? edgeRepository(parsed.data) : undefined;
-        if (!parsed.success || !repository || parsed.data.id === issue.id) {
-          invalid++;
-          continue;
-        }
-        if (edges.some(edge => edge.id === parsed.data.id)) {
-          repeated++;
-          continue;
-        }
-        edges.push(parsed.data);
-      }
-      if (invalid)
-        problems.push({
-          code: 'INVALID_DEPENDENCY_RELATION',
-          issueId: issue.id,
-          repository: scope.repository,
-          nextStep: `${scope.repository}#${issue.number} lists ${invalid} invalid native blocked_by entr${invalid === 1 ? 'y' : 'ies'} (pull request, self, foreign URL or unexpected payload); operator must inspect the relations.`,
-        });
-      if (repeated)
-        problems.push({
-          code: 'DEPENDENCY_LISTING_UNSTABLE',
-          issueId: issue.id,
-          repository: scope.repository,
-          nextStep: `${scope.repository}#${issue.number} returned the same blocker on several pages (concurrent change?); the listing may have skipped entries. Re-evaluated on the next poll.`,
-        });
-      const parsedSummary = summarySchema.safeParse(issue.issue_dependencies_summary);
-      const summary = parsedSummary.success ? parsedSummary.data : undefined;
-      // Without GitHub's own count, an edge hidden from this installation is indistinguishable from no edge: never complete.
-      if (!summary)
-        problems.push({
-          code: 'DEPENDENCY_SUMMARY_UNAVAILABLE',
-          issueId: issue.id,
-          repository: scope.repository,
-          nextStep:
-            `${scope.repository}#${issue.number}: issue_dependencies_summary is absent or unparseable, so blockers GitHub omits for this installation ` +
-            'cannot be detected. Nothing is released; the operator must verify the relations on GitHub (or the REST version/compatibility).',
-        });
-      else if (
-        summary.total_blocked_by !== listing.value.length ||
-        (!invalid && !repeated && summary.blocked_by !== edges.filter(edge => edge.state === 'open').length)
-      ) {
-        problems.push({
-          code: 'DEPENDENCY_COUNT_MISMATCH',
-          issueId: issue.id,
-          repository: scope.repository,
-          nextStep:
-            `${scope.repository}#${issue.number}: listed ${listing.value.length} native blocker(s) but GitHub reports ${summary.total_blocked_by} (open ${summary.blocked_by}); ` +
-            'relations this installation cannot see, or a concurrent change, make the graph incomplete. Grant read access to the blocker repository or inspect it on GitHub.',
-        });
-      }
+      const read = blockedByEdges(scope.repository, issue, listing.value);
+      const countProblem = dependencyCountProblem(scope.repository, issue, issue.issue_dependencies_summary, listing.value.length, read);
+      problems.push(...read.problems, ...(countProblem ? [countProblem] : []));
+      const { edges, invalid } = read;
       node.blockedBy = edges.map(edge => edge.id);
       if (!invalid) node.access = 'read';
       for (const edge of edges) {
         if (seen.has(edge.id)) continue;
         seen.add(edge.id);
-        queue.push({ repository: edgeRepository(edge)!, number: edge.number, issueId: edge.id, nodeId: edge.node_id, edge });
+        queue.push({ repository: edge.repository, number: edge.number, issueId: edge.id, nodeId: edge.node_id, edge });
       }
     }
     return {
@@ -513,17 +433,9 @@ export function createIssueTracker(options: { github: GitHubAccess; scopes?: Git
       if ('role' in scope)
         return options.github.diagnose(scope, 'dependency', async session => {
           // One bounded sample page (no full listing of the repository).
-          const issues = z
-            .array(z.object({ id: z.number().int().positive(), number: z.number().int().positive(), pull_request: z.unknown().optional() }).passthrough())
-            .safeParse(await session.get(`/repos/${scope.repository}/issues?state=all&per_page=100`));
-          if (!issues.success) throw new InvalidGitHubObservation();
-          const sample = issues.data.find(item => item.pull_request === undefined);
-          if (!sample)
-            throw new UnverifiedGitHubAccess(
-              'DEPENDENCY_ACCESS_UNVERIFIED',
-              `${scope.repository}: the sample page has no issue (only pull requests or none), ` +
-                'so native dependency reads were not verified; no issue or relation is created to test it. Blockers there are still read and checked in operation.',
-            );
+          const sample = dependencySample(scope.repository, await session.get(`/repos/${scope.repository}/issues?state=all&per_page=100`));
+          if ('invalid' in sample) throw new InvalidGitHubObservation();
+          if ('code' in sample) throw new UnverifiedGitHubAccess(sample.code, sample.nextStep);
           if (
             !z.array(edgeSchema.passthrough()).safeParse(await session.list(`/repos/${scope.repository}/issues/${sample.number}/dependencies/blocked_by`))
               .success
