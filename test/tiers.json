@@ -55,7 +55,7 @@
     },
     "test/entrypoints/github-checks-reads.test.ts": {
       "slow": true,
-      "reason": "9 reads through the gh fixture, each ~10 gh spawns; the 1000-suite cap test pages 10 times. 18.8 s alone at load 12, 26 s in the ci lane (2026-11-15)."
+      "reason": "8 reads through the gh fixture, each ~10 gh spawns (the response variations are Unit tests of the pure modules). 18.8 s alone at load 12 before the split; ~20 s alone at load 13 after it, under a shared host."
     },
     "test/entrypoints/github-checks-composed.test.ts": {
       "slow": true,
