@@ -1,10 +1,16 @@
-// Ticket 29: pure rules of the correlated inspection and consumption (no I/O, no clock).
+// Pure rules of the correlated inspection and consumption (no I/O, no clock).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   aggregateUsage,
   bootConsumption,
+  captureRemoval,
   captureState,
+  compactWork,
+  entryLinks,
+  executionsOf,
+  inspectionLimits,
+  sessionCopy,
   trimEntry,
   chainOf,
   combineAggregates,
@@ -20,10 +26,10 @@ import {
   usageSubjects,
   type UsageSubject,
 } from '../../src/control/rules/inspection.js';
-import type { UsageObservation, WorkView } from '../../src/control/types.js';
-import { basisExecution } from './readiness-seed.js';
+import type { ExecutionView, UsageObservation, WorkView } from '../../src/control/types.js';
 
 type Work = Omit<WorkView, 'dispatch' | 'limits'>;
+type Entry = Work['history'][number];
 const at = '2026-11-15T10:00:00.000Z';
 function work(overrides: Partial<Work> = {}): Work {
   return {
@@ -58,6 +64,23 @@ function work(overrides: Partial<Work> = {}): Work {
     history: [],
     ...overrides,
   };
+}
+/** An ended implementation Execution with one delivered, clean review round and no reviewer yet; only what the rules read. */
+function basisExecution(executionId: string, overrides: Record<string, unknown> = {}): ExecutionView {
+  return {
+    executionId,
+    invocationId: `${executionId}-inv`,
+    mode: 'initial',
+    state: 'ended',
+    slot: { held: false, capacity: 1, reservedAt: at, releasedAt: at },
+    dispatch: { intent: 'prepare-start-activate', phase: 'stopped', environment: null, boot: null, updatedAt: at },
+    request: { policies: { skillPack: 'factory-skills-v6', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 } },
+    start: { receiptId: 'r', confirmedAt: at },
+    end: { at, outcome: 'completed', code: null, cessation: 'confirmed' },
+    held: null,
+    review: { rounds: [{ round: 1, attempt: 1, state: 'delivered', reviewers: {}, conclusion: 'clean' }], verification: { status: 'verified' } },
+    ...overrides,
+  } as unknown as ExecutionView;
 }
 const history: Work['history'] = [
   { at, event: 'admitted', origin: 'github-polling', sequence: 1 },
@@ -378,4 +401,1076 @@ test('the boot consumption of a Work that went through two kinds of sandbox name
   ]);
   assert.deepEqual([view.sandboxes, view.seconds, view.measured], [['First sandbox', 'Second sandbox'], 16, 3]);
   assert.deepEqual(bootConsumption([{ status: 'unavailable', code: 'BOOT_USAGE_NOT_MEASURED' }]).sandboxes, []);
+});
+
+test('the inspection limits bound a page to 50 by default, 200 at most, and a log page to 16 KiB', () => {
+  assert.deepEqual({ ...inspectionLimits }, { defaultPage: 50, maxPage: 200, logPageBytes: 16384 });
+  assert.ok(Object.isFrozen(inspectionLimits));
+});
+
+test('a role comes from a reviewer event detail, else from the dispatch, clock or recovery origin of an Execution event', () => {
+  const entry = (event: string, origin: string, detail?: unknown, executionId: string | null = 'e') =>
+    ({ at, event, origin, ...(executionId === null ? {} : { executionId }), ...(detail === undefined ? {} : { detail }) }) as Entry;
+  const cases: [Entry, string | null][] = [
+    [entry('reviewer-started', 'controller-dispatch', 'r1:standards', ''), null],
+    [entry('reviewer-started', 'controller-dispatch', 'r1:standards', null), null],
+    [entry('opinion-recorded', 'controller-budget', 'r12:spec'), 'spec'],
+    [entry('reviewer-ended', 'controller-budget', 'r3:standards:clean'), 'standards'],
+    [entry('reviewer-ended', 'controller-budget', 'r3:standardsx'), null],
+    [entry('reviewer-ended', 'controller-budget', 'xr3:spec'), null],
+    [entry('reviewer-ended', 'controller-budget', 'r:spec'), null],
+    [entry('xreviewer-ended', 'controller-budget', 'r1:spec'), null],
+    [entry('execution-started', 'controller-budget', 'r1:spec'), null],
+    [entry('reviewer-ended', 'controller-budget', 7), null],
+    [entry('reviewer-ended', 'controller-budget', ['r1:spec']), null],
+    [entry('execution-started', 'controller-dispatch'), 'builder'],
+    [entry('clock-fired', 'controller-clock'), 'builder'],
+    [entry('recovered', 'controller-recovery'), 'builder'],
+    [entry('recovered', 'controller-recovery', 'r1:spec'), 'builder'],
+  ];
+  assert.deepEqual(
+    cases.map(([item]) => entryRole(item)),
+    cases.map(([, role]) => role),
+  );
+});
+
+test('the links of an entry are its non-empty string identities, nothing else', () => {
+  const entry = {
+    at,
+    event: 'x',
+    origin: 'controller-dispatch',
+    executionId: 'e',
+    questionId: 'q',
+    correctionId: 'c',
+    feedbackId: 'f',
+    scopeUpdateId: 's',
+    evaluationId: 'v',
+    detail: 'd',
+  } as unknown as Entry;
+  assert.deepEqual(entryLinks(entry), { executionId: 'e', questionId: 'q', correctionId: 'c', feedbackId: 'f', scopeUpdateId: 's', evaluationId: 'v' });
+  assert.deepEqual(entryLinks({ at, event: 'x', origin: 'o', executionId: '', questionId: 3 } as unknown as Entry), {});
+  assert.deepEqual(historyEntries(work({ history: [{ at, event: 'admitted', origin: 'github-polling', sequence: 1 }] }), {}), [
+    { sequence: 0, role: null, executionId: null, links: {}, entry: { at, event: 'admitted', origin: 'github-polling', sequence: 1 } },
+  ]);
+});
+
+test('page arguments take only safe non-negative cursors and positive limits up to the maximum', () => {
+  assert.deepEqual(
+    [{}, { cursor: 2, limit: 1 }, { cursor: 0, limit: 0 }, { limit: 200 }, { limit: 201 }, { cursor: 1.5, limit: 2.5 }, { cursor: -1, limit: -1 }].map(filter =>
+      pageArguments(filter),
+    ),
+    [
+      { cursor: 0, limit: 50 },
+      { cursor: 2, limit: 1 },
+      { cursor: 0, limit: 50 },
+      { cursor: 0, limit: 200 },
+      { cursor: 0, limit: 200 },
+      { cursor: 0, limit: 50 },
+      { cursor: 0, limit: 50 },
+    ],
+  );
+  assert.deepEqual(page(['a', 'b', 'c'], 5, { cursor: 1, limit: 1 }), {
+    items: ['b'],
+    page: { cursor: 1, limit: 1, returned: 1, filtered: 3, total: 5, nextCursor: 2, fitted: false },
+  });
+  assert.deepEqual(page(['a', 'b', 'c'], 5, { cursor: 2, limit: 1 }).page.nextCursor, null);
+});
+
+test('fitting a page cuts it by thirds from the end, keeps a cursor past what it kept, and leaves a fitting page untouched', () => {
+  const items = Array.from({ length: 10 }, (_, index) => index);
+  const view = { cursor: 2, limit: 10, returned: 10, filtered: 12, total: 12, nextCursor: null, fitted: false };
+  const fits = fitPage(items, view, () => 1, 1);
+  assert.equal(fits.items, items);
+  assert.equal(fits.page, view);
+  assert.deepEqual(
+    fitPage(
+      items,
+      view,
+      kept => kept.length * 10,
+      50,
+      () => -1,
+    ),
+    {
+      items: [0, 1, 2, 3],
+      page: { ...view, returned: 4, nextCursor: 6, fitted: true },
+    },
+  );
+  assert.deepEqual(
+    fitPage(items, view, () => 100, 50),
+    { items: [], page: { ...view, returned: 0, nextCursor: 2, fitted: true } },
+  );
+  const empty = { ...view, returned: 0, filtered: 2 };
+  assert.deepEqual(
+    fitPage(
+      [],
+      empty,
+      () => 100,
+      50,
+      item => item,
+    ),
+    { items: [], page: empty },
+  );
+});
+
+test('a trimmed entry keeps its first 2048 characters and says how long it was; an entry without detail is unchanged', () => {
+  const entryOf = (detail?: string) =>
+    historyEntries(
+      work({ history: [{ at, event: 'checks-evaluated', origin: 'controller-checks', ...(detail === undefined ? {} : { detail }) } as Entry] }),
+      {},
+    )[0]!;
+  const plain = entryOf();
+  assert.deepEqual(trimEntry(plain), plain);
+  assert.equal((trimEntry(entryOf('abc')).entry as { detail: string }).detail, 'abc[TRUNCATED 3 characters]');
+  const long = (trimEntry(entryOf('a'.repeat(2048) + 'b'.repeat(952))).entry as { detail: string }).detail;
+  assert.equal(long, 'a'.repeat(2048) + '[TRUNCATED 3000 characters]');
+  const listed = { ...plain, entry: { ...plain.entry, detail: ['x'] } } as unknown as typeof plain;
+  assert.deepEqual(trimEntry(listed), listed);
+});
+
+test('the Executions of a Work are the earlier ones, then the current one unless it is already among them', () => {
+  const first = basisExecution('e-1');
+  const second = basisExecution('e-2');
+  assert.deepEqual(
+    executionsOf(work({ previousExecutions: [first], execution: second })).map(item => item.executionId),
+    ['e-1', 'e-2'],
+  );
+  assert.deepEqual(
+    executionsOf(work({ previousExecutions: [first, second], execution: basisExecution('e-1') })).map(item => item.executionId),
+    ['e-1', 'e-2'],
+  );
+  assert.deepEqual(
+    executionsOf(work({ execution: second })).map(item => item.executionId),
+    ['e-2'],
+  );
+});
+
+test('the chain names each Execution by its purpose, in request priority', () => {
+  const purpose = (request: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+    chainOf(work({ execution: basisExecution('e', { request: { policies: null, ...request }, ...extra }) }), [], {
+      ageSeconds: () => null,
+      timeoutSeconds: null,
+      lastPolledAt: null,
+    }).executions[0]!.purpose;
+  assert.deepEqual(
+    [
+      purpose({ publication: {}, reconciliation: {}, repair: {}, resume: {} }, { interruption: {}, mode: 'recovery' }),
+      purpose({ reconciliation: {}, repair: {}, resume: {} }, { interruption: {}, mode: 'recovery' }),
+      purpose({ repair: {}, resume: {} }, { interruption: {}, mode: 'recovery' }),
+      purpose({ resume: {} }, { interruption: {}, mode: 'recovery' }),
+      purpose({ resume: {} }, { mode: 'recovery' }),
+      purpose({}, { mode: 'recovery' }),
+      purpose({}),
+    ],
+    ['publication', 'reconciliation', 'repair', 'recovery', 'resumption', 'recovery', 'implementation'],
+  );
+});
+
+test('a chained Execution carries its outcome, charge, duration, recoveries, blocked request and start, and every reviewer that ran', () => {
+  const execution = basisExecution('e-1', {
+    state: 'held',
+    dispatch: { intent: 'prepare-start-activate', phase: 'booted', environment: 'env-1', boot: 'boot-1', updatedAt: at },
+    end: null,
+    held: { code: 'HELD_CODE' },
+    charge: { kind: 'corrections', state: 'charged' },
+    timing: { duration: { kind: 'measured' } },
+    recovery: [{}, {}],
+    blockedRequest: { reference: 'ref', code: 'REQUEST_LOST', override: { request_id: 'o-1', at, operator: 'op', extra: 'x' } },
+    blockedStart: { code: 'START_REFUSED', detail: 'd', retry: { request_id: 'r-1', at, remedy: 'rebuild', extra: 'x' } },
+    review: {
+      verification: { status: 'refused' },
+      rounds: [
+        {
+          round: 1,
+          attempt: 2,
+          kind: 'final',
+          conclusion: 'findings',
+          reviewers: {
+            standards: { state: 'failed', failure: { code: 'REVIEWER_FAILED' } },
+            spec: {
+              state: 'ended',
+              attempt: 3,
+              source: 'carried',
+              opinion: { conclusion: 'clean', reference: { workId: 'w', id: 'o' }, session: {}, model: { providerId: 'pv', modelId: 'mv' } },
+            },
+          },
+        },
+        {
+          round: 2,
+          attempt: 1,
+          conclusion: null,
+          reviewers: {
+            spec: {
+              state: 'ended',
+              opinion: { conclusion: 'findings', reference: { workId: 'w', id: 'p' }, session: {}, model: { providerId: 'pv', modelId: 'mv' } },
+            },
+          },
+        },
+        { round: 3, attempt: 1, conclusion: null, reviewers: { standards: { state: 'started' } } },
+        { round: 4, attempt: 1, conclusion: null },
+      ],
+    },
+  });
+  const chain = chainOf(work({ execution }), [], { ageSeconds: () => null, timeoutSeconds: null, lastPolledAt: null });
+  assert.deepEqual(chain.executions, [
+    {
+      executionId: 'e-1',
+      mode: 'initial',
+      state: 'held',
+      phase: 'booted',
+      purpose: 'implementation',
+      outcome: null,
+      code: 'HELD_CODE',
+      environment: 'env-1',
+      boot: 'boot-1',
+      startedAt: at,
+      endedAt: null,
+      charge: 'corrections:charged',
+      duration: 'measured',
+      verification: 'refused',
+      recoveries: 2,
+      blockedRequest: { reference: 'ref', code: 'REQUEST_LOST', state: 'overridden', override: { request_id: 'o-1', at, operator: 'op' } },
+      blockedStart: { code: 'START_REFUSED', detail: 'd', state: 'retried', retry: { request_id: 'r-1', at, remedy: 'rebuild' } },
+      reviews: [
+        {
+          round: 1,
+          attempt: 2,
+          kind: 'final',
+          conclusion: 'findings',
+          reviewers: [
+            { role: 'standards', state: 'failed', attempt: 1, conclusion: 'REVIEWER_FAILED', source: null, opinion: null },
+            { role: 'spec', state: 'ended', attempt: 3, conclusion: 'clean', source: 'carried', opinion: 'w/o' },
+          ],
+        },
+        {
+          round: 2,
+          attempt: 1,
+          kind: 'review',
+          conclusion: null,
+          reviewers: [{ role: 'spec', state: 'ended', attempt: 1, conclusion: 'findings', source: 'notification', opinion: 'w/p' }],
+        },
+        {
+          round: 3,
+          attempt: 1,
+          kind: 'review',
+          conclusion: null,
+          reviewers: [{ role: 'standards', state: 'started', attempt: 1, conclusion: null, source: null, opinion: null }],
+        },
+        { round: 4, attempt: 1, kind: 'review', conclusion: null, reviewers: [] },
+      ],
+    },
+  ]);
+  assert.deepEqual(chain.references, [
+    { kind: 'start-receipt', executionId: 'e-1', reference: 'r' },
+    { kind: 'opinion', executionId: 'e-1', reference: 'w/o' },
+    { kind: 'opinion', executionId: 'e-1', reference: 'w/p' },
+  ]);
+  const bare = basisExecution('e-2', {
+    start: null,
+    end: { at, outcome: 'failure', code: 'END_CODE', cessation: 'confirmed' },
+    held: { code: 'HELD_CODE' },
+    review: undefined,
+    blockedRequest: { reference: 'ref', code: 'REQUEST_LOST', override: null },
+    blockedStart: { code: 'START_REFUSED', detail: null, retry: null },
+  });
+  assert.deepEqual(chainOf(work({ execution: bare }), [], { ageSeconds: () => null, timeoutSeconds: 9, lastPolledAt: null }).executions[0], {
+    executionId: 'e-2',
+    mode: 'initial',
+    state: 'ended',
+    phase: 'stopped',
+    purpose: 'implementation',
+    outcome: 'failure',
+    code: 'END_CODE',
+    environment: null,
+    boot: null,
+    startedAt: null,
+    endedAt: at,
+    charge: null,
+    duration: 'not-started',
+    verification: null,
+    recoveries: 0,
+    blockedRequest: { reference: 'ref', code: 'REQUEST_LOST', state: 'blocking', override: null },
+    blockedStart: { code: 'START_REFUSED', detail: null, state: 'blocking', retry: null },
+    reviews: [],
+  });
+  const started = chainOf(work({ execution: basisExecution('e-3', { end: null, timing: {}, review: { rounds: [] } }) }), [], {
+    ageSeconds: () => null,
+    timeoutSeconds: null,
+    lastPolledAt: null,
+  });
+  assert.deepEqual(
+    [
+      started.executions[0]!.duration,
+      started.executions[0]!.outcome,
+      started.executions[0]!.code,
+      started.executions[0]!.blockedRequest,
+      started.executions[0]!.blockedStart,
+      started.executions[0]!.verification,
+    ],
+    ['unknown', null, null, null, null, null],
+  );
+});
+
+test('the chain of a Jira Work correlates its questions, sessions, models, evidence and every side dimension with its freshness', () => {
+  const session = (ref: string, modelId: string) => ({ ref, sha256: `${ref}-sha`, sessionId: ref, profile: { providerId: 'prov', modelId } });
+  const ended = (executionId: string, modelId: string) =>
+    basisExecution(executionId, { end: { at, outcome: 'completed', code: null, cessation: 'confirmed', session: session(`s-${executionId}`, modelId) } });
+  const jira = work({
+    ticket: { tracker: 'jira', key: 'PROJ-1', url: 'https://jira.example/browse/PROJ-1' } as never,
+    branch: 'factory/proj-1',
+    previousExecutions: [ended('e-1', 'model-a'), ended('e-2', 'model-a'), ended('e-3', 'model-b')],
+    execution: basisExecution('e-4', { start: null, end: null, request: { policies: { skillPack: 'pack' } } }),
+    history: [
+      { at, event: 'admitted', origin: 'jira-polling', sequence: 1 },
+      { at, event: 'question-recorded', origin: 'controller-dispatch', questionId: 'q-1' },
+      { at: '2026-11-15T11:00:00.000Z', event: 'execution-started', origin: 'controller-dispatch', executionId: 'e-4' },
+    ] as never,
+    dependencies: { latest: { observedAt: 'deps-at', completeness: 'complete' }, lastComplete: null } as never,
+    correction: { correctionId: 'c-1', trigger: 'feedback', consumed: false } as never,
+    corrections: [{}, {}] as never,
+    feedback: { observedAt: null, requests: [{ state: 'pending' }, { state: 'done' }, { state: 'pending' }] } as never,
+    publication: {
+      state: 'linked',
+      discoveries: [
+        { observedAt: 'old', outcome: 'incomplete', branch: { state: 'present' } },
+        { observedAt: 'pub-at', outcome: 'found', branch: { state: 'present' } },
+      ],
+      pullRequest: { number: 7, url: 'https://pr/7', draft: true, merged: false, state: 'open' },
+      verified: { head: 'h' },
+      nextStep: 'publish-step',
+    } as never,
+    checks: {
+      latest: {
+        observedAt: 'checks-at',
+        at: 'checks-evaluated-at',
+        completeness: { a: 'complete', b: 'not-applicable' },
+        outcome: 'success',
+        pullRequest: { headSha: 'h' },
+      },
+    } as never,
+    readiness: {
+      latest: { at: 'ready-at', decision: 'ready', source: 'github' },
+      internal: 'ready',
+      flag: { observed: 'ready-for-review' },
+      nextStep: 'merge-it',
+    } as never,
+    delivery: {
+      state: 'watching',
+      observations: [
+        { observedAt: 'old', outcome: 'unavailable' },
+        { observedAt: 'delivery-at', outcome: 'merged' },
+      ],
+      merge: { mergedAt: 'merged-at', mergeCommitSha: 'm' },
+    } as never,
+    cleanup: {
+      state: 'pending',
+      evidence: [{ reference: { workId: 'w', id: 'ev' } }, { reference: null }],
+      resources: [{ kind: 'branch', state: 'removed', extra: 1 }],
+      nextStep: 'clean-it',
+    } as never,
+  });
+  const questions = [
+    {
+      questionId: 'q-1',
+      executionId: 'e-1',
+      state: 'answered',
+      publication: { state: 'published', comment: { url: 'https://c/1' } },
+      content: { reference: { workId: 'w', id: 'qc1' } },
+    },
+    {
+      questionId: 'q-2',
+      executionId: 'e-4',
+      state: 'open',
+      publication: { state: 'pending', comment: null },
+      content: { reference: { workId: 'w', id: 'qc2' } },
+    },
+  ] as never[];
+  const ages: (string | null)[] = [];
+  const chain = chainOf(jira, questions, {
+    ageSeconds: value => (ages.push(value), value ? 5 : null),
+    timeoutSeconds: 600,
+    lastPolledAt: null,
+    lastPolledCompleteness: 'complete',
+  });
+  const { executions, phase, ...rest } = chain;
+  assert.deepEqual(
+    executions.map(item => item.executionId),
+    ['e-1', 'e-2', 'e-3', 'e-4'],
+  );
+  assert.equal(phase.code, 'awaiting-answer');
+  assert.deepEqual(rest, {
+    ticket: { key: 'PROJ-1', url: 'https://jira.example/browse/PROJ-1' },
+    work: { work_id: '11111111-2222-4333-8444-555555555555', cycle: 1, predecessor: null, result: 'open', admittedAt: at, branch: 'factory/proj-1' },
+    lastActivity: { at: '2026-11-15T11:00:00.000Z', event: 'execution-started' },
+    questions: [
+      { questionId: 'q-1', executionId: 'e-1', state: 'answered', publication: 'published', url: 'https://c/1' },
+      { questionId: 'q-2', executionId: 'e-4', state: 'open', publication: 'pending', url: null },
+    ],
+    corrections: { current: { correctionId: 'c-1', trigger: 'feedback', consumed: false }, closed: 2, feedback: { pending: 2, total: 3 } },
+    publication: { state: 'linked', pullRequest: { number: 7, url: 'https://pr/7', draft: true, state: 'open' }, verifiedHead: 'h', nextStep: 'publish-step' },
+    checks: { outcome: 'success', headSha: 'h', at: 'checks-evaluated-at' },
+    readiness: { internal: 'ready', flag: 'ready-for-review', nextStep: 'merge-it' },
+    delivery: { state: 'watching', mergedAt: 'merged-at', mergeCommitSha: 'm' },
+    cleanup: { state: 'pending', resources: [{ kind: 'branch', state: 'removed' }], nextStep: 'clean-it' },
+    references: [
+      { kind: 'question-content', executionId: 'e-1', reference: 'w/qc1' },
+      { kind: 'question-content', executionId: 'e-4', reference: 'w/qc2' },
+      { kind: 'start-receipt', executionId: 'e-1', reference: 'r' },
+      { kind: 'builder-session', executionId: 'e-1', reference: 's-e-1' },
+      { kind: 'start-receipt', executionId: 'e-2', reference: 'r' },
+      { kind: 'builder-session', executionId: 'e-2', reference: 's-e-2' },
+      { kind: 'start-receipt', executionId: 'e-3', reference: 'r' },
+      { kind: 'builder-session', executionId: 'e-3', reference: 's-e-3' },
+      { kind: 'preserved-evidence', executionId: null, reference: 'w/ev' },
+    ],
+    models: [
+      { role: 'builder', provider: 'prov', model: 'model-a', source: 'builder-session' },
+      { role: 'builder', provider: 'prov', model: 'model-b', source: 'builder-session' },
+    ],
+    configuration: { builder: { skillPack: 'pack' }, timeoutSeconds: 600 },
+    observations: [
+      { source: 'polling', observedAt: null, ageSeconds: null, completeness: 'not-observed-this-run' },
+      { source: 'dependencies', observedAt: 'deps-at', ageSeconds: 5, completeness: 'complete' },
+      { source: 'publication', observedAt: 'pub-at', ageSeconds: 5, completeness: 'complete' },
+      { source: 'checks', observedAt: 'checks-at', ageSeconds: 5, completeness: 'complete' },
+      { source: 'readiness', observedAt: 'ready-at', ageSeconds: 5, completeness: 'derived-github' },
+      { source: 'delivery', observedAt: 'delivery-at', ageSeconds: 5, completeness: 'complete' },
+      { source: 'feedback', observedAt: null, ageSeconds: null, completeness: 'not-observed' },
+    ],
+  });
+  assert.deepEqual(ages, [null, 'deps-at', 'pub-at', 'checks-at', 'ready-at', 'delivery-at', null]);
+  const empty = chainOf(work(), [], { ageSeconds: () => 1, timeoutSeconds: null, lastPolledAt: null });
+  assert.deepEqual(
+    [empty.lastActivity, empty.publication, empty.checks, empty.readiness, empty.delivery, empty.cleanup, empty.corrections, empty.configuration],
+    [null, null, null, null, null, null, { current: null, closed: 0, feedback: { pending: 0, total: 0 } }, { builder: null, timeoutSeconds: null }],
+  );
+  assert.deepEqual(empty.ticket, { repository: 'acme/project', number: 3, url: 'https://github.com/acme/project/issues/3' });
+});
+
+test('the freshness of each side read is incomplete when the read says so, and absent sides are not observed', () => {
+  const observations = (overrides: Partial<Work>) =>
+    chainOf(work(overrides), [], { ageSeconds: () => null, timeoutSeconds: null, lastPolledAt: null })
+      .observations.slice(2)
+      .map(item => [item.source, item.completeness]);
+  const publication = (discoveries: unknown[]) => ({ state: 'linked', discoveries, pullRequest: null, verified: null, nextStep: null }) as never;
+  const delivery = (observations: unknown[]) => ({ state: 'merged', observations }) as never;
+  assert.deepEqual(
+    [
+      ...observations({ publication: publication([]) }),
+      ...observations({ publication: publication([{ observedAt: at, outcome: 'incomplete', branch: { state: 'present' } }]) }),
+      ...observations({ publication: publication([{ observedAt: at, outcome: 'found', branch: { state: 'unknown' } }]) }),
+      ...observations({ delivery: delivery([]) }),
+      ...observations({ delivery: delivery([{ observedAt: at, outcome: 'unavailable' }]) }),
+      ...observations({ delivery: delivery([{ observedAt: at, outcome: 'merge-unconfirmed' }]) }),
+      ...observations({ checks: { latest: { observedAt: at, completeness: { a: 'complete', b: 'partial' }, pullRequest: { headSha: 'h' } } } as never }),
+      ...observations({ readiness: { latest: { at, decision: 'unknown', source: 'github' }, flag: {} } as never }),
+    ],
+    [
+      ['publication', 'not-observed'],
+      ['publication', 'incomplete'],
+      ['publication', 'incomplete'],
+      ['delivery', 'not-observed'],
+      ['delivery', 'incomplete'],
+      ['delivery', 'incomplete'],
+      ['checks', 'incomplete'],
+      ['readiness', 'incomplete'],
+    ],
+  );
+  const merged = chainOf(
+    work({
+      publication: {
+        state: 'merged',
+        discoveries: [],
+        pullRequest: { number: 1, url: 'u', draft: false, merged: true, state: 'closed' },
+        verified: null,
+        nextStep: null,
+      } as never,
+      delivery: { state: 'merged', observations: [] } as never,
+      correction: { correctionId: 'c', consumed: true } as never,
+    }),
+    [],
+    { ageSeconds: () => null, timeoutSeconds: null, lastPolledAt: null },
+  );
+  assert.deepEqual(
+    [merged.publication, merged.delivery, merged.corrections.current],
+    [
+      { state: 'merged', pullRequest: { number: 1, url: 'u', draft: false, state: 'merged' }, verifiedHead: null, nextStep: null },
+      { state: 'merged', mergedAt: null, mergeCommitSha: null },
+      { correctionId: 'c', trigger: null, consumed: true },
+    ],
+  );
+});
+
+test('the phase follows priority: delivered, executing or reviewing, open question, impediment, queue, awaiting human, publication, idle', () => {
+  const cleanup = (state: string) => ({ state, nextStep: `next-${state}` }) as never;
+  const running = (state: string, held: boolean, roundState = 'delivered') =>
+    basisExecution('e', { state, slot: { held }, review: { rounds: [{ state: 'delivered' }, { state: roundState }] } });
+  const blocking = { impediments: [{ code: 'X', scope: 'work', nextStep: 'fix' }] } as Partial<Work>;
+  const open = [{ questionId: 'q-9', state: 'open' }] as never[];
+  const watching = (internal: string) => ({ delivery: { state: 'watching' } as never, readiness: { internal, nextStep: 'ready-step' } as never });
+  const cases: [Partial<Work>, never[], ReturnType<typeof phaseOf>][] = [
+    [{ result: 'delivered', execution: running('started', true), ...blocking }, open, { code: 'delivered', waitingFor: null, nextStep: null }],
+    [{ result: 'delivered', cleanup: cleanup('complete') }, [], { code: 'delivered', waitingFor: null, nextStep: null }],
+    [
+      { result: 'delivered', cleanup: cleanup('waiting') },
+      [],
+      { code: 'delivered-cleanup-waiting', waitingFor: 'cleanup-eligibility', nextStep: 'next-waiting' },
+    ],
+    [{ result: 'delivered', cleanup: cleanup('failed') }, [], { code: 'delivered-cleanup-failed', waitingFor: 'cleanup', nextStep: 'next-failed' }],
+    [{ execution: running('started', true), ...blocking }, open, { code: 'executing', waitingFor: null, nextStep: null }],
+    [{ execution: running('reserved', true, 'reviewing') }, [], { code: 'reviewing', waitingFor: null, nextStep: null }],
+    [
+      { execution: basisExecution('e', { state: 'started', slot: { held: true }, review: undefined }) },
+      [],
+      { code: 'executing', waitingFor: null, nextStep: null },
+    ],
+    [{ execution: running('started', false) }, [], { code: 'idle', waitingFor: null, nextStep: null }],
+    [{ execution: running('ended', true) }, [], { code: 'idle', waitingFor: null, nextStep: null }],
+    [
+      blocking,
+      [{ questionId: 'q-1', state: 'answered' }, ...open] as never[],
+      { code: 'awaiting-answer', waitingFor: 'question:q-9', nextStep: 'Answer with `factory answer q-9 <text>` or on the Ticket.' },
+    ],
+    [{ ...blocking, queue: { category: 'normal', sequence: 1, pending: true } }, [], { code: 'blocked', waitingFor: 'impediment:X', nextStep: 'fix' }],
+    [
+      { queue: { category: 'normal', sequence: 1, pending: true }, ...watching('ready') },
+      [],
+      { code: 'queued', waitingFor: 'slot-or-dependencies', nextStep: null },
+    ],
+    [{ queue: { category: 'repair', sequence: 1, pending: true } }, [], { code: 'queued-repair', waitingFor: 'slot-or-dependencies', nextStep: null }],
+    [
+      { ...watching('ready'), publication: { state: 'linked' } as never },
+      [],
+      { code: 'awaiting-human', waitingFor: 'human-review-and-merge', nextStep: 'ready-step' },
+    ],
+    [watching('waiting'), [], { code: 'awaiting-human', waitingFor: 'readiness', nextStep: 'ready-step' }],
+    [{ delivery: { state: 'watching' } as never }, [], { code: 'idle', waitingFor: null, nextStep: null }],
+    [
+      { delivery: { state: 'merged' } as never, readiness: { internal: 'ready', nextStep: 's' } as never },
+      [],
+      { code: 'idle', waitingFor: null, nextStep: null },
+    ],
+    [{ publication: { state: 'linked', nextStep: 'pub-step' } as never }, [], { code: 'publication-linked', waitingFor: null, nextStep: 'pub-step' }],
+  ];
+  assert.deepEqual(
+    cases.map(([overrides, questions]) => phaseOf(work(overrides), questions)),
+    cases.map(([, , phase]) => phase),
+  );
+});
+
+test('a measured activity reports its tokens, models, failures and rounded cost; an unmeasured one says why, never zero', () => {
+  const entry = (id: string, provider: string, model: string, outcome: string, cost: number | null) => ({
+    id,
+    provider,
+    model,
+    outcome,
+    tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, total: 10 },
+    cost,
+  });
+  const observation = {
+    state: 'read',
+    sessionId: 's',
+    malformed: 0,
+    entries: [entry('a', 'p', 'm1', 'error', 0.1), entry('b', 'p', 'm2', 'ok', 0.2), entry('c', 'p', 'm1', 'ok', 0)],
+  } as UsageObservation;
+  const reviewer = subject({ role: 'spec', round: 2, attempt: 3, invocationId: 'inv', outcome: 'clean', session: { sessionId: null, mode: 'continue' } });
+  assert.deepEqual(usageActivity(reviewer, observation, new Set()), {
+    executionId: 'e-1',
+    role: 'spec',
+    round: 2,
+    attempt: 3,
+    invocationId: 'inv',
+    outcome: 'clean',
+    session: { sessionId: 's', mode: 'continue', state: 'complete' },
+    models: [
+      { provider: 'p', model: 'm1' },
+      { provider: 'p', model: 'm2' },
+    ],
+    measurement: 'complete',
+    code: null,
+    carriedEntries: 0,
+    entries: 3,
+    failedOrAborted: 1,
+    tokens: { input: 3, output: 6, cacheRead: 9, cacheWrite: 12, total: 30 },
+    cost: { total: 0.3, unit: 'sdk-catalog-estimate', currency: null },
+  });
+  const carried = usageActivity(subject({ session: null }), observation, new Set(['s:a', 's:b', 's:c']));
+  assert.deepEqual(
+    [carried.session, carried.entries, carried.carriedEntries, carried.tokens, carried.cost, carried.models],
+    [
+      { sessionId: 's', mode: null, state: 'complete' },
+      0,
+      3,
+      { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      { total: 0, unit: 'sdk-catalog-estimate', currency: null },
+      [],
+    ],
+  );
+  const unmeasured = {
+    executionId: 'e-1',
+    role: 'builder',
+    round: null,
+    attempt: null,
+    invocationId: 'i',
+    outcome: 'completed',
+    models: [],
+    measurement: 'unavailable',
+    carriedEntries: 0,
+    entries: 0,
+    failedOrAborted: 0,
+    tokens: null,
+    cost: null,
+  };
+  assert.deepEqual(usageActivity(subject(), null, new Set()), {
+    ...unmeasured,
+    session: { sessionId: 's', mode: 'new', state: 'unknown' },
+    code: 'USAGE_OBSERVATION_NOT_COMPOSED',
+  });
+  assert.deepEqual(usageActivity(subject({ session: null }), { state: 'unavailable', code: 'SESSION_NOT_RECORDED' } as UsageObservation, new Set()), {
+    ...unmeasured,
+    session: { sessionId: null, mode: null, state: 'unknown' },
+    code: 'SESSION_NOT_RECORDED',
+  });
+  const missing = subject({ missing: { state: 'absent', code: 'NOT_STARTED' } });
+  assert.deepEqual(usageActivity(missing, observation, new Set(), true), {
+    ...unmeasured,
+    session: { sessionId: 's', mode: 'new', state: 'absent' },
+    code: 'NOT_STARTED',
+  });
+});
+
+test('a lost session the cleanup removed is removed or expired by who removed it; a read session is never relabelled', () => {
+  const lost = { state: 'lost', code: 'SESSION_FILE_MISSING' } as UsageObservation;
+  const removal = (removedBy: boolean | 'expired' | 'removed', observation: UsageObservation = lost) => {
+    const activity = usageActivity(subject(), observation, new Set(), removedBy);
+    return [activity.session.state, activity.code];
+  };
+  assert.deepEqual(
+    [removal(false), removal(true), removal('removed'), removal('expired'), removal('expired', read(['a']))],
+    [
+      ['absent', 'SESSION_FILE_MISSING'],
+      ['removed', 'SESSION_REMOVED_BY_CLEANUP'],
+      ['removed', 'SESSION_REMOVED_BY_EXPLICIT_CLEANUP'],
+      ['expired', 'SESSION_EXPIRED_BY_RETENTION'],
+      ['complete', null],
+    ],
+  );
+});
+
+test('aggregates sum only measured activities and carry a cost only when every measured part has one', () => {
+  const complete = usageActivity(subject(), read(['a'], { cost: 0.1 }), new Set());
+  const costless = usageActivity(subject(), read(['b'], { cost: null }), new Set());
+  const partial = usageActivity(subject(), read(['c'], { cost: 0.2, malformed: 1 }), new Set());
+  const unavailable = usageActivity(subject(), null, new Set());
+  const tokens = (times: number) => ({ input: 10 * times, output: 5 * times, cacheRead: times, cacheWrite: 0, total: 16 * times });
+  const estimate = (total: number) => ({ total, unit: 'sdk-catalog-estimate', currency: null });
+  assert.deepEqual(aggregateUsage([complete, partial]), {
+    measurement: 'partial',
+    activities: 2,
+    measured: 2,
+    unavailable: 0,
+    tokens: tokens(2),
+    cost: estimate(0.3),
+  });
+  assert.deepEqual(aggregateUsage([complete, costless]), {
+    measurement: 'complete',
+    activities: 2,
+    measured: 2,
+    unavailable: 0,
+    tokens: tokens(2),
+    cost: null,
+  });
+  assert.deepEqual(aggregateUsage([unavailable]), { measurement: 'unavailable', activities: 1, measured: 0, unavailable: 1, tokens: null, cost: null });
+  assert.deepEqual(aggregateUsage([]), { measurement: 'unavailable', activities: 0, measured: 0, unavailable: 0, tokens: null, cost: null });
+  const empty = aggregateUsage([]);
+  assert.deepEqual(combineAggregates([aggregateUsage([complete]), empty, aggregateUsage([partial])]), {
+    measurement: 'partial',
+    activities: 2,
+    measured: 2,
+    unavailable: 0,
+    tokens: tokens(2),
+    cost: estimate(0.3),
+  });
+  assert.deepEqual(combineAggregates([aggregateUsage([complete]), empty]), {
+    measurement: 'complete',
+    activities: 1,
+    measured: 1,
+    unavailable: 0,
+    tokens: tokens(1),
+    cost: estimate(0.1),
+  });
+  assert.deepEqual(combineAggregates([aggregateUsage([complete]), aggregateUsage([unavailable])]), {
+    measurement: 'partial',
+    activities: 2,
+    measured: 1,
+    unavailable: 1,
+    tokens: tokens(1),
+    cost: estimate(0.1),
+  });
+  assert.equal(combineAggregates([aggregateUsage([complete]), aggregateUsage([costless])]).cost, null);
+  assert.deepEqual(combineAggregates([]), { measurement: 'unavailable', activities: 0, measured: 0, unavailable: 0, tokens: null, cost: null });
+});
+
+test('usage subjects: the Builder session of each Execution, and each reviewer that started, with why a session cannot be read', () => {
+  const session = { ref: 'ref-1', sha256: 'sha-1', sessionId: 'sid-1', profile: { providerId: 'p', modelId: 'm' } };
+  const opinion = (file: string | null, mode?: string) => ({ conclusion: 'clean', session: { file, ...(mode ? { mode } : {}) } });
+  const recorded = basisExecution('e-1', {
+    request: { policies: null, session: { mode: 'continue' } },
+    end: { at, outcome: 'completed', code: null, cessation: 'confirmed', session },
+    review: {
+      rounds: [
+        {
+          round: 1,
+          reviewers: {
+            standards: { state: 'ended', invocationId: 'rs', receiptId: 'x', attempt: 2, opinion: opinion('/s/standards.jsonl', 'continue') },
+            spec: { state: 'not-required', invocationId: 'rn', receiptId: null },
+          },
+        },
+        {
+          round: 2,
+          reviewers: {
+            standards: { state: 'failed', invocationId: 'rf', receiptId: null, failure: { code: 'REVIEWER_UNREACHABLE' } },
+            spec: { state: 'ended', invocationId: 'rp', receiptId: null, opinion: opinion(null) },
+          },
+        },
+        { round: 3, reviewers: { standards: { state: 'started', invocationId: 'rx', receiptId: 'y' } } },
+        { round: 4 },
+      ],
+    },
+  });
+  const unstarted = basisExecution('e-2', { start: null, end: null, state: 'reserved', review: undefined });
+  const subjects = usageSubjects(work({ previousExecutions: [recorded], execution: unstarted }));
+  assert.deepEqual(subjects, [
+    {
+      executionId: 'e-1',
+      role: 'builder',
+      round: null,
+      attempt: null,
+      invocationId: 'e-1-inv',
+      outcome: 'completed',
+      session: { sessionId: 'sid-1', mode: 'continue' },
+      missing: null,
+    },
+    {
+      executionId: 'e-1',
+      role: 'standards',
+      round: 1,
+      attempt: 2,
+      invocationId: 'rs',
+      outcome: 'clean',
+      session: { sessionId: null, mode: 'continue' },
+      missing: null,
+    },
+    {
+      executionId: 'e-1',
+      role: 'standards',
+      round: 2,
+      attempt: 1,
+      invocationId: 'rf',
+      outcome: 'REVIEWER_UNREACHABLE',
+      session: null,
+      missing: { state: 'absent', code: 'NOT_STARTED' },
+    },
+    {
+      executionId: 'e-1',
+      role: 'spec',
+      round: 2,
+      attempt: 1,
+      invocationId: 'rp',
+      outcome: 'clean',
+      session: { sessionId: null, mode: 'new' },
+      missing: { state: 'unknown', code: 'SESSION_NOT_RECORDED' },
+    },
+    {
+      executionId: 'e-1',
+      role: 'standards',
+      round: 3,
+      attempt: 1,
+      invocationId: 'rx',
+      outcome: 'started',
+      session: null,
+      missing: { state: 'unknown', code: 'SESSION_NOT_RECORDED' },
+    },
+    {
+      executionId: 'e-2',
+      role: 'builder',
+      round: null,
+      attempt: null,
+      invocationId: 'e-2-inv',
+      outcome: 'reserved',
+      session: null,
+      missing: { state: 'absent', code: 'NOT_STARTED' },
+    },
+  ]);
+  const freshSession = basisExecution('e-3', { end: { at, outcome: 'completed', code: null, cessation: 'confirmed', session }, review: undefined });
+  assert.deepEqual(usageSubjects(work({ execution: freshSession }))[0]!.session, { sessionId: 'sid-1', mode: 'new' });
+});
+
+test('a lost Builder is looked up in the last boot that lost it, only when it ended without a session', () => {
+  const loss = (executionId: string, boot: string) => ({ executionId, boot }) as never;
+  const losses = [loss('e-1', 'boot-a'), loss('e-other', 'boot-x'), loss('e-1', 'boot-b')];
+  const ended = basisExecution('e-1', { review: undefined, request: { policies: null, session: { mode: 'continue' } } });
+  assert.deepEqual(usageSubjects(work({ execution: ended, losses }))[0], {
+    executionId: 'e-1',
+    role: 'builder',
+    round: null,
+    attempt: null,
+    invocationId: 'e-1-inv',
+    outcome: 'completed',
+    session: { sessionId: null, mode: 'continue' },
+    missing: null,
+    lost: { boot: 'boot-b' },
+  });
+  assert.deepEqual(usageSubjects(work({ execution: basisExecution('e-1', { review: undefined }), losses }))[0]!.session, { sessionId: null, mode: 'new' });
+  const running = usageSubjects(work({ execution: basisExecution('e-1', { review: undefined, end: null, state: 'started' }), losses }))[0]!;
+  assert.deepEqual([running.missing, running.lost, running.outcome], [{ state: 'unknown', code: 'SESSION_NOT_RECORDED' }, undefined, 'started']);
+  const returned = basisExecution('e-1', {
+    review: undefined,
+    end: { at, outcome: 'completed', code: null, cessation: 'confirmed', session: { sessionId: 'sid' } },
+  });
+  assert.equal('lost' in usageSubjects(work({ execution: returned, losses }))[0]!, false, 'a returned session is never looked up in a lost boot');
+  const unrecorded = usageSubjects(work({ execution: basisExecution('e-1', { review: undefined }) }))[0]!;
+  assert.deepEqual([unrecorded.missing, 'lost' in unrecorded], [{ state: 'unknown', code: 'SESSION_NOT_RECORDED' }, false]);
+});
+
+test('a session is located by the Builder ref or by the file of the reviewer of that round and invocation, else nowhere', () => {
+  const execution = basisExecution('e-1', {
+    end: { at, outcome: 'completed', code: null, cessation: 'confirmed', session: { ref: 'ref-1', sha256: 'sha-1' } },
+    review: {
+      rounds: [
+        { round: 1, reviewers: { spec: { invocationId: 'r1', opinion: { session: { file: '/f/one.jsonl' } } } } },
+        {
+          round: 2,
+          reviewers: {
+            spec: { invocationId: 'r2', opinion: { session: { file: null } } },
+            standards: { invocationId: 'r3', opinion: { session: { file: '/f/three.jsonl' } } },
+          },
+        },
+        { round: 3 },
+      ],
+    },
+  });
+  const owner = work({ execution });
+  const reviewer = (round: number, role: 'spec' | 'standards', invocationId: string) => subject({ role, round, invocationId });
+  assert.deepEqual(
+    [
+      sessionLocator(owner, subject()),
+      sessionLocator(owner, subject({ missing: { state: 'absent', code: 'NOT_STARTED' } })),
+      sessionLocator(owner, subject({ executionId: 'e-9' })),
+      sessionLocator(work({ execution: basisExecution('e-1') }), subject()),
+      sessionLocator(owner, reviewer(1, 'spec', 'r1')),
+      sessionLocator(owner, reviewer(2, 'spec', 'r1')),
+      sessionLocator(owner, reviewer(1, 'spec', 'r2')),
+      sessionLocator(owner, reviewer(2, 'spec', 'r2')),
+      sessionLocator(owner, reviewer(2, 'standards', 'r3')),
+      sessionLocator(owner, reviewer(3, 'standards', 'r3')),
+      sessionLocator(work({ execution: basisExecution('e-1', { review: undefined }) }), reviewer(1, 'spec', 'r1')),
+      sessionLocator(
+        work({ execution: basisExecution('e-1', { review: { rounds: [{ round: 1, reviewers: { spec: { invocationId: 'r1' } } }] } }) }),
+        reviewer(1, 'spec', 'r1'),
+      ),
+      sessionLocator(work({ execution: basisExecution('e-1', { end: null }) }), subject()),
+    ],
+    [{ ref: 'ref-1', sha256: 'sha-1' }, null, null, null, { file: '/f/one.jsonl' }, null, null, null, { file: '/f/three.jsonl' }, null, null, null, null],
+  );
+});
+
+test('the Records copy of a session is the preserved one of that Execution and role, unless a removal took it', () => {
+  const preserved = (id: string, role: string, sha256: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    executionId: 'e-1',
+    role,
+    state: 'preserved',
+    sha256,
+    sourceRef: 'sessions/s.jsonl',
+    ...extra,
+  });
+  const retention = (removals: unknown[]) =>
+    ({
+      sessions: [
+        preserved('session:e-1-failed', 'builder', 'sha-1', { state: 'failed' }),
+        preserved('session:e-1-other', 'builder', 'sha-1', { executionId: 'e-2' }),
+        preserved('session:e-1--rv-standards', 'reviewer', 'sha-2', { sourceRef: 'sessions/r.jsonl' }),
+        preserved('session:e-1', 'builder', 'sha-1'),
+      ],
+      removals,
+    }) as never;
+  const owner = (removals: unknown[]) => work({ retention: retention(removals) });
+  const builder = subject();
+  const standards = subject({ role: 'standards' });
+  const file = { file: '/root/e/profile/sessions/r.jsonl' };
+  assert.deepEqual(
+    [
+      sessionCopy(owner([]), builder, { ref: 'r', sha256: 'sha-1' }),
+      sessionCopy(owner([]), builder, { ref: 'r', sha256: 'sha-9' }),
+      sessionCopy(owner([]), builder, null),
+      sessionCopy(owner([]), builder, { invocation: {} }),
+      sessionCopy(owner([]), standards, file),
+      sessionCopy(owner([]), standards, { file: '/root/e/profile/xsessions/r.jsonl' }),
+      sessionCopy(owner([]), standards, { file: '/root/e/profile/sessions/s.jsonl' }),
+      sessionCopy(owner([]), standards, null),
+      sessionCopy(owner([]), standards, { ref: 'r', sha256: 'sha-2' }),
+      sessionCopy(work(), builder, null),
+    ],
+    [
+      { copy: { name: 'e-1', sha256: 'sha-1' }, removal: null },
+      { copy: null, removal: null },
+      { copy: { name: 'e-1', sha256: 'sha-1' }, removal: null },
+      { copy: { name: 'e-1', sha256: 'sha-1' }, removal: null },
+      { copy: { name: 'e-1--rv-standards', sha256: 'sha-2' }, removal: null },
+      { copy: null, removal: null },
+      { copy: null, removal: null },
+      { copy: null, removal: null },
+      { copy: null, removal: null },
+      { copy: null, removal: null },
+    ],
+  );
+  const removal = (kind: string, id: string, outcome: string, origin: string) => ({ kind, id, outcome, origin });
+  assert.deepEqual(
+    [
+      sessionCopy(owner([removal('session', 'session:e-1', 'removed', 'retention')]), builder, null),
+      sessionCopy(owner([removal('session', 'session:e-1', 'removed', 'operator')]), builder, null),
+      sessionCopy(
+        owner([
+          removal('session', 'session:e-1', 'failed', 'retention'),
+          removal('log', 'session:e-1', 'removed', 'retention'),
+          removal('session', 'session:e-2', 'removed', 'retention'),
+        ]),
+        builder,
+        null,
+      ),
+    ],
+    [
+      { copy: null, removal: 'expired' },
+      { copy: null, removal: 'removed' },
+      { copy: { name: 'e-1', sha256: 'sha-1' }, removal: null },
+    ],
+  );
+});
+
+test('a capture removed by retention is expired, by an explicit cleanup removed; a failed or other removal leaves it', () => {
+  const owner = work({
+    retention: {
+      sessions: [],
+      removals: [
+        { kind: 'log', id: 'log:c-1', outcome: 'removed', origin: 'retention' },
+        { kind: 'log', id: 'log:c-2', outcome: 'removed', origin: 'operator' },
+        { kind: 'log', id: 'log:c-3', outcome: 'failed', origin: 'retention' },
+        { kind: 'session', id: 'log:c-4', outcome: 'removed', origin: 'retention' },
+      ],
+    } as never,
+  });
+  assert.deepEqual(
+    ['c-1', 'c-2', 'c-3', 'c-4', 'c-5'].map(capture => captureRemoval(owner, capture)),
+    ['expired', 'removed', null, null, null],
+  );
+  assert.equal(captureRemoval(work(), 'c-1'), null);
+  assert.deepEqual(
+    [captureState({ state: 'complete' }, null), captureState({ state: 'partial' }, 'removed'), captureState({ state: 'partial' }, null)],
+    ['complete', 'removed', 'partial'],
+  );
+});
+
+test('a compacted Work keeps the current Execution without rounds, the last discovery and no side histories, and says how to see the rest', () => {
+  const full = {
+    ...work({
+      history,
+      previousExecutions: [basisExecution('e-0')],
+      execution: basisExecution('e-1'),
+      publication: { state: 'linked', discoveries: [{ n: 1 }, { n: 2 }, { n: 3 }], divergences: [{ d: 1 }] } as never,
+      checks: { latest: { outcome: 'success' }, history: [{ h: 1 }] } as never,
+    }),
+    dispatch: null,
+    limits: null,
+  } as unknown as WorkView;
+  const compacted = compactWork(full);
+  assert.deepEqual(
+    { ...compacted, execution: null, dispatch: undefined },
+    {
+      ...full,
+      execution: null,
+      dispatch: undefined,
+      history: [],
+      previousExecutions: [],
+      publication: { state: 'linked', discoveries: [{ n: 3 }], divergences: [] },
+      checks: { latest: { outcome: 'success' }, history: [] },
+      compacted: {
+        history: 7,
+        previousExecutions: 1,
+        nextStep: 'factory history 11111111-2222-4333-8444-555555555555 (history), factory show 11111111-2222-4333-8444-555555555555 --limit <n> (executions)',
+      },
+    },
+  );
+  assert.deepEqual(compacted.execution, { ...basisExecution('e-1'), review: { rounds: [], verification: { status: 'verified' } } });
+  const bare = { ...work({ execution: basisExecution('e-1', { review: undefined }) }), dispatch: null, limits: null } as unknown as WorkView;
+  const compactBare = compactWork(bare);
+  assert.equal(compactBare.execution, bare.execution);
+  assert.deepEqual(['publication' in compactBare, 'checks' in compactBare], [false, false]);
+});
+
+test('boot consumption sums only measured boots; a running, unknown or unreported boot makes it a lower bound, never zero', () => {
+  const boot = (id: string, state: string, seconds: unknown) =>
+    ({ boot: id, begin: 'b', end: 'e', size: 's', startedAt: at, endedAt: at, seconds, state }) as never;
+  const reported = (name: string, boots: never[]) => ({ status: 'reported', name, unit: `${name}-seconds`, boots }) as const;
+  const nothing = { sandboxes: [], unit: null, seconds: null, measured: 0, running: 0, unknown: 0, notRun: 0, omitted: 0, items: [] };
+  assert.deepEqual(bootConsumption([]), { ...nothing, lowerBound: false, measurement: 'unavailable', code: 'ENVIRONMENT_NOT_PREPARED' });
+  assert.deepEqual(bootConsumption([null]), { ...nothing, lowerBound: false, measurement: 'unavailable', code: 'BOOT_USAGE_OBSERVATION_FAILED' });
+  assert.deepEqual(bootConsumption([{ status: 'unavailable', code: 'BOOT_USAGE_NOT_MEASURED' }]), {
+    ...nothing,
+    lowerBound: false,
+    measurement: 'unavailable',
+    code: 'BOOT_USAGE_NOT_MEASURED',
+  });
+  const boots = [
+    boot('a', 'measured', 1.2345),
+    boot('b', 'measured', 0),
+    boot('c', 'not-run', null),
+    boot('d', 'running', null),
+    boot('e', 'measured', -1),
+    boot('f', 'measured', Number.POSITIVE_INFINITY),
+    boot('g', 'measured', '3'),
+    boot('h', 'lost', 2),
+  ];
+  assert.deepEqual(bootConsumption([reported('one', boots)], 3), {
+    sandboxes: ['one'],
+    unit: 'one-seconds',
+    seconds: 1.235,
+    measured: 2,
+    running: 1,
+    unknown: 4,
+    notRun: 1,
+    lowerBound: true,
+    measurement: 'partial',
+    code: null,
+    omitted: 5,
+    items: boots.slice(-3),
+  });
+  assert.deepEqual(bootConsumption([reported('one', [boot('a', 'measured', 2), boot('c', 'not-run', null)])]), {
+    sandboxes: ['one'],
+    unit: 'one-seconds',
+    seconds: 2,
+    measured: 1,
+    running: 0,
+    unknown: 0,
+    notRun: 1,
+    lowerBound: false,
+    measurement: 'complete',
+    code: null,
+    omitted: 0,
+    items: [boot('a', 'measured', 2), boot('c', 'not-run', null)],
+  });
+  const withGap = bootConsumption([reported('one', [boot('a', 'measured', 2)]), null]);
+  assert.deepEqual([withGap.seconds, withGap.lowerBound, withGap.measurement, withGap.code], [2, true, 'partial', 'BOOT_USAGE_OBSERVATION_FAILED']);
+  const onlyRunning = bootConsumption([reported('one', [boot('d', 'running', null)])]);
+  assert.deepEqual([onlyRunning.seconds, onlyRunning.lowerBound, onlyRunning.measurement], [null, true, 'unavailable']);
+  const notRunOnly = bootConsumption([reported('one', [boot('c', 'not-run', null)])]);
+  assert.deepEqual([notRunOnly.seconds, notRunOnly.lowerBound, notRunOnly.measurement], [0, false, 'complete']);
+  assert.equal(
+    bootConsumption([
+      reported(
+        'one',
+        Array.from({ length: 51 }, (_, index) => boot(`b${index}`, 'measured', 1)),
+      ),
+    ]).omitted,
+    1,
+  );
 });
