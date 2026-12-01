@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { lstat, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { openFactoryOAuth } from './factory-oauth.js';
-import { budgetFor, qualifyOAuth, type QualificationLimit } from './oauth-qualification.js';
+import { budgetFor, oauthSessionModel, qualifyOAuth, type QualificationLimit } from './oauth-qualification.js';
 import {
   createAgentSession,
   createExtensionRuntime,
@@ -93,6 +93,13 @@ export function sessionRefusal(
   if (session.model?.provider !== profile.providerId || session.model.id !== profile.modelId) return 'WORKER_MODEL_MISMATCH';
   if (oauth && session.thinkingLevel !== thinkingLevelOf(profile)) return 'WORKER_THINKING_LEVEL_UNSUPPORTED';
   return undefined;
+}
+
+/** The profile's catalog model; an OAuth session gets the Factory's context window instead of the catalog's. */
+function sessionModel(runtime: ModelRuntime, profile: ReviewerProfile, oauth: boolean) {
+  const model = runtime.getModel(profile.providerId, profile.modelId);
+  if (!model || (oauth && model.api !== 'openai-responses')) throw new Error('WORKER_MODEL_UNAVAILABLE');
+  return oauth ? oauthSessionModel(model) : model;
 }
 
 /** Private SDK component seam; not host activation or process proof. */
@@ -220,8 +227,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
         return stream(...args);
       };
       qualification?.check();
-      const model = runtime.getModel(profile.providerId, profile.modelId);
-      if (!model || (oauth && model.api !== 'openai-responses')) throw new Error('WORKER_MODEL_UNAVAILABLE');
+      const model = sessionModel(runtime, profile, oauth);
       const resourceLoader: ResourceLoader = {
         getExtensions: () => ({ extensions: [], errors: [], runtime: createExtensionRuntime() }),
         getSkills: () => ({ skills, diagnostics: [] }),
