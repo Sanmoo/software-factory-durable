@@ -197,33 +197,23 @@ let nativeOAuth = oauthModes?.[0];
 async function selectOAuthMode(next: string) {
   nativeOAuth = next;
   await json(join(root!, 'oauth-mode'), next);
-  if (next !== 'missing-store')
-    await json(join(root!, 'credentials', 'chatgpt.json'), {
-      openai: {
-        type: 'oauth',
-        access: 'oauth-access-canary',
-        refresh: 'oauth-refresh-canary',
-        expires: next === 'rotation-ack-fail' ? 0 : Date.now() + 3600000,
-        clientId: 'synthetic-client',
-        scopes: ['chatgpt.tokens.use.direct'],
-      },
-    });
+  await json(join(root!, 'credentials', 'chatgpt.json'), {
+    openai: {
+      type: 'oauth',
+      access: 'oauth-access-canary',
+      refresh: 'oauth-refresh-canary',
+      expires: Date.now() + 3600000,
+      clientId: 'synthetic-client',
+      scopes: ['chatgpt.tokens.use.direct'],
+    },
+  });
 }
 if (nativeOAuth) {
   await mkdir(join(root, 'credentials'), { mode: 0o700 });
   await selectOAuthMode(nativeOAuth);
 }
-const editModes = process.env.TASK114_EDIT?.split(',');
-let nativeEdit = editModes?.[0];
-const initialEditSource = (edit: string | undefined) =>
-  Buffer.from(edit === 'empty' ? '' : edit === 'secret' ? 'old synthetic-secret' : '\ufeffold\r\nsafe █\r\n');
-let editSource = initialEditSource(nativeEdit);
-let editCommits = 0;
-function selectEditMode(next: string) {
-  nativeEdit = next;
-  editSource = initialEditSource(next);
-  editCommits = 0;
-}
+const nativeEdit = process.env.TASK114_EDIT;
+let editSource = Buffer.from('\ufeffold\r\nsafe █\r\n');
 let editChild: cp.ChildProcess | undefined;
 const nativeBuilder = process.env.TASK83_NATIVE_BUILDER === '1';
 const nativeBash = process.env.TASK85_NATIVE_BASH === '1';
@@ -267,17 +257,7 @@ cp.spawn = ((command: string, args: string[], options: cp.SpawnOptions) => {
   if (nativeOAuth) {
     const send = child.send.bind(child);
     child.send = ((message: unknown, ...args: unknown[]) => {
-      if (message && typeof message === 'object' && 'kind' in message && message.kind === 'worker-secret-ack') {
-        audit('secret-ack-attempt'); // metadata ONLY, before assertions/delegate
-        if (nativeOAuth === 'held-ack') return true;
-        if (
-          nativeOAuth === 'rotation-ack-fail' &&
-          JSON.parse(fs.readFileSync(join(root!, 'credentials', 'chatgpt.json'), 'utf8')).openai.access === 'oauth-access-rotated'
-        ) {
-          audit('rotation-private-commit-before-failed-ack');
-          message = { ...message, kind: 'worker-secret-error', code: 'SECRET_SYNC_DENIED' };
-        }
-      }
+      if (message && typeof message === 'object' && 'kind' in message && message.kind === 'worker-secret-ack') audit('secret-ack-attempt'); // metadata ONLY
       return Reflect.apply(send, child, [message, ...args]);
     }) as typeof child.send;
   }
@@ -559,13 +539,12 @@ const sdkDouble = {
             if (operation === 'capture') {
               assert.equal(argv[5], '/workspace/source');
               const captured = Buffer.from(editSource);
-              if (nativeEdit === 'cancel' || nativeEdit === 'eof') {
+              if (nativeEdit === 'eof') {
                 const cancelled = new Promise<void>(resolve => {
                   if (options.signal.aborted) resolve();
                   else options.signal.addEventListener('abort', () => resolve(), { once: true });
                 });
-                if (nativeEdit === 'cancel') editChild!.send({ kind: 'abort' });
-                else editChild!.disconnect();
+                editChild!.disconnect();
                 return {
                   async *output() {
                     await cancelled;
@@ -596,25 +575,19 @@ const sdkDouble = {
             });
             assert.ok(events.some(e => e.kind === 'worker-start'));
             assert.ok(events.some(e => e.kind === 'mutation-intent' && e.operation === operation));
-            let exitCode = 0;
             if (operation === 'commit') {
               assert.equal(argv[6], '/workspace/source');
               assert.equal(Number(argv[7]), editSource.length);
               assert.equal(argv[8], createHash('sha256').update(editSource).digest('hex'));
-              editCommits++;
-              if (nativeEdit === 'mismatch' && editCommits === 1) exitCode = 42;
-              else {
-                editSource = Buffer.from(options.stdin!);
-                assert.equal(editSource.toString(), '\ufeffnew\r\nsafe █\r\n');
-                if (nativeEdit === 'uncertain') exitCode = 1;
-              }
+              editSource = Buffer.from(options.stdin!);
+              assert.equal(editSource.toString(), '\ufeffnew\r\nsafe █\r\n');
               fs.writeFileSync(join(root!, 'edit-result'), editSource);
             } else assert.ok(['mkdir', 'create'].includes(operation));
             return {
               async *output() {
                 yield { stream: 'stdout', data: Buffer.from('synthetic-secret synthetic-key') };
               },
-              result: Promise.resolve({ exitCode }),
+              result: Promise.resolve({ exitCode: 0 }),
             };
           }
           if (nativeBash && argv[0] === '/usr/bin/env') {
@@ -698,9 +671,7 @@ const sdkDouble = {
               assert.equal(argv.length, 8);
               assert.equal(argv[5], '/workspace/source.txt');
               const text = nativeOAuth
-                ? nativeOAuth === 'tool-result-overflow'
-                  ? 'x'.repeat(10000)
-                  : 'oauth-access-canary oauth-refresh-canary\nsafe source\n'
+                ? 'oauth-access-canary oauth-refresh-canary\nsafe source\n'
                 : 'prefix\n'.repeat(5000) + 'synthetic-secret synthetic-key\ntarget\nlast';
               return {
                 async *output() {
@@ -834,10 +805,6 @@ let operationalPublishing = false;
 let syncedPublishing = false;
 mock.method(prototype, 'writeFile', async function (this: FileHandle, ...args: Parameters<FileHandle['writeFile']>) {
   const target = await readlink(`/proc/self/fd/${this.fd}`);
-  if (nativeEdit === 'persist' && String(args[0]).includes('"kind":"mutation-result"')) {
-    audit('edit-result-evidence-failed');
-    throw new Error('INJECTED_EDIT_RESULT_FAILURE');
-  }
   if ((mode === 'normal-worker' || mode === 'owner-registration' || mode?.startsWith('shutdown-')) && target === join(path, 'operational.json'))
     operationalPublishing = true;
   if (mode?.startsWith('shutdown-') && target === join(path, 'guest-synced.json')) {
@@ -907,29 +874,6 @@ mock.method(prototype, 'sync', async function (this: FileHandle) {
             await json(join(root!, 'normal-worker-result.json'), await normalOAuth(root!, { workId, environmentRef: environment!, bootRef: boot! }));
             audit('normal-oauth-passed');
           })
-          .catch(error => {
-            console.error(error);
-            process.exitCode = 1;
-          })
-          .finally(() => listeners[0]!('SIGTERM'));
-        return;
-      }
-      if (mode === 'normal-worker' && nativeEdit && editModes!.length > 1) {
-        void import('../entrypoints/normal-edit.fixture.js')
-          .then(({ normalEdit }) =>
-            batch(
-              editModes!,
-              async next => {
-                selectEditMode(next);
-              },
-              'normal-edit-passed',
-              async next => {
-                const result = await normalEdit(root!, { workId, environmentRef: environment!, bootRef: boot! }, next, `edit-${next}`);
-                if (fs.existsSync(join(root!, 'edit-result'))) fs.renameSync(join(root!, 'edit-result'), join(root!, `edit-result-${next}`));
-                return result;
-              },
-            ),
-          )
           .catch(error => {
             console.error(error);
             process.exitCode = 1;

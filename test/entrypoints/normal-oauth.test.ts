@@ -8,22 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 import { ended } from '../runner/budget.js';
 
-// Ticket 37 (P1, approved): modes that only vary the provider's answer share ONE adapter→owner boot, one activation (new worker Node)
-// each; what they prove is the worker's handling, not owner isolation. Modes that latch, revoke or abort the owner's state keep their own.
-const shared = [
-  'success',
-  'third-request',
-  'second-tool',
-  'http429',
-  'http500',
-  'mutable-error',
-  'provider-bytes',
-  'prompt-bytes',
-  'tool-args-overflow',
-  'tool-result-overflow',
-  'context-bytes',
-];
-const isolated = ['held-ack', 'rotation-ack-fail', 'deadline', 'start-failure', 'prompt-secret', 'missing-store', 'abort'];
+// Modes that only vary the provider's answer share ONE adapter→owner boot, one activation (new worker Node) each; modes that abort the
+// owner's state keep their own. The worker's decisions (limits, launch schema, secret scan, provider failure labels) are Unit rules.
+const shared = ['success', 'http500'];
+const isolated = ['deadline', 'abort'];
 
 type Chain = { root: string; code: number | null; output: string; audit: string; childPid: number | undefined };
 const roots: string[] = [];
@@ -80,20 +68,13 @@ for (const mode of [...shared, ...isolated]) {
       result = JSON.parse(await readFile(join(run.root, 'normal-worker-result.json'), 'utf8'));
     }
     assert.equal(audit.split('\n').filter(x => x === 'worker-spawn').length, 1);
-    const models = ['success', 'third-request'].includes(mode)
-      ? 2
-      : ['held-ack', 'rotation-ack-fail', 'prompt-bytes', 'start-failure', 'prompt-secret', 'missing-store'].includes(mode)
-        ? 0
-        : 1;
+    const models = mode === 'success' ? 2 : 1;
     assert.equal(audit.split('\n').filter(x => x.includes('"kind":"provider-request"')).length, models);
-    const reads = ['success', 'third-request', 'second-tool', 'tool-result-overflow', 'context-bytes'].includes(mode) ? 1 : 0;
+    const reads = mode === 'success' ? 1 : 0;
     assert.equal(audit.split('\n').filter(x => x === 'read').length, reads, 'native tool dispatch limit is before adapter');
-    if (!['prompt-bytes', 'start-failure', 'prompt-secret', 'missing-store'].includes(mode)) assert.match(audit, /secret-registration-metadata/);
+    assert.match(audit, /secret-registration-metadata/);
     assert.match(audit, /normal-oauth-passed/);
-    assert.doesNotMatch(
-      audit + run.output,
-      /oauth-access-canary|oauth-refresh-canary|oauth-access-rotated|oauth-refresh-rotated|unknown-http-secret-body|unknown-start-secret/,
-    );
+    assert.doesNotMatch(audit + run.output, /oauth-access-canary|oauth-refresh-canary|unknown-http-secret-body|unknown-abort-secret/);
     assert.notEqual(result.pid, run.childPid);
     t.diagnostic(JSON.stringify({ mode, ...result.counts, adapterReads: reads }));
   });

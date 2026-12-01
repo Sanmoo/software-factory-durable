@@ -8,12 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 import { ended } from '../runner/budget.js';
 
-// Ticket 37 (approved). P2: modes that only vary the requested edit share ONE adapter→owner boot, one activation (new worker Node) each.
-// P3: the three "Edit disabled" activations (no budget, Standards, Spec) are one test over one boot. Modes that leave uncertainty,
-// revoke or cut the owner's channel (and `invalid`, which never launches) keep their own boot.
-const shared = ['complete', 'mismatch', 'no-match', 'empty', 'budget'];
-const disabledModes = ['absent', 'standards', 'spec'];
-const isolated = ['invalid', 'uncertain', 'persist', 'cancel', 'eof', 'secret'];
+// Two boots: `complete` edits and commits through the owner; `eof` cuts the worker's IPC during the capture, so it keeps its own boot.
+// The Edit decisions (tool offer, source bound, refusals, mismatch, uncertainty) are proven by the worker, sandbox and Unit tests.
+const modes = ['complete', 'eof'];
 
 type Chain = { root: string; code: number | null; output: string; audit: string[] };
 const roots: string[] = [];
@@ -48,70 +45,21 @@ async function chain(modes: string): Promise<Chain> {
   });
   return { root, code, output, audit: existsSync(join(root, 'audit')) ? (await readFile(join(root, 'audit'), 'utf8')).trim().split('\n') : [] };
 }
-const chains = new Map<string, Promise<Chain>>();
-const once = (modes: string[]) => {
-  const key = modes.join(',');
-  if (!chains.has(key)) chains.set(key, chain(key));
-  return chains.get(key)!;
-};
-
-/** One mode's lines (and its edit-result file) within a shared boot, or the whole boot of an isolated mode. */
-async function activation(mode: string, run: Chain, batched: boolean) {
-  if (!batched) {
-    assert.equal(run.code, 0, run.output + '\n' + run.audit.join('\n'));
-    return { audit: run.audit, result: join(run.root, 'edit-result') };
-  }
-  const error = join(run.root, `mode-error-${mode}`);
-  assert.equal(existsSync(error), false, existsSync(error) ? readFileSync(error, 'utf8') : '');
-  const begin = run.audit.indexOf(`mode-begin:${mode}`),
-    end = run.audit.indexOf(`mode-end:${mode}`);
-  assert.ok(begin >= 0 && end > begin, run.output);
-  return { audit: run.audit.slice(begin + 1, end), result: join(run.root, `edit-result-${mode}`) };
-}
-
-async function check(mode: string, run: Chain, batched: boolean) {
-  const { audit, result } = await activation(mode, run, batched);
-  const disabled = ['absent', 'invalid', 'standards', 'spec'].includes(mode);
-  // Ticket 46: `budget`/`secret` are captures refused before effect: no commit, but the following write and the next turn still run.
-  const critical = ['uncertain', 'persist', 'cancel', 'eof'].includes(mode);
-  assert.equal(audit.filter(x => x === 'worker-spawn').length, mode === 'invalid' ? 0 : 1, mode);
-  assert.equal(
-    audit.filter(x => x.includes('"kind":"provider-request"')).length,
-    mode === 'invalid' ? 0 : disabled || critical ? 1 : ['mismatch', 'no-match'].includes(mode) ? 3 : 2,
-    mode,
-  );
-  assert.equal(audit.filter(x => x.includes('"kind":"provider-validated"')).length, audit.filter(x => x.includes('"kind":"provider-request"')).length, mode);
-  assert.equal(audit.filter(x => x === 'edit-create').length, disabled || critical ? 0 : 1, mode);
-  assert.equal(
-    audit.filter(x => x === 'edit-commit').length,
-    disabled || ['budget', 'cancel', 'eof', 'empty', 'secret'].includes(mode) ? 0 : mode === 'mismatch' ? 2 : 1,
-    mode,
-  );
-  if (!disabled && !['budget', 'cancel', 'eof', 'empty', 'secret'].includes(mode)) assert.equal(await readFile(result, 'utf8'), '﻿new\r\nsafe █\r\n', mode);
-  assert.equal(audit.filter(x => x === 'edit-capture').length, disabled ? 0 : ['mismatch', 'no-match'].includes(mode) ? 2 : 1, mode);
-  if (mode === 'persist') assert.ok(audit.includes('edit-result-evidence-failed'));
-  assert.ok(audit.includes('normal-edit-passed'), mode);
-  assert.doesNotMatch(run.output, /synthetic-secret|synthetic-key/);
-}
-
-for (const mode of [...shared, ...isolated]) {
+for (const mode of modes) {
   test(`normal public Host -> owner -> new Node native Edit: ${mode}`, async () => {
-    const batched = shared.includes(mode);
-    await check(mode, await (batched ? once(shared) : chain(mode)), batched);
+    const run = await chain(mode);
+    assert.equal(run.code, 0, run.output + '\n' + run.audit.join('\n'));
+    const { audit } = run;
+    const complete = mode === 'complete';
+    assert.equal(audit.filter(x => x === 'worker-spawn').length, 1);
+    assert.equal(audit.filter(x => x.includes('"kind":"provider-request"')).length, complete ? 2 : 1);
+    assert.equal(audit.filter(x => x.includes('"kind":"provider-validated"')).length, audit.filter(x => x.includes('"kind":"provider-request"')).length);
+    assert.equal(audit.filter(x => x === 'edit-capture').length, 1);
+    assert.equal(audit.filter(x => x === 'edit-create').length, complete ? 1 : 0);
+    assert.equal(audit.filter(x => x === 'edit-commit').length, complete ? 1 : 0);
+    if (complete) assert.equal(await readFile(join(run.root, 'edit-result'), 'utf8'), '\ufeffnew\r\nsafe █\r\n');
+    assert.ok(audit.includes('normal-edit-passed'));
+    assert.equal(audit.filter(line => line === 'close').length, 1, 'the boot is closed once');
+    assert.doesNotMatch(run.output, /synthetic-secret|synthetic-key/);
   });
 }
-
-test(`normal public Host -> owner -> new Node native Edit disabled (${disabledModes.join(', ')}): only Read/Write tools, no capture or commit`, async () => {
-  const run = await once(disabledModes);
-  for (const mode of disabledModes) await check(mode, run, true);
-});
-
-test('each shared Edit boot ends cleanly, once, after one new worker Node per activation', async () => {
-  for (const modes of [shared, disabledModes]) {
-    const run = await once(modes);
-    assert.equal(run.code, 0, run.output);
-    assert.equal(run.audit.filter(line => line === 'close').length, 1);
-    assert.ok(run.audit.indexOf('close') > run.audit.indexOf(`mode-end:${modes.at(-1)}`));
-    assert.equal(run.audit.filter(line => line === 'worker-spawn').length, modes.length);
-  }
-});

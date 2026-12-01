@@ -17,69 +17,32 @@ export async function normalOAuth(root: string, identity: { workId: string; envi
   const mode = JSON.parse(await readFile(join(root, 'oauth-mode'), 'utf8')) as string;
   const workers = createWorkers({ root, knownSecrets: [], profile });
   const context = { ...identity, executionId: 'execution', invocationId, role: 'standards' as const, phaseId: 'review' };
-  // All override/wrong model forms must fail before owner discovery or spawn.
-  for (const override of [
-    { modelId: 'other' },
-    { providerId: 'other' },
-    { api: 'openai-completions' },
-    { apiKey: 'forbidden' },
-    { provider: {} },
-    { baseUrl: 'https://invalid.example' },
-    { authFile: '/forbidden' },
-    { env: {} },
-    { fallback: true },
-  ]) {
+  // A launch the schema refuses fails before owner discovery or spawn (every refused form is a Unit rule of the launch schema).
+  if (mode === 'success')
     await assert.rejects(
-      createWorkers({ root, knownSecrets: [], profile: { ...profile, ...override } as typeof profile }).activate({
+      createWorkers({ root, knownSecrets: [], profile: { ...profile, modelId: 'other' } as never }).activate({
         context,
         prompt: 'Read.',
         signal: new AbortController().signal,
       }),
       /WORKER_LAUNCH_INVALID/,
     );
-  }
   // No implicit clock cut. The Host deadline is an explicit policy; only the `deadline` mode sets one. What it proves is
   // that the explicit value cuts a held provider request, not its length: the preload elapses that deadline once the request is held.
-  // `held-ack` proves the fail-closed path of an ACK the owner never sends; the Host policy shortens the 5000 ms wait
-  // (whose default is proven in secret-ipc.test.ts) instead of really waiting it.
   const handle = await workers.activate({
     context,
-    prompt: mode === 'prompt-bytes' ? 'π'.repeat(2100) : mode === 'prompt-secret' ? 'Read oauth-access-canary.' : 'Read source.txt then report.',
+    prompt: 'Read source.txt then report.',
     signal: new AbortController().signal,
     ...(mode === 'deadline' ? { deadlineMs: oauthDeadlineMs } : {}),
-    ...(mode === 'held-ack' ? { secretAckTimeoutMs: 50 } : {}),
   });
   try {
-    if (mode === 'start-failure') {
-      await assert.rejects(handle.started);
-      await assert.rejects(handle.completed);
-      const counts = JSON.parse(await readFile(join(root, 'oauth-counts'), 'utf8'));
-      assert.deepEqual(counts, { auth: 0, http: 0, model: 0, token: 0 });
-      return { pid: null, counts, mode };
-    }
     const started = await handle.started;
     const completed = await handle.completed;
     if (mode === 'success') assert.deepEqual(completed, { status: 'success', receipt: started.receipt });
     else assert.equal(completed.status, 'failure');
     const counts = JSON.parse(await readFile(join(root, 'oauth-counts'), 'utf8'));
-    const models =
-      mode === 'success' || mode === 'third-request'
-        ? 2
-        : ['held-ack', 'rotation-ack-fail', 'prompt-bytes', 'prompt-secret', 'missing-store'].includes(mode)
-          ? 0
-          : 1;
-    assert.deepEqual(counts, {
-      auth: mode === 'rotation-ack-fail' ? 1 : models,
-      http: mode === 'rotation-ack-fail' ? 1 : models,
-      model: models,
-      token: mode === 'rotation-ack-fail' ? 1 : 0,
-      ...(mode === 'third-request' ? { thirdRequestDenied: true } : {}),
-    });
-    if (mode === 'rotation-ack-fail') {
-      const privateStore = JSON.parse(await readFile(join(root, 'credentials', 'chatgpt.json'), 'utf8'));
-      assert.equal(privateStore.openai.access, 'oauth-access-rotated');
-      assert.equal(privateStore.openai.refresh, 'oauth-refresh-rotated');
-    }
+    const models = mode === 'success' ? 2 : 1;
+    assert.deepEqual(counts, { auth: models, http: models, model: models, token: 0 });
     const events = await Promise.all(
       (await readdir(join(root, identity.workId, 'evidence'))).map(async id => {
         try {
@@ -98,16 +61,8 @@ export async function normalOAuth(root: string, identity: { workId: string; envi
       assert.match(text, /toolResult/);
       assert.match(text, /█ █/);
     }
-    if (['http429', 'http500', 'mutable-error'].includes(mode)) assert.match(text, /WORKER_PROVIDER_UNAVAILABLE/);
-    // Ticket 60: the provider-byte bound is a Host close, never labelled the provider's failure.
-    if (mode === 'provider-bytes') {
-      assert.match(text, /WORKER_SESSION_CLOSED_BY_HOST/);
-      assert.doesNotMatch(text, /WORKER_PROVIDER_UNAVAILABLE/);
-    }
-    assert.doesNotMatch(
-      text,
-      /oauth-access-canary|oauth-refresh-canary|oauth-access-rotated|oauth-refresh-rotated|unknown-http-secret-body|unknown-abort-secret/,
-    );
+    if (mode === 'http500') assert.match(text, /WORKER_PROVIDER_UNAVAILABLE/);
+    assert.doesNotMatch(text, /oauth-access-canary|oauth-refresh-canary|unknown-http-secret-body|unknown-abort-secret/);
     return { pid: start.observedProcess.pid, receipt: started.receipt, counts, mode };
   } finally {
     handle.close();
