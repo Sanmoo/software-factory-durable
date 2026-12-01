@@ -4,7 +4,7 @@ import { evaluateChecks, interpretBaseRules } from '../../src/control/rules/chec
 import { evaluateReadiness, readinessAction, readinessNextStep, type ReadinessFacts } from '../../src/control/rules/readiness.js';
 import type { BranchRule } from '../../src/code-repository/index.js';
 import type { ChecksEvaluation, ReadinessEvaluation } from '../../src/control/types.js';
-import { basisExecution, head, observedPull, readyPublication } from './readiness-seed.js';
+import { basisExecution, head, observedPull, readyPublication } from './readiness-fixtures.js';
 
 // Ticket 39 rules (R): base rules that block the human merge of the own PR for anyone without bypass are an explained readiness impediment
 // (rule, source, operator next step: adjust the protection; never a bypass), distinct from rules that do not affect the merge; an unknown

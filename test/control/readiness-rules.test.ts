@@ -1,9 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { evaluateChecks } from '../../src/control/rules/checks.js';
-import { evaluateReadiness, humanFlag, internalReadiness, readinessAction, sameBasis, type ReadinessFacts } from '../../src/control/rules/readiness.js';
+import {
+  evaluateReadiness,
+  humanFlag,
+  internalReadiness,
+  readinessAction,
+  readinessFingerprint,
+  readinessNextStep,
+  requirementsIdentity,
+  sameBasis,
+  type ReadinessFacts,
+} from '../../src/control/rules/readiness.js';
 import type { ChecksEvaluation, ReadinessEvaluation, ReadinessView } from '../../src/control/types.js';
-import { basisExecution, head, observedPull, readyPublication } from './readiness-seed.js';
+import { basisExecution, head, observedPull, readyPublication } from './readiness-fixtures.js';
 
 // Ticket 16 rules (R): internal readiness from current evidence only, independent reasons, and the conversion that applies to the observed flag.
 const workId = '11111111-2222-4333-8444-555555555555';
@@ -424,4 +434,104 @@ test('review LOW: disputed ownership blocks every mutation, also back to draft; 
     ['CONVERSION_NOT_APPLIED_AUTHORIZATION_REQUIRED'],
     'only once',
   );
+});
+
+test('the requirement set identity is canonical: the order of requirements, sources and modalities never changes it, every interpreted field does', () => {
+  const base = checksOf();
+  const requirement = (context: string, integrationId: number | null, strict: boolean, sources: string[]) => ({
+    context,
+    integrationId,
+    sources,
+    strict,
+    sha: head,
+    state: 'waiting' as const,
+    results: [],
+    otherOrigin: [],
+    reasons: [],
+  });
+  const checks: ChecksEvaluation = {
+    ...base,
+    requiredSet: 'non-empty',
+    requirements: [requirement('lint', 15368, false, ['ruleset:2', 'classic']), requirement('build', null, true, ['classic'])],
+    modalities: [
+      { type: 'required_status_checks', source: 'ruleset:2', interpretation: 'required-checks', merge: 'checks', reason: 'REQUIRED_STATUS_CHECKS', notes: [] },
+      { type: 'pull_request', source: 'ruleset:1', interpretation: 'human-stage', notes: [] },
+      { type: 'update', source: 'ruleset:3', interpretation: 'merge-blocking', merge: 'blocking', notes: [] },
+    ],
+    strict: { ...base.strict, sources: ['ruleset:2', 'classic'] },
+  };
+  assert.equal(
+    requirementsIdentity(checks),
+    'non-empty|build@*!<classic>,lint@15368<classic+ruleset:2>|pull_request:human-stage@ruleset:1,required_status_checks:required-checks/checks:REQUIRED_STATUS_CHECKS@ruleset:2,update:merge-blocking/blocking:@ruleset:3|strict:classic+ruleset:2',
+  );
+  const reordered: ChecksEvaluation = {
+    ...checks,
+    requirements: [...checks.requirements].reverse().map(item => ({ ...item, sources: [...item.sources].reverse() })),
+    modalities: [...checks.modalities].reverse(),
+    strict: { ...checks.strict, sources: [...checks.strict.sources].reverse() },
+  };
+  assert.equal(requirementsIdentity(reordered), requirementsIdentity(checks));
+  assert.equal(evaluate({ checks }).basis.requirements, requirementsIdentity(checks), 'the basis carries the identity of the checks it read');
+  assert.equal(evaluate({ checks: null }).basis.requirements, null);
+});
+
+test('a basis read without checks keeps only what the publication knows; the fingerprint ignores the instant of the evaluation and of the checks', () => {
+  const unread = evaluate({ checks: null });
+  assert.deepEqual(unread.basis, {
+    pullRequest: 7,
+    nodeId: 'PR_node7',
+    headSha: null,
+    baseRef: null,
+    baseTip: null,
+    strict: false,
+    requirements: null,
+    verifiedHead: head,
+    contentSha256: readyPublication(workId).verified!.contentSha256,
+    checksAt: null,
+    checksOutcome: null,
+    draft: null,
+  });
+  const ready = evaluate();
+  assert.deepEqual(
+    [ready.basis.baseRef, ready.basis.baseTip, ready.basis.strict, ready.basis.checksOutcome, ready.basis.draft],
+    ['main', 'b'.repeat(40), false, 'satisfied', true],
+  );
+  const later = { ...ready, at: '2026-11-16T00:00:00.000Z', basis: { ...ready.basis, checksAt: '2026-11-16T00:00:00.000Z' } };
+  assert.equal(readinessFingerprint(later), readinessFingerprint(ready));
+  assert.notEqual(readinessFingerprint({ ...ready, decision: 'unknown' }), readinessFingerprint(ready));
+  assert.notEqual(readinessFingerprint({ ...ready, basis: { ...ready.basis, headSha: 'e'.repeat(40) } }), readinessFingerprint(ready));
+});
+
+test('the next step names what blocks: a conversion in flight, a disputed ownership, an authorization to ask for, or the current readiness', () => {
+  const ready = evaluate();
+  const notReady = evaluate({ facts: { queue: { pending: true }, correction: { consumed: false } }, checks: checksOf({ mergeable: false }) });
+  const step = (internal: ReadinessView['internal'], latest: ReadinessEvaluation, blocked: string[] = [], effect: ReadinessView['effect'] = null) =>
+    readinessNextStep({ internal, humanDraft: null, effect, latest }, blocked);
+  const effect = (state: NonNullable<ReadinessView['effect']>['state']): ReadinessView['effect'] => ({
+    effectId: 'e1',
+    action: 'mark-ready',
+    reason: 'READY',
+    basis: ready.basis,
+    intendedAt: at,
+    state,
+    authorization: null,
+    attempt: null,
+    observation: null,
+    settledAt: null,
+  });
+  for (const state of ['intended', 'attempted'] as const)
+    assert.match(step('ready', ready, ['OWNERSHIP_DISPUTED'], effect(state)), /^A conversion was sent or may have been sent/);
+  for (const state of ['confirmed', 'not-applied'] as const) assert.match(step('ready', ready, [], effect(state)), /^Ready for human review/);
+  assert.match(step('ready', ready, ['OWNERSHIP_DISPUTED', 'HUMAN_DRAFT_AUTHORIZATION_REQUIRED']), /^The pull request no longer matches the Factory's own/);
+  assert.match(step('ready', ready, ['HUMAN_DRAFT_AUTHORIZATION_REQUIRED']), /^A human converted the PR back to draft.*factory authorize-readiness/);
+  assert.match(step('ready', ready, ['CONVERSION_NOT_APPLIED_AUTHORIZATION_REQUIRED']), /^The conversion was not applied.*factory authorize-readiness/);
+  assert.match(step('unknown', ready), /^Readiness is not confirmed/);
+  assert.equal(step('not-ready', notReady), 'Not ready: MERGE_CONFLICT, ACTIVITY_PENDING, CORRECTION_OPEN.');
+  const many = {
+    ...notReady,
+    reasons: Array.from({ length: 10 }, (_, index) => ({ area: 'impediment' as const, certainty: 'confirmed' as const, code: `C${index}` })),
+  };
+  assert.equal(step('not-ready', many), 'Not ready: C0, C1, C2, C3, C4, C5, C6, C7.', 'at most eight reasons');
+  const uncertain = { ...notReady, reasons: [...notReady.reasons, { area: 'checks' as const, certainty: 'uncertain' as const, code: 'CHECKS_NOT_EVALUATED' }] };
+  assert.doesNotMatch(step('not-ready', uncertain), /CHECKS_NOT_EVALUATED/, 'only confirmed reasons are named');
 });

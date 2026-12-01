@@ -15,6 +15,8 @@ import {
 } from '../../src/workers/index.js';
 import type { PreservationObservation } from '../../src/contracts/index.js';
 import type { Remote } from './doubles.js';
+import { summary } from './readiness-fixtures.js';
+export { summary };
 
 export const app = { login: 'factory-app[bot]', id: 41898282 };
 /** The Builder policies of the doubles' `ports.builder` that decide a session's tool set. */
@@ -32,27 +34,6 @@ export const sessionRef = (n: number, policies: Parameters<typeof builderToolNam
   bytes: 100 + n,
   format: 'pi-session-jsonl-v3',
   profile: { ...sessionProfile, skillPack: policies.skillPack ?? null, tools: builderToolNames(policies) },
-});
-export const summary = (round: number, head: string, branch: string, committed: boolean): ProposalHandoff => ({
-  version: 1,
-  round,
-  index: `/artifacts/review/r${round}/index.json`,
-  indexSha256: `${round}${head}`.slice(0, 64).padEnd(64, '0'),
-  head,
-  branch,
-  base: 'a'.repeat(40),
-  mergeBase: 'a'.repeat(40),
-  counts: { entries: 1, committed: 1, staged: 0, unstaged: 0, untracked: 0, removed: 0 },
-  patches: {
-    committed: { path: `/artifacts/review/r${round}/committed.patch`, bytes: 4, sha256: 'c'.repeat(64) },
-    staged: { path: `/artifacts/review/r${round}/staged.patch`, bytes: 0, sha256: 'c'.repeat(64) },
-    unstaged: { path: `/artifacts/review/r${round}/unstaged.patch`, bytes: 0, sha256: 'c'.repeat(64) },
-  },
-  spec: { version: 'v1', sources: '/artifacts/spec/v1/sources.json', sha256: '1'.repeat(64) },
-  instructions: { version: 'v1', sources: '/artifacts/instructions/v1/sources.json', sha256: '2'.repeat(64) },
-  changed: ['/workspace/checkout/docs/a.md'],
-  changedTruncated: false,
-  content: { sha256: head.slice(0, 1).repeat(64), clean: committed, headMatches: committed },
 });
 export const gate = (outcome: GateEvidence['outcome']): GateEvidence => ({
   id: 't1',
