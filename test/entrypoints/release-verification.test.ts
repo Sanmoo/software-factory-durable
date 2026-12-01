@@ -134,7 +134,9 @@ test('a changed guest asset blocks the release by its path; a release without gu
   await workspace(async root => {
     const { application } = await installation(root, { assetless: true });
     const inspected = await inspectRelease(root, application);
-    assert.equal(statuses(inspected.checks)['release:assets'], 'ok');
+    const own = statuses(inspected.checks);
+    assert.deepEqual([own['release:assets'], own['permissions:assets']], ['ok', 'ok'], 'an empty private assets directory verifies');
+    assert.match(inspected.checks.find(check => check.id === 'release:assets')!.message, /distributes no guest assets/);
     assert.equal(inspected.release?.guestAssets, null);
     assert.equal(inspected.guestAssets, undefined, 'no guest asset pin reaches the composition');
     assert.deepEqual(guestAssetsRequirement(inspected, false), []);

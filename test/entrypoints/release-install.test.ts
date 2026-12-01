@@ -165,3 +165,38 @@ test('foreground run and the explicitly requested user service use the same stab
   assert.equal(await readFile(unit, 'utf8'), '# operator edited\n');
   assert.equal(resolve(root), root);
 });
+
+test('a release without guest assets: with the Lambda adapter nothing requires them; doctor blocks it under Gondolin', async () => {
+  const root = await configuredInstallation('installation-assetless');
+  // The same build declaring no guest assets, as a build without the pin writes it (the manifest is integrity, not authenticity).
+  const manifestPath = join(root, 'releases', id, 'release-manifest.json');
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  delete manifest.guestAssets;
+  await writeFile(manifestPath, JSON.stringify({ ...manifest, metadata: { ...manifest.metadata, guestAssets: null } }));
+  await rm(join(root, 'assets', 'guest'), { recursive: true });
+  const gondolinSandbox = 'sandbox:\n  schemaVersion: 1\n  profile: gondolin-qemu-alpine-dev-v1\n';
+  const configuration = await readFile(join(root, 'config.yaml'), 'utf8');
+  assert.match(configuration, new RegExp(gondolinSandbox));
+
+  const onGondolin = factory(root, ['doctor', '--json']);
+  assert.equal(onGondolin.status, 3, onGondolin.stdout);
+  const gondolinChecks: Check[] = JSON.parse(onGondolin.stdout).checks;
+  assert.equal(check(gondolinChecks, 'release:assets')?.status, 'ok');
+  assert.match(check(gondolinChecks, 'release:assets')!.message, /no guest assets/);
+  assert.equal(check(gondolinChecks, 'release:assets-required')?.status, 'blocked');
+  assert.match(check(gondolinChecks, 'release:assets-required')!.message, /^RELEASE_GUEST_ASSETS_ABSENT/);
+  assert.equal(JSON.parse(onGondolin.stdout).release.guestAssets, null);
+  // `run` maps the composition refusal (release-composition) to CONFIGURATION_UNSUPPORTED before the storage opens, as proven above
+  // for the worker profile: the reason is the composition code itself.
+
+  const lambda = 'sandbox:\n  schemaVersion: 1\n  adapter: lambda\n  awsProfile: factory\n  installation: acme\n';
+  await writeFile(join(root, 'config.yaml'), configuration.replace(gondolinSandbox, lambda));
+  const onLambda = factory(root, ['doctor', '--json']);
+  assert.equal(JSON.parse(onLambda.stdout).configuration.valid, true, onLambda.stdout);
+  const lambdaChecks: Check[] = JSON.parse(onLambda.stdout).checks;
+  assert.deepEqual(
+    lambdaChecks.filter(item => /guest-assets|RELEASE_GUEST_ASSETS_ABSENT/.test(item.id + item.message)).map(item => item.id),
+    [],
+  );
+  assert.equal(check(lambdaChecks, 'release:assets')?.status, 'ok');
+});

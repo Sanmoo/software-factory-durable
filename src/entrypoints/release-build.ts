@@ -328,7 +328,7 @@ type GuestAssetManifest = {
  * Guest assets: every regular file of the pinned directory, copied to `assets/guest/<pin>` and re-verified at the copy. Returns the release
  * manifest's `guestAssets` field, its provenance metadata and the pin. #62: without a pin, nothing is distributed and none of them exist.
  */
-async function distributeGuestAssets(project: string, payload: string, source: GuestAssetPin | undefined) {
+export async function distributeGuestAssets(project: string, payload: string, source: GuestAssetPin | undefined) {
   if (!source) return { manifest: {}, metadata: null, pin: null };
   const directory = join(payload, 'assets', 'guest', source.manifestSha256);
   await mkdir(join(payload, 'assets', 'guest'), { mode: 0o700 });
@@ -704,7 +704,7 @@ export async function buildRelease(input: BuildInput) {
 
 export type { TreeEntry };
 /** #62: the guest asset pin is given whole (absolute directory and manifest SHA-256) or not at all. */
-function guestAssetsArguments(directory: string | undefined, manifestSha256: string | undefined): { guestAssets?: GuestAssetPin } {
+export function guestAssetsArguments(directory: string | undefined, manifestSha256: string | undefined): { guestAssets?: GuestAssetPin } {
   if (directory === undefined && manifestSha256 === undefined) return {};
   if (!directory || !manifestSha256 || !isAbsolute(directory)) fail('INVALID_ARGUMENTS');
   return { guestAssets: { directory, manifestSha256 } };
