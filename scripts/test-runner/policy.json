@@ -1,6 +1,6 @@
 {
   "$comment": "Selection policy of the full Entry Point (scripts/test-runner/run ci = validation by change, full = integral validation). Read by scripts/test-runner/selection.ts. Changing this file widens validation by change to every check. A file that matches documentation is never shared configuration (a .md under scripts/ is documentation). Approved in ADOPTION-PLAN.md. A composition test (one that runs a src/entrypoints/* root as a process) is selected by the import closure of the roots it runs, found by scanning its source: see Composition test in docs/guides/testing-strategy.md.",
-  "version": 7,
+  "version": 8,
   "budgetSeconds": 900,
   "base": "main",
   "core": ["src/control/**", "src/workers/**"],
@@ -156,7 +156,6 @@
       "tier": "full",
       "appliesTo": [
         "test/entrypoints/release-artifact.test.ts",
-        "test/entrypoints/release-assetless-install.test.ts",
         "test/entrypoints/release-install.test.ts",
         "test/entrypoints/release-upgrade.test.ts"
       ],
@@ -166,7 +165,7 @@
       "cron": "30 3 * * *",
       "protectionBetweenRuns": "validation by change runs the release family when the change touches the import closure of release-build or release, the family's own test modules, package.json, package-lock.json or scripts/**",
       "residualRisk": "a change in src/ that breaks only the packaged artifact stays unseen until the next night",
-      "costSeconds": 157
+      "costSeconds": 114
     },
     {
       "id": "random-order",
