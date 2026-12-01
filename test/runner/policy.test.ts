@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { existsSync, readFileSync } from 'node:fs';
-import { parsePolicy } from '../../scripts/test-runner/selection.ts';
+import { parsePolicy, planValidation } from '../../scripts/test-runner/selection.ts';
 
 const text = readFileSync('scripts/test-runner/policy.json', 'utf8');
 const policy = parsePolicy(JSON.parse(text), text);
@@ -54,6 +54,15 @@ test("every periodic check's recorded cadence is the schedule the versioned time
     'integral validation covers the integrated line (origin/main)',
   );
   assert.match(readFileSync('scripts/test-runner/nightly', 'utf8'), /^scripts\/test-runner\/run full /m, 'the timer calls integral validation');
+});
+
+test('a GLOSSARY.md-only change runs Avoided terms over the whole tree and no test or other code check', () => {
+  const plan = planValidation('change', policy, { files: ['GLOSSARY.md'], deleted: [] }, undefined, ['test/runner/runner.test.ts'], undefined);
+  assert.equal(plan.widened, undefined);
+  assert.deepEqual(
+    plan.entries.filter(entry => entry.decision === 'run').map(entry => entry.check.id),
+    ['guide-pointers', 'secrets', 'avoided-terms'],
+  );
 });
 
 test('a declared family names, by list, test files and roots that exist: renaming one fails here, not silently', () => {

@@ -442,21 +442,27 @@ test('the report of validation by change says why each composition test was sele
   assert.doesNotMatch(outcome.report, /composition test test\/serial/);
 });
 
-test('a documentation-only change runs only the documentation checks and reports the rest as not applicable', async () => {
-  const parts: string[] = [];
+test('a documentation-only change runs only the checks that read documentation, Secrets among them, and reports the rest as not applicable', async () => {
+  const parts: unknown[] = [];
+  const secrets = { id: 'secrets', gate: 'Secrets', tier: 'fast', appliesTo: ['**'], scope: 'whole', cadence: 'change', costSeconds: 1 };
   const { steps, events } = fakeSteps({
+    loadPolicy: async () => fixturePolicy({ checks: [...(fixturePolicy().raw as { checks: unknown[] }).checks, secrets] }),
     changedSet: async () => changed(['docs/x.md']),
     staticAnalysis: async (_tier, _signal, part) => {
       parts.push(part ?? 'all');
-      return [{ name: 'guide-pointers', ms: 1, ok: true, check: 'guide-pointers' }];
+      return [
+        { name: 'guide-pointers', ms: 1, ok: true, check: 'guide-pointers' },
+        { name: 'gitleaks', ms: 1, ok: true, check: 'secrets' },
+      ];
     },
   });
   const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
   assert.equal(outcome.exitCode, 0, outcome.report);
-  assert.deepEqual(parts, ['documentation']);
+  assert.deepEqual(parts, [['guide-pointers', 'secrets']]);
   assert.ok(!events.some(event => event.startsWith('run ')));
   assert.match(outcome.report, /not applicable types \[Types\]: no affected input/);
   assert.match(outcome.report, /ran guide-pointers \[Guide pointers\]: passed/);
+  assert.match(outcome.report, /ran secrets \[Secrets\]: passed/);
 });
 
 test('required validation over the approved budget is inconclusive: non-zero, the unverified scope named, no test started', async () => {

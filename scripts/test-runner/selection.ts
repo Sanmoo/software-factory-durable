@@ -289,7 +289,8 @@ const inGraphRoots = (file: string) => /^(src|test|scripts)\//.test(file);
 /** Why the change's impact cannot be reduced, or undefined when it can. */
 export function wideningReason(change: Change, policy: Policy, graph: Graph | undefined): string | undefined {
   if (change.widened !== undefined) return `impact unknown: ${change.widened}`;
-  const shared = change.files.filter(file => matchesAny(file, policy.sharedConfiguration));
+  // Documentation wins: a .md under scripts/ documents the runner, it does not configure it.
+  const shared = change.files.filter(file => matchesAny(file, policy.sharedConfiguration) && !matchesAny(file, policy.documentation));
   if (shared.length) return `shared configuration changed: ${shared.join(', ')}`;
   const placeable = change.files.filter(file => !matchesAny(file, policy.documentation));
   if (!placeable.length) return undefined;
@@ -356,10 +357,13 @@ export function planValidation(
     affected = reached.filter(file => !deferred.has(file));
   }
   const deleted = change.deleted ?? [];
+  // A documentation file is input only to a check that applies to every file or names it (Guide pointers, Secrets, Avoided terms).
+  const reads = (check: Check, file: string) =>
+    matchesAny(file, policy.documentation) ? check.appliesTo.some(glob => glob === '**' || glob === file) : matchesAny(file, check.appliesTo);
   const entries = policy.checks.map((check): Entry => {
     if (check.cadence === 'periodic') {
       const last = lastIntegral(check, integral);
-      const inScope = reached === undefined || reached.some(file => matchesAny(file, check.appliesTo));
+      const inScope = reached === undefined || reached.some(file => reads(check, file));
       return { check, decision: 'periodic', last, blocking: last.outcome === 'failed' && inScope };
     }
     if (affected === undefined)
@@ -369,7 +373,7 @@ export function planValidation(
         scope: check.scope === 'changed' ? 'changed' : 'whole',
         files: check.scope === 'affected-tests' ? testsOf(check) : check.scope === 'changed' ? files.filter(file => !deleted.includes(file)).sort() : [],
       };
-    if (!affected.some(file => matchesAny(file, check.appliesTo))) return { check, decision: 'not-applicable' };
+    if (!affected.some(file => reads(check, file))) return { check, decision: 'not-applicable' };
     if (check.scope === 'affected-tests') {
       const own = testsOf(check);
       const selected = affected.filter(file => own.includes(file) && !deleted.includes(file));

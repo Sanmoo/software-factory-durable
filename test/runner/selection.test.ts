@@ -84,6 +84,28 @@ test('a documentation-only change makes code checks not applicable but keeps Gui
   );
 });
 
+test('a .md under shared configuration is documentation; any other file there still widens every check', () => {
+  const plan = planValidation('change', policy, change(['scripts/test-runner/README.md']), g, tests, undefined);
+  assert.equal(plan.widened, undefined);
+  assert.deepEqual(
+    plan.entries.filter(entry => entry.decision === 'run').map(entry => entry.check.id),
+    ['pointers'],
+  );
+  assert.match(planValidation('change', policy, change(['scripts/test-runner/run.ts']), g, tests, undefined).widened ?? '', /shared configuration changed/);
+});
+
+test('a documentation file is input only to a check that applies to every file or names it, whatever its folder', () => {
+  const named = parsePolicy(
+    {
+      ...(policy.raw as object),
+      checks: [{ id: 'terms', gate: 'Avoided terms', tier: 'fast', appliesTo: ['src/**', 'GLOSSARY.md'], scope: 'whole', cadence: 'change', costSeconds: 1 }],
+    },
+    't',
+  );
+  assert.equal(planValidation('change', named, change(['GLOSSARY.md']), g, tests, undefined).entries[0]?.decision, 'run');
+  assert.equal(planValidation('change', named, change(['src/control/README.md']), g, tests, undefined).entries[0]?.decision, 'not-applicable');
+});
+
 test('shared configuration widens every check to its whole input, but a periodic check stays periodic', () => {
   const plan = planValidation('change', policy, change(['tsconfig.json']), g, tests, undefined);
   assert.match(plan.widened ?? '', /shared configuration changed: tsconfig.json/);

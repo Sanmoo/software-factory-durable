@@ -1,6 +1,6 @@
 {
-  "$comment": "Selection policy of the full Entry Point (scripts/test-runner/run ci = validation by change, full = integral validation). Read by scripts/test-runner/selection.ts. Changing this file widens validation by change to every check. Approved in ADOPTION-PLAN.md. A composition test (one that runs a src/entrypoints/* root as a process) is selected by the import closure of the roots it runs, found by scanning its source: see Composition test in docs/guides/testing-strategy.md.",
-  "version": 3,
+  "$comment": "Selection policy of the full Entry Point (scripts/test-runner/run ci = validation by change, full = integral validation). Read by scripts/test-runner/selection.ts. Changing this file widens validation by change to every check. A file that matches documentation is never shared configuration (a .md under scripts/ is documentation). Approved in ADOPTION-PLAN.md. A composition test (one that runs a src/entrypoints/* root as a process) is selected by the import closure of the roots it runs, found by scanning its source: see Composition test in docs/guides/testing-strategy.md.",
+  "version": 4,
   "budgetSeconds": 900,
   "base": "main",
   "core": ["src/control/**", "src/workers/**"],
@@ -15,7 +15,6 @@
     "tsconfig.json",
     "eslint.config.mjs",
     ".dependency-cruiser.cjs",
-    "GLOSSARY.md",
     "test/tiers.json",
     "test/levels.json",
     ".prettierrc.json",
@@ -94,7 +93,7 @@
       "costSeconds": 8
     },
     {
-      "$comment": "Reads GLOSSARY.md's _Avoid_ lines (shared configuration: a change to them widens validation).",
+      "$comment": "Reads GLOSSARY.md's _Avoid_ lines. GLOSSARY.md is documentation, not shared configuration: a change to it runs this check over the whole tree and no other code check.",
       "id": "avoided-terms",
       "gate": "Avoided terms",
       "tier": "fast",
