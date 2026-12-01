@@ -17,13 +17,14 @@ import {
 // The release verification a launcher runs before storage, over a small synthetic release tree (no build, no extraction, no private Node).
 const sha = (bytes: string) => createHash('sha256').update(bytes).digest('hex');
 const id = 'r-synthetic';
+const privateNode = 'not a node\n';
 
 /** `<root>/releases/<id>` with a manifest pinning its own bytes, the launcher selecting it and, unless `assetless`, pinned guest assets. */
 async function installation(root: string, { assetless = false } = {}) {
   const application = join(root, 'releases', id);
   await mkdir(join(application, 'node', 'bin'), { recursive: true });
   await mkdir(join(application, 'dist'));
-  await writeFile(join(application, 'node', 'bin', 'node'), 'not a node\n', { mode: 0o755 });
+  await writeFile(join(application, 'node', 'bin', 'node'), privateNode, { mode: 0o755 });
   await writeFile(join(application, 'node', 'LICENSE'), 'license\n');
   await writeFile(join(application, 'dist', 'cli.js'), 'export {};\n');
   const guestManifest = '{"guest":"fixture"}\n';
@@ -42,7 +43,7 @@ async function installation(root: string, { assetless = false } = {}) {
     kind: 'software-factory-release',
     release: id,
     builtAt: '2026-12-01T00:00:00.000Z',
-    node: { version: '24.21.0', path: 'node/bin/node', sha256: sha('not a node\n'), license: 'node/LICENSE' },
+    node: { version: '24.21.0', path: 'node/bin/node', sha256: sha(privateNode), license: 'node/LICENSE' },
     launcher: { path: 'factory', sha256: sha(launcher) },
     ...(assetless
       ? {}
