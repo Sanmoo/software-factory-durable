@@ -190,12 +190,14 @@ for (const operation of deniedCommands) {
 mock.method(process, 'kill', () => {
   throw new Error('HOST_SIGNAL_FORBIDDEN');
 });
-// Ticket 37: a comma-separated list runs those modes as sequential activations of ONE adapter→owner boot (each still a new
-// worker Node); the per-mode state below is reset before each one. A single mode keeps the original one-boot-per-mode shape.
-const oauthModes = process.env.TASK178_OAUTH?.split(',');
-let nativeOAuth = oauthModes?.[0];
+// Per-activation flags: a single mode (TASK178_OAUTH, TASK114_EDIT, TASK83_NATIVE_BUILDER, TASK85_NATIVE_BASH) boots for that one
+// activation; NORMAL_ACTIVATIONS lists normal activations that run in sequence on ONE adapter→owner boot, each a new worker Node,
+// and selectActivation resets these flags before each one.
+const activations = process.env.NORMAL_ACTIVATIONS?.split(',');
+let nativeOAuth = process.env.TASK178_OAUTH;
 async function selectOAuthMode(next: string) {
   nativeOAuth = next;
+  await mkdir(join(root!, 'credentials'), { recursive: true, mode: 0o700 });
   await json(join(root!, 'oauth-mode'), next);
   await json(join(root!, 'credentials', 'chatgpt.json'), {
     openai: {
@@ -208,15 +210,19 @@ async function selectOAuthMode(next: string) {
     },
   });
 }
-if (nativeOAuth) {
-  await mkdir(join(root, 'credentials'), { mode: 0o700 });
-  await selectOAuthMode(nativeOAuth);
-}
-const nativeEdit = process.env.TASK114_EDIT;
+if (nativeOAuth) await selectOAuthMode(nativeOAuth);
+let nativeEdit = process.env.TASK114_EDIT;
 let editSource = Buffer.from('\ufeffold\r\nsafe █\r\n');
 let editChild: cp.ChildProcess | undefined;
-const nativeBuilder = process.env.TASK83_NATIVE_BUILDER === '1';
-const nativeBash = process.env.TASK85_NATIVE_BASH === '1';
+let nativeBuilder = process.env.TASK83_NATIVE_BUILDER === '1';
+let nativeBash = process.env.TASK85_NATIVE_BASH === '1';
+async function selectActivation(next: string) {
+  nativeBuilder = next === 'builder';
+  nativeBash = next === 'bash';
+  nativeEdit = next.startsWith('edit-') ? next.slice('edit-'.length) : undefined;
+  nativeOAuth = undefined;
+  if (next.startsWith('oauth-')) await selectOAuthMode(next.slice('oauth-'.length));
+}
 const nativeCopy = process.env.TASK145_COPY;
 const nativeCopyRead = process.env.TASK149_READ === '1';
 let bashFinished = false;
@@ -428,7 +434,7 @@ const sdkDouble = {
         assert.equal(await hooks.isIpAllowed!({ hostname: 'another-public.example', ip: '10.0.0.1', family: 4, port: 80, protocol: 'http' }), false);
         audit('network-policy-verified');
       }
-      if (mode === 'owner-registration' || nativeBash) audit('vm-create');
+      if (mode === 'owner-registration' || nativeBash || activations) audit('vm-create');
       if (actualVfs) await actualOwnedVfsProbe(options.vfs.mounts);
       logger = options.debugLog ?? null;
       lateLogger = logger;
@@ -642,7 +648,12 @@ const sdkDouble = {
             const evidence = join(root!, workId, 'evidence');
             const events = fs.readdirSync(evidence).flatMap(id => {
               if (!fs.existsSync(join(evidence, id, 'complete.json'))) return [];
-              return [JSON.parse(fs.readFileSync(join(evidence, id, 'output'), 'utf8')).event];
+              try {
+                const event = JSON.parse(fs.readFileSync(join(evidence, id, 'output'), 'utf8')).event;
+                return event ? [event] : [];
+              } catch {
+                return [];
+              } // Earlier activations of the boot leave captured text, not only event envelopes.
             });
             assert.ok(
               events.some(event => event.kind === 'worker-start'),
@@ -854,13 +865,8 @@ mock.method(prototype, 'sync', async function (this: FileHandle) {
     setImmediate(() => {
       const listeners = process.listeners('SIGTERM').filter(listener => !originalTermListeners.has(listener));
       if (listeners.length !== 1) throw new Error('EXPECTED_ONE_ADAPTER_STOP_LISTENER');
-      if (mode === 'normal-worker' && nativeOAuth && oauthModes!.length > 1) {
-        void import('../entrypoints/normal-oauth.fixture.js')
-          .then(({ normalOAuth }) =>
-            batch(oauthModes!, selectOAuthMode, 'normal-oauth-passed', next =>
-              normalOAuth(root!, { workId, environmentRef: environment!, bootRef: boot! }, `oauth-${next}`),
-            ),
-          )
+      if (mode === 'normal-worker' && activations) {
+        void batch(activations)
           .catch(error => {
             console.error(error);
             process.exitCode = 1;
@@ -990,16 +996,25 @@ mock.method(prototype, 'sync', async function (this: FileHandle) {
 });
 
 /**
- * Ticket 37: sequential activations of the SAME boot, one per mode. The audit is segmented (`mode-begin:<m>` .. `mode-end:<m>`) so the
- * test asserts each mode on its own lines; a failing mode records `mode-error-<m>` and the next one still runs.
+ * Sequential normal activations of the SAME boot. The audit is segmented (`mode-begin:<a>` .. `mode-end:<a>`) so the test asserts each
+ * activation on its own lines; a failing activation records `mode-error-<a>` and the next one still runs.
  */
-async function batch(modes: string[], select: (next: string) => Promise<void>, passed: string, run: (next: string) => Promise<unknown>) {
-  for (const next of modes) {
-    await select(next);
+async function batch(names: string[]) {
+  const context = { workId, environmentRef: environment!, bootRef: boot! };
+  for (const next of names) {
+    await selectActivation(next);
     audit(`mode-begin:${next}`);
     try {
-      await json(join(root!, `normal-worker-result-${next}.json`), await run(next));
-      audit(passed);
+      const kind = next.split('-')[0]!;
+      let result: unknown;
+      if (kind === 'worker') result = await (await import('../entrypoints/normal-worker.fixture.js')).normalWorker(root!, context);
+      else if (kind === 'bash') result = await (await import('../entrypoints/normal-bash.fixture.js')).normalBash(root!, context);
+      else if (kind === 'builder') result = await (await import('../entrypoints/normal-builder.fixture.js')).normalBuilder(root!, context);
+      else if (kind === 'oauth') result = await (await import('../entrypoints/normal-oauth.fixture.js')).normalOAuth(root!, context, next);
+      else if (kind === 'edit') result = await (await import('../entrypoints/normal-edit.fixture.js')).normalEdit(root!, context, nativeEdit);
+      else throw new Error(`UNKNOWN_NORMAL_ACTIVATION ${next}`);
+      await json(join(root!, `normal-worker-result-${next}.json`), result);
+      audit(`normal-${kind}-passed`);
     } catch (error) {
       fs.writeFileSync(join(root!, `mode-error-${next}`), String((error as Error).stack ?? error));
       process.exitCode = 1;

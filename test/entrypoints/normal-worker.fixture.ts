@@ -95,8 +95,8 @@ export async function normalWorker(root: string, context: { workId: string; envi
     assert.notEqual(receipt.observedProcess.pid, process.pid);
     const tag = Buffer.from(context.bootRef.slice(5).replaceAll('-', ''), 'hex').toString('base64url');
     const runtime = join(root, 'r', tag);
-    const launch = (await readdir(runtime)).find(name => name.startsWith('w-'))!;
-    const sessions = join(runtime, launch, 'profile', 'sessions');
+    // This activation's own worker directory (its receipt names it), not the first w-* of the boot.
+    const sessions = join(receipt.profileDirectory, 'sessions');
     const files = await readdir(sessions, { recursive: true });
     const session = files.find(name => name.endsWith('.jsonl'))!;
     const transcript = await readFile(join(sessions, session), 'utf8');

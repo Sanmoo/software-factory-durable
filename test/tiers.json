@@ -5,13 +5,17 @@
       "slow": true,
       "reason": "Starts the real factory web eleven times and the real controller twice, over real HTTP and the control socket; the refresh period runs on a clock the test advances (dashboard-refresh-clock), never waited."
     },
+    "test/entrypoints/normal-activations.test.ts": {
+      "slow": true,
+      "reason": "6 public normal activations (Read, Write, Bash, Edit, OAuth success and http500), each a new Node24 worker, on one shared adapter→owner boot. ~10 s alone."
+    },
     "test/entrypoints/normal-oauth.test.ts": {
       "slow": true,
-      "reason": "4 modes over 3 adapter→owner→Node24 worker chains (success and http500 share one boot; the deadline elapses when the held request arrives). ~5 s alone."
+      "reason": "2 modes (deadline, abort), each forking a whole adapter→owner→Node24 worker chain; the deadline elapses when the held request arrives. ~5 s alone."
     },
     "test/entrypoints/normal-edit.test.ts": {
       "slow": true,
-      "reason": "2 modes, each forking a whole adapter→owner→Node24 worker chain. ~7 s alone."
+      "reason": "1 mode (eof), forking a whole adapter→owner→Node24 worker chain. ~4 s alone."
     },
     "test/entrypoints/release-install.test.ts": {
       "slow": true,
