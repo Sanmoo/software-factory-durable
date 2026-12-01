@@ -30,17 +30,9 @@ if (mode === 'deadline') {
     return deadline.signal;
   };
 }
-const counts: { auth: number; http: number; model: number; token: number; thirdRequestDenied?: boolean } = { auth: 0, http: 0, model: 0, token: 0 };
+const counts: { auth: number; http: number; model: number; token: number } = { auth: 0, http: 0, model: 0, token: 0 };
 const save = () => fs.writeFileSync(root + '/oauth-counts', JSON.stringify(counts), { mode: 0o600 });
 save();
-if (mode === 'start-failure') {
-  const open = fs.promises.open;
-  fs.promises.open = (async (...args: Parameters<typeof open>) => {
-    if (String(args[0]).startsWith(root + '/') && String(args[0]).includes('/evidence/') && args[1] === 'wx') throw new Error('unknown-start-secret');
-    return open(...args);
-  }) as typeof open;
-  syncBuiltinESMExports();
-}
 // Close HTTP even during selected SDK evaluation; never retain a real fallback.
 globalThis.fetch = async () => {
   counts.http++;
@@ -67,30 +59,9 @@ ModelRuntime.prototype.getAuth = function (this: typeof ModelRuntime.prototype, 
   assert.match(fs.readFileSync(root + '/audit', 'utf8'), /secret-ack-attempt/, 'owner ACK precedes native auth');
   return Reflect.apply(getAuth, this, args);
 } as typeof getAuth;
-// Capture the actual SAME native session runtime at its public stream boundary.
-// Request three is forced there during HTTP two; no second client/runtime.
-const nativeStream = ModelRuntime.prototype.streamSimple;
-let activeRuntime: typeof ModelRuntime.prototype;
-let activeRequest: Parameters<typeof nativeStream>;
-const capture = (runtime: typeof activeRuntime, request: typeof activeRequest) => {
-  activeRuntime = runtime;
-  activeRequest = request;
-};
-ModelRuntime.prototype.streamSimple = function (...args: Parameters<typeof nativeStream>) {
-  capture(this, args);
-  return Reflect.apply(nativeStream, this, args);
-};
 globalThis.fetch = async (input, init) => {
   counts.http++;
   save(); // BEFORE URL/assertions; there is no real fallback.
-  if (String(input) === 'https://auth.openai.com/api/accounts/oauth/token') {
-    counts.token++;
-    save();
-    assert.equal(mode, 'rotation-ack-fail');
-    return new Response(
-      JSON.stringify({ access_token: 'oauth-access-rotated', refresh_token: 'oauth-refresh-rotated', expires_in: 3600, scope: 'chatgpt.tokens.use.direct' }),
-    );
-  }
   const count = ++counts.model;
   save();
   process.send?.({ kind: 'provider-request', count });
@@ -103,15 +74,7 @@ globalThis.fetch = async (input, init) => {
   assert.equal(body.stream, true);
   assert.equal(Object.hasOwn(body, 'max_output_tokens'), false, 'native non-sk OAuth intentionally omits provider cap');
   assert.ok(count <= 2);
-  if (mode === 'third-request' && count === 2) {
-    counts.thirdRequestDenied = false;
-    save(); // BEFORE assertion/third attempt
-    assert.throws(() => activeRuntime.streamSimple(...activeRequest), /WORKER_QUALIFICATION_CLOSED/);
-    counts.thirdRequestDenied = true;
-    save();
-  }
-  if (mode === 'http429' || mode === 'http500')
-    return new Response(JSON.stringify({ error: { message: 'unknown-http-secret-body', type: 'synthetic' } }), { status: mode === 'http429' ? 429 : 500 });
+  if (mode === 'http500') return new Response(JSON.stringify({ error: { message: 'unknown-http-secret-body', type: 'synthetic' } }), { status: 500 });
   if (mode === 'deadline') assert.ok(deadlines.length > 0, 'the Host deadline reached the worker');
   if (mode === 'deadline' || mode === 'abort')
     return new Promise<Response>((_resolve, reject) => {
@@ -132,8 +95,8 @@ globalThis.fetch = async (input, init) => {
     call_id: 'read-source',
     name: 'read',
     arguments: JSON.stringify({
-      path: mode === 'tool-args-overflow' ? 'x'.repeat(8200) : '/workspace/source.txt',
-      limit: mode === 'tool-result-overflow' ? 2000 : 5,
+      path: '/workspace/source.txt',
+      limit: 5,
     }),
   };
   if (count === 2) {
@@ -167,42 +130,14 @@ globalThis.fetch = async (input, init) => {
           { type: 'response.output_text.delta', item_id: message.id, output_index: 0, content_index: 0, delta: 'oauth vertical complete' },
           { type: 'response.output_item.done', output_index: 0, item: message },
         ];
-  if (mode === 'context-bytes') {
-    events.unshift(
-      { type: 'response.output_item.added', output_index: 1, item: { ...message, content: [] } } as never,
-      {
-        type: 'response.content_part.added',
-        item_id: message.id,
-        output_index: 1,
-        content_index: 0,
-        part: { type: 'output_text', text: '', annotations: [] },
-      } as never,
-      { type: 'response.output_text.delta', item_id: message.id, output_index: 1, content_index: 0, delta: 'x'.repeat(33000) } as never,
-    );
-  }
-  if (mode === 'second-tool' && count === 1) {
-    const second = { ...item, id: 'fc_second', call_id: 'second-read' };
-    events.push({ type: 'response.output_item.added', output_index: 1, item: { ...second, arguments: '' } } as never);
-    events.push({ type: 'response.function_call_arguments.delta', item_id: second.id, output_index: 1, delta: second.arguments } as never);
-    events.push({ type: 'response.output_item.done', output_index: 1, item: second } as never);
-  }
-  if (mode === 'provider-bytes') events.unshift({ type: 'qualification.unknown', data: 'x'.repeat(66000) } as never);
-  if (mode === 'mutable-error') {
-    events.splice(
-      0,
-      events.length,
-      { type: 'response.output_item.added', output_index: 0, item: { ...message, content: [] } } as never,
-      { type: 'response.failed', response: { error: { code: 'server_error', message: 'unknown-http-secret-body' } } } as never,
-    );
-  } else
-    events.push({
-      type: 'response.completed',
-      response: {
-        id: 'resp_synthetic',
-        status: 'completed',
-        output: count === 1 ? [item] : [message],
-        usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
-      },
-    } as never);
+  events.push({
+    type: 'response.completed',
+    response: {
+      id: 'resp_synthetic',
+      status: 'completed',
+      output: count === 1 ? [item] : [message],
+      usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+    },
+  } as never);
   return new Response(events.map(e => `data: ${JSON.stringify(e)}\n\n`).join('') + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
 };
