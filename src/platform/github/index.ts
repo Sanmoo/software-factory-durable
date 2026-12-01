@@ -7,8 +7,19 @@ import { sign } from 'node:crypto';
 import { z } from 'zod';
 import type { AccessDiagnostic, BuilderCredentials, GitHubScope, RepositoryFetchCredentials, RevocationResult } from '../../contracts/index.js';
 import { githubScratchPrefix, lostMarkerPattern } from '../../contracts/index.js';
+import {
+  AccessFailure,
+  grantOf,
+  httpResponse,
+  nextPage,
+  permissionSchema,
+  repositorySchema,
+  responseBody,
+  responseDeferral,
+  version,
+  type Grant,
+} from './responses.js';
 
-const version = '2026-03-10';
 const permissions = {
   tracker: { metadata: 'read', issues: 'write' },
   repository: { metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'read', statuses: 'read', actions: 'read', administration: 'read' },
@@ -91,18 +102,6 @@ export const readPermissions: Readonly<Record<ReadPurpose, Readonly<Record<strin
   'feedback-read': permissions['feedback-read'],
   'environment-read': permissions['environment-read'],
 };
-const repositorySchema = z.object({ id: z.number().int().positive().safe(), full_name: z.string(), owner: z.object({ login: z.string() }) });
-const permissionSchema = z.record(z.string(), z.enum(['read', 'write']));
-class AccessFailure extends Error {
-  constructor(
-    readonly code: string,
-    readonly waitSeconds?: number,
-    readonly nextStep?: string,
-    readonly status?: number,
-  ) {
-    super(code);
-  }
-}
 class TokenIssuanceFailure extends AccessFailure {
   constructor(
     readonly outcome: 'known-rejected' | 'unknown',
@@ -242,7 +241,6 @@ export class CredentialIssuanceError extends Error {
 
 const unknownIssuanceStep =
   'Token issuance outcome is unknown. Do not repeat POST automatically; operator must reconcile the possible live grant and expiry before a deliberate new issuance (controller restart).';
-type Grant = { token: string; expiresAt: string; expiry: number; repositoryId: number };
 
 /** Controller composition only. No discovery, I/O or credential access occurs on import/construction. */
 export function createGitHubAccess(options: { root: string; appId: number; privateKeyFile: string; executable?: string }): GitHubAccess {
@@ -287,83 +285,14 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
     repositoryId?: number,
     graphql = false,
   ): { body: unknown; status: number; next?: string } {
-    const match = /^HTTP\/[\d.]+ (\d{3})[^\r\n]*\r?\n([\s\S]*?)\r?\n\r?\n([\s\S]*)$/.exec(output.stdout);
-    if (!match) throw new AccessFailure('INVALID_GITHUB_RESPONSE');
-    const status = Number(match[1]);
-    const headers = new Map<string, string>();
-    for (const line of match[2]!.split(/\r?\n/)) {
-      const separator = line.indexOf(':');
-      if (separator <= 0) throw new AccessFailure('INVALID_GITHUB_HEADERS');
-      const name = line.slice(0, separator).toLowerCase();
-      if (headers.has(name)) throw new AccessFailure('INVALID_GITHUB_HEADERS');
-      headers.set(name, line.slice(separator + 1).trim());
-    }
-    const retry = headers.get('retry-after');
-    const exhausted = headers.get('x-ratelimit-remaining') === '0';
-    const reset = headers.get('x-ratelimit-reset');
-    const resetWait = reset && /^\d+$/.test(reset) ? Math.max(1, Number(reset) - Math.floor(Date.now() / 1000)) : undefined;
-    if (status === 429 || (status === 403 && (retry !== undefined || exhausted))) {
-      // Retry-After is delta-seconds or an HTTP-date (RFC 9110 §10.2.3).
-      const retryDate = retry && !/^\d+$/.test(retry) ? Date.parse(retry) : NaN;
-      const wait = retry && /^\d+$/.test(retry) ? Number(retry) : Number.isFinite(retryDate) ? Math.ceil((retryDate - Date.now()) / 1000) : (resetWait ?? 60);
-      throw new AccessFailure('GITHUB_RATE_LIMITED', Math.min(Math.max(wait, 1), 86400));
-    }
-    if (status === 401 || status === 403 || status === 404)
-      throw new AccessFailure(status === 404 ? 'GITHUB_NOT_FOUND_OR_HIDDEN' : 'GITHUB_ACCESS_DENIED', undefined, undefined, status);
-    if ((output.failed && !(graphql && status === 200)) || status < 200 || status >= 300)
-      throw new AccessFailure('GITHUB_QUERY_FAILED', undefined, undefined, status);
-    const selected = headers.get('x-github-api-version-selected');
-    if (selected !== version && !(graphql && selected === undefined)) throw new AccessFailure('GITHUB_API_VERSION_MISMATCH');
-    // A successful response that exhausts the quota defers the NEXT request; this one is still valid.
-    if (exhausted && repositoryId !== undefined) rateLimit(scope, Math.min(resetWait ?? 60, 86400));
-    let body: unknown;
-    if (status === 204 && match[3] === '') body = null;
-    else
-      try {
-        body = JSON.parse(match[3]!);
-      } catch {
-        throw new AccessFailure('INVALID_GITHUB_PAYLOAD');
-      }
+    const response = httpResponse(output.stdout);
+    const deferral = responseDeferral(response, output.failed, graphql, Date.now());
+    if (deferral !== undefined && repositoryId !== undefined) rateLimit(scope, deferral);
+    const body = responseBody(response);
     // Register a returned grant before validation or any subsequent use.
     if (body && typeof body === 'object' && 'token' in body && typeof body.token === 'string' && body.token) secrets.add(body.token);
-    const link = headers.get('link');
-    let next: string | undefined;
-    if (link) {
-      const current = new URL(endpoint, 'https://api.github.com');
-      const prefix = `/repos/${scope.repository}`;
-      // GitHub may address the same repository by numeric id in Link headers.
-      const suffix = (pathname: string) =>
-        pathname.startsWith(`${prefix}/`)
-          ? pathname.slice(prefix.length)
-          : repositoryId !== undefined && pathname.startsWith(`/repositories/${repositoryId}/`)
-            ? pathname.slice(`/repositories/${repositoryId}`.length)
-            : undefined;
-      for (const entry of link.split(',')) {
-        const parsed = /^\s*<([^>]+)>;\s*rel="(next|prev|first|last)"\s*$/.exec(entry);
-        if (!parsed) throw new AccessFailure('INVALID_PAGINATION');
-        const url = new URL(parsed[1]!);
-        const fixed = [...current.searchParams.entries()].filter(([name]) => name !== 'page' && name !== 'per_page');
-        const pathSuffix = suffix(url.pathname);
-        if (
-          url.origin !== 'https://api.github.com' ||
-          pathSuffix === undefined ||
-          pathSuffix !== suffix(current.pathname) ||
-          url.username ||
-          url.password ||
-          url.hash ||
-          [...url.searchParams.keys()].some(name => !['page', 'per_page', ...fixed.map(([key]) => key)].includes(name)) ||
-          fixed.some(([key, value]) => url.searchParams.getAll(key).length !== 1 || url.searchParams.get(key) !== value) ||
-          !/^\d+$/.test(url.searchParams.get('page') ?? '') ||
-          url.searchParams.get('per_page') !== '100'
-        )
-          throw new AccessFailure('INVALID_PAGINATION');
-        if (parsed[2] === 'next') {
-          if (next) throw new AccessFailure('INVALID_PAGINATION');
-          next = url.pathname + url.search;
-        }
-      }
-    }
-    return { body, status, ...(next ? { next } : {}) };
+    const next = nextPage(response.headers.get('link'), endpoint, scope.repository, repositoryId);
+    return { body, status: response.status, ...(next ? { next } : {}) };
   }
 
   /** `input`: JSON body of the single closed POST operation (question comment), sent on stdin; reads are GET without input. */
@@ -608,32 +537,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
     for (const permission of ['checks', 'statuses', 'actions', 'administration', 'secrets', 'environments', 'deployments']) {
       if (installation.data.permissions[permission] === 'write') throw new AccessFailure('UNSAFE_APP_PERMISSIONS');
     }
-    // Installation tokens are opaque RFC 6750 token68, not an alphanumeric identifier.
-    const issued = z
-      .object({
-        token: z
-          .string()
-          .min(1)
-          .max(1024)
-          .regex(/^[a-zA-Z0-9._~+/-]+=*$/),
-        expires_at: z.iso.datetime(),
-        permissions: permissionSchema,
-        repositories: z.array(repositorySchema),
-      })
-      .safeParse((await appRequest('issue', { repositories: [name], permissions: required })).body);
-    if (!issued.success) throw new AccessFailure('INVALID_CREDENTIAL_GRANT');
-    const grant = issued.data;
-    const expiry = Date.parse(grant.expires_at);
-    if (
-      expiry <= Date.now() + 30000 ||
-      expiry > Date.now() + 3660000 ||
-      JSON.stringify(Object.entries(grant.permissions).sort()) !== JSON.stringify(Object.entries(required).sort()) ||
-      grant.repositories.length !== 1 ||
-      grant.repositories[0]!.full_name.toLowerCase() !== scope.repository.toLowerCase() ||
-      grant.repositories[0]!.owner.login.toLowerCase() !== owner!.toLowerCase()
-    )
-      throw new AccessFailure('CREDENTIAL_SCOPE_MISMATCH');
-    return { token: grant.token, expiresAt: grant.expires_at, expiry, repositoryId: grant.repositories[0]!.id };
+    return grantOf((await appRequest('issue', { repositories: [name], permissions: required })).body, required, scope.repository, Date.now());
   }
 
   function session(scope: GitHubScope, directory: string, grant: Grant): GitHubSession {

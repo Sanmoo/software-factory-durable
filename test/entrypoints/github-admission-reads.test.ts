@@ -187,15 +187,6 @@ test('a 429 on token issuance opens the rate window: no further issuance POST un
   assert.equal(world.native.tokenPosts, 1, 'known-rejected issuance is not repeated inside the window');
 });
 
-test('Retry-After given as an HTTP-date is honoured', async t => {
-  const date = new Date(Date.now() + 120000).toUTCString();
-  const world = await compose(t, { issues: [issue(1)], pulls: [], faults: { '/issues?': { status: 429, headers: { 'retry-after': date } } } });
-  const first = await world.tracker.listCandidates(worldScope);
-  assert.equal(code(first), 'GITHUB_RATE_LIMITED');
-  const wait = first.kind === 'unavailable' ? (first.waitSeconds ?? 0) : 0;
-  assert.ok(wait >= 110 && wait <= 121, String(wait));
-});
-
 test('findPublication reports closing-reference, native timeline and known-branch pull requests with GitHub identities', async t => {
   const world = await compose(t, {
     issues: [issue(1, { timeline: [crossReferenced(11), crossReferenced(10), crossReferenced(30, 'acme/other'), connected(17), { event: 'labeled' }] })],

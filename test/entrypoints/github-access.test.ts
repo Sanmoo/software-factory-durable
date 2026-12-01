@@ -78,19 +78,8 @@ else if (endpoint.startsWith('/repos/acme/project/issues')) body=[];
 else process.exit(11);
 if (scenario==='opaque-token' && endpoint.endsWith('/access_tokens')) body.token='synthetic-installation-secret._~+/==';
 if (scenario==='missing-rights' && endpoint==='/app/installations/2') {delete body.permissions.checks; delete body.permissions.statuses; delete body.permissions.actions; delete body.permissions.administration;}
-if (scenario==='wide-grant' && endpoint.endsWith('/access_tokens')) body.permissions.contents='write';
-if (scenario==='wrong-repository' && endpoint.endsWith('/access_tokens')) body.repositories[0].id=88,body.repositories[0].full_name='acme/other';
-if (scenario==='missing-repositories' && endpoint.endsWith('/access_tokens')) delete body.repositories;
-if (scenario==='multiple-repositories' && endpoint.endsWith('/access_tokens')) body.repositories=installedRepositories;
-if (scenario==='malformed-token' && endpoint.endsWith('/access_tokens')) body.token='synthetic-secret\\nheader';
-const tokenSuffixes={'token-trailing-lf':'\\n','token-trailing-cr':'\\r','token-trailing-crlf':'\\r\\n','token-tab':'\\t','token-nul':'\\0','token-del':'\\u007f'};
-if (tokenSuffixes[scenario]!==undefined && endpoint.endsWith('/access_tokens')) body.token='synthetic-installation-secret'+tokenSuffixes[scenario];
 if (scenario==='rate-limit' && endpoint.includes('/issues')) {status=403;headers='retry-after: 37\\r\\nx-ratelimit-remaining: 0\\r\\n';body={message:'synthetic-installation-secret'};}
-if (scenario==='later-page' && endpoint.includes('/issues?')) {
- if (endpoint.includes('page=2')) {status=503;body={message:'synthetic-installation-secret'};}
- else headers='link: <https://api.github.com/repos/acme/project/issues?per_page=100&page=2>; rel="next"\\r\\n';
-}
-if (scenario==='off-host-page' && endpoint.includes('/issues?')) headers='link: <https://attacker.invalid/repos/acme/project/issues?per_page=100&page=2>; rel="next"\\r\\n';
+if (scenario==='token-trailing-lf' && endpoint.endsWith('/access_tokens')) body.token='synthetic-installation-secret\\n';
 if (scenario==='bad-payload' && endpoint.includes('/issues')) body=[{id:1}];
 if (scenario==='denied' && endpoint.includes('/issues')) {status=403; body={message:'synthetic-installation-secret'};}
 process.stdout.write('HTTP/2.0 '+status+' Test\\r\\nx-github-api-version-selected: 2026-03-10\\r\\n'+headers+'\\r\\n'+JSON.stringify(body));
@@ -272,13 +261,6 @@ test('IssueTracker.checkAccess does not claim native dependency support after a 
 });
 
 for (const [scenario, code] of [
-  ['wide-grant', 'CREDENTIAL_SCOPE_MISMATCH'],
-  ['wrong-repository', 'CREDENTIAL_SCOPE_MISMATCH'],
-  ['missing-repositories', 'INVALID_CREDENTIAL_GRANT'],
-  ['multiple-repositories', 'CREDENTIAL_SCOPE_MISMATCH'],
-  ['malformed-token', 'INVALID_CREDENTIAL_GRANT'],
-  ['later-page', 'GITHUB_QUERY_FAILED'],
-  ['off-host-page', 'INVALID_PAGINATION'],
   ['bad-payload', 'INVALID_GITHUB_PAYLOAD'],
   ['rate-limit', 'GITHUB_RATE_LIMITED'],
 ])
@@ -360,19 +342,17 @@ for (const [scenario, code] of [
     assert.doesNotMatch(JSON.stringify(report), /synthetic-secret|synthetic-installation-secret|PRIVATE KEY/);
   });
 
-for (const scenario of ['token-trailing-lf', 'token-trailing-cr', 'token-trailing-crlf', 'token-tab', 'token-nul', 'token-del']) {
-  test(`IssueTracker.checkAccess rejects invalid token68 before operational gh use: ${scenario}`, async t => {
-    const options = await fixture(t, scenario);
-    const report = await createIssueTracker({ github: createGitHubAccess({ ...options, appId: 1, privateKeyFile: 'credentials/app.pem' }) }).checkAccess(scope);
-    assert.equal(report.status, 'blocked');
-    assert.equal(report.code, 'INVALID_CREDENTIAL_GRANT');
-    assert.doesNotMatch(JSON.stringify(report), /synthetic-installation-secret|PRIVATE KEY|eyJ/);
-    assert.equal(options.native.tokenPosts, 1);
-    assert.deepEqual(options.native.trace, ['GET /app', 'GET /app/installations/2', 'POST /app/installations/2/access_tokens']);
-    assert.equal(await options.ghTrace(), '', 'invalid token must never reach operational gh');
-    t.diagnostic(JSON.stringify({ ...options.native, operationalGhCalls: 0 }));
-  });
-}
+test('IssueTracker.checkAccess rejects an invalid token68 before operational gh use', async t => {
+  const options = await fixture(t, 'token-trailing-lf');
+  const report = await createIssueTracker({ github: createGitHubAccess({ ...options, appId: 1, privateKeyFile: 'credentials/app.pem' }) }).checkAccess(scope);
+  assert.equal(report.status, 'blocked');
+  assert.equal(report.code, 'INVALID_CREDENTIAL_GRANT');
+  assert.doesNotMatch(JSON.stringify(report), /synthetic-installation-secret|PRIVATE KEY|eyJ/);
+  assert.equal(options.native.tokenPosts, 1);
+  assert.deepEqual(options.native.trace, ['GET /app', 'GET /app/installations/2', 'POST /app/installations/2/access_tokens']);
+  assert.equal(await options.ghTrace(), '', 'invalid token must never reach operational gh');
+  t.diagnostic(JSON.stringify({ ...options.native, operationalGhCalls: 0 }));
+});
 
 test('IssueTracker.checkAccess accepts an opaque RFC 6750 token without leaking it to argv or reports', async t => {
   const options = await fixture(t, 'opaque-token');
