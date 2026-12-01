@@ -455,11 +455,11 @@ async function privateDirectory(path: string) {
 /**
  * Release facts of the running application for one installation root (doctor and controller bootstrap). Every distributed byte is
  * re-hashed here (the manifest is a claim to verify), including the guest assets, before storage is opened. Development checkouts carry
- * no release: no pinned assets, no execution composition. `running` is the application to verify: `applicationRoot()` in the product.
+ * no release: no pinned assets, no execution composition. `applicationDirectory` is the application to verify: `applicationRoot()` in the product.
  */
 export async function inspectRelease(
   installationRoot: string,
-  running: string,
+  applicationDirectory: string,
 ): Promise<{
   release: ReleaseView | null;
   guestAssets?: { directory: string; manifestSha256: string };
@@ -467,7 +467,7 @@ export async function inspectRelease(
   /** The verified manifest (ticket 33: upgrade decisions use its launcher pin and storage declaration). */
   manifest?: ReleaseManifest;
 }> {
-  const application = await realpath(running);
+  const application = await realpath(applicationDirectory);
   const verification = await verifyReleaseTree(application);
   if (verification.kind === 'development') {
     return {
