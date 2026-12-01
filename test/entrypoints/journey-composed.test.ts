@@ -13,20 +13,29 @@ import type { ReviewOpinion } from '../../src/contracts/index.js';
 import { builderToolNames, type BuilderDirective, type HandoffEvent, type Invocation, type WorkerQuestion } from '../../src/workers/index.js';
 import { manualClock } from '../control/doubles.js';
 import { gate, sessionRef, summary } from '../control/publication-doubles.js';
-import { builderGh, githubWorld, issue, worldScope } from './github-world-fixture.js';
+import { builderGh, checkRun, commitStatus, githubWorld, issue, worldScope } from './github-world-fixture.js';
 
-// Ticket 18 composed level (I with substituted VM/model boundaries): ONE owner run of the PRODUCTION composition — `composeProductionAccess`
+// Composed level (I with substituted VM/model boundaries): ONE owner run of the PRODUCTION composition — `composeProductionAccess`
 // (the owner's IssueTracker/CodeRepository/operators/App identity) and `composeProductionExecution` (release profile, derived skill pack,
 // multi-round reviews with partial recovery, the REAL Builder credentials, cleanup with the real Records preservation) — over the gh world
 // fixture, with only the Sandbox lifecycle/removal and the Workers (Builder + two reviewers) doubled. It carries ONE Ticket from admission
 // to delivery and owned cleanup: question → cessation/Slot release → operator answer by comment → recovery through the queue → findings
-// treated → verified content → Builder's direct draft publication with ITS grant → required checks → Factory ready conversion → human merge
-// (the test edits the fixture as a human would) → delivery → cleanup of the own remote branch. Dublê não comprova fronteira substituída.
+// treated → verified content → Builder's direct draft publication with ITS grant → required checks explained from classic protection and
+// rulesets while the merge is blocked → Factory ready conversion under its own fresh grant → human merge (the test edits the fixture as a
+// human would) → delivery → cleanup of the own remote branch. Dublê não comprova fronteira substituída.
 const head = 'd'.repeat(40),
   tip = 'b'.repeat(40);
 const qid = '0b9c6a52-3d3e-4c8f-9a51-000000000018';
 const pullRequestRule = { type: 'pull_request', ruleset_id: 1, ruleset_source_type: 'Repository', ruleset_source: 'acme/project' };
 const updateRule = { type: 'update', ruleset_id: 1, ruleset_source_type: 'Repository', ruleset_source: 'acme/project' };
+const externalRule = {
+  type: 'required_status_checks',
+  ruleset_source_type: 'Organization',
+  ruleset_source: 'acme',
+  ruleset_id: 11,
+  parameters: { strict_required_status_checks_policy: false, required_status_checks: [{ context: 'ci/external' }] },
+};
+const classicChecks = { strict: false, contexts: ['build'], checks: [{ context: 'build', app_id: 15368 }] };
 const model = { provider: productionProfile.model.providerId, model: productionProfile.model.modelId };
 const repository = { ...worldScope, correctionLimit: 3, recoveryLimit: 3 };
 const effective = {
@@ -328,19 +337,42 @@ test('production Builder prompt is per session mode and names ONLY the tools tha
     assert.equal(productionBuilderPrompt({ phaseId, tools: sessions.implementation.tools }), productionProfile.prompts.builder);
 });
 
-test('ticket 18 AC2-AC5/AC7 composed: one owner run of the production composition carries ONE Ticket from admission to delivery and owned cleanup', async t => {
+test('composed: one owner run of the production composition carries ONE Ticket from admission to delivery and owned cleanup', async t => {
   const world = await githubWorld(t, {
     issues: [issue(3, { title: 'Factory smoke', body: 'Add docs/FACTORY_SMOKE.md. Validation: test -f docs/FACTORY_SMOKE.md' })],
     pulls: [],
     refs: {},
     rulesets: { 1: { enforcement: 'active', current_user_can_bypass: 'never' } },
     comments: [],
+    // Classic protection as GET /branches/main/protection returns it: its merge-blocking settings are read; none enabled here.
+    classicProtection: {
+      main: {
+        required_status_checks: classicChecks,
+        required_signatures: { enabled: false },
+        enforce_admins: { enabled: false },
+        required_linear_history: { enabled: false },
+        allow_force_pushes: { enabled: false },
+        allow_deletions: { enabled: false },
+        lock_branch: { enabled: false },
+      },
+    },
     checks: {
-      branches: { main: { sha: tip, protected: true, protection: { enabled: false, required_status_checks: { enforcement_level: 'off', contexts: [] } } } },
-      // As on the real test repository today: `update` (Restrict updates) is active on main, so a merge needs a bypass (ticket 39).
-      rules: { main: [pullRequestRule, updateRule] },
-      checkRuns: { [head]: [] },
-      statuses: { [head]: [] },
+      branches: {
+        main: { sha: tip, protected: true, protection: { enabled: true, required_status_checks: { enforcement_level: 'everyone', contexts: ['build'] } } },
+      },
+      requiredStatusChecks: { main: classicChecks },
+      // As on the real test repository today: `update` (Restrict updates) is active on main, so a merge needs a bypass. An organization
+      // ruleset requires a commit status besides the classic `build` check.
+      rules: { main: [pullRequestRule, updateRule, externalRule] },
+      // `build` failed, then its rerun is in progress; the optional `docs` failed.
+      checkRuns: {
+        [head]: [
+          checkRun(1, 'build', { conclusion: 'failure' }),
+          checkRun(2, 'build', { status: 'in_progress', conclusion: null }),
+          checkRun(3, 'docs', { conclusion: 'failure' }),
+        ],
+      },
+      statuses: { [head]: [commitStatus(10, 'ci/external', 'success')] },
       compare: { [`${tip}...${head}`]: { status: 'ahead', ahead_by: 1, behind_by: 0 } },
     },
   });
@@ -388,6 +420,7 @@ test('ticket 18 AC2-AC5/AC7 composed: one owner run of the production compositio
       phase: last?.execution?.dispatch.phase,
       impediments: last?.impediments,
       publication: last?.publication,
+      checks: last?.checks && { outcome: last.checks.latest.outcome, reasons: last.checks.latest.reasons },
       readiness: last?.readiness,
       cleanup: last?.cleanup,
       result: last?.result,
@@ -460,21 +493,109 @@ test('ticket 18 AC2-AC5/AC7 composed: one owner run of the production compositio
   );
 
   // AC2/AC3: recovery through the queue; reviews; S1 not adopted under the answer; verified content; direct draft publication; checks.
-  // AC7 / ticket 39: with `update` active the journey STOPS at an explained, confirmed impediment: never ready, nothing converted, no bypass.
-  const blocked = await settle('merge-blocked', value => value?.readiness?.latest?.reasons.some(item => item.code === 'MERGE_BLOCKED_UPDATE_RESTRICTED'));
-  assert.equal(blocked.publication?.state, 'published', JSON.stringify(blocked.publication?.reasons));
-  assert.deepEqual([blocked.readiness!.internal, blocked.readiness!.flag.factory, blocked.readiness!.effects.length], ['not-ready', 'draft', 0]);
-  assert.match(blocked.readiness!.nextStep, /\(UPDATE_RESTRICTED\)\. Operator: adjust the base protection/);
+  // The Builder created its branch and its draft PR with ITS grant; Control linked it, authored by the pinned App bot, and explains its
+  // required checks from real GitHub reads while the `build` rerun is in progress.
+  // With `update` active the journey also STOPS at an explained, confirmed impediment: never ready, nothing converted, no bypass.
+  const explained = await settle('checks explained, merge blocked', value =>
+    value?.readiness?.latest?.reasons.some(item => item.code === 'MERGE_BLOCKED_UPDATE_RESTRICTED'),
+  );
+  assert.deepEqual(
+    doubles.calls.filter(call => call.kind === 'push' || call.kind === 'pr').map(call => call.detail),
+    [201, 201],
+  );
+  assert.equal(explained.publication?.state, 'published', JSON.stringify(explained.publication?.reasons));
+  assert.deepEqual(
+    [explained.publication!.pullRequest!.author.login, explained.publication!.pullRequest!.draft, explained.publication!.pullRequest!.headSha],
+    ['factory-app[bot]', true, head],
+    'author is the pinned App bot',
+  );
+  assert.deepEqual(explained.publication!.refsBefore, { 'refs/heads/main': tip });
+  const latest = explained.checks!.latest;
+  assert.deepEqual(
+    [latest.pullRequest.number, latest.pullRequest.headSha],
+    [explained.publication!.pullRequest!.number, head],
+    'the linked PR, at its verified head',
+  );
+  assert.deepEqual(
+    latest.requirements.map(item => [item.context, item.integrationId, item.sources, item.state, item.results.map(result => result.id)]),
+    [
+      ['build', 15368, ['classic'], 'waiting', [2]],
+      ['ci/external', null, ['ruleset:11:Organization:acme'], 'satisfied', [10]],
+    ],
+    'the in-progress rerun is current: the older failure neither repairs nor borrows',
+  );
+  assert.equal(latest.outcome, 'blocked');
+  assert.deepEqual(latest.reasons, [
+    { category: 'merge', code: 'UPDATE_RESTRICTED', subject: 'update@ruleset:1:Repository:acme/project' },
+    { category: 'wait', code: 'REQUIRED_CHECK_PENDING', subject: 'build' },
+  ]);
+  assert.deepEqual(
+    latest.optional.map(item => [item.name, item.classification]),
+    [['docs', 'failed']],
+    'an optional failure is only visible',
+  );
+  assert.deepEqual(
+    latest.modalities.map(item => [item.type, item.interpretation]),
+    [
+      ['pull_request', 'human-stage'],
+      ['update', 'merge-blocking'],
+      ['required_status_checks', 'required-checks'],
+    ],
+  );
+  assert.deepEqual([latest.requiredSet, latest.strict.state], ['non-empty', 'not-required']);
+  assert.ok(Object.values(latest.completeness).every(value => value === 'complete'));
+  assert.deepEqual([explained.queue.pending, explained.impediments.map(item => item.code)], [false, []], 'tracking only: no queue entry, no impediment');
+  assert.ok(
+    (await world.trace()).some(
+      entry =>
+        entry.endpoint.endsWith('/access_tokens') &&
+        JSON.stringify(entry.permissions) ===
+          JSON.stringify({ metadata: 'read', contents: 'read', pull_requests: 'read', checks: 'read', statuses: 'read', administration: 'read' }),
+    ),
+    'checks are read under a read-only grant',
+  );
+  assert.deepEqual([explained.readiness!.internal, explained.readiness!.flag.factory, explained.readiness!.effects.length], ['not-ready', 'draft', 0]);
+  assert.match(explained.readiness!.nextStep, /\(UPDATE_RESTRICTED\)\. Operator: adjust the base protection/);
   assert.equal((await world.trace()).filter(entry => entry.endpoint === 'graphql').length, 0, 'no conversion while the merge needs a bypass');
-  // The operator adjusts the protection (removes Restrict updates); the next readiness evaluation is a new basis and converts.
+  // CI completes the `build` rerun and the operator adjusts the protection (removes Restrict updates); the next readiness evaluation is a
+  // new basis and converts.
   await world.update(state => {
-    state.checks!.rules = { main: [pullRequestRule] };
+    state.checks!.checkRuns![head]![1] = checkRun(2, 'build', { conclusion: 'success' });
+    state.checks!.rules = { main: [pullRequestRule, externalRule] };
   });
   const ready = await settle('ready', value => Boolean(value?.readiness?.effects.some(item => item.action === 'mark-ready' && item.state === 'confirmed')));
   assert.equal(ready.publication?.state, 'published', JSON.stringify(ready.publication?.reasons));
   assert.equal(ready.pullRequest?.number, 4);
-  assert.deepEqual([ready.readiness!.internal, ready.readiness!.flag.observed], ['ready', 'ready']);
-  assert.deepEqual(ready.impediments, []);
+  assert.deepEqual(
+    [
+      ready.readiness!.internal,
+      ready.readiness!.flag.factory,
+      ready.readiness!.flag.observed,
+      ready.readiness!.latest.decision,
+      ready.readiness!.latest.reasons,
+    ],
+    ['ready', 'ready', 'ready', 'ready', []],
+  );
+  assert.deepEqual(
+    ready.readiness!.effects.map(item => [item.action, item.state, item.attempt?.outcome, item.attempt?.revocation, item.observation?.draft]),
+    [['mark-ready', 'confirmed', 'applied', 'revoked', false]],
+  );
+  assert.equal(ready.checks!.latest.optional[0]?.name, 'docs', 'an optional failure is visible and never blocks');
+  assert.equal(ready.checks!.latest.modalities[0]?.interpretation, 'human-stage', 'the pending human review does not block readiness');
+  assert.deepEqual([ready.queue.pending, ready.impediments], [false, []]);
+  const readyTrace = await world.trace();
+  const grants = readyTrace.filter(entry => entry.endpoint.endsWith('/access_tokens'));
+  assert.equal(grants.filter(entry => entry.permissions?.contents === 'write').length, 1, 'only the publication activation held Contents W');
+  const conversion = grants.filter(entry => JSON.stringify(entry.permissions) === JSON.stringify({ metadata: 'read', pull_requests: 'write' }));
+  assert.equal(conversion.length, 1, 'one fresh readiness grant');
+  assert.deepEqual(
+    readyTrace.filter(entry => entry.grant === conversion[0]!.sequence).map(entry => [entry.method, entry.endpoint]),
+    [
+      ['POST', 'graphql'],
+      ['DELETE', '/installation/token'],
+    ],
+    'the readiness grant converts once and is revoked',
+  );
   const executions = [...ready.previousExecutions, ready.execution!];
   assert.deepEqual(
     executions.map(item => [item.mode, item.end?.outcome, item.end?.cessation, item.request.resume?.reason ?? null]),
