@@ -584,7 +584,7 @@ test('AC4/AC6: the next publication step follows the Work: evaluate a new verifi
     { kind: 'evaluate', basisExecutionId: 'e4' },
     'review MED 6: a later verified basis after publication may update the own PR',
   );
-  assert.deepEqual(publicationStep(work(execution(), { state: 'blocked', basisExecutionId: 'e1' })), { kind: 'none' });
+  assert.deepEqual(publicationStep(work(execution(), { state: 'blocked', basisExecutionId: 'e1', reasons: [] })), { kind: 'none' });
   assert.deepEqual(
     publicationStep(work(execution({ executionId: 'e3' }), { state: 'requested', basisExecutionId: 'e1' })),
     { kind: 'evaluate', basisExecutionId: 'e3' },
