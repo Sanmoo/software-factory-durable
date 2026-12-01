@@ -604,13 +604,7 @@ child.on('exit',code=>{process.exitCode=code??1;});
     executable,
     native: restore.observation,
     async update(change: (world: World) => void) {
-      await underWorldLock(worldLock, () => {
-        const world = JSON.parse(readFileSync(worldFile, 'utf8')) as World;
-        change(world);
-        const temporary = `${worldFile}.update`;
-        writeFileSync(temporary, JSON.stringify(world));
-        renameSync(temporary, worldFile);
-      });
+      await updateWorldFile(worldLock, worldFile, change);
     },
     /** Tokens revoked through DELETE /installation/token (synthetic values only). */
     async revoked(): Promise<string[]> {
@@ -652,8 +646,19 @@ export function connected(pullNumber?: number, event: 'connected' | 'disconnecte
   return pullNumber === undefined ? { event } : { ...crossReferenced(pullNumber), event };
 }
 
+/** The test's read-modify-write of a world file: under the world's flock, written back by atomic rename. */
+export async function updateWorldFile<T>(lock: string, file: string, change: (world: T) => void): Promise<void> {
+  await underWorldLock(lock, () => {
+    const world = JSON.parse(readFileSync(file, 'utf8')) as T;
+    change(world);
+    const temporary = `${file}.update`;
+    writeFileSync(temporary, JSON.stringify(world));
+    renameSync(temporary, file);
+  });
+}
+
 /** Runs `critical` (synchronous) while holding the world's flock, coordinated by events: the holder reports the lock, then holds it until its stdin closes. */
-export async function underWorldLock(lock: string, critical: () => void): Promise<void> {
+async function underWorldLock(lock: string, critical: () => void): Promise<void> {
   const holder = spawn('/usr/bin/flock', ['--exclusive', lock, '/bin/sh', '-c', 'echo locked; exec cat'], { stdio: ['pipe', 'pipe', 'ignore'] });
   const exited = new Promise<number | null>(resolve => holder.once('exit', code => resolve(code)));
   const acquired = await new Promise<boolean>(resolve => {

@@ -1,11 +1,10 @@
-// Synthetic GitHub boundary for ticket 17 adapter tests: a local executable stands in for gh/GitHub (and, through installNativeAppFixture,
+// Synthetic GitHub boundary for the delivery adapter tests: a local executable stands in for gh/GitHub (and, through installNativeAppFixture,
 // for the App HTTPS endpoints). Never used with real credentials, never connects to a network, and is NOT evidence of the real boundary.
 import { generateKeyPairSync } from 'node:crypto';
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { underWorldLock } from './github-world-fixture.js';
+import { updateWorldFile } from './github-world-fixture.js';
 import { installNativeAppFixture } from './native-app-fixture.js';
 
 export type DeliveryPull = {
@@ -178,13 +177,7 @@ process.exit(status >= 200 && status < 300 ? 0 : 1);
       return JSON.parse(await readFile(worldFile, 'utf8')) as DeliveryWorld;
     },
     async update(change: (world: DeliveryWorld) => void) {
-      await underWorldLock(worldLock, () => {
-        const world = JSON.parse(readFileSync(worldFile, 'utf8')) as DeliveryWorld;
-        change(world);
-        const temporary = `${worldFile}.update`;
-        writeFileSync(temporary, JSON.stringify(world));
-        renameSync(temporary, worldFile);
-      });
+      await updateWorldFile(worldLock, worldFile, change);
     },
     async revoked(): Promise<string[]> {
       return (await readFile(revokedFile, 'utf8')).split('\n').filter(Boolean);
