@@ -1,4 +1,4 @@
-# Credits and licenses — factory-skills-v13
+# Credits and licenses — factory-skills-v14
 
 - `implement`, `code-review`, `pr`, `tdd` (with `tests.md`, `mocking.md`) and `codebase-design` (with `DEEPENING.md`,
   `DESIGN-IT-TWICE.md`) are copies **adapted by the Software Factory** of Matt Pocock's skills, `mattpocock-skills` 1.3.1
@@ -61,6 +61,10 @@
   comments the Factory controller delivers (`Ticket comments` section, or inside `Ticket content` for a Jira Card) as part of the Ticket
   and states the precedence (people over the Verdict, the most recent refines, a contradiction is a Question); §6 keeps later comments
   out of the scope. `capabilities.continuation` still describes the Builder protocol only. v1–v12 are unchanged.
+- `factory-skills-v14` (14.0.0) = `factory-skills-v13` plus a tie between a defect and the report: in `triage`, a vague symptom with
+  only defects compatible with it concludes `needs-info`, never `ready-for-agent` for the likeliest one; the Verdict lists those
+  defects as evidence and asks for a concrete occurrence with the expected and obtained values. The prompt templates point at this
+  version's guest paths. v1–v13 are unchanged.
 - This pack is distributed with the Factory and versioned as a whole; it is never synchronised with a personal profile, registry or installer.
 - `factory-skills-v2` (2.0.0) derives from `factory-skills-v1` 1.0.0: `implement` turns blockers into one durable Factory question
   (`ask_user`) and adds section 4 (resume after an answer); the prompt templates point at this version's guest paths. Same
