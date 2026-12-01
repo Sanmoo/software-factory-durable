@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { completionRefusal, receiptEffects, releaseObservation } from '../../src/control/rules/triage-intervention.js';
 import { holdsTriageCapacity, triageImpediments, triageStarts } from '../../src/control/rules/triage.js';
 import { triageSettlement, triageUnsettled } from '../../src/control/rules/triage-settlement.js';
-import type { PublicationStep } from '../../src/control/rules/triage-publication.js';
+import { publicationStep, type EffectFact, type PublicationStep } from '../../src/control/rules/triage-publication.js';
 import type { TriageIntendedEffect } from '../../src/control/rules/triage-verdict.js';
 
 // The pure rules of `triage cancel | release | complete`.
@@ -73,4 +73,114 @@ test('`triage complete` goes on, accepts a Ticket that closed or got a Work, and
   const done = informative.map(effect => (effect.status === 'ambiguous-authorship' ? { ...effect, status: 'confirmed' as const } : effect));
   const end: PublicationStep = { effects: done, mode: 'informative', next: { action: 'end', to: 'abandoned', code: 'NEEDS_TRIAGE_REMOVED' } };
   assert.equal(completionRefusal(informative, end, there), null);
+});
+
+// `triage complete` as the publication decides it, on the record and the fresh read of each tracker: the step with the Impediment's
+// effects taken as the Factory's, then the refusal rule. Without them taken, the read still shows the same Impediment.
+const roles = { needsTriage: 'needs-triage', needsInfo: 'needs-info', readyForHuman: 'ready-for-human', wontfix: 'wontfix', admission: 'ready-for-agent' };
+const absent: EffectFact = { holds: false, author: 'none' };
+const own: EffectFact = { holds: true, author: 'own', reference: 'https://tracker.example/c/1' };
+const unattributed: EffectFact = { holds: true, author: 'unknown' };
+const foreign: EffectFact = { holds: true, author: 'other' };
+type Tracker = { caseSensitive: boolean; groups: number[][]; admission: string; impediment: number[]; intended: TriageIntendedEffect[] };
+function complete(tracker: Tracker, read: { open?: boolean; hasWork?: boolean; labels: string[]; effects: EffectFact[] }) {
+  const input = {
+    roles: { ...roles, admission: tracker.admission },
+    caseSensitive: tracker.caseSensitive,
+    mode: 'verdict' as const,
+    intended: tracker.intended,
+    facts: { open: true, hasWork: false, ...read },
+    groups: tracker.groups,
+    at,
+  };
+  assert.deepEqual(publicationStep(input).next, { action: 'impediment', effects: tracker.impediment }, 'the same Impediment');
+  const step = publicationStep({ ...input, ambiguousAsOwn: tracker.impediment });
+  const refusal = completionRefusal(tracker.intended, step, input.facts);
+  if (refusal) return { refused: refusal };
+  const { published, discarded } = receiptEffects(step.effects);
+  return {
+    next: step.next,
+    published: published.map(effect => [effect.kind, effect.status]),
+    discarded: discarded.map(effect => [effect.kind, effect.status, effect.attempted]),
+  };
+}
+// GitHub: the comment is confirmed and the outcome label landed without an attributable author; needs-triage is still to remove.
+const github: Tracker = {
+  caseSensitive: false,
+  groups: [[0], [1], [2]],
+  admission: 'ready-for-agent',
+  impediment: [1],
+  intended: [
+    { kind: 'comment', status: 'confirmed', attempts: 1, attemptedAt: at, settledAt: at, reference: own.reference! },
+    { kind: 'add-label', label: 'needs-info', status: 'ambiguous-authorship', attempts: 1, attemptedAt: at },
+    { kind: 'remove-label', label: 'needs-triage', status: 'pending' },
+  ],
+};
+const labelDone = [own, unattributed, absent];
+test('GitHub: `triage complete` accepts a Ticket that closed or got a Work, discarding the withdrawal of needs-triage, and refuses a state-label conflict', () => {
+  const discardedWithdrawal = { published: [['comment', 'confirmed'], ['add-label', 'confirmed']], discarded: [['remove-label', 'no-longer-allowed', false]] };
+  assert.deepEqual(complete(github, { open: false, labels: ['needs-info', 'needs-triage'], effects: labelDone }), {
+    next: { action: 'end', to: 'abandoned', code: 'TICKET_CLOSED' },
+    ...discardedWithdrawal,
+  });
+  // A person withdrew needs-triage and applied the admission label: the end names the withdrawal, the change that let the Work in.
+  assert.deepEqual(complete(github, { hasWork: true, labels: ['needs-info', 'ready-for-agent'], effects: [own, unattributed, foreign] }), {
+    next: { action: 'end', to: 'abandoned', code: 'NEEDS_TRIAGE_REMOVED' },
+    ...discardedWithdrawal,
+  });
+  assert.deepEqual(complete(github, { labels: ['needs-info', 'needs-triage', 'wontfix'], effects: labelDone }), { refused: 'TRIAGE_LABELS_CHANGED' });
+});
+
+// Jira: the comment was changed after the Factory created it, so its authorship is ambiguous; the one edit (label in, needs-triage out)
+// is still to write. Labels are case-sensitive and the edit is one write unit.
+const jira: Tracker = {
+  caseSensitive: true,
+  groups: [[0], [1, 2]],
+  admission: 'factory-ready',
+  impediment: [0],
+  intended: [
+    { kind: 'comment', status: 'ambiguous-authorship', attempts: 1, attemptedAt: at },
+    { kind: 'add-label', label: 'needs-info', status: 'pending' },
+    { kind: 'remove-label', label: 'needs-triage', status: 'pending' },
+  ],
+};
+const commentOnly = [unattributed, absent, absent];
+test('Jira: `triage complete` accepts a Card that was closed or got a Work, discarding the whole edit, and refuses a state-label conflict', () => {
+  const discardedEdit = {
+    published: [['comment', 'confirmed']],
+    discarded: [
+      ['add-label', 'no-longer-allowed', false],
+      ['remove-label', 'no-longer-allowed', false],
+    ],
+  };
+  assert.deepEqual(complete(jira, { open: false, labels: ['needs-triage', 'squad-pagamentos'], effects: commentOnly }), {
+    next: { action: 'end', to: 'abandoned', code: 'TICKET_CLOSED' },
+    ...discardedEdit,
+  });
+  assert.deepEqual(complete(jira, { hasWork: true, labels: ['factory-ready', 'squad-pagamentos'], effects: [unattributed, absent, foreign] }), {
+    next: { action: 'end', to: 'abandoned', code: 'NEEDS_TRIAGE_REMOVED' },
+    ...discardedEdit,
+  });
+  assert.deepEqual(complete(jira, { labels: ['needs-triage', 'squad-pagamentos', 'wontfix'], effects: commentOnly }), { refused: 'TRIAGE_LABELS_CHANGED' });
+});
+
+test('Jira: `triage complete` takes the one edit of ambiguous authorship as the Factory’s and concludes with nothing left to write', () => {
+  const edited: Tracker = {
+    ...jira,
+    impediment: [1, 2],
+    intended: [
+      { kind: 'comment', status: 'confirmed', attempts: 1, attemptedAt: at, settledAt: at },
+      { kind: 'add-label', label: 'needs-info', status: 'ambiguous-authorship', attempts: 1, attemptedAt: at },
+      { kind: 'remove-label', label: 'needs-triage', status: 'ambiguous-authorship', attempts: 1, attemptedAt: at },
+    ],
+  };
+  assert.deepEqual(complete(edited, { labels: ['needs-info', 'squad-pagamentos'], effects: [own, unattributed, unattributed] }), {
+    next: { action: 'end', to: 'concluded', code: 'VERDICT_PUBLISHED' },
+    published: [
+      ['comment', 'confirmed'],
+      ['add-label', 'confirmed'],
+      ['remove-label', 'confirmed'],
+    ],
+    discarded: [],
+  });
 });

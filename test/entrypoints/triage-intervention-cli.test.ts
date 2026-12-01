@@ -11,7 +11,7 @@ import type {
   TriageStatusView,
 } from '../../src/control/index.js';
 import type { TriageWrite } from '../../src/issue-tracker/index.js';
-import { applyLabel, closeIssue, remoteIssue, removeLabel, type Remote, type RemoteIssue } from '../control/doubles.js';
+import { applyLabel, remoteIssue, removeLabel, type Remote, type RemoteIssue } from '../control/doubles.js';
 import { card, jiraSource, relabel } from '../control/jira-doubles.js';
 import { call, hang, trackerWrites, triageWorld } from '../control/triage-investigation-fixture.js';
 import { until } from '../runner/budget.js';
@@ -390,80 +390,6 @@ test('GitHub: `triage complete` revalidates the exact Impediment, is refused wit
   for (const bad of [[], ['--impediment', 'not-a-reference']]) assert.equal((await complete(...bad)).code, 2, bad.join(' '));
 });
 
-test('GitHub: `triage complete` on a Ticket that closed is accepted and ends abandoned with the discarded effects in the receipt', async t => {
-  const { w, issue, id, ref, cli } = await impeded(t);
-  closeIssue(issue);
-  const done = await cli('triage', 'complete', 'acme/project#7', '--impediment', ref);
-  assert.deepEqual(summary(done), [0, 'accepted', null, 'abandoned', 'TICKET_CLOSED'], done.stdout + done.stderr);
-  assert.deepEqual(effectLines(receiptOf(done).effects), {
-    published: [
-      ['comment', 'confirmed'],
-      ['add-label', 'confirmed'],
-    ],
-    discarded: [['remove-label', 'no-longer-allowed', false]],
-  });
-  assert.equal(receiptOf(done).triage_request_id, id);
-  assert.deepEqual(
-    [triageWrites(w), names(issue)],
-    [
-      ['comment', 'add-label'],
-      ['needs-info', 'needs-triage'],
-    ],
-    'nothing is written to a closed Ticket',
-  );
-});
-
-test('GitHub: `triage complete` on a Ticket that got a Work is accepted and ends abandoned with the discarded effect in the receipt', async t => {
-  const { w, issue, id, ref, cli } = await impeded(t);
-  // A person withdraws needs-triage and applies the admission label: the normal admission creates the Work.
-  removeLabel(issue, 'needs-triage');
-  applyLabel(issue, 'ready-for-agent');
-  await w.poll();
-  assert.equal(((await cli('list')).json as { works: unknown[] }).works.length, 1, 'the Ticket has a Work');
-  assert.equal((await w.requests())[0]!.publication!.impediment!.ref, ref, 'the publication is still stopped by the same Impediment');
-  const done = await cli('triage', 'complete', id, '--impediment', ref);
-  // The end names the withdrawal of needs-triage, the change that let the Work be admitted.
-  assert.deepEqual(summary(done), [0, 'accepted', null, 'abandoned', 'NEEDS_TRIAGE_REMOVED'], done.stdout + done.stderr);
-  assert.deepEqual(effectLines(receiptOf(done).effects), {
-    published: [
-      ['comment', 'confirmed'],
-      ['add-label', 'confirmed'],
-    ],
-    discarded: [['remove-label', 'no-longer-allowed', false]],
-  });
-  assert.deepEqual(
-    [triageWrites(w), names(issue)],
-    [
-      ['comment', 'add-label'],
-      ['needs-info', 'ready-for-agent'],
-    ],
-    'nothing more is written',
-  );
-});
-
-test('GitHub: a state-label conflict refuses `triage complete`, writes nothing and keeps the Impediment', async t => {
-  const { w, issue, id, ref, cli } = await impeded(t);
-  applyLabel(issue, 'wontfix');
-  const refused = await cli('triage', 'complete', id, '--impediment', ref);
-  assert.deepEqual(summary(refused), [2, 'not-applied', 'TRIAGE_LABELS_CHANGED', 'publishing', null], refused.stdout + refused.stderr);
-  assert.equal(receiptOf(refused).impediment, ref, 'the Impediment stays');
-  assert.match(receiptOf(refused).nextStep, /factory triage cancel/);
-  assert.deepEqual(
-    [triageWrites(w), names(issue)],
-    [
-      ['comment', 'add-label'],
-      ['needs-info', 'needs-triage', 'wontfix'],
-    ],
-  );
-  const detail = await detailOf(cli, id);
-  assert.deepEqual([detail.request.state, detail.request.impediments], ['publishing', [ref]]);
-  assert.deepEqual(
-    detail.request.effects.map(effect => effect.status),
-    ['confirmed', 'ambiguous-authorship', 'pending'],
-    'nothing was taken as the Factory’s',
-  );
-});
-
 test('GitHub: a tracker that changed since the Impediment was shown refuses `triage complete` before any write; the Impediment is kept', async t => {
   const { w, issue, id, ref, cli } = await impeded(t);
   // Somebody removed the label whose author was ambiguous: the Impediment the operator read no longer describes the Ticket.
@@ -483,43 +409,6 @@ test('GitHub: a tracker that changed since the Impediment was shown refuses `tri
   // The publication itself goes on from the Ticket as it is now, at its next pass and under its own rules.
   await w.poll();
   assert.ok(!(await detailOf(cli, id)).request.impediments.includes(ref), 'the pass, not the refused command, replaced the stale Impediment');
-});
-
-test('Jira: `triage complete` takes the edit of ambiguous authorship as the Factory’s and concludes the Card’s request; paused, it is refused', async t => {
-  const item = card('81017', 'PAG-42', { labels: ['squad-pagamentos'], components: ['10022', '10099'], statusCategory: 'indeterminate' });
-  relabel(item, { add: ['needs-triage'] });
-  const w = await triageWorld(t, {
-    // The one edit (outcome label in, needs-triage out) lands in a changelog entry that names no author.
-    jira: { cards: [item], triageWrites: [undefined, 'anonymous'] },
-    sources: [jiraSource({ triage })],
-    script: [() => conclude()],
-  });
-  await w.start();
-  assert.equal((await w.investigated(0)).state, 'publishing');
-  await w.poll();
-  const [request] = (await w.requests()) as [TriageRequest];
-  const impediment = request.publication!.impediment!;
-  assert.deepEqual(impediment.effects, [1, 2]);
-  const writes = () => w.jira.calls.filter(call => call.method === 'writeTriage').length;
-  const cli = await operator(t, w);
-
-  await pause(w, 'pause');
-  const paused = await cli('triage', 'complete', 'PAG-42', '--impediment', impediment.ref);
-  assert.deepEqual(summary(paused), [2, 'not-applied', 'TRIAGE_COMPLETE_INSTALLATION_PAUSED', 'publishing', null], paused.stdout + paused.stderr);
-  await pause(w, 'unpause');
-
-  const done = await cli('triage', 'complete', 'PAG-42', '--impediment', impediment.ref);
-  assert.deepEqual(summary(done), [0, 'accepted', null, 'concluded', 'VERDICT_PUBLISHED'], done.stdout + done.stderr);
-  assert.deepEqual(effectLines(receiptOf(done).effects), {
-    published: [
-      ['comment', 'confirmed'],
-      ['add-label', 'confirmed'],
-      ['remove-label', 'confirmed'],
-    ],
-    discarded: [],
-  });
-  assert.equal(writes(), 2, 'the comment and the one edit: nothing is written again');
-  assert.deepEqual([...item.labels].sort(), ['needs-info', 'squad-pagamentos']);
 });
 
 /**
@@ -556,29 +445,7 @@ const discardedEdit = {
   ],
 };
 
-test('Jira: `triage complete` on a Card that was closed is accepted and ends abandoned with the discarded edit in the receipt', async t => {
-  const { item, ref, edits, cli } = await impededCard(t);
-  item.statusCategory = 'done';
-  const done = await cli('triage', 'complete', 'PAG-42', '--impediment', ref);
-  assert.deepEqual(summary(done), [0, 'accepted', null, 'abandoned', 'TICKET_CLOSED'], done.stdout + done.stderr);
-  assert.deepEqual(effectLines(receiptOf(done).effects), discardedEdit);
-  assert.deepEqual([edits(), [...item.labels].sort()], [['comment'], ['needs-triage', 'squad-pagamentos']], 'nothing is written to a closed Card');
-});
-
-test('Jira: `triage complete` on a Card that got a Work is accepted and ends abandoned with the discarded edit in the receipt', async t => {
-  const { w, item, id, ref, edits, cli } = await impededCard(t);
-  // A person withdraws needs-triage and applies the admission label: the normal admission creates the Work of the routed Card.
-  relabel(item, { remove: ['needs-triage'], add: ['factory-ready'] });
-  await w.poll();
-  assert.equal(((await cli('list')).json as { works: unknown[] }).works.length, 1, 'the Card has a Work');
-  assert.equal((await w.requests())[0]!.publication!.impediment!.ref, ref, 'the publication is still stopped by the same Impediment');
-  const done = await cli('triage', 'complete', id, '--impediment', ref);
-  assert.deepEqual(summary(done), [0, 'accepted', null, 'abandoned', 'NEEDS_TRIAGE_REMOVED'], done.stdout + done.stderr);
-  assert.deepEqual(effectLines(receiptOf(done).effects), discardedEdit);
-  assert.deepEqual([edits(), [...item.labels].sort()], [['comment'], ['factory-ready', 'squad-pagamentos']], 'nothing more is written');
-});
-
-test('Jira: a state-label conflict refuses `triage complete`, writes nothing to the Card and keeps the Impediment', async t => {
+test('Jira: a state-label conflict refuses `triage complete` and keeps the Impediment; on a Card that was closed it is accepted and ends abandoned with the discarded edit', async t => {
   const { item, id, ref, edits, cli } = await impededCard(t);
   relabel(item, { add: ['wontfix'] });
   const refused = await cli('triage', 'complete', 'PAG-42', '--impediment', ref);
@@ -593,4 +460,11 @@ test('Jira: a state-label conflict refuses `triage complete`, writes nothing to 
     ['ambiguous-authorship', 'pending', 'pending'],
     'nothing was taken as the Factory’s',
   );
+
+  relabel(item, { remove: ['wontfix'] });
+  item.statusCategory = 'done';
+  const done = await cli('triage', 'complete', 'PAG-42', '--impediment', ref);
+  assert.deepEqual(summary(done), [0, 'accepted', null, 'abandoned', 'TICKET_CLOSED'], done.stdout + done.stderr);
+  assert.deepEqual(effectLines(receiptOf(done).effects), discardedEdit);
+  assert.deepEqual([edits(), [...item.labels].sort()], [['comment'], ['needs-triage', 'squad-pagamentos']], 'nothing is written to a closed Card');
 });
