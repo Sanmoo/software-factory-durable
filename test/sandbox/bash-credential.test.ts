@@ -79,7 +79,7 @@ test('AC5: the Builder credential reaches guest commands as explicit GH_TOKEN/gh
     );
     assert.deepEqual(call.env, {}, 'never in the exec wire environment');
     assert.equal(call.stdin, `${token}\n`);
-    assert.deepEqual(call.argv.slice(0, 8), [
+    assert.deepEqual(call.argv.slice(0, 9), [
       '/usr/bin/env',
       '-i',
       'GIT_AUTHOR_NAME=Software Factory Builder',
@@ -87,6 +87,7 @@ test('AC5: the Builder credential reaches guest commands as explicit GH_TOKEN/gh
       'GIT_COMMITTER_NAME=Software Factory Builder',
       'GIT_COMMITTER_EMAIL=software-factory-builder@users.noreply.invalid',
       'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+      'HOME=/workspace/home',
       '/bin/bash',
     ]);
   }
@@ -95,7 +96,7 @@ test('AC5: the Builder credential reaches guest commands as explicit GH_TOKEN/gh
   assert.equal(user.trim(), '[/bin/bash]', 'the user command sees an empty stdin, as before');
 });
 
-test('AC5: without a delivered credential the exact previous guest argv/stdin is used (no prelude, no token variables)', async t => {
+test('AC5: without a delivered credential the guest argv/stdin has no credential prelude and no token variables', async t => {
   const h = await harness(t);
   const output = await h.run('echo "${GH_TOKEN-unset}"');
   assert.equal(output.trim(), 'unset');
@@ -107,8 +108,11 @@ test('AC5: without a delivered credential the exact previous guest argv/stdin is
     'GIT_COMMITTER_NAME=Software Factory Builder',
     'GIT_COMMITTER_EMAIL=software-factory-builder@users.noreply.invalid',
     'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+    'HOME=/workspace/home',
     '/bin/bash',
     '-c',
+    'mkdir -p "$HOME"; exec /bin/bash -c "$1"',
+    'factory-builder',
     'echo "${GH_TOKEN-unset}"',
   ]);
   assert.equal(h.seen[0]!.stdin, '');
@@ -144,7 +148,11 @@ test('ticket 20 AC2: a renewed credential reaches only NEW commands; a command a
   // Withdrawal (end / external wait / cancellation): new commands receive nothing; the previous argv shape without prelude is used.
   h.holder.token = undefined;
   assert.equal((await h.run('echo "${GH_TOKEN-unset}"')).trim(), 'unset');
-  assert.deepEqual([h.seen[2]!.argv.length, h.seen[2]!.stdin], [10, ''], 'no credential prelude (env -i + Factory commit identity + PATH + bash -c command)');
+  assert.deepEqual(
+    [h.seen[2]!.argv.length, h.seen[2]!.stdin],
+    [13, ''],
+    'no credential prelude (env -i + Factory commit identity + PATH + HOME + bash -c home prelude + command)',
+  );
 });
 
 test('ticket 20 AC7: a renewed synthetic value split across output chunks and streams is filtered before capture and progress', async t => {
@@ -200,5 +208,16 @@ test('ticket 14 real-run fix: guest commands export a fixed PATH that CHILD proc
       h.seen[0]!.argv.includes(`PATH=${'/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'}`),
       'explicit in the fixed argv, never the host PATH',
     );
+  }
+});
+
+test('guest commands get a fixed, writable HOME outside the checkout that keeps its content between commands', async t => {
+  for (const credential of [undefined, { token }]) {
+    const h = await harness(t, credential);
+    // The double maps the guest /workspace to its temp root, so the guest HOME /workspace/home is <root>/home here.
+    const output = await h.run('/usr/bin/env | grep ^HOME=; touch "$HOME/.cache-probe" && echo writable');
+    assert.deepEqual(output.trim().split('\n'), [`HOME=${h.root}/home`, 'writable'], credential ? 'with the credential prelude' : 'without credential');
+    assert.equal((await h.run('ls -A "$HOME"')).trim(), '.cache-probe', 'a later command of the same Execution finds it');
+    assert.ok(h.seen[0]!.argv.includes('HOME=/workspace/home'), 'explicit in the fixed argv, never the host HOME');
   }
 });

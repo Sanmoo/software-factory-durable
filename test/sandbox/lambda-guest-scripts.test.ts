@@ -46,7 +46,11 @@ test('end-call ends the group of a dropped call whose members nobody reaps: zomb
   // The Builder's Bash program exactly as the adapter sends it: marker, fixed prelude, the command with a child of its own.
   const tool = delivered({
     program: 'tool',
-    script: toolScript(['/bin/bash', '-c', channelPrelude, 'factory-builder', 'echo started; sleep 100000 & wait', `PATH=${guestPath}`], directory, call),
+    script: toolScript(
+      ['/bin/bash', '-c', channelPrelude, 'factory-builder', 'echo started; sleep 100000 & wait', `PATH=${guestPath}`, `HOME=${join(directory, 'home')}`],
+      directory,
+      call,
+    ),
   });
   const input = join(directory, 'stdin');
   await writeFile(input, tool.stdin);

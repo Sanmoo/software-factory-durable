@@ -113,7 +113,7 @@ export function builderBash(
     createBashTool('/workspace', {
       exposeSessionEnvironment: false,
       // Replace, never inherit the SDK's parent environment clone. Owner independently
-      // selects EMPTY env and /workspace, regardless of this untrusted callback input.
+      // selects its fixed guest env (no parent variable) and /workspace, regardless of this untrusted callback input.
       spawnHook: ({ command }) => ({ command, cwd: bashCwd, env: {} }),
       operations: {
         async exec(command, _cwd, options: DrainAwareOptions) {
@@ -159,7 +159,7 @@ export function builderBash(
     label: 'bash',
     executionMode: 'sequential',
     description:
-      'Run Bash in the bound Builder guest with empty environment and fixed /workspace cwd. UTF-8 text only; binary output unsupported. With explicit Host policy, completed native-truncated output is copied to a generated guest artifact; otherwise fullOutputPath is protected host metadata, not a guest path. With that policy, native Read is confined to copies published by this invocation. Timeout/abort requests do not prove physical cessation.',
+      'Run Bash in the bound Builder guest with a fixed environment (no inherited variable; PATH, HOME=/workspace/home kept between commands) and fixed /workspace cwd. UTF-8 text only; binary output unsupported. With explicit Host policy, completed native-truncated output is copied to a generated guest artifact; otherwise fullOutputPath is protected host metadata, not a guest path. With that policy, native Read is confined to copies published by this invocation. Timeout/abort requests do not prove physical cessation.',
     parameters: definition.parameters,
     ...(definition.outputSchema === undefined ? {} : { outputSchema: definition.outputSchema }),
     async execute(callId, args, signal, onUpdate) {
