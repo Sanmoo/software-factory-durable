@@ -270,3 +270,25 @@ export function preservedReviewContext(rounds: readonly ReviewRoundView[], maxBy
   if (Buffer.byteLength(head + body) > maxBytes) body = JSON.stringify(reviewers.map(item => ({ role: item.role, conclusion: item.conclusion })));
   return head + fenced(body);
 }
+
+/**
+ * Reviewers share the Execution's boot (spec §5.6): its confirmed cessation is theirs. A round interrupted before both opinions were incorporated
+ * keeps every complete opinion already recorded; a reviewer still requested/started is recorded failed (`EXECUTION_INTERRUPTED`, cessation
+ * `boot-ceased`) — never adopted, re-delivered or concluded green. Partial recovery of a round is ticket 28; the Work recovers through the queue.
+ */
+export function settleInterruptedReviews(rounds: readonly ReviewRoundView[], now: string) {
+  for (const round of rounds) {
+    if (round.state !== 'reviewing') continue;
+    for (const reviewer of Object.values(round.reviewers)) interruptReviewer(reviewer, now);
+    if (!round.reasons.includes('EXECUTION_INTERRUPTED')) round.reasons = [...round.reasons, 'EXECUTION_INTERRUPTED'];
+  }
+}
+function interruptReviewer(reviewer: ReviewerView, now: string) {
+  if (reviewer.state !== 'requested' && reviewer.state !== 'started' && reviewer.cessation !== 'unconfirmed') return;
+  Object.assign(reviewer, {
+    state: reviewer.state === 'ended' ? reviewer.state : 'failed',
+    endedAt: reviewer.endedAt ?? now,
+    failure: reviewer.failure ?? { code: 'EXECUTION_INTERRUPTED' },
+    cessation: 'boot-ceased',
+  });
+}

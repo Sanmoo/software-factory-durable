@@ -3,11 +3,16 @@ import { test } from 'node:test';
 import {
   classifyInterruption,
   dispatchGate,
+  endDecision,
   interruptionRecoveryPrompt,
+  interruptionSettlement,
+  observedCessation,
+  preparationCessation,
   recoveryBackoff,
   recoveryRequest,
   recoveryWait,
   startDecision,
+  withoutCessationBlock,
 } from '../../src/control/rules/recovery.js';
 
 // Rules level (Q11), ticket 26: deterministic functions over canonical inputs; every instant is supplied by the test (no clock, no I/O).
@@ -170,4 +175,139 @@ test('AC8: the substitute instruction names the preserved context and forbids a 
   const stopped = interruptionRecoveryPrompt({ ...input, reason: 'ADMINISTRATIVE_STOP', code: 'ADMINISTRATIVE_STOP' });
   assert.match(stopped, /stopped administratively/);
   assert.doesNotMatch(stopped, /interrupted \(/);
+});
+
+const listed = (
+  environments: { environment: string; workId: string | null }[],
+  cache: { repositoryId: number | null; state: 'idle' | 'preparing' | 'unknown' }[] = [],
+) => ({
+  kind: 'listed' as const,
+  observedAt: 'now',
+  environments,
+  cache,
+  unknown: [],
+});
+
+test('a preparation in flight is never assumed ceased: an unknown inventory or a Git cache of its repository left in preparation keeps it unconfirmed; without an own environment it ceased', () => {
+  const work = { workId: 'w1', repositoryId: 3 };
+  assert.deepEqual(preparationCessation({ ...work, inventory: 'unknown' }), {
+    kind: 'decided',
+    result: 'unconfirmed',
+    basis: 'preparation:runtime-inventory-unknown',
+  });
+  assert.deepEqual(preparationCessation({ ...work, inventory: 'empty' }), { kind: 'decided', result: 'confirmed', basis: 'preparation:no-environment' });
+  for (const state of ['preparing', 'unknown'] as const)
+    assert.deepEqual(
+      preparationCessation({ ...work, inventory: listed([{ environment: 'env-w1', workId: 'w1' }], [{ repositoryId: 3, state }]) }),
+      { kind: 'decided', result: 'unconfirmed', basis: 'preparation:git-cache-not-reconciled' },
+      state,
+    );
+  assert.deepEqual(
+    preparationCessation({
+      ...work,
+      inventory: listed(
+        [{ environment: 'env-w2', workId: 'w2' }],
+        [
+          { repositoryId: 4, state: 'preparing' },
+          { repositoryId: 3, state: 'idle' },
+        ],
+      ),
+    }),
+    { kind: 'decided', result: 'confirmed', basis: 'preparation:no-environment' },
+    "another Work's environment or another repository's cache says nothing of this one",
+  );
+  assert.deepEqual(preparationCessation({ ...work, inventory: listed([{ environment: 'env-w1', workId: 'w1' }]) }), {
+    kind: 'observe',
+    environment: 'env-w1',
+  });
+});
+
+test("the host observation of an environment's current boot: never booted or a confirmed end ceased; an indeterminate one without a boot stays unconfirmed; a live boot is stopped", () => {
+  assert.deepEqual(observedCessation(null, ''), { kind: 'decided', result: 'unconfirmed', basis: 'observe-failed', boot: null });
+  assert.deepEqual(observedCessation({ condition: 'not-booted', cessationConfirmed: false, boot: 'b1' }, 'preparation:'), {
+    kind: 'decided',
+    result: 'confirmed',
+    basis: 'preparation:never-booted',
+    boot: null,
+  });
+  assert.deepEqual(observedCessation({ condition: 'stopped', cessationConfirmed: true, boot: 'b1' }, ''), {
+    kind: 'decided',
+    result: 'confirmed',
+    basis: 'current-boot-stopped',
+    boot: 'b1',
+  });
+  assert.deepEqual(observedCessation({ condition: 'stopped', cessationConfirmed: true }, ''), {
+    kind: 'decided',
+    result: 'confirmed',
+    basis: 'current-boot-stopped',
+    boot: null,
+  });
+  assert.deepEqual(observedCessation({ condition: 'indeterminate', cessationConfirmed: false, boot: null }, 'preparation:'), {
+    kind: 'decided',
+    result: 'unconfirmed',
+    basis: 'preparation:observed-indeterminate',
+    boot: null,
+  });
+  assert.deepEqual(observedCessation({ condition: 'active', cessationConfirmed: false, boot: 'b1' }, ''), { kind: 'stop', boot: 'b1' });
+});
+
+test('settling an interrupted Execution: unconfirmed cessation keeps it (the reservation is released only before the activation request); a proven non-start requeues unless its cause blocks; an uncertain start blocks', () => {
+  const started = { kind: 'confirmed', receiptId: 'r1', source: 'notification' } as const;
+  assert.deepEqual(interruptionSettlement({ cessation: 'unconfirmed', preActivation: true, start: started, heldCode: null }), {
+    decision: 'kept',
+    code: 'RECOVERY_CESSATION_UNCONFIRMED',
+    start: { kind: 'not-started', detail: 'cessation-unconfirmed' },
+    releaseReservation: true,
+  });
+  assert.deepEqual(interruptionSettlement({ cessation: 'unconfirmed', preActivation: false, start: started, heldCode: null }), {
+    decision: 'kept',
+    code: 'RECOVERY_CESSATION_UNCONFIRMED',
+    start: { kind: 'uncertain', detail: 'cessation-unconfirmed' },
+    releaseReservation: false,
+  });
+  const notStarted = { kind: 'not-started', basis: 'receipt-absent-after-cessation' } as const;
+  assert.deepEqual(interruptionSettlement({ cessation: 'confirmed', preActivation: false, start: notStarted, heldCode: null }), {
+    decision: 'requeued',
+    code: null,
+    start: { kind: 'not-started', detail: 'receipt-absent-after-cessation' },
+  });
+  assert.deepEqual(
+    interruptionSettlement({
+      cessation: 'confirmed',
+      preActivation: true,
+      start: { kind: 'not-started', basis: 'no-activation-request' },
+      heldCode: 'START_INSUFFICIENT_MEMORY_FOR_BOOT',
+    }),
+    { decision: 'requeued', code: 'START_INSUFFICIENT_MEMORY_FOR_BOOT', start: { kind: 'not-started', detail: 'no-activation-request' } },
+    'a lack of host capacity passes on its own',
+  );
+  assert.deepEqual(interruptionSettlement({ cessation: 'confirmed', preActivation: false, start: notStarted, heldCode: 'WORKER_AUTHORIZATION_FAILED' }), {
+    decision: 'blocked',
+    code: 'WORKER_AUTHORIZATION_FAILED',
+    start: { kind: 'not-started', detail: 'receipt-absent-after-cessation' },
+  });
+  assert.deepEqual(
+    interruptionSettlement({ cessation: 'confirmed', preActivation: false, start: { kind: 'uncertain', code: 'START_RECEIPT_INCOMPLETE' }, heldCode: null }),
+    { decision: 'blocked', code: 'START_RECEIPT_INCOMPLETE', start: { kind: 'uncertain', detail: 'START_RECEIPT_INCOMPLETE' } },
+  );
+  assert.deepEqual(
+    interruptionSettlement({
+      cessation: 'confirmed',
+      preActivation: false,
+      start: { kind: 'confirmed', receiptId: 'r2', source: 'receipt-discovered' },
+      heldCode: null,
+    }),
+    { decision: 'started', start: { kind: 'confirmed', detail: 'receipt-discovered:r2' } },
+  );
+});
+
+test("an interrupted Execution's end decides its settlement: a failure is one operational recovery, a stop an administrative continuation, anything else (a Question) settles", () => {
+  assert.equal(endDecision('failure'), 'operational-recovery');
+  assert.equal(endDecision('stopped'), 'administrative-continuation');
+  for (const outcome of ['question', 'completed', 'timeout'] as const) assert.equal(endDecision(outcome), 'settled', outcome);
+});
+
+test('a confirmed cessation lifts only the earlier unconfirmed-cessation block (its evidence stays in the recovery records)', () => {
+  const impediment = (code: string) => ({ code, scope: 'work' as const, since: 'now', nextStep: 'n' });
+  assert.deepEqual(withoutCessationBlock([impediment('RECOVERY_CESSATION_UNCONFIRMED'), impediment('QUESTION_PENDING')]), [impediment('QUESTION_PENDING')]);
 });

@@ -183,6 +183,89 @@ export function startDecision(input: {
   return { kind: 'uncertain', code: input.observation.code };
 }
 
+/**
+ * Cessation of a preparation in flight (phase `reserved`), never ASSUMED: its host subprocesses run outside any supervised group, so it needs
+ * the inventory's evidence that none can still run — no own environment yet, and the repository's Git cache not left in preparation (its git
+ * commands run under the cache's own lock). A listed own environment is observed by the host (`observe`).
+ */
+export function preparationCessation(input: {
+  inventory:
+    | 'empty'
+    | 'unknown'
+    | { environments: readonly { environment: string; workId: string | null }[]; cache: readonly { repositoryId: number | null; state: string }[] };
+  workId: string;
+  repositoryId: number | null;
+}): { kind: 'decided'; result: 'confirmed' | 'unconfirmed'; basis: string } | { kind: 'observe'; environment: string } {
+  const inventory = input.inventory;
+  if (inventory === 'unknown') return { kind: 'decided', result: 'unconfirmed', basis: 'preparation:runtime-inventory-unknown' };
+  if (inventory === 'empty') return { kind: 'decided', result: 'confirmed', basis: 'preparation:no-environment' };
+  const cache = inventory.cache.find(item => item.repositoryId === input.repositoryId);
+  if (cache && cache.state !== 'idle') return { kind: 'decided', result: 'unconfirmed', basis: 'preparation:git-cache-not-reconciled' };
+  const listed = inventory.environments.find(item => item.workId === input.workId);
+  return listed ? { kind: 'observe', environment: listed.environment } : { kind: 'decided', result: 'confirmed', basis: 'preparation:no-environment' };
+}
+
+/**
+ * Cessation from the host's observation of an environment's current boot (`prefix` names a preparation in flight): never booted or a confirmed
+ * end has ceased; an indeterminate observation without a boot (a preparation that never completed) stays unconfirmed; a live boot is stopped.
+ */
+export function observedCessation<B extends string>(
+  observed: { condition: string; cessationConfirmed: boolean; boot?: B | null } | null,
+  prefix: string,
+): { kind: 'decided'; result: 'confirmed' | 'unconfirmed'; basis: string; boot: B | null } | { kind: 'stop'; boot: B } {
+  if (!observed) return { kind: 'decided', result: 'unconfirmed', basis: 'observe-failed', boot: null };
+  if (observed.condition === 'not-booted') return { kind: 'decided', result: 'confirmed', basis: `${prefix}never-booted`, boot: null };
+  if (observed.cessationConfirmed)
+    return { kind: 'decided', result: 'confirmed', basis: `${prefix}current-boot-${observed.condition}`, boot: observed.boot ?? null };
+  if (!observed.boot) return { kind: 'decided', result: 'unconfirmed', basis: `${prefix}observed-${observed.condition}`, boot: null };
+  return { kind: 'stop', boot: observed.boot };
+}
+
+export type InterruptionSettlement =
+  | {
+      decision: 'kept';
+      code: 'RECOVERY_CESSATION_UNCONFIRMED';
+      start: { kind: 'not-started' | 'uncertain'; detail: 'cessation-unconfirmed' };
+      releaseReservation: boolean;
+    }
+  | { decision: 'requeued' | 'blocked'; code: string | null; start: { kind: 'not-started' | 'uncertain'; detail: string } }
+  | { decision: 'started'; start: { kind: 'confirmed'; detail: string } };
+/**
+ * How an interrupted Execution is settled once its cessation was observed (spec §5.3/§5.4). Unconfirmed cessation keeps the Slot (local
+ * uncertainty); before the activation request no worker can have started, so only then is the reservation released. With confirmed cessation
+ * a proven non-start requeues (same queue position) unless its held cause blocks; an uncertain start blocks for a decision; a confirmed start
+ * goes on to the end of the Execution (`endDecision`).
+ */
+export function interruptionSettlement(input: {
+  cessation: 'confirmed' | 'unconfirmed';
+  preActivation: boolean;
+  start: StartEvidence;
+  heldCode: string | null;
+}): InterruptionSettlement {
+  if (input.cessation !== 'confirmed')
+    return {
+      decision: 'kept',
+      code: 'RECOVERY_CESSATION_UNCONFIRMED',
+      start: { kind: input.preActivation ? 'not-started' : 'uncertain', detail: 'cessation-unconfirmed' },
+      releaseReservation: input.preActivation,
+    };
+  const start = input.start;
+  if (start.kind === 'uncertain') return { decision: 'blocked', code: start.code, start: { kind: 'uncertain', detail: start.code } };
+  if (start.kind === 'confirmed') return { decision: 'started', start: { kind: 'confirmed', detail: `${start.source}:${start.receiptId}` } };
+  const classified = classifyInterruption(input.heldCode);
+  return classified.kind === 'blocking'
+    ? { decision: 'blocked', code: classified.code, start: { kind: 'not-started', detail: start.basis } }
+    : { decision: 'requeued', code: input.heldCode, start: { kind: 'not-started', detail: start.basis } };
+}
+
+/** The settlement of a started interrupted Execution by its end: a failure is ONE operational recovery, a stop continues administratively. */
+export const endDecision = (outcome: 'completed' | 'failure' | 'question' | 'timeout' | 'stopped') =>
+  outcome === 'stopped' ? 'administrative-continuation' : outcome === 'failure' ? 'operational-recovery' : 'settled';
+
+/** A confirmed cessation lifts an earlier unconfirmed-cessation block (its evidence stays in the recovery records). */
+export const withoutCessationBlock = <T extends { code: string }>(impediments: readonly T[]): T[] =>
+  impediments.filter(item => item.code !== 'RECOVERY_CESSATION_UNCONFIRMED');
+
 /** Global dispatch gate after the boot inventory (spec §5.2): unknown resources or authority keep dispatch closed; local uncertainty does not. */
 export function dispatchGate(input: {
   executionComposed: boolean;

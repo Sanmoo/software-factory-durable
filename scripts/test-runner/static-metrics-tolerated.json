@@ -736,14 +736,8 @@
   },
   {
    "file": "src/control/durable/recovery.ts",
-   "function": "settleInterruptedReviews",
-   "complexity": 13,
-   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 13."
-  },
-  {
-   "file": "src/control/durable/recovery.ts",
    "function": "settleInterruption > arrow#1",
-   "complexity": 103,
+   "complexity": 102,
    "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 108."
   },
   {
