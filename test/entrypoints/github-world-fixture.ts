@@ -653,7 +653,7 @@ export function connected(pullNumber?: number, event: 'connected' | 'disconnecte
 }
 
 /** Runs `critical` (synchronous) while holding the world's flock, coordinated by events: the holder reports the lock, then holds it until its stdin closes. */
-async function underWorldLock(lock: string, critical: () => void): Promise<void> {
+export async function underWorldLock(lock: string, critical: () => void): Promise<void> {
   const holder = spawn('/usr/bin/flock', ['--exclusive', lock, '/bin/sh', '-c', 'echo locked; exec cat'], { stdio: ['pipe', 'pipe', 'ignore'] });
   const exited = new Promise<number | null>(resolve => holder.once('exit', code => resolve(code)));
   const acquired = await new Promise<boolean>(resolve => {
