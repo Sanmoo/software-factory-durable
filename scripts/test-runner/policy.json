@@ -1,6 +1,6 @@
 {
   "$comment": "Selection policy of the full Entry Point (scripts/test-runner/run ci = validation by change, full = integral validation). Read by scripts/test-runner/selection.ts. Changing this file widens validation by change to every check. A file that matches documentation is never shared configuration (a .md under scripts/ is documentation). Approved in ADOPTION-PLAN.md. A composition test (one that runs a src/entrypoints/* root as a process) is selected by the import closure of the roots it runs, found by scanning its source: see Composition test in docs/guides/testing-strategy.md.",
-  "version": 5,
+  "version": 7,
   "budgetSeconds": 900,
   "base": "main",
   "core": ["src/control/**", "src/workers/**"],
@@ -205,6 +205,27 @@
       "protectionBetweenRuns": "none: validation by change never judges test times, measured under the load of the day",
       "residualRisk": "a test file that crosses the ceiling or worsens is seen only by the next night, after the change that slowed it is integrated",
       "costSeconds": 1
+    },
+    {
+      "$comment": "Canonical change sentinel (scripts/test-runner/cost-sentinel.ts): for each canonical change, the planner of validation by change selects what it would run, and its wall clock is estimated from that night's static stage and first-pass times per test file, over the machine's lanes; over limitSeconds fails. Runs no test. Raising the limit or changing the list is a versioned decision: see Validation cost in docs/guides/testing-strategy.md.",
+      "id": "canonical-change-cost",
+      "gate": "Validation cost",
+      "tier": "full",
+      "appliesTo": ["src/**", "test/**"],
+      "scope": "whole",
+      "cadence": "periodic",
+      "cron": "30 3 * * *",
+      "protectionBetweenRuns": "none: validation by change reports its own estimate but never judges it against the limit",
+      "residualRisk": "a change that pushes a canonical change over the limit is seen only by the next night, after it is integrated",
+      "costSeconds": 1,
+      "limitSeconds": 180,
+      "canonicalChanges": [
+        { "name": "one line in a Control rule", "files": ["src/control/rules/admission.ts"] },
+        { "name": "one line in a Workers file", "files": ["src/workers/gates.ts"] },
+        { "name": "one line in the CLI entrypoint", "files": ["src/entrypoints/cli.ts"] },
+        { "name": "one line in a docs/ guide", "files": ["docs/guides/testing-strategy.md"] },
+        { "name": "one line in GLOSSARY.md", "files": ["GLOSSARY.md"] }
+      ]
     }
   ]
 }

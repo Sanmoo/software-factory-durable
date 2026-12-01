@@ -28,6 +28,9 @@ export interface Check {
    * family's outcome in the integral pass under this check.
    */
   familyRoots?: string[];
+  /** The canonical changes a periodic check estimates validation by change for each night, against `limitSeconds` (cost-sentinel.ts). */
+  canonicalChanges?: { name: string; files: string[] }[];
+  limitSeconds?: number;
 }
 /** The test level of a file: unit when test/levels.json declares it, integration otherwise. */
 export type Level = 'unit' | 'integration';
@@ -100,6 +103,8 @@ const checkKeys = new Set([
   'coveredBy',
   'level',
   'familyRoots',
+  'canonicalChanges',
+  'limitSeconds',
   '$comment',
 ]);
 
@@ -133,6 +138,18 @@ export function parsePolicy(value: unknown, text: string): Policy {
         at('a periodic check needs cron, protectionBetweenRuns and residualRisk');
       if ('familyRoots' in raw && (raw.cadence !== 'periodic' || !strings(raw.familyRoots) || !(raw.familyRoots as string[]).length))
         at('familyRoots belong to a periodic check and name its roots');
+      if ('canonicalChanges' in raw) {
+        if (raw.cadence !== 'periodic') at('canonicalChanges belong to a periodic check');
+        if (typeof raw.limitSeconds !== 'number' || raw.limitSeconds <= 0) at('canonicalChanges need a positive limitSeconds');
+        if (
+          !Array.isArray(raw.canonicalChanges) ||
+          !raw.canonicalChanges.length ||
+          !raw.canonicalChanges.every(
+            item => isRecord(item) && typeof item.name === 'string' && item.name && strings(item.files) && (item.files as string[]).length,
+          )
+        )
+          at('every canonical change needs a name and the files it changes');
+      }
       if ('level' in raw && raw.level !== 'unit' && raw.level !== 'integration') at('level must be unit or integration');
       if ('gateByRule' in raw && (!isRecord(raw.gateByRule) || !Object.values(raw.gateByRule).every(item => typeof item === 'string')))
         at('gateByRule maps rule prefixes to gates');
