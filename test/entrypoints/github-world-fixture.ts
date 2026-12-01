@@ -254,14 +254,15 @@ export async function githubWorld(
   // with an update that holds it across the event loop).
   const worldLock = join(root, 'world.lock');
   const standIn = join(root, 'gh-world-stand-in');
-  // A shell wrapper, not a Node one: one Node start per gh request instead of two (the suite issues thousands). The stand-in
-  // refuses unknown variables, so the shell's own PWD, OLDPWD and SHLVL are dropped.
+  // One process per gh request (the suite issues thousands): the shell execs flock, which with --no-fork execs the stand-in, and the
+  // lock stays held by the inherited descriptor until the stand-in exits. The stand-in refuses unknown variables, so the shell's own
+  // PWD, OLDPWD and SHLVL are dropped.
   const node = JSON.stringify(process.execPath);
   await writeFile(
     executable,
     `#!/bin/sh
 if [ "$NATIVE_FIXTURE" = 1 ]; then exec /usr/bin/env -u PWD -u OLDPWD -u SHLVL ${node} ${JSON.stringify(standIn)} "$@"; fi
-exec /usr/bin/env -u PWD -u OLDPWD -u SHLVL /usr/bin/flock --exclusive ${JSON.stringify(worldLock)} ${node} ${JSON.stringify(standIn)} "$@"
+exec /usr/bin/env -u PWD -u OLDPWD -u SHLVL /usr/bin/flock --exclusive --no-fork ${JSON.stringify(worldLock)} ${node} ${JSON.stringify(standIn)} "$@"
 `,
     { mode: 0o700 },
   );

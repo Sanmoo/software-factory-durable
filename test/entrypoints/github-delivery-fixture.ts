@@ -77,13 +77,9 @@ export async function deliveryWorld(t: { after(fn: () => Promise<void> | void): 
   const standIn = join(root, 'gh-delivery-stand-in');
   await writeFile(
     executable,
-    `#!${process.execPath}
-import { spawnSync } from 'node:child_process';
-const args = process.argv.slice(2);
-const run = process.env.NATIVE_FIXTURE === '1' ? [process.execPath, ${JSON.stringify(standIn)}, ...args]
-  : ['/usr/bin/flock', '--exclusive', ${JSON.stringify(worldLock)}, process.execPath, ${JSON.stringify(standIn)}, ...args];
-const result = spawnSync(run[0], run.slice(1), { stdio: 'inherit' });
-process.exit(result.status ?? 1);
+    `#!/bin/sh
+if [ "$NATIVE_FIXTURE" = 1 ]; then exec ${JSON.stringify(process.execPath)} ${JSON.stringify(standIn)} "$@"; fi
+exec /usr/bin/flock --exclusive --no-fork ${JSON.stringify(worldLock)} ${JSON.stringify(process.execPath)} ${JSON.stringify(standIn)} "$@"
 `,
     { mode: 0o700 },
   );
