@@ -16,6 +16,7 @@
     "test/control/dependency-rules.test.ts",
     "test/control/divergence-rules.test.ts",
     "test/control/feedback-rules.test.ts",
+    "test/control/inspection-rules.test.ts",
     "test/control/forget-rules.test.ts",
     "test/control/loss-rules.test.ts",
     "test/control/override41-rules.test.ts",
