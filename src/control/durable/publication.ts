@@ -12,6 +12,7 @@ import {
   publicationStep,
   publishableContent,
   liveBasisRecoverable,
+  liveBlockUnread,
   reevaluationEligibility,
   reevaluationGuidance,
   undecidedRead,
@@ -353,6 +354,13 @@ const own = (pull: NonNullable<Extract<DiscoveryDecision, { outcome: 'linked' }>
   bodySha256: pull.body === null ? null : createHash('sha256').update(pull.body).digest('hex'),
 });
 
+/** An incomplete read repeated identically. #124: the own branch seen where it was unknown is new evidence (`verifiedHeadOnOrigin`). */
+const sameIncomplete = (previous: PublicationDiscovery | undefined, decision: DiscoveryDecision, branch: PublicationDiscovery['branch']) =>
+  decision.outcome === 'incomplete' &&
+  previous?.outcome === 'incomplete' &&
+  JSON.stringify(previous.reasons) === JSON.stringify(decision.reasons) &&
+  JSON.stringify(previous.branch) === JSON.stringify(branch);
+
 /**
  * Records one discovery decision. Applies only when the Work is still awaiting discovery for the SAME basis and the observed Execution is
  * still its current one (no activity started meanwhile). `linked`: the own PR is associated (opening never ends the Ticket/Work);
@@ -393,9 +401,10 @@ export async function recordDiscovery(
       }
       // Ticket 61: a blocked publication is discovered again only for the operator's pending re-evaluation.
       const reevaluation = publication?.state === 'blocked' && publication.reevaluation?.state === 'pending' ? publication.reevaluation : null;
+      const reread = !!publication && liveBlockUnread(publication);
       if (
         !publication ||
-        (publication.state !== 'awaiting-discovery' && publication.state !== 'base-changed' && !reevaluation) ||
+        (publication.state !== 'awaiting-discovery' && publication.state !== 'base-changed' && !reevaluation && !reread) ||
         publication.basisExecutionId !== input.basisExecutionId ||
         (work.execution?.executionId ?? null) !== input.executionId ||
         (!input.live && publicationStep(work).kind !== 'discover')
@@ -404,8 +413,7 @@ export async function recordDiscovery(
       const { decision } = input;
       const at = new Date().toISOString();
       const previous = publication.discoveries.at(-1);
-      const repeated =
-        decision.outcome === 'incomplete' && previous?.outcome === 'incomplete' && JSON.stringify(previous.reasons) === JSON.stringify(decision.reasons);
+      const repeated = sameIncomplete(previous, decision, input.branch);
       // Bounded: the latest 20 observations (an incomplete read repeated identically is counted once).
       if (!repeated)
         publication.discoveries = [
@@ -421,6 +429,11 @@ export async function recordDiscovery(
           },
         ].slice(-20);
       publication.updatedAt = at;
+      // #124: the re-read of a live-basis block decides only whether the verified commit is on the own branch; the next discovery decides the rest.
+      if (reread) {
+        liftLiveBlock(work, at, 'discovery');
+        return copy(publication);
+      }
       if (reevaluation) {
         // An incomplete read decides nothing: the block and its reasons stay, the re-evaluation stays pending (read again on a later cycle).
         if (decision.outcome === 'incomplete' || decision.outcome === 'held') {

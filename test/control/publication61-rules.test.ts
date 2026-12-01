@@ -364,13 +364,21 @@ test('A6: a live basis whose verified commit Control knows to be on the own bran
     }),
     { kind: 'discover', trigger: 'verified', attempted: false },
   );
+  // #124: the read in the boot never saw the own branch (rate limited): it is read again after cessation. A read that saw the branch
+  // elsewhere settles it, and so does a reason no read decides.
+  const step124 = (publication: PublicationView) => publicationStep({ result: 'open', execution: execution(), publication });
+  const unread = { discoveries: [discovery({ state: 'unknown', code: 'GITHUB_RATE_LIMITED' })] };
+  assert.deepEqual(step124(live(unread)), { kind: 'discover', trigger: 'verified', attempted: false });
+  assert.deepEqual(step124(live()), { kind: 'none' }, 'the branch was read: the commit is not there');
+  assert.deepEqual(step124(live({ ...unread, reasons: [unpublishedBeforeStop, 'PROMPT_TOO_LARGE'] })), { kind: 'none' });
+  assert.deepEqual(step124(live({ ...unread, ...attempted(a) })), { kind: 'none' });
   // The block that remains says what is known: an incomplete read never proves that the commit is gone.
   const step = unpublishedBeforeStopStep(a.head, ['REFS_UNKNOWN:GITHUB_QUERY_FAILED']);
   assert.equal(
     step,
     `The verified commit ${a.head} was not published before its boot ended (REFS_UNKNOWN:GITHUB_QUERY_FAILED) and Control has not confirmed it on the Work branch on origin; ` +
-      'the sandbox keeps no disk, so the commit survives only if it was pushed there. If a preservation gate confirms it, the block lifts by itself and the ordinary discovery ' +
-      'publishes it; otherwise the operator decides explicitly (a new Execution reproduces the work from the Ticket).',
+      'the sandbox keeps no disk, so the commit survives only if it was pushed there. If a preservation gate or a later read of origin confirms it, the block lifts by itself ' +
+      'and the ordinary discovery publishes it; otherwise the operator decides explicitly (a new Execution reproduces the work from the Ticket).',
   );
 });
 
