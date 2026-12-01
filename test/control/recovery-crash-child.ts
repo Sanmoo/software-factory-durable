@@ -35,8 +35,8 @@ void control.run(new AbortController().signal);
 const reached = async () => {
   const works = ((await control.inspect({ kind: 'list' })) as ListView).works;
   const log = readHost(dir).log;
-  // Ticket 28 cuts: Standards' complete opinion is in Records (notification lost) while both reviewers run; or Spec's retry is recorded and
-  // waiting (ticket 57: the retry intent, with no recoveries reservation).
+  // Partial review recovery cuts: Standards' complete opinion is in Records (notification lost) while both reviewers run; or Spec's retry is
+  // recorded and waiting (the retry intent, with no reservation on the Work recoveries).
   if (mode === 'review28-lost') {
     const round = works[0]?.execution?.review?.rounds[0];
     return round?.reviewers.spec.state === 'started' && round.reviewers.standards.state === 'started' && log.some(item => item.kind === 'opinion-recorded');

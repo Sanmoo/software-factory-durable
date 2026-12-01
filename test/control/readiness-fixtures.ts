@@ -79,7 +79,7 @@ export const branch = 'factory/3-abcdef12';
 const at = '2026-11-15T10:00:00.000Z';
 const complete = <T>(value: T) => ({ state: 'complete' as const, value });
 
-/** A completed implementation Execution whose ticket 13 verification is `verified` for the committed final capture at `head`. */
+/** A completed implementation Execution whose final verification is `verified` for the committed final capture at `head`. */
 export function basisExecution(executionId = 'seeded-execution', verifiedHead = head): ExecutionView {
   const capture = summary(1, verifiedHead, branch, true);
   const verification: VerificationView = {
@@ -153,14 +153,14 @@ export function basisExecution(executionId = 'seeded-execution', verifiedHead = 
   };
 }
 
-/** Ticket 14's published record of that basis: own draft PR #7 linked at the verified head, conformant description. */
+/** The publication record of that basis: own draft PR #7 linked at the verified head, conformant description. */
 export function readyPublication(workId: string, overrides: { headSha?: string } = {}): PublicationView {
   const seeded = publication(workId, { headSha: overrides.headSha ?? head });
   const capture = summary(1, overrides.headSha ?? head, branch, true);
   return { ...seeded, verified: { ...seeded.verified!, contentSha256: capture.content!.sha256 }, description: { conformant: true, reasons: [] } };
 }
 
-/** A complete ticket 15 observation of PR #7: no classic requirement, a ruleset `pull_request` rule (human review stage) and optional extras. */
+/** A complete readiness observation of PR #7: no classic requirement, a ruleset `pull_request` rule (human review stage) and optional extras. */
 export function observedPull(
   extra: {
     headSha?: string;

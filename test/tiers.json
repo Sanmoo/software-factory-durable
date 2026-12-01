@@ -123,7 +123,7 @@
     },
     "test/control/credential-lifecycle.test.ts": {
       "slow": true,
-      "reason": "Real SIGKILL of a controller child holding a grant (AC6, review 4) and grants that live about a second (testing.md: real crashes stay out of fast)."
+      "reason": "Real SIGKILL of a controller child holding a grant (the lost grant, and a crash during its revocation request) and grants that live about a second (testing.md: real crashes stay out of fast)."
     },
     "test/control/timeout-flow.test.ts": {
       "slow": true,

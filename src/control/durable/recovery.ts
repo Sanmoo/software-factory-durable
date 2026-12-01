@@ -245,7 +245,7 @@ export async function settleInterruption(
       cessation: input.cessation.result,
       observation: startObservationOf(observed, matching),
     });
-    // Ticket 27: a preserved ask_user request (or a found record) proves a worker ran: never "not started" by the missing receipt alone.
+    // A preserved ask_user request (or a found record) proves a worker ran: never "not started" by the missing receipt alone.
     const askedEvidence = input.question?.kind === 'question' || (input.question?.kind === 'uncertain' && questionRecordFound(input.question.code));
     if (start.kind === 'not-started' && askedEvidence) start = { kind: 'uncertain', code: 'QUESTION_WITHOUT_START_RECEIPT' };
     const settlement = interruptionSettlement({ cessation: input.cessation.result, preActivation, start, heldCode: execution.held?.code ?? null });

@@ -54,14 +54,14 @@ const text = z
   .max(256)
   .refine(
     value =>
-      // Jira ticket 01: Atlassian API tokens (ATATT…) join the refused shapes.
+      // Atlassian API tokens (ATATT…) join the refused shapes, since Jira sources exist.
       !/(?:gh[pousr]_|github_pat_|sk-[a-zA-Z0-9]|ATATT[a-zA-Z0-9]|-----BEGIN.*PRIVATE KEY)/.test(value),
     'Secret values are forbidden',
   );
 const positive = z.number().int().positive().safe();
 const login = text.regex(/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/);
 const credentialFile = text.regex(/^credentials\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/);
-// #48: `thinkingLevel` is the role's reasoning level; absent, the role runs at the release default (the maximum). There is no `off`.
+// `thinkingLevel` is the role's reasoning level; absent, the role runs at the release default (the maximum). There is no `off`.
 const model = z.strictObject({
   provider: text,
   model: text,
@@ -89,7 +89,7 @@ const repository = z.strictObject({
   correctionLimit: z.number().int().nonnegative().safe().default(3),
   recoveryLimit: z.number().int().nonnegative().safe().default(3),
   timeoutSeconds: positive.optional(),
-  // Ticket 48: per-repository adjustment of the Builder budget of one Execution (release values 150 requests, 300 tool calls, 60 minutes per
+  // Per-repository adjustment of the Builder budget of one Execution (release values 150 requests, 300 tool calls, 60 minutes per
   // model request). Each value from 1 up to 2x the release value; above it the whole configuration is refused (BUILDER_BUDGET_ABOVE_MAXIMUM).
   builderBudget: z
     .strictObject({
@@ -114,7 +114,7 @@ const repository = z.strictObject({
     })
     .optional(),
 });
-// Readable ONLY for native dependency reads (spec §4.2): never a Ticket origin, never executable, no base/label/limits.
+// Readable ONLY for native dependency reads (a blocker in another repository): never a Ticket origin, never executable, no base/label/limits.
 const dependencyRepository = z.strictObject({
   repository: text.regex(/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/),
   installationId: positive,
@@ -174,7 +174,7 @@ const jiraSource = z.strictObject({
     .array(z.strictObject({ componentId: numericId, repository: repository.shape.repository }))
     .min(1)
     .refine(values => new Set(values.map(value => value.componentId)).size === values.length, 'Each componentId routes once'),
-  // Spec §3.2: the operator's indication for a custom or ambiguous link type, by link type ID (`inward`: the inwardIssue neighbour blocks
+  // The operator's indication for a custom or ambiguous link type, by link type ID (`inward`: the inwardIssue neighbour blocks
   // the Card; `outward`: the outwardIssue neighbour does; `none`: never blocking). It never overrides the unambiguous Blocks type.
   linkTypes: z
     .array(z.strictObject({ id: numericId, blocks: z.enum(['inward', 'outward', 'none']) }))

@@ -14,8 +14,8 @@ import { recipeWork, verdict } from '../entrypoints/review28-qualification.js';
 import { until } from '../runner/budget.js';
 
 // Flow level (S): real Control + Pi Durable + temporary SQLite. Doubled: GitHub, clocks, Sandbox lifecycle/identity, Workers (a scripted
-// suspended Builder, scripted reviewers per attempt, a scripted Records opinion facet) and credentials. Ticket 28: partial review recovery
-// inside the Execution. Not evidence of a real VM, worker, model, reviewer, Records discovery or crash.
+// suspended Builder, scripted reviewers per attempt, a scripted Records opinion facet) and credentials. Partial review recovery inside
+// the Execution: a failed or lost reviewer is re-obtained alone, the valid opinion is kept. Not evidence of a real VM, worker, model, reviewer, Records discovery or crash.
 const summary = (round: number, content: string): ProposalHandoff => ({
   version: 1,
   round,
@@ -79,7 +79,7 @@ function opinionOf(invocation: Invocation, findings: string[], conclusion?: Revi
 
 function doubles(script: {
   captures: HandoffEvent[];
-  /** Ticket 51: the captures of the n-th Builder activation (1-based) when a later Execution hands off again; default `captures`. */
+  /** The captures of the n-th Builder activation (1-based) when a later Execution hands off again; default `captures`. */
   capturesOf?: (activation: number) => HandoffEvent[];
   behaviour: (role: Role, round: number, attempt: number) => Behaviour;
   /** The Host identity of round N at its k-th observation (default: the capture's content). */ identity?: (round: number, call: number) => string | null;
@@ -113,7 +113,7 @@ function doubles(script: {
     invocation: { executionId: invocation.context.executionId, invocationId: invocation.context.invocationId },
   });
   let delivered: ((directive: BuilderDirective) => void) | undefined;
-  // Ticket 51: calendar of the persisted recovery waits, jumped by the test (never slept).
+  // Calendar of the persisted recovery waits, jumped by the test (never slept).
   let calendarOffsetMs = 0;
   const prepared = new Set<string>();
   const ports: ExecutionPorts = {
@@ -154,7 +154,7 @@ function doubles(script: {
     },
     sandbox: {
       async prepare(input) {
-        // Ticket 51: a later Execution of the same Work reuses its preserved environment (required by a recovery's continuation context).
+        // A later Execution of the same Work reuses its preserved environment (required by a recovery's continuation context).
         const reused = prepared.has(input.workId);
         prepared.add(input.workId);
         return {
@@ -203,7 +203,7 @@ function doubles(script: {
         };
       },
       async revoke() {
-        return { kind: 'not-attempted', nextStep: 'ticket 20' };
+        return { kind: 'not-attempted', nextStep: 'revoke the credentials' };
       },
     },
     workers: {
@@ -266,7 +266,7 @@ function doubles(script: {
         const completed = Promise.resolve().then(() => {
           kinds.push(`end-${role}-r${round}a${attempt}`);
           if (behaviour === 'fail') return { status: 'failure' as const, code: 'WORKER_INTERRUPTED' };
-          // Ticket 57: the reviewer's own request budget closed its session (pilot 2, #126 Spec): a recorded cancellation with its cause.
+          // The reviewer's own request budget closed its session (as a Spec reviewer did in a pilot): a recorded cancellation with its cause.
           if (behaviour === 'budget')
             return {
               status: 'success' as const,
@@ -351,7 +351,7 @@ async function harness(
     5,
   );
   const shown = await control.inspect({ kind: 'show', work_id: current.work_id });
-  /** Ticket 51: waits for a later state, advancing the polling clock while the owner sleeps (bounded by the runner budget). */
+  /** Waits for a later state, advancing the polling clock while the owner sleeps (bounded by the runner budget). */
   let lastSeen: WorkView | undefined;
   const settle = (stage: string, probe: (value: WorkView) => boolean) =>
     until(
@@ -381,7 +381,7 @@ async function harness(
 }
 const activations = (kinds: string[]) => kinds.filter(kind => kind.startsWith('activate-'));
 
-test('AC3/AC4/AC5: a failed Spec reviewer is re-obtained alone in the same round; the valid Standards opinion is kept; the 5 s wait, no recovery unit', async t => {
+test('a failed Spec reviewer is re-obtained alone in the same round; the valid Standards opinion is kept; the 5 s wait, no recovery unit', async t => {
   const h = await harness(t, {
     captures: [capture(1, '1', true)],
     behaviour: (role, _round, attempt) => (role === 'spec' && attempt === 1 ? 'fail' : 'clean'),
@@ -409,7 +409,7 @@ test('AC3/AC4/AC5: a failed Spec reviewer is re-obtained alone in the same round
   );
   assert.deepEqual(h.execution.sleeps, [5000], 'the persisted wait of the first retry of this role in this round');
   const budget = h.shown!.budget!.recoveries;
-  assert.deepEqual([budget.consumed, budget.reserved, budget.limit], [0, null, 3], 'ticket 57: a reviewer retry never charges the Work recoveries');
+  assert.deepEqual([budget.consumed, budget.reserved, budget.limit], [0, null, 3], 'a reviewer retry never charges the Work recoveries');
   assert.ok(
     h.shown!.history.some(
       item => item.event === 'reviewer-retried' && 'detail' in item && item.detail === 'r1:spec:a2:after:WORKER_INTERRUPTED:wait:5s:retry:1/2',
@@ -431,7 +431,7 @@ test('AC3/AC4/AC5: a failed Spec reviewer is re-obtained alone in the same round
   );
 });
 
-test('AC1/AC2: a complete opinion whose notification was lost is located in Records and incorporated once, without rerunning; an unreadable record is a failure, then re-obtained', async t => {
+test('a complete opinion whose notification was lost is located in Records and incorporated once, without rerunning; an unreadable record is a failure, then re-obtained', async t => {
   const h = await harness(t, { captures: [capture(1, '1', true)], behaviour: role => (role === 'standards' ? 'lost' : 'clean') });
   const round = h.work.execution!.review!.rounds[0]!;
   assert.deepEqual(
@@ -460,7 +460,7 @@ test('AC1/AC2: a complete opinion whose notification was lost is located in Reco
   assert.deepEqual([first.reviewers.standards.attempt, first.reviewers.standards.opinion?.conclusion, first.conclusion], [2, 'clean', 'clean']);
 });
 
-test('AC3: a changed proposal is never retried on the old input; the round is invalidated and the next capture gets new opinions of BOTH reviewers', async t => {
+test('a changed proposal is never retried on the old input; the round is invalidated and the next capture gets new opinions of BOTH reviewers', async t => {
   const h = await harness(t, {
     captures: [capture(1, '1'), capture(2, '2', true)],
     behaviour: (role, round) => (role === 'spec' && round === 1 ? 'fail' : 'clean'),
@@ -485,7 +485,7 @@ test('AC3: a changed proposal is never retried on the old input; the round is in
   assert.match(h.execution.directives[0]!.prompt, /"code": "WORKER_INTERRUPTED"/, 'the real failure reaches the Builder, never zero findings');
 });
 
-test("AC4 / ticket 57: retries draw on the round's own limit, never on the Work recoveries; non-transient failures stay explicit failures", async t => {
+test("retries draw on the round's own limit, never on the Work recoveries; non-transient failures stay explicit failures", async t => {
   // One recovery unit only: two Spec retries in the round still run, and the Work keeps its unit for a Builder interruption.
   const h = await harness(
     t,
@@ -523,7 +523,7 @@ test("AC4 / ticket 57: retries draw on the round's own limit, never on the Work 
   assert.equal(config.shown!.budget!.recoveries.consumed, 0);
 });
 
-test('AC4: the persisted waits follow the retries of the role in the round (5 then 15 s); a second failure of the same role is retried again within the limit', async t => {
+test('the persisted waits follow the retries of the role in the round (5 then 15 s); a second failure of the same role is retried again within the limit', async t => {
   const h = await harness(t, { captures: [capture(1, '1', true)], behaviour: (role, _round, attempt) => (role === 'spec' && attempt < 3 ? 'fail' : 'clean') });
   const spec = h.work.execution!.review!.rounds[0]!.reviewers.spec;
   assert.deepEqual(h.execution.sleeps, [5000, 15000]);
@@ -532,8 +532,8 @@ test('AC4: the persisted waits follow the retries of the role in the round (5 th
   assert.equal(h.work.execution!.review!.rounds[0]!.conclusion, 'clean');
 });
 
-test('ticket 57 (pilot 2, #126): Spec reviewers closed by their own budget are retried in each round without touching the Work recoveries', async t => {
-  // Round 1: a1 and a2 budget-closed, a3 concludes; round 2: a1 budget-closed, a2 concludes (the pilot spent 3/3 recoveries on these).
+test('Spec reviewers closed by their own budget are retried in each round without touching the Work recoveries', async t => {
+  // Round 1: a1 and a2 budget-closed, a3 concludes; round 2: a1 budget-closed, a2 concludes (a pilot once spent 3/3 Work recoveries on these).
   const h = await harness(
     t,
     {
@@ -584,7 +584,7 @@ test('review HIGH 1: an Execution interrupted during the persisted wait records 
   assert.deepEqual(activations(h.execution.kinds), ['activate-builder', 'activate-standards-r1a1', 'activate-spec-r1a1'], 'never launched');
 });
 
-test('review MED 3 / ticket 57: both reviewers failing at once are BOTH re-obtained, each with its own first-retry wait (5 s), never dropped', async t => {
+test('both reviewers failing at once are BOTH re-obtained, each with its own first-retry wait (5 s), never dropped', async t => {
   const h = await harness(t, { captures: [capture(1, '1', true)], behaviour: (_role, _round, attempt) => (attempt === 1 ? 'fail' : 'clean') });
   const round = h.work.execution!.review!.rounds[0]!;
   assert.deepEqual(
@@ -608,7 +608,7 @@ test('review LOW: the proposal is re-observed right before the launch; a change 
   assert.deepEqual(activations(h.execution.kinds), ['activate-builder', 'activate-standards-r1a1', 'activate-spec-r1a1']);
 });
 
-test("review MED 6: a failure inside one role's recovery never abandons the sibling: all roles settle, the retry is recorded not launched and the Execution is held", async t => {
+test("a failure inside one role's recovery never abandons the sibling: all roles settle, the retry is recorded not launched and the Execution is held", async t => {
   const h = await harness(t, {
     captures: [capture(1, '1', true)],
     behaviour: (role, _round, attempt) => (role === 'spec' && attempt === 1 ? 'fail' : 'clean'),
@@ -624,7 +624,7 @@ test("review MED 6: a failure inside one role's recovery never abandons the sibl
   assert.equal(h.execution.directives.length, 0, 'nothing is delivered to the suspended Builder');
 });
 
-/** Ticket 51: the Execution stopped by REVIEWER_RETRY_LIMIT, once its own boot was stopped and the Execution settled (Slot released). */
+/** The Execution stopped by REVIEWER_RETRY_LIMIT, once its own boot was stopped and the Execution settled (Slot released). */
 const retryLimited = (h: Awaited<ReturnType<typeof harness>>) =>
   h.settle('REVIEWER_RETRY_LIMIT settled', value => value.execution?.state === 'ended' && value.execution.slot.held === false);
 
@@ -641,7 +641,7 @@ test('operator decision 2026-11-15: after 2 failed retries of the same role in t
   ]);
   assert.deepEqual([round.reviewers.spec.attempt, round.reviewers.spec.notRetried?.code, work.budget!.recoveries.consumed], [3, 'REVIEWER_RETRY_LIMIT', 0]);
   assert.equal(h.execution.directives.length, 0, 'nothing is delivered: the unverified round never reaches the Builder as results');
-  // Ticket 51: it never stays held. The own boot (the suspended Builder) is stopped and the Execution settled at once: Slot released, nothing
+  // It never stays held. The own boot (the suspended Builder) is stopped and the Execution settled at once: Slot released, nothing
   // retried automatically, and the Work blocked for the operator's decision, which the impediment names.
   assert.deepEqual(
     [work.execution!.held?.code, work.execution!.end?.outcome, work.execution!.end?.code, work.execution!.end?.cessation],
@@ -661,7 +661,7 @@ test('operator decision 2026-11-15: after 2 failed retries of the same role in t
   );
 });
 
-test('ticket 51: the operator decides a NEW REVIEW ROUND: one audited, deduplicated decision; the Work comes back through ONE operational recovery that reviews again', async t => {
+test('the operator decides a NEW REVIEW ROUND: one audited, deduplicated decision; the Work comes back through ONE operational recovery that reviews again', async t => {
   const h = await harness(
     t,
     {
@@ -701,7 +701,7 @@ test('ticket 51: the operator decides a NEW REVIEW ROUND: one audited, deduplica
     [after.impediments.some(item => item.code === 'RECOVERY_BLOCKED'), after.pendingRecovery!.reason, after.pendingRecovery!.waitSeconds],
     [false, 'operator-new-review-round', 5],
   );
-  // The persisted wait (5 s: the reviewer retries consumed no recovery, ticket 57) runs on the calendar; then the recovery Execution hands off and is reviewed again.
+  // The persisted wait (5 s: the reviewer retries consumed no recovery) runs on the calendar; then the recovery Execution hands off and is reviewed again.
   h.execution.jumpCalendar(60000);
   after = await h.settle(
     'recovery reviewed and completed',
@@ -717,7 +717,7 @@ test('ticket 51: the operator decides a NEW REVIEW ROUND: one audited, deduplica
   assert.match(h.execution.directives.at(-1)!.prompt, /Round conclusion: clean/);
 });
 
-test('ticket 51: the operator CANCELS instead: the decision is recorded and the cancellation ceases at once (nothing held, no Slot, no restart)', async t => {
+test('the operator CANCELS instead: the decision is recorded and the cancellation ceases at once (nothing held, no Slot, no restart)', async t => {
   const h = await harness(t, { captures: [capture(1, '1', true)], behaviour: role => (role === 'spec' ? 'fail' : 'clean') }, { recoveryLimit: 10 });
   const work = await retryLimited(h);
   const receipt = await h.control.accept({ request_id: 'r51-cancel', operation: 'cancel', work_id: work.work_id, origin: 'local-cli' });
@@ -736,7 +736,7 @@ test('ticket 51: the operator CANCELS instead: the decision is recorded and the 
   assert.equal(activations(h.execution.kinds).filter(kind => kind === 'activate-builder').length, 1, 'nothing runs again');
 });
 
-test('q28 recipe world: issue #3 (labeled, with the ticket 14 draft PR attached) is held FOREIGN_PULL_REQUEST — no Work, no Slot — and only #6 runs; the oracle reads #6', async t => {
+test('the qualification recipe world: issue #3 (labeled, with a foreign draft PR attached) is held FOREIGN_PULL_REQUEST — no Work, no Slot — and only #6 runs; the recipe verdict reads #6', async t => {
   const remote: Remote = { issues: [remoteIssue(3), remoteIssue(6)], pulls: { 3: [foreignPull(5, { state: 'open' })] } };
   const h = await harness(
     t,
