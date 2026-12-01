@@ -13,8 +13,6 @@ import { remainingMs } from '../runner/budget.js';
 // canonical root. The extracted release's own private Node runs setup/doctor/run. No VM, network, GitHub, model or credential.
 export const manifestSha256 = '9bf9e4c0a3af47bc92a350509f4ddfe7de3d319b5b63ca42a2939ad73b6ef80f';
 export const id = 'r32-test';
-/** #62: the id of the run's release built WITHOUT guest assets (a Lambda-only installation). */
-export const assetlessId = 'r62-test';
 export const sha = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 export type Check = { id: string; status: string; message: string };
 export const check = (checks: Check[], name: string) => checks.find(item => item.id === name);
@@ -23,7 +21,6 @@ type Built = { assets: string; output: string; report: Awaited<ReturnType<typeof
 
 async function build(directory: string, release: string): Promise<Built> {
   const output = join(directory, 'build');
-  if (release === assetlessId) return { assets: '', output, report: await buildRelease({ release, output }) };
   const assets = join(directory, 'synthetic-assets');
   await mkdir(assets);
   await writeFile(join(assets, 'manifest.json'), await readFile('test/sandbox/asset-manifest.fixture.json'));
