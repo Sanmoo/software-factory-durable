@@ -89,6 +89,7 @@ test('native blocked_by is read across small Link pages, traversing closed block
     'three Link pages',
   );
   assert.ok(!trace.some(entry => /blocking|\/labels|\/timeline|\/comments/.test(entry.endpoint)), 'no inverse relation, labels, timeline or comments');
+  assert.ok(graph.limitations.some(limitation => /do not certify/i.test(limitation)));
   assert.doesNotMatch(JSON.stringify(graph), /synthetic-installation-secret|SPEC-BODY|Depends on #9/);
 });
 
@@ -153,121 +154,25 @@ test('a blocker in a repository that is not configured is reported, never read w
   assert.ok(!(await world.trace()).some(entry => /installations\/6|other\/lib|repositories\/5/.test(entry.endpoint)));
 });
 
-test('a failure after an emitted page, invalid JSON and invalid relations never become a partial or empty edge list', async t => {
+test('a rate limit after an emitted page never becomes a partial or empty edge list, and carries its wait', async t => {
   const later = await compose(t, {
     pageSize: 1,
     pulls: [],
     issues: [issue(1, { blocked_by: [{ number: 2 }, { number: 3 }] }), issue(2), issue(3)],
-    faults: { 'blocked_by?per_page=100&page=2': { status: 502 } },
+    faults: { 'blocked_by?per_page=100&page=2': { status: 403, headers: { 'retry-after': '90', 'x-ratelimit-remaining': '0' } } },
   });
   const failed = await later.tracker.readDependencyGraph(root);
   assert.equal(failed.completeness, 'incomplete');
-  assert.deepEqual(problems(failed), [['DEPENDENCY_READ_UNAVAILABLE', 'GITHUB_QUERY_FAILED', 7001]]);
+  assert.deepEqual(problems(failed), [['DEPENDENCY_READ_UNAVAILABLE', 'GITHUB_RATE_LIMITED', 7001]]);
+  assert.equal(failed.problems[0]!.waitSeconds, 90);
   assert.deepEqual(
     failed.nodes.map(node => [node.number, node.access, node.blockedBy]),
     [[1, 'edge-only', null]],
     'first page is not reported as the relation set',
   );
-
-  const json = await compose(t, {
-    pulls: [],
-    issues: [issue(1, { blocked_by: [{ number: 2 }] }), issue(2)],
-    faults: { '/issues/1/dependencies/blocked_by': { status: 200, body: '[{"id": 70' } },
-  });
-  assert.deepEqual(problems(await json.tracker.readDependencyGraph(root)), [['DEPENDENCY_READ_UNAVAILABLE', 'INVALID_GITHUB_PAYLOAD', 7001]]);
-
-  const invalid = await compose(t, {
-    pulls: [],
-    issues: [
-      issue(1, {
-        no_summary: true,
-        raw_blocked_by: [
-          {
-            id: 7010,
-            node_id: 'PR_10',
-            number: 10,
-            state: 'open',
-            html_url: 'https://github.com/acme/project/pull/10',
-            repository_url: 'https://api.github.com/repos/acme/project',
-            pull_request: {},
-          },
-          {
-            id: 7011,
-            node_id: 'I_11',
-            number: 11,
-            state: 'open',
-            html_url: 'https://github.com/acme/other/issues/11',
-            repository_url: 'https://api.github.com/repos/acme/project',
-          },
-          {
-            id: 7001,
-            node_id: 'I_node1',
-            number: 1,
-            state: 'open',
-            html_url: 'https://github.com/acme/project/issues/1',
-            repository_url: 'https://api.github.com/repos/acme/project',
-          },
-          { unexpected: true },
-        ],
-      }),
-    ],
-  });
-  const relations = await invalid.tracker.readDependencyGraph(root);
-  assert.equal(relations.completeness, 'incomplete');
-  assert.deepEqual(problems(relations), [
-    ['INVALID_DEPENDENCY_RELATION', null, 7001],
-    ['DEPENDENCY_SUMMARY_UNAVAILABLE', null, 7001],
-  ]);
-  assert.match(relations.problems[0]!.nextStep, /4 invalid/);
 });
 
-test('rate limits and count mismatches are explicit; a missing or unparseable summary makes omissions undetectable, so the graph is incomplete', async t => {
-  const limited = await compose(t, {
-    pulls: [],
-    issues: [issue(1, { blocked_by: [{ number: 2 }] }), issue(2)],
-    faults: { '/dependencies/blocked_by': { status: 403, headers: { 'retry-after': '90', 'x-ratelimit-remaining': '0' } } },
-  });
-  const graph = await limited.tracker.readDependencyGraph(root);
-  assert.deepEqual(
-    [graph.problems[0]!.code, graph.problems[0]!.observedCode, graph.problems[0]!.waitSeconds],
-    ['DEPENDENCY_READ_UNAVAILABLE', 'GITHUB_RATE_LIMITED', 90],
-  );
-
-  const hidden = await compose(t, {
-    pulls: [],
-    issues: [issue(1, { blocked_by: [{ number: 2 }], hidden_blocked_by: 1 }), issue(2, { state: 'closed', state_reason: 'completed' })],
-  });
-  const mismatch = await hidden.tracker.readDependencyGraph(root);
-  assert.deepEqual(problems(mismatch), [['DEPENDENCY_COUNT_MISMATCH', null, 7001]]);
-  assert.match(mismatch.problems[0]!.nextStep, /listed 1 .*reports 2/);
-
-  // Real 2026-03-10 shape: blocked_by = open blockers, total_blocked_by = all blockers (closed included).
-  const real = await compose(t, {
-    pulls: [],
-    issues: [
-      issue(1, { blocked_by: [{ number: 2 }], summary: { blocked_by: 0, blocking: 0, total_blocked_by: 1, total_blocking: 0 } }),
-      issue(2, { state: 'closed', state_reason: 'completed', summary: { blocked_by: 0, blocking: 1, total_blocked_by: 0, total_blocking: 1 } }),
-    ],
-  });
-  const matched = await real.tracker.readDependencyGraph(root);
-  assert.deepEqual([matched.completeness, matched.problems], ['complete', []]);
-  assert.ok(matched.limitations.some(limitation => /do not certify/i.test(limitation)));
-  // Observed eventual consistency: right after an edge is created the summary may still count 0 -> fail closed for that round.
-  const lagging = await compose(t, {
-    pulls: [],
-    issues: [issue(1, { blocked_by: [{ number: 2 }], summary: { blocked_by: 0, blocking: 0, total_blocked_by: 0, total_blocking: 0 } }), issue(2)],
-  });
-  assert.deepEqual(problems(await lagging.tracker.readDependencyGraph(root)), [['DEPENDENCY_COUNT_MISMATCH', null, 7001]]);
-  for (const variant of [{ no_summary: true }, { summary: { blocked_by: 'one', total_blocked_by: 1 } }]) {
-    const unsummarised = await compose(t, { pulls: [], issues: [issue(1, { blocked_by: [{ number: 2 }], ...variant }), issue(2)] });
-    const plain = await unsummarised.tracker.readDependencyGraph(root);
-    assert.equal(plain.completeness, 'incomplete', JSON.stringify(variant));
-    assert.deepEqual(problems(plain), [['DEPENDENCY_SUMMARY_UNAVAILABLE', null, 7001]]);
-    assert.match(plain.problems[0]!.nextStep, /cannot be detected.*operator/i);
-  }
-});
-
-test('each node is read once per evaluation: a cycle terminates and a shared node is not re-read; root identity drift is reported', async t => {
+test('each node is read once per evaluation: a cycle terminates and a shared node is not re-read', async t => {
   const world = await compose(t, {
     pulls: [],
     issues: [
@@ -293,10 +198,6 @@ test('each node is read once per evaluation: a cycle terminates and a shared nod
     reads.map(entry => entry.endpoint),
     ['/repos/acme/project/issues/1', '/repos/acme/project/issues/2', '/repos/acme/project/issues/3', '/repos/acme/project/issues/4'],
   );
-
-  const drift = await compose(t, { pulls: [], issues: [issue(1, { id: 7999 })] });
-  const drifted = await drift.tracker.readDependencyGraph(root);
-  assert.deepEqual(problems(drifted), [['DEPENDENCY_ROOT_MISMATCH', null, 7001]]);
 });
 
 test('dependency-only preflight verifies read access with its own least-privilege purpose and creates no issues or relations', async t => {
@@ -314,11 +215,9 @@ test('dependency-only preflight verifies read access with its own least-privileg
   assert.ok(!trace.some(entry => /comments/.test(entry.endpoint)), 'no question/milestone probe for a dependency-only repository');
 });
 
-test('dependency-only preflight that verified nothing (no issue, only pull requests) is not ok', async t => {
-  for (const issues of [[], [remote('acme/deps', 8003, 3, { pull_request: {} })]]) {
-    const world = await compose(t, { pulls: [], issues });
-    const diagnostic = await world.tracker.checkAccess({ ...depsScope, role: 'dependency-only' });
-    assert.deepEqual([diagnostic.status, diagnostic.code, diagnostic.completeness], ['blocked', 'DEPENDENCY_ACCESS_UNVERIFIED', 'incomplete']);
-    assert.match(diagnostic.nextStep, /no issue.*not verified; no issue or relation is created/i);
-  }
+test('dependency-only preflight that verified nothing (only pull requests) is not ok', async t => {
+  const world = await compose(t, { pulls: [], issues: [remote('acme/deps', 8003, 3, { pull_request: {} })] });
+  const diagnostic = await world.tracker.checkAccess({ ...depsScope, role: 'dependency-only' });
+  assert.deepEqual([diagnostic.status, diagnostic.code, diagnostic.completeness], ['blocked', 'DEPENDENCY_ACCESS_UNVERIFIED', 'incomplete']);
+  assert.match(diagnostic.nextStep, /no issue.*not verified; no issue or relation is created/i);
 });

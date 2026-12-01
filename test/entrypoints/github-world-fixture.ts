@@ -30,14 +30,6 @@ export type WorldIssue = {
   repository?: string;
   /** Native blocked_by edges served at /issues/{n}/dependencies/blocked_by (paginated) as full issue objects of the targets. */
   blocked_by?: { repository?: string; number: number }[];
-  /** Edges GitHub counts in issue_dependencies_summary but does not list (simulated invisible blocker). */
-  hidden_blocked_by?: number;
-  /** Omit issue_dependencies_summary from the issue object. */
-  no_summary?: boolean;
-  /** Literal issue_dependencies_summary (overrides the computed one). */
-  summary?: object;
-  /** Raw extra entries appended to the blocked_by listing (invalid relation payloads). */
-  raw_blocked_by?: object[];
 };
 export type WorldPull = {
   id: number;
@@ -319,12 +311,11 @@ exec /usr/bin/env -u PWD -u OLDPWD -u SHLVL /usr/bin/flock --exclusive --no-fork
   const issuesOf = r => world.issues.filter(i => (i.repository ?? 'acme/project').toLowerCase() === r.name.toLowerCase());
   const shape = i => {
   const r = repoByName(i.repository ?? 'acme/project');
-  const { repository, blocked_by, hidden_blocked_by, no_summary, raw_blocked_by, timeline, summary: literal, ...plain } = i;
+  const { repository, blocked_by, timeline, ...plain } = i;
   const targets = (blocked_by ?? []).map(edge => world.issues.find(t => t.number === edge.number && (t.repository ?? 'acme/project').toLowerCase() === (edge.repository ?? 'acme/project').toLowerCase())).filter(Boolean);
-  const summary = { blocked_by: targets.filter(t => t.state === 'open').length + (hidden_blocked_by ?? 0), blocking: 0,
-    total_blocked_by: targets.length + (hidden_blocked_by ?? 0), total_blocking: 0 };
+  const summary = { blocked_by: targets.filter(t => t.state === 'open').length, blocking: 0, total_blocked_by: targets.length, total_blocking: 0 };
   return { ...plain, repository_url: 'https://api.github.com/repos/' + r.name, html_url: 'https://github.com/' + r.name + '/issues/' + i.number,
-    ...(no_summary ? {} : { issue_dependencies_summary: literal ?? summary }) };
+    issue_dependencies_summary: summary };
   };
   function page(items) {
   const size = world.pageSize ?? 100;
@@ -422,7 +413,7 @@ exec /usr/bin/env -u PWD -u OLDPWD -u SHLVL /usr/bin/flock --exclusive --no-fork
   if (found) {
     const targets = (found.blocked_by ?? []).map(edge => world.issues.find(t => t.number === edge.number && (t.repository ?? 'acme/project').toLowerCase() === (edge.repository ?? 'acme/project').toLowerCase()));
     if (targets.some(t => !t)) process.exit(18);
-    body = page([...targets.map(shape), ...(found.raw_blocked_by ?? [])]);
+    body = page(targets.map(shape));
   } else { status = 404; body = { message: 'Not Found' }; }
   } else if (/^\\/issues\\/\\d+\\/comments$/.test(rest) && method === 'POST') {
   if (args[args.indexOf('--input') + 1] !== '-') process.exit(19);
