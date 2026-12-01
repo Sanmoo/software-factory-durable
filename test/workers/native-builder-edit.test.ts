@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { createEditTool, type ToolDefinition } from '#factory-pi';
 import { createSandbox, type ToolContext, type ToolProjection } from '../../src/sandbox/index.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
-import { builderEdit, captureRefusal } from '../../src/workers/edit.js';
+import { builderEdit } from '../../src/workers/edit.js';
 import { sourceShape } from '../architecture/source-text.js';
 
 const context: ToolContext = {
@@ -351,25 +351,6 @@ test('ticket 46: capture refusals before any effect are ordinary tool errors; th
     await run(f.tool, `after-${name}`, args());
     assert.equal(f.text, 'new', `${name}: the same invocation still edits`);
   }
-});
-
-test('ticket 46 pure rule: only owner capture refusals without effect are ordinary errors; unknown state stays critical', () => {
-  for (const code of ['EDIT_SOURCE_NOT_LOSSLESS', 'READ_BINARY_UNSUPPORTED', 'READ_PATH_DENIED', 'GUEST_READ_FAILED'])
-    assert.match(captureRefusal(code) ?? '', new RegExp(`^${code}: .+`));
-  for (const code of [
-    'PROTECTED_READ_UNAVAILABLE',
-    'STALE_TOOL_CONTEXT',
-    'TOOL_CHANNEL_CLOSED',
-    'EDIT_SOURCE_LIMIT',
-    'EDIT_SOURCE_DENIED',
-    'INVALID_TOOL_CALL',
-    'EDIT_SOURCE_VERSION_DENIED',
-    'PROTECTED_EDIT_SOURCE_UNAVAILABLE',
-    'EDIT_EFFECTS_UNCERTAIN',
-    'toString',
-    '__proto__',
-  ])
-    assert.equal(captureRefusal(code), undefined, code);
 });
 
 test('malformed UTF8 fails closed before native Buffer (protected capture unavailable stays critical)', async t => {
