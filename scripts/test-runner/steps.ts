@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { availableParallelism, homedir, loadavg, tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
@@ -461,6 +461,14 @@ async function gitleaksBinary(root: string, env: NodeJS.ProcessEnv, signal: Abor
   return { path };
 }
 
+/** The changed and untracked paths that are files to read: not a deleted path, nor the single directory entry git lists for an untracked nested repository. */
+export async function uncommittedFiles(root: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<string[]> {
+  const git = (args: string[]) => execute('git', args, root, env, signal).then(exit => exit.output.split('\0').filter(Boolean));
+  return [
+    ...new Set([...(await git(['diff', '--name-only', '--no-renames', '-z', 'HEAD'])), ...(await git(['ls-files', '--others', '--exclude-standard', '-z']))]),
+  ].filter(file => statSync(join(root, file), { throwIfNoEntry: false })?.isFile());
+}
+
 /** gitleaks over the history reachable from HEAD and over the uncommitted and untracked files, matched to the tolerance policy. */
 export async function scanSecrets(
   root: string,
@@ -474,10 +482,7 @@ export async function scanSecrets(
   const history = await execute(binary.path, ['git', ...report, '--log-opts=HEAD', '.'], root, env, signal);
   if (history.code !== 0) return { findings: [{ rule: 'scanner-failed', location: history.output.slice(0, 200) }], summary: 'gitleaks git failed' };
   const findings: SecretFinding[] = readGitleaks(history.output, false);
-  const git = (args: string[]) => execute('git', args, root, env, signal).then(exit => exit.output.split('\0').filter(Boolean));
-  const pending = [
-    ...new Set([...(await git(['diff', '--name-only', '--no-renames', '-z', 'HEAD'])), ...(await git(['ls-files', '--others', '--exclude-standard', '-z']))]),
-  ].filter(file => existsSync(join(root, file)));
+  const pending = await uncommittedFiles(root, env, signal);
   if (pending.length) {
     const staging = await mkdtemp(join(tmpdir(), 'sf-secrets-'));
     try {

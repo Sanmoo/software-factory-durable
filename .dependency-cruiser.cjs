@@ -121,9 +121,9 @@ module.exports = {
   ],
   options: {
     // Third-party code (node_modules, the staged SDK in .scratch) is not traversed but stays visible as a rule target; only the
-    // project's own build output, VCS data and worktrees are excluded, anchored at the root so no package's dist/ is hidden.
+    // project's own build output, VCS data, worktrees and .claude are excluded, anchored at the root so no package's dist/ is hidden.
     doNotFollow: { path: ['(^|/)node_modules/', '^\\.scratch/'] },
-    exclude: { path: '^(dist|\\.git|\\.worktrees)(/|$)' },
+    exclude: { path: '^(dist|\\.git|\\.worktrees|\\.claude)(/|$)' },
     tsConfig: { fileName: 'tsconfig.json' },
     tsPreCompilationDeps: true,
     enhancedResolveOptions: { exportsFields: ['exports'], conditionNames: ['import', 'node', 'default'] },

@@ -55,6 +55,16 @@ test('architecture gate permits a public records import from platform/github inc
   assert.deepEqual(result.violations, []);
 });
 
+test('agent worktrees under .claude are outside the traversal of Context boundaries and Lint', async () => {
+  const result = await analyze({
+    'src/records/index.ts': 'export interface Entry { id: string }',
+    '.claude/worktrees/agent-a/src/records/private.ts': 'export const secret = 1;',
+    '.claude/worktrees/agent-a/src/platform/github/index.ts': "export { secret } from '../../records/private.js';",
+  });
+  assert.deepEqual(result.violations, []);
+  assert.equal(await new ESLint({ overrideConfigFile: resolve('eslint.config.mjs') }).isPathIgnored('.claude/worktrees/agent-a/src/a.ts'), true);
+});
+
 async function rejects(files: Record<string, string>, rule: string, from: string, to?: string) {
   const result = await analyze(files);
   assert.notEqual(result.status, 0, `Fixture unexpectedly passed: ${rule}`);

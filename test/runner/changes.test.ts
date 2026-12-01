@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { changedSet } from '../../scripts/test-runner/changes.ts';
+import { uncommittedFiles } from '../../scripts/test-runner/steps.ts';
 
 function repository() {
   const dir = mkdtempSync(join(tmpdir(), 'sf-changes-'));
@@ -78,4 +79,17 @@ test('a new branch still at the base tip measures its working tree, not the tip 
   rmSync(join(repo.dir, 'c.ts'));
   repo.git('switch', '-q', '--detach', 'main');
   assert.deepEqual(changedSet(repo.dir, 'main').files, ['b.ts']);
+});
+
+test('the uncommitted files of the Secrets scan leave out a nested repository, which git lists as one directory entry', async t => {
+  const repo = repository();
+  t.after(repo.cleanup);
+  repo.write('a.ts');
+  repo.commit('base');
+  repo.write('a.ts', 'edited');
+  repo.write('new.ts');
+  mkdirSync(join(repo.dir, 'tools/agent-a'), { recursive: true });
+  execFileSync('git', ['init', '-q'], { cwd: join(repo.dir, 'tools/agent-a') });
+  writeFileSync(join(repo.dir, 'tools/agent-a/inner.ts'), 'x');
+  assert.deepEqual(await uncommittedFiles(repo.dir, process.env, new AbortController().signal), ['a.ts', 'new.ts']);
 });
