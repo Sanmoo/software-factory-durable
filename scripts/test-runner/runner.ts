@@ -52,8 +52,8 @@ export interface Steps {
   loadManifest(): Promise<Manifest>;
   loadPolicy(): Promise<Policy>;
   acquireLock(tier: Tier): Promise<MachineLock>;
-  /** `documentation`: only the checks a documentation-only change can affect (the Guide pointers). */
-  staticAnalysis(tier: Tier, signal: AbortSignal, part?: 'all' | 'documentation'): Promise<StepResult[]>;
+  /** A list of check ids: only those (a documentation-only change: Guide pointers, Secrets, Avoided terms when GLOSSARY.md changed). */
+  staticAnalysis(tier: Tier, signal: AbortSignal, part?: 'all' | readonly string[]): Promise<StepResult[]>;
   changedSet(base: string): Promise<Change & { base: string; compared?: string }>;
   loadIntegral(): Promise<IntegralRecord | undefined>;
   saveIntegral(record: IntegralRecord): Promise<void>;
@@ -114,8 +114,7 @@ function staticFailures(steps: readonly StepResult[], policy: Policy): string[] 
   return failures;
 }
 
-const isDocumentation = (policy: Policy, change: Change) =>
-  change.widened === undefined && change.files.every(file => matchesAny(file, policy.documentation) && !matchesAny(file, policy.sharedConfiguration));
+const isDocumentation = (policy: Policy, change: Change) => change.widened === undefined && change.files.every(file => matchesAny(file, policy.documentation));
 
 /** Preconditions (deps, manifest, policy) → lock (ci/full) → budget clock → static → [selection] → lanes → report. */
 export async function runTier(options: RunOptions, steps: Steps): Promise<Outcome> {
@@ -178,7 +177,11 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
     try {
       const change = mode === 'change' ? await steps.changedSet(policy.base) : { files: [], deleted: [] };
       const documentationOnly = mode === 'change' && isDocumentation(policy, change);
-      summary.static = await steps.staticAnalysis(tier, controller.signal, documentationOnly ? 'documentation' : 'all');
+      // A documentation-only plan needs no graph, so it is known before the static stage and narrows it to the checks it runs.
+      const documentationChecks = documentationOnly
+        ? planValidation('change', policy, change, undefined, [], undefined).entries.flatMap(entry => (entry.decision === 'run' ? [entry.check.id] : []))
+        : 'all';
+      summary.static = await steps.staticAnalysis(tier, controller.signal, documentationChecks);
       for (const step of summary.static) if (!step.ok && step.output) steps.log(step.output.trimEnd());
       summary.failures.push(...staticFailures(summary.static, policy));
       for (const step of summary.static) if (step.check) outcomes[step.check] = outcomes[step.check] === 'failed' || !step.ok ? 'failed' : 'passed';

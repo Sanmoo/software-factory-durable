@@ -232,7 +232,6 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
         const step = await tool('guide-pointers', ['scripts/agent-checks/check.mjs', '--docs-only'], signal);
         return { ...step, check: 'guide-pointers', findings: pointerFindings(step.output ?? '') ?? [] };
       };
-      if (part === 'documentation') return [await pointers()];
       const eslint = ['node_modules/eslint/bin/eslint.js', '--max-warnings', '0', '--format', 'json'];
       const linted = async (name: string, args: readonly string[]): Promise<StepResult> => {
         const step = await tool(name, args, signal);
@@ -354,6 +353,10 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
           output: [result.summary, ...result.findings.map(f => `${f.rule}: ${f.location}`)].join('\n'),
         };
       };
+      if (part !== 'all') {
+        const only: Record<string, () => Promise<StepResult>> = { 'guide-pointers': pointers, secrets, 'avoided-terms': avoided };
+        return Promise.all(part.filter(id => id in only).map(id => only[id]!()));
+      }
       return composeStatic({
         staged: existsSync(join(root, '.scratch/factory-development-sdk-v3')),
         compile: compiled,
