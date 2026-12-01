@@ -36,6 +36,22 @@ Criar uma issue no GitHub.
 
 Ler a issue como em **Ler**.
 
+## Reivindicar uma issue
+
+Quando uma skill disser para implementar um ticket ou uma spec, ou para pegar um ticket do Wayfinding,
+o agente reivindica a issue antes de qualquer outra escrita da sessão:
+
+1. Ler os assignees. Se a issue já tem assignee, parar e perguntar ao usuário.
+2. `gh issue edit <n> --add-assignee @me`.
+3. Comentar que um agente está trabalhando na issue, com a branch e a worktree (`.worktrees/<nome>`).
+   `@me` é a conta do usuário, então só o assignee não distingue o agente do trabalho manual.
+
+A reivindicação vale até o merge humano fechar a issue. Se o agente desistir sem abrir PR, ele remove
+o assignee (`--remove-assignee @me`) e comenta o motivo.
+
+Numa spec, o orquestrador reivindica a issue-mãe ao começar. Cada implementer reivindica o seu ticket
+quando começa a trabalhar nele, e não antes.
+
 ## Wayfinding
 
 - **Mapa:** uma issue com a label `wayfinder:map`, com o corpo Notes / Decisions so far / Fog.
@@ -46,7 +62,7 @@ Ler a issue como em **Ler**.
   não o número. O ticket está desbloqueado quando todos os bloqueadores estão fechados.
 - **Fronteira:** sub-issues abertas do mapa, sem bloqueador aberto
   (`issue_dependencies_summary.blocked_by` igual a zero) e sem assignee, na ordem do mapa.
-- **Reivindicar:** `gh issue edit <n> --add-assignee @me`, a primeira escrita da sessão.
+- **Reivindicar:** ver [Reivindicar uma issue](#reivindicar-uma-issue).
 - **Resolver:** comentar a resposta, fechar a issue e acrescentar ao Decisions so far do mapa uma síntese com link.
 
 ## Arquivo anterior
