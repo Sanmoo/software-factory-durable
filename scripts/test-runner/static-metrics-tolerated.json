@@ -1287,34 +1287,34 @@
    "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 16."
   },
   {
-   "file": "src/entrypoints/cli.ts",
+   "file": "src/entrypoints/cli-arguments.ts",
    "function": "inspectionOptions",
    "complexity": 50,
-   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 50."
+   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 50. Movida sem mudança de src/entrypoints/cli.ts."
   },
   {
-   "file": "src/entrypoints/cli.ts",
+   "file": "src/entrypoints/cli-arguments.ts",
    "function": "inspectionQuery",
    "complexity": 15,
-   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 15."
+   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 15. Movida sem mudança de src/entrypoints/cli.ts."
+  },
+  {
+   "file": "src/entrypoints/cli-arguments.ts",
+   "function": "parseCommand",
+   "complexity": 187,
+   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 255. O parsing saiu de main (src/entrypoints/cli.ts) sem mudança de regra; main e parseCommand somam 237, abaixo dos 248 de main."
   },
   {
    "file": "src/entrypoints/cli.ts",
    "function": "main",
-   "complexity": 248,
+   "complexity": 50,
    "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 255."
   },
   {
    "file": "src/entrypoints/cli.ts",
    "function": "operational",
-   "complexity": 84,
+   "complexity": 19,
    "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 90."
-  },
-  {
-   "file": "src/entrypoints/cli.ts",
-   "function": "operational > arrow#1",
-   "complexity": 11,
-   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 11."
   },
   {
    "file": "src/entrypoints/configuration.ts",
