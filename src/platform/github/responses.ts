@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { RevocationResult } from '../../contracts/index.js';
 
 // The pure reading of GitHub's answers: a `gh api --include` response (status, rate limit, payload, pagination) and an issued
 // installation grant. No request and no state: the caller applies the rate window and registers the secrets.
@@ -15,6 +16,13 @@ export class AccessFailure extends Error {
     readonly status?: number,
   ) {
     super(code);
+  }
+}
+
+/** A GitHub payload that does not have the shape the read expects. */
+export class InvalidGitHubObservation extends Error {
+  constructor() {
+    super('INVALID_GITHUB_PAYLOAD');
   }
 }
 
@@ -165,4 +173,101 @@ export function grantOf(body: unknown, required: Readonly<Record<string, string>
   )
     throw new AccessFailure('CREDENTIAL_SCOPE_MISMATCH');
   return { token: grant.token, expiresAt: grant.expires_at, expiry, repositoryId: grant.repositories[0]!.id };
+}
+
+/** Whether a write that failed after being sent changed nothing: GitHub rate-limited it or answered 4xx. Anything else (transport loss, 5xx,
+ * an unparseable success) may have applied it. */
+export function knownWriteFailure(error: unknown): boolean {
+  return error instanceof AccessFailure && (error.code === 'GITHUB_RATE_LIMITED' || (error.status !== undefined && error.status >= 400 && error.status < 500));
+}
+
+/** The outcome of one self-revocation `DELETE /installation/token` from its status (NaN: no status line) and whether gh failed. */
+export function revocationOf(status: number, failed: boolean): RevocationResult {
+  if (status === 204 && !failed)
+    return {
+      kind: 'revoked',
+      code: 'GITHUB_TOKEN_REVOKED',
+      nextStep:
+        'GitHub revoked this installation token. Copies already made by code that received it stop working, but this is not proof that the activity ceased.',
+    };
+  if (status === 401)
+    return {
+      kind: 'already-invalid',
+      code: 'GITHUB_TOKEN_NOT_ACCEPTED',
+      nextStep: 'GitHub no longer accepts this token (expired or revoked earlier). This is not proof of cessation and not a revocation by this attempt.',
+    };
+  if (status >= 400 && status < 500 && status !== 429)
+    return {
+      kind: 'failed',
+      code: 'GITHUB_REVOCATION_REJECTED',
+      nextStep: 'GitHub rejected the revocation; the token stays valid until its expiresAt. Not repeated automatically.',
+    };
+  return {
+    kind: 'unknown',
+    code: 'GITHUB_REVOCATION_OUTCOME_UNKNOWN',
+    nextStep: 'GitHub gave no conclusive answer; the token may still be valid until its expiresAt. Not repeated automatically; not proof of cessation.',
+  };
+}
+
+export type PullMutationField = 'markPullRequestReadyForReview' | 'convertPullRequestToDraft' | 'reopenPullRequest';
+type MutatedPull = { number: number; nodeId: string };
+
+/** A draft/ready or reopen mutation of one pull request node, correlated by a UUID; anything else is refused before issuing a grant. */
+export function validPullMutation(pullRequest: MutatedPull, field: PullMutationField | null, clientMutationId: string): field is PullMutationField {
+  return (
+    Number.isSafeInteger(pullRequest.number) &&
+    pullRequest.number > 0 &&
+    /^[A-Za-z0-9_=-]{1,256}$/.test(pullRequest.nodeId) &&
+    field !== null &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(clientMutationId)
+  );
+}
+
+/** What a GraphQL mutation answer says: `applied` only for the same node, number and correlation in the requested state; `refused` for
+ * GitHub errors without a result (nothing changed); `unexpected` for anything else (it may have applied). */
+export function mutationOutcome(
+  body: unknown,
+  field: PullMutationField,
+  pullRequest: MutatedPull,
+  clientMutationId: string,
+): { kind: 'applied'; draft: boolean; headSha: string } | { kind: 'refused'; code: string } | { kind: 'unexpected' } {
+  const parsed = z
+    .object({
+      data: z
+        .object({
+          [field]: z
+            .object({
+              clientMutationId: z.string().nullable(),
+              pullRequest: z.object({
+                id: z.string(),
+                number: z.number().int(),
+                isDraft: z.boolean(),
+                headRefOid: z.string().regex(/^[0-9a-f]{40}$/),
+                state: z.string().max(16).optional(),
+              }),
+            })
+            .nullable(),
+        })
+        .nullable()
+        .optional(),
+      errors: z.array(z.object({ type: z.string().max(64).optional() })).optional(),
+    })
+    .safeParse(body);
+  if (!parsed.success) return { kind: 'unexpected' };
+  const result = (parsed.data.data?.[field] ?? null) as {
+    clientMutationId: string | null;
+    pullRequest: { id: string; number: number; isDraft: boolean; headRefOid: string; state?: string };
+  } | null;
+  if (parsed.data.errors?.length && !result)
+    return { kind: 'refused', code: `GITHUB_GRAPHQL_${(parsed.data.errors[0]!.type ?? 'ERROR').replace(/[^A-Z_]/g, '').slice(0, 40)}` };
+  if (
+    !result ||
+    result.pullRequest.id !== pullRequest.nodeId ||
+    result.pullRequest.number !== pullRequest.number ||
+    (field === 'reopenPullRequest' ? result.pullRequest.state !== 'OPEN' : result.pullRequest.isDraft !== (field === 'convertPullRequestToDraft')) ||
+    result.clientMutationId !== clientMutationId ||
+    parsed.data.errors?.length
+  )
+    return { kind: 'unexpected' };
+  return { kind: 'applied', draft: result.pullRequest.isDraft, headSha: result.pullRequest.headRefOid };
 }

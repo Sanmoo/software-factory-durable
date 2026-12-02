@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { test } from 'node:test';
 import { createBuilderCredentials, createGitHubAccess, createRepositoryFetchCredentials } from '../../src/platform/github/index.js';
 import { githubWorld } from './github-world-fixture.js';
@@ -9,8 +10,41 @@ const repositories = [
   { name: 'acme/other', id: 4, installation: 2 },
 ];
 const project = { repository: 'acme/project', installationId: 2, workflows: false };
+const branch = 'factory/3-0b9c6a52';
+const head = 'd'.repeat(40);
 
-test('AC5: the Builder grant is reduced to its own repository and fixed read purpose; only metadata is serializable', async t => {
+/** What the Builder's own `gh api` call does in the guest, with ITS delivered token (never the controller's). */
+function builderGh(executable: string, token: string, endpoint: string, body: object): Promise<{ status: number; body: unknown }> {
+  return new Promise(resolve => {
+    const child = execFile(
+      executable,
+      [
+        'api',
+        '--hostname',
+        'github.com',
+        '--method',
+        'POST',
+        '--include',
+        '-H',
+        'Accept: application/vnd.github+json',
+        '-H',
+        'X-GitHub-Api-Version: 2026-03-10',
+        '--input',
+        '-',
+        '--',
+        endpoint,
+      ],
+      { env: { PATH: process.env.PATH ?? '', GH_TOKEN: token }, encoding: 'utf8' },
+      (_error, stdout) => {
+        const match = /^HTTP\/[\d.]+ (\d{3})[^\n]*\n[\s\S]*?\r?\n\r?\n([\s\S]*)$/.exec(stdout);
+        resolve({ status: Number(match?.[1] ?? 0), body: match ? JSON.parse(match[2]!) : null });
+      },
+    );
+    child.stdin?.end(JSON.stringify(body));
+  });
+}
+
+test('the Builder start grant is reduced to its own repository and a read purpose; only the publication grant can publish; only metadata is serializable', async t => {
   const world = await githubWorld(t, { repositories, issues: [], pulls: [] });
   const github = createGitHubAccess({ root: world.root, executable: world.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const credentials = createBuilderCredentials({ github, repositories: [project] });
@@ -43,9 +77,30 @@ test('AC5: the Builder grant is reduced to its own repository and fixed read pur
     'another repository is never widened into, even on the same installation',
   );
   assert.equal((await world.trace()).filter(entry => entry.method === 'POST').length, 1);
+  // The publication grant is Contents W + Pull requests W for the own repository; the read-only start grant is refused by GitHub (the
+  // token, not the Factory, enforces it).
+  const publish = await credentials.issue({ workId: 'w', executionId: 'e2', repository: project, purpose: 'builder-publish' });
+  assert.deepEqual(
+    [publish.metadata.purpose, publish.metadata.permissions],
+    ['builder-publish', { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' }],
+  );
+  assert.deepEqual(
+    (await world.trace()).filter(entry => entry.method === 'POST' && entry.endpoint.includes('access_tokens')).map(entry => entry.permissions),
+    [
+      { metadata: 'read', contents: 'read', issues: 'read' },
+      { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' },
+    ],
+    'never Workflows, never another repository',
+  );
+  const ref = { ref: `refs/heads/${branch}`, sha: head };
+  assert.equal((await builderGh(world.executable, grant.delivery.token, '/repos/acme/project/git/refs', ref)).status, 403);
+  assert.equal((await builderGh(world.executable, publish.delivery.token, '/repos/acme/project/git/refs', ref)).status, 201);
+  const draft = { title: 'T', head: branch, base: 'main', body: 'own', draft: true };
+  assert.equal((await builderGh(world.executable, publish.delivery.token, '/repos/acme/project/pulls', draft)).status, 201);
+  await assert.rejects(credentials.issue({ workId: 'w', executionId: 'e', repository: project, purpose: 'admin' as never }), /BUILDER_PURPOSE_INVALID/);
 });
 
-test('ticket 20 AC4: revoke sends one DELETE /installation/token with the grant itself; success, already-invalid, failure and unknown are distinct', async t => {
+test('revoke sends one DELETE /installation/token with the grant itself; revoked, already-invalid and unknown are distinct', async t => {
   const world = await githubWorld(t, { repositories, issues: [], pulls: [] });
   const github = createGitHubAccess({ root: world.root, executable: world.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const credentials = createBuilderCredentials({ github, repositories: [project] });
@@ -63,32 +118,22 @@ test('ticket 20 AC4: revoke sends one DELETE /installation/token with the grant 
   const again = await credentials.revoke(first);
   assert.deepEqual([again.kind, again.code], ['already-invalid', 'GITHUB_TOKEN_NOT_ACCEPTED']);
   assert.match(again.nextStep, /not proof of cessation/i);
-  // Known rejection (complete response, not 2xx/401) = failed; no response at all = unknown. No automatic repetition in either case.
+  // No response at all is unknown, never repeated (the other answers are the pure revocation outcome).
   const second = await credentials.issue({ workId: 'w', executionId: 'e', repository: project });
   await world.update(value => {
-    value.faults = { '/installation/token': { status: 403 } };
-  });
-  const failed = await credentials.revoke(second);
-  assert.deepEqual([failed.kind, failed.code], ['failed', 'GITHUB_REVOCATION_REJECTED']);
-  await world.update(value => {
-    value.faults = { '/installation/token': { status: 502 } };
-  });
-  assert.equal((await credentials.revoke(second)).kind, 'unknown', 'a server error does not say whether the token was revoked');
-  await world.update(value => {
-    delete value.faults;
     value.transportFailures = ['/installation/token'];
   });
   const unknown = await credentials.revoke(second);
   assert.deepEqual([unknown.kind, unknown.code], ['unknown', 'GITHUB_REVOCATION_OUTCOME_UNKNOWN']);
   assert.equal(
     (await world.trace()).filter(entry => entry.method === 'DELETE').length,
-    4,
-    'one DELETE per revoke call, the transport failure leaves no response',
+    2,
+    'one DELETE per answered revoke call, the transport failure leaves no response',
   );
   // A grant whose value is gone cannot be revoked: impossibility is reported without any request.
   const impossible = await credentials.revoke({ metadata: second.metadata, delivery: { token: '' } });
   assert.deepEqual([impossible.kind, impossible.code], ['impossible', 'GRANT_VALUE_UNAVAILABLE']);
-  assert.doesNotMatch(JSON.stringify([revoked, again, failed, unknown, impossible]), /synthetic-installation-secret/);
+  assert.doesNotMatch(JSON.stringify([revoked, again, unknown, impossible]), /synthetic-installation-secret/);
 });
 
 test('AC2: the host cache fetch credential is Contents read for a configured repository; an unknown issuance is never retried', async t => {

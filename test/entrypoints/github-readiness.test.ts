@@ -32,6 +32,14 @@ const effect = { effectId: '5f0c0e2e-0000-4000-8000-000000000016' };
 
 test('AC3: ONE ready-for-review mutation on the own PR node under a fresh single-use grant (metadata R, pull requests W) used for nothing else, revoked after', async t => {
   const world = await compose(t);
+  // Invalid input is refused locally: nothing issued, nothing sent.
+  const sent = (await world.trace()).length;
+  const refused = await world.repository.setDraft({ ...pr, nodeId: 'PR"){ mergePullRequest' }, false, effect);
+  assert.deepEqual(
+    [refused.kind, refused.kind !== 'applied' ? refused.code : null, refused.revocation],
+    ['known-failure', 'INVALID_DRAFT_CONVERSION', 'not-issued'],
+  );
+  assert.equal((await world.trace()).length, sent, 'nothing sent, no grant issued');
   const before = await world.repository.readPullRequest({ repo: worldScope, number: 7 });
   assert.equal(before.kind === 'observed' ? before.pullRequest.draft : null, true);
   const issuedBefore = (await world.trace()).filter(entry => entry.endpoint.includes('access_tokens')).length;
@@ -72,38 +80,17 @@ test('AC3: ONE ready-for-review mutation on the own PR node under a fresh single
   );
 });
 
-test('AC3: GraphQL errors are a known failure; a 5xx or a lost transport is UNKNOWN (may have applied); neither is retried; revocation always attempted', async t => {
-  const forbidden = await compose(t, {
-    graphqlFault: { status: 200, errors: [{ type: 'FORBIDDEN', message: 'Resource not accessible by integration' }], applied: false },
-  });
-  const known = await forbidden.repository.setDraft(pr, false, effect);
-  assert.deepEqual([known.kind, known.kind !== 'applied' ? known.code : null, known.revocation], ['known-failure', 'GITHUB_GRAPHQL_FORBIDDEN', 'revoked']);
+test('a 5xx or a lost transport after the mutation is UNKNOWN (it may have applied), never retried; revocation always attempted', async t => {
   const ambiguous = await compose(t, { graphqlFault: { status: 502, applied: true } });
   const unknown = await ambiguous.repository.setDraft(pr, false, effect);
   assert.deepEqual([unknown.kind, unknown.revocation], ['unknown', 'revoked']);
   assert.equal((await ambiguous.trace()).filter(entry => entry.endpoint === 'graphql').length, 1, 'no automatic retry');
   const discovered = await ambiguous.repository.readPullRequest({ repo: worldScope, number: 7 });
   assert.equal(discovered.kind === 'observed' ? discovered.pullRequest.draft : null, false, 'discovery shows the ambiguous mutation did apply');
-  const lost = await compose(t, { transportFailures: ['graphql'] });
-  const transport = await lost.repository.setDraft(pr, false, effect);
+  await ambiguous.update(value => {
+    delete value.graphqlFault;
+    value.transportFailures = ['graphql'];
+  });
+  const transport = await ambiguous.repository.setDraft(pr, true, { effectId: '5f0c0e2e-0000-4000-8000-000000000018' });
   assert.deepEqual([transport.kind, transport.kind !== 'applied' ? transport.code : null], ['unknown', 'GITHUB_TRANSPORT_UNAVAILABLE']);
-  const mismatch = await compose(t, { graphqlFault: { status: 200, applied: true, nodeId: 'PR_other' } });
-  assert.equal((await mismatch.repository.setDraft(pr, false, effect)).kind, 'unknown', 'a success payload for another node is not a confirmation');
-});
-
-test('AC6: only the two fixed draft mutations exist; invalid input is refused locally with nothing issued or sent', async t => {
-  const world = await compose(t);
-  const issued = (await world.trace()).length;
-  for (const bad of [
-    { ...pr, nodeId: 'PR"){ mergePullRequest' },
-    { ...pr, number: 0 },
-  ]) {
-    const refused = await world.repository.setDraft(bad, false, effect);
-    assert.deepEqual(
-      [refused.kind, refused.kind !== 'applied' ? refused.code : null, refused.revocation],
-      ['known-failure', 'INVALID_DRAFT_CONVERSION', 'not-issued'],
-    );
-  }
-  assert.equal((await world.repository.setDraft(pr, false, { effectId: 'not a uuid' })).kind, 'known-failure');
-  assert.equal((await world.trace()).length, issued, 'nothing sent, no grant issued');
 });

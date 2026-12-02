@@ -3,6 +3,20 @@ import type { AccessDiagnostic, EnvironmentDeclarationObservation, GitHubScope }
 import { environmentOperations } from './environment.js';
 import { InvalidGitHubObservation, type GitHubAccess } from '../platform/github/index.js';
 import { createPullRequestReader, type PullRequestObservation, type PullRequestQuery } from './pull-request.js';
+import type { BaseProtection, BranchComparison, BranchRef, IssuePublication, PullRequestCandidate } from './publication-facts.js';
+export type { BaseProtection, BranchComparison, BranchRef, IssuePublication, PullRequestCandidate } from './publication-facts.js';
+import {
+  associationOf,
+  baseProtectionOf,
+  branchCandidatesOf,
+  comparedTips,
+  comparisonOf,
+  pullRequestRulesets,
+  pullSchema,
+  timelineSchema,
+  validCorrelation,
+  type Pull,
+} from './publication-facts.js';
 
 export type {
   BranchRule,
@@ -53,48 +67,8 @@ export type BranchActivity =
       truncated: boolean;
     }
   | { state: 'unknown'; code: string };
-/** Ticket 21: GitHub's comparison of two commits of the own branch (bounded commit/file lists; `truncated` when GitHub has more). */
-export type BranchComparison =
-  | {
-      state: 'complete';
-      from: string;
-      to: string;
-      status: string;
-      aheadBy: number;
-      behindBy: number;
-      commits: { sha: string; author: { login: string; id: number } | null; authorName: string | null; subject: string }[];
-      files: string[];
-      truncated: boolean;
-    }
-  | { state: 'unknown'; code: string };
 /** Repository-wide branch/tag tips (`refs/heads/x`, `refs/tags/y`) from complete listings; a failed or capped read is unknown. */
 export type RefsListing = { state: 'complete'; refs: Record<string, string> } | { state: 'unknown'; code: string };
-/** `pull-request-required`: an active pull_request rule the App cannot bypass (ruleset `current_user_can_bypass: never`) or classic
- * required reviews without App bypass allowances. Never a certification of the team's barriers (spec §2.1/§8). */
-export type BaseProtection =
-  { state: 'pull-request-required'; sources: string[] } | { state: 'not-required'; reason: string } | { state: 'unknown'; code: string };
-export type PullRequestCandidate = {
-  pullRequestId: number;
-  nodeId: string;
-  number: number;
-  url: string;
-  state: 'open' | 'closed';
-  merged: boolean;
-  headRef: string;
-  headRepositoryId: number | null;
-  author: { id: number; login: string; type: string };
-  association: ('closing-reference' | 'cross-reference' | 'development-link' | 'known-branch')[];
-  /** Ticket 14: facts Control needs to recognize its OWN publication (head commit, base, draft flag, body with the correlation marker). */
-  headSha: string;
-  baseRef: string;
-  draft: boolean;
-  body: string | null;
-};
-/** Tip of a known own branch as read from the remote: a complete listing proves `absent`; a failed read is `unknown`, never absence. */
-export type BranchRef = { state: 'present'; sha: string } | { state: 'absent' } | { state: 'unknown'; code: string; nextStep: string };
-/** Per Ticket: complete association, or incomplete (never an empty list standing in for absence). */
-export type IssuePublication =
-  { completeness: 'complete'; candidates: PullRequestCandidate[] } | { completeness: 'incomplete'; code: string; waitSeconds?: number; nextStep: string };
 /** An unavailable query never proves the absence of an associated or own pull request. */
 export type PublicationObservation =
   | {
@@ -169,66 +143,6 @@ export type { ConversationCommentFact, FeedbackAuthor, FeedbackObservation, Feed
 export type { LostMarker, LostMarkerCleanupResult, LostMarkerSelection, LostMarkersObservation } from './loss-markers.js';
 export type { PullRequestRef, OwnPullRequestFacts, OwnPullRequestObservation, BranchCleanupSelection, CleanupEffect, BranchCleanupResult } from './delivery.js';
 
-const pullSchema = z.object({
-  id: z.number().int().positive().safe(),
-  node_id: z.string().min(1).max(256),
-  number: z.number().int().positive().safe(),
-  html_url: z.string().url(),
-  state: z.enum(['open', 'closed']),
-  merged_at: z.string().nullable().optional(),
-  title: z.string().nullable().optional(),
-  body: z.string().nullable().optional(),
-  draft: z.boolean(),
-  head: z.object({
-    ref: z.string().min(1).max(512),
-    sha: z.string().regex(/^[0-9a-f]{40}$/),
-    repo: z.object({ id: z.number().int().positive().safe() }).nullable(),
-  }),
-  base: z.object({ ref: z.string().min(1).max(512) }),
-  user: z.object({ id: z.number().int().positive().safe(), login: z.string(), type: z.string() }),
-});
-const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
-const timelineSchema = z.array(
-  z.object({
-    event: z.string(),
-    source: z
-      .object({
-        issue: z
-          .object({
-            number: z.number().int().positive().safe(),
-            html_url: z.string().url(),
-            pull_request: z.unknown().optional(),
-          })
-          .optional(),
-      })
-      .optional(),
-  }),
-);
-type Pull = z.infer<typeof pullSchema>;
-const candidateOf = (pull: Pull, association: PullRequestCandidate['association']): PullRequestCandidate => ({
-  pullRequestId: pull.id,
-  nodeId: pull.node_id,
-  number: pull.number,
-  url: pull.html_url,
-  state: pull.state,
-  merged: Boolean(pull.merged_at),
-  headRef: pull.head.ref,
-  headRepositoryId: pull.head.repo?.id ?? null,
-  author: { id: pull.user.id, login: pull.user.login, type: pull.user.type },
-  association,
-  headSha: pull.head.sha,
-  baseRef: pull.base.ref,
-  draft: pull.draft,
-  // Bounded copy of the body: Control only looks for its correlation marker and checks the description's shape.
-  body: typeof pull.body === 'string' ? pull.body.slice(0, 65536) : null,
-});
-
-/** The comparison of a well-formed `compareFrom` with the own branch's present tip, when they differ (nothing to compare otherwise). */
-function comparedTips(compareFrom: string | undefined, first: BranchRef | undefined): { from: string; to: string } | null {
-  return compareFrom && /^[0-9a-f]{40}$/.test(compareFrom) && first?.state === 'present' && first.sha !== compareFrom
-    ? { from: compareFrom, to: first.sha }
-    : null;
-}
 /** The tips to compare with the own branch's tip: the preserved ones and those of its complete push activity, other than that tip. */
 function preservedTips(preserve: readonly string[], activity: BranchActivity, tip: string): string[] {
   return [...new Set([...preserve, ...(activity.state === 'complete' ? activity.entries.flatMap(item => [item.after, item.before]) : [])])].filter(
@@ -238,9 +152,6 @@ function preservedTips(preserve: readonly string[], activity: BranchActivity, ti
 
 export function createCodeRepository(options: { github: GitHubAccess }): CodeRepository {
   async function associate(repo: GitHubScope, issueNumber: number, pulls: Pull[], repositoryId: number, knownBranches: string[]): Promise<IssuePublication> {
-    // GitHub closing keywords referring to THIS repository's issue (#N, owner/repo#N or its URL).
-    const target = `(?:(?:${escape(repo.repository)})?#${issueNumber}|https://github\\.com/${escape(repo.repository)}/issues/${issueNumber})(?![0-9A-Za-z_/-])`;
-    const closing = new RegExp(`(?:^|[^A-Za-z0-9_])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\\s*:?\\s+${target}`, 'i');
     const timeline = await options.github.read(repo, 'association-read', async session => {
       const parsed = timelineSchema.safeParse(await session.list(`/repos/${repo.repository}/issues/${issueNumber}/timeline`));
       if (!parsed.success) throw new InvalidGitHubObservation();
@@ -253,52 +164,7 @@ export function createCodeRepository(options: { github: GitHubAccess }): CodeRep
         ...(timeline.waitSeconds !== undefined ? { waitSeconds: timeline.waitSeconds } : {}),
         nextStep: `Issue timeline unavailable; associated pull requests are unknown. ${timeline.nextStep}`,
       };
-    const linked = new Map<number, Set<PullRequestCandidate['association'][number]>>();
-    const add = (number: number, kind: PullRequestCandidate['association'][number]) => linked.set(number, (linked.get(number) ?? new Set()).add(kind));
-    const ownPull = new RegExp(`^https://github\\.com/${escape(repo.repository)}/pull/(\\d+)$`, 'i');
-    let unidentifiedLinks = 0;
-    for (const event of timeline.value) {
-      const source = event.source?.issue;
-      const number = source && source.pull_request !== undefined ? Number(ownPull.exec(source.html_url)?.[1] ?? NaN) : NaN;
-      if (event.event === 'cross-referenced' && Number.isSafeInteger(number)) add(number, 'cross-reference');
-      else if (event.event === 'connected') {
-        if (Number.isSafeInteger(number)) add(number, 'development-link');
-        else unidentifiedLinks++;
-      } else if (event.event === 'disconnected') {
-        if (Number.isSafeInteger(number)) linked.get(number)?.delete('development-link');
-        else unidentifiedLinks--;
-      }
-    }
-    if (unidentifiedLinks > 0)
-      return {
-        completeness: 'incomplete',
-        code: 'ASSOCIATION_UNIDENTIFIED',
-        nextStep:
-          'The issue timeline shows a Development link without an identifiable pull request; associated pull requests cannot be ruled out. Operator must inspect the issue on GitHub.',
-      };
-    for (const pull of pulls) {
-      if (closing.test(pull.title ?? '') || closing.test(pull.body ?? '')) add(pull.number, 'closing-reference');
-      if (knownBranches.includes(pull.head.ref) && pull.head.repo?.id === repositoryId) add(pull.number, 'known-branch');
-    }
-    const order: PullRequestCandidate['association'] = ['closing-reference', 'cross-reference', 'development-link', 'known-branch'];
-    const candidates: PullRequestCandidate[] = [];
-    for (const [number, kinds] of [...linked].sort(([a], [b]) => a - b)) {
-      if (!kinds.size) continue;
-      const pull = pulls.find(item => item.number === number);
-      if (!pull)
-        return {
-          completeness: 'incomplete',
-          code: 'ASSOCIATED_PULL_REQUEST_NOT_LISTED',
-          nextStep: `Pull request #${number} is associated by the timeline but absent from the complete listing; association cannot be evaluated.`,
-        };
-      candidates.push(
-        candidateOf(
-          pull,
-          order.filter(kind => kinds.has(kind)),
-        ),
-      );
-    }
-    return { completeness: 'complete', candidates };
+    return associationOf(repo.repository, issueNumber, timeline.value, pulls, repositoryId, knownBranches);
   }
   /** Every branch and tag tip (bounded: more than 10 pages per kind is unknown, never a truncated snapshot). */
   async function refsListing(repo: GitHubScope): Promise<RefsListing> {
@@ -319,82 +185,30 @@ export function createCodeRepository(options: { github: GitHubAccess }): CodeRep
     if (!/^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,200}$/.test(base)) return { state: 'unknown', code: 'INVALID_BRANCH' };
     const read = await options.github.read(repo, 'publication-read', async session => {
       const path = base.split('/').map(encodeURIComponent).join('/');
-      const rules = z
-        .array(z.object({ type: z.string(), ruleset_id: z.number().int().positive().optional() }))
-        .safeParse(await session.list(`/repos/${repo.repository}/rules/branches/${path}`));
-      if (!rules.success) throw new InvalidGitHubObservation();
-      const sources: string[] = [];
-      for (const id of [...new Set(rules.data.filter(rule => rule.type === 'pull_request' && rule.ruleset_id).map(rule => rule.ruleset_id!))].slice(0, 10)) {
-        const ruleset = z
-          .object({ id: z.literal(id), enforcement: z.string(), current_user_can_bypass: z.string().optional() })
-          .safeParse(await session.get(`/repos/${repo.repository}/rulesets/${id}`));
-        if (!ruleset.success) throw new InvalidGitHubObservation();
-        if (ruleset.data.enforcement === 'active' && ruleset.data.current_user_can_bypass === 'never') sources.push(`ruleset:${id}`);
-      }
+      const ids = pullRequestRulesets(await session.list(`/repos/${repo.repository}/rules/branches/${path}`));
+      if (!ids) throw new InvalidGitHubObservation();
+      const rulesets: [number, unknown][] = [];
+      for (const id of ids) rulesets.push([id, await session.get(`/repos/${repo.repository}/rulesets/${id}`)]);
       let classic: unknown = null;
       try {
         classic = await session.get(`/repos/${repo.repository}/branches/${path}/protection`);
       } catch (error) {
         if (!(error instanceof Error && error.message === 'GITHUB_NOT_FOUND_OR_HIDDEN')) throw error;
       }
-      const parsed = z
-        .object({ required_pull_request_reviews: z.object({ bypass_pull_request_allowances: z.object({ apps: z.array(z.unknown()) }).optional() }).optional() })
-        .safeParse(classic ?? {});
-      if (!parsed.success) throw new InvalidGitHubObservation();
-      const reviews = parsed.data.required_pull_request_reviews;
-      if (reviews && !reviews.bypass_pull_request_allowances?.apps.length) sources.push('classic');
-      return sources;
+      const protection = baseProtectionOf(rulesets, classic);
+      if (!protection) throw new InvalidGitHubObservation();
+      return protection;
     });
-    if (!read.ok) return { state: 'unknown', code: read.code };
-    return read.value.length
-      ? { state: 'pull-request-required', sources: read.value }
-      : { state: 'not-required', reason: 'NO_PULL_REQUEST_RULE_WITHOUT_APP_BYPASS' };
+    return read.ok ? read.value : { state: 'unknown', code: read.code };
   }
   /** Ticket 21: `from...to` comparison (Contents read). Commits are reported oldest first, at most 50; files at most 100. */
   async function compare(repo: GitHubScope, from: string, to: string): Promise<BranchComparison> {
-    const commit = z.object({
-      sha: z.string().regex(/^[0-9a-f]{40}$/),
-      author: z.object({ login: z.string().max(100), id: z.number().int().positive().safe() }).nullable(),
-      commit: z.object({
-        author: z
-          .object({ name: z.string().max(512).nullable().optional() })
-          .nullable()
-          .optional(),
-        message: z.string(),
-      }),
-    });
     const read = await options.github.read(repo, 'publication-read', async session => {
-      const parsed = z
-        .object({
-          status: z.string().max(32),
-          ahead_by: z.number().int().nonnegative().safe(),
-          behind_by: z.number().int().nonnegative().safe(),
-          total_commits: z.number().int().nonnegative().safe(),
-          commits: z.array(commit),
-          files: z.array(z.object({ filename: z.string().max(4096) })).optional(),
-        })
-        .safeParse(await session.get(`/repos/${repo.repository}/compare/${from}...${to}`));
-      if (!parsed.success) throw new InvalidGitHubObservation();
-      return parsed.data;
+      const comparison = comparisonOf(from, to, await session.get(`/repos/${repo.repository}/compare/${from}...${to}`));
+      if (!comparison) throw new InvalidGitHubObservation();
+      return comparison;
     });
-    if (!read.ok) return { state: 'unknown', code: read.code };
-    const value = read.value;
-    return {
-      state: 'complete',
-      from,
-      to,
-      status: value.status,
-      aheadBy: value.ahead_by,
-      behindBy: value.behind_by,
-      commits: value.commits.slice(0, 50).map(item => ({
-        sha: item.sha,
-        author: item.author ? { login: item.author.login, id: item.author.id } : null,
-        authorName: item.commit.author?.name ?? null,
-        subject: (item.commit.message.split('\n')[0] ?? '').slice(0, 200),
-      })),
-      files: (value.files ?? []).slice(0, 100).map(item => item.filename),
-      truncated: value.total_commits > Math.min(50, value.commits.length) || (value.files?.length ?? 0) > 100,
-    };
+    return read.ok ? read.value : { state: 'unknown', code: read.code };
   }
   /** Review HIGH: push activity of one branch (bounded: 100 entries; more = truncated). */
   async function activityOf(repo: GitHubScope, branch: string): Promise<BranchActivity> {
@@ -490,12 +304,11 @@ export function createCodeRepository(options: { github: GitHubAccess }): CodeRep
       const { repo } = correlation;
       const numbers = [...new Set(correlation.issueNumbers)];
       // Jira ticket 04: a branch-only correlation (no issue number: a Jira Work's refs) reads the listing and the known branches, never a timeline.
-      if ((!numbers.length && !correlation.knownBranches.length) || numbers.some(n => !Number.isSafeInteger(n) || n <= 0))
-        throw new Error('INVALID_PUBLICATION_CORRELATION');
+      if (!validCorrelation(numbers, correlation.knownBranches)) throw new Error('INVALID_PUBLICATION_CORRELATION');
       const pulls = await options.github.read(repo, 'repository-read', async session => {
         const parsed = z.array(pullSchema).safeParse(await session.list(`/repos/${repo.repository}/pulls?state=all`));
         if (!parsed.success) throw new InvalidGitHubObservation();
-        const unique = new Map<number, z.infer<typeof pullSchema>>();
+        const unique = new Map<number, Pull>();
         for (const pull of parsed.data) {
           if (pull.html_url.toLowerCase() !== `https://github.com/${repo.repository}/pull/${pull.number}`.toLowerCase()) throw new InvalidGitHubObservation();
           unique.set(pull.number, pull);
@@ -518,17 +331,7 @@ export function createCodeRepository(options: { github: GitHubAccess }): CodeRep
         issues[String(issueNumber)] = await associate(repo, issueNumber, pulls.value, pulls.repositoryId, correlation.knownBranches);
       const branches: Record<string, BranchRef> = {};
       for (const branch of [...new Set(correlation.knownBranches)]) branches[branch] = await branchRef(repo, branch, pulls.repositoryId);
-      const branchCandidates = numbers.length
-        ? undefined
-        : Object.fromEntries(
-            [...new Set(correlation.knownBranches)].map(branch => [
-              branch,
-              pulls.value
-                .filter(pull => pull.head.ref === branch && pull.head.repo?.id === pulls.repositoryId)
-                .sort((a, b) => a.number - b.number)
-                .map(pull => candidateOf(pull, ['known-branch'])),
-            ]),
-          );
+      const branchCandidates = numbers.length ? undefined : branchCandidatesOf(correlation.knownBranches, pulls.value, pulls.repositoryId);
       const refs = correlation.refs ? await refsListing(repo) : undefined;
       const first = correlation.knownBranches[0] !== undefined ? branches[correlation.knownBranches[0]] : undefined;
       const compared = comparedTips(correlation.compareFrom, first);

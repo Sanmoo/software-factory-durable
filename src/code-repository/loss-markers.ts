@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { lostMarkerPattern, lostMarkerPrefix, type GitHubScope } from '../contracts/index.js';
+import { lostMarkerPrefix, type GitHubScope } from '../contracts/index.js';
+import { workMarkers, type LostMarker } from './ref-facts.js';
 import { InvalidGitHubObservation, type GitHubAccess, type GitHubSession } from '../platform/github/index.js';
 
 // v2 ticket 12 (V2-16, V2-17, V2-02 Remover): the loss marker refs of ONE Work on `origin` (`refs/factory/lost/<work>/<boot>`).
@@ -7,7 +8,7 @@ import { InvalidGitHubObservation, type GitHubAccess, type GitHubSession } from 
 // deletes them at the Work's cleanup. Neither reads nor touches a branch or a pull request.
 
 export type LostMarkerSelection = { repo: GitHubScope; repositoryId: number; workId: string };
-export type LostMarker = { ref: string; boot: string; sha: string };
+export type { LostMarker } from './ref-facts.js';
 /** `unknown`: the listing was not complete or not readable; never read as "no marker". */
 export type LostMarkersObservation = { state: 'complete'; observedAt: string; markers: LostMarker[] } | { state: 'unknown'; code: string };
 /**
@@ -25,21 +26,14 @@ export type LostMarkerCleanupResult = {
   effectId: string;
 };
 
-const sha = z.string().regex(/^[0-9a-f]{40}$/);
 /** At most this many marker refs of one Work are handled in one attempt (one per lost boot; a Work has few). */
 const markerLimit = 32;
 
 async function listMarkers(session: GitHubSession, repository: string, workId: string): Promise<LostMarker[]> {
   const prefix = lostMarkerPrefix(workId)!;
-  const parsed = z
-    .array(z.object({ ref: z.string(), object: z.object({ sha, type: z.string() }) }))
-    .safeParse(await session.list(`/repos/${repository}/git/matching-refs/${prefix.slice('refs/'.length)}`, { maxPages: 10 }));
-  if (!parsed.success) throw new InvalidGitHubObservation();
-  // Only exact marker refs of THIS Work; anything else under the prefix is not the Factory's shape and is left alone.
-  return parsed.data.flatMap(item => {
-    const match = lostMarkerPattern.exec(item.ref);
-    return match && match[1] === workId && item.object.type === 'commit' ? [{ ref: item.ref, boot: match[2]!, sha: item.object.sha }] : [];
-  });
+  const markers = workMarkers(await session.list(`/repos/${repository}/git/matching-refs/${prefix.slice('refs/'.length)}`, { maxPages: 10 }), workId);
+  if (!markers) throw new InvalidGitHubObservation();
+  return markers;
 }
 
 export function lossMarkerOperations(options: { github: GitHubAccess }) {

@@ -59,7 +59,7 @@
     },
     "test/entrypoints/github-readiness.test.ts": {
       "slow": true,
-      "reason": "Five fixture worlds, each with App issuance, reads, GraphQL mutation and revocation through gh spawns. 7.8 s in the ci lane at load ~12 (2026-11-15)."
+      "reason": "Two fixture worlds, each with App issuance, reads, GraphQL mutations and revocation through gh spawns (the mutation answers and input validation are Unit tests of the pure responses module). 7.8 s in the ci lane at load ~12 with five worlds (2026-11-15)."
     },
     "test/entrypoints/lambda-crash-reconciliation.test.ts": {
       "slow": true,
