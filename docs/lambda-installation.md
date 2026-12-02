@@ -311,7 +311,7 @@ entram no filtro: confira também o total do serviço na conta dedicada.
 
 ### Recusa definitiva ao iniciar
 
-Quando o `RunMicrovm` é recusado por outro motivo conhecido (permissão, imagem ausente, ou erro de uso
+Quando o `RunMicrovm` é recusado por um motivo conhecido que não é quota nem capacidade (permissão, imagem ausente, ou erro de uso
 da CLI da AWS, como `Unknown options`, em que a CLI rejeita os argumentos antes de mandar qualquer
 requisição), nenhuma MicroVM existe: a Vaga é liberada na hora e o Trabalho fica com Bloqueio
 `START_MICROVM_START_REFUSED`. A linha útil do erro aparece em `factory show <trabalho>`. Não há

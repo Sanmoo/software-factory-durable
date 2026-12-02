@@ -19,7 +19,7 @@ export type LambdaServiceFailure = {
     | 'conflict'
     /** The service has no endpoint in the profile's region. */
     | 'region-unavailable'
-    /** Ticket 04: the service refused to run a MicroVM for lack of quota or capacity (shape not observed; classified in one place). */
+    /** The service refused to run a MicroVM for lack of quota or capacity (shape not observed; classified in one place). */
     | 'capacity'
     /** The CLI rejected its own arguments (unknown option, missing argument, parameter validation) before sending any request. */
     | 'usage'
