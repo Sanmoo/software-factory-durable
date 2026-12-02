@@ -563,7 +563,7 @@ export async function observeLambdaBoot(
           }
         : undefined,
     );
-  // RunMicrovm was never answered for this record: whether a MicroVM exists is unknown to the host (the inventory by tag is ticket 15).
+  // RunMicrovm was never answered for this record: whether a MicroVM exists is unknown to the host until the account inventory.
   if (!record.microvmId) return { condition: 'indeterminate', cessationConfirmed: false, consumption: 'unavailable', ...correlated };
   const read = await serviceOf(dependencies, record).microvm(record.microvmId);
   if (!read.ok) return { condition: 'indeterminate', cessationConfirmed: false, consumption: 'unavailable', ...correlated };

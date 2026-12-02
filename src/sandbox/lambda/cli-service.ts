@@ -69,8 +69,8 @@ function line(text: string): string | undefined {
 
 /**
  * AWS CLI error text to the port's failure kinds, first match wins. The texts are the CLI's and botocore's stable messages.
- * Not observed: `conflict` (the proofs never created an image whose name existed; the service's documented exception names) and
- * `capacity` (ticket 04: the proofs never hit the quota; `InsufficientCapacityException` is documented, the quota refusal's name is not).
+ * Not observed in a real account: `conflict` (an image whose name existed; the service's documented exception names) and `capacity`
+ * (the quota; `InsufficientCapacityException` is documented, the quota refusal's name is not).
  */
 const failureKinds: readonly [RegExp, LambdaServiceFailure['kind']][] = [
   [/The config profile \(.*\) could not be found/, 'profile-not-found'],
