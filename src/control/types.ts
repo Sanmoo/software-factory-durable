@@ -697,6 +697,8 @@ export type ExecutionView = {
     questionId?: string | null;
     /** Host-observed preserved Builder session (ticket 11); null/absent = not recorded. */
     session?: WorkerSessionRef | null;
+    /** The failed Builder's worker ended before its session file existed (Host-observed): there is no session to measure. */
+    sessionAbsent?: true;
     /** The interruption cause the Builder's worker knew (the code is unchanged); absent = unknown, never invented. */
     cause?: InterruptionCause;
   } | null;

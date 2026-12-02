@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { builderBudgetV1, qualificationRequestsV1, reviewerBudgetV1, type InterruptionCause } from '../../contracts/index.js';
 import { createOwnerSecretReceiver, interruptionCauseSchema, secretSyncLimit, type SecretChannelFailure } from './worker-secret-ipc.js';
 import { serveQuestionRelay, workerQuestionSchema, type QuestionRelayAck, type WorkerQuestionRequest } from './worker-question-ipc.js';
-import { copyPreservedSession, observePreservedSession, recordWorkerLaunch } from './worker-session-file.js';
+import { copyPreservedSession, observePreservedSession, recordWorkerLaunch, sessionNeverWritten } from './worker-session-file.js';
 
 const run = promisify(execFile);
 
@@ -225,7 +225,13 @@ const completedSchema = z.discriminatedUnion('status', [
     opinion: z.record(z.string(), z.json()).optional(),
     session: z.record(z.string(), z.json()).optional(),
   }),
-  z.strictObject({ status: z.literal('failure'), code: z.string(), cause: interruptionCauseSchema.optional() }),
+  z.strictObject({
+    status: z.literal('failure'),
+    code: z.string(),
+    cause: interruptionCauseSchema.optional(),
+    session: z.record(z.string(), z.json()).optional(),
+    sessionAbsent: z.literal(true).optional(),
+  }),
   z.strictObject({ status: z.literal('question'), receipt: reference, question: askedSchema, session: z.record(z.string(), z.json()).optional() }),
   // v2 ticket 09 (V2-13): the Builder yielded at a call boundary because its boot is about to be swapped; its session is preserved.
   z.strictObject({ status: z.literal('boot-swap'), receipt: reference, session: z.record(z.string(), z.json()).optional() }),
@@ -508,7 +514,15 @@ function superviseWorker(
               ...(result.status !== 'interrupted'
                 ? { code: 'WORKER_EXECUTION_UNCERTAIN' }
                 : own && request.context.role === 'builder'
-                  ? builderInterrupted(result)
+                  ? {
+                      ...builderInterrupted(result),
+                      // The session an interrupted Builder left is measured by `factory usage`; one never written is told apart.
+                      ...(session
+                        ? preserved
+                        : (await sessionNeverWritten(root, sessionsDirectory, result.sessionFile).catch(() => false))
+                          ? { sessionAbsent: true as const }
+                          : {}),
+                    }
                   : { code: 'WORKER_INTERRUPTED' }),
             });
           secretReceiver.close();

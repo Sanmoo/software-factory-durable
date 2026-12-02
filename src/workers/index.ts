@@ -125,8 +125,9 @@ import type { SessionObservation, WorkerSessionRef } from './session-ref.js';
  * `session`: the preserved session (Builder), when its owner could observe it; absent = not recorded (never invented). */
 export type WorkerCompletion =
   | { status: 'success'; receipt: { workId: string; id: string }; opinion?: ReviewOpinion; session?: WorkerSessionRef }
-  /** `cause`: what an own interrupted Builder's worker knew of its interruption; absent when unknown. */
-  | { status: 'failure'; code: string; cause?: InterruptionCause }
+  /** `cause`: what an own interrupted Builder's worker knew of its interruption; absent when unknown. `session`: the session it left, when
+   * observed; `sessionAbsent`: its worker ended before the session file existed. Neither: unknown. */
+  | { status: 'failure'; code: string; cause?: InterruptionCause; session?: WorkerSessionRef; sessionAbsent?: true }
   | { status: 'question'; receipt: { workId: string; id: string }; question: WorkerQuestion & { acknowledged: boolean }; session?: WorkerSessionRef }
   /** v2 ticket 09 (V2-13): the Builder yielded at a call boundary after a `boot-swap` directive; nothing of its work is concluded. */
   | { status: 'boot-swap'; receipt: { workId: string; id: string }; session?: WorkerSessionRef };
@@ -149,7 +150,13 @@ const reference = z.strictObject({ workId: z.string(), id: z.uuid() });
 const startSchema = z.strictObject({ receipt: reference, invocation: z.strictObject({ executionId: z.string(), invocationId: z.string() }) });
 const completionSchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('success'), receipt: reference, opinion: opinionSchema.optional(), session: sessionRefSchema.optional() }),
-  z.strictObject({ status: z.literal('failure'), code: z.string(), cause: interruptionCauseSchema.optional() }),
+  z.strictObject({
+    status: z.literal('failure'),
+    code: z.string(),
+    cause: interruptionCauseSchema.optional(),
+    session: sessionRefSchema.optional(),
+    sessionAbsent: z.literal(true).optional(),
+  }),
   z.strictObject({
     status: z.literal('question'),
     receipt: reference,
@@ -666,7 +673,8 @@ export function createWorkers(configuration?: Configuration) {
               if (message.kind === 'worker-completed' && start) {
                 const parsed = completionSchema.parse(message.payload);
                 // A preserved session is the Builder's only, under this installation's runtime tree (checked again by observe before any use).
-                if (parsed.status !== 'failure' && parsed.session && context.role !== 'builder') throw new Error('WORKER_EXECUTION_UNCERTAIN');
+                if ((parsed.session || (parsed.status === 'failure' && parsed.sessionAbsent)) && context.role !== 'builder')
+                  throw new Error('WORKER_EXECUTION_UNCERTAIN');
                 if (parsed.status === 'boot-swap' && context.role !== 'builder') throw new Error('WORKER_EXECUTION_UNCERTAIN');
                 if (parsed.status === 'question' && (context.role !== 'builder' || parsed.question.reference.workId !== context.workId))
                   throw new Error('WORKER_EXECUTION_UNCERTAIN');

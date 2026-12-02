@@ -13,7 +13,15 @@ import { untilHolds } from '../runner/budget.js';
 // Flow level (Q11), ticket 48: real Control + Pi Durable/SQLite + Records; doubled Sandbox host (with the checkout fingerprint port), Builder,
 // credentials and GitHub. A Builder budget end WITH Host-observed progress continues on the Work's own counter; without it, it recovers.
 
-const budgetEnd: RecoveryScript = { kind: 'fail', code: 'WORKER_BUDGET_EXHAUSTED' };
+const budgetSession = {
+  ref: 'r/boot-1/w-1/profile/sessions/s.jsonl',
+  sessionId: 's-1',
+  sha256: 'a'.repeat(64),
+  bytes: 10,
+  format: 'pi-session-jsonl-v3' as const,
+  profile: { sdkProfile: 'p', providerId: 'prov', modelId: 'm', skillPack: null, tools: ['bash'] },
+};
+const budgetEnd: RecoveryScript = { kind: 'fail', code: 'WORKER_BUDGET_EXHAUSTED', session: budgetSession };
 const fingerprint = (version: number): CheckoutFingerprint => ({
   status: 'observed',
   head: 'ref: refs/heads/factory/3-x',
@@ -101,6 +109,7 @@ test('ticket 48: a budget end WITH progress is a continuation on its own counter
     [first.end!.code, first.checkout!.progress, first.checkout!.guestStop],
     ['WORKER_BUDGET_EXHAUSTED', { kind: 'progress', commits: true, checkout: true }, 'clean:GUEST_ROOT_READ_ONLY'],
   );
+  assert.deepEqual(first.end!.session, budgetSession, 'the session the Builder left is recorded, so its usage is measured');
   assert.ok(
     work.history.some(item => item.event === 'budget-end-observed' && /progress:commits\+checkout; guest-stop clean:GUEST_ROOT_READ_ONLY/.test(item.detail)),
   );
@@ -120,6 +129,7 @@ test('ticket 48: a budget end WITH progress is a continuation on its own counter
     ],
     ['BUDGET_CONTINUATION', 'continuation', 1, 0, null],
   );
+  assert.notEqual(work.execution!.request.session?.mode, 'continue', 'the recorded session is measured, never continued');
   const prompt = h.doubles.prompts.at(-1)!.prompt;
   assert.match(prompt, /CONTINUATION of the same work, not a failure recovery/);
   assert.match(prompt, /Factory state summary/);

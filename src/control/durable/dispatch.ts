@@ -3408,8 +3408,9 @@ export function createDispatcher(deps: {
             failureCode,
             null,
             elapsed(),
-            completed.status === 'success' ? returned.session : null,
+            completed.status === 'success' ? returned.session : (completed.session ?? null),
             failureCause(completed),
+            completed.status === 'failure' && completed.sessionAbsent === true,
           );
           if (completed.status === 'failure') endCode = failureCode;
           if (completed.status === 'failure') await questionUncertain();
