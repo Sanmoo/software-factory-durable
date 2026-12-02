@@ -7,7 +7,7 @@ import { workerLaunchSchema, type WorkerLaunch } from './worker-bootstrap.js';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { builderBudgetV1, qualificationRequestsV1, reviewerBudgetV1 } from '../../contracts/index.js';
-import { createOwnerSecretReceiver, secretSyncLimit, type SecretChannelFailure } from './worker-secret-ipc.js';
+import { createOwnerSecretReceiver, interruptionCauseSchema, secretSyncLimit, type SecretChannelFailure } from './worker-secret-ipc.js';
 import { serveQuestionRelay, workerQuestionSchema, type QuestionRelayAck, type WorkerQuestionRequest } from './worker-question-ipc.js';
 import { copyPreservedSession, observePreservedSession, recordWorkerLaunch } from './worker-session-file.js';
 
@@ -212,6 +212,10 @@ function builderInterruptedCode(result: {
   if (result.providerUnavailable) return 'WORKER_PROVIDER_UNAVAILABLE';
   return result.limitExceeded ? limitCodes[result.limitExceeded] : 'WORKER_INTERRUPTED';
 }
+/** #16: the failure of an own interrupted Builder keeps its code and carries the cause its worker knew, if any. */
+function builderInterrupted(result: Parameters<typeof builderInterruptedCode>[0] & { cause?: z.infer<typeof interruptionCauseSchema> | undefined }) {
+  return { code: builderInterruptedCode(result), ...(result.cause ? { cause: result.cause } : {}) };
+}
 const startedInvocation = z.strictObject({ executionId: z.string(), invocationId: z.string() });
 const askedSchema = workerQuestionSchema.extend({ acknowledged: z.boolean() });
 const completedSchema = z.discriminatedUnion('status', [
@@ -221,7 +225,7 @@ const completedSchema = z.discriminatedUnion('status', [
     opinion: z.record(z.string(), z.json()).optional(),
     session: z.record(z.string(), z.json()).optional(),
   }),
-  z.strictObject({ status: z.literal('failure'), code: z.string() }),
+  z.strictObject({ status: z.literal('failure'), code: z.string(), cause: interruptionCauseSchema.optional() }),
   z.strictObject({ status: z.literal('question'), receipt: reference, question: askedSchema, session: z.record(z.string(), z.json()).optional() }),
   // v2 ticket 09 (V2-13): the Builder yielded at a call boundary because its boot is about to be swapped; its session is preserved.
   z.strictObject({ status: z.literal('boot-swap'), receipt: reference, session: z.record(z.string(), z.json()).optional() }),
@@ -461,6 +465,7 @@ function superviseWorker(
             budgetExhausted: z.enum(['requests', 'tools']).optional(),
             providerUnavailable: z.literal(true).optional(),
             limitExceeded: z.enum(['tool-bytes', 'context', 'provider-bytes']).optional(),
+            cause: interruptionCauseSchema.optional(),
           }),
           z.strictObject({ kind: z.literal('worker-result'), status: z.literal('failure'), code: z.string() }),
           z.strictObject({
@@ -500,12 +505,11 @@ function superviseWorker(
           else
             completeResolve({
               status: 'failure',
-              code:
-                result.status !== 'interrupted'
-                  ? 'WORKER_EXECUTION_UNCERTAIN'
-                  : own && request.context.role === 'builder'
-                    ? builderInterruptedCode(result)
-                    : 'WORKER_INTERRUPTED',
+              ...(result.status !== 'interrupted'
+                ? { code: 'WORKER_EXECUTION_UNCERTAIN' }
+                : own && request.context.role === 'builder'
+                  ? builderInterrupted(result)
+                  : { code: 'WORKER_INTERRUPTED' }),
             });
           secretReceiver.close();
         })();

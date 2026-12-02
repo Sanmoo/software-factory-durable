@@ -4,6 +4,7 @@ export {
   createSecretPublisher,
   createOwnerSecretReceiver,
   deliverSchema,
+  interruptionCauseSchema,
   secretChannelFailures,
   secretSyncLimit,
   secretSyncSetupMargin,

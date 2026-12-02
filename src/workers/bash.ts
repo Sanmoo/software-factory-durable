@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { createBashTool, type BashOperations, type ToolDefinition } from '#factory-pi';
 import { z } from 'zod';
 import type { ToolContext, ToolProjection, ReadResult } from '../sandbox/index.js';
+import type { InterruptionCause } from '../contracts/index.js';
 
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const copyReply = z.strictObject({
@@ -93,7 +94,8 @@ export const bashCwd = '/workspace';
 export function builderBash(
   context: ToolContext,
   sandbox: ToolProjection,
-  onCritical: () => void = () => {},
+  /** #16: a command timeout names its cause (the raw command: the session filters and bounds it). */
+  onCritical: (cause?: InterruptionCause) => void = () => {},
   copyOutput = false,
   /** Ticket 13: the Host's own record of each completed (or lost) Bash result, the only source of gate evidence. */
   observe?: (callId: string, observation: BashObservation) => void,
@@ -105,10 +107,15 @@ export function builderBash(
   const copyEnabled = copyOutput === true;
   let failed = false;
   let timeoutFailure = false;
-  const critical = () => {
+  const critical = (cause?: InterruptionCause) => {
     failed = true;
-    onCritical();
+    onCritical(cause);
   };
+  /** #16: the cause of a timed-out command, measured from the start of its execute. */
+  const timeoutCause = (input: { command: string; timeout?: number }, startedAt: number): InterruptionCause | undefined =>
+    timeoutFailure
+      ? { kind: 'command-timeout', command: input.command, timeoutSeconds: input.timeout!, durationMs: Math.round(performance.now() - startedAt) }
+      : undefined;
   const native = (completed?: (result: Extract<ReadResult, { status: 'success' }>) => void, indeterminate?: (code: string) => void) =>
     createBashTool('/workspace', {
       exposeSessionEnvironment: false,
@@ -178,6 +185,7 @@ export function builderBash(
       let observed = false;
       let beforeSha: string | null = null;
       let afterSha: string | null = null;
+      const startedAt = performance.now();
       // Ticket 60: the closed code of a failed copy of THIS command's completed capture (recorded and thrown instead of "Command aborted").
       let copyFailure: string | undefined;
       // v2 ticket 11: the code of an indeterminate result of THIS command (never critical; no "after" probe is taken as its evidence).
@@ -240,7 +248,7 @@ export function builderBash(
         record('BASH_EFFECTS_OR_CAPTURE_UNKNOWN');
         // critical() aborts the session signal, so an OUTSIDE abort is read before it (ticket 60).
         const aborted = signal?.aborted === true;
-        critical();
+        critical(timeoutCause(input, startedAt));
         if (timeoutFailure) throw new Error(`Command timed out after ${input.timeout} seconds (effects unknown)`);
         if (aborted) throw new Error('Command aborted (effects unknown)');
         throw new Error(copyFailure ?? 'BASH_EFFECTS_OR_CAPTURE_UNKNOWN');
