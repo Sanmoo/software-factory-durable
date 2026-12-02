@@ -251,6 +251,21 @@ test('Bash role forging, stale phase/boot and administrative names cannot reach 
   assert.equal((await sandbox.executeTool(context, { ...call, name: 'stop' } as never)).status, 'failure');
 });
 
+for (const role of ['standards', 'spec'] as const)
+  test(`a ${role} binding is refused Bash, and the same identity claimed as a Builder is stale; neither reaches the VM`, async t => {
+    const reviewer = { ...context, role };
+    const f = await nativeOwner(reviewer, {
+      exec() {
+        assert.fail('unauthorized guest execution');
+      },
+    });
+    t.after(() => f.close());
+    const sandbox = createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint });
+    const call = { name: 'bash' as const, command: 'must not run', callId: 'role-deny' };
+    assert.deepEqual(await sandbox.executeTool(reviewer, call), { status: 'failure', code: 'BASH_ROLE_DENIED' });
+    assert.deepEqual(await sandbox.executeTool({ ...reviewer, role: 'builder' }, call), { status: 'failure', code: 'STALE_TOOL_CONTEXT' });
+  });
+
 test('native Bash rejects invalid timeouts before guest execution', async t => {
   const f = await nativeOwner(context, {
     exec() {

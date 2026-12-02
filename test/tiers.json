@@ -7,7 +7,7 @@
     },
     "test/entrypoints/normal-activations.test.ts": {
       "slow": true,
-      "reason": "6 public normal activations (Read, Write, Bash, Edit, OAuth success and http500), each a new Node24 worker, on one shared adapter→owner boot. ~10 s alone."
+      "reason": "4 public normal activations (Read, Edit, OAuth success and http500), each a new Node24 worker, on one shared adapter→owner boot. 7 to 9.5 s alone at load ~2 (2026-12-02)."
     },
     "test/entrypoints/normal-oauth.test.ts": {
       "slow": true,

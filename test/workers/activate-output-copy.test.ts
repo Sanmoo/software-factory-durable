@@ -49,16 +49,18 @@ test('a Builder output copy policy that is not a boolean is refused before any l
 });
 
 for (const copyOutput of [undefined, false, true])
-  test(`a Builder output copy policy ${String(copyOutput)} reaches the owner as the caller gave it at activation, never as changed afterwards`, async t => {
+  test(`a Builder output copy policy ${String(copyOutput)} and its edit source bound reach the owner as the caller gave them at activation, never as changed afterwards`, async t => {
     const o = await scriptedOwner(t, { workId, environmentRef, bootRef: boot }, receipt, { status: 'success', receipt });
     const invocation = {
       context,
       prompt: 'copy',
       signal: new AbortController().signal,
+      editSourceMaxBytes: 8192,
       ...(copyOutput === undefined ? {} : { copyOutput }),
     };
     const activating = createWorkers({ root: o.root, profile, knownSecrets: [] }).activate(invocation);
     invocation.copyOutput = copyOutput !== true;
+    invocation.editSourceMaxBytes = 0;
     const worker = await activating;
     await worker.started;
     assert.deepEqual(await worker.completed, { status: 'success', receipt });
@@ -66,6 +68,7 @@ for (const copyOutput of [undefined, false, true])
     const [launch] = launches(o.received);
     assert.equal(launch!.payload.copyOutput, copyOutput);
     assert.equal('copyOutput' in launch!.payload, copyOutput !== undefined);
+    assert.equal(launch!.payload.editSourceMaxBytes, 8192);
   });
 
 test('a reviewer output copy selection that is not canonical, and any selection for a Builder, are refused before any launch', async t => {
