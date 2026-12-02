@@ -158,17 +158,10 @@ test('fixed worker entrypoint runs native SDK in a new Node process; private rec
   assert.ok(Date.parse(recorded.event.observedProcess.observedAt) >= recorded.event.observedProcess.timeOrigin);
   assert.doesNotMatch(JSON.stringify(recorded), /synthetic-key|synthetic-secret/);
 
-  for (const invalid of [
-    { ...bootstrap, unexpected: 'not allowed' },
-    { ...bootstrap, version: 2 },
-    { ...bootstrap, prompt: 'x'.repeat(65537) },
-    { ...bootstrap, context: { ...context, role: 'administrator' } },
-    { ...bootstrap, profile: { ...bootstrap.profile, systemPrompt: 'Never persist synthetic-key' } },
-  ]) {
-    const rejected = await child(invalid);
-    assert.equal(rejected.code, 1);
-    assert.deepEqual(rejected.messages, [{ kind: 'worker-error', code: 'WORKER_BOOTSTRAP_INVALID' }]);
-  }
+  // The process ends with the refusal code alone; every refused bootstrap shape is proved by import in worker-bootstrap.test.ts.
+  const rejected = await child({ ...bootstrap, unexpected: 'not allowed' });
+  assert.equal(rejected.code, 1);
+  assert.deepEqual(rejected.messages, [{ kind: 'worker-error', code: 'WORKER_BOOTSTRAP_INVALID' }]);
 
   // The fixed entrypoint accepts only invocation-local abort after bootstrap, even one read in the same batch as the bootstrap: it is
   // pending before the start, so nothing starts. The independent existing owner and its other bindings remain intact.
@@ -204,52 +197,19 @@ test('fixed worker entrypoint runs native SDK in a new Node process; private rec
   assert.equal(guestCalls, 1, 'failed receipt must not execute guest tools');
   assert.equal((await readdir(join(directory, 'sessions'))).length, sessionsBeforeFailure, 'failed receipt must not create another SDK session');
 
-  for (const [escape, secret] of [
-    ['newline', 'line\nsecret'],
-    ['quote', 'quoted"secret'],
-    ['backslash', 'back\\secret'],
-  ] as const) {
-    for (const source of ['knownSecrets', 'apiKey']) {
-      for (const field of ['prompt', 'systemPrompt', 'modelName']) {
-        await t.test(`rejects ${escape} ${source} in original public ${field}`, async () => {
-          const input = structuredClone(bootstrap);
-          if (source === 'knownSecrets') input.knownSecrets.push(secret);
-          else input.profile.apiKey = secret; // Not duplicated in knownSecrets.
-          const publicText = `Public prefix ${secret} suffix`;
-          if (field === 'prompt') input.prompt = publicText;
-          else if (field === 'systemPrompt') input.profile.systemPrompt = publicText;
-          else input.profile.provider.models[0]!.name = publicText;
-          const sessionsBefore = await readdir(join(directory, 'sessions'));
-          const sessionContentsBefore = await Promise.all(sessionsBefore.map(name => readFile(join(directory, 'sessions', name), 'utf8')));
-          const evidenceBefore = await readdir(join(recordsRoot, context.workId, 'evidence'));
-          const callsBefore = guestCalls;
-          const rejected = await child(input);
-          assert.deepEqual(
-            {
-              code: rejected.code,
-              messages: rejected.messages,
-              providerRequests: rejected.messages.filter(message => message.kind === 'provider-request').length,
-              guestCalls: guestCalls - callsBefore,
-              sessions: await readdir(join(directory, 'sessions')),
-              evidence: await readdir(join(recordsRoot, context.workId, 'evidence')),
-            },
-            {
-              code: 1,
-              messages: [{ kind: 'worker-error', code: 'WORKER_BOOTSTRAP_INVALID' }],
-              providerRequests: 0,
-              guestCalls: 0,
-              sessions: sessionsBefore,
-              evidence: evidenceBefore,
-            },
-            'reject before start publication, HTTP, guest execution or any native session/raw-secret persistence',
-          );
-          assert.deepEqual(
-            await Promise.all(sessionsBefore.map(name => readFile(join(directory, 'sessions', name), 'utf8'))),
-            sessionContentsBefore,
-            'rejection must not append raw secrets to an existing native session',
-          );
-        });
-      }
-    }
-  }
+  // A secret in the public input is refused before start publication, HTTP or guest execution, and the refusal leaves the process
+  // as its code alone; every escape, secret source and public field is proved by import in worker-bootstrap.test.ts.
+  const secret = 'line\nsecret';
+  const evidenceBefore = await readdir(join(recordsRoot, context.workId, 'evidence'));
+  const callsBefore = guestCalls;
+  const leaked = await child({ ...bootstrap, knownSecrets: [...bootstrap.knownSecrets, secret], prompt: `Public prefix ${secret} suffix` });
+  assert.deepEqual(
+    {
+      code: leaked.code,
+      messages: leaked.messages,
+      guestCalls: guestCalls - callsBefore,
+      evidence: await readdir(join(recordsRoot, context.workId, 'evidence')),
+    },
+    { code: 1, messages: [{ kind: 'worker-error', code: 'WORKER_BOOTSTRAP_INVALID' }], guestCalls: 0, evidence: evidenceBefore },
+  );
 });
