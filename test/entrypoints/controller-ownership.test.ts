@@ -8,6 +8,9 @@ import { prepareController } from './controller-configuration.js';
 import { setup } from '../../src/entrypoints/setup.js';
 import { ended, remainingMs, until } from '../runner/budget.js';
 
+// Composition: the controller owner as a process under flock: exit codes, stderr, lock inheritance, signals and resource limits.
+// What a boot sees over the storage and the runtime directories (storage settings, durable pause, unknown resources): controller-boot-state.test.ts.
+
 const cli = resolve('dist/src/entrypoints/cli.js');
 // No fixed per-test or per-call timeout (ticket 40): each controller CLI runs detached in its own group and its end is awaited by
 // event, bounded only by the runner budget, which kills the whole tree (launcher, flock, owner) and names the stage reached.
@@ -85,13 +88,7 @@ test('canonical-root aliases share a stable exclusive lock, and internal owner r
   assert.equal(bypass.status, 3);
   assert.match(bypass.stderr, /CONTROLLER_START_FAILED/);
   assert.equal((await lstat(join(root, 'data/control.lock'))).ino, lockBefore.ino);
-  const persistence = (await status(root, first.child)).persistence;
-  assert.deepEqual(persistence, {
-    sqliteVersion: '3.53.4',
-    sqliteSourceId: '2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc',
-    journalMode: 'wal',
-    synchronous: 'FULL',
-  });
+  await status(root, first.child);
 });
 
 test('internal owner refuses shared or unrelated inherited flock descriptions', { timeout: remainingMs() }, async t => {
@@ -139,18 +136,8 @@ test('SIGKILL releases the owner lock and a restart preserves acknowledged pause
   assert.equal(recovered.paused, true);
   assert.equal(recovered.dispatch, 'closed');
   assert.equal(recovered.historyLength, 1);
-  const operator = (...args: string[]) => {
-    const result = spawnSync(process.execPath, [cli, ...args, '--root', root, '--json'], { encoding: 'utf8', timeout: remainingMs() });
-    assert.equal(result.status, 0, result.stderr);
-    return JSON.parse(result.stdout) as Record<string, unknown>;
-  };
   const accepted = JSON.parse(pause.stdout) as Record<string, unknown>;
   assert.deepEqual([accepted.kind, accepted.paused], ['durable', true]);
-  assert.deepEqual(operator('pause', '--request-id', 'before-crash'), accepted, 'a repeated request is not reapplied after the restart');
-  assert.deepEqual(operator('request', 'before-crash'), { kind: 'request', receipt: accepted });
-  assert.equal((await status(root, owner.child)).historyLength, 1);
-  assert.equal(operator('unpause', '--request-id', 'after-crash').paused, false);
-  assert.equal((await status(root, owner.child)).dispatch, 'closed', 'unpause is not reconciliation or dispatch authority');
 });
 
 test('real file-size limit prevents a control commit from producing durable ACK or a half transition', { timeout: remainingMs() }, async t => {
@@ -182,29 +169,12 @@ test('real file-size limit prevents a control commit from producing durable ACK 
   assert.deepEqual(JSON.parse(lookup.stdout), { kind: 'request', receipt: null });
 });
 
-for (const directory of ['environments', 'run'])
-  test(`unpause cannot release dispatch with unknown ${directory} resources; offline queries are explicit errors`, { timeout: remainingMs() }, async t => {
-    const root = await mkdtemp(join(tmpdir(), 'factory-unknown-'));
-    await prepareController(root);
-    const offline = spawnSync(process.execPath, [cli, 'status', '--root', root, '--json'], { encoding: 'utf8', timeout: remainingMs() });
-    assert.equal(offline.status, 3);
-    assert.match(offline.stderr, /CONTROLLER_UNAVAILABLE/);
-    assert.equal(offline.stdout, '');
-    await writeFile(join(root, directory, 'unknown-resource'), 'preserve me');
-    const owner = launch(root);
-    t.after(async () => {
-      owner.child.kill('SIGTERM');
-      await owner.ended;
-      await rm(root, { recursive: true, force: true });
-    });
-    assert.equal((await status(root, owner.child)).dispatchReason, 'RECONCILIATION_REQUIRED');
-    const unpause = spawnSync(process.execPath, [cli, 'unpause', '--request-id', 'unpause', '--root', root, '--json'], {
-      encoding: 'utf8',
-      timeout: remainingMs(),
-    });
-    assert.equal(unpause.status, 0, unpause.stderr);
-    const current = await status(root, owner.child);
-    assert.equal(current.dispatch, 'closed');
-    assert.equal(current.dispatchReason, 'RECONCILIATION_REQUIRED');
-    assert.equal(await readFile(join(root, directory, 'unknown-resource'), 'utf8'), 'preserve me');
-  });
+test('an offline query is an explicit error, never an empty answer', { timeout: remainingMs() }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'factory-offline-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await prepareController(root);
+  const offline = spawnSync(process.execPath, [cli, 'status', '--root', root, '--json'], { encoding: 'utf8', timeout: remainingMs() });
+  assert.equal(offline.status, 3);
+  assert.match(offline.stderr, /CONTROLLER_UNAVAILABLE/);
+  assert.equal(offline.stdout, '');
+});
