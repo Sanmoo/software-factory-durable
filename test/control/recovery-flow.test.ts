@@ -158,12 +158,13 @@ test('A9 part B: a returned failure that is not transient gets ONE automatic sub
     [
       work.execution!.interruption!.reason,
       work.execution!.interruption!.code,
+      work.execution!.mode,
       work.execution!.charge!.kind,
       work.budget!.recoveries.consumed,
       work.execution!.end!.outcome,
       work.impediments,
     ],
-    ['OPERATIONAL_RECOVERY', 'WORKER_SECRET_SYNC_SCHEMA', 'recovery', 1, 'completed', []],
+    ['OPERATIONAL_RECOVERY', 'WORKER_SECRET_SYNC_SCHEMA', 'recovery', 'recovery', 1, 'completed', []],
   );
 });
 

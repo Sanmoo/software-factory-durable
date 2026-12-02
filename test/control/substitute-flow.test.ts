@@ -206,8 +206,10 @@ test('MANDATORY (V2-17..V2-19): loss with a recorded uncertain effect: the subst
       substitute.interruption?.previousExecutionId,
       substitute.charge?.kind,
       substitute.charge?.state,
+      substitute.mode,
+      first.mode,
     ],
-    ['OPERATIONAL_RECOVERY', 'SANDBOX_ENVIRONMENT_ENDED', first.executionId, 'recovery', 'consumed'],
+    ['OPERATIONAL_RECOVERY', 'SANDBOX_ENVIRONMENT_ENDED', first.executionId, 'recovery', 'consumed', 'recovery', 'initial'],
   );
   assert.equal((await h.recoveries())?.consumed, 1);
   assert.notEqual(substitute.dispatch.boot, first.dispatch.boot);

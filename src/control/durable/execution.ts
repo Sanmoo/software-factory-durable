@@ -316,7 +316,7 @@ export async function admitExecution(
     const execution: ExecutionView = {
       executionId,
       invocationId: `builder-${executionId}`,
-      mode: input.resume ? 'recovery' : 'initial',
+      mode: input.resume || input.interruption ? 'recovery' : 'initial',
       state: 'reserved',
       slot: { held: true, capacity: input.capacity, reservedAt: now, releasedAt: null },
       admission: {
