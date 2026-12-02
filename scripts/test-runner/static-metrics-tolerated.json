@@ -5,14 +5,14 @@
   {
    "file": "src/code-repository/delivery.ts",
    "function": "deliveryOperations > cleanupBranch",
-   "complexity": 14,
-   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 14."
+   "complexity": 12,
+   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 14. Baixou para 12 com a recusa da limpeza como regra pura em `ref-facts.ts`."
   },
   {
    "file": "src/code-repository/delivery.ts",
    "function": "deliveryOperations > cleanupBranch > arrow#1",
-   "complexity": 25,
-   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 25."
+   "complexity": 22,
+   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 25. Baixou para 22 com a recusa da limpeza como regra pura em `ref-facts.ts`."
   },
   {
    "file": "src/code-repository/delivery.ts",
@@ -22,27 +22,27 @@
   },
   {
    "file": "src/code-repository/index.ts",
-   "function": "createCodeRepository > associate",
-   "complexity": 28,
-   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 31."
-  },
-  {
-   "file": "src/code-repository/index.ts",
    "function": "createCodeRepository > findPublication",
-   "complexity": 25,
-   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 27."
-  },
-  {
-   "file": "src/code-repository/index.ts",
-   "function": "createCodeRepository > protection > arrow#1",
-   "complexity": 14,
-   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 14."
+   "complexity": 23,
+   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 27. Baixou para 23 com os candidatos por branch e a validação da correlação em `publication-facts.ts`."
   },
   {
    "file": "src/code-repository/loss-markers.ts",
    "function": "lossMarkerOperations > cleanupLostMarkers",
    "complexity": 17,
    "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 17."
+  },
+  {
+   "file": "src/code-repository/publication-facts.ts",
+   "function": "associationOf",
+   "complexity": 26,
+   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 31. A associação saiu de `associate` em `src/code-repository/index.ts` para a função pura `associationOf` de `publication-facts.ts`, medida em 26 sem a leitura da timeline."
+  },
+  {
+   "file": "src/code-repository/publication-facts.ts",
+   "function": "baseProtectionOf",
+   "complexity": 11,
+   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 14. A decisão saiu de `protection` em `src/code-repository/index.ts` para a função pura `baseProtectionOf` de `publication-facts.ts`, medida em 11 sem as leituras."
   },
   {
    "file": "src/code-repository/pull-request.ts",
@@ -61,6 +61,12 @@
    "function": "run",
    "complexity": 13,
    "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 13. A função saiu de `src/code-repository/pull-request.ts` para o módulo puro `pull-request-facts.ts`, sem mudar."
+  },
+  {
+   "file": "src/code-repository/ref-facts.ts",
+   "function": "cleanupRefusal",
+   "complexity": 17,
+   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, dentro de `deliveryOperations > cleanupBranch > arrow#1` (medida em 25). As recusas saíram para a função pura `cleanupRefusal`, medida em 17."
   },
   {
    "file": "src/contracts/environment.ts",
@@ -1469,8 +1475,8 @@
   {
    "file": "src/platform/github/index.ts",
    "function": "createGitHubAccess > issueWrite",
-   "complexity": 23,
-   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 25 em `comment`; a função passou a se chamar `issueWrite` (a mesma escrita serve também as da Triagem) e baixou para 23."
+   "complexity": 19,
+   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 25 em `comment`; a função passou a se chamar `issueWrite` (a mesma escrita serve também as da Triagem) e baixou para 23. Baixou para 19 com a classificação conhecida/desconhecida da escrita em `responses.ts`."
   },
   {
    "file": "src/platform/github/index.ts",
@@ -1493,20 +1499,14 @@
   {
    "file": "src/platform/github/index.ts",
    "function": "createGitHubAccess > pullMutation",
-   "complexity": 44,
-   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 44."
+   "complexity": 21,
+   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 44. Baixou para 21 com a validação e a leitura da resposta da mutação em `responses.ts`."
   },
   {
    "file": "src/platform/github/index.ts",
    "function": "createGitHubAccess > read",
    "complexity": 18,
    "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 18."
-  },
-  {
-   "file": "src/platform/github/index.ts",
-   "function": "createGitHubAccess > revokeToken",
-   "complexity": 12,
-   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 12."
   },
   {
    "file": "src/platform/github/index.ts",
@@ -1519,6 +1519,12 @@
    "function": "createGitHubAccess > validate",
    "complexity": 11,
    "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 11."
+  },
+  {
+   "file": "src/platform/github/responses.ts",
+   "function": "mutationOutcome",
+   "complexity": 16,
+   "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, dentro de `createGitHubAccess > pullMutation` (medida em 44). A leitura da resposta da mutação saiu para a função pura `mutationOutcome`, medida em 16."
   },
   {
    "file": "src/platform/host/index.ts",

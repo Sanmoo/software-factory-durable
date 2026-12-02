@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { GitHubScope } from '../contracts/index.js';
+import { cleanupRefusal, type BranchCleanupSelection, type CleanupFacts } from './ref-facts.js';
 import { InvalidGitHubObservation, type GitHubAccess, type GitHubSession } from '../platform/github/index.js';
 
 // Ticket 17 operations of the approved CodeRepository contract (Q4B): `readOwnMerge` (facts of a KNOWN own pull request, never a
@@ -30,18 +31,7 @@ export type OwnPullRequestFacts = {
 export type OwnPullRequestObservation =
   | { kind: 'observed'; source: 'github-rest'; observedAt: string; repositoryId: number; pullRequest: OwnPullRequestFacts }
   | { kind: 'unavailable'; source: 'github-rest'; observedAt: string; code: string; waitSeconds?: number; nextStep: string };
-/**
- * Selection of ONE own remote branch, already decided by Control: the Work's branch, its base (always protected), the tip the merged own
- * pull request had (the only tip the Factory can prove is its own delivered content) and that pull request.
- */
-export type BranchCleanupSelection = {
-  repo: GitHubScope;
-  repositoryId: number;
-  branch: string;
-  base: string;
-  expectedTip: string;
-  pullRequest: { number: number; pullRequestId: number };
-};
+export type { BranchCleanupSelection } from './ref-facts.js';
 /** Correlation of the attempt (Control's effect id); not an idempotency key on GitHub. */
 export type CleanupEffect = { effectId: string };
 /**
@@ -85,7 +75,6 @@ const paths = (error: z.ZodError) => [...new Set(error.issues.map(issue => issue
 /** `merged` (when GitHub sends it) must agree with `merged_at`; a contradiction is never resolved by guessing. */
 const mergedOf = (pull: z.infer<typeof pullSchema>) =>
   pull.merged === undefined || pull.merged === (pull.merged_at !== null) ? pull.merged_at !== null : null;
-const branchName = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,200}(?<![./])$/;
 const encode = (branch: string) => branch.split('/').map(encodeURIComponent).join('/');
 
 /** Tip of one exact branch from a complete matching-refs listing: null = absent. */
@@ -183,11 +172,17 @@ export function deliveryOperations(options: { github: GitHubAccess }) {
         nextStep,
         effectId: effect.effectId,
       });
-      if (!branchName.test(selection.branch) || !branchName.test(selection.base) || !sha.safeParse(selection.expectedTip).success)
-        return local('CLEANUP_SELECTION_INVALID', 'Selection rejected locally; nothing was read or sent.');
-      if (selection.branch === selection.base) return local('BASE_BRANCH_PROTECTED', 'The base branch is never cleaned up.');
+      const selected = cleanupRefusal(selection, {});
+      if (selected === 'CLEANUP_SELECTION_INVALID') return local(selected, 'Selection rejected locally; nothing was read or sent.');
+      if (selected) return local(selected, 'The base branch is never cleaned up.');
       const { repo } = selection;
       const refuse = (code: string, tip: string | null) => ({ outcome: 'refused' as const, tip, code });
+      // Each precondition is judged as soon as its fact is read: a refusal sends nothing more.
+      const facts: CleanupFacts = {};
+      const refusal = () => {
+        const code = cleanupRefusal(selection, facts);
+        return code ? refuse(code, facts.tip ?? null) : undefined;
+      };
       // A payload that does not have GitHub's shape is a known failure (nothing sent), named by what was read; retried after revalidation.
       const unreadable = (code: string) => ({ outcome: 'failed' as const, tip: null, code });
       const result = await options.github
@@ -197,33 +192,42 @@ export function deliveryOperations(options: { github: GitHubAccess }) {
             .object({ node_id: z.string().min(1).max(128), default_branch: z.string().min(1) })
             .safeParse(await session.get(`/repos/${repo.repository}`));
           if (!repository.success) return unreadable('REPOSITORY_PAYLOAD_INVALID');
-          if (repository.data.default_branch === selection.branch) return refuse('DEFAULT_BRANCH_PROTECTED', null);
+          facts.defaultBranch = repository.data.default_branch;
+          let refused = refusal();
+          if (refused) return refused;
           const pull = pullSchema.safeParse(await session.get(`/repos/${repo.repository}/pulls/${selection.pullRequest.number}`));
           if (!pull.success) return unreadable('PULL_REQUEST_PAYLOAD_INVALID');
-          if (
-            pull.data.id !== selection.pullRequest.pullRequestId ||
-            mergedOf(pull.data) !== true ||
-            pull.data.head.ref !== selection.branch ||
-            pull.data.head.sha !== selection.expectedTip ||
-            pull.data.head.repo?.id !== selection.repositoryId
-          )
-            return refuse('OWN_PULL_REQUEST_NOT_CONFIRMED', null);
+          facts.pull = {
+            pullRequestId: pull.data.id,
+            merged: mergedOf(pull.data),
+            headRef: pull.data.head.ref,
+            headSha: pull.data.head.sha,
+            headRepositoryId: pull.data.head.repo?.id ?? null,
+          };
+          refused = refusal();
+          if (refused) return refused;
           const owner = repo.repository.split('/')[0]!;
           const open = z.array(z.object({ number: z.number().int().positive() }));
           const heads = open.safeParse(
             await session.list(`/repos/${repo.repository}/pulls?state=open&head=${encodeURIComponent(`${owner}:${selection.branch}`)}`, { maxPages: 10 }),
           );
           if (!heads.success) return unreadable('PULL_REQUEST_LIST_PAYLOAD_INVALID');
-          if (heads.data.length) return refuse('BRANCH_IN_USE_BY_OPEN_PULL_REQUEST', null);
+          facts.openHeads = heads.data.length;
+          refused = refusal();
+          if (refused) return refused;
           const stacked = open.safeParse(
             await session.list(`/repos/${repo.repository}/pulls?state=open&base=${encodeURIComponent(selection.branch)}`, { maxPages: 10 }),
           );
           if (!stacked.success) return unreadable('PULL_REQUEST_LIST_PAYLOAD_INVALID');
-          if (stacked.data.length) return refuse('BRANCH_BASE_OF_OPEN_PULL_REQUEST', null);
+          facts.openStacked = stacked.data.length;
+          refused = refusal();
+          if (refused) return refused;
           // Tip re-read immediately before the atomic deletion (a complete listing; a capped or failed listing throws: unknown, never absent).
           const tip = await branchTip(session, repo.repository, selection.branch);
           if (tip === null) return { outcome: 'absent' as const, tip: null };
-          if (tip !== selection.expectedTip) return refuse('BRANCH_TIP_CHANGED', tip);
+          facts.tip = tip;
+          refused = refusal();
+          if (refused) return refused;
           const deleted = await session.deleteRefIfAt({
             repositoryNodeId: repository.data.node_id,
             branch: selection.branch,
@@ -238,7 +242,9 @@ export function deliveryOperations(options: { github: GitHubAccess }) {
           if (after === undefined)
             return { outcome: 'indeterminate' as const, tip, code: `${deleted.kind === 'deleted' ? 'DELETED' : deleted.code}_REREAD_FAILED` };
           if (after === null) return { outcome: deleted.kind === 'deleted' ? ('removed' as const) : ('absent' as const), tip };
-          if (after !== selection.expectedTip) return refuse('BRANCH_TIP_CHANGED', after);
+          facts.tip = after;
+          refused = refusal();
+          if (refused) return refused;
           return {
             outcome: deleted.kind === 'deleted' ? ('indeterminate' as const) : ('failed' as const),
             tip: after,

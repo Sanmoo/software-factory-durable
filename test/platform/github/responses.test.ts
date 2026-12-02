@@ -1,7 +1,18 @@
 // Pure reading of GitHub's answers: response status, rate limit, payload, pagination and issued grants (no request; the clock is a parameter).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AccessFailure, grantOf, httpResponse, nextPage, responseBody, responseDeferral } from '../../../src/platform/github/responses.js';
+import {
+  AccessFailure,
+  grantOf,
+  httpResponse,
+  knownWriteFailure,
+  mutationOutcome,
+  nextPage,
+  responseBody,
+  responseDeferral,
+  revocationOf,
+  validPullMutation,
+} from '../../../src/platform/github/responses.js';
 
 const now = Date.parse('2026-11-14T10:00:00Z');
 const response = (status: number, headers: Record<string, string> = {}, body = '{}') =>
@@ -137,4 +148,90 @@ test('an installation token is opaque RFC 6750 token68: punctuation and padding 
   assert.equal(refusal(grant({ token: 'synthetic-secret\nheader' })), 'INVALID_CREDENTIAL_GRANT', 'a token carrying a header');
   assert.equal(refusal(grant({ token: '' })), 'INVALID_CREDENTIAL_GRANT');
   assert.equal(refusal(grant({ token: 'a'.repeat(1025) })), 'INVALID_CREDENTIAL_GRANT');
+});
+
+test('a write that failed after being sent changed nothing only when GitHub rate-limited it or answered 4xx', () => {
+  assert.equal(knownWriteFailure(new AccessFailure('GITHUB_RATE_LIMITED', 30)), true);
+  assert.equal(knownWriteFailure(new AccessFailure('GITHUB_QUERY_FAILED', undefined, undefined, 422)), true);
+  assert.equal(knownWriteFailure(new AccessFailure('GITHUB_ACCESS_DENIED', undefined, undefined, 403)), true);
+  assert.equal(knownWriteFailure(new AccessFailure('GITHUB_QUERY_FAILED', undefined, undefined, 502)), false, 'a 5xx may have applied it');
+  assert.equal(knownWriteFailure(new AccessFailure('GITHUB_QUERY_FAILED', undefined, undefined, 399)), false);
+  assert.equal(knownWriteFailure(new AccessFailure('GITHUB_QUERY_FAILED', undefined, undefined, 500)), false);
+  assert.equal(knownWriteFailure(new AccessFailure('GITHUB_TRANSPORT_UNAVAILABLE')), false, 'a lost transport has no status');
+  assert.equal(knownWriteFailure(new Error('INVALID_GITHUB_PAYLOAD')), false, 'an unparseable success may have applied it');
+});
+
+test('a self-revocation is revoked only on a 204; 401 is already invalid, another 4xx a rejection, anything else unknown', () => {
+  assert.deepEqual([revocationOf(204, false).kind, revocationOf(204, false).code], ['revoked', 'GITHUB_TOKEN_REVOKED']);
+  assert.equal(revocationOf(204, true).kind, 'unknown', 'gh failing on a 204 is not a confirmation');
+  assert.deepEqual([revocationOf(401, true).kind, revocationOf(401, true).code], ['already-invalid', 'GITHUB_TOKEN_NOT_ACCEPTED']);
+  assert.match(revocationOf(401, true).nextStep, /not proof of cessation/i);
+  assert.deepEqual([revocationOf(403, true).kind, revocationOf(403, true).code], ['failed', 'GITHUB_REVOCATION_REJECTED']);
+  assert.equal(revocationOf(499, true).kind, 'failed');
+  for (const status of [429, 400 - 1, 500, 502, 200, NaN])
+    assert.deepEqual([revocationOf(status, true).kind, revocationOf(status, true).code], ['unknown', 'GITHUB_REVOCATION_OUTCOME_UNKNOWN'], String(status));
+  assert.equal(revocationOf(400, true).kind, 'failed');
+});
+
+const node = { number: 7, nodeId: 'PR_node7' };
+const cid = '5f0c0e2e-0000-4000-8000-000000000016';
+const head = 'd'.repeat(40);
+const answer = (field: string, pullRequest: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+  data: { [field]: { clientMutationId: cid, pullRequest: { id: 'PR_node7', number: 7, isDraft: false, headRefOid: head, ...pullRequest } } },
+  ...extra,
+});
+
+test('only a draft/ready or reopen mutation of one pull request node, correlated by a UUID, is sent', () => {
+  assert.equal(validPullMutation(node, 'markPullRequestReadyForReview', cid), true);
+  assert.equal(validPullMutation({ ...node, nodeId: 'PR"){ mergePullRequest' }, 'markPullRequestReadyForReview', cid), false);
+  assert.equal(validPullMutation({ ...node, nodeId: '' }, 'markPullRequestReadyForReview', cid), false);
+  assert.equal(validPullMutation({ ...node, nodeId: 'P'.repeat(257) }, 'markPullRequestReadyForReview', cid), false);
+  assert.equal(validPullMutation({ ...node, number: 0 }, 'markPullRequestReadyForReview', cid), false);
+  assert.equal(validPullMutation({ ...node, number: 1.5 }, 'markPullRequestReadyForReview', cid), false);
+  assert.equal(validPullMutation(node, null, cid), false);
+  assert.equal(validPullMutation(node, 'convertPullRequestToDraft', 'not a uuid'), false);
+  assert.equal(validPullMutation(node, 'convertPullRequestToDraft', `${cid}0`), false);
+});
+
+test('a mutation answer is applied only for the same node, number, correlation and requested state; GitHub errors without a result changed nothing', () => {
+  assert.deepEqual(mutationOutcome(answer('markPullRequestReadyForReview', {}), 'markPullRequestReadyForReview', node, cid), {
+    kind: 'applied',
+    draft: false,
+    headSha: head,
+  });
+  assert.deepEqual(mutationOutcome(answer('convertPullRequestToDraft', { isDraft: true }), 'convertPullRequestToDraft', node, cid), {
+    kind: 'applied',
+    draft: true,
+    headSha: head,
+  });
+  assert.equal(mutationOutcome(answer('reopenPullRequest', { state: 'OPEN' }), 'reopenPullRequest', node, cid).kind, 'applied');
+  assert.deepEqual(
+    mutationOutcome({ data: { markPullRequestReadyForReview: null }, errors: [{ type: 'FORBIDDEN' }] }, 'markPullRequestReadyForReview', node, cid),
+    { kind: 'refused', code: 'GITHUB_GRAPHQL_FORBIDDEN' },
+  );
+  assert.deepEqual(mutationOutcome({ errors: [{}] }, 'markPullRequestReadyForReview', node, cid), { kind: 'refused', code: 'GITHUB_GRAPHQL_ERROR' });
+  assert.deepEqual(mutationOutcome({ errors: [{ type: 'not-found!' }] }, 'markPullRequestReadyForReview', node, cid), {
+    kind: 'refused',
+    code: 'GITHUB_GRAPHQL_',
+  });
+  for (const [why, body, field] of [
+    ['another node', answer('markPullRequestReadyForReview', { id: 'PR_other' }), 'markPullRequestReadyForReview'],
+    ['another number', answer('markPullRequestReadyForReview', { number: 8 }), 'markPullRequestReadyForReview'],
+    ['still a draft', answer('markPullRequestReadyForReview', { isDraft: true }), 'markPullRequestReadyForReview'],
+    ['not a draft', answer('convertPullRequestToDraft', {}), 'convertPullRequestToDraft'],
+    ['not reopened', answer('reopenPullRequest', { state: 'CLOSED' }), 'reopenPullRequest'],
+    [
+      'another correlation',
+      {
+        data: { markPullRequestReadyForReview: { ...answer('markPullRequestReadyForReview', {}).data.markPullRequestReadyForReview, clientMutationId: null } },
+      },
+      'markPullRequestReadyForReview',
+    ],
+    ['a result with errors', answer('markPullRequestReadyForReview', {}, { errors: [{ type: 'X' }] }), 'markPullRequestReadyForReview'],
+    ['no result', { data: { markPullRequestReadyForReview: null } }, 'markPullRequestReadyForReview'],
+    ['the result of another mutation', answer('convertPullRequestToDraft', {}), 'markPullRequestReadyForReview'],
+    ['an unparseable payload', { data: 'x' }, 'markPullRequestReadyForReview'],
+    ['a malformed head', answer('markPullRequestReadyForReview', { headRefOid: 'x' }), 'markPullRequestReadyForReview'],
+  ] as const)
+    assert.deepEqual(mutationOutcome(body, field, node, cid), { kind: 'unexpected' }, why);
 });

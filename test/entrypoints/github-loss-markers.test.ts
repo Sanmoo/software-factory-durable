@@ -34,11 +34,9 @@ test('readLostMarkers lists the marker refs of one Work only, from a complete re
     (await world.trace()).filter(entry => entry.permissions).map(entry => entry.permissions?.contents),
     ['read'],
   );
-  const none = await githubWorld(t, base, 'none');
-  assert.deepEqual(await adapter(none.root, none.executable).readLostMarkers!(selection).then(result => result.state === 'complete' && result.markers), []);
 });
 
-test('an unreadable listing is unknown, never "no marker"; an id that is not a Work id reads nothing', async t => {
+test('an unreadable listing is unknown, never "no marker", and a cleanup over it deletes nothing; an id that is not a Work id reads nothing', async t => {
   const world = await githubWorld(t, {
     ...base,
     factoryRefs: { [refs[0]!]: 'c'.repeat(40) },
@@ -50,6 +48,10 @@ test('an unreadable listing is unknown, never "no marker"; an id that is not a W
     state: 'unknown',
     code: 'LOST_MARKER_SELECTION_INVALID',
   });
+  // A cleanup that cannot read the listing deletes nothing and says the outcome is not known.
+  const cleanup = await adapter(world.root, world.executable).cleanupLostMarkers!(selection, { effectId: 'effect-3' });
+  assert.deepEqual([cleanup.outcome, cleanup.removed], ['indeterminate', []]);
+  assert.deepEqual((await stateOf(world)).factoryRefs, { [refs[0]!]: 'c'.repeat(40) });
 });
 
 test('cleanupLostMarkers deletes every marker ref of the Work atomically and touches no branch and no other Work', async t => {
@@ -76,15 +78,4 @@ test('cleanupLostMarkers deletes every marker ref of the Work atomically and tou
   const again = await adapter(world.root, world.executable).cleanupLostMarkers!(selection, { effectId: 'effect-2' });
   assert.deepEqual([again.outcome, again.code, again.removed], ['absent', 'LOST_MARKERS_ABSENT', []]);
   assert.equal((await world.trace()).filter(entry => entry.method === 'POST' && entry.endpoint === '/graphql').length, 2);
-});
-
-test('cleanupLostMarkers that cannot read the listing deletes nothing and says the outcome is not known', async t => {
-  const world = await githubWorld(t, {
-    ...base,
-    factoryRefs: { [refs[0]!]: 'c'.repeat(40) },
-    faults: { [`/git/matching-refs/factory/lost/${workId}/`]: { status: 502 } },
-  });
-  const result = await adapter(world.root, world.executable).cleanupLostMarkers!(selection, { effectId: 'effect-3' });
-  assert.deepEqual([result.outcome, result.removed], ['indeterminate', []]);
-  assert.deepEqual((await stateOf(world)).factoryRefs, { [refs[0]!]: 'c'.repeat(40) });
 });

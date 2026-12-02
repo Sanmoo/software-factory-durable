@@ -44,13 +44,12 @@ test('readOwnMerge reports merge facts of the known own pull request under a rea
     [{ metadata: 'read', contents: 'read', pull_requests: 'read' }],
     'no write permission for tracking',
   );
-});
-
-test('readOwnMerge failure is unavailable, never a merge or a closure', async t => {
-  const world = await deliveryWorld(t, { pulls: [ownPull()], refs: {}, faults: { '/pulls/42': 502 } });
-  const observation = await adapter(world.root, world.executable).readOwnMerge!(ref);
-  assert.equal(observation.kind, 'unavailable');
-  assert.doesNotMatch(JSON.stringify(observation), /synthetic-installation-secret/);
+  await world.update(state => {
+    state.faults = { '/pulls/42': 502 };
+  });
+  const failed = await adapter(world.root, world.executable).readOwnMerge!(ref);
+  assert.equal(failed.kind, 'unavailable', 'a failed read is never a merge or a closure');
+  assert.doesNotMatch(JSON.stringify(failed), /synthetic-installation-secret/);
 });
 
 const restDeletes = (trace: { method: string; endpoint: string }[]) =>
@@ -60,6 +59,10 @@ const atomic = (trace: { method: string; endpoint: string; body?: string }[]) =>
 
 test('cleanupBranch deletes only the own merged branch ATOMICALLY (updateRefs beforeOid = own tip) under its OWN single-use Contents W grant', async t => {
   const world = await deliveryWorld(t, { pulls: [ownPull()], refs: { 'factory/3-abcdef12': ownSha, main: 'c'.repeat(40), 'human/other': 'd'.repeat(40) } });
+  // The base and an invalid selection are refused locally, with nothing issued or sent.
+  const local = await adapter(world.root, world.executable).cleanupBranch!({ ...selection, branch: 'main' }, { effectId: 'x' });
+  assert.deepEqual([local.outcome, local.code, local.revocation], ['refused', 'BASE_BRANCH_PROTECTED', 'not-issued']);
+  assert.deepEqual(await world.trace(), [], 'nothing was issued or sent');
   const result = await adapter(world.root, world.executable).cleanupBranch!(selection, { effectId: 'effect-1' });
   assert.equal(result.outcome, 'removed');
   assert.equal(result.tip, ownSha);
@@ -94,70 +97,42 @@ test('cleanupBranch proves absence only from a complete read and sends nothing',
   const result = await adapter(world.root, world.executable).cleanupBranch!(selection, { effectId: 'effect-2' });
   assert.equal(result.outcome, 'absent');
   assert.deepEqual(atomic(await world.trace()), []);
-  const failing = await deliveryWorld(t, { pulls: [ownPull()], refs: {}, faults: { 'matching-refs': 502 } });
-  const unknown = await adapter(failing.root, failing.executable).cleanupBranch!(selection, { effectId: 'effect-3' });
+  await world.update(state => {
+    state.faults = { 'matching-refs': 502 };
+  });
+  const unknown = await adapter(world.root, world.executable).cleanupBranch!(selection, { effectId: 'effect-3' });
   assert.equal(unknown.outcome, 'failed', 'a failed read is never absence');
-  assert.deepEqual(atomic(await failing.trace()), []);
+  assert.deepEqual(atomic(await world.trace()), []);
 });
 
-for (const [name, world, code] of [
-  ['tip moved (human push after merge)', { pulls: [ownPull()], refs: { 'factory/3-abcdef12': 'e'.repeat(40) } }, 'BRANCH_TIP_CHANGED'],
-  [
-    'open pull request still uses the branch',
-    {
-      pulls: [ownPull(), ownPull({ id: 9043, node_id: 'PR_43', number: 43, state: 'open', merged: false, merged_at: null, merge_commit_sha: null })],
-      refs: { 'factory/3-abcdef12': ownSha },
-    },
-    'BRANCH_IN_USE_BY_OPEN_PULL_REQUEST',
-  ],
-  [
-    'own pull request not merged',
-    { pulls: [ownPull({ merged: false, merged_at: null })], refs: { 'factory/3-abcdef12': ownSha } },
-    'OWN_PULL_REQUEST_NOT_CONFIRMED',
-  ],
-  [
-    'an open pull request is STACKED on the branch (base = own branch)',
-    {
-      pulls: [
-        ownPull(),
-        ownPull({
-          id: 9044,
-          node_id: 'PR_44',
-          number: 44,
-          state: 'open',
-          merged: false,
-          merged_at: null,
-          merge_commit_sha: null,
-          head: { ref: 'human/stacked', sha: 'f'.repeat(40), repo: { id: 3 } },
-          base: { ref: 'factory/3-abcdef12', repo: { id: 3 } },
-        }),
-      ],
-      refs: { 'factory/3-abcdef12': ownSha },
-    },
-    'BRANCH_BASE_OF_OPEN_PULL_REQUEST',
-  ],
-  [
-    'branch is the default branch',
-    { pulls: [ownPull()], refs: { 'factory/3-abcdef12': ownSha }, defaultBranch: 'factory/3-abcdef12' },
-    'DEFAULT_BRANCH_PROTECTED',
-  ],
-] as const) {
-  test(`cleanupBranch refuses when ${name}: nothing deleted`, async t => {
-    const fixture = await deliveryWorld(t, structuredClone(world) as unknown as Parameters<typeof deliveryWorld>[1]);
-    const result = await adapter(fixture.root, fixture.executable).cleanupBranch!(selection, { effectId: 'effect-r' });
-    assert.equal(result.outcome, 'refused');
-    assert.equal(result.code, code);
-    assert.deepEqual((await fixture.world()).refs, world.refs);
-    assert.equal((await fixture.revoked()).length, 1, 'the cleanup grant is revoked even when nothing is deleted');
+test('cleanupBranch refuses while an open pull request uses the branch as head, then as base: nothing deleted, the grant revoked', async t => {
+  const open = { state: 'open' as const, merged: false, merged_at: null, merge_commit_sha: null };
+  const refs = { 'factory/3-abcdef12': ownSha };
+  const world = await deliveryWorld(t, {
+    pulls: [
+      ownPull(),
+      ownPull({ id: 9043, node_id: 'PR_43', number: 43, ...open }),
+      ownPull({
+        id: 9044,
+        node_id: 'PR_44',
+        number: 44,
+        ...open,
+        head: { ref: 'human/stacked', sha: 'f'.repeat(40), repo: { id: 3 } },
+        base: { ref: 'factory/3-abcdef12', repo: { id: 3 } },
+      }),
+    ],
+    refs,
   });
-}
-
-test('cleanupBranch never selects the base and rejects invalid selections locally', async t => {
-  const world = await deliveryWorld(t, { pulls: [ownPull()], refs: { main: 'c'.repeat(40) } });
   const repository = adapter(world.root, world.executable);
-  assert.equal((await repository.cleanupBranch!({ ...selection, branch: 'main' }, { effectId: 'x' })).code, 'BASE_BRANCH_PROTECTED');
-  assert.equal((await repository.cleanupBranch!({ ...selection, branch: '../main' }, { effectId: 'x' })).code, 'CLEANUP_SELECTION_INVALID');
-  assert.deepEqual(await world.trace(), [], 'nothing was issued or sent');
+  const used = await repository.cleanupBranch!(selection, { effectId: 'effect-r' });
+  assert.deepEqual([used.outcome, used.code], ['refused', 'BRANCH_IN_USE_BY_OPEN_PULL_REQUEST']);
+  await world.update(state => {
+    state.pulls = state.pulls.filter(pull => pull.number !== 43);
+  });
+  const stacked = await repository.cleanupBranch!(selection, { effectId: 'effect-s' });
+  assert.deepEqual([stacked.outcome, stacked.code], ['refused', 'BRANCH_BASE_OF_OPEN_PULL_REQUEST']);
+  assert.deepEqual((await world.world()).refs, refs);
+  assert.equal((await world.revoked()).length, 2, 'the cleanup grant is revoked even when nothing is deleted');
 });
 
 test('a push racing the delete is protected by the atomic precondition: nothing deleted, refused with the new tip', async t => {

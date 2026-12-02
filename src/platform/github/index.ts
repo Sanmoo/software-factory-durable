@@ -11,14 +11,20 @@ import {
   AccessFailure,
   grantOf,
   httpResponse,
+  InvalidGitHubObservation,
+  knownWriteFailure,
+  mutationOutcome,
   nextPage,
   permissionSchema,
   repositorySchema,
   responseBody,
   responseDeferral,
+  revocationOf,
+  validPullMutation,
   version,
   type Grant,
 } from './responses.js';
+export { InvalidGitHubObservation };
 
 const permissions = {
   tracker: { metadata: 'read', issues: 'write' },
@@ -115,11 +121,6 @@ class TokenIssuanceFailure extends AccessFailure {
         ? 'Token issuance outcome is unknown. Do not repeat POST automatically; operator must reconcile the possible live grant and expiry before a deliberate new issuance.'
         : undefined,
     );
-  }
-}
-export class InvalidGitHubObservation extends Error {
-  constructor() {
-    super('INVALID_GITHUB_PAYLOAD');
   }
 }
 /** An access check that could not verify the capability it exists for: reported blocked/incomplete, never ok. */
@@ -623,42 +624,17 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
       };
     secrets.add(token);
     let directory: string | undefined;
-    const unknown = {
-      kind: 'unknown' as const,
-      code: 'GITHUB_REVOCATION_OUTCOME_UNKNOWN',
-      nextStep: 'GitHub gave no conclusive answer; the token may still be valid until its expiresAt. Not repeated automatically; not proof of cessation.',
-    };
     try {
       directory = await mkdtemp(join(options.root, 'run', githubScratchPrefix));
       let output;
       try {
         output = await ghExec(directory, token, 'DELETE', '/installation/token');
       } catch {
-        return unknown;
+        return revocationOf(NaN, true);
       }
-      const status = Number(/^HTTP\/[\d.]+ (\d{3})/.exec(output.stdout)?.[1]);
-      if (status === 204 && !output.failed)
-        return {
-          kind: 'revoked',
-          code: 'GITHUB_TOKEN_REVOKED',
-          nextStep:
-            'GitHub revoked this installation token. Copies already made by code that received it stop working, but this is not proof that the activity ceased.',
-        };
-      if (status === 401)
-        return {
-          kind: 'already-invalid',
-          code: 'GITHUB_TOKEN_NOT_ACCEPTED',
-          nextStep: 'GitHub no longer accepts this token (expired or revoked earlier). This is not proof of cessation and not a revocation by this attempt.',
-        };
-      if (status >= 400 && status < 500 && status !== 429)
-        return {
-          kind: 'failed',
-          code: 'GITHUB_REVOCATION_REJECTED',
-          nextStep: 'GitHub rejected the revocation; the token stays valid until its expiresAt. Not repeated automatically.',
-        };
-      return unknown;
+      return revocationOf(Number(/^HTTP\/[\d.]+ (\d{3})/.exec(output.stdout)?.[1]), output.failed);
     } catch {
-      return unknown;
+      return revocationOf(NaN, true);
     } finally {
       if (directory) await rm(directory, { recursive: true, force: true });
     }
@@ -744,9 +720,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
       await revoke();
       const typed = failure(error);
       // Known: refused before sending, or GitHub answered 4xx (nothing changed). Unknown: transport loss, 5xx, unparseable success.
-      const known =
-        !sent ||
-        (error instanceof AccessFailure && (error.code === 'GITHUB_RATE_LIMITED' || (error.status !== undefined && error.status >= 400 && error.status < 500)));
+      const known = !sent || knownWriteFailure(error);
       return sanitized({
         ok: false as const,
         outcome: known ? ('known-failure' as const) : ('unknown' as const),
@@ -772,13 +746,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
     let directory: string | undefined;
     const observedAt = new Date().toISOString();
     const sanitized = <R>(value: R): R => JSON.parse(filter(JSON.stringify(value))) as R;
-    if (
-      !Number.isSafeInteger(pullRequest.number) ||
-      pullRequest.number <= 0 ||
-      !/^[A-Za-z0-9_=-]{1,256}$/.test(pullRequest.nodeId) ||
-      field === null ||
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(clientMutationId)
-    ) {
+    if (!validPullMutation(pullRequest, field, clientMutationId)) {
       return {
         ok: false,
         outcome: 'known-failure',
@@ -814,7 +782,6 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
         revocation: 'not-issued' as const,
       });
     }
-    const draft = field === 'convertPullRequestToDraft';
     let revocation: TokenRevocation = 'unknown';
     let revoked = false;
     // Exactly one self-revocation attempt per conversion grant, whatever the mutation outcome.
@@ -851,8 +818,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
         if (error instanceof AccessFailure && error.code === 'GITHUB_RATE_LIMITED' && error.waitSeconds !== undefined) rateLimit(scope, error.waitSeconds);
         const typed = failure(error);
         // GitHub answered 4xx (nothing changed) or rate-limited: known. 5xx/unparseable: unknown.
-        const known =
-          error instanceof AccessFailure && (error.code === 'GITHUB_RATE_LIMITED' || (error.status !== undefined && error.status >= 400 && error.status < 500));
+        const known = knownWriteFailure(error);
         return sanitized({
           ok: false as const,
           outcome: known ? ('known-failure' as const) : ('unknown' as const),
@@ -862,52 +828,17 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
           revocation,
         });
       }
-      const parsed = z
-        .object({
-          data: z
-            .object({
-              [field]: z
-                .object({
-                  clientMutationId: z.string().nullable(),
-                  pullRequest: z.object({
-                    id: z.string(),
-                    number: z.number().int(),
-                    isDraft: z.boolean(),
-                    headRefOid: z.string().regex(/^[0-9a-f]{40}$/),
-                    state: z.string().max(16).optional(),
-                  }),
-                })
-                .nullable(),
-            })
-            .nullable()
-            .optional(),
-          errors: z.array(z.object({ type: z.string().max(64).optional() })).optional(),
-        })
-        .safeParse(response.body);
-      const result = parsed.success
-        ? ((parsed.data.data?.[field] ?? null) as {
-            clientMutationId: string | null;
-            pullRequest: { id: string; number: number; isDraft: boolean; headRefOid: string; state?: string };
-          } | null)
-        : null;
-      if (parsed.success && parsed.data.errors?.length && !result) {
+      const outcome = mutationOutcome(response.body, field, pullRequest, clientMutationId);
+      if (outcome.kind === 'refused')
         return sanitized({
           ok: false as const,
           outcome: 'known-failure' as const,
           observedAt,
-          code: `GITHUB_GRAPHQL_${(parsed.data.errors[0]!.type ?? 'ERROR').replace(/[^A-Z_]/g, '').slice(0, 40)}`,
+          code: outcome.code,
           nextStep: 'GitHub refused the mutation: the flag did not change. Nothing is repeated automatically.',
           revocation,
         });
-      }
-      if (
-        !result ||
-        result.pullRequest.id !== pullRequest.nodeId ||
-        result.pullRequest.number !== pullRequest.number ||
-        (field === 'reopenPullRequest' ? result.pullRequest.state !== 'OPEN' : result.pullRequest.isDraft !== draft) ||
-        result.clientMutationId !== clientMutationId ||
-        parsed.data?.errors?.length
-      ) {
+      if (outcome.kind === 'unexpected')
         return sanitized({
           ok: false as const,
           outcome: 'unknown' as const,
@@ -916,12 +847,11 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
           nextStep: unknownStep,
           revocation,
         });
-      }
       return sanitized({
         ok: true as const,
         observedAt,
         repositoryId: grant.repositoryId,
-        value: { draft: result.pullRequest.isDraft, headSha: result.pullRequest.headRefOid, ...(field === 'reopenPullRequest' ? { state: 'open' } : {}) },
+        value: { draft: outcome.draft, headSha: outcome.headSha, ...(field === 'reopenPullRequest' ? { state: 'open' } : {}) },
         revocation,
       });
     } catch (error) {

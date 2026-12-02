@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { questionMarkerPrefix, replyMarkerPrefix, type GitHubScope } from '../contracts/index.js';
 import { InvalidGitHubObservation, UnverifiedGitHubAccess, readPermissions, type GitHubAccess, type GitHubRead } from '../platform/github/index.js';
+import { commentFact, commentSchema, commentsAfter, ownMarked, timelineEvents } from './github-ticket-facts.js';
 export * from './tracker-types.js';
 export * from './jira-types.js';
 export { createJiraTracker, jiraInputsOf } from './jira.js';
@@ -11,10 +12,7 @@ import type {
   DependencyProblem,
   GitHubTicketRef,
   GitHubTrackerScope,
-  ClosureEvent,
-  CommentAuthorRef,
   IssueTracker,
-  LabelEvent,
   TicketCommentFact,
   TrackerComment,
   TrackerUnavailable,
@@ -48,93 +46,7 @@ const edgeSchema = z.object({
 });
 type Edge = z.infer<typeof edgeSchema>;
 const maxGraphNodes = 100;
-const commentSchema = z.object({
-  id: z.number().int().positive().safe(),
-  node_id: z.string().min(1).max(256),
-  html_url: z.string().url(),
-  user: z.object({ id: z.number().int().positive().safe(), login: z.string().min(1).max(256), type: z.string().min(1).max(64) }),
-  body: z.string().max(262144).nullable(),
-  created_at: z.iso.datetime(),
-  updated_at: z.iso.datetime(),
-  performed_via_github_app: z.object({ id: z.number().int().positive().safe() }).passthrough().nullable().optional(),
-  author_association: z.string().min(1).max(64).optional(),
-});
 const maxCommentPages = 10;
-/** A timeline entry that changes a label; every other kind of entry is skipped unread. */
-const labelEventSchema = z.object({
-  id: z.number().int().positive().safe(),
-  event: z.enum(['labeled', 'unlabeled']),
-  label: z.object({ name: z.string().min(1).max(256) }),
-  created_at: z.iso.datetime(),
-  actor: z
-    .object({ id: z.number().int().positive().safe(), login: z.string().min(1).max(256), type: z.string().min(1).max(64) })
-    .nullable()
-    .optional(),
-  performed_via_github_app: z.object({ id: z.number().int().positive().safe() }).passthrough().nullable().optional(),
-});
-const closureEventSchema = labelEventSchema.omit({ label: true }).extend({ event: z.enum(['closed', 'reopened']) });
-/** This installation's App as a timeline author: its id and, when it could be read, the user id of its bot. */
-type OwnApp = { appId: number; botId: number | null };
-/**
- * Who made a timeline change: the actor GitHub names, the App it was performed through, and whether that is this installation's bot.
- * GitHub leaves `performed_via_github_app` null on the label and closing events of an installation token, so the bot's own user id
- * (which no person and no other App can act as) identifies them.
- */
-function eventAuthor(event: { actor?: CommentAuthorRef | null | undefined; performed_via_github_app?: { id: number } | null | undefined }, own: OwnApp) {
-  const actor = event.actor ? { id: event.actor.id, login: event.actor.login, type: event.actor.type } : null;
-  const viaApp = event.performed_via_github_app?.id ?? null;
-  const byOwnBot = viaApp === own.appId || (viaApp === null && own.botId !== null && actor?.id === own.botId);
-  return { actor, viaApp, ownApp: byOwnBot && actor?.type === 'Bot' };
-}
-const verified = <T>(parsed: { success: true; data: T } | { success: false }): T => {
-  if (!parsed.success) throw new InvalidGitHubObservation();
-  return parsed.data;
-};
-/** A label change of the timeline, or undefined for another kind of entry. */
-function labelEventOf(kind: string, entry: unknown, own: OwnApp): LabelEvent | undefined {
-  if (kind !== 'labeled' && kind !== 'unlabeled') return undefined;
-  const data = verified(labelEventSchema.safeParse(entry));
-  const action = data.event === 'labeled' ? 'added' : 'removed';
-  return { eventId: String(data.id), action, label: data.label.name, at: data.created_at, ...eventAuthor(data, own) };
-}
-/** A closing or reopening of the timeline, or undefined for another kind of entry. */
-function closureEventOf(kind: string, entry: unknown, own: OwnApp): ClosureEvent | undefined {
-  if (kind !== 'closed' && kind !== 'reopened') return undefined;
-  const data = verified(closureEventSchema.safeParse(entry));
-  return { eventId: String(data.id), action: data.event, at: data.created_at, ...eventAuthor(data, own) };
-}
-/**
- * The label changes and the closings of a timeline, in its order. One such entry that cannot be verified fails the whole read (never a
- * shorter history); every other kind of entry is skipped unread.
- */
-function timelineEvents(timeline: unknown[], own: OwnApp): { events: LabelEvent[]; closures: ClosureEvent[] } {
-  const events: LabelEvent[] = [];
-  const closures: ClosureEvent[] = [];
-  for (const entry of timeline) {
-    const kind = verified(z.object({ event: z.string() }).safeParse(entry)).event;
-    const label = labelEventOf(kind, entry, own);
-    const closure = closureEventOf(kind, entry, own);
-    if (label) events.push(label);
-    if (closure) closures.push(closure);
-  }
-  return { events, closures };
-}
-/** One validated comment payload as a fact; `ownApp`: performed through `appId` by a bot author (this installation's App). */
-function commentFact(comment: z.infer<typeof commentSchema>, appId: number): TicketCommentFact {
-  const viaApp = comment.performed_via_github_app?.id ?? null;
-  return {
-    commentId: comment.id,
-    nodeId: comment.node_id,
-    url: comment.html_url,
-    author: { id: comment.user.id, login: comment.user.login, type: comment.user.type },
-    body: comment.body ?? '',
-    createdAt: comment.created_at,
-    updatedAt: comment.updated_at,
-    viaApp,
-    authorAssociation: comment.author_association ?? 'NONE',
-    ownApp: viaApp === appId && comment.user.type === 'Bot',
-  };
-}
 const questionMarker = (questionId: string) => `<!-- ${questionMarkerPrefix}${questionId} -->`;
 const replyMarker = (replyId: string) => `<!-- ${replyMarkerPrefix}${replyId} -->`;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -422,9 +334,7 @@ export function createIssueTracker(options: { github: GitHubAccess; scopes?: Git
       }
       return result.sort((a, b) => a.commentId - b.commentId);
     });
-  const ownMarked = (list: TrackerComment[], marker: string) =>
-    list.filter(comment => comment.viaApp === options.github.appId && comment.author.type === 'Bot' && comment.body.startsWith(`${marker}\n`));
-  const ownQuestions = (list: TrackerComment[], questionId: string) => ownMarked(list, questionMarker(questionId));
+  const ownQuestions = (list: TrackerComment[], questionId: string) => ownMarked(list, questionMarker(questionId), options.github.appId);
 
   return {
     async readTicketComments(ticket) {
@@ -450,15 +360,14 @@ export function createIssueTracker(options: { github: GitHubAccess; scopes?: Git
       if (!scope) return notConfigured(ticket);
       const read = await comments(scope, ticket);
       if (!read.ok) return unavailable(scope.repository, read);
-      const after = read.value.filter(comment => cursor === null || comment.commentId > cursor);
+      const after = commentsAfter(read.value, cursor);
       return {
         kind: 'observed',
         source: 'github-rest',
         observedAt: read.observedAt,
         ticket,
         completeness: 'complete',
-        comments: after,
-        cursor: read.value.length ? Math.max(cursor ?? 0, read.value.at(-1)!.commentId) : cursor,
+        ...after,
         limitations: [
           'Complete listing at one instant, not an atomic snapshot; edits after reading are not seen as new comments.',
           'Comments are evidence; authorization and correlation are decided by the Control.',
@@ -491,7 +400,7 @@ export function createIssueTracker(options: { github: GitHubAccess; scopes?: Git
         source: 'github-rest',
         observedAt: read.observedAt,
         completeness: 'complete',
-        candidates: ownMarked(read.value, replyMarker(replyId)).map(comment => ({
+        candidates: ownMarked(read.value, replyMarker(replyId), options.github.appId).map(comment => ({
           commentId: comment.commentId,
           url: comment.url,
           createdAt: comment.createdAt,
@@ -584,7 +493,9 @@ export function createIssueTracker(options: { github: GitHubAccess; scopes?: Git
       const own = { appId: options.github.appId, botId };
       const read = await options.github.read(scope, 'tracker-read', async session => {
         if (session.repositoryId !== ticket.repositoryId) throw new InvalidGitHubObservation();
-        return timelineEvents(await session.list(`/repos/${scope.repository}/issues/${ticket.number}/timeline`), own);
+        const history = timelineEvents(await session.list(`/repos/${scope.repository}/issues/${ticket.number}/timeline`), own);
+        if (!history) throw new InvalidGitHubObservation();
+        return history;
       });
       if (!read.ok) return unavailable(scope.repository, read);
       return {
