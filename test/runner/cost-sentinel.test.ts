@@ -56,6 +56,9 @@ test('a canonical change estimated exactly at the limit passes; over it, it fail
   assert.deepEqual(at.section, [
     'validation cost: canonical changes, estimated validation by change against the 180 s limit (nightly times, 2 lanes)',
     '  ok control rule: 180.0 s (static 80.0 s, tests 100.0 s over 3 files)',
+    '    100.0 s test/a.test.ts (import graph)',
+    '    60.0 s test/b.test.ts (import graph)',
+    '    40.0 s test/c.test.ts (import graph)',
     '  ok guide: 0.3 s (static 0.3 s, tests 0.0 s over 0 files)',
   ]);
   const over = night(81_000);
@@ -81,6 +84,8 @@ test('a canonical change the planner cannot place widens to every test, and the 
   });
   assert.deepEqual(result.section.slice(1), [
     '  ok moved rule: 2.0 s (static 0.0 s, tests 2.0 s over 2 files; widened: impact unknown: the graph cannot place src/gone.ts)',
+    '    2.0 s test/other.test.ts (widened)',
+    '    1.0 s test/a.test.ts (widened)',
   ]);
 });
 
@@ -92,4 +97,42 @@ test('the policy declares the canonical changes on a periodic check, each named 
     /canonical-change-cost: every canonical change needs a name and the files it changes/,
   );
   assert.throws(invalid({ cadence: 'change' }), /canonicalChanges belong to a periodic check/);
+});
+
+test('each canonical change lists its five costliest selected test files, with the nightly time and why each was selected', () => {
+  const result = judgeCanonicalChanges({
+    policy: fixturePolicy({ checks: [...fixturePolicy().checks, { ...sentinel, canonicalChanges: [{ name: 'control rule', files: ['src/rule.ts'] }] }] }),
+    graph: {
+      edges: new Map([
+        ...graph.edges,
+        ['src/entrypoints/cli.ts', ['src/rule.ts']],
+        ['test/cli.test.ts', []],
+        ['test/d.test.ts', ['src/rule.ts']],
+        ['test/e.test.ts', ['src/rule.ts']],
+      ]),
+      unresolved: [],
+    },
+    tests: ['test/a.test.ts', 'test/b.test.ts', 'test/c.test.ts', 'test/cli.test.ts', 'test/d.test.ts', 'test/e.test.ts', 'test/other.test.ts'],
+    sources: new Map([['test/cli.test.ts', "spawn('node', ['dist/src/entrypoints/cli.js'])"]]),
+    manifest: new Map(),
+    cpus: 2,
+    measured: {
+      'test/a.test.ts': 100_000,
+      'test/b.test.ts': 60_000,
+      'test/c.test.ts': 40_000,
+      'test/cli.test.ts': 70_000,
+      'test/d.test.ts': 10_000,
+      'test/e.test.ts': 5_000,
+      'test/other.test.ts': 500_000,
+    },
+    staticSteps: [],
+    staticMs: 0,
+  });
+  assert.deepEqual(result.section.slice(2), [
+    '    100.0 s test/a.test.ts (import graph)',
+    '    70.0 s test/cli.test.ts (composition root src/entrypoints/cli.ts)',
+    '    60.0 s test/b.test.ts (import graph)',
+    '    40.0 s test/c.test.ts (import graph)',
+    '    10.0 s test/d.test.ts (import graph)',
+  ]);
 });
