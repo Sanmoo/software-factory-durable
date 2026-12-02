@@ -16,6 +16,7 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { ControlStatus, ListView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { lifecycleDoubles, tokenOf, type LifecycleOptions } from './credential-doubles.js';
+import { untilHolds } from '../runner/budget.js';
 
 // Flow level (Q11): real Control + Pi Durable + temporary SQLite; GitHub tracker, clock and execution boundaries doubled (synthetic tokens).
 // Not evidence of real GitHub issuance/revocation, VM, worker or model.
@@ -30,11 +31,42 @@ async function harness(
   const dir = await mkdtemp(join(tmpdir(), 'factory-credential-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const github = githubDoubles(remote);
-  // Renewal deadlines run on the calendar: it stands still unless a test jumps it, so a grant's remaining margin is never slept away.
+  // Renewal deadlines run on the calendar: it stands still unless a test jumps it, and a renewal wait ends only when a jump reaches it.
   let at = Date.now();
-  const calendar = { now: () => at };
+  const sleepers = new Set<{ until: number; wake(): void }>();
+  let armed: ((ms: number) => void) | undefined;
+  const calendar = {
+    now: () => at,
+    sleep: (ms: number, signal: AbortSignal) =>
+      new Promise<void>((resolve, reject) => {
+        if (signal.aborted) return reject(signal.reason);
+        if (ms <= 0) return resolve();
+        const sleeper = { until: at + ms, wake: resolve };
+        sleepers.add(sleeper);
+        signal.addEventListener(
+          'abort',
+          () => {
+            sleepers.delete(sleeper);
+            reject(signal.reason);
+          },
+          { once: true },
+        );
+        armed?.(ms);
+        armed = undefined;
+      }),
+  };
   const advance = (ms: number) => {
     at += ms;
+    for (const sleeper of sleepers)
+      if (sleeper.until <= at) {
+        sleepers.delete(sleeper);
+        sleeper.wake();
+      }
+  };
+  /** Resolves with what is left until the armed renewal deadline, once a renewal waits for one. */
+  const renewalDue = () => {
+    const [sleeper] = sleepers;
+    return sleeper ? Promise.resolve(sleeper.until - at) : new Promise<number>(resolve => (armed = resolve));
   };
   const doubles = lifecycleDoubles({ calendar, ...options });
   const time = manualClock();
@@ -64,14 +96,9 @@ async function harness(
   t.after(halt);
   const work = async (number = 3) =>
     ((await control.inspect({ kind: 'list' })) as ListView).works.find(item => item.ticket.number === number) as WorkView | undefined;
-  const until = async (predicate: () => Promise<boolean> | boolean, limit = 1000) => {
-    for (let i = 0; i < limit; i++) {
-      if (await predicate()) return;
-      await new Promise(resolve => setTimeout(resolve, 5));
-    }
-    assert.fail('condition not reached');
-  };
-  return { control, github, doubles, time, work, until, halt, calendar, advance, storagePath: path };
+  const until = (predicate: () => Promise<boolean> | boolean) => untilHolds('credential lifecycle condition', predicate, 5);
+  const renewalArmed = () => sleepers.size > 0;
+  return { control, github, doubles, time, work, until, halt, calendar, advance, renewalDue, renewalArmed, storagePath: path };
 }
 const secrets = /ghs_synthetic/;
 /** A real controller child process is SIGKILLed once it prints `marker` (see credential-crash-child). */
@@ -91,20 +118,20 @@ async function crash(storagePath: string, mode: 'active' | 'revoking', marker: s
 
 test('ticket 20 AC1/AC2/AC3: renewal is a new issue for the same activity, delivered before expiry, beyond the initial validity, without restart; label removal does not cut it', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  // Grants live 1.01 s and are renewed 1 s before expiry: the activity outlives the initial grant several times over.
-  const h = await harness(t, remote, { lifetimeMs: () => 1010, beforeExpirySeconds: 1 });
+  // Grants live one hour and are renewed ten minutes before expiry: four renewal deadlines take the activity past the initial grant.
+  const h = await harness(t, remote);
   await h.time.sleeping();
   await h.until(async () => (await h.work())?.execution?.state === 'started');
-  const startedAt = h.calendar.now();
   const initialExpiry = Date.parse((await h.work())!.execution!.credential!.expiresAt);
   // Eligibility for a NEXT activation is withdrawn (label removed) while the activity is still authorized.
   remote.issues[0] = remoteIssue(3, { labels: [] });
   const readsBefore = h.github.calls.filter(call => call.method === 'readTicket').length;
-  await h.until(() => h.doubles.calls.filter(call => call.kind === 'deliver').length >= 4, 2000);
-  h.advance(initialExpiry + 301 - h.calendar.now());
+  for (let renewed = 1; renewed <= 4; renewed++) {
+    h.advance(await h.renewalDue());
+    await h.until(() => h.doubles.calls.filter(call => call.kind === 'deliver').length >= renewed);
+  }
   const deliveries = h.doubles.calls.filter(call => call.kind === 'deliver');
   const issues = h.doubles.calls.filter(call => call.kind === 'issue');
-  assert.ok(h.calendar.now() - startedAt >= 1000, 'the Execution kept running past the initial grant expiry');
   assert.deepEqual(
     deliveries.slice(0, 4).map(call => [call.directive, call.token]),
     [2, 3, 4, 5].map(n => ['credential', tokenOf(n)]),
@@ -123,6 +150,9 @@ test('ticket 20 AC1/AC2/AC3: renewal is a new issue for the same activity, deliv
   const during = (await h.work())!.execution!;
   assert.equal(during.state, 'started');
   assert.ok(during.credentialRenewals.length >= 4);
+  // Past the initial expiry the same Execution still runs on a grant in force: the last renewal outlives the calendar's present.
+  const inForce = Date.parse(during.credentialRenewals.at(-1)!.metadata!.expiresAt);
+  assert.ok(initialExpiry < h.calendar.now() && h.calendar.now() < inForce, 'the Execution kept running on a renewed grant past the initial expiry');
   for (const renewal of during.credentialRenewals.slice(0, 4)) {
     assert.deepEqual([renewal.outcome, renewal.delivery, renewal.metadata!.purpose, renewal.revocation], ['issued', 'delivered', 'builder-start', null]);
     assert.ok(
@@ -162,7 +192,10 @@ for (const reason of ['external-wait', 'cancelled'] as const) {
       revoke: token => outcomes[token] ?? 'revoked',
     });
     await h.time.sleeping();
-    await h.until(async () => ((await h.work())?.execution?.credentialRenewals.filter(item => item.delivery === 'delivered').length ?? 0) >= 2, 2000);
+    for (let renewed = 1; renewed <= 2; renewed++) {
+      h.advance(await h.renewalDue());
+      await h.until(async () => ((await h.work())?.execution?.credentialRenewals.filter(item => item.delivery === 'delivered').length ?? 0) >= renewed);
+    }
     const work = (await h.work())!;
     assert.equal(await withdrawActivityCredentials(h.control, work.work_id, reason), 'withdrawn');
     const after = h.doubles.calls.length;
@@ -178,11 +211,11 @@ for (const reason of ['external-wait', 'cancelled'] as const) {
     assert.ok(withdrawal && withdrawal.at < h.doubles.calls.findIndex(call => call.kind === 'revoke'), 'new commands lose the credential before revocation');
     assert.equal(execution.credentialLifecycle.workerNotice, 'withdrawn', 'the directive result is durable');
     // No renewal or delivery afterwards, even across the former renewal deadline; the activity itself is not restarted.
+    assert.equal(h.renewalArmed(), false, 'no renewal deadline is armed after the withdrawal');
     h.advance(3600000);
-    await new Promise(resolve => setTimeout(resolve, 20));
-    assert.equal(h.doubles.calls.slice(after).filter(call => ['issue', 'deliver'].includes(call.kind)).length, 0);
     h.doubles.complete();
     await h.until(async () => (await h.work())?.execution?.slot.held === false);
+    assert.equal(h.doubles.calls.slice(after).filter(call => ['issue', 'deliver'].includes(call.kind)).length, 0);
     assert.equal(h.doubles.calls.filter(call => call.kind === 'revoke').length, 3, 'the end does not revoke the same grants twice');
     assert.equal((await h.work())!.execution!.credentialLifecycle.reason, reason, 'the first withdrawal reason is kept');
     assert.equal(await withdrawActivityCredentials(h.control, work.work_id, reason), 'not-active');
@@ -197,10 +230,12 @@ test('ticket 20 AC4: a renewal racing a withdrawal is revoked without being deli
   });
   const h = await harness(t, remote, { lifetimeMs: () => 1010, beforeExpirySeconds: 1, issue: sequence => (sequence === 2 ? gate : 'ok') });
   await h.time.sleeping();
-  await h.until(() => h.doubles.calls.filter(call => call.kind === 'issue').length === 2, 2000);
+  h.advance(await h.renewalDue());
+  await h.until(() => h.doubles.calls.filter(call => call.kind === 'issue').length === 2);
   const work = (await h.work())!;
   const withdrawing = withdrawActivityCredentials(h.control, work.work_id, 'cancelled');
-  await new Promise(resolve => setTimeout(resolve, 20));
+  // The withdrawal is durable before the gated renewal issuance returns.
+  await h.until(async () => (await h.work())?.execution?.credentialLifecycle.state === 'withdrawn');
   release();
   assert.equal(await withdrawing, 'withdrawn');
   assert.equal(h.doubles.calls.filter(call => call.kind === 'deliver' && call.directive === 'credential').length, 0, 'never delivered after the withdrawal');
@@ -225,7 +260,7 @@ test('ticket 20 AC5: a failed renewal is recorded and never retried blindly; the
     stopCessation: false,
   });
   await h.time.sleeping();
-  await h.until(async () => (await h.work())?.execution?.credentialLifecycle.renewal === 'stopped', 2000);
+  await h.until(async () => (await h.work())?.execution?.credentialLifecycle.renewal === 'stopped');
   // Past the initial expiry: the expired grant is not renewed again, nothing is replayed, the Execution keeps its state.
   const execution = (await h.work())!.execution!;
   assert.ok(Date.parse(execution.credentialIssuance!.metadata!.expiresAt) <= h.calendar.now(), 'observed past the initial expiry');
@@ -254,9 +289,10 @@ test('ticket 20 AC5: a failed renewal is recorded and never retried blindly; the
 
 test('ticket 20 AC3: owner stop withdraws and tries to revoke; a failed delivery stops renewals and revokes the undelivered grant', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const h = await harness(t, remote, { lifetimeMs: () => 1010, beforeExpirySeconds: 1, deliver: () => 'failure' });
+  const h = await harness(t, remote, { deliver: () => 'failure' });
   await h.time.sleeping();
-  await h.until(async () => (await h.work())?.execution?.credentialLifecycle.renewal === 'stopped', 2000);
+  h.advance(await h.renewalDue());
+  await h.until(async () => (await h.work())?.execution?.credentialLifecycle.renewal === 'stopped');
   const renewal = (await h.work())!.execution!.credentialRenewals[0]!;
   assert.deepEqual(
     [renewal.outcome, renewal.delivery, renewal.revocation, (await h.work())!.execution!.credentialLifecycle.renewalStop],
@@ -338,7 +374,8 @@ test('review 1: a withdrawal while the initial grant is being issued is seen (no
   await h.until(() => h.doubles.calls.some(call => call.kind === 'issue'));
   const work = (await h.work())!;
   const withdrawing = withdrawActivityCredentials(h.control, work.work_id, 'cancelled');
-  await new Promise(resolve => setTimeout(resolve, 20));
+  // The withdrawal is durable before the gated initial issuance returns.
+  await h.until(async () => (await h.work())?.execution?.credentialLifecycle.state === 'withdrawn');
   release();
   assert.equal(await withdrawing, 'withdrawn', 'an issuance in flight is a known activity');
   await h.until(async () => (await h.work())?.execution?.state === 'held');
@@ -376,26 +413,31 @@ test('review 1/6: a withdrawal while activation is in flight reaches the worker 
   h.doubles.complete();
 });
 
-test('review 2: no renewal is issued once a withdrawal began (sweep around the renewal deadline)', async t => {
-  for (let offset = 0; offset < 12; offset++) {
+test('a withdrawal before the renewal deadline prevents the renewal; one after it revokes the delivered renewal; nothing is issued after either', async t => {
+  // Twelve withdrawals placed one calendar second apart, six before the renewal deadline and six at or after it.
+  for (let offset = -6_000; offset < 6_000; offset += 1_000) {
     const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-    // The calendar stands still: the renewal timer fires 12 ms (real) after activation, and the withdrawal lands 0–11 ms after it starts.
-    const h = await harness(t, remote, { lifetimeMs: () => 1012, beforeExpirySeconds: 1 });
+    const h = await harness(t, remote);
     await h.time.sleeping();
     await h.until(async () => (await h.work())?.execution?.state === 'started');
     const work = (await h.work())!;
-    await new Promise(resolve => setTimeout(resolve, offset));
+    const due = await h.renewalDue();
+    h.advance(due + offset);
+    const afterDeadline = offset >= 0;
+    assert.equal(h.renewalArmed(), !afterDeadline, `offset ${offset}: the renewal deadline is ${afterDeadline ? 'reached' : 'still ahead'}`);
+    if (afterDeadline) await h.until(async () => (await h.work())?.execution?.credentialRenewals[0]?.delivery === 'delivered');
     const marker = h.doubles.calls.length;
-    const withdrawing = withdrawActivityCredentials(h.control, work.work_id, 'cancelled');
-    await withdrawing;
-    // The withdrawal aborts synchronously when called: any issuance recorded after `marker` STARTED after it.
-    assert.equal(h.doubles.calls.slice(marker).filter(call => call.kind === 'issue').length, 0, `offset ${offset}: no issuance starts after the withdrawal`);
-    const renewals = (await h.work())!.execution!.credentialRenewals;
-    assert.ok(renewals.every(renewal => renewal.delivery !== 'delivered' || renewal.revocation !== null));
-    await new Promise(resolve => setTimeout(resolve, 20));
-    assert.equal(h.doubles.calls.slice(marker).filter(call => call.kind === 'issue').length, 0, 'nothing issued later');
+    assert.equal(await withdrawActivityCredentials(h.control, work.work_id, 'cancelled'), 'withdrawn');
+    h.advance(due);
     h.doubles.complete();
     await h.until(async () => (await h.work())?.execution?.slot.held === false);
+    assert.equal(h.doubles.calls.slice(marker).filter(call => call.kind === 'issue').length, 0, `offset ${offset}: no issuance after the withdrawal`);
+    const renewals = (await h.work())!.execution!.credentialRenewals;
+    assert.deepEqual(
+      renewals.map(renewal => [renewal.outcome, renewal.delivery, renewal.revocation]),
+      afterDeadline ? [['issued', 'delivered', 'revoked']] : [],
+      `offset ${offset}: ${afterDeadline ? 'the delivered renewal is revoked' : 'no renewal before the deadline'}`,
+    );
     await h.halt();
   }
 });
@@ -405,10 +447,11 @@ test('review 7: an invalid expiresAt stops renewal with a recorded reason instea
   const h = await harness(t, remote, { expiresAt: () => 'not-a-date' });
   await h.time.sleeping();
   await h.until(async () => (await h.work())?.execution?.credentialLifecycle.renewal === 'stopped');
-  await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal((await h.work())!.execution!.credentialLifecycle.renewalStop, 'GRANT_EXPIRY_INVALID');
-  assert.equal(h.doubles.calls.filter(call => call.kind === 'issue').length, 1);
+  assert.equal(h.renewalArmed(), false, 'no renewal deadline left armed');
   h.doubles.complete();
+  await h.until(async () => (await h.work())?.execution?.slot.held === false);
+  assert.equal(h.doubles.calls.filter(call => call.kind === 'issue').length, 1);
 });
 
 test('review 4: a crash during the revocation request is reported as an attempted revocation with unknown outcome; reconciliation is skipped for live grants and for a run that never starts', async t => {
@@ -489,7 +532,7 @@ test('review 2 (deterministic): a withdrawal that begins while the renewal inten
       return Reflect.get(target, key, receiver);
     },
   });
-  const h = await harness(t, remote, { lifetimeMs: () => 1010, beforeExpirySeconds: 1 }, undefined, repositories);
+  const h = await harness(t, remote, {}, undefined, repositories);
   await h.time.sleeping();
   await h.until(async () => (await h.work())?.execution?.state === 'started');
   const work = (await h.work())!;
@@ -501,14 +544,15 @@ test('review 2 (deterministic): a withdrawal that begins while the renewal inten
       marker = h.doubles.calls.length;
       withdrawing = withdrawActivityCredentials(h.control, work.work_id, 'cancelled');
     });
-  await h.until(() => withdrawing !== undefined, 2000);
+  h.advance(await h.renewalDue());
+  await h.until(() => withdrawing !== undefined);
   await withdrawing;
-  await new Promise(resolve => setTimeout(resolve, 50));
+  h.doubles.complete();
+  await h.until(async () => (await h.work())?.execution?.slot.held === false);
   assert.equal(h.doubles.calls.slice(marker).filter(call => call.kind === 'issue').length, 0, 'no issuance after the withdrawal began');
   const renewals = (await h.work())!.execution!.credentialRenewals;
   assert.deepEqual(
     renewals.map(renewal => [renewal.outcome, renewal.code]),
     [['not-attempted', 'CREDENTIALS_WITHDRAWN']],
   );
-  h.doubles.complete();
 });

@@ -523,8 +523,11 @@ export type ExecutionPorts = {
   credentials: BuilderCredentials;
   /** Local monotonic clock of live Execution duration/timeout (default `performance.now()`); separate from the polling clock. Tests substitute it. */
   clock?: PollingClock;
-  /** Calendar clock of the persisted recovery waits (default `Date.now()`); never the monotonic clock. Tests substitute it. */
-  calendar?: { now(): number };
+  /**
+   * Calendar clock of the persisted recovery waits and of credential renewal deadlines (default `Date.now()`); never the monotonic clock.
+   * `sleep` waits for a renewal deadline and rejects when `signal` aborts (default a real timer). Tests substitute both.
+   */
+  calendar?: { now(): number; sleep?(ms: number, signal: AbortSignal): Promise<void> };
   /** Renew a Builder grant this many seconds before its expiresAt while the activity stays authorized (default 600). */
   credentialRenewal?: { beforeExpirySeconds: number };
   /** Sandbox configuration as configured (interpreted by Sandbox only). */
