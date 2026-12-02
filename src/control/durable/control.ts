@@ -89,7 +89,7 @@ import { defaultRetentionDays, retentionProtections, type PlanFacts } from '../r
 import { createRepairDesk } from './repair.js';
 import { acceptRepairRequest, createFeedbackDesk } from './feedback.js';
 import { queueOrder } from '../rules/repair.js';
-import { chainOf, compactWork, executionsOf, fitPage, inspectionLimits, page, phaseOf } from '../rules/inspection.js';
+import { chainOf, compactWork, executionsOf, fitPage, heldExecutionOf, heldExecutions, inspectionLimits, page, phaseOf } from '../rules/inspection.js';
 import { inspectHistory, inspectLog, inspectLogs, inspectUsage, viewBudgetBytes } from './inspection.js';
 
 const requestId = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
@@ -971,7 +971,13 @@ export async function openControl(options: {
           page: { cursor: 0, limit: works.length, returned: works.length, filtered: works.length, total: works.length, nextCursor: null, fitted: false },
         };
         const listed = (items: typeof works) =>
-          Promise.all(items.map(async work => ({ ...present(work, current.paused), phase: phaseOf(work, await readQuestions(state, work)) })));
+          Promise.all(
+            items.map(async work => ({
+              ...present(work, current.paused),
+              phase: phaseOf(work, await readQuestions(state, work)),
+              held: heldExecutionOf(work),
+            })),
+          );
         // Ticket 29: without page arguments the full list (in-process callers); with them, one page fitted to one frame (the socket always pages).
         if (query.cursor === undefined && query.limit === undefined) return { ...view, works: await listed(works) };
         const paged = page(works, works.length, { cursor: query.cursor, limit: query.limit });
@@ -1003,6 +1009,7 @@ export async function openControl(options: {
         dispatch: dispatchReason ? 'closed' : 'open',
         dispatchReason,
         slots: { capacity: options.execution?.capacity ?? 0, held: await heldSlots(state) },
+        heldExecutions: heldExecutions(works),
         historyLength: current.history.length,
         works: {
           total: works.length,

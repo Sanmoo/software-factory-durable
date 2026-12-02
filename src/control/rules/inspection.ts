@@ -10,6 +10,7 @@ import type {
   CostEstimate,
   EvidenceState,
   ExecutionView,
+  HeldExecutionView,
   HistoryEntryView,
   InspectionFilter,
   InspectionRole,
@@ -104,6 +105,16 @@ export function executionsOf(work: Work): ExecutionView[] {
   ];
 }
 
+/** Issue #18: the Work's Execution held (`held`) that still occupies its Slot, i.e. its cessation is not confirmed; null when none. */
+export function heldExecutionOf(work: Work): HeldExecutionView | null {
+  const execution = executionsOf(work).find(item => item.state === 'held' && item.slot.held && item.held);
+  return execution
+    ? { work_id: work.work_id, executionId: execution.executionId, code: execution.held!.code, since: execution.held!.at, nextStep: execution.held!.nextStep }
+    : null;
+}
+
+export const heldExecutions = (works: Work[]) => works.map(heldExecutionOf).filter(item => item !== null);
+
 function purposeOf(execution: ExecutionView): ChainExecutionView['purpose'] {
   if (execution.request.publication) return 'publication';
   if (execution.request.reconciliation) return 'reconciliation';
@@ -187,6 +198,16 @@ export function phaseOf(work: Work, questions: QuestionView[]): ChainView['phase
       ? { code: 'delivered-cleanup-' + cleanup.state, waitingFor: cleanup.state === 'waiting' ? 'cleanup-eligibility' : 'cleanup', nextStep: cleanup.nextStep }
       : { code: 'delivered', waitingFor: null, nextStep: null };
   }
+  const held = work.cancellation?.state === 'stopping' ? heldExecutionOf(work) : null;
+  // A cancellation never retries a blocked start (WORK_CANCELLING): only the restart reconciliation confirms this cessation.
+  if (held)
+    return {
+      code: 'cancelling-held',
+      waitingFor: 'held:' + held.code,
+      nextStep:
+        `The cancellation waits for the confirmed cessation of Execution ${held.executionId}, which is held with ${held.code} since ${held.since}; ` +
+        'its Slot stays occupied until the controller restart reconciles it.',
+    };
   const execution = work.execution;
   if (execution && (execution.state === 'started' || execution.state === 'reserved') && execution.slot.held) {
     const reviewing = execution.review?.rounds.some(round => round.state === 'reviewing');
