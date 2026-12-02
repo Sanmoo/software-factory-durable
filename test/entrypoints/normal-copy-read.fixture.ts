@@ -31,45 +31,23 @@ export async function normalCopyRead(root: string, context: { workId: string; en
       },
     },
   });
-  // Public facade validation precedes endpoint discovery/spawn/guest source.
-  const invalidContext = { ...context, executionId: 'exec', invocationId: 'invalid', role: 'spec' as const, phaseId: 'phase' };
-  for (const selectedOutputCopies of [
-    null,
-    true,
-    ['/workspace/not-a-copy'],
-    Array(33).fill('/artifacts/factory-output-00000000-0000-4000-8000-000000000001.txt'),
-  ]) {
-    await assert.rejects(
-      workers.activate({ context: invalidContext, prompt: 'invalid', signal: new AbortController().signal, selectedOutputCopies } as never),
-      /WORKER_LAUNCH_INVALID/,
-    );
-  }
-  await assert.rejects(
-    workers.activate({ context: { ...invalidContext, role: 'builder' }, prompt: 'invalid', signal: new AbortController().signal, selectedOutputCopies: [] }),
-    /WORKER_LAUNCH_INVALID/,
-  );
   const runtime = join(root, 'r', Buffer.from(context.bootRef.slice(5).replaceAll('-', ''), 'hex').toString('base64url'));
   let path = '';
   const previous = new Set<string>();
-  for (const mode of ['publish', 'builder', 'absent', 'empty', 'selected'] as const) {
-    const selectedOutputCopies = mode === 'selected' ? [path] : [];
+  for (const mode of ['publish', 'selected'] as const) {
     const invocation = {
       context: {
         ...context,
         executionId: 'exec',
         invocationId: mode,
-        role: mode === 'publish' || mode === 'builder' ? ('builder' as const) : ('spec' as const),
+        role: mode === 'publish' ? ('builder' as const) : ('spec' as const),
         phaseId: 'phase-' + mode,
       },
       prompt: `Task149 ${mode} ${path}`,
       signal: new AbortController().signal,
-      ...(mode === 'publish' || mode === 'builder' ? { copyOutput: true } : mode === 'absent' ? {} : { selectedOutputCopies }),
+      ...(mode === 'publish' ? { copyOutput: true } : { selectedOutputCopies: [path] }),
     };
-    const activating = workers.activate(invocation);
-    // Both directions after activate's first await: the caller never owns the snapshot.
-    if (mode === 'selected') selectedOutputCopies.length = 0;
-    if (mode === 'empty') selectedOutputCopies.push(path);
-    const worker = await activating;
+    const worker = await workers.activate(invocation);
     try {
       const started = await worker.started;
       const completed = await worker.completed;
@@ -97,8 +75,8 @@ export async function normalCopyRead(root: string, context: { workId: string; en
         assert.match(JSON.stringify(reads[0]), /head π █ █ █/);
       }
       const last = reads.at(-1)!;
-      assert.equal(last.isError, !['publish', 'selected'].includes(mode));
-      assert.match(JSON.stringify(last), ['publish', 'selected'].includes(mode) ? /tail π/ : /READ_PATH_DENIED/);
+      assert.equal(last.isError, false);
+      assert.match(JSON.stringify(last), /tail π/);
     } finally {
       worker.close();
     }

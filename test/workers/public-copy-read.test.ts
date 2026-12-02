@@ -8,7 +8,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ended } from '../runner/budget.js';
 
-test('normal Host -> same qualified owner -> new Node24 native Bash copy/Read; fresh Builder denied, reviewers explicitly selected only', async () => {
+// The output copy a Builder publishes, read across worker processes by a reviewer that selects it. The launch decisions (a selection
+// refused or snapshotted) are activate-output-copy; who may read a copy (a fresh Builder, an absent or empty selection), native-copy-read.
+test('normal Host -> same qualified owner -> new Node24 native Bash copy/Read; a selecting reviewer reads the Builder copy', async () => {
   const root = await mkdtemp('/tmp/p149-');
   try {
     const environment = `env-${createHash('sha256').update('producer-ordering-work').digest('hex')}`;
@@ -57,9 +59,9 @@ test('normal Host -> same qualified owner -> new Node24 native Bash copy/Read; f
     const audit = (await readFile(join(root, 'audit'), 'utf8')).trim().split('\n');
     assert.equal(code, 0, stderr + '\n' + audit.join('\n'));
     assert.equal(audit.filter(l => l === 'vm-create').length, 1);
-    assert.equal(audit.filter(l => l === 'worker-spawn').length, 5);
-    assert.equal(audit.filter(l => l.startsWith('worker-message:{"kind":"provider-attempt"')).length, 12);
-    assert.equal(audit.filter(l => l.startsWith('worker-message:{"kind":"provider-validated"')).length, 12);
+    assert.equal(audit.filter(l => l === 'worker-spawn').length, 2);
+    assert.equal(audit.filter(l => l.startsWith('worker-message:{"kind":"provider-attempt"')).length, 6);
+    assert.equal(audit.filter(l => l.startsWith('worker-message:{"kind":"provider-validated"')).length, 6);
     assert.equal(audit.filter(l => l === 'copy-output').length, 1);
     assert.equal(audit.filter(l => l === 'read-attempt').length, 3);
     assert.equal(audit.filter(l => l === 'read-validated').length, 3);

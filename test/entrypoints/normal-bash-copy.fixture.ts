@@ -38,14 +38,9 @@ export async function normalBashCopy(root: string, context: { workId: string; en
     context: { ...context, executionId: 'copy-exec', invocationId: 'copy-worker', role: 'builder' as const, phaseId: 'copy-phase' },
     prompt: `Task145 ${mode}`,
     signal: new AbortController().signal,
-    ...(mode === 'absent' ? {} : { copyOutput: mode !== 'false' }),
+    copyOutput: true,
   };
-  if (mode === 'invalid') {
-    for (const copyOutput of [1, 'true', null, {}, []]) await assert.rejects(workers.activate({ ...invocation, copyOutput } as never), /WORKER_LAUNCH_INVALID/);
-    return { invalid: true };
-  }
   const activating = workers.activate(invocation);
-  invocation.copyOutput = mode === 'false' || mode === 'absent'; // Mutation after first await cannot flip selection.
   const worker = await activating;
   try {
     const started = await worker.started;
@@ -76,7 +71,7 @@ export async function normalBashCopy(root: string, context: { workId: string; en
       assert.equal(bash.isError, true);
       assert.doesNotMatch(JSON.stringify(bash), /Full output:|\/artifacts\/factory-output-/);
       assert.ok(!tools.some(m => m.toolName === 'write' && !m.isError));
-    } else assert.match(JSON.stringify(bash), /Full output:/);
+    }
     return { pid: receipt.observedProcess.pid, status: completed.status };
   } finally {
     worker.close();

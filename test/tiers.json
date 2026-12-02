@@ -47,7 +47,7 @@
     },
     "test/workers/public-bash-copy.test.ts": {
       "slow": true,
-      "reason": "Five full adapter→owner→Node24 native Bash forks. ~10 s alone."
+      "reason": "Two full adapter→owner→Node24 native Bash forks (copy ok, copy failed). ~5 s alone (2026-12-02)."
     },
     "test/workers/worker-image-process.test.ts": {
       "slow": true,
@@ -87,7 +87,7 @@
     },
     "test/workers/public-copy-read.test.ts": {
       "slow": true,
-      "reason": "One adapter→owner→Node24 chain with five worker spawns (Builder copy/Read, fresh Builder, two reviewers). ~7 s alone, ~20 s under ci load."
+      "reason": "One adapter→owner→Node24 chain with two worker spawns (Builder copy/Read, a selecting reviewer). ~4 s alone (2026-12-02)."
     },
     "test/entrypoints/triage-intervention.test.ts": {
       "slow": true,
