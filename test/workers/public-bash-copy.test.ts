@@ -8,7 +8,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ended } from '../runner/budget.js';
 
-for (const mode of ['ok', 'fail', 'absent', 'false', 'invalid'])
+// The output copy across the worker process, once per outcome. The launch decisions (a policy absent, false or not a boolean) are
+// activate-output-copy and copy-selection-schema; the copy rules against the real owner, native-bash-copy.
+for (const mode of ['ok', 'fail'])
   test(`public normal native Bash copy ${mode} via guarded SAME owner and fixed new Node24 child`, async () => {
     const root = await mkdtemp('/tmp/p145-');
     try {
@@ -56,20 +58,18 @@ for (const mode of ['ok', 'fail', 'absent', 'false', 'invalid'])
       assert.ok(stdout.length <= 32768 && stderr.length <= 32768, 'the chain stays quiet (the former spawnSync maxBuffer bound, per stream)');
       const audit = (await readFile(join(root, 'audit'), 'utf8')).trim().split('\n');
       assert.equal(code, 0, stderr + '\n' + audit.join('\n'));
-      const invalid = mode === 'invalid';
-      const enabled = mode === 'ok' || mode === 'fail';
       assert.equal(audit.filter(line => line === 'vm-create').length, 1);
-      assert.equal(audit.filter(line => line === 'worker-spawn').length, invalid ? 0 : 1);
+      assert.equal(audit.filter(line => line === 'worker-spawn').length, 1);
       const attempts = audit.filter(line => line.startsWith('worker-message:{"kind":"provider-attempt"'));
-      assert.equal(attempts.length, invalid ? 0 : mode === 'fail' ? 1 : 2, 'all provider attempts counted before assertions');
+      assert.equal(attempts.length, mode === 'fail' ? 1 : 2, 'all provider attempts counted before assertions');
       assert.equal(
         audit.filter(line => line.startsWith('worker-message:{"kind":"provider-validated"')).length,
         attempts.length,
         'SDK-swallowed fetch assertions cannot masquerade as success',
       );
-      assert.equal(audit.filter(line => line === 'bash').length, invalid ? 0 : 1);
-      assert.equal(audit.filter(line => line === 'copy-output').length, enabled ? 1 : 0);
-      if (enabled) assert.ok(audit.indexOf('copy-output') > audit.indexOf('bash-complete'));
+      assert.equal(audit.filter(line => line === 'bash').length, 1);
+      assert.equal(audit.filter(line => line === 'copy-output').length, 1);
+      assert.ok(audit.indexOf('copy-output') > audit.indexOf('bash-complete'));
       assert.ok(!audit.some(line => line.startsWith('write-')), 'no queued guest write after uncertainty');
       if (mode === 'ok') {
         const bytes = await readFile(join(root, 'copy-double-bytes'));
