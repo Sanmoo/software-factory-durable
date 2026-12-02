@@ -2,6 +2,7 @@
 // Work of THAT Card, the text of the published Question and of the guidance reply. No operator list (Jira comment permission suffices),
 // and the Factory's own account is not refused (it may be shared with a human): only the reserved header marks automatic text.
 // No I/O, clock, storage or Jira types.
+import type { QuestionView } from '../types.js';
 import { questionLimits } from './questions.js';
 import { reservedHeader, type FactoryCommentContent } from './jira-notices.js';
 
@@ -80,7 +81,7 @@ function answerCommand(rest: string): JiraCommand {
 }
 
 /** A Question of the Work of THIS Card: its short reference and the instant after which a comment may answer it (epoch ms). */
-export type CardQuestion = { questionId: string; ref: string; state: 'open' | 'answered' | 'withdrawn'; since: number };
+export type CardQuestion = { questionId: string; ref: string; state: QuestionView['state']; since: number };
 export type JiraCommentDecision =
   | { kind: 'none' }
   | { kind: 'ignore'; code: 'JIRA_COMMENT_RESTRICTED' | 'JIRA_COMMENT_TIME_INVALID' | 'JIRA_COMMENT_AUTHOR_UNOBSERVED' | 'JIRA_COMMENT_ADF_INVALID' }

@@ -1,4 +1,5 @@
 import { questionMarkerPrefix } from '../../contracts/index.js';
+import type { QuestionView, WorkView } from '../types.js';
 import { fenced, scopeSection, ticketContentSection, type ScopeText, type TicketText } from './continuation.js';
 import { preservationClaim, recreatedClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 
@@ -84,7 +85,7 @@ export function commentEligibility(
  * A Question still waiting for its answer. A cancelled Work awaits none: its Questions are withdrawn by the cancellation, and one left `open`
  * by a cancellation older than that withdrawal counts as withdrawn too.
  */
-export const awaitsAnswer = (question: { state: string }, work: { cancellation?: unknown }) => question.state === 'open' && !work.cancellation;
+export const awaitsAnswer = (question: Pick<QuestionView, 'state'>, work: Pick<WorkView, 'cancellation'>) => question.state === 'open' && !work.cancellation;
 
 export type AnswerContext = { kind: 'local-cli' } | { kind: 'github-comment' | 'jira-comment'; workId: string };
 /**
@@ -92,7 +93,7 @@ export type AnswerContext = { kind: 'local-cli' } | { kind: 'github-comment' | '
  * Question of the Work whose Ticket/PR hosts it. Closed results (cancelled/delivered/closed unmerged) are never reactivated.
  */
 export function answerDecision(input: {
-  question: { questionId: string; workId: string; state: 'open' | 'answered' | 'withdrawn' } | null;
+  question: { questionId: string; workId: string; state: QuestionView['state'] } | null;
   work: { work_id: string; result: string; current: boolean } | null;
   context: AnswerContext;
 }): { kind: 'accept' } | { kind: 'refuse'; code: string } {

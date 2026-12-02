@@ -112,6 +112,13 @@ test('AC3: needed evidence and resources in use are protected past the deadline;
       'EFFECT_UNSETTLED:question-publication:q-2',
     ],
     [
+      'withdrawn question effect',
+      work({ result: 'cancelled', cancellation: { state: 'ceased' } }),
+      [{ questionId: 'q-3', state: 'withdrawn', publication: { state: 'attempting' } as never }],
+      false,
+      'EFFECT_UNSETTLED:question-publication:q-3',
+    ],
+    [
       'readiness effect',
       work({ readiness: { effect: { effectId: 'r-1', state: 'attempted' } } as unknown as WorkView['readiness'] }),
       [],
@@ -147,6 +154,18 @@ test('AC3: needed evidence and resources in use are protected past the deadline;
   const blocked = { impediments: [{ code: 'RECOVERY_BLOCKED', scope: 'work', nextStep: '' }] };
   assert.ok(retentionProtections(work({ ...blocked, result: 'open' }), { running: false, questions: [] }).includes('IMPEDIMENT:RECOVERY_BLOCKED'));
   assert.deepEqual(retentionProtections(work({ ...blocked, result: 'cancelled', cleanup: null }), { running: false, questions: [] }), []);
+  // A cancelled Work awaits no answer: a withdrawn Question, one still `open` on it, or a publication never sent protects nothing.
+  const cancelled = work({ result: 'cancelled', cancellation: { state: 'ceased' }, cleanup: null });
+  for (const [state, publication] of [
+    ['withdrawn', 'published'],
+    ['open', 'published'],
+    ['withdrawn', 'intended'],
+  ])
+    assert.deepEqual(
+      retentionProtections(cancelled, { running: false, questions: [{ questionId: 'q-1', state, publication: { state: publication } } as never] }),
+      [],
+      `${state}/${publication}`,
+    );
   // The protection ends at day 120: the deadline is still the merge + 30, so it is eligible at once (no new 30 days).
   assert.deepEqual(
     classifyDetails(work(), inventory(), { protections: [], now: later, dueAtMs: retentionDeadline(work(), merge, 30) }).map(item => item.decision),
@@ -167,16 +186,6 @@ test('AC3: needed evidence and resources in use are protected past the deadline;
     }),
     /still needed \(CLEANUP_PENDING\).*no new period/,
   );
-});
-
-test('a Question withdrawn by the cancellation no longer protects the cancelled Work; one still open from before the change does not either; an unsettled publication still does', () => {
-  const cancelled = { result: 'cancelled', cancellation: { state: 'ceased' }, delivery: null, cleanup: null };
-  const question = (state: string, publication: string) => ({ questionId: 'q-1', state, publication: { state: publication } }) as never;
-  assert.deepEqual(retentionProtections(work(cancelled), { running: false, questions: [question('withdrawn', 'published')] }), []);
-  assert.deepEqual(retentionProtections(work(cancelled), { running: false, questions: [question('open', 'published')] }), []);
-  assert.deepEqual(retentionProtections(work(cancelled), { running: false, questions: [question('withdrawn', 'attempting')] }), [
-    'EFFECT_UNSETTLED:question-publication:q-1',
-  ]);
 });
 
 test('AC4/AC8: expired details are explained (counts and removals), never an empty list; summary/history/reviews/decisions/evidence stay', () => {

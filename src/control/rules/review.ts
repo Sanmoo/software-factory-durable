@@ -6,7 +6,7 @@ import {
   type ReviewerRole,
   type ReviewOpinion,
 } from '../../contracts/index.js';
-import type { ExecutionView, ReviewRoundView, VerificationView } from '../types.js';
+import type { ExecutionView, QuestionView, ReviewRoundView, VerificationView } from '../types.js';
 import { fenced } from './continuation.js';
 
 export const reviewerRoles: readonly ReviewerRole[] = ['standards', 'spec'];
@@ -345,7 +345,7 @@ export function opinionCorrelated(round: Pick<ReviewRoundView, 'round' | 'review
  * the Host confirmed exists and is listed in that version's sources.json (never a path-prefix guess). */
 const authorizationOk = (
   value: ConcreteAuthorization | null,
-  facts: { workId: string; question(id: string): { workId: string; state: 'open' | 'answered' | 'withdrawn' } | null; source(reference: string): boolean },
+  facts: { workId: string; question(id: string): { workId: string; state: QuestionView['state'] } | null; source(reference: string): boolean },
 ) => {
   if (!value) return true;
   if (value.kind === 'question') {
@@ -401,7 +401,7 @@ export function verifyExecution(input: {
    * their findings is known and validated (never TREATMENT_UNKNOWN_FINDING), but an untreated one is not owed here, since the continuation is
    * reviewed again. They never count as this Execution's reviewed or final round. */
   inherited?: readonly ReviewRoundView[];
-  question(id: string): { workId: string; state: 'open' | 'answered' | 'withdrawn' } | null;
+  question(id: string): { workId: string; state: QuestionView['state'] } | null;
   /** True only for a preserved source file the Host verified (exists, regular/no-follow, listed in that version's sources.json). */
   source(reference: string): boolean;
 }): VerificationView {
