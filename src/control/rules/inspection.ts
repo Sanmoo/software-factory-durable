@@ -585,11 +585,8 @@ export function usageSubjects(work: Work): UsageSubject[] {
 
 function builderSubject(work: Work, execution: ExecutionView): UsageSubject {
   const session = execution.end?.session ?? null;
-  // Finding A7: a started Execution that ended by a recorded loss returned no session; the one it left in the lost boot is looked up.
-  const loss = lossOf(work, execution, execution.start !== null && !session);
-  // So is the session of a Builder that failed without returning it, in its own boot.
-  const unreturned = !loss && !session && unreturnedFailure(execution);
-  const searched = Boolean(loss) || unreturned;
+  const search = searchOf(work, execution, session);
+  const searched = Boolean(search.lost || search.unreturned);
   return {
     executionId: execution.executionId,
     role: 'builder',
@@ -599,10 +596,17 @@ function builderSubject(work: Work, execution: ExecutionView): UsageSubject {
     outcome: execution.end?.outcome ?? execution.state,
     session: builderSession(execution, session, searched),
     missing: builderMissing(execution, session, searched),
-    ...(loss ? { lost: { boot: loss.boot } } : {}),
-    ...(unreturned ? { unreturned: true as const } : {}),
-    ...endedByOf(execution, Boolean(session) || unreturned),
+    ...search,
+    ...endedByOf(execution, Boolean(session || search.unreturned)),
   };
+}
+
+/** Where the session a Builder never returned is looked up: finding A7, the boot a recorded loss took; else, after a failure, its own boot. */
+function searchOf(work: Work, execution: ExecutionView, session: RecordedSession): Pick<UsageSubject, 'lost' | 'unreturned'> {
+  if (session) return {};
+  const loss = lossOf(work, execution, execution.start !== null);
+  if (loss) return { lost: { boot: loss.boot } };
+  return unreturnedFailure(execution) ? { unreturned: true } : {};
 }
 
 /** A started Builder that failed in a known boot without returning its session, nor saying none existed: its session is searched there. */
