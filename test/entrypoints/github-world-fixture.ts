@@ -5,6 +5,8 @@ import { generateKeyPairSync } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { execFile, spawn } from 'node:child_process';
+import { request, type IncomingMessage } from 'node:http';
+import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -233,29 +235,34 @@ export async function githubWorld(t: { after(fn: () => Promise<void> | void): vo
   const issuedFile = join(root, 'issued.jsonl');
   const revokedFile = join(root, 'revoked.jsonl');
   const executable = join(root, 'gh');
-  // Every read-modify-write of world.json (each gh request, and the test's update) runs under this lock, and every write is an
-  // atomic rename: otherwise a gh process that read the world before the test's update and saved after it loses the update
-  // (observed: the operator's /factory answer vanished under load and the journey waited forever). App (JWT) requests only read
-  // the world and are issued by the in-process native fixture through spawnSync, so they never wait for the lock (no deadlock
-  // with an update that holds it across the event loop).
-  const worldLock = join(root, 'world.lock');
+  // Every read-modify-write of world.json (each gh request, and the test's update) runs in turn in the request queue of the world's
+  // server, and every write is an atomic rename: otherwise a request that read the world before the test's update and saved after
+  // it loses the update (observed: the operator's /factory answer vanished under load and the journey waited forever). App (JWT)
+  // requests only read the world and are issued by the in-process native fixture through spawnSync, so they keep running the
+  // stand-in as a process of their own, outside the queue.
   const standIn = join(root, 'gh-world-stand-in');
-  // One process per gh request (the suite issues thousands): the shell execs flock, which with --no-fork execs the stand-in, and the
-  // lock stays held by the inherited descriptor until the stand-in exits. The stand-in refuses unknown variables, so the shell's own
-  // PWD, OLDPWD and SHLVL are dropped.
+  const socket = join(root, 'gh.sock');
+  // The suite issues thousands of gh requests, and a node process per request was most of the composed journeys' time: gh only
+  // forwards its arguments, environment (less the shell's own PWD, OLDPWD and SHLVL, which the stand-in would refuse) and input
+  // to the world's server, then prints the stand-in's output and exits with its code.
   const node = JSON.stringify(process.execPath);
   await writeFile(
     executable,
     `#!/bin/sh
 if [ "$NATIVE_FIXTURE" = 1 ]; then exec /usr/bin/env -u PWD -u OLDPWD -u SHLVL ${node} ${JSON.stringify(standIn)} "$@"; fi
-exec /usr/bin/env -u PWD -u OLDPWD -u SHLVL /usr/bin/flock --exclusive --no-fork ${JSON.stringify(worldLock)} ${node} ${JSON.stringify(standIn)} "$@"
+input=false; for argument; do [ "$argument" = --input ] && input=true; done
+response=$({ printf '%s\\0' "$#" "$@"; /usr/bin/env -0 -u PWD -u OLDPWD -u SHLVL -u _; printf '\\0'; if $input; then cat; fi; } |
+  /usr/bin/curl --silent --unix-socket ${JSON.stringify(socket)} --data-binary @- http://gh-world/) || exit 2
+output=\${response#*"
+"}
+printf '%s' "\${output%.}"
+exit "\${response%%"
+"*}"
 `,
     { mode: 0o700 },
   );
-  await writeFile(
-    standIn,
-    `#!${process.execPath}
-  import { readFileSync, appendFileSync, writeFileSync, renameSync } from 'node:fs';
+  const standInImports = `import { readFileSync, appendFileSync, writeFileSync, renameSync } from 'node:fs';`;
+  const standInBody = `
   const saveWorld = value => { const temporary = ${JSON.stringify(worldFile)} + '.' + process.pid; writeFileSync(temporary, JSON.stringify(value)); renameSync(temporary, ${JSON.stringify(worldFile)}); };
   const args = process.argv.slice(2);
   const endpoint = args.at(-1);
@@ -568,9 +575,59 @@ exec /usr/bin/env -u PWD -u OLDPWD -u SHLVL /usr/bin/flock --exclusive --no-fork
   appendFileSync(${JSON.stringify(traceFile)}, JSON.stringify(trace) + '\\n');
   process.stdout.write('HTTP/2.0 ' + status + ' Test\\r\\nx-github-api-version-selected: 2026-03-10\\r\\n' + headers + '\\r\\n' + (raw ?? JSON.stringify(body)));
   process.exit(status >= 200 && status < 300 && !graphqlErrors ? 0 : 1);
-  `,
+  `;
+  await writeFile(standIn, `#!${process.execPath}\n${standInImports}\n${standInBody}`, { mode: 0o700 });
+  // The same stand-in served for the world's lifetime by one process, whose request queue serializes every read-modify-write of
+  // world.json: each forwarded gh request (its process object is the request's argv, env, input, output and exit code) and the
+  // test's update, which holds its turn while the world is rewritten. It ends with its stdin, so it never outlives the test.
+  const server = join(root, 'gh-world-server');
+  await writeFile(
+    server,
+    `#!${process.execPath}
+${standInImports}
+import { createServer } from 'node:http';
+class Exit { constructor(code) { this.code = code; } }
+const standIn = async process => {
+${standInBody}
+};
+let queue = Promise.resolve();
+const serialized = work => { const run = queue.then(work); queue = run.catch(() => {}); return run; };
+// The argument count, the arguments, the environment entries and an empty entry, each NUL-terminated, then the input.
+const forwarded = body => {
+  let at = 0;
+  const next = () => { const end = body.indexOf(0, at); const text = body.subarray(at, end).toString(); at = end + 1; return text; };
+  const argv = Array.from({ length: Number(next()) }, next);
+  const env = {};
+  for (let entry = next(); entry !== ''; entry = next()) env[entry.slice(0, entry.indexOf('='))] = entry.slice(entry.indexOf('=') + 1);
+  return { argv, env, input: body.subarray(at).toString() };
+};
+createServer((request, response) => {
+  if (request.url === '/turn') {
+    void serialized(() => new Promise(resolve => { request.on('end', () => { response.end(); resolve(); }); request.resume(); response.write('held\\n'); }));
+    return;
+  }
+  const chunks = [];
+  request.on('data', chunk => chunks.push(chunk));
+  request.on('end', () => {
+    const { argv, env, input } = forwarded(Buffer.concat(chunks));
+    let stdout = '';
+    const request = { argv: [process.execPath, ${JSON.stringify(standIn)}, ...argv], env, pid: process.pid, stdin: [input], stdout: { write: text => { stdout += text; } }, exit: code => { throw new Exit(code); } };
+    // An uncaught error answers 1, as a node process exits.
+    void serialized(() => standIn(request).then(() => 0, error => (error instanceof Exit ? error.code : 1))).then(code => response.end(code + '\\n' + stdout + '.'));
+  });
+}).listen(${JSON.stringify(socket)}, () => process.stdout.write('listening\\n'));
+process.stdin.on('end', () => process.exit(0)).resume();
+`,
     { mode: 0o700 },
   );
+  const serving = spawn(server, [], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const stopped = new Promise(resolve => serving.once('exit', resolve));
+  t.after(async () => {
+    serving.stdin.end();
+    await stopped;
+  });
+  const [ready] = (await Promise.race([once(serving.stdout, 'data'), stopped.then(() => [])])) as Buffer[];
+  if (!ready?.toString().startsWith('listening')) throw new Error('GH_WORLD_SERVER_UNAVAILABLE');
   const preload = join(root, 'native-fixture.mjs');
   await writeFile(
     preload,
@@ -596,7 +653,7 @@ child.on('exit',code=>{process.exitCode=code??1;});
     executable,
     native: restore.observation,
     async update(change: (world: World) => void) {
-      await updateWorldFile(worldLock, worldFile, change);
+      await duringServerTurn(socket, () => rewriteWorld(worldFile, change));
     },
     /** Tokens revoked through DELETE /installation/token (synthetic values only). */
     async revoked(): Promise<string[]> {
@@ -640,13 +697,32 @@ export function connected(pullNumber?: number, event: 'connected' | 'disconnecte
 
 /** The test's read-modify-write of a world file: under the world's flock, written back by atomic rename. */
 export async function updateWorldFile<T>(lock: string, file: string, change: (world: T) => void): Promise<void> {
-  await underWorldLock(lock, () => {
-    const world = JSON.parse(readFileSync(file, 'utf8')) as T;
-    change(world);
-    const temporary = `${file}.update`;
-    writeFileSync(temporary, JSON.stringify(world));
-    renameSync(temporary, file);
-  });
+  await underWorldLock(lock, () => rewriteWorld(file, change));
+}
+
+function rewriteWorld<T>(file: string, change: (world: T) => void): void {
+  const world = JSON.parse(readFileSync(file, 'utf8')) as T;
+  change(world);
+  const temporary = `${file}.update`;
+  writeFileSync(temporary, JSON.stringify(world));
+  renameSync(temporary, file);
+}
+
+/** Runs `critical` (synchronous) during a turn of the world's request queue: the server reports the turn held, then keeps it
+ * until the request ends. */
+async function duringServerTurn(socket: string, critical: () => void): Promise<void> {
+  const turn = request({ socketPath: socket, method: 'POST', path: '/turn' });
+  turn.flushHeaders();
+  const [response] = (await once(turn, 'response')) as [IncomingMessage];
+  const ended = once(response, 'end');
+  const [held] = (await once(response, 'data')) as Buffer[];
+  if (!held?.toString().startsWith('held')) throw new Error('WORLD_TURN_UNAVAILABLE');
+  try {
+    critical();
+  } finally {
+    turn.end();
+  }
+  await ended;
 }
 
 /** Runs `critical` (synchronous) while holding the world's flock, coordinated by events: the holder reports the lock, then holds it until its stdin closes. */

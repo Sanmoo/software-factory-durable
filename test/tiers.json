@@ -63,19 +63,19 @@
     },
     "test/entrypoints/lambda-crash-reconciliation.test.ts": {
       "slow": true,
-      "reason": "The one real SIGKILL of a controller child process with a Lambda boot in progress (production composition over the file-backed fake AWS account and the gh world fixture, a local gh process per GitHub request), then a new owner on the same storage and account (testing.md: real crashes stay out of fast; variations are test/sandbox/lambda-reconciliation.test.ts)."
+      "reason": "The one real SIGKILL of a controller child process with a Lambda boot in progress (production composition over the file-backed fake AWS account and the gh world fixture, each GitHub request a gh shell that forwards it to the stand-in one process serves per world), then a new owner on the same storage and account (testing.md: real crashes stay out of fast; variations are test/sandbox/lambda-reconciliation.test.ts). 3.1 s alone at load ~1.4 (2026-12-02), 4.4-4.9 s with a node process per GitHub request."
     },
     "test/entrypoints/lambda-environment-loss-composed.test.ts": {
       "slow": true,
-      "reason": "One owner run of the production composition over the fake AWS account, the in-process guest and the gh world fixture (a local gh process per GitHub request), shared with the Lambda journey (lambda-composed-fixture.ts): the environment dying under a running Builder followed by its substitute session up to its Question, over two boots. 8 s alone on 2026-12-02."
+      "reason": "One owner run of the production composition over the fake AWS account, the in-process guest and the gh world fixture (each GitHub request a gh shell that forwards it to the stand-in one process serves per world), shared with the Lambda journey (lambda-composed-fixture.ts): the environment dying under a running Builder followed by its substitute session up to its Question, over two boots. 8 s alone on 2026-12-02."
     },
     "test/entrypoints/lambda-journey-composed.test.ts": {
       "slow": true,
-      "reason": "The Lambda journey: one owner run of the production composition over the fake AWS account, the in-process guest and the gh world fixture (a local gh process per GitHub request), shared with the loss scenario (lambda-composed-fixture.ts). 6 to 15 s alone on 2026-12-02."
+      "reason": "The Lambda journey: one owner run of the production composition over the fake AWS account, the in-process guest and the gh world fixture (each GitHub request a gh shell that forwards it to the stand-in one process serves per world), shared with the loss scenario (lambda-composed-fixture.ts). 3.9-4.0 s alone at load ~1.3 (2026-12-02), 7.2-7.3 s with a node process per GitHub request."
     },
     "test/entrypoints/journey-composed.test.ts": {
       "slow": true,
-      "reason": "Full journey (question, recovery, review rounds, publication, checks, merge-blocked then ready, delivery, branch cleanup) through the production composition over the gh fixture: ~70 polling cycles of gh spawns. It also carries the publication, checks and readiness compositions. 17-38 s alone at load 9-13 (2026-12-01)."
+      "reason": "Full journey (question, recovery, review rounds, publication, checks, merge-blocked then ready, delivery, branch cleanup) through the production composition over the gh fixture: ~70 polling cycles of gh requests. It also carries the publication, checks and readiness compositions. 5.2 s alone at load ~1.3 (2026-12-02), 11.3-11.5 s with a node process per GitHub request."
     },
     "test/control/effects27-crash.test.ts": {
       "slow": true,
@@ -99,7 +99,7 @@
     },
     "test/entrypoints/admission-composed.test.ts": {
       "slow": true,
-      "reason": "Two Control runs of the production access over the gh world fixture (a local gh process per GitHub request), three polling rounds each on a driven clock. 4.9 s alone at load ~4 (2026-12-02)."
+      "reason": "Two Control runs of the production access over the gh world fixture (each GitHub request a gh shell that forwards it to the stand-in one process serves per world), three polling rounds each on a driven clock. 4.9 s alone at load ~4 (2026-12-02)."
     },
     "test/control/recovery-crash.test.ts": {
       "slow": true,
@@ -119,7 +119,7 @@
     },
     "test/entrypoints/triage-journey-composed.test.ts": {
       "slow": true,
-      "reason": "The composed journey from needs-triage to the admitted Work and its linked PR, one case per origin. The GitHub case runs the production composition over the gh world fixture (a local gh process per GitHub request, two Controls on the same storage). The GitHub case stops at the publication request (linking the PR is journey-composed). 10.6 s alone at load ~3 (2026-12-02); a Control stopped between the Card edit and its read-back is a scenario of triage-publication-jira-flow."
+      "reason": "The composed journey from needs-triage to the admitted Work and its linked PR, one case per origin. The GitHub case runs the production composition over the gh world fixture (each GitHub request a gh shell that forwards it to the stand-in one process serves per world, two Controls on the same storage). The GitHub case stops at the publication request (linking the PR is journey-composed). 10.6 s alone at load ~3 (2026-12-02); a Control stopped between the Card edit and its read-back is a scenario of triage-publication-jira-flow."
     },
     "test/control/triage-publication-crash.test.ts": {
       "slow": true,
