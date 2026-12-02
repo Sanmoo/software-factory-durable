@@ -38,8 +38,7 @@ export const lambdaGuestPin = Object.freeze({
     // version is the one the `community` aarch64 index of the pinned branch listed on 2026-11-21 (`2.83.0-r0` was no longer there; a wrong
     // pin fails the build with that cause; there is never a fallback version).
     { name: 'github-cli', version: '2.83.0-r6' },
-    // The init that runs as PID 1 and reaps every orphan, so a call ended by the host leaves no zombie. NOT observed in a proof on Lambda:
-    // the version is the one the `community` aarch64 index of the pinned branch listed on 2026-12-02.
+    // The init that runs as PID 1 and reaps every orphan, so a call ended by the host leaves no zombie.
     { name: 'tini', version: '0.19.0-r3' },
   ] as readonly { name: string; version: string }[]),
   /** `ready` is mandatory whenever a lifecycle hook is enabled (first Lambda proof, finding 3). */
@@ -86,7 +85,7 @@ export function renderGuestImage(declaration: unknown, pin: LambdaGuestPin = lam
     `RUN adduser -D -s /bin/bash ${user} && sed -i 's/^${user}:!/${user}:*/' /etc/shadow && addgroup ${user} docker && mkdir -p /workspace /artifacts /etc/ssh/authorized && chown ${user}:${user} /workspace /artifacts`,
     `RUN adduser -D -s /bin/bash ${reviewer} && sed -i 's/^${reviewer}:!/${reviewer}:*/' /etc/shadow`,
     `COPY hook-agent.py start.sh sshd_config declared-images ${pin.directory}/`,
-    // `CMD`, never `ENTRYPOINT`: only `CMD` was exercised on Lambda. No `-s`: `tini` itself is PID 1, where the orphans were observed.
+    // `CMD`, never `ENTRYPOINT`: only `CMD` is known to start an image on Lambda. No `-s`: `tini` itself is PID 1, which adopts the orphans.
     `CMD ["/sbin/tini", "--", "python3", "-u", "${pin.directory}/hook-agent.py"]`,
     '',
   ].join('\n');

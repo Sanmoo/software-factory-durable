@@ -51,11 +51,10 @@ export const toolScript = (argv: readonly string[], cwd = '/', call?: string) =>
  * registered; exit 5 (`call-alive`) when a member of the group still runs after the kill, exit 6 when the marker holds no usable PID.
  * It reads nothing the orphan wrote: there is no reattachment to its output.
  *
- * "Still runs" is read from `/proc`, never from `kill -0` (real run of 2026-11-22: every attempt answered `call-alive` with the group
- * dead). When the connection drops, the `sshd` session process ends and the orphan is adopted by PID 1 of the guest. PID 1 is now the
- * `tini` init, which reaps it; images built before it had the hook agent as PID 1, which reaps nothing, so the killed members stayed as
- * zombies for the rest of the boot, and a signal to a zombie succeeds. A zombie runs nothing and holds nothing, so only members in
- * another state count, in either guest. `kill -0` remains the fallback of a guest without `/proc`.
+ * "Still runs" is read from `/proc`, never from `kill -0`. When the connection drops, the `sshd` session process ends and the orphan is
+ * adopted by PID 1 of the guest. The `tini` init reaps it, but a guest whose PID 1 is the hook agent itself reaps nothing: the killed
+ * members stay as zombies for the rest of the boot, and a signal to a zombie succeeds. A zombie runs nothing and holds nothing, so only
+ * members in another state count, in either guest. `kill -0` remains the fallback of a guest without `/proc`.
  */
 export const endCallProgram = (call: string): GuestExecRequest => ({
   program: 'end-call',

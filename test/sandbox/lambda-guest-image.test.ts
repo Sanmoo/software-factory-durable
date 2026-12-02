@@ -28,7 +28,6 @@ test('the Dockerfile starts from the pinned Alpine, installs the template and th
     "RUN adduser -D -s /bin/bash builder && sed -i 's/^builder:!/builder:*/' /etc/shadow && addgroup builder docker && mkdir -p /workspace /artifacts /etc/ssh/authorized && chown builder:builder /workspace /artifacts",
     "RUN adduser -D -s /bin/bash reviewer && sed -i 's/^reviewer:!/reviewer:*/' /etc/shadow",
     'COPY hook-agent.py start.sh sshd_config declared-images /opt/factory/',
-    // The init is PID 1 and reaps every orphan; the hook agent is its child. Only `CMD` was exercised on Lambda, never `ENTRYPOINT`.
     'CMD ["/sbin/tini", "--", "python3", "-u", "/opt/factory/hook-agent.py"]',
     '',
   ]);
@@ -103,7 +102,7 @@ test('the release pin hash covers the template packages and the fixed guest file
   assert.match(guestPinSha256(), /^[a-f0-9]{64}$/);
   assert.notEqual(guestPinSha256({ ...lambdaGuestPin, packages: [{ name: 'docker', version: '29.5.3-r0' }] }), guestPinSha256());
   assert.notEqual(guestPinSha256(lambdaGuestPin, { 'start.sh': '#!/bin/bash\n' }), guestPinSha256());
-  // The init is a package of the pin, so adding it gave a new pin hash: no image built before it is reused.
+  // The init is a package of the pin: a pin without it is another pin.
   const withoutInit = { ...lambdaGuestPin, packages: lambdaGuestPin.packages.filter(entry => entry.name !== 'tini') };
   assert.equal(withoutInit.packages.length, lambdaGuestPin.packages.length - 1);
   assert.notEqual(guestPinSha256(withoutInit), guestPinSha256());
