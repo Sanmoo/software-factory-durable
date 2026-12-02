@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, readdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { removeOrphanOutput, tscArguments } from '../../scripts/test-runner/steps.ts';
+import { removeOrphanOutput, tscArguments, tscFindings } from '../../scripts/test-runner/steps.ts';
 
 /** A two-file tree laid out like the repository (tsconfig.json, outDir dist), where b.ts depends on a type of a.ts. */
 async function tree(): Promise<{ root: string; tsc: (tier: 'ci' | 'full') => { ok: boolean; output: string }; [Symbol.asyncDispose]: () => Promise<void> }> {
@@ -30,7 +30,7 @@ async function tree(): Promise<{ root: string; tsc: (tier: 'ci' | 'full') => { o
 const buildInfos = async (root: string) =>
   (await readdir(root, { recursive: true })).filter(file => file.endsWith('.tsbuildinfo') && !file.startsWith('node_modules'));
 
-test('validation by change type-checks incrementally and still fails when a type change breaks another file', async () => {
+test('validation by change type-checks incrementally and fails with the same diagnostic as a compile from scratch when a type change breaks another file', async () => {
   await using fixture = await tree();
   assert.equal(fixture.tsc('ci').ok, true);
   assert.deepEqual(await buildInfos(fixture.root), [join('dist', 'tsconfig.tsbuildinfo')]);
@@ -39,6 +39,9 @@ test('validation by change type-checks incrementally and still fails when a type
   const broken = fixture.tsc('ci');
   assert.equal(broken.ok, false);
   assert.match(broken.output, /b\.ts\(2,\d+\): error TS2339/);
+  const scratch = fixture.tsc('full');
+  assert.equal(scratch.ok, false);
+  assert.deepEqual(tscFindings(broken.output), tscFindings(scratch.output));
 });
 
 test('validation by change keeps no compiled file whose source was deleted', async () => {
