@@ -89,9 +89,9 @@
       "slow": true,
       "reason": "One adapter→owner→Node24 chain with five worker spawns (Builder copy/Read, fresh Builder, two reviewers). ~7 s alone, ~20 s under ci load."
     },
-    "test/entrypoints/triage-intervention-cli.test.ts": {
+    "test/entrypoints/triage-intervention.test.ts": {
       "slow": true,
-      "reason": "Eight Triage worlds (real Control, SQLite and Triager sessions under the scripted provider), each driven through 3 to 15 spawns of the real CLI over the controller socket; the decisions of `triage complete` are unit rules. 50 s for the file alone under a load average of 15 (2026-12-01)."
+      "reason": "Eight Triage worlds (real Control, SQLite and Triager sessions under the scripted provider), each driven through the CLI's main in-process over the controller socket; the decisions of `triage complete` are unit rules. ~9 s for the file alone (2026-12-02)."
     },
     "test/entrypoints/triage-cli.test.ts": {
       "slow": true,
