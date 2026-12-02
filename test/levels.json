@@ -73,6 +73,7 @@
     "test/runner/secrets.test.ts",
     "test/runner/selection.test.ts",
     "test/runner/tiers.test.ts",
+    "test/sandbox/investigation-prerequisite-rules.test.ts",
     "test/sandbox/investigation-stop-rules.test.ts",
     "test/sandbox/lambda-guest-image.test.ts",
     "test/sandbox/sandbox-boot-markers.test.ts",

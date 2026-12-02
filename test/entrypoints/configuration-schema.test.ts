@@ -211,3 +211,157 @@ test('a role may configure its reasoning level; absent keeps the release default
   for (const level of ['off', 'minimal', 'extreme'])
     errorsOf(configuration.replace('model: standards-model}', `model: standards-model, thinkingLevel: ${level}}`));
 });
+
+// The Triage configuration: Ticket sources with their triage labels, the installation `triager` block, `models.triager` and MCP.
+const triageBase = `operators: [operator-one]
+githubApp: {appId: 123, privateKeyFile: credentials/app.pem}
+sandbox: {schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
+repositories:
+  - {repository: equipe/checkout-web, base: main, installationId: 456, workflows: false}
+  - {repository: equipe/payments-api, base: main, installationId: 456, workflows: false, label: implement-me}
+`;
+const roles = `  builder: {provider: example, model: builder-model}
+  standards: {provider: example, model: standards-model}
+  spec: {provider: example, model: spec-model}
+`;
+const jiraSource = (extra = '') => `  - tracker: jira
+    discover: true
+    siteId: site-A
+    url: https://equipe.atlassian.net
+    email: fabrica@example.org
+    tokenFile: credentials/jira-token
+    projectId: '10010'
+    label: factory-ready
+    routes:
+      - {componentId: '10021', repository: equipe/checkout-web}
+${extra}`;
+/** A schema 3 document: `triager` is the `models.triager` line, `sources` the `ticketSources` items, `rest` further top-level blocks. */
+const v3 = ({
+  triager = '  triager: {provider: example, model: triager-model}\n',
+  sources = '  - {tracker: github, repository: equipe/payments-api, discover: true}\n',
+  rest = '',
+} = {}) => `schemaVersion: 3\n${triageBase}models:\n${roles}${triager}ticketSources:\n${sources}${rest}`;
+const refusedPaths = (yaml: string) => errorsOf(yaml).map(error => `${error.code}:${error.path}`);
+const mcp = `mcpServers:
+  - {id: observabilidade, url: https://mcp.example.org/observabilidade, tokenFile: credentials/observabilidade-token}
+  - {id: interno, url: http://mcp.internal:8080/mcp}
+mcpProfiles:
+  - {id: investigar-erros, server: observabilidade, tools: [buscar_erros, consultar_trace]}
+  - {id: tudo, server: interno, tools: all}
+`;
+
+test('`triage: {}` on a source takes the four default label names, and a source without it carries no triage block', () => {
+  const effective = effectiveOf(
+    v3({
+      sources: `  - {tracker: github, repository: equipe/payments-api, discover: true, triage: {}}
+${jiraSource().replace("projectId: '10010'", "projectId: '10011'")}${jiraSource('    triage: {needsTriage: triar, wontfix: recusado}\n')}`,
+    }),
+  );
+  assert.deepEqual(
+    effective.ticketSources.map(source => source.triage ?? null),
+    [
+      { needsTriage: 'needs-triage', needsInfo: 'needs-info', readyForHuman: 'ready-for-human', wontfix: 'wontfix' },
+      null,
+      { needsTriage: 'triar', needsInfo: 'needs-info', readyForHuman: 'ready-for-human', wontfix: 'recusado' },
+    ],
+  );
+  assert.deepEqual(effectiveOf(v3()).ticketSources, [{ tracker: 'github', repository: 'equipe/payments-api', discover: true }]);
+});
+
+test('a repository takes Tickets from one tracker: a GitHub source that is also a Jira route destination is refused at both sources', () => {
+  const github = (discover: boolean, repository = 'equipe/checkout-web') => `  - {tracker: github, repository: ${repository}, discover: ${discover}}\n`;
+  const both = ['CONFIGURATION_INVALID:ticketSources.0.repository', 'CONFIGURATION_INVALID:ticketSources.1.routes.0.repository'];
+  assert.deepEqual(refusedPaths(v3({ sources: github(true) + jiraSource() })), both);
+  assert.deepEqual(refusedPaths(v3({ sources: github(false) + jiraSource() })), both);
+  assert.deepEqual(refusedPaths(v3({ sources: github(true) + jiraSource().replace('discover: true', 'discover: false') })), both);
+  assert.deepEqual(refusedPaths(v3({ sources: jiraSource() + github(true, 'Equipe/Checkout-Web') })), [
+    'CONFIGURATION_INVALID:ticketSources.1.repository',
+    'CONFIGURATION_INVALID:ticketSources.0.routes.0.repository',
+  ]);
+});
+
+test('GitHub and Jira share an installation on different repositories, and Jira projects share and split destinations freely', () => {
+  const several = jiraSource("      - {componentId: '10022', repository: equipe/payments-api}\n");
+  const another = jiraSource().replace("projectId: '10010'", "projectId: '10011'");
+  assert.equal(effectiveOf(v3({ sources: several + another })).ticketSources.length, 2);
+  assert.equal(effectiveOf(v3({ sources: `  - {tracker: github, repository: equipe/payments-api, discover: true}\n${jiraSource()}` })).ticketSources.length, 2);
+});
+
+test('the ready-for-agent role is never configured apart and no triage label repeats another role of the source', () => {
+  const source = (triage: string) => v3({ sources: `  - {tracker: github, repository: equipe/payments-api, discover: true, triage: ${triage}}\n` });
+  assert.deepEqual(refusedPaths(source('{readyForAgent: ready-for-agent}')), ['CONFIGURATION_INVALID:ticketSources.0.triage']);
+  assert.deepEqual(refusedPaths(source('{needsInfo: Needs-Triage}')), ['CONFIGURATION_INVALID:ticketSources.0.triage']);
+  // The admission label of the destination (`repositories[].label`, here `implement-me`) is the ready-for-agent role of this source.
+  assert.deepEqual(refusedPaths(source('{wontfix: implement-me}')), ['CONFIGURATION_INVALID:ticketSources.0.triage']);
+  assert.deepEqual(refusedPaths(v3({ sources: jiraSource('    triage: {readyForHuman: factory-ready}\n') })), ['CONFIGURATION_INVALID:ticketSources.0.triage']);
+  assert.deepEqual(refusedPaths(v3({ sources: jiraSource('    triage: {needsInfo: "two words"}\n') })), [
+    'CONFIGURATION_INVALID:ticketSources.0.triage.needsInfo',
+  ]);
+});
+
+test('the installation `triager` block has the spec defaults and accepts each limit', () => {
+  assert.deepEqual(effectiveOf(v3()).triager, {
+    capacity: 1,
+    investigationMinutes: 15,
+    attempts: 2,
+    environment: { memoryGiB: 2, processes: 512, commandSeconds: 120 },
+    mcpProfiles: [],
+  });
+  assert.deepEqual(
+    effectiveOf(v3({ rest: 'triager: {capacity: 3, investigationMinutes: 20, attempts: 1, environment: {memoryGiB: 4, commandSeconds: 60}}\n' })).triager,
+    { capacity: 3, investigationMinutes: 20, attempts: 1, environment: { memoryGiB: 4, processes: 512, commandSeconds: 60 }, mcpProfiles: [] },
+  );
+  for (const block of ['{capacity: 0}', '{attempts: 0}', '{investigationMinutes: 1.5}', '{environment: {processes: 0}}', '{slots: 2}'])
+    assert.equal(parse(v3({ rest: `triager: ${block}\n` })).valid, false, block);
+});
+
+test('models.triager defaults thinkingLevel to max; `off` and an absent models.triager are refused', () => {
+  assert.deepEqual(effectiveOf(v3()).models.triager, { provider: 'example', model: 'triager-model', thinkingLevel: 'max' });
+  assert.equal(effectiveOf(v3({ triager: '  triager: {provider: example, model: triager-model, thinkingLevel: high}\n' })).models.triager?.thinkingLevel, 'high');
+  assert.deepEqual(refusedPaths(v3({ triager: '  triager: {provider: example, model: triager-model, thinkingLevel: off}\n' })), [
+    'CONFIGURATION_INVALID:models.triager.thinkingLevel',
+  ]);
+  assert.deepEqual(refusedPaths(v3({ triager: '' })), ['CONFIGURATION_INVALID:models.triager']);
+});
+
+test('MCP servers and MCP Profiles are registered by id; only the profiles `triager.mcpProfiles` names are active', () => {
+  const registered = effectiveOf(v3({ rest: mcp }));
+  assert.deepEqual(registered.mcpServers, [
+    { id: 'observabilidade', url: 'https://mcp.example.org/observabilidade', tokenFile: 'credentials/observabilidade-token' },
+    { id: 'interno', url: 'http://mcp.internal:8080/mcp' },
+  ]);
+  assert.deepEqual(registered.mcpProfiles, [
+    { id: 'investigar-erros', server: 'observabilidade', tools: ['buscar_erros', 'consultar_trace'] },
+    { id: 'tudo', server: 'interno', tools: 'all' },
+  ]);
+  assert.deepEqual(registered.triager.mcpProfiles, [], 'registering activates nothing');
+  assert.deepEqual(effectiveOf(v3({ rest: `${mcp}triager: {mcpProfiles: [investigar-erros]}\n` })).triager.mcpProfiles, ['investigar-erros']);
+});
+
+test('a profile of an unknown server, an unknown active profile, stdio and legacy SSE are configuration errors', () => {
+  const valid = (rest: string) => parse(v3({ rest })).valid;
+  assert.deepEqual(refusedPaths(v3({ rest: 'mcpProfiles:\n  - {id: p, server: ausente, tools: all}\n' })), ['CONFIGURATION_INVALID:mcpProfiles.0.server']);
+  assert.deepEqual(refusedPaths(v3({ rest: `${mcp}triager: {mcpProfiles: [ausente]}\n` })), ['CONFIGURATION_INVALID:triager.mcpProfiles.0']);
+  for (const server of [
+    '{id: s, command: npx, args: [server]}',
+    '{id: s, url: https://mcp.example.org/x, command: npx}',
+    '{id: s, url: https://mcp.example.org/sse, transport: sse}',
+    '{id: s, url: https://mcp.example.org/x, type: stdio}',
+    '{id: s, url: "stdio://server"}',
+    '{id: s, url: "https://user:secret@mcp.example.org/x"}',
+  ])
+    assert.equal(valid(`mcpServers:\n  - ${server}\n`), false, server);
+  assert.equal(valid(`${mcp}  - {id: tudo, server: interno, tools: all}\n`), false, 'profile ids are unique');
+  assert.equal(valid('mcpServers:\n  - {id: s, url: https://a.example/x}\n  - {id: s, url: https://b.example/x}\n'), false, 'server ids are unique');
+  assert.equal(valid('mcpServers:\n  - {id: s, url: https://a.example/x}\nmcpProfiles:\n  - {id: p, server: s, tools: []}\n'), false, 'no empty selection');
+});
+
+test('schema 1, schema 2 and an unknown or absent schemaVersion are refused as such: this release reads only schema 3', () => {
+  const older = {
+    1: `schemaVersion: 1\n${triageBase}models:\n${roles}`,
+    2: `schemaVersion: 2\n${triageBase}models:\n${roles}ticketSources:\n  - {tracker: github, repository: equipe/payments-api, discover: true}\n`,
+  };
+  const unknown = v3().replace('schemaVersion: 3', 'schemaVersion: 4');
+  for (const yaml of [older[1], older[2], unknown, v3().replace('schemaVersion: 3\n', ''), `${older[1]}unknownSection: true\n`])
+    assert.deepEqual(refusedPaths(yaml), ['CONFIGURATION_SCHEMA_VERSION_NOT_3:schemaVersion'], yaml);
+});
