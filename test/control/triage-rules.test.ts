@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   afterAttemptWithoutVerdict,
+  attemptEndCode,
   evaluateTriage,
   latestLabelApplication,
+  startHold,
   stateLabelConflict,
   suspendsAdmission,
   interruptedAttemptSpentMs,
@@ -206,6 +208,17 @@ test('a transient end is retried with balance; a session the profile refuses is 
   });
 });
 
+test('an attempt that ended without a recorded Verdict is named by what its session reported', () => {
+  assert.equal(attemptEndCode({ status: 'completed', closedBy: null }), 'TRIAGER_ENDED_WITHOUT_VERDICT');
+  assert.equal(attemptEndCode({ status: 'interrupted', closedBy: null }), 'TRIAGER_INTERRUPTED');
+  // A session the provider closed, or the model budget closed, carries that cause whether it completed or was interrupted.
+  for (const status of ['completed', 'interrupted'] as const) {
+    assert.equal(attemptEndCode({ status, closedBy: 'provider' }), 'TRIAGER_PROVIDER_UNAVAILABLE', status);
+    assert.equal(attemptEndCode({ status, closedBy: 'requests' }), 'TRIAGER_MODEL_BUDGET_EXHAUSTED', status);
+  }
+  assert.equal(attemptEndCode({ status: 'failure', code: 'WORKER_MODEL_UNAVAILABLE' }), 'WORKER_MODEL_UNAVAILABLE');
+});
+
 test('an attempt a dead Control left open is charged up to the latest instant its records show, never the time the Control was down', () => {
   const minute = 60_000;
   // The session asked for clones at minutes 2 and 4; the new Control ended the attempt at minute 70.
@@ -230,6 +243,19 @@ test('free capacity goes to the queue in arrival order; a request whose earlier 
   ];
   assert.deepEqual(triageStarts({ capacity: 2, held: 1, queue: [...retained, ...queue.slice(1)] }), ['b']);
   assert.deepEqual(triageStarts({ capacity: 1, held: 1, queue: retained }), []);
+});
+
+test('a queued request whose Ticket cannot be read records the code once, since the first failed read; any other state records nothing', () => {
+  assert.deepEqual(startHold({ state: 'queued' }, 'GITHUB_RATE_LIMITED', 't1'), { code: 'GITHUB_RATE_LIMITED', since: 't1' });
+  assert.deepEqual(startHold({ state: 'queued', startHold: null }, 'GITHUB_RATE_LIMITED', 't1'), { code: 'GITHUB_RATE_LIMITED', since: 't1' });
+  // The same code at a later pass is already recorded; another code replaces it.
+  assert.equal(startHold({ state: 'queued', startHold: { code: 'GITHUB_RATE_LIMITED' } }, 'GITHUB_RATE_LIMITED', 't2'), null);
+  assert.deepEqual(startHold({ state: 'queued', startHold: { code: 'GITHUB_RATE_LIMITED' } }, 'TICKET_NOT_FOUND', 't2'), {
+    code: 'TICKET_NOT_FOUND',
+    since: 't2',
+  });
+  for (const state of ['suspended', 'investigating', 'publishing', 'abandoned'] as const)
+    assert.equal(startHold({ state }, 'GITHUB_RATE_LIMITED', 't1'), null, state);
 });
 
 test('an attempt whose stop is not confirmed is an Impediment of retained capacity with its next step; `failed` is none', () => {
