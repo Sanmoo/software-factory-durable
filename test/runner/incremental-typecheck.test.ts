@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { tscArguments } from '../../scripts/test-runner/steps.ts';
+import { removeOrphanOutput, tscArguments } from '../../scripts/test-runner/steps.ts';
 
 /** A two-file tree laid out like the repository (tsconfig.json, outDir dist), where b.ts depends on a type of a.ts. */
 async function tree(): Promise<{ root: string; tsc: (tier: 'ci' | 'full') => { ok: boolean; output: string }; [Symbol.asyncDispose]: () => Promise<void> }> {
@@ -39,6 +39,20 @@ test('validation by change type-checks incrementally and still fails when a type
   const broken = fixture.tsc('ci');
   assert.equal(broken.ok, false);
   assert.match(broken.output, /b\.ts\(2,\d+\): error TS2339/);
+});
+
+test('validation by change keeps no compiled file whose source was deleted', async () => {
+  await using fixture = await tree();
+  await writeFile(join(fixture.root, 'c.ts'), 'export const gone = 1;\n');
+  assert.equal(fixture.tsc('ci').ok, true);
+  assert.equal(existsSync(join(fixture.root, 'dist/c.js')), true);
+
+  await unlink(join(fixture.root, 'c.ts'));
+  assert.equal(fixture.tsc('ci').ok, true);
+  await removeOrphanOutput(fixture.root);
+  assert.equal(existsSync(join(fixture.root, 'dist/c.js')), false);
+  assert.equal(existsSync(join(fixture.root, 'dist/b.js')), true);
+  assert.deepEqual(await buildInfos(fixture.root), [join('dist', 'tsconfig.tsbuildinfo')]);
 });
 
 test('integral validation type-checks the whole tree from scratch, keeping no incremental state', async () => {

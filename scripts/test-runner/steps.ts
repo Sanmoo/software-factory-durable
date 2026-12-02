@@ -179,9 +179,18 @@ export function pointerFindings(output: string): { rule: string; location: strin
 /**
  * The compiler command line, relative to the tree. Only integral validation compiles from scratch; the other Entry Points
  * reuse the incremental state tsc keeps in dist/tsconfig.tsbuildinfo, inside the tree (dist/ is ignored by git), so it
- * never crosses checkouts or worktrees. tsc compares each file by content hash, so stale state cannot hide an error.
+ * never crosses checkouts or worktrees. tsc compares each file by content hash, so the state cannot hide a type error;
+ * it never deletes output, so the incremental compile is followed by removeOrphanOutput.
  */
 export const tscArguments = (tier: Tier): string[] => ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.json', ...(tier === 'full' ? [] : ['--incremental'])];
+
+/** Deletes each dist/ .js whose .ts source is gone (deleted or renamed), so no test can still run it. */
+export async function removeOrphanOutput(root: string): Promise<void> {
+  const dist = join(root, 'dist');
+  if (!existsSync(dist)) return;
+  for (const file of await readdir(dist, { recursive: true }))
+    if (file.endsWith('.js') && !existsSync(join(root, file.replace(/\.js$/, '.ts')))) await rm(join(dist, file), { force: true });
+}
 
 /** Where integral validation records its last result, so validation by change can read it. */
 export const integralRecordPath = (env: NodeJS.ProcessEnv) =>
@@ -214,6 +223,7 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
   const compileSources = async (tier: Tier, signal: AbortSignal): Promise<StepResult[]> => {
     if (tier === 'full') await rm(join(root, 'dist'), { recursive: true, force: true });
     const first = await tsc(tier, signal);
+    if (tier !== 'full') await removeOrphanOutput(root);
     if (first.ok) return [first, await prepare(signal)];
     if (existsSync(join(root, '.scratch/factory-development-sdk-v3')) || !existsSync(join(root, 'dist/src/workers/sdk-profile.js'))) return [first];
     const staged = await prepare(signal);
