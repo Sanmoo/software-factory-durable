@@ -134,7 +134,8 @@ test('a command timeout interrupts the Builder session with its cause: the comma
   });
   t.after(() => f.close());
   const long = `GITHUB_TOKEN=${secret} ./gradlew test ` + 'x'.repeat(600);
-  offlineProvider(t, () => ({ toolCalls: [{ id: 'bash-build', name: 'bash', arguments: { command: long, timeout: 0.01 } }] }));
+  const commandSeconds = 0.01; // the bash tool's own command limit, made to expire: not a wait of this test
+  offlineProvider(t, () => ({ toolCalls: [{ id: 'bash-build', name: 'bash', arguments: { command: long, timeout: commandSeconds } }] }));
   const session = await offlineSession(f, context, secrets);
   const result = (await session.activate('Build.')) as { status: string; cause?: { command: string; durationMs: number } };
   assert.equal(result.status, 'interrupted');
