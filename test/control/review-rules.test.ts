@@ -186,7 +186,7 @@ test('ticket 51: a downgrade for an unreadable source names the failed reads (pa
   );
 });
 
-test('issue 136: a reviewer attempt after a refused verdict format names the code and its fixed guidance; other failures add no note', () => {
+test('a reviewer retry after a refused verdict format names the code and its fixed guidance; other failures add no note', () => {
   const guidance = {
     REVIEW_VERDICT_INVALID: /final message was not exactly one valid JSON verdict object/,
     REVIEW_VERDICT_ROLE_MISMATCH: /"role" must be "standards"/,

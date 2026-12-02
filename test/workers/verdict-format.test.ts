@@ -54,7 +54,7 @@ test('verdict format: a bare object or exactly one fenced block is the whole mes
   }
 });
 
-test("reviewer prompt contract: the final message must be ONLY the verdict object, with clean and findings examples of the reviewer's own role", () => {
+test("reviewer prompt contract: the final message must be ONLY the verdict object, offering only the bases the reviewer's role accepts, with clean and findings examples of that role", () => {
   for (const role of ['standards', 'spec'] as const) {
     const format = reviewVerdictFormat(role);
     assert.match(format, /Your FINAL message must be ONLY the JSON verdict object/);
@@ -69,19 +69,16 @@ test("reviewer prompt contract: the final message must be ONLY the verdict objec
       assert.equal(input(role, example!).code, null, 'the examples themselves parse');
     }
   }
-});
-
-test('issue 136: the Standards format offers only rule and heuristic and says requirement is refused; the Spec format offers only requirement', () => {
   const standards = reviewVerdictFormat('standards');
   assert.match(standards, /"basis":"rule"\|"heuristic"/);
-  assert.match(standards, /basis "requirement" is refused/);
+  assert.match(standards, /basis "requirement" is refused/, 'the Standards reviewer is told requirement is refused');
   assert.doesNotMatch(standards, /"basis":"[^"]*"\|"requirement"|"basis":"requirement"/);
   const spec = reviewVerdictFormat('spec');
   assert.match(spec, /"basis":"requirement"[,}]/);
   assert.doesNotMatch(spec, /"rule"|"heuristic"/);
 });
 
-test('issue 136: the Host still refuses a whole Standards opinion with a requirement finding (and a Spec one with another basis)', () => {
+test('a finding whose basis the role does not accept refuses the whole verdict: Standards with requirement, Spec with any other basis', () => {
   const finding = (basis: string) => ({ id: 'S1', basis, reference: 'r', location: { path: '/workspace/checkout/a.ts', line: 1 }, summary: 's' });
   const verdict = (role: 'spec' | 'standards', basis: string) => JSON.stringify({ ...clean, role, conclusion: 'findings', findings: [finding(basis)] });
   assert.equal(input('standards', verdict('standards', 'requirement')).code, 'REVIEW_VERDICT_BASIS_INVALID');

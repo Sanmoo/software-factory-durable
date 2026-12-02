@@ -81,6 +81,10 @@ Lista **apenas exceções** de tempo e paralelismo. Arquivo sem entrada é paral
   (`ghchecks34`, `forget31`; `v10`, versão de módulo, passa), primeira palavra `review` ou sufixo `-qualification`. Os que
   já existiam estão em [test-naming-tolerated.json](../../scripts/test-runner/test-naming-tolerated.json), lista que só
   encolhe: apagar ou renomear um deles exige tirar a entrada, e uma entrada sem arquivo falha pedindo a remoção.
+- O título do cenário (`test('…')`) descreve o comportamento que ele prova e, como os comentários
+  ([padrões de código](coding-standards.md)), não cita ticket, issue, spec, review nem prova. Uma correção primeiro
+  procura o cenário que já prova aquele comportamento e o estende com a asserção que faltava; um cenário novo só
+  entra para um comportamento que nenhum cenário prova.
 - Lento (segundos sozinho) ou não paralelizável: entrada no manifesto com justificativa, no mesmo commit.
 - Flake é bug do teste: corrigir, ou quarentena explícita com ticket. Nunca retry.
 - Relógio falso (`mock.timers`, tempo/prazo injetado) em vez de `sleep`; temporizador interno fixo

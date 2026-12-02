@@ -403,7 +403,7 @@ test('a failed Spec reviewer is re-obtained alone in the same round; the valid S
     [[1, true, 'failed', 'WORKER_INTERRUPTED', 'completion-observed']],
   );
   assert.deepEqual([spec.charge, spec.retry?.waitSeconds, spec.retry?.after], [null, 5, 'WORKER_INTERRUPTED']);
-  assert.doesNotMatch(h.execution.invocations.at(-1)!.prompt, /verdict was refused/, 'issue 136: a non-format failure adds no note');
+  assert.doesNotMatch(h.execution.invocations.at(-1)!.prompt, /verdict was refused/, 'a non-format failure adds no note to the retry');
   assert.deepEqual(
     [round.reviewers.standards.attempt, round.reviewers.standards.attempts, round.reviewers.standards.opinion?.attempt],
     [undefined, undefined, 1],
@@ -508,7 +508,7 @@ test("retries draw on the round's own limit, never on the Work recoveries; non-t
   assert.deepEqual([round.conclusion, round.reasons], ['findings', []]);
   assert.deepEqual([h.shown!.budget!.recoveries.consumed, h.shown!.budget!.recoveries.reserved], [0, null]);
   assert.equal(round.reviewers.standards.opinion?.findings[0]?.id, 'H1', 'the valid opinion with findings is preserved as is');
-  // Issue 136: each Spec retry is told its previous verdict was refused and why; the first attempt and Standards are not.
+  // Each Spec retry is told its previous verdict was refused and why; the first attempt and Standards are not.
   const specPrompts = h.execution.invocations.filter(item => item.context.role === 'spec').map(item => item.prompt);
   assert.deepEqual(
     specPrompts.map(prompt => /previous attempt's verdict was refused \(REVIEW_VERDICT_INVALID\)/.test(prompt)),
