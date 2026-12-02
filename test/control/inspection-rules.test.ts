@@ -16,6 +16,8 @@ import {
   combineAggregates,
   entryRole,
   fitPage,
+  heldExecutionOf,
+  heldExecutions,
   historyEntries,
   page,
   pageArguments,
@@ -1512,4 +1514,45 @@ test('a Builder that failed after its session existed is measured from it, marke
   assert.deepEqual(sessionLocator(work({ previousExecutions: executions }), subjects[1]!), { ref: ref.ref, sha256: ref.sha256 });
   // Entries the SDK wrote but that cannot be read stay the stronger reason.
   assert.equal(usageActivity(subjects[0]!, read(['b'], { malformed: 1 }), new Set()).code, 'USAGE_ENTRIES_UNREADABLE');
+});
+
+test('an Execution held while it still occupies its Slot is shown with its Work, code and since when; a released or running one is not', () => {
+  const held = (executionId: string, slot: boolean) =>
+    basisExecution(executionId, {
+      state: 'held',
+      slot: { held: slot },
+      end: null,
+      held: { code: 'START_PRESERVED_DISK_CHECK_REQUIRED', phase: 'boot', at, nextStep: 'check the disk' },
+    });
+  const retained = work({ execution: held('e-2', true), previousExecutions: [basisExecution('e-1')] });
+  assert.deepEqual(heldExecutionOf(retained), {
+    work_id: retained.work_id,
+    executionId: 'e-2',
+    code: 'START_PRESERVED_DISK_CHECK_REQUIRED',
+    since: at,
+    nextStep: 'check the disk',
+  });
+  assert.equal(heldExecutionOf(work({ execution: held('e-3', false) })), null, 'a held Execution whose Slot was released occupies nothing');
+  assert.equal(heldExecutionOf(work({ execution: basisExecution('e-4', { state: 'started', slot: { held: true } }) })), null);
+  assert.equal(heldExecutionOf(work()), null);
+  assert.deepEqual(
+    heldExecutions([work(), retained]).map(item => item.executionId),
+    ['e-2'],
+  );
+});
+
+test('a cancellation stopping on a held Execution shows the cause and that the controller restart reconciles it', () => {
+  const execution = basisExecution('e-7', {
+    state: 'held',
+    slot: { held: true },
+    end: null,
+    held: { code: 'REVIEWER_RETRY_LIMIT', phase: 'review', at, nextStep: 'decide' },
+  });
+  const cancellation = { request_id: 'c', requestedAt: at, state: 'stopping', ceasedAt: null, executionId: 'e-7', nextStep: 'stop' } as const;
+  const phase = phaseOf(work({ execution, cancellation, impediments: [{ code: 'WORK_CANCELLED', scope: 'work', nextStep: 'gone' }] }), []);
+  assert.equal(phase.code, 'cancelling-held');
+  assert.equal(phase.waitingFor, 'held:REVIEWER_RETRY_LIMIT');
+  assert.match(phase.nextStep!, /Execution e-7, which is held with REVIEWER_RETRY_LIMIT since 2026-11-15T10:00:00.000Z/);
+  assert.match(phase.nextStep!, /controller restart/);
+  assert.equal(phaseOf(work({ execution, cancellation: { ...cancellation, state: 'ceased' } }), []).code, 'idle');
 });
