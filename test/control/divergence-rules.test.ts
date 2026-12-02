@@ -816,3 +816,198 @@ test("q34-ghadv-v2/v3 regression: a reconciliation review judges the Builder's O
   const [first] = planReviews({ executionId: 'r1', round: 7, attempt: 1, handoff: plain });
   assert.ok(first!.review.required.includes('/artifacts/review/r7/committed.patch') && !/Review subject/.test(first!.prompt));
 });
+
+test('preservation decides only on a complete activity, never requires the own head, an attributable or an empty tip, and names what was lost', () => {
+  const attributable = (sha: string) => sha === factory;
+  const empty = { state: 'complete' as const, entries: [], truncated: false };
+  const check = (k: ReturnType<typeof known>, extra: Partial<Extract<DiscoveryObservation, { kind: 'observed' }>>) =>
+    preservationCheck(local, k, linkable(extra), app, attributable);
+  const human1 = (paths: string[] | null = null) => known({ required: [{ tip: human, paths }] });
+  assert.deepEqual(check(known(), {}), { kind: 'incomplete', code: 'ACTIVITY_NOT_REPORTED' });
+  assert.deepEqual(check(known(), { activity: { ...empty, truncated: true } }), { kind: 'incomplete', code: 'ACTIVITY_TRUNCATED' });
+  assert.deepEqual(
+    check(
+      known({
+        required: [
+          { tip: local, paths: null },
+          { tip: factory, paths: null },
+        ],
+      }),
+      {
+        activity: { ...empty, entries: [entry('0'.repeat(40), factory, app)] },
+      },
+    ),
+    { kind: 'preserved' },
+    'the own head, a Factory head and the creation of the branch require nothing',
+  );
+  assert.deepEqual(check(human1(), { activity: empty }), { kind: 'incomplete', code: `PRESERVATION_UNKNOWN:${human}` });
+  assert.deepEqual(check(human1(), { activity: empty, ancestry: { [human]: { state: 'unknown', code: 'GITHUB_QUERY_FAILED' } } }), {
+    kind: 'incomplete',
+    code: `PRESERVATION_UNKNOWN:${human}:GITHUB_QUERY_FAILED`,
+  });
+  assert.deepEqual(
+    check(human1(), { activity: empty, ancestry: { [human]: ancestry(human, 'identical', ['docs/a.md']) } }),
+    { kind: 'preserved' },
+    'an identical tip is kept, and unknown paths are never a change',
+  );
+  const behind = ancestry(human, 'behind');
+  assert.deepEqual(check(human1(), { activity: empty, ancestry: { [human]: behind } }), {
+    kind: 'lost',
+    tip: human,
+    reason: 'NOT_AN_ANCESTOR:behind',
+    comparison: behind,
+  });
+  const changed = ancestry(human, 'ahead', ['a', 'b', 'c', 'd', 'e', 'f']);
+  const lostBy = (required: { tip: string; paths: string[] | null }[], entries: ReturnType<typeof entry>[] = []) => {
+    const value = check(known({ required }), { activity: { ...empty, entries }, ancestry: { [human]: changed } });
+    return value.kind === 'lost' ? value.reason : value.kind;
+  };
+  assert.equal(
+    lostBy([
+      { tip: human, paths: ['a'] },
+      { tip: human, paths: ['b'] },
+    ]),
+    'HUMAN_CONTENT_CHANGED:a,b',
+    'the paths of every report add up',
+  );
+  assert.equal(
+    lostBy([
+      { tip: human, paths: null },
+      { tip: human, paths: ['b'] },
+    ]),
+    'HUMAN_CONTENT_CHANGED:b',
+  );
+  assert.equal(
+    lostBy([{ tip: human, paths: ['a'] }], [entry(factory, human, { login: 'operator-one', id: 77 })]),
+    'HUMAN_CONTENT_CHANGED:a',
+    'an activity report of the same tip keeps its known paths',
+  );
+  assert.equal(lostBy([{ tip: human, paths: ['f', 'e', 'd', 'c', 'b', 'x'] }]), 'HUMAN_CONTENT_CHANGED:b,c,d,e', 'only touched paths, at most four');
+});
+
+test("preservation reads a push by the pinned App (id and login, any case) as replacing the tip before it, and anyone else's as leaving its own", () => {
+  const by = (actor: { login: string; id: number } | null) =>
+    preservationCheck(local, known(), linkable({ activity: { state: 'complete', truncated: false, entries: [entry(human, local, actor)] } }), app, () => false);
+  const replaced = { kind: 'incomplete', code: `PRESERVATION_UNKNOWN:${human}` };
+  assert.deepEqual(by(app), replaced);
+  assert.deepEqual(by({ login: 'Factory-App[BOT]', id: app.id }), replaced);
+  assert.deepEqual(by({ login: app.login, id: 77 }), { kind: 'preserved' });
+  assert.deepEqual(by({ login: 'operator-one', id: app.id }), { kind: 'preserved' });
+  assert.deepEqual(by(null), { kind: 'preserved' });
+});
+
+test('only the linked PR whose sole difference is its base changed base; any other PR there is unknown', () => {
+  const decide = (candidate: CandidateFacts) =>
+    decideDiscovery({ expect, attempted: false, previousHeads: [factory], known: known(), observation: observed([candidate], factory) });
+  const held = (number: number) => ['held', [`UNKNOWN_PULL_REQUEST:${number}`]];
+  const outcome = (decision: ReturnType<typeof decideDiscovery>) => [decision.outcome, decision.reasons];
+  assert.deepEqual(outcome(decide(own({ pullRequestId: 9005, number: 5, baseRef: 'release' }))), held(5), 'another PR on another base');
+  assert.deepEqual(outcome(decide(own({ body: body.replace(`${marker}\n`, '') }))), held(4), 'the linked PR without its marker');
+  assert.deepEqual(outcome(decide(own({ baseRef: 'release', state: 'closed' }))), held(4), 'a closed linked PR on another base');
+  assert.deepEqual(outcome(decide(own({ baseRef: 'release' }))), ['base-changed', ['BASE_TARGET_CHANGED:main->release']]);
+});
+
+test('a divergence states the expectation and what is unproven: the latest Factory head, the unread comparison, the lease outcome', () => {
+  const candidates = [{ number: 4, url: 'https://github.com/acme/project/pull/4', own: true, reasons: [] }];
+  const [a, b, c] = ['a'.repeat(40), 'b'.repeat(40), 'c'.repeat(40)];
+  assert.deepEqual(decideDiscovery({ expect, attempted: false, previousHeads: [a, b, c], observation: observed([own({ headSha: human })], human) }), {
+    outcome: 'diverged',
+    reasons: [`HUMAN_CHANGE_NOT_ATTRIBUTABLE:${human}`],
+    pullRequest: own({ headSha: human }),
+    expected: { state: 'present', sha: c },
+    current: human,
+    trigger: 'update',
+    comparison: { state: 'unknown', code: 'COMPARISON_NOT_READ' },
+    uncertainties: ['DIFFERENCES_UNKNOWN:COMPARISON_NOT_READ'],
+    candidates,
+  });
+  const nothingKnown = decideDiscovery({ expect, attempted: false, observation: observed([own({ headSha: human })], human) });
+  assert.deepEqual(nothingKnown.outcome === 'diverged' && nothingKnown.expected, { state: 'present', sha: human });
+  const after = (extra: Partial<Extract<DivergenceComparison, { state: 'complete' }>>) => {
+    const decision = decideDiscovery({
+      expect,
+      attempted: true,
+      known: known(),
+      observation: observed([own()], human, { comparison: comparison(factory, human, [human], extra) }),
+    });
+    return decision.outcome === 'diverged' ? [decision.trigger, decision.reasons.slice(1), decision.uncertainties] : decision.outcome;
+  };
+  const differs = `PULL_REQUEST_HEAD_DIFFERS_FROM_BRANCH:${factory}`;
+  assert.deepEqual(after({}), ['lease-failed', ['LEASE_FAILED'], [differs]]);
+  assert.deepEqual(after({ truncated: true }), ['after-publication', [], ['COMPARISON_TRUNCATED', differs, 'LEASE_OUTCOME_UNKNOWN']]);
+  assert.deepEqual(after({ to: again }), ['after-publication', [], ['COMPARISON_OF_ANOTHER_TIP', differs, 'LEASE_OUTCOME_UNKNOWN']]);
+});
+
+test('a closed own PR or an unread branch is never a divergence; only an open own PR at a readable unknown head is', () => {
+  const outcome = (candidate: CandidateFacts, branchRead: Extract<DiscoveryObservation, { kind: 'observed' }>['branch'] = { state: 'present', sha: human }) => {
+    const decision = decideDiscovery({
+      expect,
+      attempted: true,
+      known: known(),
+      observation: { ...(observed([candidate], human) as Extract<DiscoveryObservation, { kind: 'observed' }>), branch: branchRead },
+    });
+    return [decision.outcome, decision.reasons];
+  };
+  assert.deepEqual(outcome(own({ headSha: human, state: 'closed' })), ['blocked', ['OWN_PULL_REQUEST_CLOSED', 'PUBLISHED_HEAD_NOT_VERIFIED']]);
+  assert.deepEqual(outcome(own({ headSha: human }), { state: 'unknown', code: 'GITHUB_QUERY_FAILED' }), ['blocked', ['PUBLISHED_HEAD_NOT_VERIFIED']]);
+  assert.deepEqual(outcome(own({ headSha: local }), { state: 'absent' }), ['blocked', ['REMOTE_BRANCH_MISSING']]);
+  assert.deepEqual(outcome(own({ headSha: local, state: 'closed', draft: false }), { state: 'absent' }), ['blocked', ['OWN_PULL_REQUEST_CLOSED']]);
+});
+
+test('an authorization applies only to its exact tip, on both the PR head and the branch, before an attempt; discard needs no preservation', () => {
+  const authorized = (mode: 'incorporate' | 'discard', preserved: boolean, remote = human) => known({ authorized: { remote, mode, preserved } });
+  const decide = (input: { pull: string; tip: string; attempted?: boolean; k?: ReturnType<typeof known>; draft?: boolean }) => {
+    const decision = decideDiscovery({
+      expect,
+      attempted: input.attempted ?? false,
+      previousHeads: [factory],
+      known: input.k ?? authorized('incorporate', true),
+      observation: observed([own({ headSha: input.pull, draft: input.draft ?? true })], input.tip),
+    });
+    return [decision.outcome, decision.reasons];
+  };
+  assert.deepEqual(decide({ pull: human, tip: again })[0], 'diverged', 'the branch moved past the authorized tip');
+  assert.deepEqual(decide({ pull: again, tip: human })[0], 'diverged', 'the PR head is not the authorized tip');
+  assert.deepEqual(
+    decide({ pull: local, tip: local, k: authorized('incorporate', true, local) }),
+    ['incomplete', ['ACTIVITY_NOT_REPORTED']],
+    'the verified head itself needs no authorization',
+  );
+  assert.deepEqual(decide({ pull: human, tip: human, k: authorized('discard', false) }), ['absent', []]);
+  assert.deepEqual(decide({ pull: human, tip: human, draft: false }), ['blocked', ['PULL_REQUEST_NOT_DRAFT']]);
+  assert.deepEqual(
+    decide({ pull: human, tip: human, attempted: true }),
+    ['blocked', ['PUBLISHED_HEAD_NOT_VERIFIED']],
+    'after an attempt the authorized tip is no divergence',
+  );
+  assert.deepEqual(decide({ pull: again, tip: human, attempted: true })[0], 'diverged');
+});
+
+test('linking a new own head waits for a complete preservation read, and a lost change is a divergence after publication', () => {
+  const candidates = [{ number: 4, url: 'https://github.com/acme/project/pull/4', own: true, reasons: [] }];
+  assert.deepEqual(
+    decideDiscovery({ expect, attempted: true, previousHeads: [factory], known: known(), observation: observed([own({ headSha: local })], local) }),
+    {
+      outcome: 'incomplete',
+      reasons: ['ACTIVITY_NOT_REPORTED'],
+      candidates,
+    },
+  );
+  const lostAncestry = ancestry(human, 'diverged');
+  const recaptured = linkable({
+    activity: { state: 'complete', truncated: false, entries: [entry(human, local, app)] },
+    ancestry: { [human]: lostAncestry },
+  });
+  assert.deepEqual(decideDiscovery({ expect, attempted: true, previousHeads: [factory], known: known({ expected: null }), observation: recaptured }), {
+    outcome: 'diverged',
+    kind: 'lost',
+    reasons: [`LOST_HUMAN_CHANGE:${human}`, 'NOT_AN_ANCESTOR:diverged'],
+    pullRequest: own({ headSha: local }),
+    current: human,
+    expected: { state: 'present', sha: local },
+    trigger: 'after-publication',
+    comparison: lostAncestry,
+    uncertainties: [`OWN_HEAD_DOES_NOT_PRESERVE:${local}`],
+    candidates,
+  });
+});
