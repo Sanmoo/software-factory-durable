@@ -306,10 +306,6 @@ export function planExplicitCleanup(
         refusals.push({ target, code: 'PROTECTED', detail: `Still needed or in use: ${blocking.join(', ')}.` });
         continue;
       }
-      if (work.cancellation && work.cancellation.state !== 'ceased' && work.result === 'cancelled') {
-        refusals.push({ target, code: 'CANCELLATION_STOPPING', detail: 'Cessation of the cancelled activity is not confirmed yet.' });
-        continue;
-      }
       // v2 ticket 12: the Work's loss marker refs go with its environment (V2-02 Remover), delivered or cancelled; never the branch.
       const kinds = target === 'environment' ? ['environment', 'checkout', 'local-branch', 'temporaries', 'lost-markers'] : ['remote-branch'];
       const open =
