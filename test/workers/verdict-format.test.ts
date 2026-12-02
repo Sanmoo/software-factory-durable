@@ -54,13 +54,36 @@ test('verdict format: a bare object or exactly one fenced block is the whole mes
   }
 });
 
-test('reviewer prompt contract: the final message must be ONLY the verdict object, with clean and findings examples', () => {
-  assert.match(reviewVerdictFormat, /Your FINAL message must be ONLY the JSON verdict object/);
-  assert.match(reviewVerdictFormat, /no prose before or after/);
-  const examples = [...reviewVerdictFormat.matchAll(/Example \((clean|with findings)\): (\{.*?\})(?= Example| Paths|$)/g)];
-  assert.deepEqual(
-    examples.map(match => match[1]),
-    ['clean', 'with findings'],
-  );
-  for (const [, , example] of examples) assert.equal(input(JSON.parse(example!).role, example!).code, null, 'the examples themselves parse');
+test("reviewer prompt contract: the final message must be ONLY the verdict object, with clean and findings examples of the reviewer's own role", () => {
+  for (const role of ['standards', 'spec'] as const) {
+    const format = reviewVerdictFormat(role);
+    assert.match(format, /Your FINAL message must be ONLY the JSON verdict object/);
+    assert.match(format, /no prose before or after/);
+    const examples = [...format.matchAll(/Example \((clean|with findings)\): (\{.*?\})(?= Example| Paths|$)/g)];
+    assert.deepEqual(
+      examples.map(match => match[1]),
+      ['clean', 'with findings'],
+    );
+    for (const [, , example] of examples) {
+      assert.equal(JSON.parse(example!).role, role, 'the examples follow the reviewer role');
+      assert.equal(input(role, example!).code, null, 'the examples themselves parse');
+    }
+  }
+});
+
+test('issue 136: the Standards format offers only rule and heuristic and says requirement is refused; the Spec format offers only requirement', () => {
+  const standards = reviewVerdictFormat('standards');
+  assert.match(standards, /"basis":"rule"\|"heuristic"/);
+  assert.match(standards, /basis "requirement" is refused/);
+  assert.doesNotMatch(standards, /"basis":"[^"]*"\|"requirement"|"basis":"requirement"/);
+  const spec = reviewVerdictFormat('spec');
+  assert.match(spec, /"basis":"requirement"[,}]/);
+  assert.doesNotMatch(spec, /"rule"|"heuristic"/);
+});
+
+test('issue 136: the Host still refuses a whole Standards opinion with a requirement finding (and a Spec one with another basis)', () => {
+  const finding = (basis: string) => ({ id: 'S1', basis, reference: 'r', location: { path: '/workspace/checkout/a.ts', line: 1 }, summary: 's' });
+  const verdict = (role: 'spec' | 'standards', basis: string) => JSON.stringify({ ...clean, role, conclusion: 'findings', findings: [finding(basis)] });
+  assert.equal(input('standards', verdict('standards', 'requirement')).code, 'REVIEW_VERDICT_BASIS_INVALID');
+  assert.equal(input('spec', verdict('spec', 'rule')).code, 'REVIEW_VERDICT_BASIS_INVALID');
 });

@@ -185,3 +185,28 @@ test('ticket 51: a downgrade for an unreadable source names the failed reads (pa
     [undefined, [{ path: '/workspace/checkout/src/Lock.java', code: 'GUEST_READ_FAILED', offset: 401 }]],
   );
 });
+
+test('issue 136: a reviewer attempt after a refused verdict format names the code and its fixed guidance; other failures add no note', () => {
+  const guidance = {
+    REVIEW_VERDICT_INVALID: /final message was not exactly one valid JSON verdict object/,
+    REVIEW_VERDICT_ROLE_MISMATCH: /"role" must be "standards"/,
+    REVIEW_VERDICT_BASIS_INVALID: /use basis "rule" or "heuristic" only/,
+    REVIEW_VERDICT_TOO_LARGE: /verdict was too large/,
+  };
+  for (const [code, fix] of Object.entries(guidance)) {
+    const [standards, spec] = planReviews({ executionId: 'x', round: 1, attempt: 2, handoff, previousFailures: { standards: { code } } });
+    assert.match(standards!.prompt, new RegExp(`previous attempt's verdict was refused \\(${code}\\)`));
+    assert.match(standards!.prompt, fix);
+    assert.doesNotMatch(spec!.prompt, /verdict was refused/, 'only the retried role gets the note');
+  }
+  const [standards] = planReviews({
+    executionId: 'x',
+    round: 1,
+    attempt: 3,
+    handoff,
+    previousFailures: { standards: { code: 'WORKER_PROVIDER_UNAVAILABLE' } },
+  });
+  assert.doesNotMatch(standards!.prompt, /verdict was refused|WORKER_PROVIDER_UNAVAILABLE/);
+  const [, spec] = planReviews({ executionId: 'x', round: 1, attempt: 2, handoff, previousFailures: { spec: { code: 'REVIEW_VERDICT_BASIS_INVALID' } } });
+  assert.match(spec!.prompt, /use basis "requirement" only/);
+});

@@ -59,6 +59,24 @@ function reconciliationSubject(handoff: ProposalHandoff) {
   return { patch, tip: handoff.preserved.commit, changed: handoff.ownChanged, truncated: handoff.ownChangedTruncated === true };
 }
 
+type ReviewFailures = Partial<Record<ReviewerRole, { code: string } | null>>;
+/**
+ * Issue 136: the fixed correction for a verdict the worker refused by format. Only the code and this text reach the next attempt's prompt,
+ * never the refused verdict's own text. Any other failure (provider, channel, interruption, budget) gets no note.
+ */
+function refusedVerdictNote(role: ReviewerRole, failures: ReviewFailures | undefined) {
+  const code = failures?.[role]?.code;
+  const fixes: Record<string, string> = {
+    REVIEW_VERDICT_INVALID: 'Your final message was not exactly one valid JSON verdict object of the schema below: send only that object, nothing else.',
+    REVIEW_VERDICT_ROLE_MISMATCH: `Its "role" must be "${role}".`,
+    REVIEW_VERDICT_BASIS_INVALID:
+      role === 'spec' ? 'Every finding must use basis "requirement" only.' : 'Every finding must use basis "rule" or "heuristic" only, never "requirement".',
+    REVIEW_VERDICT_TOO_LARGE: 'The verdict was too large: keep summaries and justifications short and report only the findings that matter.',
+  };
+  const fix = fixes[code ?? ''];
+  return fix ? [`The previous attempt's verdict was refused (${code}). ${fix}`] : [];
+}
+
 export function planReviews(input: {
   executionId: string;
   round: number;
@@ -69,6 +87,8 @@ export function planReviews(input: {
   authorizedChanges?: { questionId: string; commits: readonly string[]; files: readonly string[] } | null;
   /** Ticket 23: operator requests accepted in this Work (treated or in the current correction). */
   operatorRequests?: readonly AuthorizedRequest[];
+  /** Issue 136: the failure of the role's previous attempt in this round (a retry), so a refused verdict format is explained. */
+  previousFailures?: ReviewFailures;
 }): ReviewPlan[] {
   const { handoff, round, attempt } = input;
   return reviewerRoles.map(role => {
@@ -122,7 +142,8 @@ export function planReviews(input: {
         'is missing, or an EXISTING file that cannot be read, is a limitation (SOURCE_UNREADABLE).',
       ...(input.authorizedChanges ? [authorizedChangesNote(input.authorizedChanges)] : []),
       ...(input.operatorRequests?.length ? [operatorRequestsNote(input.operatorRequests)] : []),
-      reviewVerdictFormat,
+      ...refusedVerdictNote(role, input.previousFailures),
+      reviewVerdictFormat(role),
     ].join('\n\n');
     const continueFrom = input.previousSessions?.[role] ?? null;
     return {

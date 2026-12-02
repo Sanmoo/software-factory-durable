@@ -860,6 +860,7 @@ export function createDispatcher(deps: {
         handoff: event.summary,
         authorizedChanges: await authorizedChangesOf(work.work_id, execution),
         operatorRequests: await operatorRequestsOf(work.work_id),
+        previousFailures: { [plan.role]: reviewerFailure(reviewer) },
         ...(plan.review.continueFrom ? { previousSessions: { [plan.role]: plan.review.continueFrom } } : {}),
       }).find(item => item.role === plan.role)!;
       const retried = await recordReviewerRetry(session, work.work_id, executionId, round, plan.role, {

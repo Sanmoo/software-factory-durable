@@ -278,19 +278,37 @@ export type PreservationObservation =
 export type ProposalIdentity =
   | { status: 'observed'; sha256: string; indexSha256: string; entries: number; consistent: boolean; observedAt: string }
   | { status: 'unavailable' | 'refused'; code: string };
-/** The exact reviewer output contract (the prompt is Control's; the parser is the reviewer worker's). */
-export const reviewVerdictFormat =
-  'Your FINAL message must be ONLY the JSON verdict object (bare, or alone inside one ```json fenced block): no prose before or after, ' +
-  'no second block; anything else is recorded as an invalid review. Schema: {"role":"standards"|"spec","conclusion":"clean"|"findings"|"incomplete",' +
-  '"coverage":{"scope":"incremental"|"broad","justification":"...","examined":["<guest paths>"]},"findings":[{"id":"S1","basis":"rule"|"requirement"|"heuristic",' +
-  '"reference":"<preserved source path#section, or heuristic name>","location":{"path":"<guest path>","line":1},"summary":"..."}],' +
-  '"limitations":[{"code":"SOURCE_UNREADABLE"|"TRUNCATION_NOT_OVERCOME"|"CONTEXT_INSUFFICIENT"|"OTHER","detail":"..."}]}. ' +
-  'Example (clean): {"role":"spec","conclusion":"clean","coverage":{"scope":"broad","justification":"Read the index, every patch and changed file in full against the preserved request.",' +
-  '"examined":["/workspace/checkout/docs/a.md","/artifacts/spec/v1/ticket.json"]},"findings":[],"limitations":[]} ' +
-  'Example (with findings): {"role":"standards","conclusion":"findings","coverage":{"scope":"incremental","justification":"Only the changed files and their preserved instructions.",' +
-  '"examined":["/workspace/checkout/src/a.ts"]},"findings":[{"id":"S1","basis":"rule","reference":"/artifacts/instructions/v1/AGENTS.md#naming",' +
-  '"location":{"path":"/workspace/checkout/src/a.ts","line":3},"summary":"Name violates the documented convention."}],"limitations":[]} ' +
-  'Paths are guest paths: /workspace/checkout/... or /artifacts/....';
+/**
+ * The exact reviewer output contract of one role (the prompt is Control's; the parser is the reviewer worker's). Issue 136: each role is
+ * offered only the bases the Host accepts for it, so a Standards reviewer is never shown "requirement".
+ */
+export const reviewVerdictFormat = (role: ReviewerRole) => {
+  const standards = role === 'standards';
+  const basis = standards ? '"rule"|"heuristic"' : '"requirement"';
+  const finding = standards
+    ? '{"id":"S1","basis":"rule","reference":"/artifacts/instructions/v1/AGENTS.md#naming","location":{"path":"/workspace/checkout/src/a.ts","line":3},' +
+      '"summary":"Name violates the documented convention."}'
+    : '{"id":"S1","basis":"requirement","reference":"/artifacts/spec/v1/ticket.json#acceptance","location":{"path":"/workspace/checkout/src/a.ts","line":3},' +
+      '"summary":"The requested limit is not enforced."}';
+  const examined = standards
+    ? '"/workspace/checkout/src/a.ts","/artifacts/instructions/v1/AGENTS.md"'
+    : '"/workspace/checkout/docs/a.md","/artifacts/spec/v1/ticket.json"';
+  return (
+    'Your FINAL message must be ONLY the JSON verdict object (bare, or alone inside one ```json fenced block): no prose before or after, ' +
+    `no second block; anything else is recorded as an invalid review. Schema: {"role":"${role}","conclusion":"clean"|"findings"|"incomplete",` +
+    `"coverage":{"scope":"incremental"|"broad","justification":"...","examined":["<guest paths>"]},"findings":[{"id":"S1","basis":${basis},` +
+    `"reference":"<preserved source path#section${standards ? ', or heuristic name' : ''}>","location":{"path":"<guest path>","line":1},"summary":"..."}],` +
+    '"limitations":[{"code":"SOURCE_UNREADABLE"|"TRUNCATION_NOT_OVERCOME"|"CONTEXT_INSUFFICIENT"|"OTHER","detail":"..."}]}. ' +
+    (standards
+      ? 'A Standards finding with basis "requirement" is refused, and the whole verdict with it (the Spec reviewer judges requirements). '
+      : 'A Spec finding with any other basis is refused, and the whole verdict with it. ') +
+    `Example (clean): {"role":"${role}","conclusion":"clean","coverage":{"scope":"broad","justification":"Read the index, every patch and changed file in full against the preserved sources.",` +
+    `"examined":[${examined}]},"findings":[],"limitations":[]} ` +
+    `Example (with findings): {"role":"${role}","conclusion":"findings","coverage":{"scope":"incremental","justification":"Only the changed files and their preserved sources.",` +
+    `"examined":["/workspace/checkout/src/a.ts"]},"findings":[${finding}],"limitations":[]} ` +
+    'Paths are guest paths: /workspace/checkout/... or /artifacts/....'
+  );
+};
 
 /**
  * Versioned Factory skill packs shipped with this release (from v13 on one pack serves every role: its manifest names the role of each skill and prompt). A published pack is never edited: a change appends a new id (the pack
