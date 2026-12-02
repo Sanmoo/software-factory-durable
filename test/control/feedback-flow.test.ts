@@ -273,6 +273,31 @@ test('AC4/AC5/AC6/AC7: feedback during the repair accumulates for its next safe 
   assert.deepEqual([idle.outcome, idle.reason], ['not-applied', 'NOTHING_TO_RESUME']);
 });
 
+test('an interrupted human correction recovers WITH its human requests, which prevail over earlier Question answers', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const h = await harness(t, remote, [
+    { kind: 'implement', head: first },
+    { kind: 'publish', publish: publishAt(first), end: 'success' },
+    { kind: 'implement', head: second, failure: 'WORKER_INTERRUPTED' },
+    { kind: 'implement', head: second },
+    { kind: 'publish', publish: publishAt(second), end: 'success' },
+  ]);
+  await h.settle(work => work.publication?.state === 'published', 'publication');
+  observe(remote, first);
+  reviewsOf(remote).reviews = [review('CHANGES_REQUESTED', operator, first, 'Move the caches out of the checkout.')];
+  await h.settle(work => work.pendingRecovery !== null && work.correction?.consumed === true, 'repair interrupted, recovery pending');
+  await h.settle(work => (work.corrections ?? []).length === 1, 'recovered and closed');
+  const work = await h.work();
+  const recovery = executionsOf(work).find(item => item.interruption?.reason === 'OPERATIONAL_RECOVERY')!;
+  assert.deepEqual(
+    recovery.request.repair?.reasons.map(item => item.code),
+    ['HUMAN_CHANGES_REQUESTED'],
+  );
+  const prompt = h.activations().find(item => item.executionId === recovery.executionId)!.prompt;
+  assert.ok(prompt.includes('Move the caches out of the checkout.') && prompt.includes('prevails over'));
+  assert.deepEqual([work.corrections![0]!.outcome, work.budget!.corrections.consumed, work.budget!.recoveries.consumed], ['published', 1, 1]);
+});
+
 test('review fixes: an explicit repair folded into an open INTERNAL correction makes it observation-driven, so its Builder receives the request', async t => {
   const { requestCorrection } = await import('../../src/control/durable/control.js');
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };

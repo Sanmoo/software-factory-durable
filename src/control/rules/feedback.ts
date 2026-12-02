@@ -260,6 +260,7 @@ export function feedbackSection(reasons: readonly RepairReason[]): string[] {
     'For EACH human request: address it, run the applicable gates and hand off for reviews as usual. If it is already addressed by the current head or does not apply, ' +
       'demonstrate that (cite the commit/file) in your handoff summary and change nothing for it. Unlike a finding of the Factory reviewers, a human request is NOT yours to ' +
       'decline: if you disagree with it, it is ambiguous, or you cannot address it, use ask_user with the request id and your reasons instead of finishing.',
+    'Each human request is later than any answer to a Question of this Work given before it: where they conflict, the request prevails over that answer.',
     'A review or approval is never yours to give: never approve, dismiss or resolve reviews, and never treat a request as accepted by the operator.',
   ];
 }

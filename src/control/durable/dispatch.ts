@@ -3918,7 +3918,8 @@ export function createDispatcher(deps: {
     }
     // Ticket 22: every later activation of a CHARGED correction (Question resume, ticket 26 interruption recovery or continuation) keeps its
     // repair request — reasons, human tips, base tip — and delivers the reasons deferred since the charge (re-checked in the admission commit).
-    if (!publication && !reconciliation && work.correction?.consumed && work.correction.trigger === 'effective-impediment') {
+    // A human correction too: a recovery without the previous session would otherwise lose the operator's requests.
+    if (!publication && !reconciliation && work.correction?.consumed && observationDriven(work.correction)) {
       const id = work.correction.correctionId;
       const last =
         repair ??
