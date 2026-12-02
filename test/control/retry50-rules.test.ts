@@ -27,7 +27,7 @@ const facts = (change: Partial<StartRetryFacts> = {}, execution: Partial<NonNull
 });
 const outcome = (value: StartRetryFacts) => {
   const decided = retryBlockedStartDecision(value);
-  return decided.kind === 'accept' ? 'accept' : decided.code;
+  return decided.kind === 'refuse' ? decided.code : decided.kind;
 };
 
 test('AC1: lack of memory/disk at boot or preparation is transient (no block), with a growing persisted capacity wait', () => {
@@ -135,4 +135,11 @@ test('AC2: a retried block is already satisfied for the same code; another code 
   const retried = facts({ work: { result: 'open', current: true, impediments: [] } }, { blockedStart: { code, cessation: 'confirmed', retry: { code } } });
   assert.deepEqual(retryBlockedStartDecision(retried), { kind: 'already', code: 'BLOCKED_START_ALREADY_RETRIED' });
   assert.equal(outcome({ ...retried, code: 'START_PRESERVED_DISK_CHECK_REQUIRED' }), 'RECOVERY_NOT_BLOCKED');
+});
+
+test('a Work closed otherwise is not open, another impediment is no block, and an unknown remedy never applies', () => {
+  assert.equal(outcome(facts({ work: { result: 'superseded', current: true, impediments: [{ code: 'RECOVERY_BLOCKED' }] } })), 'WORK_NOT_OPEN');
+  assert.equal(outcome(facts({ work: { result: 'open', current: true, impediments: [{ code: 'QUESTION_PENDING' }] } })), 'RECOVERY_NOT_BLOCKED');
+  assert.equal(outcome(facts({ work: { result: 'open', current: true, impediments: [] }, execution: null })), 'RECOVERY_NOT_BLOCKED');
+  assert.equal(outcome(facts({ remedy: 'rebuild-everything' as never })), 'REMEDY_NOT_APPLICABLE');
 });
