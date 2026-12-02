@@ -512,3 +512,145 @@ test('an opinion downgraded only because a required input was not read to the en
   assert.equal(retryCause(view('spec', 2, { opinion: clean })), null, 'only an incomplete opinion is read again');
   assert.deepEqual(retryCause({ ...view('spec', 1), ...failed('WORKER_INTERRUPTED') }), { code: 'WORKER_INTERRUPTED' });
 });
+
+test('a failure without a recorded code is OPINION_MISSING, and a failed attempt is a failure even with a concluded opinion', () => {
+  assert.deepEqual(reviewerFailure({ state: 'ended', opinion: null, failure: null }), { code: 'OPINION_MISSING' });
+  assert.deepEqual(reviewerFailure({ state: 'failed', opinion: opinion('spec', 1), failure: { code: 'WORKER_INTERRUPTED' } }), { code: 'WORKER_INTERRUPTED' });
+});
+
+test('every transient failure of a reviewer is retried once more in the round', () => {
+  for (const code of [
+    'WORKER_MODEL_UNAVAILABLE',
+    'WORKER_PROVIDER_UNAVAILABLE',
+    'WORKER_INTERRUPTED',
+    'WORKER_CHANNEL_CLOSED',
+    'WORKER_EXECUTION_UNCERTAIN',
+    'WORKER_START_UNCERTAIN',
+    'TOOL_CHANNEL_CLOSED',
+    'REVIEWER_INTERRUPTED',
+    'OPINION_MISSING',
+    'REVIEW_VERDICT_INVALID',
+    'REVIEW_VERDICT_ROLE_MISMATCH',
+    'REVIEW_VERDICT_BASIS_INVALID',
+    'REVIEW_VERDICT_TOO_LARGE',
+    'REVIEWER_BUDGET_EXHAUSTED',
+    'WORKER_SECRET_SYNC_TIMEOUT',
+    'WORKER_SECRET_SYNC_SEND',
+  ])
+    assert.deepEqual(
+      retryDecision({ reviewer: { ...view('spec', 1), ...failed(code) }, before: observed(), now: observed() }),
+      { kind: 'retry', attempt: 2, waitSeconds: 5 },
+      code,
+    );
+});
+
+test('a proposal identity that was not re-observed is unknown', () => {
+  assert.equal(identityChange(observed(), null), 'PROPOSAL_IDENTITY_UNKNOWN');
+});
+
+test('a discovered record of another round is not incorporated', () => {
+  const expected = { role: 'spec' as const, round: 1, attempt: 1, invocationId: 'spec-e1-r1a1', handoffIndexSha256: '1'.repeat(64) };
+  assert.equal(
+    incorporable(opinion('spec', 2, { invocationId: 'spec-e1-r1a1', input: { handoffIndexSha256: '1'.repeat(64), required: [], missing: [] } }), expected),
+    false,
+  );
+});
+
+test('the carry source is the last review round of a confirmed end, captured with its summary; anything else carries nothing', () => {
+  const previous = (rounds: ReviewRoundView[] | null, end: 'confirmed' | null = 'confirmed') =>
+    ({
+      executionId: 'e1',
+      ...(rounds ? { review: { rounds } } : {}),
+      end: end ? { at: 'now', outcome: 'failure' as const, code: 'CONTROLLER_CRASH', cessation: end } : null,
+      request: {} as ExecutionView['request'],
+    }) as Parameters<typeof carrySource>[0];
+  assert.equal(carrySource(previous([round(4)], null)), null);
+  assert.equal(carrySource(previous(null)), null);
+  assert.equal(carrySource(previous([])), null);
+  assert.equal(carrySource(previous([round(3), { ...round(4), kind: 'exemption' }]))!.round.round, 3);
+  const { kind: _kind, ...untyped } = round(4);
+  assert.equal(carrySource(previous([untyped as ReviewRoundView]))!.round.round, 4, 'a round recorded before kinds existed is a review round');
+  const handoff = (status: 'captured' | 'failure', withSummary: boolean): ReviewRoundView => {
+    const value = round(4);
+    return { ...value, handoff: { ...value.handoff, status, summary: withSummary ? value.handoff.summary : null } };
+  };
+  assert.equal(carrySource(previous([handoff('failure', true)])), null);
+  assert.equal(carrySource(previous([handoff('captured', false)])), null);
+});
+
+test('a pack name loses only a leading factory/skill-pack/ prefix', () => {
+  assert.deepEqual(packIdentity('mirror/factory/skill-pack/v5'), { name: 'mirror/factory/skill-pack/v5', manifestSha256: null });
+});
+
+test('a profile with a pack never matches one without, whatever the reviewer policy', () => {
+  const bare = { skillPack: null, reviewer: { modelBudget: 'reviewer-v1' } };
+  assert.equal(sameReviewProfile(profile, bare), false);
+  assert.equal(sameReviewProfile(bare, profile), false);
+});
+
+test('only an ended reviewer with a complete opinion is carried as recorded; a findings opinion is complete; a recorded outcome is never replaced by a discovered one', () => {
+  const source = (reviewers: Parameters<typeof round>[1]) => ({ executionId: 'e1', round: round(4, reviewers) });
+  const plan = (reviewers: Parameters<typeof round>[1], discovered?: Parameters<typeof carryPlan>[0]['discovered']) =>
+    Object.keys(carryPlan({ source: source(reviewers), summary: summary(5), identity: observed(), profile, ...(discovered ? { discovered } : {}) })).sort();
+  assert.deepEqual(plan({ standards: { opinion: opinion('standards', 4, { conclusion: 'findings' }) } }), ['spec', 'standards']);
+  assert.deepEqual(plan({ standards: { state: 'failed' } }), ['spec']);
+  assert.deepEqual(plan({ spec: failed('WORKER_INTERRUPTED') }, { spec: opinion('spec', 4) }), ['standards']);
+  const withoutSummary = round(4);
+  withoutSummary.handoff = { ...withoutSummary.handoff, summary: null };
+  assert.deepEqual(carryPlan({ source: { executionId: 'e1', round: withoutSummary }, summary: summary(5), identity: observed(), profile }), {});
+});
+
+test('an outcome is unrecorded only while requested or started, with its cessation unconfirmed, or when it was interrupted with its boot', () => {
+  const lost = (reviewer: Partial<ReviewerView>) => undiscovered(round(4, { spec: { opinion: null, ...reviewer } }));
+  assert.deepEqual(undiscovered(null), []);
+  assert.deepEqual(lost({ state: 'requested', cessation: null }), ['spec']);
+  assert.deepEqual(lost({ state: 'ended', cessation: 'unconfirmed' }), ['spec']);
+  assert.deepEqual(lost({ state: 'failed', cessation: 'boot-ceased', failure: { code: 'EXECUTION_INTERRUPTED' } }), ['spec']);
+  assert.deepEqual(lost({ state: 'ended', cessation: 'boot-ceased', failure: { code: 'EXECUTION_INTERRUPTED' } }), []);
+  assert.deepEqual(lost({ state: 'failed', cessation: 'completion-observed', failure: { code: 'EXECUTION_INTERRUPTED' } }), []);
+  assert.deepEqual(lost({ state: 'failed', cessation: 'boot-ceased', failure: null }), []);
+  assert.deepEqual(lost({ state: 'failed', cessation: 'boot-ceased', failure: { code: 'WORKER_INTERRUPTED' } }), []);
+  // A failure opinion is a recorded outcome, whatever the cessation says.
+  assert.deepEqual(
+    lost({ state: 'ended', cessation: 'unconfirmed', opinion: opinion('spec', 4, { conclusion: 'failure', code: 'REVIEW_VERDICT_INVALID' }) }),
+    [],
+  );
+});
+
+test('the preserved review state is exactly this text, with an unknown content when the round has no summary', () => {
+  const { kind: _kind, ...untyped } = round(4, { spec: failed('WORKER_INTERRUPTED') });
+  const text = preservedReviewContext([untyped as ReviewRoundView])!;
+  assert.equal(
+    text,
+    'PRESERVED REVIEW STATE of the previous Execution — round 4 (reviewing; conclusion not concluded; delivery to the previous Builder session: not-requested). Content ' +
+      `${'7'.repeat(64)} at HEAD ${'b'.repeat(40)}. This is context only: inspect the current state; when you hand off, the Factory re-obtains only what is missing and keeps ` +
+      'the valid opinions if the proposal is unchanged; treat the findings of the results it then delivers to you (their round), never these.\n' +
+      '```\n[{"role":"standards","conclusion":"clean","findings":[]},{"role":"spec","conclusion":"failure","code":"WORKER_INTERRUPTED","findings":[]}]\n```',
+  );
+  const bare = round(4);
+  bare.handoff = { ...bare.handoff, summary: null };
+  assert.match(preservedReviewContext([bare])!, /\. Content unknown at HEAD unknown\. /);
+  const noContent = round(4);
+  noContent.handoff = { ...noContent.handoff, summary: { ...noContent.handoff.summary!, content: undefined } as never };
+  assert.match(preservedReviewContext([noContent])!, new RegExp(`\\. Content unknown at HEAD ${'b'.repeat(40)}\\. `));
+});
+
+test('a preserved review state that fits the bound exactly keeps its form', () => {
+  const reviewed = round(4, {
+    standards: {
+      opinion: opinion('standards', 4, {
+        conclusion: 'findings',
+        findings: [{ id: 'H1', basis: 'heuristic', reference: 'r', location: { path: 'a' }, summary: 's' }],
+      }),
+    },
+  });
+  const size = (text: string) => {
+    const [head, , body] = text.split('\n');
+    return Buffer.byteLength(`${head}\n${body}`);
+  };
+  const full = preservedReviewContext([reviewed])!;
+  assert.equal(preservedReviewContext([reviewed], size(full)), full);
+  const ids = preservedReviewContext([reviewed], size(full) - 1)!;
+  assert.ok(ids.includes('"findings":["H1"]'));
+  assert.equal(preservedReviewContext([reviewed], size(ids)), ids);
+});
