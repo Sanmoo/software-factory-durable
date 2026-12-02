@@ -578,7 +578,7 @@ exit "\${response%%"
   `;
   await writeFile(standIn, `#!${process.execPath}\n${standInImports}\n${standInBody}`, { mode: 0o700 });
   // The same stand-in served for the world's lifetime by one process, whose request queue serializes every read-modify-write of
-  // world.json: each forwarded gh request (its process object is the request's argv, env, input, output and exit code) and the
+  // world.json: each forwarded gh request (the forwarded process: the request's argv, env, input, output and exit code) and the
   // test's update, which holds its turn while the world is rewritten. It ends with its stdin, so it never outlives the test.
   const server = join(root, 'gh-world-server');
   await writeFile(
@@ -611,9 +611,9 @@ createServer((request, response) => {
   request.on('end', () => {
     const { argv, env, input } = forwarded(Buffer.concat(chunks));
     let stdout = '';
-    const request = { argv: [process.execPath, ${JSON.stringify(standIn)}, ...argv], env, pid: process.pid, stdin: [input], stdout: { write: text => { stdout += text; } }, exit: code => { throw new Exit(code); } };
+    const forwardedProcess = { argv: [process.execPath, ${JSON.stringify(standIn)}, ...argv], env, pid: process.pid, stdin: [input], stdout: { write: text => { stdout += text; } }, exit: code => { throw new Exit(code); } };
     // An uncaught error answers 1, as a node process exits.
-    void serialized(() => standIn(request).then(() => 0, error => (error instanceof Exit ? error.code : 1))).then(code => response.end(code + '\\n' + stdout + '.'));
+    void serialized(() => standIn(forwardedProcess).then(() => 0, error => (error instanceof Exit ? error.code : 1))).then(code => response.end(code + '\\n' + stdout + '.'));
   });
 }).listen(${JSON.stringify(socket)}, () => process.stdout.write('listening\\n'));
 process.stdin.on('end', () => process.exit(0)).resume();
