@@ -230,7 +230,7 @@ test('mutating requests take an identity of 1 to 128 safe characters; queries ta
 });
 
 test('queries name what they read: a request, a Question, a Work, or the access of `doctor --authenticated`', () => {
-  refuses([['request'], ['request', 'a b'], ['question', 'not-a-uuid'], ['show'], ['doctor', '--authenticated', '--authenticated']]);
+  refuses([['request'], ['request', 'a b'], ['question', 'not-a-uuid'], ['show'], ['show', 'not-a-uuid'], ['doctor', '--authenticated', '--authenticated']]);
   assert.deepEqual(payload('request', 'scope-1'), { kind: 'request', request_id: 'scope-1' });
   assert.deepEqual(payload('question', work), { kind: 'question', question_id: work });
   assert.deepEqual(payload('doctor', '--authenticated'), { kind: 'access' });

@@ -97,9 +97,9 @@
       "slow": true,
       "reason": "Three Triage worlds (real Control, SQLite and Triager sessions under the scripted provider); the first is queried through ~20 spawns of the real CLI over the controller socket, the retention world through 2. The argument table and the exit codes are unit rules (triage-cli-arguments). 7.6 s for the file alone at load ~4 (2026-12-01)."
     },
-    "test/entrypoints/admission-cli.test.ts": {
+    "test/entrypoints/admission-composed.test.ts": {
       "slow": true,
-      "reason": "Real CLI + controller owner (3 polling rounds on a driven clock, twice, with a restart) over the gh fixture; every CLI call and gh request is a process chain."
+      "reason": "Two Control runs of the production access over the gh world fixture (a local gh process per GitHub request), three polling rounds each on a driven clock. 4.9 s alone at load ~4 (2026-12-02)."
     },
     "test/control/recovery-crash.test.ts": {
       "slow": true,
