@@ -118,7 +118,7 @@ export type ChecksTrackerOptions = {
   minIntervalMs?: number;
   /** A stable explanation (satisfied/failing/blocked/not-applicable) of an unchanged head is fully re-read only this often; in between a
    * light read of the PR alone detects a new head. Default: 10 x minIntervalMs. A base rule blocking the human merge is fully re-read every
-   * minIntervalMs instead. */
+   * polling cycle (minIntervalMs) instead, within `window`. */
   stableIntervalMs?: number;
   /** At most this many PR reads per pass. */
   perPass?: number;
@@ -143,7 +143,7 @@ export function createChecksTracker(deps: ChecksTrackerOptions) {
   const fullDueAt = (observation: ChecksObservation | { kind: 'unchanged' }, evaluation: ChecksEvaluation | null, previous: number, now: number) => {
     if (observation.kind === 'unchanged') return previous;
     if (observation.kind !== 'observed') return 0;
-    // A base rule blocking the human merge is re-read every polling interval: its removal must reach readiness without a command.
+    // A base rule blocking the human merge is re-read every polling cycle: its removal must reach readiness without a command.
     return now + (evaluation?.reasons.some(reason => reason.category === 'merge') ? minIntervalMs : stableIntervalMs);
   };
   return {
