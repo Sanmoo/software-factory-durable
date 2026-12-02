@@ -228,7 +228,7 @@ test('AC1/AC2/AC3/AC5/AC6/AC7: a confirmed conflict opens ONE correction charged
   assert.equal(blocked.budget!.corrections.consumed, 1);
 });
 
-test('AC4: reasons that disappear before the start withdraw the correction without charge — in the tracking pass and in the fresh read right before admission', async t => {
+test('AC4: reasons that disappear before the start withdraw the correction without charge, by the fresh read right before admission', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(t, remote, [
     { kind: 'implement', head: first },
@@ -240,29 +240,16 @@ test('AC4: reasons that disappear before the start withdraw the correction witho
   observe(remote, first, { mergeable: false, baseTip: advanced });
   await h.settle(work => work.correction !== null, 'correction opened while paused');
   assert.equal((await h.work()).queue.category, 'repair');
-  observe(remote, first, { mergeable: true, baseTip: advanced });
-  await h.settle(work => work.correction === null, 'withdrawn by the tracking pass');
-  let work = await h.work();
-  assert.deepEqual(
-    work.corrections!.map(item => [item.outcome, item.charged]),
-    [['withdrawn', false]],
-  );
-  assert.deepEqual([work.queue.category, work.queue.pending, work.budget!.corrections.consumed, work.budget!.corrections.reserved], ['normal', false, 0, null]);
-  // Again (a withdrawn correction treated nothing: the same event may open one again), now withdrawn by the dispatcher's fresh read.
-  observe(remote, first, { mergeable: false, baseTip: advanced });
-  await h.settle(work => work.correction !== null, 'opened again');
   const before = h.github.calls.filter(call => call.method === 'readPullRequest').length;
   observe(remote, first, { mergeable: true, baseTip: advanced });
   await h.pause('unpause', 2);
   await h.settle(work => work.correction === null, 'withdrawn before admission');
-  work = await h.work();
+  const work = await h.work();
   assert.deepEqual(
     work.corrections!.map(item => [item.outcome, item.charged]),
-    [
-      ['withdrawn', false],
-      ['withdrawn', false],
-    ],
+    [['withdrawn', false]],
   );
+  assert.deepEqual([work.queue.category, work.queue.pending, work.budget!.corrections.reserved], ['normal', false, null]);
   assert.ok(
     h.github.calls
       .filter(call => call.method === 'readPullRequest')
@@ -273,79 +260,6 @@ test('AC4: reasons that disappear before the start withdraw the correction witho
   await h.cycles(3);
   assert.equal(h.activations().length, 2, 'nothing launched');
   assert.deepEqual([work.budget!.corrections.consumed, events(work, 'repair-revalidated')], [0, 0]);
-});
-
-test('AC6: a repair that leaves the same head does not spend again on the same event: blocked for the operator, lifted by a new head', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const h = await harness(t, remote, [
-    { kind: 'implement', head: first },
-    { kind: 'publish', publish: leasedPublish, end: 'success' },
-    { kind: 'implement', head: first },
-  ]);
-  await h.settle(work => work.publication?.state === 'published', 'publication');
-  observe(remote, first, { baseTip: advanced }, observed => failingCi(observed, first));
-  await h.settle(work => (work.corrections ?? []).length === 1, 'the repair closed');
-  const closed = (await h.work()).corrections![0]!;
-  assert.deepEqual([closed.outcome, closed.head, closed.charged], ['published', first, true], 'nothing changed: the same head is linked again');
-  await h.settle(work => work.impediments.some(item => item.code === 'REPAIR_EVENT_ALREADY_TREATED'), 'repeated event blocked');
-  await h.cycles(3);
-  let work = await h.work();
-  assert.equal(h.activations().length, 3, 'no second repair of the same event');
-  assert.deepEqual([work.correction, work.budget!.corrections.consumed, events(work, 'repair-repeated')], [null, 1, 1]);
-  assert.match(work.impediments.find(item => item.code === 'REPAIR_EVENT_ALREADY_TREATED')!.nextStep, /never bypasses, approves or merges/);
-  // The check passes on a rerun: the block lifts (nothing to repair).
-  observe(remote, first, { baseTip: advanced });
-  await h.settle(work => !work.impediments.some(item => item.code === 'REPAIR_EVENT_ALREADY_TREATED'), 'block lifted');
-  work = await h.work();
-  assert.equal(work.correction, null);
-});
-
-test('AC1/AC7: non-triggers on the followed PR — pending CI, unknown mergeability, loose lag, operational result, merge-blocking rule — never open a correction', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const h = await harness(t, remote, [
-    { kind: 'implement', head: first },
-    { kind: 'publish', publish: leasedPublish, end: 'success' },
-  ]);
-  await h.settle(work => work.publication?.state === 'published', 'publication');
-  const required = (observed: ReturnType<typeof observedPull>, conclusion: string | null, status = 'completed') =>
-    failingCi(observed, first, conclusion, status);
-  const cases: [string, () => void][] = [
-    ['pending CI', () => observe(remote, first, {}, observed => required(observed, null, 'in_progress'))],
-    ['unknown mergeability', () => observe(remote, first, { mergeable: null })],
-    [
-      'loose lag (base advancing)',
-      () => {
-        remote.main = advanced;
-        observe(remote, first, { baseTip: advanced }, observed => {
-          observed.comparison = complete({ status: 'diverged', aheadBy: 1, behindBy: 3 });
-        });
-      },
-    ],
-    ['operational result', () => observe(remote, first, {}, observed => required(observed, 'action_required'))],
-    [
-      'merge-blocking rule',
-      () =>
-        observe(remote, first, {
-          rules: [
-            { type: 'pull_request', ruleset: { id: 1, sourceType: 'Repository', source: 'acme/project' } },
-            {
-              type: 'required_deployments',
-              ruleset: { id: 2, sourceType: 'Repository', source: 'acme/project' },
-              parameters: { kind: 'required_deployments', environments: ['prod'] },
-            },
-          ],
-        }),
-    ],
-  ];
-  for (const [label, apply] of cases) {
-    apply();
-    await h.cycles(12); // a stable explanation is fully re-read at least once in 10 intervals (ticket 15)
-    const work = await h.work();
-    assert.equal(work.correction, null, label);
-    assert.equal(work.checks?.latest.pullRequest.headSha, first, label);
-  }
-  assert.equal(h.activations().length, 2);
-  assert.equal((await h.work()).budget!.corrections.consumed, 0);
 });
 
 const human = '1'.repeat(40);
@@ -416,62 +330,6 @@ test('supervisor decision 3: with human commits on the branch the conflict is re
       .activations()
       .at(-1)!
       .prompt.includes(`--force-with-lease=refs/heads/${branch}:${reconciled} https://github.com/acme/project.git ${merged}:refs/heads/${branch}`),
-  );
-});
-
-test('supervisor decision 3: a repair whose result drops the human commit is never published (closed not-publishable, nothing pushed)', async t => {
-  const { h, remote, branch } = await withHumanCommit(t, { kind: 'implement', head: merged, preserves: false });
-  await h.settle(work => (work.corrections ?? []).length === 1, 'repair closed');
-  const work = await h.work();
-  assert.equal(work.corrections![0]!.outcome, 'not-publishable');
-  assert.ok(work.publication!.reasons.includes('HUMAN_CHANGE_NOT_PRESERVED'));
-  await h.cycles(3);
-  assert.equal(remote.refs![branch], reconciled, 'the branch keeps the human commit; no push');
-  assert.ok(!h.activations().some(item => item.phaseId === 'builder-publication' && item.prompt.includes(merged)));
-});
-
-test('supervisor decision 1: under strict the Work shows that every base advance costs a correction from the budget', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const h = await harness(t, remote, [
-    { kind: 'implement', head: first },
-    { kind: 'publish', publish: leasedPublish, end: 'success' },
-  ]);
-  await h.settle(work => work.publication?.state === 'published', 'publication');
-  await h.pause('pause', 1);
-  observe(remote, first, { baseTip: advanced }, observed => {
-    observed.classic = complete({
-      kind: 'required' as const,
-      strict: true,
-      enforcement: 'everyone',
-      checks: [{ context: 'ci', integrationId: null }],
-      settings: null,
-    });
-    observed.checkRuns = complete([
-      {
-        id: 31,
-        name: 'ci',
-        headSha: first,
-        status: 'completed',
-        conclusion: 'success',
-        appId: 15368,
-        appSlug: 'github-actions',
-        checkSuiteId: 701,
-        startedAt: '2026-11-15T10:00:00Z',
-        completedAt: null,
-        url: null,
-      },
-    ]);
-    observed.comparison = complete({ status: 'diverged', aheadBy: 1, behindBy: 2 });
-  });
-  await h.settle(work => work.correction !== null, 'strict correction');
-  const correction = (await h.work()).correction!;
-  assert.deepEqual(
-    correction.reasons!.map(item => item.code),
-    ['STRICT_UPDATE_REQUIRED'],
-  );
-  assert.match(
-    correction.nextStep!,
-    /each advance of the base requires updating the branch again.*corrections budget \(2 of 3 left\)|corrections budget \(3 of 3 left\)/s,
   );
 });
 

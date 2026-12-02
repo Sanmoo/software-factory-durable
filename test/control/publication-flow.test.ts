@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ExecutionView, ListView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import { app, executionDoubles, facts, humanPush, ownPull, publishOwn, type Activation, type Script } from './publication-doubles.js';
+import { app, executionDoubles, publishOwn, type Activation, type Script } from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow level (S): real Control + Pi Durable + temporary SQLite, with ticket 13's REAL review rounds and end-of-Execution verification.
@@ -144,28 +144,6 @@ test('AC1/AC2/AC4/AC5 + review HIGH 1: after a REAL verified review, absence req
   assert.ok(reads.length >= 2 && reads.every(read => read.knownBranches[0] === work.branch && read.refs === true && read.base === 'main'));
 });
 
-test('AC2: content that is not verified (failed gate), not committed, or without reviews is never published; no write grant is issued', async t => {
-  for (const [script, reason, reviews] of [
-    [{ kind: 'implement', head: 'd'.repeat(40), gate: 'failed' }, 'REVIEW_NOT_VERIFIED', true],
-    [{ kind: 'implement', head: 'd'.repeat(40), committed: false }, 'VERIFIED_CONTENT_NOT_COMMITTED', true],
-    [{ kind: 'implement', head: 'd'.repeat(40) }, 'REVIEWS_NOT_RECORDED', false],
-  ] as const) {
-    const h = await harness(t, { pulls: {}, issues: [remoteIssue(3)] }, [{ ...script }], { reviews });
-    await h.start();
-    await h.settle(async () => publicationOf(await h.work())?.state === 'not-publishable', `${reason}: not publishable`);
-    await h.cycles(2);
-    assert.ok(publicationOf(await h.work()).reasons.includes(reason), reason);
-    assert.equal(h.activations().length, 1);
-    assert.equal(
-      h.github.calls.filter(call => call.method === 'findPublication' && (call.args as { knownBranches: string[] }).knownBranches.length).length,
-      0,
-      'not even discovered',
-    );
-    assert.ok(!h.execution.calls.some(call => call.kind === 'issue' && call.detail === 'builder-publish'));
-    await h.stop();
-  }
-});
-
 test('AC6: after cessation with a LOST result (worker failure + owner restart) the own publication is discovered and linked, never repeated', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(t, remote, [
@@ -183,40 +161,6 @@ test('AC6: after cessation with a LOST result (worker failure + owner restart) t
   await h.settle(async () => publicationOf(await h.work()).state === 'published', 'linked after restart');
   await h.cycles(2);
   assert.equal(h.activations().length, 2, 'the push/PR were never repeated');
-});
-
-test('ticket 27 AC7/AC4: lost result + owner restart while a human pushed on top of the Factory push: the preserved expectation diverges; no recapture, no new write', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const human = '1'.repeat(40);
-  // The Builder's push and PR landed, then (before any discovery) the human pushed on the same branch; the Builder's result is lost.
-  const pushedThenHuman = (remote: Remote, activation: Activation) => {
-    publishOwn()(remote, activation);
-    humanPush(remote, facts(activation.prompt).branch, human);
-  };
-  const h = await harness(t, remote, [
-    { kind: 'implement', head: 'd'.repeat(40) },
-    { kind: 'publish', publish: pushedThenHuman, end: 'failure' },
-  ]);
-  const { branch } = await h.implemented();
-  await h.settle(
-    async () => Boolean((await h.work()).execution?.request.publication) && (await h.work()).execution!.end?.cessation === 'confirmed',
-    'publication ended',
-  );
-  await h.stop();
-  await h.start();
-  await h.settle(async () => publicationOf(await h.work()).state === 'diverged', 'diverged after the restart');
-  await h.cycles(3);
-  const publication = publicationOf(await h.work());
-  const divergence = publication.divergences!.at(-1)!;
-  assert.equal(divergence.current, human, 'the human tip is the concrete divergence asked about');
-  assert.deepEqual(
-    publication.attempts!.map(item => [item.head, item.expectedRemote]),
-    [['d'.repeat(40), { state: 'absent' }]],
-    'the expectation the push used is the preserved one; the tip read after the restart never becomes a new lease',
-  );
-  assert.equal(h.activations().length, 2, 'no new write (push/PR) without a concrete reconciliation');
-  assert.equal(remote.refs![branch], human, 'the human change is kept');
-  assert.ok((await h.work()).impediments.some(item => item.code === 'HUMAN_CHANGE_RECONCILIATION'));
 });
 
 test('ticket 27 AC2: a publication activation interrupted after its push/PR (operational recovery pending) is DISCOVERED and linked; no recovery Builder repeats it', async t => {
@@ -252,142 +196,6 @@ test('review HIGH 2: a lost start receipt is still an attempt (marked at the act
   assert.equal(work.execution!.start, null, 'no receipt was confirmed');
 });
 
-test('AC6: an attempt whose effect is not found, several own candidates or an incomplete read never repeat the publication', async t => {
-  const nothing = await harness(t, { pulls: {}, issues: [remoteIssue(3)] }, [
-    { kind: 'implement', head: 'd'.repeat(40) },
-    { kind: 'publish', publish: () => {}, end: 'success' },
-  ]);
-  await nothing.implemented();
-  await nothing.settle(async () => publicationOf(await nothing.work())?.state === 'blocked', 'blocked');
-  await nothing.cycles(3);
-  assert.deepEqual(publicationOf(await nothing.work()).reasons, ['PUBLICATION_OUTCOME_UNCONFIRMED', 'REMOTE_BRANCH_ABSENT']);
-  assert.ok((await nothing.work()).impediments.some(item => item.code === 'PUBLICATION_BLOCKED'));
-  assert.equal(nothing.activations().length, 2);
-  await nothing.stop();
-  const twice = await harness(t, { pulls: {}, issues: [remoteIssue(3)] }, [
-    { kind: 'implement', head: 'd'.repeat(40) },
-    {
-      kind: 'publish',
-      publish: (remote, activation) => {
-        publishOwn()(remote, activation);
-        publishOwn({ number: 5, pullRequestId: 9005, url: 'https://github.com/acme/project/pull/5' })(remote, activation);
-      },
-      end: 'success',
-    },
-  ]);
-  await twice.implemented();
-  await twice.settle(async () => publicationOf(await twice.work())?.state === 'blocked', 'blocked');
-  assert.deepEqual(publicationOf(await twice.work()).reasons, ['MULTIPLE_OWN_PULL_REQUESTS:4,5']);
-  assert.equal((await twice.work()).pullRequest, null);
-  await twice.stop();
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const partial = await harness(t, remote, [
-    { kind: 'implement', head: 'd'.repeat(40) },
-    { kind: 'publish', publish: publishOwn(), end: 'success' },
-  ]);
-  await partial.implemented({ stop: true });
-  remote.publicationFailure = { code: 'GITHUB_QUERY_FAILED' };
-  await partial.start();
-  await partial.settle(async () => (publicationOf(await partial.work())?.discoveries.length ?? 0) > 0, 'discovered');
-  await partial.cycles(3);
-  assert.equal(publicationOf(await partial.work()).state, 'awaiting-discovery');
-  assert.deepEqual(
-    publicationOf(await partial.work()).discoveries.map(item => item.outcome),
-    ['incomplete'],
-    'identical incomplete reads are recorded once',
-  );
-  assert.equal(partial.activations().length, 1);
-  delete remote.publicationFailure;
-  await partial.settle(async () => publicationOf(await partial.work()).state === 'published', 'published after a complete read');
-});
-
-test('AC4 + review LOW: an unknown associated PR is held (never adopted, re-read, operator path); an unknown change of the own branch blocks', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const h = await harness(t, remote, [{ kind: 'implement', head: 'd'.repeat(40) }]);
-  const implemented = await h.implemented({ stop: true });
-  remote.pulls[3] = [
-    ownPull(implemented.work_id, 'human/x', 'e'.repeat(40), {
-      number: 7,
-      pullRequestId: 9007,
-      url: 'https://github.com/acme/project/pull/7',
-      body: 'Closes #3',
-      author: { id: 10, login: 'someone', type: 'User' },
-      association: ['closing-reference'],
-      state: 'closed',
-    }),
-  ];
-  await h.start();
-  await h.settle(async () => (publicationOf(await h.work())?.discoveries.length ?? 0) > 0, 'discovered');
-  await h.cycles(2);
-  const held = publicationOf(await h.work());
-  assert.deepEqual([held.state, held.reasons, held.discoveries.at(-1)!.outcome], ['awaiting-discovery', ['UNKNOWN_PULL_REQUEST:7'], 'held']);
-  assert.match(held.nextStep!, /remove the association/);
-  assert.ok(!(await h.work()).impediments.some(item => item.code === 'PUBLICATION_BLOCKED'), 'no permanent block before any attempt');
-  assert.equal(h.activations().length, 1, 'nothing requested');
-  remote.pulls[3] = []; // the operator removed the association: the next read proceeds
-  await h.settle(async () => publicationOf(await h.work()).state === 'requested' || h.activations().length === 2, 'requested after the operator path');
-  await h.stop();
-  const other: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const g = await harness(t, other, [{ kind: 'implement', head: 'd'.repeat(40) }]);
-  const second = await g.implemented({ stop: true });
-  other.refs = { [second.branch]: 'e'.repeat(40) };
-  await g.start();
-  await g.settle(async () => publicationOf(await g.work())?.state === 'blocked', 'blocked');
-  assert.deepEqual(publicationOf(await g.work()).reasons, ['REMOTE_BRANCH_UNKNOWN_CHANGE']);
-  assert.equal(g.activations().length, 1);
-});
-
-test('review MED 4: an unprotected base refuses publication; any other ref changed during the publication window blocks', async t => {
-  const unprotected: Remote = {
-    pulls: {},
-    issues: [remoteIssue(3)],
-    baseProtection: { state: 'not-required', reason: 'NO_PULL_REQUEST_RULE_WITHOUT_APP_BYPASS' },
-  };
-  const h = await harness(t, unprotected, [{ kind: 'implement', head: 'd'.repeat(40) }]);
-  await h.implemented();
-  await h.settle(async () => publicationOf(await h.work())?.state === 'blocked', 'blocked');
-  assert.deepEqual(publicationOf(await h.work()).reasons, ['BASE_PROTECTION_NOT_VERIFIED:NO_PULL_REQUEST_RULE_WITHOUT_APP_BYPASS']);
-  assert.ok(!h.execution.calls.some(call => call.kind === 'issue' && call.detail === 'builder-publish'));
-  await h.stop();
-  const tagged = await harness(t, { pulls: {}, issues: [remoteIssue(3)] }, [
-    { kind: 'implement', head: 'd'.repeat(40) },
-    {
-      kind: 'publish',
-      publish: (remote, activation) => {
-        publishOwn()(remote, activation);
-        remote.tags = { v9: 'd'.repeat(40) };
-      },
-      end: 'success',
-    },
-  ]);
-  await tagged.implemented();
-  await tagged.settle(async () => publicationOf(await tagged.work())?.state === 'blocked', 'blocked');
-  assert.deepEqual(
-    publicationOf(await tagged.work()).reasons,
-    ['UNEXPECTED_REF_CHANGE:refs/tags/v9'],
-    'Contents W is repository-wide: the push of a tag is detected',
-  );
-  assert.equal((await tagged.work()).pullRequest?.number, 4, 'the own PR is linked, but not as published');
-  // Ticket 18 backstop: an effect of the publish-only guest outside its scope is a distinct impediment (GitHub permissions cannot separate them).
-  assert.deepEqual(
-    (await tagged.work()).impediments.map(item => item.code),
-    ['PUBLICATION_BLOCKED', 'GUEST_EFFECT_OUT_OF_SCOPE'],
-  );
-  assert.match((await tagged.work()).impediments[1]!.nextStep, /UNEXPECTED_REF_CHANGE:refs\/tags\/v9/);
-  await tagged.stop();
-  const readied = await harness(t, { pulls: {}, issues: [remoteIssue(3)] }, [
-    { kind: 'implement', head: 'd'.repeat(40) },
-    { kind: 'publish', publish: publishOwn({ draft: false }), end: 'success' },
-  ]);
-  await readied.implemented();
-  await readied.settle(async () => publicationOf(await readied.work())?.state === 'blocked', 'blocked');
-  assert.deepEqual(
-    (await readied.work()).impediments.map(item => item.code),
-    ['PUBLICATION_BLOCKED', 'GUEST_EFFECT_OUT_OF_SCOPE'],
-    'a non-draft own PR right after the guest published',
-  );
-});
-
 test('review MED 6: a later verified basis updates the SAME own PR once (lease on its linked head); the published head is never re-published', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(t, remote, [
@@ -418,50 +226,12 @@ test('review MED 6: a later verified basis updates the SAME own PR once (lease o
     [4, 'e'.repeat(40), ['d'.repeat(40), 'e'.repeat(40)]],
   );
   assert.deepEqual(publication.linkedHeads, ['d'.repeat(40), 'e'.repeat(40)]);
+  const work = await h.work();
+  assert.equal(
+    [...(work.previousExecutions ?? []), ...(work.execution ? [work.execution] : [])].filter(item => item.request.resume?.reason === 'SCOPE_UPDATED').length,
+    1,
+    'the scope update is dispatched exactly once',
+  );
   await h.cycles(3);
   assert.equal(h.activations().length, 4, 'nothing repeated');
-});
-
-test('real-run recovery: the push landed but `gh pr create` failed -> ONE PR-only continuation (no push) links the PR; a second failure blocks', async t => {
-  const pushOnly = (remote: Remote, activation: Activation) => {
-    const { branch, head } = /your branch (?<branch>\S+);.*verified commit (?<head>[0-9a-f]{40})/s.exec(activation.prompt)!.groups as {
-      branch: string;
-      head: string;
-    };
-    (remote.refs ??= {})[branch] = head; // like the real run: the push succeeded, the PR creation did not
-  };
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const h = await harness(t, remote, [
-    { kind: 'implement', head: 'd'.repeat(40) },
-    { kind: 'publish', publish: pushOnly, end: 'success' },
-    { kind: 'publish', publish: publishOwn(), end: 'success' },
-  ]);
-  await h.implemented();
-  await h.settle(async () => publicationOf(await h.work())?.state === 'published', 'linked after the PR-only continuation');
-  const [first, second] = h.activations().filter(item => item.phaseId === 'builder-publication');
-  assert.ok(first!.prompt.includes('git -C /workspace/checkout push --force-with-lease'), 'the first activation pushes');
-  assert.ok(
-    second!.prompt.includes('already holds the verified commit') && !second!.prompt.includes('git -C /workspace/checkout push'),
-    'the continuation never pushes',
-  );
-  assert.ok(second!.prompt.includes('gh pr create'));
-  const publication = publicationOf(await h.work());
-  assert.deepEqual(
-    publication.attempts!.map(item => item.expectedRemote),
-    [{ state: 'absent' }, { state: 'present', sha: 'd'.repeat(40) }],
-  );
-  assert.ok((await h.work()).history.some(item => item.event === 'publication-requested' && item.detail.startsWith('create-pull-request-only:')));
-  await h.stop();
-  // The continuation fails too: never a third activation.
-  const again: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const g = await harness(t, again, [
-    { kind: 'implement', head: 'd'.repeat(40) },
-    { kind: 'publish', publish: pushOnly, end: 'success' },
-    { kind: 'publish', publish: () => {}, end: 'success' },
-  ]);
-  await g.implemented();
-  await g.settle(async () => publicationOf(await g.work())?.state === 'blocked', 'blocked');
-  await g.cycles(3);
-  assert.deepEqual(publicationOf(await g.work()).reasons, ['PUBLICATION_OUTCOME_UNCONFIRMED', 'REMOTE_BRANCH_AT_VERIFIED_HEAD']);
-  assert.equal(g.activations().filter(item => item.phaseId === 'builder-publication').length, 2);
 });

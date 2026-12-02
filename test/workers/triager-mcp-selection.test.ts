@@ -22,10 +22,16 @@ test('the active profiles select their tools; the token file is resolved under t
   assert.deepEqual(activeMcpSources('/srv/factory', registration()), {
     requestTimeoutMs: 60_000,
     startupTimeoutMs: 10_000,
-    sources: [{ server: 'fonte', url: 'https://fonte.example/mcp', tokenFile: '/srv/factory/credentials/fonte-token', tools: ['buscar_erros', 'consultar_trace'] }],
+    sources: [
+      { server: 'fonte', url: 'https://fonte.example/mcp', tokenFile: '/srv/factory/credentials/fonte-token', tools: ['buscar_erros', 'consultar_trace'] },
+    ],
   });
   const timed = activeMcpSources('/srv/factory', registration({ active: ['outra'], requestTimeoutMs: 300, startupTimeoutMs: 200 }));
-  assert.deepEqual(timed, { requestTimeoutMs: 300, startupTimeoutMs: 200, sources: [{ server: 'outra', url: 'https://outra.example/mcp', tokenFile: null, tools: ['ler'] }] });
+  assert.deepEqual(timed, {
+    requestTimeoutMs: 300,
+    startupTimeoutMs: 200,
+    sources: [{ server: 'outra', url: 'https://outra.example/mcp', tokenFile: null, tools: ['ler'] }],
+  });
 });
 
 test('two active profiles of one server add up to one source; `all` wins over any list; other servers are sources of their own', () => {

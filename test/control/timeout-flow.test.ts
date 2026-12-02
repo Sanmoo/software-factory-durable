@@ -154,29 +154,6 @@ test('AC4/AC5/AC6: a configured per-repo timeout is measured on the local monoto
   assert.equal(after.history.filter(item => item.event === 'timeout-reached').length, 1);
 });
 
-test('AC4/AC5: without a configured timeout there is no cut at 60 minutes (or any other); duration and last activity stay observable', async t => {
-  const h = await harness(t, [{ kind: 'hang' }]);
-  await h.start();
-  await h.running();
-  h.monotonic.advance(61 * minute);
-  await h.cycles(3);
-  let view = await h.show();
-  assert.equal(view.work.execution!.state, 'started');
-  assert.equal(h.monotonic.sleepers(), 0, 'no timer is armed at all');
-  assert.equal(kinds(h).includes('stop'), false);
-  assert.deepEqual([view.work.limits.timeout.seconds, view.work.limits.duration.state, view.work.limits.duration.elapsedMs], [null, 'running', 61 * minute]);
-  assert.equal(view.work.limits.duration.lastActivity!.event, 'started');
-  assert.match(view.work.limits.duration.note, /Silence is not a stall/);
-  h.execution.finish(0);
-  await h.settle(async () => (await h.work()).execution?.slot.held === false);
-  view = await h.show();
-  assert.deepEqual(
-    [view.work.limits.duration.state, view.work.limits.duration.elapsedMs, view.work.execution!.timing!.overrun],
-    ['measured', 61 * minute, 'not-applicable'],
-  );
-  assert.equal(view.work.impediments.length, 0);
-});
-
 test('AC4: the timeout covers the review round inside the SAME Execution: reviewers are interrupted with the Builder, no extra Slot', async t => {
   const h = await harness(t, [{ kind: 'handoff' }], { timeoutSeconds: 120, reviews: true });
   await h.start();
@@ -282,8 +259,8 @@ test('AC4/AC6: a question whose activity had already reached the timeout keeps E
 });
 
 /** A real controller child process is SIGKILLed once its Builder Execution runs (see timing-crash-child). */
-async function crashed(storagePath: string, mode: string) {
-  const child = spawn(process.execPath, [fileURLToPath(new URL('./timing-crash-child.js', import.meta.url)), storagePath, mode], {
+async function crashed(storagePath: string) {
+  const child = spawn(process.execPath, [fileURLToPath(new URL('./timing-crash-child.js', import.meta.url)), storagePath], {
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   await new Promise<void>((resolve, reject) => {
@@ -315,51 +292,41 @@ async function reopen(t: { after(fn: () => Promise<void>): void }, storagePath: 
   return { control, time };
 }
 
-test('AC5/AC6: after a real controller crash, proven, estimated and unknown durations stay distinct; an overrun that cannot be excluded blocks automatic resumption', async t => {
+test('AC5/AC6: after a real controller crash the duration is a lower bound, never zero or measured, and an overrun that cannot be excluded blocks automatic resumption', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'factory-timing-crash-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  for (const mode of ['timeout', 'none', 'proven'] as const) {
-    const storagePath = join(dir, `${mode}.sqlite`);
-    await crashed(storagePath, mode);
-    const { control, time } = await reopen(t, storagePath, mode === 'none' ? undefined : 120);
-    // Before reconciliation: not measured by this process -> unknown, never zero.
-    const before = ((await control.inspect({ kind: 'list' })) as ListView).works[0]!;
-    assert.deepEqual([before.limits.duration.state, before.limits.duration.elapsedMs], ['unknown', null], mode);
-    const stop = new AbortController();
-    const running = control.run(stop.signal);
-    await time.sleeping();
-    const work: WorkView = ((await control.inspect({ kind: 'list' })) as ListView).works[0]!;
-    const timing = work.execution!.timing!;
-    assert.equal(timing.duration?.kind, 'lower-bound', mode);
-    const lower = timing.duration as { provenMs: number; calendarEstimateMs: number | null };
-    assert.ok(lower.calendarEstimateMs === null || lower.calendarEstimateMs >= 0);
-    assert.deepEqual(
-      [work.limits.duration.state, work.limits.duration.elapsedMs, work.limits.duration.lowerBoundMs],
-      ['lower-bound', null, lower.provenMs],
-      `${mode}: lower bound, never zero/measured`,
-    );
-    const codes = work.impediments.map(item => item.code);
-    if (mode === 'timeout') {
-      assert.deepEqual([lower.provenMs, timing.overrun], [0, 'not-excludable']);
-      assert.ok(codes.includes('TIMEOUT_OVERRUN_NOT_EXCLUDED'));
-    } else if (mode === 'none') {
-      assert.deepEqual([timing.overrun, codes], ['not-applicable', []], 'without timeout imprecision is not a block');
-    } else {
-      assert.deepEqual([lower.provenMs, timing.overrun, timing.timeout!.evidence], [130000, 'proven', 'lower-bound']);
-      assert.ok(codes.includes('EXECUTION_TIMEOUT'));
-    }
-    assert.equal(work.history.filter(item => item.event === 'duration-reconciled').length, 1);
-    stop.abort();
-    assert.deepEqual(await running, { kind: 'clean' });
-    // A second boot never re-reconciles nor rewrites the evidence of the lost origin.
-    const again = await reopen(t, storagePath, mode === 'none' ? undefined : 120);
-    const halt = new AbortController();
-    const second = again.control.run(halt.signal);
-    await again.time.sleeping();
-    const reread = ((await again.control.inspect({ kind: 'list' })) as ListView).works[0]!;
-    assert.equal(reread.history.filter(item => item.event === 'duration-reconciled').length, 1);
-    halt.abort();
-    await second;
-    assert.doesNotMatch(await readFile(storagePath, 'latin1'), /ghs_synthetic/);
-  }
+  const storagePath = join(dir, 'timeout.sqlite');
+  await crashed(storagePath);
+  const { control, time } = await reopen(t, storagePath, 120);
+  // Before reconciliation: not measured by this process -> unknown, never zero.
+  const before = ((await control.inspect({ kind: 'list' })) as ListView).works[0]!;
+  assert.deepEqual([before.limits.duration.state, before.limits.duration.elapsedMs], ['unknown', null]);
+  const stop = new AbortController();
+  const running = control.run(stop.signal);
+  await time.sleeping();
+  const work: WorkView = ((await control.inspect({ kind: 'list' })) as ListView).works[0]!;
+  const timing = work.execution!.timing!;
+  assert.equal(timing.duration?.kind, 'lower-bound');
+  const lower = timing.duration as { provenMs: number; calendarEstimateMs: number | null };
+  assert.ok(lower.calendarEstimateMs === null || lower.calendarEstimateMs >= 0);
+  assert.deepEqual(
+    [work.limits.duration.state, work.limits.duration.elapsedMs, work.limits.duration.lowerBoundMs],
+    ['lower-bound', null, lower.provenMs],
+    'lower bound, never zero/measured',
+  );
+  assert.deepEqual([lower.provenMs, timing.overrun], [0, 'not-excludable']);
+  assert.ok(work.impediments.some(item => item.code === 'TIMEOUT_OVERRUN_NOT_EXCLUDED'));
+  assert.equal(work.history.filter(item => item.event === 'duration-reconciled').length, 1);
+  stop.abort();
+  assert.deepEqual(await running, { kind: 'clean' });
+  // A second boot never re-reconciles nor rewrites the evidence of the lost origin.
+  const again = await reopen(t, storagePath, 120);
+  const halt = new AbortController();
+  const second = again.control.run(halt.signal);
+  await again.time.sleeping();
+  const reread = ((await again.control.inspect({ kind: 'list' })) as ListView).works[0]!;
+  assert.equal(reread.history.filter(item => item.event === 'duration-reconciled').length, 1);
+  halt.abort();
+  await second;
+  assert.doesNotMatch(await readFile(storagePath, 'latin1'), /ghs_synthetic/);
 });

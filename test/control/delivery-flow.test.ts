@@ -8,18 +8,7 @@ import { admitExecution, beginRenewal } from '../../src/control/durable/executio
 import { ownCycles, readWork, readWorks } from '../../src/control/durable/admission.js';
 import { scope } from './doubles.js';
 import type { CodeRepository } from '../../src/code-repository/index.js';
-import {
-  deliveryRepository,
-  environment,
-  environmentOf,
-  headSha,
-  merged,
-  ownFacts,
-  realCleanupPorts,
-  sandboxRoot,
-  seedPublishedWork,
-  store,
-} from './delivery-fixture.js';
+import { deliveryRepository, environment, headSha, merged, ownFacts, realCleanupPorts, sandboxRoot, seedPublishedWork, store } from './delivery-fixture.js';
 
 // Ticket 17 storage-real flows: Pi Durable + SQLite, REAL Sandbox removal / evidence export / Records preservation on synthetic
 // environments. Doubled: GitHub (CodeRepository delivery operations) and the systemctl manager identity. Not evidence of real GitHub/VM.

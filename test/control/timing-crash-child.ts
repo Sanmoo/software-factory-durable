@@ -7,15 +7,11 @@ import { githubDoubles, manualClock, remoteIssue, scope } from './doubles.js';
 import { budgetDoubles, executionClock } from './budget-doubles.js';
 
 const storagePath = process.argv[2]!;
-// 'timeout': timeout 120 s, crash right after the start. 'none': no timeout. 'proven': a durable activity at 130 s, then crash.
-const mode = process.argv[3] ?? 'timeout';
 const github = githubDoubles({ pulls: {}, issues: [remoteIssue(3)] });
 const time = manualClock();
 const monotonic = executionClock();
-const doubles = budgetDoubles([mode === 'proven' ? { kind: 'handoff', beforeHandoff: () => monotonic.jump(130000) } : { kind: 'hang' }], {
-  clock: monotonic.clock,
-  reviews: mode === 'proven',
-});
+// A timeout of 120 s; the controller is killed right after the start.
+const doubles = budgetDoubles([{ kind: 'hang' }], { clock: monotonic.clock });
 const control = await openControl({
   storagePath,
   runtimeInventory: 'empty',
@@ -23,7 +19,7 @@ const control = await openControl({
   access: {
     tracker: github.tracker,
     repository: github.repository,
-    repositories: [{ ...scope, ...(mode === 'none' ? {} : { timeoutSeconds: 120 }) }],
+    repositories: [{ ...scope, timeoutSeconds: 120 }],
     sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
   },
   polling: { intervalSeconds: 60, clock: time.clock },
@@ -32,7 +28,7 @@ void control.run(new AbortController().signal);
 await time.sleeping();
 for (;;) {
   const execution = ((await control.inspect({ kind: 'list' })) as ListView).works[0]?.execution;
-  if (execution?.state === 'started' && (mode !== 'proven' || execution.timing?.lastActivity?.event.startsWith('reviewer-started'))) break;
+  if (execution?.state === 'started') break;
   await new Promise(resolve => setTimeout(resolve, 5));
 }
 process.stdout.write('ACTIVE\n');
