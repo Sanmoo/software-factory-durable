@@ -148,8 +148,8 @@ export function boundStreamCopyTools(options: Options, valid: () => boolean, rev
     const { phaseId, ...captureContext } = bound;
     const evidence = { ...captureContext, callId };
     const path = `/artifacts/factory-output-${randomUUID()}.txt`;
-    const lifetime = new AbortController();
-    const signal = AbortSignal.any([options.signal, lifetime.signal]);
+    const lifetime = commandLifetime(options.signal);
+    const signal = lifetime.signal;
     const projection = options.records.projectText({
       context: { ...captureContext, callId: capture.callId },
       reference: capture.reference,
