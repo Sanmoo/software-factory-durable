@@ -55,6 +55,9 @@ export function interruptionBasis(work: Pick<WorkRecord, 'execution' | 'pendingR
     };
   return null;
 }
+// A substitute (interruption basis) is a recovery as much as a resume is (#29); only a first implementation is `initial`.
+const admissionMode = (input: { resume?: unknown; interruption?: unknown }): ExecutionView['mode'] =>
+  input.resume || input.interruption ? 'recovery' : 'initial';
 const interruptionHolds = (work: WorkRecord, basis: NonNullable<ExecutionView['interruption']>) =>
   JSON.stringify(interruptionBasis(work)) === JSON.stringify(basis);
 
@@ -316,7 +319,7 @@ export async function admitExecution(
     const execution: ExecutionView = {
       executionId,
       invocationId: `builder-${executionId}`,
-      mode: input.resume || input.interruption ? 'recovery' : 'initial',
+      mode: admissionMode(input),
       state: 'reserved',
       slot: { held: true, capacity: input.capacity, reservedAt: now, releasedAt: null },
       admission: {
