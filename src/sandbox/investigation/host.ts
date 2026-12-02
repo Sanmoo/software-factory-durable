@@ -1,16 +1,10 @@
 import { execFile } from 'node:child_process';
+import { lackingPrerequisites, type InvestigationPrerequisite, type ProbeOutcome } from './prerequisite-rules.js';
 
-/**
- * Installation validation: what the Host needs before an Investigation Environment can exist on it. The environment is a
- * bubblewrap confinement inside a transient user systemd unit, and the Triager reads code in it with `git` and `rg`.
- */
-const investigationPrerequisites = ['linux', 'bwrap', 'unprivileged-namespaces', 'systemd-user', 'git', 'rg'] as const;
-export type InvestigationPrerequisite = (typeof investigationPrerequisites)[number];
+export type { InvestigationPrerequisite } from './prerequisite-rules.js';
 
-/** The prerequisites the Host lacks, in the order above (empty: the Host can investigate). Injectable: tests never depend on the real Host. */
+/** The prerequisites the Host lacks (empty: the Host can investigate). Injectable: tests never depend on the real Host. */
 export type InvestigationHostProbe = () => Promise<InvestigationPrerequisite[]>;
-
-type Outcome = 'succeeded' | 'failed' | 'absent';
 
 /** Probes the real Host with the PATH of `environment` (no shell). Nothing is created, started or written. */
 export function createInvestigationHostProbe({
@@ -18,7 +12,7 @@ export function createInvestigationHostProbe({
   platform = process.platform,
 }: { environment?: NodeJS.ProcessEnv; platform?: NodeJS.Platform } = {}): InvestigationHostProbe {
   const run = (executable: string, args: string[]) =>
-    new Promise<Outcome>(resolve => {
+    new Promise<ProbeOutcome>(resolve => {
       execFile(executable, args, { env: environment, encoding: 'utf8' }, error =>
         resolve(!error ? 'succeeded' : typeof error.code === 'number' ? 'failed' : 'absent'),
       );
@@ -33,14 +27,6 @@ export function createInvestigationHostProbe({
     ]);
     // The confinement of one command, reduced to nothing: it only succeeds where an unprivileged user may create the namespaces.
     const namespaces = bwrap === 'absent' ? 'absent' : await run('bwrap', ['--unshare-all', '--ro-bind', '/', '/', 'true']);
-    const lacking: Record<InvestigationPrerequisite, boolean> = {
-      linux: platform !== 'linux',
-      bwrap: bwrap === 'absent',
-      'unprivileged-namespaces': namespaces === 'failed',
-      'systemd-user': systemd !== 'succeeded',
-      git: git === 'absent',
-      rg: rg === 'absent',
-    };
-    return investigationPrerequisites.filter(item => lacking[item]);
+    return lackingPrerequisites({ platform, bwrap, namespaces, systemd, git, rg });
   };
 }
