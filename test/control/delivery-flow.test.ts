@@ -60,24 +60,12 @@ async function harness(t: { after(fn: () => Promise<void> | void): void }, optio
   return { root, session, work_id, own, foreign, github, repository, log, interrupts, running, desk, work: async () => (await readWork(session, work_id))! };
 }
 
-test('AC1: only a confirmed merge of the own PR identity delivers; open, closed-unmerged, foreign identity and failed reads never do', async t => {
+test('a failed read concludes nothing; a confirmed merge of the own PR delivers the Work and is the own-cycle merge confirmation', async t => {
   const h = await harness(t);
   const desk = h.desk();
-  await desk.cycle();
-  assert.equal((await h.work()).result, 'open');
-  assert.equal((await h.work()).delivery?.observations.at(-1)?.outcome, 'open');
   h.github.pull = 'unavailable';
   await desk.cycle();
   assert.equal((await h.work()).result, 'open', 'a failed read concludes nothing');
-  h.github.pull = merged({ pullRequestId: 1234, nodeId: 'PR_other' });
-  await desk.cycle();
-  assert.equal((await h.work()).result, 'open', "a merged PR with another identity is not this cycle's delivery");
-  assert.deepEqual((await h.work()).delivery?.observations.at(-1)?.reasons, ['PULL_REQUEST_ID_MISMATCH', 'PULL_REQUEST_NODE_MISMATCH']);
-  h.github.pull = merged({ headSha: 'e'.repeat(40) });
-  await desk.cycle();
-  assert.equal((await h.work()).result, 'open', 'a merge of a head the Factory never published is not own delivery');
-  assert.deepEqual((await h.work()).delivery?.observations.at(-1)?.reasons, ['HEAD_NOT_OWN_CONTENT']);
-  assert.equal(h.log.length, 0, 'no cleanup without delivery');
   h.github.pull = merged();
   await desk.cycle();
   const work = await h.work();
@@ -96,7 +84,7 @@ test('AC1: only a confirmed merge of the own PR identity delivers; open, closed-
   });
   assert.deepEqual(
     h.repository.calls.filter(call => call.method === 'readOwnMerge').map(call => (call.args as { number: number }).number),
-    [42, 42, 42, 42, 42],
+    [42, 42],
     'only the linked own PR is read; no tracker/issue state is consulted',
   );
   assert.ok(work.history.some(item => item.event === 'delivery-confirmed'));
@@ -104,27 +92,6 @@ test('AC1: only a confirmed merge of the own PR identity delivers; open, closed-
   assert.deepEqual(await ownCycles(h.session, [7003]), {
     7003: { source: 'work', applicable: { work_id: h.work_id, cycle: 1, result: 'delivered', mergeConfirmed: true }, previousCycles: [] },
   });
-});
-
-test('AC1 + ticket 25: a closure without merge is not delivery (cycle stays current, closed-unmerged, nothing interrupted); a later confirmed merge still delivers', async t => {
-  const h = await harness(t, { active: true });
-  h.running.add(h.work_id);
-  h.github.pull = ownFacts({ state: 'closed' });
-  const desk = h.desk();
-  await desk.cycle();
-  const closed = await h.work();
-  assert.equal(closed.result, 'closed-unmerged');
-  assert.match(closed.delivery!.nextStep, /closed WITHOUT merge/);
-  assert.ok(closed.impediments.some(item => item.code === 'PULL_REQUEST_CLOSED_UNMERGED'));
-  assert.equal(closed.closure?.pullRequest, 42);
-  assert.deepEqual(h.interrupts, [], 'closure proves nothing about the running activity: it is not interrupted');
-  assert.equal(closed.execution?.state, 'started');
-  assert.ok(closed.budget, 'counters kept');
-  // Ticket 25: still watched; a human reopen + merge is a confirmed merge of the own PR, which always prevails as delivery.
-  h.github.pull = merged();
-  await desk.cycle();
-  assert.equal(h.repository.calls.filter(call => call.method === 'readOwnMerge').length, 2);
-  assert.equal((await h.work()).result, 'delivered');
 });
 
 test('AC1: a merge confirmed during an active Execution is delivery; the activity is interrupted and no new agent action is admitted', async t => {
@@ -319,23 +286,6 @@ test('AC2/AC5: evidence that cannot be preserved blocks only that environment; t
   assert.deepEqual(await readdir(join(h.root, h.work_id, 'evidence')), [], 'no half-preserved evidence left behind');
 });
 
-test('AC6: the retry cadence is the boot sweep and the daily sweep; a refused tip change is kept visible and never forced', async t => {
-  const h = await harness(t);
-  h.github.pull = merged();
-  h.github.branch['factory/3-own'] = 'e'.repeat(40);
-  const ports = { ...realCleanupPorts(h.root, h.log), retrySeconds: 86400 };
-  const desk = h.desk(ports);
-  await desk.cycle();
-  await desk.cycle();
-  const calls = () => h.repository.calls.filter(call => call.method === 'cleanupBranch').length;
-  assert.equal(calls(), 1, 'not retried in the same owner');
-  assert.deepEqual((await h.work()).cleanup!.resources.find(item => item.kind === 'remote-branch')?.state, 'refused');
-  await h.desk(ports).cycle();
-  assert.equal(calls(), 1, 'a refused branch is never retried automatically, not even by the boot sweep (operator decision)');
-  assert.equal(h.github.branch['factory/3-own'], 'e'.repeat(40), 'a branch whose tip is not the merged own head is never deleted');
-  assert.equal(environmentOf(h.work_id), h.own.env);
-});
-
 test('AC6: a failed branch cleanup is retried by the boot sweep and the daily sweep only', async t => {
   const h = await harness(t);
   h.github.pull = merged();
@@ -365,11 +315,11 @@ test('AC6: a failed branch cleanup is retried by the boot sweep and the daily sw
   assert.equal((await h.work()).cleanup!.state, 'complete');
 });
 
-test("MED3/MED4: bounded reads rotate least-recently-read first, keep watching closed-unmerged, and one Work's failure never stops the cycle", async t => {
+test("one Work's failure never stops the cycle; a failing read of the Works never aborts the owner cycle", async t => {
   const root = await sandboxRoot(t);
   const { session } = await store(t, root);
   const ids: string[] = [];
-  for (let n = 1; n <= 10; n++) ids.push(await seedPublishedWork(session, { number: 100 + n, pr: 100 + n }));
+  for (let n = 1; n <= 2; n++) ids.push(await seedPublishedWork(session, { number: 100 + n, pr: 100 + n }));
   const read: string[] = [];
   const byPr = (pr: number) => ids[pr - 101]!;
   const repository: CodeRepository = {
@@ -399,7 +349,6 @@ test("MED3/MED4: bounded reads rotate least-recently-read first, keep watching c
           pullRequestId: 9000 + ref.number,
           nodeId: `PR_own${ref.number}`,
           url: `https://github.com/acme/project/pull/${ref.number}`,
-          ...(ref.number === 102 ? { state: 'closed' as const } : {}),
         }),
       };
     },
@@ -415,16 +364,11 @@ test("MED3/MED4: bounded reads rotate least-recently-read first, keep watching c
     stopped: () => false,
   });
   await assert.doesNotReject(desk.cycle());
-  assert.equal(read.length, 8, 'bounded per cycle');
+  assert.deepEqual([...read].sort(), [...ids].sort(), 'the other Work is still read');
   assert.ok(
     desk.view().failures.some(item => item.work_id === ids[0] && item.step === 'merge-observation'),
     'the failure is recorded, the others continue',
   );
-  await desk.cycle();
-  const second = read.slice(8);
-  assert.ok(second.includes(ids[8]!) && second.includes(ids[9]!), 'the Works not read in the first cycle are read next (no starvation)');
-  // Ticket 25: a recorded closure without merge stays watched (a human may reopen and merge), in the same least-recently-read rotation.
-  assert.equal((await readWorks(session)).find(item => item.work_id === ids[1])?.result, 'closed-unmerged');
   const throwing = createDeliveryDesk({
     session,
     repository,

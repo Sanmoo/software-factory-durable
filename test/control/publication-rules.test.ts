@@ -149,6 +149,8 @@ test('AC2: only content the end-of-Execution verification established is publish
     reasons(publishableContent(execution({ verification: { status: 'not-verified', reasons: ['GATE_FAILED:t1'], contentSha256: 'f'.repeat(64) } }))),
     ['REVIEW_NOT_VERIFIED', 'VERIFICATION:GATE_FAILED:t1'],
   );
+  // An Execution without any recorded review has nothing to publish, whatever else it recorded.
+  assert.deepEqual(reasons(publishableContent({ ...execution(), review: undefined } as unknown as ExecutionView)), ['REVIEWS_NOT_RECORDED']);
   assert.deepEqual(reasons(publishableContent(execution({ outcome: 'failure' }))), ['EXECUTION_NOT_COMPLETED']);
   assert.deepEqual(reasons(publishableContent(execution({ cessation: 'unconfirmed' }))), ['CESSATION_NOT_CONFIRMED']);
   assert.deepEqual(

@@ -287,3 +287,29 @@ export function cleanupNextStep(view: Pick<CleanupView, 'state' | 'eligibility' 
       : '')
   );
 }
+
+/**
+ * The Works whose own pull request one cycle reads, least recently read (never read) first and at most `limit`, so a bounded number of
+ * reads per cycle reaches every Work in turn. Open and closed-without-merge cycles are read (a human may reopen and merge: a confirmed
+ * merge always delivers), and so is a cancelled cycle until its own PR is observed closed without merge.
+ */
+export function mergeReads<
+  W extends {
+    result: string;
+    publication?: PublicationView | null;
+    repository: { repository: string };
+    delivery?: { lastReadAt?: string | null; observations: readonly { outcome: string }[] } | null;
+  },
+>(works: readonly W[], configured: (repository: string) => unknown, limit: number): W[] {
+  return works
+    .filter(
+      work =>
+        (work.result === 'open' ||
+          work.result === 'closed-unmerged' ||
+          (work.result === 'cancelled' && work.delivery?.observations.at(-1)?.outcome !== 'closed-unmerged')) &&
+        ownPullRequestOf(work) &&
+        configured(work.repository.repository),
+    )
+    .sort((a, b) => (a.delivery?.lastReadAt ?? '').localeCompare(b.delivery?.lastReadAt ?? ''))
+    .slice(0, limit);
+}

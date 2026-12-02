@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ChannelReport } from '../../src/contracts/index.js';
-import { channelLossReason, failureCodeAfter, indeterminateEffectsLimit, mergeEffects } from '../../src/control/rules/channel-report.js';
+import {
+  asksChannelReport,
+  channelLossRecorded,
+  channelLossReason,
+  failureCodeAfter,
+  indeterminateEffectsLimit,
+  mergeEffects,
+} from '../../src/control/rules/channel-report.js';
 import { classifyInterruption } from '../../src/control/rules/recovery.js';
 
 // v2 ticket 11 (V2-21), pure rules: what Control keeps of a sandbox's channel report.
@@ -53,4 +60,17 @@ test('only a channel that reached its reconnection limit renames a failure; that
     channelLossReason(unrecoverable),
     'SANDBOX_CHANNEL_UNRECOVERABLE: the tool channel could not be re-established in 5 attempts with the environment alive; Control ended the boot',
   );
+});
+
+test('only a sandbox that declares channel recovery is asked for a report', () => {
+  assert.equal(asksChannelReport({ channelRecovery: true }), true);
+  for (const capabilities of [{ channelRecovery: false }, {}, undefined]) assert.equal(asksChannelReport(capabilities), false, JSON.stringify(capabilities));
+});
+
+test('an unrecoverable channel is a recorded loss only without a persistent disk: with one, the workspace survives the boot', () => {
+  const unrecoverable = { at: '2026-11-21T10:01:00.000Z', attempts: 5 };
+  assert.equal(channelLossRecorded({ persistentDisk: false }, unrecoverable), true);
+  assert.equal(channelLossRecorded({ persistentDisk: true }, unrecoverable), false);
+  assert.equal(channelLossRecorded(undefined, unrecoverable), false);
+  assert.equal(channelLossRecorded({ persistentDisk: false }, null), false);
 });

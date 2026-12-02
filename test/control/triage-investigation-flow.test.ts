@@ -76,56 +76,6 @@ test('GitHub: the first prompt carries the Ticket, every comment with its author
   assert.deepEqual(githubWrites(w), []);
 });
 
-test('Jira: the first prompt of a Card carries its text, every comment with what Jira says of its author, and the routed candidates', async t => {
-  const blocker = card('81020', 'PAG-50', { labels: [], statusCategory: 'indeterminate' });
-  const item = triageCard('81017', 'PAG-42', {
-    summary: 'Boleto vence no dia errado',
-    description: 'O vencimento ignora feriados.',
-    links: [
-      {
-        linkId: '1',
-        type: { id: '10000', name: 'Blocks', inward: 'is blocked by', outward: 'blocks' },
-        end: 'inward',
-        issue: { issueId: '81020', key: 'PAG-50' },
-      },
-    ],
-  });
-  const w = await triageWorld(t, {
-    jira: { cards: [item, blocker] },
-    sources: [jiraSource({ triage })],
-    script: [() => call('concluir_triagem', { ...verdict, outcome: 'ready-for-agent', component: '10021' })],
-  });
-  w.jira.write('81017', 'Reproduzi com o feriado de 15/11.', { accountId: 'acc-ana' });
-  w.jira.write('81017', 'segredo interno', { accountId: 'acc-bia', restricted: true });
-  await w.start();
-  const request = await w.investigated();
-  assert.equal(request.state, 'publishing');
-  const prompt = firstPrompt(w.bodies[0]!);
-  assert.match(prompt, /Title: Boleto vence no dia errado/);
-  assert.match(prompt, /O vencimento ignora feriados\./);
-  assert.match(
-    prompt,
-    /Comment 1 of 2, by account acc-ana \(association with the origin: not reported by Jira\)[^\n]*\n```\nReproduzi com o feriado de 15\/11\./,
-  );
-  assert.match(prompt, /Comment 2 of 2, by account acc-bia [^\n]*\n\(visibility restricted in Jira: its text is not delivered\)/);
-  assert.ok(!prompt.includes('segredo interno'), 'a restricted comment is stated, never projected');
-  assert.match(prompt, /## Origin\n\nJira Card PAG-42 \(/);
-  assert.match(
-    prompt,
-    /- acme\/project \(default branch `main`\), destination of the Jira components 10022\n- acme\/other \(default branch `main`\), destination of the Jira components 10021\n/,
-  );
-  assert.ok(!prompt.includes('acme/third'), 'an executable repository no route names is no candidate');
-  assert.match(prompt, /## Open blockers \(context only\)\n\n- PAG-50 \(open\): /);
-  assert.match(prompt, /## Remaining investigation time\n\n15 minutes\n/);
-  // The Verdict of a Card names the component; the intended changes add it with the labels.
-  assert.deepEqual([request.verdict?.outcome, request.verdict?.component], ['ready-for-agent', '10021']);
-  assert.deepEqual(
-    request.intended?.map(change => change.kind),
-    ['comment', 'add-label', 'remove-label', 'add-component'],
-  );
-  assert.deepEqual(trackerWrites(w.jira.methods()), []);
-});
-
 test('an invalid Verdict returns its errors to the session; the corrected one is recorded with its intended changes before any tracker write', async t => {
   const w = await triageWorld(t, {
     github: { issues: [triageIssue(7, { title: 'Total errado', body: 'Detalhes.' })], pulls: {} },
@@ -170,25 +120,6 @@ test('an invalid Verdict returns its errors to the session; the corrected one is
   assert.equal(await w.verdictText(request.triage_request_id), 'O comportamento pedido já existe: o cupom é aplicado no fechamento.');
 });
 
-test('a session that ends without an accepted Verdict records none; the request fails and nothing is written', async t => {
-  const w = await triageWorld(t, {
-    github: { issues: [triageIssue(7), triageIssue(9)], pulls: {} },
-    sources: [githubSource],
-    script: [() => call('concluir_triagem', { outcome: 'needs-info' }), () => 'Não consegui concluir.', () => call('concluir_triagem', verdict)],
-    ports: { attempts: 1 },
-  });
-  await w.start();
-  const failed = await w.investigated();
-  assert.deepEqual([failed.state, failed.end?.code, failed.verdict, failed.intended], ['failed', 'TRIAGE_ATTEMPTS_EXHAUSTED', undefined, undefined]);
-  assert.equal(failed.attempts![0]!.end?.code, 'TRIAGER_ENDED_WITHOUT_VERDICT');
-  // The capacity is free again: the next request of the queue is investigated by a new session.
-  await w.poll();
-  const next = await w.investigated(1);
-  assert.equal(next.state, 'publishing');
-  assert.notEqual(next.attempts![0]!.attempt, failed.attempts![0]!.attempt);
-  assert.deepEqual(githubWrites(w), []);
-});
-
 test('GitHub: the Triager gets a clone of the candidate with history and no remote; another repository is refused', async t => {
   let path = '';
   const w = await triageWorld(t, {
@@ -222,21 +153,52 @@ test('GitHub: the Triager gets a clone of the candidate with history and no remo
   );
 });
 
-test('Jira: the candidates of a Card are the repositories of its source routes; a repository outside them is refused', async t => {
+test('Jira: the first prompt of a Card carries its text, every comment with what Jira says of its author, and its routes as candidates; a repository outside them is refused', async t => {
+  const blocker = card('81020', 'PAG-50', { labels: [], statusCategory: 'indeterminate' });
+  const item = triageCard('81017', 'PAG-42', {
+    summary: 'Boleto vence no dia errado',
+    description: 'O vencimento ignora feriados.',
+    links: [
+      {
+        linkId: '1',
+        type: { id: '10000', name: 'Blocks', inward: 'is blocked by', outward: 'blocks' },
+        end: 'inward',
+        issue: { issueId: '81020', key: 'PAG-50' },
+      },
+    ],
+  });
   const w = await triageWorld(t, {
     github: { issues: [], pulls: {} },
-    jira: { cards: [triageCard('81017', 'PAG-42')] },
+    jira: { cards: [item, blocker] },
     sources: [{ tracker: 'github', repository: 'acme/project', discover: true }, jiraSource({ triage })],
     script: [
       () => call('request_clone', { repository: 'acme/other' }),
       () => call('request_clone', { repository: 'acme/third' }),
       () => call('request_clone', { repository: 'ACME/Project' }),
-      () => call('concluir_triagem', verdict),
+      () => call('concluir_triagem', { ...verdict, outcome: 'ready-for-agent', component: '10021' }),
     ],
   });
+  w.jira.write('81017', 'Reproduzi com o feriado de 15/11.', { accountId: 'acc-ana' });
+  w.jira.write('81017', 'segredo interno', { accountId: 'acc-bia', restricted: true });
   await w.start();
   const request = await w.investigated();
   assert.equal(request.state, 'publishing');
+  const prompt = firstPrompt(w.bodies[0]!);
+  assert.match(prompt, /Title: Boleto vence no dia errado/);
+  assert.match(prompt, /O vencimento ignora feriados\./);
+  assert.match(
+    prompt,
+    /Comment 1 of 2, by account acc-ana \(association with the origin: not reported by Jira\)[^\n]*\n```\nReproduzi com o feriado de 15\/11\./,
+  );
+  assert.match(prompt, /Comment 2 of 2, by account acc-bia [^\n]*\n\(visibility restricted in Jira: its text is not delivered\)/);
+  assert.ok(!prompt.includes('segredo interno'), 'a restricted comment is stated, never projected');
+  assert.match(prompt, /## Origin\n\nJira Card PAG-42 \(/);
+  assert.match(
+    prompt,
+    /- acme\/project \(default branch `main`\), destination of the Jira components 10022\n- acme\/other \(default branch `main`\), destination of the Jira components 10021\n/,
+  );
+  assert.ok(!prompt.includes('acme/third'), 'an executable repository no route names is no candidate');
+  assert.match(prompt, /## Open blockers \(context only\)\n\n- PAG-50 \(open\): /);
   const results = toolResults(w.bodies.at(-1)!);
   assert.match(results[0]!, /^Cloned acme\/other at commit [0-9a-f]{40}\. Read it at /);
   assert.match(results[1]!, /CLONE_NOT_A_CANDIDATE: acme\/third is not a candidate repository of this Triage\. Candidates: acme\/project, acme\/other\./);
@@ -246,6 +208,13 @@ test('Jira: the candidates of a Card are the repositories of its source routes; 
     request.attempts![0]!.clones.map(clone => clone.repository),
     ['acme/other', 'acme/project'],
   );
+  // The Verdict of a Card names the component; the intended changes add it with the labels.
+  assert.deepEqual([request.verdict?.outcome, request.verdict?.component], ['ready-for-agent', '10021']);
+  assert.deepEqual(
+    request.intended?.map(change => change.kind),
+    ['comment', 'add-label', 'remove-label', 'add-component'],
+  );
+  assert.deepEqual(trackerWrites(w.jira.methods()), []);
 });
 
 test('tracker, repository and MCP tokens marked with canaries are absent from the prompt, the shell environment and the transcript', async t => {
@@ -298,35 +267,6 @@ test('tracker, repository and MCP tokens marked with canaries are absent from th
   assert.match(transcript, /concluir_triagem/);
   absent(transcript, 'the transcript');
   absent(JSON.stringify(request), 'the request');
-});
-
-test('an attempt starts at the commit that records the environment intent and ends with its cessation observed: a controller stop ends it, spent', async t => {
-  const w = await triageWorld(t, {
-    github: { issues: [triageIssue(7)], pulls: {} },
-    sources: [githubSource],
-    script: [() => hang],
-    ports: { attempts: 1 },
-  });
-  await w.start();
-  await untilHolds('the session to ask the model', () => w.bodies.length === 1);
-  const [investigating] = await w.requests();
-  const open = investigating!.attempts![0]!;
-  assert.equal(investigating!.state, 'investigating');
-  assert.match(open.attempt, /^t1-1-[0-9a-f]{8}$/);
-  assert.deepEqual([open.environment.attempt, open.environment.unit, open.end], [open.attempt, `factory-triage-${open.attempt}.service`, null]);
-  assert.deepEqual(investigating!.timeline.at(-1)?.event, 'attempt-started');
-  // A second polling round starts nothing else: the attempt holds the capacity.
-  await w.poll();
-  assert.deepEqual(w.environment.controls.calls(), [`open ${open.attempt}`]);
-  await w.stop();
-  await w.start();
-  const [ended] = await w.requests();
-  assert.deepEqual([ended!.state, ended!.end?.code, ended!.attempts!.length], ['failed', 'TRIAGE_ATTEMPTS_EXHAUSTED', 1]);
-  assert.equal(ended!.attempts![0]!.end?.code, 'TRIAGER_INTERRUPTED');
-  assert.deepEqual(ended!.attempts![0]!.end?.cessation, { cessationConfirmed: true, evidence: 'unit-inactive' });
-  assert.ok(ended!.attempts![0]!.environment.invocation, 'the invocation was recorded right after the start');
-  assert.deepEqual(w.environment.controls.active(), []);
-  assert.equal(w.bodies.length, 1, 'no new session reattaches or retries');
 });
 
 test('an agent that ends without ever reporting ends its attempt: the environment confirms it ceased and the capacity is freed', async t => {

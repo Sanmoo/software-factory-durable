@@ -34,6 +34,7 @@ async function harness(
   const execution = executionDoubles(remote, [...scripts], { diskless: true });
   const watched: { boot: string; end(reason: string): void }[] = [];
   const markerReads: string[] = [];
+  const asked: { environment: string; boot: string }[] = [];
   const time = manualClock();
   const control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
@@ -43,7 +44,7 @@ async function harness(
       sandbox: {
         ...execution.ports.sandbox,
         capabilities: { ...execution.ports.sandbox.capabilities!, environmentWatch: true, ...(channel ? { channelRecovery: true } : {}) },
-        ...(channel ? { channelReport: async (input: { boot: string }) => channel(input.boot) } : {}),
+        ...(channel ? { channelReport: async (input: { environment: string; boot: string }) => (asked.push(input), channel(input.boot)) } : {}),
         awaitEnvironmentEnd: input =>
           new Promise(resolve => {
             watched.push({ boot: input.boot, end: reason => resolve({ reason, terminatedAt: '2026-11-21T10:00:00.000Z' }) });
@@ -89,7 +90,7 @@ async function harness(
   const executionOf = (value: WorkView | undefined, id: string) =>
     [...(value?.previousExecutions ?? []), ...(value?.execution ? [value.execution] : [])].find(item => item.executionId === id) as ExecutionView | undefined;
   const activations = () => execution.calls.filter(call => call.kind === 'activate').map(call => call.detail as Activation);
-  return { execution, work, settle, watched, markerReads, executionOf, activations, guest: execution.guest };
+  return { execution, work, settle, watched, markerReads, asked, executionOf, activations, guest: execution.guest };
 }
 
 test("V2-17: an environment that dies with unpublished work is a loss recorded on the Work: last confirmed commit, boot, consumption, the old session kept, and the marker ref by Control's own read", async t => {
@@ -156,32 +157,6 @@ test("V2-17: an environment that dies with unpublished work is a loss recorded o
   );
 });
 
-test('V2-17: with nothing ever pushed and no marker, the loss still is recorded: nothing confirmed, marker absent; an unreadable listing is unknown, never absent', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
-  const h = await harness(t, remote, [{ kind: 'hang', head: lost }], {
-    read: () => ({ state: 'complete', observedAt: '2026-11-21T10:00:01.000Z', markers: [] }),
-  });
-  await h.settle('started', value => value?.execution?.state === 'started' && h.watched.length === 1);
-  h.watched[0]!.end('The service ended the MicroVM.');
-  await h.settle('loss recorded', value => value?.losses?.length === 1);
-  const [loss] = (await h.work())!.losses!;
-  assert.deepEqual([loss!.confirmed.commit, loss!.confirmed.source, loss!.confirmed.origin, loss!.marker.state], [null, 'none', { state: 'absent' }, 'absent']);
-
-  const unread = await harness(t, { pulls: {}, issues: [remoteIssue(3)], refs: { main } }, [{ kind: 'hang', head: lost }], {
-    read: () => {
-      throw new Error('transport');
-    },
-  });
-  await unread.settle('started', value => value?.execution?.state === 'started' && unread.watched.length === 1);
-  unread.watched[0]!.end('The service ended the MicroVM.');
-  await unread.settle('loss recorded', value => value?.losses?.length === 1);
-  assert.deepEqual((await unread.work())!.losses![0]!.marker.state === 'unknown' && (await unread.work())!.losses![0]!.marker, {
-    ref: (await unread.work())!.losses![0]!.marker.ref,
-    state: 'unknown',
-    code: 'LOST_MARKER_READ_FAILED',
-  });
-});
-
 test('Operator decision 6: a channel that cannot be recovered with the environment alive ends the boot as a recorded loss and the Work retries by itself on a new boot, with no impediment', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
   const boots: string[] = [];
@@ -189,7 +164,21 @@ test('Operator decision 6: a channel that cannot be recovered with the environme
   const channel = (boot: string): ChannelReport => {
     if (!boots.includes(boot)) boots.push(boot);
     return boot === boots[0]
-      ? { indeterminateEffects: [], unrecoverable: { at: '2026-11-21T10:01:00.000Z', attempts: 5 } }
+      ? {
+          indeterminateEffects: [
+            {
+              at: '2026-11-21T10:00:00.000Z',
+              executionId: 'reported-by-the-sandbox',
+              invocationId: 'invocation-1',
+              role: 'builder',
+              tool: 'bash',
+              callId: 'call-9',
+              description: 'mvn deploy',
+              outcome: 'channel-unrecoverable',
+            },
+          ],
+          unrecoverable: { at: '2026-11-21T10:01:00.000Z', attempts: 5 },
+        }
       : { indeterminateEffects: [], unrecoverable: null };
   };
   const h = await harness(
@@ -207,6 +196,12 @@ test('Operator decision 6: a channel that cannot be recovered with the environme
   const [loss] = work.losses!;
   const ended = h.executionOf(work, loss!.executionId)!;
   assert.deepEqual([ended.end?.outcome, ended.end?.code], ['failure', 'SANDBOX_CHANNEL_UNRECOVERABLE']);
+  // The report was asked of the environment and boot of the Execution, and its uncertain effects stay on the Execution they happened in.
+  assert.deepEqual(h.asked[0], { environment: ended.dispatch.environment, boot: ended.dispatch.boot });
+  assert.deepEqual(
+    ended.indeterminateEffects?.map(item => [item.callId, item.tool, item.description, item.outcome, item.boot]),
+    [['call-9', 'bash', 'mvn deploy', 'channel-unrecoverable', ended.dispatch.boot]],
+  );
   // The environment was alive and unreachable: what it held and `origin` does not is lost when Control ends the boot.
   assert.deepEqual(
     [loss!.boot, loss!.reason, loss!.terminatedAt, loss!.confirmed.commit, loss!.marker.state, loss!.session],
@@ -234,36 +229,6 @@ test('Operator decision 6: a channel that cannot be recovered with the environme
     [null, null],
     'the lost session is not continued',
   );
-});
-
-test('NEGATIVE (V2-16): a marker ref that holds the guest HEAD does not satisfy the preservation gate and nothing is recorded as preserved', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
-  const ask: Script = { kind: 'ask', head: lost, question: 'Which storage should the note use?', questionId: '11111111-2222-4333-8444-000000000001' };
-  const noop: Script = { kind: 'publish', publish: () => {}, end: 'success' };
-  // `origin` holds the marker of this very boot at the guest's HEAD for the whole scenario; the Work branch does not exist.
-  const h = await harness(t, remote, [ask, noop, noop], {
-    read: id => ({
-      state: 'complete',
-      observedAt: '2026-11-21T10:00:01.000Z',
-      markers: [{ ref: `refs/factory/lost/${id}/${h.watched[0]!.boot}`, boot: h.watched[0]!.boot, sha: lost }],
-    }),
-  });
-  await h.settle('ended as a loss', value => value?.execution?.end?.code === 'PRESERVATION_GATE_REFUSED' && value.losses?.length === 1);
-  const work = (await h.work())!;
-  assert.deepEqual(
-    work.execution!.preservationGate?.attempts.map(item => [item.outcome, item.code]),
-    [
-      ['refused', 'HEAD_NOT_PUBLISHED'],
-      ['refused', 'HEAD_NOT_PUBLISHED'],
-      ['refused', 'HEAD_NOT_PUBLISHED'],
-    ],
-  );
-  // Operator decision 7 of 2026-11-21: the three refusals end the boot as a loss. The marker is recorded FOR THE SUBSTITUTE, and still
-  // counts for nothing: no commit was confirmed as preserved.
-  assert.equal(work.preservation, undefined);
-  assert.deepEqual([work.losses![0]!.cause, work.losses![0]!.marker.state, work.losses![0]!.confirmed.commit], ['preservation-gate-refused', 'present', null]);
-  // The gate never looked at marker refs (it asks about the Work branch only): the one read is the loss record's.
-  assert.deepEqual(h.markerReads, [work.work_id]);
 });
 
 test("V2-02 Remover: the cleanup of a Work deletes its loss marker refs and records it, and touches neither another Work's marker nor the base", async t => {

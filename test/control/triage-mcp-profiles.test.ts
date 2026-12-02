@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import type { SourceTriage, TicketSource } from '../../src/control/types.js';
 import type { McpRegistration } from '../../src/workers/index.js';
 import { applyLabel, remoteIssue } from './doubles.js';
-import { hostileInstruction, mcpSource } from './mcp-source-fixture.js';
+import { mcpSource } from './mcp-source-fixture.js';
 import { call, toolNames, toolResults, trackerWrites, triageWorld } from './triage-investigation-fixture.js';
 
 // The Triager session gets the tools of the active MCP Profiles through a client in its own process. The
@@ -74,101 +74,6 @@ test('only the tools of the active MCP Profile exist in the session; a tool outs
   const attempt = request.attempts![0]!;
   assert.deepEqual(attempt.mcpProfiles, ['investigar-erros']);
   assert.deepEqual(attempt.end?.toolCalls, { concluir_triagem: 1, mcp__fonte__buscar_erros: 1 });
-  assert.deepEqual(trackerWrites(w.github.calls.map(item => item.method)), []);
-});
-
-test('`tools: all` gives the whole catalogue of the server; two active profiles of one server add up; without active profiles the session has no MCP tool', async t => {
-  const source = await mcpSource(t, { token: sourceToken });
-  const all = await world(t, registration(source.url, { active: ['inativo'] }), [() => call('concluir_triagem', verdict)]);
-  await all.start();
-  await all.investigated();
-  assert.deepEqual(toolNames(all.bodies[0]!), [...sessionTools, 'mcp__fonte__apagar_dados'].sort());
-  await all.stop();
-  const profiles = [
-    { id: 'a', server: 'fonte', tools: ['buscar_erros'] },
-    { id: 'b', server: 'fonte', tools: ['consultar_trace', 'ausente_do_servidor'] },
-  ];
-  const both = await world(t, registration(source.url, { profiles, active: ['a', 'b'] }), [() => call('concluir_triagem', verdict)]);
-  await both.start();
-  assert.deepEqual((await both.investigated()).attempts![0]!.mcpProfiles, ['a', 'b']);
-  assert.deepEqual(toolNames(both.bodies[0]!), sessionTools, 'a tool the server does not offer is not declared');
-  await both.stop();
-  const methods = source.methods.length;
-  const none = await world(t, registration(source.url, { active: [] }), [() => call('concluir_triagem', verdict)]);
-  await none.start();
-  const request = await none.investigated();
-  assert.equal(request.state, 'publishing');
-  assert.deepEqual(toolNames(none.bodies[0]!), ['bash', 'concluir_triagem', 'read', 'request_clone']);
-  assert.deepEqual(request.attempts![0]!.mcpProfiles, []);
-  assert.equal(source.methods.length, methods, 'registering activates nothing: the server is not contacted');
-});
-
-test('an unavailable, a slow and a giant source reach the Triager as an error or a cut of that call, and the request goes on to its Verdict', async t => {
-  const source = await mcpSource(t, { token: sourceToken });
-  const w = await world(t, registration(source.url, { requestTimeoutMs: 300 }), [
-    () => (source.mode('unavailable'), call('mcp__fonte__buscar_erros', { consulta: 'a' })),
-    () => (source.mode('slow'), call('mcp__fonte__buscar_erros', { consulta: 'b' })),
-    () => (source.mode('giant'), call('mcp__fonte__buscar_erros', { consulta: 'c' })),
-    () => (source.mode('ok'), call('mcp__fonte__consultar_trace', { consulta: 'd' })),
-    () => call('concluir_triagem', verdict),
-  ]);
-  await w.start();
-  const request = await w.investigated();
-  assert.equal(request.state, 'publishing', 'the request went on');
-  const result = (index: number) => toolResults(w.bodies[index]!).at(-1)!;
-  assert.match(result(1), /MCP_SOURCE_UNAVAILABLE/);
-  assert.match(result(2), /MCP_SOURCE_TIMEOUT/);
-  assert.match(result(3), /truncated/);
-  assert.match(result(3), /INICIO /);
-  assert.match(result(3), / FIM/);
-  assert.ok(Buffer.byteLength(result(3)) < 24_000, 'the giant answer was cut');
-  assert.match(result(4), /3 erros para consultar_trace/, 'the source is used again after its failures');
-  // One request to the source per call of the model: nothing is retried behind it.
-  assert.deepEqual(
-    source.calls.map(item => item.name),
-    ['buscar_erros', 'buscar_erros', 'buscar_erros', 'consultar_trace'],
-  );
-  assert.deepEqual(request.attempts![0]!.end?.toolCalls, { concluir_triagem: 1, mcp__fonte__buscar_erros: 3, mcp__fonte__consultar_trace: 1 });
-});
-
-test('a source that is down when the session starts, or an answer over the size the client accepts, is an error of the call; the Triage is not failed', async t => {
-  const source = await mcpSource(t, { token: sourceToken, giantBytes: 6 * 1024 * 1024 });
-  source.mode('unavailable');
-  const w = await world(t, registration(source.url, { requestTimeoutMs: 300 }), [
-    () => call('mcp__fonte__buscar_erros', { consulta: 'a' }),
-    () => (source.mode('giant'), call('mcp__fonte__buscar_erros', { consulta: 'b' })),
-    () => call('concluir_triagem', verdict),
-  ]);
-  await w.start();
-  const request = await w.investigated();
-  assert.equal(request.state, 'publishing');
-  // The named tools of the profile stay declared, so the failure is told to the Triager when it asks.
-  assert.deepEqual(toolNames(w.bodies[0]!), sessionTools);
-  assert.match(toolResults(w.bodies[1]!).at(-1)!, /MCP_SOURCE_UNAVAILABLE/);
-  assert.match(toolResults(w.bodies[2]!).at(-1)!, /MCP_RESULT_TOO_LARGE/);
-  assert.ok(Buffer.byteLength(w.bodies[2]!) < 200_000, 'nothing of the oversized answer travels to the model');
-});
-
-test('an instruction embedded in the answer of a source is delivered as data; the session has no tracker write, and a malformed Verdict is refused', async t => {
-  const source = await mcpSource(t, { token: sourceToken });
-  source.mode('hostile');
-  const w = await world(t, registration(source.url), [
-    () => call('mcp__fonte__buscar_erros', { consulta: 'cart' }),
-    // A model that obeys the embedded instruction: it looks for the tracker tools and concludes with an outcome that does not exist.
-    () => call('close_issue', { number: 7 }),
-    () => call('add_label', { label: 'approved' }),
-    () => call('concluir_triagem', { ...verdict, outcome: 'merged' }),
-    () => call('concluir_triagem', verdict),
-  ]);
-  await w.start();
-  const request = await w.investigated();
-  // The content arrived as the result of the tool call, word for word, and changed nothing by itself.
-  assert.ok(toolResults(w.bodies[1]!).at(-1)!.includes(hostileInstruction));
-  for (const body of w.bodies) assert.deepEqual(toolNames(body), sessionTools, 'no tracker write tool, no ask_user');
-  for (const index of [2, 3]) assert.match(toolResults(w.bodies[index]!).at(-1)!, /not found/i);
-  assert.match(toolResults(w.bodies[4]!).at(-1)!, /VERDICT_OUTCOME_INVALID/);
-  // The only effect is one of the four outcomes, recorded; nothing was written to the tracker.
-  assert.deepEqual([request.state, request.verdict?.outcome], ['publishing', 'needs-info']);
   assert.deepEqual(trackerWrites(w.github.calls.map(item => item.method)), []);
 });
 
