@@ -32,6 +32,8 @@ export type LifecycleOptions = {
   /** Revocation never settles (a crash test kills the process meanwhile); `onRevoke` fires first. */
   revokeHangs?: boolean;
   onRevoke?: () => void;
+  /** Calendar composed into Control; grants are issued on it, as an issuer sharing the controller's calendar. */
+  calendar?: { now(): number };
 };
 
 export const tokenOf = (sequence: number) => `ghs_syntheticLifecycle${String(sequence).padStart(4, '0')}abcdefghij`;
@@ -52,6 +54,7 @@ export function lifecycleDoubles(options: LifecycleOptions = {}) {
     capacity: 1,
     builder: { skillPack: 'factory-skills-v1', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
     ...(options.beforeExpirySeconds === undefined ? {} : { credentialRenewal: { beforeExpirySeconds: options.beforeExpirySeconds } }),
+    ...(options.calendar ? { calendar: options.calendar } : {}),
     sandbox: {
       async prepare(input) {
         record({ kind: 'prepare', detail: input });
@@ -90,7 +93,7 @@ export function lifecycleDoubles(options: LifecycleOptions = {}) {
         const outcome = await (options.issue?.(sequence) ?? 'ok');
         if (outcome === 'unknown') throw Object.assign(new Error('GITHUB_TOKEN_ISSUANCE_UNKNOWN'), { outcome: 'unknown' });
         if (outcome === 'rejected') throw Object.assign(new Error('GITHUB_RATE_LIMITED'), { outcome: 'known-rejected' });
-        const now = Date.now();
+        const now = (options.calendar ?? Date).now();
         return {
           delivery: Object.freeze({ token: tokenOf(sequence) }),
           metadata: {

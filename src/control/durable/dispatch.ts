@@ -249,6 +249,7 @@ function credentialLifecycle(deps: {
 }) {
   const { session, ports, work_id, executionId } = deps;
   const margin = Math.max(0, (ports.credentialRenewal?.beforeExpirySeconds ?? 600) * 1000);
+  const calendar = ports.calendar ?? Date;
   const known: { ref: 'initial' | number; grant: BuilderGrant; revoked: boolean }[] = [];
   const withdrawn = new AbortController();
   let current: BuilderGrant | undefined;
@@ -329,7 +330,7 @@ function credentialLifecycle(deps: {
       return false;
     }
     // A renewal that is already due again would loop: renewal stops, visibly, instead of hammering the issuer.
-    if (expiry - margin <= Date.now()) {
+    if (expiry - margin <= calendar.now()) {
       await stop('GRANT_LIFETIME_BELOW_RENEWAL_MARGIN');
       return false;
     }
@@ -376,7 +377,7 @@ function credentialLifecycle(deps: {
           await stop('GRANT_EXPIRY_INVALID');
           break;
         }
-        const wait = Math.min(maxTimer, Math.max(0, expiry - margin - Date.now()));
+        const wait = Math.min(maxTimer, Math.max(0, expiry - margin - calendar.now()));
         try {
           await delay(wait, undefined, { signal });
         } catch {
