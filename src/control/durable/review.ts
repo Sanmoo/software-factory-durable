@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { ProposalIdentity, ReviewerRole, ReviewOpinion } from '../../contracts/index.js';
 import type { HandoffEvent } from '../../workers/index.js';
-import type { ExecutionView, ReviewRoundView } from '../types.js';
+import type { ExecutionView, QuestionView, ReviewRoundView } from '../types.js';
 import { concludeRound, inheritedRounds, lastReviewed, reviewerRoles, verifyExecution, type CaptureClass, type ReviewPlan } from '../rules/review.js';
 import { notRetriedReasons, reviewProfile, type CarryPlan } from '../rules/review-recovery.js';
 import { works, type WorkRecord } from './admission.js';
@@ -326,7 +326,7 @@ export async function recordVerification(session: Session, work_id: string, exec
         .flatMap(round => [...(round.declarations?.treatments ?? []), ...(round.declarations?.gates ?? [])])
         .flatMap(item => (item.authorization?.kind === 'question' ? [item.authorization.questionId] : [])),
     );
-    const known = new Map<string, { workId: string; state: 'open' | 'answered' | 'withdrawn' }>();
+    const known = new Map<string, { workId: string; state: QuestionView['state'] }>();
     for (const id of [...referenced].slice(0, 64)) {
       const question = (await tx.doc(questions, id, null)).question;
       if (question) known.set(id, { workId: question.workId, state: question.state });

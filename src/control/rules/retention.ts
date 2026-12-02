@@ -70,8 +70,8 @@ export function retentionProtections(work: Work, facts: Facts): string[] {
   }
   for (const question of facts.questions) {
     if (awaitsAnswer(question, work)) reasons.push(`QUESTION_OPEN:${question.questionId}`);
-    else if (['intended', 'attempting', 'ambiguous'].includes(question.publication.state))
-      reasons.push(`EFFECT_UNSETTLED:question-publication:${question.questionId}`);
+    // `intended` was never sent (a POST begins only on an open Work): only a possibly sent POST is an effect to settle.
+    else if (['attempting', 'ambiguous'].includes(question.publication.state)) reasons.push(`EFFECT_UNSETTLED:question-publication:${question.questionId}`);
   }
   const readinessEffect = work.readiness?.effect;
   if (readinessEffect && (readinessEffect.state === 'intended' || readinessEffect.state === 'attempted'))
