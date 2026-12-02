@@ -808,8 +808,8 @@ const active = (execution: ExecutionView | null) =>
  * bound to the head they carried. A later verified basis (another head) is not attempted.
  */
 export const publicationAttempted = (work: Pick<WorkFacts, 'publication'>) => {
-  const head = work.publication?.verified?.head;
-  return head !== undefined && work.publication !== null && work.publication !== undefined && attemptsOf(work.publication, head).length > 0;
+  const publication = work.publication;
+  return publication?.verified ? attemptsOf(publication, publication.verified.head).length > 0 : false;
 };
 /**
  * Attempts of `head` that count: all of them, or — while an operator authorization of ONE concrete divergence is in force (ticket 21) —
