@@ -25,7 +25,6 @@ import {
   parseReleaseManifest,
   productionModelChecks,
   productionProfile,
-  releaseConfigurationSupport,
   releaseIdSchema,
   releaseLauncher,
   releaseManifestName,
@@ -33,6 +32,16 @@ import {
   verifyReleaseTree,
   type ReleaseManifest,
 } from '../release.js';
+import {
+  check,
+  environmentsCheck,
+  migrationRequestDecision,
+  releaseConfigurationSupport,
+  rollbackConfigurationRefusal,
+  rollbackPrechecks,
+  rollbackStorageRefusal,
+  stopEvidence,
+} from './upgrade-rules.js';
 
 /**
  * Ticket 33 (spec §11.4): explicit release upgrade of one installation, run by the NEW release (which alone knows the formats it supports)
@@ -196,13 +205,6 @@ async function selectedRelease(
   return matches.length === 1 ? matches[0]! : { id: null, launcherSha256 };
 }
 
-const check = (id: string, ok: boolean, message: string, nextStep: string, unverified = false): Diagnostic => ({
-  id,
-  status: ok ? (unverified ? 'unverified' : 'ok') : 'blocked',
-  message,
-  nextStep,
-});
-
 function summary(inspection: StorageInspection): StorageSummary {
   if (inspection.kind === 'absent')
     return {
@@ -233,42 +235,22 @@ function summary(inspection: StorageInspection): StorageSummary {
   };
 }
 
-/**
- * Environments: disks/bases are never migrated; a disk prepared with other guest assets or another profile cannot be booted by the target.
- * #62: a target without guest assets boots no persistent environment, so every one that exists is incompatible with it.
- */
 /** The guest asset pin of a verified release of this root, as an upgrade target field (#62: none when it distributes no guest assets). */
 function releaseAssetsPin(root: string, manifest: ReleaseManifest): Pick<UpgradeTarget, 'guestAssets'> {
   const declared = manifest.guestAssets;
   return declared ? { guestAssets: { directory: join(root, declared.path), manifestSha256: declared.manifestSha256 } } : {};
 }
 
-async function environmentCompatible(
-  item: Awaited<ReturnType<typeof environmentDependencies>>[number],
-  targetAssets: UpgradeTarget['guestAssets'],
-  targetPin: string | null,
-) {
-  if (!targetAssets || !item.guestAssets) return false;
-  const pinned = await realpath(item.guestAssets.directory).catch(() => item.guestAssets!.directory);
-  return pinned === targetPin && item.guestAssets.manifestSha256 === targetAssets.manifestSha256 && item.profile === productionProfile.sandboxProfile;
-}
-
-async function environmentsCheck(root: string, targetAssets: UpgradeTarget['guestAssets']): Promise<Diagnostic> {
-  const environments = await environmentDependencies(root);
-  const targetPin = targetAssets ? await realpath(targetAssets.directory).catch(() => targetAssets.directory) : null;
-  const incompatible = [];
-  for (const item of environments) if (!(await environmentCompatible(item, targetAssets, targetPin))) incompatible.push(item.environment);
-  const unchanged = targetAssets
-    ? `${environments.length} persistent environment(s) depend on guest assets ${targetAssets.manifestSha256}, which the target uses unchanged.`
-    : 'The target distributes no guest assets and no persistent environment depends on them.';
-  return check(
-    'upgrade:environments',
-    incompatible.length === 0,
-    incompatible.length === 0
-      ? unchanged
-      : `Environment(s) ${incompatible.join(', ')} depend on other guest assets/profile or are unreadable; disks are never migrated.`,
-    'Keep the previous release, or finish and explicitly clean up the dependent Works first; assets are never removed while disks depend on them.',
-  );
+/** The persistent environments of the root against the target's guest assets, compared by real path. */
+async function environmentsCompatibility(root: string, targetAssets: UpgradeTarget['guestAssets']): Promise<Diagnostic> {
+  const resolved = async (pin: { directory: string; manifestSha256: string }) => ({
+    directory: await realpath(pin.directory).catch(() => pin.directory),
+    manifestSha256: pin.manifestSha256,
+  });
+  const environments = [];
+  for (const item of await environmentDependencies(root))
+    environments.push({ ...item, guestAssets: item.guestAssets ? await resolved(item.guestAssets) : null });
+  return environmentsCheck(environments, targetAssets ? await resolved(targetAssets) : undefined, productionProfile.sandboxProfile);
 }
 
 /**
@@ -401,31 +383,10 @@ async function compatibility(context: UpgradeContext, phase: 'before-migration' 
         'With the current release: `factory pause`, then stop the controller (Ctrl+C or service stop) and confirm the clean exit; then check again.',
       ),
     );
-    const lifecycle = inspection.installation?.lifecycle as
-      { current: { runId: string } | null; last: { end: string; runId: string; reconciliationPending?: boolean } | null } | null | undefined;
-    const settled = inspection.activity.unsettled.length === 0 && inspection.activity.heldSlots === 0;
-    // Clean-stop evidence: the recorded clean end of the last run, or (no end recorded: format 1, or no run since a migration) durably
-    // settled activity. A run that never recorded its end (crash/forced stop) or an unsettled activity blocks until a reconciling boot settles it.
-    const stop = lifecycle?.current
-      ? { ok: false, message: `Controller run ${lifecycle.current.runId} never recorded its end (crash or forced stop).` }
-      : lifecycle?.last?.end === 'clean' && !lifecycle.last.reconciliationPending && settled
-        ? { ok: true, message: 'The last controller run recorded a clean stop (confirmed cessation and persistence).' }
-        : lifecycle?.last && lifecycle.last.end !== 'clean'
-          ? { ok: false, message: `The last run ended ${lifecycle.last.end}, not clean: a reconciling boot (ticket 26) must settle it.` }
-          : lifecycle?.last?.reconciliationPending
-            ? {
-                ok: false,
-                message: `An earlier interruption was never settled: run ${lifecycle.last.runId} stopped cleanly but did not perform the boot reconciliation (ticket 26).`,
-              }
-            : settled
-              ? {
-                  ok: true,
-                  message: 'No run end is recorded (format 1, or no run since a migration); the durable state proves no unsettled Execution and no held Slot.',
-                }
-              : {
-                  ok: false,
-                  message: `No clean stop is recorded and ${inspection.activity.unsettled.length} Execution(s) are unsettled / ${inspection.activity.heldSlots} Slot(s) held.`,
-                };
+    const stop = stopEvidence(
+      inspection.installation?.lifecycle as Parameters<typeof stopEvidence>[0],
+      inspection.activity,
+    );
     checks.push(
       check(
         'upgrade:stop',
@@ -467,7 +428,7 @@ async function compatibility(context: UpgradeContext, phase: 'before-migration' 
     ),
   );
   // Environments: disks/bases are never migrated; a disk prepared with other guest assets or another profile cannot be booted by the target.
-  checks.push(await environmentsCheck(root, target.guestAssets));
+  checks.push(await environmentsCompatibility(root, target.guestAssets));
   return { checks, inspection, storage: storageSummary, required, previous, support };
 }
 
@@ -565,11 +526,7 @@ async function finish(context: UpgradeContext, journal: UpgradeJournal, command:
   });
 }
 
-/**
- * Jira ticket 02 (spec §6.5): config.yaml is pre-checked against the previous release by its ACTUAL schema version (never this release's
- * newest): the previous manifest must declare that version, and this release validates it with the same rules (a version names one schema).
- * An invalid config.yaml is left to the normal pre-checks (`upgrade:configuration`); a YAML version is not a storage format.
- */
+/** The rollback verdict on config.yaml, read as the previous release would read it (an invalid config.yaml is left to the pre-checks). */
 async function rollbackConfiguration(
   root: string,
   previous: ReleaseManifest,
@@ -578,59 +535,14 @@ async function rollbackConfiguration(
   forward: string,
 ) {
   const declared = releaseConfigurationSupport(previous);
-  if (declared === null) {
-    return {
-      code: 'ROLLBACK_CONFIGURATION_UNVERIFIABLE',
-      message: `Release ${journal.from.release} declares no readable configuration schema: config.yaml cannot be verified for it.`,
-      nextStep: `${forward} The rollback changed nothing.`,
-    };
-  }
+  if (declared === null) return rollbackConfigurationRefusal(null, null, journal, forward);
   const configuration = await readConfiguration(root, guestAssets);
-  if (!configuration.configuration.valid) return null;
-  const actual = configuration.configuration.effective.schemaVersion;
-  if (declared.includes(actual)) return null;
-  return {
-    code: 'ROLLBACK_CONFIGURATION_INCOMPATIBLE',
-    message: `config.yaml is schema version ${actual}; release ${journal.from.release} validates only ${declared.join(', ')}.`,
-    nextStep: `${forward} The rollback changed nothing and never rewrites config.yaml.`,
-  };
-}
-
-type RollbackRefusal = { code: string; message: string; nextStep: string };
-
-/** A rollback needs a storage in the one format the previous release operates (an unknown format proves nothing). */
-function rollbackStorageRefusal(format: number | null, journal: UpgradeJournal, forward: string): RollbackRefusal | null {
-  if (format === null)
-    return {
-      code: 'ROLLBACK_FORMAT_UNKNOWN',
-      message: 'No storage format is established: nothing proves the previous release operates it.',
-      nextStep: `Keep ${journal.to.release} (\`upgrade resume\` if incomplete). A rollback needs a storage in a format the previous release operates.`,
-    };
-  if (format !== journal.from.storageFormat)
-    return {
-      code: 'ROLLBACK_FORMAT_UNSUPPORTED',
-      message: `Release ${journal.from.release} operates storage format ${journal.from.storageFormat} only; this storage is format ${format}.`,
-      nextStep: forward,
-    };
-  return null;
-}
-
-/** Both rollback verdicts, data and configuration, reported whatever the outcome. */
-function rollbackPrechecks(dataRefusal: RollbackRefusal | null, configurationRefusal: RollbackRefusal | null, format: number | null, journal: UpgradeJournal) {
-  return [
-    check(
-      'rollback:storage',
-      dataRefusal === null,
-      dataRefusal?.message ?? `Storage format ${format} is operated by release ${journal.from.release}.`,
-      dataRefusal?.nextStep ?? 'Nothing to do.',
-    ),
-    check(
-      'rollback:configuration',
-      configurationRefusal === null,
-      configurationRefusal?.message ?? `config.yaml declares a schema version release ${journal.from.release} validates.`,
-      configurationRefusal?.nextStep ?? 'Nothing to do.',
-    ),
-  ];
+  return rollbackConfigurationRefusal(
+    declared,
+    configuration.configuration.valid ? configuration.configuration.effective.schemaVersion : null,
+    journal,
+    forward,
+  );
 }
 
 /** The upgrade commands. The caller holds the canonical-storage flock (no controller runs) for the whole call. */
@@ -761,26 +673,8 @@ export async function upgrade(context: UpgradeContext, command: UpgradeCommand, 
         'Nothing was changed. Resolve every blocked check (see nextStep of each); incompatible state is never deleted, resubmitted or migrated implicitly.',
     });
   }
-  if (options.migrate !== undefined && options.migrate !== verified.required) {
-    return report(command, 'UPGRADE_MIGRATION_NOT_APPLICABLE', context, {
-      ...fields,
-      nextStep: verified.required ? `Request exactly --migrate ${verified.required}.` : 'No migration is needed; apply without --migrate.',
-    });
-  }
-  if (command === 'check') {
-    return report(command, verified.required ? 'UPGRADE_MIGRATION_REQUIRED' : 'UPGRADE_COMPATIBLE', context, {
-      ...fields,
-      nextStep: verified.required
-        ? `Apply with the explicit request: upgrade apply --migrate ${verified.required} (the previous release cannot operate the migrated storage).`
-        : 'upgrade apply',
-    });
-  }
-  if (verified.required && options.migrate !== verified.required) {
-    return report(command, 'UPGRADE_MIGRATION_NOT_REQUESTED', context, {
-      ...fields,
-      nextStep: `Nothing was changed. Request the migration explicitly: upgrade apply --migrate ${verified.required}.`,
-    });
-  }
+  const decision = migrationRequestDecision(command === 'check' ? 'check' : 'apply', verified.required, options.migrate);
+  if (decision) return report(command, decision.code, context, { ...fields, nextStep: decision.nextStep });
   const previous = verified.previous as Extract<Awaited<ReturnType<typeof selectedRelease>>, { manifest: ReleaseManifest }>;
   const previousSupport = releaseStorageSupport(previous.manifest);
   const format = verified.inspection.kind === 'storage' ? (verified.inspection.format ?? verified.support.format) : verified.support.format;
