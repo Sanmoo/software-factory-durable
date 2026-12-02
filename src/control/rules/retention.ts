@@ -11,6 +11,7 @@ import type {
 } from '../types.js';
 import { occupying } from './cycles.js';
 import { concluded, retryable } from './delivery.js';
+import { awaitsAnswer } from './questions.js';
 
 // Ticket 30 pure rules (spec §12.1/§12.3/§12.4): which details (logs, sessions) of a Work are retained, protected or eligible, and the
 // explicit cleanup plan of losses. No I/O, storage or clock: callers pass the facts and the instant (milliseconds).
@@ -68,7 +69,7 @@ export function retentionProtections(work: Work, facts: Facts): string[] {
     else if (execution.dispatch.boot !== null && execution.end?.cessation !== 'confirmed') reasons.push(`CESSATION_UNCONFIRMED:${execution.executionId}`);
   }
   for (const question of facts.questions) {
-    if (question.state === 'open') reasons.push(`QUESTION_OPEN:${question.questionId}`);
+    if (awaitsAnswer(question, work)) reasons.push(`QUESTION_OPEN:${question.questionId}`);
     else if (['intended', 'attempting', 'ambiguous'].includes(question.publication.state))
       reasons.push(`EFFECT_UNSETTLED:question-publication:${question.questionId}`);
   }

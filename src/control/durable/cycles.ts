@@ -161,10 +161,25 @@ export async function cancelIn(
       detail: `${input.request_id}:answer of Question ${by.questionId}`.slice(0, 512),
     });
   else history(work!, 'cancel-requested', by.kind, `${input.request_id}${active ? `:active:${active}` : ''}`, at);
+  await withdrawQuestions(tx, work!, by, `cancelled:${input.request_id}`, at);
   decideReviewRetryLimitByCancel(work!, input.request_id, by, at);
   if (settleCancellation(work!, at)) history(work!, 'cancellation-ceased', 'controller-cycles', 'no own activity was running', at);
   rememberResult(index, work!);
   return receiptOf(input, work!.work_id, 'accepted', null);
+}
+
+/**
+ * A cancelled Work can no longer be answered: its open Questions are withdrawn in the cancellation's commit, so they stop protecting its
+ * environment, details and `forget`. A publication still under way stays an unsettled effect until it settles.
+ */
+async function withdrawQuestions(tx: Parameters<Parameters<Session['commit']>[0]>[0], work: WorkRecord, by: CancelBy, detail: string, at: string) {
+  for (const questionId of work.questions ?? []) {
+    const question = (await tx.doc(questions, questionId, null)).question;
+    if (question?.state !== 'open') continue;
+    question.state = 'withdrawn';
+    work.impediments = work.impediments.filter(item => !(item.code === 'QUESTION_PENDING' && item.questionId === questionId));
+    work.history.push({ at, event: 'question-withdrawn', origin: by.kind === 'question' ? 'controller-dispatch' : by.kind, questionId, detail });
+  }
 }
 
 /** Who the cancellation's impediment names. */

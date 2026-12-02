@@ -169,6 +169,16 @@ test('AC3: needed evidence and resources in use are protected past the deadline;
   );
 });
 
+test('a Question withdrawn by the cancellation no longer protects the cancelled Work; one still open from before the change does not either; an unsettled publication still does', () => {
+  const cancelled = { result: 'cancelled', cancellation: { state: 'ceased' }, delivery: null, cleanup: null };
+  const question = (state: string, publication: string) => ({ questionId: 'q-1', state, publication: { state: publication } }) as never;
+  assert.deepEqual(retentionProtections(work(cancelled), { running: false, questions: [question('withdrawn', 'published')] }), []);
+  assert.deepEqual(retentionProtections(work(cancelled), { running: false, questions: [question('open', 'published')] }), []);
+  assert.deepEqual(retentionProtections(work(cancelled), { running: false, questions: [question('withdrawn', 'attempting')] }), [
+    'EFFECT_UNSETTLED:question-publication:q-1',
+  ]);
+});
+
 test('AC4/AC8: expired details are explained (counts and removals), never an empty list; summary/history/reviews/decisions/evidence stay', () => {
   const text = retentionNextStep({
     class: 'delivered',
@@ -237,11 +247,11 @@ test('AC5/AC7: explicit plan — losses, warnings and refusals; a cycle that can
     plan.warnings.join('|'),
   );
   assert.ok(plan.warnings.some(item => /evidence and recorded sessions are preserved first/.test(item)));
-  // Protected (pending question), incomplete inventory, unrecorded session ownership, in-use partial capture.
+  // Protected (Question publication not settled), incomplete inventory, unrecorded session ownership, in-use partial capture.
   const asked = planExplicitCleanup(
     cancelled,
     ['logs'],
-    facts({ questions: [{ questionId: 'q', state: 'open', publication: { state: 'published' } as never }] }),
+    facts({ questions: [{ questionId: 'q', state: 'withdrawn', publication: { state: 'attempting' } as never }] }),
   );
   assert.deepEqual([asked.items.length, asked.refusals[0]?.code], [0, 'PROTECTED']);
   const incomplete = planExplicitCleanup(cancelled, ['logs'], facts({ inventory: { ...inventory(), completeness: 'incomplete' } }));

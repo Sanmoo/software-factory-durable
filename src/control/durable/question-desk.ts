@@ -84,7 +84,7 @@ export function createQuestionDesk(deps: {
       const open = work.result === 'open';
       for (const question of await readQuestions(session, work)) {
         if (deps.stopped()) return;
-        if (question.state !== 'open' || question.destination.kind !== 'issue') continue;
+        if (question.state === 'answered' || question.destination.kind !== 'issue') continue;
         // The GitHub desk publishes only on GitHub origins; another origin's Questions wait for its own publisher (never redirected).
         if (question.destination.ticket.tracker !== 'github') continue;
         if (!open && !questionNeedsDiscovery(question.publication.state)) continue;

@@ -80,7 +80,7 @@ function answerCommand(rest: string): JiraCommand {
 }
 
 /** A Question of the Work of THIS Card: its short reference and the instant after which a comment may answer it (epoch ms). */
-export type CardQuestion = { questionId: string; ref: string; state: 'open' | 'answered'; since: number };
+export type CardQuestion = { questionId: string; ref: string; state: 'open' | 'answered' | 'withdrawn'; since: number };
 export type JiraCommentDecision =
   | { kind: 'none' }
   | { kind: 'ignore'; code: 'JIRA_COMMENT_RESTRICTED' | 'JIRA_COMMENT_TIME_INVALID' | 'JIRA_COMMENT_AUTHOR_UNOBSERVED' | 'JIRA_COMMENT_ADF_INVALID' }

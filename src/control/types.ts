@@ -1224,7 +1224,8 @@ export type QuestionView = {
   recordedFrom: 'worker-notification' | 'worker-completion' | 'controller-divergence' | 'records-recovery';
   content: { question: string; context: string; sha256: string; reference: { workId: string; id: string } };
   destination: { kind: 'issue'; ticket: TicketRef };
-  state: 'open' | 'answered';
+  /** `withdrawn`: closed unanswered by the cancellation of its Work; it can no longer be answered and protects nothing. */
+  state: 'open' | 'answered' | 'withdrawn';
   /** Ticket 27: `unconfirmed` = a possibly sent POST whose complete discovery found nothing (never reposted automatically; discovered again). */
   publication: {
     effectId: string;
@@ -1871,7 +1872,7 @@ export type WorkView = {
       }
     | {
         at: string;
-        event: 'question-recorded' | 'question-published' | 'question-answered' | 'question-refused';
+        event: 'question-recorded' | 'question-published' | 'question-answered' | 'question-refused' | 'question-withdrawn';
         origin: 'controller-dispatch' | 'controller-publication' | 'github-comment' | 'local-cli' | 'records-recovery' | 'jira-comment';
         questionId: string;
         detail?: string;

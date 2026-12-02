@@ -472,7 +472,7 @@ test('AC4: restart after forget — the reopened storage still answers `existing
   opened = await openStore(path);
 });
 
-test('AC2: open, closed-unmerged, protected or resource-holding Works are refused; nothing is changed to make them eligible; a cancelled Work after its environment cleanup is forgotten', async t => {
+test('AC2: open, closed-unmerged, protected or resource-holding Works are refused; nothing is changed to make them eligible; a cancelled Work with a withdrawn Question is forgotten after its environment cleanup', async t => {
   const h = await harness(t);
   const refusalCodes = async (id: string) => {
     const receipt = await h.plan(id);
@@ -493,6 +493,14 @@ test('AC2: open, closed-unmerged, protected or resource-holding Works are refuse
   await h.session.commit(async tx => {
     (await tx.doc(works, h.work_id, null)).work!.result = 'open';
   }, BACKGROUND_CONTEXT);
+  // A published Question still waits for its answer when the operator cancels: it protects the open Work.
+  const questionId = await seedContent(h);
+  await h.session.commit(async tx => {
+    const question = (await tx.doc(questionDocs, questionId, null)).question!;
+    question.state = 'open';
+    question.answer = null;
+  }, BACKGROUND_CONTEXT);
+  assert.ok((await refusalCodes('question'))[1]?.includes('PROTECTED'));
   const cancel = await acceptCancel(h.session, { request_id: 'c-1', operation: 'cancel', work_id: h.work_id, origin: 'local-cli' });
   assert.ok(cancel.kind === 'durable' && cancel.outcome === 'accepted');
   // The own PR of the cancelled cycle is not observed closed yet: a later human merge would still deliver it.
@@ -501,15 +509,12 @@ test('AC2: open, closed-unmerged, protected or resource-holding Works are refuse
   await h.delivery.cycle();
   work = (await h.work())!;
   assert.equal(work.delivery?.observations.at(-1)?.outcome, 'closed-unmerged', JSON.stringify(work.delivery));
-  // An open Question protects the Work; its environment is still an own resource.
-  const questionId = await seedContent(h);
-  await h.session.commit(async tx => {
-    (await tx.doc(questionDocs, questionId, null)).question!.state = 'open';
-  }, BACKGROUND_CONTEXT);
-  assert.deepEqual((await refusalCodes('question'))[1], ['PROTECTED', 'RESOURCES_PENDING']);
-  await h.session.commit(async tx => {
-    (await tx.doc(questionDocs, questionId, null)).question!.state = 'answered';
-  }, BACKGROUND_CONTEXT);
+  // The cancellation withdrew the Question: it can no longer be answered and protects nothing; the environment is still an own resource.
+  assert.equal((await readQuestions(h.session, work))[0]?.state, 'withdrawn');
+  assert.ok(work.history.some(item => item.event === 'question-withdrawn' && item.questionId === questionId && item.detail === 'cancelled:c-1'));
+  const late = await acceptAnswer(h.session, { request_id: 'a-late', question_id: questionId, text: 'too late', origin: { kind: 'local-cli' } });
+  assert.equal(late.kind === 'durable' && late.outcome, 'not-applied');
+  assert.deepEqual((await refusalCodes('withdrawn'))[1], ['RESOURCES_PENDING']);
   const pending = await h.plan('env');
   assert.ok(pending.kind === 'durable' && pending.plan);
   assert.match(pending.plan!.refusals[0]!.detail, /environment:env-.*factory cleanup <work> --select environment/);

@@ -482,6 +482,7 @@ test('ticket 27 AC8 + ticket 25: a POST that may have landed before a CANCELLATI
   await h.cycle();
   await h.cycle();
   const question = (await h.show(work.work_id)).questions[0]!;
+  assert.equal(question.state, 'withdrawn', 'the cancellation withdrew the Question');
   assert.equal(question.publication.state, 'published', 'the late effect of the cancelled Work is reconciled by discovery');
   assert.equal(question.publication.comment!.commentId, remote.comments![3]![0]!.commentId);
   assert.equal(h.github.calls.filter(call => call.method === 'postComment').length, 1, 'never reposted after the cancellation');
