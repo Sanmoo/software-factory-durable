@@ -5,13 +5,17 @@ import { chmod, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { SessionManager } from '#factory-pi';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { sdkProfile } from '../../src/workers/sdk-profile.js';
 import { copyPreservedSession, observePreservedSession } from '../../src/platform/host/index.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 import { remainingMs } from '../runner/budget.js';
+import { createRecords } from '../../src/records/index.js';
+import { createSandbox } from '../../src/sandbox/index.js';
+import { createWorkerSession } from '../../src/workers/worker-session.js';
+import { offlineProvider } from './offline-session.fixture.js';
 
 // v2 ticket 09 (V2-13), I-local: the Node24 worker entrypoint + the REAL Pi SDK session + real Records/owner transport and the real Host
 // session observation/copy. Substituted: the provider HTTP boundary (offline fixture), the VM (double) and the boot owner (this test sends
@@ -76,7 +80,7 @@ async function runWorker(
   paths: { directory: string; profile: string },
   toolContext: ToolContext,
   prompt: string,
-  options: { extra?: Record<string, unknown>; command?: (child: ReturnType<typeof fork>) => Promise<void> } = {},
+  options: { command?: (child: ReturnType<typeof fork>) => Promise<void> } = {},
 ) {
   const executed: string[] = [];
   const f = await nativeOwner(toolContext, {
@@ -95,7 +99,6 @@ async function runWorker(
     prompt,
     skillPack: 'factory-skills-v4' as const,
     profile: { id: sdkProfile.id, directory: paths.profile, systemPrompt: 'Builder swap fixture.', ...provider },
-    ...options.extra,
   };
   const child = fork(fileURLToPath(new URL('../../src/entrypoints/worker.js', import.meta.url)), [], {
     execPath: process.execPath,
@@ -120,6 +123,47 @@ async function runWorker(
     error: messages.find(message => message.kind === 'worker-error') ?? null,
     requests: messages.filter(message => message.kind === 'provider-request'),
   };
+}
+
+/** The same Builder session by import, never told of a swap: the boot-swap notice only crosses the worker's IPC. */
+async function runSession(
+  t: TestContext,
+  paths: { directory: string; profile: string },
+  toolContext: ToolContext,
+  prompt: string,
+  continuedSession?: Awaited<ReturnType<typeof copyPreservedSession>>,
+) {
+  const executed: string[] = [];
+  const f = await nativeOwner(toolContext, {
+    exec(argv: readonly string[]) {
+      executed.push(argv.join(' '));
+      return { async *output() {}, result: Promise.resolve({ exitCode: 0 }) };
+    },
+  });
+  t.after(() => f.close());
+  const requests: { continuing: boolean; earlierCommand: boolean; earlierResult: boolean }[] = [];
+  offlineProvider(t, body => {
+    const continuing = body.includes('Factory continuation of the SAME session after a planned boot swap');
+    requests.push({ continuing, earlierCommand: body.includes('make long-build'), earlierResult: body.includes('"role":"tool"') });
+    return continuing ? { text: 'Continued after the swap.' } : { toolCalls: [{ id: 'bash-long', name: 'bash', arguments: { command: 'make long-build' } }] };
+  });
+  const records = await createRecords({ root: join(paths.directory, 'records') });
+  for (const secret of ['synthetic-secret', 'synthetic-key']) records.registerSecret(secret);
+  const session = createWorkerSession({
+    profile: { id: sdkProfile.id, directory: paths.profile, systemPrompt: 'Builder swap fixture.', ...provider },
+    records,
+    sandbox: createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }),
+    questions: { send: async () => ({ status: 'recorded' }), containsSecret: () => false },
+    bootSwap: new AbortController().signal,
+  });
+  const result = await session.activate({
+    context: toolContext,
+    prompt,
+    signal: f.authority.signal,
+    skillPack: 'factory-skills-v4',
+    ...(continuedSession ? { continuedSession } : {}),
+  });
+  return { executed, requests, result };
 }
 
 test(
@@ -161,19 +205,20 @@ test(
     // Another worker (another boot) continues the SAME session.
     const second = await worker('bootB', 'bbbb');
     const copied = await copyPreservedSession(root, second.sessions, ref);
-    const continued = await runWorker(
+    const continued = await runSession(
       t,
       second,
       context(2),
       'continue\nFactory continuation of the SAME session after a planned boot swap: continue the work.',
-      { extra: { continuedSession: copied } },
+      copied,
     );
-    assert.equal(continued.result?.status, 'completed', JSON.stringify(continued.error));
+    assert.equal(continued.result.status, 'completed');
     assert.deepEqual(
       continued.requests.map(request => [request.continuing, request.earlierCommand, request.earlierResult]),
       [[true, true, true]],
     );
-    const next = (await observePreservedSession(root, second.sessions, continued.result!.sessionFile, continued.result!.sessionTools, launch))!;
+    assert.ok('sessionTools' in continued.result);
+    const next = (await observePreservedSession(root, second.sessions, continued.result.sessionFile, continued.result.sessionTools, launch))!;
     assert.equal(next.sessionId, ref.sessionId, 'same session identity');
   },
 );
@@ -182,7 +227,7 @@ test('a Builder that is never told of a swap is unaffected: the same conversatio
   const { worker } = await installation(t);
   const paths = await worker('bootA', 'aaaa');
   // The fixture ends the turn only for a continuation: without the directive the session asks the provider again after the command.
-  const ran = await runWorker(t, paths, context(1), 'continue\nFactory continuation of the SAME session after a planned boot swap: no swap is due here.');
-  assert.equal(ran.result?.status, 'completed', JSON.stringify(ran.error));
+  const ran = await runSession(t, paths, context(1), 'continue\nFactory continuation of the SAME session after a planned boot swap: no swap is due here.');
+  assert.equal(ran.result.status, 'completed');
   assert.equal(ran.requests.length, 1);
 });
