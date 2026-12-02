@@ -139,6 +139,19 @@ test('review MED 4: discovery lists every branch and tag tip and reports whether
   });
   assert.deepEqual(observed.baseProtection, { state: 'pull-request-required', sources: ['ruleset:7'] });
   await world.update(value => {
+    value.branchRules = { main: [7, 9].map(ruleset_id => ({ type: 'pull_request', ruleset_id })) };
+    value.rulesets = { 7: { enforcement: 1 as unknown as string }, 9: { enforcement: 'active', current_user_can_bypass: 'never' } };
+  });
+  const before = (await world.trace()).length;
+  const invalid = await repository.findPublication({ repo: worldScope, issueNumbers: [3], knownBranches: [], base: 'main' });
+  assert.ok(invalid.kind === 'observed');
+  assert.deepEqual(invalid.baseProtection, { state: 'unknown', code: 'INVALID_GITHUB_PAYLOAD' });
+  const reads = (await world.trace()).slice(before).map(entry => entry.endpoint);
+  assert.ok(
+    reads.some(endpoint => endpoint.endsWith('/rulesets/7')) && !reads.some(endpoint => endpoint.endsWith('/rulesets/9') || endpoint.endsWith('/protection')),
+    'an invalid ruleset ends the read before any further ruleset or the classic protection',
+  );
+  await world.update(value => {
     value.faults = { '/rules/branches/': { status: 502 }, 'matching-refs/tags': { status: 502 } };
   });
   const failed = await repository.findPublication({ repo: worldScope, issueNumbers: [3], knownBranches: [], refs: true, base: 'main' });

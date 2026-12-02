@@ -5,9 +5,11 @@ import {
   associationOf,
   baseProtectionOf,
   branchCandidatesOf,
+  classicSources,
   comparedTips,
   comparisonOf,
   pullRequestRulesets,
+  rulesetSources,
   validCorrelation,
   type Pull,
 } from '../../src/code-repository/publication-facts.js';
@@ -166,24 +168,29 @@ test('the base requires pull requests only through an active ruleset the App can
   assert.equal(pullRequestRulesets(Array.from({ length: 12 }, (_, i) => ({ type: 'pull_request', ruleset_id: i + 1 })))?.length, 10, 'at most 10 rulesets');
   assert.equal(pullRequestRulesets([{ type: 1 }]), null);
   const ruleset = (id: number, enforcement: string, bypass?: string) => [id, { id, enforcement, current_user_can_bypass: bypass }] as [number, unknown];
-  assert.deepEqual(baseProtectionOf([ruleset(7, 'active', 'never')], null), { state: 'pull-request-required', sources: ['ruleset:7'] });
+  // The read's composition: every ruleset and the classic protection must be valid before the sources decide.
+  const protectionOf = (rulesets: [number, unknown][], classic: unknown) => {
+    const sources = [...rulesets.map(([id, raw]) => rulesetSources(id, raw)), classicSources(classic)];
+    return sources.every(source => source !== null) ? baseProtectionOf(sources.flat()) : null;
+  };
+  assert.deepEqual(protectionOf([ruleset(7, 'active', 'never')], null), { state: 'pull-request-required', sources: ['ruleset:7'] });
   for (const bypassable of [ruleset(7, 'active', 'always'), ruleset(7, 'active', 'pull_requests_only'), ruleset(7, 'active'), ruleset(7, 'evaluate', 'never')])
-    assert.deepEqual(baseProtectionOf([bypassable], null), { state: 'not-required', reason: 'NO_PULL_REQUEST_RULE_WITHOUT_APP_BYPASS' });
-  assert.deepEqual(baseProtectionOf([], { required_pull_request_reviews: { required_approving_review_count: 1 } }), {
+    assert.deepEqual(protectionOf([bypassable], null), { state: 'not-required', reason: 'NO_PULL_REQUEST_RULE_WITHOUT_APP_BYPASS' });
+  assert.deepEqual(protectionOf([], { required_pull_request_reviews: { required_approving_review_count: 1 } }), {
     state: 'pull-request-required',
     sources: ['classic'],
   });
-  assert.deepEqual(baseProtectionOf([ruleset(7, 'active', 'never')], { required_pull_request_reviews: { bypass_pull_request_allowances: { apps: [] } } }), {
+  assert.deepEqual(protectionOf([ruleset(7, 'active', 'never')], { required_pull_request_reviews: { bypass_pull_request_allowances: { apps: [] } } }), {
     state: 'pull-request-required',
     sources: ['ruleset:7', 'classic'],
   });
   assert.equal(
-    baseProtectionOf([], { required_pull_request_reviews: { bypass_pull_request_allowances: { apps: [{ slug: 'factory-app' }] } } })?.state,
+    protectionOf([], { required_pull_request_reviews: { bypass_pull_request_allowances: { apps: [{ slug: 'factory-app' }] } } })?.state,
     'not-required',
   );
-  assert.equal(baseProtectionOf([], { required_status_checks: {} })?.state, 'not-required', 'classic protection without required reviews');
-  assert.equal(baseProtectionOf([[7, { id: 8, enforcement: 'active' }]], null), null, 'another ruleset than the one read');
-  assert.equal(baseProtectionOf([], { required_pull_request_reviews: 'x' }), null);
+  assert.equal(protectionOf([], { required_status_checks: {} })?.state, 'not-required', 'classic protection without required reviews');
+  assert.equal(protectionOf([[7, { id: 8, enforcement: 'active' }]], null), null, 'another ruleset than the one read');
+  assert.equal(protectionOf([], { required_pull_request_reviews: 'x' }), null);
 });
 
 test('a comparison reports commits oldest first with their subject, the files, and whether GitHub has more', () => {
