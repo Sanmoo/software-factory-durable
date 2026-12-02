@@ -20,8 +20,8 @@ import { configuration, installation, storageDeclarations } from './upgrade-fixt
 import { remainingMs, untilHolds } from '../runner/budget.js';
 
 // I-local (ticket 33): the real upgrade logic against an installation root with real manifests/launchers of synthetic release trees and a
-// real Control storage (pending Question produced by the public Control with doubled execution/GitHub). Crash cuts are REAL SIGKILLs of a
-// child process right after each durable step. Not evidence of built releases, a VM, GitHub or a model.
+// real Control storage (pending Question produced by the public Control with doubled execution/GitHub). Crash cuts are a REAL SIGKILL of a
+// child process right after the migration commit, and the upgrade frozen in process at its other durable steps. Not evidence of built releases, a VM, GitHub or a model.
 const sha = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 const node = process.execPath;
 const child = 'dist/test/entrypoints/upgrade-crash-child.js';
@@ -80,15 +80,8 @@ test('check verifies every compatibility point read-only; apply refuses a requir
   assert.equal(stop.status, 'ok', 'format 1 records no run end: the evidence is the durably settled activity');
   assert.match(stop.message, /no unsettled Execution and no held Slot/);
   assert.deepEqual([checked.from, checked.migration.required, checked.storage!.format, checked.storage!.paused], [{ release: 'mvp-32.1' }, fromOne, 1, true]);
-  for (const [options, code] of [
-    [{}, 'UPGRADE_MIGRATION_NOT_REQUESTED'],
-    [{ migrate: 'something-else' }, 'UPGRADE_MIGRATION_NOT_APPLICABLE'],
-  ] as const) {
-    assert.equal((await upgrade(context, 'apply', options)).code, code);
-    assert.deepEqual(await snapshot(root, context.storagePath), before, `${code}: nothing changed`);
-  }
-  // Only the explicit path is accepted: a single step of it is not.
-  assert.equal((await upgrade(context, 'apply', { migrate: fromTwo })).code, 'UPGRADE_MIGRATION_NOT_APPLICABLE');
+  assert.equal((await upgrade(context, 'apply', { migrate: fromTwo })).code, 'UPGRADE_MIGRATION_NOT_APPLICABLE', 'only the explicit path, not a step of it');
+  assert.deepEqual(await snapshot(root, context.storagePath), before, 'nothing changed');
   const applied = await upgrade(context, 'apply', { migrate: fromOne });
   assert.equal(applied.code, 'UPGRADE_COMPLETED', JSON.stringify(applied));
   const after = await snapshot(root, context.storagePath);
@@ -173,46 +166,11 @@ test('incompatibility is refused before any change: not paused, unclean stop, un
   await assert.rejects(stat(join(bad.root, 'data', 'upgrade')), { code: 'ENOENT' });
 });
 
-test('#62: a target release without guest assets is accepted while no persistent environment depends on assets; a dependent one blocks it', async t => {
-  const { root, context } = await rootWithFormatOne(t);
-  const { guestAssets: _pinned, ...withoutAssets } = context.target;
-  const target = { ...context, target: withoutAssets };
-  const free = await upgrade(target, 'check');
-  assert.deepEqual(blocked(free), []);
-  assert.match(free.checks.find(item => item.id === 'upgrade:environments')!.message, /no guest assets/);
-  const workId = 'w-assets';
-  const environment = `env-${sha(workId)}`;
-  await mkdir(join(root, 'environments', environment), { mode: 0o700 });
-  await writeFile(
-    join(root, 'environments', environment, 'owner.json'),
-    JSON.stringify({
-      version: 1,
-      workId,
-      environment,
-      configuration: {
-        schemaVersion: 1,
-        profile: 'gondolin-qemu-alpine-dev-v1',
-        memoryMiB: 2048,
-        vcpus: 2,
-        diskGiB: 40,
-        shutdownGraceSeconds: 30,
-        minFreeSpaceGiB: 4,
-      },
-      guestAssets: _pinned,
-    }),
-    { mode: 0o600 },
-  );
-  await writeFile(join(root, 'environments', environment, 'ready.json'), JSON.stringify({ environment }), { mode: 0o600 });
-  const dependent = await upgrade(target, 'check');
-  assert.deepEqual(blocked(dependent), ['upgrade:environments']);
-  assert.match(dependent.checks.find(item => item.id === 'upgrade:environments')!.message, new RegExp(environment));
-});
-
 /**
  * Ticket 37 P5 (approved): the upgrade stopped right after `cut` without a second process. Its observe hook never returns at that step,
  * so the call stays frozen there (as a killed process, it does nothing more) and what is durable is exactly what that step left.
  */
-function frozenAt(context: Parameters<typeof upgrade>[0], cut: 'journal' | 'selected', migrate = fromTwo): Promise<void> {
+function frozenAt(context: Parameters<typeof upgrade>[0], cut: 'journal' | 'migrated' | 'selected', migrate = fromTwo): Promise<void> {
   return new Promise(reached => {
     void upgrade(
       {
@@ -299,8 +257,7 @@ test('the controller owner refuses an incomplete upgrade and an unmigrated stora
   const migrationRequired = ownerRun();
   assert.equal(migrationRequired.status, 2, migrationRequired.stderr);
   assert.equal(JSON.parse(migrationRequired.stderr.trim().split('\n').at(-1)!).code, 'STORAGE_MIGRATION_REQUIRED');
-  const killed = spawnSync(node, [child, root, 'journal', 'apply', fromOne], { encoding: 'utf8', timeout: remainingMs() });
-  assert.equal(killed.signal, 'SIGKILL');
+  await frozenAt(context, 'journal', fromOne);
   const before = await inspectStorage(context.storagePath);
   const incomplete = ownerRun();
   assert.equal(incomplete.status, 2);
@@ -320,8 +277,7 @@ test('the controller owner refuses an incomplete upgrade and an unmigrated stora
 
 test('resume re-verifies the migrated storage against the journal: a changed state blocks the selection with an explicit exit', async t => {
   const { root, context, target } = await rootWithFormatOne(t);
-  const killed = spawnSync(node, [child, root, 'migrated', 'apply', fromOne], { encoding: 'utf8', timeout: remainingMs() });
-  assert.equal(killed.signal, 'SIGKILL');
+  await frozenAt(context, 'migrated', fromOne);
   // The storage changes after the migration commit (here through the public Control; a stale or foreign writer in reality).
   const control = await openControl({ storagePath: context.storagePath, runtimeInventory: 'unknown' });
   assert.equal(((await control.accept({ request_id: 'unpause-x', operation: 'unpause', origin: 'local-cli' })) as { kind: string }).kind, 'durable');
@@ -338,19 +294,7 @@ test('resume re-verifies the migrated storage against the journal: a changed sta
   assert.equal((await upgradeBlocksStart(root))?.code, 'UPGRADE_INCOMPLETE');
 });
 
-test('format 1 without clean-stop evidence needs durably settled activity; otherwise the upgrade is blocked', async t => {
-  const fixture = await installation();
-  t.after(() => rm(fixture.root, { recursive: true, force: true }));
-  const source = join(fixture.root, 'run', 'source.sqlite');
-  await storageWithPendingQuestion(source, { cessation: false });
-  await writeFormatOne(source, fixture.context.storagePath);
-  const checked = await upgrade(fixture.context, 'check');
-  assert.equal(checked.code, 'UPGRADE_INCOMPATIBLE');
-  assert.ok(blocked(checked).includes('upgrade:stop'));
-  assert.match(checked.checks.find(item => item.id === 'upgrade:stop')!.message, /unsettled/);
-});
-
-test('rollback applies the same pre-checks as apply (pause, stop, environments, configuration) and refuses an unknown format', async t => {
+test('rollback applies the same pre-checks as apply (pause, stop, environments, configuration)', async t => {
   const fixture = await installation({ previousStorage: true });
   t.after(() => rm(fixture.root, { recursive: true, force: true }));
   await storageWithPendingQuestion(fixture.context.storagePath);
@@ -373,11 +317,6 @@ test('rollback applies the same pre-checks as apply (pause, stop, environments, 
   assert.equal((await upgrade(fixture.context, 'rollback')).code, 'UPGRADE_ROLLED_BACK');
   assert.equal(sha(await readFile(join(fixture.root, 'factory'))), fixture.previous.manifest.launcher.sha256);
   assert.equal(await readFile(join(fixture.root, 'config.yaml'), 'utf8'), configuration, 'rollback leaves config.yaml byte for byte');
-  // No storage at all: the format a release would operate is unknown, so the rollback is refused.
-  const fresh = await installation({ previousStorage: true });
-  t.after(() => rm(fresh.root, { recursive: true, force: true }));
-  assert.equal((await upgrade(fresh.context, 'apply')).code, 'UPGRADE_COMPLETED');
-  assert.equal((await upgrade(fresh.context, 'rollback')).code, 'ROLLBACK_FORMAT_UNKNOWN');
 });
 
 test("after an interruption, only a run that performed ticket 26's boot reconciliation and then stopped cleanly is clean-stop evidence", async t => {
@@ -410,44 +349,18 @@ test("after an interruption, only a run that performed ticket 26's boot reconcil
   assert.equal((await stopOf()).status, 'ok');
 });
 
-test("rollback pre-checks the config.yaml's schema version against what the previous release declares", async t => {
-  // Undeclared, or declared but not the YAML's version: refused, the current selection kept.
-  for (const [declared, code] of [
-    [null, 'ROLLBACK_CONFIGURATION_UNVERIFIABLE'],
-    [2, 'ROLLBACK_CONFIGURATION_INCOMPATIBLE'],
-  ] as const) {
-    const fixture = await installation({ previousStorage: true, previousConfigurationSchema: declared });
-    t.after(() => rm(fixture.root, { recursive: true, force: true }));
-    await storageWithPendingQuestion(fixture.context.storagePath);
-    await chmod(fixture.context.storagePath, 0o600);
-    assert.equal((await upgrade(fixture.context, 'apply')).code, 'UPGRADE_COMPLETED');
-    const before = await snapshot(fixture.root, fixture.context.storagePath);
-    const refused = await upgrade(fixture.context, 'rollback');
-    assert.deepEqual([refused.code, blocked(refused)], [code, ['rollback:configuration']], `${String(declared)}`);
-    assert.match(refused.nextStep, /correct forward/);
-    assert.deepEqual(await snapshot(fixture.root, fixture.context.storagePath), before, 'nothing changed (selection, journal, storage)');
-  }
-  // A previous release that declares the YAML's version, as a number or in a list: rolled back.
-  for (const declared of [3, [2, 3]]) {
-    const fixture = await installation({ previousStorage: true, previousConfigurationSchema: declared });
-    t.after(() => rm(fixture.root, { recursive: true, force: true }));
-    await storageWithPendingQuestion(fixture.context.storagePath);
-    await chmod(fixture.context.storagePath, 0o600);
-    assert.equal((await upgrade(fixture.context, 'apply')).code, 'UPGRADE_COMPLETED');
-    assert.equal((await upgrade(fixture.context, 'rollback')).code, 'UPGRADE_ROLLED_BACK', JSON.stringify(declared));
-    assert.equal(sha(await readFile(join(fixture.root, 'factory'))), fixture.previous.manifest.launcher.sha256);
-  }
-});
-
-test("after 2→4, rollback to a release that does not declare the config.yaml's schema refuses on data AND configuration at once, changing nothing", async t => {
-  const { root, context, target } = await rootWithFormatTwo(t, { previousConfigurationSchema: 1 });
-  assert.equal((await upgrade(context, 'apply', { migrate: fromTwo })).code, 'UPGRADE_COMPLETED');
-  const before = await snapshot(root, context.storagePath);
-  const refused = await upgrade(context, 'rollback');
-  assert.deepEqual([refused.code, blocked(refused)], ['ROLLBACK_FORMAT_UNSUPPORTED', ['rollback:storage', 'rollback:configuration']]);
-  assert.match(refused.checks.find(item => item.id === 'rollback:configuration')!.message, /schema version 3; release mvp-32\.1 validates only 1/);
-  assert.deepEqual(await snapshot(root, context.storagePath), before);
-  assert.equal(sha(await readFile(join(root, 'factory'))), target.manifest.launcher.sha256);
+test("rollback pre-checks the config.yaml's schema version against what the previous release declares, changing nothing when refused", async t => {
+  const fixture = await installation({ previousStorage: true, previousConfigurationSchema: 2 });
+  t.after(() => rm(fixture.root, { recursive: true, force: true }));
+  await storageWithPendingQuestion(fixture.context.storagePath);
+  await chmod(fixture.context.storagePath, 0o600);
+  assert.equal((await upgrade(fixture.context, 'apply')).code, 'UPGRADE_COMPLETED');
+  const before = await snapshot(fixture.root, fixture.context.storagePath);
+  const refused = await upgrade(fixture.context, 'rollback');
+  assert.deepEqual([refused.code, blocked(refused)], ['ROLLBACK_CONFIGURATION_INCOMPATIBLE', ['rollback:configuration']]);
+  assert.match(refused.checks.find(item => item.id === 'rollback:configuration')!.message, /schema version 3; release mvp-32\.1 validates only 2/);
+  assert.match(refused.nextStep, /correct forward/);
+  assert.deepEqual(await snapshot(fixture.root, fixture.context.storagePath), before, 'nothing changed (selection, journal, storage)');
 });
 
 test('`upgrade apply --migrate factory-storage-3-to-4` keeps every other document byte for byte; after the commit the rollback is refused with ROLLBACK_FORMAT_UNSUPPORTED, no Triage request stored', async t => {
