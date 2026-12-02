@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -38,7 +38,11 @@ const processState = (pid: number): { state: string; group: number } | null => {
   }
 };
 
-test('end-call ends the group of a dropped call whose members nobody reaps: zombies are not a living call (real run of 2026-11-22)', async t => {
+/**
+ * A dropped call in a stand-in of the guest: the call is the leader of its own session (what `sshd` gives a command), child of `init`,
+ * a bash text that starts it with `"$1" < "$2" &` and then either waits for it or never does.
+ */
+async function droppedCall(t: TestContext, init: string) {
   const directory = await mkdtemp(join(tmpdir(), 'factory-lambda-guest-scripts-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const call = randomUUID();
@@ -54,12 +58,7 @@ test('end-call ends the group of a dropped call whose members nobody reaps: zomb
   });
   const input = join(directory, 'stdin');
   await writeFile(input, tool.stdin);
-  // The guest after the drop: the call is the leader of its own session, and its parent (PID 1 of the guest, the hook agent) never
-  // waits for it. Here that parent is `cat`, which lives until this test closes its input.
-  const parent = spawn('/bin/bash', ['-c', 'setsid /bin/bash -c "$1" < "$2" & exec cat > /dev/null', 'guest-init', tool.command, input], {
-    detached: true,
-    stdio: ['pipe', 'pipe', 'inherit'],
-  });
+  const parent = spawn('/bin/bash', ['-c', init, 'guest-init', tool.command, input], { detached: true, stdio: ['pipe', 'pipe', 'inherit'] });
   const parentEnd = ended(parent, () => 'the stand-in of the guest init');
   let leader: number | undefined = undefined;
   t.after(() => {
@@ -79,18 +78,35 @@ test('end-call ends the group of a dropped call whose members nobody reaps: zomb
     before && before.group === leader && before.state !== 'Z',
     `the marker names the living leader of the call's own process group: ${JSON.stringify(before)}`,
   );
+  return { call, leader, parent, parentEnd };
+}
+
+test('end-call ends the group of a dropped call whose members nobody reaps: zombies are not a living call (real run of 2026-11-22)', async t => {
+  // A guest whose PID 1 never waits (the hook agent before the init): here that parent is `cat`, which lives until its input closes.
+  const { call, leader, parent, parentEnd } = await droppedCall(t, 'setsid /bin/bash -c "$1" < "$2" & exec cat > /dev/null');
 
   const end = runProgram(endCallProgram(call));
   assert.deepEqual([end.status, end.stdout, end.stderr], [0, 'call-ended\n', '']);
   assert.equal(endCallOutcome(end.stdout), 'call-ended');
   // The scenario was the real one: the leader is dead and unreaped, which `kill -0` reports as alive.
   assert.equal(processState(leader)?.state, 'Z');
-  assert.doesNotThrow(() => process.kill(-leader!, 0), 'a signal to the group of zombies still succeeds');
+  assert.doesNotThrow(() => process.kill(-leader, 0), 'a signal to the group of zombies still succeeds');
   assert.equal(existsSync(callMarker(call)), false);
   // Nothing is left to end: asked again, the call is one that is not registered.
   assert.deepEqual([runProgram(endCallProgram(call)).stdout], ['call-not-started\n']);
   parent.stdin.end();
   await parentEnd;
+});
+
+test('end-call ends the group of a dropped call whose parent reaps it, as the init of the guest does: no zombie, same answer', async t => {
+  const { call, leader, parentEnd } = await droppedCall(t, 'setsid /bin/bash -c "$1" < "$2" & wait');
+
+  const end = runProgram(endCallProgram(call));
+  assert.deepEqual([end.status, end.stdout, end.stderr], [0, 'call-ended\n', '']);
+  // The parent ends only after it has reaped the killed leader: nothing of the call is left, not even a zombie.
+  await parentEnd;
+  assert.equal(processState(leader), null);
+  assert.equal(existsSync(callMarker(call)), false);
 });
 
 test('end-call answers for a call that never registered and refuses a marker that names no process group', async t => {
