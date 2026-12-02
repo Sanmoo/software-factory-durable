@@ -279,7 +279,7 @@ export type ProposalIdentity =
   | { status: 'observed'; sha256: string; indexSha256: string; entries: number; consistent: boolean; observedAt: string }
   | { status: 'unavailable' | 'refused'; code: string };
 /**
- * The exact reviewer output contract of one role (the prompt is Control's; the parser is the reviewer worker's). Issue 136: each role is
+ * The exact reviewer output contract of one role (the prompt is Control's; the parser is the reviewer worker's). Each role is
  * offered only the bases the Host accepts for it, so a Standards reviewer is never shown "requirement".
  */
 export const reviewVerdictFormat = (role: ReviewerRole) => {
