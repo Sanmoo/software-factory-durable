@@ -12,10 +12,10 @@ import { ended, remainingMs, until, untilHolds } from '../runner/budget.js';
 // What a boot sees over the storage and the runtime directories (storage settings, durable pause, unknown resources): controller-boot-state.test.ts.
 
 const cli = resolve('dist/src/entrypoints/cli.js');
-// No fixed per-test or per-call timeout (ticket 40): each controller CLI runs detached in its own group and its end is awaited by
+// No fixed per-test or per-call timeout: each controller CLI runs detached in its own group and its end is awaited by
 // event, bounded only by the runner budget, which kills the whole tree (launcher, flock, owner) and names the stage reached.
 // `orphanable` leaves the group alive at the CLI's exit, so a launcher killed under the owner does not take the owner with it: the end is
-// then the closing of the output the owner inherited, which only the owner's own exit brings.
+// then the closing of the output the owner inherited, which only the owner's own exit brings, awaited within the same budget.
 function launch(root: string, orphanable = false) {
   const child = spawn(process.execPath, [cli, 'run', '--root', root], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   let stderr = '';
@@ -24,10 +24,18 @@ function launch(root: string, orphanable = false) {
   });
   child.stdout.resume();
   const exit = orphanable
-    ? new Promise<number | null>(resolve => child.once('close', code => resolve(code)))
+    ? orphanableEnd(child, () => `controller run --root ${root} (orphanable); stderr: ${stderr.slice(-300)}`)
     : ended(child, () => `controller run --root ${root}; stderr: ${stderr.slice(-300)}`).then(result => result.code);
   exit.catch(() => {}); // Rejection is observed where the test awaits it.
   return { child, ended: exit, stderr: () => stderr };
+}
+async function orphanableEnd(child: ChildProcess, stage: () => string): Promise<number | null> {
+  let code: number | null | undefined;
+  child.once('close', exit => (code = exit));
+  return await until(stage, async () => code);
+}
+function previousRunEnd(status: Record<string, unknown>): string {
+  return (status.storage as { previousRun: { end: string } }).previousRun.end;
 }
 async function status(root: string, owner: ChildProcess) {
   return await until(
@@ -157,7 +165,7 @@ test(
     owner = launch(root, true);
     let restarted = await status(root, owner.child);
     assert.equal(restarted.paused, true);
-    assert.equal((restarted.storage as { previousRun: { end: string } }).previousRun.end, 'clean');
+    assert.equal(previousRunEnd(restarted), 'clean');
     // The intermediate launcher process dies: the owner says why and stops on its own.
     pid = await ownerPid(owner.child.pid!);
     process.kill(await launcherPid(owner.child.pid!), 'SIGKILL');
@@ -167,7 +175,7 @@ test(
     owner = launch(root);
     restarted = await status(root, owner.child);
     assert.equal(restarted.paused, true);
-    assert.equal((restarted.storage as { previousRun: { end: string } }).previousRun.end, 'clean');
+    assert.equal(previousRunEnd(restarted), 'clean');
     // The owner itself dies: durable recovery.
     process.kill(await ownerPid(owner.child.pid!), 'SIGKILL');
     assert.equal(await owner.ended, 1);
