@@ -119,7 +119,7 @@
     },
     "test/entrypoints/triage-journey-composed.test.ts": {
       "slow": true,
-      "reason": "The composed journey from needs-triage to the admitted Work and its linked PR, one case per origin. The GitHub case runs the production composition over the gh world fixture (a local gh process per GitHub request, two Controls on the same storage). 13 s alone at load ~4 (2026-12-01); a Control stopped between the Card edit and its read-back is a scenario of triage-publication-jira-flow."
+      "reason": "The composed journey from needs-triage to the admitted Work and its linked PR, one case per origin. The GitHub case runs the production composition over the gh world fixture (a local gh process per GitHub request, two Controls on the same storage). The GitHub case stops at the publication request (linking the PR is journey-composed). 10.6 s alone at load ~3 (2026-12-02); a Control stopped between the Card edit and its read-back is a scenario of triage-publication-jira-flow."
     },
     "test/control/triage-publication-crash.test.ts": {
       "slow": true,
