@@ -3,7 +3,7 @@
   "files": {
     "test/entrypoints/dashboard-web.test.ts": {
       "slow": true,
-      "reason": "Starts the real factory web eleven times and the real controller twice, over real HTTP and the control socket; the refresh period runs on a clock the test advances (dashboard-refresh-clock), never waited."
+      "reason": "Starts the real factory web seven times (four refusals, two release guards, one SIGTERM) over real HTTP; the refresh period runs on a clock the test advances (dashboard-refresh-clock), never waited. 6.4 s alone at load ~2 (2026-12-02)."
     },
     "test/entrypoints/normal-activations.test.ts": {
       "slow": true,
