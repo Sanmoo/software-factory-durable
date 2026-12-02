@@ -226,6 +226,8 @@ test('AC4/AC5: own PR closed without merge stays current/undelivered; resume ref
   assert.equal(h.reopens.calls.length, 1, 'sent once');
   assert.equal(work.closure?.reopen?.state, 'not-applied');
   assert.equal(work.result, 'closed-unmerged');
+  assert.equal(work.closure?.cause, null, 'the own branch is still on origin: no cause recorded');
+  assert.match(work.closure?.nextStep ?? '', /factory reopen/, 'reopen stays a way on');
   // A new explicit reopen: applied and confirmed by the independent observation.
   h.reopens.outcome = 'applied';
   assert.equal(((await acceptReopen(h.session, h.cmd('reopen', 'reopen-3'))) as { outcome: string }).outcome, 'accepted');
@@ -425,19 +427,25 @@ test('a reopen refused because the own branch is gone from origin shows the abse
     assert.match(nextStep ?? '', /factory cancel/);
   }
   assert.ok(work.history.some(item => item.event === 'reopen-not-applied' && item.detail.endsWith(':BRANCH_ABSENT')));
-  assert.equal(((await acceptReopen(h.session, h.cmd('reopen', 'reopen-2'))) as { reason: string }).reason, 'OWN_BRANCH_ABSENT');
 });
 
-test('a failed reopen with the own branch still on origin keeps reopen as the next step', async t => {
+test('a reopen settled in a later cycle also reads the own branch and names it absent', async t => {
   const h = await harness(t);
   h.pr.pull = ownFacts({ state: 'closed' });
   await h.deliveryDesk.cycle();
+  delete h.pr.branch['factory/3-own'];
   h.reopens.outcome = 'known-failure';
+  h.reopens.during = async () => {
+    h.pr.pull = 'unavailable';
+  };
   await acceptReopen(h.session, h.cmd('reopen', 'reopen-1'));
   await h.cycles.cycle();
+  assert.equal((await h.work()).closure?.reopen?.state, 'attempted', 'the read after sending concluded nothing');
+  h.pr.pull = ownFacts({ state: 'closed' });
+  await h.cycles.cycle();
   const work = await h.work();
-  assert.deepEqual([work.closure?.reopen?.state, work.closure?.cause ?? null], ['not-applied', null]);
-  assert.match(work.closure?.nextStep ?? '', /factory reopen/);
+  assert.deepEqual([h.reopens.calls.length, work.closure?.reopen?.state, work.closure?.cause], [1, 'not-applied', 'BRANCH_ABSENT']);
+  assert.doesNotMatch(work.closure?.nextStep ?? '', /factory reopen/);
 });
 
 test('review MED: a reopen APPLIED by GitHub but read closed by a lagging observation stays attempted (uncertain), never not-applied; a later open read confirms', async t => {
