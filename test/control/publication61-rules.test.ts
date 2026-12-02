@@ -6,8 +6,10 @@ import {
   otherPublications,
   publicationMarker,
   publicationStep,
+  reevaluableReasons,
   reevaluationEligibility,
   reevaluationGuidance,
+  undecidedRead,
   unexpectedRefChanges,
   unpublishedBeforeStop,
   unpublishedBeforeStopStep,
@@ -226,6 +228,11 @@ test('A13: a push on the own branch of a Work whose Execution is still running d
     return [decision.outcome, decision.reasons];
   };
   assert.deepEqual(decide({}), ['incomplete', [`CONCURRENT_WORK_PUSH_UNSETTLED:refs/heads/${b.branch}`]], 'the gate has not confirmed it yet: read again');
+  const third = { workId: '9a0b1c2d-0000-4000-8000-000000000126', branch: 'factory/126-9a0b1c2d', heads: [], live: true as const };
+  assert.deepEqual(decide({ others: [...others, third], refs: { ...now, [`refs/heads/${third.branch}`]: wip } }), [
+    'incomplete',
+    [`CONCURRENT_WORK_PUSH_UNSETTLED:refs/heads/${b.branch},refs/heads/${third.branch}`],
+  ]);
   assert.deepEqual(
     decide({ wipPushes: false }),
     ['blocked', [`UNEXPECTED_REF_CHANGE:refs/heads/${b.branch}`]],
@@ -422,4 +429,45 @@ test('a sibling Work own pull request associated to the Ticket is not unknown; a
     observation: { ...observed(a, now), candidates: [own(a), lookAlike] },
   });
   assert.deepEqual([blocked.outcome, blocked.reasons], ['blocked', [`UNKNOWN_PULL_REQUEST:${b.pull}`]], 'the sibling marker alone adopts nothing');
+});
+
+test('unexpected ref changes are listed sorted and bounded, also without other Works', () => {
+  const before: Record<string, string> = {};
+  const now: Record<string, string> = {};
+  for (let index = 20; index > 0; index--) now[`refs/tags/t${String(index).padStart(2, '0')}`] = 'c'.repeat(40);
+  assert.deepEqual(
+    unexpectedRefChanges(before, now, 'factory/x'),
+    Array.from({ length: 16 }, (_, index) => `refs/tags/t${String(index + 1).padStart(2, '0')}`),
+  );
+});
+
+test('only reasons that start with a re-evaluable code are re-evaluable, and the re-evaluation wording is exact', () => {
+  assert.equal(reevaluableReasons([]), false);
+  assert.equal(reevaluableReasons(['X_UNEXPECTED_REF_CHANGE:refs/heads/main']), false);
+  assert.equal(reevaluableReasons(['X_UNKNOWN_PULL_REQUEST:4']), false);
+  assert.equal(reevaluableReasons(['UNEXPECTED_REF_CHANGE:refs/heads/main', 'UNKNOWN_PULL_REQUEST:4']), true);
+  const work = { workId: a.workId, marker: publicationMarker(a.workId) };
+  assert.equal(
+    reevaluationGuidance(['UNKNOWN_PULL_REQUEST:5,6', 'UNKNOWN_PULL_REQUEST:7', 'UNEXPECTED_REF_CHANGE:refs/heads/x'], work),
+    ` If pull request #5, #6, #7 is this Work's own publication with a wrong marker, correct the marker line of its body to exactly \`${work.marker}\`; ` +
+      `if the changed refs are another Work's own publication and re-evaluate with \`factory reevaluate-publication ${a.workId} --reason <text>\`.`,
+  );
+  const blocked = { state: 'blocked', refsBefore: main, verified: null, attempts: [], reconciliation: null, branch: a.branch, discoveries: [] };
+  assert.deepEqual(reevaluationEligibility({ ...blocked, reasons: [] } as never), { ok: false, code: 'NOT_REEVALUABLE:NO_REASON' });
+  const long = reevaluationEligibility({ ...blocked, reasons: ['X'.repeat(300)] } as never);
+  assert.deepEqual(long, { ok: false, code: `NOT_REEVALUABLE:${'X'.repeat(184)}` });
+});
+
+test('an undecided read of a live basis is anything but a refused prompt or withdrawn credentials, and its next step lists every reason', () => {
+  assert.equal(unpublishedBeforeStop, 'VERIFIED_COMMIT_NOT_PUBLISHED_BEFORE_STOP');
+  assert.equal(undecidedRead([unpublishedBeforeStop, 'GITHUB_QUERY_FAILED']), true);
+  assert.equal(undecidedRead([unpublishedBeforeStop, 'PROMPT_TOO_LARGE']), false);
+  assert.equal(undecidedRead([unpublishedBeforeStop, 'CREDENTIALS_WITHDRAWN']), false);
+  assert.ok(
+    unpublishedBeforeStopStep(a.head, ['A', 'B']).startsWith(`The verified commit ${a.head} was not published before its boot ended (A, B) and Control`),
+  );
+  const verified = { head: a.head } as PublicationView['verified'];
+  assert.equal(verifiedHeadOnOrigin({ verified: null, branch: a.branch, discoveries: [] }, { branch: a.branch, heads: [a.head] }), false);
+  assert.equal(verifiedHeadOnOrigin({ verified, branch: a.branch, discoveries: [] }, { branch: a.branch, heads: [a.head] }), true);
+  assert.equal(verifiedHeadOnOrigin({ verified, branch: a.branch, discoveries: [] }, null), false);
 });

@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  attemptsOf,
   classifyCandidate,
   decideDiscovery,
   descriptionCheck,
+  guestEffectOutOfScope,
+  publicationAttempted,
   publicationMarker,
   publicationPrompt,
+  publicationResumes,
   publicationStep,
   publishableContent,
   type CandidateFacts,
@@ -632,8 +636,7 @@ test('real-run recovery: own branch created in the attempt window at EXACTLY the
   );
 });
 
-test('ticket 18: after a publication attempt, the reasons that show a guest effect outside the publish-only scope', async () => {
-  const { guestEffectOutOfScope } = await import('../../src/control/rules/publication.js');
+test('ticket 18: after a publication attempt, the reasons that show a guest effect outside the publish-only scope', () => {
   assert.deepEqual(
     guestEffectOutOfScope([
       'UNEXPECTED_REF_CHANGE:refs/heads/main',
@@ -661,6 +664,7 @@ test('ticket 18: after a publication attempt, the reasons that show a guest effe
     [],
     'a missing or badly described publication is not an out-of-scope effect',
   );
+  assert.deepEqual(guestEffectOutOfScope(['NOT_UNEXPECTED_REF_CHANGE:refs/heads/main']), [], 'a reason is matched from its start');
 });
 
 test('v2 ticket 06: a LIVE basis (started, not ended) is publishable under the same requirements, and only when asked as live', () => {
@@ -723,4 +727,351 @@ test("final review, must-fix 3: without a PR only a tip a preservation gate conf
     'blocked',
     'with a persistent disk the Builder never publishes work in progress',
   );
+});
+
+test('only a well-formed verified head on the requested branch is publishable, and the published basis keeps bounded lists', () => {
+  const reasons = (value: ReturnType<typeof publishableContent>) => (value.ok ? [] : value.reasons);
+  const withSummary = (change: Record<string, unknown>) => {
+    const value = execution() as unknown as { review: { rounds: { handoff: { summary: Record<string, unknown> } }[] } };
+    Object.assign(value.review.rounds[0]!.handoff.summary, change);
+    return value as unknown as ExecutionView;
+  };
+  assert.deepEqual(reasons(publishableContent(execution({ summaryHead: 'not-a-sha' }))), ['VERIFIED_HEAD_UNKNOWN']);
+  assert.deepEqual(reasons(publishableContent(execution({ summaryHead: `x${head}` }))), ['VERIFIED_HEAD_UNKNOWN']);
+  assert.deepEqual(reasons(publishableContent(execution({ summaryHead: `${head}x` }))), ['VERIFIED_HEAD_UNKNOWN']);
+  assert.deepEqual(reasons(publishableContent(withSummary({ branch: 'factory/other' }))), ['VERIFIED_BRANCH_MISMATCH']);
+  const noRound = { ...execution(), review: { ...execution().review, rounds: [] } } as unknown as ExecutionView;
+  assert.deepEqual(reasons(publishableContent(noRound)), ['FINAL_CAPTURE_CONTENT_UNKNOWN'], 'a verification without any recorded round has no capture');
+  const many = Array.from({ length: 20 }, (_, index) => `R${index}`);
+  assert.deepEqual(reasons(publishableContent(execution({ verification: { status: 'not-verified', reasons: many, contentSha256: 'f'.repeat(64) } }))), [
+    'REVIEW_NOT_VERIFIED',
+    ...many.slice(0, 16).map(reason => `VERIFICATION:${reason}`),
+  ]);
+  const gates = Array.from({ length: 40 }, (_, index) => ({ id: `g${index}`, outcome: 'passed', current: true }));
+  const checks = Array.from({ length: 40 }, (_, index) => `check-${index}`);
+  const bounded = publishableContent(
+    execution({
+      verification: {
+        at: 't',
+        status: 'verified',
+        reasons: [],
+        reviewedRound: 1,
+        contentSha256: 'f'.repeat(64),
+        gates,
+        requiredChecks: checks,
+      },
+    }),
+  );
+  assert.ok(bounded.ok);
+  if (bounded.ok) {
+    assert.deepEqual(
+      bounded.verified.gates,
+      gates.slice(0, 32).map(gate => ({ id: gate.id, outcome: gate.outcome })),
+    );
+    assert.deepEqual(bounded.verified.requiredChecks, checks.slice(0, 32));
+  }
+  const notLive = { ...execution(), state: 'ended', end: null } as unknown as ExecutionView;
+  assert.deepEqual(reasons(publishableContent(notLive, { live: true })), ['EXECUTION_NOT_LIVE'], 'a live basis is a started Execution');
+});
+
+test('ownership reads a marker line however indented, needs the App bot by type and id, and compares the login case-insensitively', () => {
+  assert.deepEqual(classifyCandidate(own({ body: body.replace(marker, `   ${marker}  `) }), expect), { own: true, reasons: [] });
+  assert.deepEqual(classifyCandidate(own({ author: { id: app.id, login: app.login, type: 'User' } }), expect).reasons, ['AUTHOR_NOT_FACTORY_APP']);
+  assert.deepEqual(classifyCandidate(own({ author: { id: 777, login: app.login, type: 'Bot' } }), expect).reasons, ['AUTHOR_NOT_FACTORY_APP']);
+  assert.deepEqual(classifyCandidate(own({ author: { id: app.id, login: 'Factory-App[BOT]', type: 'Bot' } }), expect), { own: true, reasons: [] });
+});
+
+test('a description is checked on its exact shape: blank is missing, limits are inclusive, links and fences are read as written', () => {
+  const reasons = (text: string | null) => descriptionCheck(text, { workId, ticketNumber: 3 }).reasons;
+  assert.deepEqual(descriptionCheck(null, { workId, ticketNumber: 3 }), { conformant: false, reasons: ['DESCRIPTION_MISSING'] });
+  assert.deepEqual(descriptionCheck('  \n ', { workId, ticketNumber: 3 }), { conformant: false, reasons: ['DESCRIPTION_MISSING'] });
+  assert.deepEqual(reasons(body.replace(marker, `${marker}  `)), [], 'the marker line may carry trailing blanks');
+  assert.deepEqual(reasons(`${body}\nSee [the docs](https://example.com/docs).`), [], 'a remote link is a link');
+  assert.deepEqual(reasons(`${body}\n<a href="/local/file">x</a>`), ['LOCAL_PATH_AS_LINK']);
+  assert.deepEqual(reasons(`${body}\n<a href = ' /local/file'>x</a>`), ['LOCAL_PATH_AS_LINK']);
+  const fence = (lines: number, open = '```') => `${body}\n${open}\n${'line\n'.repeat(lines)}\`\`\``;
+  assert.deepEqual(reasons(fence(30)), [], 'a fence of exactly the limit is not a transcript');
+  assert.deepEqual(reasons(fence(31)), ['TRANSCRIPT_LIKE']);
+  assert.deepEqual(reasons(fence(31, '   ```')), ['TRANSCRIPT_LIKE'], 'an indented fence is a fence');
+  assert.deepEqual(reasons(`${body}\ninline \`\`\` is no fence\n${'line\n'.repeat(31)}`), []);
+  assert.deepEqual(reasons(`${body}\n${'x'.repeat(6000 - body.length - 1)}`), [], 'a body of exactly the limit is not too long');
+});
+
+test('a Jira description refuses every GitHub closing keyword form and needs the Card reference on an https site', () => {
+  const reasons = (text: string, url = card.url) => descriptionCheck(text, { workId, card: { key: 'PAG-42', url } }).reasons;
+  const closing = (phrase: string) => reasons(jiraBody.replace('Adds the factory note.', `Adds the factory note. ${phrase}`));
+  const issue = 'https://github.com/acme/project/issues/3';
+  for (const phrase of [
+    'close #3',
+    'fix #3',
+    'resolve #3',
+    'resolved #3',
+    'Closes : #3',
+    'Closes  #3',
+    'Closes:  #3',
+    'Close https://github.com/acme/project/issues/3',
+    `Closed ${issue}`,
+    `Fix ${issue}`,
+    `Fixed ${issue}`,
+    `Resolve ${issue}`,
+    `Resolves ${issue}`,
+    `Closes ${issue}`,
+    `Closes  ${issue}`,
+    `Closes:  ${issue}`,
+    `Closes: ${issue}`,
+    `Closes : ${issue}`,
+  ])
+    assert.deepEqual(closing(phrase), ['GITHUB_CLOSING_KEYWORD'], phrase);
+  assert.deepEqual(reasons(`Closes #3\n${jiraBody}`), ['MARKER_NOT_FIRST_LINE', 'GITHUB_CLOSING_KEYWORD'], 'a keyword at the very start counts');
+  assert.deepEqual(reasons(jiraBody, 'http://equipe.atlassian.net/browse/PAG-42'), ['TICKET_LINK_MISSING']);
+  assert.deepEqual(reasons(jiraBody, `x${card.url}`), ['TICKET_LINK_MISSING'], 'the Card URL itself starts with its https site');
+});
+
+test('the publication request states every fact and step exactly, and is refused only above its byte budget', () => {
+  const input = {
+    reason: 'PUBLISH_ONLY_SESSION',
+    pullRequest: null,
+    executionId: 'e2',
+    previousExecutionId: 'e1',
+    skillDirectory: '/s',
+    repository: 'acme/project',
+    base: 'main',
+    branch,
+    head,
+    marker,
+    ticket: { number: 3, url: 'https://github.com/acme/project/issues/3' },
+    workId,
+    checkout: '/workspace/checkout',
+    expectedRemote: { state: 'absent' } as const,
+    verified: { reviewedRound: null, gates: [], requiredChecks: [] },
+  };
+  const lines = (value: ReturnType<typeof publicationPrompt>) => (value.kind === 'prompt' ? value.prompt.split('\n') : []);
+  const remote = 'https://github.com/acme/project.git';
+  assert.deepEqual(lines(publicationPrompt(input)), [
+    `Factory publication instruction (publish-only session, reason: PUBLISH_ONLY_SESSION): Execution e2 publishes the content verified at the end of Execution e1. Your workspace (/workspace/checkout), branch, commits and /artifacts are preserved. Before anything else inspect git -C /workspace/checkout log and the remote (git ls-remote ${remote}) and never repeat an earlier effect blindly.`,
+    `Factory facts (authoritative): Work ${workId}; Ticket #3 https://github.com/acme/project/issues/3; repository acme/project; base main; your branch ${branch}; verified commit ${head} (content verified at the end of Execution e1); remote branch before this activation: absent.`,
+    'Verification (for the Validation section): reviews round unknown applied; gates none declared; GitHub required checks still evaluated by GitHub: none named.',
+    '1. Read /s/skills/pr/SKILL.md with the read tool and draft the body into /artifacts/publication/pr-body.md exactly as it says. Its FIRST line must be:',
+    '```',
+    marker,
+    '```',
+    `   and it must contain "Closes #3". This activation is PUBLISH-ONLY: do not change, commit, amend, rebase or reset anything in /workspace/checkout (HEAD must stay ${head}); a changed content is never accepted by the Factory.`,
+    '2. Push exactly the verified commit with this explicit lease (the remote branch must not exist yet), once:',
+    '```',
+    `git -C /workspace/checkout push --force-with-lease=refs/heads/${branch}: ${remote} ${head}:refs/heads/${branch}`,
+    '```',
+    `3. Check that no pull request exists for your branch: gh pr list --repo acme/project --head ${branch} --state all --json number,url,isDraft. If one exists, do NOT create another: report it.`,
+    `4. Otherwise create ONE draft pull request, once: gh pr create --repo acme/project --draft --base main --head ${branch} --title "<short title>" --body-file /artifacts/publication/pr-body.md`,
+    `5. If a command fails or its outcome is unclear, never repeat it blindly: inspect (git ls-remote ${remote}, gh pr list --repo acme/project) and report what you observed.`,
+    'Run the push command ALONE as its own bash call, exactly as written (no `&&`, `;`, other commands or options): the Factory Host refuses anything else. A PUSH_POLICY_DENIED is a LOCAL refusal: nothing was sent and it is not a publication attempt; correct it ONCE by running the exact command alone, then continue.',
+    'Never merge, approve, mark ready, close, push to the base or to any other branch or tag, force-push without that explicit lease, or change labels, assignees or other pull requests. End with a short final message (the pull request URL). The Factory discovers and verifies the publication itself; your message is not evidence.',
+  ]);
+  const lease = 'a'.repeat(40);
+  const update = lines(
+    publicationPrompt({
+      ...input,
+      pullRequest: 4,
+      expectedRemote: { state: 'present', sha: lease },
+      verified: {
+        reviewedRound: 2,
+        gates: [
+          { id: 't1', outcome: 'passed' },
+          { id: 't2', outcome: 'failed' },
+        ],
+        requiredChecks: ['ci', 'lint'],
+      },
+    }),
+  );
+  assert.equal(
+    update[1],
+    `Factory facts (authoritative): Work ${workId}; Ticket #3 https://github.com/acme/project/issues/3; repository acme/project; base main; your branch ${branch}; verified commit ${head} (content verified at the end of Execution e1); remote branch before this activation: ${lease}; your own draft pull request #4 already exists.`,
+  );
+  assert.equal(
+    update[2],
+    'Verification (for the Validation section): reviews round 2 applied; gates t1=passed, t2=failed; GitHub required checks still evaluated by GitHub: ci, lint.',
+  );
+  assert.deepEqual(update.slice(8, 14), [
+    `2. Update your branch to exactly the verified commit with this explicit lease (the remote must still be at ${lease}), once:`,
+    '```',
+    `git -C /workspace/checkout push --force-with-lease=refs/heads/${branch}:${lease} ${remote} ${head}:refs/heads/${branch}`,
+    '```',
+    '3. Do NOT create a pull request: #4 follows your branch. Update its description once: gh pr edit 4 --repo acme/project --body-file /artifacts/publication/pr-body.md',
+    `4. If a command fails or its outcome is unclear, never repeat it blindly: inspect (git ls-remote ${remote}, gh pr list --repo acme/project) and report what you observed.`,
+  ]);
+  assert.equal(
+    lines(publicationPrompt({ ...input, expectedRemote: { state: 'present', sha: head } }))[8],
+    `2. The remote branch ${branch} already holds the verified commit ${head}: do NOT push.`,
+  );
+  const bytes = (value: ReturnType<typeof publicationPrompt>) => (value.kind === 'prompt' ? new TextEncoder().encode(value.prompt).length : value.bytes);
+  const filler = 15000 - bytes(publicationPrompt({ ...input, reason: '' }));
+  const atBudget = publicationPrompt({ ...input, reason: 'x'.repeat(filler) });
+  assert.deepEqual([atBudget.kind, bytes(atBudget)], ['prompt', 15000]);
+  assert.deepEqual(publicationPrompt({ ...input, reason: 'x'.repeat(filler + 1) }), { kind: 'too-large', bytes: 15001 });
+});
+
+test('the attempts of a head count every attempt, or only those that leased the authorized tip while an authorization is in force', () => {
+  const lease = 'a'.repeat(40);
+  const attempts = [
+    { executionId: 'p1', head, at: 'x', expectedRemote: { state: 'absent' as const } },
+    { executionId: 'p2', head, at: 'y', expectedRemote: { state: 'present' as const, sha: lease } },
+    { executionId: 'p3', head, at: 'z' },
+    { executionId: 'p4', head: 'e'.repeat(40), at: 'z' },
+  ];
+  const of = (reconciliation: object | null) =>
+    attemptsOf({ attempts, reconciliation } as unknown as Pick<PublicationView, 'attempts' | 'reconciliation'>, head).map(item => item.executionId);
+  assert.deepEqual(of(null), ['p1', 'p2', 'p3']);
+  assert.deepEqual(of({ state: 'authorized', authorizedRemote: lease }), ['p2']);
+  assert.deepEqual(of({ state: 'executing', authorizedRemote: lease }), ['p2']);
+  assert.deepEqual(of({ state: 'completed', authorizedRemote: lease }), ['p1', 'p2', 'p3']);
+  assert.deepEqual(attemptsOf({ reconciliation: null } as unknown as Pick<PublicationView, 'attempts' | 'reconciliation'>, head), []);
+  assert.equal(publicationAttempted({ publication: null }), false);
+  assert.equal(publicationAttempted({}), false);
+  assert.equal(publicationAttempted({ publication: { verified: null, attempts } as unknown as PublicationView }), false);
+  assert.equal(publicationAttempted({ publication: { verified: { head }, attempts } as unknown as PublicationView }), true);
+  assert.equal(publicationAttempted({ publication: { verified: { head }, attempts: [] } as unknown as PublicationView }), false);
+});
+
+test('a publication activation resumes from its completed basis or from an earlier activation of that same basis, once ended', () => {
+  const activation = (basisExecutionId: string, ended = true) =>
+    ({
+      ...execution({
+        executionId: 'p1',
+        outcome: 'failure',
+        publication: { basisExecutionId, head, branch, base: 'main', marker, expectedRemote: { state: 'absent' } },
+      }),
+      ...(ended ? {} : { end: null }),
+    }) as ExecutionView;
+  assert.equal(publicationResumes(null, 'e1'), false);
+  assert.equal(publicationResumes(execution(), 'e1'), true);
+  assert.equal(publicationResumes(execution({ outcome: 'failure' }), 'e1'), false);
+  assert.equal(publicationResumes(execution(), 'e9'), false);
+  assert.equal(publicationResumes({ ...execution(), end: null } as unknown as ExecutionView, 'e1'), false);
+  assert.equal(publicationResumes(activation('e1'), 'e1'), true);
+  assert.equal(publicationResumes(activation('e9'), 'e1'), false);
+  assert.equal(publicationResumes(activation('e1', false), 'e1'), false);
+});
+
+test('the next publication step reads the latest ended Execution, only on an open Work, and a closed Work only reconciles an attempted activation', () => {
+  const attempted = { state: 'awaiting-discovery', basisExecutionId: 'e1', verified: { head }, attempts: [{ executionId: 'p1', head, at: 'x' }] };
+  const work = (result: string, execution: ExecutionView | null, publication: object | null, previousExecutions?: ExecutionView[]) => ({
+    result,
+    execution,
+    ...(previousExecutions ? { previousExecutions } : {}),
+    publication: publication as PublicationView | null,
+  });
+  const discover = { kind: 'discover', trigger: 'after-publication', attempted: true };
+  for (const result of ['cancelled', 'closed-unmerged']) {
+    assert.deepEqual(publicationStep(work(result, execution(), attempted)), discover, result);
+    assert.deepEqual(publicationStep(work(result, null, attempted, [execution()])), discover);
+    assert.deepEqual(publicationStep(work(result, execution({ cessation: 'unconfirmed' }), attempted)), { kind: 'none' });
+    assert.deepEqual(publicationStep(work(result, null, attempted)), { kind: 'none' }, 'nothing ended');
+    assert.deepEqual(publicationStep(work(result, { ...execution(), state: 'started' } as ExecutionView, attempted)), { kind: 'none' });
+    assert.deepEqual(publicationStep(work(result, execution(), { ...attempted, state: 'requested' })), { kind: 'none' });
+    assert.deepEqual(publicationStep(work(result, execution(), { ...attempted, attempts: [] })), { kind: 'none' });
+  }
+  assert.deepEqual(
+    publicationStep(work('cancelled', null, attempted, [execution({ executionId: 'e0' }), execution({ cessation: 'unconfirmed' })])),
+    { kind: 'none' },
+    'the latest ended Execution decides',
+  );
+  assert.deepEqual(publicationStep(work('open', null, null, [execution({ executionId: 'e0' }), execution({ cessation: 'unconfirmed' })])), { kind: 'none' });
+  assert.deepEqual(publicationStep(work('merged', execution(), null)), { kind: 'none' }, 'a Work that is not open publishes nothing');
+  assert.deepEqual(publicationStep(work('cancelled', execution(), null)), { kind: 'none' });
+  assert.deepEqual(
+    publicationStep(work('open', execution(), { ...attempted, basisExecutionId: 'e0' })),
+    { kind: 'evaluate', basisExecutionId: 'e1' },
+    'an open Work evaluates its new basis even while an attempt awaits discovery',
+  );
+  assert.deepEqual(publicationStep(work('open', null, null, [execution()])), { kind: 'evaluate', basisExecutionId: 'e1' });
+  assert.deepEqual(publicationStep(work('open', { ...execution(), state: 'released' } as ExecutionView, null)), {
+    kind: 'evaluate',
+    basisExecutionId: 'e1',
+  });
+  assert.deepEqual(publicationStep(work('open', execution({ outcome: 'failure' }), null)), { kind: 'none' }, 'only a completed basis is evaluated');
+  const activation = execution({
+    executionId: 'e2',
+    publication: { basisExecutionId: 'e1', head, branch, base: 'main', marker, expectedRemote: { state: 'absent' } },
+  });
+  assert.deepEqual(
+    publicationStep(work('open', activation, { state: 'requested', basisExecutionId: 'e1' })),
+    { kind: 'none' },
+    'an activation is never a basis',
+  );
+  assert.deepEqual(publicationStep(work('open', execution(), { state: 'diverged', basisExecutionId: 'e1' })), { kind: 'none' });
+  assert.deepEqual(publicationStep(work('open', execution(), { state: 'diverged', basisExecutionId: 'e1', divergences: [] })), { kind: 'none' });
+  assert.deepEqual(
+    publicationStep(
+      work('open', execution(), { state: 'diverged', basisExecutionId: 'e1', divergences: [{ state: 'answered', divergenceId: 'd', questionId: 'q' }] }),
+    ),
+    { kind: 'none' },
+  );
+  assert.deepEqual(
+    publicationStep(
+      work('open', execution(), { state: 'diverged', basisExecutionId: 'e1', divergences: [{ state: 'awaiting-answer', divergenceId: 'd', questionId: 'q' }] }),
+    ),
+    { kind: 'resolve', divergenceId: 'd', questionId: 'q' },
+  );
+});
+
+test('discovery names every unknown PR and changed ref, keeps the own PR on a block, and an incomplete read lists no candidate', () => {
+  assert.deepEqual(decideDiscovery({ expect, attempted: true, observation: { kind: 'incomplete', code: 'GITHUB_QUERY_FAILED' } }), {
+    outcome: 'incomplete',
+    reasons: ['GITHUB_QUERY_FAILED'],
+    candidates: [],
+  });
+  assert.deepEqual(decideDiscovery({ expect: { ...expect, app: null }, attempted: false, observation: observed([own()]) }), {
+    outcome: 'incomplete',
+    reasons: ['FACTORY_APP_IDENTITY_UNKNOWN'],
+    candidates: [],
+  });
+  const human = (number: number) => own({ number, pullRequestId: 9000 + number, body: null, author: { id: 10, login: 'human', type: 'User' } });
+  const unknown = decideDiscovery({ expect, attempted: true, observation: observed([own(), human(5), human(6)]) });
+  assert.deepEqual(
+    [unknown.outcome, unknown.reasons, unknown.outcome === 'blocked' && unknown.pullRequest?.number],
+    ['blocked', ['UNKNOWN_PULL_REQUEST:5,6'], 4],
+  );
+  const changed = decideDiscovery({
+    expect,
+    attempted: true,
+    refsBefore: refs,
+    observation: observed([own()], { state: 'present', sha: head }, { refs: { 'refs/heads/main': 'e'.repeat(40), 'refs/tags/v1': head } }),
+  });
+  assert.deepEqual(
+    [changed.outcome, changed.reasons, changed.outcome === 'blocked' && changed.pullRequest?.number],
+    ['blocked', ['UNEXPECTED_REF_CHANGE:refs/heads/main,refs/tags/v1'], 4],
+  );
+});
+
+test('a PR-only continuation is requested only as an actual request; an undecided base protection keeps it undecided', () => {
+  const own = `refs/heads/${branch}`;
+  assert.deepEqual(
+    decideDiscovery({
+      expect,
+      attempted: true,
+      refsBefore: refs,
+      prOnlyRecovery: true,
+      observation: observed(
+        [],
+        { state: 'present', sha: head },
+        { refs: { ...refs, [own]: head }, baseProtection: { state: 'unknown', code: 'GITHUB_ACCESS_DENIED' } },
+      ),
+    }),
+    { outcome: 'incomplete', reasons: ['BASE_PROTECTION_UNKNOWN:GITHUB_ACCESS_DENIED'], candidates: [] },
+  );
+});
+
+test('a tip is pushed by the App only by the latest complete activity entry that moved the branch to it, by the pinned id and login in any case', () => {
+  const tip = 'e'.repeat(40);
+  const other = 'c'.repeat(40);
+  const push = (after: string, actor: { login: string; id: number } | null) => ({ before: '0'.repeat(40), after, type: 'push', actor, at: 'x' });
+  const outcome = (activity: object) =>
+    decideDiscovery({ expect, attempted: false, wipPushes: true, observation: { ...observed([], { state: 'present', sha: tip }), activity } as never }).outcome;
+  const complete = (...entries: ReturnType<typeof push>[]) => ({ state: 'complete', truncated: false, entries });
+  assert.equal(outcome(complete(push(tip, { login: 'Factory-App[BOT]', id: app.id }))), 'absent');
+  assert.equal(outcome({ state: 'unknown', code: 'GITHUB_QUERY_FAILED' }), 'blocked');
+  assert.equal(outcome(complete(push(other, app))), 'blocked', 'the App moved the branch elsewhere');
+  assert.equal(outcome(complete(push(other, app), push(tip, { login: 'operator-one', id: 5 }))), 'blocked');
+  assert.equal(outcome(complete(push(tip, null))), 'blocked');
+  assert.equal(outcome(complete(push(tip, { login: app.login, id: 5 }))), 'blocked');
+  assert.equal(outcome(complete(push(tip, { login: 'operator-one', id: app.id }))), 'blocked');
 });
