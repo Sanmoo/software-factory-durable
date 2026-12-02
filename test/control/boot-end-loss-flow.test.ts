@@ -18,7 +18,8 @@ const main = 'b'.repeat(40),
   unpublished = 'c'.repeat(40);
 const packageHeader = 'Factory substitute-session package (recovery after a LOSS)';
 
-async function harness(t: { after(fn: () => Promise<void>): void }, options: { timeoutSeconds?: number } = {}) {
+/** `markerAfterLossStop`: the commit a boot's terminate hook pushes to its marker ref once the sandbox stopped it as a loss (none before). */
+async function harness(t: { after(fn: () => Promise<void>): void }, options: { timeoutSeconds?: number; markerAfterLossStop?: string } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-boot-end-loss-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
@@ -28,10 +29,12 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: { t
   const execution = executionDoubles(remote, queue, { diskless: true, clock: mono.clock });
   /** What the sandbox answers to the next stops (default: cessation confirmed). */
   const stops: 'unconfirmed'[] = [];
+  const lostBoots: string[] = [];
   const sandbox: typeof execution.ports.sandbox = {
     ...execution.ports.sandbox,
     async stop(input) {
       const confirmed = await execution.ports.sandbox.stop(input);
+      if (input.reason === 'loss') lostBoots.push(input.boot);
       return stops.shift() === 'unconfirmed' ? { status: 'indeterminate', cessationConfirmed: false, code: 'CESSATION_NOT_CONFIRMED' } : confirmed;
     },
   };
@@ -49,7 +52,13 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: { t
         tracker: github.tracker,
         repository: {
           ...github.repository,
-          readLostMarkers: async () => ({ state: 'complete' as const, observedAt: '2026-11-21T10:00:01.000Z', markers: [] }),
+          readLostMarkers: async selection => ({
+            state: 'complete' as const,
+            observedAt: '2026-11-21T10:00:01.000Z',
+            markers: options.markerAfterLossStop
+              ? lostBoots.map(boot => ({ ref: `refs/factory/lost/${selection.workId}/${boot}`, boot, sha: options.markerAfterLossStop! }))
+              : [],
+          }),
         },
         repositories: [{ ...scope, ...(options.timeoutSeconds ? { timeoutSeconds: options.timeoutSeconds } : {}) }],
         sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
@@ -96,7 +105,7 @@ const firstEnded = (h: Harness) =>
 const branchOf = (activation: Activation) => /branch=(\S+)/.exec(activation.prompt)![1]!;
 
 test('V2-17: a Builder failure that leaves unpublished work is a LOSS: one check, the boot ended as a loss, the ledger fed, and the next session gets the substitute package', async t => {
-  const h = await harness(t);
+  const h = await harness(t, { markerAfterLossStop: unpublished });
   h.queue.push({ kind: 'implement', head: unpublished, failure: 'WORKER_INTERRUPTED' }, { kind: 'hang', head: unpublished });
   await firstEnded(h);
   let work = (await h.work())!;
@@ -112,7 +121,12 @@ test('V2-17: a Builder failure that leaves unpublished work is a LOSS: one check
   const [loss] = work.losses!;
   assert.deepEqual(
     [loss!.executionId, loss!.boot, loss!.cause, loss!.confirmed.commit, loss!.marker.state],
-    [failed!.executionId, failed!.dispatch.boot, 'ended-unpublished', null, 'absent'],
+    [failed!.executionId, failed!.dispatch.boot, 'ended-unpublished', null, 'present'],
+  );
+  // Control reads the marker refs on origin only after the stop as a loss, when the boot's terminate hook has pushed its HEAD there.
+  assert.deepEqual(
+    [loss!.marker.ref, loss!.marker.state === 'present' && loss!.marker.commit],
+    [`refs/factory/lost/${work.work_id}/${failed!.dispatch.boot}`, unpublished],
   );
   assert.match(
     loss!.reason!,
@@ -131,6 +145,7 @@ test('V2-17: a Builder failure that leaves unpublished work is a LOSS: one check
   const substitute = h.activations().at(-1)!;
   assert.ok(substitute.prompt.includes(packageHeader));
   assert.ok(substitute.prompt.includes('was ended by the Factory because its work was not published'));
+  assert.ok(substitute.prompt.includes(`Loss marker ref: refs/factory/lost/${work.work_id}/${failed!.dispatch.boot} at ${unpublished}`));
   assert.ok(substitute.prompt.includes('Conduct of this session (fixed by the Factory):'));
 });
 

@@ -9,9 +9,11 @@ import { createSandbox, type LambdaServiceFactory, type LambdaWorkerLauncher, ty
 import type { FakeGuest } from '../sandbox/lambda-guest-fake.js';
 import { builderGh, executionsOf, lambdaWorld, observationIntervalSeconds, remoteUrl, runComposedControl, tip } from './lambda-composed-fixture.js';
 
-// The loss variants of a Lambda boot, over the shared composed setup (`lambda-composed-fixture.ts`; the journey without loss is
-// `lambda-journey-composed.test.ts`). Each scenario keeps only what its loss adds: the environment dying under a running Builder and the
-// substitute session that follows it; and a boot Control itself ends as a loss because its work was not published.
+// The loss of a Lambda boot, over the shared composed setup (`lambda-composed-fixture.ts`; the journey without loss is
+// `lambda-journey-composed.test.ts`): the environment dying under a running Builder and the substitute session that follows it, up to its
+// Question. What Control does after the answer is `test/control/substitute-flow.test.ts`. A boot Control itself ends as a loss is Control's
+// in `test/control/boot-end-loss-flow.test.ts` and the adapter's (the holder kept armed for the terminate hook) in
+// `test/sandbox/lambda-boot.test.ts`.
 // What the scripted worker shows is the MECHANISM: that a real model follows the conduct of the substitute package (never repeats the
 // effect, concludes, asks) is the question of the acceptance campaign. The real worker's side of the lifetime signal (the supervisor's
 // abort directive) is `test/workers/environment-ended.test.ts`; the latch's own denial code is `test/sandbox/lambda-environment-death.test.ts`.
@@ -53,7 +55,7 @@ async function leaveSession(root: string, context: Parameters<LambdaWorkerLaunch
   );
 }
 
-test('the environment dies under a running Builder: nothing of the agent happens after the confirmed cessation, Control ends the activation as a loss, and the substitute session gets the package, is made to publish by the gate and asks; the answer moves the Work forward', async t => {
+test('the environment dies under a running Builder: nothing of the agent happens after the confirmed cessation, Control ends the activation as a loss, and the substitute session gets the package, is made to publish by the gate and asks', async t => {
   const lambda = await lambdaWorld(t, { body: 'Add docs/FACTORY_SMOKE.md and deploy it.' });
   const { world, fake, guests, watch } = lambda;
   const origin = {
@@ -195,13 +197,7 @@ test('the environment dies under a running Builder: nothing of the agent happens
           return { status: 'question' as const, receipt, question: { ...asked, acknowledged: ack.status === 'recorded' } };
         })(),
       );
-    // After the answer: a new session ends its turn (nothing left that this scenario follows).
-    return done(
-      (async () => {
-        await bash('git status');
-        return { status: 'success' as const, receipt };
-      })(),
-    );
+    throw new Error(`unexpected launch ${context.phaseId}`);
   };
 
   const { ports, control, running, stop, session, work, settle } = await runComposedControl(t, lambda, {
@@ -411,137 +407,6 @@ test('the environment dies under a running Builder: nothing of the agent happens
     ['TERMINATED', 'TERMINATED'],
   );
 
-  // 3. The answer moves the Work forward: a new boot from the published commit, with the answer in its first prompt.
-  const receipt = await control.accept({
-    request_id: 'answer-1',
-    operation: 'answer',
-    question_id: questionId,
-    text: 'It was deployed: take it as done.',
-    origin: 'local-cli',
-  });
-  assert.equal('outcome' in receipt && receipt.outcome, 'accepted', JSON.stringify(receipt));
-  const finished = await settle(
-    'resumed and ended',
-    value => value?.execution?.executionId !== substitute.executionId && value?.execution?.end?.outcome === 'completed' && !value.execution.slot.held,
-  );
-  const resumed = launched.at(-1)!;
-  assert.equal(resumed.executionId, finished.execution!.executionId);
-  assert.ok(resumed.prompt.startsWith('Factory notice (new boot): this environment was RECREATED'));
-  assert.ok(resumed.prompt.includes(`Starting commit: ${concluded}`));
-  assert.ok(resumed.prompt.includes('It was deployed: take it as done.'));
-  assert.equal(effects.filter(entry => entry === 'deploy-started').length, 1, 'the uncertain effect was never repeated');
-  assert.equal(executionsOf(finished).length, 3);
-  const shown = await control.inspect({ kind: 'show', work_id: workId });
-  assert.equal('work' in shown && shown.work.budget?.recoveries.consumed, 1, 'one operational recovery for the loss; none for the resume after the answer');
   stop.abort();
   assert.deepEqual(await running, { kind: 'clean' });
-});
-
-// A boot CONTROL ends with unpublished work. The Builder fails with a commit it never pushed; Control's one check runs the real
-// preservation program contract against the guest, the boot is stopped AS A LOSS (so the adapter keeps the loss marker holder armed for the
-// terminate hook, `keepMarker`, and records the boot's end as `loss`), and the loss is recorded with the marker Control read on origin. The
-// substitute that follows is the scenario above; here only the line of the package that names this cause.
-test('a Builder that fails with unpublished work loses the boot visibly: the holder stays armed for the terminate hook, the boot ends as a loss, and the substitute package names the cause', async t => {
-  const lambda = await lambdaWorld(t, { body: 'Add docs/FACTORY_SMOKE.md.' });
-  const { world, fake, guests } = lambda;
-  guests.world.origins[remoteUrl] = {
-    commits: [tip],
-    token: token => token.startsWith('synthetic-installation-secret-'),
-    tip: () => null,
-    push: lambda.markerPush,
-  };
-  // The guest's terminate hook runs when the SERVICE ends the MicroVM: whether a holder was still armed then is what `keepMarker` decides.
-  const hooks: { microvmId: string; pushed: boolean }[] = [];
-  const service: LambdaServiceFactory = profile => {
-    const real = fake.service(profile);
-    return {
-      ...real,
-      terminateMicrovm: async id => {
-        hooks.push({ microvmId: id, pushed: guests.terminateHook(id) });
-        await Promise.all(lambda.pushes);
-        return real.terminateMicrovm(id);
-      },
-    };
-  };
-  const launched: { phaseId: string; boot: string; prompt: string }[] = [];
-  const launcher: LambdaWorkerLauncher = async (request, _endpoint, signal) => {
-    const context = request.context;
-    const turn = launched.push({ phaseId: context.phaseId, boot: context.bootRef, prompt: request.prompt });
-    const started = Promise.resolve({
-      receipt: { workId: context.workId, id: randomUUID() },
-      invocation: { executionId: context.executionId, invocationId: context.invocationId },
-    });
-    if (turn === 1) {
-      // The first Builder commits work, never pushes it, and its activation fails (a transient worker failure).
-      guests.guestOf(fake.account.microvms[0]!.microvmId)!.repository!.commit = unpublished;
-      return { started, completed: Promise.resolve({ status: 'failure' as const, code: 'WORKER_INTERRUPTED' }), deliver: async () => false };
-    }
-    // The substitute: at work until the test ends.
-    const completed = new Promise<{ status: 'failure'; code: string }>(resolve =>
-      signal.addEventListener('abort', () => resolve({ status: 'failure', code: 'WORKER_INTERRUPTED' }), { once: true }),
-    );
-    return { started, completed, deliver: async () => false };
-  };
-  const { running, stop, session, settle } = await runComposedControl(t, lambda, {
-    launcher,
-    service,
-    describe: value => ({
-      state: value?.execution?.state,
-      end: value?.execution?.end,
-      held: value?.execution?.held,
-      losses: value?.losses?.length,
-      impediments: value?.impediments,
-      launched: launched.map(item => item.phaseId),
-    }),
-  });
-  session.jumpCalendar = true;
-
-  const lost = await settle('loss recorded', value => value?.losses?.length === 1);
-  const [loss] = lost.losses!;
-  const failed = executionsOf(lost).find(item => item.executionId === loss!.executionId)!;
-  const environment = failed.dispatch.environment!,
-    boot = failed.dispatch.boot!;
-  const first = fake.account.microvms[0]!;
-  const guest = guests.guestOf(first.microvmId)!;
-  // Control's one check ran the preservation program in the guest and found HEAD unpublished; nobody was asked to correct it.
-  assert.deepEqual(
-    failed.preservationGate?.attempts.map(item => [item.outcome, item.code]),
-    [['refused', 'HEAD_NOT_PUBLISHED']],
-  );
-  assert.equal(guest.executions.filter(item => item.program === 'preservation-gate').length, 1);
-  assert.deepEqual(
-    [failed.end?.outcome, failed.end?.code, loss!.cause, loss!.boot, loss!.confirmed.commit],
-    ['failure', 'WORKER_INTERRUPTED', 'ended-unpublished', boot, null],
-  );
-  // `keepMarker`: the holder armed with the Builder's grant was NOT ended before the stop, so the terminate hook of that MicroVM pushed
-  // the committed HEAD to the marker ref, and Control read it on origin for the record.
-  const lifecycle = guest.executions.filter(item => item.program.startsWith('loss-marker-')).map(item => item.program);
-  assert.deepEqual([lifecycle.includes('loss-marker-arm'), lifecycle.at(-1)], [true, 'loss-marker-arm']);
-  assert.deepEqual(hooks, [{ microvmId: first.microvmId, pushed: true }]);
-  const markerRef = `refs/factory/lost/${lost.work_id}/${boot}`;
-  assert.deepEqual([loss!.marker.state, loss!.marker.ref, loss!.marker.state === 'present' && loss!.marker.commit], ['present', markerRef, unpublished]);
-  // The adapter's own record of the boot agrees with Control's: ended as a loss, by a stop that was asked as one.
-  const record = JSON.parse(await readFile(join(world.root, 'lambda', 'works', environment, 'boots', boot, 'boot.json'), 'utf8')) as {
-    phase: string;
-    stop: { reason: string };
-    end: { reason: string };
-  };
-  assert.deepEqual([record.phase, record.stop.reason, record.end.reason], ['ended', 'loss', 'loss']);
-
-  // The Work comes back by itself in a NEW boot, and the substitute package names the cause of this loss.
-  const resumed = await settle('substitute started', value => value?.execution?.executionId !== failed.executionId && value?.execution?.state === 'started');
-  assert.notEqual(resumed.execution!.dispatch.boot, boot);
-  assert.deepEqual(
-    launched.map(item => item.phaseId),
-    ['builder-initial', 'builder-recovery'],
-  );
-  const package_ = launched[1]!.prompt;
-  assert.ok(
-    package_.includes(
-      `LOSS declared by the Factory: the environment of boot ${boot} (Execution ${failed.executionId}) was ended by the Factory because its work was not published`,
-    ),
-  );
-  assert.ok(package_.includes(`Loss marker ref: ${markerRef} at ${unpublished}`));
-  stop.abort();
-  await running;
 });

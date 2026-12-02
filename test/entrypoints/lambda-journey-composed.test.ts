@@ -13,7 +13,7 @@ import { builderGh, lambdaWorld, remoteUrl, runComposedControl, tip } from './la
 // The Lambda journey, over the shared composed setup (`lambda-composed-fixture.ts`): a Work without external waits goes from its Ticket to
 // its draft PR in one boot. The worker processes are scripted here through the same owner endpoint, tool endpoint and notifications a real
 // worker uses. What only this scenario proves: the happy path of a boot (reviews, preservation gate, same-boot publication, evidence,
-// Stop, Remove, usage). The loss variants are `lambda-environment-loss-composed.test.ts`. Dublê não comprova fronteira substituída.
+// Stop, Remove, usage). The loss is `lambda-environment-loss-composed.test.ts`. Dublê não comprova fronteira substituída.
 const first = 'c'.repeat(40),
   head = 'd'.repeat(40);
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
