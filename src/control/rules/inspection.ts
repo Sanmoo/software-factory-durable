@@ -473,16 +473,7 @@ export function usageActivity(
     session: { sessionId: observation.sessionId, mode: subject.session?.mode ?? null, state: subject.lost ? 'partial' : 'complete' },
     models: [...models.values()],
     measurement: partial ? 'partial' : 'complete',
-    code:
-      observation.malformed > 0
-        ? 'USAGE_ENTRIES_UNREADABLE'
-        : subject.lost
-          ? sessionEndedByLossCode
-          : partial
-            ? 'SESSION_INTEGRITY_UNVERIFIED'
-            : subject.endedBy
-              ? endedByCodes[subject.endedBy]
-              : null,
+    code: measuredCode(subject, observation.malformed, partial),
     carriedEntries: carried,
     entries,
     failedOrAborted: failed,
@@ -494,6 +485,14 @@ export function usageActivity(
           ? { total: 0, unit: 'sdk-catalog-estimate', currency: null }
           : null,
   };
+}
+
+/** Why a measured session is not plainly complete, or how it ended; null when nothing is to say. */
+function measuredCode(subject: UsageSubject, malformed: number, partial: boolean): string | null {
+  if (malformed > 0) return 'USAGE_ENTRIES_UNREADABLE';
+  if (subject.lost) return sessionEndedByLossCode;
+  if (partial) return 'SESSION_INTEGRITY_UNVERIFIED';
+  return subject.endedBy ? endedByCodes[subject.endedBy] : null;
 }
 
 /** A session file the Work's own cleanup removed is `removed`; one whose Records copy a retention sweep removed is `expired` (ticket 30). Never absent or zero. */
@@ -575,9 +574,7 @@ export function usageSubjects(work: Work): UsageSubject[] {
       session: builderSession(execution, session, loss),
       missing: builderMissing(execution, session, loss),
       ...(loss ? { lost: { boot: loss.boot } } : {}),
-      ...(session && execution.end?.outcome === 'failure'
-        ? { endedBy: execution.end.code === budgetExhaustedCode ? ('budget' as const) : ('interruption' as const) }
-        : {}),
+      ...endedByOf(execution, session),
     });
     for (const reviewRound of execution.review?.rounds ?? [])
       for (const role of ['standards', 'spec'] as const) {
@@ -611,6 +608,12 @@ function lossOf(work: Work, execution: ExecutionView, sessionless: boolean): Los
 function builderSession(execution: ExecutionView, session: RecordedSession, loss: Loss | undefined): UsageSubject['session'] {
   if (session) return { sessionId: session.sessionId, mode: execution.request.session?.mode ?? 'new' };
   return loss ? { sessionId: null, mode: execution.request.session?.mode ?? 'new' } : null;
+}
+
+/** A Builder that failed with a recorded session ended by its budget or by another interruption. */
+function endedByOf(execution: ExecutionView, session: RecordedSession): Pick<UsageSubject, 'endedBy'> {
+  if (!session || execution.end?.outcome !== 'failure') return {};
+  return { endedBy: execution.end.code === budgetExhaustedCode ? 'budget' : 'interruption' };
 }
 
 function builderMissing(execution: ExecutionView, session: RecordedSession, loss: Loss | undefined): UsageSubject['missing'] {

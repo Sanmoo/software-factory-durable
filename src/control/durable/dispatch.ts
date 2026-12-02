@@ -209,8 +209,11 @@ const reconciliationInterrupted = (work: WorkRecord, previous: ExecutionView) =>
 /** A reviewer retry continues the same session, unless it is a re-read that must start a new one (whose reads the Host counts). */
 const continuedSession = (plan: ReviewPlan, decision: { fresh?: true }) =>
   plan.review.continueFrom && !decision.fresh ? { previousSessions: { [plan.role]: plan.review.continueFrom } } : {};
-// The interruption cause a failed Builder completion carried, recorded at its end and shown to the next recovery.
-const failureCause = (completed: WorkerCompletion) => (completed.status === 'failure' ? completed.cause : undefined);
+// What a failed Builder completion carried (its interruption cause, shown to the next recovery; whether its session never existed), recorded at its end.
+const failureEnd = (completed: WorkerCompletion) => (completed.status === 'failure' ? completed : {});
+/** The session recorded at the end: the one the gate left for a completed activation, the one a failed Builder left (measured, never continued). */
+const endedSession = (completed: WorkerCompletion, returned: SessionRef | null) =>
+  completed.status === 'success' ? returned : completed.status === 'failure' ? (completed.session ?? null) : null;
 const endCause = (execution: ExecutionView) => execution.end?.cause;
 /** The Workers' refusal of a session it was asked to continue (missing, damaged or incompatible copy): the caller may fall back to a fresh one. */
 const sessionRefusal = (code: string) => /^(WORKER_)?SESSION_/.test(code);
@@ -3408,9 +3411,8 @@ export function createDispatcher(deps: {
             failureCode,
             null,
             elapsed(),
-            completed.status === 'success' ? returned.session : (completed.session ?? null),
-            failureCause(completed),
-            completed.status === 'failure' && completed.sessionAbsent === true,
+            endedSession(completed, returned.session),
+            failureEnd(completed),
           );
           if (completed.status === 'failure') endCode = failureCode;
           if (completed.status === 'failure') await questionUncertain();

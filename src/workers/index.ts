@@ -147,6 +147,9 @@ type Configuration = {
 };
 export { builderToolNames, compareSessionProfile } from './session-ref.js';
 const reference = z.strictObject({ workId: z.string(), id: z.uuid() });
+/** The completion says something of a preserved session: only a Builder has one. */
+const saysSession = (completion: z.infer<typeof completionSchema>) =>
+  Boolean(completion.session || (completion.status === 'failure' && completion.sessionAbsent));
 const startSchema = z.strictObject({ receipt: reference, invocation: z.strictObject({ executionId: z.string(), invocationId: z.string() }) });
 const completionSchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('success'), receipt: reference, opinion: opinionSchema.optional(), session: sessionRefSchema.optional() }),
@@ -673,8 +676,7 @@ export function createWorkers(configuration?: Configuration) {
               if (message.kind === 'worker-completed' && start) {
                 const parsed = completionSchema.parse(message.payload);
                 // A preserved session is the Builder's only, under this installation's runtime tree (checked again by observe before any use).
-                if ((parsed.session || (parsed.status === 'failure' && parsed.sessionAbsent)) && context.role !== 'builder')
-                  throw new Error('WORKER_EXECUTION_UNCERTAIN');
+                if (saysSession(parsed) && context.role !== 'builder') throw new Error('WORKER_EXECUTION_UNCERTAIN');
                 if (parsed.status === 'boot-swap' && context.role !== 'builder') throw new Error('WORKER_EXECUTION_UNCERTAIN');
                 if (parsed.status === 'question' && (context.role !== 'builder' || parsed.question.reference.workId !== context.workId))
                   throw new Error('WORKER_EXECUTION_UNCERTAIN');
