@@ -190,17 +190,8 @@ function chainExecution(execution: ExecutionView): ChainExecutionView {
   };
 }
 
-/** Phase/wait of the Work from its dimensions, in priority order (presentation only). */
-export function phaseOf(work: Work, questions: QuestionView[]): ChainView['phase'] {
-  // A Work already re-queued has taken a refused publication's next step: it shows as queued, not blocked.
-  const first = work.impediments.find(item => !(work.queue.pending && item.code === notPublishableImpediment));
-  const open = questions.find(question => question.state === 'open');
-  if (work.result === 'delivered') {
-    const cleanup = work.cleanup;
-    return cleanup && cleanup.state !== 'complete'
-      ? { code: 'delivered-cleanup-' + cleanup.state, waitingFor: cleanup.state === 'waiting' ? 'cleanup-eligibility' : 'cleanup', nextStep: cleanup.nextStep }
-      : { code: 'delivered', waitingFor: null, nextStep: null };
-  }
+/** The phase decided by the Execution occupying the Slot: a cancellation waiting on a held one, or one executing or reviewing. */
+function occupiedPhase(work: Work): ChainView['phase'] | null {
   const heldExecution = work.cancellation?.state === 'stopping' ? heldExecutionOf(work) : null;
   // A cancellation never retries a blocked start (WORK_CANCELLING): only the restart reconciliation confirms this cessation.
   if (heldExecution)
@@ -212,10 +203,24 @@ export function phaseOf(work: Work, questions: QuestionView[]): ChainView['phase
         `since ${heldExecution.since}; its Slot stays occupied until a controller restart confirms that cessation.`,
     };
   const execution = work.execution;
-  if (execution && (execution.state === 'started' || execution.state === 'reserved') && execution.slot.held) {
-    const reviewing = execution.review?.rounds.some(round => round.state === 'reviewing');
-    return { code: reviewing ? 'reviewing' : 'executing', waitingFor: null, nextStep: null };
+  if (!execution || (execution.state !== 'started' && execution.state !== 'reserved') || !execution.slot.held) return null;
+  const reviewing = execution.review?.rounds.some(round => round.state === 'reviewing');
+  return { code: reviewing ? 'reviewing' : 'executing', waitingFor: null, nextStep: null };
+}
+
+/** Phase/wait of the Work from its dimensions, in priority order (presentation only). */
+export function phaseOf(work: Work, questions: QuestionView[]): ChainView['phase'] {
+  // A Work already re-queued has taken a refused publication's next step: it shows as queued, not blocked.
+  const first = work.impediments.find(item => !(work.queue.pending && item.code === notPublishableImpediment));
+  const open = questions.find(question => question.state === 'open');
+  if (work.result === 'delivered') {
+    const cleanup = work.cleanup;
+    return cleanup && cleanup.state !== 'complete'
+      ? { code: 'delivered-cleanup-' + cleanup.state, waitingFor: cleanup.state === 'waiting' ? 'cleanup-eligibility' : 'cleanup', nextStep: cleanup.nextStep }
+      : { code: 'delivered', waitingFor: null, nextStep: null };
   }
+  const occupied = occupiedPhase(work);
+  if (occupied) return occupied;
   if (open)
     return {
       code: 'awaiting-answer',
