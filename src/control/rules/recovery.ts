@@ -1,6 +1,7 @@
 // Pure recovery rules (ticket 26, spec §4.4/§5.2/§5.3/§5.4/§11.4). No I/O, clock or randomness: callers supply every fact.
-import { blockedReferenceToken, blockedStartCodePattern, type StartRetryRemedy } from '../../contracts/index.js';
-import type { Impediment } from '../types.js';
+import { blockedReferenceToken, blockedStartCodePattern, type ReviewerRole, type ReviewOpinion, type StartRetryRemedy } from '../../contracts/index.js';
+import type { Impediment, PublicationView } from '../types.js';
+import { reviewerRoles } from './review.js';
 import { preservationClaim, recreatedClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import { gateRefusedCode } from './preservation.js';
 import { notPublishableImpediment } from './dependencies.js';
@@ -596,17 +597,24 @@ export function reviewerRetryLimitImpediment(workId: string, since: string): Imp
   };
 }
 
-/** A completed Execution's verification reason when its reviewed round had no complete opinion of both reviewers (ticket 13). */
+/** A completed Execution's verification reason when its reviewed round had no complete opinion of both reviewers. */
 export const reviewIncompleteCode = 'REVIEW_INCOMPLETE';
-type ReviewerOutcome = {
-  opinion: { conclusion: string; hostChecks: { requiredNotFullyRead: string[]; downgraded: string[] }; limitations: { code: string }[] } | null;
-};
+type ReviewerOutcome = { opinion: Pick<ReviewOpinion, 'conclusion' | 'hostChecks' | 'limitations'> | null };
+/** The Work's publication was refused for the current Execution only because its review ended incomplete, with no own pull request. */
+export function unpublishedIncompleteReview(publication: PublicationView | null | undefined, executionId: string | undefined): boolean {
+  return (
+    publication?.state === 'not-publishable' &&
+    !publication.pullRequest &&
+    publication.basisExecutionId === executionId &&
+    publication.reasons.includes(`VERIFICATION:${reviewIncompleteCode}`)
+  );
+}
 /**
  * The next step of a Work whose review ended REVIEW_INCOMPLETE with nothing published: each reviewer of the reviewed round without a
  * complete opinion, with the reason (the Host's downgrade, else the reviewer's declared limitations) and the inputs it left unread.
  */
-export function reviewIncompleteStep(workId: string, reviewers: Record<'standards' | 'spec', ReviewerOutcome>): string {
-  const listed = (['standards', 'spec'] as const).flatMap(role => {
+export function reviewIncompleteStep(workId: string, reviewers: Record<ReviewerRole, ReviewerOutcome>): string {
+  const listed = reviewerRoles.flatMap(role => {
     const opinion = reviewers[role].opinion;
     if (opinion && ['clean', 'findings'].includes(opinion.conclusion)) return [];
     if (!opinion) return [`${role} reviewer: no opinion`];
@@ -636,7 +644,7 @@ export type NewReviewRoundFacts = {
   /** An operational recovery is already pending: the decision never opens a second one. */
   pendingRecovery: boolean;
   /** Nothing was published from this Execution because its review ended REVIEW_INCOMPLETE (and the Work has no own pull request). */
-  reviewIncomplete?: boolean;
+  reviewIncomplete: boolean;
 };
 
 /** The Impediment a new review round answers: RECOVERY_BLOCKED by REVIEWER_RETRY_LIMIT, or the not-publishable incomplete review; else null. */
@@ -647,8 +655,8 @@ function pendingRoundBlock({ execution, reviewIncomplete }: NewReviewRoundFacts)
 }
 
 /**
- * Ticket 51 (operator decision 2026-11-19): whether the operator may answer REVIEWER_RETRY_LIMIT with a NEW REVIEW ROUND. So may a completed
- * Execution whose review ended REVIEW_INCOMPLETE with nothing published (decision 2026-12-02), blocked by PUBLICATION_NOT_PUBLISHABLE. The other decision
+ * Whether the operator may answer REVIEWER_RETRY_LIMIT with a NEW REVIEW ROUND. So may a completed Execution whose review ended
+ * REVIEW_INCOMPLETE with nothing published, blocked by PUBLICATION_NOT_PUBLISHABLE. The other decision
  * is `cancel`; there is no decision that accepts the unverified round. Only for a current open Work whose Execution ended with that code after
  * confirmed cessation, with no activity or Slot, still blocked and with no recovery pending. The round itself is never re-reviewed in place:
  * the Work comes back through ONE operational recovery (ticket 26), whose Builder hands off again for a new round (ticket 28 carry rules).

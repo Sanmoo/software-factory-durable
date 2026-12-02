@@ -8,6 +8,7 @@ import {
   type NewReviewRoundFacts,
 } from '../../src/control/rules/recovery.js';
 import { interruptedEnd } from '../../src/control/rules/questions.js';
+import type { ReviewOpinion } from '../../src/contracts/index.js';
 
 // Rules level, ticket 51: the operator's explicit decision on an Execution stopped by REVIEWER_RETRY_LIMIT (ticket 28's cap of 2 retries per
 // role per round). Two decisions only: a new review round, or cancel. Accepting an unverified round is not an option. Facts are supplied.
@@ -24,6 +25,7 @@ const facts = (change: Partial<NewReviewRoundFacts> = {}, execution: Partial<Non
   running: false,
   cancelling: false,
   pendingRecovery: false,
+  reviewIncomplete: false,
   ...change,
 });
 const decided = (value: NewReviewRoundFacts) => {
@@ -111,9 +113,11 @@ test('a completed Execution whose review ended incomplete, with nothing publishe
 });
 
 test('the block of an incomplete review names each incomplete reviewer, its reason and the unread files, then the new review round', () => {
-  const opinion = (conclusion: string, hostChecks: { requiredNotFullyRead: string[]; downgraded: string[] }, limitations: { code: string }[] = []) => ({
-    opinion: { conclusion, hostChecks, limitations },
-  });
+  const opinion = (
+    conclusion: ReviewOpinion['conclusion'],
+    checks: { requiredNotFullyRead: string[]; downgraded: string[] },
+    limitations: ReviewOpinion['limitations'] = [],
+  ) => ({ opinion: { conclusion, hostChecks: { reads: 1, failedReads: [], ...checks }, limitations } });
   const step = reviewIncompleteStep('w-1', {
     standards: opinion('clean', { requiredNotFullyRead: [], downgraded: [] }),
     spec: opinion('incomplete', {
@@ -127,7 +131,7 @@ test('the block of an incomplete review names each incomplete reviewer, its reas
       'To review it again on the preserved work, `factory resume w-1 --new-review-round --request-id <id>` (one operational recovery unit).',
   );
   const declared = reviewIncompleteStep('w-1', {
-    standards: opinion('incomplete', { requiredNotFullyRead: [], downgraded: [] }, [{ code: 'CONTEXT_INSUFFICIENT' }]),
+    standards: opinion('incomplete', { requiredNotFullyRead: [], downgraded: [] }, [{ code: 'CONTEXT_INSUFFICIENT', detail: 'd' }]),
     spec: { opinion: null },
   });
   assert.match(declared, /standards reviewer: CONTEXT_INSUFFICIENT; spec reviewer: no opinion\./);
