@@ -72,7 +72,7 @@ export function migrationRequestDecision(
 
 /**
  * Environments: disks/bases are never migrated; a disk prepared with other guest assets or another profile cannot be booted by the target.
- * #62: a target without guest assets boots no persistent environment, so every one that exists is incompatible with it. Asset directories
+ * A target without guest assets boots no persistent environment, so every one that exists is incompatible with it. Asset directories
  * arrive resolved (real paths).
  */
 export function environmentsCheck(
@@ -104,7 +104,7 @@ export function environmentsCheck(
 }
 
 /**
- * Jira ticket 02: the config.yaml schema versions a release validates, from its manifest `metadata.formats.configuration`: a list since the
+ * The config.yaml schema versions a release validates, from its manifest `metadata.formats.configuration`: a list since the
  * Jira origin (`[1, 2]`), a single number before it (`1`). null: not declared or not readable, so no configuration can be verified for it.
  */
 export function releaseConfigurationSupport(manifest: ReleaseManifest): number[] | null {
@@ -135,7 +135,7 @@ export function rollbackStorageRefusal(format: number | null, journal: RollbackJ
 }
 
 /**
- * Jira ticket 02 (spec §6.5): config.yaml is pre-checked against the previous release by its ACTUAL schema version (never this release's
+ * config.yaml is pre-checked against the previous release by its ACTUAL schema version (never this release's
  * newest): the previous manifest must declare that version. `actual` null: config.yaml is invalid, which is left to the normal pre-checks
  * (`upgrade:configuration`); a YAML version is not a storage format.
  */

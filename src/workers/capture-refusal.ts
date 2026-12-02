@@ -1,4 +1,4 @@
-/** Ticket 46: capture refusals the owner decides on its read-only guest read, before a source version exists. The guest is
+/** Capture refusals the owner decides on its read-only guest read, before a source version exists. The guest is
  * unchanged and no source is retained, so they are ordinary tool errors with an actionable reason, never critical(). Every
  * other capture failure (channel, protected Records, stale context, version limit) keeps effects or state unknown: critical. */
 const captureRefusals = new Map<string, (limit: number) => string>([
@@ -15,7 +15,7 @@ const captureRefusals = new Map<string, (limit: number) => string>([
     () => 'the file could not be read (missing, a directory, a symbolic link or unreadable); check the path or create it with write or bash',
   ],
 ]);
-/** Pure rule (ticket 46): the model-visible reason of a capture refusal without effect, or undefined when the failure is critical. */
+/** Pure rule: the model-visible reason of a capture refusal without effect, or undefined when the failure is critical. */
 export function captureRefusal(code: string, sourceMaxBytes = 8192): string | undefined {
   const reason = captureRefusals.get(code);
   return reason === undefined ? undefined : `${code}: ${reason(sourceMaxBytes)}`;
