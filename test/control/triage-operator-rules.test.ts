@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   resolveTriageRequest,
+  triageCapacity,
+  triageCleanupPlan,
+  triageHeld,
   triageAttemptUsage,
   triageAttemptView,
   triageDetail,
@@ -14,7 +17,7 @@ import {
   type TriageViewFacts,
 } from '../../src/control/rules/triage-operator.js';
 import { triageRequestStates, type TriageRequestState } from '../../src/control/rules/triage.js';
-import type { TriageAttempt, TriageRequest } from '../../src/control/types.js';
+import type { TriageAttempt, TriageRequest, TriageSourcePollView } from '../../src/control/types.js';
 
 // The operator views as pure rules over the request records.
 const at = '2026-03-01T10:00:00.000Z';
@@ -186,4 +189,317 @@ test('the tokens of an attempt that cannot be measured are unavailable, never ze
   const total = triageUsageTotal([measured, lost]);
   assert.deepEqual([total.measurement, total.activities, total.measured, total.tokens?.total], ['partial', 2, 1, 30]);
   assert.equal(triageUsageTotal([]).tokens, null);
+});
+
+const later = '2026-03-01T10:05:00.000Z';
+const id = '0b9c6a52-3d3e-4c8f-9a51-000000000001';
+const verdictRecord = {
+  outcome: 'needs-info' as const,
+  category: 'bug' as const,
+  component: null,
+  attempt: 't1-1-0a1b2c3d',
+  recordedAt: at,
+  textSha256: 'a'.repeat(64),
+  textBytes: 90,
+};
+const nextStep = (subject: TriageRequest, viewFacts: TriageViewFacts = facts) => triageSummary(subject, viewFacts).nextStep;
+
+test('the capacity counts open attempts as investigating and unconfirmed stops as retained, never a confirmed one', () => {
+  const requests = [
+    request('investigating', { attempts: [attempt(1), attempt(2, null)] }),
+    request('failed', { attempts: [attempt(1, { cessation: retainedStop })] }),
+  ];
+  assert.deepEqual(triageCapacity(requests, 3), { configured: 3, investigating: 1, retained: 1 });
+});
+
+test('a summary is exactly what the lists show of one request', () => {
+  const open = request('investigating', {
+    verdict: verdictRecord,
+    attempts: [attempt(1), attempt(2, null)],
+    timeline: [
+      { at, event: 'requested' },
+      { at: later, event: 'started' },
+      { at: '2026-03-01T10:06:00.000Z', event: 'started' },
+    ] as TriageRequest['timeline'],
+  });
+  assert.deepEqual(triageSummary(open, facts), {
+    triage_request_id: id,
+    ticket: 'acme/project#7',
+    url: 'https://github.test/acme/project/issues/7',
+    ordinal: 1,
+    state: 'investigating',
+    outcome: 'needs-info',
+    endCode: null,
+    endedAt: null,
+    requestedAt: at,
+    lastEventAt: '2026-03-01T10:06:00.000Z',
+    attempts: { used: 2, total: 2 },
+    investigation: { spentMs: 180_000, remainingMs: 720_000 },
+    capacity: 'investigating',
+    verdict: { state: 'recorded', link: null },
+    impediments: [],
+    nextStep: 'A Triager is investigating; the attempt ends with a recorded Verdict or by its budget. Nothing to do.',
+  });
+  const ended = triageSummary(request('concluded', { timeline: [], attempts: [attempt(1)] }), { ...facts, budget: null });
+  assert.deepEqual(
+    [ended.outcome, ended.endCode, ended.endedAt, ended.lastEventAt, ended.attempts, ended.investigation, ended.capacity, ended.verdict],
+    [null, 'VERDICT_PUBLISHED', at, at, { used: 1, total: null }, { spentMs: 120_000, remainingMs: null }, 'none', { state: 'none', link: null }],
+  );
+});
+
+test('the capacity of a request is investigating while an attempt runs, retained while a stop is unconfirmed, none otherwise', () => {
+  const capacity = (attempts: TriageAttempt[]) => triageSummary(request('queued', { attempts }), facts).capacity;
+  assert.equal(capacity([attempt(1, { cessation: retainedStop }), attempt(2, null)]), 'investigating');
+  assert.equal(capacity([attempt(1, { cessation: retainedStop })]), 'retained');
+  assert.equal(capacity([attempt(1)]), 'none');
+});
+
+test('a Verdict is published only by its own confirmed comment, and none without a recorded Verdict', () => {
+  const verdict = (overrides: Partial<TriageRequest>) => triageSummary(request('publishing', overrides), facts).verdict;
+  assert.deepEqual(verdict({ intended: [{ kind: 'comment', status: 'confirmed', reference: 'https://github.test/c/1' }] }), { state: 'none', link: null });
+  assert.deepEqual(verdict({ verdict: verdictRecord }), { state: 'recorded', link: null });
+  assert.deepEqual(
+    verdict({
+      verdict: verdictRecord,
+      intended: [
+        { kind: 'add-label', label: 'needs-info', status: 'confirmed', reference: 'event-1' },
+        { kind: 'comment', status: 'pending' },
+      ],
+    }),
+    { state: 'recorded', link: null },
+  );
+});
+
+test('the next step of each state is exactly what the operator reads', () => {
+  assert.equal(nextStep(request('queued')), 'In the single queue; it starts when a unit of Triage capacity is free. Nothing to do.');
+  assert.equal(
+    nextStep(request('queued', { attempts: [attempt(1)], startHold: { code: 'GITHUB_RATE_LIMITED', since: later } }), { ...facts, queue: [id] }),
+    'In the single queue (position 1), not started: its Ticket could not be read (GITHUB_RATE_LIMITED, since 2026-03-01T10:05:00.000Z). Nothing is ' +
+      'spent, it keeps its place and the read is tried again at every poll, while later requests go on. Its next attempt is a new session ' +
+      "(1 attempt(s) spent, the balance is kept). If the code persists, check the Ticket and the source's access.",
+  );
+  const publishing = (hold: { code: string; at: string } | null) => request('publishing', { publication: { mode: 'verdict', startedAt: at, impediment: null, hold } });
+  assert.equal(
+    nextStep(publishing(null)),
+    'The Verdict is recorded; the Factory writes it on the Ticket and confirms each effect by reading it back. Nothing to do.',
+  );
+  assert.equal(
+    nextStep(publishing({ code: 'GITHUB_UNAVAILABLE', at })),
+    'The Verdict is recorded; the Factory writes it on the Ticket and confirms each effect by reading it back. The latest pass could not go on ' +
+      '(GITHUB_UNAVAILABLE); it is retried at every poll. Nothing to do.',
+  );
+  const conflict = 'a person must leave a single state label on the Ticket. Removing only the conflicting label returns this request to the queue ' +
+    'with its balance; nothing is written to the Ticket meanwhile.';
+  assert.equal(
+    nextStep(request('suspended', { suspension: { code: 'TRIAGE_LABEL_CONFLICT', labels: ['wontfix', 'needs-info'], since: at } })),
+    `needs-triage sits beside another state label (wontfix, needs-info): ${conflict}`,
+  );
+  assert.equal(nextStep(request('suspended', { suspension: null })), `needs-triage sits beside another state label (unknown): ${conflict}`);
+  const reapply = 'To request another Triage, remove and reapply needs-triage on the Ticket.';
+  assert.equal(nextStep(request('concluded')), 'The Verdict is published on the Ticket. Nothing to do.');
+  assert.equal(nextStep(request('abandoned', { end: { at, code: 'TICKET_CLOSED' } })), `Ended without applying an outcome (TICKET_CLOSED). ${reapply}`);
+  assert.equal(nextStep(request('abandoned', { end: null })), `Ended without applying an outcome (ABANDONED). ${reapply}`);
+  assert.equal(
+    nextStep(request('failed', { end: null })),
+    `Ended without a Verdict (FAILED); nothing was written to the Ticket and this is not an Impediment. ${reapply}`,
+  );
+});
+
+test('an attempt view is exactly the names, counts and stop of the attempt', () => {
+  assert.deepEqual(triageAttemptView({ ...attempt(1, null), skillPack: null }), {
+    attempt: 't1-1-0a1b2c3d',
+    ordinal: 1,
+    startedAt: at,
+    endedAt: null,
+    code: null,
+    spentMs: null,
+    capacity: 'investigating',
+    stop: null,
+    attestation: null,
+    toolCalls: null,
+    transcript: 'not-recorded',
+    release: null,
+    skillPack: null,
+    clones: [],
+    mcp: { active: null, calls: {} },
+  });
+  const attestation = { author: 'local-operator' as const, reason: 'the host was rebuilt', at: later, observed: 'X', request_id: id };
+  const retained = triageAttemptView({
+    ...attempt(2, {
+      cessation: retainedStop,
+      cessationObservedAt: later,
+      transcript: null,
+      toolCalls: { bash: 1, x_mcp__logs__search: 2 },
+    }),
+    clones: [{ repository: 'acme/project', commit: 'c'.repeat(40), at }],
+  });
+  assert.deepEqual(
+    [retained.spentMs, retained.capacity, retained.stop, retained.attestation, retained.transcript, retained.clones, retained.mcp.calls],
+    [
+      120_000,
+      'retained',
+      { confirmed: false, code: 'INVESTIGATION_CGROUP_POPULATED', observedAt: later },
+      null,
+      'not-recorded',
+      [{ repository: 'acme/project', commit: 'c'.repeat(40), at }],
+      {},
+    ],
+  );
+  const attested = triageAttemptView(attempt(3, { cessation: retainedStop, attestation }));
+  assert.deepEqual(
+    [attested.capacity, attested.stop, attested.attestation],
+    ['released', { confirmed: false, code: 'INVESTIGATION_CGROUP_POPULATED', observedAt: at }, { author: 'local-operator', reason: 'the host was rebuilt', at: later }],
+  );
+  assert.deepEqual(triageAttemptView(attempt(4)).stop, { confirmed: true, code: 'unit-inactive', observedAt: at });
+});
+
+test('details without an end are never due, and a recorded removal and plan are shown as recorded', () => {
+  const now = Date.parse(at);
+  const view = (subject: TriageRequest) => triageDetailsView(subject, { now, retentionDays: 30, calendar });
+  assert.deepEqual(view(request('concluded', { end: null })), { state: 'retained', dueAt: null, protections: [], removedAt: null, plan: null });
+  const plan = triageCleanupPlan({ planId: 'p1', request_id: id, at, items: [], id });
+  assert.deepEqual(view(request('concluded', { details: { removal: null, plan } })), {
+    state: 'retained',
+    dueAt: '2026-03-31T10:00:00.000Z',
+    protections: [],
+    removedAt: null,
+    plan,
+  });
+  assert.equal(view(request('concluded', { details: { removal: { origin: 'explicit', intendedAt: at, removedAt: later }, plan: null } })).removedAt, later);
+});
+
+test('the detail of a request carries its records as recorded, and a sibling of the same ordinal is an earlier one', () => {
+  const impediment = { ref: 'r-1', code: 'TRIAGE_EFFECT_AUTHORSHIP_AMBIGUOUS' as const, since: at, effects: [1], nextStep: 'factory triage complete ...' };
+  const publication = { mode: 'verdict' as const, startedAt: at, impediment, hold: { code: 'GITHUB_UNAVAILABLE', at } };
+  const subject = request('publishing', { verdict: verdictRecord, intended: [{ kind: 'comment', status: 'pending' }], publication });
+  const sibling = request('failed', { triage_request_id: 'sibling' });
+  const detail = triageDetail(subject, [sibling, subject], facts);
+  assert.equal(detail.kind, 'triage');
+  assert.deepEqual(detail.request.authorization, { label: 'needs-triage', observedAt: at });
+  assert.deepEqual(detail.request.verdictRecord, { outcome: 'needs-info', category: 'bug', component: null, attempt: 't1-1-0a1b2c3d', recordedAt: at, textBytes: 90 });
+  assert.deepEqual(detail.request.effects, [{ kind: 'comment', status: 'pending', index: 0 }]);
+  assert.deepEqual(detail.request.publication, { mode: 'verdict', startedAt: at, hold: { code: 'GITHUB_UNAVAILABLE', at } });
+  assert.deepEqual([detail.previous.map(item => item.triage_request_id), detail.later, detail.latest], [['sibling'], [], true]);
+  assert.deepEqual(detail.impediments, [{ ...impediment, scope: 'triage-request', triage_request_id: id }]);
+  assert.deepEqual(detail.limitations, [
+    'Metadata only: the Ticket text, tool arguments and results and the Verdict text are never part of this view.',
+    'The session transcript and the Verdict text are read only by `factory triage transcript <id>`.',
+  ]);
+  const bare = triageDetail(request('queued'), [], facts).request;
+  assert.deepEqual([bare.verdictRecord, bare.effects, bare.publication], [null, [], null]);
+});
+
+test('the held Tickets are exactly the held candidates of every source, with their holds', () => {
+  const ticket = request('queued').ticket;
+  const source = (candidates: TriageSourcePollView['candidates']): TriageSourcePollView => ({
+    source: { tracker: 'github', repository: 'acme/project' },
+    needsTriage: 'needs-triage',
+    state: 'observed',
+    observedAt: at,
+    candidates,
+  });
+  const held = triageHeld([
+    source(null),
+    source([
+      { ticket, observedAt: at, outcome: 'queued', triage_request_id: id },
+      {
+        ticket,
+        observedAt: later,
+        outcome: 'held',
+        holds: [
+          { code: 'TRIAGE_LABEL_CONFLICT', nextStep: 'leave one', labels: ['wontfix'] },
+          { code: 'TRIAGE_LABEL_HISTORY_UNAVAILABLE', nextStep: 'wait', observedCode: 'GITHUB_UNAVAILABLE' },
+        ],
+      },
+    ]),
+  ]);
+  assert.deepEqual(held, [
+    {
+      ticket: 'acme/project#7',
+      observedAt: later,
+      holds: [
+        { code: 'TRIAGE_LABEL_CONFLICT', nextStep: 'leave one', labels: ['wontfix'] },
+        { code: 'TRIAGE_LABEL_HISTORY_UNAVAILABLE', nextStep: 'wait' },
+      ],
+    },
+  ]);
+});
+
+test('the Triage status names each open Impediment and tells the operator where to look', () => {
+  const retained = request('failed', { attempts: [attempt(1, { cessation: retainedStop }), attempt(2, { cessation: retainedStop })] });
+  const status = triageStatus([retained, request('queued', { triage_request_id: 'other' })], 1, 0);
+  assert.deepEqual(status.intervention, {
+    requests: 1,
+    impediments: [
+      { ref: 't1-1-0a1b2c3d', code: 'TRIAGE_CAPACITY_RETAINED', triage_request_id: id },
+      { ref: 't1-2-0a1b2c3d', code: 'TRIAGE_CAPACITY_RETAINED', triage_request_id: id },
+    ],
+  });
+  assert.equal(status.nextStep, '`factory triages` lists each Impediment with its next step; `factory triage <id>` shows one request.');
+  const another = request('failed', { triage_request_id: 'another', attempts: [attempt(3, { cessation: retainedStop })] });
+  assert.equal(triageStatus([retained, another], 1, 0).intervention.requests, 2, 'each request with an open Impediment counts once');
+  assert.equal(triageStatus([], null, 0).nextStep, '`factory triages` lists the requests; nothing needs the operator.');
+});
+
+const usageEntry = (tokens: [number, number, number, number], cost: number | null) => ({
+  id: 'e',
+  provider: 'p',
+  model: 'm',
+  outcome: 'ok' as const,
+  tokens: { input: tokens[0], output: tokens[1], cacheRead: tokens[2], cacheWrite: tokens[3], total: tokens.reduce((a, b) => a + b, 0) },
+  cost,
+});
+test('the usage of an attempt sums every token kind, prices it only when every entry has a price, and says when entries were unreadable', () => {
+  const entries = [usageEntry([10, 5, 3, 2], 0.25), usageEntry([1, 2, 4, 8], 0.5)];
+  assert.deepEqual(triageAttemptUsage('a1', { state: 'read', sessionId: 's', entries, malformed: 0 }), {
+    attempt: 'a1',
+    measurement: 'complete',
+    code: null,
+    entries: 2,
+    tokens: { input: 11, output: 7, cacheRead: 7, cacheWrite: 10, total: 35 },
+    cost: { total: 0.75, unit: 'sdk-catalog-estimate', currency: null },
+  });
+  assert.deepEqual(triageAttemptUsage('a2', { state: 'read', sessionId: 's', entries: [entries[0]!, usageEntry([1, 0, 0, 0], null)], malformed: 1 }), {
+    attempt: 'a2',
+    measurement: 'partial',
+    code: 'USAGE_ENTRIES_UNREADABLE',
+    entries: 2,
+    tokens: { input: 11, output: 5, cacheRead: 3, cacheWrite: 2, total: 21 },
+    cost: null,
+  });
+  assert.deepEqual(triageAttemptUsage('a3', null), {
+    attempt: 'a3',
+    measurement: 'unavailable',
+    code: 'TRIAGE_DETAILS_NOT_COMPOSED',
+    entries: 0,
+    tokens: null,
+    cost: null,
+  });
+});
+
+test('a usage total counts measured and unavailable attempts apart', () => {
+  const complete = triageAttemptUsage('a1', { state: 'read', sessionId: 's', entries: [usageEntry([1, 1, 0, 0], 0.5)], malformed: 0 });
+  const partial = triageAttemptUsage('a2', { state: 'read', sessionId: 's', entries: [usageEntry([1, 1, 0, 0], 0.5)], malformed: 2 });
+  const lost = triageAttemptUsage('a3', { state: 'lost', code: 'TRIAGE_SESSION_ABSENT' });
+  const total = triageUsageTotal([complete, partial, lost]);
+  assert.deepEqual([total.activities, total.measured, total.unavailable], [3, 2, 1]);
+  assert.deepEqual(triageUsageTotal([complete]).measurement, 'complete');
+});
+
+test('a cleanup plan lists what goes, what stays, and the exact command that confirms it', () => {
+  const kept = ['the request record, its timeline and codes', 'the attempts and their counts', 'the link of the published Verdict'];
+  const items = [{ kind: 'verdict-text' as const, bytes: 90 }];
+  assert.deepEqual(triageCleanupPlan({ planId: 'p1', request_id: 'r1', at, items, id: 'acme/project#7' }), {
+    planId: 'p1',
+    request_id: 'r1',
+    createdAt: at,
+    state: 'planned',
+    items,
+    kept,
+    nextStep: 'Nothing was removed. To remove these details for good: factory triage cleanup-confirm acme/project#7 p1',
+  });
+  assert.equal(
+    triageCleanupPlan({ planId: 'p2', request_id: 'r1', at, items: [], id: 'r1' }).nextStep,
+    'Nothing to remove: no transcript and no Verdict text are kept for this request.',
+  );
 });
