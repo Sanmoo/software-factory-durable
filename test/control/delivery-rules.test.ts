@@ -338,6 +338,18 @@ test('each cycle reads a bounded number of own pull requests, least recently rea
     ),
     [],
   );
+  // A Work never observed has no delivery record, or none with an outcome: it is read first, a cancelled one too.
+  const unobserved = (id: string, result: string) => ({ ...work(id, result), delivery: null });
+  assert.deepEqual(
+    ids(
+      mergeReads(
+        [work('read', 'open', '2026-11-14T12:00:00Z'), unobserved('fresh', 'open'), unobserved('cancelled', 'cancelled'), work('no-outcome', 'cancelled')],
+        configured,
+        8,
+      ),
+    ),
+    ['fresh', 'cancelled', 'no-outcome', 'read'],
+  );
   const many = Array.from({ length: 10 }, (_, n) => work(`w${n}`, 'open', `2026-11-14T12:00:0${9 - n}Z`));
   assert.deepEqual(ids(mergeReads(many, configured, 8)), ['w9', 'w8', 'w7', 'w6', 'w5', 'w4', 'w3', 'w2']);
 });
