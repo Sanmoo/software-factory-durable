@@ -1,10 +1,10 @@
 // The `factory triages` and `factory triage ...` commands, run against the controller of the installation; what a line asks for and
-// the exit code of the answer are decided in triage-command.ts.
+// the exit code of the answer are decided in triage-cli-arguments.ts.
 import { randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { Envelope } from '../protocol/index.js';
-import { parseTriageCommand, triageResponseCode, triageUsage, type ParsedTriageCommand } from './triage-command.js';
+import { parseTriageCommand, triageResponseCode, triageUsage, type ParsedTriageCommand } from './triage-cli-arguments.js';
 
 type Payload = Envelope['payload'];
 type TriageExchange = (root: string, kind: 'inspect' | 'accept', payload: Payload, id: string, runId: string | null) => Promise<Envelope>;

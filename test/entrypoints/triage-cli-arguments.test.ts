@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseTriageCommand, triageResponseCode } from '../../src/entrypoints/triage-command.js';
+import { parseTriageCommand, triageResponseCode } from '../../src/entrypoints/triage-cli-arguments.js';
 import type { Envelope } from '../../src/protocol/index.js';
 
 // What a `triages`/`triage` command line asks of the controller, and the exit code of its answer, decided on the arguments alone.

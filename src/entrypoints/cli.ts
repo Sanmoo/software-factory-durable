@@ -7,7 +7,7 @@ import { connect, protocolVersion, type Envelope } from '../protocol/index.js';
 import { pathToFileURL } from 'node:url';
 import { setup, setupService, firstHumanLogin } from './setup.js';
 import { doctor } from './doctor.js';
-import { triageUsage } from './triage-command.js';
+import { triageUsage } from './triage-cli-arguments.js';
 import { isTriageCommand, triageCommand } from './triage-cli.js';
 import { cleanupImages, imageCleanupExitCode, imageCleanupText } from './image-cleanup.js';
 import { releaseInstallationRoot } from './release.js';
