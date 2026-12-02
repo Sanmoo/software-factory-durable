@@ -21,6 +21,8 @@ export type LambdaServiceFailure = {
     | 'region-unavailable'
     /** Ticket 04: the service refused to run a MicroVM for lack of quota or capacity (shape not observed; classified in one place). */
     | 'capacity'
+    /** The CLI rejected its own arguments (unknown option, missing argument, parameter validation) before sending any request. */
+    | 'usage'
     | 'unknown';
   /** `access-denied`: the IAM action that was refused, when the service named it. */
   action?: string;

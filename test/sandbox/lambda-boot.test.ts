@@ -143,6 +143,15 @@ test('a commit that origin does not have, a failed run hook and a refused RunMic
   const refused = await start();
   assert.deepEqual([refused.status, refused.status !== 'success' && refused.code], ['failure', 'SERVICE_CAPACITY_REFUSED']);
   assert.equal(fake.account.microvms.length, 2);
+  // A usage error of the CLI sent nothing to the account: a definitive refusal, with the CLI's line, and no MicroVM to account for.
+  fake.account.runRefusal = { kind: 'usage', detail: 'Unknown options: --tags, {"a":"b"}' };
+  const usage = await start();
+  assert.deepEqual([usage.status, usage.status !== 'success' && usage.code, usage.status !== 'success' && usage.detail], [
+    'failure',
+    'MICROVM_START_REFUSED',
+    'usage: Unknown options: --tags, {"a":"b"}',
+  ]);
+  assert.equal(fake.account.microvms.length, 2);
   // An answer that does not say whether a MicroVM was created is not a failure: the boot stays unconfirmed.
   fake.account.runRefusal = { kind: 'unknown', detail: 'Unreadable answer' };
   const unknown = await start();

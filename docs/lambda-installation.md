@@ -198,9 +198,9 @@ sobrevive ao fim do boot.
 
 ## 7. Tags, evidência e reconciliação depois de crash
 
-Todo recurso que a Factory cria na conta leva `software-factory-installation=<instalação>` e
-`software-factory-work=<Trabalho>`: a imagem de MicroVM, o artefato de build e a MicroVM (a tag de
-Trabalho de uma imagem compartilhada nomeia o Trabalho cujo Preparar a criou).
+A imagem de MicroVM e o artefato de build levam `software-factory-installation=<instalação>` e
+`software-factory-work=<Trabalho>` (a tag de Trabalho de uma imagem compartilhada nomeia o Trabalho
+cujo Preparar a criou). A MicroVM não leva tag: o serviço não aceita tags no `RunMicrovm`.
 
 **Evidência de ciclo de vida.** `RunMicrovm` e `TerminateMicrovm` **não aparecem no CloudTrail por
 padrão**, e sem execution role não há logs de runtime do guest. A evidência de início e fim de uma
@@ -214,9 +214,9 @@ disso.
 MicroVM continua rodando sem dono (até a duração máxima do boot). Ao subir, depois do lock
 exclusivo e antes de abrir o armazenamento, o controlador inventaria a conta:
 
-- Lista as MicroVMs (`ListMicrovms`) e considera só as da instalação: as que levam a tag da
-  instalação ou, como a listagem observada não mostra tags de MicroVM, as que rodam de uma imagem
-  `factory-<instalação>-<32 hex>` que tem a tag da instalação (`GetMicrovmImage`). MicroVM de outra
+- Lista as MicroVMs (`ListMicrovms`) e considera só as da instalação: as que rodam de uma imagem
+  `factory-<instalação>-<32 hex>` que tem a tag da instalação (`GetMicrovmImage`), e as que um
+  registro de boot do host detém. MicroVM de outra
   instalação ou de terceiros não é lida por id, alterada nem registrada.
 - MicroVM que um registro de boot ainda detém é listada com o Trabalho. O Controle encerra o boot
   de toda Execução que não está viva (nunca adota), com cessação confirmada por `GetMicrovm`, e
@@ -308,6 +308,17 @@ Limites conhecidos: a MicroVM não leva tag (o `RunMicrovm` não aceita tags, ob
 2026-11-21), então o uso de MicroVM não aparece no filtro por tag da cobrança; o bucket de artefatos e
 as imagens levam a tag, o log group do build não. Recursos sem a tag não
 entram no filtro: confira também o total do serviço na conta dedicada.
+
+### Recusa definitiva ao iniciar
+
+Quando o `RunMicrovm` é recusado por outro motivo conhecido (permissão, imagem ausente, ou erro de uso
+da CLI da AWS, como `Unknown options`, em que a CLI rejeita os argumentos antes de mandar qualquer
+requisição), nenhuma MicroVM existe: a Vaga é liberada na hora e o Trabalho fica com Bloqueio
+`START_MICROVM_START_REFUSED`. A linha útil do erro aparece em `factory show <trabalho>`. Não há
+recuperação automática, porque o mesmo erro se repetiria: corrija a causa (num erro de uso, uma nova
+release) e retome com `factory resume <trabalho> --retry-blocked-start START_MICROVM_START_REFUSED --request-id <id>`.
+Só uma resposta ilegível do serviço, que não diz se a MicroVM foi criada, deixa o início não
+confirmado (`MICROVM_START_UNCONFIRMED`) até o inventário da conta.
 
 ### Recusa por quota ao iniciar
 

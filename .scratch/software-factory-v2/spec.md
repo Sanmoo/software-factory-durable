@@ -260,11 +260,13 @@ política tem essas ações em `*`, a segunda condicionada à tag da instalaçã
 de `GetMicrovm`; builds de imagem por chave. Por Trabalho: MicroVM-segundos acumulados, sem reinício
 entre boots ou Execuções. A Factory não calcula valor em dólares nem aplica teto em dólares: os limites
 são as retomadas operacionais, o timeout por Execução e V2-14. O Operador confere o custo pela tag da
-instalação.
+instalação, que cobre imagens e artefatos; o uso de MicroVM não aparece nesse filtro, porque a MicroVM
+não leva tag.
 
-**V2-33 — Tags, reconciliação e cleanup (decidido).** Todo recurso AWS criado pela Factory leva tags de
-instalação e de Trabalho. Depois de crash, a Factory inventaria por tag e encerra MicroVMs sem
-proprietário vivo. Imagens de MicroVM ficam enquanto houver Trabalho aberto com a chave e saem só por
+**V2-33 — Tags, reconciliação e cleanup (decidido).** Imagens de MicroVM e artefatos de build levam
+tags de instalação e de Trabalho. O serviço não aceita tag na MicroVM: depois de crash, a Factory
+inventaria as MicroVMs pela tag da imagem de que rodam e pelos registros de boot do host, e encerra as
+sem proprietário vivo, inclusive a órfã sem registro de boot. Imagens de MicroVM ficam enquanto houver Trabalho aberto com a chave e saem só por
 cleanup explícito.
 
 **V2-34 — Evidência do guest (decidido).** Sem execution role não há logs de runtime, e Run/Terminate
@@ -293,7 +295,7 @@ depois do aceite.
 | V2-24, V2-25 | N1, T6, D4 | Token não persiste no guest; guest sem credenciais AWS | VPC |
 | V2-27, V2-28 | L3, D1, G2 (Amazon Linux 2023); A1 a A7 (guest Alpine) | Ambiente declarado de um repositório real; causa da falha de build visível | Reuso de imagem por chave, x86 |
 | V2-30, V2-31 | Quota observada | `validate` com quota excedida e com permissão faltante | Outras regiões, x86, outros tamanhos |
-| V2-32 a V2-34 | I1, C1 | Consumo por boot e por Trabalho; reconciliação encerra órfãs por tag | Cobrança acima do baseline |
+| V2-32 a V2-34 | I1, C1 | Consumo por boot e por Trabalho; reconciliação encerra órfãs pela tag da imagem e pelos registros de boot | Cobrança acima do baseline |
 
 Fora da v2 por decisão: suspend/resume, VPC, escolha de sandbox por repositório, teto em dólares.
 
