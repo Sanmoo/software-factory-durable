@@ -178,7 +178,6 @@ export function correctionClosure(input: {
   if (!correction?.consumed || !execution || input.queuePending) return { kind: 'open' };
   if (execution.state !== 'ended' || execution.slot.held || execution.end?.cessation !== 'confirmed') return { kind: 'open' };
   const own = [...input.previousExecutions, execution].filter(item => item.charge?.correctionId === correction.correctionId);
-  if (!own.length) return { kind: 'open' };
   const implementation = [...own].reverse().find(item => !item.request.publication && item.end?.outcome === 'completed') ?? null;
   const last = own.at(-1)!;
   // Only a completed repair basis (or its publication activation) can close it; a question/failure/timeout/stop waits for its own flow.
