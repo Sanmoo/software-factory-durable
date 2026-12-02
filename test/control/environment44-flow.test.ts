@@ -20,10 +20,12 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Part
   const prepare = [...refusals];
   const doubles = recoveryDoubles(dir, [], { prepareRefusal: () => prepare.shift() });
   const time = manualClock();
+  // The persisted recovery wait runs on the calendar: jumped, never slept.
+  let calendar = 0;
   const control: Control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
     runtimeInventory: 'empty',
-    execution: doubles.ports,
+    execution: { ...doubles.ports, calendar: { now: () => Date.now() + calendar } },
     access: {
       tracker: github.tracker,
       repository: github.repository,
@@ -48,7 +50,10 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Part
       label,
       async () => {
         if (await predicate()) return true;
-        if (time.isSleeping()) time.advance();
+        if (time.isSleeping()) {
+          calendar += 60000;
+          time.advance();
+        }
         return false;
       },
       5,
