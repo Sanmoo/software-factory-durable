@@ -3,14 +3,21 @@ import { test } from 'node:test';
 import {
   branchOutcome,
   cleanupEligibility,
+  cleanupNextStep,
   cleanupState,
   decideMerge,
+  deliveryNextStep,
   environmentOutcomes,
+  explicitCancelledCleanup,
+  explicitPending,
+  markersOutcome,
   mergePlan,
   mergeReads,
+  ownEnvironments,
   ownPullRequestOf,
   planCleanup,
   recoverLostIntents,
+  retryable,
   selectPending,
 } from '../../src/control/rules/delivery.js';
 import type { CleanupResourceView, ExecutionView, OwnPullRequestFacts } from '../../src/control/types.js';
@@ -352,4 +359,259 @@ test('each cycle reads a bounded number of own pull requests, least recently rea
   );
   const many = Array.from({ length: 10 }, (_, n) => work(`w${n}`, 'open', `2026-11-14T12:00:0${9 - n}Z`));
   assert.deepEqual(ids(mergeReads(many, configured, 8)), ['w9', 'w8', 'w7', 'w6', 'w5', 'w4', 'w3', 'w2']);
+});
+
+const linkOf = (pullRequest: Record<string, unknown>, linkedHeads: unknown[] = []) =>
+  ownPullRequestOf({ publication: { linkedHeads, pullRequest: { ...own, headSha: 'a'.repeat(40), ...pullRequest } } as never });
+
+test('an own pull request link with a non-positive or non-integer number, or an empty, oversized or non-text field, is no identity', () => {
+  for (const pullRequestId of [0, -1, 1.5, '9042', Number.MAX_SAFE_INTEGER + 1])
+    assert.equal(linkOf({ pullRequestId }), null, `pullRequestId ${String(pullRequestId)}`);
+  for (const nodeId of ['', ['PR_own42'], 'x'.repeat(257)]) assert.equal(linkOf({ nodeId }), null, `nodeId ${String(nodeId)}`);
+  assert.equal(linkOf({ nodeId: 'x'.repeat(256) })?.nodeId, 'x'.repeat(256), 'the longest accepted node id');
+  assert.equal(linkOf({ headRef: '' }), null);
+  assert.equal(linkOf({ base: 'x'.repeat(513) }), null);
+  assert.equal(linkOf({ base: 'x'.repeat(512) })?.base, 'x'.repeat(512));
+  assert.equal(linkOf({ number: 1 })?.number, 1, 'the smallest positive number');
+});
+
+test('own heads are exactly 40 lowercase hex characters given as text', () => {
+  assert.deepEqual(linkOf({}, ['f'.repeat(41), 'x' + 'f'.repeat(40), ['c'.repeat(40)], 'C'.repeat(40)])?.heads, ['a'.repeat(40)]);
+  assert.equal(linkOf({ headSha: 'f'.repeat(41) }, ['0'.repeat(41)]), null);
+  assert.deepEqual(ownPullRequestOf({ publication: { pullRequest: { ...own, headSha: 'a'.repeat(40) } } as never })?.heads, ['a'.repeat(40)]);
+});
+
+test('each identity field of the own pull request is compared on its own, and a merge needs the closed state', () => {
+  assert.deepEqual(decideMerge(own, expect, facts({ number: 43 })), { outcome: 'identity-mismatch', reasons: ['PULL_REQUEST_ID_MISMATCH'] });
+  assert.deepEqual(decideMerge({ ...own, headRef: 'factory/other' }, expect, facts()), { outcome: 'identity-mismatch', reasons: ['HEAD_BRANCH_MISMATCH'] });
+  assert.deepEqual(decideMerge({ ...own, base: 'dev' }, expect, facts()), { outcome: 'identity-mismatch', reasons: ['BASE_MISMATCH'] });
+  assert.deepEqual(decideMerge(own, expect, facts({ state: 'open' })), { outcome: 'merge-unconfirmed', reasons: ['MERGE_EVIDENCE_INCOMPLETE'] });
+});
+
+const explicitPlan = (consumed: boolean) => ({ explicit: { request_id: 'r', planId: 'p', at: 't', consumed, resources: [] } });
+
+test('only a cancelled Work with a confirmed explicit plan not yet swept has a cancelled cleanup', () => {
+  assert.equal(explicitCancelledCleanup({ result: 'cancelled', cleanup: explicitPlan(false) }), true);
+  assert.equal(explicitCancelledCleanup({ result: 'delivered', cleanup: explicitPlan(false) }), false);
+  assert.equal(explicitCancelledCleanup({ result: 'cancelled', cleanup: explicitPlan(true) }), false);
+  assert.equal(explicitCancelledCleanup({ result: 'cancelled', cleanup: { explicit: null } }), false);
+  assert.equal(explicitCancelledCleanup({ result: 'cancelled' }), false);
+});
+
+test('a cancelled Work becomes eligible for its explicit cleanup only after its cancellation ceased', () => {
+  const cancelled = { ...delivered, result: 'cancelled', delivery: null, cleanup: explicitPlan(false) };
+  assert.deepEqual(cleanupEligibility({ ...cancelled, cancellation: { state: 'ceased' } }, false), { eligible: true, reasons: [] });
+  assert.deepEqual(cleanupEligibility({ ...cancelled, cancellation: { state: 'stopping' } }, false), { eligible: false, reasons: ['CANCELLATION_NOT_CEASED'] });
+  assert.deepEqual(cleanupEligibility(cancelled, false), { eligible: false, reasons: ['CANCELLATION_NOT_CEASED'] });
+});
+
+test('a delivered result without a delivered record, or an Execution still reserved or started, keeps cleanup waiting', () => {
+  const { delivery: _delivery, ...unrecorded } = delivered;
+  assert.deepEqual(cleanupEligibility(unrecorded, false), { eligible: false, reasons: ['NOT_DELIVERED'] });
+  assert.deepEqual(cleanupEligibility({ ...delivered, delivery: { state: 'watching', merge: { headSha: 'a'.repeat(40) } } }, false), {
+    eligible: false,
+    reasons: ['NOT_DELIVERED'],
+  });
+  for (const state of ['reserved', 'started'] as const)
+    assert.deepEqual(cleanupEligibility({ ...delivered, execution: execution('e2', { state }) }, false), {
+      eligible: false,
+      reasons: ['ACTIVITY_NOT_ENDED:e2'],
+    });
+});
+
+test('own environments are the well-formed environment references the Executions recorded, once each', () => {
+  const at = (environment: unknown) => execution('e', { dispatch: { ...execution('e').dispatch, environment: environment as string } });
+  assert.deepEqual(
+    ownEnvironments({
+      previousExecutions: [at(env(1)), at(`x${env(2)}`), at(`${env(3)}0`), at([env(4)]), at(null)],
+      execution: at(env(1)),
+    }),
+    [env(1)],
+  );
+});
+
+test('the plan states the ownership of each resource and names every protected target', () => {
+  const workId = '0b9c6a52-3d3e-4c8f-9a51-000000000001';
+  const originRead = { atStart: {} as never, startCommit: 'c'.repeat(40) };
+  const plan = planCleanup(
+    { ...delivered, work_id: workId, branch: null, previousExecutions: [execution('e1', { origin: originRead })] },
+    { repositoryConfigured: true },
+  );
+  assert.deepEqual(plan.resources, [
+    ...['environment', 'checkout', 'local-branch', 'temporaries'].map(kind => ({
+      id: `${kind}:${env(1)}`,
+      kind,
+      target: {
+        environment: `${env(1)}/root.qcow2`,
+        checkout: `${env(1)}/workspace/checkout`,
+        'local-branch': `${env(1)}/workspace/checkout:refs/heads/?`,
+        temporaries: `${env(1)}/artifacts + boot runtime directories`,
+      }[kind],
+      environment: env(1),
+      ownership: `Sandbox owner record of ${env(1)} names this Work (re-verified before removal)`,
+    })),
+    {
+      id: `lost-markers:${workId}`,
+      kind: 'lost-markers',
+      target: `acme/project:refs/factory/lost/${workId}/*`,
+      environment: null,
+      ownership: "Loss marker refs named after this Work in the Factory's own ref namespace; each deleted only at the tip a complete read listed",
+    },
+  ]);
+  assert.deepEqual(plan.protected, [
+    { target: 'acme/project:refs/heads/main', reason: 'BASE_BRANCH' },
+    { target: 'cache/git/3.git', reason: 'SHARED_FACTORY_CACHE' },
+    { target: 'environments, branches and pull requests of other Works or unknown origin', reason: 'NOT_OWNED' },
+    { target: 'Docker images/containers/volumes (host and guest daemons)', reason: 'NO_GLOBAL_DOCKER_CLEANUP' },
+    { target: 'controller history, records (sessions/logs/evidence), reviews and decisions', reason: 'RETAINED_HISTORY' },
+  ]);
+  const branchOwnership = (work: typeof delivered | Record<string, unknown>) =>
+    planCleanup(work as typeof delivered, { repositoryConfigured: true }).resources.find(item => item.kind === 'remote-branch')?.ownership;
+  assert.equal(branchOwnership(delivered), `The Work's own branch; deleted only while its tip is exactly the merged own pull request head ${'a'.repeat(40)}`);
+  assert.equal(
+    branchOwnership({ ...delivered, delivery: { state: 'delivered', merge: null } }),
+    "The Work's own branch; deleted only while its tip is exactly the merged own pull request head ?",
+  );
+  assert.equal(
+    branchOwnership({ ...delivered, delivery: null }),
+    "The Work's own branch; deleted only while its tip is exactly the merged own pull request head ?",
+  );
+});
+
+const cleanupResource = (id: string, state: CleanupResourceView['state'], attempts: CleanupResourceView['attempts'] = []): CleanupResourceView => ({
+  id,
+  kind: 'environment',
+  target: id,
+  environment: null,
+  ownership: 'own',
+  state,
+  attempts,
+});
+const attempt = (intentAt: string, outcome: CleanupResourceView['attempts'][number]['outcome']) => ({
+  effectId: `x-${intentAt}`,
+  intentAt,
+  resultAt: outcome === 'intended' ? null : intentAt,
+  outcome,
+  code: null,
+});
+
+test('re-planning adds a new resource with no attempts; only a trailing lost intent is rewritten', () => {
+  assert.deepEqual(mergePlan([], [{ id: 'z', kind: 'remote-branch', target: 'z', environment: null, ownership: 'own' }]), [
+    { id: 'z', kind: 'remote-branch', target: 'z', environment: null, ownership: 'own', state: 'pending', attempts: [] },
+  ]);
+  const done = cleanupResource('done', 'failed', [attempt('1', 'failed')]);
+  assert.deepEqual(
+    recoverLostIntents([done, cleanupResource('lost', 'pending', [attempt('1', 'failed'), attempt('2', 'failed'), attempt('3', 'intended')])], 'now'),
+    [
+      done,
+      cleanupResource('lost', 'indeterminate', [
+        attempt('1', 'failed'),
+        attempt('2', 'failed'),
+        { effectId: 'x-3', intentAt: '3', resultAt: 'now', outcome: 'indeterminate', code: 'RESULT_NOT_RECORDED' },
+      ]),
+    ],
+  );
+});
+
+test('a partial removal is retried automatically', () => {
+  assert.equal(retryable('partial'), true);
+});
+
+test('one explicit plan attempts each named, unconcluded resource not attempted since its confirmation', () => {
+  const resources = [
+    cleanupResource('fresh', 'pending'),
+    cleanupResource('unnamed', 'failed'),
+    cleanupResource('removed', 'removed'),
+    cleanupResource('refused-before', 'refused', [attempt('2026-01-01', 'refused')]),
+    cleanupResource('tried-at', 'failed', [attempt('2026-01-02', 'failed')]),
+    cleanupResource('tried-after', 'kept', [attempt('2026-01-01', 'kept'), attempt('2026-01-03', 'kept')]),
+  ];
+  assert.deepEqual(
+    explicitPending(resources, { resources: ['fresh', 'removed', 'refused-before', 'tried-at', 'tried-after'], at: '2026-01-02' }).map(item => item.id),
+    ['fresh', 'refused-before'],
+  );
+});
+
+test('an environment removal maps unknown or missing Sandbox resources to indeterminate, and a whole failure or uncertainty to every resource', () => {
+  const removed = ['disk', 'workspace', 'artifacts', 'runtime'].map(resource => ({ resource, status: 'removed' }));
+  const all = (outcome: string, code: string | null) => ({
+    environment: { outcome, code },
+    checkout: { outcome, code },
+    'local-branch': { outcome, code },
+    temporaries: { outcome, code },
+  });
+  assert.deepEqual(environmentOutcomes({ status: 'indeterminate', code: 'BUSY', resources: removed }), all('indeterminate', 'BUSY'));
+  assert.deepEqual(environmentOutcomes({ status: 'failure', code: 'SANDBOX_DOWN', resources: removed }), all('failed', 'SANDBOX_DOWN'));
+  assert.deepEqual(
+    environmentOutcomes({ status: 'success', resources: ['disk', 'workspace', 'artifacts', 'runtime'].map(resource => ({ resource, status: 'absent' })) }),
+    all('absent', null),
+  );
+  assert.deepEqual(
+    environmentOutcomes({
+      status: 'success',
+      resources: [
+        { resource: 'disk', status: 'gone' },
+        { resource: 'artifacts', status: 'removed' },
+      ],
+    }),
+    {
+      environment: { outcome: 'indeterminate', code: 'ENVIRONMENT_REMOVAL_INCOMPLETE' },
+      checkout: { outcome: 'indeterminate', code: 'ENVIRONMENT_REMOVAL_INCOMPLETE' },
+      'local-branch': { outcome: 'indeterminate', code: 'ENVIRONMENT_REMOVAL_INCOMPLETE' },
+      temporaries: { outcome: 'indeterminate', code: 'ENVIRONMENT_REMOVAL_INCOMPLETE' },
+    },
+  );
+});
+
+test('a loss marker deletion keeps its code only when the markers are not gone', () => {
+  assert.deepEqual(markersOutcome({ outcome: 'removed', code: 'OK' }), { outcome: 'removed', code: null });
+  assert.deepEqual(markersOutcome({ outcome: 'absent', code: 'OK' }), { outcome: 'absent', code: null });
+  assert.deepEqual(markersOutcome({ outcome: 'failed', code: 'GITHUB_WRITE_FAILED' }), { outcome: 'failed', code: 'GITHUB_WRITE_FAILED' });
+});
+
+test('the delivery next step names the delivered state or the last observation', () => {
+  assert.equal(
+    deliveryNextStep('delivered', 'closed-unmerged'),
+    'Delivered: a human merged the own pull request and the Factory confirmed it. No new agent action follows; cleanup is reported separately.',
+  );
+  assert.equal(
+    deliveryNextStep('watching', 'closed-unmerged'),
+    'The own pull request was closed WITHOUT merge: the Work is not delivered (no automatic reopening, replacement or resumption).',
+  );
+  assert.equal(
+    deliveryNextStep('watching', 'identity-mismatch'),
+    'The observed pull request is not the linked own pull request of this cycle: nothing is delivered. Operator must inspect it on GitHub.',
+  );
+  assert.equal(deliveryNextStep('watching', 'unavailable'), 'The own pull request could not be read: nothing is concluded; it is read again on a later cycle.');
+  assert.equal(
+    deliveryNextStep('watching', 'open'),
+    'Waiting for a human to merge the own pull request; the Factory never merges it. Ticket or pull request closure alone is not delivery.',
+  );
+});
+
+test('the cleanup next step reports completion, the waiting reasons, or the open resources split by who acts next', () => {
+  const view = (state: 'waiting' | 'pending' | 'complete', resources: CleanupResourceView[], reasons: string[] = []) =>
+    cleanupNextStep({ state, eligibility: { eligible: state !== 'waiting', reasons, checkedAt: 'x' }, resources });
+  assert.equal(
+    view('complete', []),
+    'Cleanup complete: every own resource is removed or proven absent. History, reviews, decisions and protected records are kept.',
+  );
+  assert.equal(view('waiting', [], ['NOT_DELIVERED', 'ACTIVITY_RUNNING']), 'Cleanup waits (NOT_DELIVERED, ACTIVITY_RUNNING). Delivery is not affected.');
+  const operatorTail =
+    ' refused/kept: never retried automatically and they do not hold the logs/sessions; an operator decides with ' +
+    '`factory cleanup <work> --select environment|remote-branch` (one fresh revalidated attempt) or leaves them (e.g. kept: atomic delete unavailable).';
+  assert.equal(
+    view('pending', [cleanupResource('a', 'removed'), cleanupResource('b', 'failed'), cleanupResource('c', 'refused'), cleanupResource('d', 'kept')]),
+    'Cleanup pending for 3 own resource(s) (environment:failed, environment:refused, environment:kept). Delivery stands.' +
+      ' 1 retried automatically after revalidation (next controller boot or daily sweep).' +
+      ` 2${operatorTail}`,
+  );
+  assert.equal(
+    view('pending', [cleanupResource('b', 'pending')]),
+    'Cleanup pending for 1 own resource(s) (environment:pending). Delivery stands. 1 retried automatically after revalidation (next controller boot or daily sweep).',
+  );
+  assert.equal(
+    view('pending', [cleanupResource('c', 'refused')]),
+    `Cleanup pending for 1 own resource(s) (environment:refused). Delivery stands. 1${operatorTail}`,
+  );
 });
