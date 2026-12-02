@@ -9,9 +9,11 @@ import {
   associationOf,
   baseProtectionOf,
   branchCandidatesOf,
+  classicSources,
   comparedTips,
   comparisonOf,
   pullRequestRulesets,
+  rulesetSources,
   pullSchema,
   timelineSchema,
   validCorrelation,
@@ -187,17 +189,21 @@ export function createCodeRepository(options: { github: GitHubAccess }): CodeRep
       const path = base.split('/').map(encodeURIComponent).join('/');
       const ids = pullRequestRulesets(await session.list(`/repos/${repo.repository}/rules/branches/${path}`));
       if (!ids) throw new InvalidGitHubObservation();
-      const rulesets: [number, unknown][] = [];
-      for (const id of ids) rulesets.push([id, await session.get(`/repos/${repo.repository}/rulesets/${id}`)]);
+      const sources: string[] = [];
+      for (const id of ids) {
+        const ruleset = rulesetSources(id, await session.get(`/repos/${repo.repository}/rulesets/${id}`));
+        if (!ruleset) throw new InvalidGitHubObservation();
+        sources.push(...ruleset);
+      }
       let classic: unknown = null;
       try {
         classic = await session.get(`/repos/${repo.repository}/branches/${path}/protection`);
       } catch (error) {
         if (!(error instanceof Error && error.message === 'GITHUB_NOT_FOUND_OR_HIDDEN')) throw error;
       }
-      const protection = baseProtectionOf(rulesets, classic);
-      if (!protection) throw new InvalidGitHubObservation();
-      return protection;
+      const classicSource = classicSources(classic);
+      if (!classicSource) throw new InvalidGitHubObservation();
+      return baseProtectionOf([...sources, ...classicSource]);
     });
     return read.ok ? read.value : { state: 'unknown', code: read.code };
   }
