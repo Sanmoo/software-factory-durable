@@ -4,10 +4,14 @@ import {
   availableOf,
   chargeDecision,
   classifyOverrun,
+  counterOf,
   counterView,
   durationView,
+  exhaustionImpediment,
   grantDecision,
   initialBudget,
+  overrunNotExcludedImpediment,
+  timeoutImpediment,
   timeoutReached,
 } from '../../src/control/rules/budget.js';
 import type { WorkBudget } from '../../src/control/types.js';
@@ -139,4 +143,144 @@ test('AC5/AC7: duration presentation: live monotonic, measured, lower bound with
   );
   assert.equal(durationView(null, null).state, 'not-recorded');
   assert.equal(durationView({ ...timing, startedAt: null, lastActivity: null }, null).state, 'not-started');
+});
+
+test('a budget recorded before continuations existed gets the release continuation counter on first use, and only then', () => {
+  const legacy = () => {
+    const recorded = budget() as Partial<WorkBudget>;
+    delete recorded.continuations;
+    return recorded as WorkBudget;
+  };
+  const corrections = legacy();
+  assert.equal(counterOf(corrections, 'corrections'), corrections.corrections);
+  assert.equal(counterOf(corrections, 'recoveries'), corrections.recoveries);
+  assert.equal(corrections.continuations, undefined);
+  const continuations = legacy();
+  const counter = counterOf(continuations, 'continuations');
+  assert.deepEqual(counter, { limit: 5, granted: 0, consumed: 0, reserved: null });
+  assert.equal(continuations.continuations, counter);
+  assert.equal(counterOf(continuations, 'continuations'), counter, 'an existing counter is kept');
+});
+
+test('a counter with capacity left is not exhausted, and a continuation reserves the continuation counter', () => {
+  assert.deepEqual(counterView({ limit: 3, granted: 0, consumed: 1, reserved: null }), {
+    limit: 3,
+    granted: 0,
+    effectiveLimit: 3,
+    consumed: 1,
+    reserved: 0,
+    reservedBy: null,
+    available: 2,
+    exhausted: false,
+  });
+  assert.deepEqual(chargeDecision(budget(), { kind: 'continuation', correctionId: 'c1' }), { kind: 'reserve', counter: 'continuations', correctionId: 'c1' });
+  const spent = budget();
+  spent.continuations = { ...spent.continuations!, consumed: 5 };
+  assert.deepEqual(chargeDecision(spent, { kind: 'continuation', correctionId: null }), {
+    kind: 'exhausted',
+    counter: 'continuations',
+    code: 'CONTINUATION_LIMIT_REACHED',
+  });
+  assert.deepEqual(grantDecision({ work: { result: 'open', current: true }, amount: 100 }), { kind: 'apply' });
+});
+
+test('each exhausted counter tells the operator exactly how to grant more', () => {
+  assert.deepEqual(exhaustionImpediment('corrections', 'w-1', at), {
+    code: 'CORRECTION_LIMIT_REACHED',
+    scope: 'work',
+    since: at,
+    nextStep:
+      'The correction budget of this Work is exhausted; nothing is retried automatically. ' +
+      'Grant more explicitly with `factory grant w-1 --corrections <n>` (history is kept, counters are never reset).',
+  });
+  assert.deepEqual(exhaustionImpediment('recoveries', 'w-1', at), {
+    code: 'RECOVERY_LIMIT_REACHED',
+    scope: 'work',
+    since: at,
+    nextStep:
+      'The operational recovery budget of this Work is exhausted; nothing is retried automatically. ' +
+      'Grant more explicitly with `factory grant w-1 --recoveries <n>` (history is kept, counters are never reset).',
+  });
+  assert.deepEqual(exhaustionImpediment('continuations', 'w-1', at), {
+    code: 'CONTINUATION_LIMIT_REACHED',
+    scope: 'work',
+    since: at,
+    nextStep:
+      'The Builder reached its per-Execution budget again after progress, and the continuations of this Work are exhausted; ' +
+      'nothing continues automatically. Inspect the progress (`factory show w-1`), then grant more explicitly with ' +
+      '`factory grant w-1 --continuations <n>` (history is kept, counters are never reset), or `factory cancel w-1`.',
+  });
+});
+
+test('a zero timeout without any duration evidence still cannot exclude an overrun', () => {
+  assert.equal(classifyOverrun({ timeoutSeconds: 0, measuredMs: null, lowerBoundMs: null }), 'not-excludable');
+});
+
+test('the timeout impediments name the timeout, the evidence and the next step', () => {
+  assert.deepEqual(timeoutImpediment(120, at, 'measured'), {
+    code: 'EXECUTION_TIMEOUT',
+    scope: 'work',
+    since: at,
+    nextStep:
+      'The Execution reached its configured timeout (120 s per Execution, measured on the controller monotonic clock); ' +
+      'it is interrupted/blocked for intervention. Nothing is retried automatically and no new clock is started for it; ' +
+      'answers and grants do not remove this impediment. Inspect with `factory show`.',
+  });
+  assert.match(timeoutImpediment(120, at, 'lower-bound').nextStep, /\(120 s per Execution, proven lower bound on the controller monotonic clock\)/);
+  assert.deepEqual(overrunNotExcludedImpediment(60, at), {
+    code: 'TIMEOUT_OVERRUN_NOT_EXCLUDED',
+    scope: 'work',
+    since: at,
+    nextStep:
+      'The end of the previous Execution was lost (controller restart); with a configured timeout of 60 s an overrun cannot be ' +
+      'excluded from the evidence, so it is not resumed automatically. Inspect the Execution and decide explicitly (recovery, ticket 26).',
+  });
+});
+
+test('every duration state carries its evidence and its explanation', () => {
+  const timing = {
+    timeoutSeconds: 120,
+    clock: 'controller-monotonic' as const,
+    origin: 'run-1',
+    startedAt: at,
+    lastActivity: null,
+    duration: null,
+    timeout: null,
+    overrun: null,
+  };
+  const base = { clock: 'controller-monotonic', startedAt: at, lastActivity: null, lowerBoundMs: null, calendarEstimateMs: null };
+  const silence = 'Silence is not a stall: tools and commands may run silently; cancellation remains an explicit operator decision.';
+  assert.deepEqual(durationView(null, null), {
+    ...base,
+    clock: null,
+    startedAt: null,
+    state: 'not-recorded',
+    elapsedMs: null,
+    note: 'No duration evidence was recorded for this Execution (earlier Factory version).',
+  });
+  assert.deepEqual(durationView({ ...timing, startedAt: null }, null), {
+    ...base,
+    startedAt: null,
+    state: 'not-started',
+    elapsedMs: null,
+    note: 'No confirmed start: no active duration.',
+  });
+  assert.deepEqual(durationView({ ...timing, duration: { kind: 'measured', elapsedMs: 5, endedAt: at } }, null), {
+    ...base,
+    state: 'measured',
+    elapsedMs: 5,
+    note: 'Measured by the controller monotonic clock from the confirmed start to the observed end.',
+  });
+  assert.deepEqual(durationView(timing, { elapsedMs: 7 }), {
+    ...base,
+    state: 'running',
+    elapsedMs: 7,
+    note: `Live monotonic duration of the running Execution. ${silence}`,
+  });
+  assert.deepEqual(durationView(timing, null), {
+    ...base,
+    state: 'unknown',
+    elapsedMs: null,
+    note: `Not measured by this controller process: the duration is unknown (never zero) until reconciled. ${silence}`,
+  });
 });

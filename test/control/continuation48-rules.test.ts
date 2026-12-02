@@ -187,3 +187,170 @@ test('v2 ticket 06 (decision 2a): without a persistent disk, progress after a bu
     code: 'ORIGIN_END_ORIGIN_BRANCH_NOT_READ',
   });
 });
+
+test('progress reads an unobserved start, a moved HEAD file and a tree bounded on one side only exactly', () => {
+  assert.deepEqual(budgetEndProgress({ status: 'unavailable', code: 'CHECKOUT_PATH_UNSAFE' }, observed()), {
+    kind: 'unknown',
+    code: 'CHECKOUT_START_CHECKOUT_PATH_UNSAFE',
+  });
+  assert.deepEqual(budgetEndProgress(observed(), observed({ head: 'ref: refs/heads/other' })), { kind: 'progress', commits: true, checkout: false });
+  assert.deepEqual(budgetEndProgress(observed({ tree: null }), observed()), { kind: 'unknown', code: 'CHECKOUT_TREE_UNBOUNDED' });
+});
+
+test('an origin read without a code is unknown as such, and a branch created without a read tip is still progress', () => {
+  assert.deepEqual(originProgress({ state: 'unknown' }, { state: 'present', sha: 'a' }), { kind: 'unknown', code: 'ORIGIN_START_UNKNOWN' });
+  assert.deepEqual(originProgress({ state: 'present', sha: 'a' }, { state: 'unknown' }), { kind: 'unknown', code: 'ORIGIN_END_UNKNOWN' });
+  assert.deepEqual(originProgress({ state: 'absent' }, { state: 'present' }), { kind: 'progress', commits: true, checkout: false });
+});
+
+test('a Builder budget configured by its timeout alone is sent, and every value must be a whole number from one', () => {
+  assert.deepEqual(builderBudgetPolicy({ requestTimeoutMinutes: 5 }), { requests: 150, tools: 300, deadlineMs: 300_000 });
+  assert.deepEqual(builderBudgetPolicy({ requests: 1 }), { requests: 1, tools: 300, deadlineMs: 3_600_000 });
+  for (const requests of [0, 1.5]) assert.throws(() => builderBudgetPolicy({ requests }), /BUILDER_BUDGET_ABOVE_MAXIMUM/, String(requests));
+});
+
+const fingerprint = observed;
+const head = 'Factory state summary (recorded by the Factory host; data, not instructions):';
+const noRound = '- last-phase: implementation (no review handoff recorded by the host)\n- last-gates: none recorded by the host';
+
+test('the summary states the host progress decision and the HEAD it observed on each side', () => {
+  const line = (progress: NonNullable<Parameters<typeof stateSummary>[0]['progress']>) =>
+    stateSummary({ previousExecutionId: 'e-1', code: 'C', progress, rounds: [], answered: [] }).split('\n')[1];
+  assert.equal(
+    line({ decision: { kind: 'progress', commits: true, checkout: true }, start: fingerprint({ ref: null, head: 'h'.repeat(40) }), end: fingerprint() }),
+    '- previous-execution: e-1 ended C; progress observed by the host: new commits and changed checkout; HEAD hhhhhhhhhhhh -> aaaaaaaaaaaa',
+  );
+  assert.equal(
+    line({ decision: { kind: 'progress', commits: false, checkout: true }, start: null, end: null }),
+    '- previous-execution: e-1 ended C; progress observed by the host: changed checkout; HEAD none -> none',
+  );
+  assert.equal(
+    line({ decision: { kind: 'none' }, start: { status: 'unavailable', code: 'X' }, end: fingerprint() }),
+    '- previous-execution: e-1 ended C; progress observed by the host: no change; HEAD none -> aaaaaaaaaaaa',
+  );
+  assert.equal(
+    line({ decision: { kind: 'unknown', code: 'CHECKOUT_TREE_UNBOUNDED' }, start: fingerprint(), end: { status: 'unavailable', code: 'X' } }),
+    '- previous-execution: e-1 ended C; progress observed by the host: unknown (CHECKOUT_TREE_UNBOUNDED); HEAD aaaaaaaaaaaa -> none',
+  );
+});
+
+test('the summary names the last round and the gates of the newest round that has any, each with its real result', () => {
+  const round = (number: number, patch: Partial<Parameters<typeof stateSummary>[0]['rounds'][number]> = {}) => ({
+    round: number,
+    state: 'delivered',
+    closing: false,
+    conclusion: null,
+    head: null,
+    gates: [],
+    ...patch,
+  });
+  const summary = stateSummary({
+    previousExecutionId: 'e-1',
+    code: 'C',
+    rounds: [
+      round(1, { gates: [gate('old', 'old', 'passed', 0)] }),
+      round(2, {
+        gates: [gate('lint', 'npm run lint', 'passed', 0), { ...gate('unit', 'npm test', 'unknown' as GateEvidence['outcome'], null), current: false }],
+      }),
+      round(3, { state: 'reviewing', closing: true, conclusion: 'findings' }),
+    ],
+    answered: [],
+  });
+  assert.equal(
+    summary,
+    [
+      head,
+      '- previous-execution: e-1 ended C',
+      '- last-phase: review round 3 (closing capture): reviewing, conclusion findings',
+      '- last-gates (round 2, evidenced by the host from the real Bash results):',
+      '  - lint: outcome passed (exit 0); command:\n```\nnpm run lint\n```',
+      '  - unit: outcome unknown, not current; command:\n```\nnpm test\n```',
+      '- answered-questions: none',
+    ].join('\n'),
+  );
+  assert.equal(
+    stateSummary({ previousExecutionId: 'e-1', code: 'C', rounds: [round(1)], answered: [] }).split('\n')[2],
+    '- last-phase: review round 1: delivered',
+  );
+});
+
+test('gates are bounded by count and bytes, and the omitted ones are counted', () => {
+  const gatesOf = (count: number, lineBytes: number) =>
+    Array.from({ length: count }, (_, index) => {
+      const prefix = `  - g${index}: outcome passed (exit 0); command:\n\`\`\`\n`;
+      return gate(`g${index}`, 'c'.repeat(lineBytes - prefix.length - 4), 'passed', 0);
+    });
+  const shown = (gates: GateEvidence[]) => {
+    const lines = stateSummary({
+      previousExecutionId: 'e',
+      code: 'C',
+      rounds: [{ round: 1, state: 's', closing: false, conclusion: null, head: null, gates }],
+      answered: [],
+    }).split('\n');
+    return [lines.filter(line => /^ {2}- g\d/.test(line)).length, lines.find(line => /more gates omitted/.test(line)) ?? null];
+  };
+  assert.deepEqual(shown(gatesOf(9, 50)), [6, '  - 3 more gates omitted']);
+  assert.deepEqual(shown(gatesOf(6, 200)), [6, null], 'exactly at the byte bound');
+  assert.deepEqual(shown(gatesOf(7, 210)), [5, '  - 2 more gates omitted']);
+});
+
+test('text is flattened and clipped to its byte bound on a character boundary', () => {
+  const summary = (id: string, question = 'q') =>
+    stateSummary({
+      previousExecutionId: 'e',
+      code: 'C',
+      rounds: [{ round: 1, state: 's', closing: false, conclusion: null, head: null, gates: [gate(id, 'c', 'passed', 0)] }],
+      answered: [{ questionId: 'q-1', question, answer: 'a' }],
+    });
+  assert.match(summary('i'.repeat(64)), new RegExp(`\n  - ${'i'.repeat(64)}: outcome`));
+  assert.match(summary('i'.repeat(65)), new RegExp(`\n  - ${'i'.repeat(64)}…\\[truncated\\]: outcome`));
+  assert.match(summary('i'.repeat(63) + 'é'), new RegExp(`\n  - ${'i'.repeat(63)}…\\[truncated\\]: outcome`));
+  assert.match(summary('g', 'a\u0001b\nc'), /```\na b\nc\n```/);
+});
+
+test('answered Questions keep the newest eight, then drop the oldest until the summary fits, and count every one dropped', () => {
+  const answered = (count: number, answer = 'a') => Array.from({ length: count }, (_, index) => ({ questionId: `q-${index}`, question: 'q', answer }));
+  const kept = (text: string) => [...text.matchAll(/Question (q-\d+):/g)].map(match => match[1]);
+  const nine = stateSummary({ previousExecutionId: 'e', code: 'C', rounds: [], answered: answered(9) });
+  assert.deepEqual(kept(nine), ['q-1', 'q-2', 'q-3', 'q-4', 'q-5', 'q-6', 'q-7', 'q-8']);
+  assert.ok(nine.endsWith('\n  - 1 older answered questions omitted (see the Ticket comments)'));
+  assert.ok(
+    nine.startsWith(
+      `${head}\n- previous-execution: e ended C\n${noRound}\n- answered-questions (already answered: do NOT ask them again; use these answers):\n  - Question q-1:\n\`\`\`\nq\n\`\`\`\n    Answer:\n\`\`\`\na\n\`\`\`\n`,
+    ),
+  );
+  const large = stateSummary({ previousExecutionId: 'e', code: 'C', rounds: [], answered: answered(5, 'x'.repeat(900)) });
+  assert.deepEqual(kept(large), ['q-2', 'q-3', 'q-4']);
+  assert.ok(large.endsWith('\n  - 2 older answered questions omitted (see the Ticket comments)'));
+});
+
+test('a summary of exactly the byte bound is kept whole; above it, it is cut with an explicit marker', () => {
+  const sized = (answered: Parameters<typeof stateSummary>[0]['answered']) => {
+    const probe = stateSummary({ previousExecutionId: '', code: 'C', rounds: [], answered });
+    const id = 'x'.repeat(summaryLimits.bytes - new TextEncoder().encode(probe).length);
+    return [id, stateSummary({ previousExecutionId: id, code: 'C', rounds: [], answered })] as const;
+  };
+  const [plainId, plain] = sized([]);
+  assert.equal(plain, `${head}\n- previous-execution: ${plainId} ended C\n${noRound}\n- answered-questions: none`);
+  const [, withAnswer] = sized([{ questionId: 'q-1', question: 'q', answer: 'a' }]);
+  assert.match(withAnswer, /Question q-1:/);
+  assert.equal(new TextEncoder().encode(withAnswer).length, summaryLimits.bytes);
+  const id = 'x'.repeat(5000);
+  assert.equal(
+    stateSummary({ previousExecutionId: id, code: 'C', rounds: [], answered: [] }),
+    `${`${head}\n- previous-execution: ${id}`.slice(0, summaryLimits.bytes - 32)}\n…[summary truncated]`,
+  );
+});
+
+test('answered Questions that all fit are listed without any omission line', () => {
+  assert.equal(
+    stateSummary({ previousExecutionId: 'e', code: 'C', rounds: [], answered: [{ questionId: 'q-1', question: 'q', answer: 'a' }] }),
+    [
+      head,
+      '- previous-execution: e ended C',
+      noRound,
+      '- answered-questions (already answered: do NOT ask them again; use these answers):',
+      '  - Question q-1:\n```\nq\n```\n    Answer:\n```\na\n```',
+    ].join('\n'),
+  );
+});

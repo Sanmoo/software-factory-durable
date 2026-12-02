@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   analyseGraph,
+  dependencyImpedimentCodes,
   dependencyImpediments,
   dispatchBlockers,
   notPublishableImpediment,
@@ -231,4 +232,156 @@ test('own classification: index, preserved minimal memory and records; a remembe
   const result = evaluate(graph([node(7001, { blockedBy: [7002] }), closed(7002)]), { 7002: missing! });
   assert.deepEqual([result.conclusion, codes(result), result.blockers[0]!.classification], ['pending', ['OWN_CYCLE_MEMORY_MISSING'], 'own']);
   assert.deepEqual(ownCycleFor({ memory: [open1], records: {}, indexed: { current: 'w3', previous: ['w1'] } }), { source: 'missing', work_id: 'w3' });
+});
+
+test('the applicable remembered cycle is the last one, and previous cycles keep only those with a record or a memory', () => {
+  const cycle = (n: number) => ({ work_id: `w${n}`, cycle: n, result: 'cancelled' as const, mergeConfirmed: false });
+  assert.deepEqual(ownCycleFor({ memory: [cycle(1), cycle(2), cycle(3)], records: {} }), {
+    source: 'minimal-memory',
+    applicable: cycle(3),
+    previousCycles: [cycle(1), cycle(2)],
+  });
+  assert.deepEqual(ownCycleFor({ indexed: { current: 'w3', previous: ['w0'] }, memory: [cycle(1), cycle(2), cycle(3)], records: {} }), {
+    source: 'minimal-memory',
+    applicable: cycle(3),
+    previousCycles: [cycle(1), cycle(2)],
+  });
+});
+
+test('the walk never enters an unread node, and a cycle path holds only the nodes still on the path', () => {
+  const unreadShared = graph([node(7001, { blockedBy: [7002, 7003] }), node(7002, { blockedBy: [9999] }), node(7003, { blockedBy: [9999] })]);
+  assert.deepEqual(analyseGraph(unreadShared), { cycles: [], shared: [] });
+  const loop = graph([
+    node(7001, { blockedBy: [7002, 7003] }),
+    node(7002),
+    node(7003, { blockedBy: [7004, 7005] }),
+    node(7004),
+    node(7005, { blockedBy: [7003] }),
+  ]);
+  assert.deepEqual(analyseGraph(loop), { cycles: [[7003, 7005, 7003]], shared: [] });
+  const result = evaluate(loop);
+  assert.deepEqual(result.reasons, [
+    {
+      code: 'DEPENDENCY_CYCLE',
+      path: [3, 5, 3],
+      nextStep:
+        'Native blocked_by relations form a cycle (https://github.com/acme/project/issues/3 -> https://github.com/acme/project/issues/5 -> ' +
+        'https://github.com/acme/project/issues/3); remove one relation on GitHub.',
+    },
+    {
+      code: 'EXTERNAL_BLOCKER_OPEN',
+      issueId: 7002,
+      repository: 'acme/project',
+      url: 'https://github.com/acme/project/issues/2',
+      stateReason: null,
+      nextStep:
+        'Blocker https://github.com/acme/project/issues/2 must be closed as completed on GitHub; open, reopened, not planned, duplicate or unknown ' +
+        'close reasons do not prove completion and duplicates are not followed.',
+    },
+    {
+      code: 'EXTERNAL_BLOCKER_OPEN',
+      issueId: 7003,
+      repository: 'acme/project',
+      url: 'https://github.com/acme/project/issues/3',
+      stateReason: null,
+      nextStep:
+        'Blocker https://github.com/acme/project/issues/3 must be closed as completed on GitHub; open, reopened, not planned, duplicate or unknown ' +
+        'close reasons do not prove completion and duplicates are not followed.',
+    },
+  ]);
+});
+
+test('an unread root or an unread edge target makes the evaluation inconclusive and incomplete, with its reason', () => {
+  const rootUnread = { code: 'DEPENDENCY_ROOT_UNREAD', nextStep: 'The Ticket native blockers were not read; nothing is concluded.' };
+  for (const root of [node(7001, { access: 'edge-only' }), node(7001, { blockedBy: null })]) {
+    const result = evaluate(graph([root]));
+    assert.deepEqual([result.conclusion, result.completeness, result.reasons], ['inconclusive', 'incomplete', [rootUnread]]);
+  }
+  const missing = evaluate({ rootIssueId: 7001, nodes: [], problems: [] });
+  assert.deepEqual([missing.conclusion, missing.completeness, missing.reasons], ['inconclusive', 'incomplete', [rootUnread]]);
+  const problem = { code: 'DEPENDENCY_READ_UNAVAILABLE', nextStep: 'x' };
+  assert.deepEqual(evaluate({ rootIssueId: 7001, nodes: [], problems: [problem] }).reasons, [problem], 'a reported problem already explains the unread root');
+  const dangling = evaluate(graph([node(7001, { blockedBy: [7009] })]));
+  assert.deepEqual(
+    [dangling.completeness, dangling.reasons],
+    [
+      'incomplete',
+      [{ code: 'DEPENDENCY_TARGET_UNREAD', issueId: 7009, nextStep: 'A native blocker edge points to an issue that was not read; the graph is incomplete.' }],
+    ],
+  );
+});
+
+test('an open issue is never a satisfied external blocker, and a merge never satisfies an undelivered own cycle', () => {
+  const external = evaluate(graph([node(7001, { blockedBy: [7002] }), node(7002, { stateReason: 'completed' })]));
+  assert.deepEqual(
+    external.blockers.map(item => [item.classification, item.satisfied, item.reason]),
+    [['external', false, 'EXTERNAL_BLOCKER_OPEN']],
+  );
+  const facts = graph([node(7001, { blockedBy: [7002] }), closed(7002)]);
+  const merged = { work_id: 'w', cycle: 1, result: 'open' as const, mergeConfirmed: true };
+  const open = evaluate(facts, { 7002: { source: 'work', applicable: merged, previousCycles: [] } });
+  assert.deepEqual(open.reasons, [
+    {
+      code: 'OWN_CYCLE_NOT_DELIVERED',
+      issueId: 7002,
+      repository: 'acme/project',
+      url: 'https://github.com/acme/project/issues/2',
+      stateReason: 'completed',
+      nextStep:
+        'Own blocker Work w (cycle 1) needs a confirmed merge of its own pull request; issue closure, cancellation or the delivery of an earlier ' +
+        'cycle do not satisfy it.',
+    },
+  ]);
+  const delivered = evaluate(facts, { 7002: { source: 'work', applicable: { ...merged, result: 'delivered' }, previousCycles: [] } });
+  assert.deepEqual(
+    delivered.blockers.map(item => [item.classification, item.work_id, item.satisfied, item.reason]),
+    [['own', 'w', true, null]],
+  );
+  const missing = evaluate(facts, { 7002: { source: 'missing', work_id: 'w9' } });
+  assert.equal(
+    missing.reasons[0]!.nextStep,
+    'The blocker is a Factory Ticket but its cycle record/memory is unavailable; it is never reclassified as external. Operator must inspect the controller state.',
+  );
+});
+
+test('every unsatisfied blocker code is a pending dependency and anything else is inconclusive, each named in its impediment', () => {
+  assert.deepEqual([...dependencyImpedimentCodes], ['DEPENDENCIES_NOT_EVALUATED', 'DEPENDENCY_PENDING', 'DEPENDENCY_EVALUATION_INCONCLUSIVE']);
+  const pendingCodes = [
+    'EXTERNAL_BLOCKER_OPEN',
+    'EXTERNAL_BLOCKER_NOT_COMPLETED',
+    'OWN_CYCLE_NOT_DELIVERED',
+    'OWN_CYCLE_CANCELLED',
+    'OWN_PULL_REQUEST_CLOSED_UNMERGED',
+    'OWN_DELIVERY_NOT_CONFIRMED',
+    'OWN_CYCLE_MEMORY_MISSING',
+    'JIRA_BLOCKER_NOT_DONE',
+  ];
+  const result = {
+    conclusion: 'inconclusive' as const,
+    completeness: 'incomplete' as const,
+    blockers: [],
+    cycles: [],
+    shared: [],
+    reasons: [
+      ...pendingCodes.map(code => ({ code, url: `u/${code}`, nextStep: 'p' })),
+      { code: 'JIRA_BLOCKER_NOT_DONE', nextStep: 'p' },
+      { code: 'DEPENDENCY_CYCLE', nextStep: 'one.' },
+      { code: 'DEPENDENCY_CYCLE', nextStep: 'two.' },
+      { code: 'DEPENDENCY_TARGET_UNREAD', nextStep: 'three.' },
+    ],
+  };
+  assert.deepEqual(dependencyImpediments(result, 'now'), [
+    {
+      code: 'DEPENDENCY_PENDING',
+      scope: 'work',
+      since: 'now',
+      nextStep: `Waiting for native blockers: ${pendingCodes.map(code => `u/${code} (${code})`).join(', ')}, blocker (JIRA_BLOCKER_NOT_DONE). Polling re-evaluates; no second approval is needed.`,
+    },
+    {
+      code: 'DEPENDENCY_EVALUATION_INCONCLUSIVE',
+      scope: 'work',
+      since: 'now',
+      nextStep: 'Dependency evaluation inconclusive (DEPENDENCY_CYCLE, DEPENDENCY_TARGET_UNREAD); an earlier evaluation never releases. one. two. three.',
+    },
+  ]);
 });
