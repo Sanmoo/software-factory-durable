@@ -10,7 +10,10 @@ import {
   suspendsAdmission,
   interruptedAttemptSpentMs,
   triageBalance,
+  triageHoldNextStep,
   triageImpediments,
+  triageRequestStates,
+  triageRoles,
   triageStarts,
   triageTransitionAllowed,
   type TriageEvaluationInput,
@@ -275,4 +278,68 @@ test('an attempt whose stop is not confirmed is an Impediment of retained capaci
   assert.match(nextStep, /triage release r1 --attempt t1-0/);
   assert.deepEqual(triageImpediments({ triage_request_id: 'r2', attempts: [ended(0, 1), ended(2, 3)] }), []);
   assert.deepEqual(triageImpediments({ triage_request_id: 'r3' }), []);
+});
+
+test('the transitions between the seven states are exactly these', () => {
+  assert.deepEqual(triageRequestStates, ['queued', 'investigating', 'suspended', 'publishing', 'concluded', 'abandoned', 'failed']);
+  const allowed = triageRequestStates.flatMap(from => triageRequestStates.filter(to => triageTransitionAllowed(from, to)).map(to => `${from}>${to}`));
+  assert.deepEqual(allowed, [
+    'queued>investigating',
+    'queued>suspended',
+    'queued>abandoned',
+    'queued>failed',
+    'investigating>queued',
+    'investigating>publishing',
+    'investigating>abandoned',
+    'investigating>failed',
+    'suspended>queued',
+    'suspended>publishing',
+    'suspended>abandoned',
+    'publishing>suspended',
+    'publishing>concluded',
+    'publishing>abandoned',
+  ]);
+});
+
+test('the roles of a source are its triage labels with the admission label of its destination', () => {
+  const { admission, ...block } = roles;
+  assert.deepEqual(triageRoles(block, 'factory-ready'), { ...block, admission: 'factory-ready' });
+});
+
+test('the operator reads the next step of every hold', () => {
+  assert.deepEqual(triageHoldNextStep, {
+    TRIAGE_TICKET_NOT_OPEN: 'Only an open Ticket is triaged; reopen it if a Triage is intended.',
+    TRIAGE_TICKET_LEFT_SOURCE: 'The Ticket is no longer in the project of this source; it is not triaged from here.',
+    TRIAGE_WORK_EXISTS: 'The Ticket already has a Work (active, Delivered or cancelled); it is never triaged.',
+    TRIAGE_LABEL_CONFLICT:
+      'needs-triage sits beside another state label: the Factory neither triages nor admits, chooses no winner and writes nothing to the Ticket. ' +
+      'A person must leave a single state label.',
+    TRIAGE_REAPPLICATION_REQUIRED:
+      'The latest Triage request of this Ticket is over and needs-triage was not applied again since; remove and reapply the label to request another Triage.',
+    TRIAGE_LABEL_HISTORY_UNAVAILABLE: "The Ticket's label history could not be read completely; no request is created on a guess. The next poll reads it again.",
+  });
+});
+
+test('an end without attempts or with the last one still open goes back to the queue; a clock end fails even with time left', () => {
+  assert.deepEqual(afterAttemptWithoutVerdict(budget, []), { to: 'queued' });
+  assert.deepEqual(afterAttemptWithoutVerdict(budget, [{ end: null }]), { to: 'queued' });
+  assert.deepEqual(afterAttemptWithoutVerdict(budget, [ended(0, 4, 'TRIAGE_INVESTIGATION_TIME_EXHAUSTED')]), {
+    to: 'failed',
+    code: 'TRIAGE_INVESTIGATION_TIME_EXHAUSTED',
+  });
+});
+
+test('a queued request without attempts starts', () => {
+  assert.deepEqual(triageStarts({ capacity: 1, held: 0, queue: [{ triage_request_id: 'r1' }] }), ['r1']);
+});
+
+test('the next step of retained capacity names the attempt, what the stop answered, and the release command', () => {
+  const [impediment] = triageImpediments({ triage_request_id: 'r1', attempts: [ended(0, 1, 'TRIAGER_AGENT_EXITED', { cessationConfirmed: false })] });
+  assert.equal(impediment!.observed, 'INVESTIGATION_STOP_UNCONFIRMED');
+  assert.equal(
+    impediment!.nextStep,
+    'The stop of Triager attempt t1-0 is not confirmed (INVESTIGATION_STOP_UNCONFIRMED); it keeps one unit of Triage capacity and no Slot. ' +
+      'The Factory asks again at every reconciliation and at every start. If the attempt is known to be over, as a last resort: ' +
+      'factory triage release r1 --attempt t1-0 --reason "..."',
+  );
 });

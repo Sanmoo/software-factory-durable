@@ -311,3 +311,199 @@ test('a comment is recognised by its content whatever the origin did to line end
   assert.equal(sameCommentText('a\nb\n', 'a\r\nb'), true);
   assert.equal(sameCommentText('a\nb', 'a\nc'), false);
 });
+
+const other: EffectFact = { holds: true, author: 'other' };
+const ofKind = (kind: TriageIntendedEffect['kind'], overrides: Partial<TriageIntendedEffect> = {}) =>
+  ({ ...intended('wontfix').find(effect => effect.kind === kind), ...overrides }) as TriageIntendedEffect;
+
+test('a write unit naming an effect the request does not have, or none still pending, writes nothing', () => {
+  const base = { roles, caseSensitive: false, at, facts: { open: true, hasWork: false, labels: ['needs-triage'], effects: [] } };
+  assert.deepEqual(publicationStep({ ...base, mode: null, intended: intended(), groups: [] }).next, { action: 'wait' });
+  assert.deepEqual(publicationStep({ ...base, mode: 'verdict', intended: intended(), groups: [[7], [1, 9]] }).next, {
+    action: 'write',
+    mode: 'verdict',
+    group: [1],
+  });
+});
+
+test('the comment of the request is its own even before an attempt is recorded; any other effect found unattempted is somebody else’s', () => {
+  assert.deepEqual(step(intended(), { effects: [own, absent, absent] }).next, { action: 'write', mode: 'verdict', group: [1] });
+  const unattempted = step(attempted(intended(), 0, 1), { labels: [], effects: [own, own, own] });
+  assert.deepEqual(unattempted.next, { action: 'end', to: 'abandoned', code: 'NEEDS_TRIAGE_REMOVED' });
+});
+
+test('an attempted effect a person is named for is somebody else’s change, never an ambiguous one', () => {
+  const result = step(attempted(intended(), 0, 1), { labels: ['needs-triage', 'needs-info'], effects: [own, other, absent] });
+  assert.deepEqual(result.next, { action: 'end', to: 'abandoned', code: 'TRIAGE_LABELS_CHANGED' });
+});
+
+test('each effect a person made first names its own change', () => {
+  assert.deepEqual(step(intended(), { effects: [other, absent, absent] }).next, { action: 'end', to: 'abandoned', code: 'TRIAGE_LABELS_CHANGED' });
+  const closed = step(attempted(intended('wontfix'), 0, 1, 2), { open: false, labels: ['wontfix'], effects: [own, own, own, other] });
+  assert.deepEqual(closed.next, { action: 'end', to: 'abandoned', code: 'TICKET_CLOSED' });
+  const card = intendedChanges({ outcome: 'ready-for-agent', category: 'bug', text: 't', component: '10022' }, roles, 'jira');
+  const component = step(attempted(card, 0), { labels: ['needs-triage'], effects: [own, absent, absent, other] });
+  assert.deepEqual(component.next, { action: 'end', to: 'abandoned', code: 'TRIAGE_LABELS_CHANGED' });
+});
+
+test('labels are compared as the tracker spells them: exactly where case matters', () => {
+  const effects = attempted(intended(), 0, 1);
+  const jira = (labels: string[], facts: EffectFact[]) =>
+    publicationStep({ roles, caseSensitive: true, mode: 'verdict', intended: effects, facts: { open: true, hasWork: false, labels, effects: facts }, groups: singles(effects), at });
+  assert.deepEqual(jira(['needs-triage', 'needs-info'], [own, own, absent]).next, { action: 'write', mode: 'verdict', group: [2] });
+  assert.deepEqual(jira(['needs-triage', 'needs-info', 'wontfix'], [own, own, absent]).next, { action: 'end', to: 'abandoned', code: 'TRIAGE_LABELS_CHANGED' });
+});
+
+test('only a label the publication attempted or confirmed may sit beside needs-triage, and every label it confirmed must still be there', () => {
+  // The read shows the outcome label while the Factory never sent it.
+  assert.deepEqual(step(attempted(intended(), 0), { labels: ['needs-triage', 'needs-info'], effects: [own, absent, absent] }).next, {
+    action: 'end',
+    to: 'abandoned',
+    code: 'TRIAGE_LABELS_CHANGED',
+  });
+  const confirmedLabel = intended().map((effect, index) => (index < 2 ? { ...effect, status: 'confirmed' as const } : effect));
+  assert.deepEqual(step(confirmedLabel, { labels: ['needs-triage', 'needs-info'], effects: [own, own, absent] }).next, {
+    action: 'write',
+    mode: 'verdict',
+    group: [2],
+  });
+  const twoLabels = [...confirmedLabel.slice(0, 2), { kind: 'add-label', label: 'wontfix', status: 'confirmed' } as const, confirmedLabel[2]!];
+  assert.deepEqual(step(twoLabels, { labels: ['needs-triage', 'needs-info'], effects: [own, own, own, absent] }).next, {
+    action: 'end',
+    to: 'abandoned',
+    code: 'TRIAGE_LABELS_CHANGED',
+  });
+});
+
+test('a closed Ticket ends the publication unless the Factory itself attempted or confirmed the closing', () => {
+  const lagging: EffectFact = { holds: true, author: 'none' };
+  const effects = attempted(intended('wontfix'), 0, 1, 2, 3).map((effect, index) => (index < 3 ? { ...effect, status: 'confirmed' as const } : effect));
+  assert.deepEqual(step(effects, { open: false, labels: ['wontfix'], effects: [own, own, own, lagging] }).next, { action: 'wait' });
+  const confirmedClose = [
+    { ...ofKind('comment'), status: 'confirmed' as const },
+    { ...ofKind('close'), status: 'confirmed' as const },
+    ofKind('remove-label'),
+  ];
+  assert.deepEqual(step(confirmedClose, { open: false, labels: ['needs-triage'], effects: [own, own, absent] }).next, {
+    action: 'write',
+    mode: 'verdict',
+    group: [2],
+  });
+  const informative = [ofKind('comment'), ofKind('close', { status: 'no-longer-allowed', code: 'NEEDS_TRIAGE_REMOVED' })];
+  assert.deepEqual(step(informative, { open: false, labels: [], effects: [absent, absent] }, 'informative').next, {
+    action: 'end',
+    to: 'abandoned',
+    code: 'TICKET_CLOSED',
+  });
+});
+
+test('an informative publication goes on whatever state labels the Ticket gained', () => {
+  const effects = [ofKind('comment'), ofKind('add-label', { status: 'no-longer-allowed', code: 'NEEDS_TRIAGE_REMOVED' })];
+  assert.deepEqual(step(effects, { labels: ['needs-triage', 'wontfix'], effects: [absent, absent] }, 'informative').next, {
+    action: 'write',
+    mode: 'informative',
+    group: [0],
+  });
+});
+
+test('a publication ends concluded only for a Verdict wholly confirmed; otherwise it names the first discarded effect’s code', () => {
+  assert.deepEqual(step([ofKind('comment')], { effects: [own] }, 'informative').next, { action: 'end', to: 'abandoned', code: 'NEEDS_TRIAGE_REMOVED' });
+  const discarded = [ofKind('comment', { status: 'confirmed' }), ofKind('close', { status: 'no-longer-allowed', code: 'TICKET_CLOSED' })];
+  assert.deepEqual(step(discarded, { effects: [own, absent] }).next, { action: 'end', to: 'abandoned', code: 'TICKET_CLOSED' });
+});
+
+test('a comment is recognised whatever line ending the origin used, a lone carriage return included', () => {
+  assert.equal(sameCommentText('a\rb', 'a\nb'), true);
+});
+
+const verdictText = 'Observado: o total já soma os preços.\nInferido: o pedido está atendido.\nAção: nenhuma.';
+const commentBody = (title: string, outcome: string, ...rest: string[]) =>
+  [
+    '<!-- software-factory:triage:0b9c6a52-3d3e-4c8f-9a51-000000000077 -->',
+    `**${title}, generated by AI.** The Software Factory Triager investigated this Ticket by reading and wrote the Verdict below. ` +
+      'No person wrote or reviewed this comment.',
+    '',
+    outcome,
+    ...rest,
+    '',
+    "**Verdict** (what was observed, what was inferred from it, and the brief or the action needed, in the Triager's words):",
+    '',
+    verdictText,
+  ].join('\n');
+const bodyOf = (result: ReturnType<typeof comment>) => (result.kind === 'comment' ? result.body : result);
+
+test('the comment of a Verdict is exactly the marker, the AI mark, the outcome with what the Factory applies, and the text', () => {
+  assert.equal(
+    bodyOf(comment()),
+    commentBody(
+      'Triage Verdict',
+      '**Outcome:** `wontfix` (category: `bug`). The Factory applies it right after this comment: it adds the label `wontfix`, removes `needs-triage` and closes the Ticket as not planned.',
+    ),
+  );
+  const applies = (changes: Parameters<typeof triageComment>[0]['intended']) => {
+    const body = bodyOf(comment({ outcome: 'needs-info', intended: changes }));
+    return typeof body === 'string' ? body.split('\n')[3] : body;
+  };
+  const prefix = '**Outcome:** `needs-info` (category: `bug`). The Factory applies it right after this comment: it ';
+  assert.equal(applies(intended()), `${prefix}adds the label \`needs-info\` and removes \`needs-triage\`.`);
+  assert.equal(applies([{ kind: 'comment' }]), `${prefix}changes nothing else.`);
+  assert.equal(applies([{ kind: 'comment' }, { kind: 'remove-label', label: 'needs-triage' }]), `${prefix}removes \`needs-triage\`.`);
+  assert.equal(
+    applies(intendedChanges({ outcome: 'ready-for-agent', component: '10022' }, roles, 'jira')),
+    `${prefix}adds the label \`ready-for-agent\`, removes \`needs-triage\` and adds the component 10022.`,
+  );
+});
+
+test('the comment of a Card says its route in one paragraph after the outcome', () => {
+  const labels = { admission: 'factory-ready', needsInfo: 'needs-info' };
+  const outcome =
+    '**Outcome:** `wontfix` (category: `bug`). The Factory applies it right after this comment: it adds the label `wontfix`, removes `needs-triage` and closes the Ticket as not planned.';
+  assert.equal(
+    bodyOf(comment({ route: { ...labels, kind: 'adds', componentId: '10022', repository: 'acme/project' } })),
+    commentBody(
+      'Triage Verdict',
+      outcome,
+      '',
+      '**Route:** the Card has no component that routes to a repository, so the same edit adds the component 10022, which routes to the repository ' +
+        '`acme/project`. If Jira refuses that edit, the Factory applies `needs-info` instead of `factory-ready`: a person then adds that component ' +
+        'and replaces `needs-info` with `factory-ready`.',
+    ),
+  );
+  assert.equal(
+    bodyOf(comment({ route: { ...labels, kind: 'fallback', code: 'TRIAGE_COMPONENT_NOT_WRITTEN', componentId: null, repository: null } })),
+    commentBody(
+      'Triage Verdict',
+      outcome,
+      '',
+      '**Route:** the Triager concluded `ready-for-agent`, which needs the Card to route to exactly one repository. The Factory applies `needs-info` ' +
+        'instead because Jira refused the edit that adds the component. The Triager suggested no component. A person who agrees leaves exactly one ' +
+        'routed component on the Card and replaces `needs-info` with `factory-ready`.',
+    ),
+  );
+});
+
+test('the informative comment is exactly a recommendation, naming the withdrawn label and the one a person would apply', () => {
+  const recommended = (label: string) =>
+    '**Outcome recommended:** `wontfix` (category: `bug`). This is a recommendation, not an action: the Factory did not apply the outcome because ' +
+    `\`${label}\` was removed from this Ticket during the investigation. It changed no label and closed nothing.`;
+  const route = { admission: 'factory-ready', needsInfo: 'needs-info', kind: 'adds' as const, componentId: '10022', repository: 'acme/project' };
+  assert.equal(
+    bodyOf(comment({ mode: 'informative', route })),
+    commentBody('Triage recommendation', `${recommended('needs-triage')} A person who accepts the recommendation applies the label \`wontfix\`.`),
+  );
+  const custom = intendedChanges({ outcome: 'wontfix', component: null }, { ...roles, needsTriage: 'triage-me', wontfix: 'not-doing' }, 'github');
+  assert.equal(
+    bodyOf(comment({ mode: 'informative', intended: custom })),
+    commentBody('Triage recommendation', `${recommended('triage-me')} A person who accepts the recommendation applies the label \`not-doing\`.`),
+  );
+  assert.equal(bodyOf(comment({ mode: 'informative', intended: [{ kind: 'comment' }] })), commentBody('Triage recommendation', recommended('needs-triage')));
+});
+
+test('a comment exactly at the limit of the tracker, in characters or in lines, is published', () => {
+  const body = bodyOf(comment()) as string;
+  const lines = body.split('\n').length;
+  assert.equal(comment({ limit: body.length }).kind, 'comment');
+  assert.deepEqual(comment({ limit: body.length - 1 }), { kind: 'too-large', characters: body.length, limit: body.length - 1 });
+  assert.equal(comment({ maxLines: lines }).kind, 'comment');
+  assert.deepEqual(comment({ maxLines: lines - 1 }), { kind: 'too-large', characters: body.length, limit: 65536, lines, maxLines: lines - 1 });
+});

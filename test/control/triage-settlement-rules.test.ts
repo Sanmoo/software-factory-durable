@@ -47,3 +47,17 @@ test('a request recorded as investigating with no open attempt is still an inves
   const settlement = triageSettlement([{ state: 'investigating' }]);
   assert.deepEqual([settlement.requests.investigating, settlement.unsettled, triageUnsettled(settlement)], [1, [], true]);
 });
+
+test('an attempt holding a unit without a recorded reference counts its capacity but names nothing unsettled', () => {
+  const settlement = triageSettlement([{ state: 'queued', attempts: [stopUnconfirmed] }]);
+  assert.deepEqual([settlement.capacity, settlement.unsettled], [{ investigating: 0, retained: 1 }, []]);
+});
+
+test('any held unit alone blocks an upgrade, whichever counter holds it', () => {
+  const none = triageSettlement([]);
+  assert.equal(triageUnsettled(none), false);
+  for (const capacity of [{ investigating: 1, retained: 0 }, { investigating: 0, retained: 1 }])
+    assert.equal(triageUnsettled({ ...none, capacity }), true, JSON.stringify(capacity));
+  for (const requests of [{ ...none.requests, investigating: 1 }, { ...none.requests, stopUnconfirmed: 1 }])
+    assert.equal(triageUnsettled({ ...none, requests }), true, JSON.stringify(requests));
+});
