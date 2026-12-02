@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { createWorkers, type WorkerSessionRef } from '../../src/workers/index.js';
-import { listen, protocolVersion, type Envelope } from '../../src/protocol/index.js';
-import { workerRuntimeDirectory } from '../../src/platform/host/index.js';
+import { scriptedOwner } from './scripted-owner.fixture.js';
 
 // Real Workers facade + Protocol against a scripted owner endpoint (the owner's copy/observation is covered by session-continuation).
 const boot = 'boot-77777777-2222-4333-8444-555555555551';
@@ -43,48 +40,8 @@ const session: WorkerSessionRef = {
   },
 };
 
-async function owner(t: { after(fn: () => Promise<void>): void }, completion: Record<string, unknown>) {
-  const root = await mkdtemp('/tmp/ac-');
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const environment = join(root, 'environments', environmentRef);
-  await mkdir(environment, { recursive: true, mode: 0o700 });
-  await writeFile(join(environment, 'owner.json'), JSON.stringify({ workId, environment: environmentRef }), { mode: 0o600 });
-  await writeFile(join(environment, 'current.json'), JSON.stringify({ environment: environmentRef, boot }), { mode: 0o600 });
-  const runtime = workerRuntimeDirectory(root, boot);
-  await mkdir(runtime, { recursive: true, mode: 0o700 });
-  await writeFile(join(runtime, 'owner.json'), JSON.stringify({ environment: environmentRef, boot }), { mode: 0o600 });
-  const received: Envelope[] = [];
-  const server = await listen(
-    join(runtime, 'owner'),
-    {
-      async message(request, channel) {
-        received.push(request);
-        if (request.kind !== 'launch-worker') return;
-        const launch = request.message_id;
-        await channel.send({
-          protocol_version: protocolVersion,
-          controller_run_id: null,
-          message_id: launch,
-          reply_to: launch,
-          kind: 'worker-launch-result',
-          payload: { status: 'requested', worker: (request.payload.context as { invocationId: string }).invocationId },
-        });
-        const frame = (kind: string, payload: Record<string, unknown>) =>
-          channel.send({ protocol_version: protocolVersion, controller_run_id: null, message_id: launch, reply_to: launch, kind, payload: payload as never });
-        void (async () => {
-          await frame('worker-started', {
-            receipt,
-            invocation: { executionId: 'execution-2', invocationId: (request.payload.context as { invocationId: string }).invocationId },
-          });
-          await frame('worker-completed', completion);
-        })();
-      },
-    },
-    { kind: 'host-boot', binding: { workId, environmentRef, bootRef: boot } },
-  );
-  t.after(() => server.close());
-  return { root, received };
-}
+const owner = (t: { after(fn: () => Promise<void>): void }, completion: Record<string, unknown>) =>
+  scriptedOwner(t, { workId, environmentRef, bootRef: boot }, receipt, completion);
 
 test('AC1: a Builder continuation reaches the owner as the exact observed session reference; the completion carries the new preserved session', async t => {
   const next = { ...session, ref: 'r/bootB/w-bbbb/profile/sessions/s.jsonl', sha256: 'b'.repeat(64), bytes: 20 };

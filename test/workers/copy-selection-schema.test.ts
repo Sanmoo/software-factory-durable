@@ -71,3 +71,13 @@ test('Host reviewer copy selection is strict bounded canonical data with an inde
     false,
   );
 });
+
+test('a Host output copy policy is a boolean, and only a Builder may hold it', () => {
+  const builder = { ...launch, context: { ...launch.context, role: 'builder' } };
+  for (const copyOutput of [true, false]) assert.equal(workerLaunchSchema.safeParse({ ...builder, copyOutput }).success, true);
+  assert.equal('copyOutput' in workerLaunchSchema.parse(builder), false);
+  for (const copyOutput of [1, 'true', null, {}, []])
+    assert.equal(workerLaunchSchema.safeParse({ ...builder, copyOutput }).success, false, JSON.stringify(copyOutput));
+  assert.equal(workerLaunchSchema.safeParse({ ...launch, copyOutput: true }).success, false);
+  assert.equal(workerLaunchSchema.safeParse({ ...launch, copyOutput: false }).success, true);
+});
