@@ -45,13 +45,14 @@ export function gateDecision({ observation, origin }: { observation: Preservatio
   return { outcome: 'accepted', commit: head };
 }
 
+/** A refusal of an unpublished HEAD: the only one whose correction is leased on Control's read of origin. */
+const unpublishedRefusal = (decision: GateDecision) => decision.outcome === 'refused' && decision.code === 'HEAD_NOT_PUBLISHED';
 /**
  * `lease`: the origin tip Control read and recorded with an earlier refusal of the same return of control. An unpublished HEAD over an
  * origin that moved away from it is a divergence: no correction can publish over that tip, and the lease is never captured again.
  */
 export function leaseDivergence(decision: GateDecision, origin: OriginObservation | null, lease: string | null): GateDecision {
-  if (!lease || decision.outcome !== 'refused' || decision.code !== 'HEAD_NOT_PUBLISHED' || origin?.state !== 'present' || origin.sha === lease)
-    return decision;
+  if (!lease || !unpublishedRefusal(decision) || origin?.state !== 'present' || origin.sha === lease) return decision;
   return {
     outcome: 'refused',
     code: 'REMOTE_DIVERGED',
@@ -60,7 +61,7 @@ export function leaseDivergence(decision: GateDecision, origin: OriginObservatio
 }
 /** The lease of a return of control: kept once taken; else the origin tip Control read for an unpublished HEAD. */
 export const gateLease = (current: string | null, decision: GateDecision, origin: OriginObservation | null): string | null =>
-  current ?? (decision.outcome === 'refused' && decision.code === 'HEAD_NOT_PUBLISHED' && origin?.state === 'present' ? origin.sha : null);
+  current ?? (unpublishedRefusal(decision) && origin?.state === 'present' ? origin.sha : null);
 /** After a refusal: correct it, check again (nothing observed to correct), or end the boot as a loss (the last refusal, or a divergence). */
 export function gateNext(attempt: number, observation: PreservationObservation, decision: GateDecision): 'correct' | 'check-again' | 'end' {
   if (attempt >= gateRefusalLimit || (decision.outcome === 'refused' && decision.code === 'REMOTE_DIVERGED')) return 'end';
@@ -73,7 +74,7 @@ export const unpublishedHeads = (observation: PreservationObservation): string[]
 export function gateAttempt(at: string, decision: GateDecision, facts: { lease?: string | null; discarded?: string[] }) {
   if (decision.outcome === 'accepted')
     return { at, outcome: 'accepted' as const, code: null, commit: decision.commit, ...(facts.discarded?.length ? { discarded: facts.discarded } : {}) };
-  const leased = decision.code === 'HEAD_NOT_PUBLISHED' && facts.lease;
+  const leased = unpublishedRefusal(decision) && facts.lease;
   return { at, outcome: 'refused' as const, code: decision.code, detail: decision.detail, ...(leased ? { lease: leased } : {}) };
 }
 /** The history detail of an acceptance that does not contain HEADs refused earlier: their commits are lost, never silently. */

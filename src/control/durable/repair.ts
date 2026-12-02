@@ -1,5 +1,5 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import type { ConfiguredRepository, RepairReason } from '../types.js';
+import type { ClosedCorrection, ConfiguredRepository, RepairReason } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
 import { exhaustionCodes } from '../rules/budget.js';
 import { notPublishableImpediment } from '../rules/dependencies.js';
@@ -38,7 +38,7 @@ const summary = (reasons: readonly RepairReason[]) =>
     .slice(0, 200);
 
 /** A correction that closed `not-publishable` while GitHub still confirms the conflict blocks the Work with its next step. */
-function blockUnpublishedRepair(work: WorkRecord, outcome: string, correctionId: string, now: string) {
+function blockUnpublishedRepair(work: WorkRecord, outcome: ClosedCorrection['outcome'], correctionId: string, now: string) {
   if (outcome !== 'not-publishable' || work.checks?.latest.conflict !== 'conflict') return;
   if (work.impediments.some(item => item.code === notPublishableImpediment)) return;
   work.impediments.push(unpublishedRepairImpediment({ workId: work.work_id, correctionId, reasons: work.publication?.reasons ?? [], since: now }));

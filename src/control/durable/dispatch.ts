@@ -2094,13 +2094,6 @@ export function createDispatcher(deps: {
         publisher.close();
       }
     };
-    /**
-     * v2 ticket 07 (V2-05..V2-07): the preservation gate before this Execution returns control with its boot about to end. Imposed by Control,
-     * not left to the prompt: a refusal is returned to the Builder with its reason, in an activation of THIS Execution and boot (own invocation,
-     * no handoff, the one fast-forward push of HEAD to the Work branch), and the gate is checked again. An acceptance records the confirmed
-     * commit on the Work. Three refusals in a row return `lost` (Operator decision 7 of 2026-11-21: no hold for the Operator; the caller
-     * ends the boot as a loss, `endAsLoss`). The same function serves the planned swap (ticket 09) and the substitute session (ticket 13).
-     */
     /** The refused HEADs an accepted commit does not contain, by Control's own comparison on origin; a comparison that does not conclude proves nothing. */
     const discardedBy = async (decision: GateDecision, refused: ReadonlySet<string>) => {
       const lost: string[] = [];
@@ -2114,10 +2107,18 @@ export function createDispatcher(deps: {
       return lost;
     };
     /** What one check leaves for the rest of the return of control: the lease (taken once) and the HEADs seen outside origin. */
-    const noteCheck = (state: { lease: string | null; refused: Set<string> }, checked: Awaited<ReturnType<typeof checkPreservation>>) => {
+    const carryCheck = (state: { lease: string | null; refused: Set<string> }, checked: Awaited<ReturnType<typeof checkPreservation>>) => {
       state.lease = gateLease(state.lease, checked.decision, checked.origin);
       for (const head of unpublishedHeads(checked.observation)) state.refused.add(head);
     };
+    /**
+     * The preservation gate before this Execution returns control with its boot about to end. Imposed by Control, not left to the prompt:
+     * a refusal is returned to the Builder with its reason, in an activation of THIS Execution and boot (own invocation, no handoff, the
+     * one push of HEAD to the Work branch: leased on the origin tip Control read when the HEAD is unpublished, else a fast-forward), and
+     * the gate is checked again. An acceptance records the confirmed commit on the Work, and the refused HEADs it discarded. Three
+     * refusals in a row, or an origin that moved away from the lease, return `lost` (no hold for the Operator; the caller ends the boot as
+     * a loss, `endAsLoss`). The same function serves the planned swap and the substitute session.
+     */
     const preservationGate = async (
       occasion: PreservationOccasion,
       /** Final review, should-fix 6 (V2-07): the session that returned control; a refusal is returned to IT. Updated to the session as each correction left it. */
@@ -2129,15 +2130,15 @@ export function createDispatcher(deps: {
       let refusal: GateRefusal | null = null;
       // The origin tip Control read at the first unpublished HEAD (every correction of this return of control is leased on it, never
       // recaptured), and the HEADs refusals saw outside origin (an accepted commit that does not contain one of them discarded work).
-      const seen = { lease: null as string | null, refused: new Set<string>() };
+      const gateState = { lease: null as string | null, refused: new Set<string>() };
       let attempt = 1;
       for (; attempt <= gateRefusalLimit; attempt += 1) {
         checkStop();
-        const checked: Awaited<ReturnType<typeof checkPreservation>> = await wait(checkPreservation(work, { environment, boot, branch }, seen.lease));
+        const checked: Awaited<ReturnType<typeof checkPreservation>> = await wait(checkPreservation(work, { environment, boot, branch }, gateState.lease));
         const { observation, decision } = checked;
-        const discarded = await wait(discardedBy(decision, seen.refused));
-        noteCheck(seen, checked);
-        const { lease } = seen;
+        const discarded = await wait(discardedBy(decision, gateState.refused));
+        carryCheck(gateState, checked);
+        const { lease } = gateState;
         if ((await recordGateCheck(session, work.work_id, executionId, { occasion, boot, branch, decision, lease, discarded })) === 'stale') return 'stale';
         await activity(decision.outcome === 'accepted' ? 'preservation-accepted' : 'preservation-refused');
         observe(work.work_id, decision.outcome === 'accepted' ? 'preservation-accepted' : 'preservation-refused', [

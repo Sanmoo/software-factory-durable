@@ -8,7 +8,7 @@
  */
 /** `remote`: the exact token Control emitted in the instruction (`origin` or the configured `https://github.com/<owner>/<repo>.git`); absent = `origin`. */
 /**
- * `wip` (v2 ticket 07, V2-07): the push of an activation the preservation gate returned a refusal to. The Builder commits first, so no head
+ * `wip`: the push of an activation the preservation gate returned a refusal to. The Builder commits first, so no head
  * is known beforehand: the one push allowed sends HEAD to its own branch; `head` is not used. Without `expected` it goes WITHOUT force (a
  * fast-forward, or the creation of the branch). With `expected` (the origin tip Control read and recorded with the refusal) it replaces
  * exactly that tip (`--force-with-lease`), so a rebased repair can be published; a lease the Builder recaptured is refused.

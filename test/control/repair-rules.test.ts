@@ -12,6 +12,7 @@ import {
   repairTriggers,
   updateStrategy,
   updateTarget,
+  unpublishedRepairImpediment,
 } from '../../src/control/rules/repair.js';
 import { publishableContent } from '../../src/control/rules/publication.js';
 import { humanTips } from '../../src/control/rules/divergence.js';
@@ -495,4 +496,12 @@ test('review MED: reasons observed after the charge are DEFERRED (pending, uncha
     'none',
     'already pending',
   );
+});
+
+test('a correction closed without anything publishable over a confirmed conflict blocks the Work with the repair, scope or cancel steps', () => {
+  const block = unpublishedRepairImpediment({ workId: 'w1', correctionId: 'c1', reasons: ['REVIEW_NOT_VERIFIED'], since: 't' });
+  assert.deepEqual([block.code, block.scope, block.since], ['PUBLICATION_NOT_PUBLISHABLE', 'work', 't']);
+  assert.match(block.nextStep, /Correction c1 ended without anything publishable \(REVIEW_NOT_VERIFIED\)/);
+  for (const step of ['factory repair w1 --reason <text>', 'factory update-scope w1', 'factory cancel w1']) assert.ok(block.nextStep.includes(step), step);
+  assert.match(unpublishedRepairImpediment({ workId: 'w1', correctionId: 'c1', reasons: [], since: 't' }).nextStep, /\(content not verified\)/);
 });
