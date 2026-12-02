@@ -176,6 +176,13 @@ export function pointerFindings(output: string): { rule: string; location: strin
   }
 }
 
+/**
+ * The compiler command line, relative to the tree. Only integral validation compiles from scratch; the other Entry Points
+ * reuse the incremental state tsc keeps in dist/tsconfig.tsbuildinfo, inside the tree (dist/ is ignored by git), so it
+ * never crosses checkouts or worktrees. tsc compares each file by content hash, so stale state cannot hide an error.
+ */
+export const tscArguments = (tier: Tier): string[] => ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.json', ...(tier === 'full' ? [] : ['--incremental'])];
+
 /** Where integral validation records its last result, so validation by change can read it. */
 export const integralRecordPath = (env: NodeJS.ProcessEnv) =>
   env.FACTORY_INTEGRAL_RECORD || join(env.XDG_STATE_HOME || join(homedir(), '.local/state'), 'software-factory/nightly-tests/integral-result.json');
@@ -186,8 +193,7 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
   const tool = (name: string, args: readonly string[], signal: AbortSignal): Promise<StepResult> =>
     execute(node, args, root, childEnv, signal).then(exit => ({ name, ms: exit.ms, ok: exit.code === 0, output: exit.output }));
   const timingsPath = join(root, 'node_modules/.cache/software-factory-test-runner/timings.json');
-  const tsc = (incremental: boolean, signal: AbortSignal) =>
-    tool('tsc', ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.json', ...(incremental ? ['--incremental'] : [])], signal);
+  const tsc = (tier: Tier, signal: AbortSignal) => tool('tsc', tscArguments(tier), signal);
   const prepare = async (signal: AbortSignal): Promise<StepResult> => {
     const steps = [await tool('prepare-sdk', ['dist/src/workers/sdk-profile.js'], signal)];
     if (steps[0]!.ok) steps.push(await tool('prepare-sdk', ['dist/src/sandbox/gondolin-sdk-profile.js'], signal));
@@ -206,13 +212,13 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
     return [packs, ...(await compileSources(tier, signal))];
   };
   const compileSources = async (tier: Tier, signal: AbortSignal): Promise<StepResult[]> => {
-    if (tier !== 'fast') await rm(join(root, 'dist'), { recursive: true, force: true });
-    const first = await tsc(tier === 'fast', signal);
+    if (tier === 'full') await rm(join(root, 'dist'), { recursive: true, force: true });
+    const first = await tsc(tier, signal);
     if (first.ok) return [first, await prepare(signal)];
     if (existsSync(join(root, '.scratch/factory-development-sdk-v3')) || !existsSync(join(root, 'dist/src/workers/sdk-profile.js'))) return [first];
     const staged = await prepare(signal);
     if (!staged.ok) return [{ ...first, name: 'tsc (bootstrap)', ok: true, output: '' }, staged];
-    const second = await tsc(tier === 'fast', signal);
+    const second = await tsc(tier, signal);
     return [{ ...first, name: 'tsc (bootstrap)', ok: true, output: '' }, staged, second];
   };
   const changedLintable = async (signal: AbortSignal): Promise<string[] | 'all'> => {
