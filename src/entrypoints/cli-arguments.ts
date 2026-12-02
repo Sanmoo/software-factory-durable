@@ -112,225 +112,168 @@ export type ParsedCommand = {
   imagesConfirmed: boolean;
 };
 
+/** What the arguments before the flags give: the named Work, Question, request or capture, the command's own operands, and the arguments
+ * left to read as flags. */
+type Operands = Partial<Pick<ParsedCommand, 'requested' | 'text' | 'grant' | 'cleanup' | 'imageName' | 'inspection'>> & {
+  rest: string[];
+  reference?: RegExpExecArray;
+};
+const requestIdentity = /^[a-zA-Z0-9_-]{1,128}$/;
+const isUuid = (value: string | undefined) => uuid.test(value ?? '');
+const named = (args: string[], start: number, operands: Omit<Operands, 'rest' | 'requested'> = {}): Operands => ({
+  requested: args[1],
+  rest: args.slice(start),
+  ...operands,
+});
+const noOperand = (args: string[]): Operands => ({ rest: args.slice(1) });
+const workOperand = (args: string[]): Operands | null => (isUuid(args[1]) ? named(args, 2) : null);
+// `answer <question> <text>`: exactly one text argument (quote it), trimmed by the operator, at most 2000 characters.
+// `update-scope <work> --reason <text>`: the concrete change, one quoted argument (the controller decides whether it is concrete).
+// `repair <work> --reason <text>` has the same shape (the controller decides concreteness and the phase answer).
+const validText = (text: string | undefined): text is string => !!text && text === text.trim() && text.length <= 2000 && !text.startsWith('--');
+const textOperands = (args: string[], text: string | undefined, start: number) => (isUuid(args[1]) && validText(text) ? named(args, start, { text }) : null);
+// `grant <work> --corrections <n>`, `--recoveries <n>` or `--continuations <n>`: exactly one counter, a plain positive integer up to 100.
+const counters = { '--corrections': 'corrections', '--recoveries': 'recoveries', '--continuations': 'continuations' } as const;
+function grantOperands(args: string[]): Operands | null {
+  const flag = args[2],
+    amount = args[3];
+  if (!isUuid(args[1]) || !Object.hasOwn(counters, flag ?? '') || !/^[1-9][0-9]{0,2}$/.test(amount ?? '') || Number(amount) > 100) return null;
+  return named(args, 4, { grant: { counter: counters[flag as keyof typeof counters], amount: Number(amount) } });
+}
+function cleanupOperands(args: string[]): Operands | null {
+  if (!isUuid(args[1]) || args[2] !== '--select' || !cleanupSelection.test(args[3] ?? '')) return null;
+  return named(args, 4, { cleanup: { select: [...new Set(args[3]!.split(','))], yes: false } });
+}
+const confirmOperands = (args: string[]) => (isUuid(args[1]) && isUuid(args[2]) ? named(args, 3, { cleanup: { plan: args[2]! } }) : null);
+function newOperands(args: string[]): Operands | null {
+  const reference = ticketReference.exec(args[1] ?? '');
+  return reference && Number(reference[2]) <= 2 ** 31 ? named(args, 2, { reference }) : null;
+}
+// `cleanup-images [<image name>] [--yes]`, the explicit cleanup of the installation's MicroVM images (run by the CLI itself).
+function imageOperands(args: string[]): Operands | null {
+  const imageName = args[1] !== undefined && !args[1].startsWith('--') ? args[1] : undefined;
+  if (imageName === undefined) return noOperand(args);
+  return /^factory-[a-z0-9-]{1,20}-[a-f0-9]{32}$/.test(imageName) ? { imageName, rest: args.slice(2) } : null;
+}
+// `history <work>`, `logs <work>` (filters/page or `--read <capture> [--offset <n>]`), `show <work>`, `list` and `usage [<work>]`.
+function inspectionOperands(command: string, args: string[]): Operands | null {
+  const hasWork = command === 'usage' ? args[1] !== undefined && !args[1].startsWith('--') : command !== 'list';
+  const parsed = inspectionOptions(command, args.slice(hasWork ? 2 : 1), hasWork);
+  if (!parsed || (hasWork && !isUuid(args[1]))) return null;
+  return { requested: hasWork ? args[1] : undefined, inspection: parsed.options, rest: parsed.rest };
+}
+const operandRules: Record<string, (args: string[]) => Operands | null> = {
+  ...Object.fromEntries(['setup', 'doctor', 'run', 'web', 'status', 'pause', 'unpause'].map(command => [command, noOperand])),
+  ...Object.fromEntries(['list', 'show', 'history', 'logs', 'usage'].map(command => [command, (args: string[]) => inspectionOperands(command, args)])),
+  'cleanup-images': imageOperands,
+  request: args => (requestIdentity.test(args[1] ?? '') ? named(args, 2) : null),
+  question: workOperand,
+  answer: args => textOperands(args, args[2], 3),
+  grant: grantOperands,
+  ...Object.fromEntries(reasonCommands.map(command => [command, (args: string[]) => textOperands(args, args[2] === '--reason' ? args[3] : undefined, 4)])),
+  cancel: workOperand,
+  resume: workOperand,
+  reopen: workOperand,
+  new: newOperands,
+  cleanup: cleanupOperands,
+  'cleanup-confirm': confirmOperands,
+  forget: args => (isUuid(args[1]) ? named(args, 2, { cleanup: { yes: false } }) : null),
+  'forget-confirm': confirmOperands,
+};
+
+type Flags = {
+  authenticated?: true;
+  keep?: true;
+  override?: string;
+  newReviewRound?: true;
+  retry?: string;
+  remedy?: string;
+  yes?: true;
+  service?: true;
+  serviceDirectory?: string;
+  json?: true;
+  root?: string;
+  requestId?: string;
+};
+/** A flag: the commands that take it, the field it sets once, and the check of its value when it takes one. */
+type FlagRule = { field: keyof Flags; applies: (command: string, released: boolean) => boolean; value?: (value: string) => boolean };
+const resume = (command: string) => command === 'resume';
+const anyCommand = () => true;
+const flagRules: Record<string, FlagRule> = {
+  '--authenticated': { field: 'authenticated', applies: command => command === 'doctor' },
+  '--keep-predecessor-pr': { field: 'keep', applies: command => command === 'new' },
+  // `resume <work> --new-review-round --request-id <id>`, the operator's decision after REVIEWER_RETRY_LIMIT (the other one is `cancel`).
+  '--override-blocked-recovery': { field: 'override', applies: resume, value: value => blockedReference.test(value) },
+  '--new-review-round': { field: 'newReviewRound', applies: resume },
+  // `resume <work> --retry-blocked-start <code> [--remedy <name>]` (generic retry of a refused boot/preparation).
+  '--retry-blocked-start': { field: 'retry', applies: resume, value: value => blockedStartCodePattern.test(value) },
+  '--remedy': { field: 'remedy', applies: resume, value: value => (startRetryRemedies as readonly string[]).includes(value) },
+  '--yes': { field: 'yes', applies: command => ['cleanup', 'forget', 'cleanup-images'].includes(command) },
+  // Only a release registers a service.
+  '--service': { field: 'service', applies: (command, released) => command === 'setup' && released },
+  '--service-directory': { field: 'serviceDirectory', applies: command => command === 'setup', value: value => isAbsolute(value) && resolve(value) === value },
+  '--json': { field: 'json', applies: anyCommand },
+  '--root': { field: 'root', applies: anyCommand, value: value => value !== '' && !value.startsWith('-') },
+  '--request-id': { field: 'requestId', applies: isMutable, value: value => requestIdentity.test(value) },
+};
+/** The flags after the operands: each one known to the command, at most once, with a valid value when it takes one; null otherwise. */
+function parseFlags(command: string, args: string[], released: boolean): Flags | null {
+  const flags: Flags = {};
+  for (let index = 0; index < args.length; index++) {
+    const rule = Object.hasOwn(flagRules, args[index]!) ? flagRules[args[index]!] : undefined;
+    if (!rule || !rule.applies(command, released) || flags[rule.field] !== undefined) return null;
+    const value = rule.value ? args[++index] : true;
+    if (value === undefined || (typeof value === 'string' && !rule.value!(value))) return null;
+    Object.assign(flags, { [rule.field]: value });
+  }
+  return flags;
+}
+/** One explicit decision per `resume` (override, new review round or retry of a refused start), each with its own identity (deduplicated
+ * across crashes): `--request-id` is required; a remedy only with a retry. */
+function decisionsConsistent(flags: Flags): boolean {
+  const decisions = [flags.override, flags.newReviewRound, flags.retry].filter(decision => decision !== undefined).length;
+  return decisions <= 1 && (decisions === 0 || flags.requestId !== undefined) && (flags.remedy === undefined || flags.retry !== undefined);
+}
+function flagsConsistent(command: string, flags: Flags): boolean {
+  if (flags.serviceDirectory !== undefined && !flags.service) return false;
+  // `factory web` takes no flag but `--root`: listen and auth come only from config.yaml.
+  if (command === 'web' && flags.json) return false;
+  // `--yes` derives the confirmation identity `<id>-confirm`, which must still be a valid request identity.
+  return !(flags.yes && (flags.requestId?.length ?? 0) > 120);
+}
+function parsedCommand(command: string, operands: Operands, flags: Flags): ParsedCommand {
+  const reference = operands.reference;
+  return {
+    command,
+    requested: operands.requested,
+    requestId: flags.requestId,
+    json: flags.json === true,
+    text: operands.text,
+    grant: operands.grant,
+    cycle: reference ? { repository: reference[1]!, number: Number(reference[2]), keep: flags.keep === true } : undefined,
+    cleanup: operands.cleanup?.yes === false ? { ...operands.cleanup, yes: flags.yes === true } : operands.cleanup,
+    inspection: operands.inspection ?? {},
+    override: flags.override,
+    newReviewRound: flags.newReviewRound === true,
+    retry: flags.retry ? { code: flags.retry, ...(flags.remedy ? { remedy: flags.remedy } : {}) } : undefined,
+    root: flags.root,
+    service: flags.service === true,
+    serviceDirectory: flags.serviceDirectory,
+    authenticated: flags.authenticated === true,
+    imageName: operands.imageName,
+    imagesConfirmed: command === 'cleanup-images' && flags.yes === true,
+  };
+}
+
 /**
  * Parses `factory <command> ...` (not `upgrade`, `login` nor the triage commands, which have their own tables). `released` says the CLI
  * runs from a release (only a release registers a service). Returns null for INVALID_ARGUMENTS.
  */
 export function parseCommand(input: string[], released: boolean): ParsedCommand | null {
-  let args = input;
-  const command = args[0];
-  let service = false;
-  let serviceDirectory: string | undefined;
-  let json = false;
-  let authenticated = false;
-  let root: string | undefined;
-  let valid = [
-    'setup',
-    'doctor',
-    'cleanup-images',
-    'run',
-    'web',
-    'status',
-    'list',
-    'show',
-    'history',
-    'logs',
-    'usage',
-    'question',
-    'pause',
-    'unpause',
-    'answer',
-    'grant',
-    'update-scope',
-    'authorize-readiness',
-    'repair',
-    'reevaluate-publication',
-    'request',
-    ...cycleCommands,
-    ...cleanupCommands,
-  ].includes(command ?? '');
-  // `history <work>`, `logs <work>` (filters/page or `--read <capture> [--offset <n>]`) and `usage [<work>]`.
-  let inspection: Inspection = {};
-  if (command === 'history' || command === 'logs' || command === 'usage' || command === 'list' || command === 'show') {
-    const hasWork = (command !== 'usage' && command !== 'list') || (command === 'usage' && args[1] !== undefined && !args[1].startsWith('--'));
-    const parsed = inspectionOptions(command, args.slice(hasWork ? 2 : 1), hasWork);
-    if (!parsed || (hasWork && !args[1]?.match(uuid))) valid = false;
-    else {
-      inspection = parsed.options;
-      args = [...args.slice(0, hasWork ? 2 : 1), ...parsed.rest];
-    }
-  }
-  let requestId: string | undefined;
-  const withReason = reasonCommands.includes(command ?? '');
-  const requested =
-    command === 'request' ||
-    command === 'show' ||
-    command === 'question' ||
-    command === 'answer' ||
-    command === 'grant' ||
-    withReason ||
-    cycleCommands.includes(command ?? '') ||
-    cleanupCommands.includes(command ?? '') ||
-    command === 'history' ||
-    command === 'logs' ||
-    (command === 'usage' && args[1] !== undefined && !args[1].startsWith('--'))
-      ? args[1]
-      : undefined;
-  if (command === 'request' && !requested?.match(/^[a-zA-Z0-9_-]{1,128}$/)) valid = false;
-  if (
-    (command === 'show' ||
-      command === 'question' ||
-      command === 'answer' ||
-      command === 'grant' ||
-      withReason ||
-      command === 'cancel' ||
-      command === 'resume' ||
-      command === 'reopen' ||
-      cleanupCommands.includes(command ?? '')) &&
-    !requested?.match(uuid)
-  )
-    valid = false;
-  let cleanup: { select?: string[]; yes?: boolean; plan?: string } | undefined;
-  if (command === 'cleanup') {
-    if (args[2] === '--select' && cleanupSelection.test(args[3] ?? '')) cleanup = { select: [...new Set(args[3]!.split(','))], yes: false };
-    else valid = false;
-  }
-  if (command === 'cleanup-confirm' || command === 'forget-confirm') {
-    if (args[2]?.match(uuid)) cleanup = { plan: args[2] };
-    else valid = false;
-  }
-  if (command === 'forget') cleanup = { yes: false };
-  const reference = command === 'new' ? ticketReference.exec(requested ?? '') : null;
-  if (command === 'new' && (!reference || Number(reference[2]) > 2 ** 31)) valid = false;
-  let keep = false;
-  let override: string | undefined;
-  // `resume <work> --new-review-round --request-id <id>`, the operator's decision after REVIEWER_RETRY_LIMIT (the other one is `cancel`).
-  let newReviewRound = false;
-  // `resume <work> --retry-blocked-start <code> [--remedy <name>]` (generic retry of a refused boot/preparation).
-  let retry: string | undefined;
-  let remedy: string | undefined;
-  // `grant <work> --corrections <n>`, `--recoveries <n>` or `--continuations <n>`: exactly one counter, a plain positive integer
-  // up to 100 (spec §11.3).
-  let grant: { counter: 'corrections' | 'recoveries' | 'continuations'; amount: number } | undefined;
-  if (command === 'grant') {
-    const flag = args[2],
-      amount = args[3];
-    const counters = { '--corrections': 'corrections', '--recoveries': 'recoveries', '--continuations': 'continuations' } as const;
-    if ((flag === '--corrections' || flag === '--recoveries' || flag === '--continuations') && amount?.match(/^[1-9][0-9]{0,2}$/) && Number(amount) <= 100) {
-      grant = { counter: counters[flag], amount: Number(amount) };
-    } else valid = false;
-  }
-  // `answer <question> <text>`: exactly one text argument (quote it), trimmed by the operator, at most 2000 characters.
-  // `update-scope <work> --reason <text>`: the concrete change, one quoted argument (the controller decides whether it is concrete).
-  // `repair <work> --reason <text>` has the same shape (the controller decides concreteness and the phase answer).
-  const text = command === 'answer' ? args[2] : withReason && args[2] === '--reason' ? args[3] : undefined;
-  if ((command === 'answer' || withReason) && (!text || text !== text.trim() || text.length > 2000 || text.startsWith('--'))) valid = false;
-  // `cleanup-images [<image name>] [--yes]`, the explicit cleanup of the installation's MicroVM images (run by the CLI itself).
-  const imageName = command === 'cleanup-images' && args[1] !== undefined && !args[1].startsWith('--') ? args[1] : undefined;
-  if (imageName !== undefined && !/^factory-[a-z0-9-]{1,20}-[a-f0-9]{32}$/.test(imageName)) valid = false;
-  let imagesConfirmed = false;
-  for (
-    let index =
-      imageName !== undefined
-        ? 2
-        : command === 'answer' || command === 'cleanup-confirm' || command === 'forget-confirm'
-          ? 3
-          : command === 'grant' || withReason || command === 'cleanup'
-            ? 4
-            : command === 'request' ||
-                command === 'show' ||
-                command === 'question' ||
-                command === 'forget' ||
-                cycleCommands.includes(command ?? '') ||
-                command === 'history' ||
-                command === 'logs' ||
-                (command === 'usage' && requested !== undefined)
-              ? 2
-              : 1;
-    index < args.length;
-    index++
-  ) {
-    if (args[index] === '--authenticated' && command === 'doctor' && !authenticated) authenticated = true;
-    else if (args[index] === '--keep-predecessor-pr' && command === 'new' && !keep) keep = true;
-    else if (args[index] === '--override-blocked-recovery' && command === 'resume' && override === undefined && blockedReference.test(args[index + 1] ?? ''))
-      override = args[++index];
-    else if (args[index] === '--new-review-round' && command === 'resume' && !newReviewRound) newReviewRound = true;
-    else if (args[index] === '--retry-blocked-start' && command === 'resume' && retry === undefined && blockedStartCodePattern.test(args[index + 1] ?? ''))
-      retry = args[++index];
-    else if (
-      args[index] === '--remedy' &&
-      command === 'resume' &&
-      remedy === undefined &&
-      (startRetryRemedies as readonly string[]).includes(args[index + 1] ?? '')
-    )
-      remedy = args[++index];
-    else if (args[index] === '--yes' && (command === 'cleanup' || command === 'forget') && cleanup && !cleanup.yes) cleanup.yes = true;
-    else if (args[index] === '--yes' && command === 'cleanup-images' && !imagesConfirmed) imagesConfirmed = true;
-    else if (args[index] === '--service' && command === 'setup' && !service && released) service = true;
-    else if (
-      args[index] === '--service-directory' &&
-      command === 'setup' &&
-      serviceDirectory === undefined &&
-      args[index + 1] !== undefined &&
-      isAbsolute(args[index + 1]!) &&
-      resolve(args[index + 1]!) === args[index + 1]
-    ) {
-      serviceDirectory = args[++index]!;
-    } else if (args[index] === '--json' && !json) json = true;
-    else if (args[index] === '--root' && root === undefined && args[index + 1] && !args[index + 1]?.startsWith('-')) root = args[++index]!;
-    else if (
-      args[index] === '--request-id' &&
-      !requestId &&
-      (command === 'pause' ||
-        command === 'unpause' ||
-        command === 'answer' ||
-        command === 'grant' ||
-        withReason ||
-        cycleCommands.includes(command ?? '') ||
-        cleanupCommands.includes(command ?? '')) &&
-      args[index + 1]?.match(/^[a-zA-Z0-9_-]{1,128}$/)
-    )
-      requestId = args[++index];
-    else {
-      valid = false;
-      break;
-    }
-  }
-  if (serviceDirectory !== undefined && !service) valid = false;
-  // `factory web` takes no flag but `--root`: listen and auth come only from config.yaml.
-  if (command === 'web' && json) valid = false;
-  // An override is an explicit decision with its own identity (deduplicated across crashes): `--request-id` is required.
-  if (override !== undefined && requestId === undefined) valid = false;
-  // The same for a new review round; it is never combined with an override (two different decisions).
-  if (newReviewRound && (requestId === undefined || override !== undefined)) valid = false;
-  // Same for a retry of a refused boot/preparation; a remedy only with it; never both decisions in one request.
-  if (retry !== undefined && (requestId === undefined || override !== undefined)) valid = false;
-  if (remedy !== undefined && retry === undefined) valid = false;
-  // One explicit decision per request (override, new review round or retry of a refused start).
-  if (retry !== undefined && newReviewRound) valid = false;
-  // `--yes` derives the confirmation identity `<id>-confirm`, which must still be a valid request identity.
-  if (cleanup?.yes && requestId !== undefined && requestId.length > 120) valid = false;
-  if (!valid) return null;
-  return {
-    command: command!,
-    requested,
-    requestId,
-    json,
-    text,
-    grant,
-    cycle: reference ? { repository: reference[1]!, number: Number(reference[2]), keep } : undefined,
-    cleanup,
-    inspection,
-    override,
-    newReviewRound,
-    retry: retry ? { code: retry, ...(remedy ? { remedy } : {}) } : undefined,
-    root,
-    service,
-    serviceDirectory,
-    authenticated,
-    imageName,
-    imagesConfirmed,
-  };
+  const command = input[0] ?? '';
+  const operands = Object.hasOwn(operandRules, command) ? operandRules[command]!(input) : null;
+  const flags = operands && parseFlags(command, operands.rest, released);
+  return operands && flags && decisionsConsistent(flags) && flagsConsistent(command, flags) ? parsedCommand(command, operands, flags) : null;
 }
 
 type Fields = Envelope['payload'];
