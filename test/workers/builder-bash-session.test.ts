@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import { mkdir, readFile, readdir, rmdir, stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { SessionManager } from '#factory-pi';
+import { nativeOwner } from '../sandbox/native-owner.fixture.js';
+import type { ToolContext } from '../../src/sandbox/index.js';
+import { offlineProvider, offlineSession } from './offline-session.fixture.js';
+
+// A Builder session's native Bash, by import: its protected Host spill, and every capture failure that interrupts the session without a
+// next model turn. The forked worker keeps the spill under its inherited TMPDIR and the uncaught failure (worker-bash-process.test.ts).
+const context: ToolContext = {
+  workId: 'bash-work',
+  executionId: 'bash-exec',
+  invocationId: 'bash-invocation',
+  role: 'builder',
+  environmentRef: 'bash-env',
+  bootRef: 'bash-boot',
+  phaseId: 'bash-phase',
+};
+const secret = 'segredo-🔒-ação';
+const secrets = ['synthetic-secret', 'synthetic-key', secret];
+const command = "printf 'syn''thetic-se''cret'; printf 'tail π' >&2";
+
+for (const mode of ['complete', 'binary', 'capture-failure', 'transport-loss', 'temp-failure'] as const)
+  test(`a Builder session's native Bash ${mode === 'complete' ? 'spills its whole output to the protected Host temporary directory' : `${mode} interrupts the session without a next model turn`}`, async t => {
+    const blocked = mode !== 'complete';
+    const source = Buffer.from('head π synthetic-secret synthetic-key ' + secret + '\n' + 'filtered output\n'.repeat(80000) + 'tail π');
+    let guestCalls = 0;
+    const f = await nativeOwner(context, {
+      exec(argv, options) {
+        guestCalls++;
+        assert.deepEqual(argv, [
+          '/usr/bin/env',
+          '-i',
+          'GIT_AUTHOR_NAME=Software Factory Builder',
+          'GIT_AUTHOR_EMAIL=software-factory-builder@users.noreply.invalid',
+          'GIT_COMMITTER_NAME=Software Factory Builder',
+          'GIT_COMMITTER_EMAIL=software-factory-builder@users.noreply.invalid',
+          'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+          'HOME=/workspace/home',
+          '/bin/bash',
+          '-c',
+          'mkdir -p "$HOME"; exec /bin/bash -c "$1"',
+          'factory-builder',
+          command,
+        ]);
+        assert.deepEqual(options.env, {});
+        assert.equal(options.cwd, '/workspace');
+        assert.equal(options.stdout, 'pipe');
+        assert.equal(options.stderr, 'pipe');
+        assert.equal(options.windowBytes, 65536);
+        return {
+          async *output() {
+            if (mode === 'capture-failure') {
+              const evidence = join(f.root, 'records', context.workId, 'evidence');
+              for (const id of await readdir(evidence)) await mkdir(join(evidence, id, 'complete.json'), { mode: 0o700 });
+            }
+            if (mode === 'temp-failure') {
+              await rmdir(temporary);
+              await writeFile(temporary, 'not a directory', { mode: 0o600 });
+            }
+            if (mode === 'binary') {
+              yield { stream: 'stdout' as const, data: Buffer.from([255]) };
+              return;
+            }
+            if (mode === 'transport-loss') throw new Error('synthetic-secret synthetic-key ' + secret);
+            for (let offset = 0; offset < source.length; offset += 8191)
+              yield { stream: offset % 2 ? ('stderr' as const) : ('stdout' as const), data: source.subarray(offset, offset + 8191) };
+          },
+          result: Promise.resolve({ exitCode: 0 }),
+        };
+      },
+    });
+    t.after(() => f.close());
+    for (const value of ['synthetic-key', secret]) f.records.registerSecret(value);
+    // The SDK spills into the process temporary directory, the worker's private TMPDIR.
+    const temporary = join(f.root, 't');
+    await mkdir(temporary, { mode: 0o700 });
+    const previous = process.env.TMPDIR;
+    process.env.TMPDIR = temporary;
+    t.after(() => {
+      if (previous === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = previous;
+    });
+    const provider = offlineProvider(t, (body, request) => {
+      assert.doesNotMatch(body, /synthetic-secret|synthetic-key|segredo-🔒-ação/);
+      assert.match(body, /"name":"bash"/);
+      assert.match(body, /"name":"write"/);
+      assert.doesNotMatch(body, /"name":"(?:read|edit)"/);
+      if (request === 2) assert.match(body, /tail π/);
+      return request === 1 ? { toolCalls: [{ id: 'bash-run', name: 'bash', arguments: { command } }] } : { text: 'Offline Bash complete.' };
+    });
+    const session = await offlineSession(f, context, secrets);
+    const result = await session.activate('Run Bash output.');
+    assert.equal(guestCalls, 1);
+    assert.equal(provider.requests(), blocked ? 1 : 2);
+    assert.equal(result.status, blocked ? 'interrupted' : 'completed');
+    const reopened = SessionManager.open(String(result.sessionFile), join(session.directory, 'sessions'));
+    const tools = reopened.buildSessionContext().messages.filter(message => message.role === 'toolResult');
+    assert.equal(tools.length, 1);
+    if (!blocked) {
+      assert.match(JSON.stringify(tools), /tail π/);
+      const spill = (await readdir(temporary, { recursive: true, withFileTypes: true })).filter(entry => entry.isFile());
+      assert.equal(spill.length, 1);
+      const path = join(spill[0]!.parentPath, spill[0]!.name);
+      assert.equal((await stat(path)).mode & 0o777, 0o600);
+      const full = await readFile(path, 'utf8');
+      assert.ok(Buffer.byteLength(full) > 1024 * 1024);
+      assert.match(full, /head π █ █ █/);
+      assert.match(full, /tail π$/);
+      assert.match(JSON.stringify(tools), /Full output:/);
+    }
+    for (const entry of await readdir(f.root, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const bytes = await readFile(join(entry.parentPath, entry.name));
+      for (const value of secrets) assert.equal(bytes.includes(Buffer.from(value)), false, entry.name);
+    }
+    for (const value of secrets) assert.equal(JSON.stringify(result).includes(value), false);
+  });
