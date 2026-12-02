@@ -30,6 +30,7 @@
     "test/control/mergeblock-rules.test.ts",
     "test/control/origin-divergence-rules.test.ts",
     "test/control/override41-rules.test.ts",
+    "test/control/partial-review-recovery-rules.test.ts",
     "test/control/preservation-rules.test.ts",
     "test/control/publication-rules.test.ts",
     "test/control/publication61-rules.test.ts",
@@ -37,9 +38,9 @@
     "test/control/readiness-rules.test.ts",
     "test/control/quiescence-rules.test.ts",
     "test/control/recovery-rules.test.ts",
+    "test/control/repair-rules.test.ts",
     "test/control/retention-rules.test.ts",
     "test/control/retry50-rules.test.ts",
-    "test/control/review-recovery-rules.test.ts",
     "test/control/review-round51-rules.test.ts",
     "test/control/review-rules.test.ts",
     "test/control/substitute-rules.test.ts",
@@ -67,11 +68,14 @@
     "test/runner/architecture.test.ts",
     "test/runner/avoided-terms.test.ts",
     "test/runner/complexity.test.ts",
+    "test/runner/cost-sentinel.test.ts",
     "test/runner/lint-suppressions.test.ts",
     "test/runner/mutants.test.ts",
     "test/runner/proof-attribution.test.ts",
     "test/runner/secrets.test.ts",
     "test/runner/selection.test.ts",
+    "test/runner/test-cost.test.ts",
+    "test/runner/test-naming.test.ts",
     "test/runner/tiers.test.ts",
     "test/sandbox/investigation-prerequisite-rules.test.ts",
     "test/sandbox/investigation-stop-rules.test.ts",
@@ -86,6 +90,7 @@
     "test/workers/reviewer-budget.test.ts",
     "test/workers/secret-scan.test.ts",
     "test/workers/session-closure-cause.test.ts",
-    "test/workers/session-tools.test.ts"
+    "test/workers/session-tools.test.ts",
+    "test/workers/triager-mcp-selection.test.ts"
   ]
 }
