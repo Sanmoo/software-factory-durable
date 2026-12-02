@@ -317,7 +317,10 @@ test('the installation `triager` block has the spec defaults and accepts each li
 
 test('models.triager defaults thinkingLevel to max; `off` and an absent models.triager are refused', () => {
   assert.deepEqual(effectiveOf(v3()).models.triager, { provider: 'example', model: 'triager-model', thinkingLevel: 'max' });
-  assert.equal(effectiveOf(v3({ triager: '  triager: {provider: example, model: triager-model, thinkingLevel: high}\n' })).models.triager?.thinkingLevel, 'high');
+  assert.equal(
+    effectiveOf(v3({ triager: '  triager: {provider: example, model: triager-model, thinkingLevel: high}\n' })).models.triager?.thinkingLevel,
+    'high',
+  );
   assert.deepEqual(refusedPaths(v3({ triager: '  triager: {provider: example, model: triager-model, thinkingLevel: off}\n' })), [
     'CONFIGURATION_INVALID:models.triager.thinkingLevel',
   ]);
