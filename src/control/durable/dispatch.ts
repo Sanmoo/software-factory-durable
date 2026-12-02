@@ -240,6 +240,7 @@ function credentialLifecycle(deps: {
   const { session, ports, work_id, executionId } = deps;
   const margin = Math.max(0, (ports.credentialRenewal?.beforeExpirySeconds ?? 600) * 1000);
   const calendar = ports.calendar ?? Date;
+  const sleep = ports.calendar?.sleep ?? ((ms: number, signal: AbortSignal) => delay(ms, undefined, { signal }));
   const known: { ref: 'initial' | number; grant: BuilderGrant; revoked: boolean }[] = [];
   const withdrawn = new AbortController();
   let current: BuilderGrant | undefined;
@@ -369,7 +370,7 @@ function credentialLifecycle(deps: {
         }
         const wait = Math.min(maxTimer, Math.max(0, expiry - margin - calendar.now()));
         try {
-          await delay(wait, undefined, { signal });
+          await sleep(wait, signal);
         } catch {
           break;
         }

@@ -127,7 +127,7 @@
     },
     "test/control/credential-lifecycle.test.ts": {
       "slow": true,
-      "reason": "Real SIGKILL of a controller child holding a grant (the lost grant, and a crash during its revocation request) and a sweep of twelve Controls racing a real renewal timer; renewal deadlines jump the calendar (testing.md: real crashes stay out of fast)."
+      "reason": "Real SIGKILL of a controller child holding a grant (the lost grant, and a crash during its revocation request) and a sweep of twelve Controls withdrawing around the renewal deadline; renewal waits end only when the test jumps the calendar. ~3.5 s alone (testing.md: real crashes stay out of fast)."
     },
     "test/control/timeout-flow.test.ts": {
       "slow": true,
