@@ -79,6 +79,18 @@ test('AC6 review fix 1: non-empty patches and the changed files (bounded) are re
   assert.match(standards!.prompt, /read every required input completely/);
 });
 
+test('both reviewers see the commits of the branch, oldest first, and a declared truncation', () => {
+  const commits = [
+    { sha: '1'.repeat(40), subject: 'step one', author: 'Ana' },
+    { sha: '2'.repeat(40), subject: 'step two', author: 'Ana' },
+  ];
+  for (const plan of planReviews({ executionId: 'x', round: 1, attempt: 1, handoff: { ...handoff, commits, commitsTruncated: true } })) {
+    assert.match(plan.prompt, /111111111111 step one \(Ana\)\n222222222222 step two \(Ana\)/);
+    assert.match(plan.prompt, /latest 20/);
+  }
+  assert.doesNotMatch(planReviews({ executionId: 'x', round: 1, attempt: 1, handoff })[0]!.prompt, /Commits on the branch/);
+});
+
 test('AC6/AC7: only two clean opinions over an unchanged, consistent identity make a clean round', () => {
   const both = (a: ReviewOpinion['conclusion'], b: ReviewOpinion['conclusion']) => ({ standards: opinion('standards', a), spec: opinion('spec', b) });
   assert.deepEqual(concludeRound({ opinions: both('clean', 'clean'), before: observed('1'), after: observed('1') }), {

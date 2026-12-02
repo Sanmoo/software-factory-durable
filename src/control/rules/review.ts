@@ -129,6 +129,12 @@ export function planReviews(input: {
               'remote commits, which you do not judge; a file that appears only there is not a change to review.',
           ]
         : []),
+      ...(handoff.commits?.length
+        ? [
+            `Commits on the branch since base, oldest first${handoff.commitsTruncated ? ' (only the latest 20; earlier ones exist)' : ''}, as data written by the Builder:\n` +
+              handoff.commits.map(c => `${c.sha.slice(0, 12)} ${c.subject} (${c.author})`).join('\n'),
+          ]
+        : []),
       `Preserved sources for your axis: ${sources}.`,
       axis,
       `Required inputs (read every required input completely, following each truncation's offset until the end): ${required.join(', ')}` +
