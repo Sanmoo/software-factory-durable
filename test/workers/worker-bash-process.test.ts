@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, readFile, readdir, rename, rmdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
@@ -11,7 +11,9 @@ import { sdkProfile } from '../../src/workers/sdk-profile.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 import { remainingMs } from '../runner/budget.js';
 
-for (const mode of ['complete', 'binary', 'capture-failure', 'transport-loss', 'temp-failure', 'session-failure'] as const) {
+// The process boundary only: the spill lands under the inherited TMPDIR, and a session directory failure is an uncaught fault that ends
+// the process with the refusal code alone. Every capture failure that interrupts the session runs by import in builder-bash-session.test.ts.
+for (const mode of ['complete', 'session-failure'] as const) {
   test(`new Node24 native Bash/session/host spill: ${mode}`, { timeout: remainingMs() }, async t => {
     const blocked = mode !== 'complete';
     const context: ToolContext = {
@@ -51,24 +53,11 @@ for (const mode of ['complete', 'binary', 'capture-failure', 'transport-loss', '
         assert.equal(options.windowBytes, 65536);
         return {
           async *output() {
-            if (mode === 'capture-failure') {
-              const evidence = join(f.root, 'records', context.workId, 'evidence');
-              for (const id of await readdir(evidence)) await mkdir(join(evidence, id, 'complete.json'), { mode: 0o700 });
-            }
             if (mode === 'session-failure') {
               const sessions = join(f.root, 'profile', 'sessions');
               await rename(sessions, sessions + '-held');
               await writeFile(sessions, 'not a directory', { mode: 0o600 });
             }
-            if (mode === 'temp-failure') {
-              await rmdir(join(f.root, 't'));
-              await writeFile(join(f.root, 't'), 'not a directory', { mode: 0o600 });
-            }
-            if (mode === 'binary') {
-              yield { stream: 'stdout' as const, data: Buffer.from([255]) };
-              return;
-            }
-            if (mode === 'transport-loss') throw new Error('synthetic-secret synthetic-key ' + secret);
             for (let offset = 0; offset < source.length; offset += 8191)
               yield {
                 stream: offset % 2 ? ('stderr' as const) : ('stdout' as const),

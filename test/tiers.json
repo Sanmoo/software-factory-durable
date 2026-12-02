@@ -51,7 +51,7 @@
     },
     "test/workers/worker-image-process.test.ts": {
       "slow": true,
-      "reason": "One fixed-worker Node per image format and variant (8 spawns). ~9 s alone."
+      "reason": "Two fixed-worker Node spawns (a clean and a secret image). ~4 s alone."
     },
     "test/entrypoints/github-checks-reads.test.ts": {
       "slow": true,

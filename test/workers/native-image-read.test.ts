@@ -246,27 +246,31 @@ async function controlledFiles(directory: string): Promise<{ path: string; data:
   return files;
 }
 
-for (const [name, source, mime] of [
-  ['PNG', png, 'image/png'],
-  ['JPEG', jpeg, 'image/jpeg'],
-  ['GIF', gif, 'image/gif'],
-  ['WebP', webp, 'image/webp'],
+for (const [name, source, mime, role] of [
+  ['PNG', png, 'image/png', 'standards'],
+  ['JPEG', jpeg, 'image/jpeg', 'spec'],
+  ['GIF', gif, 'image/gif', 'standards'],
+  ['WebP', webp, 'image/webp', 'spec'],
 ] as const) {
   for (const contaminated of [false, true])
     test(
-      `${name} real native vision session ${contaminated ? 'aborts on literal metadata secret' : 'persists image and reopens it'}`,
+      `${name} real native vision session of a ${role} reviewer ${contaminated ? 'aborts on literal metadata secret' : 'persists image and reopens it'}`,
       { timeout: remainingMs() },
       async t => {
         const secret = 'segredo-🔒-ação';
         const image = withMetadata(source, Buffer.from(contaminated ? 'prefix-' + secret + '-suffix' : 'clean-local-metadata-'.repeat(2600)));
         const cut = contaminated ? image.indexOf(Buffer.from(secret)) + 10 : 24576;
+        const reader: ToolContext = { ...context, role };
         let executions = 0;
         const f = await nativeOwner(
-          context,
+          reader,
           {
-            exec(argv) {
+            exec(argv, options) {
               executions++;
+              assert.deepEqual(argv.slice(0, 4), ['/usr/bin/python3', '-I', '-S', '-c']);
+              assert.equal(argv.length, 8);
               assert.equal(argv[5], '/workspace/renamed.txt');
+              assert.equal(options.windowBytes, 65536);
               return {
                 async *output() {
                   yield { stream: 'stdout' as const, data: image.subarray(0, cut) };
@@ -279,15 +283,18 @@ for (const [name, source, mime] of [
           { imageSourceMaxBytes: image.length },
         );
         t.after(() => f.close());
-        f.records.registerSecret(secret);
+        for (const value of [secret, 'synthetic-key']) f.records.registerSecret(value);
         const directory = join(f.root, 'profile');
         await mkdir(directory, { mode: 0o700 });
         await mkdir(join(directory, 'sessions'), { mode: 0o700 });
         let requests = 0;
         t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
           assert.equal(input instanceof Request ? input.url : String(input), 'https://offline.invalid/chat/completions');
+          const headers = input instanceof Request ? input.headers : new Headers(init?.headers);
+          assert.equal(headers.get('authorization'), 'Bearer synthetic-key');
           const body = input instanceof Request ? await input.text() : String(init?.body);
           assert.doesNotMatch(body, /synthetic-secret|synthetic-key|segredo|ação/);
+          assert.doesNotMatch(body, /"name":"(?:bash|write|edit)"/, 'a reviewer is offered no mutating tool');
           requests++;
           assert.ok(requests <= (contaminated ? 1 : 2), 'no next model turn after failed protection');
           if (requests === 2) {
@@ -344,14 +351,14 @@ for (const [name, source, mime] of [
           },
         };
         const { directory: _directory, ...launchProfile } = profile;
-        const launch = { context, profile: launchProfile, prompt: 'Read renamed.txt.', knownSecrets: [secret] };
+        const launch = { context: reader, profile: launchProfile, prompt: 'Read renamed.txt.', knownSecrets: [secret] };
         for (const invalid of [0, -1, 1.5, Infinity, NaN, Number.MAX_SAFE_INTEGER + 1]) {
           assert.equal(workerLaunchSchema.safeParse({ ...launch, imageSourceMaxBytes: invalid }).success, false);
         }
         assert.equal(workerLaunchSchema.parse({ ...launch, imageSourceMaxBytes: image.length }).imageSourceMaxBytes, image.length);
         assert.equal(workerLaunchSchema.parse(launch).imageSourceMaxBytes, undefined);
         const worker = createWorkerSession({ profile, records: f.records, sandbox: createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }) });
-        const result = await worker.activate({ context, prompt: launch.prompt, signal: f.authority.signal });
+        const result = await worker.activate({ context: reader, prompt: launch.prompt, signal: f.authority.signal });
         assert.equal(result.status, contaminated ? 'interrupted' : 'completed');
         assert.equal(requests, contaminated ? 1 : 2);
         assert.equal(executions, 1);
@@ -362,12 +369,13 @@ for (const [name, source, mime] of [
         const images = reopened
           .buildSessionContext()
           .messages.flatMap(message => (message.role === 'toolResult' ? message.content.filter(block => block.type === 'image') : []));
+        for (const file of await controlledFiles(f.root)) {
+          assert.equal(file.data.includes(Buffer.from(secret)), false);
+          assert.equal(file.data.includes(Buffer.from('synthetic-key')), false);
+          if (contaminated) assert.equal(file.data.includes(Buffer.from(image.toString('base64'))), false, 'no encoded contaminated source either');
+        }
         if (contaminated) {
           assert.equal(images.length, 0);
-          for (const file of await controlledFiles(f.root)) {
-            assert.equal(file.data.includes(Buffer.from(secret)), false);
-            assert.equal(file.data.includes(Buffer.from(image.toString('base64'))), false, 'no encoded contaminated source either');
-          }
         } else {
           assert.equal(images.length, 1);
           assert.equal(images[0]!.mimeType, mime);

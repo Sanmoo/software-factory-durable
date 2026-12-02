@@ -6,7 +6,7 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, unlink, writeFile } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { SessionManager } from '#factory-pi';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { sdkProfile } from '../../src/workers/sdk-profile.js';
@@ -16,6 +16,11 @@ import { copyPreservedSession, launchToolNames, observePreservedSession, readSes
 import { skillPackContinues } from '../../src/workers/skill-pack.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 import { remainingMs } from '../runner/budget.js';
+import { createRecords } from '../../src/records/index.js';
+import { createSandbox } from '../../src/sandbox/index.js';
+import { createWorkerSession } from '../../src/workers/worker-session.js';
+import { containsSecret } from '../../src/workers/secret-scan.js';
+import { offlineProvider } from './offline-session.fixture.js';
 
 // I-local: new Node24 worker entrypoint + REAL Pi SDK SessionManager/AgentSession + real Records/Protocol owner transport + real Host
 // confined session reads/copies and the real Workers facade `observe`. Substituted: the provider HTTP boundary (offline fixtures), the
@@ -119,6 +124,29 @@ async function runWorker(
     error: messages.find(message => message.kind === 'worker-error') ?? null,
   };
 }
+/** The first activation by import: the Builder asks, Control records the answer, and its session is preserved. */
+async function askBuilder(t: TestContext, paths: { directory: string; profile: string }, context: ToolContext) {
+  const f = await nativeOwner(context, {
+    exec() {
+      return { async *output() {}, result: Promise.resolve({ exitCode: 0 }) };
+    },
+  });
+  t.after(() => f.close());
+  offlineProvider(t, () => ({
+    toolCalls: [{ id: 'ask-1', name: 'ask_user', arguments: { question: 'Which file name should the smoke doc use?', context: 'The Ticket names no file.' } }],
+  }));
+  const recordsRoot = join(paths.directory, 'records');
+  const records = await createRecords({ root: recordsRoot });
+  for (const secret of ['synthetic-secret', 'synthetic-key']) records.registerSecret(secret);
+  const session = createWorkerSession({
+    profile: { id: sdkProfile.id, directory: paths.profile, systemPrompt: 'Builder continuation fixture.', ...provider },
+    records,
+    sandbox: createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }),
+    questions: { send: async () => ({ status: 'recorded' }), containsSecret: text => containsSecret(text, ['synthetic-secret', 'synthetic-key']) },
+  });
+  const result = await session.activate({ context, prompt: 'Implement the Ticket.', signal: f.authority.signal, skillPack: 'factory-skills-v4' });
+  return { recordsRoot, result };
+}
 const context = (n: number): ToolContext => ({
   workId: 'continue-work',
   executionId: `exec-${n}`,
@@ -135,9 +163,9 @@ test(
   async t => {
     const { root, worker } = await installation(t);
     const first = await worker('bootA', 'aaaa');
-    const asked = await runWorker(t, first, context(1), 'ask-provider-preload.js', 'Implement the Ticket.');
-    assert.equal(asked.result!.status, 'question');
-    assert.deepEqual(asked.result!.sessionTools, ['ask_user', 'bash', 'read', 'write'], 'the worker reports its exact tool set');
+    const asked = await askBuilder(t, first, context(1));
+    assert.equal(asked.result.status, 'question');
+    assert.deepEqual(asked.result.sessionTools, ['ask_user', 'bash', 'read', 'write'], 'the worker reports its exact tool set');
     // Owner observation of the preserved session (Host path, not guest; identity/hash from the file itself).
     const launch = {
       context: { role: 'builder' },
@@ -145,7 +173,7 @@ test(
       skillPack: 'factory-skills-v4',
     };
     const planned = { skillPack: 'factory-skills-v4' as const, handoff: false };
-    const ref = (await observePreservedSession(root, first.sessions, asked.result!.sessionFile, asked.result!.sessionTools, launch))!;
+    const ref = (await observePreservedSession(root, first.sessions, asked.result.sessionFile, asked.result.sessionTools, launch))!;
     assert.ok(ref, 'observed');
     assert.match(ref.ref, /^r\/bootA\/w-aaaa\/profile\/sessions\/[^/]+\.jsonl$/);
     const original = await readFile(join(root, ref.ref));
@@ -202,12 +230,12 @@ test(
     // finding 5: the Host derives the tool set from the LAUNCH policy, not from the worker's claim; a contradicting claim withholds the session.
     assert.deepEqual(ref.profile.tools, launchToolNames({ context: { role: 'builder' }, skillPack: 'factory-skills-v4', handoff: false }));
     assert.equal(
-      await observePreservedSession(root, first.sessions, asked.result!.sessionFile, ['bash', 'write'], launch),
+      await observePreservedSession(root, first.sessions, asked.result.sessionFile, ['bash', 'write'], launch),
       undefined,
       'a claim contradicting the launch policy is not adopted',
     );
     assert.equal(
-      await observePreservedSession(root, first.sessions, asked.result!.sessionFile, asked.result!.sessionTools, { ...launch, editSourceMaxBytes: 8192 }),
+      await observePreservedSession(root, first.sessions, asked.result.sessionFile, asked.result.sessionTools, { ...launch, editSourceMaxBytes: 8192 }),
       undefined,
       'the policy, not the claim, decides the expected tool set',
     );
@@ -238,7 +266,7 @@ test(
     // The start receipt records the session format and the continuation identity (spec §6.1: "formato de sessão por Execução").
     const receipt = JSON.parse(await readFile(join(continued.recordsRoot, 'continue-work', 'evidence', continued.result!.receipt!.id, 'output'), 'utf8')).event;
     assert.deepEqual(receipt.session, { format: 'pi-session-jsonl-v3', mode: 'continue', sessionId: ref.sessionId, sha256: ref.sha256 });
-    const fresh = JSON.parse(await readFile(join(asked.recordsRoot, 'continue-work', 'evidence', asked.result!.receipt!.id, 'output'), 'utf8')).event;
+    const fresh = JSON.parse(await readFile(join(asked.recordsRoot, 'continue-work', 'evidence', asked.result.receipt!.id, 'output'), 'utf8')).event;
     assert.deepEqual(fresh.session, { format: 'pi-session-jsonl-v3', mode: 'new' });
   },
 );
@@ -249,13 +277,13 @@ test(
   async t => {
     const { root, worker } = await installation(t);
     const first = await worker('bootA', 'aaaa');
-    const asked = await runWorker(t, first, context(1), 'ask-provider-preload.js', 'Implement the Ticket.');
+    const asked = await askBuilder(t, first, context(1));
     const launch = {
       context: { role: 'builder' },
       profile: { id: sdkProfile.id, providerId: 'offline-fixture', modelId: 'reader' },
       skillPack: 'factory-skills-v4',
     };
-    const ref = (await observePreservedSession(root, first.sessions, asked.result!.sessionFile, asked.result!.sessionTools, launch))!;
+    const ref = (await observePreservedSession(root, first.sessions, asked.result.sessionFile, asked.result.sessionTools, launch))!;
     const workers = createWorkers({ root, knownSecrets: [], profile: { id: sdkProfile.id, systemPrompt: 's', ...provider } });
     const observe = (session: typeof ref) =>
       workers
@@ -263,11 +291,11 @@ test(
         .then(result => result.session);
     // A reviewer never reports a session; a file outside the worker's own sessions directory is never one.
     assert.equal(
-      await observePreservedSession(root, first.sessions, asked.result!.sessionFile, asked.result!.sessionTools, { ...launch, context: { role: 'spec' } }),
+      await observePreservedSession(root, first.sessions, asked.result.sessionFile, asked.result.sessionTools, { ...launch, context: { role: 'spec' } }),
       undefined,
     );
     assert.equal(
-      await observePreservedSession(root, first.sessions, join(first.directory, 'records', 'x.jsonl'), asked.result!.sessionTools, launch),
+      await observePreservedSession(root, first.sessions, join(first.directory, 'records', 'x.jsonl'), asked.result.sessionTools, launch),
       undefined,
     );
     assert.deepEqual((await observe({ ...ref, ref: '../etc/passwd' })).state, 'unavailable');
@@ -287,10 +315,30 @@ test(
     const second = await worker('bootB', 'bbbb');
     const copied = await copyPreservedSession(root, second.sessions, ref);
     await writeFile(copied.file, Buffer.concat([await readFile(copied.file), Buffer.from('{"type":"message"}\n')]));
-    const refused = await runWorker(t, second, context(2), 'continue-provider-preload.js', 'continue\nx', { continuedSession: copied });
-    assert.equal(refused.result, null);
-    assert.ok(refused.error, 'worker error, no result');
-    assert.equal(refused.messages.filter(message => message.kind === 'provider-request').length, 0);
+    const refusing = await nativeOwner(context(2), {
+      exec() {
+        assert.fail('a tampered session reached the guest');
+      },
+    });
+    t.after(() => refusing.close());
+    const tampered = offlineProvider(t, () => assert.fail('a tampered session reached the provider'));
+    const records = await createRecords({ root: join(second.directory, 'records') });
+    const continuing = createWorkerSession({
+      profile: { id: sdkProfile.id, directory: second.profile, systemPrompt: 'Builder continuation fixture.', ...provider },
+      records,
+      sandbox: createSandbox({ root: refusing.root, toolEndpoint: refusing.owner.endpoint }),
+    });
+    await assert.rejects(
+      continuing.activate({
+        context: context(2),
+        prompt: 'continue\nx',
+        signal: refusing.authority.signal,
+        skillPack: 'factory-skills-v4',
+        continuedSession: copied,
+      }),
+      /WORKER_SESSION_INVALID/,
+    );
+    assert.equal(tampered.requests(), 0);
     // Altered and lost originals.
     const path = join(root, ref.ref);
     await writeFile(path, Buffer.concat([await readFile(path), Buffer.from('{"type":"message"}\n')]));
