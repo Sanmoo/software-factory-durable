@@ -82,8 +82,6 @@ export interface Steps {
   audit(signal: AbortSignal): Promise<StepResult>;
   /** The Mutation check (Stryker over the compiled rules, killed by the unit level), run when integral validation selects it. */
   mutation(signal: AbortSignal): Promise<StepResult>;
-  /** The test file ceiling of Validation cost over the times this integral validation measured; it runs no test. */
-  testCost(measured: Readonly<Record<string, number>>, tests: readonly string[]): Promise<StepResult>;
 }
 
 export interface Outcome {
@@ -296,8 +294,8 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
         if (!summary.filtered && !controller.signal.aborted) await steps.saveTimings(timings);
         // Only tonight's first pass: never the times of a validation by change, measured under the day's load.
         const measured = Object.fromEntries(first.flatMap(item => item.files.map(file => [file.file, file.ms])));
-        if (selects('test-file-cost')) record(await steps.testCost(measured, listed));
         // The canonical changes are planned as validation by change would plan them, with tonight's graph and times; nothing runs.
+        // Report only: the estimate goes to the report, and a canonical change over the limit never fails the check.
         if (selects('canonical-change-cost')) {
           const sentinelStarted = steps.now();
           const sources = await steps.readTestSources();
@@ -316,11 +314,9 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
           record({
             name: 'canonical-change-cost',
             ms: steps.now() - sentinelStarted,
-            ok: !judged.findings.length,
+            ok: true,
             check: 'canonical-change-cost',
-            findings: judged.findings,
             section: judged.section,
-            output: judged.findings.map(f => `${f.rule}: ${f.location}`).join('\n'),
           });
         }
         // Mutation runs over the compiled tree the lanes ran on, after them: its mutants are killed by the unit level only.

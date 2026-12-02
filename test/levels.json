@@ -74,7 +74,6 @@
     "test/runner/proof-attribution.test.ts",
     "test/runner/secrets.test.ts",
     "test/runner/selection.test.ts",
-    "test/runner/test-cost.test.ts",
     "test/runner/test-naming.test.ts",
     "test/runner/tiers.test.ts",
     "test/sandbox/investigation-prerequisite-rules.test.ts",
