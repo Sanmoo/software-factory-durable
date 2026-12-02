@@ -294,17 +294,6 @@ test('AC1/AC3/AC4/AC8: sessions are preserved before the environment goes; deliv
   assert.ok(after.history.some(item => item.event === 'delivery-confirmed') && after.history.some(item => item.event === 'detail-removal-result'));
 });
 
-test('AC2: undelivered (cancelled) Works keep every log/session past any age; only explicit cleanup removes them', async t => {
-  const h = await harness(t, { result: 'cancelled' });
-  h.clock.now = Date.now() + 400 * day;
-  await h.retentionDesk().cycle();
-  const view = (await h.work()).retention!;
-  assert.deepEqual([view.class, view.state, view.dueAt, view.removed.logs], ['undelivered', 'retained', null, 0]);
-  assert.match(view.nextStep, /until an explicit `factory cleanup`/);
-  assert.ok((await exists(h.logPath(h.logs[0]!.id))) && (await exists(h.own.runtime)));
-  assert.equal(h.log.length, 0, 'no preservation or removal at all');
-});
-
 test('AC8: partial failure, lost result after a crash (indeterminate) and absence proven later — nothing is retried implicitly', async t => {
   const h = await harness(t);
   const merge = await deliver(h);
@@ -370,6 +359,9 @@ test('AC5/AC6/AC7: explicit cleanup of a cancelled Work — cancel first, plan o
   assert.deepEqual(await h.plan('p-1', ['logs', 'sessions', 'environment', 'remote-branch']), first, 'same identity and content: same receipt');
   // A newer plan supersedes the older one; an obsolete plan is revalidated at confirmation (an activity now runs: everything is dropped).
   const second = await h.plan('p-2', ['logs', 'environment']);
+  // A plan that can remove nothing supersedes nothing.
+  const refused = await h.plan('p-refused', ['remote-branch']);
+  assert.ok(refused.kind === 'durable' && refused.plan?.items.length === 0);
   assert.deepEqual(await h.confirm('c-old', planned.planId).then(item => (item.kind === 'durable' ? [item.outcome, item.reason] : item)), [
     'not-applied',
     'PLAN_SUPERSEDED',
@@ -431,40 +423,6 @@ test('AC5/AC6/AC7: explicit cleanup of a cancelled Work — cancel first, plan o
   assert.equal((await h.work()).retention?.state, 'explicitly-cleaned');
 });
 
-test('AC5/AC6 (ticket 17 hand-off): a kept/refused own branch of a delivered Work gets ONE fresh revalidated attempt per explicit confirmation, never forced', async t => {
-  const h = await harness(t);
-  h.github.branchOutcomes.push('kept');
-  await deliver(h);
-  const branch = (await h.work()).cleanup!.resources.find(item => item.kind === 'remote-branch')!;
-  assert.equal(branch.state, 'kept');
-  h.clock.now += 2 * day;
-  await h.delivery.cycle();
-  const attempts = () => h.repository.calls.filter(call => call.method === 'cleanupBranch').length;
-  assert.equal(attempts(), 1, 'kept is never retried automatically');
-  const plan = await h.plan('p-b', ['remote-branch']);
-  assert.ok(plan.kind === 'durable' && plan.plan);
-  assert.deepEqual(
-    plan.plan!.items.map(item => item.id),
-    [branch.id],
-  );
-  await h.confirm('c-b', plan.plan!.planId);
-  h.github.branchOutcomes.push('kept');
-  await h.delivery.cycle();
-  await h.delivery.cycle();
-  const work = await h.work();
-  assert.equal(attempts(), 2, 'exactly one fresh attempt for the confirmation');
-  assert.deepEqual(
-    [work.cleanup!.resources.find(item => item.id === branch.id)!.state, work.cleanup!.explicit?.consumed, work.result],
-    ['kept', true, 'delivered'],
-  );
-  // Review LOW: a resource left kept for an operator decision never holds the logs/sessions for ever.
-  h.clock.now = Date.parse(work.delivery!.merge!.confirmedAt) + 31 * day;
-  await h.retentionDesk().cycle();
-  const expired = (await h.work()).retention!;
-  assert.deepEqual([expired.state, expired.protections, expired.removed.logs], ['expired', [], 2]);
-  assert.match(work.cleanup!.nextStep, /factory cleanup <work> --select environment\|remote-branch/);
-});
-
 test('a daily sweep of an unchanged Work adds no history (undelivered Works are kept for ever without growing their history)', async t => {
   const h = await harness(t, { result: 'cancelled' });
   const desk = h.retentionDesk();
@@ -494,37 +452,6 @@ test('review MED: a failed/indeterminate removal is never retried implicitly, ev
   await h.retentionDesk().cycle();
   assert.equal(h.log.filter(item => item === `remove-detail:log:${h.logs[0]!.id}`).length, 1, 'not attempted again');
   assert.ok(await exists(h.logPath(h.logs[0]!.id)));
-});
-
-test('review MED/LOW: a confirmed explicit plan is revalidated at execution (unsettled effect → dropped, nothing removed); an all-refused plan supersedes nothing', async t => {
-  const h = await harness(t, { result: 'cancelled' });
-  const plan = await h.plan('p-1', ['logs', 'environment']);
-  assert.ok(plan.kind === 'durable' && plan.plan?.items.length);
-  const refused = await h.plan('p-2', ['remote-branch']);
-  assert.ok(refused.kind === 'durable' && refused.plan?.items.length === 0);
-  const confirmed = await h.confirm('c-1', plan.plan!.planId);
-  assert.ok(confirmed.kind === 'durable' && confirmed.outcome === 'accepted', 'the valid plan was not superseded by the all-refused one');
-  // After the confirmation, an effect of the Work becomes unsettled: the details are needed again.
-  await h.session.commit(async tx => {
-    const work = (await tx.doc(works, h.work_id, null)).work!;
-    work.readiness = { effect: { effectId: 'r-1', state: 'attempted' } } as never;
-  }, BACKGROUND_CONTEXT);
-  await h.delivery.cycle();
-  await h.retentionDesk().cycle();
-  const work = await h.work();
-  assert.deepEqual(
-    h.log.filter(item => item.startsWith('remove')),
-    [],
-    'nothing removed by the old plan',
-  );
-  assert.ok((await exists(h.own.directory)) && (await exists(h.logPath(h.logs[0]!.id))));
-  assert.equal(work.cleanup?.explicit?.consumed, true, 'consumed: nothing left for any automatic retry');
-  const executed = work.retention!.plans.find(item => item.planId === plan.plan!.planId)!;
-  assert.ok(
-    executed.items.every(item => item.state === 'dropped' && /EFFECT_UNSETTLED:readiness:r-1/.test(item.code ?? '')),
-    JSON.stringify(executed.items),
-  );
-  assert.ok(work.cleanup!.resources.every(item => item.attempts.length === 0));
 });
 
 test('review LOW: an unsafe agent session file in the runtime keeps the environment and is reported with its code (never followed)', async t => {

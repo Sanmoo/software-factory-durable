@@ -52,7 +52,12 @@ const call = (client: ReturnType<typeof sourceClient>, name: string, signal: Abo
 test('an unavailable, a slow and a giant source answer that call with an error or a cut; the source is used again after them, with one request per call', async t => {
   const source = await mcpSource(t);
   const stop = new AbortController();
-  const client = sourceClient({ server: 'fonte', url: source.url, tokenFile: null, tools: 'all' }, null, { requestTimeoutMs: 300, startupTimeoutMs: 5000 }, stop.signal);
+  const client = sourceClient(
+    { server: 'fonte', url: source.url, tokenFile: null, tools: 'all' },
+    null,
+    { requestTimeoutMs: 300, startupTimeoutMs: 5000 },
+    stop.signal,
+  );
   t.after(() => client.close());
   assert.ok(await client.catalogue(), 'connected while the source answers');
   source.mode('unavailable');
@@ -80,7 +85,11 @@ test('a source down when the session opens keeps the named tools of its profile;
   source.mode('unavailable');
   const stop = new AbortController();
   const mcp = await openTriagerMcp(
-    { requestTimeoutMs: 300, startupTimeoutMs: 300, sources: [{ server: 'fonte', url: source.url, tokenFile: null, tools: ['buscar_erros', 'consultar_trace'] }] },
+    {
+      requestTimeoutMs: 300,
+      startupTimeoutMs: 300,
+      sources: [{ server: 'fonte', url: source.url, tokenFile: null, tools: ['buscar_erros', 'consultar_trace'] }],
+    },
     stop.signal,
   );
   t.after(() => mcp.close());
@@ -90,7 +99,11 @@ test('a source down when the session opens keeps the named tools of its profile;
   );
   const [tool] = mcp.tools;
   const run = () =>
-    (tool!.execute as unknown as (id: string, args: unknown, signal: AbortSignal) => Promise<{ content: { text: string }[] }>)('c', { consulta: 'a' }, stop.signal).then(
+    (tool!.execute as unknown as (id: string, args: unknown, signal: AbortSignal) => Promise<{ content: { text: string }[] }>)(
+      'c',
+      { consulta: 'a' },
+      stop.signal,
+    ).then(
       result => result.content[0]!.text,
       (error: Error) => error.message,
     );
@@ -103,7 +116,11 @@ test('the session declares the selected tools the server offers, and none it doe
   const source = await mcpSource(t);
   const stop = new AbortController();
   const mcp = await openTriagerMcp(
-    { requestTimeoutMs: 5000, startupTimeoutMs: 5000, sources: [{ server: 'fonte', url: source.url, tokenFile: null, tools: ['consultar_trace', 'ausente_do_servidor'] }] },
+    {
+      requestTimeoutMs: 5000,
+      startupTimeoutMs: 5000,
+      sources: [{ server: 'fonte', url: source.url, tokenFile: null, tools: ['consultar_trace', 'ausente_do_servidor'] }],
+    },
     stop.signal,
   );
   t.after(() => mcp.close());

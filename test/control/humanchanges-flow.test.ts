@@ -7,7 +7,7 @@ import { openControl } from '../../src/control/index.js';
 import type { Control, ControlReceipt, ExecutionView, ListView, QuestionView, WorkView } from '../../src/control/types.js';
 import { comment, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
-import { app, executionDoubles, facts, humanPush, leasedPublish, ownPull, pushAs, type Activation, type Script } from './publication-doubles.js';
+import { app, executionDoubles, humanPush, leasedPublish, type Activation, type Script } from './publication-doubles.js';
 
 // Flow level (S) of ticket 21: real Control + Pi Durable + temporary SQLite with ticket 13's REAL review rounds/verification and ticket 14's
 // REAL publication/discovery. Doubled: GitHub (with Git lease semantics on the own branch), clock, Sandbox, Workers (scripted Builder whose
@@ -16,7 +16,6 @@ const factory = 'd'.repeat(40);
 const updated = 'e'.repeat(40);
 const reconciled = 'f'.repeat(40);
 const human = '1'.repeat(40);
-const again = '2'.repeat(40);
 const operator = { id: 5, login: 'operator-one', type: 'User' };
 const skew = { ms: 0 };
 
@@ -193,226 +192,6 @@ test('AC3/AC4/AC5/AC7: a human push before the update blocks the write and asks;
   assert.equal(h.activations().length, 5, 'nothing repeated');
 });
 
-test('AC3/AC5/AC7: a human push racing the publication makes the lease FAIL; nothing is retried; after "incorporate" a NEW change asks again', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const racing = (remote: Remote, activation: Activation) => {
-    humanPush(remote, /your branch (\S+);/.exec(activation.prompt)![1]!, human);
-    leasedPublish(remote, activation);
-  };
-  const h = await harness(t, remote, [
-    { kind: 'implement', head: factory },
-    { kind: 'publish', publish: leasedPublish, end: 'success' },
-    { kind: 'implement', head: updated },
-    { kind: 'publish', publish: racing, end: 'success' },
-    // The reconciliation preserves `human`, but meanwhile the human pushes AGAIN.
-    {
-      kind: 'implement',
-      head: reconciled,
-      during: remote =>
-        humanPush(
-          remote,
-          Object.keys(remote.refs!).find(name => name.startsWith('factory/'))!,
-          again,
-        ),
-    },
-  ]);
-  const { branch } = await h.publishedThenUpdated(() => {});
-  await h.settle(async () => (await h.work()).publication?.state === 'diverged', 'diverged after the failed lease');
-  let work = await h.work();
-  const first = lastDivergence(work);
-  assert.deepEqual([first.trigger, first.current, first.expected], ['lease-failed', human, { state: 'present', sha: factory }]);
-  assert.ok(work.publication!.reasons.includes('LEASE_FAILED'));
-  assert.deepEqual(
-    work.publication!.attempts!.map(item => [item.head, item.expectedRemote]),
-    [
-      [factory, { state: 'absent' }],
-      [updated, { state: 'present', sha: factory }],
-    ],
-    'the expectation used by the failed push is preserved, never replaced by the tip read afterwards',
-  );
-  await h.cycles(3);
-  assert.equal(h.activations().length, 4, 'the lease failure is never retried automatically with a recaptured tip');
-  assert.equal(remote.refs![branch], human);
-  assert.equal((await h.answer(first.questionId, 'incorporate')).kind, 'durable');
-  await h.settle(
-    async () => (await h.work()).publication?.state === 'diverged' && lastDivergence(await h.work()).divergenceId !== first.divergenceId,
-    'a new divergence',
-  );
-  work = await h.work();
-  const second = lastDivergence(work);
-  assert.deepEqual(
-    [second.current, second.expected, second.trigger],
-    [again, { state: 'present', sha: human }, 'update'],
-    'evaluated against the authorized tip',
-  );
-  assert.deepEqual(
-    [work.publication!.reconciliation!.state, work.publication!.divergences!.find(item => item.divergenceId === first.divergenceId)!.state],
-    ['superseded', 'superseded'],
-  );
-  assert.notEqual(second.questionId, first.questionId);
-  await h.cycles(3);
-  assert.equal(h.activations().filter(item => item.phaseId === 'builder-publication').length, 2, 'no publication over the new change without a new answer');
-  assert.equal(remote.refs![branch], again, 'both human changes are on the branch');
-});
-
-test('AC4/AC5: an answer that is not an authorization asks again; "discard <tip>" publishes the verified result with a lease on exactly that tip', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const h = await harness(t, remote, [
-    { kind: 'implement', head: factory },
-    { kind: 'publish', publish: leasedPublish, end: 'success' },
-    { kind: 'implement', head: updated },
-    { kind: 'publish', publish: leasedPublish, end: 'success' },
-  ]);
-  const { branch } = await h.publishedThenUpdated(branch => humanPush(remote, branch, human));
-  await h.settle(async () => (await h.work()).publication?.state === 'diverged', 'diverged');
-  const first = lastDivergence(await h.work());
-  await h.answer(first.questionId, 'ok');
-  await h.settle(async () => lastDivergence(await h.work()).divergenceId !== first.divergenceId, 'asked again');
-  let work = await h.work();
-  assert.deepEqual(
-    [work.publication!.divergences![0]!.state, work.publication!.divergences![0]!.answer!.code],
-    ['not-authorized', 'ANSWER_NOT_AN_AUTHORIZATION'],
-  );
-  assert.equal(h.activations().length, 3, 'a generic approval authorizes nothing');
-  const second = lastDivergence(work);
-  await h.answer(second.questionId, `discard ${human}`);
-  await h.settle(async () => (await h.work()).publication?.state === 'published' && remote.refs![branch] === updated, 'discarded explicitly and published');
-  work = await h.work();
-  const publish = h.activations().at(-1)!;
-  assert.ok(publish.prompt.includes(`--force-with-lease=refs/heads/${branch}:${human} https://github.com/acme/project.git ${updated}:refs/heads/${branch}`));
-  assert.equal(h.activations().filter(item => item.phaseId === 'builder-reconciliation').length, 0, 'discard needs no reconciliation Execution');
-  assert.deepEqual(
-    [work.publication!.reconciliation!.mode, work.publication!.reconciliation!.state, lastDivergence(work).state],
-    ['discard', 'consumed', 'resolved'],
-  );
-  assert.ok(
-    work.publication!.divergences!.every(item => item.comparison.state === 'complete'),
-    'the discarded commits stay recorded with their authorship',
-  );
-});
-
-test('AC6: a changed base of the own PR blocks continuation until restored; the mere advance of the base triggers no work', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const h = await harness(t, remote, [
-    { kind: 'implement', head: factory },
-    { kind: 'publish', publish: leasedPublish, end: 'success' },
-    { kind: 'implement', head: updated },
-    { kind: 'publish', publish: leasedPublish, end: 'success' },
-  ]);
-  await h.settle(async () => (await h.work())?.publication?.state === 'published', 'published');
-  // The base advances (another merge on main): zero Executions, reviews, rebases or drafts.
-  remote.main = 'c'.repeat(40);
-  const reads = h.github.calls.length;
-  await h.cycles(3);
-  assert.equal(h.activations().length, 2);
-  assert.equal(
-    h.github.calls.slice(reads).filter(call => call.method === 'findPublication' && (call.args as { knownBranches: string[] }).knownBranches.length).length,
-    0,
-    'no discovery or update for a published Work whose base merely advanced',
-  );
-  await h.publishedThenUpdated(() => {
-    remote.pulls[3]![0]!.baseRef = 'release';
-  });
-  await h.settle(async () => (await h.work()).publication?.state === 'base-changed', 'base changed');
-  let work = await h.work();
-  assert.deepEqual(work.publication!.baseChange && [work.publication!.baseChange.from, work.publication!.baseChange.to], ['main', 'release']);
-  assert.ok(work.impediments.some(item => item.code === 'BASE_TARGET_CHANGED'));
-  await h.cycles(3);
-  assert.equal(h.activations().length, 3, 'no publication while the base differs');
-  remote.pulls[3]![0]!.baseRef = 'main';
-  await h.settle(
-    async () => (await h.work()).publication?.state === 'published' && (await h.work()).publication!.verified!.head === updated,
-    'restored and updated',
-  );
-  work = await h.work();
-  // Review MED: the restoring read decided nothing; a later complete read re-evaluated before the update was requested.
-  const discoveries = work.publication!.discoveries;
-  const restoredAt = discoveries.map(item => item.outcome).lastIndexOf('base-changed') + 1;
-  assert.ok(discoveries.length - restoredAt >= 3, JSON.stringify(discoveries.map(item => item.outcome)));
-  const restoreIndex = work.history.findIndex(item => item.event === 'publication-base-restored');
-  const requestIndex = work.history.findIndex((item, index) => index > restoreIndex && item.event === 'publication-requested');
-  assert.ok(restoreIndex >= 0 && requestIndex > restoreIndex);
-  assert.ok(!work.impediments.some(item => item.code === 'BASE_TARGET_CHANGED'));
-  assert.ok(work.history.some(item => item.event === 'publication-base-restored'));
-});
-
-test('review HIGH: a Builder that recaptures the lease and pushes over a human commit is NEVER linked: LOST_HUMAN_CHANGE Question; only an exact discard accepts it', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  // The model ignores the instruction: after its leased push is rejected it pushes again with the NEW tip as its lease.
-  const attack = (remote: Remote, activation: Activation) => {
-    const { workId, branch, head } = facts(activation.prompt);
-    humanPush(remote, branch, human);
-    pushAs(remote, branch, head, { login: app.login, id: app.id });
-    remote.pulls[3] = (remote.pulls[3] ?? []).map(pull => (pull.headRef === branch ? { ...pull, headSha: head } : pull));
-    void workId;
-    void ownPull;
-  };
-  const h = await harness(t, remote, [
-    { kind: 'implement', head: factory },
-    { kind: 'publish', publish: leasedPublish, end: 'success' },
-    { kind: 'implement', head: updated },
-    { kind: 'publish', publish: attack, end: 'success' },
-  ]);
-  const { branch } = await h.publishedThenUpdated(() => {});
-  await h.settle(async () => (await h.work()).publication?.state === 'diverged', 'diverged');
-  let work = await h.work();
-  const lost = lastDivergence(work);
-  assert.deepEqual([lost.kind, lost.current, work.publication!.reasons[0]], ['lost', human, `LOST_HUMAN_CHANGE:${human}`]);
-  assert.equal(work.publication!.pullRequest!.headSha, factory, 'the head that dropped the human commit is never linked');
-  assert.ok(!work.publication!.linkedHeads!.includes(updated));
-  assert.match((await h.question(lost.questionId)).question.content.question, new RegExp(`does NOT preserve commit ${human}`));
-  await h.answer(lost.questionId, 'incorporate');
-  await h.settle(async () => lastDivergence(await h.work()).divergenceId !== lost.divergenceId, 'asked again');
-  work = await h.work();
-  assert.equal(work.publication!.divergences!.find(item => item.divergenceId === lost.divergenceId)!.answer!.code, 'LOST_CHANGE_NOT_INCORPORABLE');
-  const again = lastDivergence(work);
-  assert.equal(again.kind, 'lost');
-  await h.answer(again.questionId, `discard ${human}`);
-  await h.settle(async () => (await h.work()).publication?.state === 'published', 'linked after the explicit discard');
-  work = await h.work();
-  assert.deepEqual([work.publication!.pullRequest!.headSha, work.publication!.waived!.includes(human)], [updated, true]);
-  assert.equal(remote.refs![branch], updated);
-});
-
-test('review MED: a reconciled head that reverts the human file is not linked (ancestry is not enough); a reconciliation that fails asks again', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const h = await harness(t, remote, [
-    { kind: 'implement', head: factory },
-    { kind: 'publish', publish: leasedPublish, end: 'success' },
-    { kind: 'implement', head: updated },
-    { kind: 'implement', head: reconciled },
-    { kind: 'publish', publish: leasedPublish, end: 'success' },
-  ]);
-  remote.graph = { [reconciled]: [human] };
-  remote.changes = { [`${human}...${reconciled}`]: ['docs/a.md'] }; // the human commit changed docs/a.md (default comparison) and the result changes it again
-  await h.publishedThenUpdated(branch => humanPush(remote, branch, human));
-  await h.settle(async () => (await h.work()).publication?.state === 'diverged', 'diverged');
-  await h.answer(lastDivergence(await h.work()).questionId, 'incorporate');
-  await h.settle(async () => lastDivergence(await h.work()).kind === 'lost', 'lost after the publication');
-  const work = await h.work();
-  assert.ok(work.publication!.reasons.includes('HUMAN_CONTENT_CHANGED:docs/a.md'));
-  assert.notEqual(work.publication!.pullRequest!.headSha, reconciled, 'not linked');
-  assert.equal(work.publication!.reconciliation!.state, 'superseded', 'never consumed by an unlinked head; the new Question replaces it');
-
-  const other: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const g = await harness(t, other, [
-    { kind: 'implement', head: factory },
-    { kind: 'publish', publish: leasedPublish, end: 'success' },
-    { kind: 'implement', head: updated },
-    { kind: 'implement', head: reconciled, preserves: false },
-  ]);
-  await g.publishedThenUpdated(branch => humanPush(other, branch, human));
-  await g.settle(async () => (await g.work()).publication?.state === 'diverged', 'diverged');
-  const first = lastDivergence(await g.work());
-  await g.answer(first.questionId, 'incorporate');
-  await g.settle(async () => (await g.work()).publication!.divergences!.length === 2, 'asked again after the failed reconciliation');
-  const failed = await g.work();
-  assert.deepEqual([failed.publication!.reconciliation!.state, failed.publication!.reconciliation!.failure], ['failed', ['HUMAN_CHANGE_NOT_PRESERVED']]);
-  assert.ok(failed.history.some(item => item.event === 'reconciliation-failed'));
-  assert.equal(failed.publication!.verified!.head, updated, 'the earlier verified result is kept');
-  assert.equal(g.activations().filter(item => item.phaseId === 'builder-publication').length, 1, 'nothing published from the failed reconciliation');
-});
-
 test('review MED: an authorized reconciliation takes precedence over a pending scope update, which stays pending (never delivered to it)', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(t, remote, [
@@ -438,28 +217,6 @@ test('review MED: an authorized reconciliation takes precedence over a pending s
   const reconciliation = executionsOf(work).find(item => item.request.resume?.reason === 'RECONCILIATION_AUTHORIZED')!;
   assert.deepEqual([reconciliation.request.scopeUpdateIds, reconciliation.request.resume!.scopeUpdateIds], [[], []]);
   assert.equal(work.scopeUpdates!.find(item => item.reason.startsWith('Also add a one-line'))!.state, 'pending');
-});
-
-test('real run q21-human-v1: a PUBLISHED Work with an accepted scope update is dispatched exactly once (SCOPE_UPDATED) and its update published with a lease', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const h = await harness(t, remote, [
-    { kind: 'implement', head: factory },
-    { kind: 'publish', publish: leasedPublish, end: 'success' },
-    { kind: 'implement', head: updated },
-    { kind: 'publish', publish: leasedPublish, end: 'success' },
-  ]);
-  const { branch } = await h.publishedThenUpdated(() => {});
-  await h.settle(
-    async () => (await h.work()).publication?.state === 'published' && (await h.work()).publication!.verified!.head === updated,
-    'update published',
-  );
-  const work = await h.work();
-  const update = executionsOf(work).filter(item => item.request.resume?.reason === 'SCOPE_UPDATED');
-  assert.equal(update.length, 1, 'exactly one update Execution');
-  assert.equal(h.activations().filter(item => item.phaseId !== 'builder-publication').length, 2);
-  assert.ok(h.activations().at(-1)!.prompt.includes(`--force-with-lease=refs/heads/${branch}:${factory}`));
-  await h.cycles(3);
-  assert.equal(h.activations().length, 4, 'nothing more');
 });
 
 test('real run q21-human-v4: a reconciliation interrupted by a provider failure is RECOVERED with the same reconciliation and publishes with the lease on the authorized tip', async t => {

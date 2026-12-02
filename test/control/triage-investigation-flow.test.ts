@@ -2,9 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { SourceTriage, TicketSource, TriageDetailView } from '../../src/control/types.js';
 import { applyLabel, comment, factoryAppId, remoteIssue, type RemoteIssue } from './doubles.js';
-import { untilHolds } from '../runner/budget.js';
 import { card, jiraSource, relabel } from './jira-doubles.js';
-import { call, firstPrompt, hang, repositoryCanary, toolNames, toolResults, trackerWrites, triageWorld } from './triage-investigation-fixture.js';
+import { call, firstPrompt, repositoryCanary, toolNames, toolResults, trackerWrites, triageWorld } from './triage-investigation-fixture.js';
 
 // A `queued` Triage request is investigated by a real Triager session in the Investigation Environment (in
 // process) and reaches `publishing` with its Verdict recorded. Nothing is written to a tracker here.
