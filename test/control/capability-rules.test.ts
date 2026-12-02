@@ -41,3 +41,13 @@ test('the impediment names the missing capability, what requires it and that the
   assert.match(impediment.nextStep, /images/);
   assert.match(impediment.nextStep, /no fallback to another sandbox/);
 });
+
+test('the impediment of several missing capabilities names each with what requires it, in this exact text', () => {
+  assert.equal(
+    capabilityImpediment(['docker', 'persistent-disk'], { repository: 'owner/project' }).nextStep,
+    "owner/project requires a sandbox capability this installation's sandbox does not declare: " +
+      'docker (its .factory/environment.yaml declares container images); persistent-disk (its .factory/environment.yaml needs a disk that survives the boot). ' +
+      "The Work does not start. Remove that requirement from the repository's declaration (it applies to Works admitted afterwards) or run the installation " +
+      'on a sandbox that declares the capability; there is no fallback to another sandbox.',
+  );
+});

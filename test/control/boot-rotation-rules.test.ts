@@ -6,6 +6,7 @@ import {
   noProgressCode,
   noProgressImpediment,
   rememberBoot,
+  swapContinuationPrompt,
   swapNoticePrompt,
   type BootLedgerEntry,
 } from '../../src/control/rules/boot-rotation.js';
@@ -135,4 +136,74 @@ test('a call the sandbox interrupted at half the margin is told to the session, 
   assert.match(prompt, /The call that was running was interrupted/);
   assert.ok(prompt.includes('about 280 seconds'));
   assert.match(prompt, /Do not open, close or edit pull requests/);
+});
+
+test('a boot recorded again replaces its entry in a ledger that is not full, and a first boot starts the ledger', () => {
+  assert.deepEqual(rememberBoot(null, boot(1, 'loss', tip(a), tip(a))), [boot(1, 'loss', tip(a), tip(a))]);
+  assert.deepEqual(rememberBoot([boot(1, 'loss', tip(a), tip(a)), boot(2, 'end', tip(a), tip(b))], boot(1, 'end', tip(a), tip(c))), [
+    boot(2, 'end', tip(a), tip(b)),
+    boot(1, 'end', tip(a), tip(c)),
+  ]);
+});
+
+test('boots whose origin could never be read are not boots without progress', () => {
+  const unknown = { state: 'unknown' as const, code: 'GITHUB_QUERY_FAILED' };
+  assert.deepEqual(bootLoopDecision([boot(1, 'loss', unknown, unknown), boot(2, 'loss', unknown, unknown)]), { outcome: 'proceed' });
+});
+
+test('the block says exactly what happened and how the Work tries again', () => {
+  const text = (tipSha: string | null, workId?: string) =>
+    noProgressImpediment({ boots: ['boot-1', 'boot-2'], tip: tipSha, branch: 'factory/3-note', ...(workId ? { workId } : {}) }, 't').nextStep;
+  const tail = (work: string) =>
+    'The usual cause is a single step longer than one boot. Inspect the Work (`factory show`, `factory logs`), change what makes the step indivisible or the boot duration of the ' +
+    `sandbox profile, then let the Work try again with \`factory resume ${work} --request-id <id>\` (it returns as one operational recovery and the sequence of ` +
+    'boots is counted from zero), or cancel it.';
+  const head =
+    'No progress between boots (sem progresso entre boots): the last two boots of this Work (boot-1, boot-2) each ended by a planned swap or a loss without any new commit published on factory/3-note';
+  assert.equal(text(null), `${head} (the branch does not exist on origin), so no third boot was started. ${tail('<work>')}`);
+  assert.equal(text(a, 'w-1'), `${head} (still at ${a}), so no third boot was started. ${tail('w-1')}`);
+});
+
+test('the swap notice is exactly this text', () => {
+  const lines = (interrupted: boolean) => [
+    'Factory notice (planned boot swap): this environment reached its rotation margin and will be REPLACED by a new one. You continue afterwards, in this same session, ' +
+      'in the new environment. This environment keeps NO disk: whatever is not on the Work branch factory/3-note on origin when it ends is lost.',
+    ...(interrupted
+      ? [
+          'The call that was running was interrupted by the Factory because it did not return in time: its effects may have happened in part. ' +
+            'Inspect the state before committing; do not repeat it here.',
+        ]
+      : []),
+    'You have about 12 seconds. Publish your work in progress NOW, in /workspace/checkout, and end your turn; the Factory checks by itself. ' +
+      'It accepts only: no uncommitted change, no untracked file that is not ignored, no stash, and HEAD equal to the tip of the Work branch on origin.',
+    '- Commit what belongs to the work as work in progress (a WIP commit is fine), delete or ignore what is disposable, and apply or drop every stash.',
+    '- Then publish with exactly this command, ALONE as its own bash call (any other push is refused): PUSH',
+    '- If origin moved (the push is rejected as non-fast-forward), fetch and integrate the remote tip first, then push again with the same command.',
+    '- If nothing is pending and HEAD is already the tip on origin, just end your turn.',
+    '- Do not open, close or edit pull requests here.',
+    'This procedure does not authorize committing secrets, credentials or data that must not be versioned. If the work cannot be published safely, do not commit it: ' +
+      'say what blocks it as your final message and end your turn.',
+    'Do not continue the implementation, do not start long commands, do not ask questions and do not hand off for review in this activation. ' +
+      'Ignored files, installed packages, caches and Docker data will not exist in the new environment.',
+  ];
+  for (const interrupted of [false, true])
+    assert.equal(
+      swapNoticePrompt({ branch: 'factory/3-note', push: 'PUSH', secondsLeft: 12.9, interrupted, pullRequest: true }),
+      lines(interrupted).join('\n'),
+    );
+});
+
+test('the continuation after a swap is exactly this text, and names an interrupted call', () => {
+  const base = [
+    'continue',
+    'Factory continuation of the SAME session after a planned boot swap: your work in progress was published and confirmed, the earlier environment ended and you are now in the ' +
+      'new one described by the notice above. Continue the work where you left it; rebuild what you need (dependencies, caches, containers).',
+  ];
+  assert.equal(swapContinuationPrompt({ interrupted: false }), base.join('\n'));
+  assert.equal(
+    swapContinuationPrompt({ interrupted: true }),
+    [...base, 'A call was interrupted before the swap: inspect the current state before repeating it, and prefer a form of it that fits in one boot.'].join(
+      '\n',
+    ),
+  );
 });
