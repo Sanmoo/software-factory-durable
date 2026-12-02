@@ -177,8 +177,11 @@ if preserved is not None and preserved["ancestor"]:
                    (e["path"] in since or e["staged"] or e["unstaged"] or e["untracked"])]
 # The branch's commits since the base, oldest first (the latest 20 when there are more), so a reviewer can judge the history without git.
 stage = "git-log"
-log = git("log", "-n", "21", "--reverse", "--format=%H%x00%an%x00%s%x00", base + "..HEAD").split(b"\0")
-commits = [{"sha": text(log[i]).strip(), "author": text(log[i + 1])[:200], "subject": text(log[i + 2])[:200]} for i in range(0, len(log) - 1, 3)]
+sha_author_subject = git("log", "-z", "-n", "21", "--reverse", "--format=%H%x00%an%x00%s", base + "..HEAD").split(b"\0")
+# 100 code points stay within the Host's 200 UTF-16 units even with astral characters.
+commits = [{"sha": text(sha_author_subject[i]), "author": text(sha_author_subject[i + 1])[:100], "subject": text(sha_author_subject[i + 2])[:100]}
+           for i in range(0, len(sha_author_subject) - 2, 3)]
+commit_count = int(git("rev-list", "--count", base + "..HEAD"))
 def latest(kind):
     best = None
     try:
@@ -202,7 +205,7 @@ def latest(kind):
 summary = {"version": 1, "round": int(rnd), "index": view + "/index.json", "head": head, "branch": branch, "base": base, "mergeBase": merge_base,
            "counts": counts, "patches": patches, "spec": latest("spec"), "instructions": latest("instructions"),
            "changed": changed[:20], "changedTruncated": len(changed) > 20, "content": content,
-           "commits": commits[-20:], "commitsTruncated": len(commits) > 20}
+           "commits": commits[-20:], "commitsTruncated": len(commits) > 20, "commitCount": commit_count}
 if preserved is not None:
     summary["preserved"] = preserved
 if own_changed is not None:
@@ -257,6 +260,7 @@ export const handoffSummarySchema = z.strictObject({
   changedTruncated: z.boolean(),
   commits: z.array(z.strictObject({ sha: z.string().regex(hex40), subject: z.string().max(200), author: z.string().max(200) })).max(20).optional(),
   commitsTruncated: z.boolean().optional(),
+  commitCount: count.optional(),
   ownChanged: z.array(guestPath('/workspace/checkout/')).max(20).optional(),
   ownChangedTruncated: z.boolean().optional(),
   content: z.strictObject({ sha256, clean: z.boolean(), headMatches: z.boolean() }).optional(),

@@ -84,9 +84,9 @@ test('both reviewers see the commits of the branch, oldest first, and a declared
     { sha: '1'.repeat(40), subject: 'step one', author: 'Ana' },
     { sha: '2'.repeat(40), subject: 'step two', author: 'Ana' },
   ];
-  for (const plan of planReviews({ executionId: 'x', round: 1, attempt: 1, handoff: { ...handoff, commits, commitsTruncated: true } })) {
-    assert.match(plan.prompt, /111111111111 step one \(Ana\)\n222222222222 step two \(Ana\)/);
-    assert.match(plan.prompt, /latest 20/);
+  for (const plan of planReviews({ executionId: 'x', round: 1, attempt: 1, handoff: { ...handoff, commits, commitsTruncated: true, commitCount: 25 } })) {
+    assert.match(plan.prompt, /111111111111 "step one" by "Ana"\n222222222222 "step two" by "Ana"/);
+    assert.match(plan.prompt, /latest 20 of 25/);
   }
   assert.doesNotMatch(planReviews({ executionId: 'x', round: 1, attempt: 1, handoff })[0]!.prompt, /Commits on the branch/);
 });

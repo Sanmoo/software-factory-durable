@@ -285,8 +285,9 @@ test("q34-ghadv-v2/v3: a reconciliation capture writes the Builder's OWN patch (
 
 test('the handoff lists the commits of the branch since the base, oldest first, so a reviewer can check "one commit per step"', async t => {
   const f = await fixture(t);
-  for (const step of ['step two', 'step three']) {
-    await writeFile(join(f.checkout, `${step.replace(' ', '-')}.txt`), `${step}\n`);
+  const long = '🚀'.repeat(150);
+  for (const step of ['step two', long]) {
+    await writeFile(join(f.checkout, `${step.length}.txt`), `${step}\n`);
     git(f.checkout, 'add', '.');
     git(f.checkout, 'commit', '-q', '-m', step, '-m', 'body never listed');
   }
@@ -295,9 +296,9 @@ test('the handoff lists the commits of the branch since the base, oldest first, 
   assert.deepEqual(summary.commits, [
     { sha: log[0], subject: 'work', author: 'f' },
     { sha: log[1], subject: 'step two', author: 'f' },
-    { sha: log[2], subject: 'step three', author: 'f' },
+    { sha: log[2], subject: '🚀'.repeat(100), author: 'f' },
   ]);
-  assert.equal(summary.commitsTruncated, false);
+  assert.deepEqual([summary.commitsTruncated, summary.commitCount], [false, 3]);
   const index = JSON.parse(await readFile(join(f.artifacts, 'review', 'r1', 'index.json'), 'utf8'));
   assert.deepEqual(index.commits, summary.commits, 'the reviewer reads the same list in the index');
 });
@@ -308,5 +309,5 @@ test('a branch with more than 20 commits lists the latest 20 and declares the tr
   const summary = parseHandoffSummary(run(f), 1, f.base);
   assert.equal(summary.commits!.length, 20);
   assert.deepEqual([summary.commits![0]!.subject, summary.commits![19]!.subject], ['step 2', 'step 21']);
-  assert.equal(summary.commitsTruncated, true);
+  assert.deepEqual([summary.commitsTruncated, summary.commitCount], [true, 23]);
 });
