@@ -23,7 +23,7 @@ import {
 } from '../rules/publication.js';
 import { answerAuthorLabel, validateQuestionRequest } from '../rules/questions.js';
 import { retryOrCancelStep } from '../rules/feedback.js';
-import { reviewIncompleteStep } from '../rules/recovery.js';
+import { reviewIncompleteStep, unpublishedIncompleteReview } from '../rules/recovery.js';
 import { notPublishableImpediment } from '../rules/dependencies.js';
 import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './admission.js';
 import { questions, questionSha256 } from './questions.js';
@@ -65,8 +65,8 @@ function syncNotPublishableImpediment(work: WorkRecord, at: string) {
 }
 /** The incomplete reviewers of the not-publishable basis Execution's reviewed round, when its review ended REVIEW_INCOMPLETE; else null. */
 function reviewIncompleteOf(work: WorkRecord): string | null {
-  if (!work.publication?.reasons.includes('VERIFICATION:REVIEW_INCOMPLETE')) return null;
-  const basis = executions(work).find(item => item.executionId === work.publication!.basisExecutionId);
+  const basis = executions(work).find(item => item.executionId === work.publication?.basisExecutionId);
+  if (!unpublishedIncompleteReview(work.publication, basis?.executionId)) return null;
   const reviewed = basis?.review?.rounds.find(item => item.round === basis.review?.verification?.reviewedRound);
   return reviewed ? reviewIncompleteStep(work.work_id, reviewed.reviewers) : null;
 }

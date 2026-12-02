@@ -72,7 +72,7 @@ export function identityChange(before: ProposalIdentity | null, now: ProposalIde
 
 const unreadCode = 'REQUIRED_INPUT_NOT_FULLY_READ';
 /**
- * Decision 2026-12-02: an opinion the Host downgraded to `incomplete` ONLY because a required input was not read to the end in that
+ * An opinion the Host downgraded to `incomplete` ONLY because a required input was not read to the end in that
  * invocation. A continued session already holds the file and does not read it again, while the Host counts reads per invocation; so it gets
  * ONE new attempt in a new session, unless an earlier attempt of this round already ended incomplete. Any other incomplete is a real result.
  */
