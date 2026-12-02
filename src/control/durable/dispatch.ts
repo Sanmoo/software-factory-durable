@@ -26,6 +26,7 @@ import {
   preservedReviewContext,
   reviewerFailure,
   incorporable,
+  retryCause,
   retryDecision,
   reviewProfile,
   undiscovered,
@@ -205,6 +206,9 @@ const reconciliationInterrupted = (work: WorkRecord, previous: ExecutionView) =>
     previous.request.reconciliation?.divergenceId === authorization.divergenceId,
   );
 };
+/** A reviewer retry continues the same session, unless it is a re-read that must start a new one (whose reads the Host counts). */
+const continuedSession = (plan: ReviewPlan, decision: { fresh?: true }) =>
+  plan.review.continueFrom && !decision.fresh ? { previousSessions: { [plan.role]: plan.review.continueFrom } } : {};
 /** The Workers' refusal of a session it was asked to continue (missing, damaged or incompatible copy): the caller may fall back to a fresh one. */
 const sessionRefusal = (code: string) => /^(WORKER_)?SESSION_/.test(code);
 /**
@@ -843,7 +847,7 @@ export function createDispatcher(deps: {
       const reviewer =
         shown?.execution?.executionId === executionId ? shown.execution.review?.rounds.find(item => item.round === round)?.reviewers[plan.role] : undefined;
       // A real result needs nothing (and no Host observation).
-      if (!reviewer || !reviewerFailure(reviewer)) return null;
+      if (!reviewer || !retryCause(reviewer)) return null;
       checkStop();
       const decision = retryDecision({ reviewer, before, now: reviewer.cessation === 'unconfirmed' ? null : await observeProposal() });
       if (decision.kind === 'none') return null;
@@ -861,7 +865,7 @@ export function createDispatcher(deps: {
         authorizedChanges: await authorizedChangesOf(work.work_id, execution),
         operatorRequests: await operatorRequestsOf(work.work_id),
         previousFailures: { [plan.role]: reviewerFailure(reviewer) },
-        ...(plan.review.continueFrom ? { previousSessions: { [plan.role]: plan.review.continueFrom } } : {}),
+        ...continuedSession(plan, decision),
       }).find(item => item.role === plan.role)!;
       const retried = await recordReviewerRetry(session, work.work_id, executionId, round, plan.role, {
         plan: next,

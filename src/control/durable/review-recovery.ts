@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { ReviewerRole } from '../../contracts/index.js';
 import type { ExecutionView, ReviewerAttemptView } from '../types.js';
 import type { ReviewPlan } from '../rules/review.js';
-import { maxReviewerRetries, reviewerFailure, type RetryDecision } from '../rules/review-recovery.js';
+import { maxReviewerRetries, retryCause, reviewerFailure, type RetryDecision } from '../rules/review-recovery.js';
 import { history, settleReviewerCharge, withRound } from './review.js';
 import { works, type WorkRecord } from './admission.js';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
@@ -32,7 +32,7 @@ export function recordReviewerRetry(
 ) {
   return withRound(session, work_id, executionId, round, ({ work, current }) => {
     const reviewer = current?.reviewers[role];
-    const failure = reviewer ? reviewerFailure(reviewer) : null;
+    const failure = reviewer ? retryCause(reviewer) : null;
     if (
       !current ||
       current.state !== 'reviewing' ||

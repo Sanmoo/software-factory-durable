@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { classifyInterruption, newReviewRoundDecision, reviewerRetryLimitImpediment, type NewReviewRoundFacts } from '../../src/control/rules/recovery.js';
+import {
+  classifyInterruption,
+  newReviewRoundDecision,
+  reviewerRetryLimitImpediment,
+  reviewIncompleteStep,
+  type NewReviewRoundFacts,
+} from '../../src/control/rules/recovery.js';
 import { interruptedEnd } from '../../src/control/rules/questions.js';
 
 // Rules level, ticket 51: the operator's explicit decision on an Execution stopped by REVIEWER_RETRY_LIMIT (ticket 28's cap of 2 retries per
@@ -88,4 +94,41 @@ test('ticket 51: a decision already taken is reported, never applied twice', () 
     'refuse:WORK_CANCELLED',
     'a cancel decision is final',
   );
+});
+
+test('a completed Execution whose review ended incomplete, with nothing published, also accepts a new review round', () => {
+  const incomplete = (change: Partial<NewReviewRoundFacts> = {}, execution: Partial<NonNullable<NewReviewRoundFacts['execution']>> = {}) =>
+    facts(
+      { work: { result: 'open', current: true, impediments: [{ code: 'PUBLICATION_NOT_PUBLISHABLE' }] }, reviewIncomplete: true, ...change },
+      { held: null, end: { outcome: 'completed', code: null, cessation: 'confirmed' }, ...execution },
+    );
+  assert.equal(decided(incomplete()), 'accept');
+  assert.equal(decided(incomplete({ reviewIncomplete: false })), 'refuse:REVIEWER_RETRY_LIMIT_NOT_PENDING', 'not-publishable for another reason');
+  assert.equal(decided(incomplete({}, { end: { outcome: 'failure', code: 'X', cessation: 'confirmed' } })), 'refuse:REVIEWER_RETRY_LIMIT_NOT_PENDING');
+  assert.equal(decided(incomplete({ work: { result: 'open', current: true, impediments: [] } })), 'refuse:RECOVERY_NOT_BLOCKED');
+  assert.equal(decided(incomplete({ pendingRecovery: true })), 'refuse:RECOVERY_ALREADY_PENDING');
+  assert.equal(decided(incomplete({}, { reviewRetryLimit: { decision: 'new-review-round', request_id: 'r-1' } })), 'already:NEW_REVIEW_ROUND_ALREADY_DECIDED');
+});
+
+test('the block of an incomplete review names each incomplete reviewer, its reason and the unread files, then the new review round', () => {
+  const opinion = (conclusion: string, hostChecks: { requiredNotFullyRead: string[]; downgraded: string[] }, limitations: { code: string }[] = []) => ({
+    opinion: { conclusion, hostChecks, limitations },
+  });
+  const step = reviewIncompleteStep('w-1', {
+    standards: opinion('clean', { requiredNotFullyRead: [], downgraded: [] }),
+    spec: opinion('incomplete', {
+      requiredNotFullyRead: ['/artifacts/review/r2/a.patch', '/workspace/checkout/b.ts'],
+      downgraded: ['REQUIRED_INPUT_NOT_FULLY_READ'],
+    }),
+  });
+  assert.equal(
+    step,
+    'The review ended incomplete (REVIEW_INCOMPLETE): spec reviewer: REQUIRED_INPUT_NOT_FULLY_READ (/artifacts/review/r2/a.patch, /workspace/checkout/b.ts). ' +
+      'To review it again on the preserved work, `factory resume w-1 --new-review-round --request-id <id>` (one operational recovery unit).',
+  );
+  const declared = reviewIncompleteStep('w-1', {
+    standards: opinion('incomplete', { requiredNotFullyRead: [], downgraded: [] }, [{ code: 'CONTEXT_INSUFFICIENT' }]),
+    spec: { opinion: null },
+  });
+  assert.match(declared, /standards reviewer: CONTEXT_INSUFFICIENT; spec reviewer: no opinion\./);
 });
