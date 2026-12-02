@@ -346,3 +346,36 @@ test('review fixes: `/factory repair` on the Ticket of a Work without its own PR
   const work = await h.work();
   assert.deepEqual([work.feedback!.requests.length, h.activations().length], [0, 1]);
 });
+
+test('#20: a not-publishable Work without its own PR is blocked with the reasons and the update-scope/cancel next step; update-scope reactivates the Builder with the instruction and lifts the block', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const h = await harness(t, remote, [
+    { kind: 'implement', head: first, gate: 'failed' },
+    { kind: 'implement', head: second },
+  ]);
+  await h.settle(work => work.publication?.state === 'not-publishable' && !work.pullRequest, 'idle without an own PR');
+  const blocked = (await h.list()).works[0] as WorkView & { phase: { code: string; nextStep: string | null } };
+  const impediment = blocked.impediments.find(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE');
+  assert.ok(impediment, JSON.stringify(blocked.impediments));
+  for (const reason of blocked.publication!.reasons) assert.ok(impediment.nextStep.includes(reason), reason);
+  assert.match(impediment.nextStep, new RegExp(`factory update-scope ${blocked.work_id} --reason <`));
+  assert.match(impediment.nextStep, new RegExp(`factory cancel ${blocked.work_id}`));
+  assert.notEqual(blocked.dispatch.state, 'executing');
+  assert.deepEqual([blocked.phase.code, blocked.phase.nextStep], ['blocked', impediment.nextStep]);
+  const refused = (await h.repair(1, 'Rename the flag to --dry-run in docs/a.md.')) as { reason: string; nextStep: string };
+  assert.equal(refused.reason, 'REPAIR_REQUIRES_OWN_PULL_REQUEST');
+  assert.match(refused.nextStep, /factory update-scope .* --reason <text>/);
+  assert.match(refused.nextStep, /factory cancel /);
+
+  const accepted = (await h.control.accept({
+    request_id: 'scope-1',
+    operation: 'update-scope',
+    work_id: blocked.work_id,
+    reason: 'Make the gate pass: fix the failing test in docs/a.md.',
+    origin: 'local-cli',
+  })) as { outcome: string };
+  assert.equal(accepted.outcome, 'accepted');
+  await h.settle(work => h.activations().length === 2 && work.publication?.state !== 'not-publishable', 'second Builder activation');
+  assert.ok(h.activations()[1]!.prompt.includes('Make the gate pass: fix the failing test in docs/a.md.'));
+  assert.ok(!(await h.work()).impediments.some(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE'));
+});

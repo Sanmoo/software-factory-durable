@@ -149,7 +149,8 @@ export function repairNextStep(workId: string, outcome: RepairRequestDecision['o
   if (code === 'REPAIR_REQUIRES_OWN_PULL_REQUEST')
     return (
       `This Work has no published own pull request to repair yet. To change what it implements, authorize a concrete scope change with ` +
-      `\`factory update-scope ${workId} --reason <text>\`; a repair can be requested once its own pull request is published.`
+      `\`factory update-scope ${workId} --reason <text>\`, or end it with \`factory cancel ${workId}\`; a repair can be requested once its ` +
+      `own pull request is published.`
     );
   if (code === 'REPAIR_REASON_NOT_CONCRETE' || code === 'REPAIR_REASON_INVALID')
     return 'State the concrete change to make (one line of plain text, not a bare approval) and request it again.';

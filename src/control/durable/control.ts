@@ -635,8 +635,11 @@ export async function openControl(options: {
         : []),
     ];
     // A Question wait whose boot ceased occupies nothing: the Work shows its queue blockers (QUESTION_PENDING...), not "executing".
-    // Likewise an ended, ceased Execution whose Work is pending again (correction/recovery/timeout): its queue blockers are shown.
-    const waiting = work.execution?.state === 'ended' && !work.execution.slot.held && (work.execution.end?.outcome === 'question' || work.queue.pending);
+    // Likewise an ended, ceased Execution whose Work is pending again (correction/recovery/timeout) or blocked (#20): its blockers are shown.
+    const waiting =
+      work.execution?.state === 'ended' &&
+      !work.execution.slot.held &&
+      (work.execution.end?.outcome === 'question' || work.queue.pending || work.impediments.length > 0);
     const execution = work.execution && work.execution.state !== 'released' && !waiting ? work.execution : null;
     const reasons = [...(execution ? [] : blockers(work)), ...(dispatchReason ? [dispatchReason] : []), ...(paused ? ['GLOBAL_PAUSE'] : [])];
     const deferral = reasons.includes('BOOT_CAPACITY_WAIT') ? (work.bootDeferral ?? null) : null;
