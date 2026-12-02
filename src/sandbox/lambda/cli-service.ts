@@ -67,34 +67,31 @@ function line(text: string): string | undefined {
   return (lines.find(part => errorLine.test(part)) ?? lines.find(part => !usageBanner.test(part)) ?? lines[0])?.slice(0, 300);
 }
 
-/** AWS CLI error text to the port's failure kinds. The texts are the CLI's and botocore's stable messages. */
+/**
+ * AWS CLI error text to the port's failure kinds, first match wins. The texts are the CLI's and botocore's stable messages.
+ * Not observed: `conflict` (the proofs never created an image whose name existed; the service's documented exception names) and
+ * `capacity` (ticket 04: the proofs never hit the quota; `InsufficientCapacityException` is documented, the quota refusal's name is not).
+ */
+const failureKinds: readonly [RegExp, LambdaServiceFailure['kind']][] = [
+  [/The config profile \(.*\) could not be found/, 'profile-not-found'],
+  [/argument (command|operation): Invalid choice|is not a valid (command|choice)/i, 'cli-unavailable'],
+  // The CLI rejected its own arguments before sending any request.
+  [/^usage: |Unknown options|^aws: error: |Parameter validation failed/m, 'usage'],
+  [
+    /Unable to locate credentials|ExpiredToken|InvalidClientTokenId|UnrecognizedClientException|SignatureDoesNotMatch|AuthFailure|Error loading SSO Token|SSO (session|token)|token (has|is) expired|Error when retrieving (token|credentials)|Partial credentials found/i,
+    'no-identity',
+  ],
+  [/AccessDenied|not authorized to perform|UnauthorizedOperation|\(403\)/, 'access-denied'],
+  [/ConflictException|ResourceConflict|AlreadyExists|ResourceInUse/, 'conflict'],
+  [/InsufficientCapacity|ServiceQuotaExceeded|LimitExceeded|QuotaExceeded/i, 'capacity'],
+  [/NoSuchEntity|NoSuchBucket|ResourceNotFound|NotFoundException|\(404\)/, 'not-found'],
+  [/Could not connect to the endpoint URL|UnknownEndpoint|Invalid endpoint|Could not resolve host/i, 'region-unavailable'],
+];
 function classify(stderr: string): LambdaServiceFailure {
   const detail = line(stderr);
-  const failure = (kind: LambdaServiceFailure['kind'], extra: { action?: string } = {}): LambdaServiceFailure => ({
-    kind,
-    ...extra,
-    ...(detail ? { detail } : {}),
-  });
-  if (/The config profile \(.*\) could not be found/.test(stderr)) return failure('profile-not-found');
-  if (/argument (command|operation): Invalid choice|is not a valid (command|choice)/i.test(stderr)) return failure('cli-unavailable');
-  if (/^usage: |Unknown options|^aws: error: |Parameter validation failed/m.test(stderr)) return failure('usage');
-  if (
-    /Unable to locate credentials|ExpiredToken|InvalidClientTokenId|UnrecognizedClientException|SignatureDoesNotMatch|AuthFailure|Error loading SSO Token|SSO (session|token)|token (has|is) expired|Error when retrieving (token|credentials)|Partial credentials found/i.test(
-      stderr,
-    )
-  )
-    return failure('no-identity');
-  if (/AccessDenied|not authorized to perform|UnauthorizedOperation|\(403\)/.test(stderr)) {
-    const action = /not authorized to perform:? ([A-Za-z0-9-]+:[A-Za-z0-9*]+)/.exec(stderr)?.[1];
-    return failure('access-denied', action ? { action } : {});
-  }
-  // Not observed: the proofs never created an image whose name existed. The names are the service's documented exception names.
-  if (/ConflictException|ResourceConflict|AlreadyExists|ResourceInUse/.test(stderr)) return failure('conflict');
-  // Not observed (ticket 04): the proofs never hit the quota. `InsufficientCapacityException` is documented; the quota refusal's name is not.
-  if (/InsufficientCapacity|ServiceQuotaExceeded|LimitExceeded|QuotaExceeded/i.test(stderr)) return failure('capacity');
-  if (/NoSuchEntity|NoSuchBucket|ResourceNotFound|NotFoundException|\(404\)/.test(stderr)) return failure('not-found');
-  if (/Could not connect to the endpoint URL|UnknownEndpoint|Invalid endpoint|Could not resolve host/i.test(stderr)) return failure('region-unavailable');
-  return failure('unknown');
+  const kind = failureKinds.find(([pattern]) => pattern.test(stderr))?.[1] ?? 'unknown';
+  const action = kind === 'access-denied' ? /not authorized to perform:? ([A-Za-z0-9-]+:[A-Za-z0-9*]+)/.exec(stderr)?.[1] : undefined;
+  return { kind, ...(action ? { action } : {}), ...(detail ? { detail } : {}) };
 }
 
 /**
