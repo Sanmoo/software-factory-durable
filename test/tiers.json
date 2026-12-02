@@ -35,7 +35,7 @@
     },
     "test/entrypoints/controller-ownership.test.ts": {
       "slow": true,
-      "reason": "Real controller processes under flock with SIGKILL and restart over the same storage. ~13 s alone."
+      "reason": "Real controller processes under flock with SIGKILL and restart over the same storage. ~14 s alone (2026-12-02)."
     },
     "test/workers/sdk-profile.test.ts": {
       "full": true,
