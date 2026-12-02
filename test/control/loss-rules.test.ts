@@ -154,3 +154,17 @@ test('Remove plans the loss marker refs of a Work that ran without a persistent 
   // A sandbox that keeps its disk never arms a marker; an unconfigured repository cannot be reached.
   assert.deepEqual([markers('delivered', false), markers('delivered', true, false)], [[], []]);
 });
+
+test('two boots of the same Execution are two losses; an unknown marker is said with its code, and the line is bounded', () => {
+  const both = recordLossOn(recordLossOn(undefined, loss()), loss({ boot: otherBoot }));
+  assert.deepEqual(
+    both.map(item => item.boot),
+    [boot, otherBoot],
+  );
+  assert.equal(
+    lossDetail(loss({ marker: { ref, state: 'unknown', code: 'GITHUB_QUERY_FAILED' } })),
+    `${boot}: local work after ${published} is lost; marker unknown (GITHUB_QUERY_FAILED)`,
+  );
+  assert.equal(lossDetail(loss({ boot: 'b'.repeat(600) })).length, 512);
+  assert.deepEqual(markerOf({ workId, boot, read: { state: 'unknown', code: 'X'.repeat(100) } }), { ref, state: 'unknown', code: 'X'.repeat(64) });
+});
