@@ -425,7 +425,7 @@ export async function startLambdaBoot(
   });
   if (!run.ok) {
     await rm(identityFile, { force: true });
-    // An unreadable answer does not prove that no MicroVM was created: the record stays open for the inventory by tag (ticket 15).
+    // An unreadable answer does not prove that no MicroVM was created: the record stays open for the inventory. A CLI usage error sent nothing.
     if (run.failure.kind === 'unknown') return { status: 'indeterminate', code: 'MICROVM_START_UNCONFIRMED', boot, detail: failureDetail(run.failure) };
     const code = run.failure.kind === 'capacity' ? 'SERVICE_CAPACITY_REFUSED' : 'MICROVM_START_REFUSED';
     await save(ended(record, 'end', clock, undefined, code));

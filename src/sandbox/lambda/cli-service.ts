@@ -77,6 +77,7 @@ function classify(stderr: string): LambdaServiceFailure {
   });
   if (/The config profile \(.*\) could not be found/.test(stderr)) return failure('profile-not-found');
   if (/argument (command|operation): Invalid choice|is not a valid (command|choice)/i.test(stderr)) return failure('cli-unavailable');
+  if (/^usage: |Unknown options|^aws: error: |Parameter validation failed/m.test(stderr)) return failure('usage');
   if (
     /Unable to locate credentials|ExpiredToken|InvalidClientTokenId|UnrecognizedClientException|SignatureDoesNotMatch|AuthFailure|Error loading SSO Token|SSO (session|token)|token (has|is) expired|Error when retrieving (token|credentials)|Partial credentials found/i.test(
       stderr,

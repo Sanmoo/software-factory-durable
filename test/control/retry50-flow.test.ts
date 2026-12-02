@@ -225,6 +225,18 @@ test('AC5: a seed conflict shows the divergent file; the operator decision recre
   ]);
 });
 
+test('a MicroVM start the service refused blocks at once with the Slot freed, and show names the line of the error', async t => {
+  const detail = 'usage: Unknown options: --tags, {"a":"b"}';
+  const h = await harness(t, { start: [{ status: 'failure', code: 'MICROVM_START_REFUSED', detail }] });
+  const work = await h.blocked();
+  assert.deepEqual(
+    [work.execution!.slot.held, work.execution!.blockedStart!.code, work.execution!.blockedStart!.detail],
+    [false, 'START_MICROVM_START_REFUSED', detail],
+  );
+  const impediment = (await h.show(work.work_id)).work.impediments.find(item => item.code === 'RECOVERY_BLOCKED')!;
+  assert.ok(impediment.nextStep.includes(detail) && impediment.nextStep.includes('--retry-blocked-start'), impediment.nextStep);
+});
+
 test('AC2: an indeterminate refusal is never settled live (host evidence first): the hold keeps its Slot and no retry is accepted', async t => {
   const h = await harness(t, { prepare: [{ status: 'indeterminate', code: 'ENVIRONMENT_PREPARATION_INCOMPLETE' }] });
   await h.until(async () => (await h.work())?.execution?.state === 'held', 'held');

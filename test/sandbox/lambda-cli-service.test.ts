@@ -188,6 +188,12 @@ test("CLI failures become the port's causes: missing CLI, missing profile, no id
   assert.equal(await kind('Could not connect to the endpoint URL: "https://lambda-microvms.eu-west-9.amazonaws.com/"'), 'region-unavailable');
   assert.equal(await kind('aws: error: argument command: Invalid choice, valid choices are:\n\naccessanalyzer'), 'cli-unavailable');
   assert.equal(await kind('something new'), 'unknown');
+  // A usage error: the CLI rejected its own arguments before sending any request.
+  const banner = 'usage: aws [options] <command> <subcommand> [<subcommand> ...] [parameters]\nTo see help text, you can run:\n\n  aws help\n';
+  assert.equal(await kind(`\n${banner}\nUnknown options: --tags, {"a":"b"}\n`), 'usage');
+  assert.equal(await kind(`${banner}\naws: error: the following arguments are required: --image-arn\n`), 'usage');
+  assert.equal(await kind(banner), 'usage');
+  assert.equal(await kind('\nParameter validation failed:\nInvalid type for parameter maximumDurationInSeconds\n'), 'usage');
   // A success whose answer is not the expected JSON is unknown, never a guessed value.
   assert.equal((await scripted({ 'sts get-caller-identity': { stdout: { Account: 7 } } }).service.callerIdentity()).ok, false);
 });
