@@ -232,7 +232,7 @@ test('ticket 46: a timeout stays critical (no guest cessation exists) but the se
     /^Error: Command timed out after 0\.01 seconds \(effects unknown\)$/,
   );
   assert.ok(critical > 0);
-  // #16: the Host's own cause of the interruption reaches the session: the command, the requested timeout and the measured duration.
+  // The Host's own cause of the interruption reaches the session: the command, the requested timeout and the measured duration.
   const [cause] = causes.filter(item => item !== undefined) as { kind: string; command: string; timeoutSeconds: number; durationMs: number }[];
   assert.deepEqual({ ...cause, durationMs: 0 }, { kind: 'command-timeout', command: './gradlew test', timeoutSeconds: 0.01, durationMs: 0 });
   assert.ok(Number.isInteger(cause!.durationMs) && cause!.durationMs >= 10, `measured ${cause!.durationMs} ms`);

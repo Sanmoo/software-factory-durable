@@ -32,7 +32,7 @@ const denied = () => Object.freeze({ code: 'SECRET_SYNC_DENIED' as const });
 const same = (left: Context, right: Context) => Object.keys(left).every(key => left[key as keyof Context] === right[key as keyof Context]);
 const withinBudget = (value: unknown) => Buffer.byteLength(JSON.stringify(value) ?? '') <= 49152;
 const receipt = z.strictObject({ workId: identifier, id: z.uuid() });
-/** #16: the cause an interrupted Builder's worker knew (`InterruptionCause`), bounded on every hop to Control. */
+/** The cause an interrupted Builder's worker knew (`InterruptionCause`), bounded on every hop to Control. */
 export const interruptionCauseSchema = z.strictObject({
   kind: z.literal('command-timeout'),
   command: z.string().max(effectDescriptionLimit),

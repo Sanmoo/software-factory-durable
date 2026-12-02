@@ -138,7 +138,7 @@ function builderClosure(
     ...(budgetExhausted ? { budgetExhausted } : {}),
     ...(providerUnavailable ? { providerUnavailable: true as const } : {}),
     ...(limitExceeded ? { limitExceeded } : {}),
-    // #16: set only by a critical tool failure, which always ends the session as interrupted.
+    // Set only by a critical tool failure, which always ends the session as interrupted.
     ...(cause ? { cause } : {}),
   };
 }
@@ -289,7 +289,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
         yielded = true;
         setImmediate(() => abortSession());
       };
-      // #16: the first cause a tool knew. Its command leaves this worker only through the Records secret filter, bounded (MVP §12.2).
+      // The first cause a tool knew. Its command leaves this worker only through the Records secret filter, bounded.
       let interruptionCause: InterruptionCause | undefined;
       const critical = (cause?: InterruptionCause) => {
         interrupted = true;
