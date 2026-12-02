@@ -3,6 +3,7 @@
 import type { BootUsageReport } from '../../contracts/index.js';
 import { notPublishableImpediment } from './dependencies.js';
 import { budgetExhaustedCode } from './budget-continuation.js';
+import { awaitsAnswer } from './questions.js';
 import type {
   BootConsumptionView,
   ChainExecutionView,
@@ -212,7 +213,7 @@ function occupiedPhase(work: Work): ChainView['phase'] | null {
 export function phaseOf(work: Work, questions: QuestionView[]): ChainView['phase'] {
   // A Work already re-queued has taken a refused publication's next step: it shows as queued, not blocked.
   const first = work.impediments.find(item => !(work.queue.pending && item.code === notPublishableImpediment));
-  const open = questions.find(question => question.state === 'open');
+  const open = questions.find(question => awaitsAnswer(question, work));
   if (work.result === 'delivered') {
     const cleanup = work.cleanup;
     return cleanup && cleanup.state !== 'complete'

@@ -345,7 +345,7 @@ export function opinionCorrelated(round: Pick<ReviewRoundView, 'round' | 'review
  * the Host confirmed exists and is listed in that version's sources.json (never a path-prefix guess). */
 const authorizationOk = (
   value: ConcreteAuthorization | null,
-  facts: { workId: string; question(id: string): { workId: string; state: 'open' | 'answered' } | null; source(reference: string): boolean },
+  facts: { workId: string; question(id: string): { workId: string; state: 'open' | 'answered' | 'withdrawn' } | null; source(reference: string): boolean },
 ) => {
   if (!value) return true;
   if (value.kind === 'question') {
@@ -401,7 +401,7 @@ export function verifyExecution(input: {
    * their findings is known and validated (never TREATMENT_UNKNOWN_FINDING), but an untreated one is not owed here, since the continuation is
    * reviewed again. They never count as this Execution's reviewed or final round. */
   inherited?: readonly ReviewRoundView[];
-  question(id: string): { workId: string; state: 'open' | 'answered' } | null;
+  question(id: string): { workId: string; state: 'open' | 'answered' | 'withdrawn' } | null;
   /** True only for a preserved source file the Host verified (exists, regular/no-follow, listed in that version's sources.json). */
   source(reference: string): boolean;
 }): VerificationView {

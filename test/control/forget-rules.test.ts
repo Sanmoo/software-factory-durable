@@ -87,6 +87,8 @@ test('AC1/AC2: only an ended Work with nothing pending is eligible; open/closed-
   const cancelled = { result: 'cancelled', delivery: null, cleanup: null };
   assert.deepEqual(codes(work({ ...cancelled, cancellation: { state: 'ceased' } })), []);
   assert.deepEqual(codes(work({ ...cancelled, cancellation: { state: 'stopping' } })), ['CANCELLATION_STOPPING', 'PROTECTED']);
+  const withdrawn = [{ questionId: 'q', state: 'withdrawn', publication: { state: 'published' } } as never];
+  assert.deepEqual(codes(work({ ...cancelled, cancellation: { state: 'ceased' } }), { questions: withdrawn }), [], 'a Question withdrawn by the cancellation');
   // A cancelled cycle with its own PR not observed closed: a later human merge would still deliver it.
   const published = { publication: { pullRequest: { ...pull, headSha: 'a'.repeat(40) }, linkedHeads: [] } };
   assert.deepEqual(codes(work({ ...cancelled, ...published, cancellation: { state: 'ceased' } })), ['PULL_REQUEST_NOT_CLOSED']);

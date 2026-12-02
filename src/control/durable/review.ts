@@ -326,7 +326,7 @@ export async function recordVerification(session: Session, work_id: string, exec
         .flatMap(round => [...(round.declarations?.treatments ?? []), ...(round.declarations?.gates ?? [])])
         .flatMap(item => (item.authorization?.kind === 'question' ? [item.authorization.questionId] : [])),
     );
-    const known = new Map<string, { workId: string; state: 'open' | 'answered' }>();
+    const known = new Map<string, { workId: string; state: 'open' | 'answered' | 'withdrawn' }>();
     for (const id of [...referenced].slice(0, 64)) {
       const question = (await tx.doc(questions, id, null)).question;
       if (question) known.set(id, { workId: question.workId, state: question.state });

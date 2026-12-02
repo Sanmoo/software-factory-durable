@@ -80,13 +80,19 @@ export function commentEligibility(
   return { eligible: true };
 }
 
+/**
+ * A Question still waiting for its answer. A cancelled Work awaits none: its Questions are withdrawn by the cancellation, and one left `open`
+ * by a cancellation older than that withdrawal counts as withdrawn too.
+ */
+export const awaitsAnswer = (question: { state: string }, work: { cancellation?: unknown }) => question.state === 'open' && !work.cancellation;
+
 export type AnswerContext = { kind: 'local-cli' } | { kind: 'github-comment' | 'jira-comment'; workId: string };
 /**
  * One accepted answer per Question: the first authorized, correlated answer that reaches a durable commit. A comment only answers a
  * Question of the Work whose Ticket/PR hosts it. Closed results (cancelled/delivered/closed unmerged) are never reactivated.
  */
 export function answerDecision(input: {
-  question: { questionId: string; workId: string; state: 'open' | 'answered' } | null;
+  question: { questionId: string; workId: string; state: 'open' | 'answered' | 'withdrawn' } | null;
   work: { work_id: string; result: string; current: boolean } | null;
   context: AnswerContext;
 }): { kind: 'accept' } | { kind: 'refuse'; code: string } {
