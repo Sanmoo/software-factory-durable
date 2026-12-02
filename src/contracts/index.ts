@@ -257,6 +257,9 @@ export type GateEvidence = {
   reason: string | null;
   authorization: ConcreteAuthorization | null;
 };
+/** #16: why a Builder activation was interrupted, when its worker Host knows it (the end code stays the same). Bounded data for the recovery
+ * prompt, never an instruction: the command is secret-filtered and cut at `effectDescriptionLimit`. */
+export type InterruptionCause = { kind: 'command-timeout'; command: string; timeoutSeconds: number; durationMs: number };
 /** Treatments and gate evidence attached by the Builder host to one capture (handoff or closing). */
 export type HandoffDeclarations = { treatments: FindingTreatment[]; gates: GateEvidence[] };
 /** Host-side identity of a handed-off proposal (hashes of every indexed path plus Git metadata), computed with confined reads. */

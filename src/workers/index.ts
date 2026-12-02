@@ -1,7 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { createRecords } from '../records/index.js';
 import { z } from 'zod';
-import { readSessionFile, sessionRefSchema, workerLaunchSchema, workerOwnerEndpoint, workerQuestionSchema, type WorkerLaunch } from '../platform/host/index.js';
+import {
+  interruptionCauseSchema,
+  readSessionFile,
+  sessionRefSchema,
+  workerLaunchSchema,
+  workerOwnerEndpoint,
+  workerQuestionSchema,
+  type WorkerLaunch,
+} from '../platform/host/index.js';
 import { builderToolNames, compareSessionProfile } from './session-ref.js';
 import { connect, protocolVersion, type Channel, type Envelope } from '../protocol/index.js';
 import type { Invocation } from './worker-start.js';
@@ -15,7 +23,7 @@ import { observeQuestionRecord, type QuestionObservation } from './question-obse
 export type { QuestionObservation } from './question-observation.js';
 import { observeInvocationSessionUsage, observeSessionCopyUsage, observeSessionUsage, type SessionUsage, type SessionUsageCache } from './session-usage.js';
 export { sessionUsage, type SessionUsage, type SessionUsageEntry } from './session-usage.js';
-import type { ReviewOpinion } from '../contracts/index.js';
+import type { InterruptionCause, ReviewOpinion } from '../contracts/index.js';
 import type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
 export type { ReviewerProfile, Invocation } from './worker-start.js';
 export type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
@@ -117,7 +125,8 @@ import type { SessionObservation, WorkerSessionRef } from './session-ref.js';
  * `session`: the preserved session (Builder), when its owner could observe it; absent = not recorded (never invented). */
 export type WorkerCompletion =
   | { status: 'success'; receipt: { workId: string; id: string }; opinion?: ReviewOpinion; session?: WorkerSessionRef }
-  | { status: 'failure'; code: string }
+  /** #16: `cause`, what an own interrupted Builder's worker knew of its interruption; absent when unknown. */
+  | { status: 'failure'; code: string; cause?: InterruptionCause }
   | { status: 'question'; receipt: { workId: string; id: string }; question: WorkerQuestion & { acknowledged: boolean }; session?: WorkerSessionRef }
   /** v2 ticket 09 (V2-13): the Builder yielded at a call boundary after a `boot-swap` directive; nothing of its work is concluded. */
   | { status: 'boot-swap'; receipt: { workId: string; id: string }; session?: WorkerSessionRef };
@@ -140,7 +149,7 @@ const reference = z.strictObject({ workId: z.string(), id: z.uuid() });
 const startSchema = z.strictObject({ receipt: reference, invocation: z.strictObject({ executionId: z.string(), invocationId: z.string() }) });
 const completionSchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('success'), receipt: reference, opinion: opinionSchema.optional(), session: sessionRefSchema.optional() }),
-  z.strictObject({ status: z.literal('failure'), code: z.string() }),
+  z.strictObject({ status: z.literal('failure'), code: z.string(), cause: interruptionCauseSchema.optional() }),
   z.strictObject({
     status: z.literal('question'),
     receipt: reference,

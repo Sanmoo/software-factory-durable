@@ -3,6 +3,7 @@ import type { EventEmitter } from 'node:events';
 import { z } from 'zod';
 import { workerBootstrapSchema } from './worker-bootstrap.js';
 import { isQuestionMessage, workerQuestionSchema } from './worker-question-ipc.js';
+import { effectDescriptionLimit } from '../../contracts/index.js';
 
 // Private technical host/worker seam over the already inherited child channel.
 // Not a tool, reader, WorkAdmission grant, transaction or credential producer.
@@ -31,6 +32,13 @@ const denied = () => Object.freeze({ code: 'SECRET_SYNC_DENIED' as const });
 const same = (left: Context, right: Context) => Object.keys(left).every(key => left[key as keyof Context] === right[key as keyof Context]);
 const withinBudget = (value: unknown) => Buffer.byteLength(JSON.stringify(value) ?? '') <= 49152;
 const receipt = z.strictObject({ workId: identifier, id: z.uuid() });
+/** #16: the cause an interrupted Builder's worker knew (`InterruptionCause`), bounded on every hop to Control. */
+export const interruptionCauseSchema = z.strictObject({
+  kind: z.literal('command-timeout'),
+  command: z.string().max(effectDescriptionLimit),
+  timeoutSeconds: z.number().positive().finite(),
+  durationMs: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+});
 const ownerLifecycleSchema = z.union([
   z.strictObject({ kind: z.literal('worker-started'), receipt, invocation: z.strictObject({ executionId: identifier, invocationId: identifier }).optional() }),
   z.strictObject({ kind: z.literal('worker-error'), code: z.string().regex(/^[A-Z_]{1,128}$/) }),
@@ -53,6 +61,7 @@ const ownerLifecycleSchema = z.union([
     providerUnavailable: z.literal(true).optional(),
     // #109: one closed by a byte limit of its qualification (tool result, context, provider stream).
     limitExceeded: z.enum(['tool-bytes', 'context', 'provider-bytes']).optional(),
+    cause: interruptionCauseSchema.optional(),
   }),
   z.strictObject({ kind: z.literal('worker-result'), status: z.literal('failure'), code: z.string().regex(/^[A-Z_]{1,128}$/) }),
   z.strictObject({

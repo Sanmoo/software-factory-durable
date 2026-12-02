@@ -36,7 +36,7 @@ import {
 } from '../rules/recovery.js';
 import { applyContinuationRequest, applyRecoveryRequest, backoffRunning, bootDeferralRunning } from './recovery-request.js';
 import { budgetEndProgress, budgetExhaustedCode, originProgress } from '../rules/budget-continuation.js';
-import type { CheckoutFingerprint } from '../../contracts/index.js';
+import type { CheckoutFingerprint, InterruptionCause } from '../../contracts/index.js';
 import { settleCancellation } from '../rules/cycles.js';
 
 /** Ticket 25: after a Slot/reservation release, a cancelled Work's cancellation becomes `ceased` when nothing of it can still act. */
@@ -801,6 +801,8 @@ export const recordEnd = (
   elapsedMs: number | null = null,
   /** Host-observed preserved session of the Builder (ticket 11); never invented when the completion did not carry it. */
   preserved: NonNullable<ExecutionView['end']>['session'] = null,
+  /** #16: the cause a failed Builder completion carried. */
+  cause?: InterruptionCause,
 ) =>
   advance(session, work_id, executionId, { state: 'started', phases: ['started'] }, (execution, work) => {
     execution.state = 'ended';
@@ -812,6 +814,7 @@ export const recordEnd = (
       cessation: 'not-attempted',
       ...(outcome === 'question' ? { questionId } : {}),
       session: preserved,
+      ...(cause ? { cause } : {}),
     };
     reofferUnlessCompleted(work, executionId, outcome, execution.end.at);
     history(work, 'execution-ended', executionId, code ?? outcome);

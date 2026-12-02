@@ -30,7 +30,14 @@ import type { WorkerQuestionRequest } from '../platform/host/index.js';
 import { builderHandoff, captureHandoff, readGateSource, probeContent, suspendable, type BuilderDirective, type HandoffEvent } from './builder-handoff.js';
 import { createToolLedger } from './gates.js';
 import { composeOpinion, createReadObserver, opinionSchema } from './review.js';
-import { defaultWorkerThinkingLevel, type ReviewOpinion, type WorkerThinkingLevel } from '../contracts/index.js';
+import {
+  defaultWorkerThinkingLevel,
+  effectDescriptionLimit,
+  effectTextWithheld,
+  type InterruptionCause,
+  type ReviewOpinion,
+  type WorkerThinkingLevel,
+} from '../contracts/index.js';
 export type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
 
 type Options = {
@@ -121,11 +128,18 @@ function closure(qualification: ReturnType<typeof qualifyOAuth> | undefined) {
   const budgetExhausted = qualification?.exhausted() ?? null;
   return { budgetExhausted, providerUnavailable: !budgetExhausted && qualification?.providerFailed() === true, limitExceeded: qualification?.limit() ?? null };
 }
-function builderClosure(budgetExhausted: 'requests' | 'tools' | null, providerUnavailable: boolean, limitExceeded: QualificationLimit | null) {
+function builderClosure(
+  budgetExhausted: 'requests' | 'tools' | null,
+  providerUnavailable: boolean,
+  limitExceeded: QualificationLimit | null,
+  cause: InterruptionCause | undefined,
+) {
   return {
     ...(budgetExhausted ? { budgetExhausted } : {}),
     ...(providerUnavailable ? { providerUnavailable: true as const } : {}),
     ...(limitExceeded ? { limitExceeded } : {}),
+    // #16: set only by a critical tool failure, which always ends the session as interrupted.
+    ...(cause ? { cause } : {}),
   };
 }
 
@@ -275,8 +289,19 @@ export async function executeSession(options: Options, invocation: Invocation, r
         yielded = true;
         setImmediate(() => abortSession());
       };
-      const critical = () => {
+      // #16: the first cause a tool knew. Its command leaves this worker only through the Records secret filter, bounded (MVP §12.2).
+      let interruptionCause: InterruptionCause | undefined;
+      const critical = (cause?: InterruptionCause) => {
         interrupted = true;
+        if (cause && !interruptionCause) {
+          let command = effectTextWithheld;
+          try {
+            command = options.records.filterText(cause.command).slice(0, effectDescriptionLimit);
+          } catch {
+            /* withheld, never the raw text */
+          }
+          interruptionCause = { ...cause, command };
+        }
         abortSession();
       };
       const observer = createReadObserver();
@@ -489,7 +514,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
             receipt,
             sessionFile: manager.getSessionFile(),
             ...(role === 'builder' ? { sessionTools: [...tools].sort() } : {}),
-            ...(role === 'builder' ? builderClosure(budgetExhausted, providerUnavailable, limitExceeded) : {}),
+            ...(role === 'builder' ? builderClosure(budgetExhausted, providerUnavailable, limitExceeded, interruptionCause) : {}),
           };
         // Reviewer: the complete opinion from the FINAL assistant message is preserved durably BEFORE any notification.
         const last = [...session.messages].reverse().find(message => message.role === 'assistant');

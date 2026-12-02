@@ -210,6 +210,9 @@ const reconciliationInterrupted = (work: WorkRecord, previous: ExecutionView) =>
 const continuedSession = (plan: ReviewPlan, decision: { fresh?: true }) =>
   plan.review.continueFrom && !decision.fresh ? { previousSessions: { [plan.role]: plan.review.continueFrom } } : {};
 /** The Workers' refusal of a session it was asked to continue (missing, damaged or incompatible copy): the caller may fall back to a fresh one. */
+// #16: the interruption cause a failed Builder completion carried, recorded at its end and shown to the next recovery.
+const failureCause = (completed: WorkerCompletion) => (completed.status === 'failure' ? completed.cause : undefined);
+const endCause = (execution: ExecutionView) => execution.end?.cause ?? null;
 const sessionRefusal = (code: string) => /^(WORKER_)?SESSION_/.test(code);
 /**
  * The session ref after a Host-initiated activation CONTINUED the working session (a gate correction, a swap notice): identity, hash and
@@ -1151,6 +1154,7 @@ export function createDispatcher(deps: {
               summary,
               recreated,
               ticketContent: ticketTextOf(execution.request),
+              cause: endCause(previous),
             }),
         ...(updates.length ? ['', ...scopeSection(updates)] : []),
         ...(repair ?? []),
@@ -3405,6 +3409,7 @@ export function createDispatcher(deps: {
             null,
             elapsed(),
             completed.status === 'success' ? returned.session : null,
+            failureCause(completed),
           );
           if (completed.status === 'failure') endCode = failureCode;
           if (completed.status === 'failure') await questionUncertain();

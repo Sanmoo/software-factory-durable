@@ -221,8 +221,10 @@ test('ticket 46: a timeout stays critical (no guest cessation exists) but the se
   // As in the Worker session: critical() aborts the session, which aborts this tool's signal.
   const session = new AbortController();
   let critical = 0;
-  const native = builderBash(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }), () => {
+  const causes: unknown[] = [];
+  const native = builderBash(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }), cause => {
     critical++;
+    causes.push(cause);
     session.abort();
   });
   await assert.rejects(
@@ -230,6 +232,10 @@ test('ticket 46: a timeout stays critical (no guest cessation exists) but the se
     /^Error: Command timed out after 0\.01 seconds \(effects unknown\)$/,
   );
   assert.ok(critical > 0);
+  // #16: the Host's own cause of the interruption reaches the session: the command, the requested timeout and the measured duration.
+  const [cause] = causes.filter(item => item !== undefined) as { kind: string; command: string; timeoutSeconds: number; durationMs: number }[];
+  assert.deepEqual({ ...cause, durationMs: 0 }, { kind: 'command-timeout', command: './gradlew test', timeoutSeconds: 0.01, durationMs: 0 });
+  assert.ok(Number.isInteger(cause!.durationMs) && cause!.durationMs >= 10, `measured ${cause!.durationMs} ms`);
 });
 
 test('Bash role forging, stale phase/boot and administrative names cannot reach the VM', async t => {

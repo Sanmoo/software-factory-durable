@@ -96,6 +96,7 @@ for (const mode of ['complete', 'binary', 'capture-failure', 'transport-loss', '
     assert.equal(guestCalls, 1);
     assert.equal(provider.requests(), blocked ? 1 : 2);
     assert.equal(result.status, blocked ? 'interrupted' : 'completed');
+    assert.equal('cause' in result, false, 'an interruption whose cause the Host does not know carries none');
     const reopened = SessionManager.open(String(result.sessionFile), join(session.directory, 'sessions'));
     const tools = reopened.buildSessionContext().messages.filter(message => message.role === 'toolResult');
     assert.equal(tools.length, 1);
@@ -118,3 +119,27 @@ for (const mode of ['complete', 'binary', 'capture-failure', 'transport-loss', '
     }
     for (const value of secrets) assert.equal(JSON.stringify(result).includes(value), false);
   });
+
+test('a command timeout interrupts the Builder session with its cause: the command secret-filtered and cut at a fixed bound, the timeout and the duration', async t => {
+  const f = await nativeOwner(context, {
+    exec(_argv, options) {
+      const stopped = new Promise<void>(resolve => options.signal.addEventListener('abort', () => resolve(), { once: true }));
+      return {
+        async *output() {
+          await stopped;
+        },
+        result: Promise.resolve({ exitCode: 0 }),
+      };
+    },
+  });
+  t.after(() => f.close());
+  const long = `GITHUB_TOKEN=${secret} ./gradlew test ` + 'x'.repeat(600);
+  offlineProvider(t, () => ({ toolCalls: [{ id: 'bash-build', name: 'bash', arguments: { command: long, timeout: 0.01 } }] }));
+  const session = await offlineSession(f, context, secrets);
+  const result = (await session.activate('Build.')) as { status: string; cause?: { command: string; durationMs: number } };
+  assert.equal(result.status, 'interrupted');
+  const filtered = `GITHUB_TOKEN=█ ./gradlew test ${'x'.repeat(600)}`.slice(0, 512);
+  assert.deepEqual({ ...result.cause, durationMs: 0 }, { kind: 'command-timeout', command: filtered, timeoutSeconds: 0.01, durationMs: 0 });
+  assert.ok(result.cause!.durationMs >= 10);
+  for (const value of secrets) assert.equal(JSON.stringify(result).includes(value), false);
+});
