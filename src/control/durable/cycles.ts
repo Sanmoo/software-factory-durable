@@ -495,8 +495,6 @@ export async function acceptReopen(session: Session, input: CycleInput & { opera
     );
     if (decision.kind === 'refuse') return receiptOf(input, input.work_id, 'not-applied', decision.code);
     if (decision.kind === 'already') return receiptOf(input, input.work_id, 'already-satisfied', decision.code);
-    // A pull request whose head branch is gone cannot be reopened: the cause answers, not GitHub's generic refusal.
-    if (work!.closure!.cause === 'BRANCH_ABSENT') return receiptOf(input, input.work_id, 'not-applied', 'OWN_BRANCH_ABSENT');
     const at = new Date().toISOString();
     const effectId = randomUUID();
     work!.closure!.reopen = {
@@ -775,6 +773,7 @@ function settleNotApplied(
   at: string,
 ) {
   Object.assign(reopen, { state: 'not-applied', observation: { at, outcome: 'closed-unmerged' }, settledAt: at });
+  work.closure!.cause = branchAbsent ? 'BRANCH_ABSENT' : null;
   if (!branchAbsent) {
     work.closure!.nextStep =
       'The reopen was not applied (still closed). Nothing is repeated automatically: inspect GitHub and decide (`factory reopen` again, or `factory cancel`).';
@@ -782,10 +781,9 @@ function settleNotApplied(
     return;
   }
   // GitHub cannot reopen a pull request whose head branch was deleted: the absent branch is the cause, and reopen is no longer a way on.
-  work.closure!.cause = 'BRANCH_ABSENT';
   work.closure!.nextStep =
     'The reopen was not applied: the own branch of the pull request no longer exists on origin, so the pull request cannot be reopened. ' +
-    'Abandon this cycle and start another: `factory cancel <work>` then `factory new`.';
+    'Abandon this cycle and start another: `factory cancel <work>`, then, once the cancellation has ceased, `factory new <owner/repo#number>`.';
   const blocking = work.impediments.find(item => item.code === cycleImpediments.closedUnmerged);
   if (blocking) blocking.nextStep = work.closure!.nextStep;
   history(work, 'reopen-not-applied', 'controller-cycles', `${effectId}:BRANCH_ABSENT`, at);
@@ -821,6 +819,7 @@ async function recordReopen(
           'The own pull request is open again. Reopening grants no resume, scope or budget: ' +
           '`factory resume <work>` (current requirements re-read), then the usual commands (repair, update-scope, grant) decide any new activity.',
       });
+      work.closure!.cause = null;
       work.closure!.nextStep = 'Reopened and confirmed by observation; the Work stays suspended until `factory resume`.';
       history(work, 'reopen-confirmed', 'controller-cycles', effectId, at);
       rememberResult(index, work);
@@ -830,7 +829,6 @@ async function recordReopen(
       // Review MED (as ticket 16 MED 2): GitHub's applied response is the primary evidence; a contrary read may lag. Uncertain: re-read later.
       reopen.observation = { at, outcome: 'closed-unmerged-contradicting-applied' };
     } else if (input.observed === 'closed-unmerged' && (reopen.state === 'attempted' || reopen.sendingAt)) {
-      // Sent (or possibly sent) and still closed: never resent implicitly; another `factory reopen` is a new decision.
       settleNotApplied(work, reopen, effectId, input.branchAbsent === true, at);
     }
     return 'recorded' as const;
@@ -895,7 +893,7 @@ export function createCycleDesk(deps: {
     return decision.outcome === 'open' || decision.outcome === 'closed-unmerged' ? decision.outcome : ('other' as const);
   }
   /** Only a reopen still closed after a refusal asks why: the own branch absent on origin explains it (a read that does not conclude explains nothing). */
-  async function refusedForAbsentBranch(work: WorkRecord, after: string, sent: string) {
+  async function refusedForAbsentBranch(work: WorkRecord, after: 'open' | 'closed-unmerged' | 'other', sent: string | undefined) {
     if (after !== 'closed-unmerged' || sent === 'applied') return false;
     return (await readOriginTip(deps.access, work, ownPullRequestOf(work)!.headRef)).state === 'absent';
   }
@@ -905,7 +903,10 @@ export function createCycleDesk(deps: {
     const observed = await observeOwn(work);
     if (observed === null) return; // nothing concluded: kept for a later cycle
     if (observed !== 'closed-unmerged' || effect.state === 'attempted' || effect.sendingAt) {
-      await recordReopen(deps.session, work.work_id, effect.effectId, { observed });
+      await recordReopen(deps.session, work.work_id, effect.effectId, {
+        observed,
+        branchAbsent: await refusedForAbsentBranch(work, observed, effect.attempt?.outcome),
+      });
       return;
     }
     if (work.result !== 'closed-unmerged') {
