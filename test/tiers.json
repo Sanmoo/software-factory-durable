@@ -63,15 +63,15 @@
     },
     "test/entrypoints/lambda-crash-reconciliation.test.ts": {
       "slow": true,
-      "reason": "v2 ticket 15: the one real SIGKILL of a controller child process with a Lambda boot in progress (production composition over the file-backed fake AWS account and the gh world fixture, a local gh process per GitHub request), then a new owner on the same storage and account (testing.md: real crashes stay out of fast; variations are test/sandbox/lambda-reconciliation.test.ts)."
+      "reason": "The one real SIGKILL of a controller child process with a Lambda boot in progress (production composition over the file-backed fake AWS account and the gh world fixture, a local gh process per GitHub request), then a new owner on the same storage and account (testing.md: real crashes stay out of fast; variations are test/sandbox/lambda-reconciliation.test.ts)."
     },
     "test/entrypoints/lambda-environment-loss-composed.test.ts": {
       "slow": true,
-      "reason": "Two owner runs of the production composition over the fake AWS account, the in-process guest and the gh world fixture (a local gh process per GitHub request), shared with the Lambda journey (lambda-composed-fixture.ts): the environment dying under a running Builder followed by its substitute session over three boots, and a boot Control ends as a loss."
+      "reason": "One owner run of the production composition over the fake AWS account, the in-process guest and the gh world fixture (a local gh process per GitHub request), shared with the Lambda journey (lambda-composed-fixture.ts): the environment dying under a running Builder followed by its substitute session up to its Question, over two boots. 8 s alone on 2026-12-02."
     },
     "test/entrypoints/lambda-journey-composed.test.ts": {
       "slow": true,
-      "reason": "The Lambda journey: one owner run of the production composition over the fake AWS account, the in-process guest and the gh world fixture (a local gh process per GitHub request), shared with the loss variants (lambda-composed-fixture.ts). 5 to 15 s alone on 2026-11-21."
+      "reason": "The Lambda journey: one owner run of the production composition over the fake AWS account, the in-process guest and the gh world fixture (a local gh process per GitHub request), shared with the loss scenario (lambda-composed-fixture.ts). 6 to 15 s alone on 2026-12-02."
     },
     "test/entrypoints/journey-composed.test.ts": {
       "slow": true,

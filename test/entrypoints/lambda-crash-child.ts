@@ -1,4 +1,4 @@
-// Child controller of lambda-crash-reconciliation.test.ts (v2 ticket 15): real Control + Pi Durable/SQLite over the production execution
+// Child controller of lambda-crash-reconciliation.test.ts: real Control + Pi Durable/SQLite over the production execution
 // composition with the Lambda adapter and the file-backed fake AWS account. It runs until the Work's Execution has started in a boot
 // (a MicroVM running, the Builder at work), prints CUT and waits to be SIGKILLed: the boot owner dies with the process and the MicroVM
 // is left running in the account with nobody.

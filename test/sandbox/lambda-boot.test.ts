@@ -12,6 +12,7 @@ import {
   type EnvironmentRef,
   type GuestExecResult,
 } from '../../src/sandbox/index.js';
+import { connect, protocolVersion } from '../../src/protocol/index.js';
 import { accountClock, lambdaAccountFake } from './lambda-service-fake.js';
 import { lambdaGuestFake } from './lambda-guest-fake.js';
 
@@ -481,4 +482,82 @@ test('a new boot receives only the spec and instructions collected before the pr
   assert.ok(third.status === 'success', JSON.stringify(third));
   assert.deepEqual(third.artifacts, { restored: ['spec/v1', 'instructions/v1'], from: first.boot, lost: [second.boot] });
   assert.equal(guest.guestOf(microvm().microvmId)!.files.has('/artifacts/spec/v2/ticket.json'), false);
+});
+
+test('a boot stopped as a loss keeps the loss marker holder armed for the terminate hook; any other stop ends the holder first', async t => {
+  const { root, fake, guest, environment } = await installation(t);
+  const pushed: [string, string][] = [];
+  guest.world.origins[remote]!.push = (ref, sha) => pushed.push([ref, sha]);
+  // The service runs the guest's terminate hook when it ends the MicroVM.
+  const hooks: boolean[] = [];
+  const sandbox = createSandbox({
+    root,
+    lambdaService: profile => {
+      const real = fake.service(profile);
+      return {
+        ...real,
+        terminateMicrovm: async id => {
+          hooks.push(guest.terminateHook(id));
+          return real.terminateMicrovm(id);
+        },
+      };
+    },
+    lambdaTransport: guest.transport,
+    lambdaBootClock: accountClock(fake),
+    lambdaImageWait: { intervalSeconds: 10, maxSeconds: 900, sleep: accountClock(fake).sleep },
+    lambdaBootOwner: true,
+    remoteUrl: () => remote,
+  });
+  const unpublished = '2'.repeat(40);
+  /** One boot whose Builder grant reached the owner (the holder is armed with it) and whose HEAD holds a commit never pushed. */
+  const armedBoot = async () => {
+    const started = await sandbox.start({ environment, configuration: baseConfiguration, checkout });
+    assert.ok(started.status === 'success', JSON.stringify(started));
+    const context = {
+      workId,
+      executionId: 'execution-1',
+      invocationId: `builder-${started.boot.slice(-8)}`,
+      role: 'builder' as const,
+      environmentRef: environment,
+      bootRef: started.boot,
+      phaseId: 'builder-initial',
+    };
+    const channel = await connect(await sandbox.workerOwnerEndpoint(context), {
+      kind: 'host-boot',
+      binding: { workId, environmentRef: environment, bootRef: started.boot },
+    });
+    t.after(async () => channel.close());
+    await channel.send({
+      protocol_version: protocolVersion,
+      controller_run_id: null,
+      message_id: 'deliver-1',
+      reply_to: null,
+      kind: 'deliver-credential',
+      payload: { context, token: builderToken },
+    });
+    const reply = (await channel.messages[Symbol.asyncIterator]().next()).value!;
+    assert.deepEqual([reply.kind, reply.payload], ['credential-result', { status: 'delivered' }]);
+    const disk = guest.guestOf(fake.account.microvms.at(-1)!.microvmId)!;
+    disk.repository!.commit = unpublished;
+    return { boot: started.boot, disk };
+  };
+
+  const lost = await armedBoot();
+  assert.equal((await sandbox.stop({ environment, boot: lost.boot, reason: 'loss' })).status, 'success');
+  const markerRef = `refs/factory/lost/${workId}/${lost.boot}`;
+  assert.deepEqual([hooks, pushed], [[true], [[markerRef, unpublished]]], 'the hook pushed the committed HEAD to the marker ref');
+  assert.deepEqual(
+    lost.disk.executions.filter(item => item.program.startsWith('loss-marker-')).map(item => item.program),
+    ['loss-marker-arm'],
+  );
+  const record = (await sandbox.bootRecord({ environment, boot: lost.boot }))!;
+  assert.deepEqual([record.phase, record.stop?.reason, record.end?.reason], ['ended', 'loss', 'loss']);
+
+  const ended = await armedBoot();
+  assert.equal((await sandbox.stop({ environment, boot: ended.boot, reason: 'end' })).status, 'success');
+  assert.deepEqual([hooks, pushed.length], [[true, false], 1], 'the holder ended before the stop: the hook had nothing to push');
+  assert.deepEqual(
+    ended.disk.executions.filter(item => item.program.startsWith('loss-marker-')).map(item => item.program),
+    ['loss-marker-arm', 'loss-marker-disarm'],
+  );
 });

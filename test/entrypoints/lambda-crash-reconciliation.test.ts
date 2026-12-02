@@ -14,7 +14,7 @@ import { lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 import { githubWorld, issue } from './github-world-fixture.js';
 import { composeCrashInstallation, effective, tip } from './lambda-crash-fixture.js';
 
-// v2 ticket 15 (V2-33, V2-34), the ONE real crash scenario of the mechanism: a REAL controller child process (Control + Pi Durable/SQLite
+// The ONE real crash scenario of the mechanism: a REAL controller child process (Control + Pi Durable/SQLite
 // over the production execution composition, Lambda adapter) is SIGKILLed with a boot in progress. Its boot owner dies with it and the
 // MicroVM keeps running in the account. A NEW owner on the same installation root, storage and account takes the inventory by tag and
 // reconciles. Substituted: the AWS account (fake, kept in a file so it outlives the killed process), the guest, the worker process and
@@ -22,7 +22,7 @@ import { composeCrashInstallation, effective, tip } from './lambda-crash-fixture
 // The variations (unrecorded MicroVM, unconfirmed end, unreadable listing, tags listed or not) are `test/sandbox/lambda-reconciliation.test.ts`.
 const pullRequestRule = { type: 'pull_request', ruleset_id: 1, ruleset_source_type: 'Repository', ruleset_source: 'acme/project' };
 
-test("v2 ticket 15: after a SIGKILL of the controller with a boot in progress, the next owner inventories the account by tag, ends the MicroVM left without a living Execution with cessation confirmed by GetMicrovm and recorded, and never touches another installation's MicroVM", async t => {
+test("after a SIGKILL of the controller with a boot in progress, the next owner inventories the account by tag, ends the MicroVM left without a living Execution with cessation confirmed by GetMicrovm and recorded, and never touches another installation's MicroVM", async t => {
   const world = await githubWorld(t, {
     issues: [issue(3, { title: 'Factory smoke', body: 'Add docs/FACTORY_SMOKE.md.' })],
     pulls: [],
@@ -153,7 +153,7 @@ test("v2 ticket 15: after a SIGKILL of the controller with a boot in progress, t
     stop: { reason: string; detail: string };
     end: { reason: string; terminatedAt: string };
   };
-  // Final review, must-fix 1 (items 10, 18, 26): the Builder was at work in that boot and nobody could inspect it, so its end is a LOSS in
+  // The Builder was at work in that boot and nobody could inspect it, so its end is a LOSS in
   // the adapter's record and in Control's (from its own reads of origin), and the boot is in the Work's ledger.
   assert.deepEqual(
     [boot.phase, boot.microvmId, boot.stop.reason, boot.end.reason, boot.end.terminatedAt],

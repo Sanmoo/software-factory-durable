@@ -8,7 +8,7 @@ import { accountClock, accountImageWait, lambdaAccountFake } from '../sandbox/la
 import { lambdaGuestFake } from '../sandbox/lambda-guest-fake.js';
 import { worldScope } from './github-world-fixture.js';
 
-// v2 ticket 15: what the crashing controller child and its successor both compose (`lambda-crash-reconciliation.test.ts`): the PRODUCTION
+// What the crashing controller child and its successor both compose (`lambda-crash-reconciliation.test.ts`): the PRODUCTION
 // execution composition with the Lambda adapter, over the fake AWS account kept in a FILE (the account outlives the process, as the real
 // one does), a fresh in-process guest per process (a guest is reached only through the channel) and a worker that never finishes.
 export const tip = 'b'.repeat(40);
