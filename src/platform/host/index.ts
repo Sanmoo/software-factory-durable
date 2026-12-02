@@ -21,6 +21,7 @@ export {
   readConfinedFile,
   readSessionFile,
   recordWorkerLaunch,
+  sessionNeverWritten,
   sessionRefOfInvocation,
   sessionRefSchema,
   sessionFileLimits,

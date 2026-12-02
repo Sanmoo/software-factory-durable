@@ -355,7 +355,7 @@ test('A7: the Builder of a LOST Execution is measured from the session its invoc
       ['e-lost', null, { boot: 'boot-lost' }],
       ['e-failed', 'SESSION_NOT_RECORDED', null],
     ],
-    'only a recorded loss is searched; any other unrecorded session stays unrecorded',
+    'only a recorded loss, or a failure in a known boot, is searched; a failure without a boot stays unrecorded',
   );
   const lost = subjects[0]!;
   assert.deepEqual(sessionLocator(work({ previousExecutions: [lostExecution, failed], losses: [loss] }), lost), {
@@ -1490,17 +1490,25 @@ test('a Builder that failed after its session existed is measured from it, marke
     failed('e-interrupted', 'WORKER_INTERRUPTED', { session: ref }),
     failed('e-budget', 'WORKER_BUDGET_EXHAUSTED', { session: ref }),
     failed('e-before', 'WORKER_INTERRUPTED', { sessionAbsent: true }),
+    { ...failed('e-unreturned', 'WORKER_EXECUTION_UNCERTAIN', {}), dispatch: { ...basisExecution('x').dispatch, boot: 'boot-1' } } as ExecutionView,
   ];
   const subjects = usageSubjects(work({ previousExecutions: executions })).filter(item => item.role === 'builder');
-  const measured = subjects.map(item => usageActivity(item, item.missing ? null : read(['a']), new Set()));
+  // The session a Builder left without returning it is looked up by its invocation: no hash was recorded, so it is read unverified.
+  const observed = (item: UsageSubject): UsageObservation | null =>
+    item.missing ? null : item.unreturned ? ({ ...read(['a']), integrity: 'unverified' } as UsageObservation) : read(['a']);
+  const measured = subjects.map(item => usageActivity(item, observed(item), new Set()));
   assert.deepEqual(
     measured.map(item => [item.executionId, item.measurement, item.code, item.tokens?.total ?? null, item.session.state]),
     [
       ['e-interrupted', 'complete', 'SESSION_ENDED_BY_INTERRUPTION', 16, 'complete'],
       ['e-budget', 'complete', 'SESSION_ENDED_BY_BUDGET', 16, 'complete'],
       ['e-before', 'unavailable', 'SESSION_NOT_CREATED', null, 'absent'],
+      ['e-unreturned', 'partial', 'SESSION_ENDED_BY_INTERRUPTION', 16, 'complete'],
     ],
   );
+  assert.deepEqual(sessionLocator(work({ previousExecutions: executions }), subjects[3]!), {
+    invocation: { executionId: 'e-unreturned', invocationId: 'e-unreturned-inv' },
+  });
   assert.deepEqual(sessionLocator(work({ previousExecutions: executions }), subjects[1]!), { ref: ref.ref, sha256: ref.sha256 });
   // Entries the SDK wrote but that cannot be read stay the stronger reason.
   assert.equal(usageActivity(subjects[0]!, read(['b'], { malformed: 1 }), new Set()).code, 'USAGE_ENTRIES_UNREADABLE');

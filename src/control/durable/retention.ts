@@ -14,6 +14,7 @@ import type {
   RetentionView,
 } from '../types.js';
 import { concluded, ownEnvironments } from '../rules/delivery.js';
+import { unreturnedFailure } from '../rules/inspection.js';
 import {
   classifyDetails,
   defaultRetentionDays,
@@ -129,11 +130,13 @@ async function builderSessionOf(
   const recorded: { ref: string; sha256: string; bytes: number } | null = execution.end?.session ?? null;
   // Acceptance finding A7: a lost Execution returned no session; the one its invocation left in the lost boot is its Builder session copy.
   const loss = recorded ? undefined : (work.losses ?? []).findLast(item => item.executionId === execution.executionId);
-  if (!loss || !details.lostSession) return recorded;
+  // So is the session of a Builder that failed without returning it, in its own boot.
+  const boot = loss?.boot ?? (unreturnedFailure(execution) ? execution.dispatch.boot : null);
+  if (!boot || !details.lostSession) return recorded;
   try {
     return await details.lostSession({
       workId: work.work_id,
-      boot: loss.boot,
+      boot,
       executionId: execution.executionId,
       invocationId: execution.invocationId,
     });
