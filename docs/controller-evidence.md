@@ -122,14 +122,14 @@ públicas reais dentro de um subprocesso sob flock; não substitui persistência
 
 | Subcaso V-01/V-11 | Expectativa e observado | Fonte |
 | --- | --- | --- |
-| Pausa/reinício limpo | Recibo durável, pausa e uma entrada de histórico preservados; reenvio recupera o mesmo recibo; unpause não libera despacho | `controller-ownership.test.ts` (reinício após SIGKILL), `operational-cli.test.ts` (SIGTERM → 0) |
+| Pausa/reinício limpo | Recibo durável, pausa e uma entrada de histórico preservados; reenvio recupera o mesmo recibo; unpause não libera despacho | `controller-ownership.test.ts` (reinício após SIGKILL), `controller-boot-state.test.ts` (reenvio e unpause após reinício), `operational-cli.test.ts` (SIGTERM → 0) |
 | Exclusividade/aliases | Mesmo path, alias symlink da raiz e path normalizado recusam segundo proprietário; inode do lock permanece; owner interno sem flock recusa abertura | `controller-ownership.test.ts` |
 | Crash de processo | SIGKILL somente no owner temporário; novo processo adquire lock, recupera pausa confirmada e continua com despacho fechado | `controller-ownership.test.ts` |
 | Falha de commit | `prlimit --fsize=0:0` **somente no PID temporário** impede escrita SQLite; nenhuma confirmação durável; saída não limpa; reabertura mostra pausa/histórico/pedido sem transição parcial | `controller-ownership.test.ts` |
 | Descritor não herdado | Subprocesso Node real permanece vivo após SIGKILL do dono flock; outro flock adquire o mesmo arquivo antes de matar esse filho de teste | `control-public.test.ts`, `control-fixture.ts` |
 | ACK perdido | Socket real é fechado após envio, sem ler ACK; proprietário permanece consultável, resultado conhecido é recuperado | `controller-ingress.test.ts` |
 | Duplicação/conflito | Oito conexões concorrentes reapresentam o ID; uma entrada de histórico; conteúdo diferente recusa; mensagem de abertura antiga/origem worker não altera pausa | `controller-ingress.test.ts` |
-| Barreira | Antes de run: closed/reconciliação; depois do inventário vazio e unpause: ainda closed; recursos desconhecidos tanto em environments quanto run permanecem preservados e impedem classificação vazia | `control-public.test.ts`, `controller-ownership.test.ts` |
+| Barreira | Antes de run: closed/reconciliação; depois do inventário vazio e unpause: ainda closed; recursos desconhecidos tanto em environments quanto run permanecem preservados e impedem classificação vazia | `control-public.test.ts`, `controller-boot-state.test.ts` |
 | Config inválida/offline | Template incompleto não abre DB; consulta offline sai com erro explícito, não acessa banco | `controller-ownership.test.ts` |
 | Frames | UTF-8 fragmentado byte a byte e frames coalescidos; nenhum despacho antes da linha; versão/campos/UTF-8/EOF parcial/limite inválidos entregam erro ao handler, nunca mensagem válida | `protocol.test.ts` |
 | Transporte versus commit | send resolve sem recibo fabricado; só o owner pode devolver durable depois do commit | `protocol.test.ts`, `controller-ingress.test.ts` |
