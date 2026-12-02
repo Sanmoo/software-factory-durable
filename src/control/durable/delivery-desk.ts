@@ -10,6 +10,7 @@ import {
   environmentOutcomes,
   explicitCancelledCleanup,
   explicitPending,
+  mergeReads,
   ownPullRequestOf,
   planCleanup,
   selectPending,
@@ -63,21 +64,8 @@ export function createDeliveryDesk(deps: {
 
   async function observeMerges(works: WorkRecord[]) {
     if (!deps.repository.readOwnMerge) return;
-    // Least recently read first (never-read first): a bounded number of reads per cycle reaches every Work in turn. Ticket 25: cancelled cycles
-    // and own PRs closed without merge are still read (a human may reopen and merge: a confirmed merge always delivers); reading never
-    // reopens, resumes or replaces anything.
-    // A cancelled Work whose own PR was observed closed without merge is no longer read (review MED-HIGH).
-    const candidates = works
-      .filter(
-        work =>
-          (work.result === 'open' ||
-            work.result === 'closed-unmerged' ||
-            (work.result === 'cancelled' && work.delivery?.observations.at(-1)?.outcome !== 'closed-unmerged')) &&
-          ownPullRequestOf(work) &&
-          configured(work.repository.repository),
-      )
-      .sort((a, b) => (a.delivery?.lastReadAt ?? '').localeCompare(b.delivery?.lastReadAt ?? ''));
-    for (const work of candidates.slice(0, readsPerCycle)) {
+    const candidates = mergeReads(works, configured, readsPerCycle);
+    for (const work of candidates) {
       if (deps.stopped()) return;
       try {
         await observeOne(work);

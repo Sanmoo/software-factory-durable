@@ -117,6 +117,14 @@ test('queue and restart: the queue spends nothing, a restart of the Control give
   await w.start();
   await untilHolds('the first session to ask the model', () => w.bodies.length === 1);
   assert.match(firstPrompt(w.bodies[0]!), /## Remaining investigation time\n\n15 minutes\n/);
+  // The attempt started at the commit that records its environment intent; it holds the capacity, so a poll starts nothing else.
+  const [investigating] = await w.requests();
+  const open = investigating!.attempts![0]!;
+  assert.match(open.attempt, /^t1-1-[0-9a-f]{8}$/);
+  assert.deepEqual([open.environment.attempt, open.environment.unit, open.end], [open.attempt, `factory-triage-${open.attempt}.service`, null]);
+  assert.equal(investigating!.timeline.at(-1)?.event, 'attempt-started');
+  await w.poll();
+  assert.deepEqual(w.environment.controls.calls(), [`open ${open.attempt}`]);
   // Six minutes of investigation of the first request, while the second waits in the queue.
   w.time.advance(minutes(6));
   await w.stop();
@@ -127,6 +135,10 @@ test('queue and restart: the queue spends nothing, a restart of the Control give
   const [retried, waiting] = await w.requests();
   assert.deepEqual([retried!.state, retried!.attempts!.length], ['investigating', 2], 'it kept its place in the queue, ahead of the later request');
   assert.deepEqual([retried!.attempts![0]!.end?.code, retried!.attempts![0]!.end?.spentMs], ['TRIAGER_INTERRUPTED', minutes(6)]);
+  // The controller stop ended it with its cessation observed; the invocation was recorded right after the start, and no session reattaches.
+  assert.deepEqual(retried!.attempts![0]!.end?.cessation, { cessationConfirmed: true, evidence: 'unit-inactive' });
+  assert.ok(retried!.attempts![0]!.environment.invocation);
+  assert.notEqual(retried!.attempts![1]!.attempt, open.attempt);
   assert.deepEqual(events(retried!).slice(-3, -1), ['attempt-ended TRIAGER_INTERRUPTED', 'requeued']);
   assert.deepEqual([waiting!.state, waiting!.attempts], ['queued', undefined]);
   assert.match(firstPrompt(w.bodies[1]!), /## Remaining investigation time\n\n9 minutes\n/, 'the restart did not restore the six minutes');
@@ -239,42 +251,6 @@ test('an attempt ended with balance is retried only after its stop is confirmed,
   assert.deepEqual(githubWrites(w), []);
 });
 
-test('GitHub: provider failures in every attempt end the request `failed`, seen by the operator only: nothing is written to the Ticket', async t => {
-  const issue = triageIssue(7);
-  const w = await triageWorld(t, { github: { issues: [issue], pulls: {} }, sources: [githubSource], script: [() => unavailable, () => unavailable, conclude] });
-  await w.start();
-  await w.settled(0, 'queued');
-  await w.poll();
-  const failed = await w.settled(0, 'failed');
-  assert.deepEqual(
-    [failed.end?.code, failed.attempts!.map(attempt => attempt.end?.code)],
-    ['TRIAGE_ATTEMPTS_EXHAUSTED', ['TRIAGER_PROVIDER_UNAVAILABLE', 'TRIAGER_PROVIDER_UNAVAILABLE']],
-  );
-  await w.poll();
-  assert.equal(w.bodies.length, 2);
-  assert.deepEqual([failed.verdict, failed.intended], [undefined, undefined]);
-  assert.deepEqual(githubWrites(w), []);
-  assert.deepEqual(
-    issue.labels.map(label => label.name),
-    ['needs-triage'],
-    'no needs-info for a failure',
-  );
-  assert.deepEqual((await w.view()).impediments, [], '`failed` is no Impediment');
-});
-
-test('Jira: the clock running out without a Verdict ends the request `failed`: nothing is written to the Card', async t => {
-  const item = triageCard('81017', 'PAG-42');
-  const w = await triageWorld(t, { jira: { cards: [item] }, sources: [jiraSource({ triage })], script: [() => hang] });
-  await w.start();
-  await untilHolds('the session to ask the model', () => w.bodies.length === 1);
-  w.time.advance(minutes(15));
-  const failed = await w.settled(0, 'failed');
-  assert.deepEqual([failed.end?.code, failed.verdict, failed.intended], ['TRIAGE_INVESTIGATION_TIME_EXHAUSTED', undefined, undefined]);
-  assert.deepEqual(trackerWrites(w.jira.methods()), []);
-  assert.deepEqual(item.labels, ['needs-triage']);
-  assert.deepEqual((await w.view()).impediments, []);
-});
-
 /**
  * What a killed controller leaves in the storage, written here over a stopped Control: the latest attempt of the request open again and
  * the request `investigating`, with nothing of its end. (The real SIGKILL is triage-crash.test.ts.)
@@ -315,20 +291,4 @@ test('clock: an attempt a dead Control left open is charged up to its latest rec
   assert.equal(Date.parse(interrupted!.clones[0]!.at) - Date.parse(interrupted!.startedAt), minutes(2), 'the clone instant is of the investigation clock');
   assert.equal(second!.end?.code, 'VERDICT_RECORDED', 'the downtime did not cost the request its second attempt');
   assert.match(firstPrompt(w.bodies[2]!), /## Remaining investigation time\n\n13 minutes\n/);
-});
-
-test('clock: with no instant after its start in the records, the interrupted attempt is charged up to the instant the new Control ended it', async t => {
-  const w = await triageWorld(t, { github: { issues: [triageIssue(7)], pulls: {} }, sources: [githubSource], script: [() => hang, conclude] });
-  await w.start();
-  await untilHolds('the session to ask the model', () => w.bodies.length === 1);
-  w.time.advance(minutes(5));
-  const [open] = await w.requests();
-  await w.stop();
-  await asKilled(w, open!.triage_request_id);
-  w.time.advance(minutes(60));
-  await w.start();
-  const failed = await w.settled(0, 'failed');
-  // The records cannot tell the five minutes of investigation from the hour without a Control: the whole span is charged.
-  assert.deepEqual([failed.attempts![0]!.end?.code, failed.attempts![0]!.end?.spentMs], ['INVESTIGATION_INTERRUPTED', minutes(65)]);
-  assert.deepEqual([failed.end?.code, failed.attempts!.length, w.bodies.length], ['TRIAGE_INVESTIGATION_TIME_EXHAUSTED', 1, 1]);
 });

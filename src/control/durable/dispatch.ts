@@ -166,7 +166,7 @@ import {
   refusedWithoutActivity,
 } from '../rules/recovery.js';
 import { recordEnvironmentEnd } from './environment-end.js';
-import { channelLossReason, channelUnrecoverableCode, failureCodeAfter } from '../rules/channel-report.js';
+import { asksChannelReport, channelLossRecorded, channelLossReason, channelUnrecoverableCode, failureCodeAfter } from '../rules/channel-report.js';
 import { recordChannelReport, recordChannelReportUnread } from './channel-report.js';
 import { budgetExhaustedCode, builderBudgetPolicy, stateSummary, type AnsweredQuestion, type SummaryInput } from '../rules/budget-continuation.js';
 import { reconcileExecution } from './recovery.js';
@@ -1328,7 +1328,7 @@ export function createDispatcher(deps: {
     environment: EnvironmentRef,
     boot: BootRef,
   ): Promise<{ report: ChannelReport | null; unread: string | null }> {
-    if (!ports.sandbox.capabilities?.channelRecovery || !ports.sandbox.channelReport) return { report: null, unread: null };
+    if (!asksChannelReport(ports.sandbox.capabilities) || !ports.sandbox.channelReport) return { report: null, unread: null };
     let report: ChannelReport | null = null;
     let unread: string | null = null;
     try {
@@ -3418,7 +3418,7 @@ export function createDispatcher(deps: {
       if (lossStop) await lifecycle.withdraw('ended', { notifyWorker: false });
       // Operator decision 6: the environment was alive and unreachable, so without a persistent disk ending its boot loses what it held
       // and `origin` does not. Recorded as a loss (v2 ticket 12) before the Slot is released, so before the substitute can start.
-      if (diskless && boot && channelLost)
+      if (boot && channelLost && channelLossRecorded(ports.sandbox.capabilities, channelLost))
         await recordLossOf(
           work,
           execution,

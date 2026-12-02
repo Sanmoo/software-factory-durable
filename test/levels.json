@@ -2,7 +2,9 @@
   "$comment": "Test levels (ADOPTION-PLAN.md S3). The files listed are unit level: they exercise a module through its public interface and reach no runtime I/O, which the Context boundaries cruise enforces (rule unit-performs-io, reported under the Unit tests quality gate). Every other test file is integration level: it drives a context against real processes, filesystems and storage, with only third-party systems (GitHub through the local gh fixture, model providers) doubled.",
   "schemaVersion": 1,
   "unit": [
+    "test/code-repository/publication-facts.test.ts",
     "test/code-repository/pull-request-facts.test.ts",
+    "test/code-repository/ref-facts.test.ts",
     "test/control/admission-rules.test.ts",
     "test/control/boot-notice-rules.test.ts",
     "test/control/boot-rotation-rules.test.ts",
@@ -35,6 +37,7 @@
     "test/control/readiness-rules.test.ts",
     "test/control/quiescence-rules.test.ts",
     "test/control/recovery-rules.test.ts",
+    "test/control/repair-rules.test.ts",
     "test/control/retention-rules.test.ts",
     "test/control/retry50-rules.test.ts",
     "test/control/review-recovery-rules.test.ts",
@@ -49,7 +52,9 @@
     "test/control/triage-publication-rules.test.ts",
     "test/control/triage-verdict-rules.test.ts",
     "test/dashboard/history-logs.test.ts",
+    "test/entrypoints/cli-arguments.test.ts",
     "test/entrypoints/configuration-schema.test.ts",
+    "test/issue-tracker/github-ticket-facts.test.ts",
     "test/issue-tracker/github-dependencies.test.ts",
     "test/dashboard/home.test.ts",
     "test/dashboard/observation.test.ts",
@@ -57,6 +62,7 @@
     "test/dashboard/usage.test.ts",
     "test/dashboard/work.test.ts",
     "test/platform/github/responses.test.ts",
+    "test/platform/host/worker-launch-schema.test.ts",
     "test/runner/architecture.test.ts",
     "test/runner/avoided-terms.test.ts",
     "test/runner/complexity.test.ts",
@@ -69,12 +75,16 @@
     "test/sandbox/investigation-stop-rules.test.ts",
     "test/sandbox/lambda-guest-image.test.ts",
     "test/sandbox/sandbox-boot-markers.test.ts",
+    "test/workers/capture-refusal.test.ts",
     "test/workers/gate-evidence.test.ts",
     "test/workers/handoff-gate-documented.test.ts",
     "test/workers/handoff-gate-observed.test.ts",
     "test/workers/push-policy.test.ts",
     "test/workers/read-observer.test.ts",
     "test/workers/reviewer-budget.test.ts",
-    "test/workers/session-closure-cause.test.ts"
+    "test/workers/secret-scan.test.ts",
+    "test/workers/session-closure-cause.test.ts",
+    "test/workers/session-tools.test.ts",
+    "test/workers/triager-mcp-selection.test.ts"
   ]
 }

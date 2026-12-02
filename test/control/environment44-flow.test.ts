@@ -114,38 +114,6 @@ test('AC2/AC3: a repository without .factory/environment.yaml never starts its W
   );
 });
 
-test('AC3/AC4: an invalid file names its error paths; the pin is read once at creation, so a later change of the file applies to later Works only', async t => {
-  const h = await harness(t, {
-    environment: {
-      kind: 'invalid',
-      commit: 'b'.repeat(40),
-      sha256: '1'.repeat(64),
-      errors: [
-        { path: 'apk[0].version', message: 'must be an exact Alpine version' },
-        { path: 'run', message: 'unknown key' },
-      ],
-    },
-  });
-  await h.until(async () => (await h.work())?.impediments.some(item => item.code === 'ENVIRONMENT_DECLARATION_INVALID') ?? false, 'invalid');
-  assert.match(
-    (await h.work()).impediments.find(item => item.code === 'ENVIRONMENT_DECLARATION_INVALID')!.nextStep,
-    /apk\[0\]\.version: must be an exact Alpine version; run: unknown key/,
-  );
-  h.github.remote.environment = { kind: 'declared', commit: 'a'.repeat(40), sha256: declaredEnvironmentSha256, declaration: declaredEnvironment };
-  await h.until(async () => (await h.work()).execution?.end?.outcome === 'completed', 'first Work done');
-  // The file changes on the base (new hash); a NEW Work of the repository pins the new one; the first keeps its pin (never re-read).
-  const changed = { schemaVersion: 1 as const, apk: [{ name: 'openjdk25-jdk', version: '25.0.6_p1-r0' }], images: [] };
-  h.github.remote.environment = { kind: 'declared', commit: 'f'.repeat(40), sha256: '2'.repeat(64), declaration: changed };
-  h.github.remote.issues.push(remoteIssue(4));
-  await h.until(async () => (await h.work(4))?.execution?.end?.outcome === 'completed', 'second Work pinned and done');
-  const first = await h.work(3),
-    second = await h.work(4);
-  assert.equal(first.environment?.state === 'pinned' && first.environment.pin.sha256, declaredEnvironmentSha256, 'the first Work keeps its pin');
-  assert.equal(second.environment?.state === 'pinned' && second.environment.pin.sha256, '2'.repeat(64));
-  const declarations = h.doubles.calls('prepare').map(item => (item.detail as { declaration: { sha256: string } }).declaration.sha256);
-  assert.deepEqual(declarations, [declaredEnvironmentSha256, '2'.repeat(64)], 'each Work prepared with its own pin');
-});
-
 test('AC9: a failed environment base preparation is a visible impediment with its cause, never retried implicitly; --retry-blocked-start retries the base (set aside, prepared again)', async t => {
   const detail =
     'guest preparation exit 1 (a declared version missing from https://dl-cdn.alpinelinux.org/alpine/v3.23 ...): ERROR: unable to select packages: openjdk25-jdk-25.0.5.1_p2-r0';

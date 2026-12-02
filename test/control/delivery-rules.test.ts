@@ -7,6 +7,7 @@ import {
   decideMerge,
   environmentOutcomes,
   mergePlan,
+  mergeReads,
   ownPullRequestOf,
   planCleanup,
   recoverLostIntents,
@@ -293,4 +294,50 @@ test('retries select only pending resources; a lost result is indeterminate, nev
     ],
     'a re-plan keeps concluded results and adds only new owned resources',
   );
+});
+
+test('each cycle reads a bounded number of own pull requests, least recently read first, and keeps watching closures a human may reopen', () => {
+  const link = { publication: { branch: own.headRef, base: 'main', linkedHeads: [], pullRequest: { ...own, headSha: 'a'.repeat(40) } } as never };
+  const work = (id: string, result: string, lastReadAt: string | null = null, last: string | null = null) => ({
+    id,
+    result,
+    repository: { repository: 'acme/project' },
+    ...link,
+    delivery: { lastReadAt, observations: last ? [{ outcome: last }] : [] },
+  });
+  const configured = (repository: string) => repository === 'acme/project';
+  const ids = (works: { id: string }[]) => works.map(item => item.id);
+  assert.deepEqual(
+    ids(
+      mergeReads(
+        [
+          work('read-late', 'open', '2026-11-14T12:00:00Z'),
+          work('closed', 'closed-unmerged', '2026-11-14T10:00:00Z', 'closed-unmerged'),
+          work('never', 'open'),
+          work('cancelled', 'cancelled', '2026-11-14T11:00:00Z', 'open'),
+        ],
+        configured,
+        8,
+      ),
+    ),
+    ['never', 'closed', 'cancelled', 'read-late'],
+  );
+  // Not read: delivered or finished Works, a cancelled cycle whose own PR was seen closed without merge, no own PR, another repository.
+  assert.deepEqual(
+    ids(
+      mergeReads(
+        [
+          work('delivered', 'delivered'),
+          work('cancelled-closed', 'cancelled', null, 'closed-unmerged'),
+          { ...work('unlinked', 'open'), publication: null },
+          { ...work('elsewhere', 'open'), repository: { repository: 'acme/other' } },
+        ],
+        configured,
+        8,
+      ),
+    ),
+    [],
+  );
+  const many = Array.from({ length: 10 }, (_, n) => work(`w${n}`, 'open', `2026-11-14T12:00:0${9 - n}Z`));
+  assert.deepEqual(ids(mergeReads(many, configured, 8)), ['w9', 'w8', 'w7', 'w6', 'w5', 'w4', 'w3', 'w2']);
 });
