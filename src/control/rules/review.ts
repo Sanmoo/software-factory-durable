@@ -355,10 +355,9 @@ export function opinionCorrelated(round: Pick<ReviewRoundView, 'round' | 'review
 /** A concrete authorization is valid only when Control could CORRELATE it: an answered Question of this Work, or a preserved source that
  * the Host confirmed exists and is listed in that version's sources.json (never a path-prefix guess). */
 const authorizationOk = (
-  value: ConcreteAuthorization | null,
+  value: ConcreteAuthorization,
   facts: { workId: string; question(id: string): { workId: string; state: QuestionView['state'] } | null; source(reference: string): boolean },
 ) => {
-  if (!value) return true;
   if (value.kind === 'question') {
     const question = facts.question(value.questionId);
     return question?.workId === facts.workId && question.state === 'answered';
