@@ -2,7 +2,7 @@ import { lstat, unlink } from 'node:fs/promises';
 import { inspectStorage, openControl, type ExecutionPorts, type TriagePorts } from '../../control/index.js';
 import { upgradeBlocksStart } from './upgrade.js';
 import { serveControl } from './serve.js';
-import { controllerPaths, startFailureCause, verifyControllerLock } from '../../platform/host/index.js';
+import { controllerPaths, onParentLost, startFailureCause, verifyControllerLock } from '../../platform/host/index.js';
 import { readConfiguration } from '../configuration.js';
 import { applicationRoot, inspectRelease } from '../release.js';
 import { composeProductionAccess, composeProductionExecution, composeProductionTriage, composeRuntimeInventory, composeTriageDetails } from './composition.js';
@@ -106,6 +106,15 @@ async function own(root: string): Promise<number> {
   const terminate = () => stop.abort();
   process.on('SIGINT', terminate);
   process.on('SIGTERM', terminate);
+  onParentLost(() => {
+    console.error(
+      JSON.stringify({
+        code: 'CONTROLLER_PARENT_LOST',
+        message: 'The launcher process above the owner died; stopping administratively as on SIGTERM. Start `factory run` again to resume.',
+      }),
+    );
+    terminate();
+  });
   const effective = validated.configuration.effective;
   // Polling cadence comes only from the validated configuration (default 60 s); no reload or per-Work override.
   // Ticket 26: host inventory of own runtime resources, after the lock and before the storage opens (attributed, never ignored).

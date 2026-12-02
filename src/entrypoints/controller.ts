@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
+import type { Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { controllerPaths, prepareControllerLock, startFailureCause } from '../platform/host/index.js';
+import { controllerPaths, onParentLost, prepareControllerLock, startFailureCause } from '../platform/host/index.js';
 
 /**
  * The owner's environment: PATH and the C locale, plus ONLY the user-manager bus (real run qcand34-v1: without it `systemd-run --user` /
@@ -22,12 +23,15 @@ async function launch(root: string, upgrade: string[] | undefined): Promise<numb
   const owner = spawn(
     'flock',
     ['--exclusive', '--nonblock', '--no-fork', '--conflict-exit-code', '73', paths.lockPath, process.execPath, script, paths.root, ...(upgrade ?? [])],
-    { stdio: 'inherit', env: ownerEnvironment(process.env, process.getuid?.()) },
+    // fd 3: the owner's parent pipe (onParentLost); it crosses flock's no-fork exec.
+    { stdio: ['inherit', 'inherit', 'inherit', 'pipe'], env: ownerEnvironment(process.env, process.getuid?.()) },
   );
+  (owner.stdio[3] as Socket).unref();
   const interrupt = () => owner.kill('SIGINT');
   const terminate = () => owner.kill('SIGTERM');
   process.on('SIGINT', interrupt);
   process.on('SIGTERM', terminate);
+  onParentLost(terminate);
   try {
     const code = await new Promise<number>((resolve, reject) => {
       owner.once('error', reject);

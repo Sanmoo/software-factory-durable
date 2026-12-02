@@ -33,6 +33,7 @@ import { access, constants, statfs, stat, lstat, realpath, open, readdir, readFi
 import type { BigIntStats } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { Socket } from 'node:net';
 export {
   planWorkerLaunch,
   launchWorker,
@@ -89,6 +90,24 @@ export async function controllerPaths(root: string) {
 export async function prepareControllerLock(lockPath: string): Promise<void> {
   const file = await open(lockPath, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600);
   await file.close();
+}
+
+/**
+ * The launcher chain (`factory run` → intermediate → owner under flock) passes each child the read end of a pipe on fd 3. Its end of file
+ * means the parent died, even by SIGKILL, and is handled like SIGTERM. A process started without that pipe has no parent to watch.
+ */
+export function onParentLost(lost: () => void): void {
+  let pipe: Socket;
+  try {
+    pipe = new Socket({ fd: 3, readable: true, writable: false });
+  } catch {
+    return; // fd 3 closed, or not a pipe (a file such as flock's lock when started outside the chain).
+  }
+  pipe
+    .on('error', () => {})
+    .once('close', lost)
+    .resume()
+    .unref();
 }
 
 /** Linux proof that this very process, after flock's no-fork exec, owns the stable lock. */
