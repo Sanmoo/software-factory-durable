@@ -4,7 +4,7 @@ import { defineDoc, defineDocFamily } from '@earendil-works/pi-durable';
 import type { TicketRef } from '../../issue-tracker/index.js';
 import type { TriageAttempt, TriageRequest, TriageSourceRef, TriageTimelineEntry } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
-import { isTerminalTriageState, triageTransitionAllowed, type TriageLabelApplication, type TriageRequestState } from '../rules/triage.js';
+import { isTerminalTriageState, startHold, triageTransitionAllowed, type TriageLabelApplication, type TriageRequestState } from '../rules/triage.js';
 import { ticketIndex } from './admission.js';
 import type { Session } from './store.js';
 
@@ -207,8 +207,9 @@ export async function updateTriageAttempt(session: Session, triage_request_id: s
 export async function holdTriageStart(session: Session, triage_request_id: string, code: string, at: string): Promise<void> {
   await session.commit(async tx => {
     const request = (await tx.doc(triageRequests, triage_request_id, null)).request;
-    if (request?.state !== 'queued' || request.startHold?.code === code) return;
-    request.startHold = { code, since: at };
+    const hold = request ? startHold(request, code, at) : null;
+    if (!request || !hold) return;
+    request.startHold = hold;
     request.timeline.push({ at, event: 'start-held', code });
   }, BACKGROUND_CONTEXT);
 }

@@ -16,7 +16,7 @@ import {
 import { publishableContent } from '../../src/control/rules/publication.js';
 import { humanTips } from '../../src/control/rules/divergence.js';
 import type { ClosedCorrection, PublicationView, RepairReason, WorkCorrection } from '../../src/control/types.js';
-import { basisExecution, observedPull, readyPublication } from './readiness-seed.js';
+import { basisExecution, observedPull, readyPublication } from './readiness-fixtures.js';
 
 // Ticket 22 pure rules (R, controlled data): effective impediments of the own PR versus non-triggers, consolidation/withdrawal/repeated
 // events, closure without waiting for CI, the repair queue order and the Builder's repair section. No I/O; not evidence of GitHub.

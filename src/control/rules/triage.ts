@@ -163,6 +163,13 @@ export function attemptEndCode(completion: { status: 'failure'; code: string } |
   return completion.status === 'completed' ? 'TRIAGER_ENDED_WITHOUT_VERDICT' : 'TRIAGER_INTERRUPTED';
 }
 
+/**
+ * What a request records when its Ticket could not be read at its turn to start: only a `queued` request is held, once per code (`null`:
+ * nothing to record), so a read that keeps failing the same way is not repeated in the timeline at every pass.
+ */
+export const startHold = (request: { state: TriageRequestState; startHold?: { code: string } | null }, code: string, at: string) =>
+  request.state === 'queued' && request.startHold?.code !== code ? { code, since: at } : null;
+
 // ---- The budget of a request, the Triage capacity and the retained capacity ----
 /** The two installation limits of one request (`triager.investigationMinutes`, `triager.attempts`); the third axis is the model's, per attempt. */
 export type TriageBudget = { investigationMs: number; attempts: number };
