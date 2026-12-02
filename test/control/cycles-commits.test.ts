@@ -29,7 +29,7 @@ async function harness(t: { after(fn: () => Promise<void> | void): void }, optio
     }, BACKGROUND_CONTEXT);
   const remote: Remote = { issues: [remoteIssue(3)], pulls: {} };
   const github = githubDoubles(remote);
-  const pr = { pull: ownFacts() as ReturnType<typeof ownFacts> | 'unavailable', branch: {} as Record<string, string> };
+  const pr = { pull: ownFacts() as ReturnType<typeof ownFacts> | 'unavailable', branch: { 'factory/3-own': 'c'.repeat(40) } as Record<string, string> };
   const delivery = deliveryRepository(pr);
   const reopens: { outcome: PullRequestReopen['kind'] | 'applied-but-closed'; calls: string[]; during?: () => Promise<unknown> } = {
     outcome: 'applied',
@@ -37,13 +37,34 @@ async function harness(t: { after(fn: () => Promise<void> | void): void }, optio
   };
   const repository: CodeRepository = {
     ...delivery.repository,
+    // The own branch on origin, as the PR fixture's branch map says (a missing entry is absent); the base is always present.
+    async findPublication(correlation) {
+      const branches = Object.fromEntries(
+        correlation.knownBranches.map(name => {
+          const sha = name === 'main' ? 'b'.repeat(40) : pr.branch[name];
+          return [name, sha ? { state: 'present' as const, sha } : { state: 'absent' as const }];
+        }),
+      );
+      return {
+        kind: 'observed',
+        source: 'github-rest',
+        observedAt: new Date().toISOString(),
+        repository: scope.repository,
+        repositoryId: 3,
+        issues: {},
+        limitations: [],
+        branches,
+      };
+    },
     async reopenPullRequest(target, effect) {
       reopens.calls.push(`${target.number}:${effect.effectId}`);
       await reopens.during?.();
       if (reopens.outcome === 'applied' && pr.pull !== 'unavailable') pr.pull = { ...pr.pull, state: 'open' };
       return reopens.outcome === 'applied' || reopens.outcome === 'applied-but-closed'
         ? { kind: 'applied', observedAt: new Date().toISOString(), revocation: 'revoked' }
-        : { kind: 'unknown', observedAt: new Date().toISOString(), code: 'GITHUB_TRANSPORT_UNAVAILABLE', nextStep: 'synthetic', revocation: 'revoked' };
+        : reopens.outcome === 'known-failure'
+          ? { kind: 'known-failure', observedAt: new Date().toISOString(), code: 'GITHUB_GRAPHQL_UNPROCESSABLE', nextStep: 'synthetic', revocation: 'revoked' }
+          : { kind: 'unknown', observedAt: new Date().toISOString(), code: 'GITHUB_TRANSPORT_UNAVAILABLE', nextStep: 'synthetic', revocation: 'revoked' };
     },
   };
   const access: AccessDependencies = {
@@ -384,6 +405,39 @@ test('review HIGH/MED-HIGH: a kept predecessor PR merged after `new` delivers TH
   await h2.deliveryDesk.cycle();
   await h2.deliveryDesk.cycle();
   assert.equal(h2.delivery.calls.length, reads, 'closed predecessor PR: not read again');
+});
+
+test('a reopen refused because the own branch is gone from origin shows the absent branch as the cause and a next step that is not reopen', async t => {
+  const h = await harness(t);
+  h.pr.pull = ownFacts({ state: 'closed' });
+  await h.deliveryDesk.cycle();
+  delete h.pr.branch['factory/3-own'];
+  h.reopens.outcome = 'known-failure';
+  await acceptReopen(h.session, h.cmd('reopen', 'reopen-1'));
+  await h.cycles.cycle();
+  const work = await h.work();
+  assert.equal(h.reopens.calls.length, 1);
+  assert.deepEqual([work.result, work.closure?.reopen?.state, work.closure?.cause], ['closed-unmerged', 'not-applied', 'BRANCH_ABSENT']);
+  const blocking = work.impediments.find(item => item.code === 'PULL_REQUEST_CLOSED_UNMERGED');
+  for (const nextStep of [work.closure?.nextStep, blocking?.nextStep]) {
+    assert.match(nextStep ?? '', /branch .* no longer exists/);
+    assert.doesNotMatch(nextStep ?? '', /factory reopen/);
+    assert.match(nextStep ?? '', /factory cancel/);
+  }
+  assert.ok(work.history.some(item => item.event === 'reopen-not-applied' && item.detail.endsWith(':BRANCH_ABSENT')));
+  assert.equal(((await acceptReopen(h.session, h.cmd('reopen', 'reopen-2'))) as { reason: string }).reason, 'OWN_BRANCH_ABSENT');
+});
+
+test('a failed reopen with the own branch still on origin keeps reopen as the next step', async t => {
+  const h = await harness(t);
+  h.pr.pull = ownFacts({ state: 'closed' });
+  await h.deliveryDesk.cycle();
+  h.reopens.outcome = 'known-failure';
+  await acceptReopen(h.session, h.cmd('reopen', 'reopen-1'));
+  await h.cycles.cycle();
+  const work = await h.work();
+  assert.deepEqual([work.closure?.reopen?.state, work.closure?.cause ?? null], ['not-applied', null]);
+  assert.match(work.closure?.nextStep ?? '', /factory reopen/);
 });
 
 test('review MED: a reopen APPLIED by GitHub but read closed by a lagging observation stays attempted (uncertain), never not-applied; a later open read confirms', async t => {

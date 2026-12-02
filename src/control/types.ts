@@ -2060,6 +2060,8 @@ export type ClosureView = {
     observation: { at: string; outcome: string } | null;
     settledAt: string | null;
   } | null;
+  /** Why the own PR cannot be reopened, read on origin after a reopen that was not applied: its head branch no longer exists. */
+  cause?: 'BRANCH_ABSENT' | null;
   nextStep: string;
 };
 export type CounterView = {
