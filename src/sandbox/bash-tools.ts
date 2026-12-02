@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { profileQualified, referenceSchema, type ReadBinding, type GuestOwner, type ToolContext, type ReadResult } from './tool-binding.js';
+import { commandLifetime, profileQualified, referenceSchema, type ReadBinding, type GuestOwner, type ToolContext, type ReadResult } from './tool-binding.js';
 import { boundStreamCopyTools } from './write-tools.js';
 
 // Match the native local backend's timer range; no invented global deadline.
@@ -117,7 +117,7 @@ export function boundBashTools(options: ReadBinding & { vm: GuestOwner }, valid:
     // Synchronous snapshot before the first await: this command and its subprocesses keep this value even if a renewal arrives meanwhile.
     const credential = holder?.current();
     latest = undefined; // Every new command invalidates its predecessor before effects.
-    const lifetime = new AbortController();
+    const lifetime = commandLifetime(options.signal);
     let timer: ReturnType<typeof setTimeout> | undefined;
     let timedOut = false;
     let attempted = false;
@@ -160,7 +160,7 @@ export function boundBashTools(options: ReadBinding & { vm: GuestOwner }, valid:
       const process = options.vm.exec(argv, {
         stdout: 'pipe',
         stderr: 'pipe',
-        signal: AbortSignal.any([options.signal, lifetime.signal]),
+        signal: lifetime.signal,
         windowBytes: 65536,
         env: channel && credential !== undefined ? { GH_TOKEN: credential } : {},
         cwd: '/workspace',

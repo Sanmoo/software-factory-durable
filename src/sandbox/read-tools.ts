@@ -5,6 +5,7 @@ import { boundBashTools, bashCallSchema, bashProgressSchema, type BashCall, type
 import { connect, listen, protocolVersion, type Envelope } from '../protocol/index.js';
 import type { TextOutput, RawOutput } from '../records/index.js';
 import {
+  commandLifetime,
   contextSchema,
   environmentEndedCode,
   profileQualified,
@@ -198,8 +199,8 @@ export async function serveReadTools(options: ReadBinding & { vm: GuestOwner }) 
   // can grant Builder access in this or a subsequent invocation.
   const publishedCopies = new Set<string>();
   const builderRead = options.copyOutput === true && profileQualified(options.profileOrigin);
-  const lifetime = new AbortController();
-  const signal = AbortSignal.any([options.signal, lifetime.signal]);
+  const lifetime = commandLifetime(options.signal);
+  const signal = lifetime.signal;
   let mutationRevoked = false;
   const valid = () => !signal.aborted && !mutationRevoked;
   const captures = new Map<string, 'text' | 'raw'>();
@@ -376,7 +377,7 @@ export async function serveReadTools(options: ReadBinding & { vm: GuestOwner }) 
       let output: TextOutput | RawOutput = await options.records.openOutput({ ...captureContext, callId: call.callId }, { format: 'text', preserveBOM: true });
       let format: 'text' | 'raw' = 'text';
       let completed = false;
-      const commandLifetime = new AbortController();
+      const command = commandLifetime(signal);
       try {
         if (!valid()) return failure('STALE_TOOL_CONTEXT');
         // Guest-only argv, with real SDK pipe/backpressure. Never accumulate the source.
@@ -403,7 +404,7 @@ export async function serveReadTools(options: ReadBinding & { vm: GuestOwner }) 
         const process = options.vm.exec(argv, {
           stdout: 'pipe',
           stderr: 'pipe',
-          signal: AbortSignal.any([signal, commandLifetime.signal]),
+          signal: command.signal,
           windowBytes: 65536,
         });
         // Observe rejection immediately, even when the stream itself fails first.
@@ -490,7 +491,7 @@ export async function serveReadTools(options: ReadBinding & { vm: GuestOwner }) 
         if (bound.role === 'builder' && packFiles.has(call.path)) packCaptures.add(capture.reference.id);
         return { status: 'success', ...details(format), reference: capture.reference, bytes: capture.bytes, data: '', nextOffset: 0 };
       } finally {
-        commandLifetime.abort();
+        command.abort();
         if (!completed) await output.abort();
       }
     } catch {
