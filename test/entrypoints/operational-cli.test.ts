@@ -228,9 +228,10 @@ test(
     assert.deepEqual([show.json.chain.phase.code, show.json.chain.executions.length], ['blocked', 4]);
     for (const listedWork of (await cli('list')).json.works) {
       const shown = (await cli('show', listedWork.work_id, '--limit', '200')).json;
-      const { phase, ...rest } = listedWork;
+      const { phase, heldExecution, ...rest } = listedWork;
       assert.deepEqual(phase, shown.chain.phase, 'list gives each Work the phase show computes');
-      assert.deepEqual(rest, shown.work, 'list only adds the phase to the fields it already had');
+      assert.equal(heldExecution, null, 'no Execution of this Work is held');
+      assert.deepEqual(rest, shown.work, 'list only adds the phase and the held Execution to the fields it already had');
     }
     const missing = await cli('history', '00000000-0000-4000-8000-000000000000');
     assert.deepEqual([missing.code, missing.json.kind], [2, 'work-not-found']);
