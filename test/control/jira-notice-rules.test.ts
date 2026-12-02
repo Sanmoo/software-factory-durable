@@ -228,3 +228,12 @@ test('reconciliation reads the header past leading blanks and ignores own commen
   const unread = { commentId: '106', accountId: 'acc-factory', text: null, restricted: false };
   assert.deepEqual(commentReconciliation({ listing: { kind: 'complete', comments: [unread] }, account: 'acc-factory', expected }), { kind: 'absent' });
 });
+
+test('a divergent route without the repositories it diverges on keys the impediment by its code alone', () => {
+  const bare: JiraEvaluation = { decision: 'blocked', reasons: [{ code: 'JIRA_ROUTE_DIVERGENT', nextStep: 'Different repositories.' }] };
+  assert.deepEqual(impedimentNotice({ evaluation: bare, cardReread: true, notified: null }), {
+    kind: 'notify',
+    reasonKey: 'JIRA_ROUTE_DIVERGENT()',
+    steps: ['Different repositories.'],
+  });
+});

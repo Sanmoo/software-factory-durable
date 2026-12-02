@@ -110,3 +110,111 @@ test('Jira ticket 04: the Work branch is named by the immutable Ticket identity 
   assert.equal(workBranchName({ tracker: 'jira', issueId: '81017' }, workId), 'factory/jira-81017-0b9c6a52');
   assert.throws(() => workBranchName({ tracker: 'jira', issueId: '../x' }, workId), /TICKET_ID_INVALID/);
 });
+
+test('each hold of entry carries its exact next step', () => {
+  const holds = (facts: Parameters<typeof evaluateEntry>[0]['facts'], configured = true) => {
+    const result = evaluateEntry({ configuredLabel: configured ? 'ready-for-agent' : undefined, listed, facts });
+    return result.authorized ? [] : result.holds;
+  };
+  assert.deepEqual(holds(observed(), false), [
+    {
+      code: 'REPOSITORY_NOT_CONFIGURED',
+      nextStep: 'Only explicitly configured repositories authorize entry; add the repository to the configuration and restart if intended.',
+    },
+  ]);
+  assert.deepEqual(holds({ kind: 'unavailable', code: 'GITHUB_QUERY_FAILED', nextStep: 'Retry later.' }), [
+    {
+      code: 'TICKET_READ_UNAVAILABLE',
+      observedCode: 'GITHUB_QUERY_FAILED',
+      nextStep: 'The current Ticket state could not be observed (GITHUB_QUERY_FAILED); this does not prove absence. Retry later.',
+    },
+  ]);
+  assert.deepEqual(holds(observed({ ticket: { ...listed, issueId: 7002 }, pullRequest: true, state: 'closed', labels: [{ id: 1, name: 'other' }] })), [
+    {
+      code: 'TICKET_IDENTITY_MISMATCH',
+      nextStep:
+        'The re-read issue does not carry the listed qualified identity (transfer/renumbering?); operator must inspect it on GitHub. Nothing was admitted.',
+    },
+    { code: 'TICKET_IS_PULL_REQUEST', nextStep: 'Pull requests are never Tickets; remove the label from the pull request.' },
+    { code: 'TICKET_NOT_OPEN', nextStep: 'Only open issues authorize entry; reopen the issue if work is intended.' },
+    { code: 'LABEL_NOT_PRESENT', nextStep: 'Apply the configured label "ready-for-agent" to authorize entry.' },
+  ]);
+});
+
+test('any part of the qualified identity that differs holds entry; a repository name differing only in case does not', () => {
+  const codes = (ticket: object) => {
+    const result = evaluateEntry({ configuredLabel: 'ready-for-agent', listed, facts: observed({ ticket: { ...listed, ...ticket } }) });
+    return result.authorized ? [] : result.holds.map(hold => hold.code);
+  };
+  assert.deepEqual(codes({ repositoryId: 4 }), ['TICKET_IDENTITY_MISMATCH']);
+  assert.deepEqual(codes({ issueId: 7002 }), ['TICKET_IDENTITY_MISMATCH']);
+  assert.deepEqual(codes({ repository: 'acme/other' }), ['TICKET_IDENTITY_MISMATCH']);
+  assert.deepEqual(codes({ repository: 'ACME/Project' }), []);
+});
+
+test('the label that authorizes entry is the configured one, whatever other labels come first', () => {
+  assert.deepEqual(
+    evaluateEntry({
+      configuredLabel: 'ready-for-agent',
+      listed,
+      facts: observed({
+        labels: [
+          { id: 1, name: 'bug' },
+          { id: 55, name: 'ready-for-agent' },
+        ],
+      }),
+    }),
+    {
+      authorized: true,
+      label: { id: 55, name: 'ready-for-agent' },
+    },
+  );
+});
+
+test('a foreign pull request hold lists each foreign pull request and says exactly what the operator may do', () => {
+  const pr = {
+    pullRequestId: 1,
+    number: 9,
+    url: 'u',
+    state: 'closed' as const,
+    merged: true,
+    headRef: 'feature',
+    headRepositoryId: 3,
+    association: ['closing-reference'],
+  };
+  assert.deepEqual(evaluatePublication({ facts: { kind: 'observed', repositoryId: 3, candidates: [pr] }, ownBranches: [] }), {
+    clear: false,
+    holds: [
+      {
+        code: 'FOREIGN_PULL_REQUEST',
+        pullRequests: [{ pullRequestId: 1, number: 9, url: 'u', state: 'closed', merged: true, association: ['closing-reference'] }],
+        nextStep:
+          "A pull request associated with this Ticket is not recognised as the Factory's own; it is neither adopted nor admitted automatically. " +
+          'Open, closed or merged associated pull requests all keep blocking: closing one does not remove the association. Operator must decide on GitHub ' +
+          '(handle the Ticket manually, or remove the association: edit the closing keyword/reference out of the pull request, or unlink it from Development); ' +
+          'polling then re-evaluates the Ticket. A native timeline cross-reference cannot be deleted, so such a Ticket stays an operator decision.',
+      },
+    ],
+  });
+  assert.deepEqual(evaluatePublication({ facts: { kind: 'unavailable', code: 'INCOMPLETE_GITHUB_QUERY', waitSeconds: 5, nextStep: 'x' }, ownBranches: [] }), {
+    clear: false,
+    holds: [
+      {
+        code: 'PUBLICATION_UNKNOWN',
+        observedCode: 'INCOMPLETE_GITHUB_QUERY',
+        waitSeconds: 5,
+        nextStep: 'Associated pull requests could not be observed (INCOMPLETE_GITHUB_QUERY); this does not prove absence. x',
+      },
+    ],
+  });
+});
+
+test('a successful poll waits the interval whatever failures came before it', () => {
+  assert.equal(pollDelaySeconds({ intervalSeconds: 60, outcome: 'observed', consecutiveFailures: 3 }), 60);
+});
+
+test('a Jira issue ID is only digits, without leading zero, from start to end', () => {
+  const workId = '0b9c6a52-3d3e-4c8f-9a51-000000000001';
+  for (const issueId of ['x1', '1x', '01', '1'.repeat(19)])
+    assert.throws(() => workBranchName({ tracker: 'jira', issueId }, workId), /TICKET_ID_INVALID/, issueId);
+});
