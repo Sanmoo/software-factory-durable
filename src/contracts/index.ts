@@ -202,6 +202,9 @@ export type ProposalHandoff = {
   /** Guest paths of the present changed files (sorted, at most 20) the reviewers must read in full; the index lists all of them. */
   changed: string[];
   changedTruncated: boolean;
+  /** The branch's commits since the base, oldest first (the latest 20, `commitsTruncated` when there are more). Absent in earlier captures. */
+  commits?: { sha: string; subject: string; author: string }[];
+  commitsTruncated?: boolean;
   /** Reconciliation captures only (with `patches.own`): the present changed files of the Builder's OWN work — changed since the authorized
    * remote tip, or in the working tree — never the operator-authorized human commits, which stay context (q34-ghadv-v2/v3). */
   ownChanged?: string[];

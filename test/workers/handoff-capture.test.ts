@@ -282,3 +282,31 @@ test("q34-ghadv-v2/v3: a reconciliation capture writes the Builder's OWN patch (
   const forged = JSON.stringify({ ...plain, ownChanged: [] });
   assert.throws(() => parseHandoffSummary(forged, 3, f.base), /HANDOFF_CAPTURE_INVALID/, 'an own listing without a preserved ancestor is refused');
 });
+
+test('the handoff lists the commits of the branch since the base, oldest first, so a reviewer can check "one commit per step"', async t => {
+  const f = await fixture(t);
+  for (const step of ['step two', 'step three']) {
+    await writeFile(join(f.checkout, `${step.replace(' ', '-')}.txt`), `${step}\n`);
+    git(f.checkout, 'add', '.');
+    git(f.checkout, 'commit', '-q', '-m', step, '-m', 'body never listed');
+  }
+  const summary = parseHandoffSummary(run(f), 1, f.base);
+  const log = git(f.checkout, 'log', '--reverse', '--format=%H', `${f.base}..HEAD`).split('\n');
+  assert.deepEqual(summary.commits, [
+    { sha: log[0], subject: 'work', author: 'f' },
+    { sha: log[1], subject: 'step two', author: 'f' },
+    { sha: log[2], subject: 'step three', author: 'f' },
+  ]);
+  assert.equal(summary.commitsTruncated, false);
+  const index = JSON.parse(await readFile(join(f.artifacts, 'review', 'r1', 'index.json'), 'utf8'));
+  assert.deepEqual(index.commits, summary.commits, 'the reviewer reads the same list in the index');
+});
+
+test('a branch with more than 20 commits lists the latest 20 and declares the truncation', async t => {
+  const f = await fixture(t);
+  for (let i = 0; i < 22; i++) git(f.checkout, 'commit', '-q', '--allow-empty', '-m', `step ${i}`);
+  const summary = parseHandoffSummary(run(f), 1, f.base);
+  assert.equal(summary.commits!.length, 20);
+  assert.deepEqual([summary.commits![0]!.subject, summary.commits![19]!.subject], ['step 2', 'step 21']);
+  assert.equal(summary.commitsTruncated, true);
+});
