@@ -28,10 +28,13 @@ test('a tool that runs but answers with a failure is present; only a failed conf
 
 test('a Host that is not Linux never investigates, and every lack is named in the order of the prerequisites', () => {
   assert.deepEqual(lackingPrerequisites({ ...capable, platform: 'darwin' }), ['linux']);
-  assert.deepEqual(
-    lackingPrerequisites({ platform: 'darwin', bwrap: 'succeeded', namespaces: 'failed', systemd: 'failed', git: 'absent', rg: 'absent' }),
-    ['linux', 'unprivileged-namespaces', 'systemd-user', 'git', 'rg'],
-  );
+  assert.deepEqual(lackingPrerequisites({ platform: 'darwin', bwrap: 'succeeded', namespaces: 'failed', systemd: 'failed', git: 'absent', rg: 'absent' }), [
+    'linux',
+    'unprivileged-namespaces',
+    'systemd-user',
+    'git',
+    'rg',
+  ]);
   assert.deepEqual(lackingPrerequisites({ platform: 'linux', bwrap: 'absent', namespaces: 'absent', systemd: 'absent', git: 'absent', rg: 'absent' }), [
     'bwrap',
     'systemd-user',
