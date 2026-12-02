@@ -86,14 +86,14 @@ export type TriageEvaluationInput = {
 };
 
 /** Why the Ticket cannot be triaged whatever its labels' history says, as the code that ends a live request. */
-function ineligible(input: TriageEvaluationInput): TriageWithdrawalCode | null {
+function ineligible(input: TriageEvaluationInput): Exclude<TriageWithdrawalCode, 'TRIAGE_SOURCE_REMOVED'> | null {
   const { facts } = input;
   if (!facts.inSource) return 'TICKET_LEFT_SOURCE';
   if (!facts.open) return 'TICKET_CLOSED';
   if (facts.hasWork) return 'WORK_EXISTS';
   return suspendsAdmission(input.roles, facts.labels, input.caseSensitive) ? null : 'NEEDS_TRIAGE_REMOVED';
 }
-const holdOf: Record<Exclude<TriageWithdrawalCode, 'NEEDS_TRIAGE_REMOVED' | 'TRIAGE_SOURCE_REMOVED'>, TriageHoldCode> = {
+const holdOf: Record<Exclude<ReturnType<typeof ineligible>, 'NEEDS_TRIAGE_REMOVED' | null>, TriageHoldCode> = {
   TICKET_LEFT_SOURCE: 'TRIAGE_TICKET_LEFT_SOURCE',
   TICKET_CLOSED: 'TRIAGE_TICKET_NOT_OPEN',
   WORK_EXISTS: 'TRIAGE_WORK_EXISTS',
@@ -129,7 +129,7 @@ export function evaluateTriage(input: TriageEvaluationInput): TriageDecision {
   const { latest } = input;
   if (latest && !isTerminalTriageState(latest.state)) return evaluateLive(input, latest.state);
   const withdrawn = ineligible(input);
-  if (withdrawn === 'NEEDS_TRIAGE_REMOVED' || withdrawn === 'TRIAGE_SOURCE_REMOVED') return { action: 'none' };
+  if (withdrawn === 'NEEDS_TRIAGE_REMOVED') return { action: 'none' };
   if (withdrawn) return { action: 'hold', code: holdOf[withdrawn] };
   const labels = stateLabelConflict(input.roles, input.facts.labels, input.caseSensitive);
   if (labels.length) return { action: 'hold', code: 'TRIAGE_LABEL_CONFLICT', labels };
