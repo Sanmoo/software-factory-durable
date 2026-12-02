@@ -219,13 +219,7 @@ export function pull(number: number, overrides: Partial<WorldPull> = {}): WorldP
   };
 }
 
-/** `pollingRounds`: the controller's polling clock in every process of this world (see test/control/polling-rounds-clock). */
-export async function githubWorld(
-  t: { after(fn: () => Promise<void> | void): void },
-  initial: World,
-  scenario = 'world',
-  options: { pollingRounds?: number } = {},
-) {
+export async function githubWorld(t: { after(fn: () => Promise<void> | void): void }, initial: World, scenario = 'world') {
   const root = await mkdtemp(join(tmpdir(), 'factory-gh-world-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'credentials'), { mode: 0o700 });
@@ -580,7 +574,7 @@ exec /usr/bin/env -u PWD -u OLDPWD -u SHLVL /usr/bin/flock --exclusive --no-fork
   const preload = join(root, 'native-fixture.mjs');
   await writeFile(
     preload,
-    `import { installNativeAppFixture } from ${JSON.stringify(pathToFileURL(resolve('dist/test/entrypoints/native-app-fixture.js')).href)}; installNativeAppFixture(${JSON.stringify(executable)}, ${JSON.stringify(scenario)});${options.pollingRounds ? `\n(await import(${JSON.stringify(pathToFileURL(resolve('dist/test/control/polling-rounds-clock.js')).href)})).pollingRounds(${options.pollingRounds});` : ''}`,
+    `import { installNativeAppFixture } from ${JSON.stringify(pathToFileURL(resolve('dist/test/entrypoints/native-app-fixture.js')).href)}; installNativeAppFixture(${JSON.stringify(executable)}, ${JSON.stringify(scenario)});`,
   );
   await writeFile(
     join(root, 'flock'),
