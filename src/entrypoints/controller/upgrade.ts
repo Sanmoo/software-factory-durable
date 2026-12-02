@@ -383,10 +383,7 @@ async function compatibility(context: UpgradeContext, phase: 'before-migration' 
         'With the current release: `factory pause`, then stop the controller (Ctrl+C or service stop) and confirm the clean exit; then check again.',
       ),
     );
-    const stop = stopEvidence(
-      inspection.installation?.lifecycle as Parameters<typeof stopEvidence>[0],
-      inspection.activity,
-    );
+    const stop = stopEvidence(inspection.installation?.lifecycle as Parameters<typeof stopEvidence>[0], inspection.activity);
     checks.push(
       check(
         'upgrade:stop',

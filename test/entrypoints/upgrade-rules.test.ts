@@ -99,7 +99,7 @@ test("a release's configuration schema declaration: a number or a non-empty list
     assert.equal(releaseConfigurationSupport(manifest(formats)), null, JSON.stringify(formats));
 });
 
-test("rollback refuses a config.yaml whose schema version the previous release does not declare, or a release that declares none", () => {
+test('rollback refuses a config.yaml whose schema version the previous release does not declare, or a release that declares none', () => {
   assert.equal(rollbackConfigurationRefusal([2, 3], 3, journal, forward), null);
   assert.equal(rollbackConfigurationRefusal([1], null, journal, forward), null, 'an invalid config.yaml is left to the configuration pre-check');
   assert.deepEqual(rollbackConfigurationRefusal([1, 2], 3, journal, forward), {
@@ -120,7 +120,12 @@ test('both rollback verdicts, data and configuration, are reported whatever the 
   const configuration = rollbackConfigurationRefusal([1], 3, journal, forward);
   assert.deepEqual(rollbackPrechecks(data, configuration, 4, journal), [
     { id: 'rollback:storage', status: 'blocked', message: data!.message, nextStep: forward },
-    { id: 'rollback:configuration', status: 'blocked', message: 'config.yaml is schema version 3; release mvp-32.1 validates only 1.', nextStep: configuration!.nextStep },
+    {
+      id: 'rollback:configuration',
+      status: 'blocked',
+      message: 'config.yaml is schema version 3; release mvp-32.1 validates only 1.',
+      nextStep: configuration!.nextStep,
+    },
   ]);
   assert.deepEqual(rollbackPrechecks(null, null, 2, journal), [
     { id: 'rollback:storage', status: 'ok', message: 'Storage format 2 is operated by release mvp-32.1.', nextStep: 'Nothing to do.' },
