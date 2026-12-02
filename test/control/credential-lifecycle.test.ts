@@ -116,7 +116,7 @@ async function crash(storagePath: string, mode: 'active' | 'revoking', marker: s
   });
 }
 
-test('ticket 20 AC1/AC2/AC3: renewal is a new issue for the same activity, delivered before expiry, beyond the initial validity, without restart; label removal does not cut it', async t => {
+test('renewal is a new issue for the same activity, delivered before expiry, beyond the initial validity, without restart; label removal does not cut it', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   // Grants live one hour and are renewed ten minutes before expiry: four renewal deadlines take the activity past the initial grant.
   const h = await harness(t, remote);
@@ -183,7 +183,7 @@ test('ticket 20 AC1/AC2/AC3: renewal is a new issue for the same activity, deliv
 });
 
 for (const reason of ['external-wait', 'cancelled'] as const) {
-  test(`ticket 20 AC4: ${reason} withdraws new deliveries/renewals and tries to revoke known grants; revoked, failed and unknown stay distinct`, async t => {
+  test(`${reason} withdraws new deliveries/renewals and tries to revoke known grants; revoked, failed and unknown stay distinct`, async t => {
     const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
     const outcomes: Record<string, 'revoked' | 'failed' | 'unknown'> = { [tokenOf(1)]: 'revoked', [tokenOf(2)]: 'failed', [tokenOf(3)]: 'unknown' };
     const h = await harness(t, remote, {
@@ -222,7 +222,7 @@ for (const reason of ['external-wait', 'cancelled'] as const) {
   });
 }
 
-test('ticket 20 AC4: a renewal racing a withdrawal is revoked without being delivered', async t => {
+test('a renewal racing a withdrawal is revoked without being delivered', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   let release!: () => void;
   const gate = new Promise<'ok'>(resolve => {
@@ -250,7 +250,7 @@ test('ticket 20 AC4: a renewal racing a withdrawal is revoked without being deli
   assert.deepEqual([renewal.outcome, renewal.delivery, renewal.revocation], ['issued', 'not-delivered', 'revoked']);
 });
 
-test('ticket 20 AC5: a failed renewal is recorded and never retried blindly; the activity is neither restarted nor recovered just to renew; revocation is not cessation', async t => {
+test('a failed renewal is recorded and never retried blindly; the activity is neither restarted nor recovered just to renew; revocation is not cessation', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   // The initial grant expires as it is issued, so its renewal is due at once and every observation below is past its expiry.
   const h = await harness(t, remote, {
@@ -287,7 +287,7 @@ test('ticket 20 AC5: a failed renewal is recorded and never retried blindly; the
   assert.deepEqual(((await h.control.inspect({ kind: 'status' })) as ControlStatus).slots, { capacity: 1, held: 1 });
 });
 
-test('ticket 20 AC3: owner stop withdraws and tries to revoke; a failed delivery stops renewals and revokes the undelivered grant', async t => {
+test('owner stop withdraws and tries to revoke; a failed delivery stops renewals and revokes the undelivered grant', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(t, remote, { deliver: () => 'failure' });
   await h.time.sleeping();
@@ -318,7 +318,7 @@ test('ticket 20 AC3: owner stop withdraws and tries to revoke; a failed delivery
   }
 });
 
-test('ticket 20 AC6: after a controller crash the lost grant is recorded as an impossible revocation with its external validity risk; the installation is not blocked for that reason', async t => {
+test('after a controller crash the lost grant is recorded as an impossible revocation with its external validity risk; the installation is not blocked for that reason', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'factory-credential-crash-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const storagePath = join(dir, 'control.sqlite');
@@ -347,7 +347,7 @@ test('ticket 20 AC6: after a controller crash the lost grant is recorded as an i
   assert.deepEqual([reopened.credentialLifecycle.state, reopened.credentialLifecycle.reason], ['withdrawn', 'controller-restart']);
   assert.equal(first.doubles.calls.filter(call => call.kind === 'revoke').length, 0, 'no secret is recovered from logs/sessions to attempt a revocation');
   assert.deepEqual((await first.work())!.impediments, [], 'no impediment from the lost grant');
-  // Ticket 26: the boot reconciliation stopped the own boot (host-confirmed cessation), settled the crashed Execution as an interruption
+  // The boot reconciliation stopped the own boot (host-confirmed cessation), settled the crashed Execution as an interruption
   // (CONTROLLER_CRASH, recovery pending behind its persisted wait) and released its Slot: the lost-grant risk alone blocks nothing.
   const status = (await first.control.inspect({ kind: 'status' })) as ControlStatus;
   assert.deepEqual([status.dispatch, status.dispatchReason], ['open', null], 'the installation is not suspended because a lost grant may remain valid');
@@ -363,7 +363,7 @@ test('ticket 20 AC6: after a controller crash the lost grant is recorded as an i
   await first.halt();
 });
 
-test('review 1: a withdrawal while the initial grant is being issued is seen (not not-active); the Builder is never activated with it', async t => {
+test('a withdrawal while the initial grant is being issued is seen (not not-active); the Builder is never activated with it', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   let release!: () => void;
   const gate = new Promise<'ok'>(resolve => {
@@ -391,7 +391,7 @@ test('review 1: a withdrawal while the initial grant is being issued is seen (no
   );
 });
 
-test('review 1/6: a withdrawal while activation is in flight reaches the worker as soon as it is attached; the directive result is durable', async t => {
+test('a withdrawal while activation is in flight reaches the worker as soon as it is attached; the directive result is durable', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   let open!: () => void;
   const activateGate = new Promise<void>(resolve => {
@@ -442,7 +442,7 @@ test('a withdrawal before the renewal deadline prevents the renewal; one after i
   }
 });
 
-test('review 7: an invalid expiresAt stops renewal with a recorded reason instead of looping', async t => {
+test('an invalid expiresAt stops renewal with a recorded reason instead of looping', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(t, remote, { expiresAt: () => 'not-a-date' });
   await h.time.sleeping();
@@ -454,7 +454,7 @@ test('review 7: an invalid expiresAt stops renewal with a recorded reason instea
   assert.equal(h.doubles.calls.filter(call => call.kind === 'issue').length, 1);
 });
 
-test('review 4: a crash during the revocation request is reported as an attempted revocation with unknown outcome; reconciliation is skipped for live grants and for a run that never starts', async t => {
+test('a crash during the revocation request is reported as an attempted revocation with unknown outcome; reconciliation is skipped for live grants and for a run that never starts', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'factory-credential-revoking-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const storagePath = join(dir, 'control.sqlite');
@@ -484,7 +484,7 @@ test('review 4: a crash during the revocation request is reported as an attempte
   }
 });
 
-test('review 5: pre-ticket-20 records are presented by their execution state and their not-attempted revocation carries its risk', async t => {
+test('records from before the credential lifecycle are presented by their execution state and their not-attempted revocation carries its risk', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(t, remote);
   await h.time.sleeping();
@@ -492,7 +492,7 @@ test('review 5: pre-ticket-20 records are presented by their execution state and
   h.doubles.complete();
   await h.until(async () => (await h.work())?.execution?.slot.held === false);
   await h.halt();
-  // Rewrite the record into its ticket 09 shape (no lifecycle/renewal fields, revocation not-attempted).
+  // Rewrite the record into its shape from before the credential lifecycle (no lifecycle/renewal fields, revocation not-attempted).
   const store = await openStore(h.storagePath);
   try {
     const id = (await readWorks(store.session))[0]!.work_id;
@@ -518,7 +518,7 @@ test('review 5: pre-ticket-20 records are presented by their execution state and
   assert.match(grant.risk!, /not attempted.*may have remained valid/i);
 });
 
-test('review 2 (deterministic): a withdrawal that begins while the renewal intent is being committed issues nothing; the renewal is not-attempted', async t => {
+test('a withdrawal that begins while the renewal intent is being committed issues nothing; the renewal is not-attempted', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   let armed: (() => void) | undefined;
   // The renewal revalidation reads the configured repositories right before its intent commit: the withdrawal starts exactly there.
