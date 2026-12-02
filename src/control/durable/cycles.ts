@@ -893,8 +893,8 @@ export function createCycleDesk(deps: {
     return decision.outcome === 'open' || decision.outcome === 'closed-unmerged' ? decision.outcome : ('other' as const);
   }
   /** Only a reopen still closed after a refusal asks why: the own branch absent on origin explains it (a read that does not conclude explains nothing). */
-  async function refusedForAbsentBranch(work: WorkRecord, after: 'open' | 'closed-unmerged' | 'other', sent: string | undefined) {
-    if (after !== 'closed-unmerged' || sent === 'applied') return false;
+  async function refusedForAbsentBranch(work: WorkRecord, after: 'open' | 'closed-unmerged' | 'other', sent: { outcome: string } | null) {
+    if (after !== 'closed-unmerged' || sent?.outcome === 'applied') return false;
     return (await readOriginTip(deps.access, work, ownPullRequestOf(work)!.headRef)).state === 'absent';
   }
   async function reopen(work: WorkRecord) {
@@ -905,7 +905,7 @@ export function createCycleDesk(deps: {
     if (observed !== 'closed-unmerged' || effect.state === 'attempted' || effect.sendingAt) {
       await recordReopen(deps.session, work.work_id, effect.effectId, {
         observed,
-        branchAbsent: await refusedForAbsentBranch(work, observed, effect.attempt?.outcome),
+        branchAbsent: await refusedForAbsentBranch(work, observed, effect.attempt),
       });
       return;
     }
@@ -928,7 +928,7 @@ export function createCycleDesk(deps: {
     if (after !== null)
       await recordReopen(deps.session, work.work_id, effect.effectId, {
         observed: after,
-        branchAbsent: await refusedForAbsentBranch(work, after, result.kind),
+        branchAbsent: await refusedForAbsentBranch(work, after, { outcome: result.kind }),
       });
   }
 
