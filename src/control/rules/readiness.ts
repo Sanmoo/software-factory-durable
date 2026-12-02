@@ -204,7 +204,8 @@ export function readinessAction(input: {
 }): ReadinessAction {
   const { evaluation, view, observed } = input;
   const none = (blocked: string[] = [], notes: string[] = []): ReadinessAction => ({ action: 'none', blocked, notes, authorization: null });
-  if (evaluation.reasons.some(item => item.area === 'closed') || observed === 'unknown') return none();
+  // An unknown flag wants no conversion below: nothing is done (no flag oscillation on a network failure).
+  if (evaluation.reasons.some(item => item.area === 'closed')) return none();
   const wanted =
     evaluation.decision === 'ready' && observed === 'draft'
       ? ('mark-ready' as const)
