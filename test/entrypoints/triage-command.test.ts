@@ -134,13 +134,14 @@ test('a malformed command line is refused as a whole', () => {
 });
 
 test('exit codes: 0 shown or accepted; 2 not found, refused, not applied or content gone; 3 cannot be established now; 4 indeterminate', () => {
-  const view = (payload: Envelope['payload']) => triageResponseCode({ kind: 'view', payload } as Envelope);
-  const error = (payload: Envelope['payload']) => triageResponseCode({ kind: 'error', payload } as Envelope);
+  const answer = (kind: string, payload: Envelope['payload']) => triageResponseCode({ kind, payload } as unknown as Envelope);
+  const view = (payload: Envelope['payload']) => answer('view', payload);
+  const error = (payload: Envelope['payload']) => answer('error', payload);
   assert.equal(view({ kind: 'triages' }), 0);
   assert.equal(view({ kind: 'triage-not-found' }), 2);
   assert.equal(view({ kind: 'refused' }), 2);
-  assert.equal(triageResponseCode({ kind: 'receipt', payload: { kind: 'durable', outcome: 'accepted' } } as Envelope), 0);
-  assert.equal(triageResponseCode({ kind: 'receipt', payload: { kind: 'durable', outcome: 'not-applied' } } as Envelope), 2);
+  assert.equal(answer('receipt', { kind: 'durable', outcome: 'accepted' }), 0);
+  assert.equal(answer('receipt', { kind: 'durable', outcome: 'not-applied' }), 2);
   for (const [state, code] of [
     ['complete', 0],
     ['truncated', 0],

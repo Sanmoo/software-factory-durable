@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { inspectStorage, type ListView } from '../../src/control/index.js';
 import type { SourceTriage, TriageRequest } from '../../src/control/types.js';
 import type { JiraTriageWrite } from '../../src/issue-tracker/index.js';
 import { card, edit, jiraSource, relabel, type JiraCard, type JiraRemote } from './jira-doubles.js';
@@ -173,3 +174,40 @@ for (const [fault, what] of [
     assert.equal(writes(w).length, 2, 'nothing is completed on the Factory’s own account');
     assert.deepEqual([...item.labels].sort(), ['needs-info', 'squad-pagamentos']);
   });
+
+test('Jira: a Control stopped right after the edit of the Card, before reading it back, leaves ONE Work to the next Control, which recognises its own publication and writes nothing again', async t => {
+  // The stop arrives once Jira has applied the edit: the Card carries the admission label and the request has not recorded it.
+  let stopped: Promise<void> | undefined;
+  let stopAtEdit = () => {};
+  const { w, item } = await recorded(t, 'ready-for-agent', { remote: { afterTriageWrite: write => void (write.kind !== 'comment' && stopAtEdit()) } });
+  const edited = new Promise<void>(resolve => {
+    stopAtEdit = () => {
+      stopped ??= w.stop();
+      resolve();
+    };
+  });
+  await Promise.race([w.poll(), edited]);
+  await stopped;
+  assert.deepEqual(kinds(w), ['comment', 'edit +factory-ready -needs-triage components:']);
+  assert.deepEqual([...item.labels].sort(), ['factory-ready', 'squad-pagamentos']);
+  const left = await inspectStorage(w.storagePath);
+  assert.equal(left.kind === 'storage' && left.triage.requests.publishing, 1, 'the stopped Control left the request publishing');
+
+  // The next Control: its first polling cycle admits the Card by the label, and its publication pass reads the Card back.
+  await w.start();
+  const request = await only(w);
+  assert.deepEqual([request.state, request.end?.code], ['concluded', 'VERDICT_PUBLISHED'], JSON.stringify(request));
+  assert.deepEqual(
+    request.intended!.map(effect => [effect.status, effect.attempts]),
+    request.intended!.map(() => ['confirmed', 1]),
+    'each effect was written once, by the first Control, and confirmed by the second from a read',
+  );
+  const works = async () => ((await w.control().inspect({ kind: 'list' })) as ListView).works;
+  const [work, ...more] = await works();
+  assert.deepEqual([work?.authorization.source === 'jira-rest' && work.authorization.basis.label.name, more], ['factory-ready', []]);
+  await w.poll();
+  assert.equal((await works()).length, 1, 'one Work only');
+  assert.equal((await w.requests()).length, 1, 'no second request');
+  assert.equal(writes(w).length, 2, 'nothing is published twice');
+  assert.equal(comments(w).length, 1);
+});

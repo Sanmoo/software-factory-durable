@@ -95,7 +95,7 @@
     },
     "test/entrypoints/triage-cli.test.ts": {
       "slow": true,
-      "reason": "Three Triage worlds (real Control, SQLite and Triager sessions under the scripted provider), each queried through ~15 to 25 spawns of the real CLI over the controller socket. 3 to 13 s per test alone under load (2026-11-25)."
+      "reason": "Three Triage worlds (real Control, SQLite and Triager sessions under the scripted provider); the first is queried through ~20 spawns of the real CLI over the controller socket, the retention world through 2. The argument table and the exit codes are unit rules (triage-cli-arguments). 7.6 s for the file alone at load ~4 (2026-12-01)."
     },
     "test/entrypoints/admission-cli.test.ts": {
       "slow": true,
@@ -119,7 +119,7 @@
     },
     "test/entrypoints/triage-journey-composed.test.ts": {
       "slow": true,
-      "reason": "The composed journey from needs-triage to the admitted Work and its linked PR, one case per origin. The GitHub case runs the production composition over the gh world fixture (a local gh process per GitHub request, two Controls on the same storage). 11 s alone, 25 s at load ~12 (2026-11-25)."
+      "reason": "The composed journey from needs-triage to the admitted Work and its linked PR, one case per origin. The GitHub case runs the production composition over the gh world fixture (a local gh process per GitHub request, two Controls on the same storage). 13 s alone at load ~4 (2026-12-01); a Control stopped between the Card edit and its read-back is a scenario of triage-publication-jira-flow."
     },
     "test/control/triage-publication-crash.test.ts": {
       "slow": true,

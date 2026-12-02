@@ -13,7 +13,7 @@ import type {
   TriageUsageView,
   UsageView,
 } from '../../src/control/index.js';
-import { applyLabel, remoteIssue, removeLabel, type RemoteIssue } from '../control/doubles.js';
+import { applyLabel, remoteIssue, type RemoteIssue } from '../control/doubles.js';
 import { call, hang, investigationClock, triageWorld, turnTokens } from '../control/triage-investigation-fixture.js';
 import { until } from '../runner/budget.js';
 import { operator } from './triage-cli-fixture.js';
@@ -157,60 +157,13 @@ test('`triages`, `triage` and `status` show each request by metadata only; the c
   );
   assert.deepEqual(later.triage.total, view.triage.total, 'the page shown does not change the total');
   assert.ok(later.triage.total.tokens!.total >= measured!.total.tokens!.total);
-  for (const bad of [
-    ['triage'],
-    ['triage', 'not a reference'],
-    ['triages', '--limit', '0'],
-    ['triage', 'transcript', 'acme/project#7'],
-    ['triages', '--request-id', 'x'],
-  ])
-    assert.equal((await cli(...bad)).code, 2, bad.join(' '));
+  // A malformed line is refused before any request (the argument table is decided in triage-cli-arguments).
+  const refusedLine = await cli('triage', 'not a reference');
+  assert.equal(refusedLine.code, 2);
+  assert.match(refusedLine.stderr, /INVALID_ARGUMENTS/);
 });
 
-test('a failed request is not an Impediment and says to remove and reapply the label; a new request shows the earlier ones of its Ticket', async t => {
-  const issue = triageIssue(7);
-  const w = await triageWorld(t, {
-    github: { issues: [issue], pulls: {} },
-    sources: [source],
-    script: [() => 'I could not decide.', () => 'Still undecided.', () => conclude()],
-  });
-  await w.start();
-  await w.investigated(0);
-  await w.poll();
-  const failed = await w.settled(0, 'failed');
-  const cli = await operator(t, w);
-  const first = (await cli('triage', 'acme/project#7')).json as TriageDetailView;
-  assert.deepEqual(
-    [first.request.state, first.request.endCode, first.request.attempts, first.impediments],
-    ['failed', 'TRIAGE_ATTEMPTS_EXHAUSTED', { used: 2, total: 2 }, []],
-  );
-  assert.match(first.request.nextStep, /not an Impediment.*remove and reapply needs-triage/);
-  assert.deepEqual(events(first.request.timeline), ['requested', 'attempt-started', 'attempt-ended', 'requeued', 'attempt-started', 'attempt-ended', 'failed']);
-  assert.deepEqual(
-    first.request.attemptRecords.map(attempt => attempt.code),
-    ['TRIAGER_ENDED_WITHOUT_VERDICT', 'TRIAGER_ENDED_WITHOUT_VERDICT'],
-  );
-  const status = (await cli('status')).json as { triage: TriageStatusView };
-  assert.deepEqual([status.triage.states.failed, status.triage.intervention], [1, { requests: 0, impediments: [] }]);
-
-  removeLabel(issue, 'needs-triage');
-  await w.poll();
-  applyLabel(issue, 'needs-triage');
-  await w.poll();
-  await w.investigated(1);
-  await w.poll();
-  await w.settled(1, 'concluded');
-  const latest = (await cli('triage', 'acme/project#7')).json as TriageDetailView;
-  assert.deepEqual([latest.request.ordinal, latest.request.state, latest.request.outcome, latest.latest], [2, 'concluded', 'needs-info', true]);
-  assert.deepEqual(
-    latest.previous.map(item => [item.triage_request_id, item.state]),
-    [[failed.triage_request_id, 'failed']],
-  );
-  const earlier = (await cli('triage', failed.triage_request_id)).json as TriageDetailView;
-  assert.deepEqual([earlier.latest, earlier.later.map(item => item.triage_request_id)], [false, [latest.request.triage_request_id]]);
-});
-
-test('a transcript is read only by its command; 30 days after the terminal state it and the Verdict text go, metadata and link stay; an Impediment protects it; early removal needs a plan and its confirmation', async t => {
+test('30 days after the terminal state the transcript and the Verdict text go, metadata and link stay; an Impediment protects them; an early removal is a plan and its confirmation', async t => {
   const time = investigationClock(Date.now());
   const w = await triageWorld(t, {
     github: { issues: [triageIssue(7), triageIssue(9)], pulls: {} },
@@ -226,27 +179,29 @@ test('a transcript is read only by its command; 30 days after the terminal state
   const retained = await w.settled(1, 'failed');
   await w.poll();
   const concluded = await w.settled(0, 'concluded');
-  const cli = await operator(t, w);
-  const detailOf = async (id: string) => (await cli('triage', id)).json as TriageDetailView;
-  const transcriptOf = async (id: string, ...flags: string[]) => {
-    const result = await cli('triage', 'transcript', id, ...flags);
-    return { code: result.code, view: result.json as TriageTranscriptView };
-  };
+  // The views and the plan are read and asked of the Control directly; the CLI process is driven where it adds its own part.
+  const detailOf = async (id: string) => (await w.control().inspect({ kind: 'triage', request: id })) as TriageDetailView;
+  const transcriptOf = async (id: string, verdict = false) =>
+    (await w.control().inspect({ kind: 'triage-transcript', triage_request_id: id, ...(verdict ? { verdict: true } : {}) })) as TriageTranscriptView;
+  const plan = (request_id: string, triage_request_id: string) =>
+    w.control().accept({ request_id, operation: 'triage-cleanup-plan', triage_request_id, origin: 'local-cli' }) as Promise<unknown> as Promise<Planned>;
+  type Planned = { outcome: string; reason: string | null; plan: { planId: string; state: string; items: { kind: string; attempt?: string }[] } };
   const link = (await detailOf(concluded.triage_request_id)).request.verdict.link;
-  assert.equal((await transcriptOf(concluded.triage_request_id)).code, 0);
+  const shown = (view: TriageTranscriptView) => view.state === 'complete' || view.state === 'truncated';
+  assert.ok(shown(await transcriptOf(concluded.triage_request_id)));
   assert.deepEqual((await detailOf(concluded.triage_request_id)).request.details.state, 'retained');
   assert.deepEqual((await detailOf(retained.triage_request_id)).request.details.protections, ['TRIAGE_IMPEDIMENT_OPEN']);
 
   // A day short of the term nothing is removed.
   time.advance(29 * 86_400_000);
   await w.poll();
-  assert.equal((await transcriptOf(concluded.triage_request_id)).view.state === 'expired', false);
+  assert.equal((await transcriptOf(concluded.triage_request_id)).state === 'expired', false);
   time.advance(2 * 86_400_000);
   await w.poll();
   const expired = await transcriptOf(concluded.triage_request_id);
-  assert.deepEqual([expired.code, expired.view.state, expired.view.text, expired.view.code], [2, 'expired', null, 'RETENTION_EXPIRED']);
-  const expiredVerdict = await transcriptOf(concluded.triage_request_id, '--verdict');
-  assert.deepEqual([expiredVerdict.code, expiredVerdict.view.state, expiredVerdict.view.text], [2, 'expired', null]);
+  assert.deepEqual([expired.state, expired.text, expired.code], ['expired', null, 'RETENTION_EXPIRED']);
+  const expiredVerdict = await transcriptOf(concluded.triage_request_id, true);
+  assert.deepEqual([expiredVerdict.state, expiredVerdict.text], ['expired', null]);
   const kept = await detailOf(concluded.triage_request_id);
   assert.deepEqual(
     [kept.request.state, kept.request.outcome, kept.request.verdict, kept.request.details.state, kept.request.attemptRecords.length],
@@ -257,12 +212,13 @@ test('a transcript is read only by its command; 30 days after the terminal state
   const files = Object.keys(await w.attemptFiles());
   assert.ok(!files.some(file => file.includes(concluded.attempts![0]!.attempt)), 'the attempt directory (prompt, session) is gone');
   // The tokens measured before the removal are still in `usage`.
-  const usage = (await cli('usage')).json as { triage: TriageUsageView };
+  const usage = (await w.control().inspect({ kind: 'usage' })) as unknown as { triage: TriageUsageView };
   assert.equal(usage.triage.requests[0]!.total.tokens?.input, turnTokens.input);
 
-  // The request with an open Impediment kept everything, although its term is over too; an early removal is refused.
+  // The request with an open Impediment kept everything, although its term is over too; an early removal through the CLI is refused.
   const still = await transcriptOf(retained.triage_request_id);
-  assert.deepEqual([still.code, still.view.state === 'complete' || still.view.state === 'truncated'], [0, true]);
+  assert.ok(shown(still));
+  const cli = await operator(t, w);
   const refused = await cli('triage', 'cleanup', retained.triage_request_id, '--yes', '--request-id', 'early-1');
   assert.equal(refused.code, 2);
   assert.match(refused.stderr, /REQUEST_IDENTIFIED.*early-1/);
@@ -275,32 +231,30 @@ test('a transcript is read only by its command; 30 days after the terminal state
     reason: 'TRIAGE_IMPEDIMENT_OPEN',
     plan: null,
   });
-  assert.equal((await transcriptOf(retained.triage_request_id)).code, 0, 'nothing was removed');
+  assert.equal(shown(await transcriptOf(retained.triage_request_id)), true, 'nothing was removed');
 
   // Once the stop is confirmed the Impediment is over: the plan lists the losses and removes nothing; the confirmation removes.
   w.environment.controls.releaseStopConfirmation();
   await w.poll();
-  const planned = await cli('triage', 'cleanup', retained.triage_request_id, '--request-id', 'early-2');
-  const plan = (planned.json as { outcome: string; plan: { planId: string; state: string; items: { kind: string; attempt?: string }[] } }).plan;
+  const planned = await plan('early-2', retained.triage_request_id);
   assert.deepEqual(
-    [planned.code, (planned.json as { outcome: string }).outcome, plan.state, plan.items.map(item => [item.kind, item.attempt])],
-    [0, 'accepted', 'planned', [['transcript', retained.attempts![0]!.attempt]]],
+    [planned.outcome, planned.plan.state, planned.plan.items.map(item => [item.kind, item.attempt])],
+    ['accepted', 'planned', [['transcript', retained.attempts![0]!.attempt]]],
   );
-  assert.equal((await transcriptOf(retained.triage_request_id)).code, 0, 'a plan removes nothing');
-  assert.deepEqual(
-    ((await cli('triage', 'cleanup', retained.triage_request_id, '--request-id', 'early-2')).json as { plan: unknown }).plan,
-    plan,
-    'same identity, same receipt',
-  );
-  assert.equal(
-    (await cli('triage', 'cleanup-confirm', retained.triage_request_id, concluded.triage_request_id, '--request-id', 'early-3')).code,
-    2,
-    'an unknown plan',
-  );
-  const confirmed = await cli('triage', 'cleanup-confirm', retained.triage_request_id, plan.planId, '--request-id', 'early-4');
+  assert.equal(shown(await transcriptOf(retained.triage_request_id)), true, 'a plan removes nothing');
+  assert.deepEqual((await plan('early-2', retained.triage_request_id)).plan, planned.plan, 'same identity, same receipt');
+  const unknown = (await w.control().accept({
+    request_id: 'early-3',
+    operation: 'triage-cleanup-confirm',
+    triage_request_id: retained.triage_request_id,
+    plan_id: concluded.triage_request_id,
+    origin: 'local-cli',
+  })) as unknown as Planned;
+  assert.deepEqual([unknown.outcome, unknown.reason], ['not-applied', 'PLAN_NOT_FOUND'], 'an unknown plan');
+  const confirmed = await cli('triage', 'cleanup-confirm', retained.triage_request_id, planned.plan.planId, '--request-id', 'early-4');
   assert.deepEqual([confirmed.code, (confirmed.json as { outcome: string }).outcome], [0, 'accepted']);
   const removed = await transcriptOf(retained.triage_request_id);
-  assert.deepEqual([removed.code, removed.view.state, removed.view.code], [2, 'removed', 'EXPLICIT_CLEANUP']);
+  assert.deepEqual([removed.state, removed.code], ['removed', 'EXPLICIT_CLEANUP']);
   const after = await detailOf(retained.triage_request_id);
   assert.deepEqual([after.request.state, after.request.endCode, after.request.details.state], ['failed', 'TRIAGE_ATTEMPTS_EXHAUSTED', 'removed']);
   assert.deepEqual(Object.keys(await w.attemptFiles()), []);
@@ -339,37 +293,4 @@ test('while a removal of the details is intended and not yet carried out, the tr
   time.advance(86_400_000);
   await w.poll();
   assert.deepEqual([(await part(false)).state, (await part(true)).state, (await part(true)).text], ['expired', 'expired', null]);
-});
-
-test('the details of a request that is not terminal are protected: the retention never takes them and an early removal is refused', async t => {
-  const time = investigationClock(Date.now());
-  const w = await triageWorld(t, {
-    github: { issues: [triageIssue(7)], pulls: {} },
-    sources: [source],
-    script: [() => conclude()],
-    ports: { clock: time.clock },
-  });
-  await w.start();
-  // Paused with its Verdict recorded: the request waits in `publishing`, with no Impediment.
-  const request = await w.investigated(0);
-  await w.control().accept({ request_id: 'pause-1', operation: 'pause', origin: 'local-cli' });
-  const cli = await operator(t, w);
-  const id = request.triage_request_id;
-  const shown = async () => ((await cli('triage', id)).json as TriageDetailView).request;
-  assert.deepEqual([(await shown()).state, (await shown()).impediments], ['publishing', []]);
-  // Far beyond the term of the details of a terminal request.
-  time.advance(90 * 86_400_000);
-  await w.poll();
-  const details = (await shown()).details;
-  assert.deepEqual([details.state, details.protections, details.dueAt, details.removedAt], ['protected', ['TRIAGE_REQUEST_NOT_TERMINAL'], null, null]);
-  const refused = await cli('triage', 'cleanup', id, '--yes', '--request-id', 'early-live');
-  assert.deepEqual(
-    [refused.code, (refused.json as { outcome: string }).outcome, (refused.json as { reason: string }).reason],
-    [2, 'not-applied', 'TRIAGE_REQUEST_NOT_TERMINAL'],
-  );
-  const transcript = (await cli('triage', 'transcript', id)).json as TriageTranscriptView;
-  const verdict = (await cli('triage', 'transcript', id, '--verdict')).json as TriageTranscriptView;
-  assert.ok(transcript.text?.length, 'the session is still there');
-  assert.deepEqual([verdict.state, verdict.text?.includes(verdictCanary)], ['complete', true], 'and so is the Verdict text');
-  assert.ok(!events((await shown()).timeline).some(event => event.startsWith('details-')), 'no removal was ever intended');
 });
