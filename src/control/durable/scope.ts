@@ -4,6 +4,7 @@ import type { ControlInput, ControlReceipt, ScopeUpdateView } from '../types.js'
 import { ticketKey } from '../rules/admission.js';
 import { scopeReasonDecision, scopeUpdateDecision } from '../rules/continuation.js';
 import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './admission.js';
+import { notPublishableImpediment } from './publication.js';
 import type { Session } from './store.js';
 
 type Receipt = Extract<ControlReceipt, { operation: 'update-scope' }>;
@@ -73,7 +74,11 @@ export async function acceptScopeUpdate(
         };
         work.scopeUpdates = [...(work.scopeUpdates ?? []), update];
         // Only an idle Work whose last Execution COMPLETED re-enters the queue, at its own category/sequence; impediments still apply.
-        if (decision.requeue) work.queue = { ...work.queue, pending: true };
+        if (decision.requeue) {
+          work.queue = { ...work.queue, pending: true };
+          // #20: the update-scope IS the next step of a refused publication: its block lifts so the new Execution can be admitted.
+          work.impediments = work.impediments.filter(item => item.code !== notPublishableImpediment);
+        }
         work.history.push({ at: now, event: 'scope-update-accepted', origin: 'local-cli', scopeUpdateId: update.scopeUpdateId, detail: decision.outcome });
         receipt = {
           kind: 'durable',
