@@ -58,8 +58,8 @@ test('raw byte capture preserves NUL, invalid UTF8, image-like bytes and exact E
 test('raw matches every nonASCII secret cut and overlap before disk or base64', async () => {
   const f = await fixture();
   try {
-    for (const secret of ['🔒é密', 'ababa', 'baba']) f.records.registerSecret(secret);
-    for (const secret of ['🔒é密', 'ababa']) {
+    for (const secret of ['🔒é密', 'xyxyx', 'yxyx']) f.records.registerSecret(secret);
+    for (const secret of ['🔒é密', 'xyxyx']) {
       const bytes = Buffer.from(secret);
       for (let cut = 0; cut <= bytes.length; cut++) {
         const out = await f.records.openOutput(context, { format: 'raw', maxBytes: 100 });
