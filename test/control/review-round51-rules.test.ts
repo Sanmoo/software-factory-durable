@@ -179,3 +179,9 @@ test('the block of an incomplete review skips reviewers with findings, joins sev
     /\(REVIEW_INCOMPLETE\): standards reviewer: INCOMPLETE\. /,
   );
 });
+
+test('a new review round is refused for a Work closed otherwise, and until the Execution ended with an end', () => {
+  assert.equal(decided(facts({ work: { result: 'superseded', current: true, impediments: [{ code: 'RECOVERY_BLOCKED' }] } })), 'refuse:WORK_NOT_OPEN');
+  assert.equal(decided(facts({}, { state: 'held' })), 'refuse:CESSATION_NOT_CONFIRMED');
+  assert.equal(decided(facts({}, { end: null })), 'refuse:CESSATION_NOT_CONFIRMED');
+});

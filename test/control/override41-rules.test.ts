@@ -262,3 +262,14 @@ test('A9: the override of a returned failure needs no lost request to stay unres
   assert.deepEqual(overrideBlockedRecoveryDecision(returned), { kind: 'refuse', code: 'BLOCKED_REFERENCE_MISMATCH' });
   assert.deepEqual(overrideBlockedRecoveryDecision({ ...named, running: true }), { kind: 'refuse', code: 'EXECUTION_ACTIVE' });
 });
+
+test('an override is refused for a Work closed otherwise, another impediment, a missing Execution or an end that is no longer the failure', () => {
+  const work = (result: string, code: string | null) => ({ result, current: true, impediments: code ? [{ code }] : [] });
+  assert.deepEqual(overrideBlockedRecoveryDecision(facts({ work: work('superseded', 'RECOVERY_BLOCKED') })), { kind: 'refuse', code: 'WORK_NOT_OPEN' });
+  assert.deepEqual(overrideBlockedRecoveryDecision(facts({ work: work('open', 'QUESTION_PENDING') })), { kind: 'refuse', code: 'RECOVERY_NOT_BLOCKED' });
+  assert.deepEqual(overrideBlockedRecoveryDecision(facts({ work: work('open', null), execution: null })), { kind: 'refuse', code: 'RECOVERY_NOT_BLOCKED' });
+  assert.deepEqual(overrideBlockedRecoveryDecision(facts({}, { end: { outcome: 'completed', code: 'QUESTION_RECORD_INCOMPLETE', cessation: 'confirmed' } })), {
+    kind: 'refuse',
+    code: 'BLOCK_CHANGED',
+  });
+});
