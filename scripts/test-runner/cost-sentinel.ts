@@ -1,6 +1,6 @@
 // The canonical change sentinel of the Validation cost quality gate: for each canonical change the policy declares, the same planner
 // validation by change uses selects what it would run, and its wall clock is estimated from that night's measurements, running
-// nothing: the static stage it runs, plus its selected tests spread over the machine's lanes. An estimate over the limit fails.
+// nothing: the static stage it runs, plus its selected tests spread over the machine's lanes. An estimate over the limit is reported, never failing the run.
 // Under each estimate, its costliest selected test files with the night's time and why the planner selected each.
 // Pure: the runner passes the night's graph, test sources, times per test file and static steps.
 import { concurrencyFor, planLanes, type Manifest, type StepResult } from './lib.ts';
@@ -59,7 +59,9 @@ export function judgeCanonicalChanges(input: SentinelInput): { findings: { rule:
         `${plan.widened ? `; widened: ${plan.widened}` : ''})`,
     );
     const roots = new Map(plan.composition?.flatMap(decision => (decision.trigger ? [[decision.test, decision.trigger.entrypoint]] : [])));
-    const why = (file: string) => (plan.widened ? 'widened' : roots.has(file) ? `composition root ${roots.get(file)}` : 'import graph');
+    const family = (file: string) => policy.checks.find(item => item.familyRoots && matchesAny(file, item.appliesTo))?.id;
+    const why = (file: string) =>
+      plan.widened ? 'widened' : roots.has(file) ? `composition root ${roots.get(file)}` : family(file) ? `family check ${family(file)}` : 'import graph';
     for (const file of [...selected].sort((a, b) => (measured[b] ?? 0) - (measured[a] ?? 0)).slice(0, costliest))
       rows.push(`    ${seconds(measured[file] ?? 0)} s ${file} (${why(file)})`);
   }
