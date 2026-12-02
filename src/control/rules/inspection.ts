@@ -404,6 +404,8 @@ export type UsageSubject = {
   lost?: { boot: string };
   /** A Builder that failed after its session existed: measured from it, and marked by how it ended. */
   endedBy?: 'interruption' | 'budget';
+  /** A Builder that failed without returning its session: it is looked up by its invocation in its own boot and read unverified. */
+  unreturned?: true;
 };
 /** The code of a measured session that ended by the loss of its boot (finding A7): counted, never complete. */
 export const sessionEndedByLossCode = 'SESSION_ENDED_BY_LOSS';
@@ -491,8 +493,8 @@ export function usageActivity(
 function measuredCode(subject: UsageSubject, malformed: number, partial: boolean): string | null {
   if (malformed > 0) return 'USAGE_ENTRIES_UNREADABLE';
   if (subject.lost) return sessionEndedByLossCode;
-  if (partial) return 'SESSION_INTEGRITY_UNVERIFIED';
-  return subject.endedBy ? endedByCodes[subject.endedBy] : null;
+  if (subject.endedBy) return endedByCodes[subject.endedBy];
+  return partial ? 'SESSION_INTEGRITY_UNVERIFIED' : null;
 }
 
 /** A session file the Work's own cleanup removed is `removed`; one whose Records copy a retention sweep removed is `expired` (ticket 30). Never absent or zero. */
@@ -560,22 +562,7 @@ export function combineAggregates(parts: UsageAggregate[]): UsageAggregate {
 export function usageSubjects(work: Work): UsageSubject[] {
   const subjects: UsageSubject[] = [];
   for (const execution of executionsOf(work)) {
-    const session = execution.end?.session ?? null;
-    const started = execution.start !== null;
-    // Finding A7: a started Execution that ended by a recorded loss returned no session; the one it left in the lost boot is looked up.
-    const loss = lossOf(work, execution, started && !session);
-    subjects.push({
-      executionId: execution.executionId,
-      role: 'builder',
-      round: null,
-      attempt: null,
-      invocationId: execution.invocationId,
-      outcome: execution.end?.outcome ?? execution.state,
-      session: builderSession(execution, session, loss),
-      missing: builderMissing(execution, session, loss),
-      ...(loss ? { lost: { boot: loss.boot } } : {}),
-      ...endedByOf(execution, session),
-    });
+    subjects.push(builderSubject(work, execution));
     for (const reviewRound of execution.review?.rounds ?? [])
       for (const role of ['standards', 'spec'] as const) {
         const reviewer = reviewRound.reviewers?.[role];
@@ -596,6 +583,34 @@ export function usageSubjects(work: Work): UsageSubject[] {
   return subjects;
 }
 
+function builderSubject(work: Work, execution: ExecutionView): UsageSubject {
+  const session = execution.end?.session ?? null;
+  // Finding A7: a started Execution that ended by a recorded loss returned no session; the one it left in the lost boot is looked up.
+  const loss = lossOf(work, execution, execution.start !== null && !session);
+  // So is the session of a Builder that failed without returning it, in its own boot.
+  const unreturned = !loss && !session && unreturnedFailure(execution);
+  const searched = Boolean(loss) || unreturned;
+  return {
+    executionId: execution.executionId,
+    role: 'builder',
+    round: null,
+    attempt: null,
+    invocationId: execution.invocationId,
+    outcome: execution.end?.outcome ?? execution.state,
+    session: builderSession(execution, session, searched),
+    missing: builderMissing(execution, session, searched),
+    ...(loss ? { lost: { boot: loss.boot } } : {}),
+    ...(unreturned ? { unreturned: true as const } : {}),
+    ...endedByOf(execution, Boolean(session) || unreturned),
+  };
+}
+
+/** A started Builder that failed in a known boot without returning its session, nor saying none existed: its session is searched there. */
+export function unreturnedFailure(execution: Pick<ExecutionView, 'start' | 'end' | 'dispatch'>): boolean {
+  const end = execution.end;
+  return execution.start !== null && end?.outcome === 'failure' && !end.session && !end.sessionAbsent && Boolean(execution.dispatch.boot);
+}
+
 type Loss = NonNullable<Work['losses']>[number];
 type RecordedSession = NonNullable<ExecutionView['end']>['session'] | null;
 type ReviewerView = NonNullable<NonNullable<NonNullable<ExecutionView['review']>['rounds'][number]['reviewers']>['standards']>;
@@ -605,22 +620,22 @@ function lossOf(work: Work, execution: ExecutionView, sessionless: boolean): Los
   return sessionless && execution.end ? (work.losses ?? []).findLast(item => item.executionId === execution.executionId) : undefined;
 }
 
-function builderSession(execution: ExecutionView, session: RecordedSession, loss: Loss | undefined): UsageSubject['session'] {
+function builderSession(execution: ExecutionView, session: RecordedSession, searched: boolean): UsageSubject['session'] {
   if (session) return { sessionId: session.sessionId, mode: execution.request.session?.mode ?? 'new' };
-  return loss ? { sessionId: null, mode: execution.request.session?.mode ?? 'new' } : null;
+  return searched ? { sessionId: null, mode: execution.request.session?.mode ?? 'new' } : null;
 }
 
 /** A Builder that failed with a recorded session ended by its budget or by another interruption. */
-function endedByOf(execution: ExecutionView, session: RecordedSession): Pick<UsageSubject, 'endedBy'> {
+function endedByOf(execution: ExecutionView, session: boolean): Pick<UsageSubject, 'endedBy'> {
   if (!session || execution.end?.outcome !== 'failure') return {};
   return { endedBy: execution.end.code === budgetExhaustedCode ? 'budget' : 'interruption' };
 }
 
-function builderMissing(execution: ExecutionView, session: RecordedSession, loss: Loss | undefined): UsageSubject['missing'] {
+function builderMissing(execution: ExecutionView, session: RecordedSession, searched: boolean): UsageSubject['missing'] {
   if (execution.start === null) return { state: 'absent', code: 'NOT_STARTED' };
   // The worker ended before its session file existed: there is no session, which is not the same as a reference never recorded.
   if (!session && execution.end?.sessionAbsent) return { state: 'absent', code: 'SESSION_NOT_CREATED' };
-  return !session && !loss ? { state: 'unknown', code: 'SESSION_NOT_RECORDED' } : null;
+  return !session && !searched ? { state: 'unknown', code: 'SESSION_NOT_RECORDED' } : null;
 }
 
 function reviewerMissing(reviewer: ReviewerView, file: string | null): UsageSubject['missing'] {
@@ -650,7 +665,7 @@ function builderLocator(
   subject: UsageSubject,
 ): { ref: string; sha256: string } | { invocation: { executionId: string; invocationId: string } } | null {
   if (execution.end?.session) return { ref: execution.end.session.ref, sha256: execution.end.session.sha256 };
-  return subject.lost ? { invocation: { executionId: execution.executionId, invocationId: execution.invocationId } } : null;
+  return subject.lost || subject.unreturned ? { invocation: { executionId: execution.executionId, invocationId: execution.invocationId } } : null;
 }
 
 /**

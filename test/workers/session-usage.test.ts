@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createWorkers, sessionUsage } from '../../src/workers/index.js';
-import { recordWorkerLaunch } from '../../src/platform/host/index.js';
+import { recordWorkerLaunch, sessionNeverWritten } from '../../src/platform/host/index.js';
 
 const line = (value: unknown) => JSON.stringify(value);
 const usage = { input: 3, output: 2, cacheRead: 1, cacheWrite: 0, totalTokens: 6, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.01 } };
@@ -152,4 +152,17 @@ test('A7: the session of an invocation that never returned is found by the launc
   const forged = await launch(boot, 'w-forged', null, ['s.jsonl']);
   await symlink(join(root, 'r', dir(other), 'w-builder', 'launch.json'), join(forged, 'launch.json'));
   assert.deepEqual(await observe(boot, { executionId: 'e-2', invocationId: 'builder-2' }), { state: 'unavailable', code: 'SESSION_NOT_RECORDED' });
+});
+
+test('a Builder session file that was named but never written proves there was no session; an unnamed, foreign or written one does not', async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'usage-absent-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const sessions = join(root, 'r', 'boot', 'w-x', 'profile', 'sessions');
+  await mkdir(sessions, { recursive: true, mode: 0o700 });
+  await writeFile(join(sessions, 'written.jsonl'), line({ type: 'session', version: 3, id: 's', timestamp: 't', cwd: '/workspace' }), { mode: 0o600 });
+  const never = (file: unknown) => sessionNeverWritten(root, sessions, file);
+  assert.equal(await never(join(sessions, 'never.jsonl')), true);
+  assert.equal(await never(join(sessions, 'written.jsonl')), false);
+  assert.equal(await never(undefined), false, 'no name is no proof');
+  assert.equal(await never(join(root, 'elsewhere.jsonl')), false, 'outside its sessions directory');
 });
