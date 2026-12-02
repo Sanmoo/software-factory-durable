@@ -9,16 +9,19 @@
 /** `remote`: the exact token Control emitted in the instruction (`origin` or the configured `https://github.com/<owner>/<repo>.git`); absent = `origin`. */
 /**
  * `wip` (v2 ticket 07, V2-07): the push of an activation the preservation gate returned a refusal to. The Builder commits first, so no head
- * is known beforehand: the one push allowed sends HEAD to its own branch WITHOUT force (a fast-forward, or the creation of the branch);
- * `head`/`expected` are not used. It can never rewrite or delete what `origin` holds.
+ * is known beforehand: the one push allowed sends HEAD to its own branch; `head` is not used. Without `expected` it goes WITHOUT force (a
+ * fast-forward, or the creation of the branch). With `expected` (the origin tip Control read and recorded with the refusal) it replaces
+ * exactly that tip (`--force-with-lease`), so a rebased repair can be published; a lease the Builder recaptured is refused.
  */
 export type PushPolicy = { branch: string; expected: string | null; head: string; remote?: string | undefined; wip?: true | undefined };
 const remoteToken = /^(origin|https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\.git)$/;
 const hex40 = /^[0-9a-f]{40}$/;
 export const allowedPush = (policy: PushPolicy) =>
   `git -C /workspace/checkout push --force-with-lease=refs/heads/${policy.branch}:${policy.expected ?? ''} ${policy.remote ?? 'origin'} ${policy.head}:refs/heads/${policy.branch}`;
-export const allowedWipPush = (policy: Pick<PushPolicy, 'branch' | 'remote'>) =>
-  `git -C /workspace/checkout push ${policy.remote ?? 'origin'} HEAD:refs/heads/${policy.branch}`;
+export const allowedWipPush = (policy: Pick<PushPolicy, 'branch' | 'remote' | 'expected'>) =>
+  hex40.test(policy.expected ?? '')
+    ? allowedPush({ ...policy, head: 'HEAD' })
+    : `git -C /workspace/checkout push ${policy.remote ?? 'origin'} HEAD:refs/heads/${policy.branch}`;
 export function pushDenied(command: string, policy: PushPolicy | undefined): string | null {
   const refsWrite = /\b(gh\b[\s\S]*\bapi|curl|wget)\b[\s\S]*(git\/refs|\/git\/ref\b|graphql)/i.test(command) && !/\bgh\s+pr\b/.test(command);
   if (refsWrite)

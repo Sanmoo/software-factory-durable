@@ -311,3 +311,120 @@ test('with a sandbox that declares a persistent disk no gate is asked and a Ques
   assert.deepEqual([work.execution!.end?.outcome, work.execution!.preservationGate, work.preservation], ['question', undefined, undefined]);
   assert.equal(work.execution!.credentialLifecycle?.reason, 'external-wait');
 });
+
+const rebased = '7'.repeat(40);
+/** The Builder published `wip`, then rewrote its history locally (a rebase) into `rebased`, and asked. */
+const askAfterRebase = (): Script => ({
+  ...(ask() as Extract<Script, { kind: 'ask' }>),
+  head: rebased,
+  during: (world, activation) => {
+    (world.refs ??= {})[/branch=(\S+)/.exec(activation.prompt)![1]!] = wip;
+  },
+});
+const correctionsOf = (h: { activations(): Activation[] }) => h.activations().filter(item => item.phaseId === 'builder-preservation');
+
+test('a rewritten HEAD refused by the gate is published by the correction push leased on the origin tip Control read and recorded', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
+  const h = await harness(
+    t,
+    remote,
+    guest => [
+      askAfterRebase(),
+      {
+        kind: 'publish',
+        publish: (world, activation) => {
+          const policy = activation.pushPolicy as { expected: string; branch: string };
+          // The remote applies the lease: it replaces the tip only while it is still the expected one.
+          if (world.refs![policy.branch] === policy.expected) world.refs![policy.branch] = guest.head!;
+        },
+        end: 'success',
+      },
+    ],
+    { diskless: true },
+  );
+  await h.settle('question ended', released);
+  const work = (await h.work())!;
+  const execution = work.execution!;
+  assert.deepEqual(
+    execution.preservationGate?.attempts.map(item => [item.outcome, item.code, item.lease ?? null, item.commit ?? null, item.discarded ?? null]),
+    [
+      ['refused', 'HEAD_NOT_PUBLISHED', wip, null, null],
+      ['accepted', null, null, rebased, null],
+    ],
+  );
+  const [correction] = correctionsOf(h);
+  assert.deepEqual(correction!.pushPolicy, { branch: work.branch, head: rebased, expected: wip, remote: 'https://github.com/acme/project.git', wip: true });
+  assert.ok(
+    correction!.prompt.includes(
+      `git -C /workspace/checkout push --force-with-lease=refs/heads/${work.branch}:${wip} https://github.com/acme/project.git HEAD:refs/heads/${work.branch}`,
+    ),
+  );
+  assert.deepEqual([remote.refs![work.branch!], work.preservation?.commit], [rebased, rebased]);
+  assert.ok(!work.history.some(item => item.event === 'preservation-discarded'));
+});
+
+test('after a refusal that saw local commits, a reset to the old origin tip is accepted only with the discarded commits recorded as lost', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
+  // GitHub does not know a commit that was never pushed: the comparison does not conclude.
+  remote.comparisons = { [`${rebased}...${wip}`]: 'unknown' };
+  const h = await harness(
+    t,
+    remote,
+    guest => [
+      askAfterRebase(),
+      {
+        kind: 'publish',
+        publish: () => {
+          guest.head = wip;
+        },
+        end: 'success',
+      },
+    ],
+    { diskless: true },
+  );
+  await h.settle('question ended', released);
+  const work = (await h.work())!;
+  assert.deepEqual(
+    work.execution!.preservationGate?.attempts.map(item => [item.outcome, item.commit ?? null, item.discarded ?? null]),
+    [
+      ['refused', null, null],
+      ['accepted', wip, [rebased]],
+    ],
+  );
+  const discarded = work.history.filter(item => item.event === 'preservation-discarded');
+  assert.equal(discarded.length, 1);
+  assert.match((discarded[0] as { detail: string }).detail, new RegExp(`${wip} does not contain the refused HEAD\\(s\\) ${rebased}`));
+});
+
+test('a lease that fails because origin moved after the Factory read it ends the return of control without capturing a new lease', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
+  const human = '8'.repeat(40);
+  const h = await harness(
+    t,
+    remote,
+    () => [
+      askAfterRebase(),
+      {
+        kind: 'publish',
+        // Somebody else pushed meanwhile: the leased push is rejected and nothing of the Builder reaches origin.
+        publish: (world, activation) => {
+          world.refs![(activation.pushPolicy as { branch: string }).branch] = human;
+        },
+        end: 'success',
+      },
+    ],
+    { diskless: true },
+  );
+  await h.settle('loss recorded', value => value?.losses?.length === 1 && !value.execution?.slot.held);
+  const work = (await h.work())!;
+  assert.deepEqual(
+    work.execution!.preservationGate?.attempts.map(item => [item.code, item.lease ?? null]),
+    [
+      ['HEAD_NOT_PUBLISHED', wip],
+      ['REMOTE_DIVERGED', null],
+    ],
+  );
+  assert.equal(correctionsOf(h).length, 1, 'no second correction, so no second lease');
+  assert.match(work.losses![0]!.reason ?? '', new RegExp(`REMOTE_DIVERGED: origin moved to ${human} after the Factory read ${wip}`));
+  assert.equal(remote.refs![work.branch!], human);
+});

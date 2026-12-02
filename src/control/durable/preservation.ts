@@ -1,8 +1,8 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { Session } from './store.js';
-import { works } from './admission.js';
+import { works, type WorkRecord } from './admission.js';
 import { liftLiveBlock } from './publication.js';
-import { recordPreserved, type GateDecision } from '../rules/preservation.js';
+import { discardDetail, gateAttempt, recordPreserved, type GateDecision } from '../rules/preservation.js';
 import type { ExecutionView, PreservationOccasion } from '../types.js';
 
 // v2 ticket 07 (V2-05..V2-08): the durable trace of a preservation gate. Every check Control made is recorded with the Execution it
@@ -11,12 +11,34 @@ import type { ExecutionView, PreservationOccasion } from '../types.js';
 
 type Correction = NonNullable<NonNullable<ExecutionView['preservationGate']>['attempts'][number]['correction']>;
 
+/** An acceptance that does not contain HEADs refused before it: the lost commits are visible in the history, never silent. */
+function noteDiscarded(
+  work: WorkRecord,
+  input: { at: string; executionId: string; occasion: PreservationOccasion; commit: string; discarded: readonly string[] },
+) {
+  if (!input.discarded.length) return;
+  work.history.push({
+    at: input.at,
+    event: 'preservation-discarded',
+    origin: 'controller-dispatch',
+    executionId: input.executionId,
+    detail: discardDetail(input.occasion, input.commit, input.discarded),
+  });
+}
+
 /** One check of the gate. An acceptance is the Work's new confirmed commit, in the same commit. */
 export async function recordGateCheck(
   session: Session,
   work_id: string,
   executionId: string,
-  input: { occasion: PreservationOccasion; boot: string; branch: string; decision: GateDecision },
+  input: {
+    occasion: PreservationOccasion;
+    boot: string;
+    branch: string;
+    decision: GateDecision;
+    /** See the attempt's `lease` and `discarded`. */ lease?: string | null;
+    discarded?: string[];
+  },
 ) {
   return session.commit(async tx => {
     const document = await tx.doc(works, work_id, null);
@@ -27,12 +49,7 @@ export async function recordGateCheck(
     const { decision } = input;
     execution.preservationGate = {
       occasion: input.occasion,
-      attempts: [
-        ...(execution.preservationGate?.attempts ?? []),
-        decision.outcome === 'accepted'
-          ? { at, outcome: 'accepted', code: null, commit: decision.commit }
-          : { at, outcome: 'refused', code: decision.code, detail: decision.detail },
-      ],
+      attempts: [...(execution.preservationGate?.attempts ?? []), gateAttempt(at, decision, input)],
     };
     if (decision.outcome === 'accepted') {
       work.preservation = recordPreserved(work.preservation, {
@@ -45,6 +62,7 @@ export async function recordGateCheck(
       });
       // Acceptance finding A6: a publication blocked because its live basis was not seen on `origin` is no dead end once the gate confirms it there.
       liftLiveBlock(work, at, 'preservation-gate');
+      noteDiscarded(work, { at, executionId, occasion: input.occasion, commit: decision.commit, discarded: input.discarded ?? [] });
     }
     work.history.push({
       at,

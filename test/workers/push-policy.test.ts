@@ -127,3 +127,23 @@ test('v2 ticket 07: after a preservation gate refusal the only push is HEAD to t
   assert.match(pushDenied(allowed, { ...policy, remote: 'https://evil.example/x.git' }) ?? '', /no push is allowed/);
   assert.equal(pushDenied('git -C /workspace/checkout commit -am "WIP"', policy), null);
 });
+
+test('a gate correction that names the origin tip Control read publishes HEAD with exactly that lease, to its own branch only', () => {
+  const policy = { branch, expected: factory, head: local, remote: 'https://github.com/acme/project.git', wip: true as const };
+  const allowed = allowedWipPush(policy);
+  assert.equal(
+    allowed,
+    `git -C /workspace/checkout push --force-with-lease=refs/heads/${branch}:${factory} https://github.com/acme/project.git HEAD:refs/heads/${branch}`,
+  );
+  assert.equal(pushDenied(allowed, policy), null);
+  for (const command of [
+    `git -C /workspace/checkout push --force https://github.com/acme/project.git HEAD:refs/heads/${branch}`,
+    `git -C /workspace/checkout push --force-with-lease https://github.com/acme/project.git HEAD:refs/heads/${branch}`,
+    `git -C /workspace/checkout push https://github.com/acme/project.git HEAD:refs/heads/${branch}`,
+    `git -C /workspace/checkout push --force-with-lease=refs/heads/${branch}:${human} https://github.com/acme/project.git HEAD:refs/heads/${branch}`,
+    `git -C /workspace/checkout push --force-with-lease=refs/heads/main:${factory} https://github.com/acme/project.git HEAD:refs/heads/main`,
+    `git -C /workspace/checkout push --force-with-lease=refs/heads/${branch}:${factory} https://github.com/acme/project.git +HEAD:refs/heads/${branch}`,
+  ]) {
+    assert.match(pushDenied(command, policy) ?? '', /^PUSH_POLICY_DENIED/, command);
+  }
+});

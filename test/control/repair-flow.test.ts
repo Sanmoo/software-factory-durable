@@ -407,3 +407,23 @@ test('review MED: an interrupted charged repair recovers WITH its repair request
     ['published', 2, 1, 1],
   );
 });
+
+test('a conflict repair that ends without anything publishable while GitHub still confirms the conflict leaves the Work blocked with its next step', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const h = await harness(t, remote, [
+    { kind: 'implement', head: first },
+    { kind: 'publish', publish: leasedPublish, end: 'success' },
+    { kind: 'implement', head: repaired, gate: 'not-run' },
+  ]);
+  await h.settle(work => work.publication?.state === 'published', 'first publication');
+  remote.main = advanced;
+  observe(remote, first, { mergeable: false, baseTip: advanced });
+  await h.settle(work => (work.corrections ?? []).length === 1, 'correction closed');
+  const work = await h.work();
+  const [closed] = work.corrections!;
+  assert.equal(closed!.outcome, 'not-publishable');
+  const block = work.impediments.find(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE');
+  assert.ok(block, JSON.stringify(work.impediments));
+  assert.match(block.nextStep, new RegExp(`Correction ${closed!.correctionId} ended without anything publishable`));
+  assert.match(block.nextStep, new RegExp(`factory repair ${work.work_id} --reason <text>`));
+});
