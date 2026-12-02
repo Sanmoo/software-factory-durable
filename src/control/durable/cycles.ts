@@ -26,6 +26,7 @@ import {
   retriesEnvironmentBase,
   retryBlockedStartDecision,
   reviewerRetryLimitCode,
+  reviewIncompleteCode,
 } from '../rules/recovery.js';
 import { readWork, recordTicketPresentation, requests, ticketIndex, works, type WorkRecord } from './admission.js';
 import { observeJiraAuthorization } from './jira-evaluation.js';
@@ -347,11 +348,22 @@ function blockedRequestResolved(execution: WorkRecord['execution'] | null, bound
  * lifts ONLY that `RECOVERY_BLOCKED` and opens ONE operational recovery through ticket 26's ordinary path (persisted wait; one `recoveries` unit
  * at the confirmed start). Nothing is launched here; the recovery's Builder hands off again and the new round follows ticket 28's rules.
  */
+/** What a new review round answers: REVIEW_INCOMPLETE when nothing was published from the current Execution for it, else REVIEWER_RETRY_LIMIT. */
+function newReviewRoundCode(work: WorkRecord | null | undefined) {
+  const publication = work?.publication;
+  const incomplete =
+    publication?.state === 'not-publishable' &&
+    !publication.pullRequest &&
+    publication.basisExecutionId === work?.execution?.executionId &&
+    publication.reasons.includes('VERIFICATION:REVIEW_INCOMPLETE');
+  return incomplete ? reviewIncompleteCode : reviewerRetryLimitCode;
+}
 async function acceptNewReviewRound(session: Session, input: Extract<CycleInput, { new_review_round: true }>, facts: { running(work_id: string): boolean }) {
   return command(session, input, async tx => {
     const index = await tx.doc(ticketIndex);
     const work = (await tx.doc(works, input.work_id, null)).work;
     const execution = work?.execution ?? null;
+    const code = newReviewRoundCode(work);
     const decision = newReviewRoundDecision({
       work: work ? { result: work.result, current: index.tickets[ticketKey(work.ticket)]?.current === work.work_id, impediments: work.impediments } : null,
       execution: execution
@@ -366,10 +378,12 @@ async function acceptNewReviewRound(session: Session, input: Extract<CycleInput,
       running: facts.running(input.work_id),
       cancelling: Boolean(work?.cancellation),
       pendingRecovery: Boolean(work?.pendingRecovery),
+      reviewIncomplete: code === reviewIncompleteCode,
     });
     if (decision.kind === 'refuse') return receiptOf(input, input.work_id, 'not-applied', decision.code);
     if (decision.kind === 'already') return receiptOf(input, input.work_id, 'already-satisfied', decision.code);
     const at = new Date().toISOString();
+    // The not-publishable block stays until the recovery Execution is admitted (its admission lifts it, like any retry).
     removeImpediments(work!, ['RECOVERY_BLOCKED']);
     // Assigned as a new object: a doc value assigned then mutated in place is not what the commit persists.
     execution!.reviewRetryLimit = { decision: 'new-review-round', request_id: input.request_id, operator: { kind: 'local-administrator' }, at };
@@ -380,7 +394,12 @@ async function acceptNewReviewRound(session: Session, input: Extract<CycleInput,
       executionId: execution!.executionId,
       detail: `${input.request_id}:new-review-round`,
     });
-    applyRecoveryRequest(work!, { executionId: execution!.executionId, code: reviewerRetryLimitCode, at, reason: 'operator-new-review-round' });
+    applyRecoveryRequest(work!, {
+      executionId: execution!.executionId,
+      code,
+      at,
+      reason: 'operator-new-review-round',
+    });
     return receiptOf(input, work!.work_id, 'accepted', null);
   });
 }

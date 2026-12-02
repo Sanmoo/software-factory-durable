@@ -26,7 +26,14 @@ import { markPublicationAttempt, markReconciliationExecution } from './publicati
 import { attemptsOf, publicationResumes } from '../rules/publication.js';
 import { authorizationInForce } from '../rules/divergence.js';
 import type { Session } from './store.js';
-import { blockedFailureImpediment, blockedRequestToken, blocksReturnedFailure, classifyInterruption, returnedFailureRecovery } from '../rules/recovery.js';
+import {
+  blockedFailureImpediment,
+  blockedRequestToken,
+  blocksReturnedFailure,
+  classifyInterruption,
+  returnedFailureRecovery,
+  reviewIncompleteCode,
+} from '../rules/recovery.js';
 import { applyContinuationRequest, applyRecoveryRequest, backoffRunning, bootDeferralRunning } from './recovery-request.js';
 import { budgetEndProgress, budgetExhaustedCode, originProgress } from '../rules/budget-continuation.js';
 import type { CheckoutFingerprint } from '../../contracts/index.js';
@@ -47,13 +54,25 @@ export function interruptionBasis(work: Pick<WorkRecord, 'execution' | 'pendingR
   if (execution.state !== 'ended' || execution.slot.held || !execution.end) return null;
   if (execution.end.outcome === 'stopped')
     return { previousExecutionId: execution.executionId, reason: 'ADMINISTRATIVE_STOP', code: execution.end.code ?? 'ADMINISTRATIVE_STOP' };
-  if (execution.end.outcome === 'failure' && work.pendingRecovery)
+  return recoveryBasis(execution.executionId, execution.end, work.pendingRecovery);
+}
+/** A pending recovery of an ended Execution: after a failure, or the operator's new review round after a review that ended incomplete. */
+function recoveryBasis(
+  previousExecutionId: string,
+  end: NonNullable<ExecutionView['end']>,
+  pending: WorkRecord['pendingRecovery'],
+): NonNullable<ExecutionView['interruption']> | null {
+  if (!pending) return null;
+  if (end.outcome === 'failure')
     return {
-      previousExecutionId: execution.executionId,
-      reason: work.pendingRecovery.kind === 'budget-continuation' ? 'BUDGET_CONTINUATION' : 'OPERATIONAL_RECOVERY',
-      code: execution.end.code ?? 'CONTROLLER_CRASH',
+      previousExecutionId,
+      reason: pending.kind === 'budget-continuation' ? 'BUDGET_CONTINUATION' : 'OPERATIONAL_RECOVERY',
+      code: end.code ?? 'CONTROLLER_CRASH',
     };
-  return null;
+  // The completed Execution is recovered like an interrupted one: its Builder resumes the preserved work and hands off again.
+  return end.outcome === 'completed' && pending.reason === 'operator-new-review-round'
+    ? { previousExecutionId, reason: 'OPERATIONAL_RECOVERY', code: reviewIncompleteCode }
+    : null;
 }
 // A substitute (interruption basis) is a recovery as much as a resume is (#29); only a first implementation is `initial`.
 const admissionMode = (input: { resume?: unknown; interruption?: unknown }): ExecutionView['mode'] =>

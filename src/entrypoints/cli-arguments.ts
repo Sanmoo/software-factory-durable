@@ -202,7 +202,7 @@ const anyCommand = () => true;
 const flagRules: Record<string, FlagRule> = {
   '--authenticated': { field: 'authenticated', applies: command => command === 'doctor' },
   '--keep-predecessor-pr': { field: 'keep', applies: command => command === 'new' },
-  // `resume <work> --new-review-round --request-id <id>`, the operator's decision after REVIEWER_RETRY_LIMIT (the other one is `cancel`).
+  // `resume <work> --new-review-round --request-id <id>`, the operator's decision after REVIEWER_RETRY_LIMIT or a review that ended REVIEW_INCOMPLETE.
   '--override-blocked-recovery': { field: 'override', applies: resume, value: value => blockedReference.test(value) },
   '--new-review-round': { field: 'newReviewRound', applies: resume },
   // `resume <work> --retry-blocked-start <code> [--remedy <name>]` (generic retry of a refused boot/preparation).

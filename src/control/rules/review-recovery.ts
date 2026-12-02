@@ -55,7 +55,8 @@ const transient = new Set([
 export const maxReviewerRetries = reviewerRetriesPerRound;
 
 export type RetryDecision =
-  | { kind: 'retry'; attempt: number; waitSeconds: number }
+  /** `fresh`: the new attempt starts a NEW reviewer session (never the continued one whose reads the Host does not count). */
+  | { kind: 'retry'; attempt: number; waitSeconds: number; fresh?: true }
   | {
       kind: 'not-retried';
       code: 'REVIEWER_CESSATION_UNCONFIRMED' | 'REVIEWER_FAILURE_NOT_TRANSIENT' | 'PROPOSAL_CHANGED' | 'PROPOSAL_IDENTITY_UNKNOWN' | 'REVIEWER_RETRY_LIMIT';
@@ -69,6 +70,26 @@ export function identityChange(before: ProposalIdentity | null, now: ProposalIde
   return null;
 }
 
+const unreadCode = 'REQUIRED_INPUT_NOT_FULLY_READ';
+/**
+ * Decision 2026-12-02: an opinion the Host downgraded to `incomplete` ONLY because a required input was not read to the end in that
+ * invocation. A continued session already holds the file and does not read it again, while the Host counts reads per invocation; so it gets
+ * ONE new attempt in a new session, unless an earlier attempt of this round already ended incomplete. Any other incomplete is a real result.
+ */
+function rereadable(reviewer: Pick<ReviewerView, 'state' | 'opinion' | 'attempts'>): boolean {
+  const downgraded = reviewer.opinion?.conclusion === 'incomplete' ? reviewer.opinion.hostChecks.downgraded : [];
+  return (
+    reviewer.state === 'ended' &&
+    downgraded.length === 1 &&
+    downgraded[0] === unreadCode &&
+    !(reviewer.attempts ?? []).some(item => item.opinion?.conclusion === 'incomplete')
+  );
+}
+/** Why a reviewer's attempt may be obtained again: its failure, or an input left unread in a continued session; null otherwise. */
+export function retryCause(reviewer: Pick<ReviewerView, 'state' | 'opinion' | 'failure' | 'attempts'>): { code: string } | null {
+  return reviewerFailure(reviewer) ?? (rereadable(reviewer) ? { code: unreadCode } : null);
+}
+
 /**
  * Whether ONE failed reviewer is re-obtained alone in the same round (spec §5.6/§6.4): only with its cessation known (completion observed
  * or never launched), a transient failure, a retry left in this round's own limit (`maxReviewerRetries`) and the proposal identity
@@ -77,12 +98,12 @@ export function identityChange(before: ProposalIdentity | null, now: ProposalIde
  * `recoveries` are not consulted (they stay for Builder interruptions).
  */
 export function retryDecision(input: {
-  reviewer: Pick<ReviewerView, 'state' | 'opinion' | 'failure' | 'cessation' | 'attempt'>;
+  reviewer: Pick<ReviewerView, 'state' | 'opinion' | 'failure' | 'cessation' | 'attempt' | 'attempts'>;
   before: ProposalIdentity | null;
   now: ProposalIdentity | null;
 }): RetryDecision {
   const failure = reviewerFailure(input.reviewer);
-  if (!failure) return { kind: 'none' };
+  if (!failure) return rereadDecision(input);
   if (input.reviewer.cessation !== 'completion-observed' && input.reviewer.cessation !== 'never-started')
     return { kind: 'not-retried', code: 'REVIEWER_CESSATION_UNCONFIRMED' };
   if (!transient.has(failure.code)) return { kind: 'not-retried', code: 'REVIEWER_FAILURE_NOT_TRANSIENT' };
@@ -91,6 +112,14 @@ export function retryDecision(input: {
   const changed = identityChange(input.before, input.now);
   if (changed) return { kind: 'not-retried', code: changed };
   return { kind: 'retry', attempt, waitSeconds: reviewerRetryWait(attempt) };
+}
+
+/** The unread input stays an incomplete result whenever it cannot be re-read: never a failure, never REVIEWER_RETRY_LIMIT. */
+function rereadDecision(input: Parameters<typeof retryDecision>[0]): RetryDecision {
+  const attempt = (input.reviewer.attempt ?? 1) + 1;
+  if (!rereadable(input.reviewer) || input.reviewer.cessation !== 'completion-observed' || attempt > 1 + maxReviewerRetries) return { kind: 'none' };
+  if (identityChange(input.before, input.now)) return { kind: 'none' };
+  return { kind: 'retry', attempt, waitSeconds: reviewerRetryWait(attempt), fresh: true };
 }
 
 /**

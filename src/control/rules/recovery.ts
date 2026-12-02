@@ -3,6 +3,7 @@ import { blockedReferenceToken, blockedStartCodePattern, type StartRetryRemedy }
 import type { Impediment } from '../types.js';
 import { preservationClaim, recreatedClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import { gateRefusedCode } from './preservation.js';
+import { notPublishableImpediment } from './dependencies.js';
 import { ticketContentSection, type TicketText } from './continuation.js';
 
 /** Persisted waits of the operational recoveries of one Work (spec §4.4): 5/15/45 s, the last one repeated for explicitly granted extra units. */
@@ -595,6 +596,30 @@ export function reviewerRetryLimitImpediment(workId: string, since: string): Imp
   };
 }
 
+/** A completed Execution's verification reason when its reviewed round had no complete opinion of both reviewers (ticket 13). */
+export const reviewIncompleteCode = 'REVIEW_INCOMPLETE';
+type ReviewerOutcome = {
+  opinion: { conclusion: string; hostChecks: { requiredNotFullyRead: string[]; downgraded: string[] }; limitations: { code: string }[] } | null;
+};
+/**
+ * The next step of a Work whose review ended REVIEW_INCOMPLETE with nothing published: each reviewer of the reviewed round without a
+ * complete opinion, with the reason (the Host's downgrade, else the reviewer's declared limitations) and the inputs it left unread.
+ */
+export function reviewIncompleteStep(workId: string, reviewers: Record<'standards' | 'spec', ReviewerOutcome>): string {
+  const listed = (['standards', 'spec'] as const).flatMap(role => {
+    const opinion = reviewers[role].opinion;
+    if (opinion && ['clean', 'findings'].includes(opinion.conclusion)) return [];
+    if (!opinion) return [`${role} reviewer: no opinion`];
+    const reasons = opinion.hostChecks.downgraded.length ? opinion.hostChecks.downgraded : opinion.limitations.map(item => item.code);
+    const unread = opinion.hostChecks.requiredNotFullyRead.slice(0, 8);
+    return [`${role} reviewer: ${reasons.join(', ') || opinion.conclusion.toUpperCase()}${unread.length ? ` (${unread.join(', ')})` : ''}`];
+  });
+  return (
+    `The review ended incomplete (${reviewIncompleteCode}): ${listed.join('; ')}. To review it again on the preserved work, ` +
+    `\`factory resume ${workId} --new-review-round --request-id <id>\` (one operational recovery unit).`
+  );
+}
+
 export type NewReviewRoundFacts = {
   work: { result: string; current: boolean; impediments: readonly { code: string }[] } | null;
   execution: {
@@ -610,10 +635,20 @@ export type NewReviewRoundFacts = {
   cancelling: boolean;
   /** An operational recovery is already pending: the decision never opens a second one. */
   pendingRecovery: boolean;
+  /** Nothing was published from this Execution because its review ended REVIEW_INCOMPLETE (and the Work has no own pull request). */
+  reviewIncomplete?: boolean;
 };
 
+/** The Impediment a new review round answers: RECOVERY_BLOCKED by REVIEWER_RETRY_LIMIT, or the not-publishable incomplete review; else null. */
+function pendingRoundBlock({ execution, reviewIncomplete }: NewReviewRoundFacts): string | null {
+  if (!execution) return null;
+  if ((execution.end ? execution.end.code : execution.held?.code) === reviewerRetryLimitCode) return 'RECOVERY_BLOCKED';
+  return reviewIncomplete && execution.end?.outcome === 'completed' ? notPublishableImpediment : null;
+}
+
 /**
- * Ticket 51 (operator decision 2026-11-19): whether the operator may answer REVIEWER_RETRY_LIMIT with a NEW REVIEW ROUND. The other decision
+ * Ticket 51 (operator decision 2026-11-19): whether the operator may answer REVIEWER_RETRY_LIMIT with a NEW REVIEW ROUND. So may a completed
+ * Execution whose review ended REVIEW_INCOMPLETE with nothing published (decision 2026-12-02), blocked by PUBLICATION_NOT_PUBLISHABLE. The other decision
  * is `cancel`; there is no decision that accepts the unverified round. Only for a current open Work whose Execution ended with that code after
  * confirmed cessation, with no activity or Slot, still blocked and with no recovery pending. The round itself is never re-reviewed in place:
  * the Work comes back through ONE operational recovery (ticket 26), whose Builder hands off again for a new round (ticket 28 carry rules).
@@ -626,12 +661,12 @@ export function newReviewRoundDecision(input: NewReviewRoundFacts): { kind: 'acc
     return { kind: 'refuse', code: work.result === 'cancelled' ? 'WORK_CANCELLED' : work.result === 'delivered' ? 'WORK_DELIVERED' : 'WORK_NOT_OPEN' };
   if (input.cancelling) return { kind: 'refuse', code: 'WORK_CANCELLING' };
   if (execution?.reviewRetryLimit?.decision === 'new-review-round') return { kind: 'already', code: 'NEW_REVIEW_ROUND_ALREADY_DECIDED' };
-  const limited = execution && (execution.end ? execution.end.code === reviewerRetryLimitCode : execution.held?.code === reviewerRetryLimitCode);
-  if (!execution || !limited) return { kind: 'refuse', code: 'REVIEWER_RETRY_LIMIT_NOT_PENDING' };
+  const blocking = pendingRoundBlock(input);
+  if (!execution || !blocking) return { kind: 'refuse', code: 'REVIEWER_RETRY_LIMIT_NOT_PENDING' };
   if (input.running) return { kind: 'refuse', code: 'EXECUTION_ACTIVE' };
   if (execution.state !== 'ended' || !execution.end || execution.end.cessation !== 'confirmed') return { kind: 'refuse', code: 'CESSATION_NOT_CONFIRMED' };
   if (execution.slotHeld) return { kind: 'refuse', code: 'SLOT_HELD' };
-  if (!work.impediments.some(item => item.code === 'RECOVERY_BLOCKED')) return { kind: 'refuse', code: 'RECOVERY_NOT_BLOCKED' };
+  if (!work.impediments.some(item => item.code === blocking)) return { kind: 'refuse', code: 'RECOVERY_NOT_BLOCKED' };
   if (input.pendingRecovery) return { kind: 'refuse', code: 'RECOVERY_ALREADY_PENDING' };
   return { kind: 'accept' };
 }

@@ -10,6 +10,7 @@ import {
   notRetriedReasons,
   packIdentity,
   preservedReviewContext,
+  retryCause,
   retryDecision,
   reviewerFailure,
   reviewerRetryWait,
@@ -20,7 +21,7 @@ import {
   undiscovered,
 } from '../../src/control/rules/review-recovery.js';
 import { reviewerRetriesPerRound, type ProposalHandoff, type ProposalIdentity, type ReviewOpinion } from '../../src/contracts/index.js';
-import type { ExecutionView, ReviewerView, ReviewRoundView } from '../../src/control/types.js';
+import type { ExecutionView, ReviewerAttemptView, ReviewerView, ReviewRoundView } from '../../src/control/types.js';
 
 // Rules level (R): pure ticket 28 partial review recovery rules over canonical types. Not evidence of any real reviewer, Records or crash.
 const summary = (round: number, content = '7', extra: Partial<ProposalHandoff> = {}): ProposalHandoff => ({
@@ -476,4 +477,33 @@ test('a review round interrupted with its boot: every reviewer still running is 
   assert.equal(unconfirmed.reviewers.spec.cessation, 'completion-observed', 'a complete opinion already recorded is kept as is');
   assert.deepEqual(unconfirmed.reasons, ['EXECUTION_INTERRUPTED'], 'the reason is recorded once');
   assert.deepEqual([concludedRound.reviewers.spec.state, concludedRound.reasons], ['started', []]);
+});
+
+test('an opinion downgraded only because a required input was not read to the end gets ONE retry in a new session; any other incomplete gets none', () => {
+  const unread = (extra: Partial<ReviewerView> = {}, downgraded = ['REQUIRED_INPUT_NOT_FULLY_READ']) =>
+    view('spec', 2, {
+      opinion: opinion('spec', 2, {
+        conclusion: 'incomplete',
+        hostChecks: { reads: 1, failedReads: [], requiredNotFullyRead: ['/artifacts/review/r2/committed.patch'], downgraded },
+      }),
+      ...extra,
+    });
+  const decide = (reviewer: ReviewerView, now = observed()) => retryDecision({ reviewer, before: observed(), now });
+  assert.deepEqual(decide(unread()), { kind: 'retry', attempt: 2, waitSeconds: 5, fresh: true });
+  assert.deepEqual(retryCause(unread()), { code: 'REQUIRED_INPUT_NOT_FULLY_READ' });
+  // Only once per round: an earlier attempt that already ended incomplete means the new session did not overcome it either.
+  const earlier = { attempt: 1, opinion: { reference: { workId: 'w', id: 'i' }, conclusion: 'incomplete' as const, code: null } } as ReviewerAttemptView;
+  assert.deepEqual(decide(unread({ attempt: 2, attempts: [earlier] })), { kind: 'none' });
+  assert.equal(retryCause(unread({ attempt: 2, attempts: [earlier] })), null);
+  // A transient failure before it does not use up the one retry; the round's own limit still bounds it.
+  const transient = { ...earlier, opinion: null, failure: { code: 'WORKER_INTERRUPTED' } };
+  assert.deepEqual(decide(unread({ attempt: 2, attempts: [transient] })), { kind: 'retry', attempt: 3, waitSeconds: 15, fresh: true });
+  assert.deepEqual(decide(unread({ attempt: 3 })), { kind: 'none' }, 'past the round limit it stays incomplete, never REVIEWER_RETRY_LIMIT');
+  assert.deepEqual(decide(unread(), observed('j')), { kind: 'none' }, 'a changed proposal is never retried on the old input');
+  assert.deepEqual(decide(unread({ cessation: 'unconfirmed' })), { kind: 'none' });
+  // Another reason, alone or together with the unread input, is not a counting problem: no automatic retry.
+  assert.deepEqual(decide(unread({}, ['REVIEWER_DECLARED_LIMITATION', 'REQUIRED_INPUT_NOT_FULLY_READ'])), { kind: 'none' });
+  assert.deepEqual(decide(unread({}, ['CONTEXT_INSUFFICIENT'])), { kind: 'none' });
+  assert.deepEqual(decide(unread({}, [])), { kind: 'none' }, 'an incomplete the reviewer concluded itself');
+  assert.deepEqual(retryCause({ ...view('spec', 1), ...failed('WORKER_INTERRUPTED') }), { code: 'WORKER_INTERRUPTED' });
 });

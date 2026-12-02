@@ -44,7 +44,7 @@ const capture = (round: number, content: string, closing = false): HandoffEvent 
   ...(closing ? { closing: true as const } : {}),
 });
 /** Reviewer behaviour of ONE attempt: a verdict, a transient failure, a completion whose opinion is only in Records, or a config refusal. */
-type Behaviour = 'clean' | 'fail' | 'budget' | 'invalid' | 'lost' | 'lost-unreadable' | 'config' | string[];
+type Behaviour = 'clean' | 'fail' | 'budget' | 'invalid' | 'lost' | 'lost-unreadable' | 'config' | 'unread' | 'limited' | string[];
 type Role = 'standards' | 'spec';
 
 function opinionOf(invocation: Invocation, findings: string[], conclusion?: ReviewOpinion['conclusion'], code: string | null = null): ReviewOpinion {
@@ -56,7 +56,7 @@ function opinionOf(invocation: Invocation, findings: string[], conclusion?: Revi
     attempt: invocation.review!.attempt,
     invocationId: invocation.context.invocationId,
     reference: { workId: invocation.context.workId, id: '88888888-2222-4333-8444-555555555555' },
-    session: { file: null, mode: 'new', from: null, code: null },
+    session: { file: `/sessions/${invocation.context.invocationId}.jsonl`, mode: 'new', from: null, code: null },
     model: { providerId: 'openai', modelId: 'gpt-6-luna' },
     profile: { id: 'p', modelBudget: 'reviewer-v1' },
     input: { handoffIndexSha256: invocation.review!.handoffIndexSha256, required: [...invocation.review!.required], missing: [...invocation.review!.missing] },
@@ -285,6 +285,19 @@ function doubles(script: {
             return { status: 'success' as const, receipt: receipt(invocation).receipt };
           }
           if (behaviour === 'lost-unreadable') return { status: 'success' as const, receipt: receipt(invocation).receipt };
+          // A clean verdict the Host downgraded: one required patch was not read to the end in THIS invocation (or the reviewer declared a limitation).
+          if (behaviour === 'unread' || behaviour === 'limited') {
+            const opinion = opinionOf(invocation, [], 'incomplete');
+            const unread = behaviour === 'unread' ? [`/artifacts/review/r${round}/unstaged.patch`] : [];
+            opinion.hostChecks = {
+              reads: 1,
+              failedReads: [],
+              requiredNotFullyRead: unread,
+              downgraded: [unread.length ? 'REQUIRED_INPUT_NOT_FULLY_READ' : 'REVIEWER_DECLARED_LIMITATION'],
+            };
+            if (behaviour === 'limited') opinion.limitations = [{ code: 'OTHER', detail: 'the ticket names a design file that is not attached' }];
+            return { status: 'success' as const, receipt: receipt(invocation).receipt, opinion };
+          }
           return { status: 'success' as const, receipt: receipt(invocation).receipt, opinion: opinionOf(invocation, behaviour === 'clean' ? [] : behaviour) };
         });
         return {
@@ -742,6 +755,97 @@ test('the operator CANCELS instead: the decision is recorded and the cancellatio
   const round = await h.control.accept({ request_id: 'r51-late', operation: 'resume', work_id: work.work_id, new_review_round: true, origin: 'local-cli' });
   assert.equal('reason' in round && round.reason, 'WORK_CANCELLED', 'a cancel decision is final');
   assert.equal(activations(h.execution.kinds).filter(kind => kind === 'activate-builder').length, 1, 'nothing runs again');
+});
+
+const notPublishable = (h: Awaited<ReturnType<typeof harness>>) =>
+  h.settle('incomplete review blocked', value => value.impediments.some(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE'));
+
+test('a reviewer that does not read again, in a continued session, a required input it already read gets ONE new attempt in a new session; the verification follows', async t => {
+  const h = await harness(t, {
+    captures: [capture(1, '1'), capture(2, '2', true)],
+    behaviour: (role, round, attempt) => (role === 'spec' && round === 2 && attempt === 1 ? 'unread' : 'clean'),
+  });
+  const executionId = h.work.execution!.executionId;
+  assert.deepEqual(activations(h.execution.kinds), [
+    'activate-builder',
+    'activate-standards-r1a1',
+    'activate-spec-r1a1',
+    'activate-standards-r2a1',
+    'activate-spec-r2a1',
+    'activate-spec-r2a2',
+  ]);
+  const spec = (attempt: number) => h.execution.invocations.find(item => item.context.invocationId === `spec-${executionId}-r2a${attempt}`)!;
+  assert.equal(spec(1).review!.continueFrom, `/sessions/spec-${executionId}-r1a1.jsonl`, 'round 2 continued the round 1 session');
+  assert.equal(spec(2).review!.continueFrom, undefined, 'the new attempt starts a new session, which reads its inputs again');
+  const round = h.work.execution!.review!.rounds[1]!;
+  assert.deepEqual([round.conclusion, round.reviewers.spec.attempt, round.reviewers.spec.retry?.after], ['clean', 2, 'REQUIRED_INPUT_NOT_FULLY_READ']);
+  assert.deepEqual(
+    round.reviewers.spec.attempts?.map(item => [item.attempt, item.opinion?.conclusion]),
+    [[1, 'incomplete']],
+  );
+  assert.ok(
+    h.shown!.history.some(
+      item => item.event === 'reviewer-retried' && 'detail' in item && item.detail === 'r2:spec:a2:after:REQUIRED_INPUT_NOT_FULLY_READ:wait:5s:retry:1/2',
+    ),
+  );
+  assert.equal(h.work.execution!.review!.verification!.reasons.includes('REVIEW_INCOMPLETE'), false, 'the verification follows on the complete round');
+});
+
+test('incomplete twice for an unread input: no further retry, a visible block names the reviewer, the file and the next step; a new review round reviews again', async t => {
+  const h = await harness(
+    t,
+    {
+      captures: [capture(1, '1'), capture(2, '2', true)],
+      capturesOf: activation => (activation === 1 ? [capture(1, '1'), capture(2, '2', true)] : [capture(3, '2', true)]),
+      behaviour: (role, round) => (role === 'spec' && round === 2 ? 'unread' : 'clean'),
+    },
+    { recoveryLimit: 10 },
+  );
+  const work = await notPublishable(h);
+  assert.deepEqual(
+    activations(h.execution.kinds).filter(kind => kind.includes('spec-r2')),
+    ['activate-spec-r2a1', 'activate-spec-r2a2'],
+  );
+  assert.ok(work.execution!.review!.verification!.reasons.includes('REVIEW_INCOMPLETE'));
+  const blocked = work.impediments.find(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE')!;
+  for (const expected of [
+    'REVIEW_INCOMPLETE',
+    'spec reviewer: REQUIRED_INPUT_NOT_FULLY_READ (/artifacts/review/r2/unstaged.patch)',
+    `factory resume ${work.work_id} --new-review-round --request-id <id>`,
+    `factory update-scope ${work.work_id}`,
+  ])
+    assert.ok(blocked.nextStep.includes(expected), `${expected} in: ${blocked.nextStep}`);
+  const receipt = await h.control.accept({
+    request_id: 'incomplete-round',
+    operation: 'resume',
+    work_id: work.work_id,
+    new_review_round: true,
+    origin: 'local-cli',
+  });
+  assert.deepEqual(['outcome' in receipt && receipt.outcome, 'reason' in receipt && receipt.reason], ['accepted', null]);
+  h.execution.jumpCalendar(60000);
+  const after = await h.settle(
+    'recovery reviewed and completed',
+    value => value.execution?.executionId !== work.execution!.executionId && value.execution?.end?.outcome === 'completed',
+  );
+  assert.deepEqual(after.execution!.interruption, {
+    previousExecutionId: work.execution!.executionId,
+    reason: 'OPERATIONAL_RECOVERY',
+    code: 'REVIEW_INCOMPLETE',
+  });
+  assert.deepEqual(
+    [after.execution!.review!.rounds[0]!.conclusion, after.execution!.review!.verification!.reasons.includes('REVIEW_INCOMPLETE')],
+    ['clean', false],
+  );
+});
+
+test('an opinion incomplete for another reason is not retried automatically, but leaves the visible block', async t => {
+  const h = await harness(t, { captures: [capture(1, '1', true)], behaviour: role => (role === 'spec' ? 'limited' : 'clean') });
+  const work = await notPublishable(h);
+  assert.deepEqual(activations(h.execution.kinds), ['activate-builder', 'activate-standards-r1a1', 'activate-spec-r1a1']);
+  const blocked = work.impediments.find(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE')!;
+  assert.ok(blocked.nextStep.includes('spec reviewer: REVIEWER_DECLARED_LIMITATION'), blocked.nextStep);
+  assert.ok(blocked.nextStep.includes('--new-review-round'), blocked.nextStep);
 });
 
 test('the qualification recipe world: issue #3 (labeled, with a foreign draft PR attached) is held FOREIGN_PULL_REQUEST — no Work, no Slot — and only #6 runs; the recipe verdict reads #6', async t => {
