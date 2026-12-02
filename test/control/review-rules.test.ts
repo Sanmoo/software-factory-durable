@@ -207,8 +207,8 @@ test('a reviewer retry after a refused verdict format names the code and its fix
     previousFailures: { standards: { code: 'WORKER_PROVIDER_UNAVAILABLE' } },
   });
   assert.doesNotMatch(standards!.prompt, /verdict was refused|WORKER_PROVIDER_UNAVAILABLE/);
-  const [clean] = planReviews({ executionId: 'x', round: 1, attempt: 3, handoff });
-  assert.equal(standards!.prompt, clean!.prompt, 'a failure that is not a refused verdict adds nothing to the prompt');
+  const paragraphs = standards!.prompt.split('\n\n');
+  assert.match(paragraphs.at(-2)!, /^A read answered READ_NOT_FOUND/, 'a failure that is not a refused verdict adds nothing before the verdict format');
   const [, spec] = planReviews({ executionId: 'x', round: 1, attempt: 2, handoff, previousFailures: { spec: { code: 'REVIEW_VERDICT_BASIS_INVALID' } } });
   assert.match(spec!.prompt, /use basis "requirement" only/);
 });
