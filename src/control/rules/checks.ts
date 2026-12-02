@@ -278,7 +278,9 @@ export function mergeStep(reasons: Pick<CheckReason, 'category' | 'code' | 'subj
     .map(item => `${item.subject ?? 'unknown'} (${item.code})`);
   return blocking.length
     ? `The base protection blocks a human merge of this pull request for anyone without bypass: ${blocking.join(', ')}. Operator: adjust the base ` +
-        'protection (that rule of that ruleset or branch protection) so that a human can merge the pull request; the Factory does not use or recommend a bypass, never approves and never merges.'
+        'protection (that rule of that ruleset or branch protection) so that a human can merge the pull request; the Factory does not use or recommend a bypass, never approves and never merges. ' +
+        'Next re-evaluation: the base rules are read again on the next polling cycle, and on every one while this blocks; once a human can merge, ' +
+        'readiness is decided on that cycle, without a command.'
     : null;
 }
 

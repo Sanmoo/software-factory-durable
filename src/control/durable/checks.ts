@@ -117,7 +117,8 @@ export type ChecksTrackerOptions = {
   /** Per-Work minimum interval between reads (production: the polling interval). */
   minIntervalMs?: number;
   /** A stable explanation (satisfied/failing/blocked/not-applicable) of an unchanged head is fully re-read only this often; in between a
-   * light read of the PR alone detects a new head. Default: 10 x minIntervalMs. */
+   * light read of the PR alone detects a new head. Default: 10 x minIntervalMs. A base rule blocking the human merge is fully re-read every
+   * minIntervalMs instead. */
   stableIntervalMs?: number;
   /** At most this many PR reads per pass. */
   perPass?: number;
@@ -139,6 +140,12 @@ export function createChecksTracker(deps: ChecksTrackerOptions) {
   const window = deps.window ?? { ms: 10 * 60000, reads: 20 };
   const schedule = new Map<string, { dueAt: number; fullDueAt: number; failures: number }>();
   const full: number[] = [];
+  const fullDueAt = (observation: ChecksObservation | { kind: 'unchanged' }, evaluation: ChecksEvaluation | null, previous: number, now: number) => {
+    if (observation.kind === 'unchanged') return previous;
+    if (observation.kind !== 'observed') return 0;
+    // A base rule blocking the human merge is re-read every polling interval: its removal must reach readiness without a command.
+    return now + (evaluation?.reasons.some(reason => reason.category === 'merge') ? minIntervalMs : stableIntervalMs);
+  };
   return {
     async pass(signal: AbortSignal) {
       const now = clock.monotonic();
@@ -196,13 +203,13 @@ export function createChecksTracker(deps: ChecksTrackerOptions) {
         if (observation.kind !== 'unchanged') full.push(now);
         const failures = observation.kind === 'unavailable' ? state.failures + 1 : 0;
         const delay = Math.max(minIntervalMs * 2 ** Math.min(failures, 4), waitOf(observation) * 1000);
+        const evaluation = observation.kind === 'unchanged' ? null : evaluateChecks({ at: new Date().toISOString(), expect: target.expect, observation });
         schedule.set(work.work_id, {
           dueAt: now + delay,
           failures,
-          fullDueAt: observation.kind === 'observed' ? now + stableIntervalMs : observation.kind === 'unchanged' ? state.fullDueAt : 0,
+          fullDueAt: fullDueAt(observation, evaluation, state.fullDueAt, now),
         });
-        if (observation.kind === 'unchanged') continue;
-        const evaluation = evaluateChecks({ at: new Date().toISOString(), expect: target.expect, observation });
+        if (!evaluation) continue;
         if (latest && checksFingerprint(latest) === checksFingerprint(evaluation)) continue;
         await recordChecks(deps.session, work.work_id, target, evaluation);
       }

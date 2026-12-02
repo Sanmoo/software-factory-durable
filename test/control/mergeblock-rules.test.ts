@@ -214,6 +214,7 @@ test('AC2: a merge-blocking rule is a confirmed readiness impediment with rule a
   const step = readinessNextStep(view, []);
   assert.match(step, new RegExp(`update@${src} \\(UPDATE_RESTRICTED\\)`));
   assert.match(step, /Operator: adjust the base protection/);
+  assert.match(step, /Next re-evaluation: the base rules are read again on the next polling cycle/, 'show says when the block is read again');
   assert.doesNotMatch(step, /(use|add|grant|request|enable)\w* (a |the )?bypass|bypass (list|actor|permission)/i, 'no bypass is suggested');
   assert.match(step, /never approves and never merges/);
   // Draft (Factory's publication): nothing is converted to ready.

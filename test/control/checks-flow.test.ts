@@ -267,3 +267,31 @@ test('review MED 2: per-Work minimum interval, backoff honouring waitSeconds, li
   await h.pass(2600000);
   assert.equal(h.reads().length, limited + 1);
 });
+
+test('a merge rule that blocks readiness is re-read every polling interval, within the window; without it the stable interval stands', async t => {
+  const update = [{ type: 'update', ruleset: { id: 11, sourceType: 'Repository', source: 'acme/project' } }];
+  const blocked = () => observed([{ id: 1, name: 'build' }], { rules: complete(update), final: { ...observed([]).final, rules: complete(update) } }) as never;
+  const remote: Partial<Remote> = { pullRequests: { 7: blocked() } };
+  const h = await world(t, remote, { window: { ms: 3600000, reads: 2 } });
+  const id = await h.admit(3);
+  await seedPublished(h.session, id);
+  await h.pass(0);
+  assert.equal((await readWork(h.session, id))!.checks!.latest.outcome, 'blocked');
+  remote.pullRequests![7] = observed([{ id: 1, name: 'build' }]);
+  await h.pass(60000);
+  assert.deepEqual(
+    [(h.reads().at(-1)!.args as { unless?: unknown }).unless, (await readWork(h.session, id))!.checks!.latest.outcome],
+    [undefined, 'satisfied'],
+    'the rule removed is seen on the next polling read (a full one)',
+  );
+  await h.pass(60000);
+  assert.ok((h.reads().at(-1)!.args as { unless?: unknown }).unless, 'no merge block: back to light reads until the stable interval');
+
+  remote.pullRequests![7] = blocked();
+  const other = await world(t, remote, { window: { ms: 3600000, reads: 2 } });
+  await seedPublished(other.session, await other.admit(3));
+  await other.pass(0);
+  await other.pass(60000);
+  await other.pass(60000);
+  assert.equal(other.reads().length, 2, 'the frequent full reads still respect the window');
+});
