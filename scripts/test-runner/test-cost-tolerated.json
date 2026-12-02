@@ -3,59 +3,189 @@
  "schemaVersion": 1,
  "entries": [
   {
+   "file": "test/control/feedback-flow.test.ts",
+   "seconds": 15.4,
+   "reason": "Control flow test over real Records; what its rules prove was already moved to the Unit level. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
+   "file": "test/control/override41-flow.test.ts",
+   "seconds": 15.5,
+   "reason": "Control flow test over real Records; what its rules prove was already moved to the Unit level. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
+   "file": "test/control/recovery-flow.test.ts",
+   "seconds": 23.9,
+   "reason": "Control flow test over real Records; what its rules prove was already moved to the Unit level. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
+   "file": "test/control/repair-flow.test.ts",
+   "seconds": 17.0,
+   "reason": "Control flow test over real Records; what its rules prove was already moved to the Unit level. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
    "file": "test/entrypoints/admission-cli.test.ts",
-   "seconds": 17.2,
-   "reason": "Composition test: runs the compiled entrypoints as processes across several scenarios; cutting it is the test pyramid cleanup spec. Measured on the night of 2026-12-01."
+   "seconds": 26.5,
+   "reason": "Composition test: runs the compiled entrypoints as processes; it absorbed the scenarios of the compositions merged into it. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
   },
   {
    "file": "test/entrypoints/controller-ownership.test.ts",
-   "seconds": 17.5,
-   "reason": "Composition test: runs the compiled entrypoints as processes across several scenarios; cutting it is the test pyramid cleanup spec. Measured on the night of 2026-12-01."
+   "seconds": 45.7,
+   "reason": "Composition test: runs the compiled entrypoints as processes; it absorbed the scenarios of the compositions merged into it. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
   },
   {
    "file": "test/entrypoints/dashboard-web.test.ts",
-   "seconds": 19.8,
-   "reason": "Composition test: runs the compiled entrypoints as processes across several scenarios; cutting it is the test pyramid cleanup spec. Measured on the night of 2026-12-01."
+   "seconds": 27.2,
+   "reason": "Composition test: runs the compiled entrypoints as processes; it absorbed the scenarios of the compositions merged into it. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
+   "file": "test/entrypoints/github-access.test.ts",
+   "seconds": 20.5,
+   "reason": "Composition test: runs the compiled entrypoints as processes; it absorbed the scenarios of the compositions merged into it. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
+   "file": "test/entrypoints/github-admission-reads.test.ts",
+   "seconds": 21.5,
+   "reason": "Composition test: runs the compiled entrypoints as processes; it absorbed the scenarios of the compositions merged into it. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
   },
   {
    "file": "test/entrypoints/github-checks-reads.test.ts",
-   "seconds": 17.6,
-   "reason": "Composition test: runs the compiled entrypoints as processes across several scenarios; cutting it is the test pyramid cleanup spec. Measured on the night of 2026-12-01."
+   "seconds": 23.3,
+   "reason": "Composition test: runs the compiled entrypoints as processes; it absorbed the scenarios of the compositions merged into it. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
   },
   {
    "file": "test/entrypoints/journey-composed.test.ts",
-   "seconds": 17.8,
-   "reason": "Composition test: runs the compiled entrypoints as processes across several scenarios; cutting it is the test pyramid cleanup spec. Measured on the night of 2026-12-01."
+   "seconds": 34.8,
+   "reason": "Composition test: runs the compiled entrypoints as processes; it absorbed the scenarios of the compositions merged into it. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
   },
   {
-   "file": "test/entrypoints/normal-edit.test.ts",
+   "file": "test/entrypoints/lambda-crash-reconciliation.test.ts",
+   "seconds": 15.1,
+   "reason": "Lambda composition over the fake AWS: production composition, already sharing its fixture; cutting it further belongs to the validation cost spec. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
+   "file": "test/entrypoints/lambda-environment-loss-composed.test.ts",
+   "seconds": 37.3,
+   "reason": "Lambda composition over the fake AWS: production composition, already sharing its fixture; cutting it further belongs to the validation cost spec. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
+   "file": "test/entrypoints/lambda-journey-composed.test.ts",
    "seconds": 23.3,
-   "reason": "Composition test: runs the compiled entrypoints as processes across several scenarios; cutting it is the test pyramid cleanup spec. Measured on the night of 2026-12-01."
+   "reason": "Lambda composition over the fake AWS: production composition, already sharing its fixture; cutting it further belongs to the validation cost spec. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
   },
   {
-   "file": "test/entrypoints/normal-oauth.test.ts",
-   "seconds": 24.9,
-   "reason": "Composition test: runs the compiled entrypoints as processes across several scenarios; cutting it is the test pyramid cleanup spec. Measured on the night of 2026-12-01."
+   "file": "test/entrypoints/normal-activations.test.ts",
+   "seconds": 27.1,
+   "reason": "Composition test: runs the compiled entrypoints as processes; it absorbed the scenarios of the compositions merged into it. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
   },
   {
    "file": "test/entrypoints/release-artifact.test.ts",
-   "seconds": 48.5,
-   "reason": "Release family: builds and installs the packaged artifact as a user would; its cost is the packaging itself. Measured on the night of 2026-12-01."
+   "seconds": 145.6,
+   "reason": "Release test: builds or extracts the real release artifact; the shared build is reused, the rest is the packaging journey. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
   },
   {
    "file": "test/entrypoints/release-install.test.ts",
-   "seconds": 29.8,
-   "reason": "Release family: builds and installs the packaged artifact as a user would; its cost is the packaging itself. Measured on the night of 2026-12-01."
+   "seconds": 173.9,
+   "reason": "Release test: builds or extracts the real release artifact; the shared build is reused, the rest is the packaging journey. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
   },
   {
    "file": "test/entrypoints/release-upgrade.test.ts",
-   "seconds": 35.3,
-   "reason": "Release family: builds and installs the packaged artifact as a user would; its cost is the packaging itself. Measured on the night of 2026-12-01."
+   "seconds": 116.2,
+   "reason": "Release test: builds or extracts the real release artifact; the shared build is reused, the rest is the packaging journey. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
   },
   {
    "file": "test/entrypoints/triage-intervention-cli.test.ts",
-   "seconds": 21.0,
-   "reason": "Composition test: runs the compiled entrypoints as processes across several scenarios; cutting it is the test pyramid cleanup spec. Measured on the night of 2026-12-01."
+   "seconds": 50.7,
+   "reason": "Composition test: runs the compiled entrypoints as processes; it absorbed the scenarios of the compositions merged into it. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
+   "file": "test/entrypoints/triage-journey-composed.test.ts",
+   "seconds": 23.6,
+   "reason": "Composition test: runs the compiled entrypoints as processes; it absorbed the scenarios of the compositions merged into it. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
+   "file": "test/entrypoints/upgrade.test.ts",
+   "seconds": 16.0,
+   "reason": "Composition test: runs the compiled entrypoints as processes; it absorbed the scenarios of the compositions merged into it. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
+   "file": "test/runner/fresh-tree.test.ts",
+   "seconds": 157.1,
+   "reason": "Runner test: builds a fresh tree and runs the harness on it. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
+   "file": "test/sandbox/gondolin-sdk-profile.test.ts",
+   "seconds": 59.1,
+   "reason": "Worker process test: boots the real worker or SDK profile as a process per scenario; cutting it belongs to the validation cost spec. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
+   "file": "test/sandbox/sandbox-remove.test.ts",
+   "seconds": 17.3,
+   "reason": "Sandbox test over real processes and disk; cutting it belongs to the validation cost spec. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
+   "file": "test/workers/native-bom-read.test.ts",
+   "seconds": 48.0,
+   "reason": "Worker process test: boots the real worker or SDK profile as a process per scenario; cutting it belongs to the validation cost spec. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
+   "file": "test/workers/native-image-read.test.ts",
+   "seconds": 32.0,
+   "reason": "Worker process test: boots the real worker or SDK profile as a process per scenario; cutting it belongs to the validation cost spec. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
+   "file": "test/workers/public-bash-copy.test.ts",
+   "seconds": 32.8,
+   "reason": "Worker process test: boots the real worker or SDK profile as a process per scenario; cutting it belongs to the validation cost spec. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
+   "file": "test/workers/public-copy-read.test.ts",
+   "seconds": 25.1,
+   "reason": "Worker process test: boots the real worker or SDK profile as a process per scenario; cutting it belongs to the validation cost spec. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
+   "file": "test/workers/sdk-profile.test.ts",
+   "seconds": 64.6,
+   "reason": "Worker process test: boots the real worker or SDK profile as a process per scenario; cutting it belongs to the validation cost spec. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
+   "file": "test/workers/sdk-read-candidate.test.ts",
+   "seconds": 20.4,
+   "reason": "Worker process test: boots the real worker or SDK profile as a process per scenario; cutting it belongs to the validation cost spec. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
+   "file": "test/workers/session-boot-swap.test.ts",
+   "seconds": 22.7,
+   "reason": "Worker process test: boots the real worker or SDK profile as a process per scenario; cutting it belongs to the validation cost spec. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
+   "file": "test/workers/session-continuation.test.ts",
+   "seconds": 27.5,
+   "reason": "Worker process test: boots the real worker or SDK profile as a process per scenario; cutting it belongs to the validation cost spec. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
+   "file": "test/workers/worker-bash-process.test.ts",
+   "seconds": 29.3,
+   "reason": "Worker process test: boots the real worker or SDK profile as a process per scenario; cutting it belongs to the validation cost spec. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
+   "file": "test/workers/worker-image-process.test.ts",
+   "seconds": 38.3,
+   "reason": "Worker process test: boots the real worker or SDK profile as a process per scenario; cutting it belongs to the validation cost spec. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
+   "file": "test/workers/worker-process.test.ts",
+   "seconds": 27.4,
+   "reason": "Worker process test: boots the real worker or SDK profile as a process per scenario; cutting it belongs to the validation cost spec. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
+   "file": "test/workers/worker-question-process.test.ts",
+   "seconds": 20.5,
+   "reason": "Worker process test: boots the real worker or SDK profile as a process per scenario; cutting it belongs to the validation cost spec. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
+  },
+  {
+   "file": "test/workers/worker-write-process.test.ts",
+   "seconds": 23.0,
+   "reason": "Worker process test: boots the real worker or SDK profile as a process per scenario; cutting it belongs to the validation cost spec. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
   }
  ]
 }
