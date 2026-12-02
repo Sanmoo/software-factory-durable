@@ -265,6 +265,12 @@ export function dependencyImpediments(
 }
 
 /**
+ * A refused publication without the Work's own PR: it shows the operator's next step (`update-scope` or `cancel`) but never prevents a
+ * dispatch, so a correction or scope update that re-queues the Work is admitted; the admission of the next Execution lifts it.
+ */
+export const notPublishableImpediment = 'PUBLICATION_NOT_PUBLISHABLE';
+
+/**
  * Work-level reasons that prevent a start/resume/repair now. Only an evaluation produced in the CURRENT attempt counts: an evaluation
  * from an earlier polling round, an earlier owner run or another attempt never grants a new dispatch.
  */
@@ -273,7 +279,7 @@ export function dispatchBlockers(input: {
   evaluation: { attemptId: string; conclusion: string } | null;
   currentAttempt: string | null;
 }): string[] {
-  const reasons = input.impediments.map(item => item.code);
+  const reasons = input.impediments.map(item => item.code).filter(code => code !== notPublishableImpediment);
   if (!input.evaluation && !reasons.includes('DEPENDENCIES_NOT_EVALUATED')) reasons.push('DEPENDENCIES_NOT_EVALUATED');
   if (input.evaluation && (input.currentAttempt === null || input.evaluation.attemptId !== input.currentAttempt)) reasons.push('DEPENDENCIES_NOT_CURRENT');
   return reasons;

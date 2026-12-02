@@ -144,13 +144,16 @@ export function repairRequestDecision(input: {
   return { outcome: input.phase === 'idle-published' ? 'accepted' : 'deferred', during: input.phase };
 }
 
+/** What an operator does with a Work that has no own pull request: authorize a concrete scope change, or end the Work. */
+export const retryOrCancelStep = (workId: string) =>
+  `authorize a concrete scope change with \`factory update-scope ${workId} --reason <text>\`, or end the Work with \`factory cancel ${workId}\``;
+
 /** The operator's next step for a repair answer (supervisor decision: a repair without an own PR points to `update-scope`). */
 export function repairNextStep(workId: string, outcome: RepairRequestDecision['outcome'] | 'not-found', code: string | null): string | null {
   if (code === 'REPAIR_REQUIRES_OWN_PULL_REQUEST')
     return (
-      `This Work has no published own pull request to repair yet. To change what it implements, authorize a concrete scope change with ` +
-      `\`factory update-scope ${workId} --reason <text>\`, or end it with \`factory cancel ${workId}\`; a repair can be requested once its ` +
-      `own pull request is published.`
+      `This Work has no published own pull request to repair yet. To change what it implements, ${retryOrCancelStep(workId)}; a repair can be ` +
+      `requested once its own pull request is published.`
     );
   if (code === 'REPAIR_REASON_NOT_CONCRETE' || code === 'REPAIR_REASON_INVALID')
     return 'State the concrete change to make (one line of plain text, not a bare approval) and request it again.';

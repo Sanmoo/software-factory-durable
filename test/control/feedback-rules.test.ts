@@ -172,8 +172,8 @@ test('AC6: an explicit repair answers by phase — accepted, deferred during act
   assert.deepEqual(repairRequestDecision({ ...base, phase: 'no-own-pull-request' }), { outcome: 'not-applied', code: 'REPAIR_REQUIRES_OWN_PULL_REQUEST' });
   assert.match(
     repairNextStep('w-1', 'not-applied', 'REPAIR_REQUIRES_OWN_PULL_REQUEST')!,
-    /`factory update-scope w-1 --reason <text>`/,
-    'supervisor decision 4: points to update-scope',
+    /`factory update-scope w-1 --reason <text>`, or end the Work with `factory cancel w-1`/,
+    'supervisor decision 4: points to update-scope, or to cancel',
   );
   const reply = repairReplyBody({
     workId: 'w-1',
