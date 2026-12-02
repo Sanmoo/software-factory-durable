@@ -717,8 +717,8 @@ export function interruptionRecoveryPrompt(input: {
   recreated?: RecreatedContext | null;
   /** A Jira Work: the Card's text persisted with the request. */
   ticketContent?: TicketText | null;
-  /** #16: the cause the previous Builder's Host recorded at its end; absent when unknown (nothing is invented). */
-  cause?: InterruptionCause | null;
+  /** The cause the previous Builder's Host recorded at its end; absent when unknown (nothing is invented). */
+  cause?: InterruptionCause | undefined;
 }): string {
   const why =
     input.reason === 'ADMINISTRATIVE_STOP'

@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { workerLaunchSchema, type WorkerLaunch } from './worker-bootstrap.js';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { builderBudgetV1, qualificationRequestsV1, reviewerBudgetV1 } from '../../contracts/index.js';
+import { builderBudgetV1, qualificationRequestsV1, reviewerBudgetV1, type InterruptionCause } from '../../contracts/index.js';
 import { createOwnerSecretReceiver, interruptionCauseSchema, secretSyncLimit, type SecretChannelFailure } from './worker-secret-ipc.js';
 import { serveQuestionRelay, workerQuestionSchema, type QuestionRelayAck, type WorkerQuestionRequest } from './worker-question-ipc.js';
 import { copyPreservedSession, observePreservedSession, recordWorkerLaunch } from './worker-session-file.js';
@@ -212,8 +212,8 @@ function builderInterruptedCode(result: {
   if (result.providerUnavailable) return 'WORKER_PROVIDER_UNAVAILABLE';
   return result.limitExceeded ? limitCodes[result.limitExceeded] : 'WORKER_INTERRUPTED';
 }
-/** #16: the failure of an own interrupted Builder keeps its code and carries the cause its worker knew, if any. */
-function builderInterrupted(result: Parameters<typeof builderInterruptedCode>[0] & { cause?: z.infer<typeof interruptionCauseSchema> | undefined }) {
+/** The failure of an own interrupted Builder keeps its code and carries the cause its worker knew, if any. */
+function builderInterrupted(result: Parameters<typeof builderInterruptedCode>[0] & { cause?: InterruptionCause | undefined }) {
   return { code: builderInterruptedCode(result), ...(result.cause ? { cause: result.cause } : {}) };
 }
 const startedInvocation = z.strictObject({ executionId: z.string(), invocationId: z.string() });

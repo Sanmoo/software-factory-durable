@@ -125,7 +125,7 @@ import type { SessionObservation, WorkerSessionRef } from './session-ref.js';
  * `session`: the preserved session (Builder), when its owner could observe it; absent = not recorded (never invented). */
 export type WorkerCompletion =
   | { status: 'success'; receipt: { workId: string; id: string }; opinion?: ReviewOpinion; session?: WorkerSessionRef }
-  /** #16: `cause`, what an own interrupted Builder's worker knew of its interruption; absent when unknown. */
+  /** `cause`: what an own interrupted Builder's worker knew of its interruption; absent when unknown. */
   | { status: 'failure'; code: string; cause?: InterruptionCause }
   | { status: 'question'; receipt: { workId: string; id: string }; question: WorkerQuestion & { acknowledged: boolean }; session?: WorkerSessionRef }
   /** v2 ticket 09 (V2-13): the Builder yielded at a call boundary after a `boot-swap` directive; nothing of its work is concluded. */

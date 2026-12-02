@@ -801,7 +801,7 @@ export const recordEnd = (
   elapsedMs: number | null = null,
   /** Host-observed preserved session of the Builder (ticket 11); never invented when the completion did not carry it. */
   preserved: NonNullable<ExecutionView['end']>['session'] = null,
-  /** #16: the cause a failed Builder completion carried. */
+  /** The cause a failed Builder completion carried. */
   cause?: InterruptionCause,
 ) =>
   advance(session, work_id, executionId, { state: 'started', phases: ['started'] }, (execution, work) => {

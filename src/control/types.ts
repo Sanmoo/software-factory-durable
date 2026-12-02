@@ -697,7 +697,7 @@ export type ExecutionView = {
     questionId?: string | null;
     /** Host-observed preserved Builder session (ticket 11); null/absent = not recorded. */
     session?: WorkerSessionRef | null;
-    /** #16: the interruption cause the Builder's worker knew (the code is unchanged); absent = unknown, never invented. */
+    /** The interruption cause the Builder's worker knew (the code is unchanged); absent = unknown, never invented. */
     cause?: InterruptionCause;
   } | null;
   /** `detail` (ticket 50): what the Sandbox said about the refusal (changed identity fields, divergent seed file). */

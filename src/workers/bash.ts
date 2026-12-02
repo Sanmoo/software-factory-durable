@@ -94,7 +94,7 @@ export const bashCwd = '/workspace';
 export function builderBash(
   context: ToolContext,
   sandbox: ToolProjection,
-  /** #16: a command timeout names its cause (the raw command: the session filters and bounds it). */
+  /** A command timeout names its cause (the raw command: the session filters and bounds it). */
   onCritical: (cause?: InterruptionCause) => void = () => {},
   copyOutput = false,
   /** Ticket 13: the Host's own record of each completed (or lost) Bash result, the only source of gate evidence. */
@@ -111,7 +111,7 @@ export function builderBash(
     failed = true;
     onCritical(cause);
   };
-  /** #16: the cause of a timed-out command, measured from the start of its execute. */
+  /** The cause of a timed-out command, measured from the start of its execute. */
   const timeoutCause = (input: { command: string; timeout?: number }, startedAt: number): InterruptionCause | undefined =>
     timeoutFailure
       ? { kind: 'command-timeout', command: input.command, timeoutSeconds: input.timeout!, durationMs: Math.round(performance.now() - startedAt) }
