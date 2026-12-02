@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { listen, protocolVersion, type Envelope } from '../../src/protocol/index.js';
 import { workerRuntimeDirectory } from '../../src/platform/host/index.js';
@@ -14,7 +15,7 @@ export async function scriptedOwner(
   completion: Record<string, unknown>,
 ) {
   const { workId, environmentRef, bootRef: boot } = binding;
-  const root = await mkdtemp('/tmp/ac-');
+  const root = await mkdtemp(join(tmpdir(), 'sf-owner-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const environment = join(root, 'environments', environmentRef);
   await mkdir(environment, { recursive: true, mode: 0o700 });
