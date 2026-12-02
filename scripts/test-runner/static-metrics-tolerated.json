@@ -263,7 +263,7 @@
   {
    "file": "src/control/durable/dispatch.ts",
    "function": "createDispatcher > execute",
-   "complexity": 312,
+   "complexity": 311,
    "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 312."
   },
   {
@@ -1025,7 +1025,7 @@
   {
    "file": "src/control/rules/inspection.ts",
    "function": "usageActivity",
-   "complexity": 34,
+   "complexity": 31,
    "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 37."
   },
   {
@@ -2225,7 +2225,7 @@
   {
    "file": "src/workers/index.ts",
    "function": "createWorkers > activate > arrow#7",
-   "complexity": 46,
+   "complexity": 45,
    "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 46."
   },
   {
