@@ -12,7 +12,7 @@ import {
   sameBasis,
   type ReadinessFacts,
 } from '../../src/control/rules/readiness.js';
-import type { ChecksEvaluation, ReadinessEvaluation, ReadinessView } from '../../src/control/types.js';
+import type { ChecksEvaluation, ExecutionView, ReadinessEvaluation, ReadinessReason, ReadinessView } from '../../src/control/types.js';
 import { basisExecution, head, observedPull, readyPublication } from './readiness-fixtures.js';
 
 // Ticket 16 rules (R): internal readiness from current evidence only, independent reasons, and the conversion that applies to the observed flag.
@@ -534,4 +534,256 @@ test('the next step names what blocks: a conversion in flight, a disputed owners
   assert.equal(step('not-ready', many), 'Not ready: C0, C1, C2, C3, C4, C5, C6, C7.', 'at most eight reasons');
   const uncertain = { ...notReady, reasons: [...notReady.reasons, { area: 'checks' as const, certainty: 'uncertain' as const, code: 'CHECKS_NOT_EVALUATED' }] };
   assert.doesNotMatch(step('not-ready', uncertain), /CHECKS_NOT_EVALUATED/, 'only confirmed reasons are named');
+});
+
+const reason = (area: ReadinessReason['area'], certainty: ReadinessReason['certainty'], code: string, subject?: string): ReadinessReason => ({
+  area,
+  certainty,
+  code,
+  ...(subject !== undefined ? { subject } : {}),
+});
+const checksWith = (overrides: Partial<ChecksEvaluation>, pullRequest: Partial<ChecksEvaluation['pullRequest']> = {}): ChecksEvaluation => {
+  const base = checksOf();
+  return { ...base, ...overrides, pullRequest: { ...base.pullRequest, ...pullRequest } };
+};
+
+test('each reason carries its area, certainty, code and subject only when it names one', () => {
+  assert.deepEqual(evaluate({ facts: { result: 'cancelled' } }).reasons, [reason('ownership', 'confirmed', 'WORK_NOT_CURRENT')]);
+  assert.deepEqual(evaluate({ facts: { current: false } }).reasons, [reason('ownership', 'confirmed', 'WORK_NOT_CURRENT')]);
+  assert.deepEqual(evaluate({ facts: { publication: { ...readyPublication(workId), state: 'requested' } } }).reasons, [
+    reason('publication', 'confirmed', 'OWN_PULL_REQUEST_NOT_PUBLISHED', 'requested'),
+  ]);
+  assert.deepEqual(evaluate({ facts: { publication: { ...readyPublication(workId), description: null } } }).reasons, [
+    reason('publication', 'confirmed', 'DESCRIPTION_NOT_CONFORMANT'),
+  ]);
+  assert.deepEqual(evaluate({ checks: null }).reasons, [reason('checks', 'uncertain', 'CHECKS_NOT_EVALUATED')]);
+  assert.deepEqual(evaluate({ checks: checksWith({}, { number: 8 }) }).reasons, [reason('checks', 'uncertain', 'CHECKS_OF_ANOTHER_PULL_REQUEST')]);
+  assert.deepEqual(evaluate({ installation: 'reconciliation-required' }).reasons, [
+    reason('installation', 'uncertain', 'INSTALLATION_RECONCILIATION_REQUIRED'),
+  ]);
+  const impediments = Array.from({ length: 33 }, (_, index) => ({ code: `I${index}`, scope: 'work' as const, nextStep: 'x' }));
+  const blocked = evaluate({ facts: { impediments } }).reasons;
+  assert.equal(blocked.length, 32, 'at most 32 impediments');
+  assert.deepEqual(blocked[0], reason('impediment', 'confirmed', 'I0'));
+});
+
+test('a Work without publication reads its basis from the checks alone, or from nothing', () => {
+  const alone = evaluate({ facts: { publication: null } });
+  assert.deepEqual(alone.reasons, [
+    reason('publication', 'confirmed', 'OWN_PULL_REQUEST_NOT_PUBLISHED', 'none'),
+    reason('content', 'confirmed', 'CONTENT_NOT_VERIFIED'),
+  ]);
+  assert.deepEqual([alone.basis.pullRequest, alone.basis.nodeId, alone.basis.verifiedHead, alone.basis.contentSha256], [7, '', null, null]);
+  const nothing = evaluate({ facts: { publication: null }, checks: null });
+  assert.deepEqual([nothing.basis.pullRequest, nothing.basis.nodeId], [0, '']);
+  const unverified = evaluate({ facts: { publication: { ...readyPublication(workId), verified: null } } });
+  assert.deepEqual(unverified.reasons, [reason('content', 'confirmed', 'CONTENT_NOT_VERIFIED')]);
+  assert.deepEqual([unverified.basis.verifiedHead, unverified.basis.contentSha256], [null, null]);
+});
+
+test('a newer basis waiting to be published, or a verified content that differs from the basis Execution, is not ready', () => {
+  assert.deepEqual(evaluate({ facts: { publication: { ...readyPublication(workId), basisExecutionId: 'older-execution' } } }).reasons, [
+    reason('publication', 'confirmed', 'PUBLICATION_BASIS_PENDING'),
+  ]);
+  const published = readyPublication(workId);
+  assert.deepEqual(evaluate({ facts: { publication: { ...published, verified: { ...published.verified!, contentSha256: '0'.repeat(64) } } } }).reasons, [
+    reason('content', 'confirmed', 'VERIFIED_CONTENT_MISMATCH'),
+  ]);
+  const otherHead = { ...published, verified: { ...published.verified!, head: 'e'.repeat(40) } };
+  assert.deepEqual(evaluate({ facts: { publication: otherHead }, checks: null }).reasons, [
+    reason('content', 'confirmed', 'VERIFIED_CONTENT_MISMATCH'),
+    reason('checks', 'uncertain', 'CHECKS_NOT_EVALUATED'),
+  ]);
+  assert.deepEqual(evaluate({ facts: { execution: null } }).reasons, [reason('content', 'confirmed', 'VERIFIED_BASIS_NOT_FOUND')]);
+  const earlier = basisExecution('earlier-execution', 'e'.repeat(40));
+  assert.deepEqual(evaluate({ facts: { previousExecutions: [earlier] } }).reasons, [], 'only the verified basis Execution is compared');
+  const execution = basisExecution();
+  const failing = {
+    ...execution,
+    review: {
+      ...execution.review!,
+      verification: { ...execution.review!.verification!, status: 'not-verified' as const, reasons: Array.from({ length: 20 }, (_, index) => `G${index}`) },
+    },
+  };
+  const reasons = evaluate({ facts: { execution: failing } }).reasons;
+  assert.equal(reasons.length, 16, 'at most 16 content reasons');
+  assert.deepEqual(reasons[0], reason('content', 'confirmed', 'CONTENT_NOT_VERIFIED', 'REVIEW_NOT_VERIFIED'));
+});
+
+test('a merged, closed or not-applicable pull request is closed; each checks reason goes to its own area', () => {
+  assert.deepEqual(evaluate({ checks: checksWith({}, { merged: true }) }).reasons, [reason('closed', 'confirmed', 'PULL_REQUEST_MERGED')]);
+  assert.deepEqual(evaluate({ checks: checksWith({}, { state: 'closed' }) }).reasons, [reason('closed', 'confirmed', 'PULL_REQUEST_CLOSED')]);
+  assert.deepEqual(evaluate({ checks: checksWith({ outcome: 'not-applicable' }) }).reasons, [reason('closed', 'confirmed', 'PULL_REQUEST_CLOSED')]);
+  assert.deepEqual(evaluate({ checks: checksWith({ reasons: [{ category: 'closed', code: 'PULL_REQUEST_CLOSED' }] }) }).reasons, []);
+  assert.deepEqual(evaluate({ checks: checksWith({}, { headSha: null }) }).reasons, [reason('content', 'confirmed', 'HEAD_NOT_VERIFIED_CONTENT', 'unknown')]);
+  const reasons = evaluate({
+    checks: checksWith({
+      outcome: 'indeterminate',
+      reasons: [
+        { category: 'ownership', code: 'HEAD_NOT_LINKED_BY_FACTORY', subject: 'e'.repeat(40) },
+        { category: 'ownership', code: 'AUTHOR_NOT_FACTORY_APP' },
+        { category: 'wait', code: 'REQUIRED_CHECK_PENDING', subject: 'build' },
+        { category: 'strict', code: 'STRICT_BRANCH_BEHIND_BASE' },
+        { category: 'merge', code: 'RULE', subject: 'update' },
+      ],
+    }),
+  }).reasons;
+  assert.deepEqual(reasons, [
+    reason('content', 'confirmed', 'CHECKS_HEAD_NOT_LINKED_BY_FACTORY', 'e'.repeat(40)),
+    reason('ownership', 'confirmed', 'CHECKS_AUTHOR_NOT_FACTORY_APP'),
+    reason('checks', 'confirmed', 'CHECKS_REQUIRED_CHECK_PENDING', 'build'),
+    reason('checks', 'uncertain', 'CHECKS_STRICT_BRANCH_BEHIND_BASE'),
+    reason('merge', 'confirmed', 'MERGE_BLOCKED_RULE', 'update'),
+  ]);
+  assert.deepEqual(evaluate({ checks: checksWith({ outcome: 'waiting' }) }).reasons, [reason('checks', 'uncertain', 'CHECKS_NOT_SATISFIED', 'waiting')]);
+});
+
+test('mergeability is confirmed absent only from a complete read', () => {
+  const complete = checksOf().completeness;
+  assert.deepEqual(evaluate({ checks: checksWith({ completeness: { ...complete, pullRequest: 'incomplete' }, conflict: 'none' }) }).reasons, [
+    reason('conflict', 'uncertain', 'MERGEABILITY_UNKNOWN'),
+  ]);
+  assert.deepEqual(evaluate({ checks: checksWith({ conflict: 'conflict' }) }).reasons, [reason('conflict', 'confirmed', 'MERGE_CONFLICT')]);
+  assert.deepEqual(evaluate({ checks: checksWith({ conflict: 'unknown' }) }).reasons, [reason('conflict', 'uncertain', 'MERGEABILITY_UNKNOWN')]);
+});
+
+test('dependencies are satisfied only by a current evaluation; activity, recovery, correction and scope updates are concurrency', () => {
+  const latest = facts().dependencies.latest!;
+  assert.deepEqual(evaluate({ facts: { dependencies: { latest: null, lastComplete: null } } }).reasons, [
+    reason('dependencies', 'uncertain', 'DEPENDENCIES_NOT_CURRENT'),
+    reason('dependencies', 'uncertain', 'DEPENDENCIES_NOT_CONFIRMED', 'not-evaluated'),
+  ]);
+  assert.deepEqual(evaluate({ facts: { dependencies: { latest: { ...latest, conclusion: 'inconclusive' }, lastComplete: null } } }).reasons, [
+    reason('dependencies', 'uncertain', 'DEPENDENCIES_NOT_CONFIRMED', 'inconclusive'),
+  ]);
+  assert.deepEqual(evaluate({ facts: { dependencies: { latest: { ...latest, conclusion: 'pending' }, lastComplete: null } } }).reasons, [
+    reason('dependencies', 'confirmed', 'DEPENDENCIES_PENDING'),
+  ]);
+  assert.deepEqual(
+    evaluate({
+      facts: {
+        execution: { ...basisExecution(), state: 'started', end: null },
+        queue: { pending: true },
+        pendingRecovery: { questionId: 'q1' },
+        correction: { consumed: false },
+        scopeUpdates: [{ state: 'pending' }],
+      },
+    }).reasons.filter(item => item.area === 'concurrency'),
+    [
+      reason('concurrency', 'confirmed', 'ACTIVITY_UNSETTLED', 'seeded-execution'),
+      reason('concurrency', 'confirmed', 'ACTIVITY_PENDING'),
+      reason('concurrency', 'confirmed', 'RECOVERY_PENDING'),
+      reason('concurrency', 'confirmed', 'CORRECTION_OPEN'),
+      reason('concurrency', 'confirmed', 'SCOPE_UPDATE_NOT_CONSUMED'),
+    ],
+  );
+  assert.deepEqual(evaluate({ facts: { scopeUpdates: [{ state: 'consumed' }], correction: { consumed: true } } }).reasons, []);
+});
+
+test('an Execution is unsettled while reserved, started, held, holding its slot or ended without confirmed cessation', () => {
+  const unsettled = (execution: Partial<ExecutionView>) =>
+    evaluate({ facts: { execution: { ...basisExecution(), ...execution }, previousExecutions: [basisExecution()] } }).reasons.some(
+      item => item.code === 'ACTIVITY_UNSETTLED',
+    );
+  assert.equal(unsettled({ state: 'reserved', end: null }), true);
+  assert.equal(unsettled({ state: 'held', end: null }), true);
+  assert.equal(unsettled({ state: 'ended', end: null }), true);
+  assert.equal(unsettled({ end: { ...basisExecution().end!, cessation: 'unconfirmed' as const } }), true);
+  assert.equal(unsettled({ state: 'released', end: null }), false);
+  assert.equal(unsettled({}), false);
+});
+
+test('two bases differ by any identity field; the base tip counts only under strict', () => {
+  const basis = evaluate().basis;
+  assert.ok(!sameBasis(basis, { ...basis, pullRequest: 8 }));
+  assert.ok(!sameBasis(basis, { ...basis, verifiedHead: 'e'.repeat(40) }));
+  assert.ok(!sameBasis(basis, { ...basis, contentSha256: '0'.repeat(64) }));
+  assert.ok(!sameBasis(basis, { ...basis, strict: true }));
+  const strict = { ...basis, strict: true };
+  assert.ok(sameBasis(strict, { ...strict }));
+});
+
+test('the conversion follows only what the evaluation and the flag the Factory placed allow', () => {
+  const ready = evaluate();
+  const notReady = evaluate({ checks: checksOf({ mergeable: false }) });
+  const placed = view({ flag: { factory: 'ready', origin: 'readiness-effect', at, observed: 'ready', observedAt: at } });
+  const none = { action: 'none', blocked: [], notes: [], authorization: null };
+  assert.deepEqual(readinessAction({ evaluation: notReady, view: view(), observed: 'draft' }), none, 'already draft');
+  assert.deepEqual(readinessAction({ evaluation: notReady, view: placed, observed: 'unknown' }), none);
+  assert.deepEqual(readinessAction({ evaluation: ready, view: view(), observed: 'unknown' }), none);
+  assert.deepEqual(readinessAction({ evaluation: notReady, view: { ...placed, humanDraft: { observedAt: at, headSha: head } }, observed: 'ready' }), {
+    ...none,
+    action: 'convert-to-draft',
+  });
+  const human = { observedAt: at, headSha: head };
+  const binding = { kind: 'human-draft' as const, pullRequest: 7, headSha: head, observedAt: at };
+  const authorized = (purpose: 'human-draft' | 'repeat-conversion', bound: typeof binding | { kind: 'not-applied'; effectId: string }) =>
+    readinessAction({
+      evaluation: ready,
+      view: view({ humanDraft: human, authorization: { request_id: 'op-1', at, reason: 'restore', purpose, binding: bound } }),
+      observed: 'draft',
+    }).blocked;
+  assert.deepEqual(authorized('human-draft', binding), []);
+  assert.deepEqual(authorized('repeat-conversion', binding), ['HUMAN_DRAFT_AUTHORIZATION_REQUIRED']);
+  assert.deepEqual(authorized('human-draft', { ...binding, pullRequest: 8 }), ['HUMAN_DRAFT_AUTHORIZATION_REQUIRED']);
+  assert.deepEqual(authorized('human-draft', { ...binding, headSha: 'e'.repeat(40) }), ['HUMAN_DRAFT_AUTHORIZATION_REQUIRED']);
+});
+
+test('only the latest conversion of the wanted action, and only its own never-sent attempts, decide a repetition', () => {
+  const ready = evaluate();
+  const effect = (effectId: string, action: 'mark-ready' | 'convert-to-draft', state: 'not-applied' | 'confirmed', neverSent: boolean) => ({
+    effectId,
+    action,
+    reason: 'READY',
+    basis: ready.basis,
+    intendedAt: at,
+    state,
+    authorization: null,
+    attempt: null,
+    observation: null,
+    settledAt: at,
+    neverSent,
+  });
+  const act = (effects: ReturnType<typeof effect>[], authorization: ReadinessView['authorization'] = null) =>
+    readinessAction({ evaluation: ready, view: view({ effects, authorization }), observed: 'draft' });
+  assert.equal(act([effect('e1', 'mark-ready', 'not-applied', false), effect('e2', 'mark-ready', 'confirmed', false)]).action, 'mark-ready');
+  assert.equal(act([effect('e1', 'convert-to-draft', 'not-applied', false)]).action, 'mark-ready');
+  assert.equal(act([effect('e1', 'convert-to-draft', 'not-applied', true), effect('e2', 'mark-ready', 'not-applied', true)]).action, 'mark-ready');
+  const wrongPurpose = {
+    request_id: 'op-2',
+    at,
+    reason: 'retry',
+    purpose: 'human-draft' as const,
+    binding: { kind: 'not-applied' as const, effectId: 'e1' },
+  };
+  assert.deepEqual(act([effect('e1', 'mark-ready', 'not-applied', false)], wrongPurpose).blocked, ['CONVERSION_NOT_APPLIED_AUTHORIZATION_REQUIRED']);
+});
+
+test('a flag change no Factory effect explains is human in both directions, never with an unknown flag', () => {
+  const factory = (flag: 'draft' | 'ready') => view({ flag: { factory: flag, origin: 'readiness-effect', at, observed: flag, observedAt: at } });
+  assert.deepEqual(humanFlag(factory('draft'), 'draft'), { humanDraft: false, humanReady: false });
+  assert.deepEqual(humanFlag(factory('ready'), 'ready'), { humanDraft: false, humanReady: false });
+  assert.deepEqual(humanFlag(factory('ready'), 'unknown'), { humanDraft: false, humanReady: false });
+  assert.deepEqual(humanFlag(factory('draft'), 'unknown'), { humanDraft: false, humanReady: false });
+});
+
+test('a confirmed merge block names the other confirmed reasons, at most eight, unless the readiness is confirmed', () => {
+  const latest = evaluate();
+  const step = (internal: ReadinessView['internal'], reasons: ReadinessReason[]) =>
+    readinessNextStep({ internal, humanDraft: null, effect: null, latest: { ...latest, reasons } }, []);
+  const merge = reason('merge', 'confirmed', 'MERGE_BLOCKED_RULE', 'update');
+  const blocks = (rules: string, codes: string) =>
+    `Not ready. The base protection blocks a human merge of this pull request for anyone without bypass: ${rules}. Operator: adjust the base ` +
+    'protection (that rule of that ruleset or branch protection) so that a human can merge the pull request; the Factory does not use or recommend a bypass, never approves and never merges. ' +
+    'Next re-evaluation: while this blocks, the base rules are read again from the next polling cycle on (a cycle that already spent the ' +
+    `full-read budget defers it); once a human can merge, readiness is decided on the cycle that reads it, without a command.${codes}`;
+  assert.equal(step('not-ready', [merge]), blocks('update (RULE)', ''));
+  const others = Array.from({ length: 9 }, (_, index) => reason('impediment', 'confirmed', `C${index}`));
+  assert.equal(
+    step('not-ready', [merge, reason('merge', 'confirmed', 'MERGE_BLOCKED_OTHER'), reason('checks', 'uncertain', 'U'), ...others]),
+    blocks('update (RULE), unknown (OTHER)', ' Also not ready: C0, C1, C2, C3, C4, C5, C6, C7.'),
+  );
+  assert.match(step('ready', [merge]), /^Ready for human review/);
+  assert.match(step('unknown', [reason('merge', 'uncertain', 'MERGE_BLOCKED_RULE')]), /^Readiness is not confirmed/);
+  assert.match(step('not-ready', [reason('merge', 'confirmed', 'X_MERGE_BLOCKED_RULE')]), /: unknown \(X_MERGE_BLOCKED_RULE\)\./);
 });
