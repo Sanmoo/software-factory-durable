@@ -902,16 +902,37 @@ test('the freshness of each side read is incomplete when the read says so, and a
   );
 });
 
-test('the phase follows priority: delivered, executing or reviewing, open question, impediment, queue, awaiting human, publication, idle', () => {
+test('the phase follows priority: delivered, a cancellation stopping on a held Execution, executing or reviewing, open question, impediment, queue, awaiting human, publication, idle', () => {
   const cleanup = (state: string) => ({ state, nextStep: `next-${state}` }) as never;
   const running = (state: string, held: boolean, roundState = 'delivered') =>
     basisExecution('e', { state, slot: { held }, review: { rounds: [{ state: 'delivered' }, { state: roundState }] } });
   const blocking = { impediments: [{ code: 'X', scope: 'work', nextStep: 'fix' }] } as Partial<Work>;
   const open = [{ questionId: 'q-9', state: 'open' }] as never[];
+  const cancelling = {
+    execution: basisExecution('e-7', {
+      state: 'held',
+      slot: { held: true },
+      end: null,
+      held: { code: 'REVIEWER_RETRY_LIMIT', phase: 'review', at, nextStep: 'decide' },
+    }),
+    cancellation: { request_id: 'c', requestedAt: at, state: 'stopping', ceasedAt: null, executionId: 'e-7', nextStep: 'stop' },
+  } as Partial<Work>;
   const watching = (internal: string) => ({ delivery: { state: 'watching' } as never, readiness: { internal, nextStep: 'ready-step' } as never });
   const cases: [Partial<Work>, never[], ReturnType<typeof phaseOf>][] = [
     [{ result: 'delivered', execution: running('started', true), ...blocking }, open, { code: 'delivered', waitingFor: null, nextStep: null }],
     [{ result: 'delivered', cleanup: cleanup('complete') }, [], { code: 'delivered', waitingFor: null, nextStep: null }],
+    [
+      { ...cancelling, ...blocking },
+      open,
+      {
+        code: 'cancelling-held',
+        waitingFor: 'held:REVIEWER_RETRY_LIMIT',
+        nextStep:
+          'The cancellation waits for the confirmed cessation of Execution e-7, which is held with REVIEWER_RETRY_LIMIT since ' +
+          '2026-11-15T10:00:00.000Z; its Slot stays occupied until a controller restart confirms that cessation.',
+      },
+    ],
+    [{ ...cancelling, cancellation: { ...cancelling.cancellation!, state: 'ceased' } }, [], { code: 'idle', waitingFor: null, nextStep: null }],
     [
       { result: 'delivered', cleanup: cleanup('waiting') },
       [],
@@ -1533,26 +1554,16 @@ test('an Execution held while it still occupies its Slot is shown with its Work,
     nextStep: 'check the disk',
   });
   assert.equal(heldExecutionOf(work({ execution: held('e-3', false) })), null, 'a held Execution whose Slot was released occupies nothing');
+  assert.equal(
+    heldExecutionOf(work({ execution: { ...held('e-5', true), state: 'ended' } }))?.executionId,
+    'e-5',
+    'a hold recorded after the end keeps the state ended',
+  );
+  assert.equal(heldExecutionOf(work({ execution: basisExecution('e-6', { slot: { held: true } }) })), null, 'an end without a hold record');
   assert.equal(heldExecutionOf(work({ execution: basisExecution('e-4', { state: 'started', slot: { held: true } }) })), null);
   assert.equal(heldExecutionOf(work()), null);
   assert.deepEqual(
     heldExecutions([work(), retained]).map(item => item.executionId),
     ['e-2'],
   );
-});
-
-test('a cancellation stopping on a held Execution shows the cause and that the controller restart reconciles it', () => {
-  const execution = basisExecution('e-7', {
-    state: 'held',
-    slot: { held: true },
-    end: null,
-    held: { code: 'REVIEWER_RETRY_LIMIT', phase: 'review', at, nextStep: 'decide' },
-  });
-  const cancellation = { request_id: 'c', requestedAt: at, state: 'stopping', ceasedAt: null, executionId: 'e-7', nextStep: 'stop' } as const;
-  const phase = phaseOf(work({ execution, cancellation, impediments: [{ code: 'WORK_CANCELLED', scope: 'work', nextStep: 'gone' }] }), []);
-  assert.equal(phase.code, 'cancelling-held');
-  assert.equal(phase.waitingFor, 'held:REVIEWER_RETRY_LIMIT');
-  assert.match(phase.nextStep!, /Execution e-7, which is held with REVIEWER_RETRY_LIMIT since 2026-11-15T10:00:00.000Z/);
-  assert.match(phase.nextStep!, /controller restart/);
-  assert.equal(phaseOf(work({ execution, cancellation: { ...cancellation, state: 'ceased' } }), []).code, 'idle');
 });
