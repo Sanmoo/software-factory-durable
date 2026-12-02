@@ -1474,3 +1474,34 @@ test('boot consumption sums only measured boots; a running, unknown or unreporte
     1,
   );
 });
+
+test('a Builder that failed after its session existed is measured from it, marked by its end; one that failed before has no session', () => {
+  const ref = {
+    ref: 'r/boot/w-1/profile/sessions/s.jsonl',
+    sessionId: 's',
+    sha256: 'a'.repeat(64),
+    bytes: 10,
+    format: 'pi-session-jsonl-v3' as const,
+    profile: { sdkProfile: 'p', providerId: 'prov', modelId: 'm', skillPack: null, tools: [] },
+  };
+  const failed = (executionId: string, code: string, end: Record<string, unknown>) =>
+    basisExecution(executionId, { end: { at, outcome: 'failure', code, cessation: 'confirmed', session: null, ...end } });
+  const executions = [
+    failed('e-interrupted', 'WORKER_INTERRUPTED', { session: ref }),
+    failed('e-budget', 'WORKER_BUDGET_EXHAUSTED', { session: ref }),
+    failed('e-before', 'WORKER_INTERRUPTED', { sessionAbsent: true }),
+  ];
+  const subjects = usageSubjects(work({ previousExecutions: executions })).filter(item => item.role === 'builder');
+  const measured = subjects.map(item => usageActivity(item, item.missing ? null : read(['a']), new Set()));
+  assert.deepEqual(
+    measured.map(item => [item.executionId, item.measurement, item.code, item.tokens?.total ?? null, item.session.state]),
+    [
+      ['e-interrupted', 'complete', 'SESSION_ENDED_BY_INTERRUPTION', 16, 'complete'],
+      ['e-budget', 'complete', 'SESSION_ENDED_BY_BUDGET', 16, 'complete'],
+      ['e-before', 'unavailable', 'SESSION_NOT_CREATED', null, 'absent'],
+    ],
+  );
+  assert.deepEqual(sessionLocator(work({ previousExecutions: executions }), subjects[1]!), { ref: ref.ref, sha256: ref.sha256 });
+  // Entries the SDK wrote but that cannot be read stay the stronger reason.
+  assert.equal(usageActivity(subjects[0]!, read(['b'], { malformed: 1 }), new Set()).code, 'USAGE_ENTRIES_UNREADABLE');
+});

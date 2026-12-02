@@ -2,6 +2,7 @@
 // Nothing here is authority: the Work's dimensions stay the source; these rules only correlate, page and classify them, without I/O or clocks.
 import type { BootUsageReport } from '../../contracts/index.js';
 import { notPublishableImpediment } from './dependencies.js';
+import { budgetExhaustedCode } from './budget-continuation.js';
 import type {
   BootConsumptionView,
   ChainExecutionView,
@@ -401,9 +402,12 @@ export type UsageSubject = {
   /** Acceptance finding A7: the Builder of an Execution whose boot was LOST. It returned no session, so none was recorded; the session it
    * left in the lost `boot` is looked up by its invocation and, when found, measured as partial (it ended by loss, with no recorded hash). */
   lost?: { boot: string };
+  /** A Builder that failed after its session existed: measured from it, and marked by how it ended. */
+  endedBy?: 'interruption' | 'budget';
 };
 /** The code of a measured session that ended by the loss of its boot (finding A7): counted, never complete. */
 export const sessionEndedByLossCode = 'SESSION_ENDED_BY_LOSS';
+const endedByCodes = { interruption: 'SESSION_ENDED_BY_INTERRUPTION', budget: 'SESSION_ENDED_BY_BUDGET' } as const;
 
 /**
  * Usage of one activity from its session observation. `counted` holds `sessionId:entryId` of entries already attributed to an earlier
@@ -469,7 +473,16 @@ export function usageActivity(
     session: { sessionId: observation.sessionId, mode: subject.session?.mode ?? null, state: subject.lost ? 'partial' : 'complete' },
     models: [...models.values()],
     measurement: partial ? 'partial' : 'complete',
-    code: observation.malformed > 0 ? 'USAGE_ENTRIES_UNREADABLE' : subject.lost ? sessionEndedByLossCode : partial ? 'SESSION_INTEGRITY_UNVERIFIED' : null,
+    code:
+      observation.malformed > 0
+        ? 'USAGE_ENTRIES_UNREADABLE'
+        : subject.lost
+          ? sessionEndedByLossCode
+          : partial
+            ? 'SESSION_INTEGRITY_UNVERIFIED'
+            : subject.endedBy
+              ? endedByCodes[subject.endedBy]
+              : null,
     carriedEntries: carried,
     entries,
     failedOrAborted: failed,
@@ -560,8 +573,11 @@ export function usageSubjects(work: Work): UsageSubject[] {
       invocationId: execution.invocationId,
       outcome: execution.end?.outcome ?? execution.state,
       session: builderSession(execution, session, loss),
-      missing: builderMissing(started, session, loss),
+      missing: builderMissing(execution, session, loss),
       ...(loss ? { lost: { boot: loss.boot } } : {}),
+      ...(session && execution.end?.outcome === 'failure'
+        ? { endedBy: execution.end.code === budgetExhaustedCode ? ('budget' as const) : ('interruption' as const) }
+        : {}),
     });
     for (const reviewRound of execution.review?.rounds ?? [])
       for (const role of ['standards', 'spec'] as const) {
@@ -597,8 +613,10 @@ function builderSession(execution: ExecutionView, session: RecordedSession, loss
   return loss ? { sessionId: null, mode: execution.request.session?.mode ?? 'new' } : null;
 }
 
-function builderMissing(started: boolean, session: RecordedSession, loss: Loss | undefined): UsageSubject['missing'] {
-  if (!started) return { state: 'absent', code: 'NOT_STARTED' };
+function builderMissing(execution: ExecutionView, session: RecordedSession, loss: Loss | undefined): UsageSubject['missing'] {
+  if (execution.start === null) return { state: 'absent', code: 'NOT_STARTED' };
+  // The worker ended before its session file existed: there is no session, which is not the same as a reference never recorded.
+  if (!session && execution.end?.sessionAbsent) return { state: 'absent', code: 'SESSION_NOT_CREATED' };
   return !session && !loss ? { state: 'unknown', code: 'SESSION_NOT_RECORDED' } : null;
 }
 

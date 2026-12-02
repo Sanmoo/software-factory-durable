@@ -803,6 +803,8 @@ export const recordEnd = (
   preserved: NonNullable<ExecutionView['end']>['session'] = null,
   /** The cause a failed Builder completion carried. */
   cause?: InterruptionCause,
+  /** The failed Builder's worker ended before its session file existed. */
+  sessionAbsent = false,
 ) =>
   advance(session, work_id, executionId, { state: 'started', phases: ['started'] }, (execution, work) => {
     execution.state = 'ended';
@@ -814,6 +816,7 @@ export const recordEnd = (
       cessation: 'not-attempted',
       ...(outcome === 'question' ? { questionId } : {}),
       session: preserved,
+      ...(sessionAbsent ? { sessionAbsent: true as const } : {}),
       ...(cause ? { cause } : {}),
     };
     reofferUnlessCompleted(work, executionId, outcome, execution.end.at);

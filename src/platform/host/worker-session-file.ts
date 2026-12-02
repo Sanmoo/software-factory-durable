@@ -115,6 +115,14 @@ export function launchToolNames(launch: {
   ].sort();
 }
 
+/** Owner side: the Builder worker reported no session file, or the one it named under `sessionsDirectory` was never written (the SDK writes
+ * it at the first assistant message). Anything else, even unreadable, is not proof of absence. */
+export async function sessionNeverWritten(root: string, sessionsDirectory: string, file: unknown): Promise<boolean> {
+  if (file === null || file === undefined) return true;
+  const ref = typeof file === 'string' ? sessionRefOf(root, sessionsDirectory, file) : null;
+  return ref !== null && (await readConfinedFile(root, ref)).state === 'lost';
+}
+
 /**
  * Owner side, after a Builder worker ended: the identity of the session it preserved, observed by the owner from its own sessions directory
  * (never the worker's claim alone). The profile is entirely the launch's (SDK profile, provider/model, pack and the tool set DERIVED from the
