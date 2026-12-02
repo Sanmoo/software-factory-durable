@@ -202,3 +202,37 @@ test('prompt: every first prompt of a new session carries the same comments; a J
   );
   assert.ok(!section.includes('secret'));
 });
+
+test('GitHub comments are ordered by ascending numeric id, whatever the listing order', () => {
+  assert.deepEqual(
+    githubTicketComments([github(10, 'a', 'OWNER', 'ten'), github(2, 'b', 'OWNER', 'two'), github(1, 'c', 'OWNER', 'one')]).map(item => item.id),
+    ['1', '2', '10'],
+  );
+});
+
+test('a withheld Jira comment has an empty body, and the line that replaces it names why', () => {
+  const [restricted, unreadable] = jiraTicketComments([
+    { commentId: '13', authorAccountId: 'acc', text: 'internal note', createdAt: 't1', restricted: true },
+    { commentId: '14', authorAccountId: 'acc', text: null, createdAt: 't2', restricted: false },
+  ]);
+  assert.deepEqual([restricted!.body, unreadable!.body], ['', '']);
+  assert.deepEqual(ticketCommentsLines(boundTicketComments([restricted!, unreadable!], 8000), fenced), [
+    'Comment 1 of 2, by account acc (JIRA) at t1 (text withheld by the Factory controller: visibility-restricted comment; if it is required, treat it as an inaccessible required source).',
+    'Comment 2 of 2, by account acc (JIRA) at t2 (text withheld by the Factory controller: its body is not readable as text; if it is required, treat it as an inaccessible required source).',
+  ]);
+});
+
+test('a comment that fills the bound exactly is kept whole; one byte more keeps only the beginning that fits', () => {
+  // Each comment costs its text plus 200 bytes of header and fence.
+  assert.deepEqual(boundTicketComments([fact(1, 'abcde')], 205).comments, [fact(1, 'abcde')]);
+  assert.deepEqual(boundTicketComments([fact(1, 'abcdef')], 205).comments, [{ ...fact(1, 'abcde'), cut: true }]);
+});
+
+test('without omission or cut the lines are only the comments; a cut comment alone is still announced', () => {
+  assert.deepEqual(ticketCommentsLines(boundTicketComments([fact(1, 'a')], 8000), fenced), [
+    'Comment 1 of 1, by user-1 (MEMBER) at 2026-11-20T10:00:01.000Z:',
+    fenced('a'),
+  ]);
+  const cutAmongWhole = { comments: [fact(1, 'a'), { ...fact(2, 'b'), cut: true as const }], selected: 2, omitted: 0 };
+  assert.match(ticketCommentsLines(cutAmongWhole, fenced)[0]!, /^Comments were cut at the controller's bound: the 0 oldest of 2 are omitted/);
+});
