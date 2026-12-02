@@ -3,14 +3,20 @@ import { test } from 'node:test';
 import { classifyInterruption } from '../../src/control/rules/recovery.js';
 import type { PreservationObservation } from '../../src/contracts/index.js';
 import {
+  discardDetail,
+  gateAttempt,
   gateCorrectionPrompt,
+  gateCorrectionPush,
   gateDecision,
+  gateLease,
+  gateNext,
   gateLossReason,
   gateRefusalLimit,
   gateRefusedCode,
   leaseDivergence,
   preservedHeads,
   recordPreserved,
+  unpublishedHeads,
 } from '../../src/control/rules/preservation.js';
 import { knownRemote } from '../../src/control/rules/divergence.js';
 import { decideDiscovery } from '../../src/control/rules/publication.js';
@@ -146,16 +152,14 @@ test("commits confirmed by the gate are the Factory's own on `origin`: a WIP tip
   assert.deepEqual(decision.outcome === 'absent' ? decision.expectedRemote : null, { state: 'present', sha: head });
 });
 
-test('the push the instruction names is exactly the one the Builder Host allows (the same literal is pinned in test/workers/push-policy.test.ts)', async () => {
-  const { gateCorrectionPush } = await import('../../src/control/rules/preservation.js');
+test('the push the instruction names is exactly the one the Builder Host allows (the same literal is pinned in test/workers/push-policy.test.ts)', () => {
   assert.equal(
     gateCorrectionPush('factory/3-0b9c6a52', 'https://github.com/acme/project.git'),
     'git -C /workspace/checkout push https://github.com/acme/project.git HEAD:refs/heads/factory/3-0b9c6a52',
   );
 });
 
-test('the correction push carries the lease Control read when it has one, and the instruction forbids recapturing it', async () => {
-  const { gateCorrectionPush } = await import('../../src/control/rules/preservation.js');
+test('the correction push carries the lease Control read when it has one, and the instruction forbids recapturing it', () => {
   const push = gateCorrectionPush('factory/3-0b9c6a52', 'origin', other);
   assert.equal(push, `git -C /workspace/checkout push --force-with-lease=refs/heads/factory/3-0b9c6a52:${other} origin HEAD:refs/heads/factory/3-0b9c6a52`);
   const prompt = gateCorrectionPrompt({
@@ -186,4 +190,50 @@ test('after the lease was recorded, an origin that moved away from it is a diver
   const tip = { state: 'present' as const, sha: other };
   const same = leaseDivergence(gateDecision({ observation: guest({ remote: tip }), origin: tip }), tip, other);
   assert.equal(same.outcome === 'refused' && same.code, 'HEAD_NOT_PUBLISHED');
+});
+
+test('the lease is the origin tip Control read for the first unpublished HEAD, and is kept for the rest of the return of control', () => {
+  const unpublished = gateDecision({ observation: guest({ remote: { state: 'present', sha: other } }), origin });
+  const tip = { state: 'present' as const, sha: other };
+  assert.equal(gateLease(null, unpublished, tip), other);
+  assert.equal(gateLease(head, unpublished, tip), head, 'never captured again');
+  assert.equal(gateLease(null, unpublished, { state: 'unknown', code: 'ORIGIN_NOT_READ' }), null, 'no read, no lease: the push stays without force');
+  assert.equal(gateLease(null, gateDecision({ observation: guest({ modified: 1 }), origin }), tip), null, 'only an unpublished HEAD is leased');
+});
+
+test('a refusal is corrected while the workspace was observed, and ends the boot at the last refusal or at a divergence', () => {
+  const refused = gateDecision({ observation: guest({ stashes: 1 }), origin });
+  const diverged = { outcome: 'refused' as const, code: 'REMOTE_DIVERGED' as const, detail: 'x' };
+  assert.equal(gateNext(1, guest(), refused), 'correct');
+  assert.equal(gateNext(1, { status: 'unavailable', code: 'CHANNEL_CLOSED' }, refused), 'check-again');
+  assert.equal(gateNext(gateRefusalLimit, guest(), refused), 'end');
+  assert.equal(gateNext(1, guest(), diverged), 'end');
+});
+
+test('a HEAD outside origin is remembered as refused; one equal to the origin tip is not', () => {
+  assert.deepEqual(unpublishedHeads(guest({ remote: { state: 'present', sha: other } })), [head]);
+  assert.deepEqual(unpublishedHeads(guest({ remote: { state: 'absent' } })), [head]);
+  assert.deepEqual(unpublishedHeads(guest({ modified: 1 })), []);
+  assert.deepEqual(unpublishedHeads({ status: 'unavailable', code: 'CHANNEL_CLOSED' }), []);
+});
+
+test('the recorded attempt names the lease of an unpublished HEAD and the HEADs an acceptance discarded', () => {
+  const unpublished = gateDecision({ observation: guest({ remote: { state: 'present', sha: other } }), origin });
+  assert.deepEqual(gateAttempt('t', unpublished, { lease: other }), {
+    at: 't',
+    outcome: 'refused',
+    code: 'HEAD_NOT_PUBLISHED',
+    detail: `HEAD ${head} is not the tip of the Work branch on origin (${other})`,
+    lease: other,
+  });
+  assert.equal('lease' in gateAttempt('t', gateDecision({ observation: guest({ stashes: 1 }), origin }), { lease: other }), false);
+  assert.deepEqual(gateAttempt('t', { outcome: 'accepted', commit: head }, { discarded: [other] }), {
+    at: 't',
+    outcome: 'accepted',
+    code: null,
+    commit: head,
+    discarded: [other],
+  });
+  assert.equal('discarded' in gateAttempt('t', { outcome: 'accepted', commit: head }, { discarded: [] }), false);
+  assert.equal(discardDetail('ci-wait', head, [other]), `ci-wait: ${head} does not contain the refused HEAD(s) ${other}: their commits are lost`);
 });
