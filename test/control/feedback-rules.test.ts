@@ -290,6 +290,7 @@ test('AC5: the human part of the prompt carries identity/version/content as data
   assert.ok(section.includes('````\nRename ```x``` to y\n````'), 'operator text is fenced data');
   assert.ok(section.includes('NOT yours to') && section.includes('decline') && section.includes('use ask_user'));
   assert.ok(section.includes('already addressed by the current head or does not apply') && section.includes('never approve, dismiss or resolve reviews'));
+  assert.ok(section.includes('where they conflict, the request prevails over that answer'), 'a human request prevails over earlier Question answers');
   const prompt = repairSection({ correctionId: 'c1', base: 'main', branch: 'factory/3-x', checkout: '/workspace/checkout', reasons: [reason] }).join('\n');
   assert.ok(
     prompt.includes('HUMAN_CHANGES_REQUESTED (') &&
