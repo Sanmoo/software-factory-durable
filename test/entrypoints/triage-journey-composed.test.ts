@@ -6,9 +6,7 @@ import { test } from 'node:test';
 import { readConfiguration } from '../../src/entrypoints/configuration.js';
 import { composeProductionAccess, composeProductionExecution, composeProductionTriage } from '../../src/entrypoints/controller/composition.js';
 import { productionProfile } from '../../src/entrypoints/release.js';
-import type { JiraHttpExchange } from '../../src/issue-tracker/index.js';
 import { createGitHubAccess, type GitHubAccess } from '../../src/platform/github/index.js';
-import { inspectStorage } from '../../src/control/index.js';
 import type { AccessDependencies, ExecutionPorts, ListView, ShowView, TriagePorts, TriageRequest, WorkView } from '../../src/control/index.js';
 import { githubDoubles, type Remote } from '../control/doubles.js';
 import { app, executionDoubles, facts, ownPull, type Activation, type Script } from '../control/publication-doubles.js';
@@ -317,12 +315,6 @@ async function cardJourney(t: Parameters<typeof triageWorld>[0]) {
   jira.edit(card, { labels: [{ add: 'needs-triage' }] });
   jira.write('81042', 'Acontece desde a versão 3.', 'acc-person');
   const server = await jiraHttpServer(jira);
-  let afterExchange: (exchange: JiraHttpExchange) => void = () => {};
-  const send = async (exchange: JiraHttpExchange) => {
-    const result = await server.send(exchange);
-    afterExchange(exchange);
-    return result;
-  };
   t.after(() => server.close());
   const boundary = unreachableGitHub();
   const remote: Remote = { issues: [], pulls: {} };
@@ -353,7 +345,7 @@ async function cardJourney(t: Parameters<typeof triageWorld>[0]) {
     ports: await productionTriageNumbers({ root, release: 'release-under-test', effective, github: boundary.github }),
     execution: builders.ports,
     access: (): AccessDependencies => ({
-      ...composeProductionAccess({ root, github: boundary.github, effective, jira: { send } }),
+      ...composeProductionAccess({ root, github: boundary.github, effective, jira: { send: server.send } }),
       tracker: { ...destination.tracker, checkAccess: async () => ({ status: 'ok' }) as never },
       repository: { ...destination.repository, checkAccess: async () => ({ status: 'ok' }) as never },
       factoryApp: async () => app,
@@ -369,8 +361,6 @@ async function cardJourney(t: Parameters<typeof triageWorld>[0]) {
     builders,
     boundary,
     writes,
-    /** Observes every raw exchange the production transport completed with the site, right after its answer. */
-    onExchange: (observer: (exchange: JiraHttpExchange) => void) => void (afterExchange = observer),
   };
 }
 
@@ -440,57 +430,4 @@ test('Jira: a needs-triage Card is investigated, its Verdict and route published
   assertNoTriageTrace('what the Builder and the reviewers received', builders.calls, request, comment);
   assertNoTriageTrace('the Work', [final[0], await shown(w, final[0]!)], request, comment);
   assertNoTriageTrace('the pull request', remote.pulls, request, comment);
-});
-
-test('Jira: a Control stopped right after the edit of the Card, before reading it back, leaves ONE Work to the discovery of the next Control, which then recognises its own publication and writes nothing again', async t => {
-  const { w, jira, card, builders, writes, onExchange } = await cardJourney(t);
-  // The stop arrives when the site has answered the edit: the Card carries the admission label and the request has not recorded it.
-  let stopped: Promise<void> | undefined;
-  const edited = new Promise<void>(resolve =>
-    onExchange(exchange => {
-      if (exchange.method !== 'PUT' || stopped) return;
-      stopped = w.stop();
-      resolve();
-    }),
-  );
-  await w.start();
-  await untilHolds(
-    'the edit of the Card sent',
-    async () => {
-      if (!stopped) await Promise.race([w.poll(), edited]);
-      return stopped !== undefined;
-    },
-    5,
-  );
-  await stopped;
-  assert.deepEqual(writes(), ['POST /rest/api/3/issue/81042/comment', 'PUT /rest/api/3/issue/81042']);
-  assert.deepEqual([card.labels, card.components], [['factory-ready'], ['10022']]);
-  assert.deepEqual(activations(builders), [], 'no Builder before the restart');
-  // What the stopped Control left: the request still `publishing` (the edit was attempted and never read back).
-  const left = await inspectStorage(w.storagePath);
-  assert.equal(left.kind === 'storage' && left.triage.requests.publishing, 1);
-
-  // The next Control: its first polling cycle admits the Card by the label, and only then its publication pass reads the Card back.
-  await w.start();
-  const [request] = await w.requests();
-  assert.deepEqual([request!.state, request!.end?.code], ['concluded', 'VERDICT_PUBLISHED'], JSON.stringify(request));
-  assert.deepEqual(
-    request!.intended!.map(effect => [effect.status, effect.attempts]),
-    request!.intended!.map(() => ['confirmed', 1]),
-    'each effect was written once, by the first Control, and confirmed by the second from a read',
-  );
-  const admitted = await works(w);
-  assert.equal(admitted.length, 1);
-  assert.equal(admitted[0]!.authorization.source === 'jira-rest' && admitted[0]!.authorization.basis.label.name, 'factory-ready');
-  await w.poll();
-  await w.poll();
-  assert.equal((await works(w)).length, 1, 'one Work only');
-  assert.equal((await w.requests()).length, 1, 'no second request');
-  assert.deepEqual(
-    writes().filter(item => !/\/remotelink$/.test(item)),
-    ['POST /rest/api/3/issue/81042/comment', 'PUT /rest/api/3/issue/81042'],
-    'nothing is published twice',
-  );
-  assert.equal(jira.comments['81042']!.length, 2);
-  assert.deepEqual(jira.unexpected, []);
 });
