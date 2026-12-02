@@ -81,7 +81,7 @@ async function droppedCall(t: TestContext, init: string) {
   return { call, leader, parent, parentEnd };
 }
 
-test('end-call ends the group of a dropped call whose members nobody reaps: zombies are not a living call (real run of 2026-11-22)', async t => {
+test('end-call ends the group of a dropped call whose members nobody reaps: zombies are not a living call', async t => {
   // A guest whose PID 1 never waits (the hook agent before the init): here that parent is `cat`, which lives until its input closes.
   const { call, leader, parent, parentEnd } = await droppedCall(t, 'setsid /bin/bash -c "$1" < "$2" & exec cat > /dev/null');
 
