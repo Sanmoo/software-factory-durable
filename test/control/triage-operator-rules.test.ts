@@ -90,7 +90,8 @@ test('`failed` tells the operator to remove and reapply the label and is never a
   const failed = request('failed', { attempts: [attempt(1), attempt(2)] });
   assert.deepEqual(triageRequestImpediments(failed), []);
   assert.match(triageSummary(failed, facts).nextStep, /TRIAGE_ATTEMPTS_EXHAUSTED.*not an Impediment.*remove and reapply needs-triage/);
-  assert.deepEqual(triageStatus([failed], 1, 0).intervention, { requests: 0, impediments: [] });
+  const status = triageStatus([failed], 1, 0);
+  assert.deepEqual([status.states.failed, status.intervention], [1, { requests: 0, impediments: [] }]);
 });
 
 test('the only Impediments are retained capacity and ambiguous authorship, each with its next step', () => {
@@ -137,6 +138,8 @@ test('a Verdict is `recorded` until its comment is confirmed, then a link; an at
   );
   const detail = triageDetail(published, [request('failed', { triage_request_id: 'older', ordinal: 0 }), published], facts);
   assert.deepEqual([detail.latest, detail.previous.map(item => item.triage_request_id), detail.later], [true, ['older'], []]);
+  const earlier = triageDetail(request('failed', { triage_request_id: 'older', ordinal: 0 }), [published], facts);
+  assert.deepEqual([earlier.latest, earlier.later.map(item => item.triage_request_id)], [false, [published.triage_request_id]]);
   assert.ok(!JSON.stringify(detail).includes('textSha256'));
 });
 
