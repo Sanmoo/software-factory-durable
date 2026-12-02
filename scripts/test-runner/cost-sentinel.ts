@@ -1,6 +1,7 @@
 // The canonical change sentinel of the Validation cost quality gate: for each canonical change the policy declares, the same planner
 // validation by change uses selects what it would run, and its wall clock is estimated from that night's measurements, running
 // nothing: the static stage it runs, plus its selected tests spread over the machine's lanes. An estimate over the limit fails.
+// Under each estimate, its costliest selected test files with the night's time and why the planner selected each.
 // Pure: the runner passes the night's graph, test sources, times per test file and static steps.
 import { concurrencyFor, planLanes, type Manifest, type StepResult } from './lib.ts';
 import { matchesAny, planValidation, type Graph, type Level, type Policy } from './selection.ts';
@@ -21,6 +22,8 @@ export interface SentinelInput {
 }
 
 const seconds = (ms: number) => (ms / 1000).toFixed(1);
+/** How many of each canonical change's selected test files the report lists, costliest first. */
+const costliest = 5;
 
 export function judgeCanonicalChanges(input: SentinelInput): { findings: { rule: string; location: string }[]; section: string[] } {
   const { policy, measured } = input;
@@ -55,6 +58,10 @@ export function judgeCanonicalChanges(input: SentinelInput): { findings: { rule:
       `  ${over ? 'over' : 'ok'} ${canonical.name}: ${seconds(totalMs)} s (static ${seconds(staticMs)} s, tests ${seconds(testsMs)} s over ${selected.length} files` +
         `${plan.widened ? `; widened: ${plan.widened}` : ''})`,
     );
+    const roots = new Map(plan.composition?.flatMap(decision => (decision.trigger ? [[decision.test, decision.trigger.entrypoint]] : [])));
+    const why = (file: string) => (plan.widened ? 'widened' : roots.has(file) ? `composition root ${roots.get(file)}` : 'import graph');
+    for (const file of [...selected].sort((a, b) => (measured[b] ?? 0) - (measured[a] ?? 0)).slice(0, costliest))
+      rows.push(`    ${seconds(measured[file] ?? 0)} s ${file} (${why(file)})`);
   }
   return {
     findings,
