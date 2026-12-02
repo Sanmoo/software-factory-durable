@@ -342,6 +342,15 @@ const retentionClock = (options: { execution?: ExecutionPorts | undefined }) =>
   options.execution?.calendar ? { now: () => options.execution!.calendar!.now() } : {};
 
 /** Bootstrap must already hold the stable canonical-storage flock for this owner's entire lifetime. */
+/**
+ * A Question wait whose boot ceased occupies nothing: the Work shows its queue blockers (QUESTION_PENDING...), not "executing". Likewise
+ * an ended, ceased Execution whose Work is pending again (correction/recovery/timeout) or blocked: its blockers are shown.
+ */
+const ceasedAndWaiting = (work: WorkRecord) =>
+  work.execution?.state === 'ended' &&
+  !work.execution.slot.held &&
+  (work.execution.end?.outcome === 'question' || work.queue.pending || work.impediments.length > 0);
+
 export async function openControl(options: {
   storagePath: string;
   /** Host inventory of own runtime resources taken after the lock (ticket 26). `empty`/`unknown` are the coarse legacy forms. */
@@ -634,13 +643,7 @@ export async function openControl(options: {
         ? [{ code: 'GLOBAL_PAUSE', scope: 'installation' as const, nextStep: 'Unpause to allow new triggers; unpausing removes no individual impediment.' }]
         : []),
     ];
-    // A Question wait whose boot ceased occupies nothing: the Work shows its queue blockers (QUESTION_PENDING...), not "executing".
-    // Likewise an ended, ceased Execution whose Work is pending again (correction/recovery/timeout) or blocked (#20): its blockers are shown.
-    const waiting =
-      work.execution?.state === 'ended' &&
-      !work.execution.slot.held &&
-      (work.execution.end?.outcome === 'question' || work.queue.pending || work.impediments.length > 0);
-    const execution = work.execution && work.execution.state !== 'released' && !waiting ? work.execution : null;
+    const execution = work.execution && work.execution.state !== 'released' && !ceasedAndWaiting(work) ? work.execution : null;
     const reasons = [...(execution ? [] : blockers(work)), ...(dispatchReason ? [dispatchReason] : []), ...(paused ? ['GLOBAL_PAUSE'] : [])];
     const deferral = reasons.includes('BOOT_CAPACITY_WAIT') ? (work.bootDeferral ?? null) : null;
     return {

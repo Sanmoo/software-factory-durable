@@ -17,7 +17,7 @@ import {
   timeoutReached,
   type Motive,
 } from '../rules/budget.js';
-import { dispatchBlockers } from '../rules/dependencies.js';
+import { dispatchBlockers, notPublishableImpediment } from '../rules/dependencies.js';
 import { installation, legacyCredentialLifecycle, ticketIndex, works, type WorkRecord } from './admission.js';
 import { questions } from './questions.js';
 import { fingerprint } from '../rules/repair.js';
@@ -375,6 +375,8 @@ export async function admitExecution(
     work.execution = execution;
     work.branch = input.request.branch;
     work.queue = { ...work.queue, pending: false };
+    // A refused publication's next step is taken: the Execution admitted now is the retry.
+    work.impediments = work.impediments.filter(item => item.code !== notPublishableImpediment);
     markReconciliationExecution(work, execution);
     // Ticket 22: the reasons deferred since the charge are delivered by THIS activation of the same correction (same charge).
     if (input.request.repair && work.correction?.correctionId === input.request.repair.correctionId && work.correction.consumed) {

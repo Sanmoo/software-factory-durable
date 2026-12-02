@@ -4,6 +4,7 @@ import {
   analyseGraph,
   dependencyImpediments,
   dispatchBlockers,
+  notPublishableImpediment,
   evaluateDependencies,
   ownCycleFor,
   selectNext,
@@ -168,6 +169,8 @@ test('structural problems prevent release even when every direct blocker is sati
 test('dispatch gate: only an evaluation from the current attempt can release; old observations and other impediments hold', () => {
   const satisfied = { attemptId: 'a2', conclusion: 'satisfied' as const };
   assert.deepEqual(dispatchBlockers({ impediments: [], evaluation: satisfied, currentAttempt: 'a2' }), []);
+  // A refused publication only names the operator's next step: a re-queued Work is still admitted.
+  assert.deepEqual(dispatchBlockers({ impediments: [{ code: notPublishableImpediment }], evaluation: satisfied, currentAttempt: 'a2' }), []);
   assert.deepEqual(dispatchBlockers({ impediments: [], evaluation: { ...satisfied, attemptId: 'a1' }, currentAttempt: 'a2' }), ['DEPENDENCIES_NOT_CURRENT']);
   assert.deepEqual(
     dispatchBlockers({ impediments: [], evaluation: satisfied, currentAttempt: null }),

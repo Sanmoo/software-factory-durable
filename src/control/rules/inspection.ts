@@ -1,6 +1,7 @@
 // Ticket 29 (spec §2.3 `inspect`, §11.3 history/logs, §12.1-12.2): pure presentation rules of the correlated inspection and consumption.
 // Nothing here is authority: the Work's dimensions stay the source; these rules only correlate, page and classify them, without I/O or clocks.
 import type { BootUsageReport } from '../../contracts/index.js';
+import { notPublishableImpediment } from './dependencies.js';
 import type {
   BootConsumptionView,
   ChainExecutionView,
@@ -176,7 +177,8 @@ function chainExecution(execution: ExecutionView): ChainExecutionView {
 
 /** Phase/wait of the Work from its dimensions, in priority order (presentation only). */
 export function phaseOf(work: Work, questions: QuestionView[]): ChainView['phase'] {
-  const first = work.impediments[0];
+  // A Work already re-queued has taken a refused publication's next step: it shows as queued, not blocked.
+  const first = work.impediments.find(item => !(work.queue.pending && item.code === notPublishableImpediment));
   const open = questions.find(question => question.state === 'open');
   if (work.result === 'delivered') {
     const cleanup = work.cleanup;

@@ -22,6 +22,8 @@ import {
   type DiscoveryDecision,
 } from '../rules/publication.js';
 import { answerAuthorLabel, validateQuestionRequest } from '../rules/questions.js';
+import { retryOrCancelStep } from '../rules/feedback.js';
+import { notPublishableImpediment } from '../rules/dependencies.js';
 import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './admission.js';
 import { questions, questionSha256 } from './questions.js';
 import { desireJiraLink } from './jira-links.js';
@@ -44,9 +46,8 @@ export const guestEffectImpediment = 'GUEST_EFFECT_OUT_OF_SCOPE';
 export const reconciliationImpediment = 'HUMAN_CHANGE_RECONCILIATION';
 /** Ticket 21: the own PR's base was changed outside the Factory: no continuation until it is restored. */
 export const baseChangeImpediment = 'BASE_TARGET_CHANGED';
-/** #20: a refused publication without the Work's own PR blocks it until the operator retries with `update-scope` or cancels it. */
-export const notPublishableImpediment = 'PUBLICATION_NOT_PUBLISHABLE';
-function blockIfNotPublishable(work: WorkRecord, at: string) {
+/** Re-derives, from the current publication, the Impediment of a refused publication without the Work's own PR. */
+function syncNotPublishableImpediment(work: WorkRecord, at: string) {
   work.impediments = work.impediments.filter(item => item.code !== notPublishableImpediment);
   const publication = work.publication;
   if (publication?.state !== 'not-publishable' || publication.pullRequest || work.result !== 'open') return;
@@ -56,8 +57,7 @@ function blockIfNotPublishable(work: WorkRecord, at: string) {
     since: at,
     nextStep:
       `Nothing was published and the Work has no own pull request: the Execution content is not verified (${publication.reasons.join(', ')}). ` +
-      `To try again with an instruction, authorize it with \`factory update-scope ${work.work_id} --reason <text>\`; ` +
-      `or end the Work with \`factory cancel ${work.work_id}\`.`,
+      `To try again with an instruction, ${retryOrCancelStep(work.work_id)}.`,
   });
 }
 
@@ -145,7 +145,7 @@ export async function evaluatePublication(session: Session, work_id: string, bas
         : 'Nothing is published: the Execution content is not verified (reasons). A new verified Execution (correction/scope update) is needed.',
       updatedAt: now,
     };
-    blockIfNotPublishable(work, now);
+    syncNotPublishableImpediment(work, now);
     history(
       work,
       'publication-evaluated',
@@ -201,7 +201,7 @@ export async function evaluateLivePublication(session: Session, work_id: string,
         : 'Nothing is published: the Execution content is not verified (reasons). A new verified Execution (correction/scope update) is needed.',
       updatedAt: now,
     };
-    blockIfNotPublishable(work, now);
+    syncNotPublishableImpediment(work, now);
     history(
       work,
       'publication-evaluated',
