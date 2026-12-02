@@ -12,31 +12,36 @@ export const check = (id: string, ok: boolean, message: string, nextStep: string
 
 type Lifecycle = { current: { runId: string } | null; last: { end: string; runId: string; reconciliationPending?: boolean } | null } | null | undefined;
 
+/** With no unclean or unreconciled run, the activity decides: a recorded clean end, or (none recorded) settled activity alone. */
+function settledEvidence(endRecorded: boolean, activity: { unsettled: readonly unknown[]; heldSlots: number }): { ok: boolean; message: string } {
+  if (activity.unsettled.length > 0 || activity.heldSlots > 0)
+    return {
+      ok: false,
+      message: `No clean stop is recorded and ${activity.unsettled.length} Execution(s) are unsettled / ${activity.heldSlots} Slot(s) held.`,
+    };
+  return endRecorded
+    ? { ok: true, message: 'The last controller run recorded a clean stop (confirmed cessation and persistence).' }
+    : {
+        ok: true,
+        message: 'No run end is recorded (format 1, or no run since a migration); the durable state proves no unsettled Execution and no held Slot.',
+      };
+}
+
 /**
  * Clean-stop evidence: the recorded clean end of the last run, or (no end recorded: format 1, or no run since a migration) durably settled
  * activity. A run that never recorded its end (crash/forced stop) or an unsettled activity blocks until a reconciling boot settles it.
  */
 export function stopEvidence(lifecycle: Lifecycle, activity: { unsettled: readonly unknown[]; heldSlots: number }): { ok: boolean; message: string } {
-  const settled = activity.unsettled.length === 0 && activity.heldSlots === 0;
-  if (lifecycle?.current) return { ok: false, message: `Controller run ${lifecycle.current.runId} never recorded its end (crash or forced stop).` };
-  if (lifecycle?.last?.end === 'clean' && !lifecycle.last.reconciliationPending && settled)
-    return { ok: true, message: 'The last controller run recorded a clean stop (confirmed cessation and persistence).' };
-  if (lifecycle?.last && lifecycle.last.end !== 'clean')
-    return { ok: false, message: `The last run ended ${lifecycle.last.end}, not clean: a reconciling boot (ticket 26) must settle it.` };
-  if (lifecycle?.last?.reconciliationPending)
+  const current = lifecycle?.current;
+  const last = lifecycle?.last;
+  if (current) return { ok: false, message: `Controller run ${current.runId} never recorded its end (crash or forced stop).` };
+  if (last && last.end !== 'clean') return { ok: false, message: `The last run ended ${last.end}, not clean: a reconciling boot (ticket 26) must settle it.` };
+  if (last?.reconciliationPending)
     return {
       ok: false,
-      message: `An earlier interruption was never settled: run ${lifecycle.last.runId} stopped cleanly but did not perform the boot reconciliation (ticket 26).`,
+      message: `An earlier interruption was never settled: run ${last.runId} stopped cleanly but did not perform the boot reconciliation (ticket 26).`,
     };
-  if (settled)
-    return {
-      ok: true,
-      message: 'No run end is recorded (format 1, or no run since a migration); the durable state proves no unsettled Execution and no held Slot.',
-    };
-  return {
-    ok: false,
-    message: `No clean stop is recorded and ${activity.unsettled.length} Execution(s) are unsettled / ${activity.heldSlots} Slot(s) held.`,
-  };
+  return settledEvidence(last != null, activity);
 }
 
 /**
