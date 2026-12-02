@@ -1175,7 +1175,7 @@
     {
       "file": "src/control/rules/retention.ts",
       "function": "planExplicitCleanup",
-      "complexity": 52,
+      "complexity": 49,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 52."
     },
     {
