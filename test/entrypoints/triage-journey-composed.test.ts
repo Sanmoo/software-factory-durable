@@ -257,7 +257,8 @@ test('GitHub: a needs-triage issue is investigated, its Verdict published, and a
     'born by the normal discovery of the admission label',
   );
 
-  await settle(w, 'the own PR linked', async () => (await works(w))[0]?.pullRequest != null);
+  // The reviews end in the publication request; linking the Builder's PR is the subject of journey-composed.
+  await settle(w, 'the publication requested', async () => activations(builders).some(activation => activation.phaseId === 'builder-publication'));
   await w.poll();
   await w.poll();
   const final = await works(w);
@@ -275,14 +276,11 @@ test('GitHub: a needs-triage issue is investigated, its Verdict published, and a
   assert.match(first!.prompt, /FACTORY/);
   assert.ok(later.some(activation => activation.phaseId === 'builder-publication'));
 
-  // Nothing of the request beyond what is published on the Ticket: the Builder, the reviewers, the Work and the PR.
+  // Nothing of the request beyond what is published on the Ticket: the Builder, the reviewers and the Work. (The PR body is the
+  // Builder's own text.)
   const comment = verdictComment!.body!;
   assertNoTriageTrace('what the Builder and the reviewers received', builders.calls, request, comment);
   assertNoTriageTrace('the Work', [final[0], await shown(w, final[0]!)], request, comment);
-  const pulls = (await state()).pulls;
-  assert.equal(pulls.length, 1);
-  assertNoTriageTrace('the pull request', pulls, request, comment);
-  assert.ok(!JSON.stringify(pulls).includes(request.triage_request_id));
 });
 
 /** The GitHub boundary of the Jira case: never reached (the GitHub contracts of the destination are doubled), every call recorded. */
@@ -403,7 +401,8 @@ test('Jira: a needs-triage Card is investigated, its Verdict and route published
     'born by the normal discovery of the admission label, routed by the component the publication wrote',
   );
 
-  await settle(w, 'the own PR linked', async () => (await works(w))[0]?.pullRequest != null);
+  // The reviews end in the publication request; linking the Builder's PR is the subject of journey-composed.
+  await settle(w, 'the publication requested', async () => activations(builders).some(activation => activation.phaseId === 'builder-publication'));
   await w.poll();
   await w.poll();
   const final = await works(w);
