@@ -17,6 +17,7 @@ import {
   preservedHeads,
   recordPreserved,
   unpublishedHeads,
+  unpublishedLossReason,
 } from '../../src/control/rules/preservation.js';
 import { knownRemote } from '../../src/control/rules/divergence.js';
 import { decideDiscovery } from '../../src/control/rules/publication.js';
@@ -236,4 +237,100 @@ test('the recorded attempt names the lease of an unpublished HEAD and the HEADs 
   });
   assert.equal('discarded' in gateAttempt('t', { outcome: 'accepted', commit: head }, { discarded: [] }), false);
   assert.equal(discardDetail('ci-wait', head, [other]), `ci-wait: ${head} does not contain the refused HEAD(s) ${other}: their commits are lost`);
+});
+
+test('every refusal of the gate carries its exact diagnostic, bounded to 400 characters', () => {
+  const detail = (observation: PreservationObservation, control: Parameters<typeof gateDecision>[0]['origin'] = origin) => {
+    const decision = gateDecision({ observation, origin: control });
+    return decision.outcome === 'refused' ? decision.detail : decision.commit;
+  };
+  assert.equal(detail({ status: 'unavailable', code: 'CHANNEL_CLOSED' }), 'the guest workspace could not be observed (CHANNEL_CLOSED)');
+  assert.equal(detail({ status: 'unavailable', code: 'x'.repeat(500) }).length, 400);
+  assert.equal(detail(guest({ modified: 2 })), '2 tracked path(s) with uncommitted changes');
+  assert.equal(detail(guest({ untracked: 3 })), '3 untracked file(s) not ignored');
+  assert.equal(detail(guest({ stashes: 4 })), '4 stash entr(ies)');
+  assert.equal(detail(guest({ remote: { state: 'unavailable' } })), 'origin did not answer ls-remote from the guest');
+  assert.equal(detail(guest({ remote: { state: 'absent' } })), `HEAD ${head} is not published: the Work branch does not exist on origin`);
+  const unconfirmed = (shown: string) => `the Factory's own read of origin does not confirm HEAD ${head} as the Work branch tip (${shown})`;
+  assert.equal(detail(guest(), { state: 'present', sha: other }), unconfirmed(other));
+  assert.equal(detail(guest(), { state: 'absent' }), unconfirmed('branch absent'));
+  assert.equal(detail(guest(), { state: 'unknown', code: 'ORIGIN_NOT_READ' }), unconfirmed('ORIGIN_NOT_READ'));
+});
+
+test('the instruction returned to the Builder is exactly this text, for every occasion', () => {
+  const opening: Record<Parameters<typeof gateCorrectionPrompt>[0]['occasion'], string> = {
+    question: 'your Question is recorded and the environment is about to be shut down while the answer is awaited',
+    'ci-wait': 'your activation ended and the environment is about to be shut down while GitHub (CI, readiness) is awaited',
+    'planned-swap': 'this environment is about to be replaced by a new one',
+    'substitute-end': 'your activation ended and the environment is about to be shut down',
+    'boot-end': 'the environment is about to be shut down',
+  };
+  for (const [occasion, text] of Object.entries(opening) as [keyof typeof opening, string][]) {
+    const prompt = gateCorrectionPrompt({
+      occasion,
+      refusal: { code: 'STASH_PRESENT', detail: '1 stash entr(ies)' },
+      attempt: 2,
+      branch: 'factory/3-x',
+      push: 'PUSH',
+      pullRequest: true,
+    });
+    assert.equal(
+      prompt,
+      [
+        `Factory preservation gate: ${text}. This environment keeps NO disk: whatever is not on the Work branch factory/3-x on origin is lost.`,
+        'The gate refused (refusal 2 of 3; after 3 in a row this environment is ended and what is not on origin is LOST): STASH_PRESENT: 1 stash entr(ies)',
+        'Correct exactly that, in /workspace/checkout, and end your turn; the Factory checks again by itself. The gate accepts only: no uncommitted change, no untracked file that is not ignored, no stash, and HEAD equal to the tip of the Work branch on origin.',
+        '- Commit what belongs to the work as work in progress (a WIP commit is fine), delete or ignore what is disposable, and apply or drop every stash.',
+        '- Then publish with exactly this command, ALONE as its own bash call (any other push is refused): PUSH',
+        '- If origin moved (the push is rejected as non-fast-forward), fetch and integrate the remote tip first, then push again with the same command.',
+        '- Do not open, close or edit pull requests here.',
+        'This procedure does not authorize committing secrets, credentials or data that must not be versioned. If the work cannot be published safely, do not commit it: report the impediment instead of forcing the commit (say what blocks it as your final message) and end your turn.',
+        'Do not continue the implementation, do not ask questions and do not hand off for review in this activation.',
+      ].join('\n'),
+    );
+  }
+});
+
+test('the reasons of a loss are exact and bounded to 512 characters', () => {
+  const long = { code: 'STASH_PRESENT' as const, detail: 'x'.repeat(600) };
+  assert.equal(gateLossReason({ occasion: 'boot-end', refusal: long, refusals: 3 }).length, 512);
+  assert.equal(
+    unpublishedLossReason({ why: 'operator stop', refusal: { code: 'HEAD_NOT_PUBLISHED', detail: 'd' } }),
+    'Ended by the Factory (operator stop) with work that was not on origin: HEAD_NOT_PUBLISHED: d',
+  );
+  assert.equal(unpublishedLossReason({ why: 'operator stop', refusal: long }).length, 512);
+  assert.equal(
+    discardDetail('question', head, [other, head]),
+    `question: ${head} does not contain the refused HEAD(s) ${other}, ${head}: their commits are lost`,
+  );
+  assert.equal(discardDetail('question', head, Array(20).fill(other)).length, 512);
+});
+
+test('the preserved history keeps the 32 most recent confirmed commits', () => {
+  const previous = {
+    commit: 'c0',
+    branch: 'b',
+    confirmedAt: 't',
+    executionId: 'e',
+    boot: 'b',
+    occasion: 'question' as const,
+    heads: Array.from({ length: 32 }, (_, i) => `c${i}`),
+  };
+  const next = recordPreserved(previous, { commit: 'c32', branch: 'b', confirmedAt: 't', executionId: 'e', boot: 'b', occasion: 'question' });
+  assert.deepEqual(
+    next.heads,
+    Array.from({ length: 32 }, (_, i) => `c${i + 1}`),
+  );
+});
+
+test('without a lease, an observation of origin or an unpublished HEAD, the gate keeps its decision and takes no lease', () => {
+  const unpublished = gateDecision({ observation: guest({ remote: { state: 'present', sha: other } }), origin });
+  const moved = { state: 'present' as const, sha: '9'.repeat(40) };
+  assert.equal(leaseDivergence(unpublished, moved, null), unpublished);
+  assert.equal(leaseDivergence(unpublished, null, other), unpublished);
+  assert.equal(leaseDivergence(unpublished, { state: 'absent' }, other), unpublished);
+  const stash = gateDecision({ observation: guest({ stashes: 1 }), origin });
+  assert.equal(leaseDivergence(stash, moved, other), stash);
+  assert.equal(gateLease(null, unpublished, null), null);
+  assert.deepEqual(gateAttempt('t', { outcome: 'accepted', commit: head }, {}), { at: 't', outcome: 'accepted', code: null, commit: head });
 });
