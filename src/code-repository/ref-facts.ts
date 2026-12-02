@@ -28,26 +28,31 @@ export type CleanupFacts = {
   tip?: string | null;
 };
 
+/** The refusal decided before any read: an invalid selection, or the base. */
+function selectionRefusal(selection: BranchCleanupSelection): string | undefined {
+  if (!branchName.test(selection.branch) || !branchName.test(selection.base) || !/^[0-9a-f]{40}$/.test(selection.expectedTip))
+    return 'CLEANUP_SELECTION_INVALID';
+  return selection.branch === selection.base ? 'BASE_BRANCH_PROTECTED' : undefined;
+}
+
+/** A read own pull request that is not this one, merged from exactly the expected tip of this repository. */
+const unconfirmedPull = (selection: BranchCleanupSelection, pull: NonNullable<CleanupFacts['pull']>) =>
+  pull.pullRequestId !== selection.pullRequest.pullRequestId ||
+  pull.merged !== true ||
+  pull.headRef !== selection.branch ||
+  pull.headSha !== selection.expectedTip ||
+  pull.headRepositoryId !== selection.repositoryId;
+
 /**
  * The first reason the selected own branch must be kept, or undefined: an invalid selection or the base (decided before any read); the
  * default branch; an own pull request not merged from exactly the expected tip of this repository; an open pull request using the branch
  * as head or as base; a tip that moved. An absent tip (null) is not a refusal.
  */
 export function cleanupRefusal(selection: BranchCleanupSelection, facts: CleanupFacts): string | undefined {
-  if (!branchName.test(selection.branch) || !branchName.test(selection.base) || !/^[0-9a-f]{40}$/.test(selection.expectedTip))
-    return 'CLEANUP_SELECTION_INVALID';
-  if (selection.branch === selection.base) return 'BASE_BRANCH_PROTECTED';
+  const selected = selectionRefusal(selection);
+  if (selected) return selected;
   if (facts.defaultBranch === selection.branch) return 'DEFAULT_BRANCH_PROTECTED';
-  const pull = facts.pull;
-  if (
-    pull &&
-    (pull.pullRequestId !== selection.pullRequest.pullRequestId ||
-      pull.merged !== true ||
-      pull.headRef !== selection.branch ||
-      pull.headSha !== selection.expectedTip ||
-      pull.headRepositoryId !== selection.repositoryId)
-  )
-    return 'OWN_PULL_REQUEST_NOT_CONFIRMED';
+  if (facts.pull && unconfirmedPull(selection, facts.pull)) return 'OWN_PULL_REQUEST_NOT_CONFIRMED';
   if (facts.openHeads) return 'BRANCH_IN_USE_BY_OPEN_PULL_REQUEST';
   if (facts.openStacked) return 'BRANCH_BASE_OF_OPEN_PULL_REQUEST';
   if (facts.tip !== undefined && facts.tip !== null && facts.tip !== selection.expectedTip) return 'BRANCH_TIP_CHANGED';

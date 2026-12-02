@@ -223,6 +223,25 @@ export function validPullMutation(pullRequest: MutatedPull, field: PullMutationF
   );
 }
 
+const mutationResult = z.object({
+  clientMutationId: z.string().nullable(),
+  pullRequest: z.object({
+    id: z.string(),
+    number: z.number().int(),
+    isDraft: z.boolean(),
+    headRefOid: z.string().regex(/^[0-9a-f]{40}$/),
+    state: z.string().max(16).optional(),
+  }),
+});
+
+/** The mutation result is for the same node, number and correlation, in the requested state. */
+function asRequested(result: z.infer<typeof mutationResult>, field: PullMutationField, pullRequest: MutatedPull, clientMutationId: string): boolean {
+  const state = field === 'reopenPullRequest' ? result.pullRequest.state === 'OPEN' : result.pullRequest.isDraft === (field === 'convertPullRequestToDraft');
+  return (
+    state && result.pullRequest.id === pullRequest.nodeId && result.pullRequest.number === pullRequest.number && result.clientMutationId === clientMutationId
+  );
+}
+
 /** What a GraphQL mutation answer says: `applied` only for the same node, number and correlation in the requested state; `refused` for
  * GitHub errors without a result (nothing changed); `unexpected` for anything else (it may have applied). */
 export function mutationOutcome(
@@ -234,40 +253,16 @@ export function mutationOutcome(
   const parsed = z
     .object({
       data: z
-        .object({
-          [field]: z
-            .object({
-              clientMutationId: z.string().nullable(),
-              pullRequest: z.object({
-                id: z.string(),
-                number: z.number().int(),
-                isDraft: z.boolean(),
-                headRefOid: z.string().regex(/^[0-9a-f]{40}$/),
-                state: z.string().max(16).optional(),
-              }),
-            })
-            .nullable(),
-        })
+        .object({ [field]: mutationResult.nullable() })
         .nullable()
         .optional(),
-      errors: z.array(z.object({ type: z.string().max(64).optional() })).optional(),
+      errors: z.array(z.object({ type: z.string().max(64).optional() })).default([]),
     })
     .safeParse(body);
   if (!parsed.success) return { kind: 'unexpected' };
-  const result = (parsed.data.data?.[field] ?? null) as {
-    clientMutationId: string | null;
-    pullRequest: { id: string; number: number; isDraft: boolean; headRefOid: string; state?: string };
-  } | null;
-  if (parsed.data.errors?.length && !result)
-    return { kind: 'refused', code: `GITHUB_GRAPHQL_${(parsed.data.errors[0]!.type ?? 'ERROR').replace(/[^A-Z_]/g, '').slice(0, 40)}` };
-  if (
-    !result ||
-    result.pullRequest.id !== pullRequest.nodeId ||
-    result.pullRequest.number !== pullRequest.number ||
-    (field === 'reopenPullRequest' ? result.pullRequest.state !== 'OPEN' : result.pullRequest.isDraft !== (field === 'convertPullRequestToDraft')) ||
-    result.clientMutationId !== clientMutationId ||
-    parsed.data.errors?.length
-  )
-    return { kind: 'unexpected' };
+  const result = (parsed.data.data?.[field] ?? null) as z.infer<typeof mutationResult> | null;
+  const errors = parsed.data.errors;
+  if (errors[0] && !result) return { kind: 'refused', code: `GITHUB_GRAPHQL_${(errors[0].type ?? 'ERROR').replace(/[^A-Z_]/g, '').slice(0, 40)}` };
+  if (!result || errors.length || !asRequested(result, field, pullRequest, clientMutationId)) return { kind: 'unexpected' };
   return { kind: 'applied', draft: result.pullRequest.isDraft, headSha: result.pullRequest.headRefOid };
 }
