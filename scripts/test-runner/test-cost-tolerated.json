@@ -3,16 +3,6 @@
  "schemaVersion": 1,
  "entries": [
   {
-   "file": "test/control/feedback-flow.test.ts",
-   "seconds": 15.4,
-   "reason": "Control flow test over real Records; what its rules prove was already moved to the Unit level. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
-  },
-  {
-   "file": "test/control/override41-flow.test.ts",
-   "seconds": 15.5,
-   "reason": "Control flow test over real Records; what its rules prove was already moved to the Unit level. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
-  },
-  {
    "file": "test/control/recovery-flow.test.ts",
    "seconds": 23.9,
    "reason": "Control flow test over real Records; what its rules prove was already moved to the Unit level. Measured by the integral validation of 2026-12-02 (parallel lanes, load ~11 on 8 cores)."
