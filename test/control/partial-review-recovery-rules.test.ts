@@ -505,5 +505,10 @@ test('an opinion downgraded only because a required input was not read to the en
   assert.deepEqual(decide(unread({}, ['REVIEWER_DECLARED_LIMITATION', 'REQUIRED_INPUT_NOT_FULLY_READ'])), { kind: 'none' });
   assert.deepEqual(decide(unread({}, ['CONTEXT_INSUFFICIENT'])), { kind: 'none' });
   assert.deepEqual(decide(unread({}, [])), { kind: 'none' }, 'an incomplete the reviewer concluded itself');
+  assert.deepEqual(decide(unread({}, ['REQUIRED_INPUT_NOT_FULLY_READ', 'CONTEXT_INSUFFICIENT'])), { kind: 'none' });
+  assert.equal(retryCause(unread({ state: 'started' })), null, 'an attempt still running is not obtained again');
+  assert.equal(retryCause(view('spec', 2, { state: 'started', opinion: null })), null);
+  const clean = opinion('spec', 2, { hostChecks: { reads: 1, failedReads: [], requiredNotFullyRead: [], downgraded: ['REQUIRED_INPUT_NOT_FULLY_READ'] } });
+  assert.equal(retryCause(view('spec', 2, { opinion: clean })), null, 'only an incomplete opinion is read again');
   assert.deepEqual(retryCause({ ...view('spec', 1), ...failed('WORKER_INTERRUPTED') }), { code: 'WORKER_INTERRUPTED' });
 });

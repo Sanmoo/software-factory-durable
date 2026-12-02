@@ -5,10 +5,12 @@ import {
   newReviewRoundDecision,
   reviewerRetryLimitImpediment,
   reviewIncompleteStep,
+  unpublishedIncompleteReview,
   type NewReviewRoundFacts,
 } from '../../src/control/rules/recovery.js';
 import { interruptedEnd } from '../../src/control/rules/questions.js';
 import type { ReviewOpinion } from '../../src/contracts/index.js';
+import type { PublicationView } from '../../src/control/types.js';
 
 // Rules level, ticket 51: the operator's explicit decision on an Execution stopped by REVIEWER_RETRY_LIMIT (ticket 28's cap of 2 retries per
 // role per round). Two decisions only: a new review round, or cancel. Accepting an unverified round is not an option. Facts are supplied.
@@ -108,6 +110,12 @@ test('a completed Execution whose review ended incomplete, with nothing publishe
   assert.equal(decided(incomplete({ reviewIncomplete: false })), 'refuse:REVIEWER_RETRY_LIMIT_NOT_PENDING', 'not-publishable for another reason');
   assert.equal(decided(incomplete({}, { end: { outcome: 'failure', code: 'X', cessation: 'confirmed' } })), 'refuse:REVIEWER_RETRY_LIMIT_NOT_PENDING');
   assert.equal(decided(incomplete({ work: { result: 'open', current: true, impediments: [] } })), 'refuse:RECOVERY_NOT_BLOCKED');
+  assert.equal(
+    decided(incomplete({ work: { result: 'open', current: true, impediments: [{ code: 'RECOVERY_BLOCKED' }] } })),
+    'refuse:RECOVERY_NOT_BLOCKED',
+    'only the not-publishable block is answered for an incomplete review',
+  );
+  assert.equal(decided(incomplete({}, { state: 'started', end: null })), 'refuse:REVIEWER_RETRY_LIMIT_NOT_PENDING', 'an Execution neither ended nor held');
   assert.equal(decided(incomplete({ pendingRecovery: true })), 'refuse:RECOVERY_ALREADY_PENDING');
   assert.equal(decided(incomplete({}, { reviewRetryLimit: { decision: 'new-review-round', request_id: 'r-1' } })), 'already:NEW_REVIEW_ROUND_ALREADY_DECIDED');
 });
@@ -135,4 +143,39 @@ test('the block of an incomplete review names each incomplete reviewer, its reas
     spec: { opinion: null },
   });
   assert.match(declared, /standards reviewer: CONTEXT_INSUFFICIENT; spec reviewer: no opinion\./);
+});
+
+test('nothing published only because the review ended incomplete is a refused publication of this Execution without an own pull request', () => {
+  const publication = (change: Partial<PublicationView> = {}) =>
+    ({ state: 'not-publishable', pullRequest: null, basisExecutionId: 'e-1', reasons: ['VERIFICATION:REVIEW_INCOMPLETE'], ...change }) as PublicationView;
+  assert.equal(unpublishedIncompleteReview(publication(), 'e-1'), true);
+  assert.equal(unpublishedIncompleteReview(publication({ reasons: ['VERIFICATION:GATE_FAILED', 'VERIFICATION:REVIEW_INCOMPLETE'] }), 'e-1'), true);
+  assert.equal(unpublishedIncompleteReview(publication({ state: 'published' }), 'e-1'), false);
+  assert.equal(unpublishedIncompleteReview(publication({ pullRequest: { number: 7 } as PublicationView['pullRequest'] }), 'e-1'), false);
+  assert.equal(unpublishedIncompleteReview(publication(), 'e-2'), false, 'refused for another Execution');
+  assert.equal(unpublishedIncompleteReview(publication({ reasons: ['VERIFICATION:GATE_FAILED'] }), 'e-1'), false, 'refused for another reason');
+  assert.equal(unpublishedIncompleteReview(publication({ reasons: [] }), 'e-1'), false);
+  assert.equal(unpublishedIncompleteReview(null, 'e-1'), false);
+  assert.equal(unpublishedIncompleteReview(undefined, undefined), false);
+});
+
+test('the block of an incomplete review skips reviewers with findings, joins several reasons, names its conclusion when none and lists eight unread files at most', () => {
+  const unread = Array.from({ length: 9 }, (_, index) => `/workspace/checkout/f${index + 1}.ts`);
+  const outcome = (conclusion: ReviewOpinion['conclusion'], downgraded: string[], requiredNotFullyRead: string[] = []) => ({
+    opinion: { conclusion, hostChecks: { reads: 1, failedReads: [], requiredNotFullyRead, downgraded }, limitations: [] },
+  });
+  assert.equal(
+    reviewIncompleteStep('w-1', {
+      standards: outcome('findings', []),
+      spec: outcome('incomplete', ['REQUIRED_INPUT_NOT_FULLY_READ', 'CONTEXT_INSUFFICIENT'], unread),
+    }),
+    'The review ended incomplete (REVIEW_INCOMPLETE): spec reviewer: REQUIRED_INPUT_NOT_FULLY_READ, CONTEXT_INSUFFICIENT ' +
+      '(/workspace/checkout/f1.ts, /workspace/checkout/f2.ts, /workspace/checkout/f3.ts, /workspace/checkout/f4.ts, ' +
+      '/workspace/checkout/f5.ts, /workspace/checkout/f6.ts, /workspace/checkout/f7.ts, /workspace/checkout/f8.ts). ' +
+      'To review it again on the preserved work, `factory resume w-1 --new-review-round --request-id <id>` (one operational recovery unit).',
+  );
+  assert.match(
+    reviewIncompleteStep('w-1', { standards: outcome('incomplete', []), spec: outcome('clean', []) }),
+    /\(REVIEW_INCOMPLETE\): standards reviewer: INCOMPLETE\. /,
+  );
 });

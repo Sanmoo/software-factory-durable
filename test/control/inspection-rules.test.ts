@@ -25,6 +25,7 @@ import {
   phaseOf,
   usageActivity,
   sessionLocator,
+  unreturnedFailure,
   usageSubjects,
   type UsageSubject,
 } from '../../src/control/rules/inspection.js';
@@ -270,6 +271,9 @@ test('AC1 phase/wait is derived in priority order and always names the next step
     nextStep: 'decide',
   });
   assert.equal(phaseOf(work({ queue: { category: 'repair', sequence: 1, pending: true } }), []).code, 'queued-repair');
+  const notPublishable = [{ code: 'PUBLICATION_NOT_PUBLISHABLE', scope: 'work' as const, nextStep: 'resume' }];
+  assert.equal(phaseOf(work({ queue: { category: 'normal', sequence: 1, pending: true }, impediments: notPublishable }), []).code, 'queued');
+  assert.equal(phaseOf(work({ impediments: notPublishable }), []).code, 'blocked');
   assert.equal(
     phaseOf(
       work({
@@ -1516,6 +1520,15 @@ test('a Builder that failed after its session existed is measured from it, marke
     { ...failed('e-unreturned', 'WORKER_EXECUTION_UNCERTAIN', {}), dispatch: { ...basisExecution('x').dispatch, boot: 'boot-1' } } as ExecutionView,
   ];
   const subjects = usageSubjects(work({ previousExecutions: executions })).filter(item => item.role === 'builder');
+  assert.deepEqual(
+    subjects.map(item => [item.endedBy, item.unreturned]),
+    [
+      ['interruption', undefined],
+      ['budget', undefined],
+      [undefined, undefined],
+      ['interruption', true],
+    ],
+  );
   // The session a Builder left without returning it is looked up by its invocation: no hash was recorded, so it is read unverified.
   const observed = (item: UsageSubject): UsageObservation | null =>
     item.missing ? null : item.unreturned ? ({ ...read(['a']), integrity: 'unverified' } as UsageObservation) : read(['a']);
@@ -1561,9 +1574,33 @@ test('an Execution held while it still occupies its Slot is shown with its Work,
   );
   assert.equal(heldExecutionOf(work({ execution: basisExecution('e-6', { slot: { held: true } }) })), null, 'an end without a hold record');
   assert.equal(heldExecutionOf(work({ execution: basisExecution('e-4', { state: 'started', slot: { held: true } }) })), null);
+  assert.equal(heldExecutionOf(work({ execution: { ...held('e-7', true), state: 'started' } })), null, 'a hold record of an Execution running again');
   assert.equal(heldExecutionOf(work()), null);
   assert.deepEqual(
     heldExecutions([work(), retained]).map(item => item.executionId),
     ['e-2'],
   );
+});
+
+test('a Builder that never started is not looked up in a lost boot nor searched after a failure', () => {
+  const unstarted = basisExecution('e-1', {
+    review: undefined,
+    start: null,
+    end: { at, outcome: 'failure', code: 'WORKER_INTERRUPTED', cessation: 'confirmed', session: null },
+  });
+  const losses = [{ executionId: 'e-1', boot: 'boot-1' } as never];
+  const subject = usageSubjects(work({ execution: { ...unstarted, dispatch: { ...unstarted.dispatch, boot: 'boot-1' } }, losses }))[0]!;
+  assert.equal('lost' in subject || 'unreturned' in subject, false);
+});
+
+test('a failed Builder is searched in its boot only when it started and returned no session, nor said none existed', () => {
+  const failed = { start: { receiptId: 'r', confirmedAt: at }, end: { at, outcome: 'failure', session: null }, dispatch: { boot: 'boot-1' } } as Parameters<
+    typeof unreturnedFailure
+  >[0];
+  assert.equal(unreturnedFailure(failed), true);
+  assert.equal(unreturnedFailure({ ...failed, start: null }), false);
+  assert.equal(unreturnedFailure({ ...failed, end: { ...failed.end!, outcome: 'completed' } }), false);
+  assert.equal(unreturnedFailure({ ...failed, end: { ...failed.end!, sessionAbsent: true } }), false);
+  assert.equal(unreturnedFailure({ ...failed, dispatch: { ...failed.dispatch, boot: null } }), false);
+  assert.equal(unreturnedFailure({ ...failed, end: null }), false);
 });

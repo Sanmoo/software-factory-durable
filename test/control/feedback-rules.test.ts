@@ -170,9 +170,11 @@ test('AC6: an explicit repair answers by phase — accepted, deferred during act
     assert.deepEqual(repairRequestDecision({ ...base, phase }), { outcome: 'deferred', during: phase });
   assert.deepEqual(repairRequestDecision({ ...base, unresolved: ['h1'], phase: 'activity' }), { outcome: 'already-covered', code: 'REPAIR_ALREADY_PENDING' });
   assert.deepEqual(repairRequestDecision({ ...base, phase: 'no-own-pull-request' }), { outcome: 'not-applied', code: 'REPAIR_REQUIRES_OWN_PULL_REQUEST' });
-  assert.match(
-    repairNextStep('w-1', 'not-applied', 'REPAIR_REQUIRES_OWN_PULL_REQUEST')!,
-    /`factory update-scope w-1 --reason <text>`, or end the Work with `factory cancel w-1`/,
+  assert.equal(
+    repairNextStep('w-1', 'not-applied', 'REPAIR_REQUIRES_OWN_PULL_REQUEST'),
+    'This Work has no published own pull request to repair yet. To change what it implements, authorize a concrete scope change with ' +
+      '`factory update-scope w-1 --reason <text>`, or end the Work with `factory cancel w-1`; a repair can be requested once its own pull ' +
+      'request is published.',
     'supervisor decision 4: points to update-scope, or to cancel',
   );
   const reply = repairReplyBody({
