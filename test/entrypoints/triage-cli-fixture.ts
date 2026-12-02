@@ -1,7 +1,8 @@
-// The operator of a Triage world, through the REAL CLI process over the controller socket.
+// The operator of a Triage world, through the REAL CLI over the controller socket: as a process, or the same `main` in-process.
 import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { main } from '../../src/entrypoints/cli.js';
 import { serveControl } from '../../src/entrypoints/controller/serve.js';
 import type { triageWorld } from '../control/triage-investigation-fixture.js';
 import { ended } from '../runner/budget.js';
@@ -9,12 +10,17 @@ import { ended } from '../runner/budget.js';
 type World = Awaited<ReturnType<typeof triageWorld>>;
 export type CliResult = { code: number | null; stdout: string; stderr: string; json: unknown };
 
-/** Serves the world's Control on the installation's operator socket and runs the built CLI against it, one process per command. */
-export async function operator(t: { after(fn: () => Promise<void> | void): void }, w: World) {
+/** Serves the world's Control on the installation's operator socket. */
+async function serve(t: { after(fn: () => Promise<void> | void): void }, w: World) {
   await mkdir(join(w.root, 'run'), { mode: 0o700 });
   const status = (await w.control().inspect({ kind: 'status' })) as { controller_run_id: string };
   const server = await serveControl(join(w.root, 'run', 'control.sock'), w.control(), status.controller_run_id, () => {});
   t.after(() => server.close());
+}
+
+/** Runs the built CLI against the world's Control, one process per command. */
+export async function operator(t: { after(fn: () => Promise<void> | void): void }, w: World) {
+  await serve(t, w);
   return async (...args: string[]): Promise<CliResult> => {
     const child = spawn(process.execPath, [resolve('dist/src/entrypoints/cli.js'), ...args, '--root', w.root, '--json'], {
       env: { PATH: process.env.PATH ?? '', HOME: '/forbidden-personal-profile' },
@@ -27,5 +33,24 @@ export async function operator(t: { after(fn: () => Promise<void> | void): void 
     child.stderr.on('data', data => (stderr += String(data)));
     const { code } = await ended(child, () => `factory ${args.join(' ')}`);
     return { code, stdout, stderr, json: stdout ? JSON.parse(stdout) : undefined };
+  };
+}
+
+/** Runs the CLI's `main` in-process against the world's Control over the same socket; what it prints is captured as its output. */
+export async function inProcessOperator(t: { after(fn: () => Promise<void> | void): void }, w: World) {
+  await serve(t, w);
+  return async (...args: string[]): Promise<CliResult> => {
+    const stdout: string[] = [],
+      stderr: string[] = [];
+    const { log, error } = console;
+    console.log = (line: string) => void stdout.push(line);
+    console.error = (line: string) => void stderr.push(line);
+    try {
+      const code = await main([...args, '--root', w.root, '--json']);
+      return { code, stdout: stdout.join('\n'), stderr: stderr.join('\n'), json: stdout.length ? JSON.parse(stdout.join('\n')) : undefined };
+    } finally {
+      console.log = log;
+      console.error = error;
+    }
   };
 }
