@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { prepareController } from './controller-configuration.js';
 import { setup } from '../../src/entrypoints/setup.js';
-import { ended, remainingMs, until } from '../runner/budget.js';
+import { ended, remainingMs, until, untilHolds } from '../runner/budget.js';
 
 // Composition: the controller owner as a process under flock: exit codes, stderr, lock inheritance, signals and resource limits.
 // What a boot sees over the storage and the runtime directories (storage settings, durable pause, unknown resources): controller-boot-state.test.ts.
@@ -14,14 +14,18 @@ import { ended, remainingMs, until } from '../runner/budget.js';
 const cli = resolve('dist/src/entrypoints/cli.js');
 // No fixed per-test or per-call timeout (ticket 40): each controller CLI runs detached in its own group and its end is awaited by
 // event, bounded only by the runner budget, which kills the whole tree (launcher, flock, owner) and names the stage reached.
-function launch(root: string) {
+// `orphanable` leaves the group alive at the CLI's exit, so a launcher killed under the owner does not take the owner with it: the end is
+// then the closing of the output the owner inherited, which only the owner's own exit brings.
+function launch(root: string, orphanable = false) {
   const child = spawn(process.execPath, [cli, 'run', '--root', root], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   let stderr = '';
   child.stderr.on('data', bytes => {
     stderr += String(bytes);
   });
   child.stdout.resume();
-  const exit = ended(child, () => `controller run --root ${root}; stderr: ${stderr.slice(-300)}`).then(result => result.code);
+  const exit = orphanable
+    ? new Promise<number | null>(resolve => child.once('close', code => resolve(code)))
+    : ended(child, () => `controller run --root ${root}; stderr: ${stderr.slice(-300)}`).then(result => result.code);
   exit.catch(() => {}); // Rejection is observed where the test awaits it.
   return { child, ended: exit, stderr: () => stderr };
 }
@@ -36,11 +40,22 @@ async function status(root: string, owner: ChildProcess) {
     10,
   );
 }
+async function launcherPid(cliPid: number): Promise<number> {
+  return Number((await readFile(`/proc/${cliPid}/task/${cliPid}/children`, 'utf8')).trim());
+}
 async function ownerPid(cliPid: number): Promise<number> {
-  const launcher = Number((await readFile(`/proc/${cliPid}/task/${cliPid}/children`, 'utf8')).trim());
+  const launcher = await launcherPid(cliPid);
   const owner = Number((await readFile(`/proc/${launcher}/task/${launcher}/children`, 'utf8')).trim());
   assert.ok(Number.isSafeInteger(owner) && owner > 0, 'real no-fork flock owner PID');
   return owner;
+}
+/** A process that left nothing but its zombie (or not even that) has exited and released its descriptors. */
+async function gone(pid: number): Promise<boolean> {
+  try {
+    return / Z /.test(await readFile(`/proc/${pid}/stat`, 'utf8'));
+  } catch {
+    return true;
+  }
 }
 
 test('run refuses the incomplete setup configuration before creating operational storage', { timeout: remainingMs() }, async t => {
@@ -114,31 +129,55 @@ test('internal owner refuses shared or unrelated inherited flock descriptions', 
   }
 });
 
-test('SIGKILL releases the owner lock and a restart preserves acknowledged pause', { timeout: remainingMs() }, async t => {
-  const root = await mkdtemp(join(tmpdir(), 'factory-crash-'));
-  await prepareController(root);
-  let owner = launch(root);
-  t.after(async () => {
-    owner.child.kill('SIGTERM');
-    await owner.ended;
-    await rm(root, { recursive: true, force: true });
-  });
-  await status(root, owner.child);
-  const pause = spawnSync(process.execPath, [cli, 'pause', '--request-id', 'before-crash', '--root', root, '--json'], {
-    encoding: 'utf8',
-    timeout: remainingMs(),
-  });
-  assert.equal(pause.status, 0, pause.stderr);
-  process.kill(await ownerPid(owner.child.pid!), 'SIGKILL');
-  assert.equal(await owner.ended, 1);
-  owner = launch(root);
-  const recovered = await status(root, owner.child);
-  assert.equal(recovered.paused, true);
-  assert.equal(recovered.dispatch, 'closed');
-  assert.equal(recovered.historyLength, 1);
-  const accepted = JSON.parse(pause.stdout) as Record<string, unknown>;
-  assert.deepEqual([accepted.kind, accepted.paused], ['durable', true]);
-});
+test(
+  'SIGKILL on either launcher process stops the owner cleanly; SIGKILL on the owner releases the lock; restarts keep the pause',
+  { timeout: remainingMs() },
+  async t => {
+    const root = await mkdtemp(join(tmpdir(), 'factory-crash-'));
+    await prepareController(root);
+    let owner = launch(root, true);
+    t.after(async () => {
+      owner.child.kill('SIGTERM');
+      await owner.ended;
+      await rm(root, { recursive: true, force: true });
+    });
+    await status(root, owner.child);
+    const pause = spawnSync(process.execPath, [cli, 'pause', '--request-id', 'before-crash', '--root', root, '--json'], {
+      encoding: 'utf8',
+      timeout: remainingMs(),
+    });
+    assert.equal(pause.status, 0, pause.stderr);
+    const accepted = JSON.parse(pause.stdout) as Record<string, unknown>;
+    assert.deepEqual([accepted.kind, accepted.paused], ['durable', true]);
+    // `factory run` itself dies: the owner stops on its own.
+    let pid = await ownerPid(owner.child.pid!);
+    owner.child.kill('SIGKILL');
+    assert.equal(await owner.ended, null);
+    await untilHolds('the owner exited', () => gone(pid)); // its descriptors close just before it becomes a zombie
+    owner = launch(root, true);
+    let restarted = await status(root, owner.child);
+    assert.equal(restarted.paused, true);
+    assert.equal((restarted.storage as { previousRun: { end: string } }).previousRun.end, 'clean');
+    // The intermediate launcher process dies: the owner says why and stops on its own.
+    pid = await ownerPid(owner.child.pid!);
+    process.kill(await launcherPid(owner.child.pid!), 'SIGKILL');
+    assert.equal(await owner.ended, 1);
+    await untilHolds('the owner exited', () => gone(pid)); // its descriptors close just before it becomes a zombie
+    assert.match(owner.stderr(), /CONTROLLER_PARENT_LOST/);
+    owner = launch(root);
+    restarted = await status(root, owner.child);
+    assert.equal(restarted.paused, true);
+    assert.equal((restarted.storage as { previousRun: { end: string } }).previousRun.end, 'clean');
+    // The owner itself dies: durable recovery.
+    process.kill(await ownerPid(owner.child.pid!), 'SIGKILL');
+    assert.equal(await owner.ended, 1);
+    owner = launch(root);
+    const recovered = await status(root, owner.child);
+    assert.equal(recovered.paused, true);
+    assert.equal(recovered.dispatch, 'closed');
+    assert.equal(recovered.historyLength, 1);
+  },
+);
 
 test('real file-size limit prevents a control commit from producing durable ACK or a half transition', { timeout: remainingMs() }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'factory-commit-failure-'));

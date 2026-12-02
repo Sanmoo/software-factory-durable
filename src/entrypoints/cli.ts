@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { realpath } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
+import type { Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { connect, protocolVersion, type Envelope } from '../protocol/index.js';
 import { pathToFileURL } from 'node:url';
@@ -97,9 +98,11 @@ async function operational(root: string, parsed: ParsedCommand) {
 
 /** Runs the controller (`run`, `upgrade`) or the Painel (`web`) in its own process, so this CLI never loads their import graph. */
 async function launch(root: string, upgrade?: string[], entry: './controller.js' | './dashboard.js' = './controller.js'): Promise<number> {
+  // fd 3: the child's parent pipe; the controller launcher stops its owner when this process dies (onParentLost).
   const child = spawn(process.execPath, [fileURLToPath(new URL(entry, import.meta.url)), root, ...(upgrade ? ['upgrade', ...upgrade] : [])], {
-    stdio: 'inherit',
+    stdio: ['inherit', 'inherit', 'inherit', 'pipe'],
   });
+  (child.stdio[3] as Socket).unref();
   const terminate = () => child.kill('SIGTERM');
   const interrupt = () => child.kill('SIGINT');
   process.on('SIGTERM', terminate);
