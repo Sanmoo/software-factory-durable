@@ -136,3 +136,22 @@ test('each canonical change lists its five costliest selected test files, with t
     '    10.0 s test/d.test.ts (import graph)',
   ]);
 });
+
+test('a test file the change selects as part of a declared family is listed under its family check, not the import graph', () => {
+  const { canonicalChanges: _changes, limitSeconds: _limit, ...periodic } = sentinel;
+  const family = { ...periodic, id: 'release-family', appliesTo: ['test/release.test.ts'], familyRoots: ['src/entrypoints/release.ts'] };
+  const result = judgeCanonicalChanges({
+    policy: fixturePolicy({
+      checks: [...fixturePolicy().checks, family, { ...sentinel, canonicalChanges: [{ name: 'control rule', files: ['src/rule.ts'] }] }],
+    }),
+    graph: { edges: new Map([...graph.edges, ['src/entrypoints/release.ts', ['src/rule.ts']], ['test/release.test.ts', []]]), unresolved: [] },
+    tests: ['test/a.test.ts', 'test/release.test.ts'],
+    sources: new Map(),
+    manifest: new Map(),
+    cpus: 2,
+    measured: { 'test/a.test.ts': 1_000, 'test/release.test.ts': 9_000 },
+    staticSteps: [],
+    staticMs: 0,
+  });
+  assert.deepEqual(result.section.slice(2), ['    9.0 s test/release.test.ts (family check release-family)', '    1.0 s test/a.test.ts (import graph)']);
+});
