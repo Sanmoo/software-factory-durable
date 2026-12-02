@@ -56,8 +56,8 @@ test('reviewer mutation, forged builder, stale phase and admin calls cannot reac
   t.after(() => f.close());
   const sandbox = createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint });
   const call = { name: 'write' as const, operation: 'mkdir' as const, path: '/workspace/dir', callId: 'deny' };
-  assert.equal((await sandbox.executeTool(reviewer, call)).status, 'failure');
-  assert.equal((await sandbox.executeTool(context, call)).status, 'failure');
+  assert.deepEqual(await sandbox.executeTool(reviewer, call), { status: 'failure', code: 'WRITE_ROLE_DENIED' });
+  assert.deepEqual(await sandbox.executeTool(context, call), { status: 'failure', code: 'STALE_TOOL_CONTEXT' });
   assert.equal((await sandbox.executeTool({ ...reviewer, phaseId: 'stale' }, call)).status, 'failure');
   assert.equal((await sandbox.executeTool(reviewer, { ...call, name: 'remove' } as never)).status, 'failure');
 });

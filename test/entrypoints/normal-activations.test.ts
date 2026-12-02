@@ -9,18 +9,12 @@ import { after, test } from 'node:test';
 import { ended } from '../runner/budget.js';
 
 // The normal activations whose owner state survives them share ONE public adapter→owner boot and its one VM; each activation is a
-// new worker Node. Modes that abort or cut the owner's state keep their own boot (normal-oauth, normal-edit).
+// new worker Node. Modes that abort or cut the owner's state keep their own boot (normal-oauth, normal-edit). A Builder write and Bash
+// across the worker process are worker-write-process and worker-bash-process; their role refusals run by import (native-builder-write,
+// native-builder-bash).
 const activations: Record<string, { spawns: number; requests: number; events: Record<string, number> }> = {
   // Read nativo, STALE_TOOL_CONTEXT and a second child whose critical Records failure does not free its identity.
   worker: { spawns: 2, requests: 2, events: { read: 4, '"kind":"worker-started"': 1, '"kind":"worker-error"': 1 } },
-  // Write mkdir/create/overwrite, WRITE_ROLE_DENIED.
-  builder: {
-    spawns: 1,
-    requests: 2,
-    events: { 'write-mkdir': 1, 'write-create': 2, 'write-overwrite': 2, read: 0, '"kind":"worker-started"': 1, '"kind":"worker-error"': 0 },
-  },
-  // Bash on the same owner VM: host spill, JSONL reopen, BASH_ROLE_DENIED.
-  bash: { spawns: 1, requests: 2, events: { bash: 1, read: 0, '"kind":"worker-started"': 1, '"kind":"worker-error"': 0 } },
   // Native Edit capture→commit (BOM, CRLF, multibyte).
   'edit-complete': { spawns: 1, requests: 2, events: { 'edit-capture': 1, 'edit-create': 1, 'edit-commit': 1, '"kind":"provider-validated"': 2 } },
   // OAuth: ACK before auth, protected start, no token leak; http500 is the provider failure over the SDK's real HTTP.
