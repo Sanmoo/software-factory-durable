@@ -15,6 +15,7 @@ export type GateRefusalCode =
   | 'HEAD_NOT_PUBLISHED'
   | 'REMOTE_UNAVAILABLE'
   | 'REMOTE_UNCONFIRMED'
+  | 'REMOTE_DIVERGED'
   | 'GATE_OBSERVATION_UNAVAILABLE';
 export type GateRefusal = { code: GateRefusalCode; detail: string };
 export type GateDecision = { outcome: 'accepted'; commit: string } | ({ outcome: 'refused' } & GateRefusal);
@@ -44,8 +45,49 @@ export function gateDecision({ observation, origin }: { observation: Preservatio
   return { outcome: 'accepted', commit: head };
 }
 
-/** The ONE push of a correction activation: HEAD to the Work branch, without force. The Builder Host allows exactly this text (`allowedWipPush`). */
-export const gateCorrectionPush = (branch: string, remote: string) => `git -C /workspace/checkout push ${remote} HEAD:refs/heads/${branch}`;
+/**
+ * `lease`: the origin tip Control read and recorded with an earlier refusal of the same return of control. An unpublished HEAD over an
+ * origin that moved away from it is a divergence: no correction can publish over that tip, and the lease is never captured again.
+ */
+export function leaseDivergence(decision: GateDecision, origin: OriginObservation | null, lease: string | null): GateDecision {
+  if (!lease || decision.outcome !== 'refused' || decision.code !== 'HEAD_NOT_PUBLISHED' || origin?.state !== 'present' || origin.sha === lease)
+    return decision;
+  return {
+    outcome: 'refused',
+    code: 'REMOTE_DIVERGED',
+    detail: `origin moved to ${origin.sha} after the Factory read ${lease}: the lease is never captured again`,
+  };
+}
+/** The lease of a return of control: kept once taken; else the origin tip Control read for an unpublished HEAD. */
+export const gateLease = (current: string | null, decision: GateDecision, origin: OriginObservation | null): string | null =>
+  current ?? (decision.outcome === 'refused' && decision.code === 'HEAD_NOT_PUBLISHED' && origin?.state === 'present' ? origin.sha : null);
+/** After a refusal: correct it, check again (nothing observed to correct), or end the boot as a loss (the last refusal, or a divergence). */
+export function gateNext(attempt: number, observation: PreservationObservation, decision: GateDecision): 'correct' | 'check-again' | 'end' {
+  if (attempt >= gateRefusalLimit || (decision.outcome === 'refused' && decision.code === 'REMOTE_DIVERGED')) return 'end';
+  return observation.status === 'observed' ? 'correct' : 'check-again';
+}
+/** The HEAD a refusal saw outside origin (local commits, or a branch not yet on origin), if any. */
+export const unpublishedHeads = (observation: PreservationObservation): string[] =>
+  observation.status === 'observed' && !(observation.remote.state === 'present' && observation.remote.sha === observation.head) ? [observation.head] : [];
+/** One check as the Execution records it; a refusal names the lease its correction carries, an acceptance the refused HEADs it discarded. */
+export function gateAttempt(at: string, decision: GateDecision, facts: { lease?: string | null; discarded?: string[] }) {
+  if (decision.outcome === 'accepted')
+    return { at, outcome: 'accepted' as const, code: null, commit: decision.commit, ...(facts.discarded?.length ? { discarded: facts.discarded } : {}) };
+  const leased = decision.code === 'HEAD_NOT_PUBLISHED' && facts.lease;
+  return { at, outcome: 'refused' as const, code: decision.code, detail: decision.detail, ...(leased ? { lease: leased } : {}) };
+}
+/** The history detail of an acceptance that does not contain HEADs refused earlier: their commits are lost, never silently. */
+export const discardDetail = (occasion: PreservationOccasion, commit: string, discarded: readonly string[]) =>
+  `${occasion}: ${commit} does not contain the refused HEAD(s) ${discarded.join(', ')}: their commits are lost`.slice(0, 512);
+
+/**
+ * The ONE push of a correction activation: HEAD to the Work branch, with a lease on the origin tip Control read (`lease`), else without
+ * force. The Builder Host allows exactly this text (`allowedWipPush`).
+ */
+export const gateCorrectionPush = (branch: string, remote: string, lease: string | null = null) =>
+  lease
+    ? `git -C /workspace/checkout push --force-with-lease=refs/heads/${branch}:${lease} ${remote} HEAD:refs/heads/${branch}`
+    : `git -C /workspace/checkout push ${remote} HEAD:refs/heads/${branch}`;
 
 const occasionText: Record<PreservationOccasion, string> = {
   question: 'your Question is recorded and the environment is about to be shut down while the answer is awaited',
@@ -66,6 +108,7 @@ export function gateCorrectionPrompt(input: {
   attempt: number;
   branch: string;
   push: string;
+  /** The origin tip the push is leased on, when Control read one. */ lease?: string | null;
   pullRequest: boolean;
 }): string {
   return [
@@ -75,7 +118,9 @@ export function gateCorrectionPrompt(input: {
       'file that is not ignored, no stash, and HEAD equal to the tip of the Work branch on origin.',
     '- Commit what belongs to the work as work in progress (a WIP commit is fine), delete or ignore what is disposable, and apply or drop every stash.',
     `- Then publish with exactly this command, ALONE as its own bash call (any other push is refused): ${input.push}`,
-    '- If origin moved (the push is rejected as non-fast-forward), fetch and integrate the remote tip first, then push again with the same command.',
+    input.lease
+      ? `- The push replaces the Work branch only while origin is still at ${input.lease}, the tip the Factory read. If it is rejected, never fetch to retry with another lease: end your turn; the Factory decides.`
+      : '- If origin moved (the push is rejected as non-fast-forward), fetch and integrate the remote tip first, then push again with the same command.',
     input.pullRequest ? '- Do not open, close or edit pull requests here.' : '- No pull request is needed to publish work in progress; do not open one here.',
     'This procedure does not authorize committing secrets, credentials or data that must not be versioned. If the work cannot be published safely, do not commit it: ' +
       'report the impediment instead of forcing the commit (say what blocks it as your final message) and end your turn.',

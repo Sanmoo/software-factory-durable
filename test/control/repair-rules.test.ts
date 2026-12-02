@@ -406,6 +406,10 @@ test('supervisor decision 3: with human commits on the branch the base is MERGED
     humanTips: [],
   }).join('\n');
   assert.ok(rebased.includes('rebase your commits onto it by default') && !rebased.includes('merge --no-ff'));
+  // A rebased head is published at the end of the boot by the leased push the gate provides, never by resetting to the published tip.
+  assert.match(rebased, /publish it only with the leased push the preservation gate gives you/);
+  assert.match(rebased, /never reset to the published tip/);
+  assert.doesNotMatch(merged, /leased push the preservation gate/);
 });
 
 test('supervisor decision 3: a repair over human commits is publishable only when the Host capture proves the human tip is an ancestor of the new head', () => {

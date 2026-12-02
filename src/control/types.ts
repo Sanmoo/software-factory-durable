@@ -772,6 +772,10 @@ export type ExecutionView = {
       code: string | null;
       detail?: string;
       commit?: string;
+      /** A refusal: the origin tip Control read and leased the correction push on (never captured again in the same return of control). */
+      lease?: string;
+      /** An acceptance: HEADs refused earlier in the same return of control that the accepted commit does not contain (lost work, visible). */
+      discarded?: string[];
       /** The Builder activation (own invocation, same boot) the refusal was returned to, and how it ended. */
       correction?: { invocationId: string; status?: 'completed' | 'failure' | 'question' | 'not-started'; code?: string | null };
     }[];
@@ -1852,6 +1856,7 @@ export type WorkView = {
           /* v2 ticket 07 */
           | 'preservation-accepted'
           | 'preservation-refused'
+          | 'preservation-discarded'
           /* v2 ticket 09 */
           | 'boot-swap-due'
           | 'boot-swap-notice'

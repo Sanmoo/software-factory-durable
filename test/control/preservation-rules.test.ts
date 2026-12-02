@@ -8,6 +8,7 @@ import {
   gateLossReason,
   gateRefusalLimit,
   gateRefusedCode,
+  leaseDivergence,
   preservedHeads,
   recordPreserved,
 } from '../../src/control/rules/preservation.js';
@@ -151,4 +152,38 @@ test('the push the instruction names is exactly the one the Builder Host allows 
     gateCorrectionPush('factory/3-0b9c6a52', 'https://github.com/acme/project.git'),
     'git -C /workspace/checkout push https://github.com/acme/project.git HEAD:refs/heads/factory/3-0b9c6a52',
   );
+});
+
+test('the correction push carries the lease Control read when it has one, and the instruction forbids recapturing it', async () => {
+  const { gateCorrectionPush } = await import('../../src/control/rules/preservation.js');
+  const push = gateCorrectionPush('factory/3-0b9c6a52', 'origin', other);
+  assert.equal(push, `git -C /workspace/checkout push --force-with-lease=refs/heads/factory/3-0b9c6a52:${other} origin HEAD:refs/heads/factory/3-0b9c6a52`);
+  const prompt = gateCorrectionPrompt({
+    occasion: 'ci-wait',
+    refusal: { code: 'HEAD_NOT_PUBLISHED', detail: 'x' },
+    attempt: 1,
+    branch: 'factory/3-0b9c6a52',
+    push,
+    lease: other,
+    pullRequest: true,
+  });
+  assert.ok(prompt.includes(push));
+  assert.match(prompt, new RegExp(`only while origin is still at ${other}`));
+  assert.match(prompt, /never fetch to retry with another lease/i);
+  assert.doesNotMatch(prompt, /fetch and integrate the remote tip/);
+});
+
+test('after the lease was recorded, an origin that moved away from it is a divergence, never a new lease', () => {
+  const moved = '9'.repeat(40);
+  const observation = guest({ remote: { state: 'present', sha: moved } });
+  const decision = leaseDivergence(gateDecision({ observation, origin: { state: 'present', sha: moved } }), { state: 'present', sha: moved }, other);
+  assert.deepEqual(decision, {
+    outcome: 'refused',
+    code: 'REMOTE_DIVERGED',
+    detail: `origin moved to ${moved} after the Factory read ${other}: the lease is never captured again`,
+  });
+  // Still at the leased tip: the ordinary refusal, corrected with the same lease.
+  const tip = { state: 'present' as const, sha: other };
+  const same = leaseDivergence(gateDecision({ observation: guest({ remote: tip }), origin: tip }), tip, other);
+  assert.equal(same.outcome === 'refused' && same.code, 'HEAD_NOT_PUBLISHED');
 });

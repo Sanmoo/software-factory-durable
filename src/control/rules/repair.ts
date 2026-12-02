@@ -9,7 +9,8 @@ import type {
   WorkCorrection,
 } from '../types.js';
 import { fenced } from './continuation.js';
-import { feedbackSection, isHumanReason } from './feedback.js';
+import { feedbackSection, isHumanReason, retryOrCancelStep } from './feedback.js';
+import { notPublishableImpediment } from './dependencies.js';
 
 // Pure rules of ticket 22 (spec §4.3, §9.2, §9.3, §10): which observed facts of the Work's OWN pull request are EFFECTIVE impediments the
 // Builder can repair (confirmed conflict, a current required check that failed, a strict requirement that effectively demands updating
@@ -220,6 +221,21 @@ export function repeatedImpediment(reasons: readonly RepairReason[], correctionI
   };
 }
 
+/**
+ * A correction closed `not-publishable` while GitHub still confirms the conflict: nothing reopens it on its own (the same conflict on the
+ * same head is already treated), so the Work shows a block with the operator's next step instead of stopping silently.
+ */
+export function unpublishedRepairImpediment(input: { workId: string; correctionId: string; reasons: readonly string[]; since: string }) {
+  return {
+    code: notPublishableImpediment,
+    scope: 'work' as const,
+    since: input.since,
+    nextStep:
+      `Correction ${input.correctionId} ended without anything publishable (${input.reasons.join(', ').slice(0, 200) || 'content not verified'}) and the pull request ` +
+      `still has a confirmed merge conflict. To try again, request a repair with \`factory repair ${input.workId} --reason <text>\`; otherwise ${retryOrCancelStep(input.workId)}.`,
+  };
+}
+
 /** Whether the repair must update the branch onto the current base (conflict or strict) and onto which tip (null = unknown). */
 export const updateTarget = (reasons: readonly RepairReason[]) =>
   reasons.some(item => item.code === 'MERGE_CONFLICT' || item.code === 'STRICT_UPDATE_REQUIRED')
@@ -289,7 +305,9 @@ export function repairSection(input: {
         ]
       : [
           `${fetch}rebase your commits onto it by default, or follow the update strategy the repository AGENTS.md documents; resolve conflicts keeping the intent of ` +
-            'both sides; a conflict you cannot resolve without changing the request goes to ask_user.',
+            'both sides; a conflict you cannot resolve without changing the request goes to ask_user. A rebase rewrites the published branch: if the preservation ' +
+            'gate at the end of the boot refuses your rebased HEAD, publish it only with the leased push the preservation gate gives you, and never reset to the ' +
+            'published tip to satisfy the gate (that discards the repair).',
         ];
   const lines = input.reasons
     .slice(0, 16)

@@ -2,6 +2,7 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { ConfiguredRepository, RepairReason } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
 import { exhaustionCodes } from '../rules/budget.js';
+import { notPublishableImpediment } from '../rules/dependencies.js';
 import {
   correctionClosure,
   correctionNextStep,
@@ -11,6 +12,7 @@ import {
   repairDecision,
   repairTriggers,
   repeatedImpediment,
+  unpublishedRepairImpediment,
   type RepairDecision,
   type TriggerOutcome,
 } from '../rules/repair.js';
@@ -34,6 +36,13 @@ const summary = (reasons: readonly RepairReason[]) =>
     .map(item => `${item.code}${item.subject ? `:${item.subject}` : ''}`)
     .join(',')
     .slice(0, 200);
+
+/** A correction that closed `not-publishable` while GitHub still confirms the conflict blocks the Work with its next step. */
+function blockUnpublishedRepair(work: WorkRecord, outcome: string, correctionId: string, now: string) {
+  if (outcome !== 'not-publishable' || work.checks?.latest.conflict !== 'conflict') return;
+  if (work.impediments.some(item => item.code === notPublishableImpediment)) return;
+  work.impediments.push(unpublishedRepairImpediment({ workId: work.work_id, correctionId, reasons: work.publication?.reasons ?? [], since: now }));
+}
 
 /**
  * One repair observation of a Work, in ONE commit, from its durable facts only: close a correction whose work is reconciled; otherwise
@@ -96,6 +105,7 @@ export async function observeRepair(session: Session, work_id: string, limits: (
         return { outcome: 'continued' as const, correctionId, reasons: undelivered.map(item => item.subject ?? item.code) };
       }
       closeCorrection(work, now, closure.outcome, closure);
+      blockUnpublishedRepair(work, closure.outcome, correctionId, now);
       noteWaiting(work, now);
       return { outcome: 'closed' as const, correctionId, reasons: [closure.outcome] };
     }
