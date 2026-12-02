@@ -2109,7 +2109,7 @@ export type ScopeUpdateView = {
   consumption: 'execution-completed' | null;
   reoffers: number;
 };
-/** Issue #18: an Execution held (`held`) that still occupies its Slot, since its cessation is not confirmed. */
+/** An Execution with a hold that still occupies its Slot, since its cessation is not confirmed. */
 export type HeldExecutionView = { work_id: string; executionId: string; code: string; since: string; nextStep: string };
 export type ListView = {
   kind: 'list';
@@ -2118,8 +2118,8 @@ export type ListView = {
   dispatchReason: DispatchReason | null;
   slots: { capacity: number; held: number };
   queues: { normal: string[]; repair: string[] };
-  /** Each Work with its phase, computed by the same rule as `show`'s chain, and its held Execution (issue #18). */
-  works: (WorkView & { phase: ChainView['phase']; held: HeldExecutionView | null })[];
+  /** Each Work with its phase, computed by the same rule as `show`'s chain, and its held Execution. */
+  works: (WorkView & { phase: ChainView['phase']; heldExecution: HeldExecutionView | null })[];
   selection: Selection;
   polling: PollingView;
   limitations: string[];
@@ -2158,7 +2158,7 @@ export type ControlStatus = {
   dispatch: 'closed' | 'open';
   dispatchReason: DispatchReason | null;
   slots: { capacity: number; held: number };
-  /** Issue #18: the held Executions occupying a Slot, apart from the running ones counted in `slots.held`. */
+  /** The held Executions, each occupying one of the Slots counted in `slots.held`. */
   heldExecutions: HeldExecutionView[];
   historyLength: number;
   works: {

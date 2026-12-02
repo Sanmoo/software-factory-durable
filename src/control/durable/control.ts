@@ -975,7 +975,7 @@ export async function openControl(options: {
             items.map(async work => ({
               ...present(work, current.paused),
               phase: phaseOf(work, await readQuestions(state, work)),
-              held: heldExecutionOf(work),
+              heldExecution: heldExecutionOf(work),
             })),
           );
         // Ticket 29: without page arguments the full list (in-process callers); with them, one page fitted to one frame (the socket always pages).

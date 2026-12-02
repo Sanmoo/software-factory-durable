@@ -105,12 +105,15 @@ export function executionsOf(work: Work): ExecutionView[] {
   ];
 }
 
-/** Issue #18: the Work's Execution held (`held`) that still occupies its Slot, i.e. its cessation is not confirmed; null when none. */
+/**
+ * The Work's Execution with a hold that still occupies its Slot, i.e. its cessation is not confirmed; null when none. An Execution whose end
+ * was recorded before the hold keeps the state `ended`, so the hold record and the Slot decide, not the state.
+ */
 export function heldExecutionOf(work: Work): HeldExecutionView | null {
-  const execution = executionsOf(work).find(item => item.state === 'held' && item.slot.held && item.held);
-  return execution
-    ? { work_id: work.work_id, executionId: execution.executionId, code: execution.held!.code, since: execution.held!.at, nextStep: execution.held!.nextStep }
-    : null;
+  for (const { executionId, state, slot, held } of executionsOf(work))
+    if (held && slot.held && (state === 'held' || state === 'ended'))
+      return { work_id: work.work_id, executionId, code: held.code, since: held.at, nextStep: held.nextStep };
+  return null;
 }
 
 export const heldExecutions = (works: Work[]) => works.map(heldExecutionOf).filter(item => item !== null);
@@ -198,15 +201,15 @@ export function phaseOf(work: Work, questions: QuestionView[]): ChainView['phase
       ? { code: 'delivered-cleanup-' + cleanup.state, waitingFor: cleanup.state === 'waiting' ? 'cleanup-eligibility' : 'cleanup', nextStep: cleanup.nextStep }
       : { code: 'delivered', waitingFor: null, nextStep: null };
   }
-  const held = work.cancellation?.state === 'stopping' ? heldExecutionOf(work) : null;
+  const heldExecution = work.cancellation?.state === 'stopping' ? heldExecutionOf(work) : null;
   // A cancellation never retries a blocked start (WORK_CANCELLING): only the restart reconciliation confirms this cessation.
-  if (held)
+  if (heldExecution)
     return {
       code: 'cancelling-held',
-      waitingFor: 'held:' + held.code,
+      waitingFor: 'held:' + heldExecution.code,
       nextStep:
-        `The cancellation waits for the confirmed cessation of Execution ${held.executionId}, which is held with ${held.code} since ${held.since}; ` +
-        'its Slot stays occupied until the controller restart reconciles it.',
+        `The cancellation waits for the confirmed cessation of Execution ${heldExecution.executionId}, which is held with ${heldExecution.code} ` +
+        `since ${heldExecution.since}; its Slot stays occupied until a controller restart confirms that cessation.`,
     };
   const execution = work.execution;
   if (execution && (execution.state === 'started' || execution.state === 'reserved') && execution.slot.held) {
