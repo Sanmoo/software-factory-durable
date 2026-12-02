@@ -258,7 +258,10 @@ export const handoffSummarySchema = z.strictObject({
   instructions: version,
   changed: z.array(guestPath('/workspace/checkout/')).max(20),
   changedTruncated: z.boolean(),
-  commits: z.array(z.strictObject({ sha: z.string().regex(hex40), subject: z.string().max(200), author: z.string().max(200) })).max(20).optional(),
+  commits: z
+    .array(z.strictObject({ sha: z.string().regex(hex40), subject: z.string().max(200), author: z.string().max(200) }))
+    .max(20)
+    .optional(),
   commitsTruncated: z.boolean().optional(),
   commitCount: count.optional(),
   ownChanged: z.array(guestPath('/workspace/checkout/')).max(20).optional(),
