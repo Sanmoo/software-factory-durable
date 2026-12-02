@@ -36,11 +36,14 @@ async function harness(
   const markerReads: string[] = [];
   const asked: { environment: string; boot: string }[] = [];
   const time = manualClock();
+  // The persisted recovery wait runs on the calendar: jumped, never slept.
+  let calendar = 0;
   const control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
     runtimeInventory: 'empty',
     execution: {
       ...execution.ports,
+      calendar: { now: () => Date.now() + calendar },
       sandbox: {
         ...execution.ports.sandbox,
         capabilities: { ...execution.ports.sandbox.capabilities!, environmentWatch: true, ...(channel ? { channelRecovery: true } : {}) },
@@ -82,7 +85,10 @@ async function harness(
       label,
       async () => {
         if (predicate(await work())) return true;
-        if (time.isSleeping()) time.advance();
+        if (time.isSleeping()) {
+          calendar += 60000;
+          time.advance();
+        }
         return false;
       },
       5,
