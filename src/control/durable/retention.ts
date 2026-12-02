@@ -121,6 +121,12 @@ export async function recordSessionPreservation(session: Session, work_id: strin
   });
 }
 
+/** The boot holding the session an Execution never returned: the one a recorded loss took, else, after a failure, its own. */
+function unreturnedSessionBoot(work: WorkRecord, execution: WorkRecord['previousExecutions'][number]): string | null {
+  const loss = (work.losses ?? []).findLast(item => item.executionId === execution.executionId);
+  return loss?.boot ?? (unreturnedFailure(execution) ? execution.dispatch.boot : null);
+}
+
 /** The Builder session an Execution left, if any; `failed` when the copy a lost Execution left in its boot could not be read. */
 async function builderSessionOf(
   details: DetailPorts,
@@ -128,10 +134,8 @@ async function builderSessionOf(
   execution: WorkRecord['previousExecutions'][number],
 ): Promise<{ ref: string; sha256: string; bytes: number } | null | 'failed'> {
   const recorded: { ref: string; sha256: string; bytes: number } | null = execution.end?.session ?? null;
-  // Acceptance finding A7: a lost Execution returned no session; the one its invocation left in the lost boot is its Builder session copy.
-  const loss = recorded ? undefined : (work.losses ?? []).findLast(item => item.executionId === execution.executionId);
-  // So is the session of a Builder that failed without returning it, in its own boot.
-  const boot = loss?.boot ?? (unreturnedFailure(execution) ? execution.dispatch.boot : null);
+  // An Execution lost or failed without returning its session: the one its invocation left in that boot is its Builder session copy.
+  const boot = recorded ? null : unreturnedSessionBoot(work, execution);
   if (!boot || !details.lostSession) return recorded;
   try {
     return await details.lostSession({
