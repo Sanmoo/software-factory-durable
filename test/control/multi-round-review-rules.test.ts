@@ -13,9 +13,9 @@ import type { GateEvidence, HandoffDeclarations } from '../../src/contracts/inde
 import type { ExecutionView, ReviewRoundView } from '../../src/control/types.js';
 import { exempt, gate, identity, opinion, questions, reviewer, round, sources, summary, verify, type RoundInput } from './review-rounds-fixture.js';
 
-// Rules level (R): pure functions over canonical types. Ticket 13: when a new round is needed, and Control's end-of-Execution verification.
+// Rules level (R): pure functions over canonical types: when a new round is needed, and Control's end-of-Execution verification.
 
-test('AC4/AC5: a changed content or context needs a new round; unchanged content and a commit holding exactly the reviewed content do not', () => {
+test('a changed content or context needs a new round; unchanged content and a commit holding exactly the reviewed content do not', () => {
   const reviewed = [round(1)];
   assert.deepEqual(
     classifyCapture({ summary: summary(2, { sha256: '8'.repeat(64) }), identity: identity(), rounds: reviewed }),
@@ -70,7 +70,7 @@ test('AC4/AC5: a changed content or context needs a new round; unchanged content
   );
 });
 
-test("AC4: a new round continues the same role's previous session when known; the Builder is told to hand off again with treatments and gates", () => {
+test("a new round continues the same role's previous session when known; the Builder is told to hand off again with treatments and gates", () => {
   const [standards, spec] = planReviews({
     executionId: 'e',
     round: 2,
@@ -94,7 +94,7 @@ test("AC4: a new round continues the same role's previous session when known; th
   assert.doesNotMatch(prompt, /Do not call handoff again/);
 });
 
-test('AC6: a fixed finding reviewed again, a non-adopted one justified, gates passed on the final content and an identical commit verify', () => {
+test('a fixed finding reviewed again, a non-adopted one justified, gates passed on the final content and an identical commit verify', () => {
   const rounds = [
     round(1, { findings: { spec: ['S1'], standards: ['H1'] } }),
     round(2, {
@@ -131,7 +131,7 @@ test('AC6: a fixed finding reviewed again, a non-adopted one justified, gates pa
   assert.deepEqual(result.gates, [{ id: 'docs', outcome: 'passed', current: true, boundToFinalContent: true, requiredCheck: null }]);
 });
 
-test('AC1/AC6: untreated findings, a fix never reviewed, unknown findings and uncorrelated authorizations are explicit reasons', () => {
+test('untreated findings, a fix never reviewed, unknown findings and uncorrelated authorizations are explicit reasons', () => {
   const declared = (treatments: HandoffDeclarations['treatments']) => ({ treatments, gates: [gate('docs', 'passed')] });
   const fix = (findingId: string, extra: object = {}) => ({
     round: 1,
@@ -163,7 +163,7 @@ test('AC1/AC6: untreated findings, a fix never reviewed, unknown findings and un
   ]);
 });
 
-test("AC1 review fix 4: a requirement-basis non-adoption needs the operator's answered Question; a heuristic one may stand on its justification alone", () => {
+test("a requirement-basis non-adoption needs the operator's answered Question; a heuristic one may stand on its justification alone", () => {
   const declared = (treatments: HandoffDeclarations['treatments']) => ({ treatments, gates: [gate('docs', 'passed')] });
   const finding = (id: string) => ({
     round: 1,
@@ -207,7 +207,7 @@ test("AC1 review fix 4: a requirement-basis non-adoption needs the operator's an
   assert.deepEqual([result.status, result.reasons], ['verified', []]);
 });
 
-test("AC1 review fix 3: a preserved-source authorization only counts when the file exists and is listed in that version's sources.json", () => {
+test("a preserved-source authorization only counts when the file exists and is listed in that version's sources.json", () => {
   const unlisted = { kind: 'preserved-source' as const, reference: '/artifacts/spec/v1/not-listed.md#body' };
   const result = verify([
     round(1, { findings: { standards: ['H1'] } }),
@@ -224,7 +224,7 @@ test("AC1 review fix 3: a preserved-source authorization only counts when the fi
   assert.deepEqual(result.reasons, ['AUTHORIZATION_NOT_CORRELATED:1/standards/H1']);
 });
 
-test('AC1 review fix 5: a fix is only reviewed by a different-content round AFTER its treatment was declared', () => {
+test('a fix is only reviewed by a different-content round AFTER its treatment was declared', () => {
   const fix = { round: 1, role: 'spec' as const, findingId: 'S1', outcome: 'fixed' as const, justification: 'Added it.', evidence: null, authorization: null };
   // r2 reviewed changed content but BEFORE the treatment was declared (r3): the fix is not reviewed.
   let result = verify([
@@ -244,7 +244,7 @@ test('AC1 review fix 5: a fix is only reviewed by a different-content round AFTE
   assert.equal(result.reasons.includes('FIX_NOT_REVIEWED:1/spec/S1'), false, result.reasons.join(','));
 });
 
-test('AC1 review fix 5: a fix declared and reviewed by the SAME capture is reviewed after the declaration; a later restatement does not move it', () => {
+test('a fix declared and reviewed by the SAME capture is reviewed after the declaration; a later restatement does not move it', () => {
   const fix = { round: 1, role: 'spec' as const, findingId: 'S1', outcome: 'fixed' as const, justification: 'Added it.', evidence: null, authorization: null };
   // The declaring capture starts the round that reviews the changed content, so equality (>=) is still after the declaration.
   let result = verify([
@@ -263,7 +263,7 @@ test('AC1 review fix 5: a fix declared and reviewed by the SAME capture is revie
   assert.deepEqual([result.status, result.reasons], ['verified', []], 'the first declaration fixes when the treatment happened');
 });
 
-test('AC2/AC3/AC6: failed, lost, unverified, stale, not run and unauthorized gates are distinct and never success; a waiver never satisfies a required check', () => {
+test('failed, lost, unverified, stale, not run and unauthorized gates are distinct and never success; a waiver never satisfies a required check', () => {
   const waived = (id: string, extra: Partial<GateEvidence>) => gate(id, 'waived', { reason: 'operator decided', ...extra });
   const result = verify([
     round(1, {
@@ -299,7 +299,7 @@ test('AC2/AC3/AC6: failed, lost, unverified, stale, not run and unauthorized gat
   );
 });
 
-test('AC4/AC6/AC7: content changed after the reviewed round, gates bound to other content, a missing closing capture, a failed reviewer or no gates never verify', () => {
+test('content changed after the reviewed round, gates bound to other content, a missing closing capture, a failed reviewer or no gates never verify', () => {
   const gates = { gates: [gate('docs', 'passed')] };
   assert.deepEqual(verify([round(1, { declarations: gates }), round(2, { kind: 'exemption', content: '8', closing: true })]).reasons, [
     'REVIEW_NOT_CURRENT',
@@ -320,7 +320,7 @@ test('AC4/AC6/AC7: content changed after the reviewed round, gates bound to othe
   assert.deepEqual(verify([foreign]).reasons, ['STANDARDS_OPINION_NOT_CORRELATED']);
 });
 
-test('ticket 11 + 13 composition: initial, continuation and recovery prompts all keep `review-rounds=multi` only when rounds are composed', async () => {
+test('initial, continuation and recovery prompts all keep `review-rounds=multi` only when rounds are composed', async () => {
   const { continuationPrompt, initialPrompt } = await import('../../src/control/rules/continuation.js');
   const { recoveryPrompt } = await import('../../src/control/rules/questions.js');
   const base = {
@@ -368,7 +368,7 @@ test('ticket 11 + 13 composition: initial, continuation and recovery prompts all
   assert.doesNotMatch(recovered(false), /review-rounds=multi/);
 });
 
-test('real run R-CAND v2: an Execution inherits the delivered review rounds of the predecessors it continues after a Question', () => {
+test('an Execution inherits the delivered review rounds of the predecessors it continues after a Question', () => {
   type Earlier = Pick<ExecutionView, 'executionId' | 'request' | 'end' | 'review'>;
   const delivered = (number: number, findings: RoundInput['findings'] = {}) => ({
     ...round(number, { findings }),
@@ -405,7 +405,7 @@ test('real run R-CAND v2: an Execution inherits the delivered review rounds of t
   assert.deepEqual(inheritedRounds(execution('g', 'g', null, []), [a]), [], 'a self reference ends the chain');
 });
 
-test('real run R-CAND v2: a declared treatment of an inherited finding is known and validated; an untreated inherited finding is not owed', () => {
+test('a declared treatment of an inherited finding is known and validated; an untreated inherited finding is not owed', () => {
   const inherited = [round(4, { findings: { spec: ['S1'] } })];
   const declarations = (treatments: HandoffDeclarations['treatments']) => ({ gates: [gate('docs', 'passed')], treatments });
   const authorized = {

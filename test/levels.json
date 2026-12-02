@@ -52,7 +52,7 @@
     "test/control/triage-publication-rules.test.ts",
     "test/control/triage-verdict-rules.test.ts",
     "test/control/environment-rules.test.ts",
-    "test/control/review13-rules.test.ts",
+    "test/control/multi-round-review-rules.test.ts",
     "test/control/jira-ticket-content-prompts.test.ts",
     "test/dashboard/history-logs.test.ts",
     "test/entrypoints/cli-arguments.test.ts",
