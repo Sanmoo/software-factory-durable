@@ -5,7 +5,7 @@ import { createToolLedger, declarationsSchema } from '../../src/workers/index.js
 import { exempt, round, verify } from './review-rounds-fixture.js';
 
 // The Host chain into Control's verification: the gate evidence the Workers tool ledger resolves is what verifyExecution judges.
-test('AC2/AC3 review fix 1 (Host chain): a real gate on C0 followed by a declared mutating gate, or a background mutator started before the gate, never verifies', () => {
+test('a real gate on C0 followed by a declared mutating gate, or a background mutator started before the gate, never verifies', () => {
   const c0 = '0'.repeat(64),
     c1 = '1'.repeat(64);
   const output = { workId: 'w', id: '11111111-2222-4333-8444-555555555555' };
@@ -55,7 +55,7 @@ test('AC2/AC3 review fix 1 (Host chain): a real gate on C0 followed by a declare
   assert.deepEqual([slipped.status, slipped.reasons], ['not-verified', ['GATE_NOT_CURRENT:test']], 'a later background write invalidates the earlier gate');
 });
 
-test('AC2 review fix 2 (Host chain): the ledger records the ACTUAL Bash cwd; a matching declaration is current and verifies, a mismatch is GATE_CWD_MISMATCH and never verifies', () => {
+test('the ledger records the ACTUAL Bash cwd; a matching declaration is current and verifies, a mismatch is GATE_CWD_MISMATCH and never verifies', () => {
   const c0 = '0'.repeat(64);
   const output = { workId: 'w', id: '11111111-2222-4333-8444-555555555555' };
   const declaration = (id: string, command: string, cwd: string) => ({
