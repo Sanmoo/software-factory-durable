@@ -421,7 +421,7 @@ export function evaluateChecks(input: { at: string; expect: ChecksExpectation; o
     const subject = `${rule.type}@${item.source}`;
     if (item.interpretation === 'required-checks' && rule.statusChecks) accumulate(item.source, rule.statusChecks.strict, rule.statusChecks.checks);
     else if (item.merge === 'blocking') reason('merge', item.reason, subject);
-    // An unsupported rule (unexpected shape that may carry requirements, or an unknown kind) is unknown as RULE_NOT_INTERPRETABLE: never a waiver.
+    // An unsupported rule (unexpected shape that may carry requirements, or an unknown kind) already carries RULE_NOT_INTERPRETABLE from interpretBaseRules' view('unsupported', ...) sites: unknown, never a waiver.
     else if (item.merge === 'unknown') reason('indeterminate', item.reason, subject);
   });
   const unsupported = modalities.some(item => item.interpretation === 'unsupported');

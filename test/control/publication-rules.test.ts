@@ -636,7 +636,7 @@ test('real-run recovery: own branch created in the attempt window at EXACTLY the
   );
 });
 
-test('ticket 18: after a publication attempt, the reasons that show a guest effect outside the publish-only scope', () => {
+test('after a publication attempt, the reasons that show a guest effect outside the publish-only scope', () => {
   assert.deepEqual(
     guestEffectOutOfScope([
       'UNEXPECTED_REF_CHANGE:refs/heads/main',
