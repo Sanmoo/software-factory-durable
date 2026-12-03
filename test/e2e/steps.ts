@@ -59,11 +59,10 @@ const repairReasons = {
  */
 async function shown(world: FactoryWorld, term: string, holds: (work: ListedWork) => boolean, name?: string) {
   let last: unknown;
-  const number = name === undefined ? undefined : world.ticketNumber(name);
   return world.until(
     () => `a CLI não mostra o Trabalho${name === undefined ? '' : ` do Ticket "${name}"`} ${term}: ${JSON.stringify(last)}`,
     async () => {
-      const works = (await world.works()).filter(work => number === undefined || work.ticket.number === number);
+      const works = await worksOf(world, name);
       const work = works.length === 1 ? works[0] : undefined;
       last = work
         ? {
@@ -82,17 +81,25 @@ async function shown(world: FactoryWorld, term: string, holds: (work: ListedWork
   );
 }
 
+/** The Works the CLI shows for the Ticket `name`; without a name, every Work. */
+async function worksOf(world: FactoryWorld, name?: string) {
+  const works = await world.works();
+  if (name === undefined) return works;
+  const number = world.ticketNumber(name);
+  return works.filter(work => work.ticket.number === number);
+}
+
 /** The Work of the Ticket `name`, for a step of an agent of that Work; without a name, the agent of whichever Work calls it. */
 async function workOf(world: FactoryWorld, name?: string) {
   if (name === undefined) return undefined;
-  const number = world.ticketNumber(name);
-  const work = (await world.works()).find(item => item.ticket.number === number);
+  const [work] = await worksOf(world, name);
   if (!work) throw new Error(`a CLI não mostra Trabalho do Ticket "${name}"`);
   return work.work_id;
 }
 
 type Step = (world: FactoryWorld, name?: string) => Promise<unknown>;
-const ticket: Step = (world, name) => world.ticket(name);
+// The scenario's only Ticket, #3, is in the world the factory starts with.
+const ticket: Step = (world, name) => (name === undefined ? world.factory() : world.namedTicket(name));
 const developerMarksReady: Step = (world, name) => world.developerMarksReady(name);
 const showsExecuting: Step = (world, name) => shown(world, 'em execução', terms['em execução'], name);
 const builderProposes: Step = async (world, name) => (await world.factory()).agents.builderProposes(world.until.bind(world), await workOf(world, name));
@@ -152,7 +159,7 @@ Given('um Ticket {string} no GitHub', function (this: FactoryWorld, name: string
   return ticket(this, name);
 });
 Given('um Ticket {string} no GitHub, com o Ticket {string} como Dependência', function (this: FactoryWorld, name: string, dependency: string) {
-  return this.ticket(name, dependency);
+  return this.namedTicket(name, dependency);
 });
 Given('uma fábrica com um único Slot', function (this: FactoryWorld) {
   this.singleSlot();
@@ -183,10 +190,10 @@ When('o desenvolvedor marca o card como pronto para agente', function (this: Fac
   return developerMarksReady(this);
 });
 When('o desenvolvedor fecha o Ticket', function (this: FactoryWorld) {
-  return this.developerCloses(undefined, 'not_planned');
+  return this.developerCloses('not_planned');
 });
 When('o desenvolvedor fecha o Ticket {string} como concluído', function (this: FactoryWorld, name: string) {
-  return this.developerCloses(name, 'completed');
+  return this.developerCloses('completed', name);
 });
 When('o desenvolvedor reabre o Ticket', function (this: FactoryWorld) {
   return this.developerReopens();
@@ -302,8 +309,15 @@ Then('a CLI mostra o Trabalho do Ticket {string} como Pronto para revisão human
 Then('a CLI mostra o Trabalho do Ticket {string} esperando a Dependência', function (this: FactoryWorld, name: string) {
   return shown(this, 'esperando a Dependência', terms['esperando a Dependência'], name);
 });
-Then('a CLI mostra o Trabalho do Ticket {string} esperando um Slot', function (this: FactoryWorld, name: string) {
-  return shown(this, 'esperando um Slot', terms['esperando um Slot'], name);
+Then('a CLI mostra o Trabalho do Ticket {string} esperando um Slot', async function (this: FactoryWorld, name: string) {
+  await shown(this, 'esperando um Slot', terms['esperando um Slot'], name);
+  // Waiting holds for a full cycle: a Work that takes a free Slot a cycle after its Dependencies are evaluated is not waiting for one.
+  await this.fullCycle();
+  const works = await worksOf(this, name);
+  assert.ok(
+    works.length === 1 && terms['esperando um Slot'](works[0]!),
+    `a CLI não continua mostrando o Trabalho do Ticket "${name}" esperando um Slot: ${JSON.stringify(works.map(work => work.phase))}`,
+  );
 });
 Then('a CLI continua sem mostrar Trabalho', async function (this: FactoryWorld) {
   await this.fullCycle();
