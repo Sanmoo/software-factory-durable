@@ -204,7 +204,7 @@ test(
     );
     // Another worker (another boot) continues the SAME session.
     const second = await worker('bootB', 'bbbb');
-    const copied = await copyPreservedSession(root, second.sessions, ref);
+    const copied = await copyPreservedSession(root, second.sessions, ref, ref.format);
     const continued = await runSession(
       t,
       second,

@@ -1,6 +1,5 @@
-import { basename, dirname, join } from 'node:path';
-import { createHash, randomUUID } from 'node:crypto';
-import { lstat, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { openFactoryOAuth } from './factory-oauth.js';
 import { openMcpTools } from './mcp-client.js';
@@ -25,7 +24,7 @@ import { reviewerRead } from './read.js';
 import { builderWrite } from './write.js';
 import { builderBash, copyReceipt } from './bash.js';
 import { builderEdit } from './edit.js';
-import { startWorker, type ReviewerProfile, type Invocation } from './worker-start.js';
+import { bootSwapRefusal, startWorker, verifyContinuedCopy, type ReviewerProfile, type Invocation } from './worker-start.js';
 import { recordedAskUser, type AskedQuestion, type QuestionChannel } from './ask-user.js';
 import {
   builderHandoff,
@@ -72,17 +71,7 @@ type Options = {
 
 /** Opens the owner's copy of a preserved Builder session only if it is the expected file (name, private regular file, hash and header id). */
 async function reopenSession(sessionsDirectory: string, expected: { file: string; sha256: string; sessionId: string }) {
-  if (dirname(expected.file) !== sessionsDirectory || !/^[A-Za-z0-9._-]{1,200}\.jsonl$/.test(basename(expected.file)))
-    throw new Error('WORKER_SESSION_INVALID');
-  const info = await lstat(expected.file);
-  if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.uid !== process.getuid?.() || info.mode & 0o022)
-    throw new Error('WORKER_SESSION_INVALID');
-  if (
-    createHash('sha256')
-      .update(await readFile(expected.file))
-      .digest('hex') !== expected.sha256
-  )
-    throw new Error('WORKER_SESSION_INVALID');
+  await verifyContinuedCopy(sessionsDirectory, expected);
   const manager = SessionManager.open(expected.file, sessionsDirectory, '/workspace');
   if (manager.getSessionId() !== expected.sessionId || manager.getSessionFile() !== expected.file || manager.getHeader()?.version !== 3)
     throw new Error('WORKER_SESSION_INVALID');
@@ -446,10 +435,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
                 // v2 ticket 09: a call that had not started when the swap became due is not started (it had no effect; the session repeats it later).
                 if (yielded || swapDue()) {
                   if (inFlight === 0) yieldForSwap();
-                  throw new Error(
-                    'NOT EXECUTED: the Factory is replacing this environment (planned boot swap). ' +
-                      'This call had no effect; decide again after the Factory notice.',
-                  );
+                  throw new Error(bootSwapRefusal);
                 }
                 ledger?.begin(tool.name, args[0]);
                 inFlight += 1;

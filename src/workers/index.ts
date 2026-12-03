@@ -4,7 +4,7 @@ import { z } from 'zod';
 import {
   interruptionCauseSchema,
   mcpCallsSchema,
-  readSessionFile,
+  readPreservedSession,
   sessionRefSchema,
   workerLaunchSchema,
   workerOwnerEndpoint,
@@ -24,7 +24,7 @@ import { observeQuestionRecord, type QuestionObservation } from './question-obse
 export type { QuestionObservation } from './question-observation.js';
 import { observeInvocationSessionUsage, observeSessionCopyUsage, observeSessionUsage, type SessionUsage, type SessionUsageCache } from './session-usage.js';
 export { sessionUsage, type SessionUsage, type SessionUsageEntry } from './session-usage.js';
-import { harnessOf, harnesses, type Harness, type InterruptionCause, type ReviewOpinion } from '../contracts/index.js';
+import { harnessOf, runtimeProfileOf, harnesses, type Harness, type InterruptionCause, type ReviewOpinion } from '../contracts/index.js';
 import type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
 export type { ReviewerProfile, Invocation } from './worker-start.js';
 export type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
@@ -350,7 +350,7 @@ export function createWorkers(configuration?: Configuration) {
       if (!input.next.skillPack || !(await skillPackContinues(input.next.skillPack))) {
         return { session: { state: 'incompatible', code: 'SESSION_CONTINUATION_UNSUPPORTED', differences: ['continuation'] }, limitations };
       }
-      const read = await readSessionFile(configuration.root, recorded.data.ref);
+      const read = await readPreservedSession(configuration.root, recorded.data.ref, recorded.data.format);
       if (read.state === 'lost') return { session: { state: 'lost', code: read.code, differences: [] }, limitations };
       if (read.state !== 'read')
         return { session: { state: read.state === 'unsafe' ? 'unavailable' : 'altered', code: read.code, differences: [] }, limitations };
@@ -360,7 +360,7 @@ export function createWorkers(configuration?: Configuration) {
       const profile = configuration.profiles?.builder ?? configuration.profile;
       const differences = compareSessionProfile(recorded.data.profile, {
         harness: harnessOf(profile.harness),
-        sdkProfile: profile.id,
+        sdkProfile: runtimeProfileOf(profile),
         providerId: profile.providerId,
         modelId: profile.modelId,
         skillPack: input.next.skillPack ?? null,

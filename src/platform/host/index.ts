@@ -22,6 +22,7 @@ export {
   launchToolNames,
   observePreservedSession,
   readConfinedFile,
+  readPreservedSession,
   readSessionFile,
   recordWorkerLaunch,
   sessionNeverWritten,

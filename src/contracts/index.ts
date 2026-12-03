@@ -126,6 +126,17 @@ export const defaultWorkerThinkingLevel: WorkerThinkingLevel = 'max';
 export const harnesses = ['pi', 'claude-code'] as const;
 export type Harness = (typeof harnesses)[number];
 export const harnessOf = (harness: Harness | undefined): Harness => harness ?? 'pi';
+/** The format of the session each Harness preserves: the Pi's JSONL v3, read by its header; the Claude Code's own, opaque to the Factory. */
+export const sessionFormats = { pi: 'pi-session-jsonl-v3', 'claude-code': 'claude-code-native' } as const;
+export type SessionFormat = (typeof sessionFormats)[Harness];
+/**
+ * The runtime profile of a Claude Code session: the version of the binary the release's pinned Agent SDK brings (its `claudeCodeVersion`).
+ * A test keeps it equal to the installed package.
+ */
+export const claudeCodeProfileId = 'claude-code-2.1.335';
+/** The runtime profile a session of this profile runs on: the Pi's SDK profile, or the Claude Code binary of this release. */
+export const runtimeProfileOf = (profile: { harness?: Harness | undefined; id?: string | undefined }) =>
+  harnessOf(profile.harness) === 'claude-code' ? claudeCodeProfileId : String(profile.id);
 /** The model requests of a session launched without a Host budget policy (the bounded OAuth qualification). */
 export const qualificationRequestsV1 = 2;
 /** Ticket 48: per-repository Builder budget adjustment as configured (each field optional; absent = the release value). */

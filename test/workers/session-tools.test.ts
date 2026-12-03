@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { claudeCodeProfileId } from '../../src/contracts/index.js';
 import { builderToolNames, compareSessionProfile, editOffered } from '../../src/workers/session-ref.js';
 
 test('the native Edit is offered only to a Builder with an edit source bound, a zero bound included', () => {
@@ -32,4 +33,21 @@ test('a session continues only under the same Harness; a profile recorded before
   assert.deepEqual(compareSessionProfile({ ...pi, harness: 'pi' }, { ...pi, harness: 'claude-code' }), ['harness'], 'another Harness: substitute session');
   assert.deepEqual(compareSessionProfile(pi, { ...pi, harness: 'pi' }), [], 'an old record without the field is read as the Pi');
   assert.deepEqual(compareSessionProfile(pi, { ...pi, harness: 'claude-code' }), ['harness']);
+});
+
+test('a Claude Code session continues only with the same binary version, model, skill pack and tool set', () => {
+  const recorded = {
+    harness: 'claude-code' as const,
+    sdkProfile: claudeCodeProfileId,
+    providerId: 'anthropic',
+    modelId: 'claude-a',
+    skillPack: 'factory-skills-v15',
+    tools: ['ask_user', 'bash', 'write'],
+  };
+  assert.deepEqual(compareSessionProfile(recorded, { ...recorded, tools: ['write', 'bash', 'ask_user'] }), []);
+  assert.deepEqual(compareSessionProfile(recorded, { ...recorded, sdkProfile: 'claude-code-9.9.9' }), ['sdkProfile'], 'another binary');
+  assert.deepEqual(compareSessionProfile(recorded, { ...recorded, modelId: 'claude-b' }), ['modelId']);
+  assert.deepEqual(compareSessionProfile(recorded, { ...recorded, skillPack: 'factory-skills-v14' }), ['skillPack']);
+  assert.deepEqual(compareSessionProfile(recorded, { ...recorded, tools: ['ask_user', 'bash', 'handoff', 'write'] }), ['tools']);
+  assert.deepEqual(compareSessionProfile(recorded, { ...recorded, harness: 'pi', sdkProfile: 'sdk' }), ['harness', 'sdkProfile'], 'to the Pi');
 });

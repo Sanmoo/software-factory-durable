@@ -1,5 +1,5 @@
-import { lstat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, readFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import type { ToolContext } from '../sandbox/index.js';
 import type { createRecords } from '../records/index.js';
 import { sdkProfile } from './sdk-profile.js';
@@ -98,6 +98,25 @@ export type Invocation = {
   /** Worker side of `continuation`: the owner's private copy of that session in THIS worker's profile (identity and hash re-checked). */
   continuedSession?: { file: string; sha256: string; sessionId: string };
 };
+
+/** The result of a call that had not started when the boot swap became due. */
+export const bootSwapRefusal =
+  'NOT EXECUTED: the Factory is replacing this environment (planned boot swap). This call had no effect; decide again after the Factory notice.';
+
+/** The owner's copy of a preserved session is the expected file: in this worker's sessions directory, a private regular file, of that hash. */
+export async function verifyContinuedCopy(sessionsDirectory: string, expected: { file: string; sha256: string }) {
+  if (dirname(expected.file) !== sessionsDirectory || !/^[A-Za-z0-9._-]{1,200}\.jsonl$/.test(basename(expected.file)))
+    throw new Error('WORKER_SESSION_INVALID');
+  const info = await lstat(expected.file);
+  if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.uid !== process.getuid?.() || info.mode & 0o022)
+    throw new Error('WORKER_SESSION_INVALID');
+  if (
+    createHash('sha256')
+      .update(await readFile(expected.file))
+      .digest('hex') !== expected.sha256
+  )
+    throw new Error('WORKER_SESSION_INVALID');
+}
 
 const claudeCodeValid = (profile: ClaudeCodeProfile) =>
   profile.providerId === 'anthropic' && !!profile.modelId && !!profile.systemPrompt && !!profile.credentialFile;
