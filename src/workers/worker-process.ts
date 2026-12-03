@@ -152,8 +152,9 @@ async function executeHarnessSession(
   receipt: Awaited<ReturnType<typeof startWorker>>,
 ) {
   if (profile.harness !== 'claude-code') return (await import('./worker-session.js')).executeSession({ ...options, profile }, invocation, receipt);
-  const { records, sandbox, oauth } = options;
-  return (await import('./claude-code-session.js')).executeSession({ profile, records, sandbox, oauth }, invocation, receipt);
+  const { records, sandbox, oauth, questions, onHandoff } = options;
+  const session = { profile, records, sandbox, oauth, ...(questions && { questions }), ...(onHandoff && { onHandoff }) };
+  return (await import('./claude-code-session.js')).executeSession(session, invocation, receipt);
 }
 
 /** Private bounded bootstrap, received only over the fixed entrypoint's inherited

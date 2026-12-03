@@ -8,7 +8,18 @@ import { expandPromptTemplate } from '#factory-pi-prompt-templates';
 import { defaultWorkerThinkingLevel, effectDescriptionLimit, effectTextWithheld, type InterruptionCause } from '../contracts/index.js';
 import type { createRecords, OutputReference } from '../records/index.js';
 import type { ToolProjection } from '../sandbox/index.js';
+import { recordedAskUser, type AskedQuestion, type QuestionChannel } from './ask-user.js';
 import { builderBash } from './bash.js';
+import {
+  builderHandoff,
+  dueRound,
+  probeContent,
+  readGateSource,
+  reviewRound,
+  suspendable,
+  type BuilderDirective,
+  type HandoffEvent,
+} from './builder-handoff.js';
 import {
   claudeCodeCredentialVariables,
   claudeCodeEnvironment,
@@ -17,6 +28,7 @@ import {
   type ClaudeCodeCredential,
 } from './claude-code.js';
 import { builderEdit } from './edit.js';
+import { createToolLedger } from './gates.js';
 import { reviewerRead } from './read.js';
 import { builderToolNames } from './session-ref.js';
 import { loadSkillPack, skillPackForRole, skillPacks } from './skill-pack.js';
@@ -28,6 +40,9 @@ type Options = {
   sandbox: ToolProjection;
   records: Awaited<ReturnType<typeof createRecords>>;
   oauth: { acknowledgeSecrets(values: readonly string[]): Promise<void>; registerSecret(value: string): void; publicInputIsSafe(): boolean };
+  questions?: QuestionChannel;
+  /** Notifies the suspended handoff and waits for the Host directive (the review results). */
+  onHandoff?: (event: HandoffEvent) => Promise<BuilderDirective>;
 };
 
 /** The in-process MCP server that serves the Factory's tools; the Harness announces each one as `mcp__factory__<name>`. */
@@ -120,9 +135,10 @@ export function refusalOf(message: SDKMessage, expected: readonly string[], mode
 /** For a Builder this Harness serves: the credential of the role, read from its file and registered as a secret here and with the boot owner before any use. */
 async function registeredCredential(options: Options, invocation: Invocation) {
   if (invocation.context.role !== 'builder') throw new Error('WORKER_ROLE_UNSUPPORTED');
-  // shortcut: the review handoff, the Question, the budget and the MCP Profiles are not on this Harness yet (the configuration refuses
-  // it); each gets its own path here before the configuration accepts the Harness.
-  if (invocation.handoff !== undefined || invocation.mcp !== undefined) throw new Error('WORKER_HANDOFF_UNAVAILABLE');
+  if (invocation.handoff !== undefined && !options.onHandoff) throw new Error('WORKER_HANDOFF_UNAVAILABLE');
+  // shortcut: the budget and the MCP Profiles are not on this Harness yet (the configuration refuses it); each gets its own path here
+  // before the configuration accepts the Harness.
+  if (invocation.mcp !== undefined) throw new Error('WORKER_MCP_UNAVAILABLE');
   const credential = await readClaudeCodeCredential(options.profile.credentialFile);
   options.records.registerSecret(credential.value);
   options.oauth.registerSecret(credential.value);
@@ -161,19 +177,56 @@ function interruption(invocation: Invocation, records: Options['records']) {
   };
 }
 
-/** The Builder's tools for its Host policies, by logical name: the Pi's definitions, executed in the Sandbox. */
-function builderTools(invocation: Invocation, sandbox: ToolProjection, critical: (cause?: InterruptionCause) => void) {
-  const context = invocation.context;
+/**
+ * The Builder's tools for its Host policies, by logical name: the Pi's definitions, executed in the Sandbox, with the Pi's Host rules.
+ * Once a Question is asked every other call is refused, and once the Builder hands off every call is refused until the results arrive.
+ */
+function builderTools(options: Options, invocation: Invocation, signal: AbortSignal, critical: (cause?: InterruptionCause) => void) {
+  const { context, handoff } = invocation;
+  const { sandbox } = options;
+  // The Host's record of the Builder's own calls and Bash results: the only source of gate evidence.
+  const ledger = handoff?.rounds ? createToolLedger() : undefined;
+  let asked: AskedQuestion | undefined;
   const definitions: Record<string, () => ToolDefinition> = {
     write: () => builderWrite(context, sandbox, critical),
-    bash: () => builderBash(context, sandbox, critical, invocation.copyOutput === true, undefined, undefined, invocation.pushPolicy),
+    bash: () =>
+      builderBash(
+        context,
+        sandbox,
+        critical,
+        invocation.copyOutput === true,
+        ledger && ((callId, observation) => ledger.bash(callId, observation)),
+        ledger && (() => probeContent(context, sandbox, handoff!.baseCommit, signal)),
+        invocation.pushPolicy,
+      ),
     read: () => reviewerRead(context, sandbox, critical),
     edit: () => builderEdit(context, sandbox, critical, invocation.editSourceMaxBytes),
+    ...(options.questions && { ask_user: () => recordedAskUser(context, options.records, options.questions!, question => (asked = question), critical) }),
   };
-  // The Host derives the set as for the Pi; shortcut: ask_user and handoff are not offered yet, until the Question and the review run here.
+  const gate = handoff && builderHandoff(handoff.rounds, ledger, handoff.rounds && (path => readGateSource(context, sandbox, path, signal)));
+  // The binary runs a batch's calls in order and every call after an accepted handoff is refused, so the capture sees exactly the effects
+  // before it: here the handoff need not be alone in its batch.
+  gate?.batch(1);
   const names = builderToolNames({ ...invocation, handoff: false }).filter(name => name in definitions);
-  return names.map(name => definitions[name]!());
+  const tools = names.map(name => afterQuestion(definitions[name]!(), () => asked, ledger));
+  return { tools: gate ? [...tools.map(tool => suspendable(tool, gate)), gate.tool] : tools, gate, ledger, asked: () => asked };
 }
+
+/** Refuses a call once a Question is asked, and enters every other tool call in the Host ledger. */
+function afterQuestion(tool: ToolDefinition, asked: () => AskedQuestion | undefined, ledger: ReturnType<typeof createToolLedger> | undefined): ToolDefinition {
+  if (tool.name === 'ask_user') return tool;
+  return {
+    ...tool,
+    async execute(...args: Parameters<ToolDefinition['execute']>) {
+      if (asked()) throw new Error('ACTIVATION_ENDED_AFTER_QUESTION');
+      ledger?.begin(tool.name, args[0]);
+      return tool.execute(...args);
+    },
+  };
+}
+
+/** Ends the Builder's turn after the call that asked a Question or handed off: the binary makes no further request in it. */
+const turnEnd = (stop: () => boolean): HookCallbackMatcher => ({ hooks: [async () => (stop() ? { continue: false } : {})] });
 
 /** The environment of the subprocess, whole: nothing of the operator's is inherited, and exactly one credential, of the declared type. */
 function subprocessEnvironment(profile: ClaudeCodeProfile, credential: ClaudeCodeCredential, config: string) {
@@ -192,38 +245,107 @@ function subprocessEnvironment(profile: ClaudeCodeProfile, credential: ClaudeCod
 }
 
 /**
- * The session's input. The prompt is first appended without inference: the binary announces its inventory before any request to the
- * model, and the turn starts only once `verified` says that inventory is the session's set. The input stays open until `finished`.
+ * The session's input, open until closed. The prompt is first appended without inference: the binary announces its inventory before any
+ * request to the model. Each later message asks for a turn: the start of the Builder's, then the results of each review round.
  */
 function sessionInput(prompt: string) {
-  let verify!: (passed: boolean) => void;
-  const verified = new Promise<boolean>(resolve => (verify = resolve));
-  let finish!: () => void;
-  const finished = new Promise<void>(resolve => (finish = resolve));
+  const queue = [userMessage(prompt, false)];
+  let closed = false;
+  let wake: (() => void) | undefined;
   async function* input() {
-    yield userMessage(prompt, false);
-    if (!(await verified)) return;
-    yield userMessage([], true);
-    await finished;
+    for (;;) {
+      const next = queue.shift();
+      if (next) yield next;
+      else if (closed) return;
+      else await new Promise<void>(resolve => (wake = resolve));
+    }
   }
-  return { input: input(), verify, finish };
+  const notify = () => {
+    wake?.();
+    wake = undefined;
+  };
+  return {
+    input: input(),
+    turn(content: string | []) {
+      queue.push(userMessage(content, true));
+      notify();
+    },
+    close() {
+      closed = true;
+      notify();
+    },
+  };
 }
 
-/** Follows the session to the end of the Builder's turn, or to the first message that refuses it. */
-async function follow(session: AsyncIterable<SDKMessage>, verify: (passed: boolean) => void, announced: readonly string[], modelId: string) {
+/**
+ * Reads the session turn by turn, to each result (none once the session ended), refusing the first message the session must stop at.
+ * A new response from the model while the Builder is halted (suspended for review, or after its Question) calls `halt`.
+ */
+function sessionTurns(session: AsyncIterable<SDKMessage>, announced: readonly string[], modelId: string, halted: () => boolean, halt: () => void) {
+  const messages = session[Symbol.asyncIterator]();
   let sessionId: string | undefined;
-  let results = 0;
-  for await (const message of session) {
+  let response: string | undefined;
+  const observe = (message: SDKMessage) => {
     const refusal = refusalOf(message, announced, modelId);
-    if (refusal) return { refusal, sessionId };
-    if (message.type === 'system' && message.subtype === 'init') {
-      sessionId ??= message.session_id;
-      verify(true);
-    }
-    // The first result ends the inference-free append of the prompt; the second, the Builder's turn.
-    if (message.type === 'result' && ++results === 2) return { result: message, sessionId };
+    if (refusal) throw new Error(refusal);
+    if (message.type === 'system' && message.subtype === 'init') sessionId ??= message.session_id;
+    if (message.type !== 'assistant') return;
+    // The response that ran the halting call still streams its other calls; only a later one is a request made while halted.
+    if (halted() && message.message.id !== response) halt();
+    response = message.message.id;
+  };
+  return {
+    sessionId: () => sessionId,
+    async next() {
+      for (;;) {
+        const { value, done } = await messages.next();
+        if (done) return undefined;
+        observe(value);
+        if (value.type === 'result') return value;
+      }
+    },
+  };
+}
+
+/**
+ * The Builder's turns. Once the binary announced a verified inventory, the first turn; then, after each handoff (and once more after the
+ * final answer, for the closing capture), the Host's review round and its results as the next turn of the same session. The session makes
+ * no request between a handoff and its results.
+ */
+async function builderTurns(
+  turns: ReturnType<typeof sessionTurns>,
+  input: ReturnType<typeof sessionInput>,
+  builder: ReturnType<typeof builderTools>,
+  options: Options,
+  invocation: Invocation,
+  signal: AbortSignal,
+) {
+  await turns.next();
+  if (turns.sessionId() === undefined) throw new Error('WORKER_TOOLS_DRIFT');
+  input.turn([]);
+  let result = await turns.next();
+  const { gate } = builder;
+  // A round is due only after a turn that ended normally, without a Question.
+  const dueAfter = (ended: typeof result) => (gate && !builder.asked() && ended?.subtype === 'success' ? dueRound(gate) : undefined);
+  for (let due = dueAfter(result); gate && due; due = dueAfter(result)) {
+    const directive = await reviewRound({
+      gate,
+      ledger: builder.ledger,
+      closing: due.closing,
+      context: invocation.context,
+      sandbox: options.sandbox,
+      handoff: invocation.handoff!,
+      signal,
+      onHandoff: options.onHandoff!,
+    });
+    if (!directive) return { result, interrupted: true };
+    if (directive.end) break;
+    gate.listed(directive.round, directive.findings);
+    gate.resume();
+    input.turn(directive.prompt);
+    result = await turns.next();
   }
-  return { sessionId };
+  return { result, interrupted: false };
 }
 
 /**
@@ -238,8 +360,9 @@ export async function executeSession(options: Options, invocation: Invocation, r
   const directories = await privateDirectories(profile.directory);
   const ending = interruption(invocation, options.records);
   const { signal } = ending.abort;
-  const tools = builderTools(invocation, options.sandbox, cause => ending.critical(cause));
-  const announced = tools.map(definition => announcedToolName(definition.name));
+  const builder = builderTools(options, invocation, signal, cause => ending.critical(cause));
+  const announced = builder.tools.map(definition => announcedToolName(definition.name));
+  const halted = () => builder.gate?.suspended() === true || builder.asked() !== undefined;
   const input = sessionInput(prompt);
   const session = query({
     prompt: input.input,
@@ -249,7 +372,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
       cwd: directories.work,
       env: subprocessEnvironment(profile, credential, directories.config),
       tools: [],
-      mcpServers: { [server]: createSdkMcpServer({ name: server, version: '1.0.0', tools: tools.map(definition => mcpTool(definition, signal)) }) },
+      mcpServers: { [server]: createSdkMcpServer({ name: server, version: '1.0.0', tools: builder.tools.map(definition => mcpTool(definition, signal)) }) },
       strictMcpConfig: true,
       settingSources: [],
       systemPrompt,
@@ -257,27 +380,30 @@ export async function executeSession(options: Options, invocation: Invocation, r
       effort: profile.thinkingLevel ?? defaultWorkerThinkingLevel,
       permissionMode: 'dontAsk',
       allowedTools: announced,
-      hooks: { PreToolUse: [toolGuard(announced)] },
+      hooks: { PreToolUse: [toolGuard(announced)], PostToolUse: [turnEnd(halted)] },
     },
   });
-  let followed: Awaited<ReturnType<typeof follow>> = { sessionId: undefined };
+  const turns = sessionTurns(session, announced, profile.modelId, halted, () => ending.critical());
+  let ended: Awaited<ReturnType<typeof builderTurns>> | undefined;
   try {
-    followed = await follow(session, input.verify, announced, profile.modelId);
+    ended = await builderTurns(turns, input, builder, options, invocation, signal);
   } catch (error) {
-    if (!signal.aborted) throw error;
+    if (!signal.aborted && !builder.asked()) throw error;
   } finally {
     ending.release();
-    input.verify(false);
-    input.finish();
+    input.close();
     session.close();
   }
-  if (followed.refusal) throw new Error(followed.refusal);
-  const cause = ending.cause();
   return {
-    status: !signal.aborted && followed.result?.subtype === 'success' ? ('completed' as const) : ('interrupted' as const),
+    ...outcome(builder.asked(), !signal.aborted && ended?.interrupted === false && ended.result?.subtype === 'success', ending.cause()),
     receipt,
-    sessionFile: await nativeSessionFile(directories.config, followed.sessionId),
-    sessionTools: tools.map(definition => definition.name).sort(),
-    ...(cause ? { cause } : {}),
+    sessionFile: await nativeSessionFile(directories.config, turns.sessionId()),
+    sessionTools: builder.tools.map(definition => definition.name).sort(),
   };
+}
+
+/** How the activation ended: a Question wins, as on the Pi; otherwise completed, or interrupted with the cause a tool knew. */
+function outcome(question: AskedQuestion | undefined, completed: boolean, cause: InterruptionCause | undefined) {
+  if (question) return { status: 'question' as const, question };
+  return { status: completed ? ('completed' as const) : ('interrupted' as const), ...(cause ? { cause } : {}) };
 }
