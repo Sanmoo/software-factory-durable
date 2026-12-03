@@ -180,14 +180,13 @@ test('AC1: pending CI, unknown mergeability, optional/old results, loose lag (ba
       }),
     ),
   );
-  assert.deepEqual(
-    none(
-      triggers(
-        evaluation(() => {}, { mergeable: false }),
-        { humanDraft: { observedAt: 'x', headSha: head }, humanReady: null },
-      ),
-    ),
-    ['HUMAN_DRAFT'],
+  assert.equal(
+    triggers(
+      evaluation(() => {}, { mergeable: false, draft: true }),
+      { humanReady: null },
+    ).kind,
+    'triggers',
+    '#262: a PR a person put back to draft does not suspend repairs',
   );
   assert.deepEqual(
     none(triggers(evaluation(() => {}, { mergeable: false, headSha: '7'.repeat(40), recheckHead: '7'.repeat(40) }))),
@@ -457,10 +456,6 @@ test('review HIGH: an uncertain or ineligible read decides NOTHING — the uncha
   const uncertain = [
     triggers(null),
     triggers(evaluation(() => {}, { mergeable: false, recheckHead: newer })),
-    triggers(
-      evaluation(() => {}, { mergeable: false }),
-      { humanDraft: { observedAt: 'x', headSha: head }, humanReady: null },
-    ),
     triggers(evaluation(() => {}, { mergeable: false, headSha: '7'.repeat(40), recheckHead: '7'.repeat(40) })),
     triggers(evaluation(() => {}, { state: 'closed' })),
     repairTriggers({ checks: evaluation(() => {}, { mergeable: false }), publication: { ...publication, state: 'awaiting-discovery' } }),

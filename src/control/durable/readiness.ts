@@ -43,14 +43,20 @@ async function onWork<T>(session: Session, work_id: string, nodeId: string, chan
 const history = (work: WorkRecord, event: Extract<WorkRecord['history'][number], { origin: 'controller-readiness' }>['event'], at: string, detail: string) =>
   work.history.push({ at, event, origin: 'controller-readiness', detail: detail.slice(0, 512) });
 
+/** #262: a human draft recorded by an earlier release is no longer respected; it is dropped on the next evaluation. */
+function withoutHumanDraft(view: ReadinessView & { humanDraft?: unknown }): ReadinessView {
+  delete view.humanDraft;
+  return view;
+}
+
 function present(view: ReadinessView, blocked: string[]) {
   view.stages = { internal: view.internal, flag: view.flag.observed, humanReview: 'human-stage', delivery: 'not-delivered' };
   view.nextStep = readinessNextStep(view, blocked);
 }
 
 /**
- * Records one evaluation and the flag it observed: internal readiness (confirmed only by a recheck), flag changes no Factory effect explains
- * (human draft/ready), and the latest evaluation (an identical one is not rewritten). Never changes queue, Slots, impediments or publication.
+ * Records one evaluation and the flag it observed: internal readiness (confirmed only by a recheck), a ready no Factory effect explains
+ * (human ready), and the latest evaluation (an identical one is not rewritten). Never changes queue, Slots, impediments or publication.
  */
 export async function recordReadiness(
   session: Session,
@@ -63,13 +69,12 @@ export async function recordReadiness(
     const at = evaluation.at;
     const pull = work.publication!.pullRequest!;
     const view: ReadinessView = work.readiness
-      ? copy(work.readiness)
+      ? withoutHumanDraft(copy(work.readiness))
       : {
           internal: 'unknown',
           since: at,
           latest: evaluation,
           flag: { factory: pull.draft ? 'draft' : 'ready', origin: 'publication', at: pull.linkedAt, observed: 'unknown', observedAt: null },
-          humanDraft: null,
           humanReady: null,
           authorization: null,
           effect: null,
@@ -83,13 +88,7 @@ export async function recordReadiness(
         view.flag.observedAt = at;
       }
       if (!unsettled(view.effect)) {
-        const human = humanFlag(view, observed);
-        if (human.humanDraft && !view.humanDraft) {
-          view.humanDraft = { observedAt: at, headSha: evaluation.basis.headSha };
-          history(work, 'readiness-human-flag', at, 'draft-not-placed-by-factory');
-        }
-        if (observed === 'ready') view.humanDraft = null;
-        if (human.humanReady && !view.humanReady) {
+        if (humanFlag(view, observed).humanReady && !view.humanReady) {
           view.humanReady = { observedAt: at };
           history(work, 'readiness-human-flag', at, 'ready-not-placed-by-factory');
         }
@@ -234,7 +233,6 @@ export async function settleConversion(
     view.flag.observedAt = at;
     if (effect.state === 'confirmed') {
       view.flag = { ...view.flag, factory: desired ? 'draft' : 'ready', origin: 'readiness-effect', at };
-      view.humanDraft = null;
       view.humanReady = null;
       // A push between the recheck and the mutation: the flag is the Factory's, but on a head never evaluated. Internal readiness is withdrawn;
       // the next evaluation sees the head (confirmed loss) and may restore draft over this Factory-placed ready.
@@ -260,7 +258,7 @@ export async function settleConversion(
   });
 }
 
-/** "Aceitar comando" for `authorize-readiness`: one authorization for the pending purpose (human draft or a not-applied conversion), deduplicated. */
+/** "Aceitar comando" for `authorize-readiness`: one authorization to repeat a not-applied conversion, deduplicated. */
 export async function acceptReadinessAuthorization(
   session: Session,
   input: Extract<ControlInput, { operation: 'authorize-readiness' }>,
@@ -290,19 +288,12 @@ export async function acceptReadinessAuthorization(
     else if (work.result !== 'open' || index.tickets[ticketKey(work.ticket)]?.current !== work.work_id) receipt = refuse('WORK_NOT_CURRENT');
     else if (!view) receipt = refuse('READINESS_NOT_EVALUATED');
     else if (unsettled(view.effect)) receipt = refuse('CONVERSION_PENDING_DISCOVERY');
-    else if (!view.humanDraft && last?.state !== 'not-applied') receipt = refuse('NOTHING_TO_AUTHORIZE');
+    else if (last?.state !== 'not-applied') receipt = refuse('NOTHING_TO_AUTHORIZE');
     else {
       const at = new Date().toISOString();
-      const purpose = view.humanDraft ? ('human-draft' as const) : ('repeat-conversion' as const);
+      const purpose = 'repeat-conversion' as const;
       // Bound to the occurrence it answers; consumed once by the conversion that uses it.
-      const binding = view.humanDraft
-        ? {
-            kind: 'human-draft' as const,
-            pullRequest: work.publication?.pullRequest?.number ?? 0,
-            headSha: view.humanDraft.headSha,
-            observedAt: view.humanDraft.observedAt,
-          }
-        : { kind: 'not-applied' as const, effectId: last!.effectId };
+      const binding = { kind: 'not-applied' as const, effectId: last.effectId };
       view.authorization = { request_id: input.request_id, at, reason: input.reason, purpose, binding };
       work.history.push({ at, event: 'readiness-authorized', origin: 'local-cli', detail: `${purpose}:${input.request_id}` });
       receipt = {

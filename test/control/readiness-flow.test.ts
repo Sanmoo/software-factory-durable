@@ -4,11 +4,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openStore } from '../../src/control/durable/store.js';
-import { admitTicket, initialize, ownCycles, readWork, readWorks, recordDependencies } from '../../src/control/durable/admission.js';
+import { admitTicket, initialize, ownCycles, readWork, readWorks, recordDependencies, works } from '../../src/control/durable/admission.js';
 import type { Session } from '../../src/control/durable/store.js';
 import { heldSlots, initializeSlots } from '../../src/control/durable/execution.js';
 import { createChecksTracker, checksTarget } from '../../src/control/durable/checks.js';
 import { acceptReadinessAuthorization, createReadinessDesk } from '../../src/control/durable/readiness.js';
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { PullRequestObservation } from '../../src/code-repository/index.js';
 import { githubDoubles, remoteIssue, scope, ticket, type Remote } from './doubles.js';
 import { observedPull, seedReady } from './readiness-seed.js';
@@ -247,7 +248,7 @@ test('AC4/AC5: confirmed loss restores draft with its reason; the Factory draft 
       ['convert-to-draft', 'confirmed', 'READINESS_LOST:MERGE_CONFLICT'],
     ],
   );
-  assert.deepEqual([lost.internal, lost.flag.factory, lost.humanDraft], ['not-ready', 'draft', null], 'its own draft is not a human draft');
+  assert.deepEqual([lost.internal, lost.flag.factory], ['not-ready', 'draft']);
   (remote.pullRequests![7] as Extract<PullRequestObservation, { kind: 'observed' }>).pullRequest.mergeable = true;
   await h.until(async () => (await h.work()).readiness!.effects.length === 3);
   const restored = (await h.work()).readiness!;
@@ -329,20 +330,26 @@ test('ticket 39 AC2/AC3: a merge-blocking base rule never converts to ready; app
   assert.deepEqual([(await g.work()).readiness!.internal, (await g.work()).readiness!.humanReady !== null, g.calls('setDraft').length], ['not-ready', true, 0]);
 });
 
-test('AC5: an unexpected human draft is respected; ONE authorized restoration after a complete evaluation; the ready flag alone certifies nothing', async t => {
+test('AC5 (#262): a draft a person puts back is taken out of draft on the next cycle, with nothing to authorize; the ready flag alone certifies nothing', async t => {
   const remote: Partial<Remote> = { pullRequests: { 7: observedPull() } };
   const h = await world(t, remote);
   await h.cycle();
   remote.pullRequests![7] = observedPull({ draft: true });
-  await h.cycle();
-  await h.cycle();
-  const human = (await h.work()).readiness!;
+  await h.until(async () => h.calls('setDraft').length === 2);
+  const restored = (await h.work()).readiness!;
   assert.deepEqual(
-    [human.humanDraft !== null, human.flag.factory, human.internal, h.calls('setDraft').length],
-    [true, 'ready', 'ready', 1],
-    'respected, not reverted',
+    [h.calls('setDraft').length, restored.effects.map(item => [item.action, item.state, item.authorization]), restored.flag.factory, restored.internal],
+    [
+      2,
+      [
+        ['mark-ready', 'confirmed', null],
+        ['mark-ready', 'confirmed', null],
+      ],
+      'ready',
+      'ready',
+    ],
   );
-  assert.match(human.nextStep, /human converted the PR back to draft/);
+  assert.ok(!events(await h.work()).includes('readiness-human-flag'), 'a draft over the Factory ready is not a human flag');
   const receipt = await acceptReadinessAuthorization(h.session, {
     request_id: 'op-h',
     operation: 'authorize-readiness',
@@ -350,14 +357,7 @@ test('AC5: an unexpected human draft is respected; ONE authorized restoration af
     reason: 'Restore ready.',
     origin: 'local-cli',
   });
-  assert.deepEqual(receipt.kind === 'durable' ? [receipt.outcome, receipt.purpose] : receipt, ['accepted', 'human-draft']);
-  await h.cycle();
-  const restored = (await h.work()).readiness!;
-  assert.deepEqual(
-    [h.calls('setDraft').length, restored.effects.at(-1)!.authorization, restored.humanDraft, restored.flag.factory],
-    [2, 'op-h', null, 'ready'],
-  );
-  assert.ok(events(await h.work()).includes('readiness-human-flag'));
+  assert.deepEqual(receipt.kind === 'durable' ? [receipt.outcome, receipt.reason] : receipt, ['not-applied', 'NOTHING_TO_AUTHORIZE']);
   // A human ready over a Factory draft is visible, never certified and never reverted.
   const g = await world(t, { pullRequests: { 7: observedPull({ draft: false, mergeable: false }) } });
   await g.cycle();
@@ -448,8 +448,8 @@ test('review MED 2: an applied mutation contradicted by a lagging read stays pen
   await h.cycle();
   const settled = (await h.work()).readiness!;
   assert.deepEqual(
-    [settled.effects.map(item => item.state), settled.humanReady, settled.humanDraft, settled.flag.factory, h.calls('setDraft').length],
-    [['confirmed'], null, null, 'ready', 1],
+    [settled.effects.map(item => item.state), settled.humanReady, settled.flag.factory, h.calls('setDraft').length],
+    [['confirmed'], null, 'ready', 1],
   );
 });
 
@@ -521,4 +521,28 @@ test('review LOW: aborted after the intent and before sending: discovered as nev
     'one automatic re-evaluation, no operator needed',
   );
   assert.ok((await h.work()).history.some(item => item.event === 'readiness-not-applied' && /never-sent/.test(item.detail)));
+});
+
+test('#262: a Work recorded with a pending human draft opens and has the PR taken out of draft on the next cycle', async t => {
+  const remote: Partial<Remote> = { pullRequests: { 7: observedPull() } };
+  const h = await world(t, remote);
+  await h.cycle();
+  remote.pullRequests![7] = observedPull({ draft: true });
+  // As a release before #262 recorded it: the human draft and an operator authorization not yet consumed.
+  await h.session.commit(async tx => {
+    const readiness = (await tx.doc(works, h.id, null)).work!.readiness! as unknown as Record<string, unknown>;
+    readiness.humanDraft = { observedAt: new Date().toISOString(), headSha: null };
+    readiness.authorization = {
+      request_id: 'op-old',
+      at: new Date().toISOString(),
+      reason: 'Restore ready.',
+      purpose: 'human-draft',
+      binding: { kind: 'human-draft', pullRequest: 7, headSha: null, observedAt: new Date().toISOString() },
+    };
+  }, BACKGROUND_CONTEXT);
+  await h.until(async () => h.calls('setDraft').length === 2);
+  const restored = (await h.work()).readiness!;
+  assert.deepEqual([h.calls('setDraft').length, restored.flag.factory, restored.effects.at(-1)!.authorization], [2, 'ready', null]);
+  assert.equal('humanDraft' in restored, false, 'the legacy record is dropped');
+  assert.equal(restored.authorization?.request_id, 'op-old', 'kept, so forgetting the Work still erases its text');
 });

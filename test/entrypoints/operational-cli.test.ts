@@ -71,7 +71,7 @@ const identified: { args: string[]; conflicting: string[]; receipt: Record<strin
     receipt: { operation: 'update-scope', ...noWork, scopeUpdateId: null, appliesAt: null },
   },
   {
-    args: ['authorize-readiness', absent, '--reason', 'Restore ready after the human draft.'],
+    args: ['authorize-readiness', absent, '--reason', 'Repeat the conversion not applied.'],
     conflicting: ['authorize-readiness', absent, '--reason', 'Another readiness reason.'],
     receipt: { operation: 'authorize-readiness', ...noWork, purpose: null },
   },

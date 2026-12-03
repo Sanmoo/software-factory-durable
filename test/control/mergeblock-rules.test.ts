@@ -210,7 +210,7 @@ test('AC1: an unknown modality, a rule whose merge impact is not evaluated, or u
 test('AC2: a merge-blocking rule is a confirmed readiness impediment with rule and source; the next step says adjust the protection and never suggests a bypass', () => {
   const evaluation = readiness(checksOf(ruleset26435808));
   assert.deepEqual([evaluation.decision, reasonsOf(evaluation)], ['not-ready', [`merge:confirmed:MERGE_BLOCKED_UPDATE_RESTRICTED:update@${src}`]]);
-  const view = { internal: evaluation.decision, flag: { observed: 'draft' as const }, humanDraft: null, effect: null, latest: evaluation };
+  const view = { internal: evaluation.decision, flag: { observed: 'draft' as const }, effect: null, latest: evaluation };
   const step = readinessNextStep(view, []);
   assert.match(step, new RegExp(`update@${src} \\(UPDATE_RESTRICTED\\)`));
   assert.match(step, /Operator: adjust the base protection/);
@@ -224,7 +224,7 @@ test('AC2: a merge-blocking rule is a confirmed readiness impediment with rule a
   // Draft (Factory's publication): nothing is converted to ready.
   const action = readinessAction({
     evaluation,
-    view: { flag: { factory: 'draft', origin: 'publication', at, observed: 'draft', observedAt: at }, humanDraft: null, authorization: null, effects: [] },
+    view: { flag: { factory: 'draft', origin: 'publication', at, observed: 'draft', observedAt: at }, authorization: null, effects: [] },
     observed: 'draft',
   });
   assert.equal(action.action, 'none');
@@ -234,7 +234,6 @@ test('AC3: a merge block appearing after a Factory-placed ready is a confirmed l
   const evaluation = readiness(checksOf(ruleset26435808, { draft: false }));
   const flag = (factory: 'draft' | 'ready') => ({
     flag: { factory, origin: factory === 'ready' ? ('readiness-effect' as const) : ('publication' as const), at, observed: 'ready' as const, observedAt: at },
-    humanDraft: null,
     authorization: null,
     effects: [],
   });

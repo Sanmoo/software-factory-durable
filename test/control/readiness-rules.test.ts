@@ -76,9 +76,8 @@ const evaluate = (
     dependencyAttempt: input.dependencyAttempt === undefined ? 'p' : input.dependencyAttempt,
   });
 const codes = (evaluation: ReadinessEvaluation) => evaluation.reasons.map(item => `${item.certainty}:${item.code}${item.subject ? `:${item.subject}` : ''}`);
-const view = (overrides: Partial<ReadinessView> = {}): Pick<ReadinessView, 'flag' | 'humanDraft' | 'authorization' | 'effects'> => ({
+const view = (overrides: Partial<ReadinessView> = {}): Pick<ReadinessView, 'flag' | 'authorization' | 'effects'> => ({
   flag: { factory: 'draft', origin: 'publication', at, observed: 'draft', observedAt: at },
-  humanDraft: null,
   authorization: null,
   effects: [],
   ...overrides,
@@ -227,7 +226,7 @@ test("AC4/AC5: confirmed loss restores draft only over the Factory's own ready; 
     notes: ['READY_FLAG_NOT_PLACED_BY_FACTORY'],
     authorization: null,
   });
-  assert.deepEqual(humanFlag(view(), 'ready'), { humanDraft: false, humanReady: true });
+  assert.deepEqual(humanFlag(view(), 'ready'), { humanReady: true });
   assert.equal(readinessAction({ evaluation: evaluate(), view: view(), observed: 'draft' }).action, 'mark-ready', 'the draft the Factory published');
   assert.equal(
     readinessAction({
@@ -247,31 +246,17 @@ test("AC4/AC5: confirmed loss restores draft only over the Factory's own ready; 
   );
 });
 
-test('AC5: an unexpected human draft is respected until the operator authorizes ONE restoration', () => {
-  assert.deepEqual(humanFlag(view({ flag: { factory: 'ready', origin: 'readiness-effect', at, observed: 'ready', observedAt: at } }), 'draft'), {
-    humanDraft: true,
-    humanReady: false,
-  });
-  const human = view({ humanDraft: { observedAt: at, headSha: head } });
-  assert.deepEqual(readinessAction({ evaluation: evaluate(), view: human, observed: 'draft' }).blocked, ['HUMAN_DRAFT_AUTHORIZATION_REQUIRED']);
-  const authorized = view({
-    humanDraft: { observedAt: at, headSha: head },
-    authorization: {
-      request_id: 'op-1',
-      at,
-      reason: 'restore',
-      purpose: 'human-draft',
-      binding: { kind: 'human-draft', pullRequest: 7, headSha: head, observedAt: at },
-    },
-  });
-  assert.deepEqual(readinessAction({ evaluation: evaluate(), view: authorized, observed: 'draft' }), {
+test('#262: a draft a person put back over the Factory ready is taken out of draft without authorization', () => {
+  const placed = { factory: 'ready' as const, origin: 'readiness-effect' as const, at, observed: 'draft' as const, observedAt: at };
+  assert.deepEqual(humanFlag(view({ flag: placed }), 'draft'), { humanReady: false }, 'a draft over the Factory ready is no human flag');
+  assert.deepEqual(readinessAction({ evaluation: evaluate(), view: view({ flag: placed }), observed: 'draft' }), {
     action: 'mark-ready',
     blocked: [],
     notes: [],
-    authorization: 'op-1',
+    authorization: null,
   });
   const notReady = evaluate({ checks: checksOf({ mergeable: false }) });
-  assert.equal(readinessAction({ evaluation: notReady, view: authorized, observed: 'draft' }).action, 'none', 'an authorization never replaces the evaluation');
+  assert.equal(readinessAction({ evaluation: notReady, view: view({ flag: placed }), observed: 'draft' }).action, 'none', 'only with internal readiness');
 });
 
 test('AC3: a conversion that was not applied is never repeated implicitly for the same basis', () => {
@@ -334,22 +319,7 @@ test('AC2: identity/head/base/requirements changes invalidate a basis; the base 
   assert.equal(internalReadiness({ internal: 'ready', latest: evaluate() }, evaluate({ source: 'recorded' })), 'ready', 'kept for the same basis');
 });
 
-test('review MED 3: an authorization answers ONE occurrence (that human draft, that not-applied conversion); another occurrence needs a new one', () => {
-  const stale = view({
-    humanDraft: { observedAt: '2026-11-15T13:00:00.000Z', headSha: head },
-    authorization: {
-      request_id: 'op-1',
-      at,
-      reason: 'restore',
-      purpose: 'human-draft',
-      binding: { kind: 'human-draft', pullRequest: 7, headSha: head, observedAt: at },
-    },
-  });
-  assert.deepEqual(
-    readinessAction({ evaluation: evaluate(), view: stale, observed: 'draft' }).blocked,
-    ['HUMAN_DRAFT_AUTHORIZATION_REQUIRED'],
-    'a later human draft is another occurrence',
-  );
+test('review MED 3: an authorization answers ONE not-applied conversion; another occurrence needs a new one', () => {
   const ready = evaluate();
   const failed = (effectId: string) => ({
     effectId,
@@ -511,7 +481,7 @@ test('the next step names what blocks: a conversion in flight, a disputed owners
     blocked: string[] = [],
     effect: ReadinessView['effect'] = null,
     observed: ReadinessView['flag']['observed'] = 'ready',
-  ) => readinessNextStep({ internal, flag: { observed }, humanDraft: null, effect, latest }, blocked);
+  ) => readinessNextStep({ internal, flag: { observed }, effect, latest }, blocked);
   const effect = (state: NonNullable<ReadinessView['effect']>['state']): ReadinessView['effect'] => ({
     effectId: 'e1',
     action: 'mark-ready',
@@ -529,8 +499,10 @@ test('the next step names what blocks: a conversion in flight, a disputed owners
   for (const state of ['confirmed', 'not-applied'] as const) assert.match(step('ready', ready, [], effect(state)), /^Ready for human review/);
   for (const observed of ['draft', 'unknown'] as const)
     assert.match(step('ready', ready, [], null, observed), /^Internally ready, but the Factory has not yet observed the PR out of draft/);
-  assert.match(step('ready', ready, ['OWNERSHIP_DISPUTED', 'HUMAN_DRAFT_AUTHORIZATION_REQUIRED']), /^The pull request no longer matches the Factory's own/);
-  assert.match(step('ready', ready, ['HUMAN_DRAFT_AUTHORIZATION_REQUIRED']), /^A human converted the PR back to draft.*factory authorize-readiness/);
+  assert.match(
+    step('ready', ready, ['OWNERSHIP_DISPUTED', 'CONVERSION_NOT_APPLIED_AUTHORIZATION_REQUIRED']),
+    /^The pull request no longer matches the Factory's own/,
+  );
   assert.match(step('ready', ready, ['CONVERSION_NOT_APPLIED_AUTHORIZATION_REQUIRED']), /^The conversion was not applied.*factory authorize-readiness/);
   assert.match(step('unknown', ready), /^Readiness is not confirmed/);
   assert.equal(step('not-ready', notReady), 'Not ready: MERGE_CONFLICT, ACTIVITY_PENDING, CORRECTION_OPEN.');
