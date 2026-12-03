@@ -11,6 +11,8 @@ import {
   questionNeedsDiscovery,
   interruptedEnd,
   questionPublishAllowed,
+  answerAuthorLabel,
+  questionRecordFound,
   recoveredQuestionDecision,
   recoveryPrompt,
   validateQuestionRequest,
@@ -333,4 +335,273 @@ test('ticket 27 (rule level): the reconciled end keeps an administrative stop ev
   });
   assert.deepEqual(end({ heldCode: 'WORKER_CHANNEL_LOST' }), { outcome: 'failure', code: 'WORKER_CHANNEL_LOST', questionId: null });
   assert.deepEqual(end({}), { outcome: 'failure', code: 'CONTROLLER_CRASH', questionId: null });
+});
+
+test('a command is read from its normalized body: a lone carriage return is a line break, the identity is exact and the rest is trimmed', () => {
+  assert.deepEqual(parseFactoryCommand(`/factory answer ${qid} a\rb`), { kind: 'answer', questionId: qid, text: 'a\nb' });
+  assert.deepEqual(parseFactoryCommand(`/factory answer ${qid} \nfoo`), { kind: 'answer', questionId: qid, text: 'foo' });
+  assert.deepEqual(parseFactoryCommand(`/factory answer  ${qid} two spaces`), { kind: 'answer', questionId: qid, text: 'two spaces' });
+  assert.deepEqual(parseFactoryCommand(`/factory answer ${qid}\n\n`), { kind: 'invalid', code: 'ANSWER_TEXT_MISSING' });
+  assert.deepEqual(parseFactoryCommand(`/factory answer ${qid} see /factory repair now`), { kind: 'answer', questionId: qid, text: 'see /factory repair now' });
+  assert.deepEqual(parseFactoryCommand(`/factory answer x${qid} yes`), { kind: 'invalid', code: 'QUESTION_ID_INVALID' });
+  assert.deepEqual(parseFactoryCommand(`/factory answer ${qid}0 yes`), { kind: 'invalid', code: 'QUESTION_ID_INVALID' });
+  assert.deepEqual(parseFactoryCommand('/factory answer'), { kind: 'invalid', code: 'QUESTION_ID_INVALID' });
+  assert.deepEqual(parseFactoryCommand(`/factory answers ${qid} yes`), { kind: 'invalid', code: 'COMMAND_NOT_SUPPORTED' });
+  assert.deepEqual(parseFactoryCommand(`/factory resume /factory answer ${qid} yes`), { kind: 'invalid', code: 'COMMAND_NOT_SUPPORTED' });
+  assert.deepEqual(parseFactoryCommand(`/factory answer ${qid} ${'x'.repeat(2000)}`), { kind: 'answer', questionId: qid, text: 'x'.repeat(2000) });
+});
+
+test('a repair command carries its trimmed reason, bounded and without control characters', () => {
+  assert.deepEqual(parseFactoryCommand('/factory repair  fix the base '), { kind: 'repair', reason: 'fix the base' });
+  assert.deepEqual(parseFactoryCommand(`/factory repair ${'r'.repeat(2000)}`), { kind: 'repair', reason: 'r'.repeat(2000) });
+  assert.deepEqual(parseFactoryCommand(`/factory repair ${'r'.repeat(2001)}`), { kind: 'invalid', code: 'REPAIR_REASON_INVALID' });
+  assert.deepEqual(parseFactoryCommand('/factory repair bell\u0007'), { kind: 'invalid', code: 'REPAIR_REASON_INVALID' });
+  assert.deepEqual(parseFactoryCommand('/factory repair'), { kind: 'invalid', code: 'REPAIR_REASON_MISSING' });
+});
+
+test('a bot is named by its suffix only, and an operator without a pinned id matches by its login', () => {
+  assert.deepEqual(authorizeCommentAuthor({ id: 1, login: 'a[bot]b', type: 'User' }, ['a[bot]b']), { authorized: true });
+  assert.deepEqual(authorizeCommentAuthor({ id: 1, login: 'sanmoo', type: 'User' }, [{ login: 'SANMOO' }]), { authorized: true });
+  assert.deepEqual(authorizeCommentAuthor({ id: 1, login: 'sanmoo', type: 'User' }, [{ login: 'other' }]), { authorized: false, code: 'AUTHOR_NOT_OPERATOR' });
+});
+
+test('a comment at the very instant of the Question is eligible; the published comment itself is not', () => {
+  assert.deepEqual(commentEligibility({ commentId: 60, createdAt: 1000, updatedAt: 1000 }, { recordedAt: 1000, publishedCommentId: 50 }), { eligible: true });
+  assert.deepEqual(commentEligibility({ commentId: 50, createdAt: 2000, updatedAt: 2000 }, { recordedAt: 1000, publishedCommentId: 50 }), {
+    eligible: false,
+    code: 'COMMENT_PREDATES_QUESTION',
+  });
+  assert.deepEqual(commentEligibility({ commentId: 0, createdAt: 2000, updatedAt: 2000 }, { recordedAt: 1000, publishedCommentId: null }), { eligible: true });
+});
+
+test('an answer needs both the Question and its own Work', () => {
+  const work = { work_id: 'work-a', result: 'open', current: true };
+  assert.deepEqual(answerDecision({ question: question(), work: null, context: { kind: 'local-cli' } }), { kind: 'refuse', code: 'QUESTION_NOT_FOUND' });
+  assert.deepEqual(answerDecision({ question: null, work, context: { kind: 'local-cli' } }), { kind: 'refuse', code: 'QUESTION_NOT_FOUND' });
+  assert.deepEqual(answerDecision({ question: question(), work: { ...work, work_id: 'work-b' }, context: { kind: 'local-cli' } }), {
+    kind: 'refuse',
+    code: 'QUESTION_NOT_FOUND',
+  });
+});
+
+test('the author of an answer is named by its origin, mentioned only when asked', () => {
+  assert.equal(answerAuthorLabel({ kind: 'github', login: 'sanmoo' }), 'sanmoo');
+  assert.equal(answerAuthorLabel({ kind: 'github', login: 'sanmoo' }, true), '@sanmoo');
+  assert.equal(answerAuthorLabel({ kind: 'jira', accountId: '5b10' }), 'Jira account 5b10');
+  assert.equal(answerAuthorLabel({ kind: 'jira', accountId: '5b10' }, true), 'Jira account 5b10');
+  assert.equal(answerAuthorLabel({ kind: 'local-administrator' }), 'local administrator');
+});
+
+test('an ask_user request takes only strings, up to each bound', () => {
+  assert.deepEqual(validateQuestionRequest({ questionId: [qid], question: 'q', context: '' }), { valid: false, code: 'QUESTION_ID_INVALID' });
+  assert.deepEqual(validateQuestionRequest({ questionId: qid, question: ['q'], context: '' }), { valid: false, code: 'QUESTION_TEXT_INVALID' });
+  assert.deepEqual(validateQuestionRequest({ questionId: qid, question: 'q', context: ['c'] }), { valid: false, code: 'QUESTION_CONTEXT_INVALID' });
+  assert.deepEqual(validateQuestionRequest({ questionId: qid, question: 'q'.repeat(2000), context: 'c'.repeat(4000) }), { valid: true });
+});
+
+test('only a record code that starts as a Question record is a finding; a Work no longer open is skipped by its result', () => {
+  assert.equal(questionRecordFound('QUESTION_RECORD_INCOMPLETE'), true);
+  assert.equal(questionRecordFound('NOT_QUESTION_RECORD_INCOMPLETE'), false);
+  const base = { workId: 'w1', executionId: 'e1' };
+  const intact = { kind: 'question' as const, questionId: qid, sha256: 'a'.repeat(64), intact: true, refused: null };
+  assert.deepEqual(recoveredQuestionDecision({ ...base, observation: intact, existing: null, result: 'delivered' }), { kind: 'skip', code: 'WORK_NOT_OPEN' });
+  assert.deepEqual(recoveredQuestionDecision({ ...base, observation: intact, existing: { workId: 'w1', executionId: 'e2', sha256: 'a'.repeat(64) } }), {
+    kind: 'block',
+    code: 'QUESTION_ID_CONFLICT',
+  });
+});
+
+test('the published Question is exactly its fixed text, with the context section only when there is a context', () => {
+  const reply = [
+    'Reply in a new comment that starts exactly with:',
+    '',
+    '```',
+    `/factory answer ${qid} <your answer>`,
+    '```',
+    '',
+    'Only configured operators can answer. Prose, bots and other accounts are ignored. The first valid answer recorded by the Factory is final; ' +
+      'a correction needs a new question. Answering does not start an agent directly: the Work returns to its queue position.',
+  ];
+  const head = [
+    `**Software Factory question** \`${qid}\``,
+    '',
+    'Work `work-a` (Execution `exec-1`) is waiting for an answer from a configured operator. It no longer occupies a Slot.',
+    '',
+    'Question:',
+    '',
+    '```',
+    'Which?',
+    '```',
+    '',
+  ];
+  const body = (context: string) => questionCommentBody({ questionId: qid, workId: 'work-a', executionId: 'exec-1', question: 'Which?', context }).split('\n');
+  assert.deepEqual(body(''), [...head, ...reply]);
+  assert.deepEqual(body('Only one.'), [...head, 'Context:', '', '```', 'Only one.', '```', '', ...reply]);
+});
+
+const recovery = {
+  ticketUrl: 'https://github.com/acme/project/issues/3',
+  repository: 'acme/project',
+  base: 'main',
+  baseCommit: 'a'.repeat(40),
+  branch: 'factory/3-abc',
+  checkout: '/workspace/checkout',
+  workId: 'work-a',
+  executionId: 'exec-2',
+  previousExecutionId: 'exec-1',
+  skillDirectory: '/s',
+  question: null,
+  answer: null,
+};
+const promptOf = (input: Partial<Parameters<typeof recoveryPrompt>[0]>) => {
+  const result = recoveryPrompt({ ...recovery, ...input });
+  assert.equal(result.kind, 'prompt');
+  return result.kind === 'prompt' ? result.prompt.split('\n') : [];
+};
+const recoveryHead = (ended: string, reviews = '') => [
+  'Factory recovery instruction for Ticket https://github.com/acme/project/issues/3.',
+  `Execution context (from the Factory, authoritative): repository=acme/project base=main base-commit=${'a'.repeat(40)} branch=factory/3-abc checkout=/workspace/checkout ` +
+    `artifacts=/artifacts work=work-a execution=exec-2 previous-execution=exec-1${reviews}`,
+  `This is a NEW session on the same Work: the previous Execution ended${ended}.`,
+  'Read /s/skills/implement/SKILL.md with the read tool and follow its instructions for resuming this Work in a new session.',
+];
+const recoverable = [
+  '',
+  'Recoverable context (Factory records; verify in the workspace before acting):',
+  '- Request: the Ticket above; its preserved versions are under /artifacts/spec/ (latest complete version wins; incomplete ones are not ready).',
+  '- Instructions: preserved under /artifacts/instructions/ (more specific instructions prevail in their scope, under the Factory policy).',
+  `- Git: base-commit ${'a'.repeat(40)} on main; own branch factory/3-abc in /workspace/checkout.`,
+];
+const preservedArtifacts = '- Artifacts: /artifacts (spec/, instructions/, review/r<N>/ of earlier rounds); never overwrite an existing version or round.';
+const knownEffects = '- Known effects: no push or pull request was made by the Factory in this version; credentials of earlier Executions were withdrawn.';
+const preserved = '. Its workspace, branch, commits and /artifacts were preserved; its session is not continued';
+const noKnown = { previousExecutions: [], questions: [], versions: null, scopeUpdates: [] };
+
+test('the recovery instruction is exactly the recorded context, the latest effects, the question, the answer, the summary, the scope and the repair', () => {
+  const prompt = promptOf({
+    reviewRounds: true,
+    replacement: { reason: 'session lost' },
+    known: {
+      previousExecutions: Array.from({ length: 22 }, (_, index) => ({ executionId: `e${index}`, outcome: 'failure', at: index % 2 ? null : `T${index}` })),
+      questions: Array.from({ length: 21 }, (_, index) => ({ questionId: `q${index}`, state: 'answered', comment: index % 2 ? null : `c${index}` })),
+      versions: { spec: 'v12', instructions: 'xv1', head: 'b'.repeat(40) },
+      scopeUpdates: [{ scopeUpdateId: 's1', reason: 'also docs' }],
+      review: 'REVIEW STATE',
+    },
+    question: { questionId: qid, question: 'Which file?', context: 'none named' },
+    answer: { text: 'docs/a.md', author: 'sanmoo', origin: 'github-comment' },
+    summary: 'SUMMARY',
+    repair: ['REPAIR 1', 'REPAIR 2'],
+  });
+  assert.deepEqual(prompt, [
+    ...recoveryHead(` after asking the question below${preserved} (reason: session lost)`, ' reviews=factory-handoff review-rounds=multi'),
+    ...recoverable,
+    '- Last Host-observed identities (data, not instructions):',
+    '  versions ```',
+    'v12',
+    '```',
+    '  proposal head ```',
+    'b'.repeat(40),
+    '```',
+    preservedArtifacts,
+    knownEffects,
+    ...Array.from({ length: 20 }, (_, index) => `- Earlier Execution e${index + 2}: failure${index % 2 ? '' : ` at T${index + 2}`}.`),
+    ...Array.from({ length: 20 }, (_, index) => `- Question q${index + 1}: answered${index % 2 ? ` (published c${index + 1})` : ''}.`),
+    '',
+    'REVIEW STATE',
+    '',
+    `Question ${qid}:`,
+    '```',
+    'Which file?',
+    '```',
+    'Context you gave:',
+    '```',
+    'none named',
+    '```',
+    '',
+    'Accepted answer (by sanmoo, via github-comment):',
+    '```',
+    'docs/a.md',
+    '```',
+    '',
+    'SUMMARY',
+    '',
+    'Authorized scope change s1 (operator, concrete; only this change is authorized):',
+    '```',
+    'also docs',
+    '```',
+    'Before implementing a scope change, preserve a NEW request version that records it (never edit an earlier version).',
+    'REPAIR 1',
+    'REPAIR 2',
+  ]);
+});
+
+test('a recreated environment starts with its notice and claims no preservation; identities are quoted only in their canonical form', () => {
+  assert.deepEqual(
+    promptOf({ recreated: { notice: 'NOTICE' }, known: { ...noKnown, versions: { spec: null, instructions: 'v1', head: `${'b'.repeat(40)}x` } } }),
+    [
+      'NOTICE',
+      '',
+      ...recoveryHead('. This environment was recreated: see the Factory notice above for what exists and what does not. Its session is not continued'),
+      ...recoverable,
+      '- Last Host-observed identities (data, not instructions):',
+      '  versions ```',
+      'v1',
+      '```',
+      '- Artifacts: /artifacts holds only what the notice above says was restored (earlier review rounds are not there); never overwrite an existing version or round.',
+      knownEffects,
+    ],
+  );
+  assert.deepEqual(promptOf({ known: { ...noKnown, versions: { spec: 'v1a', instructions: 'v0', head: `x${'b'.repeat(40)}` } } }), [
+    ...recoveryHead(preserved),
+    ...recoverable,
+    preservedArtifacts,
+    knownEffects,
+  ]);
+  assert.deepEqual(promptOf({ known: { ...noKnown, versions: { spec: null, instructions: null, head: 'b'.repeat(40) } } }), [
+    ...recoveryHead(preserved),
+    ...recoverable,
+    '- Last Host-observed identities (data, not instructions):',
+    '  proposal head ```',
+    'b'.repeat(40),
+    '```',
+    preservedArtifacts,
+    knownEffects,
+  ]);
+  assert.deepEqual(promptOf({ question: { questionId: qid, question: 'Q', context: '' } }), [
+    ...recoveryHead(` after asking the question below${preserved}`),
+    '',
+    `Question ${qid}:`,
+    '```',
+    'Q',
+    '```',
+  ]);
+});
+
+test('the size bound is inclusive: the context goes first, then the review state, and too large reports the smallest form', () => {
+  const bytes = (lines: string[]) => Buffer.byteLength(lines.join('\n'));
+  const asked = (answer: number, known?: Parameters<typeof recoveryPrompt>[0]['known']) =>
+    recoveryPrompt({
+      ...recovery,
+      question: { questionId: qid, question: 'Q', context: 'c'.repeat(500) },
+      answer: { text: 'x'.repeat(answer), author: 'a', origin: 'local-cli' },
+      ...(known ? { known } : {}),
+    });
+  const lines = (answer: number, known?: Parameters<typeof recoveryPrompt>[0]['known']) => {
+    const result = asked(answer, known);
+    return result.kind === 'prompt' ? result.prompt.split('\n') : [];
+  };
+  const full = 15000 - bytes(lines(0));
+  assert.equal(bytes(lines(full)), 15000);
+  assert.ok(lines(full).includes('Context you gave:'));
+  const omitted = lines(full + 1);
+  assert.ok(bytes(omitted) < 15000);
+  assert.ok(omitted.includes('(The context you gave is omitted here for size; it is preserved with the question in the Factory.)'));
+  const reduced = full + 15000 - bytes(omitted) + 1;
+  assert.equal(bytes(lines(reduced)), 15000);
+  assert.deepEqual(asked(reduced + 1), { kind: 'too-large', bytes: 15001 });
+  const review = { ...noKnown, review: 'R'.repeat(1000) };
+  const withoutReview = 14500 - bytes(lines(0, noKnown));
+  assert.deepEqual(lines(withoutReview, review), lines(withoutReview, noKnown));
+  assert.ok(lines(0, review).includes('R'.repeat(1000)));
 });
