@@ -706,5 +706,5 @@ test('review 5: a recorded Question followed by a failed/uncertain completion le
   const view = await h.show((await h.byNumber())[3]!.work_id);
   assert.equal(view.questions[0]!.questionId, qid(31));
   const impediment = view.work.impediments.find(item => item.code === 'QUESTION_RECORDED_EXECUTION_UNCERTAIN');
-  assert.ok(impediment && impediment.questionId === qid(31) && /recovery/.test(impediment.nextStep), JSON.stringify(view.work.impediments));
+  assert.ok(impediment && impediment.questionId === qid(31) && /decide explicitly/.test(impediment.nextStep), JSON.stringify(view.work.impediments));
 });
