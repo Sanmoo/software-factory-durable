@@ -316,7 +316,8 @@ test('the operator reads the next step of every hold', () => {
       'A person must leave a single state label.',
     TRIAGE_REAPPLICATION_REQUIRED:
       'The latest Triage request of this Ticket is over and needs-triage was not applied again since; remove and reapply the label to request another Triage.',
-    TRIAGE_LABEL_HISTORY_UNAVAILABLE: "The Ticket's label history could not be read completely; no request is created on a guess. The next poll reads it again.",
+    TRIAGE_LABEL_HISTORY_UNAVAILABLE:
+      "The Ticket's label history could not be read completely; no request is created on a guess. The next poll reads it again.",
   });
 });
 

@@ -349,7 +349,15 @@ test('each effect a person made first names its own change', () => {
 test('labels are compared as the tracker spells them: exactly where case matters', () => {
   const effects = attempted(intended(), 0, 1);
   const jira = (labels: string[], facts: EffectFact[]) =>
-    publicationStep({ roles, caseSensitive: true, mode: 'verdict', intended: effects, facts: { open: true, hasWork: false, labels, effects: facts }, groups: singles(effects), at });
+    publicationStep({
+      roles,
+      caseSensitive: true,
+      mode: 'verdict',
+      intended: effects,
+      facts: { open: true, hasWork: false, labels, effects: facts },
+      groups: singles(effects),
+      at,
+    });
   assert.deepEqual(jira(['needs-triage', 'needs-info'], [own, own, absent]).next, { action: 'write', mode: 'verdict', group: [2] });
   assert.deepEqual(jira(['needs-triage', 'needs-info', 'wontfix'], [own, own, absent]).next, { action: 'end', to: 'abandoned', code: 'TRIAGE_LABELS_CHANGED' });
 });
@@ -379,11 +387,7 @@ test('a closed Ticket ends the publication unless the Factory itself attempted o
   const lagging: EffectFact = { holds: true, author: 'none' };
   const effects = attempted(intended('wontfix'), 0, 1, 2, 3).map((effect, index) => (index < 3 ? { ...effect, status: 'confirmed' as const } : effect));
   assert.deepEqual(step(effects, { open: false, labels: ['wontfix'], effects: [own, own, own, lagging] }).next, { action: 'wait' });
-  const confirmedClose = [
-    { ...ofKind('comment'), status: 'confirmed' as const },
-    { ...ofKind('close'), status: 'confirmed' as const },
-    ofKind('remove-label'),
-  ];
+  const confirmedClose = [{ ...ofKind('comment'), status: 'confirmed' as const }, { ...ofKind('close'), status: 'confirmed' as const }, ofKind('remove-label')];
   assert.deepEqual(step(confirmedClose, { open: false, labels: ['needs-triage'], effects: [own, own, absent] }).next, {
     action: 'write',
     mode: 'verdict',

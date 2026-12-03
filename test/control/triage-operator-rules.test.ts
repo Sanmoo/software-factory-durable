@@ -278,7 +278,8 @@ test('the next step of each state is exactly what the operator reads', () => {
       'spent, it keeps its place and the read is tried again at every poll, while later requests go on. Its next attempt is a new session ' +
       "(1 attempt(s) spent, the balance is kept). If the code persists, check the Ticket and the source's access.",
   );
-  const publishing = (hold: { code: string; at: string } | null) => request('publishing', { publication: { mode: 'verdict', startedAt: at, impediment: null, hold } });
+  const publishing = (hold: { code: string; at: string } | null) =>
+    request('publishing', { publication: { mode: 'verdict', startedAt: at, impediment: null, hold } });
   assert.equal(
     nextStep(publishing(null)),
     'The Verdict is recorded; the Factory writes it on the Ticket and confirms each effect by reading it back. Nothing to do.',
@@ -288,7 +289,8 @@ test('the next step of each state is exactly what the operator reads', () => {
     'The Verdict is recorded; the Factory writes it on the Ticket and confirms each effect by reading it back. The latest pass could not go on ' +
       '(GITHUB_UNAVAILABLE); it is retried at every poll. Nothing to do.',
   );
-  const conflict = 'a person must leave a single state label on the Ticket. Removing only the conflicting label returns this request to the queue ' +
+  const conflict =
+    'a person must leave a single state label on the Ticket. Removing only the conflicting label returns this request to the queue ' +
     'with its balance; nothing is written to the Ticket meanwhile.';
   assert.equal(
     nextStep(request('suspended', { suspension: { code: 'TRIAGE_LABEL_CONFLICT', labels: ['wontfix', 'needs-info'], since: at } })),
@@ -348,7 +350,11 @@ test('an attempt view is exactly the names, counts and stop of the attempt', () 
   const attested = triageAttemptView(attempt(3, { cessation: retainedStop, attestation }));
   assert.deepEqual(
     [attested.capacity, attested.stop, attested.attestation],
-    ['released', { confirmed: false, code: 'INVESTIGATION_CGROUP_POPULATED', observedAt: at }, { author: 'local-operator', reason: 'the host was rebuilt', at: later }],
+    [
+      'released',
+      { confirmed: false, code: 'INVESTIGATION_CGROUP_POPULATED', observedAt: at },
+      { author: 'local-operator', reason: 'the host was rebuilt', at: later },
+    ],
   );
   assert.deepEqual(triageAttemptView(attempt(4)).stop, { confirmed: true, code: 'unit-inactive', observedAt: at });
 });
@@ -376,7 +382,14 @@ test('the detail of a request carries its records as recorded, and a sibling of 
   const detail = triageDetail(subject, [sibling, subject], facts);
   assert.equal(detail.kind, 'triage');
   assert.deepEqual(detail.request.authorization, { label: 'needs-triage', observedAt: at });
-  assert.deepEqual(detail.request.verdictRecord, { outcome: 'needs-info', category: 'bug', component: null, attempt: 't1-1-0a1b2c3d', recordedAt: at, textBytes: 90 });
+  assert.deepEqual(detail.request.verdictRecord, {
+    outcome: 'needs-info',
+    category: 'bug',
+    component: null,
+    attempt: 't1-1-0a1b2c3d',
+    recordedAt: at,
+    textBytes: 90,
+  });
   assert.deepEqual(detail.request.effects, [{ kind: 'comment', status: 'pending', index: 0 }]);
   assert.deepEqual(detail.request.publication, { mode: 'verdict', startedAt: at, hold: { code: 'GITHUB_UNAVAILABLE', at } });
   assert.deepEqual([detail.previous.map(item => item.triage_request_id), detail.later, detail.latest], [['sibling'], [], true]);
