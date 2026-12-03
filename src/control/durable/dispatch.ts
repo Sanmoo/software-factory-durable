@@ -194,6 +194,9 @@ const publishOnly = (policies: ExecutionPorts['builder']): ExecutionPorts['build
   const { editSourceMaxBytes: _edit, ...rest } = policies;
   return rest;
 };
+/** The MCP sources of an Execution's Builder: only for the one that does the work, never for the activation that publishes. */
+const workingMcp = (request: { policies: { mcp?: ExecutionView['request']['policies']['mcp'] | undefined }; publication?: unknown }) =>
+  request.policies.mcp && !request.publication ? { mcp: request.policies.mcp } : {};
 /** Ticket 21/18: the ONE remote token of the publish-only instruction and of the Builder push policy (same value, never two forms). */
 /** The configured repository's URL (ticket 18: never the guest-writable `origin`). */
 const publicationRemote = (repository: string) => `https://github.com/${repository}.git`;
@@ -2874,6 +2877,8 @@ export function createDispatcher(deps: {
         ...wipPolicy,
         // Ticket 48: the repository's Builder budget adjustment recorded with this Execution's policies.
         ...(execution.request.policies.builderBudget ? { builderBudget: { ...execution.request.policies.builderBudget } } : {}),
+        // The repository's active MCP Profiles: for the Builder that does the work, never for the activation that publishes.
+        ...workingMcp(execution.request),
         // Ticket 21 review: the exact leased push Control derived; any other push form is refused by the Builder Host.
         ...(execution.request.publication
           ? {
@@ -3826,9 +3831,20 @@ export function createDispatcher(deps: {
   function builderBudgetOf(configuredScope: AccessDependencies['repositories'][number] | undefined) {
     return ports.builder.modelBudget === 'builder-v1' ? builderBudgetPolicy(configuredScope?.builderBudget) : null;
   }
-  /** The Builder policies of an Execution: publish-only for a publication activation, with the repository's budget adjustment. */
-  function executionPolicies(publication: ExecutionView['request']['publication'] | undefined, builderBudget: ReturnType<typeof builderBudgetPolicy>) {
-    return { ...(publication ? publishOnly(ports.builder) : ports.builder), ...(builderBudget ? { builderBudget } : {}) };
+  /**
+   * The Builder policies of an Execution: publish-only for a publication activation, with the repository's budget adjustment and, except
+   * for a publication, the sources of the repository's active MCP Profiles.
+   */
+  function executionPolicies(
+    publication: ExecutionView['request']['publication'] | undefined,
+    builderBudget: ReturnType<typeof builderBudgetPolicy>,
+    configuredScope: AccessDependencies['repositories'][number] | undefined,
+  ) {
+    return {
+      ...(publication ? publishOnly(ports.builder) : ports.builder),
+      ...(builderBudget ? { builderBudget } : {}),
+      ...workingMcp({ policies: { mcp: configuredScope?.mcp }, publication }),
+    };
   }
   async function dispatchOne(tried: Set<string>, pass: string): Promise<boolean> {
     const works = await deps.readWorks();
@@ -4005,7 +4021,7 @@ export function createDispatcher(deps: {
       observe(work.work_id, 'refused', ['BUILDER_BUDGET_ABOVE_MAXIMUM']);
       return true;
     }
-    const policies = executionPolicies(publication, builderBudget);
+    const policies = executionPolicies(publication, builderBudget, configuredScope);
     // v2 ticket 06 (decision 1A): without a persistent disk the Execution publishes its verified commit in its own boot.
     const publishInBoot = ports.sandbox.capabilities?.persistentDisk === false && !publication && Boolean(ports.reviews?.rounds);
     const admission = await admitExecution(session, {

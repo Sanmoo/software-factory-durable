@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { builderBudgetMaximumFactor, builderBudgetV1, factorySkillPackIds, workerThinkingLevels } from '../../contracts/index.js';
+import { mcpSourcesSchema } from './mcp-sources.js';
 import { sessionRefSchema } from './worker-session-ref.js';
 
 const identifier = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/);
@@ -71,6 +72,8 @@ const bootstrap = z.strictObject({
         .multipleOf(60_000),
     })
     .optional(),
+  // Builder only: the sources of the repository's active MCP Profiles (each token stays in its file, read by the worker).
+  mcp: mcpSourcesSchema.exactOptional(),
   deadlineMs: z.number().int().positive().max(86_400_000).optional(),
   // Ticket 37: how long the worker waits for the owner's ACK of a secret registration before failing closed. Absent (production) is
   // the publisher's 5000 ms default; a Host may only shorten it (a fixture proving the held-ACK path need not wait 5 s).
@@ -230,7 +233,10 @@ function rolePolicies(input: {
     !(input.context.role !== 'builder' && input.copyOutput === true)
   );
 }
-export const workerBootstrapSchema = bootstrap.refine(rolePolicies, 'WORKER_POLICY_ROLE_DENIED');
+/** MCP tools are a Builder's, never of the activation that publishes (its push is not the WIP one): that session reads nothing external. */
+const mcpPolicy = (input: { context: { role: string }; mcp?: unknown; pushPolicy?: { wip?: true | undefined } | undefined }) =>
+  input.mcp === undefined || (input.context.role === 'builder' && (input.pushPolicy === undefined || input.pushPolicy.wip === true));
+export const workerBootstrapSchema = bootstrap.refine(rolePolicies, 'WORKER_POLICY_ROLE_DENIED').refine(mcpPolicy, 'WORKER_POLICY_ROLE_DENIED');
 export const workerLaunchSchema = bootstrap
   .pick({
     context: true,
@@ -244,6 +250,7 @@ export const workerLaunchSchema = bootstrap
     skillPackFiles: true,
     modelBudget: true,
     builderBudget: true,
+    mcp: true,
     deadlineMs: true,
     secretAckTimeoutMs: true,
     handoff: true,
@@ -254,6 +261,7 @@ export const workerLaunchSchema = bootstrap
   .extend({ profile: launchProfile })
   .strict()
   .refine(rolePolicies, 'WORKER_POLICY_ROLE_DENIED')
+  .refine(mcpPolicy, 'WORKER_POLICY_ROLE_DENIED')
   // The continued session is resolved by the owner launcher from `continueFrom`, never supplied by the launch request.
   .refine(input => input.review?.session === undefined, 'WORKER_POLICY_ROLE_DENIED');
 export type WorkerLaunch = z.infer<typeof workerLaunchSchema>;

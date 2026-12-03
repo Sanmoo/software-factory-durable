@@ -146,6 +146,8 @@ type Configuration = {
   ownerEndpoint?: (context: WorkerLaunch['context']) => Promise<string>;
 };
 export { builderToolNames, compareSessionProfile } from './session-ref.js';
+/** The MCP sources of a launch, only when there are any (the launch payload is JSON: no undefined field). */
+const presentMcp = (invocation: Pick<Invocation, 'mcp'>) => (invocation.mcp ? { mcp: invocation.mcp } : {});
 const reference = z.strictObject({ workId: z.string(), id: z.uuid() });
 /** The completion says something of a preserved session: only a Builder has one. */
 const saysSession = (completion: z.infer<typeof completionSchema>) =>
@@ -445,6 +447,7 @@ export function createWorkers(configuration?: Configuration) {
           : { skillPackFiles: await skillPackGuestFiles(invocation.skillPack, 'builder') }),
         ...(invocation.modelBudget === undefined ? {} : { modelBudget: invocation.modelBudget }),
         ...(invocation.builderBudget === undefined ? {} : { builderBudget: { ...invocation.builderBudget } }),
+        ...presentMcp(invocation),
         ...(invocation.deadlineMs === undefined ? {} : { deadlineMs: invocation.deadlineMs }),
         ...(invocation.secretAckTimeoutMs === undefined ? {} : { secretAckTimeoutMs: invocation.secretAckTimeoutMs }),
         ...(invocation.imageSourceMaxBytes === undefined ? {} : { imageSourceMaxBytes: invocation.imageSourceMaxBytes }),
@@ -744,4 +747,5 @@ export { createTriager, runTriagerAgent, triagerAttemptDirectory, triagerToolNam
 // The session files the attempts leave, for the transcript command, usage and retention.
 export { createTriagerDetails } from './triager-details.js';
 export type { McpRegistration, TriagerCompletion, TriagerConfiguration, TriagerHost } from './triager.js';
+export { activeMcpSources, type McpSources } from './mcp-selection.js';
 export { triagerActivationFields, type TriagerActivation } from './skill-pack.js';

@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
-import type { Control, ExecutionView, ListView, WorkView } from '../../src/control/types.js';
+import type { ConfiguredRepository, Control, ExecutionView, ListView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { app, executionDoubles, publishOwn, type Activation, type Script } from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
@@ -12,7 +12,12 @@ import { untilHolds } from '../runner/budget.js';
 // Flow level (S): real Control + Pi Durable + temporary SQLite, with ticket 13's REAL review rounds and end-of-Execution verification.
 // Doubled: GitHub (IssueTracker/CodeRepository), clock, Sandbox lifecycle/identity, Workers (a scripted Builder emitting captures, scripted
 // reviewers) and credentials. Not evidence of a real VM, worker, model, reviewer, gate or GitHub.
-async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote, scripts: Script[], options: { reviews?: boolean } = {}) {
+async function harness(
+  t: { after(fn: () => Promise<void>): void },
+  remote: Remote,
+  scripts: Script[],
+  options: { reviews?: boolean; repository?: ConfiguredRepository } = {},
+) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-publication-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const github = githubDoubles(remote);
@@ -28,7 +33,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
       access: {
         tracker: github.tracker,
         repository: github.repository,
-        repositories: [scope],
+        repositories: [options.repository ?? scope],
         sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
         operators: ['operator-one'],
         factoryApp: async () => app,
@@ -234,4 +239,45 @@ test('review MED 6: a later verified basis updates the SAME own PR once (lease o
   );
   await h.cycles(3);
   assert.equal(h.activations().length, 4, 'nothing repeated');
+});
+
+test('the active MCP Profiles of the repository reach the Builder that implements as a policy of its Execution, and neither the reviewers nor the publication activation', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const mcp = {
+    requestTimeoutMs: 60_000,
+    startupTimeoutMs: 10_000,
+    sources: [{ server: 'fonte', url: 'https://mcp.example.org/x', tokenFile: '/installation/credentials/fonte-token', tools: ['buscar_erros'] }],
+  };
+  const h = await harness(
+    t,
+    remote,
+    [
+      { kind: 'implement', head: 'd'.repeat(40) },
+      { kind: 'publish', publish: publishOwn(), end: 'success' },
+    ],
+    { repository: { ...scope, mcp } },
+  );
+  const seen: { role: string; phaseId: string; mcp: unknown }[] = [];
+  const activate = h.execution.ports.workers.activate.bind(h.execution.ports.workers);
+  h.execution.ports.workers.activate = (invocation, ...rest) => {
+    seen.push({ role: invocation.context.role, phaseId: invocation.context.phaseId, mcp: invocation.mcp ?? null });
+    return activate(invocation, ...rest);
+  };
+  await h.implemented();
+  await h.settle(async () => publicationOf(await h.work())?.state === 'published', 'published');
+  assert.deepEqual(
+    executionsOf(await h.work()).map(execution => execution.request.policies.mcp ?? null),
+    [mcp, null],
+    'recorded with the implementation, not with the publication',
+  );
+  const builders = seen.filter(item => item.role === 'builder');
+  assert.deepEqual(
+    builders.map(item => [item.phaseId === 'builder-publication', item.mcp]),
+    [
+      [false, mcp],
+      [true, null],
+    ],
+  );
+  const reviewers = seen.filter(item => item.role !== 'builder');
+  assert.ok(reviewers.length >= 2 && reviewers.every(item => item.mcp === null), 'the reviewers have no MCP tool');
 });

@@ -60,7 +60,7 @@ import {
   removeRecordsDetail,
 } from '../../records/index.js';
 import { readConfinedFile, readSessionFile, sessionRefOfInvocation, workerRuntimeDirectory } from '../../platform/host/index.js';
-import { createTriager, createTriagerDetails, createWorkers, skillPackContinues, skillPacks, type SkillPackId } from '../../workers/index.js';
+import { activeMcpSources, createTriager, createTriagerDetails, createWorkers, skillPackContinues, skillPacks, type SkillPackId } from '../../workers/index.js';
 import { createBuilderCredentials, createRepositoryFetchCredentials, type GitHubAccess } from '../../platform/github/index.js';
 import { factorySkillPackIds, type GitHubScope, type WorkerThinkingLevel } from '../../contracts/index.js';
 import { latestContinuationPack, productionBuilderPrompt, productionProfile } from '../release.js';
@@ -172,7 +172,10 @@ export function composeProductionAccess(input: {
   github: GitHubAccess;
   root?: string;
   effective: {
-    repositories: ConfiguredRepository[];
+    /** `mcpProfiles`: the ids of the MCP Profiles active for the repository's Builder, resolved here against the registered ones. */
+    repositories: (ConfiguredRepository & { mcpProfiles?: readonly string[] })[];
+    mcpServers?: readonly McpServerConfiguration[];
+    mcpProfiles?: readonly McpProfileConfiguration[];
     dependencyRepositories: readonly { repository: string; installationId: number }[];
     operators: (string | { login: string; id?: number })[];
     ticketSources: readonly TicketSourceConfiguration[];
@@ -186,6 +189,13 @@ export function composeProductionAccess(input: {
   jira?: { transport?: (site: JiraSiteAccess) => JiraTransport; send?: (exchange: JiraHttpExchange) => Promise<JiraHttpResult> };
 }): AccessDependencies {
   const { github, effective } = input;
+  // The Builder of a repository gets the sources of its active MCP Profiles as a policy of each Execution; a server's token stays in its file.
+  const repositories: ConfiguredRepository[] = effective.repositories.map(({ mcpProfiles, ...repository }) => {
+    if (!mcpProfiles?.length) return repository;
+    if (input.root === undefined) throw new Error('MCP_ROOT_UNKNOWN');
+    const registration = { servers: effective.mcpServers ?? [], profiles: effective.mcpProfiles ?? [], active: mcpProfiles };
+    return { ...repository, mcp: activeMcpSources(input.root, registration) };
+  });
   const dependencyScopes = effective.dependencyRepositories.map(entry => ({
     repository: entry.repository,
     installationId: entry.installationId,
@@ -243,14 +253,14 @@ export function composeProductionAccess(input: {
       })
     : undefined;
   return {
-    tracker: createIssueTracker({ github, scopes: effective.repositories, dependencyScopes }),
+    tracker: createIssueTracker({ github, scopes: repositories, dependencyScopes }),
     repository: createCodeRepository({ github }),
-    repositories: effective.repositories,
+    repositories,
     dependencyRepositories: dependencyScopes,
     operators: effective.operators,
     sources,
     ...(jira ? { trackers: { jira } } : {}),
-    factoryApp: async () => (effective.repositories[0] ? github.appIdentity(effective.repositories[0]) : null),
+    factoryApp: async () => (repositories[0] ? github.appIdentity(repositories[0]) : null),
   };
 }
 

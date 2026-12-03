@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { lstat, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { openFactoryOAuth } from './factory-oauth.js';
+import { openMcpTools } from './mcp-client.js';
 import { budgetFor, oauthContextWindow, promptWithinLimits, qualifyOAuth, type QualificationLimit } from './oauth-qualification.js';
 import { editOffered } from './session-ref.js';
 import {
@@ -143,6 +144,28 @@ function builderClosure(
   };
 }
 
+const noMcp = { tools: [] as ToolDefinition[], names: [] as string[], close: async () => {} };
+/**
+ * The tools of the repository's active MCP Profiles for a Builder session, none without them. Their client lives in this process: a source's
+ * token is a secret of this worker from the moment it is read, never in the model, the guest or the Records.
+ */
+async function builderMcp(options: Options, invocation: Invocation, signal: AbortSignal) {
+  if (!invocation.mcp) return noMcp;
+  if (invocation.context.role !== 'builder') throw new Error('WORKER_POLICY_ROLE_DENIED');
+  const tokens: string[] = [];
+  const mcp = await openMcpTools(
+    invocation.mcp,
+    signal,
+    text => tokens.some(token => text.includes(token)) || options.questions?.containsSecret(text) === true,
+  );
+  for (const token of mcp.secrets) {
+    tokens.push(token);
+    options.records.registerSecret(token);
+    options.oauth?.registerSecret(token);
+  }
+  return { tools: mcp.tools, names: mcp.tools.map(tool => tool.name), close: mcp.close };
+}
+
 /** Called only after the worker composition has synced its start evidence. */
 export async function executeSession(options: Options, invocation: Invocation, receipt: OutputReference) {
   const copyOutput = invocation.copyOutput === true;
@@ -221,6 +244,8 @@ export async function executeSession(options: Options, invocation: Invocation, r
       refreshOnCreate: false,
       signal,
     });
+    // Builder only: the client of the repository's active MCP Profiles, in this process; closed with the runtime.
+    let mcp = noMcp;
     try {
       if ('apiKey' in profile) {
         runtime.registerProvider(profile.providerId, profile.provider);
@@ -333,6 +358,8 @@ export async function executeSession(options: Options, invocation: Invocation, r
         customTools.push(builderEdit(invocation.context, options.sandbox, critical, invocation.editSourceMaxBytes));
         tools.push('edit');
       }
+      mcp = await builderMcp(options, invocation, signal);
+      customTools.push(...mcp.tools);
       // Reviewer with a review input: the SAME native read, observed by the Host (reads, failures, truncation) for the opinion checks.
       if (invocation.context.role !== 'builder' && invocation.review) {
         const reviewer = customTools[0]!;
@@ -432,7 +459,8 @@ export async function executeSession(options: Options, invocation: Invocation, r
         modelRuntime: runtime,
         model,
         thinkingLevel: thinkingLevelOf(profile),
-        tools,
+        // The MCP tools are offered too, but stay out of the recorded profile: activating a Profile does not void a preserved session.
+        tools: [...tools, ...mcp.names],
         customTools: qualification ? sessionTools.map(tool => qualification.tool(tool)) : sessionTools,
         resourceLoader,
         sessionManager: manager,
@@ -550,6 +578,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
         session.dispose();
       }
     } finally {
+      await mcp.close();
       await runtime.settleCredentialWrites();
     }
   } finally {

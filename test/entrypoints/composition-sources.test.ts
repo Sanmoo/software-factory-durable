@@ -261,3 +261,32 @@ test('a Host lacking a Triage prerequisite keeps the block on the source, marked
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('a repository carries the sources of its active MCP Profiles to the Control, resolved under the installation; one without carries none', async () => {
+  const yaml = githubOnly.replace(
+    '  - {repository: equipe/checkout-web, base: main, installationId: 456, workflows: false}',
+    '  - {repository: equipe/checkout-web, base: main, installationId: 456, workflows: false, mcpProfiles: [erros, tudo]}',
+  ).concat(`mcpServers:
+  - {id: observabilidade, url: https://mcp.example.org/observabilidade, tokenFile: credentials/observabilidade-token}
+mcpProfiles:
+  - {id: erros, server: observabilidade, tools: [buscar_erros]}
+  - {id: traces, server: observabilidade, tools: [consultar_trace]}
+  - {id: tudo, server: observabilidade, tools: all}
+`);
+  const { root, effective } = await installation(yaml);
+  try {
+    const access = composeProductionAccess({ root, github: recordingGitHub().github, effective });
+    const [checkout, payments] = access.repositories;
+    assert.deepEqual(checkout!.mcp, {
+      requestTimeoutMs: 60_000,
+      startupTimeoutMs: 10_000,
+      sources: [
+        { server: 'observabilidade', url: 'https://mcp.example.org/observabilidade', tokenFile: join(root, 'credentials/observabilidade-token'), tools: 'all' },
+      ],
+    });
+    assert.equal('mcp' in payments!, false, 'a repository without active Profiles reaches the Control as before');
+    assert.equal('mcpProfiles' in checkout! || 'mcpProfiles' in payments!, false, 'the Control gets the resolved sources, not the ids');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
