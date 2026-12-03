@@ -15,7 +15,17 @@ issue tracker ou pelo GitHub.
 
 Issue: #252.
 
-## 2. Contexto dos agentes
+## 2. Stacked PRs
+
+**Hoje:** um Trabalho cuja Dependência é outro Trabalho da fábrica só começa depois do merge humano do PR dela, mesmo com Slot
+livre.
+
+**Desejado:** num repositório que liga a opção, o Trabalho começa sobre o PR aberto da sua Dependência, no mesmo repositório,
+em vez de esperar o merge. A opção é desligada por padrão: dá mais autonomia à fábrica e mais risco de trabalho desperdiçado.
+
+Issue: #273.
+
+## 3. Contexto dos agentes
 
 **Hoje:** os Revisores só leem arquivos, um a um. O Builder alcança só o repositório do Trabalho e as issues e PRs dele.
 
@@ -24,7 +34,7 @@ O Builder, e depois os Revisores, alcançam as fontes externas de que o Trabalho
 
 Issues: #257 (Revisores, primeiro passo) e #40 (acessos do Builder).
 
-## 3. Sandboxes combinados
+## 4. Sandboxes combinados
 
 **Hoje:** uma instalação usa um único adapter de Sandbox, com um único total de Slots.
 
@@ -33,7 +43,7 @@ prefere o adapter onde já rodou e migra para outro com Slot livre em vez de esp
 
 Issue: #254.
 
-## 4. Claude Code como Harness
+## 5. Claude Code como Harness
 
 **Hoje:** o único Harness é o Pi.
 
@@ -42,7 +52,7 @@ Revisores, Triager).
 
 Issue: #258.
 
-## 5. Novos adapters de Sandbox
+## 6. Novos adapters de Sandbox
 
 **Hoje:** só há microVMs (Gondolin e Lambda).
 
