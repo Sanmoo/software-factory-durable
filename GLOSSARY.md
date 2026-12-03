@@ -40,13 +40,10 @@ Execution motivada por conflito, check obrigatório, review humano ou comando au
 _Avoid_: hotfix
 
 **Impediment** (Bloqueio):
-Condição explícita que impede o avanço de um Work, com a sua saída e com quem a resolve: o desenvolvedor, pelo issue tracker ou pelo GitHub; o operador, na instalação; ou ninguém, quando ela se resolve sozinha.
+Condição explícita que impede avanço e requer informação, autorização ou correção operacional.
 
 **Question** (Pergunta):
-Pedido de informação ou decisão a um desenvolvedor, publicado no Ticket, que o Work espera para avançar. Pergunta o Builder, durante uma Execution, que então cessa e libera o Slot; ou a fábrica, quando o Work não avança sem uma decisão. Não é um Impediment.
-
-**Notice** (Aviso):
-Comentário que a fábrica publica no Ticket quando um Work para à espera de uma pessoa e não há o que responder: diz o que aconteceu, quem resolve e qual é o ato.
+Pedido de informação ou aprovação do Builder a um operador, feito durante uma Execution e publicado no Ticket; a Execution cessa, o Slot é liberado e o Work espera a resposta. Não é um Impediment.
 
 **Ready for human review** (Pronto para revisão humana):
 Work cujo PR saiu de rascunho, com reviews dos agentes concluídos, validações atendidas e sem conflito ou Impediment conhecido.
@@ -120,7 +117,7 @@ Ticket que bloqueia outro pela relação nativa do tracker; satisfeita quando en
 _Avoid_: bloqueio, bloqueador
 
 **Ready for agent** (Pronto para agente):
-Ticket aberto com a label de admissão da sua Ticket source, posta por um desenvolvedor. A fábrica só trabalha num Ticket enquanto ele está Pronto para agente, e ela mesma tira a label quando o ciclo termina.
+Ticket que um desenvolvedor autorizou para a fábrica com a label de admissão da sua Ticket source.
 
 **Ticket source**:
 Origem configurada de onde a instalação recebe Tickets: um repositório do GitHub ou um projeto do Jira. As Ticket sources de um repositório são todas do mesmo tracker.
