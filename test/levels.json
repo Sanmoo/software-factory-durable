@@ -20,6 +20,7 @@
     "test/control/divergence-rules.test.ts",
     "test/control/environment-declaration-rules.test.ts",
     "test/control/feedback-rules.test.ts",
+    "test/control/impediment-owner-rules.test.ts",
     "test/control/inspection-rules.test.ts",
     "test/control/jira-admission-rules.test.ts",
     "test/control/jira-conversation-rules.test.ts",

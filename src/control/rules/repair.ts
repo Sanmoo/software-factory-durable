@@ -1,3 +1,4 @@
+import { impediment } from './impediment-owner.js';
 import type {
   BudgetCounter,
   ChecksEvaluation,
@@ -206,7 +207,7 @@ export function queueOrder<T extends { queue: { category: 'normal' | 'repair'; s
 
 export const repairCodes = { repeated: 'REPAIR_EVENT_ALREADY_TREATED' } as const;
 export function repeatedImpediment(reasons: readonly RepairReason[], correctionIds: readonly string[], since: string) {
-  return {
+  return impediment({
     code: repairCodes.repeated,
     scope: 'work' as const,
     since,
@@ -216,7 +217,7 @@ export function repeatedImpediment(reasons: readonly RepairReason[], correctionI
         .join(', ')
         .slice(0, 300)}) was already treated by correction ${correctionIds.join(', ').slice(0, 120)}; the Factory does not spend another correction on it. ` +
       'Inspect the pull request and its evidence (`factory show`); a new head or a changed result is evaluated again. The Factory never bypasses, approves or merges.',
-  };
+  });
 }
 
 /**
@@ -224,14 +225,14 @@ export function repeatedImpediment(reasons: readonly RepairReason[], correctionI
  * same head is already treated), so the Work shows a block with the operator's next step instead of stopping silently.
  */
 export function unpublishedRepairImpediment(input: { workId: string; correctionId: string; reasons: readonly string[]; since: string }) {
-  return {
+  return impediment({
     code: notPublishableImpediment,
     scope: 'work' as const,
     since: input.since,
     nextStep:
       `Correction ${input.correctionId} ended without anything publishable (${input.reasons.join(', ').slice(0, 200) || 'content not verified'}) and the pull request ` +
       `still has a confirmed merge conflict. To try again, request a repair with \`factory repair ${input.workId} --reason <text>\`; otherwise ${retryOrCancelStep(input.workId)}.`,
-  };
+  });
 }
 
 /** Whether the repair must update the branch onto the current base (conflict or strict) and onto which tip (null = unknown). */

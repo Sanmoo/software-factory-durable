@@ -1,3 +1,4 @@
+import { impediment } from '../rules/impediment-owner.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { defineDocFamily } from '@earendil-works/pi-durable';
@@ -123,7 +124,9 @@ export function recordQuestionDocument(
     answer: null,
     ignored: [],
   };
-  work.impediments.push({ code: 'QUESTION_PENDING', scope: 'work', since: now, questionId: request.questionId, nextStep: pendingStep(request.questionId) });
+  work.impediments.push(
+    impediment({ code: 'QUESTION_PENDING', scope: 'work', since: now, questionId: request.questionId, nextStep: pendingStep(request.questionId) }),
+  );
   work.questions = [...(work.questions ?? []), request.questionId];
   work.history.push({
     at: now,
@@ -153,15 +156,17 @@ export async function recordContentLost(
     const work = document.work;
     if (!work || work.execution?.executionId !== executionId) return 'stale' as const;
     if (!work.impediments.some(item => item.code === code))
-      work.impediments.push({
-        code,
-        scope: 'work',
-        since: new Date().toISOString(),
-        ...(boundQuestionId ? { questionId: boundQuestionId } : {}),
-        nextStep:
-          `Execution ${executionId} reported question ${/^[0-9a-f-]{36}$/.test(questionId) ? questionId : '(invalid id)'} but ${reason}; ` +
-          "nothing was published or invented. Inspect the worker's preserved Records evidence and decide explicitly (recovery, ticket 26).",
-      });
+      work.impediments.push(
+        impediment({
+          code,
+          scope: 'work',
+          since: new Date().toISOString(),
+          ...(boundQuestionId ? { questionId: boundQuestionId } : {}),
+          nextStep:
+            `Execution ${executionId} reported question ${/^[0-9a-f-]{36}$/.test(questionId) ? questionId : '(invalid id)'} but ${reason}; ` +
+            "nothing was published or invented. Inspect the worker's preserved Records evidence and decide explicitly (recovery, ticket 26).",
+        }),
+      );
     return 'recorded' as const;
   }, BACKGROUND_CONTEXT);
 }

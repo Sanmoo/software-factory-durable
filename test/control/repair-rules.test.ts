@@ -750,6 +750,7 @@ test('a repeated impediment names every reason and correction for the operator',
   assert.deepEqual(repeatedImpediment([reason('MERGE_CONFLICT', 'main'), reason('REQUIRED_CHECK_FAILED', null)], ['c0', 'c1'], 't'), {
     code: 'REPAIR_EVENT_ALREADY_TREATED',
     scope: 'work',
+    owner: 'developer',
     since: 't',
     nextStep:
       'The same effective impediment on the same head (MERGE_CONFLICT:main, REQUIRED_CHECK_FAILED) was already treated by correction c0, c1; the Factory does not spend another correction on it. ' +

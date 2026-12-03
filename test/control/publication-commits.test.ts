@@ -241,7 +241,7 @@ test('A6: reevaluate-publication lifts a live-basis block whose verified commit 
         refsBefore: null,
         discoveries: [{ at: 'x', observedAt: 'x', trigger: 'verified', outcome: 'incomplete', reasons: [reasons[1]!], branch: tip, candidates: [] }],
       };
-      work.impediments = [{ code: 'PUBLICATION_BLOCKED', scope: 'work', since: 'x', nextStep: 'old text' }];
+      work.impediments = [{ code: 'PUBLICATION_BLOCKED', scope: 'work', owner: 'developer', since: 'x', nextStep: 'old text' }];
     }, BACKGROUND_CONTEXT);
   const input = (request_id: string): Extract<ControlInput, { operation: 'reevaluate-publication' }> => ({
     request_id,
@@ -313,7 +313,7 @@ test('#124: a live-basis block whose read never saw the own branch is read again
         refsBefore: null,
         discoveries: [{ at: 'x', observedAt: 'x', trigger: 'verified', ...incomplete, branch: { state: 'unknown', code: 'GITHUB_RATE_LIMITED' } }],
       };
-      work.impediments = [{ code: 'PUBLICATION_BLOCKED', scope: 'work', since: 'x', nextStep: 'old text' }];
+      work.impediments = [{ code: 'PUBLICATION_BLOCKED', scope: 'work', owner: 'developer', since: 'x', nextStep: 'old text' }];
     }, BACKGROUND_CONTEXT);
   const read = (tip: PublicationView['discoveries'][number]['branch']) =>
     recordDiscovery(session, work_id, {

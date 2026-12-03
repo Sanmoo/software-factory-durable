@@ -77,6 +77,7 @@ import { counterView, defaultLimits, durationView, maxGrantAmount } from '../rul
 import { grantBudget, openCorrection, requestOperationalRecovery } from './budget.js';
 import { reconcileBoot } from './recovery.js';
 import { dispatchGate } from '../rules/recovery.js';
+import { impediment, ownedImpediment } from '../rules/impediment-owner.js';
 import { capabilityImpediment, missingCapabilities, sandboxCapabilityImpediment } from '../rules/capabilities.js';
 import { blockedReferencePattern, blockedStartCodePattern, startRetryRemedies } from '../../contracts/index.js';
 import { backoffRunning, bootDeferralRunning } from './recovery-request.js';
@@ -637,10 +638,16 @@ export async function openControl(options: {
   const present = (work: WorkRecord, paused: boolean): WorkView => {
     const capability = capabilityGate(work);
     const impediments: Impediment[] = [
-      ...work.impediments,
+      ...work.impediments.map(ownedImpediment),
       ...(capability ? [capability] : []),
       ...(paused
-        ? [{ code: 'GLOBAL_PAUSE', scope: 'installation' as const, nextStep: 'Unpause to allow new triggers; unpausing removes no individual impediment.' }]
+        ? [
+            impediment({
+              code: 'GLOBAL_PAUSE',
+              scope: 'installation',
+              nextStep: 'The installation is paused: no new trigger starts. `factory unpause` lifts it; unpausing removes no individual impediment.',
+            }),
+          ]
         : []),
     ];
     const execution = work.execution && work.execution.state !== 'released' && !ceasedAndWaiting(work) ? work.execution : null;

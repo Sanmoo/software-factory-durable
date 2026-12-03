@@ -258,7 +258,7 @@ test('AC1/AC7: label removal / issue closure suspend durably; restoring them is 
   const h = await harness(t);
   // Another impediment that resume must never remove.
   await h.session.commit(async tx => {
-    (await tx.doc(works, h.work_id, null)).work!.impediments.push({ code: 'EXECUTION_TIMEOUT', scope: 'work', nextStep: 'x' });
+    (await tx.doc(works, h.work_id, null)).work!.impediments.push({ code: 'EXECUTION_TIMEOUT', scope: 'work', owner: 'developer', nextStep: 'x' });
   }, BACKGROUND_CONTEXT);
   h.remote.issues[0]!.labels = [];
   await h.cycles.cycle();

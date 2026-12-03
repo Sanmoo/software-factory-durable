@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import type { ExecutionView } from '../../src/control/types.js';
+import type { ExecutionView, Impediment } from '../../src/control/types.js';
 import { initialize, works } from '../../src/control/durable/admission.js';
 import { openStore } from '../../src/control/durable/store.js';
 import { initializeSlots } from '../../src/control/durable/execution.js';
@@ -104,7 +104,10 @@ export async function seedInspectedWork(storagePath: string, root: string): Prom
     delete (e4 as { timing?: unknown }).timing;
     work.previousExecutions = [e1, e2, e3];
     work.execution = e4;
-    work.impediments = [{ code: 'RECOVERY_BLOCKED', scope: 'work', since: 'now', nextStep: 'Inspect the Execution evidence and decide explicitly.' }];
+    // Recorded before Impediments carried their owner.
+    work.impediments = [
+      { code: 'RECOVERY_BLOCKED', scope: 'work', since: 'now', nextStep: 'Inspect the Execution evidence and decide explicitly.' } as Impediment,
+    ];
     for (const executionId of ['e-1', 'e-2', 'e-3', 'e-4'])
       work.history.push({ at: 'now', event: 'execution-started', origin: 'controller-dispatch', executionId });
     work.history.push({ at: 'now', event: 'reviewer-started', origin: 'controller-dispatch', executionId: 'e-2', detail: 'r1:standards' });

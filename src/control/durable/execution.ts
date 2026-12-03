@@ -36,6 +36,7 @@ import {
 } from '../rules/recovery.js';
 import { applyContinuationRequest, applyRecoveryRequest, backoffRunning, bootDeferralRunning } from './recovery-request.js';
 import { budgetEndProgress, budgetExhaustedCode, originProgress } from '../rules/budget-continuation.js';
+import { impediment, type ImpedimentCode } from '../rules/impediment-owner.js';
 import type { CheckoutFingerprint, Harness, InterruptionCause } from '../../contracts/index.js';
 import { settleCancellation } from '../rules/cycles.js';
 
@@ -1127,7 +1128,7 @@ export async function releaseBeforeStart(session: Session, work_id: string, exec
  * (ticket 11, spec §5.5/§6.1): after the own boot ceased, the Slot and the budget reservation are released (proven non-start) and the Work
  * keeps its queue position, blocked by an explicit impediment. Never an empty continue/recovery.
  */
-export async function blockBeforeStart(session: Session, work_id: string, executionId: string, code: string, nextStep: string) {
+export async function blockBeforeStart(session: Session, work_id: string, executionId: string, code: ImpedimentCode, nextStep: string) {
   return session.commit(async tx => {
     const document = await tx.doc(works, work_id, null);
     const work = document.work;
@@ -1141,7 +1142,7 @@ export async function blockBeforeStart(session: Session, work_id: string, execut
     execution.held = { code, phase: execution.dispatch.phase, at: now, nextStep };
     // Proven non-start (no worker request was ever made, own boot ceased): the budget reservation is released, never consumed (ticket 19).
     releaseReservation(work, execution, now);
-    if (!work.impediments.some(item => item.code === code)) work.impediments.push({ code, scope: 'work', since: now, nextStep });
+    if (!work.impediments.some(item => item.code === code)) work.impediments.push(impediment({ code, scope: 'work', since: now, nextStep }));
     work.queue = { ...work.queue, pending: true };
     history(work, 'execution-released', executionId, code);
     settleCancelled(work, now);

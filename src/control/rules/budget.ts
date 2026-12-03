@@ -1,4 +1,5 @@
 // Pure budget/timeout rules (spec §4.4/§5.7). No I/O, clock or randomness: callers pass the configuration, instants and elapsed values.
+import { impediment } from './impediment-owner.js';
 import type { BudgetCounter, CounterView, DurationView, ExecutionTiming, Impediment, WorkBudget } from '../types.js';
 import { continuationsPerWork } from '../../contracts/index.js';
 
@@ -77,7 +78,7 @@ export function chargeDecision(budget: WorkBudget, motive: Motive): ChargeDecisi
 
 export function exhaustionImpediment(counter: BudgetCounterName, work_id: string, since: string): Impediment {
   if (counter === 'continuations')
-    return {
+    return impediment({
       code: exhaustionCodes.continuations,
       scope: 'work',
       since,
@@ -86,16 +87,16 @@ export function exhaustionImpediment(counter: BudgetCounterName, work_id: string
         'budget again after progress, and the continuations of this Work are exhausted; nothing continues automatically. Inspect the progress ' +
         `(\`factory show ${work_id}\`), then grant more explicitly with \`factory grant ${work_id} --continuations <n>\` (history is kept, counters are ` +
         `never reset), or \`factory cancel ${work_id}\`.`,
-    };
+    });
   const flag = counter === 'corrections' ? '--corrections' : '--recoveries';
-  return {
+  return impediment({
     code: exhaustionCodes[counter],
     scope: 'work',
     since,
     nextStep:
       `The ${counter === 'corrections' ? 'correction' : 'operational recovery'} budget of this Work is ` +
       `exhausted; nothing is retried automatically. Grant more explicitly with \`factory grant ${work_id} ${flag} <n>\` (history is kept, counters are never reset).`,
-  };
+  });
 }
 
 /** Explicit grant through an authorized ingress: an open, current Work and a positive integer amount. */
@@ -131,7 +132,7 @@ export function classifyOverrun(input: {
 }
 
 export function timeoutImpediment(timeoutSeconds: number, since: string, evidence: 'measured' | 'lower-bound'): Impediment {
-  return {
+  return impediment({
     code: 'EXECUTION_TIMEOUT',
     scope: 'work',
     since,
@@ -139,10 +140,10 @@ export function timeoutImpediment(timeoutSeconds: number, since: string, evidenc
       `The Execution reached its configured timeout (${timeoutSeconds} s per Execution, ` +
       `${evidence === 'measured' ? 'measured' : 'proven lower bound'} on the controller monotonic clock); it is interrupted/blocked for intervention. Nothing is ` +
       'retried automatically and no new clock is started for it; answers and grants do not remove this impediment. Inspect with `factory show`.',
-  };
+  });
 }
 export function overrunNotExcludedImpediment(timeoutSeconds: number, since: string): Impediment {
-  return {
+  return impediment({
     code: 'TIMEOUT_OVERRUN_NOT_EXCLUDED',
     scope: 'work',
     since,
@@ -150,7 +151,7 @@ export function overrunNotExcludedImpediment(timeoutSeconds: number, since: stri
       `The end of the previous Execution was lost (controller restart); with a ` +
       `configured timeout of ${timeoutSeconds} s an overrun cannot be excluded from the evidence, so it is not resumed automatically. Inspect the ` +
       'Execution and decide explicitly (recovery, ticket 26).',
-  };
+  });
 }
 
 const silence = 'Silence is not a stall: tools and commands may run silently; cancellation remains an explicit operator decision.';

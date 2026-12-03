@@ -1,3 +1,4 @@
+import { impediment } from '../rules/impediment-owner.js';
 import { environmentNotEvaluated } from '../rules/environment.js';
 import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
@@ -144,16 +145,19 @@ export async function cancelIn(
       'Cancellation recorded: credentials are withdrawn and the stop requested; the Slot is released only after the confirmed cessation. Nothing on GitHub is undone.',
   };
   const who = cancellerOf(by);
-  addImpediment(work!, {
-    code: cycleImpediments.cancelled,
-    scope: 'work',
-    since: at,
-    nextStep:
-      `${who}: no new action, publication or renewal. ` +
-      (work!.ticket.tracker === 'jira'
-        ? 'No new cycle of this Card starts from Jira.'
-        : '`factory new <owner/repo#number>` starts another cycle once cessation is confirmed.'),
-  });
+  addImpediment(
+    work!,
+    impediment({
+      code: cycleImpediments.cancelled,
+      scope: 'work',
+      since: at,
+      nextStep:
+        `${who}: no new action, publication or renewal. ` +
+        (work!.ticket.tracker === 'jira'
+          ? 'No new cycle of this Card starts from Jira.'
+          : '`factory new <owner/repo#number>` starts another cycle once cessation is confirmed.'),
+    }),
+  );
   if (by.kind === 'question')
     work!.history.push({
       at,
@@ -241,14 +245,17 @@ export async function acceptResume(
       removeImpediments(work, [noProgressCode, ...(decision.kind === 'accept' ? decision.remove : [])]);
       work.bootLedger = [];
       if (decision.kind === 'accept')
-        addImpediment(work, {
-          code: cycleImpediments.resumePending,
-          scope: 'work',
-          since: at,
-          nextStep:
-            'Resume accepted: the next complete read of the Ticket must ' +
-            'show it open with the configured label; then the Work re-enters its queue position. Other impediments still apply.',
-        });
+        addImpediment(
+          work,
+          impediment({
+            code: cycleImpediments.resumePending,
+            scope: 'work',
+            since: at,
+            nextStep:
+              'Resume accepted: the next complete read of the Ticket must ' +
+              'show it open with the configured label; then the Work re-enters its queue position. Other impediments still apply.',
+          }),
+        );
       applyRecoveryRequest(work, { executionId: work.execution?.executionId ?? null, code: noProgressCode, at, reason: `operator-resume:${noProgressCode}` });
       history(
         work,
@@ -263,14 +270,17 @@ export async function acceptResume(
     if (decision.kind === 'already') return receiptOf(input, input.work_id, 'already-satisfied', decision.code);
     const at = new Date().toISOString();
     removeImpediments(work!, decision.remove);
-    addImpediment(work!, {
-      code: cycleImpediments.resumePending,
-      scope: 'work',
-      since: at,
-      nextStep:
-        'Resume accepted: the next complete read of the Ticket must ' +
-        'show it open with the configured label; then the Work re-enters its queue position. Other impediments still apply.',
-    });
+    addImpediment(
+      work!,
+      impediment({
+        code: cycleImpediments.resumePending,
+        scope: 'work',
+        since: at,
+        nextStep:
+          'Resume accepted: the next complete read of the Ticket must ' +
+          'show it open with the configured label; then the Work re-enters its queue position. Other impediments still apply.',
+      }),
+    );
     history(work!, 'resume-accepted', 'local-cli', `${input.request_id}:${decision.remove.join(',')}`, at);
     return receiptOf(input, work!.work_id, 'accepted', null);
   });
@@ -613,12 +623,12 @@ export async function acceptNewCycle(
       } as WorkRecord['authorization'],
       queue: { category: 'normal', sequence, pending: true },
       impediments: [
-        {
+        impediment({
           code: 'DEPENDENCIES_NOT_EVALUATED',
           scope: 'work',
           since: at,
           nextStep: 'Native blocked_by evaluation must complete before any dispatch; the next polling round evaluates it.',
-        },
+        }),
         // Ticket 44: a new cycle is a new Work: it pins the declaration at the base tip read by the next polling round, never the predecessor's.
         environmentNotEvaluated(at).impediment,
       ],
@@ -811,14 +821,17 @@ async function recordReopen(
       Object.assign(reopen, { state: 'confirmed', observation: { at, outcome: 'open' }, settledAt: at });
       work.result = 'open';
       removeImpediments(work, [cycleImpediments.closedUnmerged]);
-      addImpediment(work, {
-        code: cycleImpediments.resumeRequired,
-        scope: 'work',
-        since: at,
-        nextStep:
-          'The own pull request is open again. Reopening grants no resume, scope or budget: ' +
-          '`factory resume <work>` (current requirements re-read), then the usual commands (repair, update-scope, grant) decide any new activity.',
-      });
+      addImpediment(
+        work,
+        impediment({
+          code: cycleImpediments.resumeRequired,
+          scope: 'work',
+          since: at,
+          nextStep:
+            'The own pull request is open again. Reopening grants no resume, scope or budget: ' +
+            '`factory resume <work>` (current requirements re-read), then the usual commands (repair, update-scope, grant) decide any new activity.',
+        }),
+      );
       work.closure!.cause = null;
       work.closure!.nextStep = 'Reopened and confirmed by observation; the Work stays suspended until `factory resume`.';
       history(work, 'reopen-confirmed', 'controller-cycles', effectId, at);

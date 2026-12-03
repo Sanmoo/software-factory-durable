@@ -1,3 +1,4 @@
+import { impediment } from './impediment-owner.js';
 import type { BootLedgerEntry, Impediment, OriginObservation } from '../types.js';
 export type { BootLedgerEntry } from '../types.js';
 
@@ -99,7 +100,7 @@ export function noProgressImpediment(
   input: { boots: readonly [string, string]; tip: string | null; branch: string; workId?: string },
   since: string,
 ): Impediment {
-  return {
+  return impediment({
     code: noProgressCode,
     scope: 'work',
     since,
@@ -109,5 +110,5 @@ export function noProgressImpediment(
       'The usual cause is a single step longer than one boot. Inspect the Work (`factory show`, `factory logs`), change what makes the step indivisible or the boot duration of the ' +
       `sandbox profile, then let the Work try again with \`factory resume ${input.workId ?? '<work>'} --request-id <id>\` (it returns as one operational recovery and the sequence of ` +
       'boots is counted from zero), or cancel it.',
-  };
+  });
 }

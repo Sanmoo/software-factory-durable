@@ -1,3 +1,4 @@
+import { impediment } from './impediment-owner.js';
 import { environmentDeclarationPath, type EnvironmentDeclarationObservation } from '../../contracts/index.js';
 import type { Impediment, WorkEnvironment } from '../types.js';
 
@@ -12,12 +13,12 @@ export const environmentExample =
 export function environmentNotEvaluated(since: string): { environment: WorkEnvironment; impediment: Impediment } {
   return {
     environment: { state: 'not-evaluated', since, code: null },
-    impediment: {
+    impediment: impediment({
       code: 'ENVIRONMENT_NOT_EVALUATED',
       scope: 'work',
       since,
       nextStep: `The environment declaration (${environmentDeclarationPath} at the base commit) has not been read yet; polling reads it before any start.`,
-    },
+    }),
   };
 }
 
@@ -50,7 +51,7 @@ export function environmentOutcome(
     return {
       environment: { state: 'not-declared', commit: observation.commit, observedAt: observation.observedAt },
       event: current.state === 'not-declared' ? null : `environment-not-declared:${observation.commit}`,
-      impediment: {
+      impediment: impediment({
         code: 'ENVIRONMENT_NOT_DECLARED',
         scope: 'work',
         since: context.at,
@@ -58,7 +59,7 @@ export function environmentOutcome(
           `${where} at ${observation.commit.slice(0, 12)}) has no ${environmentDeclarationPath}; every repository declares the environment its Work runs in. ` +
           `Merge that file into ${context.base} (${environmentExample}); polling re-reads it and this Work starts with the declared environment. ` +
           'There is no fallback to the generic guest.',
-      },
+      }),
     };
   }
   if (observation.kind === 'invalid') {
@@ -78,20 +79,20 @@ export function environmentOutcome(
         current.state === 'invalid' && current.sha256 === observation.sha256
           ? null
           : `environment-invalid:${observation.commit}:${observation.sha256 ?? 'none'}`,
-      impediment: {
+      impediment: impediment({
         code: 'ENVIRONMENT_DECLARATION_INVALID',
         scope: 'work',
         since: context.at,
         nextStep:
           `${environmentDeclarationPath} of ${where} at ${observation.commit.slice(0, 12)}) is invalid: ${errors}${observation.errors.length > 8 ? '; …' : ''}. ` +
           `Fix it on ${context.base} (${environmentExample}); polling re-reads it. There is no fallback to the generic guest.`,
-      },
+      }),
     };
   }
   return {
     environment: { state: 'not-evaluated', since: current.state === 'not-evaluated' ? current.since : context.at, code: observation.code },
     event: null,
-    impediment: {
+    impediment: impediment({
       code: 'ENVIRONMENT_NOT_EVALUATED',
       scope: 'work',
       since: context.at,
@@ -100,6 +101,6 @@ export function environmentOutcome(
           0,
           1024,
         ),
-    },
+    }),
   };
 }

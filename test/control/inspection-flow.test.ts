@@ -219,7 +219,7 @@ test('AC2/AC4/AC5 logs list real protected captures by Execution/role with their
   await noRecords.run(stopped.signal);
 });
 
-test('AC1 show carries the correlated chain: identities, executions, phase/next step, publication, models and observation freshness', async t => {
+test('AC1 show carries the correlated chain: identities, executions, phase/next step, owner of each impediment, publication, models and observation freshness', async t => {
   const { work_id, path, root } = await seeded(t);
   const control = await openControl({ storagePath: path, runtimeInventory: 'unknown', execution: ports(root) });
   const shown = (await control.inspect({ kind: 'show', work_id })) as Extract<ShowView, { kind: 'work' }>;
@@ -239,6 +239,11 @@ test('AC1 show carries the correlated chain: identities, executions, phase/next 
     waitingFor: 'impediment:RECOVERY_BLOCKED',
     nextStep: 'Inspect the Execution evidence and decide explicitly.',
   });
+  // An Impediment recorded without an owner shows the owner of its code.
+  assert.deepEqual(
+    shown.work.impediments.map(item => [item.code, item.owner]),
+    [['RECOVERY_BLOCKED', 'operator']],
+  );
   assert.equal(chain.publication?.pullRequest?.number, 42);
   assert.deepEqual(chain.models, [{ role: 'builder', provider: 'openai-codex', model: 'gpt-5.5', source: 'builder-session' }]);
   assert.ok(chain.references.some(item => item.kind === 'builder-session' && item.executionId === 'e-2'));

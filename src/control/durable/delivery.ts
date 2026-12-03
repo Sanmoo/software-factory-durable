@@ -1,3 +1,4 @@
+import { impediment } from '../rules/impediment-owner.js';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type {
   CleanupOutcome,
@@ -119,7 +120,7 @@ export async function recordMergeObservation(
           'Own pull request closed without merge: not delivered. Continue: `factory reopen <work>` then `factory resume <work>`; abandon: `factory cancel <work>` then `factory new`.',
       };
       if (!work.impediments.some(item => item.code === 'PULL_REQUEST_CLOSED_UNMERGED'))
-        work.impediments.push({ code: 'PULL_REQUEST_CLOSED_UNMERGED', scope: 'work', since: at, nextStep: work.closure.nextStep });
+        work.impediments.push(impediment({ code: 'PULL_REQUEST_CLOSED_UNMERGED', scope: 'work', since: at, nextStep: work.closure.nextStep }));
       work.history.push({
         at,
         event: 'pull-request-closed-unmerged',

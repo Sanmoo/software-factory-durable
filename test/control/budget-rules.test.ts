@@ -188,6 +188,7 @@ test('each exhausted counter tells the operator exactly how to grant more', () =
   assert.deepEqual(exhaustionImpediment('corrections', 'w-1', at), {
     code: 'CORRECTION_LIMIT_REACHED',
     scope: 'work',
+    owner: 'developer',
     since: at,
     nextStep:
       'The correction budget of this Work is exhausted; nothing is retried automatically. ' +
@@ -196,6 +197,7 @@ test('each exhausted counter tells the operator exactly how to grant more', () =
   assert.deepEqual(exhaustionImpediment('recoveries', 'w-1', at), {
     code: 'RECOVERY_LIMIT_REACHED',
     scope: 'work',
+    owner: 'developer',
     since: at,
     nextStep:
       'The operational recovery budget of this Work is exhausted; nothing is retried automatically. ' +
@@ -204,6 +206,7 @@ test('each exhausted counter tells the operator exactly how to grant more', () =
   assert.deepEqual(exhaustionImpediment('continuations', 'w-1', at), {
     code: 'CONTINUATION_LIMIT_REACHED',
     scope: 'work',
+    owner: 'developer',
     since: at,
     nextStep:
       'The Builder reached its per-Execution budget again after progress, and the continuations of this Work are exhausted; ' +
@@ -220,6 +223,7 @@ test('the timeout impediments name the timeout, the evidence and the next step',
   assert.deepEqual(timeoutImpediment(120, at, 'measured'), {
     code: 'EXECUTION_TIMEOUT',
     scope: 'work',
+    owner: 'developer',
     since: at,
     nextStep:
       'The Execution reached its configured timeout (120 s per Execution, measured on the controller monotonic clock); ' +
@@ -230,6 +234,7 @@ test('the timeout impediments name the timeout, the evidence and the next step',
   assert.deepEqual(overrunNotExcludedImpediment(60, at), {
     code: 'TIMEOUT_OVERRUN_NOT_EXCLUDED',
     scope: 'work',
+    owner: 'none',
     since: at,
     nextStep:
       'The end of the previous Execution was lost (controller restart); with a configured timeout of 60 s an overrun cannot be ' +

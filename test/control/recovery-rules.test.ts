@@ -416,14 +416,17 @@ test('each recovery impediment says what is kept and what the operator inspects,
   assert.deepEqual(recoveryImpediment('RECOVERY_CESSATION_UNCONFIRMED', 'observe-failed', since), {
     code: 'RECOVERY_CESSATION_UNCONFIRMED',
     scope: 'work',
+    owner: 'operator',
     since,
     nextStep:
       "The host could not confirm the cessation of this Work's own boot/worker/subprocesses (observe-failed); its Slot and reservation are kept and no " +
-      'substitute starts. Inspect the environment (`factory show`); the next controller boot observes and stops it again.',
+      'substitute starts. Inspect the environment (`factory show`) and stop what still runs on the host; then restart the controller (`factory run`, ' +
+      'or its service): its boot observes the cessation again and releases the Slot.',
   });
   assert.deepEqual(recoveryImpediment('RECOVERY_START_UNCERTAIN', 'START_RECEIPT_INCOMPLETE', since), {
     code: 'RECOVERY_START_UNCERTAIN',
     scope: 'work',
+    owner: 'none',
     since,
     nextStep:
       'It cannot be established whether the interrupted Execution started (START_RECEIPT_INCOMPLETE); its budget reservation is kept (never consumed ' +
@@ -432,6 +435,7 @@ test('each recovery impediment says what is kept and what the operator inspects,
   assert.deepEqual(recoveryImpediment('RECOVERY_BLOCKED', 'WORKER_AUTHORIZATION_FAILED', since), {
     code: 'RECOVERY_BLOCKED',
     scope: 'work',
+    owner: 'developer',
     since,
     nextStep:
       'The interrupted Execution ended with WORKER_AUTHORIZATION_FAILED, which is not a transient operational failure: nothing is retried ' +
@@ -445,6 +449,7 @@ test('a lost request and a returned failure block with their exact explicit exit
   assert.deepEqual(blockedRequestImpediment('w-1', 'request:b-1:CODE', 'QUESTION_RECORD_INCOMPLETE', since), {
     code: 'RECOVERY_BLOCKED',
     scope: 'work',
+    owner: 'none',
     since,
     nextStep:
       'The interrupted Builder preserved a request in Records that could not be read intact (QUESTION_RECORD_INCOMPLETE); nothing is retried ' +
@@ -457,9 +462,11 @@ test('a lost request and a returned failure block with their exact explicit exit
   assert.deepEqual(failure('reconciled'), {
     code: 'RECOVERY_BLOCKED',
     scope: 'work',
+    owner: 'developer',
     since,
     nextStep: `The Execution ended with CODE, which is not a transient operational failure${tail}`,
   });
+  assert.deepEqual([failure('deterministic').owner, failure('repeated').owner], ['operator', 'developer']);
   assert.equal(
     failure('deterministic').nextStep,
     `The Execution ended with CODE, which is a configuration or credential failure that repeating cannot fix${tail}`,
@@ -566,6 +573,7 @@ test('a refused boot or preparation names its cause, the exact retry command and
   assert.deepEqual(blockedStartImpediment('w-1', 'START_GUEST_ASSETS_INVALID', null, since), {
     code: 'RECOVERY_BLOCKED',
     scope: 'work',
+    owner: 'operator',
     since,
     nextStep: `${head('START_GUEST_ASSETS_INVALID')}; nothing started and nothing is retried automatically.${retry('START_GUEST_ASSETS_INVALID')}${end}`,
   });
@@ -605,6 +613,7 @@ test('the reviewer retry limit blocks with its exact two decisions', () => {
   assert.deepEqual(reviewerRetryLimitImpediment('w-1', '2026-11-19T10:00:00.000Z'), {
     code: 'RECOVERY_BLOCKED',
     scope: 'work',
+    owner: 'none',
     since: '2026-11-19T10:00:00.000Z',
     nextStep:
       'A reviewer failed again after its 2 automatic retries in the review round (REVIEWER_RETRY_LIMIT); its own boot was stopped and nothing is ' +

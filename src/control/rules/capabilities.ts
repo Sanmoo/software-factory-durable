@@ -1,3 +1,4 @@
+import { impediment } from './impediment-owner.js';
 import {
   declaresCapability,
   environmentDeclarationPath,
@@ -34,12 +35,13 @@ const requiredBy: Record<SandboxCapabilityName, string> = {
 
 /** V2-04 (pure): the visible impediment of a Work that does not start because its repository requires `missing`. Never a fallback. */
 export function capabilityImpediment(missing: readonly SandboxCapabilityName[], context: { repository: string }): Impediment {
-  return {
+  return impediment({
     code: sandboxCapabilityImpediment,
     scope: 'work',
     nextStep:
       `${context.repository} requires a sandbox capability this installation's sandbox does not declare: ` +
       `${missing.map(name => `${name} (${requiredBy[name]})`).join('; ')}. The Work does not start. Remove that requirement from the repository's declaration ` +
-      '(it applies to Works admitted afterwards) or run the installation on a sandbox that declares the capability; there is no fallback to another sandbox.',
-  };
+      '(it applies to Works admitted afterwards) or configure the installation with a sandbox that declares the capability and restart the controller ' +
+      '(`factory run`, or its service); there is no fallback to another sandbox.',
+  });
 }
