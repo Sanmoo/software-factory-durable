@@ -308,12 +308,12 @@ export function recoveryImpediment(
       : code === 'RECOVERY_START_UNCERTAIN'
         ? `It cannot be established whether the interrupted Execution started (${detail}); its budget reservation is kept (never consumed or released ` +
           'by guess). Inspect the Records evidence of the Execution and decide explicitly.'
-        : `The interrupted Execution ended with ${detail}, which is not a transient operational failure: nothing is retried automatically. Inspect ` +
-          'the Execution evidence and decide explicitly.';
-  return impediment(
-    { code, scope: 'work', since, nextStep },
-    code === 'RECOVERY_BLOCKED' ? blockedRecoveryOwner({ kind: 'failure', code: detail, deterministic: false }) : undefined,
-  );
+        : code === 'RECOVERY_BLOCKED' && blockedRecoveryOwner(detail) === 'operator'
+          ? `The interrupted Execution ended with ${detail}, a configuration or credential failure of the installation that repeating cannot fix: ` +
+            'nothing is retried automatically. Fix it in the installation, then `factory cancel <work>` and `factory new <owner/repo#number>` for a new cycle.'
+          : `The interrupted Execution ended with ${detail}, which is not a transient operational failure: nothing is retried automatically. Inspect ` +
+            'the Execution evidence and decide explicitly.';
+  return impediment({ code, scope: 'work', since, nextStep }, code === 'RECOVERY_BLOCKED' ? blockedRecoveryOwner(detail) : undefined);
 }
 
 /**
@@ -362,7 +362,7 @@ export function blockedRequestImpediment(workId: string, reference: string, code
         'nothing is retried automatically and the lost request is never reconstructed. Inspect the Execution evidence; to continue WITHOUT it, ' +
         `\`factory resume ${workId} --override-blocked-recovery ${reference} --request-id <id>\` (one operational recovery unit), or \`factory cancel ${workId}\`.`,
     },
-    blockedRecoveryOwner({ kind: 'retry' }),
+    blockedRecoveryOwner(null),
   );
 }
 
@@ -406,7 +406,7 @@ export function blockedFailureImpediment(
         `nothing is retried automatically. ${fix ?? 'Inspect the Execution evidence (`factory show`, `factory logs`) and fix the cause'}; then, to continue in a substitute ` +
         `Execution, \`factory resume ${workId} --override-blocked-recovery ${reference} --request-id <id>\` (one operational recovery unit), or \`factory cancel ${workId}\`.`,
     },
-    blockedRecoveryOwner({ kind: 'failure', code, deterministic: why === 'deterministic' }),
+    blockedRecoveryOwner(why === 'repeated' || why === 'publication' ? null : code),
   );
 }
 
@@ -544,7 +544,7 @@ export function blockedStartImpediment(workId: string, code: string, detail: str
           : '') +
         `, one operational recovery unit; or \`factory cancel ${workId}\`.`,
     },
-    blockedRecoveryOwner(retriesEnvironmentBase(code) || remedies.some(isDiskRemedy) ? { kind: 'retry' } : { kind: 'failure', code, deterministic: true }),
+    blockedRecoveryOwner(retriesEnvironmentBase(code) ? null : code),
   );
 }
 
@@ -608,7 +608,7 @@ export function reviewerRetryLimitImpediment(workId: string, since: string): Imp
         `a new review round, \`factory resume ${workId} --new-review-round --request-id <id>\` (one operational recovery unit: the Builder resumes on the ` +
         `preserved workspace and hands off again for a new round with the current reviewer budget), or \`factory cancel ${workId}\`. The unverified round is never accepted as verified.`,
     },
-    blockedRecoveryOwner({ kind: 'retry' }),
+    blockedRecoveryOwner(null),
   );
 }
 

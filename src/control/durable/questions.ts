@@ -164,7 +164,7 @@ export async function recordContentLost(
           ...(boundQuestionId ? { questionId: boundQuestionId } : {}),
           nextStep:
             `Execution ${executionId} reported question ${/^[0-9a-f-]{36}$/.test(questionId) ? questionId : '(invalid id)'} but ${reason}; ` +
-            "nothing was published or invented. Inspect the worker's preserved Records evidence and decide explicitly (recovery, ticket 26).",
+            "nothing was published or invented. Inspect the worker's preserved Records evidence and decide explicitly.",
         }),
       );
     return 'recorded' as const;
