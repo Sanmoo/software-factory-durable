@@ -6,11 +6,12 @@ import { z } from 'zod';
 import { connect, listen, protocolVersion, type Channel, type Envelope } from '../protocol/index.js';
 import type { InvestigationAgent, InvestigationShell } from '../sandbox/index.js';
 import { loadSkillPack, skillPacks, triagerActivationPrompt, type SkillPackId, type TriagerActivation } from './skill-pack.js';
-import { activeMcpSources, triagerMcpSchema, type McpRegistration } from './triager-mcp.js';
+import { mcpSourcesSchema } from '../platform/host/index.js';
+import { activeMcpSources, type McpRegistration } from './mcp-selection.js';
 import type { TriagerHost } from './triager-tools.js';
 import type { ReviewerProfile } from './worker-start.js';
 
-export type { McpRegistration } from './triager-mcp.js';
+export type { McpRegistration } from './mcp-selection.js';
 export type { TriagerHost } from './triager-tools.js';
 export { triagerToolNames } from './triager-tools.js';
 
@@ -26,7 +27,7 @@ const bootstrapSchema = z.object({
   factoryRoot: z.string().min(1),
   prompt: z.string().min(1),
   profile: z.record(z.string(), z.unknown()),
-  mcp: triagerMcpSchema.optional(),
+  mcp: mcpSourcesSchema.optional(),
 });
 const sessionResult = z.strictObject({
   status: z.enum(['completed', 'interrupted']),

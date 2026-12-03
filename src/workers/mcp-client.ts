@@ -13,16 +13,16 @@ import {
   type Tool,
 } from '@earendil-works/pi-mcp';
 import type { ToolDefinition } from '#factory-pi';
-import type { TriagerMcp } from './triager-mcp-selection.js';
+import type { McpSources } from './mcp-selection.js';
 
-// The tools of the active MCP Profiles of a Triager session. The client runs in the agent process of the
-// attempt, on the Host. It is NOT the SDK's MCP extension: that one reads the operator's own agent directory unless told otherwise,
+// The tools of the active MCP Profiles of one agent session (the Triager's attempt, the Builder's Execution). The client runs in the
+// agent process, on the Host. It is NOT the SDK's MCP extension: that one reads the operator's own agent directory unless told otherwise,
 // registers every tool of a server for codemode and tool_search whatever the session lists, and runs outside the session's Host
 // budget. Here each selected tool is one tool of the session, bound to one name of one server: no other tool of the server is
 // reachable from the session, by any route, and the selection is checked again at each call. The only configuration is the one the
-// Control wrote in the attempt's bootstrap.
+// Control wrote in the agent's bootstrap.
 
-export { activeMcpSources, triagerMcpSchema, type McpRegistration, type TriagerMcp } from './triager-mcp-selection.js';
+export { activeMcpSources, type McpRegistration, type McpSources } from './mcp-selection.js';
 
 /** Larger than this, an answer of a server is refused whole (the model-facing text is cut much earlier, at the SDK's 20 KB). */
 const maxMessageBytes = 4 * 1024 * 1024;
@@ -44,7 +44,7 @@ async function readToken(path: string): Promise<string> {
 
 const told = (code: string, reason: string) =>
   new Error(`${code}: ${reason} The Factory did not retry this call; go on without it, or try it once more later.`);
-/** What the Triager is told when a call did not produce a result: a closed code and a bounded reason, never a body or a stack. */
+/** What the agent is told when a call did not produce a result: a closed code and a bounded reason, never a body or a stack. */
 function failure(error: unknown, timeoutMs: number): Error {
   if (error instanceof McpTimeoutError) return told('MCP_SOURCE_TIMEOUT', `the source did not answer within ${Math.ceil(timeoutMs / 1000)} s.`);
   if (error instanceof McpError) return told('MCP_SOURCE_ERROR', `the source refused the call (${error.message.slice(0, 2000)}).`);
@@ -55,8 +55,8 @@ function failure(error: unknown, timeoutMs: number): Error {
   return told('MCP_SOURCE_UNAVAILABLE', `the source could not be reached${error instanceof McpHttpError ? ` (HTTP ${error.status})` : ''}.`);
 }
 
-type Source = TriagerMcp['sources'][number];
-type Limits = Pick<TriagerMcp, 'requestTimeoutMs' | 'startupTimeoutMs'>;
+type Source = McpSources['sources'][number];
+type Limits = Pick<McpSources, 'requestTimeoutMs' | 'startupTimeoutMs'>;
 
 /**
  * One server: its connection (made again when it was lost, at most once per call) and the single gate every call to it goes through.
@@ -69,7 +69,7 @@ export function sourceClient(source: Source, token: string | null | Error, limit
     if (token instanceof Error) throw token;
     if (client?.connectionState === 'connected') return client;
     await client?.close().catch(() => {});
-    client = new McpClient({ name: 'software-factory-triager', version: '1', requestTimeoutMs: limits.startupTimeoutMs });
+    client = new McpClient({ name: 'software-factory', version: '1', requestTimeoutMs: limits.startupTimeoutMs });
     const transport = new StreamableHttpTransport({
       url: source.url,
       headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -122,6 +122,20 @@ function offered(source: Source, client: ReturnType<typeof sourceClient>, catalo
     schema: openSchema as unknown,
   }));
 }
+const withheldOutput = 'TOOL_OUTPUT_WITHHELD: the output carried a Factory credential and was not delivered.';
+/** What a source answers, result or error, never carries a credential of the Factory to the model. */
+function withholding(tool: ToolDefinition, withheld: (text: string) => boolean): ToolDefinition {
+  return {
+    ...tool,
+    async execute(...args: Parameters<ToolDefinition['execute']>) {
+      const result = await tool.execute(...args).catch((error: unknown) => {
+        throw withheld(error instanceof Error ? error.message : String(error)) ? new Error(withheldOutput) : error;
+      });
+      if (withheld(JSON.stringify(result))) throw new Error(withheldOutput);
+      return result;
+    },
+  };
+}
 function sourceTools(source: Source, client: ReturnType<typeof sourceClient>, catalogue: Tool[] | null, taken: Set<string>): ToolDefinition[] {
   return offered(source, client, catalogue).map(tool => {
     const name = createMcpToolName(source.server, tool.name, candidate => taken.has(candidate));
@@ -140,9 +154,10 @@ function sourceTools(source: Source, client: ReturnType<typeof sourceClient>, ca
 
 /**
  * Connects to the servers of the active profiles and returns their selected tools for ONE session. A server that does not answer costs
- * the session its start-up time at most, never the attempt. `secrets`: the tokens read, for the session to withhold from the model.
+ * the session its start-up time at most, never the session. `secrets`: the tokens read. `withheld` says whether a text carries a value the
+ * session never hands to the model (the tokens among them): an answer or error that does is withheld whole.
  */
-export async function openTriagerMcp(mcp: TriagerMcp | undefined, signal: AbortSignal) {
+export async function openMcpTools(mcp: McpSources | undefined, signal: AbortSignal, withheld: (text: string) => boolean) {
   const taken = new Set<string>();
   const opened = await Promise.all(
     (mcp?.sources ?? []).map(async source => {
@@ -152,7 +167,7 @@ export async function openTriagerMcp(mcp: TriagerMcp | undefined, signal: AbortS
     }),
   );
   return {
-    tools: opened.flatMap(item => sourceTools(item.source, item.client, item.catalogue, taken)),
+    tools: opened.flatMap(item => sourceTools(item.source, item.client, item.catalogue, taken)).map(tool => withholding(tool, withheld)),
     secrets: opened.flatMap(item => (typeof item.token === 'string' ? [item.token] : [])),
     async close() {
       await Promise.all(opened.map(item => item.client.close()));

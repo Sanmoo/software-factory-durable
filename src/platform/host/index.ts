@@ -1,4 +1,6 @@
 export { workerBootstrapSchema, workerLaunchSchema, type WorkerLaunch } from './worker-bootstrap.js';
+// The MCP sources of an agent's bootstrap (Triager attempt, Builder Execution).
+export { mcpSourcesSchema, type McpSources } from './mcp-sources.js';
 // Private composition on an existing fixed child channel; no public tool/reader.
 export {
   createSecretPublisher,

@@ -13,7 +13,7 @@ import {
 import type { InvestigationShell } from '../sandbox/index.js';
 import { openFactoryOAuth } from './factory-oauth.js';
 import { budgetFor, qualifyOAuth, type QualificationLimits } from './oauth-qualification.js';
-import { openTriagerMcp, type TriagerMcp } from './triager-mcp.js';
+import { openMcpTools, type McpSources } from './mcp-client.js';
 import { triagerTools, type TriagerHost } from './triager-tools.js';
 import { sessionRefusal, thinkingLevelOf } from './worker-session.js';
 import type { ReviewerProfile } from './worker-start.js';
@@ -32,7 +32,7 @@ type TriagerSessionOptions = {
   /** Installation root of an OAuth profile's credential store; a profile with its own key needs none. */
   factoryRoot?: string;
   /** The servers and selections of the active MCP Profiles (none: the session has no MCP tool). */
-  mcp?: TriagerMcp | undefined;
+  mcp?: McpSources | undefined;
 };
 /**
  * `concluded`: the Control accepted a Verdict in this session. `closedBy`: which Host count or failure closed a session that did not end
@@ -225,7 +225,7 @@ async function converse(options: TriagerSessionOptions, runtime: ModelRuntime, s
   qualification.check();
   const toolCalls: Record<string, number> = {};
   // The client of the active MCP Profiles lives in this process, configured by the attempt's bootstrap alone.
-  const mcp = await openTriagerMcp(options.mcp, signal);
+  const mcp = await openMcpTools(options.mcp, signal, text => secrets.some(secret => text.includes(secret)));
   secrets.push(...mcp.secrets);
   const tools = triagerTools(
     {
