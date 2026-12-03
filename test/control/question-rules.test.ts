@@ -357,6 +357,7 @@ test('a repair command carries its trimmed reason, bounded and without control c
   assert.deepEqual(parseFactoryCommand(`/factory repair ${'r'.repeat(2001)}`), { kind: 'invalid', code: 'REPAIR_REASON_INVALID' });
   assert.deepEqual(parseFactoryCommand('/factory repair bell\u0007'), { kind: 'invalid', code: 'REPAIR_REASON_INVALID' });
   assert.deepEqual(parseFactoryCommand('/factory repair'), { kind: 'invalid', code: 'REPAIR_REASON_MISSING' });
+  assert.deepEqual(parseFactoryCommand('/factory repair\u00a0'), { kind: 'invalid', code: 'REPAIR_REASON_MISSING' });
 });
 
 test('a bot is named by its suffix only, and an operator without a pinned id matches by its login', () => {

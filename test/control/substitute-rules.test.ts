@@ -374,3 +374,26 @@ test('the last recorded versions take each kind on its own, from v0, never lower
   );
   assert.equal(versions({ versions: { spec: { version: 'xv9' }, instructions: { version: 'v9x' } } }, { versions: { spec: { version: 'v1234567' } } }), null);
 });
+
+test('an unread channel record with no effect listed says only that, and unknown boot consumption and an unrecorded instructions version are said', () => {
+  const text = substitutePackage(
+    input({
+      boots: [],
+      effects: [],
+      effectsUnread: 'CHANNEL_REPORT_UNREADABLE',
+      consumption: { executions: 1, executionMs: 0, boots: { unit: 'u', seconds: null, lowerBound: true }, recoveries: null },
+      artifactsLost: true,
+      versions: { spec: 'v1', instructions: null },
+    }),
+  ).split('\n');
+  const from = text.indexOf('Boots of this Work: the sandbox reported none.');
+  assert.deepEqual(text.slice(from, from + 4), [
+    'Boots of this Work: the sandbox reported none.',
+    'The Factory could NOT read its record of tool calls of uncertain result for the lost environment (CHANNEL_REPORT_UNREADABLE): the list may be incomplete. Treat every effect ' +
+      'outside the checkout that an earlier session may have made (deployments, migrations, messages, external writes) as of UNCERTAIN result: do not repeat it on the assumption ' +
+      'that it did not run; inspect with read-only commands or ask.',
+    'Accumulated consumption of this Work (it does not restart with a loss): 1 Execution(s), 0 s of measured Execution time; boot consumption unknown.',
+    'Request versions: a boot ended before its /artifacts were collected. The last versions the Factory recorded are spec v1 and instructions none: if /artifacts/spec or ' +
+      '/artifacts/instructions lacks the request, preserve it again as spec v2 and instructions v1 (a NEW version; never reuse or edit a number).',
+  ]);
+});
