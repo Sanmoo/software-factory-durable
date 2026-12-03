@@ -7,7 +7,8 @@ import { builderGh } from '../entrypoints/lambda-composed-fixture.js';
 import type { FakeGuest, lambdaGuestFake } from '../sandbox/lambda-guest-fake.js';
 
 // The agents of a scenario are narrated: every call the factory makes to an agent is held until a step says what the agent does.
-// The only act no step narrates is the Builder ending its turn after reviews without findings (the Host's closing capture).
+// Asking includes the factory's next call, the publication of the workspace before the environment ends for the wait. The only act no
+// step narrates is the Builder ending its turn after reviews without findings (the Host's closing capture).
 
 /** The commit of the proposal the narrated Builder delivers, and the page it holds. */
 export const proposalHead = 'd'.repeat(40);

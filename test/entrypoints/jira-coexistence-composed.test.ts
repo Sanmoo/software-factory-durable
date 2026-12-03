@@ -311,7 +311,7 @@ test('GitHub acme/tickets#42 and Jira PAG-42 routed to acme/project: two Works w
   assert.deepEqual([jira.ticket.key, jira.ticket.issueId, jira.ticket.siteId, jira.repository.repository], ['PAG-42', '81042', 'site-A', 'acme/project']);
   assert.notEqual(github.work_id, jira.work_id, 'same apparent number, two identities');
 
-  // The Jira Work asks and is answered on its Card (the Question and its answer are features/perguntas.feature); the journey goes on.
+  // The Jira Work asks and is answered on its Card; the journey goes on.
   await h.settle('Question published on the Card', async () => h.world.posted('81042').some(text => text.startsWith('[Software Factory · Pergunta Q-1]')));
   h.world.write('81042', '/factory sim, preserve a API');
   await h.settle('answered, resumed, published and linked', async () => (await h.status()).jiraLinks?.confirmed === 1);

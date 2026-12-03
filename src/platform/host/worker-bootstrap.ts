@@ -128,7 +128,7 @@ const bootstrap = z.strictObject({
         .optional(),
     })
     .optional(),
-  // Ticket 21 review: the exact push of a publication activation (Builder only).
+  // The exact push of a publication activation (Builder only).
   pushPolicy: z
     .strictObject({
       // The Work branch: `factory/<number>-<work8>` for a GitHub issue, `factory/jira-<issueId>-<work8>` for a Jira Card.
