@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { After, Given, Then, When, setDefaultTimeout, setWorldConstructor } from '@cucumber/cucumber';
+import { remainingMs } from '../runner/budget.js';
+import { id, releaseBuild } from '../entrypoints/release-fixture.js';
+
+// The steps of the @release features: the Factory of the run's release build, extracted into a root of the scenario's own and run as a
+// process. A step observes the Factory only through the text the commands print and the files of the installation and of the process's
+// HOME. The process reaches neither `aws`, `ssh` nor `websocat`: no network, credential or VM is used.
+
+setDefaultTimeout(remainingMs());
+
+class ReleaseWorld {
+  work: string | undefined;
+  root = '';
+  /** The process's environment: a PATH with only what the launcher needs, and a disposable HOME and XDG_CONFIG_HOME. */
+  env: NodeJS.ProcessEnv = {};
+  last: { status: number | null; output: string } | undefined;
+
+  factory(args: string[]) {
+    const ran = spawnSync(join(this.root, 'factory'), args, { cwd: this.work, encoding: 'utf8', timeout: remainingMs(), env: this.env });
+    return { status: ran.status, output: ran.stdout + ran.stderr };
+  }
+}
+setWorldConstructor(ReleaseWorld);
+
+After(async function (this: ReleaseWorld) {
+  if (this.work) await rm(this.work, { recursive: true, force: true });
+});
+
+Given('uma release da Factory sem assets de guest, extraída numa raiz de instalação nova', async function (this: ReleaseWorld) {
+  const { work, output, report } = await releaseBuild();
+  this.work = work;
+  this.root = join(work, 'installation');
+  await mkdir(this.root, { mode: 0o700 });
+  const extracted = spawnSync('tar', ['-xpkf', join(output, report.archive), '-C', this.root], { encoding: 'utf8' });
+  assert.equal(extracted.status, 0, extracted.stderr);
+  // The copy declares no guest assets, as a build without them writes its manifest.
+  const manifestPath = join(this.root, 'releases', id, 'release-manifest.json');
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  delete manifest.guestAssets;
+  await writeFile(manifestPath, JSON.stringify({ ...manifest, metadata: { ...manifest.metadata, guestAssets: null } }));
+  await rm(join(this.root, 'assets', 'guest'), { recursive: true });
+
+  // The launcher resolves its root with `dirname`; nothing else of the host is on the PATH.
+  const bin = join(work, 'bin');
+  await mkdir(bin);
+  const dirname = (process.env.PATH ?? '/usr/bin:/bin')
+    .split(':')
+    .map(directory => join(directory, 'dirname'))
+    .find(path => existsSync(path));
+  assert.ok(dirname, 'dirname on the PATH');
+  await symlink(dirname, join(bin, 'dirname'));
+  this.env = { PATH: bin, HOME: join(work, 'home'), XDG_CONFIG_HOME: join(work, 'xdg-config'), LANG: 'C.UTF-8' };
+  for (const directory of [this.env.HOME!, this.env.XDG_CONFIG_HOME!]) await mkdir(directory);
+});
+
+Given(/^uma instalação configurada com o adapter de Sandbox `(gondolin|lambda)`$/, async function (this: ReleaseWorld, adapter: string) {
+  const setup = this.factory(['setup']);
+  assert.equal(setup.status, 0, setup.output);
+  const path = join(this.root, 'config.yaml');
+  const sandbox =
+    adapter === 'lambda'
+      ? 'sandbox:\n  schemaVersion: 1\n  adapter: lambda\n  awsProfile: factory\n  installation: acme\n'
+      : 'sandbox:\n  schemaVersion: 1\n  adapter: gondolin\n  profile: gondolin-qemu-alpine-dev-v1\n';
+  const configuration = (await readFile(path, 'utf8'))
+    .replace('operators: []', 'operators: [operador]')
+    .replaceAll('{ provider: null, model: null }', '{ provider: openai, model: gpt-6-luna }')
+    .replace('appId: null', 'appId: 123')
+    .replace(/^sandbox:\n(?: {2}.*\n)+/m, sandbox);
+  assert.ok(configuration.includes(sandbox), 'the sandbox section of config.yaml');
+  await writeFile(path, configuration);
+  // Synthetic: the doctor never reads the key.
+  await writeFile(join(this.root, 'credentials', 'github-app.pem'), 'synthetic-never-read', { mode: 0o600 });
+});
+
+When(/^o operador roda `factory (setup|doctor)`$/, function (this: ReleaseWorld, command: string) {
+  this.last = this.factory([command]);
+});
+
+Then('a instalação tem os diretórios privados da Factory', async function (this: ReleaseWorld) {
+  assert.equal(this.last?.status, 0, this.last?.output);
+  for (const directory of ['credentials', 'data', 'environments', 'run']) {
+    const entry = await stat(join(this.root, directory));
+    assert.ok(entry.isDirectory(), directory);
+    assert.equal(entry.mode & 0o777, 0o700, directory);
+  }
+  assert.equal((await stat(join(this.root, 'config.yaml'))).mode & 0o777, 0o600, 'config.yaml');
+});
+
+Then('nenhuma definição de serviço é criada no host', async function (this: ReleaseWorld) {
+  for (const directory of [this.env.HOME!, this.env.XDG_CONFIG_HOME!]) assert.deepEqual(await readdir(directory), [], directory);
+  assert.doesNotMatch(this.last!.output, /servi(ce|ço)/i);
+});
+
+/** The lines of the doctor's text output. */
+const lines = (world: ReleaseWorld) => world.last!.output.split('\n');
+
+Then('o doctor não exige assets de guest', function (this: ReleaseWorld) {
+  const output = lines(this);
+  assert.ok(
+    output.some(line => line.startsWith('release:')),
+    this.last!.output,
+  );
+  assert.deepEqual(
+    output.filter(line => /^(release:assets-required|guest-assets:[\w-]+):/.test(line)),
+    [],
+  );
+});
+
+Then('o doctor reprova a instalação por falta dos assets de guest', function (this: ReleaseWorld) {
+  assert.notEqual(this.last!.status, 0, this.last!.output);
+  assert.match(this.last!.output, /^release:assets-required: blocked — RELEASE_GUEST_ASSETS_ABSENT/m);
+});

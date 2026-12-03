@@ -45,6 +45,9 @@ export interface FileRun {
 }
 
 /** Every effect the orchestration needs; real implementations live in steps.ts, tests inject doubles. */
+export const e2eChecks = ['e2e-tests', 'e2e-release'] as const;
+export type E2ECheck = (typeof e2eChecks)[number];
+
 export interface Steps {
   cpus: number;
   now(): number;
@@ -82,8 +85,11 @@ export interface Steps {
   audit(signal: AbortSignal): Promise<StepResult>;
   /** The Mutation check (Stryker over the compiled rules, killed by the unit level), run when integral validation selects it. */
   mutation(signal: AbortSignal): Promise<StepResult>;
-  /** The E2E tests check (the scenarios of features/ over the compiled steps), run after the test lanes when the plan selects it. */
-  e2e(run: FileRun, signal: AbortSignal): Promise<StepResult>;
+  /**
+   * A check of the E2E tests quality gate (the scenarios of features/ over the compiled steps): `e2e-tests` in process, `e2e-release` over
+   * the run's release build. Run after the test lanes when the plan selects it, so the release build of the lanes is reused.
+   */
+  e2e(check: E2ECheck, run: FileRun, signal: AbortSignal): Promise<StepResult>;
 }
 
 export interface Outcome {
@@ -321,7 +327,7 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
             section: judged.section,
           });
         }
-        if (selects('e2e-tests')) record(await steps.e2e(run, controller.signal));
+        for (const check of e2eChecks) if (selects(check)) record(await steps.e2e(check, run, controller.signal));
         // Mutation runs over the compiled tree the lanes ran on, after them: its mutants are killed by the unit level only.
         if (selects('mutation')) record(await steps.mutation(controller.signal));
       }

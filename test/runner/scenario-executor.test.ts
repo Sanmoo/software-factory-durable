@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -89,4 +89,31 @@ test('step definitions that do not load fail the run', async t => {
     ['e2e:not-run'],
   );
   assert.match(result.findings![0]!.location, /the steps do not load/);
+});
+
+test('a release that does not come up fails every @release scenario at its Contexto and the run, without building anything', async t => {
+  // The run's shared release build (test/entrypoints/release-fixture.ts, release r32-test) already holds a failed outcome: the steps read
+  // it instead of building.
+  const id = 'r32-test';
+  const shared = await mkdtemp(join(tmpdir(), 'sf-release-run-'));
+  t.after(() => rm(shared, { recursive: true, force: true }));
+  await mkdir(join(shared, `release-${id}`));
+  await writeFile(join(shared, `release-${id}.json`), JSON.stringify({ ok: false, error: 'Error: the release build failed' }));
+  const result = await runE2E(process.cwd(), { ...childEnvironment(process.env), FACTORY_TEST_RUN_DIRECTORY: shared }, new AbortController().signal, {
+    features: ['features/instalacao-e-diagnostico.feature'],
+    imports: ['dist/test/e2e/release-steps.js'],
+    tags: '@release',
+    check: 'e2e-release',
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.check, 'e2e-release');
+  assert.equal(result.name, 'cucumber (3 scenarios)');
+  assert.deepEqual(
+    result.findings!.map(item => [item.rule, item.location.split(' — ')[0]]),
+    Array(3).fill([
+      'e2e:failed',
+      'features/instalacao-e-diagnostico.feature:8 uma release da Factory sem assets de guest, extraída numa raiz de instalação nova',
+    ]),
+  );
+  assert.match(result.findings![0]!.location, /shared release build failed: Error: the release build failed/);
 });

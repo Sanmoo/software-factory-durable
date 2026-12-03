@@ -95,6 +95,12 @@ Ambiente isolado em que um Builder executa código e testes de um Work.
 **Investigation Environment** (Ambiente de Investigação):
 Ambiente isolado e descartável em que o Triager lê código durante uma Triage; não é um Sandbox e não pertence a um Work.
 
+**Sandbox adapter** (Adapter de Sandbox):
+Mecanismo que cria e opera os Sandboxes de uma Installation, escolhido na configuração dela: `gondolin` ou `lambda`.
+
+**Guest assets** (Assets de guest):
+Imagens de sistema com que o adapter `gondolin` inicia a máquina virtual de um Sandbox. Uma Release pode distribuí-las ou não.
+
 ## issue-tracker
 
 Dono da leitura de tickets e de suas dependências nativas no GitHub e no Jira.
@@ -114,3 +120,13 @@ Dono da interface web que mostra o estado da fábrica.
 
 **Dashboard** (Painel):
 Interface web só de leitura do estado da fábrica e dos seus Trabalhos, servida por `factory web`; não é "UI", "console" nem "portal".
+
+## entrypoints
+
+Dono da composição de produção, dos comandos `factory` e do empacotamento da fábrica.
+
+**Release**:
+Artefato autocontido e verificável a partir do qual a Factory é instalada e roda.
+
+**Installation** (Instalação):
+Uma Factory instalada num host a partir de uma Release. Reúne, sob um diretório raiz, a Release selecionada, a configuração, as credenciais e os dados.
