@@ -414,6 +414,7 @@ test('the memory confirms a merge only for a delivered Work with its merge, watc
     observations: [{ outcome: 'open' }, { outcome: 'open' }, { outcome: 'closed-unmerged' }],
   };
   assert.equal(memory({ ...ownPublication, result: 'cancelled', delivery: observed }).watch?.lastOutcome, 'closed-unmerged');
+  assert.equal(memory({ ...ownPublication, result: 'cancelled', delivery: { ...observed, observations: [] } }).watch?.lastOutcome, null);
   assert.equal(memory({ authorization: undefined }).label, null);
   assert.equal(memory({ authorization: { source: 'jira-rest', basis: { label: { id: 1, name: 'x' } } } }).label, null);
   assert.equal(memory({ authorization: { source: 'github' } }).label, null);
