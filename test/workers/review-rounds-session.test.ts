@@ -312,6 +312,48 @@ test(
   },
 );
 
+test(
+  'with a rounds policy, a session that ends without a handoff still gets the closing capture, and its failure is reported',
+  { timeout: remainingMs() },
+  async t => {
+    const f = await nativeOwner(builder, {
+      exec() {
+        return {
+          async *output() {},
+          result: Promise.resolve({ exitCode: 1 }),
+        };
+      },
+    });
+    t.after(() => f.close());
+    const bodies = provider(t, [{ text: 'done' }]);
+    const directory = join(f.root, 'profile');
+    await mkdir(join(directory, 'sessions'), { recursive: true, mode: 0o700 });
+    const events: HandoffEvent[] = [];
+    const session = createWorkerSession({
+      profile: profile(directory),
+      records: f.records,
+      sandbox: createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }),
+      async onHandoff(event) {
+        events.push(event);
+        return { kind: 'review-results', round: event.round, prompt: 'x', end: true };
+      },
+    });
+    const result = await session.activate({
+      context: builder,
+      prompt: 'Implement.',
+      signal: f.authority.signal,
+      handoff: { baseCommit: base, rounds: { first: 1, max: 4 } },
+    });
+    assert.equal(result.status, 'completed');
+    assert.equal(bodies.length, 1, "the closing capture is the Host's: no further model request");
+    assert.deepEqual(
+      events.map(event => [event.round, event.closing, event.status]),
+      [[1, true, 'failure']],
+      'the closing capture runs even without a handoff; its failure is reported, never a guessed capture',
+    );
+  },
+);
+
 test('ticket 12 compatibility: without a rounds policy there is one round, no declarations and no closing capture', { timeout: remainingMs() }, async t => {
   const commands: string[] = [];
   const f = await nativeOwner(builder, {

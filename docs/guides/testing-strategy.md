@@ -92,13 +92,17 @@ Lista **apenas exceções** de tempo e paralelismo. Arquivo sem entrada é paral
 
 ## Regras para quem escreve teste
 
-- O arquivo de teste tem o nome do comportamento ou do módulo que prova (`cost-sentinel.test.ts`, `skill-pack-v10.test.ts`),
+- O arquivo de teste tem o nome do comportamento ou do módulo que prova (`cost-sentinel.test.ts`, `skill-pack-source.test.ts`),
   nunca de um ticket, review ou prova. Um cenário novo entra no arquivo existente desse comportamento; não se cria um
   arquivo por ticket. O `fast` recusa, sob o quality gate Lint (passo `test-naming`, de
   [test-naming.ts](../../scripts/test-runner/test-naming.ts)), arquivo de teste com palavra de letras coladas a número
   (`ghchecks34`, `forget31`; `v10`, versão de módulo, passa), primeira palavra `review` ou sufixo `-qualification`. Os que
   já existiam estão em [test-naming-tolerated.json](../../scripts/test-runner/test-naming-tolerated.json), lista que só
   encolhe: apagar ou renomear um deles exige tirar a entrada, e uma entrada sem arquivo falha pedindo a remoção.
+- O texto do skill pack tem um arquivo só, `skill-pack-source.test.ts`, com as regras da versão atual agrupadas por
+  comportamento. Uma versão nova edita essas regras no lugar e não ganha arquivo próprio: a versão publicada é a árvore git
+  fixada em `skill-pack-versions.test.ts` e não muda mais. O que vale para todas as versões, como papéis, `continuation` e
+  caminhos de guest, fica em `skill-pack.test.ts`.
 - O título do cenário (`test('…')`) descreve o comportamento que ele prova e, como os comentários
   ([padrões de código](coding-standards.md)), não cita ticket, issue, spec, review nem prova. Uma correção primeiro
   procura o cenário que já prova aquele comportamento e o estende com a asserção que faltava; um cenário novo só
