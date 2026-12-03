@@ -442,8 +442,7 @@ test('composed: one owner run of the production composition carries ONE Ticket f
       10,
     );
 
-  // AC2: admission, queue, start receipt, preserved request. The Builder asks (the Question, its wait and its answer are features/perguntas.feature);
-  // the journey goes on once its Question is published.
+  // Admission, queue, start receipt, preserved request. The Builder asks; the journey goes on once its Question is published.
   const asked = await settle('question', value => value?.execution?.end?.outcome === 'question');
   assert.ok(asked.execution!.start?.receiptId, 'start receipt consumed');
   await until(

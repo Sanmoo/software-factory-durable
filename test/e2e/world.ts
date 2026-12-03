@@ -219,8 +219,8 @@ export class FactoryWorld {
 
   /** The comments on the Ticket. */
   async ticketComments(): Promise<string[]> {
-    const { world, jira } = await this.factory();
-    if (this.tracker === 'jira') return jira.posted(card.id);
+    const { world, jira, jiraCard } = await this.factory();
+    if (this.tracker === 'jira') return jira.posted(jiraCard.id);
     let comments: string[] = [];
     await world.update(state => {
       comments = (state.comments ?? []).filter(comment => comment.issue === 3).map(comment => comment.body ?? '');
@@ -230,11 +230,11 @@ export class FactoryWorld {
 
   /** A person answers the Question of the Work on the Ticket, with the answer syntax of its Ticket source. */
   async answersOnTicket(text: string, who: 'developer' | 'other person') {
-    const { world, jira } = await this.factory();
+    const { world, jira, jiraCard } = await this.factory();
     const question = await this.publishedQuestion();
     if (this.tracker === 'jira') {
       if (who !== 'developer') throw new Error('só o desenvolvedor responde num Ticket do Jira neste mundo');
-      return void jira.write(card.id, `/factory answer ${question.jira!.ref} ${text}`, jiraDeveloper);
+      return void jira.write(jiraCard.id, `/factory answer ${question.jira!.ref} ${text}`, jiraDeveloper);
     }
     // One instant for both timestamps, as GitHub reports a comment never edited.
     const at = new Date().toISOString();
