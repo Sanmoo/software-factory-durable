@@ -83,6 +83,8 @@ try {
       'WORKER_ROLE_UNSUPPORTED',
       'WORKER_MODEL_UNAVAILABLE',
       'WORKER_MODEL_MISMATCH',
+      'WORKER_TOOLS_DRIFT',
+      'WORKER_CREDENTIAL_INVALID',
     ].includes(error.message)
       ? error.message
       : 'WORKER_PROCESS_FAILED';
