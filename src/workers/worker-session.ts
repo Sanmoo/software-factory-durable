@@ -549,7 +549,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
               mcpCalls: mcpCallsOf(mcp),
             };
           if (!gate || signal.aborted || interrupted || qualification?.failed()) break;
-          // Ticket 13: after the session ended without a pending handoff, the Host captures once more (closing), with no model request.
+          // After the session ended without a pending handoff, the Host captures once more (closing), with no model request.
           const due = dueRound(gate);
           if (!due) break;
           const { closing } = due;

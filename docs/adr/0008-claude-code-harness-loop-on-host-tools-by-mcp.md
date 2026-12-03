@@ -27,3 +27,7 @@ Status: aceita (2026-12-03, grilling de #258). Implementada em parte: desde #280
   de trabalho privado do worker, plataforma, shell e versão do sistema do host). Nenhuma opção do binário fixado as remove com um
   prompt de sistema próprio. Não há segredo nelas, e o diretório que citam não é alcançável: a sessão não tem ferramenta nativa.
 - A sessão nativa é um formato do Claude Code que a fábrica não controla. Uma versão nova do binário torna a sessão anterior incompatível, e o Trabalho segue em sessão substituta.
+- No Claude Code o handoff não precisa vir sozinho na resposta, ao contrário do Pi. O binário roda as chamadas de uma resposta em
+  ordem, e toda chamada depois de um handoff aceito é recusada antes do Sandbox; a captura vê exatamente os efeitos anteriores a ele.
+  Contar o lote pela mensagem do modelo não é confiável aqui: o binário pode começar a executar uma chamada antes de emitir as
+  seguintes. A descrição da ferramenta continua pedindo a chamada sozinha.
