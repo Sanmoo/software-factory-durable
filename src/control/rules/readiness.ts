@@ -257,7 +257,7 @@ const readyStep = (view: FlagView) =>
     ? 'Ready for human review: the evidence is current. Human review, approval and merge are human only; the Factory never approves or merges.'
     : 'Internally ready, but the Factory has not yet observed the PR out of draft: the flag is read again on a later cycle.';
 
-export function readinessNextStep(view:  Pick<ReadinessView,  | 'effect' | 'latest'> & FlagView, blocked: string[]): string {
+export function readinessNextStep(view: Pick<ReadinessView, 'effect' | 'latest'> & FlagView, blocked: string[]): string {
   if (view.effect && view.effect.state !== 'confirmed' && view.effect.state !== 'not-applied') {
     return 'A conversion was sent or may have been sent: it is discovered (the flag is read again) before anything is repeated.';
   }
