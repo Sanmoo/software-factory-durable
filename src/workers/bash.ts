@@ -26,16 +26,16 @@ export function copyReceipt(reply: ReadResult, workId: string, prefix: 'factory-
     const result = copyReply.parse(reply);
     const bytes = Buffer.from(result.data, 'base64');
     if (result.reference.workId !== workId || bytes.toString('base64') !== result.data || bytes.length !== result.bytes || result.nextOffset !== bytes.length)
-      throw new Error('BASH_COPY_METADATA_INVALID');
+      throw new Error('COPY_RECEIPT_INVALID');
     const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
     const metadata = copyMetadata(prefix).parse(JSON.parse(text));
     // Owner emits exactly this canonical small object. Reject duplicate/extra keys,
     // whitespace, alternate encodings and partial pages. metadata.bytes describes
     // the WHOLE refiltered file, NOT these small protocol metadata bytes.
-    if (text !== JSON.stringify(metadata)) throw new Error('BASH_COPY_METADATA_INVALID');
+    if (text !== JSON.stringify(metadata)) throw new Error('COPY_RECEIPT_INVALID');
     return metadata;
   } catch {
-    throw new Error('BASH_COPY_METADATA_INVALID');
+    throw new Error('COPY_RECEIPT_INVALID');
   }
 }
 
