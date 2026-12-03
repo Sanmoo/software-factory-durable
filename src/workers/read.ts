@@ -14,7 +14,7 @@ export const directoryMessage =
 export const notFoundMessage =
   'READ_NOT_FOUND: this path does not exist. Context that instructions name but that does not exist is not a ' +
   'limitation and not a failed source read; only required inputs or existing files that cannot be read are.';
-/** Real run q23-feedback-v1: what a BUILDER sees when its confined read is denied. Its `read` serves only its own skill pack files and the
+/** What a BUILDER sees when its confined read is denied. Its `read` serves only its own skill pack files and the
  * copies of its own Bash output and MCP results; a bare code was taken for an inaccessible source (a blocker). Same code prefix; the policy is unchanged. */
 export const builderPathDeniedMessage =
   'READ_PATH_DENIED: the Builder read tool reads only your skill pack files and the copies of your own Bash output and MCP results. ' +

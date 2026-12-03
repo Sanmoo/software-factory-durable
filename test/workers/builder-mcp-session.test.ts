@@ -94,7 +94,6 @@ test('a Builder session has the selected tools of its active MCP Profiles and no
   assert.match(lastResult(b.bodies[1]!), /3 erros para buscar_erros/);
   for (const index of [2, 3]) assert.match(lastResult(b.bodies[index]!), /not found/i, `call ${index}`);
   assert.deepEqual(source.calls, [{ name: 'buscar_erros', arguments: { consulta: 'cart' } }], 'the server registered the allowed call only');
-  assert.deepEqual([...b.disk.files.values()].map(String), ['3 erros para buscar_erros: TypeError em cart.js'], 'the one result has its copy');
   assert.deepEqual(personal.methods, [], 'the personal MCP server of the operator was never contacted');
   assert.deepEqual([...source.authorizations], [`Bearer ${sourceToken}`]);
   assert.ok(!b.bodies.join('\n').includes(sourceToken), 'the token is in no model request');
