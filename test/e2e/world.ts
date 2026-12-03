@@ -1,19 +1,23 @@
 import { once } from 'node:events';
+import { mkdir } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import type { Control, ListView, QuestionView, ShowView } from '../../src/control/index.js';
+import type { Control, ListView, QuestionView, ShowView, TriageDetailView, TriagePorts } from '../../src/control/index.js';
 import { serveDashboard } from '../../src/dashboard/index.js';
+import { composeProductionTriage } from '../../src/entrypoints/controller/composition.js';
 import { createJiraHttpTransport } from '../../src/issue-tracker/index.js';
 import { checkRun, issue, type World, type WorldIssue, type WorldPull } from '../entrypoints/github-world-fixture.js';
 import { jiraHttpWorld, jiraOrigin, type HttpCard } from '../entrypoints/jira-http-world.js';
-import { lambdaWorld, remoteUrl, runComposedControl, tip } from '../entrypoints/lambda-composed-fixture.js';
+import { effective, lambdaWorld, remoteUrl, runComposedControl, tip } from '../entrypoints/lambda-composed-fixture.js';
 import { inProcessOperator } from '../entrypoints/triage-cli-fixture.js';
+import { createInProcessInvestigationEnvironment } from '../sandbox/investigation-in-process.js';
 import { incorporatedHead, narratedAgents, proposalHead } from './agents.js';
 
 // The world of one scenario: the production composition in this process with the `lambda` adapter, over the fake AWS account and guest,
 // the GitHub world answering in memory, the manual polling clock, and the real CLI talking to the controller over its socket.
 // The default world: one configured repository, `main` protected by a PR rule, the App installed, the developer's account recognized by the
-// installation and configured as operator with its id pinned, no required check and two Slots. A "Dado" says only what departs from it.
+// installation and configured as operator with its id pinned, no required check and two Slots. Its Ticket source asks for Triage, with
+// the default labels and a Triage capacity of 1. A "Dado" says only what departs from it.
 
 /** Polling cycles the factory may take to fall asleep before a step looks at it: a bound against a factory that never settles. */
 export const maxCycles = 200;
@@ -25,6 +29,11 @@ const jiraDeveloper = 'acc-developer';
 /** The tip of `main` after the developer merges another PR. */
 const movedBase = '4'.repeat(40);
 const body = 'Add docs/FACTORY_SMOKE.md. Validation: test -f docs/FACTORY_SMOKE.md';
+/** The `triage` block of every Ticket source of the world: the default label names. */
+export const triageLabels = { needsTriage: 'needs-triage', needsInfo: 'needs-info', readyForHuman: 'ready-for-human', wontfix: 'wontfix' };
+/** The installation's `triager` block: the defaults of the configuration. */
+const triager = { capacity: 1, investigationMinutes: 15, attempts: 2, environment: { memoryGiB: 2, processes: 512, commandSeconds: 120 }, mcpProfiles: [] };
+const githubSource = { tracker: 'github' as const, repository: 'acme/project', discover: true, triage: triageLabels };
 /** The Card of a scenario whose Ticket is in Jira: its project routes its component to the configured repository. */
 const card: HttpCard = { id: '81042', key: 'PAG-42', projectId: '10010', labels: [], components: ['10022'], summary: 'Factory smoke', description: body };
 const jiraSource = {
@@ -38,10 +47,12 @@ const jiraSource = {
   discover: true,
   routes: [{ componentId: '10022', repository: 'acme/project' }],
   linkTypes: [],
+  triage: triageLabels,
 };
 /** The number of the scenario's first Ticket, the one a scenario with a single Ticket calls "o Ticket". */
 const firstTicket = 3;
 const readyForAgent = { id: 55, name: 'ready-for-agent' };
+const needsTriage = { id: 56, name: triageLabels.needsTriage };
 /** The id of a Ticket's timeline event: each Ticket number has its own block of ids, numbered in the order of its events. */
 const timelineEventId = (ticketNumber: number, index: number) => 71000 + 100 * ticketNumber + index;
 const pullRequestRule = { type: 'pull_request', ruleset_id: 1, ruleset_source_type: 'Repository', ruleset_source: 'acme/project' };
@@ -76,6 +87,8 @@ export class FactoryWorld {
   /** The base moved with a change that conflicts with every commit of the Work that did not incorporate it. */
   private conflictingBase = false;
   private slots = 2;
+  /** The scenario's Card has no component: no route to the repository until one is put on it. */
+  private cardWithoutComponent = false;
   /** The scenario's Tickets named by a letter, with their numbers on GitHub. */
   private readonly tickets = new Map<string, number>();
   private started: Awaited<ReturnType<FactoryWorld['start']>> | undefined;
@@ -94,6 +107,12 @@ export class FactoryWorld {
   ticketInJira() {
     if (this.started) throw new Error('a origem do Ticket muda antes de a fábrica começar');
     this.tracker = 'jira';
+  }
+
+  /** The scenario's Card has no component, before the factory starts. */
+  cardHasNoComponent() {
+    if (this.started) throw new Error('o card muda antes de a fábrica começar');
+    this.cardWithoutComponent = true;
   }
 
   /** The installation's capacity, before the factory starts. */
@@ -150,6 +169,7 @@ export class FactoryWorld {
     // `origin` accepts the reduced installation token the host mints for each clone.
     lambda.guests.world.origins[remoteUrl] = { commits: [tip], token: token => token.startsWith('synthetic-installation-secret-'), tip: lambda.branchTip };
     const jiraCard = structuredClone(card);
+    if (this.cardWithoutComponent) jiraCard.components = [];
     const jira = jiraHttpWorld([jiraCard]);
     const inJira = this.tracker === 'jira';
     const agents = narratedAgents({
@@ -162,22 +182,22 @@ export class FactoryWorld {
           this.follow(state);
         }),
     });
+    const triage = await this.triagePorts(lambda, agents);
     /** A controller over the production composition: on a new storage, or on the storage of a stopped one. */
     const compose = (storage?: string) =>
       runComposedControl(this, lambda, {
         launcher: agents.launcher,
         describe: value => value,
         operators: [{ login: developer.login, id: developer.id }],
-        ...(inJira
+        sources: inJira
           ? {
-              sources: {
-                ticketSources: [jiraSource],
-                jira: site => createJiraHttpTransport({ ...site, credential: async () => 'synthetic-jira-token' }, { send: jira.send }),
-              },
+              ticketSources: [jiraSource],
+              jira: site => createJiraHttpTransport({ ...site, credential: async () => 'synthetic-jira-token' }, { send: jira.send }),
             }
-          : {}),
+          : { ticketSources: [githubSource] },
         ...(storage ? { storage } : {}),
         concurrency: this.slots,
+        triage,
       });
     const run = await compose();
     this.after(() => {
@@ -187,6 +207,32 @@ export class FactoryWorld {
     this.after(() => this.closeSocket());
     const cli = await this.serve(lambda.world.root, run);
     return { ...lambda, ...run, agents, cli, jira, jiraCard, compose };
+  }
+
+  /**
+   * The Triage ports of the production composition, with the Triager narrated and the in-process Investigation Environment, whose
+   * agent is the narrated Triager's call.
+   */
+  private async triagePorts(lambda: Awaited<ReturnType<typeof lambdaWorld>>, agents: ReturnType<typeof narratedAgents>): Promise<TriagePorts> {
+    const root = lambda.world.root;
+    const composed = await composeProductionTriage({
+      root,
+      release: 'release-under-test',
+      effective: {
+        triage: { status: 'on' },
+        triager,
+        mcpServers: [],
+        mcpProfiles: [],
+        models: { triager: effective.models.builder },
+        repositories: effective.repositories,
+      },
+      github: lambda.github,
+    });
+    if (composed.status !== 'composed') throw new Error(`a Triagem não foi composta: ${JSON.stringify(composed)}`);
+    const environmentRoot = join(root, 'investigation');
+    await mkdir(environmentRoot, { recursive: true, mode: 0o700 });
+    const environment = createInProcessInvestigationEnvironment({ root: environmentRoot, launch: agents.investigationLaunch });
+    return { ...composed.ports, environment, triager: agents.triager };
   }
 
   private serve(root: string, run: { control: Control }) {
@@ -330,7 +376,7 @@ export class FactoryWorld {
   /** The comments on the Ticket. */
   async ticketComments(): Promise<string[]> {
     const { world, jira, jiraCard } = await this.factory();
-    if (this.tracker === 'jira') return jira.posted(jiraCard.id);
+    if (this.tracker === 'jira') return (jira.comments[jiraCard.id] ?? []).map(comment => comment.text);
     let comments: string[] = [];
     await world.update(state => {
       comments = (state.comments ?? []).filter(comment => comment.issue === firstTicket).map(comment => comment.body ?? '');
@@ -428,6 +474,74 @@ export class FactoryWorld {
       ticket.labels = [...ticket.labels, readyForAgent];
     });
   }
+
+  /** The developer asks for the Triage of the Ticket `name` (or of the Card): the Ticket source's triage label goes on it. */
+  async developerRequestsTriage(name?: string) {
+    if (this.tracker === 'jira') {
+      if (name !== undefined) throw new Error(`o mundo do Jira tem um só card, sem nome: "${name}"`);
+      const { jira, jiraCard } = await this.factory();
+      return jira.edit(jiraCard, { labels: [{ add: triageLabels.needsTriage }] }, { accountId: jiraDeveloper });
+    }
+    return this.onTicket(name, { event: 'labeled', label: { name: needsTriage.name } }, ticket => {
+      ticket.labels = [...ticket.labels, needsTriage];
+    });
+  }
+
+  /** The reference of the Ticket `name` on the CLI. */
+  ticketReference(name?: string) {
+    return `acme/project#${this.ticketNumber(name)}`;
+  }
+
+  /** `factory triage <Ticket>`: the Ticket's latest Triage request as the CLI shows it, or nothing while the CLI knows none. */
+  async triageRequest(name?: string): Promise<TriageDetailView['request'] | undefined> {
+    const { cli } = await this.factory();
+    const result = await cli('triage', this.ticketReference(name));
+    if (result.code === 2 && (result.json as { kind?: string } | undefined)?.kind === 'triage-not-found') return undefined;
+    if (result.code !== 0) throw new Error(`factory triage saiu com ${result.code}: ${result.stderr}`);
+    return (result.json as TriageDetailView).request;
+  }
+
+  /** `factory triage cancel <Ticket>`: the operator cancels the Ticket's Triage request. */
+  async operatorCancelsTriage(name?: string) {
+    const { cli } = await this.factory();
+    const result = await cli('triage', 'cancel', this.ticketReference(name));
+    if (result.code !== 0) throw new Error(`factory triage cancel saiu com ${result.code}: ${result.stdout}${result.stderr}`);
+  }
+
+  /** The labels of the Ticket (or of the Card) as its tracker holds them. */
+  async ticketLabels(): Promise<string[]> {
+    const { jiraCard } = await this.factory();
+    if (this.tracker === 'jira') return [...jiraCard.labels];
+    return (await this.ticket()).labels.map(label => label.name);
+  }
+
+  /** The Ticket on GitHub as it is now. */
+  async ticket(name?: string): Promise<WorldIssue> {
+    const { world } = await this.factory();
+    const number = this.ticketNumber(name);
+    let found!: WorldIssue;
+    await world.update(state => {
+      found = structuredClone(state.issues.find(item => item.number === number)!);
+    });
+    return found;
+  }
+
+  /** The components of the Card. */
+  async cardComponents(): Promise<string[]> {
+    return [...(await this.factory()).jiraCard.components];
+  }
+
+  /** The label of the admission and the label of each outcome of a Triage, in the scenario's Ticket source. */
+  get outcomeLabels() {
+    return {
+      'ready-for-agent': this.tracker === 'jira' ? jiraSource.label : readyForAgent.name,
+      'needs-info': triageLabels.needsInfo,
+      wontfix: triageLabels.wontfix,
+    };
+  }
+
+  /** The id of the component that routes the Jira project to the configured repository. */
+  readonly routedComponent = jiraSource.routes[0]!.componentId;
 
   /** Closes the Ticket, as completed or as not planned. */
   developerCloses(reason: 'completed' | 'not_planned', name?: string) {

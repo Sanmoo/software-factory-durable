@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { until } from '../runner/budget.js';
 import { createGitHubAccess, type GhPort } from '../../src/platform/github/index.js';
-import { openControl, type ExecutionPorts, type ListView, type WorkView } from '../../src/control/index.js';
+import { openControl, type ExecutionPorts, type ListView, type TriagePorts, type WorkView } from '../../src/control/index.js';
 import { composeProductionAccess, composeProductionExecution, type JiraSiteAccess } from '../../src/entrypoints/controller/composition.js';
 import type { TicketSourceConfiguration } from '../../src/entrypoints/configuration.js';
 import type { JiraTransport } from '../../src/issue-tracker/index.js';
@@ -113,6 +113,8 @@ export async function runComposedControl(
     storage?: string;
     /** The installation's Slots; the fixture's configuration otherwise. */
     concurrency?: number;
+    /** What composes a Triager attempt: Triage is on for the sources with a `triage` block; off by default. */
+    triage?: TriagePorts;
   },
 ) {
   const { world, github, fake, guests, clock, watch } = lambda;
@@ -121,6 +123,7 @@ export async function runComposedControl(
     concurrency: input.concurrency ?? effective.concurrency,
     ticketSources: input.sources?.ticketSources ?? effective.ticketSources,
     ...(input.operators ? { operators: input.operators } : {}),
+    triage: input.triage ? ({ status: 'on' } as const) : effective.triage,
   };
   const composed = await composeProductionExecution({
     root: world.root,
@@ -148,6 +151,7 @@ export async function runComposedControl(
     execution: { ...ports, calendar: { now: () => Date.now() + session.calendar } },
     access: composeProductionAccess({ github, effective: configured, ...(input.sources?.jira ? { jira: { transport: input.sources.jira } } : {}) }),
     polling: { intervalSeconds: 60, clock: time.clock },
+    ...(input.triage ? { triage: input.triage } : {}),
   });
   const stop = new AbortController();
   const running = control.run(stop.signal);

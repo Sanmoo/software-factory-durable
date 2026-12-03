@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
+import type { TriagePorts } from '../../src/control/index.js';
 import type { ReviewOpinion } from '../../src/contracts/index.js';
 import type { GhPort } from '../../src/platform/github/index.js';
-import { createSandbox, type LambdaWorkerLauncher, type ReadResult, type ToolCall } from '../../src/sandbox/index.js';
+import { createSandbox, type InvestigationAgent, type LambdaWorkerLauncher, type ReadResult, type ToolCall } from '../../src/sandbox/index.js';
 import { gate, summary } from '../control/publication-doubles.js';
 import { builderGh } from '../entrypoints/lambda-composed-fixture.js';
 import type { FakeGuest, lambdaGuestFake } from '../sandbox/lambda-guest-fake.js';
@@ -9,7 +10,8 @@ import type { FakeGuest, lambdaGuestFake } from '../sandbox/lambda-guest-fake.js
 // The agents of a scenario are narrated: every call the factory makes to an agent is held until a step says what the agent does.
 // Asking includes the factory's next call, the publication of the workspace before the environment ends for the wait. The only act no
 // step narrates is the Builder ending its turn after reviews without findings (the Host's closing capture). A call the factory interrupts
-// (its Sandbox died, the controller stopped) is let go: it ends as an interrupted worker's does, and no step acts on it any more.
+// (its Sandbox died, the controller stopped, the operator cancelled the Triage request) is let go: it ends as an interrupted worker's does,
+// and no step acts on it any more.
 
 /** The commit of the proposal the narrated Builder delivers, and the page it holds. */
 export const proposalHead = 'd'.repeat(40);
@@ -21,7 +23,10 @@ const page = '# Factory smoke\n\nValidation: test -f docs/FACTORY_SMOKE.md\n';
 /** The page a proposal at `commit` holds: each new commit of a Repair changes it. */
 const pageAt = (commit: string) => (commit === proposalHead ? page : page.replace('# Factory smoke', `# Factory smoke (${commit.slice(0, 7)})`));
 
-export type AgentName = 'o Builder' | 'o Revisor de Spec' | 'o Revisor de Standards';
+/** The text of every Verdict the narrated Triager records: what the Ticket's comment and the Builder's call carry. */
+export const verdictText = 'Brief: add docs/FACTORY_SMOKE.md with the smoke page, validated by test -f docs/FACTORY_SMOKE.md.';
+
+export type AgentName = 'o Builder' | 'o Revisor de Spec' | 'o Revisor de Standards' | 'o Triador';
 type Launch = Parameters<LambdaWorkerLauncher>[0];
 type Result = Awaited<ReturnType<LambdaWorkerLauncher>>;
 type Completion = Awaited<Result['completed']>;
@@ -49,6 +54,12 @@ interface AgentTools {
   /** The relay the factory hands the Builder for its Questions. */
   relay: Parameters<LambdaWorkerLauncher>[4];
 }
+
+type TriagerActivation = Parameters<TriagePorts['triager']['activate']>[0];
+type TriagerEnd = Awaited<Awaited<ReturnType<TriagePorts['triager']['activate']>>['completed']>;
+/** A Triager attempt whose agent the environment started, waiting for a step: its Ticket (`origin`) and how it records or ends. */
+type HeldTriage = { attempt: string; origin: string; conclude: TriagerActivation['host']['conclude']; finish(end: TriagerEnd): void };
+const triagerEnd = (status: 'completed' | 'interrupted'): TriagerEnd => ({ status, concluded: status === 'completed', transcript: null, closedBy: null });
 
 const agentOf = (role: string): AgentName => (role === 'spec' ? 'o Revisor de Spec' : role === 'standards' ? 'o Revisor de Standards' : 'o Builder');
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -196,12 +207,63 @@ export function narratedAgents(input: {
       return replaced ? 0 : 1;
     });
 
+  // The Triager: an attempt the factory activates is held once the Investigation Environment starts its agent, and its stop lets it go.
+  const activated = new Map<string, HeldTriage>();
+  const triaging: HeldTriage[] = [];
+  const triager: TriagePorts['triager'] = {
+    async activate({ attempt, activation, host }) {
+      let finish!: (end: TriagerEnd) => void;
+      const completed = new Promise<TriagerEnd>(resolve => {
+        finish = resolve;
+      });
+      activated.set(attempt, { attempt, origin: activation.origin, conclude: host.conclude, finish });
+      return {
+        agent: { executable: process.execPath, argv: ['narrated-triager', attempt], env: {} },
+        skillPack: { id: 'factory-skills', version: 'narrated', manifestSha256: '0'.repeat(64) },
+        completed,
+        close: async () => void activated.delete(attempt),
+      };
+    },
+  };
+  /** How the Investigation Environment starts the agent of an attempt: the call waits for a step until the environment stops it. */
+  const investigationLaunch = (_agent: InvestigationAgent, attempt: string) => {
+    const entry = activated.get(attempt);
+    if (entry) triaging.push(entry);
+    return {
+      async stop() {
+        if (!entry || !triaging.includes(entry)) return;
+        triaging.splice(triaging.indexOf(entry), 1);
+        entry.finish(triagerEnd('interrupted'));
+      },
+    };
+  };
+
   return {
     launcher,
+    triager,
+    investigationLaunch,
     /** The agents whose calls still wait for a step. */
-    waiting: () => held.map(entry => entry.agent),
+    waiting: () => [...held.map(entry => entry.agent), ...triaging.map((): AgentName => 'o Triador')],
     failures: () => [...failures],
-    abandonAll: () => held.splice(0).forEach(entry => entry.abandon()),
+    abandonAll: () => {
+      held.splice(0).forEach(entry => entry.abandon());
+      triaging.splice(0).forEach(entry => entry.finish(triagerEnd('interrupted')));
+    },
+
+    /**
+     * The Triager of the Ticket whose origin names `ticket` (any, without it) records a Verdict with `outcome`, and with the Jira
+     * `component` when given, through the conclusion call the real session uses; then its session ends.
+     */
+    async triagerConcludes(until: Until, outcome: string, ticket?: string, component?: string) {
+      const call = await until(
+        () => `a fábrica não chamou o Triador${ticket === undefined ? '' : ` de ${ticket}`} neste ponto`,
+        () => triaging.find(entry => ticket === undefined || entry.origin.includes(`${ticket} (`)),
+      );
+      triaging.splice(triaging.indexOf(call), 1);
+      const recorded = await call.conclude({ outcome, category: 'enhancement', text: verdictText, ...(component ? { component } : {}) });
+      if (recorded.status !== 'recorded') throw new Error(`a fábrica recusou o Parecer: ${JSON.stringify(recorded)}`);
+      call.finish(triagerEnd('completed'));
+    },
 
     /**
      * The Builder hands its proposal at `commit` to review: the capture of a round, with its gate passed. With `request`, the step fails
