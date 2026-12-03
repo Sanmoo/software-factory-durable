@@ -83,16 +83,27 @@ type LockPackage = {
   hasInstallScript?: boolean;
   os?: string[];
   cpu?: string[];
+  libc?: string[];
   dependencies?: Record<string, string>;
   optionalDependencies?: Record<string, string>;
   peerDependencies?: Record<string, string>;
   peerDependenciesMeta?: Record<string, { optional?: boolean }>;
 };
 const sdkPackage = 'node_modules/@earendil-works/pi-coding-agent';
-/** npm `os`/`cpu` semantics: a list of allowed values, or of `!`-negated excluded values. */
-function excludedBy(list: readonly string[] | undefined, value: string) {
-  if (!Array.isArray(list) || list.length === 0) return false;
+/** npm `os`/`cpu`/`libc` semantics: a list of allowed values, or of `!`-negated excluded values. */
+function excludedBy(list: readonly string[] | undefined, value: string | undefined) {
+  if (!Array.isArray(list) || list.length === 0 || value === undefined) return false;
   return list.some(item => item.startsWith('!')) ? list.includes(`!${value}`) : !list.includes(value);
+}
+/** The C library npm's `libc` gate names for this build platform; npm applies the gate only on Linux. */
+function buildLibc() {
+  if (platform() !== 'linux') return undefined;
+  const report = process.report.getReport() as { header: { glibcVersionRuntime?: string } };
+  return report.header.glibcVersionRuntime ? 'glibc' : 'musl';
+}
+/** Whether a package's `os`/`cpu`/`libc` gate excludes this build platform. */
+function platformExcluded(target: LockPackage) {
+  return excludedBy(target.os, platform()) || excludedBy(target.cpu, arch()) || excludedBy(target.libc, buildLibc());
 }
 
 /** Runtime closure from the lockfile (Node resolution order): production dependencies plus the private SDK profile's dependencies.
@@ -157,7 +168,7 @@ export async function runtimeClosure(project: string) {
           }
           // Only an optional package whose os/cpu gate EXCLUDES this build platform is legitimately absent; every other missing edge
           // (including an optional package this platform could install) is an incomplete closure.
-          const gated = (kind === 'optional' || target.optional === true) && (excludedBy(target.os, platform()) || excludedBy(target.cpu, arch()));
+          const gated = (kind === 'optional' || target.optional === true) && platformExcluded(target);
           if (gated) {
             omitted.push({ from: key, dependency: name, reason: 'platform-excluded' });
             continue;
