@@ -44,7 +44,7 @@ authorized scope change (section 6). Follow the `preserve` procedure below exact
    Factory policy; a conflict without a clear resolution is a blocker (step 6).
 5. LAST, write each `sources.json` (one in `spec/vN/`, one in `instructions/vN/`) as a JSON object
    `{"version": "vN", "complete": true, "capturedAt": "<UTC ISO time>", "sources": [{"origin": "<URL or repo path>", "copy": "<file>",
-   "retrievedAt": "<UTC ISO time>", "sha256": "<hex of the copy>", "revision": "<base commit of a repository file; null for the Ticket>"}]}`.
+   "retrievedAt": "<UTC ISO time>", "sha256": "<hex of the copy>", "revision": "<base commit of a repository file; null for the Ticket and for a public page>"}]}`.
    Compute hashes with `sha256sum`. Write it with a temporary name and rename it into place. A version whose `sources.json` is missing,
    unparsable or `"complete": false` (for example a capture interrupted before its end) is NOT ready: never complete or repair it in
    place; resume by preserving the next version `vN+1` from the start.
