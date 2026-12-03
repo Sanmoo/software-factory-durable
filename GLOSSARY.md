@@ -30,7 +30,7 @@ Capacidade para uma Execution ativa de Builder; não inclui esperas externas.
 _Avoid_: seat
 
 **Triage request** (Pedido de Triagem):
-Registro durável de um pedido de Triage de um Ticket, distinto da Triage, que é a avaliação.
+Registro durável de um pedido de Triage de um Ticket, feito por um desenvolvedor com a label de triagem da Ticket source; distinto da Triage, que é a avaliação.
 
 **Triage capacity** (Capacidade de Triagem):
 Máximo de Triagers investigando ao mesmo tempo na instalação; não é um Slot.
@@ -100,6 +100,9 @@ Seleção nomeada de ferramentas de um servidor MCP que um agente usa depois de 
 
 **Verdict** (Parecer):
 Conclusão que o Triager registra para uma Triage, com o desfecho recomendado e sua justificativa.
+
+**Triage outcome** (Desfecho):
+Estado que um Parecer recomenda para o Ticket: pronto para agente, precisa de esclarecimentos, requer implementação humana ou não será implementado.
 
 ## sandbox
 

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { After, Given, Then, When, setDefaultTimeout, setWorldConstructor } from '@cucumber/cucumber';
 import type { QuestionView } from '../../src/control/index.js';
 import { remainingMs } from '../runner/budget.js';
-import { incorporatedHead, repairHead } from './agents.js';
-import { FactoryWorld, type ListedWork } from './world.js';
+import { incorporatedHead, repairHead, verdictText } from './agents.js';
+import { FactoryWorld, triageLabels, type ListedWork } from './world.js';
 
 // The steps of the features in features/. A "Quando" acts as the developer, the operator (CLI, Painel or the machine), another person, an
 // agent, or is an event of the repository's CI or of the Sandbox's infrastructure; a "Então" observes only the CLI's output, the Painel,
@@ -15,6 +15,7 @@ setWorldConstructor(FactoryWorld);
 setDefaultTimeout(remainingMs());
 
 type RepairReason = NonNullable<NonNullable<ListedWork['correction']>['reasons']>[number];
+type TriageRequestShown = NonNullable<Awaited<ReturnType<FactoryWorld['triageRequest']>>>;
 
 /** How each term reads on the CLI's output: one condition per term, over a Work of `factory list`. */
 export const terms = {
@@ -45,7 +46,22 @@ export const terms = {
   // The Work's counter of Recoveries.
   'uma recuperação gasta': (work: ListedWork) => work.limits.recoveries?.consumed === 1,
   'sem recuperação gasta': (work: ListedWork) => work.limits.recoveries?.consumed === 0,
+  // A Triage request, as `factory triage <Ticket>` shows it.
+  'em investigação': (request: TriageRequestShown) => request.state === 'investigating',
+  'esperando Capacidade de Triagem': (request: TriageRequestShown) => request.state === 'queued',
+  'concluído, com o Parecer publicado': (request: TriageRequestShown) => request.state === 'concluded' && request.verdict.state === 'published',
+  'cancelado pelo operador': (request: TriageRequestShown) => request.state === 'abandoned' && request.endCode === 'CANCELLED_BY_OPERATOR',
+  'sem ocupar Capacidade de Triagem': (request: TriageRequestShown) => request.capacity === 'none',
+  // The factory's comment that publishes a Verdict: its marker first, and the text the narrated Triager recorded.
+  'comentário com o Parecer': (comment: string) => comment.startsWith('<!-- software-factory:triage:') && comment.includes(verdictText),
 } as const;
+/** The outcomes of a Verdict as the scenarios name them. */
+const outcomes = {
+  'pronto para agente': 'ready-for-agent',
+  'precisa de esclarecimentos': 'needs-info',
+  'não será implementado': 'wontfix',
+} as const;
+type OutcomeName = keyof typeof outcomes;
 /** The reasons of a Repair as the scenarios name them. */
 const repairReasons = {
   'mudanças pedidas no review': { code: 'HUMAN_CHANGES_REQUESTED', subject: null },
@@ -144,6 +160,51 @@ async function replay(world: FactoryWorld, steps: readonly Step[]) {
 }
 // The scenario where the Builder asks and the developer answers, up to the Work awaiting the answer.
 const toAwaitingAnswer = (question: string) => [ticket, developerMarksReady, builderAsks(question), ticketGetsQuestion(question), showsAwaitingAnswer];
+
+/** The Triage request of the Ticket `name` as the CLI shows it, once the term's condition `holds` on it; the factory works until then. */
+function requestShown(world: FactoryWorld, term: string, holds: (request: TriageRequestShown) => boolean, name?: string) {
+  let last: unknown;
+  return world.until(
+    () => `a CLI não mostra o Pedido de Triagem${name === undefined ? '' : ` do Ticket "${name}"`} ${term}: ${JSON.stringify(last)}`,
+    async () => {
+      const request = await world.triageRequest(name);
+      last = request && { state: request.state, endCode: request.endCode, capacity: request.capacity, verdict: request.verdict.state };
+      return request && holds(request) ? request : undefined;
+    },
+  );
+}
+/** The outcome of the last Verdict the Triager recorded in the scenario: the label the Ticket must carry. */
+const recordedOutcome = new WeakMap<FactoryWorld, (typeof outcomes)[OutcomeName]>();
+const developerRequestsTriage: Step = (world, name) => world.developerRequestsTriage(name);
+const showsInvestigating: Step = (world, name) => requestShown(world, 'em investigação', terms['em investigação'], name);
+const triagerConcludes = async (world: FactoryWorld, outcome: OutcomeName, name?: string, component?: string) => {
+  recordedOutcome.set(world, outcomes[outcome]);
+  const ticket = name === undefined ? undefined : world.ticketReference(name);
+  await (await world.factory()).agents.triagerConcludes(world.until.bind(world), outcomes[outcome], ticket, component);
+};
+const ticketGetsVerdict: Step = world =>
+  world.until(
+    () => 'o Ticket não recebeu um comentário com o Parecer',
+    async () => ((await world.ticketComments()).some(terms['comentário com o Parecer']) ? true : undefined),
+  );
+/** The triage label left the Ticket and the label of the recorded outcome is on it. */
+const labelSwapped = (world: FactoryWorld) => {
+  const label = world.outcomeLabels[recordedOutcome.get(world)!];
+  let labels: string[] = [];
+  return world.until(
+    () => `a fábrica não trocou a label de triagem pela label "${label}": ${JSON.stringify(labels)}`,
+    async () => {
+      labels = await world.ticketLabels();
+      return labels.includes(label) && !labels.includes(triageLabels.needsTriage) ? true : undefined;
+    },
+  );
+};
+const builderReceivesVerdict: Step = async world => {
+  await (await world.factory()).agents.builderReceives(world.until.bind(world), verdictText);
+  return builderProposes(world);
+};
+// The first scenario of the Triage feature, up to the CLI showing the request under investigation.
+const toInvestigating = [ticket, developerRequestsTriage, showsInvestigating];
 
 Given('um Ticket no GitHub', function (this: FactoryWorld) {
   return ticket(this);
@@ -415,6 +476,99 @@ Then('a branch do Trabalho some do GitHub', async function (this: FactoryWorld) 
   await this.until(
     () => `a branch ${branch} continua no GitHub`,
     async () => (branch in ((await this.github()).refs ?? {}) ? undefined : true),
+  );
+});
+
+Given('um Pedido de Triagem em investigação', function (this: FactoryWorld) {
+  return replay(this, toInvestigating);
+});
+Given('um card sem componente nesse projeto', function (this: FactoryWorld) {
+  this.cardHasNoComponent();
+  return ticket(this);
+});
+When('o desenvolvedor pede a Triagem do Ticket', function (this: FactoryWorld) {
+  return developerRequestsTriage(this);
+});
+When('o desenvolvedor pede a Triagem do Ticket {string}', function (this: FactoryWorld, name: string) {
+  return developerRequestsTriage(this, name);
+});
+When('o desenvolvedor pede a Triagem do card', function (this: FactoryWorld) {
+  return developerRequestsTriage(this);
+});
+When('o Triador registra um Parecer com o desfecho {string}', function (this: FactoryWorld, outcome: OutcomeName) {
+  return triagerConcludes(this, outcome);
+});
+When('o Triador do Ticket {string} registra um Parecer com o desfecho {string}', function (this: FactoryWorld, name: string, outcome: OutcomeName) {
+  return triagerConcludes(this, outcome, name);
+});
+When('o Triador registra um Parecer com o desfecho {string} e o componente do repositório', function (this: FactoryWorld, outcome: OutcomeName) {
+  return triagerConcludes(this, outcome, undefined, this.routedComponent);
+});
+When('o Builder recebe o Parecer e entrega uma proposta', function (this: FactoryWorld) {
+  return builderReceivesVerdict(this);
+});
+When('o operador cancela o Pedido de Triagem pela CLI', function (this: FactoryWorld) {
+  return this.operatorCancelsTriage();
+});
+Then('a CLI mostra o Pedido de Triagem do Ticket em investigação', function (this: FactoryWorld) {
+  return showsInvestigating(this);
+});
+Then('a CLI mostra o Pedido de Triagem do Ticket {string} em investigação', function (this: FactoryWorld, name: string) {
+  return showsInvestigating(this, name);
+});
+Then('a CLI mostra o Pedido de Triagem do Ticket {string} esperando Capacidade de Triagem', async function (this: FactoryWorld, name: string) {
+  await requestShown(this, 'esperando Capacidade de Triagem', terms['esperando Capacidade de Triagem'], name);
+  // Waiting holds for a full cycle: a request that starts a cycle after it is created is not waiting for capacity.
+  await this.fullCycle();
+  const request = await this.triageRequest(name);
+  assert.ok(
+    request && terms['esperando Capacidade de Triagem'](request),
+    `a CLI não continua mostrando o Pedido de Triagem do Ticket "${name}" esperando Capacidade de Triagem: ${request?.state}`,
+  );
+});
+Then('a CLI mostra o Pedido de Triagem como concluído, com o Parecer publicado', function (this: FactoryWorld) {
+  return requestShown(this, 'concluído, com o Parecer publicado', terms['concluído, com o Parecer publicado']);
+});
+Then('a CLI mostra o Pedido de Triagem do Ticket {string} como concluído, com o Parecer publicado', function (this: FactoryWorld, name: string) {
+  return requestShown(this, 'concluído, com o Parecer publicado', terms['concluído, com o Parecer publicado'], name);
+});
+Then('a CLI mostra o Pedido de Triagem como cancelado pelo operador, sem ocupar Capacidade de Triagem', function (this: FactoryWorld) {
+  return requestShown(
+    this,
+    'cancelado pelo operador, sem ocupar Capacidade de Triagem',
+    request => terms['cancelado pelo operador'](request) && terms['sem ocupar Capacidade de Triagem'](request),
+  );
+});
+Then('o Ticket recebe um comentário com o Parecer', function (this: FactoryWorld) {
+  return ticketGetsVerdict(this);
+});
+Then('o card recebe um comentário com o Parecer', function (this: FactoryWorld) {
+  return ticketGetsVerdict(this);
+});
+Then('a fábrica troca a label de triagem do Ticket pela label de admissão', function (this: FactoryWorld) {
+  return labelSwapped(this);
+});
+Then('a fábrica troca a label de triagem do Ticket pela label do desfecho', function (this: FactoryWorld) {
+  return labelSwapped(this);
+});
+Then('a fábrica troca a label de triagem do card pela label de admissão', function (this: FactoryWorld) {
+  return labelSwapped(this);
+});
+Then('a fábrica fecha o Ticket como não planejado', function (this: FactoryWorld) {
+  let shownTicket: unknown;
+  return this.until(
+    () => `a fábrica não fechou o Ticket como não planejado: ${JSON.stringify(shownTicket)}`,
+    async () => {
+      const { state, state_reason } = await this.ticket();
+      shownTicket = { state, state_reason };
+      return state === 'closed' && state_reason === 'not_planned' ? true : undefined;
+    },
+  );
+});
+Then('a fábrica põe no card o componente do repositório', function (this: FactoryWorld) {
+  return this.until(
+    () => 'a fábrica não pôs no card o componente do repositório',
+    async () => ((await this.cardComponents()).includes(this.routedComponent) ? true : undefined),
   );
 });
 
