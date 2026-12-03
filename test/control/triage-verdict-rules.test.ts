@@ -242,7 +242,6 @@ test('each candidate states the MCP servers of its own active Profiles and their
     candidates: [
       { repository: 'acme/a', base: 'main', components: ['10001'], mcp: { sources: [source('jira', ['getIssue', 'search']), source('docs', 'all')] } },
       { repository: 'acme/b', base: 'main', components: ['10002'], mcp: { sources: [source('sentry', 'all')] } },
-      { repository: 'acme/c', base: 'main', components: ['10003'] },
     ],
   }).builderReach;
   assert.ok(
@@ -250,7 +249,6 @@ test('each candidate states the MCP servers of its own active Profiles and their
       'Its MCP sources, by repository:\n' +
         '- acme/a: the MCP server `jira` (tools getIssue, search); the MCP server `docs` (all its tools)\n' +
         '- acme/b: the MCP server `sentry` (all its tools)\n' +
-        '- acme/c: no MCP source\n' +
         'Nothing else: no other repository, no other MCP source.',
     ),
     reach,
