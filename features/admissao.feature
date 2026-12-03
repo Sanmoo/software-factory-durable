@@ -49,3 +49,13 @@ Funcionalidade: Admissão de Ticket (GitHub e Jira)
     E o desenvolvedor reabre o Ticket
     Então a CLI mostra o Trabalho como Entregue
     E a CLI continua mostrando um único Trabalho para o Ticket
+
+  Cenário: Um card do Jira vira um Trabalho
+    Dado um repositório cuja Ticket source é um projeto do Jira
+    E um card nesse projeto
+    Quando o desenvolvedor marca o card como pronto para agente
+    Então a CLI mostra um Trabalho em execução para o card
+    Quando o Builder entrega uma proposta
+    E os Revisores não apontam achados
+    E o Builder publica a proposta num PR rascunho
+    Então a CLI mostra o Trabalho como Pronto para revisão humana
