@@ -76,6 +76,9 @@ Agente que avalia sozinho um Ticket ainda não especificado e decide seu estado 
 **Triage** (Triagem):
 Avaliação de um Ticket pelo Triager, anterior a qualquer Work e distinta de uma Execution.
 
+**Harness**:
+Runtime de agente substituível em que Builder, Revisores e Triager rodam; hoje, Pi.
+
 **MCP Profile** (Perfil MCP):
 Seleção nomeada de ferramentas de um servidor MCP que o Triager pode usar numa Triage.
 
