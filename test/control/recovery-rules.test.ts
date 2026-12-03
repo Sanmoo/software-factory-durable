@@ -475,6 +475,26 @@ test('a lost request and a returned failure block with their exact explicit exit
   );
 });
 
+test('a credential the Harness refused, or a model it does not know, blocks without a recovery and names what to fix', () => {
+  const since = '2026-12-03T10:00:00.000Z';
+  for (const code of ['WORKER_CREDENTIAL_REFUSED', 'WORKER_MODEL_NOT_FOUND', 'STARTED_WORKER_CREDENTIAL_REFUSED']) {
+    assert.deepEqual(classifyInterruption(code), { kind: 'blocking', code }, code);
+    assert.deepEqual(returnedFailureRecovery({ code, previous: null }), { kind: 'block', why: 'deterministic' }, code);
+  }
+  for (const code of ['WORKER_CREDENTIAL_REFUSED', 'STARTED_WORKER_CREDENTIAL_REFUSED']) {
+    const { nextStep } = blockedFailureImpediment('w-1', `request:b-1:${code}`, code, since, 'deterministic');
+    assert.match(nextStep, /Claude Code credential of the Builder \(the `credentialFile` of `models\.builder`\)/);
+    assert.match(nextStep, /`factory login --harness claude-code`/);
+    assert.match(nextStep, new RegExp(`factory resume w-1 --override-blocked-recovery request:b-1:${code} --request-id <id>`));
+  }
+  assert.match(
+    blockedFailureImpediment('w-1', 'request:b-1:WORKER_MODEL_NOT_FOUND', 'WORKER_MODEL_NOT_FOUND', since, 'deterministic').nextStep,
+    /fix the `modelId` of `models\.builder`/,
+  );
+  // Overload and server errors stay a transient provider unavailability.
+  assert.deepEqual(classifyInterruption('WORKER_PROVIDER_UNAVAILABLE'), { kind: 'recoverable' });
+});
+
 test('a blocked request without any usable identity is named unidentified', () => {
   assert.equal(blockedRequestToken({ invocationId: null, records: ['bad id'], executionId: '' }), 'unidentified');
 });

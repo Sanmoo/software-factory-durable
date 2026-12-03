@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { HookInput, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { readClaudeCodeCredential } from '../../src/workers/claude-code.js';
-import { refusalOf, toolGuard } from '../../src/workers/claude-code-session.js';
+import { harnessFailureOf, refusalOf, toolGuard } from '../../src/workers/claude-code-session.js';
 
 const announced = ['mcp__factory__bash', 'mcp__factory__write'];
 const init = (tools: string[], model = 'claude-factory-test') => ({ type: 'system', subtype: 'init', tools, model, session_id: 's' }) as unknown as SDKMessage;
@@ -18,6 +18,32 @@ test('an announced inventory other than the derived set, or another model, refus
   const answer = (model: string) => ({ type: 'assistant', message: { model } }) as unknown as SDKMessage;
   assert.equal(refusalOf(answer('claude-factory-test'), announced, 'claude-factory-test'), undefined);
   assert.equal(refusalOf(answer('claude-other'), announced, 'claude-factory-test'), 'WORKER_MODEL_MISMATCH');
+});
+
+test('a failed request is classified by the class the binary gives it: credential, model, or transient provider failure', () => {
+  const answer = (error: string) => ({ type: 'assistant', error, message: { model: '<synthetic>' } }) as unknown as SDKMessage;
+  const retry = (error: string) => ({ type: 'system', subtype: 'api_retry', error }) as unknown as SDKMessage;
+  for (const error of [
+    'authentication_failed',
+    'oauth_org_not_allowed',
+    'account_on_hold',
+    'verification_required',
+    'billing_error',
+    'cloud_credential_error',
+  ]) {
+    assert.equal(harnessFailureOf(answer(error)), 'credential-refused', error);
+    assert.equal(harnessFailureOf(retry(error)), 'credential-refused', `the first retry of ${error}`);
+  }
+  assert.equal(harnessFailureOf(answer('model_not_found')), 'model-not-found');
+  assert.equal(harnessFailureOf(retry('model_not_found')), 'model-not-found');
+  for (const error of ['overloaded', 'server_error', 'rate_limit']) {
+    assert.equal(harnessFailureOf(answer(error)), 'provider-unavailable', error);
+    assert.equal(harnessFailureOf(retry(error)), undefined, `the binary retries ${error}`);
+  }
+  for (const error of ['invalid_request', 'unknown', 'max_output_tokens']) assert.equal(harnessFailureOf(answer(error)), undefined, error);
+  assert.equal(harnessFailureOf({ type: 'assistant', message: { model: 'claude-factory-test' } } as unknown as SDKMessage), undefined);
+  // The binary's own message for a failed request is not an answer from another model.
+  assert.equal(refusalOf(answer('authentication_failed'), announced, 'claude-factory-test'), undefined);
 });
 
 test('the tool hook denies a call outside the set, and its own failure blocks the call', async () => {

@@ -202,13 +202,17 @@ const limitCodes = {
   context: 'WORKER_CONTEXT_LIMIT',
   'provider-bytes': 'WORKER_PROVIDER_OUTPUT_LIMIT',
 } as const;
-/** An own interrupted Builder: its budget count, a provider failure or a byte limit, else a plain interruption. */
+// #287: the failures the Claude Code Harness reports that repeating cannot fix.
+const harnessFailureCodes = { 'credential-refused': 'WORKER_CREDENTIAL_REFUSED', 'model-not-found': 'WORKER_MODEL_NOT_FOUND' } as const;
+/** An own interrupted Builder: its budget count, a Harness or provider failure or a byte limit, else a plain interruption. */
 function builderInterruptedCode(result: {
   budgetExhausted?: 'requests' | 'tools' | undefined;
   providerUnavailable?: true | undefined;
+  harnessFailure?: keyof typeof harnessFailureCodes | undefined;
   limitExceeded?: keyof typeof limitCodes | undefined;
 }): string {
   if (result.budgetExhausted) return 'WORKER_BUDGET_EXHAUSTED';
+  if (result.harnessFailure) return harnessFailureCodes[result.harnessFailure];
   if (result.providerUnavailable) return 'WORKER_PROVIDER_UNAVAILABLE';
   return result.limitExceeded ? limitCodes[result.limitExceeded] : 'WORKER_INTERRUPTED';
 }
@@ -493,6 +497,7 @@ function superviseWorker(
             opinion: z.record(z.string(), z.json()).optional(),
             budgetExhausted: z.enum(['requests', 'tools']).optional(),
             providerUnavailable: z.literal(true).optional(),
+            harnessFailure: z.enum(['credential-refused', 'model-not-found']).optional(),
             limitExceeded: z.enum(['tool-bytes', 'context', 'provider-bytes']).optional(),
             cause: interruptionCauseSchema.optional(),
             mcpCalls: mcpCallsSchema.optional(),

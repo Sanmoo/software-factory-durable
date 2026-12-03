@@ -146,6 +146,8 @@ type Owner = {
   /** Runs while each Bash call runs in the guest. */
   onBash?: (child: Child) => Promise<void>;
   answer?: (message: Record<string, unknown>, child: Child, live: { api: AnthropicApi; calls: string[] }) => void;
+  /** The credential the file holds; absent, the key the API double accepts. */
+  credential?: string;
 };
 
 async function launch(t: TestContext, turns: ScriptedTurn[], owner: Owner = {}) {
@@ -166,7 +168,9 @@ async function launch(t: TestContext, turns: ScriptedTurn[], owner: Owner = {}) 
   for (const path of [...(owner.directory ? [] : [directory, join(directory, 'sessions')]), recordsRoot, join(f.root, 't'), join(f.root, 'c')])
     await mkdir(path, { mode: 0o700 });
   const credentialFile = join(f.root, 'claude-code.json');
-  await writeFile(credentialFile, JSON.stringify({ type: 'api-key', value: api.apiKey, createdAt: new Date().toISOString() }), { mode: 0o600 });
+  await writeFile(credentialFile, JSON.stringify({ type: 'api-key', value: owner.credential ?? api.apiKey, createdAt: new Date().toISOString() }), {
+    mode: 0o600,
+  });
   // The launcher's own environment holds the other credential and a personal configuration; the worker's environment is closed.
   const saved = { ...process.env };
   t.after(() => {
@@ -314,6 +318,17 @@ test('a response from another model than the configured one ends the activation 
     [{ kind: 'worker-error', code: 'WORKER_MODEL_MISMATCH' }],
   );
   assert.equal(run.api.messages().length, 1);
+});
+
+test('a credential the Harness refuses ends the activation as a refused credential, without waiting for the retries', { timeout: remainingMs() }, async t => {
+  const run = await launch(t, [{ text: 'never answered' }], { credential: 'sk-ant-api03-' + 'refused' });
+  assert.equal(run.code, 0);
+  const result = run.messages.find(message => message.kind === 'worker-result');
+  assert.deepEqual([result?.status, result?.harnessFailure], ['interrupted', 'credential-refused'], JSON.stringify(run.messages));
+  // The binary retries a 401 ten times over minutes; the worker ends the session at the first retry, while the abort reaches the binary.
+  const requests = run.api.messages().length;
+  assert.ok(requests >= 1 && requests < 6, String(requests));
+  assert.ok(run.api.requests.every(request => request.headers['x-api-key'] === 'sk-ant-api03-' + 'refused'));
 });
 
 const late = { name: 'mcp__factory__bash', input: { command: 'echo late' } };
