@@ -572,26 +572,50 @@ Then('a fábrica põe no card o componente do repositório', function (this: Fac
   );
 });
 
-/** The Painel page the operator has open. It refreshes itself, so a "Então" reads it again as the factory works until it shows what it expects. */
-const opened = new WeakMap<FactoryWorld, string>();
+/**
+ * The Painel page the operator has open, and whether the browser sends the credential. It refreshes itself, so a "Então" reads it again as
+ * the factory works until it shows what it expects.
+ */
+const opened = new WeakMap<FactoryWorld, { path: string; credential: boolean }>();
 function onPage<T>(world: FactoryWorld, missing: string, find: (page: string) => T | undefined) {
+  const { path, credential } = opened.get(world)!;
   let shownPage = '';
   return world.until(
     () => `${missing}: ${shownPage}`,
-    async () => find((shownPage = await world.dashboard(opened.get(world)!))),
+    async () => {
+      const response = await world.dashboard(path, credential);
+      if (response.status !== 200) throw new Error(`o Painel respondeu ${response.status} em ${path}`);
+      return find((shownPage = await response.text()));
+    },
   );
 }
-/** The Works the home page lists under the group `name`. */
+/** The section of the page under the heading `name`: on the home page, the Works of a group. */
 const group = (page: string, name: string) => new RegExp(`<h2>${name}</h2>([\\s\\S]*?)(?:<h2>|$)`).exec(page)?.[1] ?? '';
 /** The row of the Work of Ticket #3 in a list of the home page. */
 const row = (list: string) => /<li>(?:(?!<\/li>)[\s\S])*acme\/project#3(?:(?!<\/li>)[\s\S])*<\/li>/.exec(list)?.[0];
+/** The freshness line above the content: when the page was observed, or why the controller did not answer. */
+const freshness = (page: string) => /<div class="fresh[^"]*">([\s\S]*?)<\/div>/.exec(page)?.[1] ?? '';
+/** The value of a dimension on the page of a Work. */
+const dimension = (page: string, name: string) => new RegExp(`<dt>${name}</dt>\\s*<dd><b>([^<]*)</b>`).exec(page)?.[1];
 
+Given('um Painel que exige credencial', function (this: FactoryWorld) {
+  this.requireDashboardCredential();
+});
 When('o operador abre o Painel', function (this: FactoryWorld) {
-  opened.set(this, '/');
+  opened.set(this, { path: '/', credential: true });
+});
+When('o operador abre o Painel sem a credencial', function (this: FactoryWorld) {
+  opened.set(this, { path: '/', credential: false });
+});
+When('o operador abre o Painel com a credencial', function (this: FactoryWorld) {
+  opened.set(this, { path: '/', credential: true });
 });
 When('o operador abre o Trabalho no Painel', async function (this: FactoryWorld) {
   const link = await onPage(this, 'o Painel não liga o Trabalho do Ticket', page => /href="(\/works\/[^"]+)"/.exec(row(page) ?? '')?.[1]);
-  opened.set(this, link);
+  opened.set(this, { ...opened.get(this)!, path: link });
+});
+When('o operador para a fábrica', function (this: FactoryWorld) {
+  return this.operatorStops();
 });
 Then('o Painel lista o Trabalho em {string}, com o seu Ticket', function (this: FactoryWorld, name: string) {
   return onPage(this, `o Painel não lista o Trabalho do Ticket em "${name}"`, page => row(group(page, name)));
@@ -605,12 +629,41 @@ Then('o Painel mostra o PR do Trabalho', async function (this: FactoryWorld) {
   const number = (await this.pullRequest()).number;
   await onPage(this, `a página do Trabalho não mostra o PR #${number}`, page => (new RegExp(`PR #${number}\\b`).test(page) ? true : undefined));
 });
+Then('o Painel mostra uma Pergunta na Espera do Trabalho', function (this: FactoryWorld) {
+  return onPage(this, 'o Painel não mostra uma Pergunta na Espera do Trabalho', page =>
+    /· Espera <b>question:[^<]+<\/b>/.test(row(page) ?? '') ? true : undefined,
+  );
+});
+Then('o Painel mostra a Pergunta {string}', function (this: FactoryWorld, question: string) {
+  return onPage(this, `a página do Trabalho não mostra a Pergunta "${question}"`, page => (group(page, 'Perguntas').includes(question) ? true : undefined));
+});
+Then('o Painel mostra {string} no Bloqueio do Trabalho', function (this: FactoryWorld, value: string) {
+  return onPage(this, `a página do Trabalho não mostra "${value}" no Bloqueio`, page => (dimension(page, 'Bloqueio') === value ? true : undefined));
+});
+Then('o Painel pede a credencial e não mostra nenhum Trabalho', async function (this: FactoryWorld) {
+  const { path, credential } = opened.get(this)!;
+  const response = await this.dashboard(path, credential);
+  const body = await response.text();
+  assert.equal(response.status, 401, `o Painel respondeu ${response.status} sem a credencial`);
+  assert.match(response.headers.get('www-authenticate') ?? '', /^Basic /, 'o Painel não pede a credencial');
+  assert.ok(!body.includes('acme/project#3'), `o Painel mostrou o Ticket do Trabalho sem a credencial: ${body}`);
+});
+Then('o Painel mostra {string}', function (this: FactoryWorld, text: string) {
+  return onPage(this, `o aviso do Painel não mostra "${text}"`, page => (freshness(page).includes(text) ? true : undefined));
+});
+Then('o Painel continua listando o Trabalho em {string}, como última observação', async function (this: FactoryWorld, name: string) {
+  await this.fullCycle();
+  await onPage(this, `o Painel não lista o Trabalho do Ticket em "${name}" como última observação`, page =>
+    freshness(page).includes('mostrando a última observação') ? row(group(page, name)) : undefined,
+  );
+});
 
-// A scenario ends with no call to an agent left unanswered, then everything it started is stopped and removed.
+// A scenario ends with no call to an agent left unanswered, then everything it started is stopped and removed. A factory the operator
+// stopped already slept before the stop.
 After(async function (this: FactoryWorld) {
   try {
     if (!this.running) return;
-    await this.settle();
+    if (!this.stopped) await this.settle();
     const waiting = (await this.factory()).agents.waiting();
     assert.deepEqual(waiting, [], `o cenário terminou com chamadas sem resposta: ${waiting.join(', ')}`);
     assert.deepEqual((await this.factory()).agents.failures(), [], 'um ato de agente falhou depois do seu passo');

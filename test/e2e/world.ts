@@ -16,8 +16,8 @@ import { incorporatedHead, narratedAgents, proposalHead } from './agents.js';
 // The world of one scenario: the production composition in this process with the `lambda` adapter, over the fake AWS account and guest,
 // the GitHub world answering in memory, the manual polling clock, and the real CLI talking to the controller over its socket.
 // The default world: one configured repository, `main` protected by a PR rule, the App installed, the developer's account recognized by the
-// installation and configured as operator with its id pinned, no required check and two Slots. Its Ticket source asks for Triage, with
-// the default labels and a Triage capacity of 1. A "Dado" says only what departs from it.
+// installation and configured as operator with its id pinned, no required check, two Slots and a Painel with no credential. Its Ticket
+// source asks for Triage, with the default labels and a Triage capacity of 1. A "Dado" says only what departs from it.
 
 /** Polling cycles the factory may take to fall asleep before a step looks at it: a bound against a factory that never settles. */
 export const maxCycles = 200;
@@ -92,6 +92,12 @@ export class FactoryWorld {
   /** The scenario's Tickets named by a letter, with their numbers on GitHub. */
   private readonly tickets = new Map<string, number>();
   private started: Awaited<ReturnType<FactoryWorld['start']>> | undefined;
+  /** The operator stopped the factory: no polling cycle runs any more. */
+  stopped = false;
+  /** The user and password of a Painel that requires a credential. */
+  private dashboardAuth: { username: string; password: string } | undefined;
+  /** The address of the scenario's only Painel server, once the operator first opens it. */
+  private dashboardBase: Promise<string> | undefined;
 
   after(fn: () => Promise<void> | void) {
     this.cleanups.push(fn);
@@ -101,6 +107,12 @@ export class FactoryWorld {
   requireCheck(context: string) {
     if (this.started) throw new Error('o repositório muda antes de a fábrica começar');
     this.requiredChecks.push(context);
+  }
+
+  /** The Painel requires a credential: its server starts with a user and a password. */
+  requireDashboardCredential() {
+    if (this.dashboardBase) throw new Error('o Painel muda antes de o operador abri-lo');
+    this.dashboardAuth = { username: 'operador', password: 'correct-horse-battery-staple' };
   }
 
   /** The Ticket of the scenario is a Card of a Jira site, the installation's only Ticket source, instead of the GitHub issue #3. */
@@ -243,19 +255,29 @@ export class FactoryWorld {
   }
 
   /**
-   * The operator restarts the factory once it sleeps (what it does on its own is done; its agents' calls wait for steps): the controller
-   * stops the clean way, and another one opens over the same storage and composition. The AWS account, the guests and the GitHub world are
-   * the same, and the CLI talks to the new controller over the same socket.
+   * The operator stops the factory once it sleeps (what it does on its own is done; its agents' calls wait for steps): the controller stops
+   * the clean way and its socket closes. The Painel's server stays up.
    */
-  async operatorRestarts() {
+  async operatorStops() {
     await this.settle();
     const started = await this.factory();
     started.stop.abort();
     const end = await started.running;
     if (end.kind !== 'clean') throw new Error(`o controlador não parou do jeito limpo: ${end.kind}`);
     await this.closeSocket();
+    this.stopped = true;
+  }
+
+  /**
+   * The operator restarts the factory: it stops, and another controller opens over the same storage and composition. The AWS account, the
+   * guests and the GitHub world are the same, and the CLI talks to the new controller over the same socket.
+   */
+  async operatorRestarts() {
+    await this.operatorStops();
+    const started = await this.factory();
     const run = await started.compose(started.storage);
     Object.assign(started, run, { cli: await this.serve(started.world.root, run) });
+    this.stopped = false;
   }
 
   /** The Builder's Sandbox dies: its MicroVM ends in the AWS account, and the factory learns it by its usual observation. The id of the Execution it ran. */
@@ -290,10 +312,16 @@ export class FactoryWorld {
 
   /**
    * Lets the factory work, a polling cycle at a time, until `probe` sees what the step expects. Work the factory does between cycles (a
-   * boot, an agent's launch) is not tied to them, so the bound is a number of cycles, never a point where it looks idle.
+   * boot, an agent's launch) is not tied to them, so the bound is a number of cycles, never a point where it looks idle. A stopped factory
+   * runs no cycle: `probe` looks once.
    */
   async until<T>(missing: () => string, probe: () => Promise<T | undefined> | T | undefined): Promise<T> {
     const { time } = await this.factory();
+    if (this.stopped) {
+      const value = await probe();
+      if (value !== undefined) return value;
+      throw new Error(`${missing()} (com a fábrica parada)`);
+    }
     for (let cycle = 0; cycle < maxCycles; cycle += 1) {
       await time.sleeping();
       const value = await probe();
@@ -303,8 +331,12 @@ export class FactoryWorld {
     throw new Error(`${missing()} (depois de ${maxCycles} ciclos de polling)`);
   }
 
-  /** One complete polling cycle after everything that happened so far: what "continua" observes after. */
+  /**
+   * One complete polling cycle after everything that happened so far: what "continua" observes after. A stopped factory runs no cycle,
+   * so "continua" observes after the stop.
+   */
   async fullCycle() {
+    if (this.stopped) return;
     const { time } = await this.factory();
     await time.sleeping();
     time.advance();
@@ -625,20 +657,33 @@ export class FactoryWorld {
     });
   }
 
-  /** The Painel served over the controller socket of this installation; the operator reads its pages. */
-  async dashboard(path: string): Promise<string> {
+  /**
+   * A page of the Painel served over the controller socket of this installation, as the operator's browser gets it: with the credential
+   * when the Painel requires one, unless `credential` is false.
+   */
+  async dashboard(path: string, credential: boolean): Promise<Response> {
+    this.dashboardBase ??= this.serveDashboard();
+    const auth = credential && this.dashboardAuth;
+    const headers: Record<string, string> = auth ? { authorization: `Basic ${Buffer.from(`${auth.username}:${auth.password}`).toString('base64')}` } : {};
+    return fetch(`${await this.dashboardBase}${path}`, { headers });
+  }
+
+  /** One Painel server for the whole scenario: it keeps the last observation in memory, which a server per page would lose. */
+  private async serveDashboard() {
     const { world } = await this.factory();
-    const server = serveDashboard({ endpoint: join(world.root, 'run', 'control.sock'), log: () => {}, beforeCycle: async () => {} });
+    const server = serveDashboard({
+      endpoint: join(world.root, 'run', 'control.sock'),
+      ...(this.dashboardAuth ? { auth: this.dashboardAuth } : {}),
+      log: () => {},
+      beforeCycle: async () => {},
+    });
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    try {
-      const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`);
-      if (response.status !== 200) throw new Error(`o Painel respondeu ${response.status} em ${path}`);
-      return await response.text();
-    } finally {
+    this.after(() => {
       server.close();
       server.closeAllConnections();
-    }
+    });
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   }
 
   /** Runs every cleanup the scenario registered, the last one first. */

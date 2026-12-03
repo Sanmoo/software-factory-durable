@@ -9,3 +9,40 @@ Funcionalidade: Painel
     E o Painel mostra "Pronto para revisão humana" na Revisão humana do Trabalho
     Quando o operador abre o Trabalho no Painel
     Então o Painel mostra o PR do Trabalho
+
+  Cenário: O Trabalho muda de lista conforme de quem é a vez
+    Dado um Ticket no GitHub
+    Quando o desenvolvedor marca o Ticket como pronto para agente
+    E o operador abre o Painel
+    Então o Painel lista o Trabalho em "Vez da fábrica", com o seu Ticket
+    Quando o Builder entrega uma proposta
+    E os Revisores não apontam achados
+    E o Builder publica a proposta num PR rascunho
+    Então o Painel lista o Trabalho em "Sua vez", com o seu Ticket
+    Quando o desenvolvedor faz o merge do PR
+    Então o Painel lista o Trabalho em "Encerrados", com o seu Ticket
+
+  Cenário: O Painel mostra a Pergunta como Espera do Trabalho, sem Bloqueio
+    Dado um Trabalho aguardando a resposta da Pergunta "Qual banco de dados usar?"
+    Quando o operador abre o Painel
+    Então o Painel lista o Trabalho em "Sua vez", com o seu Ticket
+    E o Painel mostra uma Pergunta na Espera do Trabalho
+    Quando o operador abre o Trabalho no Painel
+    Então o Painel mostra a Pergunta "Qual banco de dados usar?"
+    E o Painel mostra "nenhum" no Bloqueio do Trabalho
+
+  Cenário: Sem a credencial, o Painel não mostra nada
+    Dado um Painel que exige credencial
+    E um Trabalho Pronto para revisão humana
+    Quando o operador abre o Painel sem a credencial
+    Então o Painel pede a credencial e não mostra nenhum Trabalho
+    Quando o operador abre o Painel com a credencial
+    Então o Painel lista o Trabalho em "Sua vez", com o seu Ticket
+
+  Cenário: Com a fábrica parada, o Painel avisa e mostra a última observação
+    Dado um Trabalho Pronto para revisão humana
+    Quando o operador abre o Painel
+    Então o Painel lista o Trabalho em "Sua vez", com o seu Ticket
+    Quando o operador para a fábrica
+    Então o Painel mostra "Controlador indisponível"
+    E o Painel continua listando o Trabalho em "Sua vez", como última observação
