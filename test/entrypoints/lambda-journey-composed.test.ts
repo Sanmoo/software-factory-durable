@@ -6,9 +6,10 @@ import { join } from 'node:path';
 import type { UsageView } from '../../src/control/index.js';
 import type { ReviewOpinion } from '../../src/contracts/index.js';
 import { createSandbox, type LambdaWorkerLauncher, type ReadResult, type ToolCall } from '../../src/sandbox/index.js';
+import type { GhPort } from '../../src/platform/github/index.js';
 import { gate, summary } from '../control/publication-doubles.js';
 import type { lambdaGuestFake, FakeGuest } from '../sandbox/lambda-guest-fake.js';
-import { builderGh, lambdaWorld, remoteUrl, runComposedControl, tip } from './lambda-composed-fixture.js';
+import { builderGh, childProcesses, lambdaWorld, remoteUrl, runComposedControl, tip } from './lambda-composed-fixture.js';
 
 // The Lambda journey, over the shared composed setup (`lambda-composed-fixture.ts`): a Work without external waits goes from its Ticket to
 // its draft PR in one boot. The worker processes are scripted here through the same owner endpoint, tool endpoint and notifications a real
@@ -23,7 +24,7 @@ const sha = (text: string) => createHash('sha256').update(text).digest('hex');
  * ONLY the tool endpoint the owner bound for it (so every effect goes owner -> channel -> guest as its role), notifies handoffs and ends.
  * The guest's shell commands are handlers on the fake guest, registered by exact text.
  */
-function scriptedWorkers(input: { root: string; executable: string; guests: ReturnType<typeof lambdaGuestFake> }) {
+function scriptedWorkers(input: { root: string; gh: GhPort; guests: ReturnType<typeof lambdaGuestFake> }) {
   const launched: { role: string; phaseId: string; prompt: string; pushPolicy: unknown; handoff: boolean; boot: string }[] = [];
   const effects: { kind: string; detail?: unknown }[] = [];
   const commands = input.guests.world.commands;
@@ -120,7 +121,7 @@ function scriptedWorkers(input: { root: string; executable: string; guests: Retu
             kind: 'push',
             detail: {
               head: guest.repository?.commit,
-              status: await builderGh(input.executable, environment.GH_TOKEN ?? '', '/repos/acme/project/git/refs', {
+              status: await builderGh(input.gh, environment.GH_TOKEN ?? '', '/repos/acme/project/git/refs', {
                 ref: `refs/heads/${branch}`,
                 sha: verified,
               }),
@@ -135,7 +136,7 @@ function scriptedWorkers(input: { root: string; executable: string; guests: Retu
             guest.worktree.untracked = 1;
             effects.push({
               kind: 'pr',
-              detail: await builderGh(input.executable, environment.GH_TOKEN ?? '', '/repos/acme/project/pulls', {
+              detail: await builderGh(input.gh, environment.GH_TOKEN ?? '', '/repos/acme/project/pulls', {
                 title: 'Factory smoke',
                 head: branch,
                 base: 'main',
@@ -235,6 +236,7 @@ function scriptedWorkers(input: { root: string; executable: string; guests: Retu
 }
 
 test('with the Lambda adapter, a Work without external waits goes from the Ticket to its draft PR in ONE boot of the production composition, then Stop and Remove', async t => {
+  const processes = childProcesses(t);
   const lambda = await lambdaWorld(t, {
     body: 'Add docs/FACTORY_SMOKE.md. Validation: test -f docs/FACTORY_SMOKE.md',
     checks: { checkRuns: { [head]: [] }, statuses: { [head]: [] }, compare: { [`${tip}...${head}`]: { status: 'ahead', ahead_by: 1, behind_by: 0 } } },
@@ -250,7 +252,7 @@ test('with the Lambda adapter, a Work without external waits goes from the Ticke
     },
     tip: lambda.branchTip,
   };
-  const workers = scriptedWorkers({ root: world.root, executable: world.executable, guests });
+  const workers = scriptedWorkers({ root: world.root, gh: lambda.gh, guests });
   const { ports, control, running, stop, time, settle } = await runComposedControl(t, lambda, {
     launcher: workers.launcher,
     describe: value => ({
@@ -471,4 +473,5 @@ test('with the Lambda adapter, a Work without external waits goes from the Ticke
   assert.doesNotMatch(JSON.stringify(usage.works[0]!.boots) + JSON.stringify(usage.environmentBuilds), /usd|dollar|price|cost/i);
   stop.abort();
   assert.deepEqual(await running, { kind: 'clean' });
+  assert.deepEqual(processes, [], 'the journey created no process: GitHub answered inside the test process');
 });

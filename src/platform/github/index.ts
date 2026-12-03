@@ -243,8 +243,16 @@ export class CredentialIssuanceError extends Error {
 const unknownIssuanceStep =
   'Token issuance outcome is unknown. Do not repeat POST automatically; operator must reconcile the possible live grant and expiry before a deliberate new issuance (controller restart).';
 
-/** Controller composition only. No discovery, I/O or credential access occurs on import/construction. */
-export function createGitHubAccess(options: { root: string; appId: number; privateKeyFile: string; executable?: string }): GitHubAccess {
+/** One `gh` invocation as the process would receive it: its arguments, environment, working directory and standard input. */
+export type GhInvocation = { argv: readonly string[]; env: Readonly<Record<string, string>>; cwd: string; input?: string };
+/** What the `gh` process gives back: its standard output and exit code. */
+export type GhOutcome = { stdout: string; code: number };
+/** Answers a `gh` invocation in place of the process. A rejection is a transport failure, like a process that could not run. */
+export type GhPort = (invocation: GhInvocation) => Promise<GhOutcome>;
+
+/** Controller composition only. No discovery, I/O or credential access occurs on import/construction.
+ * Production runs the `gh` process (`executable`, default `gh` on PATH); `gh` answers the same invocations without a process. */
+export function createGitHubAccess(options: { root: string; appId: number; privateKeyFile: string; executable?: string; gh?: GhPort }): GitHubAccess {
   const secrets = new Set<string>();
   const filter = (text: string) => {
     for (const secret of secrets) text = text.split(secret).join('[REDACTED]');
@@ -334,6 +342,33 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
       '--',
       endpoint,
     ];
+    const env = {
+      PATH: process.env.PATH ?? '',
+      LANG: 'C',
+      LC_ALL: 'C',
+      GH_TOKEN: token,
+      GH_HOST: 'github.com',
+      GH_CONFIG_DIR: directory,
+      HOME: directory,
+      XDG_CONFIG_HOME: directory,
+      GH_PROMPT_DISABLED: '1',
+      GH_NO_UPDATE_NOTIFIER: '1',
+      GH_NO_EXTENSION_UPDATE_NOTIFIER: '1',
+      NO_COLOR: '1',
+      GH_TELEMETRY: '0', // its state would land in the scratch directory, even after it is removed
+    };
+    const port = options.gh;
+    if (port)
+      return port({ argv, env, cwd: directory, ...(input === undefined ? {} : { input }) }).then(
+        ({ stdout, code }) => {
+          // As with the process: a failure that printed nothing is a transport failure.
+          if (code !== 0 && !stdout) throw new AccessFailure('GITHUB_TRANSPORT_UNAVAILABLE');
+          return { stdout, failed: code !== 0 };
+        },
+        () => {
+          throw new AccessFailure('GITHUB_TRANSPORT_UNAVAILABLE');
+        },
+      );
     return new Promise<{ stdout: string; failed: boolean }>((resolve, reject) => {
       const child = execFile(
         options.executable ?? 'gh',
@@ -344,21 +379,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
           timeout: 15000,
           maxBuffer: 2 * 1024 * 1024,
           shell: false,
-          env: {
-            PATH: process.env.PATH ?? '',
-            LANG: 'C',
-            LC_ALL: 'C',
-            GH_TOKEN: token,
-            GH_HOST: 'github.com',
-            GH_CONFIG_DIR: directory,
-            HOME: directory,
-            XDG_CONFIG_HOME: directory,
-            GH_PROMPT_DISABLED: '1',
-            GH_NO_UPDATE_NOTIFIER: '1',
-            GH_NO_EXTENSION_UPDATE_NOTIFIER: '1',
-            NO_COLOR: '1',
-            GH_TELEMETRY: '0', // its state would land in the scratch directory, even after it is removed
-          },
+          env,
         },
         (error, stdout) => {
           if (error && (!stdout || !('code' in error) || typeof error.code !== 'number')) {

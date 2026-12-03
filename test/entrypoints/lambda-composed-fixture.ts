@@ -1,10 +1,10 @@
-import { execFile } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { until } from '../runner/budget.js';
-import { createGitHubAccess } from '../../src/platform/github/index.js';
+import { createGitHubAccess, type GhPort } from '../../src/platform/github/index.js';
 import { openControl, type ExecutionPorts, type ListView, type WorkView } from '../../src/control/index.js';
 import { composeProductionAccess, composeProductionExecution } from '../../src/entrypoints/controller/composition.js';
 import { productionProfile } from '../../src/entrypoints/release.js';
@@ -53,8 +53,9 @@ export async function lambdaWorld(t: TestContext, input: { body: string; checks?
       compare: {},
       ...input.checks,
     },
-  });
-  const github = createGitHubAccess({ root: world.root, executable: world.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  }, 'world', { inProcess: true });
+  const gh = world.gh!;
+  const github = createGitHubAccess({ root: world.root, gh, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const fake = lambdaAccountFake();
   const guests = lambdaGuestFake(fake);
   const clock = accountClock(fake);
@@ -78,7 +79,7 @@ export async function lambdaWorld(t: TestContext, input: { body: string; checks?
     });
     return sha;
   };
-  return { world, github, fake, guests, clock, watch, pushes, markerPush, branchTip };
+  return { world, gh, github, fake, guests, clock, watch, pushes, markerPush, branchTip };
 }
 
 /**
@@ -150,30 +151,29 @@ export async function runComposedControl(
 /** All the Executions of a Work, the previous ones first. */
 export const executionsOf = (value: WorkView | undefined) => [...(value?.previousExecutions ?? []), ...(value?.execution ? [value.execution] : [])];
 
-/** What the Builder's `gh`/`git` do at GitHub with the token of their process environment (the gh world fixture answers). */
-export function builderGh(executable: string, token: string, endpoint: string, body: object): Promise<number> {
-  return new Promise(resolve => {
-    const child = execFile(
-      executable,
-      [
-        'api',
-        '--hostname',
-        'github.com',
-        '--method',
-        'POST',
-        '--include',
-        '-H',
-        'Accept: application/vnd.github+json',
-        '-H',
-        'X-GitHub-Api-Version: 2026-03-10',
-        '--input',
-        '-',
-        '--',
-        endpoint,
-      ],
-      { env: { PATH: process.env.PATH ?? '', GH_TOKEN: token }, encoding: 'utf8' },
-      (_error, stdout) => resolve(Number(/^HTTP\/[\d.]+ (\d{3})/.exec(stdout)?.[1] ?? 0)),
-    );
-    child.stdin?.end(JSON.stringify(body));
+/** What the Builder's `gh`/`git` do at GitHub with the token of their process environment (the gh world answers in process). */
+export async function builderGh(gh: GhPort, token: string, endpoint: string, body: object): Promise<number> {
+  const argv = ['api', '--hostname', 'github.com', '--method', 'POST', '--include', '-H', 'Accept: application/vnd.github+json', '-H', 'X-GitHub-Api-Version: 2026-03-10', '--input', '-', '--', endpoint];
+  const { stdout } = await gh({ argv, env: { PATH: process.env.PATH ?? '', GH_TOKEN: token }, cwd: '/', input: JSON.stringify(body) });
+  return Number(/^HTTP\/[\d.]+ (\d{3})/.exec(stdout)?.[1] ?? 0);
+}
+
+/** Every child process the test process creates from now until the test ends: the command of each (`node:child_process` is wrapped). */
+export function childProcesses(t: TestContext): string[] {
+  const childProcess = createRequire(import.meta.url)('node:child_process') as Record<string, (...args: unknown[]) => unknown>;
+  const created: string[] = [];
+  const names = ['spawn', 'spawnSync', 'execFile', 'execFileSync', 'exec', 'execSync', 'fork'] as const;
+  const originals = names.map(name => childProcess[name]!);
+  names.forEach((name, index) => {
+    childProcess[name] = (...args: unknown[]) => {
+      created.push(String(args[0]));
+      return originals[index]!(...args);
+    };
   });
+  syncBuiltinESMExports();
+  t.after(() => {
+    names.forEach((name, index) => (childProcess[name] = originals[index]!));
+    syncBuiltinESMExports();
+  });
+  return created;
 }
