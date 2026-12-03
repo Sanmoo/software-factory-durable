@@ -36,7 +36,7 @@ test('the factory-skills-v15 manifest names v15 and hashes every file', async ()
     );
 });
 
-test('the Builder preserves a cited public page as a required source and asks when it does not open', async () => {
+test('the Builder preserves a cited public page as a required source and treats it as inaccessible when it does not open', async () => {
   const skill = flat(await readFile(join(v15.directory, 'skills/implement/SKILL.md'), 'utf8'));
   for (const rule of builderRules) assert.ok(skill.includes(rule), rule);
   const before = flat(await readFile(join(v14.directory, 'skills/implement/SKILL.md'), 'utf8'));
