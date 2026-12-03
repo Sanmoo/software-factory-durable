@@ -352,16 +352,22 @@ test('a MicroVM that died by itself is observed as stopped and recorded as a los
   );
   assert.equal((await sandbox.openChannel({ environment, boot })).status, 'unavailable');
   assert.deepEqual((await readdir(join(root, 'lambda', 'works', environment, 'boots', boot))).sort(), ['boot.json', 'evidence']);
-  // Stopping a boot that is already dead confirms cessation without pretending it was a requested end.
-  assert.equal((await sandbox.stop({ environment, boot, reason: 'end' })).status, 'success');
+  // Stopping a boot that is already dead confirms cessation without pretending it was a requested end: its termination stays forced.
+  assert.deepEqual(await sandbox.stop({ environment, boot, reason: 'end' }), {
+    status: 'success',
+    cessationConfirmed: true,
+    termination: 'forced',
+    guestFinalization: 'unavailable',
+  });
   assert.equal((await sandbox.bootRecord({ environment, boot }))?.end?.reason, 'loss');
 });
 
-test('Stop collects the guest evidence, withdraws access, terminates the MicroVM and confirms only when the service reports it terminated', async t => {
+test('Stop collects the guest evidence, withdraws access, terminates the MicroVM and confirms only when the service reports it terminated, a requested end that was not forced', async t => {
   const { root, fake, guest, compose, sandbox, environment, started, microvm } = await installation(t);
   const boot = await started();
   const stopped = await compose().stop({ environment, boot, reason: 'end' });
-  assert.deepEqual(stopped, { status: 'success', cessationConfirmed: true, termination: 'forced', guestFinalization: 'unavailable' });
+  // The factory asked for the end and the service confirmed it: no grace period expired, so an administrative stop over it is clean.
+  assert.deepEqual(stopped, { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'unavailable' });
   assert.equal(microvm().state, 'TERMINATED');
   assert.deepEqual(fake.mutations.at(-1), { operation: 'terminateMicrovm', awsProfile: 'factory', region: 'us-east-1', input: microvm().microvmId });
   const record = (await sandbox.bootRecord({ environment, boot }))!;
