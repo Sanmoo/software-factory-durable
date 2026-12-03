@@ -193,13 +193,13 @@ export function evaluateReadiness(input: {
 
 export type ReadinessAction = { action: 'none' | 'mark-ready' | 'convert-to-draft'; blocked: string[]; notes: string[]; authorization: string | null };
 /**
- * Spec §9.3: which conversion applies to the OBSERVED flag. Ready → mark ready only when the Factory placed the draft (its publication or its
- * own conversion) or the operator authorized restoring an unexpected human draft; confirmed loss → back to draft only when the Factory placed
- * ready; unknown → nothing (no flag oscillation on a network failure). A not-applied conversion of the same basis is never repeated implicitly.
+ * Spec §9.3: which conversion applies to the OBSERVED flag. Ready → mark ready, whoever placed the draft (#262: a person who wants to hold the
+ * PR requests changes or cancels the Work); confirmed loss → back to draft only when the Factory placed ready; unknown → nothing (no flag
+ * oscillation on a network failure). A not-applied conversion of the same basis is never repeated implicitly.
  */
 export function readinessAction(input: {
   evaluation: ReadinessEvaluation;
-  view: Pick<ReadinessView, 'flag' | 'humanDraft' | 'authorization' | 'effects'>;
+  view: Pick<ReadinessView, 'flag' | 'authorization' | 'effects'>;
   observed: 'draft' | 'ready' | 'unknown';
 }): ReadinessAction {
   const { evaluation, view, observed } = input;
@@ -218,21 +218,8 @@ export function readinessAction(input: {
   if (wanted === 'convert-to-draft' && view.flag.factory !== 'ready') return none([], ['READY_FLAG_NOT_PLACED_BY_FACTORY']);
   let authorization: string | null = null;
   const granted = view.authorization;
-  if (wanted === 'mark-ready' && view.humanDraft) {
-    // Bound to THIS human draft occurrence (PR, head, instant observed): a later draft is another occurrence.
-    const binding = granted?.binding;
-    if (
-      granted?.purpose !== 'human-draft' ||
-      binding?.kind !== 'human-draft' ||
-      binding.pullRequest !== evaluation.basis.pullRequest ||
-      binding.headSha !== view.humanDraft.headSha ||
-      binding.observedAt !== view.humanDraft.observedAt
-    )
-      return none(['HUMAN_DRAFT_AUTHORIZATION_REQUIRED']);
-    authorization = granted.request_id;
-  }
   const failed = [...view.effects].reverse().find(item => item.action === wanted);
-  if (failed?.state === 'not-applied' && sameBasis(failed.basis, evaluation.basis) && !authorization) {
+  if (failed?.state === 'not-applied' && sameBasis(failed.basis, evaluation.basis)) {
     // Provably never sent (crash/abort after the intent, before the request): ONE automatic re-evaluation per basis.
     const unsent = view.effects.filter(item => item.action === wanted && item.neverSent && sameBasis(item.basis, evaluation.basis)).length;
     if (!(failed.neverSent && unsent <= 1)) {
@@ -252,9 +239,9 @@ export function internalReadiness(previous: Pick<ReadinessView, 'internal' | 'la
   return previous?.internal === 'ready' && sameBasis(previous.latest.basis, evaluation.basis) ? 'ready' : 'unknown';
 }
 
-/** The flag changes no Factory effect explains: a draft over the Factory's ready is a human draft; a ready over its draft a human ready. */
-export function humanFlag(view: Pick<ReadinessView, 'flag'>, observed: 'draft' | 'ready' | 'unknown'): { humanDraft: boolean; humanReady: boolean } {
-  return { humanDraft: observed === 'draft' && view.flag.factory === 'ready', humanReady: observed === 'ready' && view.flag.factory === 'draft' };
+/** A ready over the Factory's draft is a human ready (#262: a draft over its ready is not a human flag; the Factory takes it out of draft). */
+export function humanFlag(view: Pick<ReadinessView, 'flag'>, observed: 'draft' | 'ready' | 'unknown'): { humanReady: boolean } {
+  return { humanReady: observed === 'ready' && view.flag.factory === 'draft' };
 }
 
 export const readinessFingerprint = (evaluation: ReadinessEvaluation) =>
@@ -270,14 +257,12 @@ const readyStep = (view: FlagView) =>
     ? 'Ready for human review: the evidence is current. Human review, approval and merge are human only; the Factory never approves or merges.'
     : 'Internally ready, but the Factory has not yet observed the PR out of draft: the flag is read again on a later cycle.';
 
-export function readinessNextStep(view: Pick<ReadinessView, 'humanDraft' | 'effect' | 'latest'> & FlagView, blocked: string[]): string {
+export function readinessNextStep(view:  Pick<ReadinessView,  | 'effect' | 'latest'> & FlagView, blocked: string[]): string {
   if (view.effect && view.effect.state !== 'confirmed' && view.effect.state !== 'not-applied') {
     return 'A conversion was sent or may have been sent: it is discovered (the flag is read again) before anything is repeated.';
   }
   if (blocked.includes('OWNERSHIP_DISPUTED'))
     return "The pull request no longer matches the Factory's own (identity, author, branch, repository or base): no conversion in either direction. Operator must inspect it on GitHub.";
-  if (blocked.includes('HUMAN_DRAFT_AUTHORIZATION_REQUIRED'))
-    return 'A human converted the PR back to draft: the Factory respects it. `factory authorize-readiness <work> --reason <text>` authorizes ONE restoration after a complete evaluation.';
   if (blocked.includes('CONVERSION_NOT_APPLIED_AUTHORIZATION_REQUIRED'))
     return 'The conversion was not applied: it is not repeated implicitly. Inspect the reason; `factory authorize-readiness <work> --reason <text>` authorizes ONE new attempt.';
   const merge = view.latest.reasons

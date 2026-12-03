@@ -3,6 +3,8 @@ import { readBounded, sessionCommands, snapshotStorage } from './publication14-q
 import { pushViolations, resolveOperator } from './humanchanges21-qualification.js';
 import { ghGuardScript } from './cancel25-qualification.js';
 
+// #262 removed the human draft the `human-draft` phase (V-09.e) verifies: the Factory now takes the PR out of draft. Kept only to compile;
+// do not run that phase as is, its recorded results stay historical.
 // TEST ONLY. Ticket 34 pre-pilot group R-GH-CHECKS (operator authorization 2026-11-16): one-shot REAL qualification recipe for V-08.f,
 // V-09.c, V-09.e, V-09.f and V-10.b on Sanmoo/java-springboot-event-sourcing with a REAL required status check (`factory-gate`, a GitHub
 // Actions workflow the operator adds to main) under ruleset 26435808 (loose, then strict) and, for one read, classic branch protection.
@@ -662,7 +664,7 @@ export function settled(phase: ControlPhase, work: WorkView | undefined, facts: 
     const untouched = !work?.correction && corrections.length === 2 && facts.activations === 0 && facts.conversions === 0;
     if (!untouched || stuck) return { done: true, success: false };
     return {
-      done: facts.humanObserved && facts.quietCyclesDone && Boolean(work?.readiness?.humanDraft),
+      done: facts.humanObserved && facts.quietCyclesDone && Boolean((work?.readiness as { humanDraft?: unknown } | undefined)?.humanDraft),
       success: facts.humanObserved && facts.quietCyclesDone,
     };
   }

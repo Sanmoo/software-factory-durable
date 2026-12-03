@@ -23,6 +23,8 @@ import {
   type Variant,
 } from './ghchecks34-qualification.js';
 
+// #262 removed the human draft the `human-draft` phase (V-09.e) verifies: the Factory now takes the PR out of draft. Kept only to compile;
+// do not run that phase as is, its recorded results stay historical.
 // TEST ONLY. Ticket 34 pre-pilot group R-GH-CHECKS-S (operator decision 2026-11-17: "partial + smaller design"). R-GH-CHECKS v2 proved V-08.f
 // and the failed-check half of V-10.b/V-09.c; v3/v4 showed that a chain of two model-driven repairs does not reach the later phases reliably.
 // This recipe covers what remains with NO chain of repairs:
@@ -473,7 +475,7 @@ export function settled(phase: ControlPhase, work: WorkView | undefined, facts: 
     const untouched = !work?.correction && corrections.length === 1 && facts.activations === 0 && facts.conversions === 0;
     if (!untouched || stuck) return { done: true, success: false };
     return {
-      done: facts.humanObserved && facts.quietCyclesDone && Boolean(work?.readiness?.humanDraft),
+      done: facts.humanObserved && facts.quietCyclesDone && Boolean((work?.readiness as { humanDraft?: unknown } | undefined)?.humanDraft),
       success: facts.humanObserved && facts.quietCyclesDone,
     };
   }

@@ -18,7 +18,7 @@ import { notPublishableImpediment } from './dependencies.js';
 // repair section of the Builder's prompt. No I/O, clock or randomness. Nothing here bypasses, approves or merges anything.
 
 /** What never triggers a repair by itself (spec §10): waiting CI/review, unknown mergeability, optional/old results, base advancing (loose
- * lag), operational/uncertain causes, unsupported/merge-blocking base rules (ticket 39: operator), a human draft/ready flag (operator). */
+ * lag), operational/uncertain causes, unsupported/merge-blocking base rules (ticket 39: operator), a human ready flag (operator). */
 /** `certain`: a complete, eligible read confirmed no effective impediment (the only outcome that may withdraw or lift anything). */
 export type TriggerOutcome = { kind: 'triggers'; reasons: RepairReason[] } | { kind: 'none'; why: string[]; certain: boolean };
 
@@ -45,7 +45,7 @@ export const fingerprint = (reason: Pick<RepairReason, 'code' | 'subject' | 'hea
 export function repairTriggers(input: {
   checks: ChecksEvaluation | null;
   publication: PublicationView | null | undefined;
-  readiness?: Pick<ReadinessView, 'humanDraft' | 'humanReady'> | null;
+  readiness?: Pick<ReadinessView, 'humanReady'> | null;
 }): TriggerOutcome {
   const { checks, publication } = input;
   const pull = publication?.state === 'published' ? publication.pullRequest : null;
@@ -60,8 +60,7 @@ export function repairTriggers(input: {
   if (checks.reasons.some(item => item.category === 'closed') || checks.outcome === 'not-applicable') why.push('PULL_REQUEST_CLOSED');
   if (checks.reasons.some(item => item.category === 'ownership')) why.push('OWNERSHIP_DISPUTED');
   if (checks.reasons.some(item => item.category === 'indeterminate')) why.push('EVALUATION_INDETERMINATE');
-  // A human draft/ready flag over the Factory's own flag is a human decision: the operator decides (ticket 16 authorization), not a repair.
-  if (input.readiness?.humanDraft) why.push('HUMAN_DRAFT');
+  // A human ready over the Factory's draft leaves the merge to that person: not a repair (#262: a human draft suspends nothing).
   if (input.readiness?.humanReady) why.push('HUMAN_READY');
   if (why.length) return { kind: 'none', certain: false, why };
   const at = checks.completedAt ?? checks.at;

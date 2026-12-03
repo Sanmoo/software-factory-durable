@@ -151,8 +151,8 @@ export type ControlInput =
   | { request_id: string; operation: 'grant'; work_id: string; counter: 'corrections' | 'recoveries' | 'continuations'; amount: number; origin: 'local-cli' }
   /** Ticket 11 (spec §11.3): authorize ONE concrete new version of the Work's request; never applied to a running activity. */
   | { request_id: string; operation: 'update-scope'; work_id: string; reason: string; origin: 'local-cli' }
-  /** Ticket 16 (spec §9.3): authorize ONE restoration of ready after an unexpected human draft, or ONE repeat of a conversion that was not
-   * applied. Never a readiness certificate: the conversion still needs a complete current evaluation and the pre-conversion recheck. */
+  /** Ticket 16 (spec §9.3): authorize ONE repeat of a conversion that was not applied (#262: a human draft needs
+   * none). Never a readiness certificate: the conversion still needs a complete current evaluation and the pre-conversion recheck. */
   | { request_id: string; operation: 'authorize-readiness'; work_id: string; reason: string; origin: 'local-cli' }
   /** Ticket 25 (spec §4.1/§11.3/§12.3): `cancel` ends the cycle (prohibition first, stop requested, artifacts and GitHub untouched); `resume`
    * lifts ONLY the suspension of a withdrawn authorization or a reopened PR, revalidated on the next read; `reopen` reopens the Work's OWN pull
@@ -242,7 +242,7 @@ export type ControlReceipt =
       work_id: string;
       outcome: 'accepted' | 'not-applied';
       reason: string | null;
-      purpose: 'human-draft' | 'repeat-conversion' | null;
+      purpose: 'repeat-conversion' | null;
     }
   /** Ticket 25. `accepted`: recorded (cancel: prohibition durable, stop requested; reopen: effect intended, its result is observed later; resume:
    * suspension lifted pending the next authorization read; new: the new Work `created`); `already-satisfied`: nothing to do (e.g. already
@@ -1639,26 +1639,25 @@ export type ReadinessView = {
   internal: 'ready' | 'not-ready' | 'unknown';
   since: string;
   latest: ReadinessEvaluation;
-  /** The flag the Factory itself established (`publication`: the draft it published; `readiness-effect`: a confirmed conversion;
-   * `operator-authorized`: an unexpected human draft the operator authorized to restore), and the flag last observed on GitHub. */
+  /** The flag the Factory itself established (`publication`: the draft it published; `readiness-effect`: a confirmed conversion), and the
+   * flag last observed on GitHub. */
   flag: {
     factory: 'draft' | 'ready';
-    origin: 'publication' | 'readiness-effect' | 'operator-authorized';
+    origin: 'publication' | 'readiness-effect';
     at: string;
     observed: 'draft' | 'ready' | 'unknown';
     observedAt: string | null;
   };
-  /** Draft observed while the Factory had placed ready (not its own effect): respected; restoring it needs an operator authorization. */
-  humanDraft: { observedAt: string; headSha: string | null } | null;
   /** Ready observed while the Factory had it as draft: visible only, never a certification nor a flag the Factory reverts. */
   humanReady: { observedAt: string } | null;
-  /** One operator authorization, bound to the occurrence it answers (that human draft, or that not-applied conversion) and consumed once. */
+  /** One operator authorization, bound to the not-applied conversion it answers and consumed once. Releases before #262 may have recorded one
+   * of purpose `human-draft`: it is never consumed and stays only so forgetting the Work still finds its request. */
   authorization: {
     request_id: string;
     at: string;
     reason: string;
-    purpose: 'human-draft' | 'repeat-conversion';
-    binding: { kind: 'human-draft'; pullRequest: number; headSha: string | null; observedAt: string } | { kind: 'not-applied'; effectId: string };
+    purpose: 'repeat-conversion';
+    binding: { kind: 'not-applied'; effectId: string };
   } | null;
   effect: ReadinessEffect | null;
   /** Earlier settled conversions, oldest first (bounded). */
