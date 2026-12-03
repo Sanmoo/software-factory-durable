@@ -17,7 +17,7 @@ setDefaultTimeout(remainingMs());
 type RepairReason = NonNullable<NonNullable<ListedWork['correction']>['reasons']>[number];
 type TriageRequestShown = NonNullable<Awaited<ReturnType<FactoryWorld['triageRequest']>>>;
 
-/** How each term reads on the CLI's output: one condition per term, over a Work of `factory list`. */
+/** How each term reads: one condition per term, over a Work of `factory list`, a Triage request of `factory triage` or a comment on the Ticket. */
 export const terms = {
   'em execução': (work: ListedWork) => work.result === 'open' && work.phase.code === 'executing',
   'Pronto para revisão humana': (work: ListedWork) => work.result === 'open' && work.phase.code === 'awaiting-human',
