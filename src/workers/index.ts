@@ -23,7 +23,7 @@ import { observeQuestionRecord, type QuestionObservation } from './question-obse
 export type { QuestionObservation } from './question-observation.js';
 import { observeInvocationSessionUsage, observeSessionCopyUsage, observeSessionUsage, type SessionUsage, type SessionUsageCache } from './session-usage.js';
 export { sessionUsage, type SessionUsage, type SessionUsageEntry } from './session-usage.js';
-import type { InterruptionCause, ReviewOpinion } from '../contracts/index.js';
+import { harnesses, type Harness, type InterruptionCause, type ReviewOpinion } from '../contracts/index.js';
 import type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
 export type { ReviewerProfile, Invocation } from './worker-start.js';
 export type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
@@ -153,6 +153,7 @@ const reference = z.strictObject({ workId: z.string(), id: z.uuid() });
 const saysSession = (completion: z.infer<typeof completionSchema>) =>
   Boolean(completion.session || (completion.status === 'failure' && completion.sessionAbsent));
 const startSchema = z.strictObject({ receipt: reference, invocation: z.strictObject({ executionId: z.string(), invocationId: z.string() }) });
+type Started = z.infer<typeof startSchema> & { harness: Harness };
 const completionSchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('success'), receipt: reference, opinion: opinionSchema.optional(), session: sessionRefSchema.optional() }),
   z.strictObject({
@@ -178,11 +179,16 @@ const startRecordSchema = z.object({
   version: z.literal(1),
   recordedAt: z.iso.datetime(),
   context: z.object({ workId: z.string(), executionId: z.string(), invocationId: z.string(), callId: z.string() }),
-  event: z.object({ kind: z.literal('worker-start'), suppliedContext: z.object({ workId: z.string(), executionId: z.string(), invocationId: z.string() }) }),
+  event: z.object({
+    kind: z.literal('worker-start'),
+    suppliedContext: z.object({ workId: z.string(), executionId: z.string(), invocationId: z.string() }),
+    // Absent on a receipt recorded before the Harness existed: the Pi.
+    harness: z.enum(harnesses).default('pi'),
+  }),
 });
 /** Ticket 26: what the receipt facet of `observe` established (see `observeStart`). */
 export type StartObservation =
-  | { kind: 'receipt'; receipt: { workId: string; id: string; executionId: string; invocationId: string }; recordedAt: string }
+  | { kind: 'receipt'; receipt: { workId: string; id: string; executionId: string; invocationId: string; harness: Harness }; recordedAt: string }
   | { kind: 'absent'; completeness: 'complete' }
   | { kind: 'uncertain'; code: string };
 
@@ -251,7 +257,13 @@ export function createWorkers(configuration?: Configuration) {
           return { kind: 'uncertain', code: 'START_RECEIPT_MISMATCH' };
         return {
           kind: 'receipt',
-          receipt: { workId: input.workId, id: capture.reference.id, executionId: input.executionId, invocationId: input.invocationId },
+          receipt: {
+            workId: input.workId,
+            id: capture.reference.id,
+            executionId: input.executionId,
+            invocationId: input.invocationId,
+            harness: parsed.event.harness,
+          },
           recordedAt: parsed.recordedAt,
         };
       } catch {
@@ -338,6 +350,7 @@ export function createWorkers(configuration?: Configuration) {
       }
       const profile = configuration.profiles?.builder ?? configuration.profile;
       const differences = compareSessionProfile(recorded.data.profile, {
+        harness: profile.harness ?? 'pi',
         sdkProfile: profile.id,
         providerId: profile.providerId,
         modelId: profile.modelId,
@@ -604,9 +617,9 @@ export function createWorkers(configuration?: Configuration) {
           waiting = undefined;
         };
         // One ordered pump: start receipt, then at most one ask_user notification (answered with the Control's ACK), then completion.
-        let startedResolve!: (value: z.infer<typeof startSchema>) => void, startedReject!: (error: unknown) => void;
+        let startedResolve!: (value: Started) => void, startedReject!: (error: unknown) => void;
         let completedResolve!: (value: z.infer<typeof completionSchema>) => void, completedReject!: (error: unknown) => void;
-        const started = new Promise<z.infer<typeof startSchema>>((resolve, reject) => {
+        const started = new Promise<Started>((resolve, reject) => {
           startedResolve = resolve;
           startedReject = reject;
         });
@@ -673,7 +686,8 @@ export function createWorkers(configuration?: Configuration) {
                 )
                   throw new Error('WORKER_EXECUTION_UNCERTAIN');
                 start = parsed;
-                startedResolve(parsed);
+                // The Harness of the profile this launch ran, as the worker's start receipt records it.
+                startedResolve({ ...parsed, harness: request.data.profile.harness ?? 'pi' });
                 continue;
               }
               if (message.kind === 'worker-completed' && start) {

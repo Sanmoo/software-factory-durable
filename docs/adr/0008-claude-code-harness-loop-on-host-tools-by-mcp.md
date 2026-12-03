@@ -1,0 +1,24 @@
+# 0008. O Claude Code entra como Harness com o loop no host e as ferramentas da fábrica por MCP
+
+Status: aceita (2026-12-03, grilling de #258). Implementada em parte: desde #280 a configuração, o perfil do worker, a referência de sessão e o recibo de partida dizem o Harness, e só o Pi é aceito. O caminho do Claude Code entra nos tickets seguintes de #258.
+
+**Contexto.** O Pi era o único Harness, e a produção aceitava um único perfil: um modelo da OpenAI pela assinatura do ChatGPT. Um operador com assinatura da Anthropic não podia usá-la, nem escolher Harness por papel. As garantias do Builder no Pi já estavam provadas: as ferramentas executam no Sandbox, o Host decide o conjunto de ferramentas, o orçamento limita a sessão e nenhum segredo entra no ambiente. A Control guarda a referência da sessão nativa para continuá-la na troca de boot, na retomada depois de uma Pergunta e no Reparo.
+
+**Decisão.**
+
+- **O loop do agente roda no host**, no processo worker de cada ativação, como o do Pi. O worker usa o Agent SDK, que sobe o binário oficial e inalterado do Claude Code como subprocesso.
+- **As ferramentas da fábrica são expostas por um servidor MCP no próprio worker.** As ferramentas nativas do Claude Code são removidas da sessão e nenhum outro servidor MCP é carregado. As definições são as que o Pi usa, atrás de um adaptador para MCP, e o conjunto continua derivado pelo Host por papel e política.
+- **O binário é fixado na release.** A versão do pacote do Agent SDK é a da release, com o binário que ele traz; a atualização automática fica desligada e o `claude` do operador nunca é usado.
+- **A sessão nativa é opaca.** A fábrica a preserva e confere por hash e tamanho, e nunca a interpreta. A continuação exige o mesmo perfil, Harness incluído; um Harness diferente abre sessão substituta, sem conversão.
+- **Workers continua sendo a costura com a Control.** O perfil do worker é discriminado pelo campo `harness`, e o worker decide por ele qual sessão executar. Os dois caminhos devolvem o mesmo resultado ao dono do boot. Fora de Workers mudam só dados: o campo `harness` em cada entrada de `models` (ausente, `pi`), o Harness no perfil da sessão que a Control guarda e no recibo de partida. Um registro gravado antes, sem o campo, é lido como `pi`, sem migração.
+
+**Razão.** O caminho do Pi já está provado e não deve ser reescrito; as garantias que importam vivem no Host e no Sandbox, e o MCP permite que o Claude Code use as mesmas ferramentas sem que nada de novo entre no Sandbox. Alternativas descartadas:
+
+- **Claude Code com as ferramentas nativas.** Elas leem e escrevem no host, fora do Sandbox, e escapam da política de push, do filtro de segredos e dos limites de saída.
+- **Claude Code dentro do Sandbox.** A credencial do operador entraria no guest, e o loop ficaria fora do alcance do Host: orçamento, perguntas, handoff e preservação da sessão teriam de ser refeitos do outro lado.
+- **Uma interface de Harness nova sobre Workers.** Obrigaria a reescrever o caminho do Pi para caber numa abstração desenhada antes de existir o segundo Harness. Um ramo dentro de Workers, escolhido por um campo do perfil, entrega o mesmo resultado sem tocar no que já funciona.
+
+**Riscos residuais.**
+
+- Uma atualização do Agent SDK pode voltar a expor uma ferramenta nativa; a sessão confere o inventário anunciado contra o conjunto derivado antes da primeira inferência, e a validação por mudança precisa cobrir essa conferência.
+- A sessão nativa é um formato do Claude Code que a fábrica não controla. Uma versão nova do binário torna a sessão anterior incompatível, e o Trabalho segue em sessão substituta.

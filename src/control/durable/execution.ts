@@ -36,7 +36,7 @@ import {
 } from '../rules/recovery.js';
 import { applyContinuationRequest, applyRecoveryRequest, backoffRunning, bootDeferralRunning } from './recovery-request.js';
 import { budgetEndProgress, budgetExhaustedCode, originProgress } from '../rules/budget-continuation.js';
-import type { CheckoutFingerprint, InterruptionCause } from '../../contracts/index.js';
+import type { CheckoutFingerprint, Harness, InterruptionCause } from '../../contracts/index.js';
 import { settleCancellation } from '../rules/cycles.js';
 
 /** Ticket 25: after a Slot/reservation release, a cancelled Work's cancellation becomes `ceased` when nothing of it can still act. */
@@ -740,7 +740,7 @@ export async function confirmStart(
   session: Session,
   work_id: string,
   executionId: string,
-  receipt: { workId: string; id: string; executionId: string; invocationId: string },
+  receipt: { workId: string; id: string; executionId: string; invocationId: string; harness?: Harness | undefined },
   /** Identity of THIS controller process: the origin of the monotonic elapsed values of this Execution. */
   origin: string | null = null,
 ): Promise<'confirmed' | 'already-confirmed' | 'conflict' | 'stale'> {
@@ -751,7 +751,7 @@ export async function confirmStart(
     if (receipt.executionId !== execution.executionId || receipt.invocationId !== execution.invocationId) return 'conflict' as const;
     if (execution.start) return execution.start.receiptId === receipt.id ? ('already-confirmed' as const) : ('conflict' as const);
     if (execution.state !== 'reserved' || execution.dispatch.phase !== 'activation-requested') return 'stale' as const;
-    execution.start = { receiptId: receipt.id, confirmedAt: new Date().toISOString() };
+    execution.start = { receiptId: receipt.id, confirmedAt: new Date().toISOString(), ...(receipt.harness ? { harness: receipt.harness } : {}) };
     execution.state = 'started';
     execution.dispatch.phase = 'started';
     execution.dispatch.updatedAt = execution.start.confirmedAt;

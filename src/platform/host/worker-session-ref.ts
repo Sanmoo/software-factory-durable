@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { harnesses } from '../../contracts/index.js';
 
 /** The schema of a Host session reference, without I/O, so the launch schema stays a pure rule. */
 export const sessionFileLimits = Object.freeze({ maxBytes: 64 * 1024 * 1024 });
@@ -30,6 +31,8 @@ export const sessionRefSchema = z.strictObject({
     modelId: z.string().min(1).max(128),
     skillPack: z.string().max(64).nullable(),
     tools: z.array(z.string().regex(/^[a-z_]{1,32}$/)).max(16),
+    // Absent in a reference recorded before the Harness existed: the Pi's session.
+    harness: z.enum(harnesses).exactOptional(),
   }),
 });
 export type HostSessionRef = z.infer<typeof sessionRefSchema>;

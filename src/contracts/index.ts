@@ -122,6 +122,9 @@ export const triagerBudgetV1 = Object.freeze({ requests: 48, toolCalls: 160, req
 export const workerThinkingLevels = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type WorkerThinkingLevel = (typeof workerThinkingLevels)[number];
 export const defaultWorkerThinkingLevel: WorkerThinkingLevel = 'max';
+/** The agent runtime of a role (GLOSSARY: Harness). Absent from a configuration or a record written before it existed, the Pi. */
+export const harnesses = ['pi', 'claude-code'] as const;
+export type Harness = (typeof harnesses)[number];
 /** The model requests of a session launched without a Host budget policy (the bounded OAuth qualification). */
 export const qualificationRequestsV1 = 2;
 /** Ticket 48: per-repository Builder budget adjustment as configured (each field optional; absent = the release value). */

@@ -65,6 +65,10 @@ todo papel exige raciocínio, e um valor fora da lista invalida a configuração
 cujo modelo não aceite o nível pedido é recusada com `WORKER_THINKING_LEVEL_UNSUPPORTED`, sem
 redução silenciosa.
 
+`models.<papel>.harness` (opcional) é o Harness do papel. Ausente, vale `pi`, e uma configuração
+existente continua válida sem edição. Esta release só aceita `pi`: `claude-code` é recusado na
+validação e no `doctor` com `HARNESS_NOT_SUPPORTED: models.<papel>.harness`.
+
 `gondolin-qemu-alpine-dev-v1` é identidade fixa **de desenvolvimento**, sem assets
 ou release homologados. A factory pública `createSandbox({root}).validate(configuration)`
 possui a validação/probes do adapter; bootstrap delega os campos de sandbox, não

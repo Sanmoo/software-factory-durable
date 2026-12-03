@@ -25,7 +25,19 @@ test('observeStart: a complete correlated receipt is a start; a complete empty l
     const reference = await records.record(context, receiptEvent());
     const observed = await workers.observeStart(ids);
     assert.equal(observed.kind, 'receipt');
-    assert.deepEqual(observed.kind === 'receipt' ? observed.receipt : null, { ...ids, id: reference.id });
+    assert.deepEqual(observed.kind === 'receipt' ? observed.receipt : null, { ...ids, id: reference.id, harness: 'pi' }, 'a receipt without the field is the Pi');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('observeStart: the receipt names the Harness its worker ran', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'observe-start-'));
+  try {
+    const workers = createWorkers({ root, knownSecrets: [], profile: {} as never });
+    const reference = await (await createRecords({ root })).record(context, { ...receiptEvent(), harness: 'claude-code' });
+    const observed = await workers.observeStart(ids);
+    assert.deepEqual(observed.kind === 'receipt' ? observed.receipt : null, { ...ids, id: reference.id, harness: 'claude-code' });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

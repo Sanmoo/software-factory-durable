@@ -399,3 +399,17 @@ test('schema 1, schema 2 and an unknown or absent schemaVersion are refused as s
   for (const yaml of [older[1], older[2], unknown, v3().replace('schemaVersion: 3\n', ''), `${older[1]}unknownSection: true\n`])
     assert.deepEqual(refusedPaths(yaml), ['CONFIGURATION_SCHEMA_VERSION_NOT_3:schemaVersion'], yaml);
 });
+
+test('each models entry takes `harness`: absent or `pi` is the Pi; `claude-code` is refused in any entry as not yet supported', () => {
+  assert.equal('harness' in effectiveOf(configuration).models.builder, false, 'absent: the Pi, and an existing document needs no edit');
+  assert.equal(effectiveOf(configuration.replace('model: builder-model}', 'model: builder-model, harness: pi}')).models.builder.harness, 'pi');
+  for (const role of ['builder', 'standards', 'spec', 'triager'])
+    assert.deepEqual(
+      errorsOf(configuration.replace(`model: ${role}-model}`, `model: ${role}-model, harness: claude-code}`)),
+      [{ code: 'HARNESS_NOT_SUPPORTED', path: `models.${role}.harness` }],
+      role,
+    );
+  assert.deepEqual(errorsOf(configuration.replace('model: spec-model}', 'model: spec-model, harness: codex}')), [
+    { code: 'CONFIGURATION_INVALID', path: 'models.spec.harness' },
+  ]);
+});

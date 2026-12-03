@@ -106,6 +106,7 @@ function executionDoubles(
         const started = (options.hangStart ? startGate : Promise.resolve()).then(() => ({
           receipt: { workId: invocation.context.workId, id: '99999999-2222-4333-8444-555555555555' },
           invocation: { executionId: invocation.context.executionId, invocationId: invocation.context.invocationId },
+          harness: 'pi' as const,
         }));
         return {
           worker: invocation.context.invocationId,
@@ -203,8 +204,8 @@ test('AC1/AC5/AC6: revalidated, durably reserved Execution/Slot/intent precede p
   assert.equal(work.dependencies.latest!.attemptId, execution.admission.activationAttemptId);
   assert.ok(h.github.calls.filter(call => call.method === 'readTicket').length >= 3, 'authorization re-read before reserving and before activating');
   assert.deepEqual(
-    [execution.state, execution.start!.receiptId, execution.end!.outcome, execution.end!.cessation, execution.slot.held],
-    ['ended', '99999999-2222-4333-8444-555555555555', 'completed', 'confirmed', false],
+    [execution.state, execution.start!.receiptId, execution.start!.harness, execution.end!.outcome, execution.end!.cessation, execution.slot.held],
+    ['ended', '99999999-2222-4333-8444-555555555555', 'pi', 'completed', 'confirmed', false],
   );
   assert.equal(execution.completion.automatic, false);
   assert.deepEqual(

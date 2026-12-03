@@ -21,6 +21,8 @@ type ReviewerModel = {
   maxTokens: number;
 };
 type LegacyProfile = {
+  /** The profile's Harness (absent: the Pi, the only one this release runs). */
+  harness?: 'pi';
   id: typeof sdkProfile.id;
   directory: string;
   systemPrompt: string;
@@ -32,6 +34,7 @@ type LegacyProfile = {
 export type ReviewerProfile =
   | LegacyProfile
   | {
+      harness?: 'pi';
       id: typeof sdkProfile.id;
       directory: string;
       systemPrompt: string;
@@ -126,6 +129,7 @@ export async function startWorker(profile: ReviewerProfile, records: Awaited<Ret
       kind: 'worker-start',
       suppliedContext: invocation.context,
       phaseId,
+      harness: profile.harness ?? 'pi',
       profile: sdkProfile,
       providerId: profile.providerId,
       modelId: profile.modelId,
