@@ -97,6 +97,8 @@ export type ConfiguredRepository = GitHubScope & {
   timeoutSeconds?: number | undefined;
   /** Ticket 48: the repository's Builder budget adjustment (validated by the configuration: at most 2x the release values). */
   builderBudget?: BuilderBudgetConfiguration | undefined;
+  /** The sources of the MCP Profiles active for this repository's Builder, resolved from the configuration (absent: none). */
+  mcp?: NonNullable<Invocation['mcp']>;
 };
 /** `repositories` are executable Ticket origins; `dependencyRepositories` are readable only for native blocked_by and never executable. */
 /** `operators`: configured GitHub operator logins whose strict `/factory` comments on a Work's own Ticket may answer its Questions. */
@@ -643,7 +645,7 @@ export type ExecutionView = {
     skillPack: { name: string; manifestSha256: string } | null;
     /** Ticket 44: identity of the environment base this Execution's environment was created from (declaration hash + resolved manifest). */
     environment?: EnvironmentBaseIdentity | null;
-    policies: Pick<Invocation, 'skillPack' | 'modelBudget' | 'copyOutput' | 'editSourceMaxBytes' | 'builderBudget'>;
+    policies: Pick<Invocation, 'skillPack' | 'modelBudget' | 'copyOutput' | 'editSourceMaxBytes' | 'builderBudget'> & { mcp?: NonNullable<Invocation['mcp']> };
     /** Resumption basis (re-checked in the admission commit): the previous Execution and what authorizes the new activation — its answered
      * Question and/or concrete scope updates. `NEW_BOOT_REPLACEMENT_SESSION` is the ticket-10 record of an answered Question. */
     resume?: {

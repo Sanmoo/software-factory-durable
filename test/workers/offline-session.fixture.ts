@@ -5,6 +5,7 @@ import type { TestContext } from 'node:test';
 import { createRecords } from '../../src/records/index.js';
 import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
 import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import type { Invocation } from '../../src/workers/worker-start.js';
 import { createWorkerSession } from '../../src/workers/worker-session.js';
 import type { nativeOwner } from '../sandbox/native-owner.fixture.js';
 
@@ -13,12 +14,16 @@ export type Turn = { toolCalls: { id: string; name: string; arguments: unknown }
 
 /**
  * The provider HTTP boundary only, for a worker session run by import (the forked worker gets the same script from a preload):
- * every request goes to the offline URL with the synthetic key; `turn` sees the request body and its 1-based count.
+ * every request but one to a local server of the test goes to the offline URL with the synthetic key; `turn` sees the request body and its 1-based count.
  */
 export function offlineProvider(t: TestContext, turn: (body: string, request: number) => Turn) {
   let requests = 0;
+  const original = globalThis.fetch;
   t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
-    assert.equal(input instanceof Request ? input.url : String(input), 'https://offline.invalid/chat/completions');
+    const url = input instanceof Request ? input.url : String(input);
+    // A local server of the test (the MCP source of a Builder) is reached for real; nothing else leaves the process.
+    if (url.startsWith('http://127.0.0.1:')) return original(input, init);
+    assert.equal(url, 'https://offline.invalid/chat/completions');
     const headers = input instanceof Request ? input.headers : new Headers(init?.headers);
     assert.equal(headers.get('authorization'), 'Bearer synthetic-key');
     const body = input instanceof Request ? await input.text() : String(init?.body);
@@ -95,6 +100,8 @@ export async function offlineSession(
   return {
     directory,
     recordsRoot,
-    activate: (prompt: string) => worker.activate({ context, prompt, signal: f.authority.signal }),
+    /** `policies`: further Host policies of the invocation (the MCP sources of a Builder, for one). */
+    activate: (prompt: string, policies: Partial<Omit<Invocation, 'context' | 'prompt' | 'signal'>> = {}) =>
+      worker.activate({ ...policies, context, prompt, signal: f.authority.signal }),
   };
 }

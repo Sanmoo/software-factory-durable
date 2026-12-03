@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { loadSkillPack, skillPacks, type SkillPackId } from './skill-pack.js';
 import type { ReviewInput } from './review.js';
 import type { WorkerSessionRef } from './session-ref.js';
+import type { McpSources } from './mcp-selection.js';
 import type { BuilderBudgetOverride } from './oauth-qualification.js';
 import type { WorkerThinkingLevel } from '../contracts/index.js';
 
@@ -56,6 +57,8 @@ export type Invocation = {
   modelBudget?: 'builder-v1' | 'reviewer-v1';
   /** Ticket 48, Builder only: the repository's adjustment of `builder-v1` (requests, tool calls, per-request timeout; at most 2x). */
   builderBudget?: BuilderBudgetOverride;
+  /** Builder only: the sources of the repository's active MCP Profiles. Their client runs in this process; each token stays in its file. */
+  mcp?: McpSources | undefined;
   /** Explicit invocational clock bound (ticket 19): only a Host policy may set it. Absent means NO implicit cut (spec §4.4);
    * the Execution-level clock is the repository's optional timeout, enforced by the controller. */
   deadlineMs?: number;

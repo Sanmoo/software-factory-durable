@@ -84,7 +84,7 @@ Avaliação de um Ticket pelo Triager, anterior a qualquer Work e distinta de um
 Runtime de agente substituível em que Builder, Revisores e Triager rodam; hoje, Pi.
 
 **MCP Profile** (Perfil MCP):
-Seleção nomeada de ferramentas de um servidor MCP que o Triager pode usar numa Triage.
+Seleção nomeada de ferramentas de um servidor MCP que um agente usa depois de ativada: o Triager numa Triage, o Builder numa Execution.
 
 **Verdict** (Parecer):
 Conclusão que o Triager registra para uma Triage, com o desfecho recomendado e sua justificativa.

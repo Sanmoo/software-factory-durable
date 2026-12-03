@@ -48,7 +48,16 @@ test('a complete document takes only the approved defaults and the explicit role
     triager: { provider: 'example', model: 'triager-model', thinkingLevel: 'max' },
   });
   assert.deepEqual(effective.repositories, [
-    { repository: 'owner/project', base: 'main', installationId: 456, workflows: false, label: 'ready-for-agent', correctionLimit: 3, recoveryLimit: 3 },
+    {
+      repository: 'owner/project',
+      base: 'main',
+      installationId: 456,
+      workflows: false,
+      label: 'ready-for-agent',
+      correctionLimit: 3,
+      recoveryLimit: 3,
+      mcpProfiles: [],
+    },
   ]);
   assert.deepEqual(effective.sandbox, { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' }, 'the Sandbox block is left to the Sandbox');
   assert.deepEqual(effective.dependencyRepositories, [], 'none by default: no repository is discovered or inherited');
@@ -124,6 +133,7 @@ test('explicit overrides include the Workflows permission, the limits and the ti
     correctionLimit: 0,
     recoveryLimit: 4,
     timeoutSeconds: 300,
+    mcpProfiles: [],
   });
 });
 
@@ -339,6 +349,27 @@ test('MCP servers and MCP Profiles are registered by id; only the profiles `tria
   ]);
   assert.deepEqual(registered.triager.mcpProfiles, [], 'registering activates nothing');
   assert.deepEqual(effectiveOf(v3({ rest: `${mcp}triager: {mcpProfiles: [investigar-erros]}\n` })).triager.mcpProfiles, ['investigar-erros']);
+});
+
+const checkoutWeb = '{repository: equipe/checkout-web, base: main, installationId: 456, workflows: false}';
+/** A schema 3 document with MCP registered where `equipe/checkout-web` carries `fields` (`, mcpProfiles: [...]`). */
+const withRepository = (fields: string, rest = '') => v3({ rest: `${mcp}${rest}` }).replace(checkoutWeb, `${checkoutWeb.slice(0, -1)}${fields}}`);
+
+test('a repository activates registered MCP Profiles for its Builder, none by default, independently of the Triager', () => {
+  const [checkout, payments] = effectiveOf(withRepository(', mcpProfiles: [investigar-erros, tudo]')).repositories;
+  assert.deepEqual(checkout!.mcpProfiles, ['investigar-erros', 'tudo']);
+  assert.deepEqual(payments!.mcpProfiles, [], 'a repository without the field activates nothing');
+  const triager = effectiveOf(withRepository(', mcpProfiles: [tudo]', 'triager: {mcpProfiles: [investigar-erros]}\n'));
+  assert.deepEqual(
+    [triager.triager.mcpProfiles, triager.repositories[0]!.mcpProfiles, triager.repositories[1]!.mcpProfiles],
+    [['investigar-erros'], ['tudo'], []],
+    'neither activation is inherited by the other',
+  );
+});
+
+test('a repository that activates an unknown or a repeated MCP Profile is a configuration error', () => {
+  assert.deepEqual(refusedPaths(withRepository(', mcpProfiles: [ausente]')), ['CONFIGURATION_INVALID:repositories.0.mcpProfiles.0']);
+  assert.deepEqual(refusedPaths(withRepository(', mcpProfiles: [tudo, tudo]')), ['CONFIGURATION_INVALID:repositories.0.mcpProfiles']);
 });
 
 test('a profile of an unknown server, an unknown active profile, stdio and legacy SSE are configuration errors', () => {

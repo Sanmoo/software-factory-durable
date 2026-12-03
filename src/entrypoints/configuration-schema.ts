@@ -68,6 +68,8 @@ const model = z.strictObject({
   credentialFile: credentialFile.optional(),
   thinkingLevel: z.enum(workerThinkingLevels).optional(),
 });
+const identifier = text.regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
+const unique = (values: string[]) => new Set(values).size === values.length;
 const repository = z.strictObject({
   repository: text.regex(/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/),
   base: text.refine(
@@ -113,6 +115,8 @@ const repository = z.strictObject({
         .optional(),
     })
     .optional(),
+  /** The MCP Profiles active for this repository's Builder (none by default); independent of `triager.mcpProfiles`. */
+  mcpProfiles: z.array(identifier).default([]).refine(unique, 'Each MCP Profile is activated once'),
 });
 // Readable ONLY for native dependency reads (a blocker in another repository): never a Ticket origin, never executable, no base/label/limits.
 const dependencyRepository = z.strictObject({
@@ -141,7 +145,6 @@ const jiraOrigin = text.refine(value => {
     return false;
   }
 }, 'Jira url must be an https origin (no path, query, fragment or credentials)');
-const unique = (values: string[]) => new Set(values).size === values.length;
 /**
  * The `triage` block of a Ticket source: present, it asks for Triage there (`triage: {}` uses the default names of
  * docs/agents/triage-labels.md). The ready-for-agent role is never named here: it is always the admission label of the destination.
@@ -237,7 +240,6 @@ function oneTrackerIssues(value: { ticketSources: TicketSourceConfiguration[] },
 const byId = (values: { id: string }[]) => unique(values.map(value => value.id));
 /** The `triager` role: configured like the others, with the reasoning level made explicit (default: the maximum; there is no `off`). */
 const triagerModel = model.extend({ thinkingLevel: z.enum(workerThinkingLevels).default(defaultWorkerThinkingLevel) });
-const identifier = text.regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
 /** An MCP server Ops already operates, reached by Streamable HTTP at its URL: no stdio, no command to start one, no legacy SSE transport. */
 const mcpServer = z.strictObject({
   id: identifier,
@@ -317,10 +319,12 @@ const schema = z
         context.addIssue({ code: 'custom', path: ['mcpProfiles', index, 'server'], message: 'An MCP Profile selects tools of a registered server' });
     });
     const profiles = new Set(value.mcpProfiles.map(item => item.id));
-    value.triager.mcpProfiles.forEach((id, index) => {
-      if (!profiles.has(id))
-        context.addIssue({ code: 'custom', path: ['triager', 'mcpProfiles', index], message: 'Only a registered MCP Profile is activated' });
-    });
+    const activated = (ids: string[], path: (string | number)[]) =>
+      ids.forEach((id, index) => {
+        if (!profiles.has(id)) context.addIssue({ code: 'custom', path: [...path, index], message: 'Only a registered MCP Profile is activated' });
+      });
+    activated(value.triager.mcpProfiles, ['triager', 'mcpProfiles']);
+    value.repositories.forEach((repository, index) => activated(repository.mcpProfiles, ['repositories', index, 'mcpProfiles']));
   });
 export type TicketSourceConfiguration = z.infer<typeof githubSource> | z.infer<typeof jiraSource>;
 export type TriagerConfiguration = z.infer<typeof triager>;

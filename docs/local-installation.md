@@ -89,6 +89,7 @@ Defaults aprovados, visíveis em `doctor --json` (`configuration.effective`):
 | `repositories[].label` | `ready-for-agent` |
 | `repositories[].correctionLimit`, `recoveryLimit` | 3 / 3 (inteiros >= 0) |
 | `repositories[].timeoutSeconds` | ausente; se presente, inteiro positivo |
+| `repositories[].mcpProfiles` | `[]` (nenhum Perfil MCP ativo para o Builder) |
 | `recoveryBackoffSeconds` | saída fixa `[5,15,45]`, não override arbitrário |
 | `sandbox.memoryMiB`, `vcpus`, `diskGiB` | 2048 MiB, 2, 40 GiB |
 | `sandbox.shutdownGraceSeconds`, `minFreeSpaceGiB` | 30 s, 4 GiB |
@@ -150,6 +151,45 @@ triager:
 - A Triagem só liga em Host Linux com `bwrap`, namespaces sem privilégio, systemd de usuário, `git` e
   `rg`. Faltando qualquer um, a configuração continua válida, os Works seguem como sem o bloco, e
   `doctor` traz o check `triage:prerequisites` bloqueado com o nome do que falta.
+
+## Fontes externas do Builder (Perfis MCP)
+
+O Builder de um repositório usa as ferramentas dos Perfis MCP ativados para aquele repositório, em toda
+Execução (implementar, retomar e Reparo). O cadastro é o mesmo da Triagem (`mcpServers`, `mcpProfiles`):
+
+```yaml
+repositories:
+  - repository: organizacao/projeto
+    base: main
+    installationId: 123
+    workflows: false
+    mcpProfiles: [investigar-erros]
+```
+
+- **Risco aceito: o que o Builder consulta pode aparecer no PR e pode vazar.** O conteúdo lido entra na
+  sessão, em arquivos e comandos do Sandbox, que executa código do repositório com saída de rede aberta.
+  Ative para um repositório só as fontes cujo conteúdo pode ser visto por quem vê aquele repositório.
+- O campo é opcional e vazio por padrão: sem ele, o Builder fica exatamente como antes. Um id não
+  cadastrado ou repetido é erro de configuração. Os Perfis ativos somam: por servidor vale a união das
+  seleções, e `all` prevalece.
+- `triager.mcpProfiles` e `repositories[].mcpProfiles` são independentes: ativar um Perfil para a Triagem
+  não o ativa para nenhum Builder, e o contrário.
+- O cliente MCP roda no processo do Builder no Host, que lê o token do arquivo em `credentials/`. O token
+  não entra no Sandbox nem chega ao modelo; um resultado ou erro que o contenha é retido. A sessão não
+  herda MCP do diretório pessoal de agente. A ativação de publicação e os Revisores não têm ferramenta MCP.
+- Cada ferramenta selecionada é uma ferramenta da sessão; a seleção é conferida a cada chamada. A Factory
+  não certifica que uma ferramenta só lê: a credencial somente leitura na origem e a seleção do Perfil
+  são responsabilidade de quem opera o servidor.
+- Valem os limites da Triagem: 60 s por chamada, 10 s para o servidor responder na abertura da sessão e
+  4 MiB por resposta, sem retentativa. Cada chamada conta no orçamento de chamadas de ferramenta da
+  Execução. Um servidor fora do ar não derruba a Execução: a chamada falha com código fechado.
+- Uma Fonte obrigatória lida por MCP é copiada pelo Builder para a versão preservada do pedido, com a
+  origem `mcp:<servidor>/<ferramenta>`. Essa cópia, inclusive de fonte privada, fica retida no Host pelo
+  prazo de `retentionDays`, como a demais evidência do Trabalho.
+- Só há servidor MCP em URL (Streamable HTTP) com token estático opcional. Uma fonte que exige OAuth
+  entra por um gateway MCP operado por Ops.
+- **Antes de voltar para uma release anterior**, tire `repositories[].mcpProfiles` da configuração: uma
+  release que não conhece o campo recusa o `config.yaml` inteiro.
 
 ## O que doctor prova (e o que não prova)
 
