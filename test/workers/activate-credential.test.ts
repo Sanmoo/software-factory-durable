@@ -120,6 +120,7 @@ test('review 8: the start observation must name THIS Execution/invocation; anoth
   assert.deepEqual(await handle.started, {
     receipt: { workId, id: '99999999-2222-4333-8444-555555555555' },
     invocation: { executionId: 'execution', invocationId: 'builder-1' },
+    harness: 'pi',
   });
   handle.close();
   const bad = await owner(t, { status: 'delivered' }, { executionId: 'execution', invocationId: 'builder-2' });
