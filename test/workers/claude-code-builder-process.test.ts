@@ -10,7 +10,7 @@ import type { ToolContext } from '../../src/sandbox/index.js';
 import { skillPackGuestFiles, skillPacks } from '../../src/workers/skill-pack.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { remainingMs } from '../runner/budget.js';
-import { anthropicApi, type ScriptedTurn } from './anthropic-api.fixture.js';
+import { anthropicApi, type AnthropicApi, type ScriptedTurn } from './anthropic-api.fixture.js';
 
 // The process boundary of a Builder on the Claude Code Harness: the real worker entrypoint, the pinned binary as its subprocess, the real
 // owner transport and Records. Only the Anthropic API (scripted on loopback), the VM and the boot owner (this test) are doubles.
@@ -72,7 +72,28 @@ async function decoyConfiguration(root: string) {
   return { home, mark };
 }
 
-/** A guest disk for the fixed programs of write, edit, the pack read and Bash. */
+const baseCommit = 'a'.repeat(40);
+/** What the Host's capture of the proposal prints for a round. */
+const summaryOf = (round: number) => ({
+  version: 1,
+  round,
+  index: `/artifacts/review/r${round}/index.json`,
+  indexSha256: 'e'.repeat(64),
+  head: 'b'.repeat(40),
+  branch: 'factory/1-x',
+  base: baseCommit,
+  mergeBase: baseCommit,
+  counts: { entries: 0, committed: 0, staged: 0, unstaged: 0, untracked: 0, removed: 0 },
+  patches: Object.fromEntries(
+    ['committed', 'staged', 'unstaged'].map(name => [name, { path: `/artifacts/review/r${round}/${name}.patch`, bytes: 0, sha256: 'd'.repeat(64) }]),
+  ),
+  spec: null,
+  instructions: null,
+  changed: [],
+  changedTruncated: false,
+});
+
+/** A guest disk for the fixed programs of write, edit, the pack read, Bash and the Host's capture of the proposal. */
 function guestDisk(onBash: () => Promise<void>) {
   const files = new Map<string, Buffer>();
   const calls: string[] = [];
@@ -85,6 +106,9 @@ function guestDisk(onBash: () => Promise<void>) {
         },
         result: Promise.resolve({ exitCode }),
       });
+      const capture = /^exec \/usr\/bin\/python3 -I -S - \/workspace\/checkout \/artifacts ([0-9]+) /.exec(String(argv.at(-1)));
+      if (argv[0] === '/usr/bin/env' && capture)
+        return (calls.push(`capture ${capture[1]}`), reply(0, Buffer.from(JSON.stringify(summaryOf(Number(capture[1]))))));
       if (argv[0] === '/usr/bin/env') return (calls.push(`bash ${argv.at(-1)}`), reply(0, Buffer.from('bash-ran\n')));
       const [operation, path] = [argv[5]!, argv.at(-1)!];
       if (argv.length === 7) {
@@ -107,7 +131,14 @@ function guestDisk(onBash: () => Promise<void>) {
   return { files, calls, vm };
 }
 
-async function launch(t: TestContext, turns: ScriptedTurn[]) {
+type Child = ReturnType<typeof fork>;
+/** The boot owner's part of the run: extra bootstrap fields, and its answers to the worker's notices. */
+type Owner = {
+  bootstrap?: Record<string, unknown>;
+  answer?: (message: Record<string, unknown>, child: Child, live: { api: AnthropicApi; calls: string[] }) => void;
+};
+
+async function launch(t: TestContext, turns: ScriptedTurn[], owner: Owner = {}) {
   const api = await anthropicApi(turns);
   t.after(() => api.close());
   let worker = 0;
@@ -144,6 +175,7 @@ async function launch(t: TestContext, turns: ScriptedTurn[]) {
   const messages: Record<string, unknown>[] = [];
   child.on('message', (message: Record<string, unknown>) => {
     messages.push(message);
+    owner.answer?.(message, child, { api, calls: disk.calls });
     // The boot owner registers the worker's secret in its own Records before it acknowledges it.
     if (message.kind !== 'worker-secret-register') return;
     for (const value of message.values as string[]) f.records.registerSecret(value);
@@ -170,6 +202,7 @@ async function launch(t: TestContext, turns: ScriptedTurn[]) {
       credentialFile,
       baseUrl: api.baseUrl,
     },
+    ...owner.bootstrap,
   });
   const [code] = await exited;
   return { api, f, disk, subprocesses, decoy, directory, code, output, messages };
@@ -202,7 +235,7 @@ test(
     // The same result the Pi's Builder gives its owner.
     assert.deepEqual(Object.keys(result).sort(), ['kind', 'receipt', 'sessionFile', 'sessionTools', 'status']);
     assert.equal(result.status, 'completed');
-    assert.deepEqual(result.sessionTools, ['bash', 'edit', 'read', 'write']);
+    assert.deepEqual(result.sessionTools, ['ask_user', 'bash', 'edit', 'read', 'write']);
 
     // The tools reached the Sandbox, the native one did not exist, and each result went back to the model.
     assert.deepEqual(run.disk.calls, [
@@ -225,7 +258,13 @@ test(
 
     // The announced inventory is exactly the derived set; the Factory prompt carries the pack index, and the request the expanded template.
     for (const body of bodies) {
-      assert.deepEqual(body.tools?.map(item => item.name).sort(), ['mcp__factory__bash', 'mcp__factory__edit', 'mcp__factory__read', 'mcp__factory__write']);
+      assert.deepEqual(body.tools?.map(item => item.name).sort(), [
+        'mcp__factory__ask_user',
+        'mcp__factory__bash',
+        'mcp__factory__edit',
+        'mcp__factory__read',
+        'mcp__factory__write',
+      ]);
       assert.equal(body.model, modelId);
       assert.equal(body.output_config?.effort, 'high');
     }
@@ -263,4 +302,102 @@ test('a response from another model than the configured one ends the activation 
     [{ kind: 'worker-error', code: 'WORKER_MODEL_MISMATCH' }],
   );
   assert.equal(run.api.messages().length, 1);
+});
+
+const late = { name: 'mcp__factory__bash', input: { command: 'echo late' } };
+
+test(
+  'a Builder on Claude Code stops at each handoff and takes the review results as the next turn of the same session',
+  { timeout: remainingMs() },
+  async t => {
+    // What the API double and the guest had seen when each handoff arrived, and again just before its results were delivered.
+    const suspended: { round: number; requests: number[]; calls: string[][] }[] = [];
+    const run = await launch(
+      t,
+      [{ toolUses: [{ name: 'mcp__factory__handoff', input: {} }, late] }, { toolUse: { name: 'mcp__factory__handoff', input: {} } }, { text: 'done' }],
+      {
+        bootstrap: { handoff: { baseCommit, rounds: { first: 1, max: 3 } } },
+        answer(message, child, live) {
+          if (message.kind !== 'worker-handoff') return;
+          const { round, closing } = message.event as { round: number; closing?: true };
+          const seen = { round, requests: [live.api.messages().length], calls: [[...live.calls]] };
+          suspended.push(seen);
+          setTimeout(() => {
+            seen.requests.push(live.api.messages().length);
+            seen.calls.push([...live.calls]);
+            // The results of the Pi's reviewers, as Control delivers them.
+            const prompt = `FACTORY REVIEW RESULTS round ${round}: no findings.`;
+            child.send({ kind: 'deliver', directive: { kind: 'review-results', round, prompt, ...(closing ? { end: true } : {}) } });
+          }, 300);
+        },
+      },
+    );
+    assert.equal(run.output, '');
+    assert.equal(run.code, 0);
+    const result = run.messages.find(message => message.kind === 'worker-result');
+    assert.ok(result, JSON.stringify(run.messages));
+    assert.equal(result.status, 'completed');
+    assert.deepEqual(result.sessionTools, ['ask_user', 'bash', 'edit', 'handoff', 'read', 'write']);
+
+    // Two handoffs and the Host's closing capture after the final answer, each captured by the Host before its results.
+    const events = run.messages.filter(message => message.kind === 'worker-handoff').map(message => message.event);
+    assert.deepEqual(events, [
+      { round: 1, status: 'captured', summary: summaryOf(1), declarations: { gates: [], treatments: [] } },
+      { round: 2, status: 'captured', summary: summaryOf(2), declarations: { gates: [], treatments: [] } },
+      { round: 3, status: 'captured', summary: summaryOf(3), closing: true },
+    ]);
+    // While suspended, the API double got no request and no tool ran: the call batched after the handoff was refused before the Sandbox.
+    assert.deepEqual(suspended, [
+      { round: 1, requests: [1, 1], calls: [['capture 1'], ['capture 1']] },
+      {
+        round: 2,
+        requests: [2, 2],
+        calls: [
+          ['capture 1', 'capture 2'],
+          ['capture 1', 'capture 2'],
+        ],
+      },
+      {
+        round: 3,
+        requests: [3, 3],
+        calls: [
+          ['capture 1', 'capture 2', 'capture 3'],
+          ['capture 1', 'capture 2', 'capture 3'],
+        ],
+      },
+    ]);
+    assert.deepEqual(run.disk.calls, ['capture 1', 'capture 2', 'capture 3']);
+
+    // Each round's results are the next turn of the same session: the request carries every earlier turn.
+    const bodies = run.api.messages().map(body => JSON.stringify(body.messages));
+    assert.equal(bodies.length, 3);
+    assert.match(bodies[1]!, /toolu_1_0.*Handoff accepted for capture round 1.*BUILDER_SUSPENDED_FOR_REVIEW.*FACTORY REVIEW RESULTS round 1/);
+    assert.match(bodies[2]!, /FACTORY REVIEW RESULTS round 1.*toolu_2_0.*Handoff accepted for capture round 2.*FACTORY REVIEW RESULTS round 2/);
+  },
+);
+
+test('a Question from a Builder on Claude Code is preserved, sent to Control and ends the activation', { timeout: remainingMs() }, async t => {
+  const question = { question: 'Which file name should the doc use?', context: 'The Ticket names no file.' };
+  const run = await launch(t, [{ toolUses: [{ name: 'mcp__factory__ask_user', input: question }, late] }], {
+    answer(message, child) {
+      if (message.kind !== 'worker-question') return;
+      const { questionId } = message.question as { questionId: string };
+      child.send({ kind: 'worker-question-ack', version: 1, context, questionId, status: 'recorded' });
+    },
+  });
+  assert.equal(run.output, '');
+  assert.equal(run.code, 0);
+  const asked = run.messages.find(message => message.kind === 'worker-question')?.question as Record<string, unknown> & { reference: { id: string } };
+  assert.deepEqual([asked.question, asked.context], [question.question, question.context]);
+  const result = run.messages.find(message => message.kind === 'worker-result');
+  assert.ok(result, JSON.stringify(run.messages));
+  assert.deepEqual(Object.keys(result).sort(), ['kind', 'question', 'receipt', 'sessionFile', 'sessionTools', 'status']);
+  assert.equal(result.status, 'question');
+  assert.deepEqual(result.question, { ...asked, acknowledged: true });
+  // The complete request is preserved in the worker's Records.
+  const evidence = JSON.parse(await readFile(join(run.f.root, 'worker-records', context.workId, 'evidence', asked.reference.id, 'output'), 'utf8'));
+  assert.deepEqual([evidence.event.kind, evidence.event.question], ['ask-user', question.question]);
+  // After it, no request to the model and no tool: the call batched with it never reached the Sandbox.
+  assert.equal(run.api.messages().length, 1);
+  assert.deepEqual(run.disk.calls, []);
 });

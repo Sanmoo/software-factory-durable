@@ -1,8 +1,12 @@
 import { createServer, type IncomingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-/** One scripted assistant turn: a text answer that ends the turn, or one tool call; `model` answers as another model than the one asked. */
-export type ScriptedTurn = ({ text: string } | { toolUse: { name: string; input: Record<string, unknown> } }) & { model?: string };
+type ToolUse = { name: string; input: Record<string, unknown> };
+/**
+ * One scripted assistant turn: a text answer that ends the turn, one tool call, or several in the same response; `model` answers as another
+ * model than the one asked.
+ */
+export type ScriptedTurn = ({ text: string } | { toolUse: ToolUse } | { toolUses: ToolUse[] }) & { model?: string };
 export type ReceivedRequest = { method: string; path: string; headers: IncomingHttpHeaders; body: string };
 export type AnthropicApi = {
   baseUrl: string;
@@ -43,18 +47,27 @@ export async function anthropicApi(turns: readonly ScriptedTurn[]): Promise<Anth
       if (!turn) return fail(400, 'invalid_request_error');
       const model = turn.model ?? (JSON.parse(body) as { model: string }).model;
       const id = `${next}`;
-      const block = 'toolUse' in turn ? { type: 'tool_use', id: `toolu_${id}`, name: turn.toolUse.name, input: {} } : { type: 'text', text: '' };
-      const delta =
-        'toolUse' in turn ? { type: 'input_json_delta', partial_json: JSON.stringify(turn.toolUse.input) } : { type: 'text_delta', text: turn.text };
+      const uses = 'toolUse' in turn ? [turn.toolUse] : 'toolUses' in turn ? turn.toolUses : [];
+      const blocks = uses.length
+        ? uses.map((use, index) => ({
+            start: { type: 'tool_use', id: `toolu_${id}_${index}`, name: use.name, input: {} },
+            delta: { type: 'input_json_delta', partial_json: JSON.stringify(use.input) },
+          }))
+        : [{ start: { type: 'text', text: '' }, delta: { type: 'text_delta', text: 'text' in turn ? turn.text : '' } }];
       const usage = { input_tokens: 10, output_tokens: 5 };
       const message = { id: `msg_${id}`, type: 'message', role: 'assistant', model, content: [], stop_reason: null, stop_sequence: null, usage };
-      const stop = 'toolUse' in turn ? 'tool_use' : 'end_turn';
+      const stop = uses.length ? 'tool_use' : 'end_turn';
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       for (const [type, data] of [
         ['message_start', { message }],
-        ['content_block_start', { index: 0, content_block: block }],
-        ['content_block_delta', { index: 0, delta }],
-        ['content_block_stop', { index: 0 }],
+        ...blocks.flatMap(
+          (block, index) =>
+            [
+              ['content_block_start', { index, content_block: block.start }],
+              ['content_block_delta', { index, delta: block.delta }],
+              ['content_block_stop', { index }],
+            ] as const,
+        ),
         ['message_delta', { delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: usage.output_tokens } }],
         ['message_stop', {}],
       ] as const)

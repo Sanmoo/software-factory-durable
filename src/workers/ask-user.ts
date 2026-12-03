@@ -1,10 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { ToolDefinition } from '#factory-pi';
+import type { createRecords } from '../records/index.js';
 import type { ToolContext } from '../sandbox/index.js';
 import type { WorkerQuestionRequest as WorkerQuestion } from '../platform/host/index.js';
 
 export type AskedQuestion = WorkerQuestion & { acknowledged: boolean };
 type Send = (question: WorkerQuestion) => Promise<{ status: 'recorded' } | { status: 'refused'; code: string } | { status: 'unacknowledged' }>;
+/** Builder ask_user: notification to the host (bounded wait for the Control ACK) and the known-secret check of the question text. */
+export type QuestionChannel = { send: Send; containsSecret(text: string): boolean };
 const control = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const parameters = {
   type: 'object',
@@ -81,4 +84,26 @@ export function builderAskUser(
       return { content: [{ type: 'text', text }], details: { questionId: full.questionId, status: ack.status }, terminate: true };
     },
   };
+}
+
+/** The Builder's ask_user over its worker's Records (the preserved request) and its question channel, whatever the Harness. */
+export function recordedAskUser(
+  context: ToolContext,
+  records: Pick<Awaited<ReturnType<typeof createRecords>>, 'record'>,
+  questions: QuestionChannel,
+  asked: (question: AskedQuestion) => void,
+  onCritical: () => void,
+): ToolDefinition {
+  const { phaseId, ...recordContext } = context;
+  return builderAskUser(context, {
+    preserve: (question, toolCallId) =>
+      records.record(
+        { ...recordContext, callId: `ask-user-${question.questionId}` },
+        { version: 1, kind: 'ask-user', ...question, phaseId, toolCallId, askedAt: new Date().toISOString() },
+      ),
+    send: question => questions.send(question),
+    containsSecret: text => questions.containsSecret(text),
+    asked,
+    onCritical,
+  });
 }

@@ -255,6 +255,44 @@ export function builderHandoff(
   };
 }
 
+/** Whether a review round is due once the Builder's turn ended: the pending handoff's (closing null), the Host's closing capture, or none. */
+export function dueRound(gate: ReturnType<typeof builderHandoff>): { closing: number | null } | undefined {
+  if (gate.pending()) return { closing: null };
+  const closing = gate.closing();
+  return closing === null ? undefined : { closing };
+}
+
+/** The handoff event of a capture, with the declared gates resolved against the content the capture actually recorded (none = no content). */
+function handoffEvent(captured: HandoffEvent, closing: number | null, raw: Declarations | undefined, ledger: ReturnType<typeof createToolLedger> | undefined) {
+  const content = captured.status === 'captured' ? (captured.summary.content?.sha256 ?? null) : null;
+  const declarations = raw && ledger ? ledger.resolve(raw, { captureContentSha: content }) : undefined;
+  return { ...captured, ...(closing === null ? {} : { closing: true as const }), ...(declarations ? { declarations } : {}) };
+}
+
+/**
+ * One review round of a suspended Builder, whatever its Harness: the Host (not the model) captures the proposal through the Builder's own
+ * binding, for the pending handoff or the closing capture, resolves the declared gates against that capture, and waits for Control's
+ * directive. Null when the directive does not answer this round: the activation is interrupted.
+ */
+export async function reviewRound(round: {
+  gate: ReturnType<typeof builderHandoff>;
+  ledger: ReturnType<typeof createToolLedger> | undefined;
+  closing: number | null;
+  context: ToolContext;
+  sandbox: ToolProjection;
+  handoff: { baseCommit: string; preserve?: string | undefined };
+  signal: AbortSignal;
+  onHandoff: (event: HandoffEvent) => Promise<BuilderDirective>;
+}): Promise<BuilderDirective | null> {
+  const { gate, closing, handoff, signal } = round;
+  const number = closing ?? gate.round();
+  const raw = closing === null ? gate.declarations() : undefined;
+  const captured = await captureHandoff(round.context, round.sandbox, number, handoff.baseCommit, signal, handoff.preserve);
+  const directive = await round.onHandoff(handoffEvent(captured, closing, raw, round.ledger));
+  const answers = directive.kind === 'review-results' && directive.round === number && !(directive.end && closing === null);
+  return answers && !signal.aborted ? directive : null;
+}
+
 /** Every Builder tool refuses (and ends the batch) while suspended, before any Sandbox call. */
 export function suspendable(tool: ToolDefinition, gate: ReturnType<typeof builderHandoff>): ToolDefinition {
   return {

@@ -26,9 +26,17 @@ import { builderWrite } from './write.js';
 import { builderBash, copyReceipt } from './bash.js';
 import { builderEdit } from './edit.js';
 import { startWorker, type ReviewerProfile, type Invocation } from './worker-start.js';
-import { builderAskUser, type AskedQuestion } from './ask-user.js';
-import type { WorkerQuestionRequest } from '../platform/host/index.js';
-import { builderHandoff, captureHandoff, readGateSource, probeContent, suspendable, type BuilderDirective, type HandoffEvent } from './builder-handoff.js';
+import { recordedAskUser, type AskedQuestion, type QuestionChannel } from './ask-user.js';
+import {
+  builderHandoff,
+  dueRound,
+  readGateSource,
+  probeContent,
+  reviewRound,
+  suspendable,
+  type BuilderDirective,
+  type HandoffEvent,
+} from './builder-handoff.js';
 import { createToolLedger } from './gates.js';
 import { composeOpinion, createReadObserver, opinionSchema } from './review.js';
 import {
@@ -51,11 +59,7 @@ type Options = {
     registerSecret(value: string): void;
     publicInputIsSafe(): boolean;
   };
-  /** Builder ask_user: notification to the host (bounded wait for the Control ACK) and the known-secret check of the question text. */
-  questions?: {
-    send(question: WorkerQuestionRequest): Promise<{ status: 'recorded' } | { status: 'refused'; code: string } | { status: 'unacknowledged' }>;
-    containsSecret(text: string): boolean;
-  };
+  questions?: QuestionChannel;
   /** Builder with a `handoff` policy: notifies the suspended handoff and waits for the Host directive (review results). */
   onHandoff?: (event: HandoffEvent) => Promise<BuilderDirective>;
   /**
@@ -417,22 +421,17 @@ export async function executeSession(options: Options, invocation: Invocation, r
       }
 
       if (invocation.context.role === 'builder' && options.questions) {
-        const { phaseId, ...recordContext } = invocation.context;
         customTools.push(
-          builderAskUser(invocation.context, {
-            preserve: (question, toolCallId) =>
-              options.records.record(
-                { ...recordContext, callId: `ask-user-${question.questionId}` },
-                { version: 1, kind: 'ask-user', ...question, phaseId, toolCallId, askedAt: new Date().toISOString() },
-              ),
-            send: question => options.questions!.send(question),
-            containsSecret: text => options.questions!.containsSecret(text),
-            asked: question => {
+          recordedAskUser(
+            invocation.context,
+            options.records,
+            options.questions,
+            question => {
               asked = question;
               setImmediate(() => abortSession());
             },
-            onCritical: critical,
-          }),
+            critical,
+          ),
         );
         tools.push('ask_user');
       }
@@ -551,27 +550,21 @@ export async function executeSession(options: Options, invocation: Invocation, r
             };
           if (!gate || signal.aborted || interrupted || qualification?.failed()) break;
           // Ticket 13: after the session ended without a pending handoff, the Host captures once more (closing), with no model request.
-          const closing = gate.pending() ? null : gate.closing();
-          if (!gate.pending() && closing === null) break;
-          // Suspended: the Host (not the model) captures the proposal through the Builder's own binding, then waits for the directive.
+          const due = dueRound(gate);
+          if (!due) break;
+          const { closing } = due;
           const round = closing ?? gate.round();
-          const raw = closing === null ? gate.declarations() : undefined;
-          const captured = await captureHandoff(
-            invocation.context,
-            options.sandbox,
-            round,
-            invocation.handoff!.baseCommit,
+          const directive = await reviewRound({
+            gate,
+            ledger,
+            closing,
+            context: invocation.context,
+            sandbox: options.sandbox,
+            handoff: invocation.handoff!,
             signal,
-            invocation.handoff!.preserve,
-          );
-          // Gates are resolved only now, against the content the capture actually recorded (review fix 1); no capture = no content.
-          const declarations =
-            raw && ledger
-              ? ledger.resolve(raw, { captureContentSha: captured.status === 'captured' ? (captured.summary.content?.sha256 ?? null) : null })
-              : undefined;
-          const event: HandoffEvent = { ...captured, ...(closing === null ? {} : { closing: true as const }), ...(declarations ? { declarations } : {}) };
-          const directive = await options.onHandoff!(event);
-          if (signal.aborted || interrupted || directive.kind !== 'review-results' || directive.round !== round || (directive.end && closing === null)) {
+            onHandoff: options.onHandoff!,
+          });
+          if (!directive || interrupted) {
             interrupted = true;
             break;
           }
