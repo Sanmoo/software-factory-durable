@@ -1,12 +1,13 @@
 // The E2E tests quality gate: what one Cucumber run over features/ says, read from its message stream (NDJSON). Pure, so the rules that
 // keep a run from passing without proving anything are tested (test/runner/scenario-executor.test.ts runs them over real Cucumber runs).
 import type { StepResult } from './lib.ts';
+import type { E2ECheck } from './runner.ts';
 
 type Timestamp = { seconds: number; nanos: number };
 type Location = { line: number };
-type Steps = { steps: { id: string; location: Location }[] };
+type StepList = { steps: { id: string; location: Location }[] };
 interface Message {
-  gherkinDocument?: { uri: string; feature?: { children: { scenario?: Steps; background?: Steps }[] } };
+  gherkinDocument?: { uri: string; feature?: { children: { scenario?: StepList; background?: StepList }[] } };
   pickle?: { id: string; uri: string; name: string; location: Location; steps: { id: string; text: string; astNodeIds: string[] }[] };
   testCase?: { id: string; pickleId: string; testSteps: { id: string; pickleStepId?: string }[] };
   testCaseStarted?: { id: string; testCaseId: string; timestamp: Timestamp };
@@ -31,7 +32,7 @@ export interface E2ERun {
  * The check's step: green only when Cucumber exited zero, ran at least one scenario and no step of any scenario failed, was undefined,
  * pending or ambiguous. Each finding is located at the step (`features/x.feature:line`); a scenario's time goes to the report.
  */
-export function e2eResult(run: E2ERun, check = 'e2e-tests'): StepResult {
+export function e2eResult(run: E2ERun, check: E2ECheck = 'e2e-tests'): StepResult {
   const messages = run.messages
     .split('\n')
     .filter(Boolean)
