@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 
 /**
  * The Claude Code binary the release ships: the native package the pinned Agent SDK brings for this platform, resolved from the
- * installation's own node_modules. The `claude` on the operator's PATH is never used.
+ * installation's own node_modules. The `claude` on the operator's PATH is never used. The release build ships the same package by
+ * npm's `libc` gate, decided the same way.
  */
 export function claudeCodeExecutable(): string {
   const report = process.report.getReport() as { header: { glibcVersionRuntime?: string } };

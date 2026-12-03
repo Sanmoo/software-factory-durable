@@ -17,6 +17,7 @@ export type AnthropicApi = {
 
 // Split so the secrets scanner does not take the fictitious key for a real one.
 const apiKey = 'sk-ant-api03-' + 'factory-test-double';
+const messagesPath = /^\/v1\/messages(\?|$)/;
 
 /**
  * A loopback double of the Anthropic Messages API: each Messages call answers the next scripted turn as a stream. A wrong key
@@ -36,7 +37,7 @@ export async function anthropicApi(turns: readonly ScriptedTurn[]): Promise<Anth
         response.writeHead(status, { 'content-type': 'application/json' });
         response.end(JSON.stringify({ type: 'error', error: { type, message: `test double: ${type}` } }));
       };
-      if (request.method !== 'POST' || !/^\/v1\/messages(\?|$)/.test(path)) return fail(404, 'not_found_error');
+      if (request.method !== 'POST' || !messagesPath.test(path)) return fail(404, 'not_found_error');
       if (request.headers['x-api-key'] !== apiKey) return fail(401, 'authentication_error');
       const turn = turns[next++];
       if (!turn) return fail(400, 'invalid_request_error');
@@ -68,7 +69,7 @@ export async function anthropicApi(turns: readonly ScriptedTurn[]): Promise<Anth
     port,
     apiKey,
     requests,
-    messages: () => requests.filter(item => /^\/v1\/messages(\?|$)/.test(item.path)).map(item => JSON.parse(item.body)),
+    messages: () => requests.filter(item => messagesPath.test(item.path)).map(item => JSON.parse(item.body)),
     close: () => new Promise<void>(resolve => server.close(() => resolve())),
   };
 }

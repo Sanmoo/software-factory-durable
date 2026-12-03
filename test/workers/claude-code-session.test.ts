@@ -18,7 +18,7 @@ import { anthropicApi } from './anthropic-api.fixture.js';
 const traced =
   (log: string) =>
   ({ command, args, cwd, env, signal }: SpawnOptions) =>
-    spawn('strace', ['-f', '-qq', '-e', 'trace=connect,sendto,sendmsg', '-e', 'signal=none', '-o', log, command, ...args], {
+    spawn('strace', ['-f', '-qq', '-e', 'trace=connect,sendto,sendmsg,sendmmsg', '-e', 'signal=none', '-o', log, command, ...args], {
       cwd,
       env: env as NodeJS.ProcessEnv,
       signal,
