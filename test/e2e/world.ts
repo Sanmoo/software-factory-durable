@@ -4,21 +4,21 @@ import { join } from 'node:path';
 import type { ListView, QuestionView, ShowView } from '../../src/control/index.js';
 import { serveDashboard } from '../../src/dashboard/index.js';
 import { createJiraHttpTransport } from '../../src/issue-tracker/index.js';
-import { checkRun, type WorldPull } from '../entrypoints/github-world-fixture.js';
+import { checkRun, type World, type WorldPull } from '../entrypoints/github-world-fixture.js';
 import { jiraHttpWorld, jiraOrigin, type HttpCard } from '../entrypoints/jira-http-world.js';
 import { lambdaWorld, remoteUrl, runComposedControl, tip } from '../entrypoints/lambda-composed-fixture.js';
 import { inProcessOperator } from '../entrypoints/triage-cli-fixture.js';
-import { narratedAgents, proposalHead } from './agents.js';
+import { incorporatedHead, narratedAgents, proposalHead } from './agents.js';
 
 // The world of one scenario: the production composition in this process with the `lambda` adapter, over the fake AWS account and guest,
 // the GitHub world answering in memory, the manual polling clock, and the real CLI talking to the controller over its socket.
 // The default world: one configured repository, `main` protected by a PR rule, the App installed, the developer's account recognized by the
-// installation and no required check. A "Dado" says only what departs from it.
+// installation and configured as operator with its id pinned, and no required check. A "Dado" says only what departs from it.
 
 /** Polling cycles the factory may take to fall asleep before a step looks at it: a bound against a factory that never settles. */
 export const maxCycles = 200;
 const developer = { id: 9, login: 'operator-one', type: 'User' };
-/** "Outra pessoa": a GitHub account the installation does not recognize. */
+/** "Outra pessoa", "uma pessoa de fora do repositório": a GitHub account the factory does not recognize as developer. */
 const otherPerson = { id: 77, login: 'someone-else', type: 'User' };
 /** The developer's account on the Jira site. */
 const jiraDeveloper = 'acc-developer';
@@ -64,6 +64,9 @@ export class FactoryWorld {
   private readonly requiredChecks: string[] = [];
   private tracker: 'github' | 'jira' = 'github';
   private lastCommentId = 72000;
+  private lastReviewId = 81000;
+  /** The base moved with a change that conflicts with every commit of the Work that did not incorporate it. */
+  private conflictingBase = false;
   private started: Awaited<ReturnType<FactoryWorld['start']>> | undefined;
 
   after(fn: () => Promise<void> | void) {
@@ -116,11 +119,13 @@ export class FactoryWorld {
       updateRefs: change =>
         lambda.world.update(state => {
           change((state.refs ??= {}));
+          this.follow(state);
         }),
     });
     const run = await runComposedControl(this, lambda, {
       launcher: agents.launcher,
       describe: value => value,
+      operators: [{ login: developer.login, id: developer.id }],
       ...(inJira
         ? {
             sources: {
@@ -262,6 +267,23 @@ export class FactoryWorld {
     if (result.code !== 0) throw new Error(`factory answer saiu com ${result.code}: ${result.stderr}`);
   }
 
+  /**
+   * What GitHub derives from the refs: an open PR follows its branch, conflicts with a base that moved with a conflict unless its head
+   * incorporated it, and compares with the base tip.
+   */
+  private follow(state: World) {
+    const base = state.checks!.branches!.main!.sha;
+    for (const pull of state.pulls.filter(item => item.state === 'open')) {
+      const tip = state.refs?.[pull.head.ref];
+      if (tip) pull.head.sha = tip;
+      const conflicts = this.conflictingBase && pull.head.sha !== incorporatedHead;
+      pull.mergeable = !conflicts;
+      state.checks!.compare![`${base}...${pull.head.sha}`] = conflicts
+        ? { status: 'diverged', ahead_by: 1, behind_by: 1 }
+        : { status: 'ahead', ahead_by: 1, behind_by: 0 };
+    }
+  }
+
   /** The GitHub world as it is now. */
   async github() {
     const { world } = await this.factory();
@@ -301,11 +323,56 @@ export class FactoryWorld {
     });
   }
 
-  /** The repository's CI reports the check on the proposal's commit. */
+  /** The repository's CI reports the check on the current commit of the PR (the proposal's, before a PR exists). */
   async checkReports(name: string, run: Record<string, unknown>) {
     const { world } = await this.factory();
     await world.update(state => {
-      state.checks!.checkRuns![proposalHead] = [checkRun(1, name, run)];
+      const head = state.pulls[0]?.head.sha ?? proposalHead;
+      state.checks!.checkRuns![head] = [checkRun(1, name, { head_sha: head, ...run })];
+    });
+  }
+
+  /** A person submits a review that requests changes on the PR's current commit. */
+  async requestsChanges(text: string, who: 'developer' | 'other person') {
+    const { world } = await this.factory();
+    const id = (this.lastReviewId += 1);
+    await world.update(state => {
+      const pull = state.pulls[0]!;
+      pull.reviews = [
+        ...(pull.reviews ?? []),
+        {
+          id,
+          user: who === 'developer' ? developer : otherPerson,
+          state: 'CHANGES_REQUESTED',
+          commit_id: pull.head.sha,
+          submitted_at: new Date().toISOString(),
+          body: text,
+          html_url: `https://github.com/acme/project/pull/${pull.number}#pullrequestreview-${id}`,
+        },
+      ];
+    });
+  }
+
+  /** The developer asks for a Repair with the factory's command, in a comment of the PR's conversation. */
+  async requestsRepairOnPullRequest(reason: string) {
+    const { world } = await this.factory();
+    const at = new Date().toISOString();
+    const id = (this.lastCommentId += 1);
+    await world.update(state => {
+      const number = state.pulls[0]!.number;
+      state.comments = [...(state.comments ?? []), { id, issue: number, body: `/factory repair ${reason}`, user: developer, created_at: at, updated_at: at }];
+    });
+  }
+
+  /** The developer merges another PR whose change conflicts with the Work's: the base moves. */
+  async mergesConflictingPullRequest() {
+    const { world } = await this.factory();
+    this.conflictingBase = true;
+    await world.update(state => {
+      const moved = '4'.repeat(40);
+      state.checks!.branches!.main!.sha = moved;
+      (state.refs ??= {}).main = moved;
+      this.follow(state);
     });
   }
 

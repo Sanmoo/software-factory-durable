@@ -2,15 +2,18 @@ import assert from 'node:assert/strict';
 import { After, Given, Then, When, setDefaultTimeout, setWorldConstructor } from '@cucumber/cucumber';
 import type { QuestionView } from '../../src/control/index.js';
 import { remainingMs } from '../runner/budget.js';
+import { incorporatedHead, repairHead } from './agents.js';
 import { FactoryWorld, type ListedWork } from './world.js';
 
 // The steps of the features in features/. A "Quando" acts as the developer, the operator, another person, an agent or the repository's
-// CI; a "Então" observes only the CLI's output, the Painel and the Ticket's tracker (GitHub or Jira). The factory works, a polling cycle at a time, until a step finds what
+// CI; a "Então" observes only the CLI's output, the Painel, the Ticket's tracker (GitHub or Jira) and the PR on GitHub. The factory works, a polling cycle at a time, until a step finds what
 // it expects (world.until); a "continua" observes after one full cycle past the last event (world.fullCycle).
 
 setWorldConstructor(FactoryWorld);
 // A step fails by time only when it hangs: the bound is what remains of the runner's budget.
 setDefaultTimeout(remainingMs());
+
+type RepairReason = NonNullable<NonNullable<ListedWork['correction']>['reasons']>[number];
 
 /** How each term reads on the CLI's output: one condition per term, over a Work of `factory list`. */
 export const terms = {
@@ -26,7 +29,20 @@ export const terms = {
   'sem ocupar Slot': (work: ListedWork) => work.execution?.end?.outcome === 'question' && !work.execution.slot.held,
   // `factory show` lists, on the Work's Question, the comments that did not apply as answers.
   ignorada: (question: QuestionView) => question.ignored.length > 0,
+  // The Work's open correction and its reason, not the phase of the queue: with a free Slot the repair queue lasts less than a polling cycle.
+  'em Reparo por': (work: ListedWork, reason: Pick<RepairReason, 'code' | 'subject'>) =>
+    work.result === 'open' &&
+    work.correction?.reasons?.some(item => item.code === reason.code && (reason.subject === null || item.subject === reason.subject)) === true,
+  // The factory's reply on the Ticket (its marker first) that accepts a repair request, now or at the next safe activation.
+  'aceitando o pedido': (comment: string) =>
+    /^<!-- software-factory:reply:[0-9a-f-]+ -->\n\*\*Software Factory\*\* — repair request /.test(comment) && /: accepted\b/.test(comment),
 } as const;
+/** The reasons of a Repair as the scenarios name them. */
+const repairReasons = {
+  'mudanças pedidas no review': { code: 'HUMAN_CHANGES_REQUESTED', subject: null },
+  'conflito com a base': { code: 'MERGE_CONFLICT', subject: null },
+  'pedido do desenvolvedor': { code: 'EXPLICIT_REPAIR', subject: null },
+} as const satisfies Record<string, Pick<RepairReason, 'code' | 'subject'>>;
 
 /** The Work of the scenario's Ticket as the CLI shows it, once the term's condition `holds` on it; the factory works until then. */
 async function shown(world: FactoryWorld, term: string, holds: (work: ListedWork) => boolean) {
@@ -51,13 +67,18 @@ const developerMarksReady: Step = world => world.developerMarksReady();
 const showsExecuting: Step = world => shown(world, 'em execução', terms['em execução']);
 const builderProposes: Step = async world => (await world.factory()).agents.builderProposes(world.until.bind(world));
 const reviewersFindNothing: Step = async world => (await world.factory()).agents.reviewersFindNothing(world.until.bind(world));
-const builderPublishes: Step = async world => (await world.factory()).agents.builderPublishesDraft(world.until.bind(world));
+const builderPublishes: Step = async world => (await world.factory()).agents.builderPublishes(world.until.bind(world));
 const factoryUndrafts: Step = world =>
   world.until(
     () => 'o PR continua rascunho',
     async () => ((await world.pullRequest()).draft === false ? true : undefined),
   );
 const showsReady: Step = world => shown(world, 'Pronto para revisão humana', terms['Pronto para revisão humana']);
+const showsInRepair = (motive: string, reason: Pick<RepairReason, 'code' | 'subject'>) => (world: FactoryWorld) =>
+  shown(world, `em Reparo por ${motive}`, work => terms['em Reparo por'](work, reason));
+/** The Builder of a Repair hands its new proposal to review; with `request`, the factory's call must carry it. */
+const builderProposesAgain = (commit: string, request?: string) => async (world: FactoryWorld) =>
+  (await world.factory()).agents.builderProposes(world.until.bind(world), commit, request);
 /** The Question the Builder asked in the scenario: what the Ticket's comment must carry. */
 const asked = new WeakMap<FactoryWorld, string>();
 const builderAsks =
@@ -143,6 +164,35 @@ When('o check {string} começa a rodar', function (this: FactoryWorld, check: st
 When('o check {string} passa', function (this: FactoryWorld, check: string) {
   return this.checkReports(check, { status: 'completed', conclusion: 'success' });
 });
+When('o check {string} falha', function (this: FactoryWorld, check: string) {
+  return this.checkReports(check, { status: 'completed', conclusion: 'failure' });
+});
+When('o desenvolvedor pede mudanças no review do PR: {string}', function (this: FactoryWorld, text: string) {
+  return this.requestsChanges(text, 'developer');
+});
+When('uma pessoa de fora do repositório pede mudanças no review do PR: {string}', function (this: FactoryWorld, text: string) {
+  return this.requestsChanges(text, 'other person');
+});
+When('o desenvolvedor pede um Reparo em comentário no PR: {string}', function (this: FactoryWorld, reason: string) {
+  return this.requestsRepairOnPullRequest(reason);
+});
+When('o desenvolvedor faz o merge de outro PR, que entra em conflito com o PR do Trabalho', function (this: FactoryWorld) {
+  return this.mergesConflictingPullRequest();
+});
+When('o Builder entrega outra proposta', function (this: FactoryWorld) {
+  return builderProposesAgain(repairHead)(this);
+});
+When('o Builder entrega outra proposta para o pedido {string}', function (this: FactoryWorld, request: string) {
+  return builderProposesAgain(repairHead, request)(this);
+});
+When('o Builder incorpora a base e entrega outra proposta', function (this: FactoryWorld) {
+  return builderProposesAgain(incorporatedHead)(this);
+});
+When('o Builder publica a proposta no mesmo PR', async function (this: FactoryWorld) {
+  await builderPublishes(this);
+  // The world's only PR is still the Work's: a second one fails here.
+  await this.pullRequest();
+});
 
 Then('a CLI mostra um Trabalho em execução para o Ticket', function (this: FactoryWorld) {
   return showsExecuting(this);
@@ -178,6 +228,39 @@ Then('a CLI mostra a resposta como ignorada', function (this: FactoryWorld) {
 });
 Then('a fábrica tira o PR de rascunho', function (this: FactoryWorld) {
   return factoryUndrafts(this);
+});
+Then('a fábrica devolve o PR a rascunho', function (this: FactoryWorld) {
+  return this.until(
+    () => 'o PR continua fora de rascunho',
+    async () => ((await this.pullRequest()).draft === true ? true : undefined),
+  );
+});
+Then('o PR continua fora de rascunho', async function (this: FactoryWorld) {
+  await this.fullCycle();
+  assert.equal((await this.pullRequest()).draft, false, 'o PR voltou a rascunho');
+});
+Then('a CLI continua mostrando o Trabalho como Pronto para revisão humana', async function (this: FactoryWorld) {
+  await this.fullCycle();
+  const [work] = await this.works();
+  assert.ok(work && terms['Pronto para revisão humana'](work), `a CLI não mostra o Trabalho Pronto para revisão humana: ${JSON.stringify(work?.phase)}`);
+});
+Then('a CLI mostra o Trabalho em Reparo por mudanças pedidas no review', function (this: FactoryWorld) {
+  return showsInRepair('mudanças pedidas no review', repairReasons['mudanças pedidas no review'])(this);
+});
+Then('a CLI mostra o Trabalho em Reparo por conflito com a base', function (this: FactoryWorld) {
+  return showsInRepair('conflito com a base', repairReasons['conflito com a base'])(this);
+});
+Then('a CLI mostra o Trabalho em Reparo por pedido do desenvolvedor', function (this: FactoryWorld) {
+  return showsInRepair('pedido do desenvolvedor', repairReasons['pedido do desenvolvedor'])(this);
+});
+Then('a CLI mostra o Trabalho em Reparo por falha do check {string}', function (this: FactoryWorld, check: string) {
+  return showsInRepair(`falha do check "${check}"`, { code: 'REQUIRED_CHECK_FAILED', subject: check })(this);
+});
+Then('o Ticket recebe um comentário da fábrica aceitando o pedido', function (this: FactoryWorld) {
+  return this.until(
+    () => 'o Ticket não recebeu um comentário da fábrica aceitando o pedido',
+    async () => ((await this.ticketComments()).some(terms['aceitando o pedido']) ? true : undefined),
+  );
 });
 Then('o PR continua rascunho', async function (this: FactoryWorld) {
   await this.fullCycle();

@@ -48,6 +48,12 @@ export type WorldPull = {
   /** Ticket 14 (defaults: not draft, base main, head sha 'c'*40). */
   draft?: boolean;
   base?: { ref: string };
+  /** GitHub's mergeability of the pull request as it is (default: mergeable, `clean`); `false` reports a conflict with the base (`dirty`). */
+  mergeable?: boolean;
+  /** Submitted reviews served at /pulls/{n}/reviews (html_url computed when absent). */
+  reviews?: object[];
+  /** Inline review comments served at /pulls/{n}/comments. */
+  reviewComments?: object[];
 };
 /** Issue comment as GitHub REST returns it (html_url/performed_via_github_app computed by the fixture when absent). */
 export type WorldComment = {
@@ -406,7 +412,7 @@ exit "\${response%%"
   else if (granted.contents !== 'write') { graphqlErrors = true; body = { data: { updateRefs: null }, errors: [{ type: 'FORBIDDEN', message: 'Resource not accessible by integration' }] }; }
   else if (refs[branch] !== update.beforeOid) { graphqlErrors = true; body = { data: { updateRefs: null }, errors: [{ type: 'UNPROCESSABLE', message: 'A ref was not at its expected beforeOid' }] }; }
   else { delete refs[branch]; if (marker) world.factoryRefs = refs; else world.refs = refs; saveWorld(world); body = { data: { updateRefs: { clientMutationId: null } } }; }
-  } else if (app || (method !== 'GET' && !(method === 'POST' && /^\\/repos\\/[^/]+\\/[^/]+\\/(issues\\/\\d+\\/comments|git\\/refs|pulls)$/.test(path)) && !triageWrite)) process.exit(16);
+  } else if (app || (method !== 'GET' && !(method === 'POST' && /^\\/repos\\/[^/]+\\/[^/]+\\/(issues\\/\\d+\\/comments|git\\/refs|pulls)$/.test(path)) && !(method === 'PATCH' && /^\\/pulls\\/\\d+$/.test(rest)) && !triageWrite)) process.exit(16);
   else if (!repo) process.exit(11);
   else if (rest === '') body = { id: repo.id, node_id: 'R_' + repo.id, full_name: repo.name, default_branch: 'main', owner: { login: repo.name.split('/')[0] } };
   else if (rest === '/issues') {
@@ -487,8 +493,24 @@ exit "\${response%%"
     if (fault) { status = fault.status; body = { message: 'synthetic' }; }
     else { status = 201; body = { ...created, html_url: 'https://github.com/' + repo.name + '/pull/' + number }; }
   }
+  } else if (method === 'PATCH' && /^\\/pulls\\/\\d+$/.test(rest)) {
+  // \`gh pr edit\`: the Builder updates the description of a pull request with ITS delivered grant.
+  if (args[args.indexOf('--input') + 1] !== '-') process.exit(19);
+  let input = ''; for await (const data of process.stdin) input += data;
+  const request = JSON.parse(input);
+  const found = world.pulls.find(p => p.number === Number(rest.split('/')[2]));
+  trace.body = input;
+  if ((known?.permissions ?? {}).pull_requests !== 'write') { status = 403; body = { message: 'Resource not accessible by integration' }; }
+  else if (!found) { status = 404; body = { message: 'Not Found' }; }
+  else if (Object.keys(request).some(key => key !== 'body' && key !== 'title')) process.exit(20);
+  else { Object.assign(found, request); saveWorld(world); body = { ...found, html_url: 'https://github.com/' + repo.name + '/pull/' + found.number }; }
   } else if (method !== 'GET') process.exit(16);
-  else if (/^\\/git\\/matching-refs\\/factory(\\/.*)?$/.test(rest)) {
+  else if (/^\\/pulls\\/\\d+\\/(reviews|comments)$/.test(rest) && repo.id === 3) {
+  const [, , number, kind] = rest.split('/');
+  const found = world.pulls.find(p => p.number === Number(number));
+  if (!found) { status = 404; body = { message: 'Not Found' }; }
+  else body = page((kind === 'reviews' ? found.reviews : found.reviewComments) ?? []);
+  } else if (/^\\/git\\/matching-refs\\/factory(\\/.*)?$/.test(rest)) {
   const prefix = 'refs/' + decodeURIComponent(url.pathname.split('/git/matching-refs/')[1]);
   body = page(Object.entries(world.factoryRefs ?? {}).filter(([name]) => name.startsWith(prefix)).sort()
     .map(([name, sha]) => ({ ref: name, node_id: 'REF_' + name, object: { sha, type: 'commit' } })));
@@ -509,10 +531,12 @@ exit "\${response%%"
   }
   else if (/^\\/issues\\/\\d+\\/comments$/.test(rest)) {
   const number = Number(rest.split('/')[2]);
-  if (!issuesOf(repo).some(i => i.number === number)) { status = 404; body = { message: 'Not Found' }; }
+  // A pull request is an issue too: its conversation comments are served here, with the pull request's URL.
+  const pull = repo.id === 3 && world.pulls.some(p => p.number === number);
+  if (!pull && !issuesOf(repo).some(i => i.number === number)) { status = 404; body = { message: 'Not Found' }; }
   else body = page((world.comments ?? []).filter(c => c.issue === number && (c.repository ?? 'acme/project').toLowerCase() === repo.name.toLowerCase())
     .map(({ issue: _issue, repository: _repository, ...c }) => ({ node_id: 'IC_' + c.id, created_at: '2026-11-14T10:00:00Z', updated_at: '2026-11-14T10:00:00Z', performed_via_github_app: null,
-      html_url: 'https://github.com/' + repo.name + '/issues/' + number + '#issuecomment-' + c.id, ...c })));
+      html_url: 'https://github.com/' + repo.name + (pull ? '/pull/' : '/issues/') + number + '#issuecomment-' + c.id, ...c })));
   } else if (world.checks && /^\\/(pulls\\/\\d+|branches\\/.+|rules\\/branches\\/.+|commits\\/[0-9a-f]{40}\\/(check-runs|statuses)|compare\\/[0-9a-f]{40}\\.\\.\\.[0-9a-f]{40})$/.test(rest) && repo.id === 3) {
   // Ticket 15 read-only required-checks world.
   const checks = world.checks;
@@ -521,7 +545,7 @@ exit "\${response%%"
     const number = Number(rest.split('/')[2]);
     const found = world.pulls.find(p => p.number === number);
     // Without an explicit detail, the pull request as it is (e.g. the one the Builder created through POST /pulls, ticket 14).
-    const detail = checks.details?.[number] ?? (found ? { head_sha: found.head.sha ?? 'c'.repeat(40), base_ref: found.base?.ref, draft: found.draft } : undefined);
+    const detail = checks.details?.[number] ?? (found ? { head_sha: found.head.sha ?? 'c'.repeat(40), base_ref: found.base?.ref, draft: found.draft, ...(found.mergeable === false ? { mergeable: false, mergeable_state: 'dirty' } : {}) } : undefined);
     if (!found || !detail) notFound();
     else {
       const reads = (checks.reads ??= {})[number] = (checks.reads[number] ?? 0) + 1;

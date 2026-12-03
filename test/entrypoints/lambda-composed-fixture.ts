@@ -107,9 +107,15 @@ export async function runComposedControl(
     describe: (value: WorkView | undefined) => unknown;
     /** The installation's Ticket sources, and the Jira sites' transport when one of them is Jira; the GitHub source by default. */
     sources?: { ticketSources: TicketSourceConfiguration[]; jira?: (site: JiraSiteAccess) => JiraTransport };
+    /** The configured operators, `operator-one` by login by default. */
+    operators?: (typeof effective)['operators'] | { login: string; id: number }[];
   },
 ) {
-  const configured = input.sources ? { ...effective, ticketSources: input.sources.ticketSources } : effective;
+  const configured = {
+    ...effective,
+    ...(input.sources ? { ticketSources: input.sources.ticketSources } : {}),
+    ...(input.operators ? { operators: input.operators } : {}),
+  };
   const { world, github, fake, guests, clock, watch } = lambda;
   const composed = await composeProductionExecution({
     root: world.root,
@@ -170,13 +176,13 @@ export async function runComposedControl(
 export const executionsOf = (value: WorkView | undefined) => [...(value?.previousExecutions ?? []), ...(value?.execution ? [value.execution] : [])];
 
 /** What the Builder's `gh`/`git` do at GitHub with the token of their process environment (the gh world answers in process). */
-export async function builderGh(gh: GhPort, token: string, endpoint: string, body: object): Promise<number> {
+export async function builderGh(gh: GhPort, token: string, endpoint: string, body: object, method: 'POST' | 'PATCH' = 'POST'): Promise<number> {
   const argv = [
     'api',
     '--hostname',
     'github.com',
     '--method',
-    'POST',
+    method,
     '--include',
     '-H',
     'Accept: application/vnd.github+json',

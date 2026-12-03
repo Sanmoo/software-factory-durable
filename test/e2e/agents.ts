@@ -12,6 +12,10 @@ import type { FakeGuest, lambdaGuestFake } from '../sandbox/lambda-guest-fake.js
 
 /** The commit of the proposal the narrated Builder delivers, and the page it holds. */
 export const proposalHead = 'd'.repeat(40);
+/** The commit of the proposal a Repair delivers. */
+export const repairHead = '5'.repeat(40);
+/** The commit of the proposal a Repair delivers after incorporating the base: the only one that resolves a conflict with it. */
+export const incorporatedHead = '6'.repeat(40);
 const page = '# Factory smoke\n\nValidation: test -f docs/FACTORY_SMOKE.md\n';
 
 export type AgentName = 'o Builder' | 'o Revisor de Spec' | 'o Revisor de Standards';
@@ -37,8 +41,8 @@ interface AgentTools {
   /** A shell command of the agent in its guest, answered by `handler` there. */
   bash(command: string, handler: (guest: FakeGuest, environment: Record<string, string>) => number | Promise<number>): Promise<ReadResult>;
   receipt: { workId: string; id: string };
-  /** The capture of a round: the guest holds the proposal, and the Builder waits for the directive the factory delivers after it. */
-  capture(round: number, extra: object): Promise<Record<string, unknown>>;
+  /** The capture of a round: the guest holds the proposal at `commit`, and the Builder waits for the directive the factory delivers after it. */
+  capture(round: number, extra: object, commit?: string): Promise<Record<string, unknown>>;
   /** The relay the factory hands the Builder for its Questions. */
   relay: Parameters<LambdaWorkerLauncher>[4];
 }
@@ -65,6 +69,8 @@ export function narratedAgents(input: {
     let calls = 0;
     const call = (tool: Record<string, unknown>) => sandbox.executeTool(context, { callId: `call-${(calls += 1)}`, ...tool } as ToolCall, () => {}, signal);
     let delivered: ((directive: Record<string, unknown>) => void) | undefined;
+    // The closing capture of a turn holds the commit its last proposal captured.
+    let guestCommit = proposalHead;
     const tools: AgentTools = {
       call,
       receipt,
@@ -73,17 +79,18 @@ export function narratedAgents(input: {
         input.guests.world.commands[command] = (guest, run) => handler(guest, run.environment);
         return call({ name: 'bash', command });
       },
-      async capture(round, extra) {
+      async capture(round, extra, commit = guestCommit) {
+        guestCommit = commit;
         const branch = /branch=(\S+)/.exec(request.prompt)![1]!;
         let indexSha256 = '';
         await tools.bash(`factory-handoff-capture ${round}`, guest => {
-          guest.repository = { ...guest.repository!, commit: proposalHead };
+          guest.repository = { ...guest.repository!, commit };
           guest.files.set('/workspace/checkout/docs/FACTORY_SMOKE.md', page);
           guest.files.set('/artifacts/spec/v1/sources.json', JSON.stringify({ sources: [{ copy: './ticket.json' }] }));
           guest.files.set('/artifacts/spec/v1/ticket.json', '{"body":"Add docs/FACTORY_SMOKE.md"}');
           const index = JSON.stringify({
             round,
-            head: proposalHead,
+            head: commit,
             branch,
             counts: { entries: 1 },
             entries: [{ path: 'docs/FACTORY_SMOKE.md', present: true, kind: 'file', sha256: sha(page) }],
@@ -99,7 +106,7 @@ export function narratedAgents(input: {
         onHandoff({
           round,
           status: 'captured',
-          summary: { ...summary(round, proposalHead, branch, true), indexSha256, base: handoff.baseCommit, mergeBase: handoff.baseCommit },
+          summary: { ...summary(round, commit, branch, true), indexSha256, base: handoff.baseCommit, mergeBase: handoff.baseCommit },
           ...extra,
         });
         return directive;
@@ -164,6 +171,8 @@ export function narratedAgents(input: {
     tools.bash(command, async (guest, environment) => {
       const branch = /HEAD:refs\/heads\/(\S+)$|:refs\/heads\/(\S+)$/.exec(command)!.slice(1).find(Boolean)!;
       const lease = /--force-with-lease=refs\/heads\/\S+?:([0-9a-f]*)\s/.exec(command)?.[1];
+      // What the push sends, `origin` has from then on: a later boot clones it.
+      for (const origin of Object.values(input.guests.world.origins)) if (!origin.commits.includes(sha(guest))) origin.commits.push(sha(guest));
       const status = await builderGh(input.gh, environment.GH_TOKEN ?? '', '/repos/acme/project/git/refs', { ref: `refs/heads/${branch}`, sha: sha(guest) });
       if (status === 201) return 0;
       // The branch exists: GitHub refused to create it only after the token proved it may write contents.
@@ -184,12 +193,17 @@ export function narratedAgents(input: {
     failures: () => [...failures],
     abandonAll: () => held.splice(0).forEach(entry => entry.abandon()),
 
-    /** The Builder hands its proposal to review: the capture of a round, with its gate passed. */
-    async builderProposes(until: Until) {
+    /**
+     * The Builder hands its proposal at `commit` to review: the capture of a round, with its gate passed. With `request`, the step fails
+     * when the factory's call does not carry it.
+     */
+    async builderProposes(until: Until, commit = proposalHead, request?: string) {
       const call = await take(until, 'o Builder');
+      if (request !== undefined && !JSON.stringify(call.request).includes(request))
+        throw new Error(`a chamada da fábrica ao Builder (${call.phaseId}) não traz o pedido "${request}"`);
       await call.act(async tools => {
         const round = call.request.handoff?.rounds?.first ?? 1;
-        afterReviews(tools, call, tools.capture(round, { declarations: { treatments: [], gates: [gate('passed')] } }), round);
+        afterReviews(tools, call, tools.capture(round, { declarations: { treatments: [], gates: [gate('passed')] } }, commit), round);
         return 'waits';
       });
     },
@@ -260,8 +274,11 @@ export function narratedAgents(input: {
         });
     },
 
-    /** The publish-only Builder pushes the verified commit to its branch and opens a draft PR, with the token of its process. */
-    async builderPublishesDraft(until: Until) {
+    /**
+     * The publish-only Builder pushes the verified commit to its branch, with the token of its process, then does what the call says: opens
+     * a draft PR, or updates the description of the PR that already follows its branch.
+     */
+    async builderPublishes(until: Until) {
       const call = await take(until, 'o Builder');
       if (call.phaseId !== 'builder-publication') throw new Error(`o Builder foi chamado para ${call.phaseId}, não para publicar`);
       await call.act(async tools => {
@@ -280,6 +297,13 @@ export function narratedAgents(input: {
           'Low.',
         ].join('\n');
         await push(tools, command, () => verified);
+        const edit = /^3\. Do NOT create a pull request: #(\d+) follows your branch\. Update its description once: (gh pr edit .+)$/m.exec(prompt);
+        if (edit) {
+          await tools.bash(edit[2]!, async (_guest, environment) =>
+            (await builderGh(input.gh, environment.GH_TOKEN ?? '', `/repos/acme/project/pulls/${edit[1]}`, { body }, 'PATCH')) === 200 ? 0 : 1,
+          );
+          return { status: 'success', receipt: tools.receipt };
+        }
         await tools.bash(
           `gh pr create --repo acme/project --draft --base main --head ${branch} --title "Factory smoke" --body-file /artifacts/publication/pr-body.md`,
           async (_guest, environment) => {
