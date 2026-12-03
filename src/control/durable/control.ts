@@ -412,8 +412,7 @@ export async function openControl(options: {
         })
       : undefined;
   // Jira ticket 06: answers (and guidance) read from the origin Card of each Jira Work; publication goes through the Jira source round below.
-  // Jira ticket 07: an accepted `/factory cancel` is interrupted like the local `cancel` (credentials first, then stop), after its commit.
-  // A Work cancelled by an answer is interrupted like the local `cancel` (credentials first, then stop), after its commit.
+  // A Work cancelled by an answer or a Card's `/factory cancel` is interrupted like the local `cancel` (credentials first, then stop), after its commit.
   const interruptCancelled = (work_id: string) => {
     void dispatcher?.cancel(work_id).catch(() => {});
   };

@@ -75,7 +75,10 @@ async function apply(tx: Tx, work: WorkRecord, question: QuestionView, limits: (
   const decision = budgetAnswer(answer!.text);
   question.budget!.decision = decision;
   const request_id = `budget-question-${questionId}`;
-  if (decision === 'end') await cancelIn(tx, { request_id, operation: 'cancel', work_id: work.work_id }, { kind: 'question', questionId });
+  if (decision === 'end') {
+    const receipt = await cancelIn(tx, { request_id, operation: 'cancel', work_id: work.work_id }, { kind: 'question', questionId });
+    if (receipt.outcome !== 'accepted') return 'none' as const;
+  }
   if (decision === 'continue') {
     const configured = limits(work.repository.repository);
     const amount = continueAmount(counterOf(ensureBudget(work, configured, at), counter));
@@ -106,15 +109,15 @@ async function ask(tx: Tx, work: WorkRecord, counter: BudgetCounterName, limits:
     ignored: [],
   };
   work.questions = [...(work.questions ?? []), questionId];
-  const { continue: go, end } = budgetAnswerKeywords;
+  const { continue: proceed, end } = budgetAnswerKeywords;
   work.impediments.push({
     code: 'QUESTION_PENDING',
     scope: 'work',
     since: at,
     questionId,
     nextStep:
-      `The ${counter} budget of this Work is exhausted. Answer with \`/factory answer ${questionId} ${go}\` or \`/factory answer ${questionId} ${end}\` on the Ticket, ` +
-      `or locally with \`factory answer ${questionId} ${go}|${end}\`; \`factory grant\` with another amount also unblocks it.`,
+      `The ${counter} budget of this Work is exhausted. Answer with \`/factory answer ${questionId} ${proceed}\` or \`/factory answer ${questionId} ${end}\` on the Ticket, ` +
+      `or locally with \`factory answer ${questionId} ${proceed}|${end}\`; \`factory grant\` with another amount also unblocks it.`,
   });
   work.history.push({ at, event: 'question-recorded', origin: 'controller-dispatch', questionId, detail: `budget-exhausted:${counter}` });
 }
