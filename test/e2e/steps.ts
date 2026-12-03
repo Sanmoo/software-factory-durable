@@ -157,6 +157,12 @@ Given('um Ticket {string} no GitHub, com o Ticket {string} como Dependência', f
 Given('uma fábrica com um único Slot', function (this: FactoryWorld) {
   this.singleSlot();
 });
+Given('um repositório cuja Ticket source é um projeto do Jira', function (this: FactoryWorld) {
+  this.ticketInJira();
+});
+Given('um card nesse projeto', function (this: FactoryWorld) {
+  return ticket(this);
+});
 Given('um repositório que exige o check {string} para o merge', function (this: FactoryWorld, check: string) {
   this.requireCheck(check);
 });
@@ -172,6 +178,9 @@ When('o desenvolvedor marca o Ticket como pronto para agente', function (this: F
 });
 When('o desenvolvedor marca o Ticket {string} como pronto para agente', function (this: FactoryWorld, name: string) {
   return developerMarksReady(this, name);
+});
+When('o desenvolvedor marca o card como pronto para agente', function (this: FactoryWorld) {
+  return developerMarksReady(this);
 });
 When('o desenvolvedor fecha o Ticket', function (this: FactoryWorld) {
   return this.developerCloses(undefined, 'not_planned');
@@ -279,6 +288,9 @@ When('o Builder publica a proposta no mesmo PR', async function (this: FactoryWo
 });
 
 Then('a CLI mostra um Trabalho em execução para o Ticket', function (this: FactoryWorld) {
+  return showsExecuting(this);
+});
+Then('a CLI mostra um Trabalho em execução para o card', function (this: FactoryWorld) {
   return showsExecuting(this);
 });
 Then('a CLI mostra um Trabalho em execução para o Ticket {string}', function (this: FactoryWorld, name: string) {
