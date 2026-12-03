@@ -63,8 +63,8 @@ const timeless = (key: string, value: unknown) =>
 
 export class FactoryWorld {
   private readonly cleanups: (() => Promise<void> | void)[] = [];
-  /** What serves the CLI over the controller socket: a restart closes it before serving the new controller. */
-  private readonly socket: (() => Promise<void> | void)[] = [];
+  /** What closes the server of the CLI over the controller socket: a restart runs it before serving the new controller. */
+  private readonly socketClosers: (() => Promise<void> | void)[] = [];
   private readonly requiredChecks: string[] = [];
   private tracker: 'github' | 'jira' = 'github';
   private lastCommentId = 72000;
@@ -153,10 +153,10 @@ export class FactoryWorld {
   }
 
   private serve(root: string, run: { control: Control }) {
-    return inProcessOperator({ after: fn => void this.socket.push(fn) }, { root, control: () => run.control });
+    return inProcessOperator({ after: fn => void this.socketClosers.push(fn) }, { root, control: () => run.control });
   }
   private async closeSocket() {
-    for (const close of this.socket.splice(0)) await close();
+    for (const close of this.socketClosers.splice(0)) await close();
   }
 
   /**
