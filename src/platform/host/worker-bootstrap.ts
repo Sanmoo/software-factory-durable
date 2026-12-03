@@ -131,7 +131,8 @@ const bootstrap = z.strictObject({
   // Ticket 21 review: the exact push of a publication activation (Builder only).
   pushPolicy: z
     .strictObject({
-      branch: z.string().regex(/^factory\/[0-9]+-[0-9a-f]{8}$/),
+      // The Work branch: `factory/<number>-<work8>` for a GitHub issue, `factory/jira-<issueId>-<work8>` for a Jira Card.
+      branch: z.string().regex(/^factory\/(?:jira-[1-9][0-9]{0,17}|[0-9]+)-[0-9a-f]{8}$/),
       expected: z
         .string()
         .regex(/^[0-9a-f]{40}$/)
