@@ -22,6 +22,8 @@ const developer = { id: 9, login: 'operator-one', type: 'User' };
 const otherPerson = { id: 77, login: 'someone-else', type: 'User' };
 /** The developer's account on the Jira site. */
 const jiraDeveloper = 'acc-developer';
+/** The tip of `main` after the developer merges another PR. */
+const movedBase = '4'.repeat(40);
 const body = 'Add docs/FACTORY_SMOKE.md. Validation: test -f docs/FACTORY_SMOKE.md';
 /** The Card of a scenario whose Ticket is in Jira: its project routes its component to the configured repository. */
 const card: HttpCard = { id: '81042', key: 'PAG-42', projectId: '10010', labels: [], components: ['10022'], summary: 'Factory smoke', description: body };
@@ -369,9 +371,8 @@ export class FactoryWorld {
     const { world } = await this.factory();
     this.conflictingBase = true;
     await world.update(state => {
-      const moved = '4'.repeat(40);
-      state.checks!.branches!.main!.sha = moved;
-      (state.refs ??= {}).main = moved;
+      state.checks!.branches!.main!.sha = movedBase;
+      (state.refs ??= {}).main = movedBase;
       this.follow(state);
     });
   }
