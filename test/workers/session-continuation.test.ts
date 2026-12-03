@@ -184,6 +184,7 @@ test(
         original.length,
         'pi-session-jsonl-v3',
         {
+          harness: 'pi',
           sdkProfile: sdkProfile.id,
           providerId: 'offline-fixture',
           modelId: 'reader',
