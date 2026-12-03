@@ -111,14 +111,17 @@ export async function runComposedControl(
     operators?: (typeof effective)['operators'] | { login: string; id: number }[];
     /** The directory of the Control storage of a stopped run, which this run reopens (a restart); a new one by default. */
     storage?: string;
+    /** The installation's Slots; the fixture's configuration otherwise. */
+    concurrency?: number;
   },
 ) {
+  const { world, github, fake, guests, clock, watch } = lambda;
   const configured = {
     ...effective,
-    ...(input.sources ? { ticketSources: input.sources.ticketSources } : {}),
+    concurrency: input.concurrency ?? effective.concurrency,
+    ticketSources: input.sources?.ticketSources ?? effective.ticketSources,
     ...(input.operators ? { operators: input.operators } : {}),
   };
-  const { world, github, fake, guests, clock, watch } = lambda;
   const composed = await composeProductionExecution({
     root: world.root,
     effective: configured,

@@ -22,6 +22,9 @@ export const terms = {
   'Pronto para revisão humana': (work: ListedWork) => work.result === 'open' && work.phase.code === 'awaiting-human',
   Entregue: (work: ListedWork) => work.result === 'delivered',
   'limpeza concluída': (work: ListedWork) => work.cleanup?.state === 'complete',
+  'esperando a Dependência': (work: ListedWork) => work.result === 'open' && work.queue.pending && work.dependencies.latest?.conclusion === 'pending',
+  'esperando um Slot': (work: ListedWork) =>
+    work.result === 'open' && work.queue.pending && work.dependencies.latest?.conclusion === 'satisfied' && !work.execution,
   'espera o check': (work: ListedWork, check: string) =>
     work.checks?.latest.reasons.some(reason => reason.code === 'REQUIRED_CHECK_PENDING' && reason.subject === check) === true,
   // The same phase the Painel reads.
@@ -50,14 +53,17 @@ const repairReasons = {
   'pedido do desenvolvedor': { code: 'EXPLICIT_REPAIR', subject: null },
 } as const satisfies Record<string, Pick<RepairReason, 'code' | 'subject'>>;
 
-/** The Work of the scenario's Ticket as the CLI shows it, once the term's condition `holds` on it; the factory works until then. */
-async function shown(world: FactoryWorld, term: string, holds: (work: ListedWork) => boolean) {
+/**
+ * The Work of the Ticket `name` as the CLI shows it (without a name, the scenario's only Work), once the term's condition `holds` on it; the
+ * factory works until then.
+ */
+async function shown(world: FactoryWorld, term: string, holds: (work: ListedWork) => boolean, name?: string) {
   let last: unknown;
+  const number = name === undefined ? undefined : world.ticketNumber(name);
   return world.until(
-    () => `a CLI não mostra o Trabalho ${term}: ${JSON.stringify(last)}`,
+    () => `a CLI não mostra o Trabalho${name === undefined ? '' : ` do Ticket "${name}"`} ${term}: ${JSON.stringify(last)}`,
     async () => {
-      // The world holds one Ticket: the Work the CLI lists is its Work.
-      const works = await world.works();
+      const works = (await world.works()).filter(work => number === undefined || work.ticket.number === number);
       const work = works.length === 1 ? works[0] : undefined;
       last = work
         ? {
@@ -68,31 +74,42 @@ async function shown(world: FactoryWorld, term: string, holds: (work: ListedWork
             checks: work.checks?.latest.reasons,
             losses: work.losses?.map(loss => loss.executionId),
             recoveries: work.limits.recoveries?.consumed,
-          }
+            dependencies: work.dependencies.latest?.conclusion,
+      }
         : works.length;
       return work && holds(work) ? work : undefined;
     },
   );
 }
 
-type Step = (world: FactoryWorld) => Promise<unknown>;
-const ticket: Step = world => world.factory();
-const developerMarksReady: Step = world => world.developerMarksReady();
-const showsExecuting: Step = world => shown(world, 'em execução', terms['em execução']);
-const builderProposes: Step = async world => (await world.factory()).agents.builderProposes(world.until.bind(world));
-const reviewersFindNothing: Step = async world => (await world.factory()).agents.reviewersFindNothing(world.until.bind(world));
-const builderPublishes: Step = async world => (await world.factory()).agents.builderPublishes(world.until.bind(world));
+/** The Work of the Ticket `name`, for a step of an agent of that Work; without a name, the agent of whichever Work calls it. */
+async function workOf(world: FactoryWorld, name?: string) {
+  if (name === undefined) return undefined;
+  const number = world.ticketNumber(name);
+  const work = (await world.works()).find(item => item.ticket.number === number);
+  if (!work) throw new Error(`a CLI não mostra Trabalho do Ticket "${name}"`);
+  return work.work_id;
+}
+
+type Step = (world: FactoryWorld, name?: string) => Promise<unknown>;
+const ticket: Step = (world, name) => world.ticket(name);
+const developerMarksReady: Step = (world, name) => world.developerMarksReady(name);
+const showsExecuting: Step = (world, name) => shown(world, 'em execução', terms['em execução'], name);
+const builderProposes: Step = async (world, name) => (await world.factory()).agents.builderProposes(world.until.bind(world), await workOf(world, name));
+const reviewersFindNothing: Step = async (world, name) =>
+  (await world.factory()).agents.reviewersFindNothing(world.until.bind(world), await workOf(world, name));
+const builderPublishes: Step = async (world, name) => (await world.factory()).agents.builderPublishes(world.until.bind(world), await workOf(world, name));
 const factoryUndrafts: Step = world =>
   world.until(
     () => 'o PR continua rascunho',
     async () => ((await world.pullRequest()).draft === false ? true : undefined),
   );
-const showsReady: Step = world => shown(world, 'Pronto para revisão humana', terms['Pronto para revisão humana']);
+const showsReady: Step = (world, name) => shown(world, 'Pronto para revisão humana', terms['Pronto para revisão humana'], name);
 const showsInRepair = (motive: string, reason: Pick<RepairReason, 'code' | 'subject'>) => (world: FactoryWorld) =>
   shown(world, `em Reparo por ${motive}`, work => terms['em Reparo por'](work, reason));
 /** The Builder of a Repair hands its new proposal to review; with `request`, the factory's call must carry it. */
 const builderProposesAgain = (commit: string, request?: string) => async (world: FactoryWorld) =>
-  (await world.factory()).agents.builderProposes(world.until.bind(world), commit, request);
+  (await world.factory()).agents.builderProposes(world.until.bind(world), undefined, commit, request);
 /** The Question the Builder asked in the scenario: what the Ticket's comment must carry. */
 const asked = new WeakMap<FactoryWorld, string>();
 const builderAsks =
@@ -131,6 +148,15 @@ Given('um Ticket no Jira', function (this: FactoryWorld) {
 Given('um Trabalho aguardando a resposta da Pergunta {string}', function (this: FactoryWorld, question: string) {
   return replay(this, toAwaitingAnswer(question));
 });
+Given('um Ticket {string} no GitHub', function (this: FactoryWorld, name: string) {
+  return ticket(this, name);
+});
+Given('um Ticket {string} no GitHub, com o Ticket {string} como Dependência', function (this: FactoryWorld, name: string, dependency: string) {
+  return this.ticket(name, dependency);
+});
+Given('uma fábrica com um único Slot', function (this: FactoryWorld) {
+  this.singleSlot();
+});
 Given('um repositório que exige o check {string} para o merge', function (this: FactoryWorld, check: string) {
   this.requireCheck(check);
 });
@@ -143,6 +169,18 @@ Given('um Trabalho Pronto para revisão humana', function (this: FactoryWorld) {
 
 When('o desenvolvedor marca o Ticket como pronto para agente', function (this: FactoryWorld) {
   return developerMarksReady(this);
+});
+When('o desenvolvedor marca o Ticket {string} como pronto para agente', function (this: FactoryWorld, name: string) {
+  return developerMarksReady(this, name);
+});
+When('o desenvolvedor fecha o Ticket', function (this: FactoryWorld) {
+  return this.developerCloses(undefined, 'not_planned');
+});
+When('o desenvolvedor fecha o Ticket {string} como concluído', function (this: FactoryWorld, name: string) {
+  return this.developerCloses(name, 'completed');
+});
+When('o desenvolvedor reabre o Ticket', function (this: FactoryWorld) {
+  return this.developerReopens();
 });
 When('o desenvolvedor faz o merge do PR', function (this: FactoryWorld) {
   return this.developerMerges();
@@ -171,6 +209,15 @@ When('o operador responde {string} pela CLI', function (this: FactoryWorld, answ
 When('o Builder recebe a resposta {string} e entrega uma proposta', async function (this: FactoryWorld, answer: string) {
   await (await this.factory()).agents.builderReceives(this.until.bind(this), answer);
   return builderProposes(this);
+});
+When('o Builder do Ticket {string} entrega uma proposta', function (this: FactoryWorld, name: string) {
+  return builderProposes(this, name);
+});
+When('os Revisores do Ticket {string} não apontam achados', function (this: FactoryWorld, name: string) {
+  return reviewersFindNothing(this, name);
+});
+When('o Builder do Ticket {string} publica a proposta num PR rascunho', function (this: FactoryWorld, name: string) {
+  return builderPublishes(this, name);
 });
 When('o Builder começa o comando {string}', async function (this: FactoryWorld, command: string) {
   await (await this.factory()).agents.builderStarts(this.until.bind(this), command);
@@ -233,6 +280,31 @@ When('o Builder publica a proposta no mesmo PR', async function (this: FactoryWo
 
 Then('a CLI mostra um Trabalho em execução para o Ticket', function (this: FactoryWorld) {
   return showsExecuting(this);
+});
+Then('a CLI mostra um Trabalho em execução para o Ticket {string}', function (this: FactoryWorld, name: string) {
+  return showsExecuting(this, name);
+});
+Then('a CLI mostra o Trabalho do Ticket {string} como Pronto para revisão humana', function (this: FactoryWorld, name: string) {
+  return showsReady(this, name);
+});
+Then('a CLI mostra o Trabalho do Ticket {string} esperando a Dependência', function (this: FactoryWorld, name: string) {
+  return shown(this, 'esperando a Dependência', terms['esperando a Dependência'], name);
+});
+Then('a CLI mostra o Trabalho do Ticket {string} esperando um Slot', function (this: FactoryWorld, name: string) {
+  return shown(this, 'esperando um Slot', terms['esperando um Slot'], name);
+});
+Then('a CLI continua sem mostrar Trabalho', async function (this: FactoryWorld) {
+  await this.fullCycle();
+  assert.deepEqual(
+    (await this.works()).map(work => work.ticket.number),
+    [],
+    'a CLI mostra Trabalho',
+  );
+});
+Then('a CLI continua mostrando um único Trabalho para o Ticket', async function (this: FactoryWorld) {
+  await this.fullCycle();
+  const number = this.ticketNumber();
+  assert.equal((await this.works()).filter(work => work.ticket.number === number).length, 1, 'a CLI não mostra um único Trabalho para o Ticket');
 });
 Then('a CLI mostra o Trabalho como Pronto para revisão humana', function (this: FactoryWorld) {
   return showsReady(this);

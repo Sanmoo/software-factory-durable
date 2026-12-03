@@ -57,8 +57,6 @@ export function narratedAgents(input: {
   root: string;
   gh: GhPort;
   guests: ReturnType<typeof lambdaGuestFake>;
-  /** How the PR description names the Ticket: `Closes #3`, or the Jira Card's key and URL. */
-  ticketReference: () => string;
   /** Changes the GitHub world as a push that replaces a branch does. */
   updateRefs: (change: (refs: Record<string, string>) => void) => Promise<void>;
 }) {
@@ -153,11 +151,14 @@ export function narratedAgents(input: {
     };
   };
 
-  /** The held call of `agent`, or why the factory did not call it at this point; the factory works between attempts (`until`). */
-  const take = (until: Until, agent: AgentName): Promise<HeldCall> =>
+  /**
+   * The held call of `agent`, for the Work `workId` when given, or why the factory did not call it at this point; the factory works between
+   * attempts (`until`).
+   */
+  const take = (until: Until, agent: AgentName, workId?: string): Promise<HeldCall> =>
     until(
       () => `a fábrica não chamou ${agent} neste ponto${held.length ? `; chamadas à espera: ${held.map(entry => entry.agent).join(', ')}` : ''}`,
-      () => held.find(entry => entry.agent === agent),
+      () => held.find(entry => entry.agent === agent && (workId === undefined || entry.request.context.workId === workId)),
     );
 
   /** The Builder's turn after the directive of its last capture: it ends after reviews without findings; after a finding, a step narrates it. */
@@ -206,8 +207,8 @@ export function narratedAgents(input: {
      * The Builder hands its proposal at `commit` to review: the capture of a round, with its gate passed. With `request`, the step fails
      * when the factory's call does not carry it.
      */
-    async builderProposes(until: Until, commit = proposalHead, request?: string) {
-      const call = await take(until, 'o Builder');
+    async builderProposes(until: Until, workId?: string, commit = proposalHead, request?: string) {
+      const call = await take(until, 'o Builder', workId);
       if (request !== undefined && !JSON.stringify(call.request).includes(request))
         throw new Error(`a chamada da fábrica ao Builder (${call.phaseId}) não traz o pedido "${request}"`);
       await call.act(async tools => {
@@ -283,8 +284,8 @@ export function narratedAgents(input: {
     },
 
     /** Both reviewers answer the round without findings; the step fails when either was not called. */
-    async reviewersFindNothing(until: Until) {
-      const calls = [await take(until, 'o Revisor de Spec'), await take(until, 'o Revisor de Standards')];
+    async reviewersFindNothing(until: Until, workId?: string) {
+      const calls = [await take(until, 'o Revisor de Spec', workId), await take(until, 'o Revisor de Standards', workId)];
       for (const call of calls)
         await call.act(async tools => {
           const review = call.request.review!;
@@ -319,8 +320,8 @@ export function narratedAgents(input: {
      * The publish-only Builder pushes the verified commit to its branch, with the token of its process, then does what the call says: opens
      * a draft PR, or updates the description of the PR that already follows its branch.
      */
-    async builderPublishes(until: Until) {
-      const call = await take(until, 'o Builder');
+    async builderPublishes(until: Until, workId?: string) {
+      const call = await take(until, 'o Builder', workId);
       if (call.phaseId !== 'builder-publication') throw new Error(`o Builder foi chamado para ${call.phaseId}, não para publicar`);
       await call.act(async tools => {
         const prompt = call.request.prompt;
@@ -328,10 +329,12 @@ export function narratedAgents(input: {
         const branch = /your branch (\S+);/.exec(prompt)![1]!;
         const verified = /verified commit ([0-9a-f]{40})/.exec(prompt)![1]!;
         const command = /^(git -C \/workspace\/checkout push --force-with-lease=\S+ \S+ \S+)$/m.exec(prompt)![1]!;
+        // The Ticket the description refers to, as the prompt asks: a GitHub issue it closes, or the reference of a Jira Card.
+        const ticket = /Closes #\d+|Jira Card \S+: [^"\s]+/.exec(prompt)![0];
         const body = [
           `<!-- software-factory:work:${workId} -->`,
           '## Summary',
-          `Adds the smoke page. ${input.ticketReference()}`,
+          `Adds the smoke page. ${ticket}`,
           '## Validation',
           'Gate t1 passed.',
           '## Risk',
