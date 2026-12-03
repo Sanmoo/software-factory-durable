@@ -44,9 +44,11 @@ export interface FileRun {
   shared?: string;
 }
 
-/** Every effect the orchestration needs; real implementations live in steps.ts, tests inject doubles. */
+/** The checks of the E2E tests quality gate, in the order a run runs them. */
 export const e2eChecks = ['e2e-tests', 'e2e-release'] as const;
 export type E2ECheck = (typeof e2eChecks)[number];
+
+/** Every effect the orchestration needs; real implementations live in steps.ts, tests inject doubles. */
 
 export interface Steps {
   cpus: number;

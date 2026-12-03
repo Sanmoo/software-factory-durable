@@ -11,7 +11,7 @@ import { checkInstalledDependencies } from './deps.ts';
 import { e2eResult } from './e2e.ts';
 import { parseManifest, parseTapCounts, type FileResult, type StepResult, type Tier } from './lib.ts';
 import { acquireMachineLock, machineLockPath } from './lock.ts';
-import type { FileRun, Steps } from './runner.ts';
+import type { E2ECheck, FileRun, Steps } from './runner.ts';
 import { matchSecrets, parseTolerance as parseSecretsTolerance, readGitleaks, type SecretFinding } from './secrets.ts';
 import { parsePolicy, type IntegralRecord } from './selection.ts';
 import { scanStaticMetrics } from './static-metrics.ts';
@@ -531,7 +531,7 @@ export async function runE2E(
   root: string,
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
-  input: { features: readonly string[]; imports: readonly string[]; tags?: string; check?: string },
+  input: { features: readonly string[]; imports: readonly string[]; tags?: string; check?: E2ECheck },
 ): Promise<StepResult> {
   const directory = await mkdtemp(join(tmpdir(), 'sf-e2e-'));
   try {
