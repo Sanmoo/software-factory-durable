@@ -67,11 +67,11 @@
     },
     "test/entrypoints/lambda-environment-loss-composed.test.ts": {
       "slow": true,
-      "reason": "One owner run of the production composition over the fake AWS account, the in-process guest and the gh world fixture (each GitHub request a gh shell that forwards it to the stand-in one process serves per world), shared with the Lambda journey (lambda-composed-fixture.ts): the environment dying under a running Builder followed by its substitute session up to its Question, over two boots. 8 s alone on 2026-12-02."
+      "reason": "One owner run of the production composition over the fake AWS account, the in-process guest and the gh world answering through its in-process port (no process), shared with the Lambda journey (lambda-composed-fixture.ts): the environment dying under a running Builder followed by its substitute session up to its Question, over two boots. The scenario itself ~0.5 s at load ~2 (2026-12-02), against 8 s with a gh process per GitHub request."
     },
     "test/entrypoints/lambda-journey-composed.test.ts": {
       "slow": true,
-      "reason": "The Lambda journey: one owner run of the production composition over the fake AWS account, the in-process guest and the gh world fixture (each GitHub request a gh shell that forwards it to the stand-in one process serves per world), shared with the loss scenario (lambda-composed-fixture.ts). 3.9-4.0 s alone at load ~1.3 (2026-12-02), 7.2-7.3 s with a node process per GitHub request."
+      "reason": "The Lambda journey: one owner run of the production composition over the fake AWS account, the in-process guest and the gh world answering through its in-process port (no process), shared with the loss scenario (lambda-composed-fixture.ts). The journey itself 0.68-0.72 s at load ~2 (2026-12-02), against 3.0-3.1 s with a gh process per GitHub request; the file ~1.2 s with module loading."
     },
     "test/entrypoints/journey-composed.test.ts": {
       "slow": true,

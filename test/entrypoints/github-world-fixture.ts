@@ -10,6 +10,7 @@ import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import type { GhPort } from '../../src/platform/github/index.js';
 import { installNativeAppFixture } from './native-app-fixture.js';
 
 export type WorldIssue = {
@@ -221,7 +222,8 @@ export function pull(number: number, overrides: Partial<WorldPull> = {}): WorldP
   };
 }
 
-export async function githubWorld(t: { after(fn: () => Promise<void> | void): void }, initial: World, scenario = 'world') {
+/** `inProcess`: the world answers through the in-process port `gh` (also the App's native calls), without the server or any process. */
+export async function githubWorld(t: { after(fn: () => Promise<void> | void): void }, initial: World, scenario = 'world', options: { inProcess?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'factory-gh-world-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'credentials'), { mode: 0o700 });
@@ -576,7 +578,64 @@ exit "\${response%%"
   process.stdout.write('HTTP/2.0 ' + status + ' Test\\r\\nx-github-api-version-selected: 2026-03-10\\r\\n' + headers + '\\r\\n' + (raw ?? JSON.stringify(body)));
   process.exit(status >= 200 && status < 300 && !graphqlErrors ? 0 : 1);
   `;
-  await writeFile(standIn, `#!${process.execPath}\n${standInImports}\n${standInBody}`, { mode: 0o700 });
+  // The one implementation of the world's answers: a function of the (possibly forwarded) process. The stand-in executable runs it
+  // on its own process, the server and the in-process port on a forwarded one.
+  const responder = join(root, 'gh-world-responder.mjs');
+  await writeFile(responder, `${standInImports}\nexport const standIn = async process => {\n${standInBody}\n};\n`);
+  await writeFile(standIn, `#!${process.execPath}\nimport { standIn } from ${JSON.stringify(pathToFileURL(responder).href)};\nawait standIn(process);\n`, { mode: 0o700 });
+  const preload = join(root, 'native-fixture.mjs');
+  await writeFile(
+    preload,
+    `import { installNativeAppFixture } from ${JSON.stringify(pathToFileURL(resolve('dist/test/entrypoints/native-app-fixture.js')).href)}; installNativeAppFixture(${JSON.stringify(executable)}, ${JSON.stringify(scenario)});`,
+  );
+  await writeFile(
+    join(root, 'flock'),
+    `#!${process.execPath}
+import { execFile, spawn } from 'node:child_process';
+const args=process.argv.slice(2); args.splice(7,0,'--import',${JSON.stringify(preload)});
+const child=spawn('/usr/bin/flock',args,{stdio:'inherit'});
+process.on('SIGTERM',()=>child.kill('SIGTERM')); process.on('SIGINT',()=>child.kill('SIGINT'));
+child.on('exit',code=>{process.exitCode=code??1;});
+`,
+    { mode: 0o700 },
+  );
+  const files = { root, executable, revokedFile, traceFile };
+  if (options.inProcess) {
+    // The same answers inside the test process: one queue serializes each invocation and the test's update, as the server does.
+    const { standIn: respond } = (await import(pathToFileURL(responder).href)) as { standIn: (forwarded: object) => Promise<void> };
+    let queue = Promise.resolve();
+    const serialized = <T>(work: () => T | Promise<T>) => {
+      const run = queue.then(work);
+      queue = run.then(
+        () => {},
+        () => {},
+      );
+      return run;
+    };
+    const gh: GhPort = ({ argv, env, input }) =>
+      serialized(async () => {
+        let stdout = '';
+        const forwarded = {
+          argv: [process.execPath, standIn, ...argv],
+          env,
+          pid: process.pid,
+          stdin: [input ?? ''],
+          stdout: { write: (text: string) => void (stdout += text) },
+          exit: (code: number) => {
+            throw new WorldExit(code);
+          },
+        };
+        // An uncaught error answers 1, as a node process exits.
+        const code = await respond(forwarded).then(
+          () => 0,
+          (error: unknown) => (error instanceof WorldExit ? error.code : 1),
+        );
+        return { stdout, code };
+      });
+    const restore = installNativeAppFixture(gh, scenario);
+    t.after(() => restore());
+    return worldHandle(files, restore.observation, gh, change => serialized(() => rewriteWorld(worldFile, change)));
+  }
   // The same stand-in served for the world's lifetime by one process, whose request queue serializes every read-modify-write of
   // world.json: each forwarded gh request (the forwarded process: the request's argv, env, input, output and exit code) and the
   // test's update, which holds its turn while the world is rewritten. It ends with its stdin, so it never outlives the test.
@@ -584,12 +643,9 @@ exit "\${response%%"
   await writeFile(
     server,
     `#!${process.execPath}
-${standInImports}
 import { createServer } from 'node:http';
+import { standIn } from ${JSON.stringify(pathToFileURL(responder).href)};
 class Exit { constructor(code) { this.code = code; } }
-const standIn = async process => {
-${standInBody}
-};
 let queue = Promise.resolve();
 const serialized = work => { const run = queue.then(work); queue = run.catch(() => {}); return run; };
 // The argument count, the arguments, the environment entries and an empty entry, each NUL-terminated, then the input.
@@ -628,32 +684,32 @@ process.stdin.on('end', () => process.exit(0)).resume();
   });
   const [ready] = (await Promise.race([once(serving.stdout, 'data'), stopped.then(() => [])])) as Buffer[];
   if (!ready?.toString().startsWith('listening')) throw new Error('GH_WORLD_SERVER_UNAVAILABLE');
-  const preload = join(root, 'native-fixture.mjs');
-  await writeFile(
-    preload,
-    `import { installNativeAppFixture } from ${JSON.stringify(pathToFileURL(resolve('dist/test/entrypoints/native-app-fixture.js')).href)}; installNativeAppFixture(${JSON.stringify(executable)}, ${JSON.stringify(scenario)});`,
-  );
-  await writeFile(
-    join(root, 'flock'),
-    `#!${process.execPath}
-import { execFile, spawn } from 'node:child_process';
-const args=process.argv.slice(2); args.splice(7,0,'--import',${JSON.stringify(preload)});
-const child=spawn('/usr/bin/flock',args,{stdio:'inherit'});
-process.on('SIGTERM',()=>child.kill('SIGTERM')); process.on('SIGINT',()=>child.kill('SIGINT'));
-child.on('exit',code=>{process.exitCode=code??1;});
-`,
-    { mode: 0o700 },
-  );
   const restore = installNativeAppFixture(executable, scenario);
   t.after(() => {
     restore();
   });
+  return worldHandle(files, restore.observation, undefined, change => duringServerTurn(socket, () => rewriteWorld(worldFile, change)));
+}
+
+class WorldExit {
+  constructor(readonly code: number) {}
+}
+
+/** `gh`: the in-process port of the world, present only when the world answers inside the test process. */
+function worldHandle(
+  files: { root: string; executable: string; revokedFile: string; traceFile: string },
+  native: ReturnType<typeof installNativeAppFixture>['observation'],
+  gh: GhPort | undefined,
+  rewrite: (change: (world: World) => void) => Promise<void>,
+) {
+  const { root, executable, revokedFile, traceFile } = files;
   return {
     root,
     executable,
-    native: restore.observation,
+    gh,
+    native,
     async update(change: (world: World) => void) {
-      await duringServerTurn(socket, () => rewriteWorld(worldFile, change));
+      await rewrite(change);
     },
     /** Tokens revoked through DELETE /installation/token (synthetic values only). */
     async revoked(): Promise<string[]> {

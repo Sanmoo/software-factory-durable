@@ -162,7 +162,7 @@ test('the environment dies under a running Builder: nothing of the agent happens
             )!;
           await bash(push[1]!, async (guest, environment) => {
             origin.commits.push(guest.repository!.commit);
-            return (await builderGh(world.executable, environment.GH_TOKEN ?? '', '/repos/acme/project/git/refs', {
+            return (await builderGh(lambda.gh, environment.GH_TOKEN ?? '', '/repos/acme/project/git/refs', {
               ref: `refs/heads/${push[2]}`,
               sha: guest.repository!.commit,
             })) === 201
