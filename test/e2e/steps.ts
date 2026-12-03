@@ -74,7 +74,7 @@ async function shown(world: FactoryWorld, term: string, holds: (work: ListedWork
             losses: work.losses?.map(loss => loss.executionId),
             recoveries: work.limits.recoveries?.consumed,
             dependencies: work.dependencies.latest?.conclusion,
-      }
+          }
         : works.length;
       return work && holds(work) ? work : undefined;
     },
