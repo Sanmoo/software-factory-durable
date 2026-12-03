@@ -84,7 +84,7 @@ function remainingText(remainingMs: number): string {
   return `${minutes} minute${minutes === 1 ? '' : 's'}`;
 }
 
-const commonReach = 'plus the Ticket text and comments the Factory delivers to it, and public HTTP(S) pages that open without authentication.';
+const deliveredAndPublicReach = 'plus the Ticket text and comments the Factory delivers to it, and public HTTP(S) pages that open without authentication.';
 
 /** The six injected fields of the Triager activation prompt (the pack's template holds everything else). */
 export function triageActivation(input: TriageActivationInput): TriageActivationText {
@@ -104,9 +104,9 @@ export function triageActivation(input: TriageActivationInput): TriageActivation
     openBlockers: blockersText(input.blockers),
     builderReach: names.length
       ? `A Builder works in one of: ${names.join(', ')}. It reaches that repository (code and history) and the issues and pull requests of that repository, ` +
-        `${commonReach} Its MCP sources, by repository:\n${input.candidates.map(mcpText).join('\n')}\n` +
+        `${deliveredAndPublicReach} Its MCP sources, by repository:\n${input.candidates.map(mcpText).join('\n')}\n` +
         'Nothing else: no other repository, no other MCP source.'
-      : `A Builder reaches the repository it works in and the issues and pull requests of that repository, ${commonReach} ` +
+      : `A Builder reaches the repository it works in and the issues and pull requests of that repository, ${deliveredAndPublicReach} ` +
         'Nothing else: no other repository, no MCP source.',
     remainingInvestigationTime: remainingText(input.remainingMs),
   };
