@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Control, ListView, QuestionView, ShowView } from '../../src/control/index.js';
 import { serveDashboard } from '../../src/dashboard/index.js';
 import { createJiraHttpTransport } from '../../src/issue-tracker/index.js';
-import { checkRun, type World, type WorldPull } from '../entrypoints/github-world-fixture.js';
+import { checkRun, issue, type World, type WorldIssue, type WorldPull } from '../entrypoints/github-world-fixture.js';
 import { jiraHttpWorld, jiraOrigin, type HttpCard } from '../entrypoints/jira-http-world.js';
 import { lambdaWorld, remoteUrl, runComposedControl, tip } from '../entrypoints/lambda-composed-fixture.js';
 import { inProcessOperator } from '../entrypoints/triage-cli-fixture.js';
@@ -13,7 +13,7 @@ import { incorporatedHead, narratedAgents, proposalHead } from './agents.js';
 // The world of one scenario: the production composition in this process with the `lambda` adapter, over the fake AWS account and guest,
 // the GitHub world answering in memory, the manual polling clock, and the real CLI talking to the controller over its socket.
 // The default world: one configured repository, `main` protected by a PR rule, the App installed, the developer's account recognized by the
-// installation and configured as operator with its id pinned, and no required check. A "Dado" says only what departs from it.
+// installation and configured as operator with its id pinned, no required check and two Slots. A "Dado" says only what departs from it.
 
 /** Polling cycles the factory may take to fall asleep before a step looks at it: a bound against a factory that never settles. */
 export const maxCycles = 200;
@@ -39,6 +39,8 @@ const jiraSource = {
   routes: [{ componentId: '10022', repository: 'acme/project' }],
   linkTypes: [],
 };
+/** The number of the scenario's first Ticket, the one a scenario with a single Ticket calls "o Ticket". */
+const firstTicket = 3;
 const readyForAgent = { id: 55, name: 'ready-for-agent' };
 const pullRequestRule = { type: 'pull_request', ruleset_id: 1, ruleset_source_type: 'Repository', ruleset_source: 'acme/project' };
 const requiredChecksRule = (context: string) => ({
@@ -71,6 +73,9 @@ export class FactoryWorld {
   private lastReviewId = 81000;
   /** The base moved with a change that conflicts with every commit of the Work that did not incorporate it. */
   private conflictingBase = false;
+  private slots = 2;
+  /** The scenario's Tickets named by a letter, with their numbers on GitHub. */
+  private readonly tickets = new Map<string, number>();
   private started: Awaited<ReturnType<FactoryWorld['start']>> | undefined;
 
   after(fn: () => Promise<void> | void) {
@@ -87,6 +92,34 @@ export class FactoryWorld {
   ticketInJira() {
     if (this.started) throw new Error('a origem do Ticket muda antes de a fábrica começar');
     this.tracker = 'jira';
+  }
+
+  /** The installation's capacity, before the factory starts. */
+  singleSlot() {
+    if (this.started) throw new Error('a instalação muda antes de a fábrica começar');
+    this.slots = 1;
+  }
+
+  /** The number of the Ticket `name`; without a name, the scenario's only Ticket. */
+  ticketNumber(name?: string): number {
+    if (name === undefined) return firstTicket;
+    const number = this.tickets.get(name);
+    if (number === undefined) throw new Error(`o cenário não tem o Ticket "${name}"`);
+    return number;
+  }
+
+  /** A Ticket `name` on GitHub, not ready for agent, blocked by the Ticket `dependency` when given. */
+  async ticket(name?: string, dependency?: string) {
+    const { world } = await this.factory();
+    if (name === undefined) return;
+    const number = firstTicket + this.tickets.size;
+    this.tickets.set(name, number);
+    const blockedBy = dependency === undefined ? [] : [{ number: this.ticketNumber(dependency) }];
+    await world.update(state => {
+      let found = state.issues.find(item => item.number === number);
+      if (!found) state.issues.push((found = issue(number, { title: `Factory smoke ${name}`, body, labels: [] })));
+      if (blockedBy.length) found.blocked_by = blockedBy;
+    });
   }
 
   get running() {
@@ -119,7 +152,6 @@ export class FactoryWorld {
       root: lambda.world.root,
       gh: lambda.gh,
       guests: lambda.guests,
-      ticketReference: () => (inJira ? `Jira Card ${card.key}: ${jiraOrigin}/browse/${card.key}` : 'Closes #3'),
       updateRefs: change =>
         lambda.world.update(state => {
           change((state.refs ??= {}));
@@ -141,6 +173,7 @@ export class FactoryWorld {
             }
           : {}),
         ...(storage ? { storage } : {}),
+        concurrency: this.slots,
       });
     const run = await compose();
     this.after(() => {
@@ -258,12 +291,18 @@ export class FactoryWorld {
     return JSON.stringify({ works, waiting: agents.waiting(), writes }, timeless);
   }
 
-  /** `factory list`: the Works as the CLI prints them. */
+  /** `factory list`: the Works as the CLI prints them, every page of them. */
   async works(): Promise<ListedWork[]> {
     const { cli } = await this.factory();
-    const result = await cli('list');
-    if (result.code !== 0) throw new Error(`factory list saiu com ${result.code}: ${result.stderr}`);
-    return (result.json as ListView).works;
+    const works: ListedWork[] = [];
+    for (let cursor: number | null = 0; cursor !== null;) {
+      const result = await cli('list', '--cursor', String(cursor));
+      if (result.code !== 0) throw new Error(`factory list saiu com ${result.code}: ${result.stderr}`);
+      const view = result.json as ListView;
+      works.push(...view.works);
+      cursor = view.page.nextCursor;
+    }
+    return works;
   }
 
   /** `factory show`: the Work of the Ticket as the CLI shows it, with its Questions. */
@@ -290,7 +329,7 @@ export class FactoryWorld {
     if (this.tracker === 'jira') return jira.posted(jiraCard.id);
     let comments: string[] = [];
     await world.update(state => {
-      comments = (state.comments ?? []).filter(comment => comment.issue === 3).map(comment => comment.body ?? '');
+      comments = (state.comments ?? []).filter(comment => comment.issue === firstTicket).map(comment => comment.body ?? '');
     });
     return comments;
   }
@@ -311,7 +350,7 @@ export class FactoryWorld {
         ...(state.comments ?? []),
         {
           id,
-          issue: 3,
+          issue: firstTicket,
           body: `/factory answer ${question.questionId} ${text}`,
           user: who === 'developer' ? developer : otherPerson,
           created_at: at,
@@ -363,16 +402,40 @@ export class FactoryWorld {
     return pulls[0]!;
   }
 
-  async developerMarksReady() {
-    const { world, jira, jiraCard } = await this.factory();
-    if (this.tracker === 'jira') return jira.edit(jiraCard, { labels: [{ add: jiraSource.label }] }, { accountId: jiraDeveloper });
+  /** The developer acts on the Ticket `name` on GitHub; the act leaves its event on the Ticket's timeline. */
+  private async onTicket(name: string | undefined, event: Record<string, unknown>, act: (ticket: WorldIssue) => void) {
+    const { world } = await this.factory();
+    const number = this.ticketNumber(name);
     await world.update(state => {
-      const ticket = state.issues.find(item => item.number === 3)!;
+      const ticket = state.issues.find(item => item.number === number)!;
+      act(ticket);
+      const id = 71000 + 100 * number + (ticket.timeline?.length ?? 0);
+      ticket.timeline = [...(ticket.timeline ?? []), { id, ...event, actor: developer, created_at: new Date().toISOString() }];
+    });
+  }
+
+  async developerMarksReady(name?: string) {
+    if (this.tracker === 'jira') {
+      const { jira, jiraCard } = await this.factory();
+      return jira.edit(jiraCard, { labels: [{ add: jiraSource.label }] }, { accountId: jiraDeveloper });
+    }
+    return this.onTicket(name, { event: 'labeled', label: { name: readyForAgent.name } }, ticket => {
       ticket.labels = [...ticket.labels, readyForAgent];
-      ticket.timeline = [
-        ...(ticket.timeline ?? []),
-        { id: 71001, event: 'labeled', label: { name: readyForAgent.name }, actor: developer, created_at: new Date().toISOString() },
-      ];
+    });
+  }
+
+  /** Closes the Ticket, as completed or as not planned. */
+  developerCloses(name: string | undefined, reason: 'completed' | 'not_planned') {
+    return this.onTicket(name, { event: 'closed', state_reason: reason }, ticket => {
+      ticket.state = 'closed';
+      ticket.state_reason = reason;
+    });
+  }
+
+  developerReopens(name?: string) {
+    return this.onTicket(name, { event: 'reopened' }, ticket => {
+      ticket.state = 'open';
+      ticket.state_reason = 'reopened';
     });
   }
 
@@ -382,6 +445,11 @@ export class FactoryWorld {
       const own = state.pulls[0]!;
       own.state = 'closed';
       own.merged_at = new Date().toISOString();
+      // GitHub closes, as completed, the Ticket the PR's closing keyword names.
+      for (const [, number] of (own.body ?? '').matchAll(/Closes #(\d+)/g)) {
+        const ticket = state.issues.find(item => item.number === Number(number));
+        if (ticket) Object.assign(ticket, { state: 'closed', state_reason: 'completed' });
+      }
     });
   }
 
