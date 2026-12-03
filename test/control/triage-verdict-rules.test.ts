@@ -224,8 +224,38 @@ test('the activation fields are exactly the text the Triager receives', () => {
     activation.builderReach,
     'A Builder works in one of: acme/project. It reaches that repository (code and history) and the issues and pull requests of that repository, ' +
       'plus the Ticket text and comments the Factory delivers to it, and public HTTP(S) pages that open without authentication. ' +
-      'Nothing else: no other repository, no MCP source.',
+      'Its MCP sources, by repository:\n' +
+      '- acme/project: no MCP source\n' +
+      'Nothing else: no other repository, no other MCP source.',
   );
+});
+
+test('each candidate states the MCP servers of its own active Profiles and their selected tools, never a URL or a credential path', () => {
+  const source = (server: string, tools: 'all' | string[]) => ({
+    server,
+    url: `https://${server}.example/mcp`,
+    tokenFile: `/factory/credentials/${server}-token`,
+    tools,
+  });
+  const reach = triageActivation({
+    ...activationInput(),
+    candidates: [
+      { repository: 'acme/a', base: 'main', components: ['10001'], mcp: { sources: [source('jira', ['getIssue', 'search']), source('docs', 'all')] } },
+      { repository: 'acme/b', base: 'main', components: ['10002'], mcp: { sources: [source('sentry', 'all')] } },
+      { repository: 'acme/c', base: 'main', components: ['10003'] },
+    ],
+  }).builderReach;
+  assert.ok(
+    reach.endsWith(
+      'Its MCP sources, by repository:\n' +
+        '- acme/a: the MCP server `jira` (tools getIssue, search); the MCP server `docs` (all its tools)\n' +
+        '- acme/b: the MCP server `sentry` (all its tools)\n' +
+        '- acme/c: no MCP source\n' +
+        'Nothing else: no other repository, no other MCP source.',
+    ),
+    reach,
+  );
+  assert.doesNotMatch(reach, /example|credentials|token/);
 });
 
 test('a Ticket without title, with a blank body and a withheld comment, and several candidates and blockers, are stated line by line', () => {

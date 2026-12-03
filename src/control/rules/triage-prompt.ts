@@ -1,5 +1,5 @@
 // What the Control injects into the first prompt of a Triager, as text. Pure: the caller passes what it read.
-// Exactly six fields; the label history, anything of an earlier attempt and the MCP tools are never among them.
+// Exactly six fields; the label history, anything of an earlier attempt and the Triager's own MCP tools are never among them.
 
 /** Untrusted text inside a fence longer than any run of backticks it holds, so it cannot close its own fence. */
 const fenced = (text: string) => {
@@ -23,7 +23,13 @@ export type TriagePromptBlockers = { kind: 'observed'; blockers: readonly { refe
 type TriageActivationInput = {
   ticket: TriagePromptTicket;
   origin: string;
-  candidates: readonly { repository: string; base: string; components: readonly string[] }[];
+  /** `mcp`: the sources of the MCP Profiles active for the candidate's Builder (absent: none). */
+  candidates: readonly {
+    repository: string;
+    base: string;
+    components: readonly string[];
+    mcp?: { sources: readonly { server: string; tools: 'all' | readonly string[] }[] } | undefined;
+  }[];
   blockers: TriagePromptBlockers;
   /** Investigation time this request still has. */
   remainingMs: number;
@@ -62,11 +68,23 @@ function blockersText(blockers: TriagePromptBlockers): string {
   return blockers.blockers.map(blocker => `- ${blocker.reference} (open)${blocker.url ? `: ${blocker.url}` : ''}`).join('\n');
 }
 
+/** The MCP servers a candidate's Builder reaches, by id and selected tools only: never a URL or a credential path. */
+function mcpText(candidate: TriageActivationInput['candidates'][number]): string {
+  const sources = candidate.mcp?.sources ?? [];
+  if (!sources.length) return `- ${candidate.repository}: no MCP source`;
+  const servers = sources.map(
+    source => `the MCP server \`${source.server}\` (${source.tools === 'all' ? 'all its tools' : `tools ${source.tools.join(', ')}`})`,
+  );
+  return `- ${candidate.repository}: ${servers.join('; ')}`;
+}
+
 function remainingText(remainingMs: number): string {
   const minutes = Math.floor(remainingMs / 60_000);
   if (minutes < 1) return 'less than 1 minute';
   return `${minutes} minute${minutes === 1 ? '' : 's'}`;
 }
+
+const commonReach = 'plus the Ticket text and comments the Factory delivers to it, and public HTTP(S) pages that open without authentication.';
 
 /** The six injected fields of the Triager activation prompt (the pack's template holds everything else). */
 export function triageActivation(input: TriageActivationInput): TriageActivationText {
@@ -84,12 +102,12 @@ export function triageActivation(input: TriageActivationInput): TriageActivation
           .join('\n')
       : 'None: this source routes to no repository, so there is no code to read.',
     openBlockers: blockersText(input.blockers),
-    builderReach:
-      (names.length
-        ? `A Builder works in one of: ${names.join(', ')}. It reaches that repository (code and history) and the issues and pull requests of that repository, `
-        : 'A Builder reaches the repository it works in and the issues and pull requests of that repository, ') +
-      'plus the Ticket text and comments the Factory delivers to it, and public HTTP(S) pages that open without authentication. ' +
-      'Nothing else: no other repository, no MCP source.',
+    builderReach: names.length
+      ? `A Builder works in one of: ${names.join(', ')}. It reaches that repository (code and history) and the issues and pull requests of that repository, ` +
+        `${commonReach} Its MCP sources, by repository:\n${input.candidates.map(mcpText).join('\n')}\n` +
+        'Nothing else: no other repository, no other MCP source.'
+      : `A Builder reaches the repository it works in and the issues and pull requests of that repository, ${commonReach} ` +
+        'Nothing else: no other repository, no MCP source.',
     remainingInvestigationTime: remainingText(input.remainingMs),
   };
 }
