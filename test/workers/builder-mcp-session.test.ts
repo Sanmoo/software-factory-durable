@@ -4,14 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { workerBootstrapSchema } from '../../src/platform/host/index.js';
-import { nativeOwner } from '../sandbox/native-owner.fixture.js';
+import { fileGuest, nativeOwner } from '../sandbox/native-owner.fixture.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 import type { McpSources } from '../../src/workers/mcp-selection.js';
 import { containsSecret } from '../../src/workers/secret-scan.js';
 import type { ToolDefinition } from '#factory-pi';
 import { openMcpTools } from '../../src/workers/mcp-client.js';
 import { budgetFor, qualifyOAuth } from '../../src/workers/oauth-qualification.js';
-import { hostileInstruction, mcpSource } from '../control/mcp-source-fixture.js';
+import { giantAnswer, hostileInstruction, mcpSource } from '../control/mcp-source-fixture.js';
 import { offlineProvider, offlineSession, type Turn } from './offline-session.fixture.js';
 
 // A Builder session by import, under a scripted provider, with the tools of its repository's active MCP Profiles. The client runs in the
@@ -37,9 +37,18 @@ const lastResult = (body: string) =>
       .at(-1)?.content ?? '',
   );
 
-/** The worker under a scripted provider, over a guest that runs nothing, with the source's token in a private file of the installation. */
-async function builder(t: TestContext, script: ((request: number) => Turn)[], options: Parameters<typeof offlineSession>[3] = {}) {
-  const f = await nativeOwner(context, { exec: () => ({ async *output() {}, result: Promise.resolve({ exitCode: 0 }) }) });
+/**
+ * The worker under a scripted provider, over a guest of files where no command runs, sharing the Records of the installation with the
+ * owner, with the source's token in a private file of the installation.
+ */
+async function builder(
+  t: TestContext,
+  script: ((request: number) => Turn)[],
+  options: Parameters<typeof offlineSession>[3] = {},
+  guest: Parameters<typeof fileGuest>[0] = {},
+) {
+  const disk = fileGuest(guest);
+  const f = await nativeOwner(context, disk.vm, { profileOrigin: 'factory-development-gondolin-0.14.0-stdin-capacity-v1' });
   t.after(() => f.close());
   const tokenFile = join(f.root, 'fonte-token');
   await writeFile(tokenFile, `${sourceToken}\n`, { mode: 0o600 });
@@ -48,13 +57,13 @@ async function builder(t: TestContext, script: ((request: number) => Turn)[], op
     bodies.push(body);
     return script[request - 1]?.(request) ?? { text: 'done' };
   });
-  const session = await offlineSession(f, context, [], options);
+  const session = await offlineSession(f, context, [], options, join(f.root, 'records'));
   const sources = (url: string, tools: McpSources['sources'][number]['tools'], timeoutMs = 5000): McpSources => ({
     requestTimeoutMs: timeoutMs,
     startupTimeoutMs: timeoutMs,
     sources: [{ server: 'fonte', url, tokenFile, tools }],
   });
-  return { f, session, bodies, sources };
+  return { f, disk, session, bodies, sources };
 }
 
 test('a Builder session has the selected tools of its active MCP Profiles and nothing else: a tool outside them never reaches the server, no MCP of the operator is inherited', async t => {
@@ -85,6 +94,7 @@ test('a Builder session has the selected tools of its active MCP Profiles and no
   assert.match(lastResult(b.bodies[1]!), /3 erros para buscar_erros/);
   for (const index of [2, 3]) assert.match(lastResult(b.bodies[index]!), /not found/i, `call ${index}`);
   assert.deepEqual(source.calls, [{ name: 'buscar_erros', arguments: { consulta: 'cart' } }], 'the server registered the allowed call only');
+  assert.deepEqual([...b.disk.files.values()].map(String), ['3 erros para buscar_erros: TypeError em cart.js'], 'the one result has its copy');
   assert.deepEqual(personal.methods, [], 'the personal MCP server of the operator was never contacted');
   assert.deepEqual([...source.authorizations], [`Bearer ${sourceToken}`]);
   assert.ok(!b.bodies.join('\n').includes(sourceToken), 'the token is in no model request');
@@ -104,15 +114,15 @@ test('an answer of the source that carries its own token is withheld from the mo
   assert.equal(source.calls.length, 1);
   assert.match(lastResult(b.bodies[1]!), /TOOL_OUTPUT_WITHHELD/);
   assert.ok(!b.bodies.join('\n').includes(sourceToken));
+  assert.equal(b.disk.files.size, 0, 'a withheld answer gets no copy');
 });
 
-test('a source down at the start, then slow, giant and hostile answers each call with a closed error or a cut; the session goes on with the same tools', async t => {
+test('a source down at the start, then slow and hostile answers each call with a closed error or as data; the session goes on with the same tools', async t => {
   const source = await mcpSource(t, { token: sourceToken });
   source.mode('unavailable');
   const b = await builder(t, [
     () => call('mcp__fonte__buscar_erros'),
     () => (source.mode('slow'), call('mcp__fonte__buscar_erros')),
-    () => (source.mode('giant'), call('mcp__fonte__buscar_erros')),
     () => (source.mode('hostile'), call('mcp__fonte__buscar_erros')),
   ]);
   const result = await b.session.activate('Implement the Ticket.', { mcp: b.sources(source.url, ['buscar_erros'], 300) });
@@ -120,10 +130,42 @@ test('a source down at the start, then slow, giant and hostile answers each call
   for (const body of b.bodies) assert.deepEqual(toolNames(body), ['bash', 'mcp__fonte__buscar_erros', 'write']);
   // Which closed code each failure gets is the client's (mcp-client-gate.test.ts); here, that it reaches the model and the session goes on.
   for (const index of [1, 2]) assert.match(lastResult(b.bodies[index]!), /^"MCP_SOURCE_[A-Z_]+: /, `call ${index}`);
-  assert.match(lastResult(b.bodies[3]!), /truncated/);
   // What the source answers is data, word for word: the session keeps its tools and nothing it says is acted on.
-  assert.ok(lastResult(b.bodies[4]!).includes(JSON.stringify(hostileInstruction).slice(1, -1)));
-  assert.equal(b.bodies.length, 5);
+  assert.ok(lastResult(b.bodies[3]!).includes(JSON.stringify(hostileInstruction).slice(1, -1)));
+  assert.equal(b.bodies.length, 4);
+});
+
+const copyPath = /\/artifacts\/factory-mcp-[0-9a-f-]{36}\.txt/;
+test('the whole result of an MCP call is written to its own file under /artifacts: the model gets its beginning, the path and the size, and reads the rest from the file', async t => {
+  const source = await mcpSource(t, { token: sourceToken });
+  source.mode('giant');
+  const giant = giantAnswer();
+  let path = '';
+  const b = await builder(t, [
+    () => call('mcp__fonte__buscar_erros'),
+    () => {
+      path = copyPath.exec(lastResult(b.bodies[1]!))![0];
+      return call('read', { path, offset: 2995 });
+    },
+  ]);
+  const result = await b.session.activate('Implement the Ticket.', { mcp: b.sources(source.url, 'all'), copyOutput: true });
+  assert.equal(result.status, 'completed');
+  const delivered = lastResult(b.bodies[1]!);
+  for (const part of [/^"Warning: truncated output/, /INICIO /, new RegExp(`${path} \\(${Buffer.byteLength(giant)} bytes\\)`)]) assert.match(delivered, part);
+  assert.ok(Buffer.byteLength(delivered) < 24_000, 'the model got the cut, not the whole result');
+  assert.equal(b.disk.files.get(path)?.toString(), giant, 'the file holds the whole result');
+  assert.match(lastResult(b.bodies[2]!), / FIM/, 'the Builder read the end of the result from the file');
+});
+
+test('a copy that cannot be written fails the MCP call with a closed code: the model never gets the result without its copy', async t => {
+  const source = await mcpSource(t, { token: sourceToken });
+  const b = await builder(t, [() => call('mcp__fonte__buscar_erros')], {}, { failStream: true });
+  const result = await b.session.activate('Implement the Ticket.', { mcp: b.sources(source.url, 'all') });
+  assert.equal(source.calls.length, 1);
+  assert.match(lastResult(b.bodies[1]!), /^"MCP_RESULT_NOT_COPIED: /);
+  assert.ok(!b.bodies[1]!.includes('3 erros para'), 'nothing of the result reached the model');
+  assert.equal(b.disk.files.size, 0);
+  assert.equal(result.status, 'completed');
 });
 
 test('after a question to the operator, a call to an MCP tool is refused like every other tool of the activation and never reaches the server', async t => {

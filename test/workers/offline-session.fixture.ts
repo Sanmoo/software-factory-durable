@@ -59,18 +59,18 @@ export function offlineProvider(t: TestContext, turn: (body: string, request: nu
 }
 
 /**
- * A Builder or reviewer session by import over the real owner transport and the worker's own Records under `worker-records`,
- * with the offline API-key profile the forked worker tests use.
+ * A Builder or reviewer session by import over the real owner transport and the worker's own Records under `worker-records` (or
+ * `recordsRoot`: the owner's, as in production), with the offline API-key profile the forked worker tests use.
  */
 export async function offlineSession(
   f: Awaited<ReturnType<typeof nativeOwner>>,
   context: ToolContext,
   knownSecrets: readonly string[],
   options: Omit<Parameters<typeof createWorkerSession>[0], 'profile' | 'records' | 'sandbox'> = {},
+  recordsRoot = join(f.root, 'worker-records'),
 ) {
   const directory = join(f.root, 'profile');
-  const recordsRoot = join(f.root, 'worker-records');
-  for (const path of [directory, join(directory, 'sessions'), recordsRoot]) await mkdir(path, { mode: 0o700 });
+  for (const path of [directory, join(directory, 'sessions'), recordsRoot]) await mkdir(path, { mode: 0o700, recursive: true });
   const records = await createRecords({ root: recordsRoot });
   for (const secret of [...knownSecrets, 'synthetic-key']) records.registerSecret(secret);
   const profile = {

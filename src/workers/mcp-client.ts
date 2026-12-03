@@ -42,6 +42,10 @@ async function readToken(path: string): Promise<string> {
   }
 }
 
+const withheldOutput = 'TOOL_OUTPUT_WITHHELD: the output carried a Factory credential and was not delivered.';
+/** Writes the whole text of a result where the agent can read it: that file and its size; it throws `MCP_RESULT_NOT_COPIED` when it could not. */
+export type McpResultCopy = (text: string, signal: AbortSignal) => Promise<{ path: string; bytes: number }>;
+
 const told = (code: string, reason: string) =>
   new Error(`${code}: ${reason} The Factory did not retry this call; go on without it, or try it once more later.`);
 /** What the agent is told when a call did not produce a result: a closed code and a bounded reason, never a body or a stack. */
@@ -49,6 +53,9 @@ function failure(error: unknown, timeoutMs: number): Error {
   if (error instanceof McpTimeoutError) return told('MCP_SOURCE_TIMEOUT', `the source did not answer within ${Math.ceil(timeoutMs / 1000)} s.`);
   if (error instanceof McpError) return told('MCP_SOURCE_ERROR', `the source refused the call (${error.message.slice(0, 2000)}).`);
   const message = error instanceof Error ? error.message : '';
+  if (message === withheldOutput) return error as Error;
+  if (message === 'MCP_RESULT_NOT_COPIED')
+    return told('MCP_RESULT_NOT_COPIED', 'the Factory could not write the copy of the result in the Sandbox, so the result was discarded.');
   if (/exceeds \d+ bytes/.test(message))
     return told('MCP_RESULT_TOO_LARGE', `the answer of the source is larger than ${maxMessageBytes} bytes and was discarded; ask for less.`);
   if (message === 'MCP_CREDENTIAL_UNREADABLE') return told('MCP_SOURCE_UNAVAILABLE', 'the Factory could not read the credential of this source.');
@@ -62,7 +69,7 @@ type Limits = Pick<McpSources, 'requestTimeoutMs' | 'startupTimeoutMs'>;
  * One server: its connection (made again when it was lost, at most once per call) and the single gate every call to it goes through.
  * Exported for its own test only: the session never names a tool outside the profile, so the gate is driven directly there.
  */
-export function sourceClient(source: Source, token: string | null | Error, limits: Limits, signal: AbortSignal) {
+export function sourceClient(source: Source, token: string | null | Error, limits: Limits, signal: AbortSignal, copy?: McpResultCopy) {
   let client: McpClient | undefined;
   const selected = (name: string) => source.tools === 'all' || source.tools.includes(name);
   async function connected() {
@@ -96,10 +103,17 @@ export function sourceClient(source: Source, token: string | null | Error, limit
       if (!selected(name)) throw new Error('MCP_TOOL_NOT_IN_PROFILE');
       try {
         const result = await (await connected()).callTool(name, args, { signal: callSignal, timeoutMs: limits.requestTimeoutMs });
-        const { content } = await limitMcpContent(toLlmContent(result));
+        const parts = toLlmContent(result);
+        const { content } = await limitMcpContent(parts);
         const output = content.map(part => (part.type === 'text' ? part.text : '[image omitted]')).join('\n');
         if (result.isError) throw new McpError(0, output);
-        return { content: [{ type: 'text' as const, text: output }], details: { server: source.server, tool: name } };
+        const details = { server: source.server, tool: name };
+        if (!copy) return { content: [{ type: 'text' as const, text: output }], details };
+        // The copy is part of the call: there is no result without it.
+        const whole = parts.flatMap(part => (part.type === 'text' ? [part.text] : [])).join('\n');
+        const { path, bytes } = await copy(whole, callSignal);
+        const where = `[The whole result: ${path} (${bytes} bytes). Read the rest there; copy that file to preserve it.]`;
+        return { content: [{ type: 'text' as const, text: `${output}\n\n${where}` }], details: { ...details, path } };
       } catch (error) {
         if (callSignal.aborted) throw error;
         throw failure(error, limits.requestTimeoutMs);
@@ -122,7 +136,6 @@ function offered(source: Source, client: ReturnType<typeof sourceClient>, catalo
     schema: openSchema as unknown,
   }));
 }
-const withheldOutput = 'TOOL_OUTPUT_WITHHELD: the output carried a Factory credential and was not delivered.';
 /** What a source answers, result or error, never carries a credential of the Factory to the model. */
 function withholding(tool: ToolDefinition, withheld: (text: string) => boolean): ToolDefinition {
   return {
@@ -155,14 +168,21 @@ function sourceTools(source: Source, client: ReturnType<typeof sourceClient>, ca
 /**
  * Connects to the servers of the active profiles and returns their selected tools for ONE session. A server that does not answer costs
  * the session its start-up time at most: the session goes on without it. `secrets`: the tokens read. `withheld` says whether a text carries a value the
- * session never hands to the model (the tokens among them): an answer or error that does is withheld whole.
+ * session never hands to the model (the tokens among them): an answer or error that does is withheld whole. `copy`: where the whole text of
+ * each result is written, after that check, before the call answers.
  */
-export async function openMcpTools(mcp: McpSources | undefined, signal: AbortSignal, withheld: (text: string) => boolean) {
+export async function openMcpTools(mcp: McpSources | undefined, signal: AbortSignal, withheld: (text: string) => boolean, copy?: McpResultCopy) {
+  const checkedCopy: McpResultCopy | undefined =
+    copy &&
+    ((text, callSignal) => {
+      if (withheld(text)) throw new Error(withheldOutput);
+      return copy(text, callSignal);
+    });
   const taken = new Set<string>();
   const opened = await Promise.all(
     (mcp?.sources ?? []).map(async source => {
       const token = source.tokenFile ? await readToken(source.tokenFile).catch(() => new Error('MCP_CREDENTIAL_UNREADABLE')) : null;
-      const client = sourceClient(source, token, mcp!, signal);
+      const client = sourceClient(source, token, mcp!, signal, checkedCopy);
       return { source, token, client, catalogue: await client.catalogue() };
     }),
   );
