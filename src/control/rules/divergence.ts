@@ -75,7 +75,7 @@ export function knownRemote(
 export const humanTips = (publication: PublicationView | null | undefined) => (publication ? preservationTips(knownRemote(publication, false, false)) : []);
 /** Tips the discovery asks GitHub to compare with the current tip (bounded; the activity adds the tips it reports). */
 export const preservationTips = (known: KnownRemote) =>
-  [...new Set((known.required ?? []).map(item => item.tip).filter(tip => !(known.waived ?? []).includes(tip)))].slice(0, 12);
+  [...new Set((known.required ?? []).map(item => item.tip).filter(tip => !known.waived?.includes(tip)))].slice(0, 12);
 /** The tip the discovery compares the current remote tip against (the expectation, when it is a commit). */
 export const comparisonBase = (known: KnownRemote) => sha(known.expected);
 

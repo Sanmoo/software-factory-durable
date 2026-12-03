@@ -168,7 +168,7 @@ export function evaluateDependencies(input: { graph: GraphFacts; own: Record<num
       nextStep: `Native blocked_by relations form a cycle (${path.map(id => nodes.get(id)?.url ?? id).join(' -> ')}); remove one relation on GitHub.`,
     });
   }
-  const direct = new Set(root?.blockedBy ?? []);
+  const direct = new Set(root?.blockedBy);
   const blockers: BlockerView[] = [];
   let pending = false;
   for (const item of graph.nodes) {

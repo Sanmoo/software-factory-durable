@@ -92,11 +92,7 @@ export type CandidateFacts = {
 export type DescriptionTicket = { ticketNumber: number; card?: never } | { card: { key: string; url: string }; ticketNumber?: never };
 type Expect = { workId: string; branch: string; base: string; repositoryId: number; head: string; app: FactoryAppIdentity | null } & DescriptionTicket;
 /** Work ids named by marker lines of a body (a marker of another Work never correlates). */
-const markersOf = (body: string | null) =>
-  (body ?? '').split(/\r?\n/).flatMap(line => {
-    const match = markerLine.exec(line.trim());
-    return match ? [match[1]!] : [];
-  });
+const markersOf = (body: string | null) => (body ?? '').split(/\r?\n/).map(line => markerLine.exec(line.trim())?.[1]);
 
 /**
  * Spec §9.1: "Branch com nome esperado não prova autoria". Own = this Work's marker AND the PINNED Factory App bot user (login and id) as
@@ -177,7 +173,7 @@ export function preservationCheck(
   if (!activity) return { kind: 'incomplete', code: 'ACTIVITY_NOT_REPORTED' };
   if (activity.state !== 'complete') return { kind: 'incomplete', code: `ACTIVITY_UNKNOWN:${activity.code}` };
   if (activity.truncated) return { kind: 'incomplete', code: 'ACTIVITY_TRUNCATED' };
-  const waived = new Set(known.waived ?? []);
+  const waived = new Set(known.waived);
   const required = new Map<string, readonly string[] | null>();
   const add = (tip: string, paths: readonly string[] | null) => {
     if (zero.test(tip) || tip === head || attributable(tip) || waived.has(tip)) return;
@@ -297,13 +293,7 @@ export function unexpectedRefChanges(
   others: readonly OtherPublication[] = [],
 ): string[] {
   const own = `refs/heads/${ownBranch}`;
-  const concurrent = new Map<string, Set<string>>();
-  for (const other of others) {
-    const ref = `refs/heads/${other.branch}`;
-    if (ref === own) continue;
-    concurrent.set(ref, new Set([...(concurrent.get(ref) ?? []), ...other.heads]));
-  }
-  const attributable = (ref: string) => now[ref] !== undefined && concurrent.get(ref)?.has(now[ref]) === true;
+  const attributable = (ref: string) => others.some(other => other.heads.includes(now[ref]!) && `refs/heads/${other.branch}` === ref);
   return [...new Set([...Object.keys(before), ...Object.keys(now)])]
     .filter(ref => ref !== own && before[ref] !== now[ref] && !attributable(ref))
     .sort()
@@ -511,8 +501,7 @@ export function decideDiscovery(input: {
       if (!pull.draft) return blocked(['PULL_REQUEST_NOT_DRAFT'], pull);
       return request({ state: 'present', sha: authorized.remote }, pull);
     }
-    const updatable =
-      !input.attempted && (input.previousHeads ?? []).includes(pull.headSha) && tip.state === 'present' && tip.sha === pull.headSha && pull.draft;
+    const updatable = !input.attempted && input.previousHeads?.includes(pull.headSha) && tip.state === 'present' && tip.sha === pull.headSha && pull.draft;
     // Ticket 21 (spec §10.1): a head the Factory never linked or pushed — a human push, or a push that raced our lease — blocks the next
     // write. Never a recapture of the tip as a new lease: the operator is asked with the concrete divergence.
     if (
@@ -604,7 +593,7 @@ export function decideDiscovery(input: {
   // the branch (Control's read, never the guest's word) shows that the Factory App moved the branch to it.
   const ownWip =
     tip.state === 'present' &&
-    ((input.preservedHeads ?? []).includes(tip.sha) || (input.wipPushes === true && pushedByApp(observation.activity, tip.sha, expect.app)));
+    (input.preservedHeads?.includes(tip.sha) || (input.wipPushes === true && pushedByApp(observation.activity, tip.sha, expect.app)));
   if (where === 'REMOTE_BRANCH_UNKNOWN_CHANGE' && !ownWip) return blocked([where]);
   // The verified commit already on the own branch is a compatible push (only reachable from this Work's workspace); only the PR is missing.
   return request(tip.state === 'absent' ? { state: 'absent' } : { state: 'present', sha: tip.sha }, null);

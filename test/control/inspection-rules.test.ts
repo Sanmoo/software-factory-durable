@@ -1125,6 +1125,11 @@ test('aggregates sum only measured activities and carry a cost only when every m
     tokens: tokens(1),
     cost: estimate(0.1),
   });
+  assert.equal(
+    combineAggregates([{ ...aggregateUsage([complete]), unavailable: 1 }]).measurement,
+    'partial',
+    'an unavailable activity is never complete, whatever a part claims',
+  );
   assert.deepEqual(combineAggregates([aggregateUsage([complete]), aggregateUsage([unavailable])]), {
     measurement: 'partial',
     activities: 2,

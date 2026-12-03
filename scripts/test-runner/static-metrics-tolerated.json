@@ -953,8 +953,8 @@
     {
       "file": "src/control/rules/dependencies.ts",
       "function": "evaluateDependencies",
-      "complexity": 27,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 27."
+      "complexity": 26,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 27; baixada a 26 ao dispensar a lista vazia de reserva do conjunto de bloqueadores diretos."
     },
     {
       "file": "src/control/rules/divergence.ts",
@@ -1055,8 +1055,8 @@
     {
       "file": "src/control/rules/publication.ts",
       "function": "preservationCheck",
-      "complexity": 17,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 17."
+      "complexity": 16,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 17; baixada a 16 ao dispensar a lista vazia de reserva das pontas dispensadas."
     },
     {
       "file": "src/control/rules/publication.ts",
@@ -1158,7 +1158,7 @@
       "file": "src/control/rules/repair.ts",
       "function": "correctionClosure",
       "complexity": 25,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 26."
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 26; baixada a 25 ao remover a guarda de fechamento que só repetia o desfecho da base ausente."
     },
     {
       "file": "src/control/rules/repair.ts",
@@ -1169,14 +1169,14 @@
     {
       "file": "src/control/rules/repair.ts",
       "function": "repairTriggers",
-      "complexity": 35,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 35."
+      "complexity": 34,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 35; baixada a 34 ao passar o subject ausente direto à busca de evidência."
     },
     {
       "file": "src/control/rules/retention.ts",
       "function": "planExplicitCleanup",
       "complexity": 49,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 52."
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 52; baixada a 49 ao remover a recusa CANCELLATION_STOPPING que nenhum cancelamento alcançava."
     },
     {
       "file": "src/control/rules/retention.ts",
