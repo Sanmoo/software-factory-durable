@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { test, type TestContext } from 'node:test';
+import { remainingMs } from '../runner/budget.js';
 import { createIssueTracker } from '../../src/issue-tracker/index.js';
 import { createGitHubAccess, type GhOutcome, type GhPort } from '../../src/platform/github/index.js';
 import { githubWorld, issue, pull, worldScope, type World } from './github-world-fixture.js';
@@ -35,7 +36,7 @@ const throughExecutable =
   (executable: string): GhPort =>
   ({ argv, env, input }) =>
     new Promise<GhOutcome>(resolve => {
-      const child = execFile(executable, argv as string[], { env, encoding: 'utf8' }, (error, stdout) =>
+      const child = execFile(executable, argv as string[], { env, encoding: 'utf8', timeout: remainingMs() }, (error, stdout) =>
         resolve({ stdout, code: error ? Number((error as { code?: unknown }).code) : 0 }),
       );
       child.stdin?.end(input);

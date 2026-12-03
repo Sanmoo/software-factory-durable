@@ -6,8 +6,8 @@ import type { GhPort } from '../../src/platform/github/index.js';
 import { remainingMs } from '../runner/budget.js';
 
 /** Synthetic external boundary only; never used with real credentials or as GitHub proof.
- * `world`: the world's executable (run once per call), or its in-process port (no process). */
-export function installNativeAppFixture(world: string | GhPort, scenario: string) {
+ * `gh`: the world's executable (run once per call), or its in-process port (no process). */
+export function installNativeAppFixture(gh: string | GhPort, scenario: string) {
   const original = https.request;
   const observation = { tokenPosts: 0, trace: [] as string[] };
   const substitute = (options: https.RequestOptions, callback: (response: IncomingMessage) => void) => {
@@ -39,12 +39,23 @@ export function installNativeAppFixture(world: string | GhPort, scenario: string
           request.emit('error', new Error('synthetic-secret'));
           return;
         }
-        const argv = ['api', '--hostname', 'github.com', '--method', options.method!, '--include', '-H', 'X-GitHub-Api-Version: 2026-03-10', '--', options.path!];
+        const argv = [
+          'api',
+          '--hostname',
+          'github.com',
+          '--method',
+          options.method!,
+          '--include',
+          '-H',
+          'X-GitHub-Api-Version: 2026-03-10',
+          '--',
+          options.path!,
+        ];
         const env = { GH_TOKEN: headers.Authorization!.slice(7), NATIVE_FIXTURE: '1' };
         const output =
-          typeof world === 'string'
-            ? spawnSync(world, argv, { env, input, encoding: 'utf8', timeout: remainingMs() })
-            : await world({ argv, env, cwd: '/', ...(input === undefined ? {} : { input }) }).catch(() => ({ stdout: '' }));
+          typeof gh === 'string'
+            ? spawnSync(gh, argv, { env, input, encoding: 'utf8', timeout: remainingMs() })
+            : await gh({ argv, env, cwd: '/', ...(input === undefined ? {} : { input }) }).catch(() => ({ stdout: '' }));
         if (!output.stdout) {
           request.emit('error', new Error('INVALID_NATIVE_FIXTURE'));
           return;

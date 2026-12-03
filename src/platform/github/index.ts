@@ -247,7 +247,8 @@ const unknownIssuanceStep =
 export type GhInvocation = { argv: readonly string[]; env: Readonly<Record<string, string>>; cwd: string; input?: string };
 /** What the `gh` process gives back: its standard output and exit code. */
 export type GhOutcome = { stdout: string; code: number };
-/** Answers a `gh` invocation in place of the process. A rejection is a transport failure, like a process that could not run. */
+/** Answers a `gh` invocation in place of the process (tests: no process per request). A rejection is a transport failure, like a process
+ * that could not run; the 15 s and 2 MiB limits of the process are the port's own to keep. */
 export type GhPort = (invocation: GhInvocation) => Promise<GhOutcome>;
 
 /** Controller composition only. No discovery, I/O or credential access occurs on import/construction.
