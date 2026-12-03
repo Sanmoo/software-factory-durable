@@ -81,6 +81,31 @@ test('a world whose composition does not come up fails the scenario at its line'
   );
 });
 
+test('a call to an agent that the factory interrupted does not fail the scenario at its end, and a call nobody answered still does', async t => {
+  // The world and the end of the scenario are the E2E steps' own; the factory's call reaches the narrated agents the way a launch does.
+  const support = `import { When } from '${cucumber}';
+import '${new URL('../e2e/steps.js', import.meta.url).href}';
+const calls = new WeakMap();
+Given('uma chamada da fábrica ao Builder', async function () {
+  const stop = new AbortController();
+  calls.set(this, stop);
+  const context = { workId: 'w', executionId: 'e', invocationId: 'i', role: 'builder', phaseId: 'builder-initial' };
+  await (await this.factory()).agents.launcher({ context, prompt: '' }, 'endpoint', stop.signal);
+});
+When('a fábrica interrompe a chamada', function () {
+  calls.get(this).abort();
+});
+`;
+  const interrupted = scenario('    Dado uma chamada da fábrica ao Builder\n    Quando a fábrica interrompe a chamada\n');
+  const unanswered = scenario('    Dado uma chamada da fábrica ao Builder\n');
+  const result = await run(t, { feature: feature(interrupted + unanswered), support });
+  assert.equal(result.ok, false);
+  assert.deepEqual(
+    result.findings!.map(item => [item.rule, item.location.replace(/^.*\//, '')]),
+    [['e2e:failed', 'executor.feature:8 hook — AssertionError [ERR_ASSERTION]: o cenário terminou com chamadas sem resposta: o Builder']],
+  );
+});
+
 test('step definitions that do not load fail the run', async t => {
   const result = await run(t, { feature: feature(scenario('    Dado um estado\n')), support: 'throw new Error("the steps do not load");\n' });
   assert.equal(result.ok, false);

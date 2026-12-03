@@ -1,0 +1,29 @@
+# language: pt
+Funcionalidade: Perda do Sandbox e sessão substituta
+  Se o Sandbox morre no meio do trabalho, a fábrica registra a Perda e continua o Trabalho numa
+  sessão substituta, gastando uma Recuperação. Se o operador reinicia a fábrica, o Trabalho continua
+  sem gastar Recuperação.
+
+  Cenário: O Sandbox morre com o Builder trabalhando e uma sessão substituta continua o Trabalho
+    Dado um Ticket no GitHub
+    Quando o desenvolvedor marca o Ticket como pronto para agente
+    E o Builder começa o comando "mvn deploy"
+    E o Sandbox do Builder morre
+    Então a CLI mostra a perda do Sandbox do Trabalho
+    Quando o Builder retoma numa sessão substituta, que sabe que "mvn deploy" ficou incerto, e entrega uma proposta
+    Então a CLI mostra uma recuperação gasta
+    Quando os Revisores não apontam achados
+    E o Builder publica a proposta num PR rascunho
+    Então a fábrica tira o PR de rascunho
+    E a CLI mostra o Trabalho como Pronto para revisão humana
+
+  Cenário: O operador reinicia a fábrica com o Builder trabalhando e o Trabalho continua sem gastar recuperação
+    Dado um Ticket no GitHub
+    Quando o desenvolvedor marca o Ticket como pronto para agente
+    Então a CLI mostra um Trabalho em execução para o Ticket
+    Quando o operador reinicia a fábrica
+    E o Builder retoma o Trabalho e entrega uma proposta
+    Então a CLI mostra o Trabalho sem recuperação gasta
+    Quando os Revisores não apontam achados
+    E o Builder publica a proposta num PR rascunho
+    Então a CLI mostra o Trabalho como Pronto para revisão humana

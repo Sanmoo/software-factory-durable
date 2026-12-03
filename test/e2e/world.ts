@@ -1,7 +1,7 @@
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import type { ListView, QuestionView, ShowView } from '../../src/control/index.js';
+import type { Control, ListView, QuestionView, ShowView } from '../../src/control/index.js';
 import { serveDashboard } from '../../src/dashboard/index.js';
 import { createJiraHttpTransport } from '../../src/issue-tracker/index.js';
 import { checkRun, type World, type WorldPull } from '../entrypoints/github-world-fixture.js';
@@ -63,6 +63,8 @@ const timeless = (key: string, value: unknown) =>
 
 export class FactoryWorld {
   private readonly cleanups: (() => Promise<void> | void)[] = [];
+  /** What serves the CLI over the controller socket: a restart closes it before serving the new controller. */
+  private readonly socket: (() => Promise<void> | void)[] = [];
   private readonly requiredChecks: string[] = [];
   private tracker: 'github' | 'jira' = 'github';
   private lastCommentId = 72000;
@@ -124,25 +126,83 @@ export class FactoryWorld {
           this.follow(state);
         }),
     });
-    const run = await runComposedControl(this, lambda, {
-      launcher: agents.launcher,
-      describe: value => value,
-      operators: [{ login: developer.login, id: developer.id }],
-      ...(inJira
-        ? {
-            sources: {
-              ticketSources: [jiraSource],
-              jira: site => createJiraHttpTransport({ ...site, credential: async () => 'synthetic-jira-token' }, { send: jira.send }),
-            },
-          }
-        : {}),
-    });
+    /** A controller over the production composition: on a new storage, or on the storage of a stopped one. */
+    const compose = (storage?: string) =>
+      runComposedControl(this, lambda, {
+        launcher: agents.launcher,
+        describe: value => value,
+        operators: [{ login: developer.login, id: developer.id }],
+        ...(inJira
+          ? {
+              sources: {
+                ticketSources: [jiraSource],
+                jira: site => createJiraHttpTransport({ ...site, credential: async () => 'synthetic-jira-token' }, { send: jira.send }),
+              },
+            }
+          : {}),
+        ...(storage ? { storage } : {}),
+      });
+    const run = await compose();
     this.after(() => {
       // A call still held when the scenario ends is let go, so the Control stops.
       agents.abandonAll();
     });
-    const cli = await inProcessOperator(this, { root: lambda.world.root, control: () => run.control });
-    return { ...lambda, ...run, agents, cli, jira, jiraCard };
+    this.after(() => this.closeSocket());
+    const cli = await this.serve(lambda.world.root, run);
+    return { ...lambda, ...run, agents, cli, jira, jiraCard, compose };
+  }
+
+  private serve(root: string, run: { control: Control }) {
+    return inProcessOperator({ after: fn => void this.socket.push(fn) }, { root, control: () => run.control });
+  }
+  private async closeSocket() {
+    for (const close of this.socket.splice(0)) await close();
+  }
+
+  /**
+   * The operator restarts the factory once it sleeps (what it does on its own is done; its agents' calls wait for steps): the controller
+   * stops the clean way, and another one opens over the same storage and composition. The AWS account, the guests and the GitHub world are
+   * the same, and the CLI talks to the new controller over the same socket.
+   */
+  async operatorRestarts() {
+    await this.settle();
+    const started = await this.factory();
+    started.stop.abort();
+    const end = await started.running;
+    if (end.kind !== 'clean') throw new Error(`o controlador não parou do jeito limpo: ${end.kind}`);
+    await this.closeSocket();
+    const run = await started.compose(started.storage);
+    Object.assign(started, run, { cli: await this.serve(started.world.root, run) });
+  }
+
+  /** The Builder's Sandbox dies: its MicroVM ends in the AWS account, and the factory learns it by its usual observation. The id of the Execution it ran. */
+  async sandboxDies(): Promise<string> {
+    const { fake, watch } = await this.factory();
+    const executionId = (await this.works())[0]?.execution?.executionId;
+    const microvm = fake.account.microvms.find(item => item.state !== 'TERMINATED');
+    if (!executionId || !microvm) throw new Error('nenhum Builder trabalhando num Sandbox vivo');
+    fake.kill(microvm.microvmId);
+    await watch.expire();
+    return executionId;
+  }
+
+  /**
+   * The persisted wait before a Recovery passes with no step of time: the calendar jumps once past it while the Work waits, never at each
+   * polling cycle (after some fifty jumps of a minute the renewal of the credentials behaves otherwise).
+   */
+  async recoveryWaitPasses() {
+    const { session, agents } = await this.factory();
+    await this.until(
+      () => 'a fábrica não chegou à espera de uma Recuperação',
+      async () => {
+        // The wait already passed on the real calendar: the factory called the Builder.
+        if (agents.waiting().length) return true;
+        const wait = (await this.works())[0]?.pendingRecovery?.waitSeconds;
+        if (wait === undefined) return undefined;
+        session.calendar += wait * 1000;
+        return true;
+      },
+    );
   }
 
   /**

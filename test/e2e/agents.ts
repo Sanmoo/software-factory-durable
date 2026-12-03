@@ -8,7 +8,8 @@ import type { FakeGuest, lambdaGuestFake } from '../sandbox/lambda-guest-fake.js
 
 // The agents of a scenario are narrated: every call the factory makes to an agent is held until a step says what the agent does.
 // Asking includes the factory's next call, the publication of the workspace before the environment ends for the wait. The only act no
-// step narrates is the Builder ending its turn after reviews without findings (the Host's closing capture).
+// step narrates is the Builder ending its turn after reviews without findings (the Host's closing capture). A call the factory interrupts
+// (its Sandbox died, the controller stopped) is let go: it ends as an interrupted worker's does, and no step acts on it any more.
 
 /** The commit of the proposal the narrated Builder delivers, and the page it holds. */
 export const proposalHead = 'd'.repeat(40);
@@ -133,7 +134,13 @@ export function narratedAgents(input: {
       held.push(entry);
       return entry;
     };
-    hold();
+    const own = hold();
+    const interrupted = () => {
+      if (held.includes(own)) held.splice(held.indexOf(own), 1);
+      finish({ status: 'failure', code: 'WORKER_INTERRUPTED' });
+    };
+    if (signal.aborted) interrupted();
+    else signal.addEventListener('abort', interrupted, { once: true });
     return {
       started: Promise.resolve({ receipt, invocation: { executionId: context.executionId, invocationId: context.invocationId } }),
       completed,
@@ -241,6 +248,38 @@ export function narratedAgents(input: {
     async builderReceives(until: Until, answer: string) {
       const call = await take(until, 'o Builder');
       if (!JSON.stringify(call.request).includes(answer)) throw new Error(`a chamada da fábrica ao Builder (${call.phaseId}) não traz a resposta "${answer}"`);
+    },
+
+    /** The Builder starts `command` in its Sandbox, and the step returns with it running: it ends only when the Sandbox does, so its result never arrives. */
+    async builderStarts(until: Until, command: string) {
+      const call = await take(until, 'o Builder');
+      await call.act(async tools => {
+        await new Promise<void>(running => {
+          input.guests.world.commands[command] = async (_guest, run) => {
+            running();
+            await run.disconnected;
+            return 0;
+          };
+          tools.call({ name: 'bash', command }).catch(error => failures.push(error));
+        });
+        return 'waits';
+      });
+    },
+
+    /** The Builder's call is a substitute session's, whose package lists `command` as an effect of uncertain result; the step fails when it is not. */
+    async builderSubstitutes(until: Until, command: string) {
+      const call = await take(until, 'o Builder');
+      const prompt = call.request.prompt;
+      if (!prompt.includes('Factory substitute-session package'))
+        throw new Error(`a chamada da fábrica ao Builder (${call.phaseId}) não é de uma sessão substituta`);
+      if (!prompt.split('\n').some(line => line.startsWith('- ') && line.includes(' (call ') && line.endsWith(`): ${command}`)))
+        throw new Error(`a sessão substituta não sabe que "${command}" ficou incerto`);
+    },
+
+    /** The Builder's call continues the Work; the step fails when it is the Work's initial call, as if nothing had been done. */
+    async builderResumes(until: Until) {
+      const call = await take(until, 'o Builder');
+      if (call.phaseId === 'builder-initial') throw new Error('a fábrica chamou o Builder para começar o Trabalho de novo, não para retomá-lo');
     },
 
     /** Both reviewers answer the round without findings; the step fails when either was not called. */

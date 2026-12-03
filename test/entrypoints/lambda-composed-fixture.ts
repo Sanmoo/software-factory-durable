@@ -109,6 +109,8 @@ export async function runComposedControl(
     sources?: { ticketSources: TicketSourceConfiguration[]; jira?: (site: JiraSiteAccess) => JiraTransport };
     /** The configured operators, `operator-one` by login by default. */
     operators?: (typeof effective)['operators'] | { login: string; id: number }[];
+    /** The directory of the Control storage of a stopped run, which this run reopens (a restart); a new one by default. */
+    storage?: string;
   },
 ) {
   const configured = {
@@ -133,8 +135,8 @@ export async function runComposedControl(
   });
   if (composed.status !== 'composed') throw new Error(`not composed: ${JSON.stringify(composed)}`);
   const ports: ExecutionPorts = composed.ports;
-  const dir = await mkdtemp(join(tmpdir(), 'factory-lambda-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = input.storage ?? (await mkdtemp(join(tmpdir(), 'factory-lambda-')));
+  if (!input.storage) t.after(() => rm(dir, { recursive: true, force: true }));
   const time = manualClock();
   const session = { jumpCalendar: false, calendar: 0 };
   const control = await openControl({
@@ -169,7 +171,7 @@ export async function runComposedControl(
       },
       10,
     );
-  return { ports, control, running, stop, time, session, work, settle };
+  return { ports, control, running, stop, time, session, work, settle, storage: dir };
 }
 
 /** All the Executions of a Work, the previous ones first. */
