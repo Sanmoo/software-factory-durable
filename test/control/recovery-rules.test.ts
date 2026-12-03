@@ -426,20 +426,30 @@ test('each recovery impediment says what is kept and what the operator inspects,
   assert.deepEqual(recoveryImpediment('RECOVERY_START_UNCERTAIN', 'START_RECEIPT_INCOMPLETE', since), {
     code: 'RECOVERY_START_UNCERTAIN',
     scope: 'work',
-    owner: 'none',
+    owner: 'developer',
     since,
     nextStep:
       'It cannot be established whether the interrupted Execution started (START_RECEIPT_INCOMPLETE); its budget reservation is kept (never consumed ' +
       'or released by guess). Inspect the Records evidence of the Execution and decide explicitly.',
   });
-  assert.deepEqual(recoveryImpediment('RECOVERY_BLOCKED', 'WORKER_AUTHORIZATION_FAILED', since), {
+  assert.deepEqual(recoveryImpediment('RECOVERY_BLOCKED', 'WORKER_EXECUTION_UNCERTAIN', since), {
     code: 'RECOVERY_BLOCKED',
     scope: 'work',
     owner: 'developer',
     since,
     nextStep:
-      'The interrupted Execution ended with WORKER_AUTHORIZATION_FAILED, which is not a transient operational failure: nothing is retried ' +
+      'The interrupted Execution ended with WORKER_EXECUTION_UNCERTAIN, which is not a transient operational failure: nothing is retried ' +
       'automatically. Inspect the Execution evidence and decide explicitly.',
+  });
+  assert.deepEqual(recoveryImpediment('RECOVERY_BLOCKED', 'WORKER_AUTHORIZATION_FAILED', since), {
+    code: 'RECOVERY_BLOCKED',
+    scope: 'work',
+    owner: 'operator',
+    since,
+    nextStep:
+      'The interrupted Execution ended with WORKER_AUTHORIZATION_FAILED, a configuration or credential failure of the installation that repeating ' +
+      'cannot fix: nothing is retried automatically. Fix it in the installation, then `factory cancel <work>` and `factory new <owner/repo#number>` ' +
+      'for a new cycle.',
   });
 });
 
@@ -449,7 +459,7 @@ test('a lost request and a returned failure block with their exact explicit exit
   assert.deepEqual(blockedRequestImpediment('w-1', 'request:b-1:CODE', 'QUESTION_RECORD_INCOMPLETE', since), {
     code: 'RECOVERY_BLOCKED',
     scope: 'work',
-    owner: 'none',
+    owner: 'developer',
     since,
     nextStep:
       'The interrupted Builder preserved a request in Records that could not be read intact (QUESTION_RECORD_INCOMPLETE); nothing is retried ' +
@@ -466,7 +476,10 @@ test('a lost request and a returned failure block with their exact explicit exit
     since,
     nextStep: `The Execution ended with CODE, which is not a transient operational failure${tail}`,
   });
-  assert.deepEqual([failure('deterministic').owner, failure('repeated').owner], ['operator', 'developer']);
+  assert.deepEqual(
+    [blockedFailureImpediment('w-1', 'request:b-1:CODE', 'GITHUB_CREDENTIALS_MISSING', since, 'deterministic').owner, failure('repeated').owner],
+    ['operator', 'developer'],
+  );
   assert.equal(
     failure('deterministic').nextStep,
     `The Execution ended with CODE, which is a configuration or credential failure that repeating cannot fix${tail}`,
@@ -613,7 +626,7 @@ test('the reviewer retry limit blocks with its exact two decisions', () => {
   assert.deepEqual(reviewerRetryLimitImpediment('w-1', '2026-11-19T10:00:00.000Z'), {
     code: 'RECOVERY_BLOCKED',
     scope: 'work',
-    owner: 'none',
+    owner: 'developer',
     since: '2026-11-19T10:00:00.000Z',
     nextStep:
       'A reviewer failed again after its 2 automatic retries in the review round (REVIEWER_RETRY_LIMIT); its own boot was stopped and nothing is ' +

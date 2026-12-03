@@ -25,6 +25,12 @@ export const impedimentOwners = {
   PROMPT_TOO_LARGE: 'developer',
   RECOVERY_CONTEXT_INSUFFICIENT: 'developer',
   REPAIR_EVENT_ALREADY_TREATED: 'developer',
+  QUESTION_RECORDED_EXECUTION_UNCERTAIN: 'developer',
+  QUESTION_ID_CONFLICT: 'developer',
+  QUESTION_NOT_RECORDED: 'developer',
+  QUESTION_CONTENT_LOST: 'developer',
+  TIMEOUT_OVERRUN_NOT_EXCLUDED: 'developer',
+  RECOVERY_START_UNCERTAIN: 'developer',
   SANDBOX_CAPABILITY_MISSING: 'operator',
   GLOBAL_PAUSE: 'operator',
   RECOVERY_CESSATION_UNCONFIRMED: 'operator',
@@ -36,12 +42,6 @@ export const impedimentOwners = {
   AUTHORIZATION_RESUME_PENDING: 'none',
   AUTHORIZATION_NOT_CONFIRMED: 'none',
   WORK_CANCELLED: 'none',
-  RECOVERY_START_UNCERTAIN: 'none',
-  TIMEOUT_OVERRUN_NOT_EXCLUDED: 'none',
-  QUESTION_CONTENT_LOST: 'none',
-  QUESTION_NOT_RECORDED: 'none',
-  QUESTION_ID_CONFLICT: 'none',
-  QUESTION_RECORDED_EXECUTION_UNCERTAIN: 'none',
 } as const satisfies Record<string, ImpedimentOwner>;
 export type ImpedimentCode = keyof typeof impedimentOwners;
 
@@ -61,7 +61,7 @@ export const ownedImpediment = (item: Omit<Impediment, 'owner'> & { owner?: Impe
 });
 
 // Phase prefixes of the dispatch holds (`${phase}_${code}`) that may wrap a returned failure.
-export const failurePhases = ['ACTIVATE_', 'STARTED_', 'REVIEW_', 'COMPLETED_', 'STOP_'];
+export const failurePhases: readonly string[] = ['ACTIVATE_', 'STARTED_', 'REVIEW_', 'COMPLETED_', 'STOP_'];
 
 /**
  * Returned failures that repeating cannot fix, derived conservatively from the code catalog (matched also after the dispatch phase prefix),
@@ -70,7 +70,7 @@ export const failurePhases = ['ACTIVATE_', 'STARTED_', 'REVIEW_', 'COMPLETED_', 
  * repository's environment declaration and a context that does not fit the prompt, to the developer. A code that is not here gets ONE
  * automatic operational recovery; a new deterministic code must be added here or it costs one recovery unit before `repeated` blocks it.
  */
-export const failuresRepeatingCannotFix: readonly { pattern: RegExp; owner: 'developer' | 'operator' }[] = [
+export const failuresRepeatingCannotFix: readonly { pattern: RegExp; owner: Exclude<ImpedimentOwner, 'none'> }[] = [
   { pattern: /^ENVIRONMENT_DECLARATION_|^ENVIRONMENT_NOT_DECLARED$/, owner: 'developer' },
   { pattern: /^(PROMPT_TOO_LARGE|RECOVERY_CONTEXT_INSUFFICIENT)$/, owner: 'developer' },
   { pattern: blockedStartCodePattern, owner: 'operator' },
@@ -92,17 +92,14 @@ export const failuresRepeatingCannotFix: readonly { pattern: RegExp; owner: 'dev
 ];
 
 /** Who fixes a returned failure the catalog lists, or null when repeating may fix it. */
-export function catalogedFailure(code: string): 'developer' | 'operator' | null {
+export function catalogedFailure(code: string): Exclude<ImpedimentOwner, 'none'> | null {
   const prefix = failurePhases.find(item => code.startsWith(item));
   const bare = prefix ? code.slice(prefix.length) : code;
   return failuresRepeatingCannotFix.find(entry => entry.pattern.test(code) || entry.pattern.test(bare))?.owner ?? null;
 }
 
 /**
- * The owner of a `RECOVERY_BLOCKED` by its cause: one whose exit is another attempt has none; a failure repeating cannot fix belongs to
- * whoever the catalog names (an unlisted one, to the operator); any other failure waits for the developer's decision about the Work.
+ * The owner of a `RECOVERY_BLOCKED` by the failure behind it: one the catalog lists belongs to whoever it names; any other block (no failure,
+ * or one repeating may fix) waits for the developer's decision about the Work.
  */
-export function blockedRecoveryOwner(cause: { kind: 'retry' } | { kind: 'failure'; code: string; deterministic: boolean }): ImpedimentOwner {
-  if (cause.kind === 'retry') return 'none';
-  return cause.deterministic ? (catalogedFailure(cause.code) ?? 'operator') : 'developer';
-}
+export const blockedRecoveryOwner = (failure: string | null): ImpedimentOwner => (failure && catalogedFailure(failure)) || 'developer';

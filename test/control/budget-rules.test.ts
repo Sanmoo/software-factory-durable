@@ -234,7 +234,7 @@ test('the timeout impediments name the timeout, the evidence and the next step',
   assert.deepEqual(overrunNotExcludedImpediment(60, at), {
     code: 'TIMEOUT_OVERRUN_NOT_EXCLUDED',
     scope: 'work',
-    owner: 'none',
+    owner: 'developer',
     since: at,
     nextStep:
       'The end of the previous Execution was lost (controller restart); with a configured timeout of 60 s an overrun cannot be ' +

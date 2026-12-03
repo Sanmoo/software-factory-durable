@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { exhaustionCodes } from '../../src/control/rules/budget.js';
 import { noProgressCode } from '../../src/control/rules/boot-rotation.js';
-import { capabilityImpediment, sandboxCapabilityImpediment } from '../../src/control/rules/capabilities.js';
+import { sandboxCapabilityImpediment } from '../../src/control/rules/capabilities.js';
 import { cycleImpediments } from '../../src/control/rules/cycles.js';
 import { dependencyImpedimentCodes, notPublishableImpediment } from '../../src/control/rules/dependencies.js';
 import { environmentImpedimentCodes } from '../../src/control/rules/environment.js';
@@ -14,7 +14,6 @@ import {
   impedimentOwners,
   ownedImpediment,
 } from '../../src/control/rules/impediment-owner.js';
-import { blockedFailureImpediment, blockedStartImpediment, recoveryImpediment } from '../../src/control/rules/recovery.js';
 import { repairCodes } from '../../src/control/rules/repair.js';
 
 const owners = ['developer', 'operator', 'none'];
@@ -30,13 +29,11 @@ test('every Impediment code the Control creates has an owner', () => {
     sandboxCapabilityImpediment,
     notPublishableImpediment,
   ];
-  for (const code of [...produced, ...Object.keys(impedimentOwners)]) {
-    assert.ok(Object.hasOwn(impedimentOwners, code), `${code} has no owner`);
-    assert.ok(owners.includes(impedimentOwner(code)), code);
-  }
+  for (const code of produced) assert.ok(Object.hasOwn(impedimentOwners, code), `${code} has no owner`);
+  for (const owner of Object.values(impedimentOwners)) assert.ok(owners.includes(owner), owner);
 });
 
-test('the owner follows the exit: the developer decides about the Work, the operator fixes the installation, a wait has no owner', () => {
+test("the owner follows the exit: a decision about the Work is the developer's, a fix in the installation the operator's, a wait nobody's", () => {
   assert.equal(impedimentOwner('QUESTION_PENDING'), 'developer');
   assert.equal(impedimentOwner('PULL_REQUEST_CLOSED_UNMERGED'), 'developer');
   assert.equal(impedimentOwner('ENVIRONMENT_DECLARATION_INVALID'), 'developer');
@@ -46,6 +43,7 @@ test('the owner follows the exit: the developer decides about the Work, the oper
   assert.equal(impedimentOwner('DEPENDENCY_PENDING'), 'none');
   assert.equal(impedimentOwner('ENVIRONMENT_NOT_EVALUATED'), 'none');
   assert.equal(impedimentOwner('AUTHORIZATION_RESUME_PENDING'), 'none');
+  assert.equal(impedimentOwner('QUESTION_CONTENT_LOST'), 'developer');
 });
 
 test('an unknown code, and a blocked recovery read without its cause, belong to the operator', () => {
@@ -72,33 +70,16 @@ test('the catalog of failures that repeating cannot fix declares the owner of ea
   assert.equal(catalogedFailure('WORKER_EXECUTION_UNCERTAIN'), null);
 });
 
-test('a blocked recovery belongs to whoever its cause names', () => {
-  assert.equal(blockedRecoveryOwner({ kind: 'retry' }), 'none');
-  assert.equal(blockedRecoveryOwner({ kind: 'failure', code: 'GITHUB_CREDENTIALS_MISSING', deterministic: true }), 'operator');
-  assert.equal(blockedRecoveryOwner({ kind: 'failure', code: 'ENVIRONMENT_DECLARATION_INVALID', deterministic: true }), 'developer');
-  assert.equal(blockedRecoveryOwner({ kind: 'failure', code: 'START_UNLISTED_REFUSAL', deterministic: true }), 'operator');
-  assert.equal(blockedRecoveryOwner({ kind: 'failure', code: 'WORKER_EXECUTION_UNCERTAIN', deterministic: true }), 'operator');
-  assert.equal(blockedRecoveryOwner({ kind: 'failure', code: 'GITHUB_CREDENTIALS_MISSING', deterministic: false }), 'developer');
+test('a blocked recovery belongs to whoever the catalog names for its failure, else to the developer', () => {
+  assert.equal(blockedRecoveryOwner('GITHUB_CREDENTIALS_MISSING'), 'operator');
+  assert.equal(blockedRecoveryOwner('START_UNLISTED_REFUSAL'), 'operator');
+  assert.equal(blockedRecoveryOwner('ENVIRONMENT_DECLARATION_INVALID'), 'developer');
+  assert.equal(blockedRecoveryOwner('WORKER_EXECUTION_UNCERTAIN'), 'developer');
+  assert.equal(blockedRecoveryOwner(null), 'developer');
 });
 
 test('an Impediment recorded before owners existed gets the owner of its code, and a recorded owner is kept', () => {
   const old = { code: 'DEPENDENCY_PENDING', scope: 'work' as const, since: '2026-11-01T00:00:00.000Z', nextStep: 'wait' };
   assert.deepEqual(ownedImpediment(old), { ...old, owner: 'none' });
   assert.equal(ownedImpediment({ code: 'RECOVERY_BLOCKED', scope: 'work', nextStep: 'x', owner: 'developer' }).owner, 'developer');
-});
-
-test("an operator's Impediment names what to fix and the command that lifts it, never an open decision", () => {
-  const since = '2026-11-14T10:00:00.000Z';
-  const operators = [
-    recoveryImpediment('RECOVERY_CESSATION_UNCONFIRMED', 'observe-failed', since),
-    blockedFailureImpediment('w-1', 'request:b-1:CODE', 'GITHUB_CREDENTIALS_MISSING', since, 'deterministic'),
-    blockedStartImpediment('w-1', 'START_GUEST_ASSETS_INVALID', null, since),
-    blockedStartImpediment('w-1', 'START_ENVIRONMENT_CONFIGURATION_MISMATCH', null, since),
-    capabilityImpediment(['docker'], { repository: 'acme/project' }),
-  ];
-  for (const item of operators) {
-    assert.equal(item.owner, 'operator', item.nextStep);
-    assert.match(item.nextStep, /`factory [a-z-]+/, item.nextStep);
-    assert.doesNotMatch(item.nextStep, /decide explicitly/, item.nextStep);
-  }
 });

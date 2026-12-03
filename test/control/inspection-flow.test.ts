@@ -219,7 +219,7 @@ test('AC2/AC4/AC5 logs list real protected captures by Execution/role with their
   await noRecords.run(stopped.signal);
 });
 
-test('AC1 show carries the correlated chain: identities, executions, phase/next step, owner of each impediment, publication, models and observation freshness', async t => {
+test('show carries the correlated chain: identities, executions, phase/next step, owner of each impediment, publication, models and observation freshness', async t => {
   const { work_id, path, root } = await seeded(t);
   const control = await openControl({ storagePath: path, runtimeInventory: 'unknown', execution: ports(root) });
   const shown = (await control.inspect({ kind: 'show', work_id })) as Extract<ShowView, { kind: 'work' }>;
