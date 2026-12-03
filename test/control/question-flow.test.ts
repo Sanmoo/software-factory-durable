@@ -414,7 +414,7 @@ test('AC5/AC7: same identity with different content is a conflict; lost content 
   assert.deepEqual(lost.questions, []);
   assert.ok(lost.work.impediments.some(item => item.code === 'QUESTION_CONTENT_LOST'));
   assert.deepEqual([lost.work.execution!.end!.outcome, lost.work.execution!.end!.code], ['question', 'QUESTION_CONTENT_LOST']);
-  assert.equal((remote.comments?.[4] ?? []).length, 0, 'nothing invented or published');
+  assert.equal((remote.comments?.[4] ?? []).filter(item => item.body.includes('software-factory:question:')).length, 0, 'no Question invented or published');
   assert.equal(lost.work.dispatch.state, 'held');
   assert.equal(h.activations().length, 2);
 });

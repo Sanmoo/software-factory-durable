@@ -271,7 +271,7 @@ test('AC1 phase/wait is derived in priority order and always names the next step
     nextStep: 'decide',
   });
   assert.equal(phaseOf(work({ queue: { category: 'repair', sequence: 1, pending: true } }), []).code, 'queued-repair');
-  const notPublishable = [{ code: 'PUBLICATION_NOT_PUBLISHABLE', scope: 'work' as const, nextStep: 'resume' }];
+  const notPublishable = [{ code: 'PUBLICATION_NOT_PUBLISHABLE' as const, scope: 'work' as const, nextStep: 'resume' }];
   assert.equal(phaseOf(work({ queue: { category: 'normal', sequence: 1, pending: true }, impediments: notPublishable }), []).code, 'queued');
   assert.equal(phaseOf(work({ impediments: notPublishable }), []).code, 'blocked');
   assert.equal(
@@ -910,7 +910,7 @@ test('the phase follows priority: delivered, a cancellation stopping on a held E
   const cleanup = (state: string) => ({ state, nextStep: `next-${state}` }) as never;
   const running = (state: string, held: boolean, roundState = 'delivered') =>
     basisExecution('e', { state, slot: { held }, review: { rounds: [{ state: 'delivered' }, { state: roundState }] } });
-  const blocking = { impediments: [{ code: 'X', scope: 'work', nextStep: 'fix' }] } as Partial<Work>;
+  const blocking = { impediments: [{ code: 'RECOVERY_BLOCKED', scope: 'work', nextStep: 'fix' }] } as Partial<Work>;
   const open = [{ questionId: 'q-9', state: 'open' }] as never[];
   const cancelling = {
     execution: basisExecution('e-7', {
@@ -960,7 +960,11 @@ test('the phase follows priority: delivered, a cancellation stopping on a held E
       [{ questionId: 'q-1', state: 'answered' }, ...open] as never[],
       { code: 'awaiting-answer', waitingFor: 'question:q-9', nextStep: 'Answer with `factory answer q-9 <text>` or on the Ticket.' },
     ],
-    [{ ...blocking, queue: { category: 'normal', sequence: 1, pending: true } }, [], { code: 'blocked', waitingFor: 'impediment:X', nextStep: 'fix' }],
+    [
+      { ...blocking, queue: { category: 'normal', sequence: 1, pending: true } },
+      [],
+      { code: 'blocked', waitingFor: 'impediment:RECOVERY_BLOCKED', nextStep: 'fix' },
+    ],
     [
       { queue: { category: 'normal', sequence: 1, pending: true }, ...watching('ready') },
       [],

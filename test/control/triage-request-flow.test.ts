@@ -171,7 +171,15 @@ test('only an open Ticket without Work gets a request, queued in arrival order; 
   await h.poll();
   assert.deepEqual(await heldForWork(), ['TRIAGE_WORK_EXISTS'], 'a cancelled Work still keeps the Ticket out of Triage');
   assert.equal((await h.requests()).length, 2);
-  assert.deepEqual(githubWrites(h), []);
+  // Triage writes nothing; the one comment is the Notice that the Work stopped when its label was removed.
+  assert.deepEqual(
+    h.github.calls.filter(call => call.method === 'postComment').map(call => (call.args as { comment: { kind: string } }).comment.kind),
+    ['notice'],
+  );
+  assert.deepEqual(
+    githubWrites(h).filter(method => method !== 'postComment'),
+    [],
+  );
 });
 
 test('Jira: a Card in a done status category is not triaged; an open one is queued without needing a route', async t => {

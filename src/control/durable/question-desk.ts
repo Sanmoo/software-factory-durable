@@ -1,8 +1,10 @@
 import type { IssueTracker } from '../../issue-tracker/index.js';
+import { noticesDue } from '../rules/notices.js';
 import { questionCommentBody, questionNeedsDiscovery, questionPublishAllowed, type OperatorRef } from '../rules/questions.js';
 import type { WorkRecord } from './admission.js';
 import { readQuestions, recordInputsCursor, recordPublication } from './questions.js';
 import { ingestComment, recordReplyPublication } from './feedback.js';
+import { recordNoticePublication, recordNotices } from './notices.js';
 import type { Session } from './store.js';
 
 const maxKnownFailures = 5;
@@ -12,6 +14,16 @@ type ReplySearch = Awaited<ReturnType<NonNullable<IssueTracker['findReply']>>> |
 type PostResult = Awaited<ReturnType<IssueTracker['postComment']>> | undefined;
 type PublicationUpdate = Parameters<typeof recordPublication>[2];
 type ReplyUpdate = Parameters<typeof recordReplyPublication>[3];
+/** A reply or a Notice to publish: its publication state and the operations on it. */
+type OwnComment = {
+  publication: { effectId: string; state: string; failures: number };
+  record(update: ReplyUpdate): Promise<string>;
+  find?(): Promise<ReplySearch>;
+  post(): Promise<PostResult>;
+};
+/** Only a comment never sent, or whose every earlier POST was a known failure (within a bound), is posted. */
+const postable = (state: string, failures: number) => state === 'intended' || (state === 'failed' && failures < maxKnownFailures);
+const githubWork = (work: WorkRecord): work is WorkRecord & { ticket: { tracker: 'github' } } => work.ticket.tracker === 'github';
 
 /** The discovery of a Question's marker, as its publication records it: only one complete candidate is a discovery. */
 function questionDiscoveryUpdate(search: QuestionSearch): PublicationUpdate {
@@ -64,7 +76,8 @@ function inputsCursorOf(work: WorkRecord) {
  * Publication: intent (already committed with the Question) -> attempt commit -> postComment -> observation commit. After an
  * unknown outcome or an attempt interrupted by a crash, the marker is DISCOVERED first; an incomplete search never proves absence, several
  * candidates are never chosen and (ticket 27) a complete empty search after a possible send is `unconfirmed`, never a repost. Ingestion: complete comment listings of Works with open Questions; strict `/factory` prefix,
- * configured human operators and this Work's own Ticket only. Neither path launches anything.
+ * configured human operators and this Work's own Ticket only. Replies and the Notices of Impediments follow the same discipline. No path
+ * launches anything.
  */
 export function createQuestionDesk(deps: {
   session: Session;
@@ -120,25 +133,57 @@ export function createQuestionDesk(deps: {
     }
   }
 
+  /** One reply or Notice of a GitHub Work: discovery after doubt, then at most one POST of a never-sent or known-failed comment. */
+  async function publishOwn(comment: OwnComment) {
+    let state = comment.publication.state;
+    if (state === 'attempting' || state === 'ambiguous') {
+      const search = comment.find?.().catch(unexpected);
+      if (!search) return; // no discovery composed: never republish blindly
+      state = await comment.record(replyDiscoveryUpdate(await search));
+    }
+    if (!postable(state, comment.publication.failures) || deps.stopped()) return;
+    if ((await comment.record({ kind: 'begin' })) !== 'attempting') return;
+    await comment.record(replyPublicationResult(await comment.post().catch(unexpected)));
+  }
+
   /** Ticket 23: the replies to `/factory` commands, on the Work's Ticket, with the same effect discipline as Questions. */
   async function publishReplies() {
     for (const work of await deps.readWorks()) {
-      if (work.ticket.tracker !== 'github') continue;
-      const ticket = work.ticket;
+      if (!githubWork(work)) continue;
       for (const reply of work.feedback?.replies ?? []) {
         if (deps.stopped()) return;
-        let state: string = reply.publication.state;
-        if (state === 'attempting' || state === 'ambiguous') {
-          if (!tracker.findReply) continue; // no discovery composed: never republish blindly
-          const search = await tracker.findReply(ticket, reply.replyId).catch(unexpected);
-          state = await recordReplyPublication(session, work.work_id, reply.replyId, replyDiscoveryUpdate(search));
-        }
-        if (!(state === 'intended' || (state === 'failed' && reply.publication.failures < maxKnownFailures)) || deps.stopped()) continue;
-        if ((await recordReplyPublication(session, work.work_id, reply.replyId, { kind: 'begin' })) !== 'attempting') continue;
-        const result = await tracker
-          .postComment(ticket, { kind: 'reply', replyId: reply.replyId, body: reply.body }, { effectId: reply.publication.effectId, replyId: reply.replyId })
-          .catch(unexpected);
-        await recordReplyPublication(session, work.work_id, reply.replyId, replyPublicationResult(result));
+        const { replyId: id, body, publication } = reply;
+        await publishOwn({
+          publication,
+          record: update => recordReplyPublication(session, work.work_id, id, update),
+          ...(tracker.findReply ? { find: () => tracker.findReply!(work.ticket, id) } : {}),
+          post: () => tracker.postComment(work.ticket, { kind: 'reply', replyId: id, body }, { effectId: publication.effectId, replyId: id }),
+        });
+      }
+    }
+  }
+
+  /** The intent of every Notice a GitHub Work owes, recorded before any effect. */
+  async function recordDueNotices() {
+    for (const work of await deps.readWorks()) {
+      if (deps.stopped()) return;
+      if (githubWork(work) && noticesDue(work).length) await recordNotices(session, work.work_id);
+    }
+  }
+  /** The Notices of the Impediments of GitHub Works, on their Tickets (never on the pull request): intent first, then as the replies. */
+  async function publishNotices() {
+    await recordDueNotices();
+    for (const work of await deps.readWorks()) {
+      if (!githubWork(work)) continue;
+      for (const notice of work.notices ?? []) {
+        if (deps.stopped()) return;
+        const { noticeId: id, body, publication } = notice;
+        await publishOwn({
+          publication,
+          record: update => recordNoticePublication(session, work.work_id, id, update),
+          ...(tracker.findNotice ? { find: () => tracker.findNotice!(work.ticket, id) } : {}),
+          post: () => tracker.postComment(work.ticket, { kind: 'notice', noticeId: id, body }, { effectId: publication.effectId, noticeId: id }),
+        });
       }
     }
   }
@@ -174,6 +219,7 @@ export function createQuestionDesk(deps: {
         await publishPending();
         await ingestAnswers();
         await publishReplies();
+        await publishNotices();
       }),
     /** Publication right after a Question commit, independent of cessation (not awaited by the worker ACK). */
     kick() {

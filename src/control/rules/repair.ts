@@ -2,6 +2,7 @@ import type {
   BudgetCounter,
   ChecksEvaluation,
   ClosedCorrection,
+  Impediment,
   PublicationView,
   ReadinessView,
   RepairReason,
@@ -223,7 +224,7 @@ export function repeatedImpediment(reasons: readonly RepairReason[], correctionI
  * A correction closed `not-publishable` while GitHub still confirms the conflict: nothing reopens it on its own (the same conflict on the
  * same head is already treated), so the Work shows a block with the operator's next step instead of stopping silently.
  */
-export function unpublishedRepairImpediment(input: { workId: string; correctionId: string; reasons: readonly string[]; since: string }) {
+export function unpublishedRepairImpediment(input: { workId: string; correctionId: string; reasons: readonly string[]; since: string }): Impediment {
   return {
     code: notPublishableImpediment,
     scope: 'work' as const,

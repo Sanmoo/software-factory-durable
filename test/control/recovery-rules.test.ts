@@ -431,6 +431,7 @@ test('each recovery impediment says what is kept and what the operator inspects,
   });
   assert.deepEqual(recoveryImpediment('RECOVERY_BLOCKED', 'WORKER_AUTHORIZATION_FAILED', since), {
     code: 'RECOVERY_BLOCKED',
+    cause: 'WORKER_AUTHORIZATION_FAILED',
     scope: 'work',
     since,
     nextStep:
@@ -444,6 +445,7 @@ test('a lost request and a returned failure block with their exact explicit exit
   const exit = '`factory resume w-1 --override-blocked-recovery request:b-1:CODE --request-id <id>` (one operational recovery unit), or `factory cancel w-1`.';
   assert.deepEqual(blockedRequestImpediment('w-1', 'request:b-1:CODE', 'QUESTION_RECORD_INCOMPLETE', since), {
     code: 'RECOVERY_BLOCKED',
+    cause: 'QUESTION_RECORD_INCOMPLETE',
     scope: 'work',
     since,
     nextStep:
@@ -456,6 +458,7 @@ test('a lost request and a returned failure block with their exact explicit exit
     `substitute Execution, ${exit}`;
   assert.deepEqual(failure('reconciled'), {
     code: 'RECOVERY_BLOCKED',
+    cause: 'CODE',
     scope: 'work',
     since,
     nextStep: `The Execution ended with CODE, which is not a transient operational failure${tail}`,
@@ -545,6 +548,7 @@ test('a refused boot or preparation names its cause, the exact retry command and
     'and retry, or `factory cancel` + `factory new` for a NEW environment (the current one and its unpublished work are not reused).';
   assert.deepEqual(blockedStartImpediment('w-1', 'START_GUEST_ASSETS_INVALID', null, since), {
     code: 'RECOVERY_BLOCKED',
+    cause: 'START_GUEST_ASSETS_INVALID',
     scope: 'work',
     since,
     nextStep: `${head('START_GUEST_ASSETS_INVALID')}; nothing started and nothing is retried automatically.${retry('START_GUEST_ASSETS_INVALID')}${end}`,
@@ -584,6 +588,7 @@ test('a refused boot or preparation names its cause, the exact retry command and
 test('the reviewer retry limit blocks with its exact two decisions', () => {
   assert.deepEqual(reviewerRetryLimitImpediment('w-1', '2026-11-19T10:00:00.000Z'), {
     code: 'RECOVERY_BLOCKED',
+    cause: 'REVIEWER_RETRY_LIMIT',
     scope: 'work',
     since: '2026-11-19T10:00:00.000Z',
     nextStep:

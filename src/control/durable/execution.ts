@@ -1125,7 +1125,13 @@ export async function releaseBeforeStart(session: Session, work_id: string, exec
  * (ticket 11, spec §5.5/§6.1): after the own boot ceased, the Slot and the budget reservation are released (proven non-start) and the Work
  * keeps its queue position, blocked by an explicit impediment. Never an empty continue/recovery.
  */
-export async function blockBeforeStart(session: Session, work_id: string, executionId: string, code: string, nextStep: string) {
+export async function blockBeforeStart(
+  session: Session,
+  work_id: string,
+  executionId: string,
+  code: 'RECOVERY_CONTEXT_INSUFFICIENT' | 'PROMPT_TOO_LARGE',
+  nextStep: string,
+) {
   return session.commit(async tx => {
     const document = await tx.doc(works, work_id, null);
     const work = document.work;

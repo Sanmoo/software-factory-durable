@@ -306,7 +306,7 @@ export function recoveryImpediment(
           'by guess). Inspect the Records evidence of the Execution and decide explicitly.'
         : `The interrupted Execution ended with ${detail}, which is not a transient operational failure: nothing is retried automatically. Inspect ` +
           'the Execution evidence and decide explicitly.';
-  return { code, scope: 'work', since, nextStep };
+  return { code, scope: 'work', since, nextStep, ...(code === 'RECOVERY_BLOCKED' ? { cause: detail } : {}) };
 }
 
 /**
@@ -347,6 +347,7 @@ export function positiveResolution(input: {
 export function blockedRequestImpediment(workId: string, reference: string, code: string, since: string): Impediment {
   return {
     code: 'RECOVERY_BLOCKED',
+    cause: code,
     scope: 'work',
     since,
     nextStep:
@@ -378,6 +379,7 @@ export function blockedFailureImpediment(
           : 'not a transient operational failure';
   return {
     code: 'RECOVERY_BLOCKED',
+    cause: code,
     scope: 'work',
     since,
     nextStep:
@@ -528,6 +530,7 @@ export function blockedStartImpediment(workId: string, code: string, detail: str
         : '';
   return {
     code: 'RECOVERY_BLOCKED',
+    cause: code,
     scope: 'work',
     since,
     nextStep:
@@ -594,6 +597,7 @@ export const reviewerRetryLimitCode = 'REVIEWER_RETRY_LIMIT';
 export function reviewerRetryLimitImpediment(workId: string, since: string): Impediment {
   return {
     code: 'RECOVERY_BLOCKED',
+    cause: reviewerRetryLimitCode,
     scope: 'work',
     since,
     nextStep:

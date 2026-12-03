@@ -12,7 +12,7 @@ import {
   sameBasis,
   type ReadinessFacts,
 } from '../../src/control/rules/readiness.js';
-import type { ChecksEvaluation, ExecutionView, ReadinessEvaluation, ReadinessReason, ReadinessView } from '../../src/control/types.js';
+import type { ChecksEvaluation, ExecutionView, ImpedimentCode, ReadinessEvaluation, ReadinessReason, ReadinessView } from '../../src/control/types.js';
 import { basisExecution, head, observedPull, readyPublication } from './readiness-fixtures.js';
 
 // Ticket 16 rules (R): internal readiness from current evidence only, independent reasons, and the conversion that applies to the observed flag.
@@ -539,7 +539,7 @@ test('each reason carries its area, certainty, code and subject only when it nam
   assert.deepEqual(evaluate({ installation: 'reconciliation-required' }).reasons, [
     reason('installation', 'uncertain', 'INSTALLATION_RECONCILIATION_REQUIRED'),
   ]);
-  const impediments = Array.from({ length: 33 }, (_, index) => ({ code: `I${index}`, scope: 'work' as const, nextStep: 'x' }));
+  const impediments = Array.from({ length: 33 }, (_, index) => ({ code: `I${index}` as ImpedimentCode, scope: 'work' as const, nextStep: 'x' }));
   const blocked = evaluate({ facts: { impediments } }).reasons;
   assert.equal(blocked.length, 32, 'at most 32 impediments');
   assert.deepEqual(blocked[0], reason('impediment', 'confirmed', 'I0'));

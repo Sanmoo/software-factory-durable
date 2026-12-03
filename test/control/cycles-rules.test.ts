@@ -12,7 +12,7 @@ import {
   resumeDecision,
   settleCancellation,
 } from '../../src/control/rules/cycles.js';
-import type { ExecutionView, WorkView } from '../../src/control/types.js';
+import type { ExecutionView, ImpedimentCode, WorkView } from '../../src/control/types.js';
 import { ticket } from './doubles.js';
 
 // Ticket 25 pure rules: the variations of withdrawal/restoration, cancellation, resume, reopen and new cycles (flows cover one per mechanism).
@@ -223,7 +223,7 @@ test('Jira ticket 04: a Jira Work is authorized by its ORIGIN source label; only
   assert.deepEqual(jiraAuthorizationFacts({ source, observation: { kind: 'unavailable', code: 'JIRA_TIMEOUT' } }), { kind: 'unknown', code: 'JIRA_TIMEOUT' });
 });
 
-const impediment = (code: string, since?: string) => ({ code, scope: 'work' as const, nextStep: '', ...(since ? { since } : {}) });
+const impediment = (code: ImpedimentCode, since?: string) => ({ code, scope: 'work' as const, nextStep: '', ...(since ? { since } : {}) });
 
 test('the cycle impediment codes are the ones the operator sees', () => {
   assert.deepEqual(cycleImpediments, {

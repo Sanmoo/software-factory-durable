@@ -640,7 +640,13 @@ export async function openControl(options: {
       ...work.impediments,
       ...(capability ? [capability] : []),
       ...(paused
-        ? [{ code: 'GLOBAL_PAUSE', scope: 'installation' as const, nextStep: 'Unpause to allow new triggers; unpausing removes no individual impediment.' }]
+        ? [
+            {
+              code: 'GLOBAL_PAUSE' as const,
+              scope: 'installation' as const,
+              nextStep: 'Unpause to allow new triggers; unpausing removes no individual impediment.',
+            },
+          ]
         : []),
     ];
     const execution = work.execution && work.execution.state !== 'released' && !ceasedAndWaiting(work) ? work.execution : null;

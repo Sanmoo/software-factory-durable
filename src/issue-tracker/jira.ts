@@ -703,6 +703,9 @@ export function createJiraTracker(options: {
     async findReply(ticket) {
       return notAvailable(ticket.siteId);
     },
+    async findNotice(ticket) {
+      return notAvailable(ticket.siteId);
+    },
     async postComment() {
       return notSent();
     },

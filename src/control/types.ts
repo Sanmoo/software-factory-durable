@@ -1323,7 +1323,53 @@ export type WorkEnvironment =
   | { state: 'not-declared'; commit: string; observedAt: string }
   | { state: 'invalid'; commit: string; sha256: string | null; errors: EnvironmentDeclarationError[]; observedAt: string }
   | { state: 'pinned'; pin: PinnedEnvironment; pinnedAt: string; observedAt: string };
-export type Impediment = { code: string; scope: 'work' | 'installation'; since?: string; nextStep: string; questionId?: string };
+/** Every code a Work's Impediment may carry; a new code needs its responsible in `impedimentOwner` (rules/impediments). */
+export type ImpedimentCode =
+  | 'AUTHORIZATION_WITHDRAWN'
+  | 'AUTHORIZATION_RESUME_PENDING'
+  | 'AUTHORIZATION_NOT_CONFIRMED'
+  | 'RESUME_REQUIRED'
+  | 'WORK_CANCELLED'
+  | 'PULL_REQUEST_CLOSED_UNMERGED'
+  | 'DEPENDENCIES_NOT_EVALUATED'
+  | 'DEPENDENCY_PENDING'
+  | 'DEPENDENCY_EVALUATION_INCONCLUSIVE'
+  | 'ENVIRONMENT_NOT_EVALUATED'
+  | 'ENVIRONMENT_NOT_DECLARED'
+  | 'ENVIRONMENT_DECLARATION_INVALID'
+  | 'SANDBOX_CAPABILITY_MISSING'
+  | 'GLOBAL_PAUSE'
+  | 'CORRECTION_LIMIT_REACHED'
+  | 'RECOVERY_LIMIT_REACHED'
+  | 'CONTINUATION_LIMIT_REACHED'
+  | 'EXECUTION_TIMEOUT'
+  | 'TIMEOUT_OVERRUN_NOT_EXCLUDED'
+  | 'QUESTION_PENDING'
+  | 'QUESTION_CONTENT_LOST'
+  | 'QUESTION_NOT_RECORDED'
+  | 'QUESTION_ID_CONFLICT'
+  | 'QUESTION_RECORDED_EXECUTION_UNCERTAIN'
+  | 'PUBLICATION_BLOCKED'
+  | 'PUBLICATION_NOT_PUBLISHABLE'
+  | 'GUEST_EFFECT_OUT_OF_SCOPE'
+  | 'HUMAN_CHANGE_RECONCILIATION'
+  | 'BASE_TARGET_CHANGED'
+  | 'REPAIR_EVENT_ALREADY_TREATED'
+  | 'NO_PROGRESS_BETWEEN_BOOTS'
+  | 'RECOVERY_CESSATION_UNCONFIRMED'
+  | 'RECOVERY_START_UNCERTAIN'
+  | 'RECOVERY_BLOCKED'
+  | 'RECOVERY_CONTEXT_INSUFFICIENT'
+  | 'PROMPT_TOO_LARGE';
+export type Impediment = {
+  code: ImpedimentCode;
+  scope: 'work' | 'installation';
+  since?: string;
+  nextStep: string;
+  questionId?: string;
+  /** `RECOVERY_BLOCKED` only: the failure or refusal code behind it, which decides who resolves it. */
+  cause?: string;
+};
 /**
  * Durable record of one native dependency evaluation (spec §4.2): origin, token-free principals/scopes, instants, completeness, the
  * reachable graph with classification/satisfaction, cycles/shared nodes and reasons. `attemptId` ties it to the polling round that
@@ -1430,6 +1476,19 @@ export type FeedbackReply = {
     code: string | null;
     updatedAt: string;
   };
+};
+/**
+ * The Notice of one Impediment occurrence (`code` and `since`) of the Work, published on its Ticket with the discipline of the replies:
+ * intent recorded before the effect, discovery after doubt, never repeated. `withdrawn`: the Impediment left before anything was sent.
+ */
+export type WorkNotice = {
+  noticeId: string;
+  code: string;
+  since: string;
+  owner: 'developer' | 'operator';
+  body: string;
+  recordedAt: string;
+  publication: Omit<FeedbackReply['publication'], 'state'> & { state: FeedbackReply['publication']['state'] | 'withdrawn' };
 };
 /** The correction under way (identity kept across its activations, charged once at its confirmed start). Ticket 22 fields are absent on
  * corrections opened before it (seams of ticket 19). */
@@ -1764,6 +1823,8 @@ export type WorkView = {
   corrections?: ClosedCorrection[];
   /** Ticket 23 (absent on earlier records): human feedback of the own PR/Ticket recorded for the next safe activation of a correction. */
   feedback?: FeedbackView | null;
+  /** Notices of the Work's Impediments on its Ticket (absent on earlier records), most recent last, bounded. */
+  notices?: WorkNotice[];
   /** A pending operational recovery (ticket 26 decides it); consumed by the start of the recovery Execution. */
   /** v2 ticket 07: absent until a preservation gate accepted (only on a sandbox without a persistent disk). */
   preservation?: PreservationView;
