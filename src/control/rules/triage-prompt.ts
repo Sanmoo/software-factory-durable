@@ -88,7 +88,8 @@ export function triageActivation(input: TriageActivationInput): TriageActivation
       (names.length
         ? `A Builder works in one of: ${names.join(', ')}. It reaches that repository (code and history) and the issues and pull requests of that repository, `
         : 'A Builder reaches the repository it works in and the issues and pull requests of that repository, ') +
-      'plus the Ticket text and comments the Factory delivers to it. Nothing else: no other repository, no MCP source, no external link.',
+      'plus the Ticket text and comments the Factory delivers to it, and public HTTP(S) pages that open without authentication. ' +
+      'Nothing else: no other repository, no MCP source.',
     remainingInvestigationTime: remainingText(input.remainingMs),
   };
 }

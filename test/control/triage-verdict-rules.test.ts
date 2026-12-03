@@ -223,7 +223,8 @@ test('the activation fields are exactly the text the Triager receives', () => {
   assert.equal(
     activation.builderReach,
     'A Builder works in one of: acme/project. It reaches that repository (code and history) and the issues and pull requests of that repository, ' +
-      'plus the Ticket text and comments the Factory delivers to it. Nothing else: no other repository, no MCP source, no external link.',
+      'plus the Ticket text and comments the Factory delivers to it, and public HTTP(S) pages that open without authentication. ' +
+      'Nothing else: no other repository, no MCP source.',
   );
 });
 
@@ -270,7 +271,8 @@ test('a Ticket without title, with a blank body and a withheld comment, and seve
   assert.equal(
     triageActivation({ ...input, candidates: [] }).builderReach,
     'A Builder reaches the repository it works in and the issues and pull requests of that repository, ' +
-      'plus the Ticket text and comments the Factory delivers to it. Nothing else: no other repository, no MCP source, no external link.',
+      'plus the Ticket text and comments the Factory delivers to it, and public HTTP(S) pages that open without authentication. ' +
+      'Nothing else: no other repository, no MCP source.',
   );
   assert.equal(
     triageActivation({ ...input, ticket: { ...input.ticket, comments: [] } })
