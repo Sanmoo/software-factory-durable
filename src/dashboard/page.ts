@@ -1,4 +1,5 @@
 import type { ControlStatus } from '../control/index.js';
+import { isImpediment } from './dimensions.js';
 import { html, type Html } from './html.js';
 
 /**
@@ -12,6 +13,10 @@ export type Observation =
 export const refreshSeconds = 10;
 export const instant = (at: Date) => `${at.toISOString().slice(0, 19).replace('T', ' ')} UTC`;
 
+/** The impediments of the open Works, each one counted (a Work with two counts twice); an open Question counts among the open Questions instead. */
+const impedimentCount = (status: ControlStatus) =>
+  Object.entries(status.impediments.codes).reduce((total, [code, count]) => total + (isImpediment(code) ? count : 0), 0);
+
 function strip(status: ControlStatus): Html {
   return html`<span class="chip ${status.paused ? 'bad' : 'good'}"
       >${status.paused ? 'pausado' : `despacho ${status.dispatch === 'open' ? 'aberto' : 'fechado'}`}${
@@ -20,7 +25,7 @@ function strip(status: ControlStatus): Html {
     >
     <span>Slots <b>${status.slots.held}/${status.slots.capacity}</b></span>
     <span>Fila <b>${status.queues.normal}</b> normal · <b>${status.queues.repair}</b> reparo</span>
-    <span>Bloqueios <b>${status.impediments.works}</b></span>
+    <span>Bloqueios <b>${impedimentCount(status)}</b></span>
     <span>Perguntas abertas <b>${status.questions.open}</b></span>
     <span>Cleanup pendente <b>${status.delivery.cleanup.pending}</b></span>`;
 }

@@ -18,13 +18,13 @@ const status = {
   dispatchReason: null,
   slots: { capacity: 3, held: 2 },
   queues: { normal: 5, repair: 1 },
-  impediments: { works: 4, codes: { RECOVERY_BLOCKED: 4 } },
+  impediments: { works: 10, codes: { RECOVERY_BLOCKED: 4, QUESTION_PENDING: 6 } },
   questions: { open: 6, answered: 0, unpublished: 0 },
   delivery: { delivered: 0, cleanup: { waiting: 0, pending: 7, complete: 0 } },
 } as unknown as ControlStatus;
 const observedAt = new Date('2026-11-29T12:34:56Z');
 
-test('the global strip shows dispatch, Slots, queues, impediments, open Questions, pending cleanup and the observation instant', () => {
+test('the global strip shows dispatch, Slots, queues, the impediments that are not Questions, open Questions, pending cleanup and the observation instant', () => {
   const text = String(page({ title: 'Trabalhos', path: '/', refresh: 'on', observation: { state: 'available', status, observedAt }, content: html`` }));
   for (const shown of [
     'despacho aberto',

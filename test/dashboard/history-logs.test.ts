@@ -206,7 +206,7 @@ for (const { url, view, keep } of screens)
 test('a page whose refresh is off offers to refresh now and to turn it on, keeping its filters and position', () => {
   const observation = {
     state: 'available',
-    status: { slots: {}, queues: {}, impediments: {}, questions: {}, delivery: { cleanup: {} } },
+    status: { slots: {}, queues: {}, impediments: { codes: {} }, questions: {}, delivery: { cleanup: {} } },
     observedAt: new Date(),
   } as const;
   const text = String(

@@ -145,6 +145,18 @@ test('the Work detail always shows the six dimensions by name', async () => {
   for (const value of ['satisfied', 'fora da fila', 'RECOVERY_BLOCKED', 'impediment:RECOVERY_BLOCKED']) assert.ok(text.includes(value), value);
 });
 
+test("an open Question is the Work's wait, not an impediment", async () => {
+  const work = show as Extract<ShowView, { kind: 'work' }>;
+  const waiting = {
+    ...work,
+    work: { ...work.work, impediments: [{ code: 'QUESTION_PENDING', scope: 'work', questionId: 'q-1', nextStep: 'Answer q-1.' }] },
+    chain: { ...work.chain, phase: { code: 'awaiting-answer', waitingFor: 'question:q-1', nextStep: 'Answer q-1.' } },
+  };
+  const { text } = await rendered('/works/w-1', { show: waiting });
+  assert.match(text, /<dt>Espera<\/dt>\s*<dd><b>question:q-1<\/b>/);
+  assert.match(text, /<dt>Bloqueio<\/dt>\s*<dd><b>nenhum<\/b>/);
+});
+
 test('each Execution has its state, result, duration, reviews, tokens, boot time and links to its captures and history', async () => {
   const { text } = await rendered('/works/w-1', { show, usage, logs });
   const [first, second] = text.split('Execução <b>').slice(1) as [string, string];

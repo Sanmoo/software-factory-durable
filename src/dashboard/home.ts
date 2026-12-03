@@ -46,9 +46,7 @@ export const maxPages = 10;
 
 /** What the main screen shows of `status` and `list` in its designed place; everything else goes to "Instalação". */
 const placed = new Set([
-  ...['paused', 'dispatch', 'dispatchReason', 'slots', 'queues', 'impediments.works', 'questions.open', 'delivery.cleanup.pending'].map(
-    path => `status.${path}`,
-  ),
+  ...['paused', 'dispatch', 'dispatchReason', 'slots', 'queues', 'questions.open', 'delivery.cleanup.pending'].map(path => `status.${path}`),
   ...['kind', 'paused', 'dispatch', 'dispatchReason', 'slots', 'queues', 'works', 'page'].map(path => `list.${path}`),
 ]);
 
