@@ -67,3 +67,12 @@ test('the edit source bound is a whole number of bytes from 0 to 8192, or absent
   for (const value of [-1, 8193, 0.5, NaN, Infinity, '8192', null])
     assert.equal(launch(legacy, { ...builder, editSourceMaxBytes: value }), false, String(value));
 });
+
+test('a push policy names the Work branch of a GitHub issue or of a Jira Card, and nothing else', () => {
+  const builder = { context: { ...context, role: 'builder' } };
+  const push = (branch: string) =>
+    launch(legacy, { ...builder, pushPolicy: { branch, expected: null, head: 'd'.repeat(40), remote: 'https://github.com/acme/project.git' } });
+  for (const branch of ['factory/3-0b9c6a52', 'factory/jira-81042-0b9c6a52']) assert.equal(push(branch), true, branch);
+  for (const branch of ['main', 'factory/jira-PAG-42-0b9c6a52', 'factory/jira-0-0b9c6a52', 'factory/3-0b9c6a5', 'factory/x3-0b9c6a52'])
+    assert.equal(push(branch), false, branch);
+});
