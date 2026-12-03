@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import { requestCorrection, requestRecovery } from '../../src/control/durable/control.js';
 import type { Control, ControlReceipt, ListView, ShowView, WorkView } from '../../src/control/types.js';
-import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { comment, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { budgetDoubles, type Script } from './budget-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
@@ -86,6 +86,7 @@ async function harness(
     }, 'execution ended and Slot released');
   return {
     github,
+    remote,
     execution,
     start,
     stop,
@@ -242,7 +243,7 @@ test('AC2: a question/answer continuation preserves the correction identity and 
   assert.ok(work.impediments.some(item => item.code === 'CORRECTION_LIMIT_REACHED' && /factory grant .* --corrections <n>/.test(item.nextStep)));
   assert.equal(h.execution.activations().length, 3);
   assert.equal(budgetEvents(work).filter(([event]) => event === 'budget-exhausted').length, 1, 'recorded once, not per polling round');
-  assert.deepEqual(work.dispatch.reasons, ['CORRECTION_LIMIT_REACHED']);
+  assert.deepEqual(work.dispatch.reasons, ['CORRECTION_LIMIT_REACHED', 'QUESTION_PENDING']);
   // Restart with a larger configured limit: the Work keeps its snapshot and its exhaustion (configuration is not a grant).
   await h.stop();
   await h.start({ correctionLimit: 5 });
@@ -432,4 +433,99 @@ test('AC2 (ticket 26): an owner stop after preparation but before any start requ
   assert.equal(stopped.held!.phase, 'prepared', 'the owner stop arrived after preparation, before any start request');
   stop.abort();
   assert.deepEqual(await running, { kind: 'clean' });
+});
+
+const developer = { id: 501, login: 'operator-one', type: 'User' };
+const budgetQuestions = async (h: Awaited<ReturnType<typeof harness>>, work_id: string) =>
+  (await h.show(work_id)).questions.filter(question => question.budget);
+const answerOnTicket = (h: Awaited<ReturnType<typeof harness>>, questionId: string, word: string) =>
+  h.remote.comments![3]!.push(comment(`/factory answer ${questionId} ${word}`, developer));
+
+test('an exhausted correction budget asks on the Ticket: other text asks again, continue grants the initial limit again, and factory grant withdraws a pending Question', async t => {
+  const h = await harness(t, [{ kind: 'complete' }, { kind: 'complete' }, { kind: 'complete' }]);
+  await h.start({ correctionLimit: 1 });
+  await h.idle();
+  const work_id = (await h.work()).work_id;
+  await requestCorrection(h.control(), work_id, 'c1');
+  await h.settle(async () => h.execution.activations().length === 2, 'first correction');
+  await h.idle();
+  await requestCorrection(h.control(), work_id, 'c2');
+  await h.settle(async () => (await budgetQuestions(h, work_id))[0]?.publication.state === 'published', 'budget question published');
+  const [first] = await budgetQuestions(h, work_id);
+  assert.deepEqual(first!.budget, { counter: 'corrections', decision: null });
+  const posted = h.remote.comments![3]!.find(item => item.body.includes(`software-factory:question:${first!.questionId}`))!.body;
+  assert.ok(posted.includes('its correction budget is exhausted (1 of 1 used)'));
+  assert.ok(posted.includes(`/factory answer ${first!.questionId} continue`) && posted.includes(`/factory answer ${first!.questionId} end`));
+  assert.doesNotMatch(posted, /factory grant|factory cancel/);
+  const pending = (await h.work()).impediments.find(item => item.code === 'QUESTION_PENDING')!;
+  assert.ok(
+    pending.nextStep.includes(`\`/factory answer ${first!.questionId} continue\``) &&
+      pending.nextStep.includes(`factory answer ${first!.questionId} continue|end`),
+  );
+  // Any other text decides nothing: the Question is asked again and the Work stays blocked.
+  answerOnTicket(h, first!.questionId, 'sure, go on');
+  await h.settle(async () => (await budgetQuestions(h, work_id)).length === 2, 'asked again');
+  let asked = await budgetQuestions(h, work_id);
+  assert.deepEqual(
+    asked.map(question => [question.state, question.budget!.decision]),
+    [
+      ['answered', 'none'],
+      ['open', null],
+    ],
+  );
+  assert.equal(h.execution.activations().length, 2);
+  // `continue` grants the initial limit again, with the answer's author and origin in the grant history, and the Work continues.
+  answerOnTicket(h, asked[1]!.questionId, 'continue');
+  await h.settle(async () => h.execution.activations().length === 3, 'correction after continue');
+  await h.idle();
+  let work = await h.work();
+  assert.deepEqual(work.budget!.corrections, { limit: 1, granted: 1, consumed: 2, reserved: null });
+  assert.deepEqual(
+    work.budget!.grants.map(grant => [grant.origin, grant.amount, grant.answer]),
+    [['github-comment', 1, { questionId: asked[1]!.questionId, author: { kind: 'github', id: 501, login: 'operator-one' } }]],
+  );
+  // Exhausted again; this time `factory grant` unblocks it and withdraws the pending Question, which can no longer be answered.
+  await requestCorrection(h.control(), work_id, 'c3');
+  await h.settle(async () => (await budgetQuestions(h, work_id)).length === 3, 'asked for the third correction');
+  asked = await budgetQuestions(h, work_id);
+  await grant(h.control(), 'grant-c3', work_id, 'corrections', 2);
+  work = await h.work();
+  assert.equal((await budgetQuestions(h, work_id))[2]!.state, 'withdrawn');
+  assert.equal(
+    work.impediments.some(item => item.code === 'QUESTION_PENDING'),
+    false,
+  );
+  answerOnTicket(h, asked[2]!.questionId, 'continue');
+  await h.settle(async () => h.execution.activations().length === 4, 'correction after grant');
+  await h.cycles(2);
+  assert.deepEqual(
+    (await h.work()).budget!.grants.map(grant => [grant.origin, grant.amount]),
+    [
+      ['github-comment', 1],
+      ['local-cli', 2],
+    ],
+  );
+});
+
+test('with a zero recovery limit each continue grants one recovery, and end cancels the Work through its Question', async t => {
+  const h = await harness(t, [{ kind: 'complete' }, { kind: 'complete' }]);
+  await h.start({ recoveryLimit: 0 });
+  await h.idle();
+  const work_id = (await h.work()).work_id;
+  await requestRecovery(h.control(), work_id, 'synthetic transient worker failure');
+  await h.settle(async () => (await budgetQuestions(h, work_id))[0]?.publication.state === 'published', 'budget question published');
+  answerOnTicket(h, (await budgetQuestions(h, work_id))[0]!.questionId, 'continue');
+  await h.settle(async () => (await h.work()).budget!.recoveries.granted === 1, 'one recovery granted');
+  h.execution.jumpCalendar(60000);
+  await h.settle(async () => h.execution.activations().length === 2, 'recovery after continue');
+  await h.idle();
+  await requestRecovery(h.control(), work_id, 'another synthetic failure');
+  await h.settle(async () => (await budgetQuestions(h, work_id))[1]?.publication.state === 'published', 'asked again');
+  const second = (await budgetQuestions(h, work_id))[1]!;
+  answerOnTicket(h, second.questionId, 'end');
+  await h.settle(async () => (await h.work()).result === 'cancelled', 'cancelled by the answer');
+  const work = await h.work();
+  assert.ok(work.impediments.some(item => item.nextStep.startsWith(`Ended by the accepted answer to Question ${second.questionId}`)));
+  assert.equal((await budgetQuestions(h, work_id))[1]!.budget!.decision, 'end');
+  assert.equal(h.execution.activations().length, 2);
 });

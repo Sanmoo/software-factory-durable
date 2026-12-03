@@ -64,6 +64,7 @@ import { githubTriagePublisher } from './triage-publication-github.js';
 import { jiraTriagePublisher } from './triage-publication-jira.js';
 import { readTriageRequests } from './triage-requests.js';
 import { createQuestionDesk } from './question-desk.js';
+import { settleBudgetQuestions } from './budget-question.js';
 import { jiraNoticeStatus, noticeJiraImpediments } from './jira-impediments.js';
 import { jiraConversationOwners, prepareJiraQuestions } from './jira-questions.js';
 import { createJiraInputDesk } from './jira-inputs.js';
@@ -412,15 +413,17 @@ export async function openControl(options: {
       : undefined;
   // Jira ticket 06: answers (and guidance) read from the origin Card of each Jira Work; publication goes through the Jira source round below.
   // Jira ticket 07: an accepted `/factory cancel` is interrupted like the local `cancel` (credentials first, then stop), after its commit.
+  // A Work cancelled by an answer is interrupted like the local `cancel` (credentials first, then stop), after its commit.
+  const interruptCancelled = (work_id: string) => {
+    void dispatcher?.cancel(work_id).catch(() => {});
+  };
   const jiraInputs = jiraTracker
     ? createJiraInputDesk({
         session: state,
         tracker: jiraTracker,
         readWorks: () => readWorks(state),
         stopped: () => stopped,
-        cancelled: work_id => {
-          void dispatcher?.cancel(work_id).catch(() => {});
-        },
+        cancelled: interruptCancelled,
       })
     : undefined;
   const poller =
@@ -465,6 +468,7 @@ export async function openControl(options: {
             await delivery?.cycle().catch(() => {});
             await retention?.cycle().catch(() => {});
             await cycles?.cycle().catch(() => {});
+            await settleBudgetQuestions(state, () => readWorks(state), configuredRepository, interruptCancelled);
             await desk?.cycle();
             await jiraInputs?.pass();
             // Jira ticket 08: the Works' links on their Cards (latest desired state, upsert by globalId), whatever the Work's result or cleanup.

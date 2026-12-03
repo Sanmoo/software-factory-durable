@@ -37,7 +37,9 @@ export async function prepareJiraQuestions(session: Session, readWorks: () => Pr
           purpose: { kind: 'question', questionId: question.questionId, workId: current.work_id },
           refPrefix: 'Q',
           sequenced: true,
-          content: ref => jiraQuestionComment({ ref, question: question.content.question, context: question.content.context }),
+          // A Question that quotes its own `/factory answer <uuid>` commands shows them in the Card's syntax.
+          content: ref =>
+            jiraQuestionComment({ ref, question: cardStep(question.content.question, ref, question.questionId), context: question.content.context }),
         });
         question.jira = { ref: effect.logicalRef, effectId: effect.effectId, publishedAt: null };
         for (const impediment of current.impediments) {
