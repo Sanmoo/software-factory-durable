@@ -125,6 +125,7 @@ export const defaultWorkerThinkingLevel: WorkerThinkingLevel = 'max';
 /** The agent runtime of a role (GLOSSARY: Harness). Absent from a configuration or a record written before it existed, the Pi. */
 export const harnesses = ['pi', 'claude-code'] as const;
 export type Harness = (typeof harnesses)[number];
+export const harnessOf = (harness: Harness | undefined): Harness => harness ?? 'pi';
 /** The model requests of a session launched without a Host budget policy (the bounded OAuth qualification). */
 export const qualificationRequestsV1 = 2;
 /** Ticket 48: per-repository Builder budget adjustment as configured (each field optional; absent = the release value). */

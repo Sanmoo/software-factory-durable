@@ -1,6 +1,6 @@
 // Ticket 29 (spec §2.3 `inspect`, §11.3 history/logs, §12.1-12.2): pure presentation rules of the correlated inspection and consumption.
 // Nothing here is authority: the Work's dimensions stay the source; these rules only correlate, page and classify them, without I/O or clocks.
-import type { BootUsageReport } from '../../contracts/index.js';
+import { harnessOf, type BootUsageReport } from '../../contracts/index.js';
 import { notPublishableImpediment } from './dependencies.js';
 import { budgetExhaustedCode } from './budget-continuation.js';
 import { awaitsAnswer } from './questions.js';
@@ -129,6 +129,9 @@ function purposeOf(execution: ExecutionView): ChainExecutionView['purpose'] {
   return execution.mode === 'recovery' ? 'recovery' : 'implementation';
 }
 
+/** The Harness on the Execution's start receipt (one recorded before the Harness existed is the Pi's); null before it started. */
+const startedHarness = (execution: ExecutionView) => (execution.start ? harnessOf(execution.start.harness) : null);
+
 function chainExecution(execution: ExecutionView): ChainExecutionView {
   return {
     executionId: execution.executionId,
@@ -141,8 +144,7 @@ function chainExecution(execution: ExecutionView): ChainExecutionView {
     environment: execution.dispatch.environment,
     boot: execution.dispatch.boot,
     startedAt: execution.start?.confirmedAt ?? null,
-    // A receipt recorded before the Harness existed is the Pi's.
-    harness: execution.start ? (execution.start.harness ?? 'pi') : null,
+    harness: startedHarness(execution),
     endedAt: execution.end?.at ?? null,
     charge: execution.charge ? `${execution.charge.kind}:${execution.charge.state}` : null,
     duration: execution.timing?.duration?.kind ?? (execution.start ? 'unknown' : 'not-started'),

@@ -3,7 +3,7 @@ import { constants, type Stats } from 'node:fs';
 import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { z } from 'zod';
-import type { Harness } from '../../contracts/index.js';
+import { harnessOf, type Harness } from '../../contracts/index.js';
 import { fileName, sessionFileLimits, sessionRefSchema, type HostSessionRef } from './worker-session-ref.js';
 
 /**
@@ -164,7 +164,7 @@ export async function observePreservedSession(
     bytes: read.data.length,
     format: 'pi-session-jsonl-v3',
     profile: {
-      harness: launch.profile.harness ?? 'pi',
+      harness: harnessOf(launch.profile.harness),
       sdkProfile: launch.profile.id,
       providerId: launch.profile.providerId,
       modelId: launch.profile.modelId,

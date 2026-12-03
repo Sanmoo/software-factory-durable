@@ -9,7 +9,7 @@ import type { ReviewInput } from './review.js';
 import type { WorkerSessionRef } from './session-ref.js';
 import type { McpSources } from './mcp-selection.js';
 import type { BuilderBudgetOverride } from './oauth-qualification.js';
-import type { WorkerThinkingLevel } from '../contracts/index.js';
+import { harnessOf, type WorkerThinkingLevel } from '../contracts/index.js';
 
 type ReviewerModel = {
   id: string;
@@ -129,7 +129,7 @@ export async function startWorker(profile: ReviewerProfile, records: Awaited<Ret
       kind: 'worker-start',
       suppliedContext: invocation.context,
       phaseId,
-      harness: profile.harness ?? 'pi',
+      harness: harnessOf(profile.harness),
       profile: sdkProfile,
       providerId: profile.providerId,
       modelId: profile.modelId,

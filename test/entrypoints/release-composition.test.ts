@@ -97,6 +97,7 @@ test('production composition: the release profile for all three roles, the deriv
     assert.deepEqual(
       { ...summary.profiles[role], systemPromptSha256: undefined },
       {
+        harness: 'pi',
         id: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3',
         auth: 'factory-oauth',
         providerId: 'openai',

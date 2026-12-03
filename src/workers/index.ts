@@ -23,7 +23,7 @@ import { observeQuestionRecord, type QuestionObservation } from './question-obse
 export type { QuestionObservation } from './question-observation.js';
 import { observeInvocationSessionUsage, observeSessionCopyUsage, observeSessionUsage, type SessionUsage, type SessionUsageCache } from './session-usage.js';
 export { sessionUsage, type SessionUsage, type SessionUsageEntry } from './session-usage.js';
-import { harnesses, type Harness, type InterruptionCause, type ReviewOpinion } from '../contracts/index.js';
+import { harnessOf, harnesses, type Harness, type InterruptionCause, type ReviewOpinion } from '../contracts/index.js';
 import type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
 export type { ReviewerProfile, Invocation } from './worker-start.js';
 export type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
@@ -350,7 +350,7 @@ export function createWorkers(configuration?: Configuration) {
       }
       const profile = configuration.profiles?.builder ?? configuration.profile;
       const differences = compareSessionProfile(recorded.data.profile, {
-        harness: profile.harness ?? 'pi',
+        harness: harnessOf(profile.harness),
         sdkProfile: profile.id,
         providerId: profile.providerId,
         modelId: profile.modelId,
@@ -687,7 +687,7 @@ export function createWorkers(configuration?: Configuration) {
                   throw new Error('WORKER_EXECUTION_UNCERTAIN');
                 start = parsed;
                 // The Harness of the profile this launch ran, as the worker's start receipt records it.
-                startedResolve({ ...parsed, harness: request.data.profile.harness ?? 'pi' });
+                startedResolve({ ...parsed, harness: harnessOf(request.data.profile.harness) });
                 continue;
               }
               if (message.kind === 'worker-completed' && start) {
