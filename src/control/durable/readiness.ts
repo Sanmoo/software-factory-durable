@@ -3,7 +3,7 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { AccessDependencies, ChecksEvaluation, ControlInput, ControlReceipt, ReadinessEffect, ReadinessEvaluation, ReadinessView } from '../types.js';
 import { githubOnly, ticketKey } from '../rules/admission.js';
 import { evaluateChecks, type ChecksObservation } from '../rules/checks.js';
-import { evaluateReadiness, humanFlag, internalReadiness, readinessAction, readinessFingerprint, readinessNextStep, sameBasis } from '../rules/readiness.js';
+import { evaluateReadiness, internalReadiness, isHumanReady, readinessAction, readinessFingerprint, readinessNextStep, sameBasis } from '../rules/readiness.js';
 import { checksTarget, recordChecks, type ChecksTarget } from './checks.js';
 import { evaluateWorkDependencies } from './polling.js';
 import { evaluateJiraWorkOf } from './jira-evaluation.js';
@@ -43,7 +43,7 @@ async function onWork<T>(session: Session, work_id: string, nodeId: string, chan
 const history = (work: WorkRecord, event: Extract<WorkRecord['history'][number], { origin: 'controller-readiness' }>['event'], at: string, detail: string) =>
   work.history.push({ at, event, origin: 'controller-readiness', detail: detail.slice(0, 512) });
 
-/** #262: a human draft recorded by an earlier release is no longer respected; it is dropped on the next evaluation. */
+/** A human draft recorded by a release that respected it is no longer respected: it is dropped on the next evaluation. */
 function withoutHumanDraft(view: ReadinessView & { humanDraft?: unknown }): ReadinessView {
   delete view.humanDraft;
   return view;
@@ -88,7 +88,7 @@ export async function recordReadiness(
         view.flag.observedAt = at;
       }
       if (!unsettled(view.effect)) {
-        if (humanFlag(view, observed).humanReady && !view.humanReady) {
+        if (isHumanReady(view, observed) && !view.humanReady) {
           view.humanReady = { observedAt: at };
           history(work, 'readiness-human-flag', at, 'ready-not-placed-by-factory');
         }

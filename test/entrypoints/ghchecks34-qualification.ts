@@ -3,7 +3,7 @@ import { readBounded, sessionCommands, snapshotStorage } from './publication14-q
 import { pushViolations, resolveOperator } from './humanchanges21-qualification.js';
 import { ghGuardScript } from './cancel25-qualification.js';
 
-// #262 removed the human draft the `human-draft` phase (V-09.e) verifies: the Factory now takes the PR out of draft. Kept only to compile;
+// The Factory no longer respects the human draft the `human-draft` phase (V-09.e) verifies: it takes the PR out of draft. Kept only to compile;
 // do not run that phase as is, its recorded results stay historical.
 // TEST ONLY. Ticket 34 pre-pilot group R-GH-CHECKS (operator authorization 2026-11-16): one-shot REAL qualification recipe for V-08.f,
 // V-09.c, V-09.e, V-09.f and V-10.b on Sanmoo/java-springboot-event-sourcing with a REAL required status check (`factory-gate`, a GitHub

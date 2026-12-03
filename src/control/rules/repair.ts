@@ -60,7 +60,7 @@ export function repairTriggers(input: {
   if (checks.reasons.some(item => item.category === 'closed') || checks.outcome === 'not-applicable') why.push('PULL_REQUEST_CLOSED');
   if (checks.reasons.some(item => item.category === 'ownership')) why.push('OWNERSHIP_DISPUTED');
   if (checks.reasons.some(item => item.category === 'indeterminate')) why.push('EVALUATION_INDETERMINATE');
-  // A human ready over the Factory's draft leaves the merge to that person: not a repair (#262: a human draft suspends nothing).
+  // A human ready over the Factory's draft leaves the merge to that person: not a repair. A human draft suspends nothing.
   if (input.readiness?.humanReady) why.push('HUMAN_READY');
   if (why.length) return { kind: 'none', certain: false, why };
   const at = checks.completedAt ?? checks.at;

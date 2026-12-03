@@ -186,7 +186,7 @@ test('AC1: pending CI, unknown mergeability, optional/old results, loose lag (ba
       { humanReady: null },
     ).kind,
     'triggers',
-    '#262: a PR a person put back to draft does not suspend repairs',
+    'a PR a person put back to draft does not suspend repairs',
   );
   assert.deepEqual(
     none(triggers(evaluation(() => {}, { mergeable: false, headSha: '7'.repeat(40), recheckHead: '7'.repeat(40) }))),
@@ -565,7 +565,7 @@ test('an ineligible read of the own pull request names exactly why it decides no
   );
   assert.deepEqual(triggers(settled({ outcome: 'not-applicable' })), uncertain(['PULL_REQUEST_CLOSED']));
   assert.deepEqual(
-    triggers(settled({ reasons: [{ category: 'indeterminate', code: 'X' }] }), { humanDraft: null, humanReady: { observedAt: 'x' } }),
+    triggers(settled({ reasons: [{ category: 'indeterminate', code: 'X' }] }), { humanReady: { observedAt: 'x' } }),
     uncertain(['EVALUATION_INDETERMINATE', 'HUMAN_READY']),
   );
 });

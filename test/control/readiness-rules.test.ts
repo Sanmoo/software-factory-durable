@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { evaluateChecks } from '../../src/control/rules/checks.js';
 import {
   evaluateReadiness,
-  humanFlag,
+  isHumanReady,
   internalReadiness,
   readinessAction,
   readinessFingerprint,
@@ -226,7 +226,7 @@ test("AC4/AC5: confirmed loss restores draft only over the Factory's own ready; 
     notes: ['READY_FLAG_NOT_PLACED_BY_FACTORY'],
     authorization: null,
   });
-  assert.deepEqual(humanFlag(view(), 'ready'), { humanReady: true });
+  assert.equal(isHumanReady(view(), 'ready'), true);
   assert.equal(readinessAction({ evaluation: evaluate(), view: view(), observed: 'draft' }).action, 'mark-ready', 'the draft the Factory published');
   assert.equal(
     readinessAction({
@@ -246,9 +246,8 @@ test("AC4/AC5: confirmed loss restores draft only over the Factory's own ready; 
   );
 });
 
-test('#262: a draft a person put back over the Factory ready is taken out of draft without authorization', () => {
+test('a draft a person put back over the Factory ready is taken out of draft without authorization', () => {
   const placed = { factory: 'ready' as const, origin: 'readiness-effect' as const, at, observed: 'draft' as const, observedAt: at };
-  assert.deepEqual(humanFlag(view({ flag: placed }), 'draft'), { humanReady: false }, 'a draft over the Factory ready is no human flag');
   assert.deepEqual(readinessAction({ evaluation: evaluate(), view: view({ flag: placed }), observed: 'draft' }), {
     action: 'mark-ready',
     blocked: [],
@@ -319,7 +318,7 @@ test('AC2: identity/head/base/requirements changes invalidate a basis; the base 
   assert.equal(internalReadiness({ internal: 'ready', latest: evaluate() }, evaluate({ source: 'recorded' })), 'ready', 'kept for the same basis');
 });
 
-test('review MED 3: an authorization answers ONE not-applied conversion; another occurrence needs a new one', () => {
+test('an authorization answers ONE not-applied conversion; another occurrence needs a new one', () => {
   const ready = evaluate();
   const failed = (effectId: string) => ({
     effectId,
@@ -690,22 +689,16 @@ test('the conversion follows only what the evaluation and the flag the Factory p
   assert.deepEqual(readinessAction({ evaluation: notReady, view: view(), observed: 'draft' }), none, 'already draft');
   assert.deepEqual(readinessAction({ evaluation: notReady, view: placed, observed: 'unknown' }), none);
   assert.deepEqual(readinessAction({ evaluation: ready, view: view(), observed: 'unknown' }), none);
-  assert.deepEqual(readinessAction({ evaluation: notReady, view: { ...placed, humanDraft: { observedAt: at, headSha: head } }, observed: 'ready' }), {
+  assert.deepEqual(readinessAction({ evaluation: notReady, view: placed, observed: 'ready' }), {
     ...none,
     action: 'convert-to-draft',
   });
-  const human = { observedAt: at, headSha: head };
-  const binding = { kind: 'human-draft' as const, pullRequest: 7, headSha: head, observedAt: at };
-  const authorized = (purpose: 'human-draft' | 'repeat-conversion', bound: typeof binding | { kind: 'not-applied'; effectId: string }) =>
-    readinessAction({
-      evaluation: ready,
-      view: view({ humanDraft: human, authorization: { request_id: 'op-1', at, reason: 'restore', purpose, binding: bound } }),
-      observed: 'draft',
-    }).blocked;
-  assert.deepEqual(authorized('human-draft', binding), []);
-  assert.deepEqual(authorized('repeat-conversion', binding), ['HUMAN_DRAFT_AUTHORIZATION_REQUIRED']);
-  assert.deepEqual(authorized('human-draft', { ...binding, pullRequest: 8 }), ['HUMAN_DRAFT_AUTHORIZATION_REQUIRED']);
-  assert.deepEqual(authorized('human-draft', { ...binding, headSha: 'e'.repeat(40) }), ['HUMAN_DRAFT_AUTHORIZATION_REQUIRED']);
+  const legacy = { request_id: 'op-1', at, reason: 'restore', purpose: 'human-draft' as const, binding: { kind: 'human-draft' as const } };
+  assert.deepEqual(
+    readinessAction({ evaluation: ready, view: view({ authorization: legacy }), observed: 'draft' }),
+    { ...none, action: 'mark-ready' },
+    'an authorization of a release that respected a human draft is never consumed',
+  );
 });
 
 test('only the latest conversion of the wanted action, and only its own never-sent attempts, decide a repetition', () => {
@@ -738,18 +731,19 @@ test('only the latest conversion of the wanted action, and only its own never-se
   assert.deepEqual(act([effect('e1', 'mark-ready', 'not-applied', false)], wrongPurpose).blocked, ['CONVERSION_NOT_APPLIED_AUTHORIZATION_REQUIRED']);
 });
 
-test('a flag change no Factory effect explains is human in both directions, never with an unknown flag', () => {
+test('only a ready no Factory effect explains is human, never with an unknown flag', () => {
   const factory = (flag: 'draft' | 'ready') => view({ flag: { factory: flag, origin: 'readiness-effect', at, observed: flag, observedAt: at } });
-  assert.deepEqual(humanFlag(factory('draft'), 'draft'), { humanDraft: false, humanReady: false });
-  assert.deepEqual(humanFlag(factory('ready'), 'ready'), { humanDraft: false, humanReady: false });
-  assert.deepEqual(humanFlag(factory('ready'), 'unknown'), { humanDraft: false, humanReady: false });
-  assert.deepEqual(humanFlag(factory('draft'), 'unknown'), { humanDraft: false, humanReady: false });
+  assert.equal(isHumanReady(factory('draft'), 'draft'), false);
+  assert.equal(isHumanReady(factory('ready'), 'ready'), false);
+  assert.equal(isHumanReady(factory('ready'), 'draft'), false, 'a draft over the Factory ready is not human: the Factory takes it out of draft');
+  assert.equal(isHumanReady(factory('ready'), 'unknown'), false);
+  assert.equal(isHumanReady(factory('draft'), 'unknown'), false);
 });
 
 test('a confirmed merge block names the other confirmed reasons, at most eight, unless the readiness is confirmed', () => {
   const latest = evaluate();
   const step = (internal: ReadinessView['internal'], reasons: ReadinessReason[]) =>
-    readinessNextStep({ internal, flag: { observed: 'ready' }, humanDraft: null, effect: null, latest: { ...latest, reasons } }, []);
+    readinessNextStep({ internal, flag: { observed: 'ready' }, effect: null, latest: { ...latest, reasons } }, []);
   const merge = reason('merge', 'confirmed', 'MERGE_BLOCKED_RULE', 'update');
   const blocks = (rules: string, codes: string) =>
     `Not ready. The base protection blocks a human merge of this pull request for anyone without bypass: ${rules}. Operator: adjust the base ` +

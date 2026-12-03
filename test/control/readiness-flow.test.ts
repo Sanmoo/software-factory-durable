@@ -330,7 +330,7 @@ test('ticket 39 AC2/AC3: a merge-blocking base rule never converts to ready; app
   assert.deepEqual([(await g.work()).readiness!.internal, (await g.work()).readiness!.humanReady !== null, g.calls('setDraft').length], ['not-ready', true, 0]);
 });
 
-test('AC5 (#262): a draft a person puts back is taken out of draft on the next cycle, with nothing to authorize; the ready flag alone certifies nothing', async t => {
+test('AC5: a draft a person puts back is taken out of draft on the next cycle, with nothing to authorize; the ready flag alone certifies nothing', async t => {
   const remote: Partial<Remote> = { pullRequests: { 7: observedPull() } };
   const h = await world(t, remote);
   await h.cycle();
@@ -523,12 +523,12 @@ test('review LOW: aborted after the intent and before sending: discovered as nev
   assert.ok((await h.work()).history.some(item => item.event === 'readiness-not-applied' && /never-sent/.test(item.detail)));
 });
 
-test('#262: a Work recorded with a pending human draft opens and has the PR taken out of draft on the next cycle', async t => {
+test('a Work recorded with a pending human draft opens and has the PR taken out of draft on the next cycle', async t => {
   const remote: Partial<Remote> = { pullRequests: { 7: observedPull() } };
   const h = await world(t, remote);
   await h.cycle();
   remote.pullRequests![7] = observedPull({ draft: true });
-  // As a release before #262 recorded it: the human draft and an operator authorization not yet consumed.
+  // As a release that respected a human draft recorded it: the human draft and an operator authorization not yet consumed.
   await h.session.commit(async tx => {
     const readiness = (await tx.doc(works, h.id, null)).work!.readiness! as unknown as Record<string, unknown>;
     readiness.humanDraft = { observedAt: new Date().toISOString(), headSha: null };
