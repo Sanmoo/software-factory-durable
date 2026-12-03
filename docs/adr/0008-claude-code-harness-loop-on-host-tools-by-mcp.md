@@ -1,6 +1,6 @@
 # 0008. O Claude Code entra como Harness com o loop no host e as ferramentas da fábrica por MCP
 
-Status: aceita (2026-12-03, grilling de #258). Implementada em parte: desde #280 a configuração, o perfil do worker, a referência de sessão e o recibo de partida dizem o Harness, e só o Pi é aceito. O caminho do Claude Code entra nos tickets seguintes de #258.
+Status: aceita (2026-12-03, grilling de #258). Implementada em parte: desde #280 a configuração, o perfil do worker, a referência de sessão e o recibo de partida dizem o Harness, e só o Pi é aceito; desde #281 a release traz o binário fixado, e os testes falam com ele por uma API da Anthropic roteirizada em loopback. O caminho do Claude Code entra nos tickets seguintes de #258.
 
 **Contexto.** O Pi era o único Harness, e a produção aceitava um único perfil: um modelo da OpenAI pela assinatura do ChatGPT. Um operador com assinatura da Anthropic não podia usá-la, nem escolher Harness por papel. As garantias do Builder no Pi já estavam provadas: as ferramentas executam no Sandbox, o Host decide o conjunto de ferramentas, o orçamento limita a sessão e nenhum segredo entra no ambiente. A Control guarda a referência da sessão nativa para continuá-la na troca de boot, na retomada depois de uma Pergunta e no Reparo.
 
@@ -20,5 +20,7 @@ Status: aceita (2026-12-03, grilling de #258). Implementada em parte: desde #280
 
 **Riscos residuais.**
 
-- Uma atualização do Agent SDK pode voltar a expor uma ferramenta nativa; a sessão confere o inventário anunciado contra o conjunto derivado antes da primeira inferência, e a validação por mudança precisa cobrir essa conferência.
+- Uma atualização do Agent SDK pode voltar a expor uma ferramenta nativa; a sessão confere o inventário anunciado contra o conjunto derivado antes da primeira inferência, e a validação por mudança precisa cobrir essa conferência. O binário fixado
+  em #281 já faz isso: para um id de modelo que ele não conhece, anuncia ao modelo a ferramenta nativa `DeferredToolPlaceholder`,
+  da busca de ferramentas, que o ambiente fixo de Workers desliga.
 - A sessão nativa é um formato do Claude Code que a fábrica não controla. Uma versão nova do binário torna a sessão anterior incompatível, e o Trabalho segue em sessão substituta.

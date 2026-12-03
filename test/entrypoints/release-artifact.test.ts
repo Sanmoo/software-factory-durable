@@ -1,11 +1,12 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { buildRelease } from '../../src/entrypoints/release-build.js';
 import { productionSkillPack } from '../../src/entrypoints/controller/composition.js';
 import { factorySkillPackIds } from '../../src/contracts/index.js';
+import { claudeCodeExecutable } from '../../src/workers/index.js';
 import { builtRelease, check, id, manifestSha256, sha, type Check } from './release-fixture.js';
 
 // I-local (ticket 32): artifact layout/manifest pins and explicit failures of a changed, mis-extracted or foreign-root release.
@@ -53,6 +54,12 @@ test('build: one exclusive archive with checksum and manifest pinning Node/SDKs/
   ]) {
     assert.ok(!release.some(path => forbidden.test(path)), String(forbidden));
   }
+  // The pinned Claude Code binary ships at the path Workers resolves, and the extracted copy runs as the same version.
+  const claudeCode = relative(process.cwd(), claudeCodeExecutable());
+  assert.ok(release.includes(claudeCode), claudeCode);
+  const version = (directory: string) => spawnSync(join(directory, claudeCode), ['--version'], { encoding: 'utf8' }).stdout;
+  assert.match(version(join(root, 'releases', id)), /\(Claude Code\)/);
+  assert.equal(version(join(root, 'releases', id)), version(process.cwd()));
   const manifest = JSON.parse(await readFile(join(root, 'releases', id, 'release-manifest.json'), 'utf8'));
   assert.equal(await readFile(join(output, 'release-manifest.json'), 'utf8'), await readFile(join(root, 'releases', id, 'release-manifest.json'), 'utf8'));
   assert.equal(sha(await readFile(join(output, 'release-manifest.json'))), report.manifestSha256);

@@ -1,0 +1,74 @@
+import { createServer, type IncomingHttpHeaders } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+/** One scripted assistant turn: a text answer that ends the turn, or one tool call. */
+export type ScriptedTurn = { text: string } | { toolUse: { name: string; input: Record<string, unknown> } };
+export type ReceivedRequest = { method: string; path: string; headers: IncomingHttpHeaders; body: string };
+export type AnthropicApi = {
+  baseUrl: string;
+  port: number;
+  apiKey: string;
+  /** Every request received, in order, whatever its path. */
+  requests: ReceivedRequest[];
+  /** The bodies of the Messages API calls, parsed. */
+  messages(): { model: string; tools?: { name: string }[]; messages: unknown[] }[];
+  close(): Promise<void>;
+};
+
+// Split so the secrets scanner does not take the fictitious key for a real one.
+const apiKey = 'sk-ant-api03-' + 'factory-test-double';
+
+/**
+ * A loopback double of the Anthropic Messages API: each Messages call answers the next scripted turn as a stream. A wrong key
+ * gets 401, any other path 404, and a call past the script 400 (never retried), so an unexpected call shows in `requests` and fails the session.
+ */
+export async function anthropicApi(turns: readonly ScriptedTurn[]): Promise<AnthropicApi> {
+  const requests: ReceivedRequest[] = [];
+  let next = 0;
+  const server = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on('data', chunk => chunks.push(chunk as Buffer));
+    request.on('end', () => {
+      const body = Buffer.concat(chunks).toString('utf8');
+      const path = request.url ?? '';
+      requests.push({ method: request.method ?? '', path, headers: request.headers, body });
+      const fail = (status: number, type: string) => {
+        response.writeHead(status, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ type: 'error', error: { type, message: `test double: ${type}` } }));
+      };
+      if (request.method !== 'POST' || !/^\/v1\/messages(\?|$)/.test(path)) return fail(404, 'not_found_error');
+      if (request.headers['x-api-key'] !== apiKey) return fail(401, 'authentication_error');
+      const turn = turns[next++];
+      if (!turn) return fail(400, 'invalid_request_error');
+      const { model } = JSON.parse(body) as { model: string };
+      const id = `${next}`;
+      const block = 'toolUse' in turn ? { type: 'tool_use', id: `toolu_${id}`, name: turn.toolUse.name, input: {} } : { type: 'text', text: '' };
+      const delta =
+        'toolUse' in turn ? { type: 'input_json_delta', partial_json: JSON.stringify(turn.toolUse.input) } : { type: 'text_delta', text: turn.text };
+      const usage = { input_tokens: 10, output_tokens: 5 };
+      const message = { id: `msg_${id}`, type: 'message', role: 'assistant', model, content: [], stop_reason: null, stop_sequence: null, usage };
+      const stop = 'toolUse' in turn ? 'tool_use' : 'end_turn';
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      for (const [type, data] of [
+        ['message_start', { message }],
+        ['content_block_start', { index: 0, content_block: block }],
+        ['content_block_delta', { index: 0, delta }],
+        ['content_block_stop', { index: 0 }],
+        ['message_delta', { delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: usage.output_tokens } }],
+        ['message_stop', {}],
+      ] as const)
+        response.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
+      response.end();
+    });
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    port,
+    apiKey,
+    requests,
+    messages: () => requests.filter(item => /^\/v1\/messages(\?|$)/.test(item.path)).map(item => JSON.parse(item.body)),
+    close: () => new Promise<void>(resolve => server.close(() => resolve())),
+  };
+}

@@ -222,6 +222,19 @@ test('runtime closure: optional edges are refused when they would need shipping 
     const closure = await runtimeClosure(root);
     assert.deepEqual(closure.keys, ['node_modules/a']);
     assert.deepEqual(closure.omitted, [{ from: 'node_modules/a', dependency: 'darwinOnly', reason: 'platform-excluded' }]);
+    // A native package for the other C library of this OS and CPU is excluded too (npm `libc` gate), as for the Claude Code binary.
+    const report = process.report.getReport() as { header: { glibcVersionRuntime?: string } };
+    const otherLibc = report.header.glibcVersionRuntime ? 'musl' : 'glibc';
+    await project(
+      root,
+      {
+        'node_modules/a': { version: '1.0.0', optionalDependencies: { otherLibc: '1.0.0' } },
+        'node_modules/otherLibc': { version: '1.0.0', optional: true, os: [platform()], cpu: [arch()], libc: [otherLibc] },
+        'node_modules/@earendil-works/pi-coding-agent': { version: '1.5.2' },
+      },
+      { a: '1.0.0' },
+    );
+    assert.deepEqual((await runtimeClosure(root)).omitted, [{ from: 'node_modules/a', dependency: 'otherLibc', reason: 'platform-excluded' }]);
     // Optional but installable and missing: refuse instead of shipping an incomplete closure.
     await project(
       root,
