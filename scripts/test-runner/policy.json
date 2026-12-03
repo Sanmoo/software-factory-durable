@@ -23,6 +23,7 @@
     ".github/**"
   ],
   "documentation": ["**/*.md", "docs/**/*.json", "docs/**/*.jsonl", "docs/**/*.txt", "docs/**/*.log", "docs/**/*.patch", "docs/**/*.yaml", ".scratch/**"],
+  "scenarios": ["features/**/*.feature"],
   "checks": [
     {
       "id": "types",

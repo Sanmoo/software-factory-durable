@@ -41,6 +41,8 @@ export interface Policy {
   core: string[];
   sharedConfiguration: string[];
   documentation: string[];
+  /** Scenario files (Gherkin) no module imports: the checks whose appliesTo names them run on their change, without widening it. */
+  scenarios?: string[];
   checks: Check[];
   policyVersion: string;
   raw: unknown;
@@ -87,7 +89,7 @@ export interface ValidationPlan {
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const strings = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === 'string');
-const topKeys = new Set(['$comment', 'version', 'budgetSeconds', 'base', 'core', 'sharedConfiguration', 'documentation', 'checks']);
+const topKeys = new Set(['$comment', 'version', 'budgetSeconds', 'base', 'core', 'sharedConfiguration', 'documentation', 'scenarios', 'checks']);
 const checkKeys = new Set([
   'id',
   'gate',
@@ -116,6 +118,7 @@ export function parsePolicy(value: unknown, text: string): Policy {
   if (typeof value.budgetSeconds !== 'number' || value.budgetSeconds <= 0) problems.push('budgetSeconds must be positive');
   if (typeof value.base !== 'string' || !value.base) problems.push('base must name a branch');
   for (const key of ['core', 'sharedConfiguration', 'documentation'] as const) if (!strings(value[key])) problems.push(`${key} must be a list of globs`);
+  if (value.scenarios !== undefined && !strings(value.scenarios)) problems.push('scenarios must be a list of globs');
   const ids = new Set<string>();
   if (!Array.isArray(value.checks) || !value.checks.length) problems.push('checks must be a non-empty list');
   else
@@ -313,7 +316,7 @@ export function wideningReason(change: Change, policy: Policy, graph: Graph | un
   // Documentation wins: a .md under scripts/ documents the runner, it does not configure it.
   const shared = change.files.filter(file => matchesAny(file, policy.sharedConfiguration) && !matchesAny(file, policy.documentation));
   if (shared.length) return `shared configuration changed: ${shared.join(', ')}`;
-  const placeable = change.files.filter(file => !matchesAny(file, policy.documentation));
+  const placeable = change.files.filter(file => !matchesAny(file, policy.documentation) && !matchesAny(file, policy.scenarios ?? []));
   if (!placeable.length) return undefined;
   if (graph === undefined) return 'impact unknown: the dependency graph could not be built';
   const unresolved = placeable.filter(file => graph.unresolved.includes(file));

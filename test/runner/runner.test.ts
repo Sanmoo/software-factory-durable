@@ -628,6 +628,23 @@ test('validation by change runs the E2E scenarios after the tests when it touche
   assert.match(outcome.report, /scenario 0\.50 s features\/entrega\.feature:26/);
 });
 
+test('validation by change of a feature alone runs the E2E scenarios and no test file: a scenario file does not widen the validation', async () => {
+  const { steps, events } = fakeSteps({
+    loadPolicy: async () => fixturePolicy({ scenarios: ['features/**/*.feature'], checks: [...fixturePolicy().checks, e2eCheck] }),
+    changedSet: async base => ({ files: ['features/entrega.feature'], deleted: [], base }),
+    staticAnalysis: async () => [
+      { name: 'depcruise', ms: 1, ok: true, check: 'boundaries', graph: graphOf({ 'src/b.ts': [], 'test/a.test.ts': ['src/b.ts'] }) },
+    ],
+  });
+  const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
+  assert.equal(outcome.exitCode, 0);
+  assert.deepEqual(
+    events.filter(event => event === 'e2e' || event.startsWith('run ')),
+    ['e2e'],
+  );
+  assert.doesNotMatch(outcome.report, /widened/);
+});
+
 test('validation by change that touches neither src/, the features nor the steps does not run the E2E scenarios', async () => {
   const { steps, events } = fakeSteps({
     loadPolicy: async () => fixturePolicy({ checks: [...fixturePolicy().checks, e2eCheck] }),
