@@ -4,6 +4,7 @@ import type { BootUsageReport } from '../../contracts/index.js';
 import { notPublishableImpediment } from './dependencies.js';
 import { budgetExhaustedCode } from './budget-continuation.js';
 import { awaitsAnswer } from './questions.js';
+import { readyForHumanReview } from './readiness.js';
 import type {
   BootConsumptionView,
   ChainExecutionView,
@@ -231,9 +232,8 @@ export function phaseOf(work: Work, questions: QuestionView[]): ChainView['phase
   if (first) return { code: 'blocked', waitingFor: 'impediment:' + first.code, nextStep: first.nextStep };
   if (work.queue.pending) return { code: work.queue.category === 'repair' ? 'queued-repair' : 'queued', waitingFor: 'slot-or-dependencies', nextStep: null };
   if (work.delivery?.state === 'watching' && work.readiness) {
-    // Pronto para revisão humana is decided here only: internally ready and the PR observed out of draft.
-    const ready = work.readiness.internal === 'ready' && work.readiness.flag.observed === 'ready';
-    return ready
+    // The CLI, the Painel and the E2E terms read Pronto para revisão humana from this phase only.
+    return readyForHumanReview(work.readiness)
       ? { code: 'awaiting-human', waitingFor: 'human-review-and-merge', nextStep: work.readiness.nextStep }
       : { code: 'awaiting-readiness', waitingFor: 'readiness', nextStep: work.readiness.nextStep };
   }

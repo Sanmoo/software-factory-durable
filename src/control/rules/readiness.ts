@@ -260,10 +260,17 @@ export function humanFlag(view: Pick<ReadinessView, 'flag'>, observed: 'draft' |
 export const readinessFingerprint = (evaluation: ReadinessEvaluation) =>
   JSON.stringify({ ...evaluation, at: null, basis: { ...evaluation.basis, checksAt: null } });
 
-export function readinessNextStep(
-  view: Pick<ReadinessView, 'internal' | 'humanDraft' | 'effect' | 'latest'> & { flag: Pick<ReadinessView['flag'], 'observed'> },
-  blocked: string[],
-): string {
+type FlagView = Pick<ReadinessView, 'internal'> & { flag: Pick<ReadinessView['flag'], 'observed'> };
+
+/** Pronto para revisão humana: internally ready and the PR observed out of draft. */
+export const readyForHumanReview = (view: FlagView) => view.internal === 'ready' && view.flag.observed === 'ready';
+
+const readyStep = (view: FlagView) =>
+  readyForHumanReview(view)
+    ? 'Ready for human review: the evidence is current. Human review, approval and merge are human only; the Factory never approves or merges.'
+    : 'Internally ready, but the Factory has not yet observed the PR out of draft: the flag is read again on a later cycle.';
+
+export function readinessNextStep(view: Pick<ReadinessView, 'humanDraft' | 'effect' | 'latest'> & FlagView, blocked: string[]): string {
   if (view.effect && view.effect.state !== 'confirmed' && view.effect.state !== 'not-applied') {
     return 'A conversion was sent or may have been sent: it is discovered (the flag is read again) before anything is repeated.';
   }
@@ -288,10 +295,7 @@ export function readinessNextStep(
       .slice(0, 8);
     return `Not ready. ${blockedMerge}${others.length ? ` Also not ready: ${others.join(', ')}.` : ''}`;
   }
-  if (view.internal === 'ready' && view.flag.observed !== 'ready')
-    return 'Internally ready, but the Factory has not yet observed the PR out of draft: the flag is read again on a later cycle.';
-  if (view.internal === 'ready')
-    return 'Ready for human review: the evidence is current. Human review, approval and merge are human only; the Factory never approves or merges.';
+  if (view.internal === 'ready') return readyStep(view);
   if (view.internal === 'unknown')
     return 'Readiness is not confirmed (transient or incomplete evidence): the draft/ready flag is kept and the evidence is read again on a later cycle.';
   return `Not ready: ${view.latest.reasons
