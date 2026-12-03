@@ -154,7 +154,7 @@ function sourceTools(source: Source, client: ReturnType<typeof sourceClient>, ca
 
 /**
  * Connects to the servers of the active profiles and returns their selected tools for ONE session. A server that does not answer costs
- * the session its start-up time at most, never the session. `secrets`: the tokens read. `withheld` says whether a text carries a value the
+ * the session its start-up time at most: the session goes on without it. `secrets`: the tokens read. `withheld` says whether a text carries a value the
  * session never hands to the model (the tokens among them): an answer or error that does is withheld whole.
  */
 export async function openMcpTools(mcp: McpSources | undefined, signal: AbortSignal, withheld: (text: string) => boolean) {

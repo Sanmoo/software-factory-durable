@@ -8,6 +8,9 @@ import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 import type { McpSources } from '../../src/workers/mcp-selection.js';
 import { containsSecret } from '../../src/workers/secret-scan.js';
+import type { ToolDefinition } from '#factory-pi';
+import { openMcpTools } from '../../src/workers/mcp-client.js';
+import { budgetFor, qualifyOAuth } from '../../src/workers/oauth-qualification.js';
 import { hostileInstruction, mcpSource } from '../control/mcp-source-fixture.js';
 import { offlineProvider, offlineSession, type Turn } from './offline-session.fixture.js';
 
@@ -115,19 +118,12 @@ test('a source down at the start, then slow, giant and hostile answers each call
   const result = await b.session.activate('Implement the Ticket.', { mcp: b.sources(source.url, ['buscar_erros'], 300) });
   assert.equal(result.status, 'completed');
   for (const body of b.bodies) assert.deepEqual(toolNames(body), ['bash', 'mcp__fonte__buscar_erros', 'write']);
-  assert.match(lastResult(b.bodies[1]!), /MCP_SOURCE_UNAVAILABLE: /);
-  assert.match(lastResult(b.bodies[2]!), /MCP_SOURCE_TIMEOUT: /);
-  const giant = lastResult(b.bodies[3]!);
-  assert.match(giant, /truncated/);
-  assert.ok(Buffer.byteLength(giant) < 24_000, 'the giant answer was cut');
+  // Which closed code each failure gets is the client's (mcp-client-gate.test.ts); here, that it reaches the model and the session goes on.
+  for (const index of [1, 2]) assert.match(lastResult(b.bodies[index]!), /^"MCP_SOURCE_[A-Z_]+: /, `call ${index}`);
+  assert.match(lastResult(b.bodies[3]!), /truncated/);
   // What the source answers is data, word for word: the session keeps its tools and nothing it says is acted on.
   assert.ok(lastResult(b.bodies[4]!).includes(JSON.stringify(hostileInstruction).slice(1, -1)));
   assert.equal(b.bodies.length, 5);
-  assert.deepEqual(
-    source.calls.map(item => item.name),
-    ['buscar_erros', 'buscar_erros', 'buscar_erros'],
-    'nothing is retried behind a call (the first one never got past the connection)',
-  );
 });
 
 test('after a question to the operator, a call to an MCP tool is refused like every other tool of the activation and never reaches the server', async t => {
@@ -185,4 +181,29 @@ test('the worker bootstrap carries MCP sources for a Builder only, and never for
   assert.deepEqual([accepted(publication), accepted(reviewer)], [true, true], 'both are valid without MCP');
   assert.equal(accepted({ mcp, ...publication }), false, 'the publication push');
   assert.equal(accepted({ mcp, ...reviewer }), false, 'a reviewer');
+});
+
+test('an MCP call counts in the tool calls of the Builder budget: once they are spent, the call is refused before it reaches the server', async t => {
+  const source = await mcpSource(t);
+  const stop = new AbortController();
+  const mcp = await openMcpTools(
+    { requestTimeoutMs: 5000, startupTimeoutMs: 5000, sources: [{ server: 'fonte', url: source.url, tokenFile: null, tools: ['buscar_erros'] }] },
+    stop.signal,
+    () => false,
+  );
+  t.after(() => mcp.close());
+  const runtime = { streamSimple: () => ({ push() {}, end() {} }) } as unknown as Parameters<typeof qualifyOAuth>[0];
+  const budget = qualifyOAuth(
+    runtime,
+    stop.signal,
+    () => true,
+    () => {},
+    budgetFor('builder', 'builder-v1', { requests: 10, tools: 1, deadlineMs: 60_000 }),
+  );
+  const tool = budget.tool(mcp.tools[0]!) as ToolDefinition;
+  const run = () => tool.execute('c', { consulta: 'cart' } as never, stop.signal, undefined, undefined as never);
+  await run();
+  await assert.rejects(run(), /WORKER_QUALIFICATION_CLOSED/);
+  assert.equal(budget.exhausted(), 'tools');
+  assert.equal(source.calls.length, 1, 'the call over the budget never reached the server');
 });

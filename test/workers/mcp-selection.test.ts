@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { activeMcpSources, type McpRegistration } from '../../src/workers/mcp-selection.js';
 
-// What an attempt's bootstrap carries of the installation's MCP Profiles: one source per server of an active profile.
+// What an agent's bootstrap carries of the installation's MCP Profiles: one source per server of an active profile.
 const registration = (overrides: Partial<McpRegistration> = {}): McpRegistration => ({
   servers: [
     { id: 'fonte', url: 'https://fonte.example/mcp', tokenFile: 'credentials/fonte-token' },
