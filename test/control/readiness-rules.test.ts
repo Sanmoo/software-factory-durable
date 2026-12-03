@@ -505,8 +505,13 @@ test('a basis read without checks keeps only what the publication knows; the fin
 test('the next step names what blocks: a conversion in flight, a disputed ownership, an authorization to ask for, or the current readiness', () => {
   const ready = evaluate();
   const notReady = evaluate({ facts: { queue: { pending: true }, correction: { consumed: false } }, checks: checksOf({ mergeable: false }) });
-  const step = (internal: ReadinessView['internal'], latest: ReadinessEvaluation, blocked: string[] = [], effect: ReadinessView['effect'] = null) =>
-    readinessNextStep({ internal, humanDraft: null, effect, latest }, blocked);
+  const step = (
+    internal: ReadinessView['internal'],
+    latest: ReadinessEvaluation,
+    blocked: string[] = [],
+    effect: ReadinessView['effect'] = null,
+    observed: ReadinessView['flag']['observed'] = 'ready',
+  ) => readinessNextStep({ internal, flag: { observed }, humanDraft: null, effect, latest }, blocked);
   const effect = (state: NonNullable<ReadinessView['effect']>['state']): ReadinessView['effect'] => ({
     effectId: 'e1',
     action: 'mark-ready',
@@ -522,6 +527,8 @@ test('the next step names what blocks: a conversion in flight, a disputed owners
   for (const state of ['intended', 'attempted'] as const)
     assert.match(step('ready', ready, ['OWNERSHIP_DISPUTED'], effect(state)), /^A conversion was sent or may have been sent/);
   for (const state of ['confirmed', 'not-applied'] as const) assert.match(step('ready', ready, [], effect(state)), /^Ready for human review/);
+  for (const observed of ['draft', 'unknown'] as const)
+    assert.match(step('ready', ready, [], null, observed), /^Internally ready, but the Factory has not yet observed the PR out of draft/);
   assert.match(step('ready', ready, ['OWNERSHIP_DISPUTED', 'HUMAN_DRAFT_AUTHORIZATION_REQUIRED']), /^The pull request no longer matches the Factory's own/);
   assert.match(step('ready', ready, ['HUMAN_DRAFT_AUTHORIZATION_REQUIRED']), /^A human converted the PR back to draft.*factory authorize-readiness/);
   assert.match(step('ready', ready, ['CONVERSION_NOT_APPLIED_AUTHORIZATION_REQUIRED']), /^The conversion was not applied.*factory authorize-readiness/);
@@ -770,7 +777,7 @@ test('a flag change no Factory effect explains is human in both directions, neve
 test('a confirmed merge block names the other confirmed reasons, at most eight, unless the readiness is confirmed', () => {
   const latest = evaluate();
   const step = (internal: ReadinessView['internal'], reasons: ReadinessReason[]) =>
-    readinessNextStep({ internal, humanDraft: null, effect: null, latest: { ...latest, reasons } }, []);
+    readinessNextStep({ internal, flag: { observed: 'ready' }, humanDraft: null, effect: null, latest: { ...latest, reasons } }, []);
   const merge = reason('merge', 'confirmed', 'MERGE_BLOCKED_RULE', 'update');
   const blocks = (rules: string, codes: string) =>
     `Not ready. The base protection blocks a human merge of this pull request for anyone without bypass: ${rules}. Operator: adjust the base ` +

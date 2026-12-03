@@ -12,7 +12,7 @@ type Turn = 'Sua vez' | 'Vez da fábrica' | 'Encerrados';
 export function turn({ result, phase }: ListWork): Turn {
   if (result === 'delivered' || result === 'cancelled') return 'Encerrados';
   if (result === 'closed-unmerged' || phase.code === 'awaiting-answer' || phase.code === 'blocked') return 'Sua vez';
-  return phase.code === 'awaiting-human' && phase.waitingFor === 'human-review-and-merge' ? 'Sua vez' : 'Vez da fábrica';
+  return phase.code === 'awaiting-human' ? 'Sua vez' : 'Vez da fábrica';
 }
 
 const labels: Record<string, string> = {
@@ -22,6 +22,7 @@ const labels: Record<string, string> = {
   'queued-repair': 'Na fila de reparo',
   'awaiting-answer': 'Aguardando resposta',
   'awaiting-human': 'Aguardando revisão humana',
+  'awaiting-readiness': 'Aguardando prontidão',
   blocked: 'Bloqueado',
   idle: 'Parado',
   delivered: 'Entregue',

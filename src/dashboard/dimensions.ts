@@ -9,10 +9,10 @@ export interface Dimension {
   note: string | null;
 }
 
-function humanReview(work: WorkView): Pick<Dimension, 'value' | 'neutral'> {
+function humanReview(work: WorkView, phase: Phase): Pick<Dimension, 'value' | 'neutral'> {
   if (work.result !== 'open' || !work.readiness) return { value: work.result !== 'open' ? '—' : 'não avaliada', neutral: true };
   const { internal, flag } = work.readiness;
-  return internal === 'ready' && flag.observed === 'ready'
+  return phase.code === 'awaiting-human'
     ? { value: 'Pronto para revisão humana', neutral: false }
     : { value: `interno ${internal} · PR ${flag.observed}`, neutral: internal !== 'ready' };
 }
@@ -51,6 +51,6 @@ export function dimensions(work: WorkView, phase: Phase): Dimension[] {
     execution(work),
     { name: 'Espera', value: wait ?? 'nenhuma', neutral: wait === null, note: null },
     impediment(work),
-    { name: 'Revisão humana', ...humanReview(work), note: work.pullRequest ? `PR #${work.pullRequest.number}` : null },
+    { name: 'Revisão humana', ...humanReview(work, phase), note: work.pullRequest ? `PR #${work.pullRequest.number}` : null },
   ];
 }

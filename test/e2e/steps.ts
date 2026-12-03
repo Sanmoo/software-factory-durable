@@ -14,9 +14,7 @@ setDefaultTimeout(remainingMs());
 /** How each term reads on the CLI's output: one condition per term, over a Work of `factory list`. */
 export const terms = {
   'em execução': (work: ListedWork) => work.result === 'open' && work.phase.code === 'executing',
-  // The Painel's condition (src/dashboard/dimensions.ts): internally ready and the PR out of draft.
-  'Pronto para revisão humana': (work: ListedWork) =>
-    work.result === 'open' && work.readiness?.internal === 'ready' && work.readiness.flag.observed === 'ready',
+  'Pronto para revisão humana': (work: ListedWork) => work.result === 'open' && work.phase.code === 'awaiting-human',
   Entregue: (work: ListedWork) => work.result === 'delivered',
   'limpeza concluída': (work: ListedWork) => work.cleanup?.state === 'complete',
   'espera o check': (work: ListedWork, check: string) =>
