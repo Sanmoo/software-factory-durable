@@ -23,7 +23,7 @@ import {
   type Variant,
 } from './ghchecks34-qualification.js';
 
-// #262 removed the human draft the `human-draft` phase (V-09.e) verifies: the Factory now takes the PR out of draft. Kept only to compile;
+// The Factory no longer respects the human draft the `human-draft` phase (V-09.e) verifies: it takes the PR out of draft. Kept only to compile;
 // do not run that phase as is, its recorded results stay historical.
 // TEST ONLY. Ticket 34 pre-pilot group R-GH-CHECKS-S (operator decision 2026-11-17: "partial + smaller design"). R-GH-CHECKS v2 proved V-08.f
 // and the failed-check half of V-10.b/V-09.c; v3/v4 showed that a chain of two model-driven repairs does not reach the later phases reliably.

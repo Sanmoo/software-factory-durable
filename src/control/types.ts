@@ -151,7 +151,7 @@ export type ControlInput =
   | { request_id: string; operation: 'grant'; work_id: string; counter: 'corrections' | 'recoveries' | 'continuations'; amount: number; origin: 'local-cli' }
   /** Ticket 11 (spec §11.3): authorize ONE concrete new version of the Work's request; never applied to a running activity. */
   | { request_id: string; operation: 'update-scope'; work_id: string; reason: string; origin: 'local-cli' }
-  /** Ticket 16 (spec §9.3): authorize ONE repeat of a conversion that was not applied (#262: a human draft needs
+  /** Ticket 16 (spec §9.3): authorize ONE repeat of a conversion that was not applied (a human draft needs
    * none). Never a readiness certificate: the conversion still needs a complete current evaluation and the pre-conversion recheck. */
   | { request_id: string; operation: 'authorize-readiness'; work_id: string; reason: string; origin: 'local-cli' }
   /** Ticket 25 (spec §4.1/§11.3/§12.3): `cancel` ends the cycle (prohibition first, stop requested, artifacts and GitHub untouched); `resume`
@@ -1650,14 +1650,14 @@ export type ReadinessView = {
   };
   /** Ready observed while the Factory had it as draft: visible only, never a certification nor a flag the Factory reverts. */
   humanReady: { observedAt: string } | null;
-  /** One operator authorization, bound to the not-applied conversion it answers and consumed once. Releases before #262 may have recorded one
-   * of purpose `human-draft`: it is never consumed and stays only so forgetting the Work still finds its request. */
+  /** One operator authorization, bound to the not-applied conversion it answers and consumed once. `human-draft` exists only in Works a
+   * release that respected a human draft recorded: it is never consumed and stays only so forgetting the Work still finds its request. */
   authorization: {
     request_id: string;
     at: string;
     reason: string;
-    purpose: 'repeat-conversion';
-    binding: { kind: 'not-applied'; effectId: string };
+    purpose: 'repeat-conversion' | 'human-draft';
+    binding: { kind: 'not-applied'; effectId: string } | { kind: 'human-draft' };
   } | null;
   effect: ReadinessEffect | null;
   /** Earlier settled conversions, oldest first (bounded). */

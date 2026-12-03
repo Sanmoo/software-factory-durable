@@ -193,8 +193,8 @@ export function evaluateReadiness(input: {
 
 export type ReadinessAction = { action: 'none' | 'mark-ready' | 'convert-to-draft'; blocked: string[]; notes: string[]; authorization: string | null };
 /**
- * Spec §9.3: which conversion applies to the OBSERVED flag. Ready → mark ready, whoever placed the draft (#262: a person who wants to hold the
- * PR requests changes or cancels the Work); confirmed loss → back to draft only when the Factory placed ready; unknown → nothing (no flag
+ * Spec §9.3: which conversion applies to the OBSERVED flag. Ready → mark ready, whoever placed the draft (a person who wants to hold the PR
+ * requests changes or cancels the Work); confirmed loss → back to draft only when the Factory placed ready; unknown → nothing (no flag
  * oscillation on a network failure). A not-applied conversion of the same basis is never repeated implicitly.
  */
 export function readinessAction(input: {
@@ -239,9 +239,9 @@ export function internalReadiness(previous: Pick<ReadinessView, 'internal' | 'la
   return previous?.internal === 'ready' && sameBasis(previous.latest.basis, evaluation.basis) ? 'ready' : 'unknown';
 }
 
-/** A ready over the Factory's draft is a human ready (#262: a draft over its ready is not a human flag; the Factory takes it out of draft). */
-export function humanFlag(view: Pick<ReadinessView, 'flag'>, observed: 'draft' | 'ready' | 'unknown'): { humanReady: boolean } {
-  return { humanReady: observed === 'ready' && view.flag.factory === 'draft' };
+/** A ready over the Factory's draft is a human ready. A draft over its ready is not a human flag: the Factory takes it out of draft. */
+export function isHumanReady(view: Pick<ReadinessView, 'flag'>, observed: 'draft' | 'ready' | 'unknown'): boolean {
+  return observed === 'ready' && view.flag.factory === 'draft';
 }
 
 export const readinessFingerprint = (evaluation: ReadinessEvaluation) =>

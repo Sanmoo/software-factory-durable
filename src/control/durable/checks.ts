@@ -188,7 +188,7 @@ export function createChecksTracker(deps: ChecksTrackerOptions) {
                     unless: {
                       headSha: latest.pullRequest.headSha!,
                       baseRef: latest.pullRequest.baseRef!,
-                      // Ticket 16: a draft/ready flip (e.g. a human draft) makes the light read a full one.
+                      // Ticket 16: a draft/ready flip (e.g. a human ready) makes the light read a full one.
                       ...(latest.pullRequest.draft !== null ? { draft: latest.pullRequest.draft } : {}),
                     },
                   }
