@@ -275,7 +275,7 @@ test('AC6 / A9 part B exception: a returned configuration failure (drift/authori
   );
 });
 
-test('#287: a credential the Harness refused blocks the Work at once, consumes no recovery and names the login; the existing override continues it', async t => {
+test('a credential the Harness refused blocks the Work at once, consumes no recovery and names the login; the existing override continues it', async t => {
   const h = await harness(t);
   await h.start([{ kind: 'fail', code: 'WORKER_CREDENTIAL_REFUSED' }, { kind: 'complete' }]);
   await idle(h, 1);

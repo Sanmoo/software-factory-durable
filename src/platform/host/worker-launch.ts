@@ -202,7 +202,7 @@ const limitCodes = {
   context: 'WORKER_CONTEXT_LIMIT',
   'provider-bytes': 'WORKER_PROVIDER_OUTPUT_LIMIT',
 } as const;
-// #287: the failures the Claude Code Harness reports that repeating cannot fix.
+// The failures the Claude Code Harness reports that repeating cannot fix.
 const harnessFailureCodes = { 'credential-refused': 'WORKER_CREDENTIAL_REFUSED', 'model-not-found': 'WORKER_MODEL_NOT_FOUND' } as const;
 /** An own interrupted Builder: its budget count, a Harness or provider failure or a byte limit, else a plain interruption. */
 function builderInterruptedCode(result: {

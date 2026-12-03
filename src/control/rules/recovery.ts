@@ -99,6 +99,11 @@ const transient = new Set([
 ]);
 // Phase prefixes of the dispatch holds (`${phase}_${code}`) that may wrap a transient worker failure.
 const phases = ['ACTIVATE_', 'STARTED_', 'REVIEW_', 'COMPLETED_', 'STOP_'];
+/** A code without the dispatch phase prefix that may wrap it. */
+const bareCode = (code: string) => {
+  const prefix = phases.find(item => code.startsWith(item));
+  return prefix ? code.slice(prefix.length) : code;
+};
 
 /**
  * Ticket 50: host capacity refusals raised BEFORE any boot/preparation effect (free memory or storage below what this guest needs NOW). They
@@ -160,8 +165,7 @@ export const blockingStartRefusal = (code: string | null | undefined): code is s
 export function classifyInterruption(code: string | null): { kind: 'recoverable' } | { kind: 'blocking'; code: string } {
   const value = code ?? 'CONTROLLER_CRASH';
   if (transient.has(value) || isBootCapacityRefusal(value)) return { kind: 'recoverable' };
-  const prefix = phases.find(item => value.startsWith(item));
-  if (prefix && transient.has(value.slice(prefix.length))) return { kind: 'recoverable' };
+  if (transient.has(bareCode(value))) return { kind: 'recoverable' };
   return { kind: 'blocking', code: value };
 }
 
@@ -356,8 +360,8 @@ export function blockedRequestImpediment(workId: string, reference: string, code
   };
 }
 
-/** #287: what the operator fixes when the Claude Code Harness refused the Builder's credential or does not know its model. */
-const harnessFixes: Record<string, string> = {
+/** What the operator fixes when the Claude Code Harness refused the Builder's credential or does not know its model. */
+const harnessFixes: Partial<Record<string, string>> = {
   WORKER_CREDENTIAL_REFUSED:
     'The Harness refused the Claude Code credential of the Builder (the `credentialFile` of `models.builder`): renew it with ' +
     '`factory login --harness claude-code`, or check the account of the subscription or API key',
@@ -385,7 +389,7 @@ export function blockedFailureImpediment(
         : why === 'publication'
           ? 'not a transient operational failure of a publication activation (its effects are decided by the discovery, never by a repetition)'
           : 'not a transient operational failure';
-  const fix = harnessFixes[phases.reduce((bare, prefix) => (bare.startsWith(prefix) ? bare.slice(prefix.length) : bare), code)];
+  const fix = harnessFixes[bareCode(code)];
   return {
     code: 'RECOVERY_BLOCKED',
     scope: 'work',
@@ -428,8 +432,7 @@ export function returnedFailureRecovery(input: {
   /** The Execution was a publish-only activation: its attempt is decided by the discovery and never repeated (spec §9.1). */ publication?: boolean;
 }): { kind: 'recover' } | { kind: 'block'; why: 'deterministic' | 'repeated' | 'publication' } {
   if (input.publication) return { kind: 'block', why: 'publication' };
-  const prefix = phases.find(item => input.code.startsWith(item));
-  const bare = prefix ? input.code.slice(prefix.length) : input.code;
+  const bare = bareCode(input.code);
   if (deterministicFailures.some(pattern => pattern.test(input.code) || pattern.test(bare))) return { kind: 'block', why: 'deterministic' };
   if (input.previous?.outcome === 'failure' && input.previous.code === input.code) return { kind: 'block', why: 'repeated' };
   return { kind: 'recover' };
