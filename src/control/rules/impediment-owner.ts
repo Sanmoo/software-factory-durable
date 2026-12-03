@@ -1,0 +1,108 @@
+// Pure rule: who resolves an Impediment. The owner follows the exit, never what is stopped: the developer when the exit is a decision about
+// the Work or content in the tracker or the repository; the operator when only the machine or the installation's accounts remove it; none
+// when it passes with time or another attempt. In doubt between developer and operator, the operator.
+import { blockedStartCodePattern } from '../../contracts/index.js';
+import type { Impediment, ImpedimentOwner } from '../types.js';
+
+/** Owner of every Impediment code the Control creates (a `RECOVERY_BLOCKED` read without its cause falls to the operator). */
+export const impedimentOwners = {
+  QUESTION_PENDING: 'developer',
+  HUMAN_CHANGE_RECONCILIATION: 'developer',
+  PULL_REQUEST_CLOSED_UNMERGED: 'developer',
+  RESUME_REQUIRED: 'developer',
+  AUTHORIZATION_WITHDRAWN: 'developer',
+  ENVIRONMENT_NOT_DECLARED: 'developer',
+  ENVIRONMENT_DECLARATION_INVALID: 'developer',
+  BASE_TARGET_CHANGED: 'developer',
+  PUBLICATION_BLOCKED: 'developer',
+  PUBLICATION_NOT_PUBLISHABLE: 'developer',
+  GUEST_EFFECT_OUT_OF_SCOPE: 'developer',
+  CORRECTION_LIMIT_REACHED: 'developer',
+  RECOVERY_LIMIT_REACHED: 'developer',
+  CONTINUATION_LIMIT_REACHED: 'developer',
+  NO_PROGRESS_BETWEEN_BOOTS: 'developer',
+  EXECUTION_TIMEOUT: 'developer',
+  PROMPT_TOO_LARGE: 'developer',
+  RECOVERY_CONTEXT_INSUFFICIENT: 'developer',
+  REPAIR_EVENT_ALREADY_TREATED: 'developer',
+  SANDBOX_CAPABILITY_MISSING: 'operator',
+  GLOBAL_PAUSE: 'operator',
+  RECOVERY_CESSATION_UNCONFIRMED: 'operator',
+  RECOVERY_BLOCKED: 'operator',
+  DEPENDENCIES_NOT_EVALUATED: 'none',
+  DEPENDENCY_PENDING: 'none',
+  DEPENDENCY_EVALUATION_INCONCLUSIVE: 'none',
+  ENVIRONMENT_NOT_EVALUATED: 'none',
+  AUTHORIZATION_RESUME_PENDING: 'none',
+  AUTHORIZATION_NOT_CONFIRMED: 'none',
+  WORK_CANCELLED: 'none',
+  RECOVERY_START_UNCERTAIN: 'none',
+  TIMEOUT_OVERRUN_NOT_EXCLUDED: 'none',
+  QUESTION_CONTENT_LOST: 'none',
+  QUESTION_NOT_RECORDED: 'none',
+  QUESTION_ID_CONFLICT: 'none',
+  QUESTION_RECORDED_EXECUTION_UNCERTAIN: 'none',
+} as const satisfies Record<string, ImpedimentOwner>;
+export type ImpedimentCode = keyof typeof impedimentOwners;
+
+export const impedimentOwner = (code: string): ImpedimentOwner =>
+  Object.hasOwn(impedimentOwners, code) ? impedimentOwners[code as ImpedimentCode] : 'operator';
+
+/** An Impediment with the owner of its code, or the owner its cause names. */
+export const impediment = (fields: Omit<Impediment, 'owner'> & { code: ImpedimentCode }, owner = impedimentOwner(fields.code)): Impediment => ({
+  ...fields,
+  owner,
+});
+
+/** An Impediment as stored: one recorded before owners existed has none, and gets the owner of its code. */
+export const ownedImpediment = (item: Omit<Impediment, 'owner'> & { owner?: ImpedimentOwner | undefined }): Impediment => ({
+  ...item,
+  owner: item.owner ?? impedimentOwner(item.code),
+});
+
+// Phase prefixes of the dispatch holds (`${phase}_${code}`) that may wrap a returned failure.
+export const failurePhases = ['ACTIVATE_', 'STARTED_', 'REVIEW_', 'COMPLETED_', 'STOP_'];
+
+/**
+ * Returned failures that repeating cannot fix, derived conservatively from the code catalog (matched also after the dispatch phase prefix),
+ * each with who fixes it: a boot/preparation refusal, the installation, release and Sandbox configuration, the worker profile/launch setup,
+ * any drift, anything not composed/configured/enabled, credentials and model or GitHub login/authorization belong to the operator; the
+ * repository's environment declaration and a context that does not fit the prompt, to the developer. A code that is not here gets ONE
+ * automatic operational recovery; a new deterministic code must be added here or it costs one recovery unit before `repeated` blocks it.
+ */
+export const failuresRepeatingCannotFix: readonly { pattern: RegExp; owner: 'developer' | 'operator' }[] = [
+  { pattern: /^ENVIRONMENT_DECLARATION_|^ENVIRONMENT_NOT_DECLARED$/, owner: 'developer' },
+  { pattern: /^(PROMPT_TOO_LARGE|RECOVERY_CONTEXT_INSUFFICIENT)$/, owner: 'developer' },
+  { pattern: blockedStartCodePattern, owner: 'operator' },
+  {
+    pattern: /^ENVIRONMENT_(CONFIGURATION|BASE|PREPARATION|DISK|OWNERSHIP|REF)_|^ENVIRONMENT_NOT_(PINNED|EVALUATED|PREPARED|OWNED)$/,
+    owner: 'operator',
+  },
+  { pattern: /^(INSTALLATION|RELEASE|ARTIFACT_SEED|GUEST_ASSETS?|WORKER_PROFILE)_/, owner: 'operator' },
+  { pattern: /^SANDBOX_(CAPABILITY_MISSING|ADAPTER_UNAVAILABLE|RUNTIME_PATH_TOO_LONG)$/, owner: 'operator' },
+  {
+    pattern:
+      /^WORKER_(NODE24_REQUIRED|PRIVATE_PATH_REQUIRED|ROLE_UNSUPPORTED|QUALIFICATION_CLOSED|BUDGET_INVALID|ENVIRONMENT_INVALID|LAUNCH_INVALID|BOOTSTRAP_INVALID|MODEL_MISMATCH|MODEL_NOT_FOUND|BOOT_MISMATCH)$/,
+    owner: 'operator',
+  },
+  { pattern: /_DRIFT$/, owner: 'operator' },
+  { pattern: /_CONFIGURATION_(INVALID|MISMATCH)$/, owner: 'operator' },
+  { pattern: /_NOT_(COMPOSED|CONFIGURED|ENABLED)$/, owner: 'operator' },
+  { pattern: /(^|_)(CREDENTIALS?|AUTHENTICATION|AUTHORIZATION|AUTHORIZED|UNAUTHORIZED|AUTH|OAUTH|LOGIN|FORBIDDEN|DENIED)(_|$)/, owner: 'operator' },
+];
+
+/** Who fixes a returned failure the catalog lists, or null when repeating may fix it. */
+export function catalogedFailure(code: string): 'developer' | 'operator' | null {
+  const prefix = failurePhases.find(item => code.startsWith(item));
+  const bare = prefix ? code.slice(prefix.length) : code;
+  return failuresRepeatingCannotFix.find(entry => entry.pattern.test(code) || entry.pattern.test(bare))?.owner ?? null;
+}
+
+/**
+ * The owner of a `RECOVERY_BLOCKED` by its cause: one whose exit is another attempt has none; a failure repeating cannot fix belongs to
+ * whoever the catalog names (an unlisted one, to the operator); any other failure waits for the developer's decision about the Work.
+ */
+export function blockedRecoveryOwner(cause: { kind: 'retry' } | { kind: 'failure'; code: string; deterministic: boolean }): ImpedimentOwner {
+  if (cause.kind === 'retry') return 'none';
+  return cause.deterministic ? (catalogedFailure(cause.code) ?? 'operator') : 'developer';
+}

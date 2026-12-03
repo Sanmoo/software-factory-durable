@@ -167,8 +167,8 @@ test('ticket 61: two concurrent own publications of the same installation — ne
     const publication = record.publication!;
     Object.assign(publication, { state: 'blocked', reasons: [`UNEXPECTED_REF_CHANGE:${otherRef}`], linkedHeads: [], nextStep: blockedStep });
     record.impediments = [
-      { code: 'PUBLICATION_BLOCKED', scope: 'work', since: 'x', nextStep: blockedStep },
-      { code: 'GUEST_EFFECT_OUT_OF_SCOPE', scope: 'work', since: 'x', nextStep: 'old text' },
+      { code: 'PUBLICATION_BLOCKED', scope: 'work', owner: 'developer', since: 'x', nextStep: blockedStep },
+      { code: 'GUEST_EFFECT_OUT_OF_SCOPE', scope: 'work', owner: 'developer', since: 'x', nextStep: 'old text' },
     ];
   });
   // A real change outside both publications appeared meanwhile.

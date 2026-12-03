@@ -116,7 +116,7 @@ test('AC1: every unmet condition is an independent reason; resolving one never h
   const blocked = evaluate({
     checks: waiting,
     facts: {
-      impediments: [{ code: 'QUESTION_PENDING', scope: 'work', nextStep: 'x', questionId: 'q1' }],
+      impediments: [{ code: 'QUESTION_PENDING', scope: 'work', owner: 'developer', nextStep: 'x', questionId: 'q1' }],
       queue: { pending: true },
       correction: { consumed: false },
       dependencies: { latest: { ...facts().dependencies.latest!, conclusion: 'pending' }, lastComplete: null },
@@ -539,7 +539,7 @@ test('each reason carries its area, certainty, code and subject only when it nam
   assert.deepEqual(evaluate({ installation: 'reconciliation-required' }).reasons, [
     reason('installation', 'uncertain', 'INSTALLATION_RECONCILIATION_REQUIRED'),
   ]);
-  const impediments = Array.from({ length: 33 }, (_, index) => ({ code: `I${index}`, scope: 'work' as const, nextStep: 'x' }));
+  const impediments = Array.from({ length: 33 }, (_, index) => ({ code: `I${index}`, scope: 'work' as const, owner: 'operator' as const, nextStep: 'x' }));
   const blocked = evaluate({ facts: { impediments } }).reasons;
   assert.equal(blocked.length, 32, 'at most 32 impediments');
   assert.deepEqual(blocked[0], reason('impediment', 'confirmed', 'I0'));

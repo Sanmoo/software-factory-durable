@@ -1,3 +1,4 @@
+import { impediment } from '../rules/impediment-owner.js';
 import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { defineDoc, defineDocFamily } from '@earendil-works/pi-durable';
@@ -181,12 +182,12 @@ function admissionImpediments(jira: JiraAdmissionEvidence | null, admittedAt: st
   return jira
     ? []
     : [
-        {
+        impediment({
           code: 'DEPENDENCIES_NOT_EVALUATED',
           scope: 'work',
           since: admittedAt,
           nextStep: 'Native blocked_by evaluation must complete before any dispatch; the next polling round evaluates it.',
-        },
+        }),
       ];
 }
 
@@ -416,7 +417,7 @@ export async function recordDependencies(
     const previous = work.dependencies ?? { latest: null, lastComplete: null };
     const before = previous.latest?.conclusion ?? null;
     const known = new Map(work.impediments.map(item => [item.code, item.since]));
-    const derived = dependencyImpediments(evaluation, evaluation.evaluatedAt).map(item => ({ ...item, since: known.get(item.code) ?? item.since }));
+    const derived = dependencyImpediments(evaluation, evaluation.evaluatedAt).map(item => impediment({ ...item, since: known.get(item.code) ?? item.since }));
     work.impediments = [...work.impediments.filter(item => !(dependencyImpedimentCodes as readonly string[]).includes(item.code)), ...derived];
     work.dependencies = {
       latest: evaluation,

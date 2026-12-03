@@ -23,6 +23,7 @@ test('a new Work starts not evaluated, with the impediment that says the declara
     impediment: {
       code: 'ENVIRONMENT_NOT_EVALUATED',
       scope: 'work',
+      owner: 'none',
       since: at,
       nextStep: 'The environment declaration (.factory/environment.yaml at the base commit) has not been read yet; polling reads it before any start.',
     },
@@ -62,6 +63,7 @@ test('a missing file keeps the Work from starting and records the event only on 
     impediment: {
       code: 'ENVIRONMENT_NOT_DECLARED',
       scope: 'work',
+      owner: 'developer',
       since: at,
       nextStep:
         'acme/project (main at bbbbbbbbbbbb) has no .factory/environment.yaml; every repository declares the environment its Work runs in. ' +
@@ -89,6 +91,7 @@ test('an invalid file keeps the Work from starting, shows at most 8 errors and k
     impediment: {
       code: 'ENVIRONMENT_DECLARATION_INVALID',
       scope: 'work',
+      owner: 'developer',
       since: at,
       nextStep:
         `.factory/environment.yaml of acme/project (main at bbbbbbbbbbbb) is invalid: ${shown}; …. ` +
@@ -121,6 +124,7 @@ test('an unread declaration keeps the Work not evaluated, since its first unread
     impediment: {
       code: 'ENVIRONMENT_NOT_EVALUATED',
       scope: 'work',
+      owner: 'none',
       since: at,
       nextStep:
         'The environment declaration of acme/project (main) could not be read (GITHUB_RATE_LIMITED); nothing is concluded and the Work does not ' +

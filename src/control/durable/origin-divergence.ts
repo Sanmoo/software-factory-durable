@@ -1,3 +1,4 @@
+import { impediment } from '../rules/impediment-owner.js';
 import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { Session } from './store.js';
@@ -153,16 +154,18 @@ export async function settleBranchAbsent(
       state: 'awaiting-answer',
       resolvedAt: null,
     };
-    work.impediments.push({
-      code: 'QUESTION_PENDING',
-      scope: 'work',
-      since: at,
-      questionId,
-      nextStep:
-        `The Work branch ${input.branch} no longer exists on origin. Answer with ` +
-        `\`/factory answer ${questionId} ${branchAbsentKeywords.restart}\` (restart from the base) or \`/factory answer ${questionId} ${branchAbsentKeywords.end}\` (end the Work) on the Ticket, ` +
-        `or locally with \`factory answer ${questionId} ${branchAbsentKeywords.restart}|${branchAbsentKeywords.end}\`.`,
-    });
+    work.impediments.push(
+      impediment({
+        code: 'QUESTION_PENDING',
+        scope: 'work',
+        since: at,
+        questionId,
+        nextStep:
+          `The Work branch ${input.branch} no longer exists on origin. Answer with ` +
+          `\`/factory answer ${questionId} ${branchAbsentKeywords.restart}\` (restart from the base) or \`/factory answer ${questionId} ${branchAbsentKeywords.end}\` (end the Work) on the Ticket, ` +
+          `or locally with \`factory answer ${questionId} ${branchAbsentKeywords.restart}|${branchAbsentKeywords.end}\`.`,
+      }),
+    );
     work.history.push({ at, event: 'question-recorded', origin: 'controller-dispatch', questionId, detail: `origin-branch-absent:${input.confirmed}` });
     work.history.push({
       at,

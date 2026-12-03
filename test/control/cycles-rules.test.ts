@@ -14,6 +14,7 @@ import {
 } from '../../src/control/rules/cycles.js';
 import type { ExecutionView, WorkView } from '../../src/control/types.js';
 import { ticket } from './doubles.js';
+import { impedimentOwner } from '../../src/control/rules/impediment-owner.js';
 
 // Ticket 25 pure rules: the variations of withdrawal/restoration, cancellation, resume, reopen and new cycles (flows cover one per mechanism).
 const at = '2026-11-15T12:00:00.000Z';
@@ -72,7 +73,7 @@ test('authorization facts: only a confirmed closure or label absence withdraws; 
 
 test('authorization change: withdrawal once; restoration only observed (once); resume/new-cycle confirmations need an authorized read; other impediments untouched', () => {
   const withdrawn = authorizationChange(
-    work({ impediments: [{ code: 'QUESTION_PENDING', scope: 'work', nextStep: '' }] }),
+    work({ impediments: [{ code: 'QUESTION_PENDING', scope: 'work', owner: 'developer', nextStep: '' }] }),
     { kind: 'withdrawn', codes: ['LABEL_NOT_PRESENT'] },
     at,
   );
@@ -81,7 +82,7 @@ test('authorization change: withdrawal once; restoration only observed (once); r
     [['AUTHORIZATION_WITHDRAWN'], [], ['authorization-withdrawn'], 'withdrawn'],
   );
   const suspended = work({
-    impediments: [{ code: 'AUTHORIZATION_WITHDRAWN', scope: 'work', nextStep: '' }],
+    impediments: [{ code: 'AUTHORIZATION_WITHDRAWN', scope: 'work', owner: 'developer', nextStep: '' }],
     authorization: { ...authorization, withdrawal: { observedAt: at, codes: ['X'], restoredObservedAt: null } },
   });
   assert.deepEqual(authorizationChange(suspended, { kind: 'withdrawn', codes: ['X'] }, at).add, [], 'repeated withdrawal adds nothing');
@@ -98,8 +99,8 @@ test('authorization change: withdrawal once; restoration only observed (once); r
   assert.deepEqual(again.events, [], 'restoration observed once');
   const pending = work({
     impediments: [
-      { code: 'AUTHORIZATION_RESUME_PENDING', scope: 'work', nextStep: '' },
-      { code: 'AUTHORIZATION_NOT_CONFIRMED', scope: 'work', nextStep: '' },
+      { code: 'AUTHORIZATION_RESUME_PENDING', scope: 'work', owner: 'none', nextStep: '' },
+      { code: 'AUTHORIZATION_NOT_CONFIRMED', scope: 'work', owner: 'none', nextStep: '' },
     ],
   });
   assert.deepEqual(authorizationChange(pending, { kind: 'authorized' }, at).remove, ['AUTHORIZATION_RESUME_PENDING', 'AUTHORIZATION_NOT_CONFIRMED']);
@@ -124,8 +125,8 @@ test('cancel / resume / reopen decisions never revive a cancelled or delivered c
     resumeDecision(
       work({
         impediments: [
-          { code: 'AUTHORIZATION_WITHDRAWN', scope: 'work', nextStep: '' },
-          { code: 'EXECUTION_TIMEOUT', scope: 'work', nextStep: '' },
+          { code: 'AUTHORIZATION_WITHDRAWN', scope: 'work', owner: 'developer', nextStep: '' },
+          { code: 'EXECUTION_TIMEOUT', scope: 'work', owner: 'developer', nextStep: '' },
         ],
       }),
       true,
@@ -223,7 +224,13 @@ test('Jira ticket 04: a Jira Work is authorized by its ORIGIN source label; only
   assert.deepEqual(jiraAuthorizationFacts({ source, observation: { kind: 'unavailable', code: 'JIRA_TIMEOUT' } }), { kind: 'unknown', code: 'JIRA_TIMEOUT' });
 });
 
-const impediment = (code: string, since?: string) => ({ code, scope: 'work' as const, nextStep: '', ...(since ? { since } : {}) });
+const impediment = (code: string, since?: string) => ({
+  code,
+  scope: 'work' as const,
+  owner: impedimentOwner(code),
+  nextStep: '',
+  ...(since ? { since } : {}),
+});
 
 test('the cycle impediment codes are the ones the operator sees', () => {
   assert.deepEqual(cycleImpediments, {
@@ -251,6 +258,7 @@ test('a withdrawal records its codes, its instruction and the withdrawal, and dr
       {
         code: 'AUTHORIZATION_WITHDRAWN',
         scope: 'work',
+        owner: 'developer',
         since: at,
         nextStep:
           'The Ticket no longer authorizes work (TICKET_NOT_OPEN, LABEL_NOT_PRESENT). No new activation starts; an activity already running may ' +

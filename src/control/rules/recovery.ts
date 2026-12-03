@@ -9,6 +9,7 @@ import {
 } from '../../contracts/index.js';
 import type { Impediment, PublicationView } from '../types.js';
 import { reviewerRoles } from './review.js';
+import { blockedRecoveryOwner, catalogedFailure, failurePhases, impediment } from './impediment-owner.js';
 import { preservationClaim, recreatedClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import { gateRefusedCode } from './preservation.js';
 import { notPublishableImpediment } from './dependencies.js';
@@ -97,11 +98,9 @@ const transient = new Set([
   'BOOT_SWAP_ORIGIN_NOT_CONTINUOUS',
   'BOOT_SWAP_START_REFUSED',
 ]);
-// Phase prefixes of the dispatch holds (`${phase}_${code}`) that may wrap a transient worker failure.
-const phases = ['ACTIVATE_', 'STARTED_', 'REVIEW_', 'COMPLETED_', 'STOP_'];
 /** A code without the dispatch phase prefix that may wrap it. */
 const bareCode = (code: string) => {
-  const prefix = phases.find(item => code.startsWith(item));
+  const prefix = failurePhases.find(item => code.startsWith(item));
   return prefix ? code.slice(prefix.length) : code;
 };
 
@@ -304,13 +303,17 @@ export function recoveryImpediment(
   const nextStep =
     code === 'RECOVERY_CESSATION_UNCONFIRMED'
       ? `The host could not confirm the cessation of this Work's own boot/worker/subprocesses (${detail}); its Slot and reservation are kept and no ` +
-        'substitute starts. Inspect the environment (`factory show`); the next controller boot observes and stops it again.'
+        'substitute starts. Inspect the environment (`factory show`) and stop what still runs on the host; then restart the controller (`factory run`, ' +
+        'or its service): its boot observes the cessation again and releases the Slot.'
       : code === 'RECOVERY_START_UNCERTAIN'
         ? `It cannot be established whether the interrupted Execution started (${detail}); its budget reservation is kept (never consumed or released ` +
           'by guess). Inspect the Records evidence of the Execution and decide explicitly.'
         : `The interrupted Execution ended with ${detail}, which is not a transient operational failure: nothing is retried automatically. Inspect ` +
           'the Execution evidence and decide explicitly.';
-  return { code, scope: 'work', since, nextStep };
+  return impediment(
+    { code, scope: 'work', since, nextStep },
+    code === 'RECOVERY_BLOCKED' ? blockedRecoveryOwner({ kind: 'failure', code: detail, deterministic: false }) : undefined,
+  );
 }
 
 /**
@@ -349,15 +352,18 @@ export function positiveResolution(input: {
 
 /** `RECOVERY_BLOCKED` by a lost Builder request (ticket 27), with the explicit exit of ticket 41. */
 export function blockedRequestImpediment(workId: string, reference: string, code: string, since: string): Impediment {
-  return {
-    code: 'RECOVERY_BLOCKED',
-    scope: 'work',
-    since,
-    nextStep:
-      `The interrupted Builder preserved a request in Records that could not be read intact (${code}); ` +
-      'nothing is retried automatically and the lost request is never reconstructed. Inspect the Execution evidence; to continue WITHOUT it, ' +
-      `\`factory resume ${workId} --override-blocked-recovery ${reference} --request-id <id>\` (one operational recovery unit), or \`factory cancel ${workId}\`.`,
-  };
+  return impediment(
+    {
+      code: 'RECOVERY_BLOCKED',
+      scope: 'work',
+      since,
+      nextStep:
+        `The interrupted Builder preserved a request in Records that could not be read intact (${code}); ` +
+        'nothing is retried automatically and the lost request is never reconstructed. Inspect the Execution evidence; to continue WITHOUT it, ' +
+        `\`factory resume ${workId} --override-blocked-recovery ${reference} --request-id <id>\` (one operational recovery unit), or \`factory cancel ${workId}\`.`,
+    },
+    blockedRecoveryOwner({ kind: 'retry' }),
+  );
 }
 
 /** What the operator fixes when the Claude Code Harness refused the Builder's credential or does not know its model. */
@@ -390,36 +396,20 @@ export function blockedFailureImpediment(
           ? 'not a transient operational failure of a publication activation (its effects are decided by the discovery, never by a repetition)'
           : 'not a transient operational failure';
   const fix = harnessFixes[bareCode(code)];
-  return {
-    code: 'RECOVERY_BLOCKED',
-    scope: 'work',
-    since,
-    nextStep:
-      `The Execution ended with ${code}, which is ${cause}: ` +
-      `nothing is retried automatically. ${fix ?? 'Inspect the Execution evidence (`factory show`, `factory logs`) and fix the cause'}; then, to continue in a substitute ` +
-      `Execution, \`factory resume ${workId} --override-blocked-recovery ${reference} --request-id <id>\` (one operational recovery unit), or \`factory cancel ${workId}\`.`,
-  };
+  return impediment(
+    {
+      code: 'RECOVERY_BLOCKED',
+      scope: 'work',
+      since,
+      nextStep:
+        `The Execution ended with ${code}, which is ${cause}: ` +
+        `nothing is retried automatically. ${fix ?? 'Inspect the Execution evidence (`factory show`, `factory logs`) and fix the cause'}; then, to continue in a substitute ` +
+        `Execution, \`factory resume ${workId} --override-blocked-recovery ${reference} --request-id <id>\` (one operational recovery unit), or \`factory cancel ${workId}\`.`,
+    },
+    blockedRecoveryOwner({ kind: 'failure', code, deterministic: why === 'deterministic' }),
+  );
 }
 
-/**
- * Acceptance finding A9, part B — returned failures that repeating cannot fix, derived conservatively from the code catalog (matched after
- * the dispatch phase prefix): a boot/preparation refusal (ticket 50 has its own decision), the environment declaration/preparation, the
- * installation, release and Sandbox configuration, the worker profile/launch setup, any drift, anything not composed/configured/enabled,
- * credentials and model or GitHub login/authorization, and a resumption that cannot be built. A code that is not here gets ONE automatic
- * operational recovery; a new deterministic code must be added here or it costs one recovery unit before `repeated` blocks it.
- */
-const deterministicFailures: readonly RegExp[] = [
-  blockedStartCodePattern,
-  /^ENVIRONMENT_(DECLARATION|CONFIGURATION|BASE|PREPARATION|DISK|OWNERSHIP|REF)_|^ENVIRONMENT_NOT_(DECLARED|PINNED|EVALUATED|PREPARED|OWNED)$/,
-  /^(INSTALLATION|RELEASE|ARTIFACT_SEED|GUEST_ASSETS?|WORKER_PROFILE)_/,
-  /^SANDBOX_(CAPABILITY_MISSING|ADAPTER_UNAVAILABLE|RUNTIME_PATH_TOO_LONG)$/,
-  /^WORKER_(NODE24_REQUIRED|PRIVATE_PATH_REQUIRED|ROLE_UNSUPPORTED|QUALIFICATION_CLOSED|BUDGET_INVALID|ENVIRONMENT_INVALID|LAUNCH_INVALID|BOOTSTRAP_INVALID|MODEL_MISMATCH|MODEL_NOT_FOUND|BOOT_MISMATCH)$/,
-  /_DRIFT$/,
-  /_CONFIGURATION_(INVALID|MISMATCH)$/,
-  /_NOT_(COMPOSED|CONFIGURED|ENABLED)$/,
-  /(^|_)(CREDENTIALS?|AUTHENTICATION|AUTHORIZATION|AUTHORIZED|UNAUTHORIZED|AUTH|OAUTH|LOGIN|FORBIDDEN|DENIED)(_|$)/,
-  /^(PROMPT_TOO_LARGE|RECOVERY_CONTEXT_INSUFFICIENT)$/,
-];
 /**
  * Acceptance finding A9, part B (Operator decision of 2026-11-22: bounded self-recovery before an operator command): a returned failure
  * that is not transient is recovered by ONE automatic operational recovery (ticket 26's ordinary path and budget), EXCEPT (a) a
@@ -432,8 +422,7 @@ export function returnedFailureRecovery(input: {
   /** The Execution was a publish-only activation: its attempt is decided by the discovery and never repeated (spec §9.1). */ publication?: boolean;
 }): { kind: 'recover' } | { kind: 'block'; why: 'deterministic' | 'repeated' | 'publication' } {
   if (input.publication) return { kind: 'block', why: 'publication' };
-  const bare = bareCode(input.code);
-  if (deterministicFailures.some(pattern => pattern.test(input.code) || pattern.test(bare))) return { kind: 'block', why: 'deterministic' };
+  if (catalogedFailure(input.code)) return { kind: 'block', why: 'deterministic' };
   if (input.previous?.outcome === 'failure' && input.previous.code === input.code) return { kind: 'block', why: 'repeated' };
   return { kind: 'recover' };
 }
@@ -539,21 +528,24 @@ export function blockedStartImpediment(workId: string, code: string, detail: str
           'declaration on the base branch and start a NEW cycle, since this Work stays pinned to its declaration), or retry if it was transient: the ' +
           'retry sets the failed attempt aside and prepares the base again.'
         : '';
-  return {
-    code: 'RECOVERY_BLOCKED',
-    scope: 'work',
-    since,
-    nextStep:
-      `The Execution's boot/preparation was refused with ${code}${detail ? ` (${detail})` : ''}; ` +
-      `nothing started and nothing is retried automatically.${why} After inspecting/fixing the cause, retry it explicitly: ` +
-      `\`factory resume ${workId} --retry-blocked-start ${code} --request-id <id>\`` +
-      (remedies.length
-        ? ` (or with \`--remedy ${remedies.join('|')}\`: ${remedies.map(remedy => remedyEffects[remedy]).join('; ')}${
-            remedies.some(isDiskRemedy) ? '; /workspace and /artifacts are kept and the old disk is set aside, never deleted' : ''
-          })`
-        : '') +
-      `, one operational recovery unit; or \`factory cancel ${workId}\`.`,
-  };
+  return impediment(
+    {
+      code: 'RECOVERY_BLOCKED',
+      scope: 'work',
+      since,
+      nextStep:
+        `The Execution's boot/preparation was refused with ${code}${detail ? ` (${detail})` : ''}; ` +
+        `nothing started and nothing is retried automatically.${why} After inspecting/fixing the cause, retry it explicitly: ` +
+        `\`factory resume ${workId} --retry-blocked-start ${code} --request-id <id>\`` +
+        (remedies.length
+          ? ` (or with \`--remedy ${remedies.join('|')}\`: ${remedies.map(remedy => remedyEffects[remedy]).join('; ')}${
+              remedies.some(isDiskRemedy) ? '; /workspace and /artifacts are kept and the old disk is set aside, never deleted' : ''
+            })`
+          : '') +
+        `, one operational recovery unit; or \`factory cancel ${workId}\`.`,
+    },
+    blockedRecoveryOwner(retriesEnvironmentBase(code) || remedies.some(isDiskRemedy) ? { kind: 'retry' } : { kind: 'failure', code, deterministic: true }),
+  );
 }
 
 export type StartRetryFacts = {
@@ -605,16 +597,19 @@ export const reviewerRetryLimitCode = 'REVIEWER_RETRY_LIMIT';
 
 /** Ticket 51: `RECOVERY_BLOCKED` by REVIEWER_RETRY_LIMIT, naming the only two operator decisions. */
 export function reviewerRetryLimitImpediment(workId: string, since: string): Impediment {
-  return {
-    code: 'RECOVERY_BLOCKED',
-    scope: 'work',
-    since,
-    nextStep:
-      'A reviewer failed again after its 2 automatic retries in the review round ' +
-      '(REVIEWER_RETRY_LIMIT); its own boot was stopped and nothing is retried automatically. Inspect the reviewer failures (`factory show`), then decide: ' +
-      `a new review round, \`factory resume ${workId} --new-review-round --request-id <id>\` (one operational recovery unit: the Builder resumes on the ` +
-      `preserved workspace and hands off again for a new round with the current reviewer budget), or \`factory cancel ${workId}\`. The unverified round is never accepted as verified.`,
-  };
+  return impediment(
+    {
+      code: 'RECOVERY_BLOCKED',
+      scope: 'work',
+      since,
+      nextStep:
+        'A reviewer failed again after its 2 automatic retries in the review round ' +
+        '(REVIEWER_RETRY_LIMIT); its own boot was stopped and nothing is retried automatically. Inspect the reviewer failures (`factory show`), then decide: ' +
+        `a new review round, \`factory resume ${workId} --new-review-round --request-id <id>\` (one operational recovery unit: the Builder resumes on the ` +
+        `preserved workspace and hands off again for a new round with the current reviewer budget), or \`factory cancel ${workId}\`. The unverified round is never accepted as verified.`,
+    },
+    blockedRecoveryOwner({ kind: 'retry' }),
+  );
 }
 
 /** A completed Execution's verification reason when its reviewed round had no complete opinion of both reviewers. */

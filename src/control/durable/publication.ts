@@ -1,3 +1,4 @@
+import { impediment } from '../rules/impediment-owner.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { ControlInput, ControlReceipt, DivergenceView, ExecutionView, PublicationDiscovery, PublicationView } from '../types.js';
@@ -53,15 +54,17 @@ function syncNotPublishableImpediment(work: WorkRecord, at: string) {
   const publication = work.publication;
   if (publication?.state !== 'not-publishable' || publication.pullRequest || work.result !== 'open') return;
   const incomplete = reviewIncompleteOf(work);
-  work.impediments.push({
-    code: notPublishableImpediment,
-    scope: 'work',
-    since: at,
-    nextStep:
-      `Nothing was published and the Work has no own pull request: the Execution content is not verified (${publication.reasons.join(', ')}). ` +
-      (incomplete ? `${incomplete} Otherwise, to try again with an instruction, ` : 'To try again with an instruction, ') +
-      `${retryOrCancelStep(work.work_id)}.`,
-  });
+  work.impediments.push(
+    impediment({
+      code: notPublishableImpediment,
+      scope: 'work',
+      since: at,
+      nextStep:
+        `Nothing was published and the Work has no own pull request: the Execution content is not verified (${publication.reasons.join(', ')}). ` +
+        (incomplete ? `${incomplete} Otherwise, to try again with an instruction, ` : 'To try again with an instruction, ') +
+        `${retryOrCancelStep(work.work_id)}.`,
+    }),
+  );
 }
 /** The incomplete reviewers of the not-publishable basis Execution's reviewed round, when its review ended REVIEW_INCOMPLETE; else null. */
 function reviewIncompleteOf(work: WorkRecord): string | null {
@@ -320,7 +323,7 @@ export async function blockLivePublication(session: Session, work_id: string, ex
     const nextStep = unpublishedBeforeStopStep(publication.verified?.head ?? '', reasons);
     Object.assign(publication, { state: 'blocked', reasons: [unpublishedBeforeStop, ...reasons].slice(0, 16), updatedAt: at, nextStep });
     if (!work.impediments.some(item => item.code === publicationImpediment))
-      work.impediments.push({ code: publicationImpediment, scope: 'work', since: at, nextStep });
+      work.impediments.push(impediment({ code: publicationImpediment, scope: 'work', since: at, nextStep }));
     history(work, 'publication-blocked', executionId, publication.reasons.join(','));
     return copy(publication);
   });
@@ -565,17 +568,19 @@ export async function recordDiscovery(
           // Ticket 61 / A14: where a new read may decide differently (another Work's own publication, a corrected marker) the command is named.
           reevaluationGuidance(decision.reasons, { workId: work.work_id, marker: publication.marker });
         if (!work.impediments.some(item => item.code === publicationImpediment))
-          work.impediments.push({ code: publicationImpediment, scope: 'work', since: at, nextStep: publication.nextStep });
+          work.impediments.push(impediment({ code: publicationImpediment, scope: 'work', since: at, nextStep: publication.nextStep }));
         const outOfScope = publicationAttempted(work) ? guestEffectOutOfScope(decision.reasons) : [];
         if (outOfScope.length && !work.impediments.some(item => item.code === guestEffectImpediment))
-          work.impediments.push({
-            code: guestEffectImpediment,
-            scope: 'work',
-            since: at,
-            nextStep:
-              `The publish-only session's effects exceeded its scope (${outOfScope.join(', ')}): GitHub permissions cannot separate push from merge, so Control ` +
-              'verified it after the activation. Nothing is repaired or repeated; operator must inspect the repository (refs, pull requests) and decide explicitly.',
-          });
+          work.impediments.push(
+            impediment({
+              code: guestEffectImpediment,
+              scope: 'work',
+              since: at,
+              nextStep:
+                `The publish-only session's effects exceeded its scope (${outOfScope.join(', ')}): GitHub permissions cannot separate push from merge, so Control ` +
+                'verified it after the activation. Nothing is repaired or repeated; operator must inspect the repository (refs, pull requests) and decide explicitly.',
+            }),
+          );
         if (!reevaluation) history(work, 'publication-blocked', input.executionId, decision.reasons.join(','));
       } else if (decision.outcome === 'diverged') {
         // Ticket 21 (spec §10.1): never a recapture of the remote tip as a new lease. The divergence, its Question and the write block share
@@ -634,17 +639,19 @@ export async function recordDiscovery(
         publication.nextStep =
           `The branch holds commits the Factory did not make (${decision.current}); nothing is written until the operator answers Question ${questionId} ` +
           `(\`incorporate\` = preserve them, the default; \`discard ${decision.current}\` = discard exactly them).`;
-        work.impediments.push({
-          code: 'QUESTION_PENDING',
-          scope: 'work',
-          since: at,
-          questionId,
-          nextStep:
-            `Answer with \`/factory answer ${questionId} incorporate\` (or ` +
-            `\`discard ${decision.current}\`) on the Ticket, or locally with \`factory answer ${questionId} incorporate\`.`,
-        });
+        work.impediments.push(
+          impediment({
+            code: 'QUESTION_PENDING',
+            scope: 'work',
+            since: at,
+            questionId,
+            nextStep:
+              `Answer with \`/factory answer ${questionId} incorporate\` (or ` +
+              `\`discard ${decision.current}\`) on the Ticket, or locally with \`factory answer ${questionId} incorporate\`.`,
+          }),
+        );
         if (!work.impediments.some(item => item.code === reconciliationImpediment)) {
-          work.impediments.push({ code: reconciliationImpediment, scope: 'work', since: at, questionId, nextStep: publication.nextStep });
+          work.impediments.push(impediment({ code: reconciliationImpediment, scope: 'work', since: at, questionId, nextStep: publication.nextStep }));
         } else
           work.impediments = work.impediments.map(item =>
             item.code === reconciliationImpediment ? { ...item, questionId, nextStep: publication.nextStep! } : item,
@@ -664,7 +671,7 @@ export async function recordDiscovery(
           `The own pull request #${decision.pullRequest.number} now targets ${decision.to} instead of ${decision.from} (changed outside the Factory). Nothing ` +
           `continues until its base is restored to ${decision.from} on GitHub (re-read every cycle); a different base needs a configuration decision of the operator.`;
         if (!work.impediments.some(item => item.code === baseChangeImpediment))
-          work.impediments.push({ code: baseChangeImpediment, scope: 'work', since: at, nextStep: publication.nextStep });
+          work.impediments.push(impediment({ code: baseChangeImpediment, scope: 'work', since: at, nextStep: publication.nextStep }));
       } else if (decision.outcome === 'held') {
         publication.nextStep =
           "A pull request associated with this Ticket is not recognised as the Factory's own: it is neither adopted nor ignored, and nothing is " +

@@ -265,13 +265,13 @@ test('AC6 usage subjects: one Builder per Execution plus each reviewer attempt t
 
 test('AC1 phase/wait is derived in priority order and always names the next step it knows', () => {
   assert.equal(phaseOf(work(), []).code, 'idle');
-  assert.deepEqual(phaseOf(work({ impediments: [{ code: 'RECOVERY_BLOCKED', scope: 'work', nextStep: 'decide' }] }), []), {
+  assert.deepEqual(phaseOf(work({ impediments: [{ code: 'RECOVERY_BLOCKED', scope: 'work', owner: 'operator', nextStep: 'decide' }] }), []), {
     code: 'blocked',
     waitingFor: 'impediment:RECOVERY_BLOCKED',
     nextStep: 'decide',
   });
   assert.equal(phaseOf(work({ queue: { category: 'repair', sequence: 1, pending: true } }), []).code, 'queued-repair');
-  const notPublishable = [{ code: 'PUBLICATION_NOT_PUBLISHABLE', scope: 'work' as const, nextStep: 'resume' }];
+  const notPublishable = [{ code: 'PUBLICATION_NOT_PUBLISHABLE', scope: 'work' as const, owner: 'developer' as const, nextStep: 'resume' }];
   assert.equal(phaseOf(work({ queue: { category: 'normal', sequence: 1, pending: true }, impediments: notPublishable }), []).code, 'queued');
   assert.equal(phaseOf(work({ impediments: notPublishable }), []).code, 'blocked');
   assert.equal(
@@ -294,7 +294,10 @@ test('AC1 phase/wait is derived in priority order and always names the next step
     'delivered-cleanup-pending',
   );
   const question = { questionId: 'q-1', state: 'open' } as never;
-  assert.equal(phaseOf(work({ impediments: [{ code: 'QUESTION_PENDING', scope: 'work', nextStep: 'answer' }] }), [question]).code, 'awaiting-answer');
+  assert.equal(
+    phaseOf(work({ impediments: [{ code: 'QUESTION_PENDING', scope: 'work', owner: 'developer', nextStep: 'answer' }] }), [question]).code,
+    'awaiting-answer',
+  );
 });
 
 test('review LOW: a pager always makes progress — a single oversized entry is returned trimmed with a marker', () => {
@@ -915,7 +918,7 @@ test('the phase follows priority: delivered, a cancellation stopping on a held E
   const cleanup = (state: string) => ({ state, nextStep: `next-${state}` }) as never;
   const running = (state: string, held: boolean, roundState = 'delivered') =>
     basisExecution('e', { state, slot: { held }, review: { rounds: [{ state: 'delivered' }, { state: roundState }] } });
-  const blocking = { impediments: [{ code: 'X', scope: 'work', nextStep: 'fix' }] } as Partial<Work>;
+  const blocking = { impediments: [{ code: 'X', scope: 'work', owner: 'operator', nextStep: 'fix' }] } as Partial<Work>;
   const open = [{ questionId: 'q-9', state: 'open' }] as never[];
   const cancelling = {
     execution: basisExecution('e-7', {

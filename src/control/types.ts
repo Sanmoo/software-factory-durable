@@ -1331,7 +1331,16 @@ export type WorkEnvironment =
   | { state: 'not-declared'; commit: string; observedAt: string }
   | { state: 'invalid'; commit: string; sha256: string | null; errors: EnvironmentDeclarationError[]; observedAt: string }
   | { state: 'pinned'; pin: PinnedEnvironment; pinnedAt: string; observedAt: string };
-export type Impediment = { code: string; scope: 'work' | 'installation'; since?: string; nextStep: string; questionId?: string };
+/** Who resolves an Impediment: the developer (tracker or GitHub), the operator (the installation) or none (it passes by itself). */
+export type ImpedimentOwner = 'developer' | 'operator' | 'none';
+export type Impediment = {
+  code: string;
+  scope: 'work' | 'installation';
+  owner: ImpedimentOwner;
+  since?: string;
+  nextStep: string;
+  questionId?: string;
+};
 /**
  * Durable record of one native dependency evaluation (spec §4.2): origin, token-free principals/scopes, instants, completeness, the
  * reachable graph with classification/satisfaction, cycles/shared nodes and reasons. `attemptId` ties it to the polling round that

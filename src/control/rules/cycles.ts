@@ -1,5 +1,6 @@
 // Ticket 25 pure rules (spec §3.3 invariants 1/7/9, §4.1, §11.3, §12.3): withdrawal of authorization, cancellation, PR closed without merge,
 // reopen, resume and explicit new cycles. No I/O, clock or storage: callers pass the facts and the instant.
+import { impediment } from './impediment-owner.js';
 import type { CancellationView, ExecutionView, Impediment, WorkView } from '../types.js';
 import type { TicketFacts } from './admission.js';
 import { evaluateEntry } from './admission.js';
@@ -94,15 +95,17 @@ export function authorizationChange(
         if (code === cycleImpediments.resumePending) change.events.push({ event: 'resume-not-confirmed', detail: observed.codes.join(',') });
       }
     if (!withdrawn) {
-      change.add.push({
-        code: cycleImpediments.withdrawn,
-        scope: 'work',
-        since: at,
-        nextStep:
-          `The Ticket no longer authorizes work (${observed.codes.join(', ')}). ` +
-          'No new activation starts; an activity already running may conclude/publish. Restoring the label or reopening the issue is NOT enough: ' +
-          '`factory resume <work>` is required, and the current authorization is re-read before anything starts.',
-      });
+      change.add.push(
+        impediment({
+          code: cycleImpediments.withdrawn,
+          scope: 'work',
+          since: at,
+          nextStep:
+            `The Ticket no longer authorizes work (${observed.codes.join(', ')}). ` +
+            'No new activation starts; an activity already running may conclude/publish. Restoring the label or reopening the issue is NOT enough: ' +
+            '`factory resume <work>` is required, and the current authorization is re-read before anything starts.',
+        }),
+      );
       change.events.push({ event: 'authorization-withdrawn', detail: observed.codes.join(',') });
       change.withdrawal = { observedAt: at, codes: [...observed.codes], restoredObservedAt: null };
     } else if (previous?.restoredObservedAt) change.withdrawal = { ...previous, restoredObservedAt: null };
