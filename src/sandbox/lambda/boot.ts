@@ -665,7 +665,8 @@ export async function stopLambdaBoot(
   const cessation = await terminateAndConfirm(service, microvmId, clock);
   if (!cessation.confirmed) return { status: 'indeterminate', code: 'CESSATION_NOT_CONFIRMED', cessationConfirmed: false };
   await saveRecord(root, ended(record, record.stop?.reason ?? requested, clock, cessation.microvm));
-  return confirmed;
+  // The end was asked and confirmed, with no grace period to expire: not a forced termination, so an administrative stop over it is clean.
+  return { ...confirmed, termination: 'unconfirmed' };
 }
 
 /**
