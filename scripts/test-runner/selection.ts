@@ -371,6 +371,7 @@ export function planValidation(
   const widened = wideningReason(change, policy, graph);
   const files = change.files ?? [];
   let affected: string[] | undefined, reached: string[] | undefined, composition: CompositionDecision[] | undefined;
+  const scenarioFamilies = new Set<string>();
   if (widened === undefined) {
     const edges = withExecutedModules(graph?.edges ?? new Map(), sources);
     const set = new Set([...files, ...dependents(files, edges)]);
@@ -382,8 +383,12 @@ export function planValidation(
     for (const check of policy.checks) {
       if (!check.familyRoots) continue;
       const family = allTests.filter(test => matchesAny(test, check.appliesTo));
-      const triggers = [...closure(check.familyRoots, edges), ...closure(family, edges, file => !file.startsWith('src/'))];
-      for (const test of family) (triggers.some(file => files.includes(file)) ? set : deferred).add(test);
+      // The family's members are declared by path: test files, or scenarios and the step modules that run them.
+      const triggers = [...closure(check.familyRoots, edges), ...closure(check.appliesTo, edges, file => !file.startsWith('src/'))];
+      const triggered = triggers.some(file => files.includes(file));
+      for (const test of family) (triggered ? set : deferred).add(test);
+      // A family of scenarios has no test file to run in the lanes: its own check runs it.
+      if (triggered && !family.length) scenarioFamilies.add(check.id);
     }
     reached = [...set].sort();
     composition = runtime.decisions.filter(decision => !deferred.has(decision.test));
@@ -394,6 +399,9 @@ export function planValidation(
   const reads = (check: Check, file: string) =>
     matchesAny(file, policy.documentation) ? check.appliesTo.some(glob => glob === '**' || glob === file) : matchesAny(file, check.appliesTo);
   const entries = policy.checks.map((check): Entry => {
+    // A widened change runs every test, a family of test files included; a family of scenarios runs with them.
+    const scenarioFamily = check.familyRoots && !allTests.some(test => matchesAny(test, check.appliesTo));
+    if (scenarioFamilies.has(check.id) || (scenarioFamily && widened !== undefined)) return { check, decision: 'run', scope: 'whole', files: [] };
     if (check.cadence === 'periodic') {
       const last = lastIntegral(check, integral);
       const inScope = reached === undefined || reached.some(file => reads(check, file));

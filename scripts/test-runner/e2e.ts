@@ -4,8 +4,9 @@ import type { StepResult } from './lib.ts';
 
 type Timestamp = { seconds: number; nanos: number };
 type Location = { line: number };
+type Steps = { steps: { id: string; location: Location }[] };
 interface Message {
-  gherkinDocument?: { uri: string; feature?: { children: { scenario?: { steps: { id: string; location: Location }[] } }[] } };
+  gherkinDocument?: { uri: string; feature?: { children: { scenario?: Steps; background?: Steps }[] } };
   pickle?: { id: string; uri: string; name: string; location: Location; steps: { id: string; text: string; astNodeIds: string[] }[] };
   testCase?: { id: string; pickleId: string; testSteps: { id: string; pickleStepId?: string }[] };
   testCaseStarted?: { id: string; testCaseId: string; timestamp: Timestamp };
@@ -30,14 +31,15 @@ export interface E2ERun {
  * The check's step: green only when Cucumber exited zero, ran at least one scenario and no step of any scenario failed, was undefined,
  * pending or ambiguous. Each finding is located at the step (`features/x.feature:line`); a scenario's time goes to the report.
  */
-export function e2eResult(run: E2ERun): StepResult {
+export function e2eResult(run: E2ERun, check = 'e2e-tests'): StepResult {
   const messages = run.messages
     .split('\n')
     .filter(Boolean)
     .map(line => JSON.parse(line) as Message);
   const stepLines = new Map<string, number>();
   for (const document of messages.flatMap(message => (message.gherkinDocument ? [message.gherkinDocument] : [])))
-    for (const child of document.feature?.children ?? []) for (const step of child.scenario?.steps ?? []) stepLines.set(step.id, step.location.line);
+    for (const child of document.feature?.children ?? [])
+      for (const step of [...(child.background?.steps ?? []), ...(child.scenario?.steps ?? [])]) stepLines.set(step.id, step.location.line);
   const pickles = new Map(messages.flatMap(message => (message.pickle ? [[message.pickle.id, message.pickle] as const] : [])));
   const cases = new Map(messages.flatMap(message => (message.testCase ? [[message.testCase.id, message.testCase] as const] : [])));
   const started = new Map(messages.flatMap(message => (message.testCaseStarted ? [[message.testCaseStarted.id, message.testCaseStarted] as const] : [])));
@@ -80,7 +82,7 @@ export function e2eResult(run: E2ERun): StepResult {
     name: `cucumber (${scenarios.length} scenarios)`,
     ms: run.ms,
     ok: run.code === 0 && !findings.length,
-    check: 'e2e-tests',
+    check,
     findings,
     output: findings.length ? `${findings.map(f => `${f.rule}: ${f.location}`).join('\n')}\n${run.output}` : '',
     section: [`e2e: ${scenarios.length} scenarios; suite setup and loading ${(setupMs / 1000).toFixed(2)} s`, ...timed.map(item => item.line)],

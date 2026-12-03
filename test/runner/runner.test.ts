@@ -607,7 +607,7 @@ test('validation by change runs the E2E scenarios after the tests when it touche
     staticAnalysis: async () => [
       { name: 'depcruise', ms: 1, ok: true, check: 'boundaries', graph: graphOf({ 'src/b.ts': [], 'test/a.test.ts': ['src/b.ts'] }) },
     ],
-    e2e: async run => {
+    e2e: async (_check, run) => {
       runs.push(run);
       events.push('e2e');
       return {
@@ -787,6 +787,32 @@ test("integral validation records a declared family's outcome from its files in 
   const outcome = await runTier({ tier: 'full', filters: [], seed: 3 }, red.steps);
   assert.equal(red.integrals[0]!.checks['release-family'], 'failed');
   assert.match(outcome.report, /ran release-family \[Integration tests\]: failed \(whole input\)/);
+});
+
+const releaseScenariosCheck = { ...familyCheck, id: 'e2e-release', gate: 'E2E tests', appliesTo: ['features/release.feature', 'test/e2e/release-steps.ts'] };
+
+test('integral validation runs the @release scenarios after the tests and records their outcome under their own check', async () => {
+  const ran: string[] = [];
+  const { steps, events, integrals } = fakeSteps({
+    loadPolicy: async () => fixturePolicy({ checks: [...fixturePolicy().checks, releaseScenariosCheck] }),
+    e2e: async check => {
+      ran.push(check);
+      events.push('e2e');
+      return {
+        name: 'cucumber (1 scenarios)',
+        ms: 1,
+        ok: false,
+        check,
+        findings: [{ rule: 'e2e:failed', location: 'features/release.feature:8 uma release extraída — Error: shared release build failed' }],
+      };
+    },
+  });
+  const outcome = await runTier({ tier: 'full', filters: [], seed: 3 }, steps);
+  assert.deepEqual(ran, ['e2e-release']);
+  assert.ok(events.indexOf('e2e') > events.indexOf('run test/serial.test.ts'), 'after the tests, whose release build it reuses');
+  assert.equal(integrals[0]!.checks['e2e-release'], 'failed');
+  assert.match(outcome.report, /FAILURE: quality gate E2E tests \(e2e-release\): e2e:failed at features\/release\.feature:8/);
+  assert.equal(outcome.exitCode, 1);
 });
 
 test('a family that failed at night blocks a change in its scope, which leaves the family to the night, and no other change', async () => {

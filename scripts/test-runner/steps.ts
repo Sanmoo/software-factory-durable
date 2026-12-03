@@ -498,7 +498,15 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
       const path = await mkdtemp(join(tmpdir(), 'sf-test-run-'));
       return { path, cleanup: () => rm(path, { recursive: true, force: true }) };
     },
-    e2e: (run, signal) => runE2E(root, fileEnvironment(childEnv, run), signal, { features: ['features/'], imports: ['dist/test/e2e/steps.js'] }),
+    // The @release scenarios run the release's factory as a process, over their own steps; the in-process run leaves them out.
+    e2e: (check, run, signal) =>
+      runE2E(root, fileEnvironment(childEnv, run), signal, {
+        features: ['features/'],
+        check,
+        ...(check === 'e2e-release'
+          ? { imports: ['dist/test/e2e/release-steps.js'], tags: '@release' }
+          : { imports: ['dist/test/e2e/steps.js'], tags: 'not @release' }),
+      }),
     runFile: async (file, run, signal) => {
       const args = [
         '--experimental-test-module-mocks',
@@ -523,7 +531,7 @@ export async function runE2E(
   root: string,
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
-  input: { features: readonly string[]; imports: readonly string[] },
+  input: { features: readonly string[]; imports: readonly string[]; tags?: string; check?: string },
 ): Promise<StepResult> {
   const directory = await mkdtemp(join(tmpdir(), 'sf-e2e-'));
   try {
@@ -535,10 +543,11 @@ export async function runE2E(
       `message:${messages}`,
       '--format',
       'progress',
+      ...(input.tags ? ['--tags', input.tags] : []),
       ...input.features,
     ];
     const exit = await execute(process.execPath, args, root, env, signal);
-    return e2eResult({ code: exit.code, output: exit.output, ms: exit.ms, messages: await readFile(messages, 'utf8').catch(() => '') });
+    return e2eResult({ code: exit.code, output: exit.output, ms: exit.ms, messages: await readFile(messages, 'utf8').catch(() => '') }, input.check);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

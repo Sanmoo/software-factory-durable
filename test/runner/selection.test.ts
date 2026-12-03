@@ -455,6 +455,49 @@ test('a failed family check blocks a change that affects the family, even when i
   assert.equal(blocking(['test/other.test.ts']), false);
 });
 
+// A family of scenarios (a feature and the step module that runs it) has no test file: its own check runs it when the change reaches it.
+const scenarioPolicy = parsePolicy(
+  {
+    ...(familyPolicy.raw as Record<string, unknown>),
+    scenarios: ['features/**/*.feature'],
+    checks: [
+      ...(familyPolicy.raw as { checks: Record<string, unknown>[] }).checks,
+      {
+        ...(familyPolicy.raw as { checks: Record<string, unknown>[] }).checks.find(check => check.id === 'release-family'),
+        id: 'e2e-release',
+        appliesTo: ['features/release.feature', 'test/e2e/release-steps.ts'],
+      },
+    ],
+  },
+  'scenario family policy text',
+);
+const scenarioGraph = graph({
+  ...Object.fromEntries(packaging.edges),
+  'test/e2e/release-steps.ts': ['test/entrypoints/release-fixture.ts'],
+});
+const scenarioEntry = (files: string[], integral?: IntegralRecord) =>
+  planValidation('change', scenarioPolicy, change(files), scenarioGraph, packagingTests, integral, undefined, packagingSources).entries.find(
+    entry => entry.check.id === 'e2e-release',
+  );
+
+test('a family of scenarios runs by change when the change reaches its roots, its feature, its steps or widens the validation', () => {
+  for (const files of [
+    ['src/packaging/p.ts'],
+    ['features/release.feature'],
+    ['test/e2e/release-steps.ts'],
+    ['test/entrypoints/release-fixture.ts'],
+    ['package.json'],
+  ])
+    assert.equal(scenarioEntry(files)?.decision, 'run', files[0]);
+});
+
+test('a change that reaches no member of a family of scenarios reports its last integral outcome and builds nothing', () => {
+  const integral: IntegralRecord = { policyVersion: 'v', commit: 'c', finishedAt: 't', checks: { 'e2e-release': 'passed' } };
+  const entry = scenarioEntry(['src/control/b.ts'], integral);
+  assert.equal(entry?.decision, 'periodic');
+  assert.equal(entry?.decision === 'periodic' && entry.last.outcome, 'passed');
+});
+
 test('integral validation runs the family check; the policy refuses family roots on a check that is not periodic', () => {
   const plan = planValidation('integral', familyPolicy, change([]), packaging, packagingTests, undefined);
   assert.equal(plan.entries.find(entry => entry.check.id === 'release-family')?.decision, 'run');

@@ -70,7 +70,7 @@ test('a declared family names, by list, test files and roots that exist: renamin
   const families = policy.checks.filter(check => check.familyRoots);
   assert.deepEqual(
     families.map(check => check.id),
-    ['release-family'],
+    ['e2e-release', 'release-family'],
   );
   for (const check of families)
     for (const file of [...check.appliesTo, ...check.familyRoots!]) assert.ok(!file.includes('*') && existsSync(file), `${check.id}: ${file}`);

@@ -1,6 +1,6 @@
 {
   "$comment": "Selection policy of the full Entry Point (scripts/test-runner/run ci = validation by change, full = integral validation). Read by scripts/test-runner/selection.ts. Changing this file widens validation by change to every check. A file that matches documentation is never shared configuration (a .md under scripts/ is documentation). Approved in ADOPTION-PLAN.md. A composition test (one that runs a src/entrypoints/* root as a process) is selected by the import closure of the roots it runs, found by scanning its source: see Composition test in docs/guides/testing-strategy.md.",
-  "version": 9,
+  "version": 10,
   "budgetSeconds": 900,
   "base": "main",
   "core": ["src/control/**", "src/workers/**"],
@@ -139,7 +139,7 @@
       "coveredBy": "integral-pass"
     },
     {
-      "$comment": "The scenarios of features/ (Gherkin in Portuguese), run by the pinned @cucumber/cucumber over the compiled steps of test/e2e/: the production composition in process, with doubles for third-party systems only (docs/adr/0006-e2e-tests-local-with-third-party-doubles.md). A change to the fixtures the steps import from elsewhere in test/ does not select it; the integral validation does.",
+      "$comment": "The scenarios of features/ (Gherkin in Portuguese), run by the pinned @cucumber/cucumber over the compiled steps of test/e2e/steps.ts, leaving out the @release scenarios (check e2e-release): the production composition in process, with doubles for third-party systems only (docs/adr/0006-e2e-tests-local-with-third-party-doubles.md). A change to the fixtures the steps import from elsewhere in test/ does not select it; the integral validation does.",
       "id": "e2e-tests",
       "gate": "E2E tests",
       "tier": "full",
@@ -147,6 +147,20 @@
       "scope": "whole",
       "cadence": "change",
       "costSeconds": 15
+    },
+    {
+      "$comment": "The @release scenarios of features/ (today features/instalacao-e-diagnostico.feature), run by the pinned @cucumber/cucumber over the compiled test/e2e/release-steps.ts: the factory of the run's release build (release-fixture, built once per run and shared with release-family), extracted into a root of each scenario's own and run as a process. A family of scenarios: validation by change runs it when the change touches the import closure of release-build or release, the feature or its steps, or widens the validation; otherwise it runs in the integral validation.",
+      "id": "e2e-release",
+      "gate": "E2E tests",
+      "tier": "full",
+      "appliesTo": ["features/instalacao-e-diagnostico.feature", "test/e2e/release-steps.ts"],
+      "familyRoots": ["src/entrypoints/release-build.ts", "src/entrypoints/release.ts"],
+      "scope": "whole",
+      "cadence": "periodic",
+      "cron": "30 3 * * *",
+      "protectionBetweenRuns": "validation by change runs the @release scenarios when the change touches the import closure of release-build or release, the feature or its steps, package.json, package-lock.json or scripts/**",
+      "residualRisk": "a change in src/ that breaks only what the scenarios observe on the packaged release stays unseen until the next night",
+      "costSeconds": 130
     },
     {
       "id": "integral-pass",
