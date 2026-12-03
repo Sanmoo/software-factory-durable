@@ -1,4 +1,4 @@
-# Credits and licenses — factory-skills-v14
+# Credits and licenses — factory-skills-v15
 
 - `implement`, `code-review`, `pr`, `tdd` (with `tests.md`, `mocking.md`) and `codebase-design` (with `DEEPENING.md`,
   `DESIGN-IT-TWICE.md`) are copies **adapted by the Software Factory** of Matt Pocock's skills, `mattpocock-skills` 1.3.1
@@ -65,6 +65,11 @@
   only defects compatible with it concludes `needs-info`, never `ready-for-agent` for the likeliest one; the Verdict lists those
   defects as evidence and asks for a concrete occurrence with the expected and obtained values. The prompt templates point at this
   version's guest paths. v1–v13 are unchanged.
+- `factory-skills-v15` (15.0.0) = `factory-skills-v14` plus public pages in the Builder's reach: `implement` downloads a public HTTP(S)
+  page the Ticket cites to a file and preserves it as a required source with its URL as origin, and a page that does not open, asks for
+  authentication or comes incomplete stays an inaccessible required source; in `triage`, the Builder's reach is exactly what the
+  activation prompt lists, without fixed examples of what lies outside. The prompt templates point at this version's guest paths.
+  v1–v14 are unchanged.
 - This pack is distributed with the Factory and versioned as a whole; it is never synchronised with a personal profile, registry or installer.
 - `factory-skills-v2` (2.0.0) derives from `factory-skills-v1` 1.0.0: `implement` turns blockers into one durable Factory question
   (`ask_user`) and adds section 4 (resume after an answer); the prompt templates point at this version's guest paths. Same

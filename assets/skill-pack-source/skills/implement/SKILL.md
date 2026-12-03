@@ -34,6 +34,10 @@ authorized scope change (section 6). Follow the `preserve` procedure below exact
    is not a scope change (section 6).
 3. Required sources are the Ticket and the documents the Ticket **explicitly** references. Copy each referenced document that lives in
    this repository from the checkout at the base commit (`git -C /workspace/checkout show <base-commit>:<path>`) into `/artifacts/spec/vN/`.
+   A public HTTP(S) page that opens without authentication is within your reach: for each one the Ticket cites, download it to a file in
+   the Sandbox (for example with `curl -fsSL`), copy that file into `/artifacts/spec/vN/` and record it in `sources.json` with its URL as
+   `"origin"` and `"revision": null`. A page that does not open, asks for authentication or comes incomplete is an inaccessible required
+   source (step 6), never a reason to seek broader access.
    Documentation you merely consult is auxiliary: it never becomes a requirement because you read it.
 4. Copy the applicable instructions (every `AGENTS.md`/`CLAUDE.md` on the path of the files you will touch, root first, plus documented
    contributor/coding standards) into `/artifacts/instructions/vN/`. More specific instructions prevail in their own scope, under the
