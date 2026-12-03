@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { constants } from 'node:fs';
+import { copyFile, mkdir, readdir } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { createSdkMcpServer, query, tool, type HookCallbackMatcher, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { createSyntheticSourceInfo, formatSkillsForPrompt, type PromptTemplate, type ToolDefinition } from '#factory-pi';
@@ -32,7 +33,7 @@ import { createToolLedger } from './gates.js';
 import { reviewerRead } from './read.js';
 import { builderToolNames } from './session-ref.js';
 import { loadSkillPack, skillPackForRole, skillPacks } from './skill-pack.js';
-import type { ClaudeCodeProfile, Invocation } from './worker-start.js';
+import { bootSwapRefusal, verifyContinuedCopy, type ClaudeCodeProfile, type Invocation } from './worker-start.js';
 import { builderWrite } from './write.js';
 
 type Options = {
@@ -43,6 +44,8 @@ type Options = {
   questions?: QuestionChannel;
   /** Notifies the suspended handoff and waits for the Host directive (the review results). */
   onHandoff?: (event: HandoffEvent) => Promise<BuilderDirective>;
+  /** Aborts when the Host says the boot crossed its rotation margin: the Builder stops at its next tool boundary, its session preserved. */
+  bootSwap?: AbortSignal;
 };
 
 /** The in-process MCP server that serves the Factory's tools; the Harness announces each one as `mcp__factory__<name>`. */
@@ -115,6 +118,36 @@ async function nativeSessionFile(config: string, sessionId: string | undefined) 
   return entry ? join(entry.parentPath, entry.name) : null;
 }
 
+/**
+ * The owner's copy of a preserved session this activation continues, verified, or none. The binary resumes it by its path and continues
+ * it in `<directory>/<session id>.jsonl`, the copy itself, so the copy must carry that name.
+ */
+async function continuedCopy(profile: ClaudeCodeProfile, invocation: Invocation) {
+  const copy = invocation.continuedSession;
+  if (!copy) return undefined;
+  await verifyContinuedCopy(join(profile.directory, 'sessions'), copy);
+  if (basename(copy.file) !== `${copy.sessionId}.jsonl`) throw new Error('WORKER_SESSION_INVALID');
+  return copy;
+}
+
+/**
+ * The session the worker leaves to its owner, in its sessions directory and named by its id: the continued copy, or a copy of the new
+ * native session (never read). None when the binary wrote none, or continued another session than the copy.
+ */
+async function preservedSession(
+  profileDirectory: string,
+  config: string,
+  sessionId: string | undefined,
+  continued: { file: string; sessionId: string } | undefined,
+) {
+  if (continued) return sessionId === continued.sessionId ? continued.file : null;
+  const native = await nativeSessionFile(config, sessionId);
+  if (!native) return null;
+  const file = join(profileDirectory, 'sessions', `${sessionId}.jsonl`);
+  await copyFile(native, file, constants.COPYFILE_EXCL);
+  return file;
+}
+
 const userMessage = (content: string | [], shouldQuery: boolean): SDKUserMessage => ({
   type: 'user',
   message: { role: 'user', content },
@@ -182,6 +215,10 @@ function interruption(invocation: Invocation, records: Options['records']) {
  * Once a Question is asked every other call is refused, and once the Builder hands off every call is refused until the results arrive.
  */
 function builderTools(options: Options, invocation: Invocation, signal: AbortSignal, critical: (cause?: InterruptionCause) => void) {
+  // Set once the Builder stopped at a tool boundary for a boot swap; a call that had not started then is refused without effect. A
+  // Builder suspended for review is left alone until its results arrive.
+  let yielded = false;
+  const swap = () => (yielded ||= options.bootSwap?.aborted === true && gate?.suspended() !== true);
   const { context, handoff } = invocation;
   const { sandbox } = options;
   // The Host's record of the Builder's own calls and Bash results: the only source of gate evidence.
@@ -208,17 +245,24 @@ function builderTools(options: Options, invocation: Invocation, signal: AbortSig
   // before it: here the handoff need not be alone in its batch.
   gate?.batch(1);
   const names = builderToolNames({ ...invocation, handoff: false }).filter(name => name in definitions);
-  const tools = names.map(name => afterQuestion(definitions[name]!(), () => asked, ledger));
-  return { tools: gate ? [...tools.map(tool => suspendable(tool, gate)), gate.tool] : tools, gate, ledger, asked: () => asked };
+  const tools = names.map(name => afterQuestion(definitions[name]!(), () => asked, ledger, swap));
+  return { tools: gate ? [...tools.map(tool => suspendable(tool, gate)), gate.tool] : tools, gate, ledger, asked: () => asked, swap, yielded: () => yielded };
 }
 
-/** Refuses a call once a Question is asked, and enters every other tool call in the Host ledger. */
-function afterQuestion(tool: ToolDefinition, asked: () => AskedQuestion | undefined, ledger: ReturnType<typeof createToolLedger> | undefined): ToolDefinition {
+/** Refuses a call once a Question is asked, or once a boot swap is due, and enters every other tool call in the Host ledger. */
+function afterQuestion(
+  tool: ToolDefinition,
+  asked: () => AskedQuestion | undefined,
+  ledger: ReturnType<typeof createToolLedger> | undefined,
+  swap: () => boolean,
+): ToolDefinition {
   if (tool.name === 'ask_user') return tool;
   return {
     ...tool,
     async execute(...args: Parameters<ToolDefinition['execute']>) {
       if (asked()) throw new Error('ACTIVATION_ENDED_AFTER_QUESTION');
+      // A result, not an error: only after a call that did not fail does the binary let a hook end the turn.
+      if (swap()) return { content: [{ type: 'text', text: bootSwapRefusal }], details: undefined };
       ledger?.begin(tool.name, args[0]);
       return tool.execute(...args);
     },
@@ -326,7 +370,7 @@ async function builderTurns(
   let result = await turns.next();
   const { gate } = builder;
   // A round is due only after a turn that ended normally, without a Question.
-  const dueAfter = (ended: typeof result) => (gate && !builder.asked() && ended?.subtype === 'success' ? dueRound(gate) : undefined);
+  const dueAfter = (ended: typeof result) => (gate && !builder.asked() && !builder.yielded() && ended?.subtype === 'success' ? dueRound(gate) : undefined);
   for (let due = dueAfter(result); gate && due; due = dueAfter(result)) {
     const directive = await reviewRound({
       gate,
@@ -357,12 +401,14 @@ export async function executeSession(options: Options, invocation: Invocation, r
   const { profile } = options;
   const credential = await registeredCredential(options, invocation);
   const { systemPrompt, prompt } = await factoryPrompts(invocation, profile.systemPrompt);
+  const continued = await continuedCopy(profile, invocation);
   const directories = await privateDirectories(profile.directory);
   const ending = interruption(invocation, options.records);
   const { signal } = ending.abort;
   const builder = builderTools(options, invocation, signal, cause => ending.critical(cause));
   const announced = builder.tools.map(definition => announcedToolName(definition.name));
-  const halted = () => builder.gate?.suspended() === true || builder.asked() !== undefined;
+  const halted = () => builder.gate?.suspended() === true || builder.asked() !== undefined || builder.yielded();
+  const stop = () => builder.swap() || halted();
   const input = sessionInput(prompt);
   const session = query({
     prompt: input.input,
@@ -380,7 +426,8 @@ export async function executeSession(options: Options, invocation: Invocation, r
       effort: profile.thinkingLevel ?? defaultWorkerThinkingLevel,
       permissionMode: 'dontAsk',
       allowedTools: announced,
-      hooks: { PreToolUse: [toolGuard(announced)], PostToolUse: [turnEnd(halted)] },
+      hooks: { PreToolUse: [toolGuard(announced)], PostToolUse: [turnEnd(stop)] },
+      ...(continued && { resume: continued.file }),
     },
   });
   const turns = sessionTurns(session, announced, profile.modelId, halted, () => ending.critical());
@@ -395,15 +442,19 @@ export async function executeSession(options: Options, invocation: Invocation, r
     session.close();
   }
   return {
-    ...outcome(builder.asked(), !signal.aborted && ended?.interrupted === false && ended.result?.subtype === 'success', ending.cause()),
+    ...outcome(builder.asked(), builder.yielded(), !signal.aborted && ended?.interrupted === false && ended.result?.subtype === 'success', ending.cause()),
     receipt,
-    sessionFile: await nativeSessionFile(directories.config, turns.sessionId()),
+    sessionFile: await preservedSession(profile.directory, directories.config, turns.sessionId(), continued),
     sessionTools: builder.tools.map(definition => definition.name).sort(),
   };
 }
 
-/** How the activation ended: a Question wins, as on the Pi; otherwise completed, or interrupted with the cause a tool knew. */
-function outcome(question: AskedQuestion | undefined, completed: boolean, cause: InterruptionCause | undefined) {
+/**
+ * How the activation ended: a Question wins, as on the Pi; then a stop at a tool boundary for a boot swap, unless something else ended the
+ * session; otherwise completed, or interrupted with the cause a tool knew.
+ */
+function outcome(question: AskedQuestion | undefined, yielded: boolean, completed: boolean, cause: InterruptionCause | undefined) {
   if (question) return { status: 'question' as const, question };
+  if (yielded && completed) return { status: 'boot-swap' as const };
   return { status: completed ? ('completed' as const) : ('interrupted' as const), ...(cause ? { cause } : {}) };
 }

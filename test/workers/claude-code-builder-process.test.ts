@@ -2,11 +2,17 @@ import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { readdirSync, readFileSync } from 'node:fs';
-import { access, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { access, chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test, type TestContext } from 'node:test';
+import { claudeCodeProfileId } from '../../src/contracts/index.js';
+import { copyPreservedSession, observePreservedSession } from '../../src/platform/host/index.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
+import { createWorkers } from '../../src/workers/index.js';
+import { sdkProfile } from '../../src/workers/sdk-profile.js';
 import { skillPackGuestFiles, skillPacks } from '../../src/workers/skill-pack.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { remainingMs } from '../runner/budget.js';
@@ -135,6 +141,10 @@ type Child = ReturnType<typeof fork>;
 /** The boot owner's part of the run: extra bootstrap fields, and its answers to the worker's notices. */
 type Owner = {
   bootstrap?: Record<string, unknown>;
+  /** The worker's profile directory, with its sessions directory, in the owner's runtime tree; absent, one of this run. */
+  directory?: string;
+  /** Runs while each Bash call runs in the guest. */
+  onBash?: (child: Child) => Promise<void>;
   answer?: (message: Record<string, unknown>, child: Child, live: { api: AnthropicApi; calls: string[] }) => void;
 };
 
@@ -146,13 +156,15 @@ async function launch(t: TestContext, turns: ScriptedTurn[], owner: Owner = {}) 
   // While a Bash call runs, the environment of every process under the worker (the Claude Code subprocess and its own children).
   const disk = guestDisk(async () => {
     for (const pid of descendants(worker)) subprocesses.push(await environOf(pid).catch(() => ({})));
+    await owner.onBash?.(child);
   });
   const f = await nativeOwner(context, disk.vm, { skillPackFiles: await skillPackGuestFiles(pack), editSourceMaxBytes: 8192 });
   t.after(() => f.close());
   const decoy = await decoyConfiguration(f.root);
-  const directory = join(f.root, 'profile');
+  const directory = owner.directory ?? join(f.root, 'profile');
   const recordsRoot = join(f.root, 'worker-records');
-  for (const path of [directory, join(directory, 'sessions'), recordsRoot, join(f.root, 't'), join(f.root, 'c')]) await mkdir(path, { mode: 0o700 });
+  for (const path of [...(owner.directory ? [] : [directory, join(directory, 'sessions')]), recordsRoot, join(f.root, 't'), join(f.root, 'c')])
+    await mkdir(path, { mode: 0o700 });
   const credentialFile = join(f.root, 'claude-code.json');
   await writeFile(credentialFile, JSON.stringify({ type: 'api-key', value: api.apiKey, createdAt: new Date().toISOString() }), { mode: 0o600 });
   // The launcher's own environment holds the other credential and a personal configuration; the worker's environment is closed.
@@ -286,8 +298,8 @@ test(
     }
     assert.ok(run.api.requests.every(request => request.headers['x-api-key'] === run.api.apiKey));
 
-    // The native session stays in the worker's private directory, uninterpreted; the credential never enters a record or the guest.
-    assert.ok(String(result.sessionFile).startsWith(join(run.directory, 'claude-code-config') + '/'));
+    // The native session is left, uninterpreted, in the worker's sessions directory under its id; the credential never enters a record or the guest.
+    assert.match(String(result.sessionFile), new RegExp(`^${join(run.directory, 'sessions')}/[0-9a-f-]{36}\\.jsonl$`));
     await access(String(result.sessionFile));
     for (const root of [join(run.f.root, 'records'), join(run.f.root, 'worker-records')]) assert.deepEqual(await filesHolding(root, run.api.apiKey), []);
     for (const content of run.disk.files.values()) assert.equal(content.includes(run.api.apiKey), false);
@@ -400,4 +412,209 @@ test('a Question from a Builder on Claude Code is preserved, sent to Control and
   // After it, no request to the model and no tool: the call batched with it never reached the Sandbox.
   assert.equal(run.api.messages().length, 1);
   assert.deepEqual(run.disk.calls, []);
+});
+
+/** An installation root and the owner's runtime tree of each worker, `r/<boot>/w-<id>/profile/sessions`, every directory private. */
+async function installation(t: TestContext) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'factory-cc-session-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await chmod(root, 0o700);
+  const worker = async (boot: string, id: string) => {
+    const profile = join(root, 'r', boot, `w-${id}`, 'profile');
+    await mkdir(join(profile, 'sessions'), { recursive: true, mode: 0o700 });
+    return { profile, sessions: join(profile, 'sessions') };
+  };
+  return { root, worker };
+}
+const sha = (data: Buffer) => createHash('sha256').update(data).digest('hex');
+/** The launch the owner observes a session of: a Builder on Claude Code with the pack and an edit bound, as `launch` starts it. */
+const launched = {
+  context: { role: 'builder' },
+  profile: { harness: 'claude-code' as const, providerId: 'anthropic', modelId },
+  skillPack: pack,
+  editSourceMaxBytes: 8192,
+};
+const claudeCodeConfiguration = (root: string) =>
+  createWorkers({ root, knownSecrets: [], profile: { harness: 'claude-code', systemPrompt: 's', providerId: 'anthropic', modelId } as never });
+const resultOf = (run: { messages: Record<string, unknown>[] }) => {
+  const result = run.messages.find(message => message.kind === 'worker-result');
+  assert.ok(result, JSON.stringify(run.messages));
+  return result as Record<string, unknown> & { sessionFile: string; sessionTools: string[]; receipt: { id: string } };
+};
+const acknowledge: NonNullable<Owner['answer']> = (message, child) => {
+  if (message.kind !== 'worker-question') return;
+  child.send({ kind: 'worker-question-ack', version: 1, context, questionId: (message.question as { questionId: string }).questionId, status: 'recorded' });
+};
+/** A first Builder that asks a Question, and the session its owner observed. */
+async function askedSession(t: TestContext, installed: Awaited<ReturnType<typeof installation>>) {
+  const first = await installed.worker('boot-a', 'aaaa');
+  const question = { question: 'Which file name should the doc use?', context: 'The Ticket names no file.' };
+  const run = await launch(t, [{ toolUse: { name: 'mcp__factory__ask_user', input: question } }], { directory: first.profile, answer: acknowledge });
+  const result = resultOf(run);
+  assert.equal(result.status, 'question');
+  const ref = await observePreservedSession(installed.root, first.sessions, result.sessionFile, result.sessionTools, launched);
+  assert.ok(ref);
+  return { first, ref };
+}
+
+test(
+  'after a Question, the owner observes the Claude Code session, checks and copies it, and the new worker resumes it by its path',
+  { timeout: remainingMs() },
+  async t => {
+    const installed = await installation(t);
+    const { root } = installed;
+    const { ref } = await askedSession(t, installed);
+    // Observed by identity, hash and size, with the Claude Code format and profile; its content is never interpreted.
+    const original = await readFile(join(root, ref.ref));
+    assert.deepEqual(ref, {
+      ref: `r/boot-a/w-aaaa/profile/sessions/${ref.sessionId}.jsonl`,
+      sessionId: ref.sessionId,
+      sha256: sha(original),
+      bytes: original.length,
+      format: 'claude-code-native',
+      profile: {
+        harness: 'claude-code',
+        sdkProfile: claudeCodeProfileId,
+        providerId: 'anthropic',
+        modelId,
+        skillPack: pack,
+        tools: ['ask_user', 'bash', 'edit', 'read', 'write'],
+      },
+    });
+    const next = { skillPack: pack, editSourceMaxBytes: 8192, handoff: false } as const;
+    const observe = (workers: ReturnType<typeof createWorkers>) =>
+      workers.observe({ workId: 'w', executionId: 'e', invocationId: 'i', session: ref, next }).then(result => result.session);
+    assert.deepEqual(await observe(claudeCodeConfiguration(root)), { state: 'compatible', session: ref });
+
+    // Before the new worker exists, the owner checks the session again and copies it into that worker's private directory.
+    const second = await installed.worker('boot-b', 'bbbb');
+    const copied = await copyPreservedSession(root, second.sessions, ref, ref.format);
+    const answer = 'FACTORY ANSWER: use docs/smoke.md.';
+    const run = await launch(t, [{ text: 'done' }], { directory: second.profile, bootstrap: { prompt: answer, continuedSession: copied } });
+    const result = resultOf(run);
+    assert.equal(result.status, 'completed');
+
+    // The first request to the API double carries the earlier turns, then the answer.
+    const [request] = run.api.messages();
+    assert.match(JSON.stringify(request!.messages), /Which file name should the doc use\?.*FACTORY ANSWER: use docs\/smoke\.md\./);
+    // The session goes on in the worker's copy; the original is never changed.
+    assert.equal(result.sessionFile, copied.file);
+    assert.deepEqual(await readFile(join(root, ref.ref)), original);
+    const continued = await observePreservedSession(root, second.sessions, result.sessionFile, result.sessionTools, launched);
+    assert.equal(continued?.sessionId, ref.sessionId);
+    assert.notEqual(continued?.sha256, ref.sha256);
+    const receipt = JSON.parse(await readFile(join(run.f.root, 'worker-records', context.workId, 'evidence', result.receipt.id, 'output'), 'utf8')).event;
+    assert.deepEqual(receipt.session, { format: 'claude-code-native', mode: 'continue', sessionId: ref.sessionId, sha256: ref.sha256 });
+  },
+);
+
+test(
+  'a Claude Code session altered, lost, in an unsafe file or of another Harness is not continued; a tampered copy stops the worker before any request',
+  { timeout: remainingMs() },
+  async t => {
+    const installed = await installation(t);
+    const { root } = installed;
+    const { first, ref } = await askedSession(t, installed);
+    const observe = (session: typeof ref, workers = claudeCodeConfiguration(root)) =>
+      workers
+        .observe({ workId: 'w', executionId: 'e', invocationId: 'i', session, next: { skillPack: pack, editSourceMaxBytes: 8192, handoff: false } })
+        .then(result => result.session);
+
+    // A Work that crosses to the Pi goes on in a substitute session; nothing is converted, and the Claude Code session stays as a record.
+    const pi = createWorkers({
+      root,
+      knownSecrets: [],
+      profile: {
+        id: sdkProfile.id,
+        systemPrompt: 's',
+        providerId: 'openai',
+        modelId: 'm',
+        apiKey: 'k',
+        provider: { api: 'openai-completions', baseUrl: 'https://x.invalid', models: [] },
+      } as never,
+    });
+    assert.deepEqual(await observe(ref, pi), {
+      state: 'incompatible',
+      code: 'SESSION_PROFILE_CHANGED',
+      differences: ['harness', 'sdkProfile', 'providerId', 'modelId'],
+    });
+    assert.equal((await readFile(join(root, ref.ref))).length, ref.bytes);
+    // A file outside the worker's own sessions directory is never one.
+    assert.equal(
+      await observePreservedSession(root, first.sessions, join(first.profile, 'claude-code-config', 'x.jsonl'), ref.profile.tools, launched),
+      undefined,
+    );
+
+    // A tampered copy: the worker refuses it before any request to the model.
+    const second = await installed.worker('boot-b', 'bbbb');
+    const copied = await copyPreservedSession(root, second.sessions, ref, ref.format);
+    await writeFile(copied.file, Buffer.concat([await readFile(copied.file), Buffer.from('{"type":"user"}\n')]));
+    const tampered = await launch(t, [{ text: 'done' }], { directory: second.profile, bootstrap: { prompt: 'continue', continuedSession: copied } });
+    assert.deepEqual(
+      tampered.messages.filter(message => message.kind === 'worker-error' || message.kind === 'worker-result'),
+      [{ kind: 'worker-error', code: 'WORKER_PROCESS_FAILED' }],
+    );
+    // Refused at the check of the copy: the session's own directories were never made, and nothing reached the API double.
+    await assert.rejects(access(join(second.profile, 'claude-code-config')));
+    assert.equal(tampered.api.requests.length, 0);
+
+    // Altered, then lost originals; and a runtime directory others can read is unsafe, never followed.
+    const path = join(root, ref.ref);
+    await writeFile(path, Buffer.concat([await readFile(path), Buffer.from('{"type":"user"}\n')]));
+    assert.deepEqual(await observe(ref), { state: 'altered', code: 'SESSION_HASH_MISMATCH', differences: [] });
+    await assert.rejects(copyPreservedSession(root, (await installed.worker('boot-c', 'cccc')).sessions, ref, ref.format), /WORKER_SESSION_UNAVAILABLE/);
+    await unlink(path);
+    assert.deepEqual(await observe(ref), { state: 'lost', code: 'SESSION_FILE_MISSING', differences: [] });
+    await chmod(join(root, 'r', 'boot-a'), 0o755);
+    assert.deepEqual(await observe(ref), { state: 'unavailable', code: 'SESSION_PATH_UNSAFE', differences: [] });
+  },
+);
+
+test(
+  'on the boot swap directive the Builder stops at a tool boundary with its session preserved, and the next worker resumes it',
+  { timeout: remainingMs() },
+  async t => {
+    const installed = await installation(t);
+    const first = await installed.worker('boot-a', 'aaaa');
+    let delivered = false;
+    const run = await launch(t, [{ toolUses: [{ name: 'mcp__factory__bash', input: { command: 'echo first' } }, late] }], {
+      directory: first.profile,
+      // The swap arrives while the first call runs in the guest.
+      async onBash(child) {
+        if (delivered) return;
+        delivered = true;
+        child.send({ kind: 'deliver', directive: { kind: 'boot-swap' } });
+        await new Promise(resolve => setTimeout(resolve, 300));
+      },
+    });
+    assert.equal(run.output, '');
+    assert.equal(run.code, 0);
+    const result = resultOf(run);
+    assert.equal(result.status, 'boot-swap');
+    // The call in flight returned; the one batched after it never reached the guest, and no further request was made.
+    assert.deepEqual(run.disk.calls, ['bash echo first']);
+    assert.equal(run.api.messages().length, 1);
+
+    const ref = await observePreservedSession(installed.root, first.sessions, result.sessionFile, result.sessionTools, launched);
+    assert.ok(ref);
+    const second = await installed.worker('boot-b', 'bbbb');
+    const copied = await copyPreservedSession(installed.root, second.sessions, ref, ref.format);
+    const notice = 'FACTORY NOTICE: the environment was replaced; continue.';
+    const resumed = await launch(t, [{ text: 'done' }], { directory: second.profile, bootstrap: { prompt: notice, continuedSession: copied } });
+    assert.equal(resultOf(resumed).status, 'completed');
+    const [request] = resumed.api.messages();
+    assert.match(JSON.stringify(request!.messages), /bash-ran.*NOT EXECUTED: the Factory is replacing this environment.*FACTORY NOTICE/);
+  },
+);
+
+test('a boot swap due before any call of a response refuses them all without effect and ends the turn as a boot swap', { timeout: remainingMs() }, async t => {
+  const run = await launch(t, [{ toolUses: [{ name: 'mcp__factory__bash', input: { command: 'echo first' } }, late] }], {
+    answer(message, child) {
+      if (message.kind === 'worker-started') child.send({ kind: 'deliver', directive: { kind: 'boot-swap' } });
+    },
+  });
+  assert.equal(run.output, '');
+  assert.equal(resultOf(run).status, 'boot-swap');
+  assert.deepEqual(run.disk.calls, []);
+  assert.equal(run.api.messages().length, 1);
 });

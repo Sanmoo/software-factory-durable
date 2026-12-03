@@ -219,6 +219,16 @@ test(
       code: 'SESSION_PROFILE_CHANGED',
       differences: ['harness'],
     });
+    // A Work that crosses to Claude Code goes on in a substitute session: the Pi's is not converted, and stays as a record.
+    const claudeCode = createWorkers({
+      root,
+      knownSecrets: [],
+      profile: { harness: 'claude-code', systemPrompt: 's', providerId: 'anthropic', modelId: 'claude-x' } as never,
+    });
+    assert.deepEqual(
+      (await claudeCode.observe({ workId: 'continue-work', executionId: 'exec-1', invocationId: 'builder-1', session: ref, next: planned })).session,
+      { state: 'incompatible', code: 'SESSION_PROFILE_CHANGED', differences: ['harness', 'sdkProfile', 'providerId', 'modelId'] },
+    );
     // finding 2: the PACK decides whether it defines the continue protocol (v1-v3 do not); an explicit pack is required.
     assert.equal(await skillPackContinues('factory-skills-v4'), true);
     for (const older of ['factory-skills-v1', 'factory-skills-v2', 'factory-skills-v3'] as const) assert.equal(await skillPackContinues(older), false, older);
@@ -254,7 +264,7 @@ test(
     );
     // Owner copy for the new worker, then the continuation in the SAME session.
     const second = await worker('bootB', 'bbbb');
-    const copied = await copyPreservedSession(root, second.sessions, ref);
+    const copied = await copyPreservedSession(root, second.sessions, ref, ref.format);
     const prompt =
       'continue\nFactory continuation of the SAME session: Execution exec-2 continues after Execution exec-1 ended.\n\nAccepted answer:\n```\nUse docs/factory-question.md\n```';
     const continued = await runWorker(t, second, context(2), 'continue-provider-preload.js', prompt, { continuedSession: copied });
@@ -326,7 +336,7 @@ test(
     );
     // Tampered copy: the worker refuses before creating any model request.
     const second = await worker('bootB', 'bbbb');
-    const copied = await copyPreservedSession(root, second.sessions, ref);
+    const copied = await copyPreservedSession(root, second.sessions, ref, ref.format);
     await writeFile(copied.file, Buffer.concat([await readFile(copied.file), Buffer.from('{"type":"message"}\n')]));
     const refusing = await nativeOwner(context(2), {
       exec() {
@@ -356,7 +366,7 @@ test(
     const path = join(root, ref.ref);
     await writeFile(path, Buffer.concat([await readFile(path), Buffer.from('{"type":"message"}\n')]));
     assert.deepEqual(await observe(ref), { state: 'altered', code: 'SESSION_HASH_MISMATCH', differences: [] });
-    await assert.rejects(copyPreservedSession(root, (await worker('bootC', 'cccc')).sessions, ref), /WORKER_SESSION_UNAVAILABLE/);
+    await assert.rejects(copyPreservedSession(root, (await worker('bootC', 'cccc')).sessions, ref, ref.format), /WORKER_SESSION_UNAVAILABLE/);
     await unlink(path);
     assert.deepEqual(await observe(ref), { state: 'lost', code: 'SESSION_FILE_MISSING', differences: [] });
     assert.deepEqual((await readSessionFile(root, ref.ref)).state, 'lost');

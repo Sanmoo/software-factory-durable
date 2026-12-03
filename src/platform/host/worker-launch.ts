@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { workerLaunchSchema, type WorkerLaunch } from './worker-bootstrap.js';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { builderBudgetV1, qualificationRequestsV1, reviewerBudgetV1, type InterruptionCause } from '../../contracts/index.js';
+import { builderBudgetV1, harnessOf, qualificationRequestsV1, reviewerBudgetV1, sessionFormats, type InterruptionCause } from '../../contracts/index.js';
 import { createOwnerSecretReceiver, interruptionCauseSchema, mcpCallsSchema, secretSyncLimit, type SecretChannelFailure } from './worker-secret-ipc.js';
 import { serveQuestionRelay, workerQuestionSchema, type QuestionRelayAck, type WorkerQuestionRequest } from './worker-question-ipc.js';
 import { copyPreservedSession, observePreservedSession, recordWorkerLaunch, sessionNeverWritten, type HostSessionRef } from './worker-session-file.js';
@@ -366,8 +366,10 @@ export async function launchWorker(
     role: request.context.role,
   });
   const { continueSession, ...launched } = request;
-  // Ticket 11: the EXACT observed preserved session, copied into this worker's own private sessions directory before it exists.
-  const continuedSession = continueSession ? await copyPreservedSession(root, sessionsDirectory, continueSession) : undefined;
+  // The EXACT observed preserved session, copied into this worker's own private sessions directory before it exists. Only a
+  // session of the same Harness is continued (`observe`), so it is read in the format of this launch's.
+  const format = sessionFormats[harnessOf(request.profile.harness)];
+  const continuedSession = continueSession ? await copyPreservedSession(root, sessionsDirectory, continueSession, format) : undefined;
   const session =
     request.review?.continueFrom === undefined
       ? undefined

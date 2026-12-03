@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createSdkMcpServer, query, tool, type SDKMessage, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
+import { claudeCodeProfileId } from '../../src/contracts/index.js';
 import { claudeCodeEnvironment, claudeCodeExecutable } from '../../src/workers/index.js';
 import { remainingMs } from '../runner/budget.js';
 import { anthropicApi } from './anthropic-api.fixture.js';
@@ -123,3 +124,10 @@ test(
     await assert.rejects(access(mark), 'the claude on PATH never runs');
   },
 );
+
+test('the binary version a Claude Code session records is the one the pinned Agent SDK brings', async () => {
+  const manifest = JSON.parse(await readFile(new URL('package.json', import.meta.resolve('@anthropic-ai/claude-agent-sdk')), 'utf8')) as {
+    claudeCodeVersion: string;
+  };
+  assert.equal(claudeCodeProfileId, `claude-code-${manifest.claudeCodeVersion}`);
+});

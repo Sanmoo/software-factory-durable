@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { harnesses } from '../../contracts/index.js';
+import { harnesses, sessionFormats } from '../../contracts/index.js';
 
 /** The schema of a Host session reference, without I/O, so the launch schema stays a pure rule. */
 export const sessionFileLimits = Object.freeze({ maxBytes: 64 * 1024 * 1024 });
@@ -24,7 +24,7 @@ export const sessionRefSchema = z.strictObject({
   sessionId: z.string().regex(/^[A-Za-z0-9-]{1,128}$/),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
   bytes: z.number().int().positive().max(sessionFileLimits.maxBytes),
-  format: z.literal('pi-session-jsonl-v3'),
+  format: z.enum(Object.values(sessionFormats)),
   profile: z.strictObject({
     sdkProfile: z.string().min(1).max(128),
     providerId: z.string().min(1).max(128),

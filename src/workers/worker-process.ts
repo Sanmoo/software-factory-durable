@@ -152,8 +152,8 @@ async function executeHarnessSession(
   receipt: Awaited<ReturnType<typeof startWorker>>,
 ) {
   if (profile.harness !== 'claude-code') return (await import('./worker-session.js')).executeSession({ ...options, profile }, invocation, receipt);
-  const { records, sandbox, oauth, questions, onHandoff } = options;
-  const session = { profile, records, sandbox, oauth, ...(questions && { questions }), ...(onHandoff && { onHandoff }) };
+  const { records, sandbox, oauth, questions, onHandoff, bootSwap } = options;
+  const session = { profile, records, sandbox, oauth, ...(questions && { questions }), ...(onHandoff && { onHandoff }), ...(bootSwap && { bootSwap }) };
   return (await import('./claude-code-session.js')).executeSession(session, invocation, receipt);
 }
 

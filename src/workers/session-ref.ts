@@ -1,9 +1,10 @@
-import { harnessOf, type Harness } from '../contracts/index.js';
+import { harnessOf, type Harness, type SessionFormat } from '../contracts/index.js';
 
 /**
  * The Host-observed identity of a Builder session preserved by its boot owner after the worker ended (Pi
- * SessionManager JSONL v3). `ref` is relative to the installation root (a host runtime path, never guest-writable); no content. `profile`
- * is what a continuation must match: Harness, SDK profile, provider/model, skill pack and the exact tool set of that session. `harness` is
+ * SessionManager JSONL v3, or the Claude Code's own session, opaque). `ref` is relative to the installation root (a host runtime path, never guest-writable); no content. `profile`
+ * is what a continuation must match: Harness, SDK profile (on Claude Code, the binary version), provider/model, skill pack and the exact
+ * tool set of that session. `harness` is
  * absent in a profile recorded before the Harness existed: that session is the Pi's (no storage migration).
  */
 export type SessionProfile = {
@@ -14,7 +15,7 @@ export type SessionProfile = {
   tools: string[];
   harness?: Harness;
 };
-export type WorkerSessionRef = { ref: string; sessionId: string; sha256: string; bytes: number; format: 'pi-session-jsonl-v3'; profile: SessionProfile };
+export type WorkerSessionRef = { ref: string; sessionId: string; sha256: string; bytes: number; format: SessionFormat; profile: SessionProfile };
 /** Q6 `observe` of a preserved session for a planned continuation: available and compatible, or why it cannot be continued. */
 export type SessionObservation =
   { state: 'compatible'; session: WorkerSessionRef } | { state: 'lost' | 'altered' | 'incompatible' | 'unavailable'; code: string; differences: string[] };

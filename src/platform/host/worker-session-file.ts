@@ -3,15 +3,15 @@ import { constants, type Stats } from 'node:fs';
 import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { z } from 'zod';
-import { harnessOf, type Harness } from '../../contracts/index.js';
+import { harnessOf, runtimeProfileOf, sessionFormats, type Harness, type SessionFormat } from '../../contracts/index.js';
 import { fileName, sessionFileLimits, sessionRefSchema, type HostSessionRef } from './worker-session-ref.js';
 
 /**
- * Ticket 11 (spec §5.5/§6.1): confined Host access to a Builder session preserved by its boot owner (Pi SessionManager JSONL v3) under the
+ * Confined Host access to a Builder session preserved by its boot owner (Pi SessionManager JSONL v3, or a Claude Code session) under the
  * installation's private runtime tree `<root>/r/<boot>/w-<id>/profile/sessions/<file>.jsonl`. This tree is host-only (never mounted into a
  * guest). Every directory from the root down must be a private (0700-like) real directory of this uid; the file is opened no-follow and must
  * be a regular single-link file of this uid, not group/world-writable (the SDK writes it with the process umask; the private directories keep
- * it unreadable to others), within the size bound, whose first line is the session header. Nothing is repaired or followed.
+ * it unreadable to others), within the size bound; a Pi session's first line is its header. Nothing is repaired or followed.
  */
 export { sessionFileLimits, sessionRefSchema, type HostSessionRef } from './worker-session-ref.js';
 
@@ -72,6 +72,18 @@ export async function readSessionFile(root: string, ref: string): Promise<Read> 
   const header = sessionHeader(read.data);
   if (!header) return { state: 'invalid', code: 'SESSION_HEADER_INVALID' };
   return { ...read, sessionId: header.id };
+}
+
+/**
+ * Reads one preserved session under `root` in its format: the Pi's by its header; the Claude Code's opaque, its id the file name (the
+ * worker names it so), never its content.
+ */
+export async function readPreservedSession(root: string, ref: string, format: SessionFormat): Promise<Read> {
+  if (format === sessionFormats.pi) return readSessionFile(root, ref);
+  const read = await readConfinedFile(root, ref);
+  const sessionId = basename(ref, '.jsonl');
+  if (read.state !== 'read') return read;
+  return /^[A-Za-z0-9-]{1,128}$/.test(sessionId) ? { ...read, sessionId } : { state: 'invalid', code: 'SESSION_FILE_NAME_INVALID' };
 }
 
 /** The JSONL v3 header of a Factory Builder session (`cwd` is the guest workspace), or null. */
@@ -135,7 +147,7 @@ export async function observePreservedSession(
   toolsClaimed: unknown,
   launch: {
     context: { role: string };
-    profile: { id: string; providerId: string; modelId: string; harness?: Harness | undefined };
+    profile: { id?: string; providerId: string; modelId: string; harness?: Harness | undefined };
     skillPack?: string | undefined;
     copyOutput?: boolean | undefined;
     editSourceMaxBytes?: number | undefined;
@@ -152,7 +164,8 @@ export async function observePreservedSession(
     return undefined;
   const ref = sessionRefOf(root, sessionsDirectory, file);
   if (!ref) return undefined;
-  const read = await readSessionFile(root, ref);
+  const harness = harnessOf(launch.profile.harness);
+  const read = await readPreservedSession(root, ref, sessionFormats[harness]);
   if (read.state !== 'read') return undefined;
   // The tool set comes from the launch policy; a worker claim that contradicts it means the observation cannot be trusted.
   const tools = launchToolNames({ ...launch, context: launch.context, handoff: launch.handoff !== undefined });
@@ -162,10 +175,10 @@ export async function observePreservedSession(
     sessionId: read.sessionId,
     sha256: read.sha256,
     bytes: read.data.length,
-    format: 'pi-session-jsonl-v3',
+    format: sessionFormats[harness],
     profile: {
-      harness: harnessOf(launch.profile.harness),
-      sdkProfile: launch.profile.id,
+      harness,
+      sdkProfile: runtimeProfileOf(launch.profile),
       providerId: launch.profile.providerId,
       modelId: launch.profile.modelId,
       skillPack: launch.skillPack ?? null,
@@ -182,8 +195,9 @@ export async function copyPreservedSession(
   root: string,
   sessionsDirectory: string,
   expected: { ref: string; sha256: string; sessionId: string; bytes: number },
+  format: SessionFormat,
 ) {
-  const read = await readSessionFile(root, expected.ref);
+  const read = await readPreservedSession(root, expected.ref, format);
   if (read.state !== 'read' || read.sha256 !== expected.sha256 || read.sessionId !== expected.sessionId || read.data.length !== expected.bytes)
     throw new Error('WORKER_SESSION_UNAVAILABLE');
   const copy = join(sessionsDirectory, expected.ref.split('/').at(-1)!);
