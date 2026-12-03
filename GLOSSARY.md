@@ -2,7 +2,7 @@
 
 Fábrica local que transforma tickets autorizados em PRs revisáveis, com agentes, controle durável, validação e merge humano.
 
-Este glossário registra só o vocabulário de produto do [PRD §3](.scratch/software-factory/prd.md) e o identificador inglês que o código usa para cada termo; não cria um modelo de domínio novo nem importa sentidos de outros projetos ([mapa](.scratch/software-factory/map.md)). Para nomes, ele prevalece sobre o código: o código é corrigido.
+Este glossário registra o vocabulário de produto do [PRD](.scratch/software-factory/prd.md) e o identificador inglês que o código usa para cada termo; não cria um modelo de domínio novo nem importa sentidos de outros projetos ([mapa](.scratch/software-factory/map.md)). Para nomes, ele prevalece sobre o código: o código é corrigido.
 
 ## control
 
@@ -31,6 +31,9 @@ _Avoid_: hotfix
 
 **Impediment** (Bloqueio):
 Condição explícita que impede avanço e requer informação, autorização ou correção operacional.
+
+**Question** (Pergunta):
+Pedido de informação ou aprovação do Builder a um operador, feito durante uma Execution e publicado no Ticket; a Execution cessa, o Slot é liberado e o Work espera a resposta. Não é um Impediment.
 
 **Ready for human review** (Pronto para revisão humana):
 PR com reviews dos agentes concluídos, validações atendidas e sem conflito ou Impediment conhecido.

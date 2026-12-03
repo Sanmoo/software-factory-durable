@@ -1,0 +1,31 @@
+# 0006. Os testes E2E são locais: composição de produção em processo, com dublês só nos sistemas de terceiros
+
+Status: aceita (2026-12-02, grilling de #43).
+
+**Contexto.** O quality gate E2E tests estava bloqueado. O plano de adoção o definia como cenários que dirigem a CLI `factory` da release construída, e para isso esperava assets de guest bootáveis, sessões reais de modelo e autorização por execução. Uma rodada assim é paga, não determinística e rara: não serve de especificação que o mantenedor lê e que roda a cada mudança. Os testes compostos que já existiam também eram caros demais para esse papel, e uma medição de 2026-12-02 mostrou por quê: cerca de dois terços do tempo de uma jornada eram processos do dublê do GitHub (156 a 218 processos `gh` por jornada), não trabalho da fábrica.
+
+**Decisão.**
+
+- Os cenários E2E são especificações executáveis em Gherkin português (`# language: pt`), rodadas pelo `@cucumber/cucumber` com versão fixada. O `.feature` é o artefato que o mantenedor revisa, e ele aprova o texto antes de existirem step definitions.
+- Os cenários de comportamento rodam em processo, sobre a composição de produção com o adapter `lambda`, e o operador age pela CLI real sobre o socket do controlador. São dublês só os sistemas de terceiros: a conta AWS, o guest, o GitHub, o Jira, os agentes (retornos fixos das LLMs) e o relógio.
+- `createGitHubAccess` ganha uma porta opcional que responde à chamada do `gh` dentro do processo, como o Jira já tem com `send`. A produção não a usa.
+- Só a feature de instalação e diagnóstico roda sobre a release construída, com uma construção por rodada.
+- Um cenário narra na ordem em que as coisas acontecem. Agem no "Quando" uma pessoa no GitHub ou no Jira, o operador, o tempo e os agentes. A fábrica aparece só no "Então", pelo que esses atores veem: saída da CLI, Painel, PR, comentários e labels.
+- Toda chamada de agente é narrada. Se a fábrica chama um agente e o cenário não diz o que ele responde, o cenário falha; um passo de agente falha se a fábrica não chamou aquele agente ali.
+- Os cenários usam só termos do [GLOSSARY.md](../../GLOSSARY.md), na forma em português.
+- Os cenários em processo rodam na validação por mudança que toque `src/`, as features ou os steps. Os de release seguem a cadência da `release-family`.
+- VM, modelo e GitHub reais ficam fora do quality gate. Continuam como provas autorizadas por execução, pelos [guardrails de ensaios](../agents/experiment-proofs.md).
+
+**Razão.** O que se quer do E2E aqui é o comportamento da fábrica legível para uma pessoa e verificado a cada mudança, e isso pede cenários baratos: a meta é 1 s por cenário, fora o setup único da suíte, informada pelo executor e sem reprovar por tempo. Três alternativas foram descartadas:
+
+- Dirigir a release como processo, com `gh`, `aws`, `ssh` e `websocat` falsos no PATH. Não exige costura em `src/`, mas pede uma segunda família de dublês fora do processo e espera em relógio real: minutos por cenário.
+- Interceptar `child_process` no processo de teste, em vez da porta em `createGitHubAccess`. Não muda `src/`, mas é frágil e esconde a fronteira.
+- Dar aos agentes que o cenário não narra um comportamento padrão. Encurta o texto, mas o cenário passa a omitir parte da história e deixa passar a fábrica chamando um agente que não devia.
+
+**Riscos residuais.**
+
+- Dublê não comprova fronteira substituída: E2E verde não diz que a fábrica funciona com VM, modelo, AWS, GitHub ou Jira reais.
+- A fronteira do processo `gh` (argumentos, entrada, saída e código de saída) é provada só pelos testes de integração `github-*`.
+- O adapter Gondolin não é exercitado pelos cenários; fica com os testes de integração e com as provas reais.
+- Um defeito de empacotamento que só aparece no caminho de entrega da release não é visto por este quality gate (#247).
+- "Os cenários, juntos, alcançam todos os contextos" é declarado na adoção, não verificado por ferramenta.
