@@ -1040,11 +1040,7 @@ const discovery = (branchState: PublicationView['discoveries'][number]['branch']
   branch: branchState,
   candidates: [],
 });
-const divergence = (
-  current: string,
-  kind: DivergenceView['kind'],
-  divergenceComparison: DivergenceComparison,
-): DivergenceView => ({
+const divergence = (current: string, kind: DivergenceView['kind'], divergenceComparison: DivergenceComparison): DivergenceView => ({
   divergenceId: 'v1',
   detectedAt: 'x',
   trigger: 'update',
@@ -1233,7 +1229,8 @@ const proposalLines = [
   `Reply exactly "incorporate" to authorize this proposal, or exactly "discard ${human}" to authorize DISCARDING exactly these remote commits (the Factory result is pushed with a lease on ${human}). Any other reply authorizes nothing and is asked again.`,
 ];
 const lostLine = `Nothing is linked or written until you answer. Reply exactly "discard ${human}" to accept that this commit is NOT kept. To keep it, push it back onto the branch yourself (for example merge it again) and reply anything else: the branch is then evaluated again and a new Question asked.`;
-const scopeLine = 'The authorization covers only this divergence: a later remote change needs a new answer; it does not change the request, its scope or the budget.';
+const scopeLine =
+  'The authorization covers only this divergence: a later remote change needs a new answer; it does not change the request, its scope or the budget.';
 const refsLine = (expectedTip: string, current: string, localResult: string) =>
   `Known Factory tip (lease expectation): ${expectedTip}. Current remote tip: ${current}. Local Factory result (verified, not pushed): ${localResult}.`;
 const commitsHeading = 'Commits (sha | GitHub account when GitHub links it, else unproven | name | subject):';
@@ -1277,7 +1274,13 @@ test('the Question names the trigger, quotes GitHub data on single bounded lines
     },
   );
   assert.deepEqual(
-    present({ trigger: 'lease-failed', pullRequest: null, expected: { state: 'absent' }, local: null, comparison: { state: 'unknown', code: 'COMPARE_FAILED' } }),
+    present({
+      trigger: 'lease-failed',
+      pullRequest: null,
+      expected: { state: 'absent' },
+      local: null,
+      comparison: { state: 'unknown', code: 'COMPARE_FAILED' },
+    }),
     {
       question: [
         'Work w1: the branch factory/3 of acme/project (no linked pull request, base main) holds commits the Factory did not make (the explicit lease of the publication failed).',
@@ -1308,7 +1311,12 @@ test('the Question names the trigger, quotes GitHub data on single bounded lines
   );
   assert.equal(
     published.context,
-    [`Comparison ${factory}...${human}: ahead, ahead 1, behind 0.`, commitsHeading, `- ${human} | account unproven | Op | s`, 'Uncertainties: none recorded.'].join('\n'),
+    [
+      `Comparison ${factory}...${human}: ahead, ahead 1, behind 0.`,
+      commitsHeading,
+      `- ${human} | account unproven | Op | s`,
+      'Uncertainties: none recorded.',
+    ].join('\n'),
   );
 });
 
@@ -1365,7 +1373,11 @@ test('a context past its limit lists fewer commits and files with "+N more", kee
       },
     }).context;
   const listed = (text: string) => text.match(/^- [0-9a-f]{40} \|/gm)?.length ?? 0;
-  const exact = context('a'.repeat(2207), 's', Array.from({ length: 31 }, (_v, index) => `f${index}`));
+  const exact = context(
+    'a'.repeat(2207),
+    's',
+    Array.from({ length: 31 }, (_v, index) => `f${index}`),
+  );
   assert.equal(exact.length, questionLimits.context);
   assert.equal(listed(exact), 20);
   assert.ok(exact.includes('\n- (+1 more commits)\n') && exact.endsWith(' f29 (+1 more)\nUncertainties: none recorded.'));

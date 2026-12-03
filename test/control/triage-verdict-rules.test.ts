@@ -273,7 +273,10 @@ test('a Ticket without title, with a blank body and a withheld comment, and seve
       'plus the Ticket text and comments the Factory delivers to it. Nothing else: no other repository, no MCP source, no external link.',
   );
   assert.equal(
-    triageActivation({ ...input, ticket: { ...input.ticket, comments: [] } }).ticket.split('\n').slice(-2).join('\n'),
+    triageActivation({ ...input, ticket: { ...input.ticket, comments: [] } })
+      .ticket.split('\n')
+      .slice(-2)
+      .join('\n'),
     '\nNo comments.',
   );
 });
