@@ -1,6 +1,14 @@
 import { z } from 'zod';
 import { createHash, randomUUID } from 'node:crypto';
-import { boundConditionalEditTools, boundWriteTools, writeCallSchema, type WriteCall } from './write-tools.js';
+import {
+  boundConditionalEditTools,
+  boundStreamCopyTools,
+  boundWriteTools,
+  mcpCopyCallSchema,
+  writeCallSchema,
+  type McpCopyCall,
+  type WriteCall,
+} from './write-tools.js';
 import { boundBashTools, bashCallSchema, bashProgressSchema, type BashCall, type BashProgress } from './bash-tools.js';
 import { connect, listen, protocolVersion, type Envelope } from '../protocol/index.js';
 import type { TextOutput, RawOutput } from '../records/index.js';
@@ -42,8 +50,8 @@ const editSourceCallSchema = z.union([
   z.strictObject({ ...editSourceVersion, operation: z.literal('commit'), replacement: z.string() }),
 ]);
 export type EditSourceCall = z.infer<typeof editSourceCallSchema>;
-const callSchema = z.union([readCallSchema, writeCallSchema, bashCallSchema, editSourceCallSchema]);
-export type ToolCall = ReadCall | WriteCall | BashCall | EditSourceCall;
+const callSchema = z.union([readCallSchema, writeCallSchema, bashCallSchema, editSourceCallSchema, mcpCopyCallSchema]);
+export type ToolCall = ReadCall | WriteCall | BashCall | EditSourceCall | McpCopyCall;
 export interface ToolProjection {
   executeTool(context: ToolContext, call: ToolCall, onData?: (data: Buffer) => void | Promise<void>, signal?: AbortSignal): Promise<ReadResult>;
 }
@@ -198,6 +206,8 @@ export async function serveReadTools(options: ReadBinding & { vm: GuestOwner }) 
   // Created ONLY here: no caller set/callback, Records receipt or persisted path
   // can grant Builder access in this or a subsequent invocation.
   const publishedCopies = new Set<string>();
+  // The Builder's MCP result copies: readable by it like its pack files, and bounded only by the call budget of the Execution.
+  const mcpCopies = new Set<string>();
   const builderRead = options.copyOutput === true && profileQualified(options.profileOrigin);
   const lifetime = commandLifetime(options.signal);
   const signal = lifetime.signal;
@@ -214,6 +224,7 @@ export async function serveReadTools(options: ReadBinding & { vm: GuestOwner }) 
       versions.clear();
       captures.clear();
       publishedCopies.clear();
+      mcpCopies.clear();
       selectedCopies.clear();
     },
     { once: true },
@@ -221,6 +232,7 @@ export async function serveReadTools(options: ReadBinding & { vm: GuestOwner }) 
   const revoke = () => {
     mutationRevoked = true;
     publishedCopies.clear();
+    mcpCopies.clear();
     selectedCopies.clear();
     captures.clear();
   };
@@ -231,25 +243,38 @@ export async function serveReadTools(options: ReadBinding & { vm: GuestOwner }) 
   const write = boundWriteTools({ ...options, signal }, valid, revoke);
   const commit = boundConditionalEditTools({ ...options, signal }, valid, revoke);
   const bash = boundBashTools({ ...options, signal }, valid, revoke, publishedCopies);
+  const streamCopy = boundStreamCopyTools({ ...options, signal }, valid, revoke, mcpCopies, 'mcp');
+  const builderOwn = (path: string) => packFiles.has(path) || mcpCopies.has(path);
+  async function mcpCopy(context: ToolContext, call: McpCopyCall): Promise<ReadResult> {
+    if (!sameContext(context, bound) || !valid()) return failure('STALE_TOOL_CONTEXT');
+    // The stream needs the qualified guest profile (stdin capacity); the Bash output copy policy does not govern it.
+    if (bound.role !== 'builder' || !profileQualified(options.profileOrigin) || call.capture.reference.workId !== bound.workId)
+      return failure('MCP_COPY_DENIED');
+    return streamCopy(call.callId, call.capture);
+  }
   /**
    * v2 ticket 10 (V2-15): once the adapter confirmed the end of the environment, no call reaches a tool backend, and the call that was in
    * flight (cancelled by the adapter, so it fails) answers the same code instead of its own "effects unknown".
    */
   async function executeTool(context: ToolContext, call: ToolCall, progress: (frame: BashProgress) => Promise<void>): Promise<ReadResult> {
     if (options.environmentEnded?.()) return failure(environmentEndedCode);
-    const result = await executeBoundTool(context, call, progress);
+    const result = call.name === 'mcp-result' ? await mcpCopy(context, call) : await executeBoundTool(context, call, progress);
     return result.status === 'failure' && options.environmentEnded?.() ? failure(environmentEndedCode) : result;
   }
-  async function executeBoundTool(context: ToolContext, call: ToolCall, progress: (frame: BashProgress) => Promise<void>): Promise<ReadResult> {
+  async function executeBoundTool(
+    context: ToolContext,
+    call: Exclude<ToolCall, McpCopyCall>,
+    progress: (frame: BashProgress) => Promise<void>,
+  ): Promise<ReadResult> {
     if (call.name === 'bash') return bash(context, call, progress);
     if (call.name === 'write') return write(context, call);
     const editSource = call.name === 'edit-source';
-    // Builder Read without the copy qualification: only its pack files, and the pages of captures they produced.
+    // Builder Read without the copy qualification: only its pack files and MCP result copies, and the pages of captures they produced.
     if (
       !editSource &&
       bound.role === 'builder' &&
       !builderRead &&
-      !('path' in call ? packFiles.has(call.path) : call.operation === 'page' && packCaptures.has(call.reference.id))
+      !('path' in call ? builderOwn(call.path) : call.operation === 'page' && packCaptures.has(call.reference.id))
     )
       return failure(packFiles.size ? 'READ_PATH_DENIED' : 'READ_ROLE_DENIED');
     if (!sameContext(context, bound) || !valid()) return failure('STALE_TOOL_CONTEXT');
@@ -368,7 +393,7 @@ export async function serveReadTools(options: ReadBinding & { vm: GuestOwner }) 
       const copies = bound.role === 'builder' ? publishedCopies : selectedCopies;
       if (
         !editSource &&
-        ((bound.role === 'builder' && !copies.has(call.path) && !packFiles.has(call.path)) ||
+        ((bound.role === 'builder' && !copies.has(call.path) && !builderOwn(call.path)) ||
           (call.path.startsWith('/artifacts/factory-output-') && !copies.has(call.path)))
       )
         return failure('READ_PATH_DENIED');
@@ -397,7 +422,7 @@ export async function serveReadTools(options: ReadBinding & { vm: GuestOwner }) 
         if (!editSource)
           argv.push(
             bound.role === 'builder' ? 'builder' : 'reviewer',
-            JSON.stringify(bound.role === 'builder' && packFiles.has(call.path) ? [call.path] : [...copies]),
+            JSON.stringify(bound.role === 'builder' && builderOwn(call.path) ? [call.path] : [...copies]),
           );
         // Native output() requires both pipes. stderr chunks are drained and
         // discarded below; diagnostics never reach captures, SDK or display.
@@ -488,7 +513,7 @@ export async function serveReadTools(options: ReadBinding & { vm: GuestOwner }) 
         }
         captures.set(capture.reference.id, format);
         completed = true;
-        if (bound.role === 'builder' && packFiles.has(call.path)) packCaptures.add(capture.reference.id);
+        if (bound.role === 'builder' && builderOwn(call.path)) packCaptures.add(capture.reference.id);
         return { status: 'success', ...details(format), reference: capture.reference, bytes: capture.bytes, data: '', nextOffset: 0 };
       } finally {
         command.abort();

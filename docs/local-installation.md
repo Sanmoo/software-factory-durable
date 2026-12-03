@@ -183,9 +183,14 @@ repositories:
 - Valem os limites da Triagem: 60 s por chamada, 10 s para o servidor responder na abertura da sessão e
   4 MiB por resposta, sem retentativa. Cada chamada conta no orçamento de chamadas de ferramenta da
   Execução. Um servidor fora do ar não derruba a Execução: a chamada falha com código fechado.
-- Uma Fonte obrigatória lida por MCP é copiada pelo Builder para a versão preservada do pedido, com a
-  origem `mcp:<servidor>/<ferramenta>`. Essa cópia, inclusive de fonte privada, fica retida no Host pelo
-  prazo de `retentionDays`, como a demais evidência do Trabalho.
+- A Factory grava o texto inteiro do resultado de cada chamada num arquivo próprio sob `/artifacts` do
+  Sandbox, e o modelo recebe o começo do texto, o caminho e o tamanho. Se a cópia não puder ser gravada,
+  a chamada falha. Esses arquivos não são evidência exportada; o texto de cada resultado passa pelos
+  Records do Host e fica retido pelo prazo de `retentionDays`. O pior caso de disco é o orçamento de
+  chamadas da Execução vezes 4 MiB.
+- Uma Fonte obrigatória lida por MCP é copiada pelo Builder, a partir desse arquivo, para a versão
+  preservada do pedido, com a origem `mcp:<servidor>/<ferramenta>`. Essa cópia, inclusive de fonte
+  privada, fica retida no Host pelo prazo de `retentionDays`, como a demais evidência do Trabalho.
 - Só há servidor MCP em URL (Streamable HTTP) com token estático opcional. Uma fonte que exige OAuth
   entra por um gateway MCP operado por Ops.
 - **Antes de voltar para uma release anterior**, tire `repositories[].mcpProfiles` da configuração: uma

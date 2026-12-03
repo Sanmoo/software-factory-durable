@@ -14,24 +14,26 @@ const copyReply = z.strictObject({
   encoding: z.literal('base64'),
   data: z.string().max(10924),
 });
-const copyMetadata = z.strictObject({
-  path: z.string().regex(/^\/artifacts\/factory-output-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.txt$/),
-  bytes: count,
-  sha256: z.string().regex(/^[0-9a-f]{64}$/),
-});
-function copiedPath(reply: ReadResult, workId: string) {
+const copyMetadata = (prefix: string) =>
+  z.strictObject({
+    path: z.string().regex(new RegExp(`^/artifacts/${prefix}-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\.txt$`)),
+    bytes: count,
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  });
+/** The canonical receipt of a copy the owner wrote (its guest path and size): a Bash output copy or (`factory-mcp`) an MCP result copy. */
+export function copyReceipt(reply: ReadResult, workId: string, prefix: 'factory-output' | 'factory-mcp' = 'factory-output') {
   try {
     const result = copyReply.parse(reply);
     const bytes = Buffer.from(result.data, 'base64');
     if (result.reference.workId !== workId || bytes.toString('base64') !== result.data || bytes.length !== result.bytes || result.nextOffset !== bytes.length)
       throw new Error('BASH_COPY_METADATA_INVALID');
     const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-    const metadata = copyMetadata.parse(JSON.parse(text));
+    const metadata = copyMetadata(prefix).parse(JSON.parse(text));
     // Owner emits exactly this canonical small object. Reject duplicate/extra keys,
     // whitespace, alternate encodings and partial pages. metadata.bytes describes
     // the WHOLE refiltered file, NOT these small protocol metadata bytes.
     if (text !== JSON.stringify(metadata)) throw new Error('BASH_COPY_METADATA_INVALID');
-    return metadata.path;
+    return metadata;
   } catch {
     throw new Error('BASH_COPY_METADATA_INVALID');
   }
@@ -231,7 +233,7 @@ export function builderBash(
             throw new Error(copyFailure);
           }
           copyFailure = 'BASH_COPY_METADATA_INVALID';
-          const path = copiedPath(reply, context.workId);
+          const { path } = copyReceipt(reply, context.workId);
           copyFailure = 'BASH_NATIVE_FOOTER_UNAVAILABLE';
           presented = guestPresentation(presented, path);
           copyFailure = undefined;

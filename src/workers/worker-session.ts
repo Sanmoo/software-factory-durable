@@ -1,5 +1,5 @@
 import { basename, dirname, join } from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { lstat, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { openFactoryOAuth } from './factory-oauth.js';
@@ -19,11 +19,11 @@ import {
   type ToolDefinition,
 } from '#factory-pi';
 import { loadSkillPack, skillPackForRole, skillPacks } from './skill-pack.js';
-import type { ToolProjection } from '../sandbox/index.js';
+import type { ToolContext, ToolProjection } from '../sandbox/index.js';
 import type { createRecords, OutputReference } from '../records/index.js';
 import { reviewerRead } from './read.js';
 import { builderWrite } from './write.js';
-import { builderBash } from './bash.js';
+import { builderBash, copyReceipt } from './bash.js';
 import { builderEdit } from './edit.js';
 import { startWorker, type ReviewerProfile, type Invocation } from './worker-start.js';
 import { builderAskUser, type AskedQuestion } from './ask-user.js';
@@ -144,6 +144,37 @@ function builderClosure(
   };
 }
 
+/**
+ * The copy of an MCP result: recorded whole in this worker's Records, then written by the Sandbox owner into a new file of the guest
+ * through the tool projection (the Records root is the installation's, shared with the owner). The file's guest path and size.
+ */
+async function copyMcpResult(options: Options, context: ToolContext, text: string, signal: AbortSignal) {
+  const { phaseId: _phase, ...captureContext } = context;
+  const callId = randomUUID();
+  try {
+    const output = await options.records.openOutput({ ...captureContext, callId });
+    let capture: Awaited<ReturnType<typeof output.finish>>;
+    try {
+      const bytes = Buffer.from(text);
+      for (let offset = 0; offset < bytes.length; offset += 65536) await output.write(bytes.subarray(offset, offset + 65536));
+      capture = await output.finish();
+    } catch (error) {
+      await output.abort().catch(() => {});
+      throw error;
+    }
+    const reply = await options.sandbox.executeTool(
+      context,
+      { name: 'mcp-result', operation: 'copy', capture: { reference: capture.reference, callId, bytes: capture.bytes }, callId: randomUUID() },
+      undefined,
+      signal,
+    );
+    const { path, bytes } = copyReceipt(reply, context.workId, 'factory-mcp');
+    return { path, bytes };
+  } catch {
+    throw new Error('MCP_RESULT_NOT_COPIED');
+  }
+}
+
 const noMcp = { tools: [] as ToolDefinition[], names: [] as string[], close: async () => {} };
 /**
  * The tools of the repository's active MCP Profiles for a Builder session, none without them. Their client lives in this process: a source's
@@ -157,6 +188,7 @@ async function builderMcp(options: Options, invocation: Invocation, signal: Abor
     invocation.mcp,
     signal,
     text => tokens.some(token => text.includes(token)) || options.questions?.containsSecret(text) === true,
+    (text, callSignal) => copyMcpResult(options, invocation.context, text, callSignal),
   );
   for (const token of mcp.secrets) {
     tokens.push(token);

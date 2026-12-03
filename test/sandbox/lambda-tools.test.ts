@@ -500,6 +500,28 @@ test('a Builder copies a command output into /artifacts and reads it; a reviewer
   assert.equal(await (await invocation({ role: 'spec' })).read(receipt.path), 'READ_PATH_DENIED');
 });
 
+test("a Builder's MCP result, recorded on the Host by its worker, is written whole into its own /artifacts file and read back", async t => {
+  const { root, guest, invocation } = await activeBoot(t);
+  const builder = await invocation();
+  // The worker's own Records instance over the installation's root.
+  const records = await createRecords({ root: join(root, 'records') });
+  const { phaseId: _phase, ...captureContext } = builder.context;
+  const output = await records.openOutput({ ...captureContext, callId: 'mcp-capture' });
+  const text = 'página π da fonte\n'.repeat(2000);
+  await output.write(Buffer.from(text));
+  const capture = await output.finish();
+  const copied = await builder.call({
+    name: 'mcp-result',
+    operation: 'copy',
+    capture: { reference: capture.reference, callId: 'mcp-capture', bytes: capture.bytes },
+  });
+  assert.equal(copied.status, 'success', JSON.stringify(copied));
+  const receipt = JSON.parse(Buffer.from(copied.status === 'success' ? copied.data : '', 'base64').toString()) as { path: string };
+  assert.match(receipt.path, /^\/artifacts\/factory-mcp-[0-9a-f-]{36}\.txt$/);
+  assert.equal(guest.files.get(receipt.path), text);
+  assert.equal(await builder.read(receipt.path), text);
+});
+
 // ---- v2 ticket 11 (V2-21, V2-22): the channel drops while the environment lives ----
 
 test('a channel drop with the MicroVM alive: the adapter reconnects with the boot\'s own credentials, ends the orphan and answers "indeterminate"; the invocation goes on', async t => {

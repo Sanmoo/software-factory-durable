@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { createHash, randomUUID } from 'node:crypto';
 import type { createRecords } from '../records/index.js';
-import { commandLifetime, type GuestOwner, type ReadBinding } from './tool-binding.js';
+import { commandLifetime, referenceSchema, type GuestOwner, type ReadBinding } from './tool-binding.js';
 
 type Context = {
   workId: string;
@@ -32,6 +32,14 @@ export const writeCallSchema = z.union([
   z.strictObject({ name: z.literal('write'), operation: z.literal('create'), path, content: z.string(), callId }),
 ]);
 export type WriteCall = z.infer<typeof writeCallSchema>;
+/** A Builder's MCP result, recorded whole by its worker in the Records of the installation, copied into a new file of the guest. */
+export const mcpCopyCallSchema = z.strictObject({
+  name: z.literal('mcp-result'),
+  operation: z.literal('copy'),
+  capture: z.strictObject({ reference: referenceSchema, callId, bytes: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER) }),
+  callId,
+});
+export type McpCopyCall = z.infer<typeof mcpCopyCallSchema>;
 
 // SOURCE ONLY, never host-executed. Trusted guest interpreter/kernel/proc/mount
 // prerequisites remain unchanged. FD authorization is instantaneous, not continuous
@@ -139,15 +147,22 @@ const guestStreamProgram = guestWriteProgram
   );
 
 /** Private closed stream-copy variant of the owner mutation engine. No caller
- * source/destination/count/hash grants: all inputs come from the spent Bash slot.
+ * destination/hash grants: a Bash copy's source comes from the spent Bash slot, an MCP copy's from a capture of this invocation.
  * Receipt proves an observation, NOT physical FD cessation or durable storage. */
-export function boundStreamCopyTools(options: Options, valid: () => boolean, revoke: () => void, publishedCopies: Set<string>) {
+export function boundStreamCopyTools(
+  options: Options,
+  valid: () => boolean,
+  revoke: () => void,
+  publishedCopies: Set<string>,
+  kind: 'output' | 'mcp' = 'output',
+) {
   const bound = Object.freeze({ ...options.context });
   return async (callId: string, capture: { reference: { workId: string; id: string }; bytes: number; callId: string }): Promise<Result> => {
-    const failure = (): Result => ({ status: 'failure', code: 'BASH_COPY_EFFECTS_OR_CAPTURE_UNKNOWN' });
+    const failure = (): Result => ({ status: 'failure', code: `${kind === 'output' ? 'BASH' : 'MCP'}_COPY_EFFECTS_OR_CAPTURE_UNKNOWN` });
     const { phaseId, ...captureContext } = bound;
     const evidence = { ...captureContext, callId };
-    const path = `/artifacts/factory-output-${randomUUID()}.txt`;
+    const operation = `copy-${kind}`;
+    const path = `/artifacts/factory-${kind}-${randomUUID()}.txt`;
     const lifetime = commandLifetime(options.signal);
     const signal = lifetime.signal;
     const projection = options.records.projectText({
@@ -196,7 +211,7 @@ export function boundStreamCopyTools(options: Options, valid: () => boolean, rev
       await options.records.record(evidence, {
         kind: 'mutation-intent',
         phaseId,
-        operation: 'copy-output',
+        operation,
         path,
         source: capture.reference,
         semantics: 'exclusive-stream-create-non-atomic',
@@ -243,7 +258,7 @@ export function boundStreamCopyTools(options: Options, valid: () => boolean, rev
       await options.records.record(evidence, {
         kind: 'mutation-result',
         phaseId,
-        operation: 'copy-output',
+        operation,
         path,
         status: 'guest-receipt-observed',
         bytes: count,
@@ -273,7 +288,7 @@ export function boundStreamCopyTools(options: Options, valid: () => boolean, rev
       fail();
       if (attempted) {
         try {
-          await options.records.record(evidence, { kind: 'mutation-result', phaseId, operation: 'copy-output', status: 'effects-unknown-no-retry' });
+          await options.records.record(evidence, { kind: 'mutation-result', phaseId, operation, status: 'effects-unknown-no-retry' });
         } catch {
           /* Still unknown. */
         }
