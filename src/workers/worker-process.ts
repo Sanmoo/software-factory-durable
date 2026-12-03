@@ -16,6 +16,7 @@ const identifier = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/);
 const reference = z.strictObject({ workId: identifier, id: z.uuid() });
 /** The session each Harness runs, loaded only once the start receipt is synchronized. */
 const harnessSessions = { pi: () => import('./worker-session.js') };
+const sessionOf = (profile: { harness?: 'pi' }) => harnessSessions[profile.harness ?? 'pi']();
 const safeCount = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const base64 = z
   .string()
@@ -256,7 +257,7 @@ export async function run(input: unknown, parentSignal: AbortSignal, ipc?: Worke
     const tools = await toolProjection(bootstrap.endpoint, bootstrap.context, signal);
     try {
       // The worker runs the session of its profile's Harness; the Pi is the only one this release has.
-      const { executeSession } = await harnessSessions[bootstrap.profile.harness ?? 'pi']();
+      const { executeSession } = await sessionOf(bootstrap.profile);
       const questions = bootstrap.context.role === 'builder' ? createQuestionSender(process, bootstrap.context, signal) : undefined;
       return await executeSession(
         {

@@ -307,7 +307,12 @@ const schema = z
   .superRefine((value, context) => {
     for (const [role, model] of Object.entries(value.models))
       if (model.harness === 'claude-code')
-        context.addIssue({ code: 'custom', path: ['models', role, 'harness'], message: 'The Harness is not supported yet', params: { code: 'HARNESS_NOT_SUPPORTED' } });
+        context.addIssue({
+          code: 'custom',
+          path: ['models', role, 'harness'],
+          message: 'The Harness is not supported yet',
+          params: { code: 'HARNESS_NOT_SUPPORTED' },
+        });
     value.ticketSources.forEach((source, index) => {
       if (!source.triage) return;
       // The fifth role of the source, ready-for-agent: the Card's admission label, or the one of the issue's repository.

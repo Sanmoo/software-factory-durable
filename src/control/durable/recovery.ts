@@ -14,7 +14,7 @@ import { recordLossFrom } from './loss.js';
 import { readOriginTip } from './origin-read.js';
 import { recordBootEnd } from './boot-swap.js';
 import type { QuestionObservation } from '../../workers/index.js';
-import { blockedRequestReference } from '../../contracts/index.js';
+import { blockedRequestReference, harnessOf } from '../../contracts/index.js';
 import { classifyOverrun, overrunNotExcludedImpediment, timeoutImpediment } from '../rules/budget.js';
 import {
   blockedRequestImpediment,
@@ -332,7 +332,7 @@ export async function settleInterruption(
     }
     if (start.source === 'receipt-discovered') {
       // "Recibo completo sincronizado confirma início e consumo único mesmo sem notificação".
-      execution.start = { receiptId: start.receiptId, confirmedAt: now, ...(observed?.kind === 'receipt' ? { harness: observed.receipt.harness } : {}) };
+      execution.start = { receiptId: start.receiptId, confirmedAt: now, harness: receiptHarness(observed) };
       work.history.push({
         at: now,
         event: 'execution-started',
@@ -474,6 +474,9 @@ function questionNoteOf(question: QuestionObservation | null | undefined): strin
   if (question.kind === 'absent') return 'absent';
   return `${questionRecordFound(question.code) ? 'found' : 'unresolved'}:${question.code}`;
 }
+
+/** The Harness a discovered start receipt names. */
+const receiptHarness = (observed: StartObservation | null | undefined) => harnessOf(observed?.kind === 'receipt' ? observed.receipt.harness : undefined);
 
 /** The start observation `startDecision` weighs: only a receipt of THIS Execution (`matching`) is one. */
 function startObservationOf(observed: StartObservation | null, matching: boolean): Parameters<typeof startDecision>[0]['observation'] {

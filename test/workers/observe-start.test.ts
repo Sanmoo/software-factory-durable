@@ -25,7 +25,11 @@ test('observeStart: a complete correlated receipt is a start; a complete empty l
     const reference = await records.record(context, receiptEvent());
     const observed = await workers.observeStart(ids);
     assert.equal(observed.kind, 'receipt');
-    assert.deepEqual(observed.kind === 'receipt' ? observed.receipt : null, { ...ids, id: reference.id, harness: 'pi' }, 'a receipt without the field is the Pi');
+    assert.deepEqual(
+      observed.kind === 'receipt' ? observed.receipt : null,
+      { ...ids, id: reference.id, harness: 'pi' },
+      'a receipt without the field is the Pi',
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }

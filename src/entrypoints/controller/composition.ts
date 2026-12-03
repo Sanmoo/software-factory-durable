@@ -369,7 +369,16 @@ export async function composeProductionExecution(input: ProductionInput): Promis
         artifactSeeds: string[];
         profiles: Record<
           Role,
-          { id: string; auth: string; providerId: string; modelId: string; api: string; thinkingLevel: WorkerThinkingLevel; systemPromptSha256: string }
+          {
+            harness: 'pi';
+            id: string;
+            auth: string;
+            providerId: string;
+            modelId: string;
+            api: string;
+            thinkingLevel: WorkerThinkingLevel;
+            systemPromptSha256: string;
+          }
         >;
       };
     }
@@ -383,6 +392,8 @@ export async function composeProductionExecution(input: ProductionInput): Promis
   // declared capabilities and an opaque `configuration` that is null for it (the profile is given to the Sandbox here, never through Control).
   const lambda = adapter.adapter === 'lambda';
   const profile = (role: Role) => ({
+    // The configuration refuses every Harness but the Pi, the only one this release composes.
+    harness: 'pi' as const,
     id: productionProfile.sdkProfileId,
     systemPrompt: productionProfile.prompts[role],
     auth: productionProfile.model.auth,
@@ -511,7 +522,16 @@ export async function composeProductionExecution(input: ProductionInput): Promis
         }),
       ) as Record<
         Role,
-        { id: string; auth: string; providerId: string; modelId: string; api: string; thinkingLevel: WorkerThinkingLevel; systemPromptSha256: string }
+        {
+          harness: 'pi';
+          id: string;
+          auth: string;
+          providerId: string;
+          modelId: string;
+          api: string;
+          thinkingLevel: WorkerThinkingLevel;
+          systemPromptSha256: string;
+        }
       >,
     },
   };
@@ -567,6 +587,7 @@ export async function composeProductionTriage(input: {
     skillPack: await productionSkillPack(),
     mcp: { servers: effective.mcpServers, profiles: effective.mcpProfiles, active: effective.triager.mcpProfiles },
     profile: {
+      harness: 'pi',
       id: productionProfile.sdkProfileId,
       systemPrompt: productionProfile.prompts.triager,
       auth: productionProfile.model.auth,

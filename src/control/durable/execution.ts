@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { defineDoc } from '@earendil-works/pi-durable';
-import { blockedRequestReference, type BuilderGrantMetadata, type RevocationResult } from '../../contracts/index.js';
+import { blockedRequestReference, harnessOf, type BuilderGrantMetadata, type RevocationResult } from '../../contracts/index.js';
 import type { CredentialGrantRecord, CredentialWithdrawal, ExecutionCharge, ExecutionView, OriginObservation } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
 import { observationDriven } from '../rules/repair.js';
@@ -751,7 +751,7 @@ export async function confirmStart(
     if (receipt.executionId !== execution.executionId || receipt.invocationId !== execution.invocationId) return 'conflict' as const;
     if (execution.start) return execution.start.receiptId === receipt.id ? ('already-confirmed' as const) : ('conflict' as const);
     if (execution.state !== 'reserved' || execution.dispatch.phase !== 'activation-requested') return 'stale' as const;
-    execution.start = { receiptId: receipt.id, confirmedAt: new Date().toISOString(), ...(receipt.harness ? { harness: receipt.harness } : {}) };
+    execution.start = { receiptId: receipt.id, confirmedAt: new Date().toISOString(), harness: harnessOf(receipt.harness) };
     execution.state = 'started';
     execution.dispatch.phase = 'started';
     execution.dispatch.updatedAt = execution.start.confirmedAt;
