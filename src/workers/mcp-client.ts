@@ -167,7 +167,11 @@ function sourceTools(
       parameters: tool.schema as ToolDefinition['parameters'],
       execute: (_id, args, callSignal) => {
         calls[source.server] = (calls[source.server] ?? 0) + 1;
-        return client.call(tool.name, args !== null && typeof args === 'object' ? (args as Record<string, unknown>) : {}, callSignal ?? new AbortController().signal);
+        return client.call(
+          tool.name,
+          args !== null && typeof args === 'object' ? (args as Record<string, unknown>) : {},
+          callSignal ?? new AbortController().signal,
+        );
       },
     } satisfies ToolDefinition;
   });

@@ -197,6 +197,9 @@ const publishOnly = (policies: ExecutionPorts['builder']): ExecutionPorts['build
 /** The MCP sources of an Execution's Builder: only for the one that does the work, never for the activation that publishes. */
 const workingMcp = (request: { policies: { mcp?: ExecutionView['request']['policies']['mcp'] | undefined }; publication?: unknown }) =>
   request.policies.mcp && !request.publication ? { mcp: request.policies.mcp } : {};
+/** The ids of the Profiles whose sources an Execution's Builder gets, recorded for the operator's audit (none for a publication). */
+const activeProfiles = (policies: { mcp?: unknown }, scope: { mcpProfiles?: readonly string[] | undefined } | undefined) =>
+  policies.mcp && scope?.mcpProfiles ? { mcpProfiles: [...scope.mcpProfiles] } : {};
 /** Ticket 21/18: the ONE remote token of the publish-only instruction and of the Builder push policy (same value, never two forms). */
 /** The configured repository's URL (ticket 18: never the guest-writable `origin`). */
 const publicationRemote = (repository: string) => `https://github.com/${repository}.git`;
@@ -4057,8 +4060,7 @@ export function createDispatcher(deps: {
         ...(reconciliation ? { reconciliation } : {}),
         ...(repair ? { repair } : {}),
         ...(publishInBoot ? { publishInBoot: true as const } : {}),
-        // The ids of the Profiles whose sources this Execution's Builder gets, for the operator's audit.
-        ...(policies.mcp && configuredScope?.mcpProfiles ? { mcpProfiles: [...configuredScope.mcpProfiles] } : {}),
+        ...activeProfiles(policies, configuredScope),
       },
       ...(resume ? { resume } : {}),
       limits: configuredScope ?? {},

@@ -131,6 +131,11 @@ function purposeOf(execution: ExecutionView): ChainExecutionView['purpose'] {
 
 /** The Harness on the Execution's start receipt (one recorded before the Harness existed is the Pi's); null before it started. */
 const startedHarness = (execution: ExecutionView) => (execution.start ? harnessOf(execution.start.harness) : null);
+/** As in a Triage attempt: the Profiles of the Execution (null: none, also in an older record) and its calls per MCP server. */
+const mcpOf = (execution: ExecutionView): ChainExecutionView['mcp'] => ({
+  active: execution.request.mcpProfiles ?? null,
+  calls: execution.end?.mcpCalls ?? {},
+});
 
 function chainExecution(execution: ExecutionView): ChainExecutionView {
   return {
@@ -150,7 +155,7 @@ function chainExecution(execution: ExecutionView): ChainExecutionView {
     duration: execution.timing?.duration?.kind ?? (execution.start ? 'unknown' : 'not-started'),
     verification: execution.review?.verification?.status ?? null,
     recoveries: execution.recovery?.length ?? 0,
-    mcp: { active: execution.request.mcpProfiles ?? null, calls: execution.end?.mcpCalls ?? {} },
+    mcp: mcpOf(execution),
     blockedRequest: execution.blockedRequest
       ? {
           reference: execution.blockedRequest.reference,

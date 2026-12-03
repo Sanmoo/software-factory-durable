@@ -124,11 +124,13 @@ export type { SessionProfile, WorkerSessionRef, SessionObservation } from './ses
 import type { SessionObservation, WorkerSessionRef } from './session-ref.js';
 /** `question`: the activation ended after asking; `acknowledged` says whether the worker saw a `recorded` ACK (lost ACK => false).
  * `session`: the preserved session (Builder), when its owner could observe it; absent = not recorded (never invented). */
-/** `mcpCalls`: calls per MCP server of a Builder with active MCP Profiles, as its worker counted them (names and counts only). */
+/**
+ * How an activation ended. A failure's `cause`: what an own interrupted Builder's worker knew of its interruption; absent when unknown. Its
+ * `session`: the session it left, when observed; `sessionAbsent`: its worker ended before the session file existed. Neither: unknown.
+ * `mcpCalls`: calls per MCP server of a Builder with active MCP Profiles, as its worker counted them (names and counts only).
+ */
 export type WorkerCompletion = (
   | { status: 'success'; receipt: { workId: string; id: string }; opinion?: ReviewOpinion; session?: WorkerSessionRef }
-  /** `cause`: what an own interrupted Builder's worker knew of its interruption; absent when unknown. `session`: the session it left, when
-   * observed; `sessionAbsent`: its worker ended before the session file existed. Neither: unknown. */
   | { status: 'failure'; code: string; cause?: InterruptionCause; session?: WorkerSessionRef; sessionAbsent?: true }
   | { status: 'question'; receipt: { workId: string; id: string }; question: WorkerQuestion & { acknowledged: boolean }; session?: WorkerSessionRef }
   /** v2 ticket 09 (V2-13): the Builder yielded at a call boundary after a `boot-swap` directive; nothing of its work is concluded. */
@@ -152,9 +154,9 @@ export { builderToolNames, compareSessionProfile } from './session-ref.js';
 /** The MCP sources of a launch, only when there are any (the launch payload is JSON: no undefined field). */
 const presentMcp = (invocation: Pick<Invocation, 'mcp'>) => (invocation.mcp ? { mcp: invocation.mcp } : {});
 const reference = z.strictObject({ workId: z.string(), id: z.uuid() });
-/** The completion says something of a preserved session: only a Builder has one. */
-const saysSession = (completion: z.infer<typeof completionSchema>) =>
-  Boolean(completion.session || (completion.status === 'failure' && completion.sessionAbsent));
+/** The completion says something only a Builder has: a preserved session, or its MCP calls. */
+const saysBuilderFacts = (completion: z.infer<typeof completionSchema>) =>
+  Boolean(completion.session || completion.mcpCalls || (completion.status === 'failure' && completion.sessionAbsent));
 const startSchema = z.strictObject({ receipt: reference, invocation: z.strictObject({ executionId: z.string(), invocationId: z.string() }) });
 type Started = z.infer<typeof startSchema> & { harness: Harness };
 const mcpCalls = mcpCallsSchema.optional();
@@ -699,9 +701,8 @@ export function createWorkers(configuration?: Configuration) {
               if (message.kind === 'worker-completed' && start) {
                 const parsed = completionSchema.parse(message.payload);
                 // A preserved session is the Builder's only, under this installation's runtime tree (checked again by observe before any use).
-                if (saysSession(parsed) && context.role !== 'builder') throw new Error('WORKER_EXECUTION_UNCERTAIN');
+                if (saysBuilderFacts(parsed) && context.role !== 'builder') throw new Error('WORKER_EXECUTION_UNCERTAIN');
                 if (parsed.status === 'boot-swap' && context.role !== 'builder') throw new Error('WORKER_EXECUTION_UNCERTAIN');
-                if (parsed.mcpCalls && context.role !== 'builder') throw new Error('WORKER_EXECUTION_UNCERTAIN');
                 if (parsed.status === 'question' && (context.role !== 'builder' || parsed.question.reference.workId !== context.workId))
                   throw new Error('WORKER_EXECUTION_UNCERTAIN');
                 // A reviewer opinion must be THIS invocation's, of its role and round; a Builder never returns one.

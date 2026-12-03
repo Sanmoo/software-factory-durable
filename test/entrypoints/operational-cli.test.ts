@@ -226,6 +226,11 @@ test(
     assert.equal((await cli('list')).json.page.limit, 50, 'the socket always pages list (default 50)');
     const show = await cli('show', work);
     assert.deepEqual([show.json.chain.phase.code, show.json.chain.executions.length], ['blocked', 4]);
+    assert.deepEqual(
+      show.json.chain.executions.map((execution: { mcp: unknown }) => execution.mcp),
+      Array(4).fill({ active: null, calls: {} }),
+      'Executions recorded without MCP Profiles: no Profile, no call',
+    );
     for (const listedWork of (await cli('list')).json.works) {
       const shown = (await cli('show', listedWork.work_id, '--limit', '200')).json;
       const { phase, heldExecution, ...rest } = listedWork;

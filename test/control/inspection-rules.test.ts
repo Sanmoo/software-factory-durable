@@ -635,6 +635,7 @@ test('a chained Execution carries its outcome, charge, duration, recoveries, blo
       duration: 'measured',
       verification: 'refused',
       recoveries: 2,
+      mcp: { active: null, calls: {} },
       blockedRequest: { reference: 'ref', code: 'REQUEST_LOST', state: 'overridden', override: { request_id: 'o-1', at, operator: 'op' } },
       blockedStart: { code: 'START_REFUSED', detail: 'd', state: 'retried', retry: { request_id: 'r-1', at, remedy: 'rebuild' } },
       reviews: [
@@ -673,7 +674,8 @@ test('a chained Execution carries its outcome, charge, duration, recoveries, blo
   ]);
   const bare = basisExecution('e-2', {
     start: null,
-    end: { at, outcome: 'failure', code: 'END_CODE', cessation: 'confirmed' },
+    request: { policies: {}, mcpProfiles: ['erros', 'traces'] },
+    end: { at, outcome: 'failure', code: 'END_CODE', cessation: 'confirmed', mcpCalls: { fonte: 2 } },
     held: { code: 'HELD_CODE' },
     review: undefined,
     blockedRequest: { reference: 'ref', code: 'REQUEST_LOST', override: null },
@@ -696,6 +698,7 @@ test('a chained Execution carries its outcome, charge, duration, recoveries, blo
     duration: 'not-started',
     verification: null,
     recoveries: 0,
+    mcp: { active: ['erros', 'traces'], calls: { fonte: 2 } },
     blockedRequest: { reference: 'ref', code: 'REQUEST_LOST', state: 'blocking', override: null },
     blockedStart: { code: 'START_REFUSED', detail: null, state: 'blocking', retry: null },
     reviews: [],

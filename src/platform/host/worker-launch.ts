@@ -216,6 +216,9 @@ function builderInterruptedCode(result: {
 function builderInterrupted(result: Parameters<typeof builderInterruptedCode>[0] & { cause?: InterruptionCause | undefined }) {
   return { code: builderInterruptedCode(result), ...(result.cause ? { cause: result.cause } : {}) };
 }
+/** The MCP calls per server an own Builder's result reported, whatever the result is (none for any other). */
+const ownCalls = (result: object, own: boolean) =>
+  own && 'mcpCalls' in result && result.mcpCalls ? { mcpCalls: result.mcpCalls as Record<string, number> } : {};
 /** The session an own interrupted Builder left, measured by `factory usage`; one never written is told apart from an unknown one. */
 async function interruptedSession(root: string, sessionsDirectory: string, session: HostSessionRef | undefined, file: unknown) {
   if (session) return { session };
@@ -518,8 +521,7 @@ function superviseWorker(
             result.status !== 'failure' && own
               ? await observePreservedSession(root, sessionsDirectory, result.sessionFile, result.sessionTools, request).catch(() => undefined)
               : undefined;
-          // An own Builder's MCP calls per server reach Control with its result, whatever the result is.
-          const preserved = { ...(session ? { session } : {}), ...(result.status !== 'failure' && own && result.mcpCalls ? { mcpCalls: result.mcpCalls } : {}) };
+          const preserved = { ...(session ? { session } : {}), ...ownCalls(result, own) };
           if (result.status === 'question' && own && request.context.role === 'builder' && result.question.reference.workId === request.context.workId) {
             completeResolve({ status: 'question', receipt: result.receipt, question: result.question, ...preserved });
           } else if (result.status === 'completed' && own)
@@ -538,7 +540,7 @@ function superviseWorker(
                   ? {
                       ...builderInterrupted(result),
                       ...(await interruptedSession(root, sessionsDirectory, session, result.sessionFile)),
-                      ...(result.mcpCalls ? { mcpCalls: result.mcpCalls } : {}),
+                      ...ownCalls(result, own),
                     }
                   : { code: 'WORKER_INTERRUPTED' }),
             });
