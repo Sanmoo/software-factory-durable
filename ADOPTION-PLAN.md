@@ -31,7 +31,7 @@ Todo quality gate está **pendente** na árvore medida. Uma ferramenta existente
 | Format | nenhum | pendente (ausente) | S4 |
 | Secrets | nenhum versionado | pendente (ausente) | S5 |
 | Static metrics | só `no-cycles` | pendente (parcial) | S6 |
-| E2E tests | nenhum | **bloqueado** | — |
+| E2E tests | nenhum | **bloqueado** | — (desbloqueado em 2026-12-02; adoção em #43) |
 | Mutation | nenhum | pendente (decisão aberta) | S7 (adotado em 2026-11-30) |
 
 ## Entry Points, modos, orçamento, cadência (todas as etapas)
@@ -126,7 +126,7 @@ Vem depois de S4 porque as identidades dos achados na árvore usam linha e colun
 
 ## Fora das etapas
 
-- **E2E tests — bloqueado.** O Contract pede cenários que dirigem a CLI `factory` da release construída e que, juntos, alcançam todos os contextos. A fixture de release tem assets de guest sintéticos e não bootáveis, e Builder e revisores precisam de sessões reais de modelo sob autorização por execução. **Para desbloquear**: uma release com os assets de guest reais e bootáveis, credenciais de modelo e autorização por execução para a rodada E2E. Quando houver: @cucumber/cucumber fixado, features em Gherkin português (`# language: pt`), você aprova os cenários antes das step definitions.
+- **E2E tests — desbloqueado na emenda de 2026-12-02 (abaixo).** Na aprovação do plano o gate estava bloqueado: o Contract pede cenários que dirigem a CLI `factory` da release construída e que, juntos, alcançam todos os contextos. A fixture de release tem assets de guest sintéticos e não bootáveis, e Builder e revisores precisam de sessões reais de modelo sob autorização por execução. **Para desbloquear**: uma release com os assets de guest reais e bootáveis, credenciais de modelo e autorização por execução para a rodada E2E. Quando houver: @cucumber/cucumber fixado, features em Gherkin português (`# language: pt`), você aprova os cenários antes das step definitions.
 - **Mutation — decidido na emenda de 2026-11-30 (S7, abaixo).** Em #24, o Stryker 10.1.1 gerou 58.473 mutantes sobre `src/` inteiro, e a estimativa era de cerca de 12 h só no nível unit. O mantenedor escolheu o escopo menor, `src/control/rules/**`.
 
 ## Expectativa de estabelecimento
@@ -730,3 +730,13 @@ Aprovada pelo mantenedor no grilling de #42; a aprovação é o comentário de d
 - **Adotados**: Mutation, com a Gate Proof em [GATE-PROOFS.md](GATE-PROOFS.md).
 - **Continuam pendentes**: nenhum. **Bloqueado**: E2E tests. O engineering harness continua **não estabelecido** enquanto E2E estiver bloqueado.
 
+### Emenda aprovada (2026-12-02): E2E tests locais, sobre a composição de produção
+
+Aprovada pelo mantenedor no grilling de #43. A decisão está no [ADR 0006](docs/adr/0006-e2e-tests-local-with-third-party-doubles.md), e a spec da adoção é a própria #43.
+
+- **O que mudou**: o gate deixa de esperar assets de guest bootáveis, credenciais de modelo e autorização por execução. O E2E é local: cenários em Gherkin português sobre a composição de produção em processo, com dublês só nos sistemas de terceiros e retornos fixos das LLMs. Só a feature de instalação e diagnóstico roda sobre a release construída.
+- **Estado**: E2E tests passa de bloqueado a pendente. A adoção, com a Gate Proof, vem com #237.
+- **Cadência**: os cenários em processo rodam na validação por mudança que toque `src/`, as features ou os steps; os de release seguem a `release-family`.
+- **Gate Proof prevista**: trocar a expectativa de um "Então" numa feature. Nenhum cenário, step indefinido ou pendente e artefato que não sobe são testes do executor.
+- **Risco residual**: dublê não comprova fronteira substituída; VM, modelo e GitHub reais continuam só como provas autorizadas por execução. A entrega pela release construída não é exercitada (#247).
+- **Estabelecimento**: o engineering harness continua **não estabelecido** até E2E tests ser adotado.
