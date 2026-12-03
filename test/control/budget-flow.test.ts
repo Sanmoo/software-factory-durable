@@ -507,8 +507,8 @@ test('an exhausted correction budget asks on the Ticket: other text asks again, 
   );
 });
 
-test('with a zero recovery limit each continue grants one recovery, and end cancels the Work through its Question', async t => {
-  const h = await harness(t, [{ kind: 'complete' }, { kind: 'complete' }]);
+test('with a zero recovery limit each continue grants one recovery, an answer superseded by factory grant decides nothing, and end cancels the Work', async t => {
+  const h = await harness(t, [{ kind: 'complete' }, { kind: 'complete' }, { kind: 'complete' }]);
   await h.start({ recoveryLimit: 0 });
   await h.idle();
   const work_id = (await h.work()).work_id;
@@ -521,11 +521,21 @@ test('with a zero recovery limit each continue grants one recovery, and end canc
   await h.idle();
   await requestRecovery(h.control(), work_id, 'another synthetic failure');
   await h.settle(async () => (await budgetQuestions(h, work_id))[1]?.publication.state === 'published', 'asked again');
-  const second = (await budgetQuestions(h, work_id))[1]!;
-  answerOnTicket(h, second.questionId, 'end');
+  // An answer accepted but not applied yet is superseded by a `factory grant` that unblocks the Work first: it never cancels it.
+  const superseded = (await budgetQuestions(h, work_id))[1]!;
+  await h.control().accept({ request_id: 'answer-end-1', operation: 'answer', question_id: superseded.questionId, text: 'end', origin: 'local-cli' });
+  await grant(h.control(), 'grant-r1', work_id, 'recoveries', 1);
+  h.execution.jumpCalendar(120000);
+  await h.settle(async () => h.execution.activations().length === 3, 'recovery after grant');
+  await h.idle();
+  assert.deepEqual([(await h.work()).result, (await budgetQuestions(h, work_id))[1]!.budget!.decision], ['open', 'none']);
+  await requestRecovery(h.control(), work_id, 'a third synthetic failure');
+  await h.settle(async () => (await budgetQuestions(h, work_id))[2]?.publication.state === 'published', 'asked a third time');
+  const third = (await budgetQuestions(h, work_id))[2]!;
+  answerOnTicket(h, third.questionId, 'end');
   await h.settle(async () => (await h.work()).result === 'cancelled', 'cancelled by the answer');
   const work = await h.work();
-  assert.ok(work.impediments.some(item => item.nextStep.startsWith(`Ended by the accepted answer to Question ${second.questionId}`)));
-  assert.equal((await budgetQuestions(h, work_id))[1]!.budget!.decision, 'end');
-  assert.equal(h.execution.activations().length, 2);
+  assert.ok(work.impediments.some(item => item.nextStep.startsWith(`Ended by the accepted answer to Question ${third.questionId}`)));
+  assert.equal((await budgetQuestions(h, work_id))[2]!.budget!.decision, 'end');
+  assert.equal(h.execution.activations().length, 3);
 });

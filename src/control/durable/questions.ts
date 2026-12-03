@@ -4,6 +4,7 @@ import { defineDocFamily } from '@earendil-works/pi-durable';
 import type { WorkerQuestion } from '../../workers/index.js';
 import type { ControlReceipt, QuestionView } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
+import type { BudgetCounterName } from '../rules/budget.js';
 import { answerDecision, questionDestination, questionDiscoveryNext, questionNeedsDiscovery, validateQuestionRequest } from '../rules/questions.js';
 import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './admission.js';
 import type { Session } from './store.js';
@@ -403,16 +404,13 @@ export async function recordInputsCursor(session: Session, work_id: string, curs
 }
 
 /** In the caller's commit: the open budget Question of this counter is withdrawn, because its exhaustion was resolved another way. */
-export async function withdrawBudgetQuestion(
-  tx: Tx,
-  work: WorkRecord,
-  counter: NonNullable<QuestionView['budget']>['counter'],
-  origin: 'controller-dispatch' | 'local-cli',
-  at: string,
-) {
+export async function withdrawBudgetQuestion(tx: Tx, work: WorkRecord, counter: BudgetCounterName, origin: 'controller-dispatch' | 'local-cli', at: string) {
   for (const questionId of work.questions ?? []) {
     const question = (await tx.doc(questions, questionId, null)).question;
-    if (question?.state !== 'open' || question.budget?.counter !== counter) continue;
+    if (question?.budget?.counter !== counter) continue;
+    // An answer accepted but not applied yet is superseded by the grant: it no longer decides anything.
+    if (question.state === 'answered' && question.budget.decision === null) question.budget.decision = 'none';
+    if (question.state !== 'open') continue;
     question.state = 'withdrawn';
     work.impediments = work.impediments.filter(item => !(item.code === 'QUESTION_PENDING' && item.questionId === questionId));
     work.history.push({ at, event: 'question-withdrawn', origin, questionId, detail: `budget-resolved:${counter}` });
