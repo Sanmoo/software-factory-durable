@@ -7,7 +7,7 @@ import type { SourceTriage, TicketSource } from '../../src/control/types.js';
 import type { McpRegistration } from '../../src/workers/index.js';
 import { applyLabel, remoteIssue } from './doubles.js';
 import { mcpSource } from './mcp-source-fixture.js';
-import { call, toolNames, toolResults, trackerWrites, triageWorld } from './triage-investigation-fixture.js';
+import { call, firstPrompt, toolNames, toolResults, trackerWrites, triageWorld } from './triage-investigation-fixture.js';
 
 // The Triager session gets the tools of the active MCP Profiles through a client in its own process. The
 // Triager is the real worker under a scripted provider; the external source is a local MCP server.
@@ -73,6 +73,7 @@ test('only the tools of the active MCP Profile exist in the session; a tool outs
   // Operator metadata of the attempt: the active profiles and how many times each tool ran.
   const attempt = request.attempts![0]!;
   assert.deepEqual(attempt.mcpProfiles, ['investigar-erros']);
+  assert.match(firstPrompt(w.bodies[0]!), /- acme\/project: no MCP source\n/, "the Triager's own Profiles are not the Builder's reach");
   assert.deepEqual(attempt.end?.toolCalls, { concluir_triagem: 1, mcp__fonte__buscar_erros: 1 });
   assert.deepEqual(trackerWrites(w.github.calls.map(item => item.method)), []);
 });

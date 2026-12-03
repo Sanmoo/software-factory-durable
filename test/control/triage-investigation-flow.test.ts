@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { SourceTriage, TicketSource, TriageDetailView } from '../../src/control/types.js';
-import { applyLabel, comment, factoryAppId, remoteIssue, type RemoteIssue } from './doubles.js';
+import { activeMcpSources } from '../../src/workers/index.js';
+import { applyLabel, comment, factoryAppId, remoteIssue, scope, type RemoteIssue } from './doubles.js';
 import { card, jiraSource, relabel } from './jira-doubles.js';
 import { call, firstPrompt, repositoryCanary, toolNames, toolResults, trackerWrites, triageWorld } from './triage-investigation-fixture.js';
 
@@ -152,7 +153,7 @@ test('GitHub: the Triager gets a clone of the candidate with history and no remo
   );
 });
 
-test('Jira: the first prompt of a Card carries its text, every comment with what Jira says of its author, and its routes as candidates; a repository outside them is refused', async t => {
+test('Jira: the first prompt of a Card carries its text, every comment with what Jira says of its author, its routes as candidates each with the reach its configuration gives the Builder; a repository outside them is refused', async t => {
   const blocker = card('81020', 'PAG-50', { labels: [], statusCategory: 'indeterminate' });
   const item = triageCard('81017', 'PAG-42', {
     summary: 'Boleto vence no dia errado',
@@ -166,9 +167,28 @@ test('Jira: the first prompt of a Card carries its text, every comment with what
       },
     ],
   });
+  // The Builder's MCP Profiles of each repository, resolved as the composition resolves `repositories[].mcpProfiles`.
+  const mcp = (active: string[]) =>
+    activeMcpSources('/factory', {
+      servers: [
+        { id: 'jira', url: 'https://mcp.jira.example/v1', tokenFile: 'credentials/jira-mcp' },
+        { id: 'docs', url: 'https://docs.example/mcp' },
+      ],
+      profiles: [
+        { id: 'ler-cards', server: 'jira', tools: ['getIssue'] },
+        { id: 'buscar-cards', server: 'jira', tools: ['search'] },
+        { id: 'manuais', server: 'docs', tools: 'all' },
+      ],
+      active,
+    });
   const w = await triageWorld(t, {
     github: { issues: [], pulls: {} },
     jira: { cards: [item, blocker] },
+    repositories: [
+      { ...scope, mcp: mcp(['ler-cards', 'buscar-cards']) },
+      { ...scope, repository: 'acme/other', mcp: mcp(['manuais']) },
+      { ...scope, repository: 'acme/third', mcp: mcp(['manuais']) },
+    ],
     sources: [{ tracker: 'github', repository: 'acme/project', discover: true }, jiraSource({ triage })],
     script: [
       () => call('request_clone', { repository: 'acme/other' }),
@@ -197,6 +217,11 @@ test('Jira: the first prompt of a Card carries its text, every comment with what
     /- acme\/project \(default branch `main`\), destination of the Jira components 10022\n- acme\/other \(default branch `main`\), destination of the Jira components 10021\n/,
   );
   assert.ok(!prompt.includes('acme/third'), 'an executable repository no route names is no candidate');
+  assert.match(
+    prompt,
+    /Its MCP sources, by repository:\n- acme\/project: the MCP server `jira` \(tools getIssue, search\)\n- acme\/other: the MCP server `docs` \(all its tools\)\n/,
+  );
+  assert.doesNotMatch(prompt, /\.example|credentials\/jira-mcp/, 'a server is named by its id only');
   assert.match(prompt, /## Open blockers \(context only\)\n\n- PAG-50 \(open\): /);
   const results = toolResults(w.bodies.at(-1)!);
   assert.match(results[0]!, /^Cloned acme\/other at commit [0-9a-f]{40}\. Read it at /);

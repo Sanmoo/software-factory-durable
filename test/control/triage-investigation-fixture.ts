@@ -167,8 +167,8 @@ export async function triageWorld(
     ports?: Partial<TriagePorts>;
     /** Execution ports of the Control (Works and Slots beside the Triage). */
     execution?: ExecutionPorts;
-    /** The executable repositories (default: `acme/project`, `acme/other` and `acme/third`). */
-    repositories?: (typeof scope)[];
+    /** The executable repositories, as the configuration resolves them (default: `acme/project`, `acme/other` and `acme/third`). */
+    repositories?: AccessDependencies['repositories'];
     /** The registered MCP servers and Profiles, and the active ones. */
     mcp?: McpRegistration;
     /** Private files written under `<root>/credentials` before the Control starts (name -> content). */
