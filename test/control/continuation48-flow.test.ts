@@ -143,7 +143,7 @@ test('ticket 48: a budget end WITH progress is a continuation on its own counter
 
 // Ticket 53 (pilot 35, #125/#126): seam answers already given in the Work reach every later Execution through ticket 48's state summary, so a
 // new session (continuation after a budget end, or an ordinary operational recovery) never asks the seam Question again. The skill pack
-// (factory-skills-v9, `implement` §4/§5 and `tdd`) tells the Builder to use them (test/workers/skill-pack-v9.test.ts).
+// (`implement` §4/§5 and `tdd`) tells the Builder to use them (test/workers/skill-pack-source.test.ts).
 const seamQuestions = [
   {
     questionId: '0b9c6a52-3d3e-4c8f-9a51-000000000531',
