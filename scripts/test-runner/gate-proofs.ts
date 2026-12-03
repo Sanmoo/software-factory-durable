@@ -153,6 +153,18 @@ export const proofs: Proof[] = [
       ),
   },
   {
+    id: 'e2e-tests',
+    gate: 'E2E tests',
+    tier: 'ci',
+    location: 'features/entrega.feature:29',
+    violation:
+      'swap the expectation of a "Então" in features/entrega.feature: after the merge, the CLI shows the Work as Pronto para revisão humana, not Entregue',
+    apply: copy =>
+      copy.edit('features/entrega.feature', text =>
+        text.replace('Então a CLI mostra o Trabalho como Entregue', 'Então a CLI mostra o Trabalho como Pronto para revisão humana'),
+      ),
+  },
+  {
     id: 'mutation',
     gate: 'Mutation',
     tier: 'full',

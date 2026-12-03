@@ -4,6 +4,16 @@ Fábrica local que transforma tickets autorizados em PRs revisáveis, com agente
 
 Este glossário registra o vocabulário de produto do [PRD](.scratch/software-factory/prd.md) e o identificador inglês que o código usa para cada termo; não cria um modelo de domínio novo nem importa sentidos de outros projetos ([mapa](.scratch/software-factory/map.md)). Para nomes, ele prevalece sobre o código: o código é corrigido.
 
+## Papéis
+
+Papéis das pessoas que trabalham com a fábrica; a mesma pessoa pode ter os dois.
+
+**Developer** (Desenvolvedor):
+Pessoa que trabalha com a fábrica pelo issue tracker e pelo GitHub: autoriza Tickets, responde Perguntas, pede Reparos, revisa o PR e faz o merge.
+
+**Operator** (Operador):
+Pessoa que cuida da instalação da fábrica: instala, configura e resolve bloqueios de infraestrutura.
+
 ## control
 
 Dono do ciclo de vida do Trabalho: admissão, filas e Slots, orçamentos, prontidão, reparos, recuperação e cleanup.
@@ -36,10 +46,13 @@ Condição explícita que impede avanço e requer informação, autorização ou
 Pedido de informação ou aprovação do Builder a um operador, feito durante uma Execution e publicado no Ticket; a Execution cessa, o Slot é liberado e o Work espera a resposta. Não é um Impediment.
 
 **Ready for human review** (Pronto para revisão humana):
-PR com reviews dos agentes concluídos, validações atendidas e sem conflito ou Impediment conhecido.
+Work cujo PR saiu de rascunho, com reviews dos agentes concluídos, validações atendidas e sem conflito ou Impediment conhecido.
 
 **Delivered** (Entregue):
 Work cujo merge foi confirmado no GitHub.
+
+**Cleanup** (Limpeza):
+Remoção dos recursos próprios de um Work encerrado: o ambiente e a branch. Não inclui o histórico do Work, que tem retenção própria.
 
 ## workers
 
@@ -50,6 +63,12 @@ Agente principal que implementa e decide como tratar os achados dos Reviewers.
 
 **Reviewers** (Revisores):
 Subagentes paralelos de Standards e Spec, sem escrita na worktree do Builder.
+
+**Proposal** (Proposta):
+Conteúdo que o Builder entrega para revisão numa Execution; um conteúdo diferente é outra Proposta.
+
+**Finding** (Achado):
+Problema que um Reviewer aponta numa Proposta, com a sua base e o seu local.
 
 **Triager** (Triador):
 Agente que avalia sozinho um Ticket ainda não especificado e decide seu estado de triagem.
@@ -79,6 +98,9 @@ Dono da leitura de tickets e de suas dependências nativas no GitHub e no Jira.
 
 **Ticket**:
 Pedido e referência de especificação em um único repositório, composto pelo corpo e por seus comentários.
+
+**Ready for agent** (Pronto para agente):
+Ticket que um desenvolvedor autorizou para a fábrica com a label de admissão da sua Ticket source.
 
 **Ticket source**:
 Origem configurada de onde a instalação recebe Tickets: um repositório do GitHub ou um projeto do Jira. As Ticket sources de um repositório são todas do mesmo tracker.

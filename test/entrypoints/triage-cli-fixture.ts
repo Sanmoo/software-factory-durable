@@ -7,12 +7,13 @@ import { serveControl } from '../../src/entrypoints/controller/serve.js';
 import type { triageWorld } from '../control/triage-investigation-fixture.js';
 import { ended } from '../runner/budget.js';
 
-type World = Awaited<ReturnType<typeof triageWorld>>;
+/** Any installation whose Control runs in this process: its root and its Control. */
+type World = Pick<Awaited<ReturnType<typeof triageWorld>>, 'root' | 'control'>;
 export type CliResult = { code: number | null; stdout: string; stderr: string; json: unknown };
 
 /** Serves the world's Control on the installation's operator socket. */
 async function serve(t: { after(fn: () => Promise<void> | void): void }, w: World) {
-  await mkdir(join(w.root, 'run'), { mode: 0o700 });
+  await mkdir(join(w.root, 'run'), { recursive: true, mode: 0o700 });
   const status = (await w.control().inspect({ kind: 'status' })) as { controller_run_id: string };
   const server = await serveControl(join(w.root, 'run', 'control.sock'), w.control(), status.controller_run_id, () => {});
   t.after(() => server.close());

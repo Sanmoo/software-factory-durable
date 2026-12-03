@@ -31,7 +31,7 @@ Todo quality gate está **pendente** na árvore medida. Uma ferramenta existente
 | Format | nenhum | pendente (ausente) | S4 |
 | Secrets | nenhum versionado | pendente (ausente) | S5 |
 | Static metrics | só `no-cycles` | pendente (parcial) | S6 |
-| E2E tests | nenhum | **bloqueado** | — (desbloqueado em 2026-12-02; adoção em #43) |
+| E2E tests | nenhum | **bloqueado** | — (desbloqueado em 2026-12-02; adotado em 2026-12-03, #237) |
 | Mutation | nenhum | pendente (decisão aberta) | S7 (adotado em 2026-11-30) |
 
 ## Entry Points, modos, orçamento, cadência (todas as etapas)
@@ -740,3 +740,19 @@ Aprovada pelo mantenedor no grilling de #43. A decisão está no [ADR 0006](docs
 - **Gate Proof prevista**: trocar a expectativa de um "Então" numa feature. Nenhum cenário, step indefinido ou pendente e artefato que não sobe são testes do executor.
 - **Risco residual**: dublê não comprova fronteira substituída; VM, modelo e GitHub reais continuam só como provas autorizadas por execução. A entrega pela release construída não é exercitada (#247).
 - **Estabelecimento**: o engineering harness continua **não estabelecido** até E2E tests ser adotado.
+
+### Adoção do E2E tests (2026-12-03, #237)
+
+Esqueleto do quality gate pela spec #43, com os textos e as regras de leitura aprovados pelo mantenedor no grilling de #237.
+
+- **Mudou**:
+  - `@cucumber/cucumber` 13.3.0, fixado como dependência de desenvolvimento.
+  - As features `features/entrega.feature` (três cenários) e `features/painel.feature` (um cenário), com o texto aprovado.
+  - O executor: os steps, o mundo de um cenário e os agentes narrados em `test/e2e/`; o check `e2e-tests` na política, sob o quality gate E2E tests, rodado por `scripts/test-runner/steps.ts` e julgado por `scripts/test-runner/e2e.ts` sobre o fluxo de mensagens do Cucumber.
+  - Os testes do executor em `test/runner/scenario-executor.test.ts`: asserção errada, nenhum cenário, step indefinido, step pendente, mundo que não sobe e steps que não carregam falham.
+  - O nível E2E em `docs/guides/testing-strategy.md`, a emenda do ADR 0006 e os termos aprovados no `GLOSSARY.md`.
+  - `test/e2e/` entra nas pastas de teste de composição do `.dependency-cruiser.cjs`.
+- **Cadência**: validação por mudança que toque `src/`, `features/` ou `test/e2e/`, e a validação integral. Fora do `npm run test:fast`.
+- **Gate Proof**: trocar a expectativa de um "Então" em `features/entrega.feature`, em [GATE-PROOFS.md](GATE-PROOFS.md).
+- **Risco residual**: os do ADR 0006. Além deles, uma mudança só nos fixtures de `test/` que os steps importam de fora de `test/e2e/` não seleciona o check na validação por mudança; a validação integral o roda.
+- **Adotados**: E2E tests. Com ele, todos os quality gates do plano estão adotados e o engineering harness está **estabelecido**.
