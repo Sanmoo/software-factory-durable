@@ -17,6 +17,8 @@ export const repairHead = '5'.repeat(40);
 /** The commit of the proposal a Repair delivers after incorporating the base: the only one that resolves a conflict with it. */
 export const incorporatedHead = '6'.repeat(40);
 const page = '# Factory smoke\n\nValidation: test -f docs/FACTORY_SMOKE.md\n';
+/** The page a proposal at `commit` holds: each new commit of a Repair changes it. */
+const pageAt = (commit: string) => (commit === proposalHead ? page : page.replace('# Factory smoke', `# Factory smoke (${commit.slice(0, 7)})`));
 
 export type AgentName = 'o Builder' | 'o Revisor de Spec' | 'o Revisor de Standards';
 type Launch = Parameters<LambdaWorkerLauncher>[0];
@@ -85,7 +87,7 @@ export function narratedAgents(input: {
         let indexSha256 = '';
         await tools.bash(`factory-handoff-capture ${round}`, guest => {
           guest.repository = { ...guest.repository!, commit };
-          guest.files.set('/workspace/checkout/docs/FACTORY_SMOKE.md', page);
+          guest.files.set('/workspace/checkout/docs/FACTORY_SMOKE.md', pageAt(commit));
           guest.files.set('/artifacts/spec/v1/sources.json', JSON.stringify({ sources: [{ copy: './ticket.json' }] }));
           guest.files.set('/artifacts/spec/v1/ticket.json', '{"body":"Add docs/FACTORY_SMOKE.md"}');
           const index = JSON.stringify({
@@ -93,7 +95,7 @@ export function narratedAgents(input: {
             head: commit,
             branch,
             counts: { entries: 1 },
-            entries: [{ path: 'docs/FACTORY_SMOKE.md', present: true, kind: 'file', sha256: sha(page) }],
+            entries: [{ path: 'docs/FACTORY_SMOKE.md', present: true, kind: 'file', sha256: sha(pageAt(commit)) }],
           });
           guest.files.set(`/artifacts/review/r${round}/index.json`, index);
           indexSha256 = sha(index);
