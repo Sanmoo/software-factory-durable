@@ -1025,7 +1025,8 @@ export function createDispatcher(deps: {
   async function answeredOf(current: WorkRecord | null | undefined): Promise<AnsweredQuestion[]> {
     return current
       ? (await readQuestions(session, current))
-          .filter(item => item.state === 'answered' && item.answer)
+          // A budget Question is about the Factory's own budget, not the Ticket: nothing for the Builder.
+          .filter(item => item.state === 'answered' && item.answer && !item.budget)
           .map(item => ({ questionId: item.questionId, question: item.content.question, answer: item.answer!.text }))
       : [];
   }

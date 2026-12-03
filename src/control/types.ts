@@ -555,7 +555,10 @@ export type BudgetCounter = { limit: number; granted: number; consumed: number; 
 export type BudgetGrant = {
   at: string;
   request_id: string;
-  origin: 'local-cli';
+  /** `local-cli`: `factory grant`; otherwise a `continue` answer to the Factory's budget Question, from where it was answered. */
+  origin: 'local-cli' | 'github-comment' | 'jira-comment';
+  /** A `continue` answer: the Question it answered and who answered it. */
+  answer?: { questionId: string; author: NonNullable<QuestionView['answer']>['author'] };
   counter: 'corrections' | 'recoveries' | 'continuations';
   amount: number;
   before: BudgetCounter;
@@ -1235,7 +1238,10 @@ export type QuestionView = {
   recordedAt: string;
   /** `controller-divergence` (ticket 21): asked by Control itself about a concrete remote divergence (no worker; `executionId` is the basis). */
   /** `records-recovery` (ticket 27): the complete request the worker preserved, recovered from Records at boot after its notification/ACK was lost. */
-  recordedFrom: 'worker-notification' | 'worker-completion' | 'controller-divergence' | 'records-recovery';
+  /** `controller-budget`: asked by Control itself because a budget counter of the Work is exhausted (`executionId` is the Work's latest, if any). */
+  recordedFrom: 'worker-notification' | 'worker-completion' | 'controller-divergence' | 'records-recovery' | 'controller-budget';
+  /** A `controller-budget` Question: the exhausted counter, and what its accepted answer decided once Control applied it (`null` until then). */
+  budget?: { counter: 'corrections' | 'recoveries' | 'continuations'; decision: 'continue' | 'end' | 'none' | null };
   content: { question: string; context: string; sha256: string; reference: { workId: string; id: string } };
   destination: { kind: 'issue'; ticket: TicketRef };
   /** `withdrawn`: closed unanswered by the cancellation of its Work; it can no longer be answered and protects nothing. */

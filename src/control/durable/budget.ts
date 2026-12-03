@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import type { BudgetCounter, ClosedCorrection, ControlReceipt, ConfiguredRepository, RepairReason } from '../types.js';
+import type { BudgetCounter, BudgetGrant, ClosedCorrection, ControlReceipt, ConfiguredRepository, RepairReason } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
 import {
   availableOf,
@@ -17,6 +17,7 @@ import { activeExecution } from './execution.js';
 import { applyRecoveryRequest } from './recovery-request.js';
 import type { Session } from './store.js';
 import { settleFeedback } from './feedback.js';
+import { withdrawBudgetQuestion } from './questions.js';
 import { undeliveredHuman } from '../rules/feedback.js';
 
 type Limits = Pick<ConfiguredRepository, 'correctionLimit' | 'recoveryLimit'>;
@@ -63,33 +64,46 @@ export async function grantBudget(
       receipt = { ...base, outcome: 'not-applied', reason: decision.kind === 'refuse' ? decision.code : 'WORK_NOT_FOUND', budget: null };
     else {
       const now = new Date().toISOString();
-      const budget = ensureBudget(work, limits(work.repository.repository), now);
-      const counter = counterOf(budget, input.counter);
-      const before = copy(counter);
-      counter.granted += input.amount;
-      budget.grants.push({
-        at: now,
-        request_id: input.request_id,
-        origin: 'local-cli',
-        counter: input.counter,
-        amount: input.amount,
-        before,
-        after: copy(counter),
-      });
-      if (availableOf(counter) > 0) work.impediments = work.impediments.filter(item => item.code !== exhaustionCodes[input.counter]);
-      work.history.push({
-        at: now,
-        event: 'budget-granted',
-        origin: 'local-cli',
-        executionId: null,
-        detail: `${input.counter}:+${input.amount}:${input.request_id}`,
-      });
+      const counter = applyGrant(
+        work,
+        limits(work.repository.repository),
+        { request_id: input.request_id, origin: 'local-cli', counter: input.counter, amount: input.amount },
+        now,
+      );
+      // The block left through `factory grant`: the budget Question still waiting for it is withdrawn.
+      if (availableOf(counter) > 0) await withdrawBudgetQuestion(tx, work, input.counter, 'local-cli', now);
       receipt = { ...base, outcome: 'accepted', reason: null, budget: counterView(counter) };
     }
     request.input = input;
     request.receipt = receipt;
     return JSON.parse(JSON.stringify(receipt)) as typeof receipt;
   }, BACKGROUND_CONTEXT);
+}
+
+/**
+ * A grant in the caller's commit: the added capacity with before/after history and the removal of ONLY the exhaustion impediment it
+ * resolves. Counters are never reset and nothing is launched. Returns the counter as stored.
+ */
+export function applyGrant(
+  work: WorkRecord,
+  limits: Limits | undefined,
+  grant: Pick<BudgetGrant, 'request_id' | 'origin' | 'answer' | 'counter' | 'amount'>,
+  at: string,
+): BudgetCounter {
+  const budget = ensureBudget(work, limits, at);
+  const counter = counterOf(budget, grant.counter);
+  const before = copy(counter);
+  counter.granted += grant.amount;
+  budget.grants.push({ at, ...grant, before, after: copy(counter) });
+  if (availableOf(counter) > 0) work.impediments = work.impediments.filter(item => item.code !== exhaustionCodes[grant.counter]);
+  work.history.push({
+    at,
+    event: 'budget-granted',
+    origin: grant.origin === 'local-cli' && !grant.answer ? 'local-cli' : 'controller-budget',
+    executionId: null,
+    detail: `${grant.counter}:+${grant.amount}:${grant.request_id}`,
+  });
+  return counter;
 }
 
 type Opened = 'opened' | 'requested' | 'already-open' | 'refused';

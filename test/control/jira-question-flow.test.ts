@@ -5,6 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
+import { requestRecovery } from '../../src/control/durable/control.js';
 import type { Control, ExecutionPorts, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import type { WorkerQuestion } from '../../src/workers/index.js';
 import { githubDoubles, manualClock, scope } from './doubles.js';
@@ -114,13 +115,13 @@ function ports(calls: Call[], asks: number): ExecutionPorts {
   };
 }
 
-async function harness(t: { after(fn: () => Promise<void>): void }, jira: JiraRemote) {
+async function harness(t: { after(fn: () => Promise<void>): void }, jira: JiraRemote, options: { asks?: number; recoveryLimit?: number } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-jira-question-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const github = githubDoubles({ issues: [], pulls: {} });
   const doubles = jiraDoubles(jira);
   const calls: Call[] = [];
-  const execution = ports(calls, 1);
+  const execution = ports(calls, options.asks ?? 1);
   const storagePath = join(dir, 'control.sqlite');
   let current: { control: Control; stop: AbortController; running: Promise<unknown>; time: ReturnType<typeof manualClock> } | undefined;
   async function start() {
@@ -129,7 +130,13 @@ async function harness(t: { after(fn: () => Promise<void>): void }, jira: JiraRe
       storagePath,
       runtimeInventory: 'empty',
       execution,
-      access: { tracker: github.tracker, repository: github.repository, repositories: [scope], sources: [jiraSource()], trackers: { jira: doubles.tracker } },
+      access: {
+        tracker: github.tracker,
+        repository: github.repository,
+        repositories: [{ ...scope, recoveryLimit: options.recoveryLimit }],
+        sources: [jiraSource()],
+        trackers: { jira: doubles.tracker },
+      },
       polling: { intervalSeconds: 60, clock: time.clock },
     });
     const stop = new AbortController();
@@ -158,7 +165,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, jira: JiraRe
   const posts = () => doubles.calls.filter(call => call.method === 'publishComment').map(call => (call.args as { lines: string[] }).lines);
   const activations = () => calls.filter(call => call.kind === 'activate');
   const request = (request_id: string) => current!.control.inspect({ kind: 'request', request_id }) as Promise<{ receipt: Record<string, unknown> | null }>;
-  return { jira: doubles, calls, start, stop, work, show, settle, posts, activations, request };
+  return { jira: doubles, calls, start, stop, work, show, settle, posts, activations, request, control: () => current!.control };
 }
 const question = async (h: Awaited<ReturnType<typeof harness>>) => (await h.show()).questions[0];
 
@@ -283,4 +290,29 @@ test('a /factory comment without observed author or with an invalid ADF body is 
   assert.equal(h.posts().length, 1, 'no reply on the Card: only the question');
   h.jira.write('81017', '/factory sim', { accountId: 'acc-human' });
   await h.settle('answered', async () => (await question(h))?.state === 'answered');
+});
+
+test('an exhausted budget of a Jira Work is asked on its Card with the commands in the Card syntax, and continue there grants with the account as author', async t => {
+  const remote: JiraRemote = { cards: [card('81017', 'PAG-42')] };
+  const h = await harness(t, remote, { asks: 0, recoveryLimit: 0 });
+  await h.start();
+  await h.settle('implementation ended', async () => (await h.work())?.execution?.state === 'ended');
+  await requestRecovery(h.control(), (await h.work()).work_id, 'synthetic transient worker failure');
+  await h.settle('budget question published', async () => (await question(h))?.publication.state === 'published');
+  const card17 = h.posts()[0]!.join('\n');
+  assert.ok(card17.startsWith('[Software Factory · Pergunta Q-1]'));
+  assert.ok(card17.includes('/factory q1: continue') && card17.includes('/factory q1: end'));
+  assert.doesNotMatch(card17, /answer [0-9a-f-]{36}/);
+  assert.ok((await h.work()).impediments.some(item => item.code === 'QUESTION_PENDING' && item.nextStep.includes('/factory q1: continue')));
+  h.jira.write('81017', '/factory q1: continue', { accountId: 'acc-human' });
+  await h.settle('granted', async () => (await h.work()).budget!.recoveries.granted === 1);
+  const work = await h.work();
+  assert.deepEqual(
+    work.budget!.grants.map(grant => [grant.origin, grant.counter, grant.amount, grant.answer?.author]),
+    [['jira-comment', 'recoveries', 1, { kind: 'jira', accountId: 'acc-human' }]],
+  );
+  assert.equal(
+    work.impediments.some(item => item.code === 'RECOVERY_LIMIT_REACHED' || item.code === 'QUESTION_PENDING'),
+    false,
+  );
 });

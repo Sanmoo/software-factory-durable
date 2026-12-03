@@ -8,6 +8,7 @@
     "test/control/admission-rules.test.ts",
     "test/control/boot-notice-rules.test.ts",
     "test/control/boot-rotation-rules.test.ts",
+    "test/control/budget-question-rules.test.ts",
     "test/control/budget-rules.test.ts",
     "test/control/capability-rules.test.ts",
     "test/control/channel-report-rules.test.ts",

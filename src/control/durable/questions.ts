@@ -402,6 +402,23 @@ export async function recordInputsCursor(session: Session, work_id: string, curs
   }, BACKGROUND_CONTEXT);
 }
 
+/** In the caller's commit: the open budget Question of this counter is withdrawn, because its exhaustion was resolved another way. */
+export async function withdrawBudgetQuestion(
+  tx: Tx,
+  work: WorkRecord,
+  counter: NonNullable<QuestionView['budget']>['counter'],
+  origin: 'controller-dispatch' | 'local-cli',
+  at: string,
+) {
+  for (const questionId of work.questions ?? []) {
+    const question = (await tx.doc(questions, questionId, null)).question;
+    if (question?.state !== 'open' || question.budget?.counter !== counter) continue;
+    question.state = 'withdrawn';
+    work.impediments = work.impediments.filter(item => !(item.code === 'QUESTION_PENDING' && item.questionId === questionId));
+    work.history.push({ at, event: 'question-withdrawn', origin, questionId, detail: `budget-resolved:${counter}` });
+  }
+}
+
 export async function readQuestion(session: Session, questionId: string): Promise<QuestionView | null> {
   return (await session.snapshot(questions, questionId, BACKGROUND_CONTEXT))?.question ?? null;
 }
