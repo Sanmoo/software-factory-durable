@@ -19,7 +19,7 @@ import { builderGh, checkRun, commitStatus, githubWorld, issue, worldScope } fro
 // (the owner's IssueTracker/CodeRepository/operators/App identity) and `composeProductionExecution` (release profile, derived skill pack,
 // multi-round reviews with partial recovery, the REAL Builder credentials, cleanup with the real Records preservation) — over the gh world
 // fixture, with only the Sandbox lifecycle/removal and the Workers (Builder + two reviewers) doubled. It carries ONE Ticket from admission
-// to delivery and owned cleanup: question → cessation/Slot release → operator answer by comment → recovery through the queue → findings
+// to delivery and owned cleanup: question → operator answer by comment → recovery through the queue → findings
 // treated → verified content → Builder's direct draft publication with ITS grant → required checks explained from classic protection and
 // rulesets while the merge is blocked → Factory ready conversion under its own fresh grant → human merge (the test edits the fixture as a
 // human would) → delivery → cleanup of the own remote branch. Dublê não comprova fronteira substituída.
@@ -442,25 +442,20 @@ test('composed: one owner run of the production composition carries ONE Ticket f
       10,
     );
 
-  // AC2: admission, queue, start receipt, preserved request; the question ends the activation, the Slot is released after cessation.
-  const asked = await settle('question', value => value?.execution?.end?.outcome === 'question' && !value.execution.slot.held);
-  assert.equal(asked.execution!.end!.cessation, 'confirmed');
+  // AC2: admission, queue, start receipt, preserved request. The Builder asks (the Question, its wait and its answer are features/perguntas.feature);
+  // the journey goes on once its Question is published.
+  const asked = await settle('question', value => value?.execution?.end?.outcome === 'question');
   assert.ok(asked.execution!.start?.receiptId, 'start receipt consumed');
-  assert.deepEqual(
-    asked.impediments.map(item => item.code),
-    ['QUESTION_PENDING'],
-  );
-  const published = await until(
+  await until(
     'question published',
     async () => {
       const shown = (await control.inspect({ kind: 'show', work_id: asked.work_id })) as Extract<ShowView, { kind: 'work' }>;
-      if (shown.questions[0]?.publication.state === 'published') return shown.questions[0];
+      if (shown.questions[0]?.publication.state === 'published') return true;
       if (time.isSleeping()) time.advance();
       return undefined;
     },
     10,
   );
-  assert.equal(published.questionId, qid);
   // The operator answers on the Ticket (a configured operator's strict /factory comment), never the agent.
   // ONE instant for both timestamps, as GitHub reports a comment never edited: two clock reads can straddle a millisecond under load,
   // and the Control then rightly ignores the answer as COMMENT_EDITED, leaving the Work stopped at QUESTION_PENDING (#61).
@@ -478,19 +473,6 @@ test('composed: one owner run of the production composition carries ONE Ticket f
       },
     ];
   });
-  // The answer is accepted, never ignored: an ignored answer fails here with its code instead of exhausting the budget downstream.
-  await until(
-    'answer accepted',
-    async () => {
-      const shown = (await control.inspect({ kind: 'show', work_id: asked.work_id })) as Extract<ShowView, { kind: 'work' }>;
-      const question = shown.questions[0]!;
-      assert.deepEqual(question.ignored, [], 'the operator answer was ignored');
-      if (question.state === 'answered') return question;
-      if (time.isSleeping()) time.advance();
-      return undefined;
-    },
-    10,
-  );
 
   // AC2/AC3: recovery through the queue; reviews; S1 not adopted under the answer; verified content; direct draft publication; checks.
   // The Builder created its branch and its draft PR with ITS grant; Control linked it, authored by the pinned App bot, and explains its
@@ -623,8 +605,6 @@ test('composed: one owner run of the production composition carries ONE Ticket f
     doubles.calls.filter(call => call.kind === 'builder').map(call => (call.detail as { phaseId: string }).phaseId),
     ['builder-initial', 'builder-continuation', 'builder-publication'],
   );
-  const shownReady = (await control.inspect({ kind: 'show', work_id: ready.work_id })) as Extract<ShowView, { kind: 'work' }>;
-  assert.equal(shownReady.questions[0]!.state, 'answered');
   assert.equal(ready.result, 'open', 'ready is not delivery');
 
   // AC4: a HUMAN merges (the fixture changes as GitHub would); the controller observes, records the delivery and cleans up only its own resources.

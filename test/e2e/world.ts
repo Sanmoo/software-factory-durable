@@ -1,9 +1,11 @@
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import type { ListView } from '../../src/control/index.js';
+import type { ListView, QuestionView, ShowView } from '../../src/control/index.js';
 import { serveDashboard } from '../../src/dashboard/index.js';
+import { createJiraHttpTransport } from '../../src/issue-tracker/index.js';
 import { checkRun, type WorldPull } from '../entrypoints/github-world-fixture.js';
+import { jiraHttpWorld, jiraOrigin, type HttpCard } from '../entrypoints/jira-http-world.js';
 import { lambdaWorld, remoteUrl, runComposedControl, tip } from '../entrypoints/lambda-composed-fixture.js';
 import { inProcessOperator } from '../entrypoints/triage-cli-fixture.js';
 import { narratedAgents, proposalHead } from './agents.js';
@@ -16,6 +18,25 @@ import { narratedAgents, proposalHead } from './agents.js';
 /** Polling cycles the factory may take to fall asleep before a step looks at it: a bound against a factory that never settles. */
 export const maxCycles = 200;
 const developer = { id: 9, login: 'operator-one', type: 'User' };
+/** "Outra pessoa": a GitHub account the installation does not recognize. */
+const otherPerson = { id: 77, login: 'someone-else', type: 'User' };
+/** The developer's account on the Jira site. */
+const jiraDeveloper = 'acc-developer';
+const body = 'Add docs/FACTORY_SMOKE.md. Validation: test -f docs/FACTORY_SMOKE.md';
+/** The Card of a scenario whose Ticket is in Jira: its project routes its component to the configured repository. */
+const card: HttpCard = { id: '81042', key: 'PAG-42', projectId: '10010', labels: [], components: ['10022'], summary: 'Factory smoke', description: body };
+const jiraSource = {
+  tracker: 'jira' as const,
+  siteId: 'site-A',
+  url: jiraOrigin,
+  email: 'fabrica@example.org',
+  tokenFile: 'credentials/jira-token',
+  projectId: card.projectId,
+  label: 'factory-ready',
+  discover: true,
+  routes: [{ componentId: '10022', repository: 'acme/project' }],
+  linkTypes: [],
+};
 const readyForAgent = { id: 55, name: 'ready-for-agent' };
 const pullRequestRule = { type: 'pull_request', ruleset_id: 1, ruleset_source_type: 'Repository', ruleset_source: 'acme/project' };
 const requiredChecksRule = (context: string) => ({
@@ -27,13 +48,22 @@ const requiredChecksRule = (context: string) => ({
 });
 export type ListedWork = ListView['works'][number];
 
-/** Instants and live durations change every cycle without anything happening: two cycles that differ only in them are the same state. */
+/**
+ * Instants, live durations and the identities of an evaluation repeated each cycle (a queued Work's dependencies) change without anything
+ * happening: two cycles that differ only in them are the same state.
+ */
 const timeless = (key: string, value: unknown) =>
-  key === 'elapsedMs' ? undefined : typeof value === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value) ? 't' : value;
+  key === 'elapsedMs' || key === 'evaluationId' || key === 'attemptId'
+    ? undefined
+    : typeof value === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value)
+      ? 't'
+      : value;
 
 export class FactoryWorld {
   private readonly cleanups: (() => Promise<void> | void)[] = [];
   private readonly requiredChecks: string[] = [];
+  private tracker: 'github' | 'jira' = 'github';
+  private lastCommentId = 72000;
   private started: Awaited<ReturnType<FactoryWorld['start']>> | undefined;
 
   after(fn: () => Promise<void> | void) {
@@ -44,6 +74,12 @@ export class FactoryWorld {
   requireCheck(context: string) {
     if (this.started) throw new Error('o repositório muda antes de a fábrica começar');
     this.requiredChecks.push(context);
+  }
+
+  /** The Ticket of the scenario is a Card of a Jira site, the installation's only Ticket source, instead of the GitHub issue #3. */
+  ticketInJira() {
+    if (this.started) throw new Error('a origem do Ticket muda antes de a fábrica começar');
+    this.tracker = 'jira';
   }
 
   get running() {
@@ -58,7 +94,7 @@ export class FactoryWorld {
 
   private async start() {
     const lambda = await lambdaWorld(this, {
-      body: 'Add docs/FACTORY_SMOKE.md. Validation: test -f docs/FACTORY_SMOKE.md',
+      body,
       labels: [],
       checks: {
         rules: { main: [pullRequestRule, ...this.requiredChecks.map(requiredChecksRule)] },
@@ -69,14 +105,37 @@ export class FactoryWorld {
     });
     // `origin` accepts the reduced installation token the host mints for each clone.
     lambda.guests.world.origins[remoteUrl] = { commits: [tip], token: token => token.startsWith('synthetic-installation-secret-'), tip: lambda.branchTip };
-    const agents = narratedAgents({ root: lambda.world.root, gh: lambda.gh, guests: lambda.guests });
-    const run = await runComposedControl(this, lambda, { launcher: agents.launcher, describe: value => value });
+    const jiraCard = structuredClone(card);
+    const jira = jiraHttpWorld([jiraCard]);
+    const inJira = this.tracker === 'jira';
+    const agents = narratedAgents({
+      root: lambda.world.root,
+      gh: lambda.gh,
+      guests: lambda.guests,
+      ticketReference: () => (inJira ? `Jira Card ${card.key}: ${jiraOrigin}/browse/${card.key}` : 'Closes #3'),
+      updateRefs: change =>
+        lambda.world.update(state => {
+          change((state.refs ??= {}));
+        }),
+    });
+    const run = await runComposedControl(this, lambda, {
+      launcher: agents.launcher,
+      describe: value => value,
+      ...(inJira
+        ? {
+            sources: {
+              ticketSources: [jiraSource],
+              jira: site => createJiraHttpTransport({ ...site, credential: async () => 'synthetic-jira-token' }, { send: jira.send }),
+            },
+          }
+        : {}),
+    });
     this.after(() => {
       // A call still held when the scenario ends is let go, so the Control stops.
       agents.abandonAll();
     });
     const cli = await inProcessOperator(this, { root: lambda.world.root, control: () => run.control });
-    return { ...lambda, ...run, agents, cli };
+    return { ...lambda, ...run, agents, cli, jira, jiraCard };
   }
 
   /**
@@ -125,7 +184,10 @@ export class FactoryWorld {
 
   private async snapshot(works: ListedWork[]) {
     const { agents, world } = await this.factory();
-    const writes = (await world.trace()).filter(entry => entry.method !== 'GET').length;
+    // A token the factory mints and revokes for each read changes nothing a step could see.
+    const writes = (await world.trace()).filter(
+      entry => entry.method !== 'GET' && !entry.endpoint.includes('access_tokens') && entry.endpoint !== '/installation/token',
+    ).length;
     return JSON.stringify({ works, waiting: agents.waiting(), writes }, timeless);
   }
 
@@ -135,6 +197,69 @@ export class FactoryWorld {
     const result = await cli('list');
     if (result.code !== 0) throw new Error(`factory list saiu com ${result.code}: ${result.stderr}`);
     return (result.json as ListView).works;
+  }
+
+  /** `factory show`: the Work of the Ticket as the CLI shows it, with its Questions. */
+  async show(): Promise<Extract<ShowView, { kind: 'work' }>> {
+    const { cli } = await this.factory();
+    const [work] = await this.works();
+    if (!work) throw new Error('a CLI não lista Trabalho');
+    const result = await cli('show', work.work_id);
+    if (result.code !== 0) throw new Error(`factory show saiu com ${result.code}: ${result.stderr}`);
+    return result.json as Extract<ShowView, { kind: 'work' }>;
+  }
+
+  /** The Question of the Work, once the CLI shows it published. */
+  async publishedQuestion(): Promise<QuestionView> {
+    return this.until(
+      () => 'a CLI não mostra Pergunta publicada',
+      async () => (await this.show()).questions.find(question => question.publication.state === 'published'),
+    );
+  }
+
+  /** The comments on the Ticket. */
+  async ticketComments(): Promise<string[]> {
+    const { world, jira } = await this.factory();
+    if (this.tracker === 'jira') return jira.posted(card.id);
+    let comments: string[] = [];
+    await world.update(state => {
+      comments = (state.comments ?? []).filter(comment => comment.issue === 3).map(comment => comment.body ?? '');
+    });
+    return comments;
+  }
+
+  /** A person answers the Question of the Work on the Ticket, with the answer syntax of its Ticket source. */
+  async answersOnTicket(text: string, who: 'developer' | 'other person') {
+    const { world, jira } = await this.factory();
+    const question = await this.publishedQuestion();
+    if (this.tracker === 'jira') {
+      if (who !== 'developer') throw new Error('só o desenvolvedor responde num Ticket do Jira neste mundo');
+      return void jira.write(card.id, `/factory answer ${question.jira!.ref} ${text}`, jiraDeveloper);
+    }
+    // One instant for both timestamps, as GitHub reports a comment never edited.
+    const at = new Date().toISOString();
+    const id = (this.lastCommentId += 1);
+    await world.update(state => {
+      state.comments = [
+        ...(state.comments ?? []),
+        {
+          id,
+          issue: 3,
+          body: `/factory answer ${question.questionId} ${text}`,
+          user: who === 'developer' ? developer : otherPerson,
+          created_at: at,
+          updated_at: at,
+        },
+      ];
+    });
+  }
+
+  /** `factory answer`: the operator answers the Question of the Work. */
+  async operatorAnswers(text: string) {
+    const { cli } = await this.factory();
+    const question = await this.publishedQuestion();
+    const result = await cli('answer', question.questionId, text);
+    if (result.code !== 0) throw new Error(`factory answer saiu com ${result.code}: ${result.stderr}`);
   }
 
   /** The GitHub world as it is now. */
@@ -155,7 +280,8 @@ export class FactoryWorld {
   }
 
   async developerMarksReady() {
-    const { world } = await this.factory();
+    const { world, jira, jiraCard } = await this.factory();
+    if (this.tracker === 'jira') return jira.edit(jiraCard, { labels: [{ add: jiraSource.label }] }, { accountId: jiraDeveloper });
     await world.update(state => {
       const ticket = state.issues.find(item => item.number === 3)!;
       ticket.labels = [...ticket.labels, readyForAgent];
