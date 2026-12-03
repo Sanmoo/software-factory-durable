@@ -43,7 +43,7 @@ _Avoid_: hotfix
 Condição explícita que impede o avanço de um Work, com a sua saída e com quem a resolve: o desenvolvedor, pelo issue tracker ou pelo GitHub; o operador, na instalação; ou ninguém, quando ela se resolve sozinha.
 
 **Question** (Pergunta):
-Pedido de informação ou decisão a um desenvolvedor, publicado no Ticket, que o Work espera para avançar. Pergunta o Builder, durante uma Execution, que então cessa e libera o Slot; ou a fábrica, quando o Work não avança sem uma decisão. Não é um Impediment.
+Pedido de informação ou aprovação a uma pessoa, publicado no Ticket, que o Work espera para avançar. Pergunta o Builder, durante uma Execution, que então cessa e libera o Slot; ou a fábrica, quando o Work não avança sem uma decisão. Não é um Impediment.
 
 **Notice** (Aviso):
 Comentário que a fábrica publica no Ticket quando um Work para à espera de uma pessoa e não há o que responder: diz o que aconteceu, quem resolve e qual é o ato.

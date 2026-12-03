@@ -7,7 +7,9 @@ import type { TestContext } from 'node:test';
 import { until } from '../runner/budget.js';
 import { createGitHubAccess, type GhPort } from '../../src/platform/github/index.js';
 import { openControl, type ExecutionPorts, type ListView, type WorkView } from '../../src/control/index.js';
-import { composeProductionAccess, composeProductionExecution } from '../../src/entrypoints/controller/composition.js';
+import { composeProductionAccess, composeProductionExecution, type JiraSiteAccess } from '../../src/entrypoints/controller/composition.js';
+import type { TicketSourceConfiguration } from '../../src/entrypoints/configuration.js';
+import type { JiraTransport } from '../../src/issue-tracker/index.js';
 import { productionProfile } from '../../src/entrypoints/release.js';
 import type { LambdaServiceFactory, LambdaWorkerLauncher } from '../../src/sandbox/index.js';
 import { manualClock } from '../control/doubles.js';
@@ -99,12 +101,19 @@ export async function lambdaWorld(t: Cleanup, input: { body: string; labels?: Wo
 export async function runComposedControl(
   t: Cleanup,
   lambda: Awaited<ReturnType<typeof lambdaWorld>>,
-  input: { launcher: LambdaWorkerLauncher; service?: LambdaServiceFactory; describe: (value: WorkView | undefined) => unknown },
+  input: {
+    launcher: LambdaWorkerLauncher;
+    service?: LambdaServiceFactory;
+    describe: (value: WorkView | undefined) => unknown;
+    /** The installation's Ticket sources, and the Jira sites' transport when one of them is Jira; the GitHub source by default. */
+    sources?: { ticketSources: TicketSourceConfiguration[]; jira?: (site: JiraSiteAccess) => JiraTransport };
+  },
 ) {
+  const configured = input.sources ? { ...effective, ticketSources: input.sources.ticketSources } : effective;
   const { world, github, fake, guests, clock, watch } = lambda;
   const composed = await composeProductionExecution({
     root: world.root,
-    effective,
+    effective: configured,
     guestAssets: { directory: join(world.root, 'guest'), manifestSha256: 'a'.repeat(64) },
     github,
     lambda: {
@@ -126,7 +135,7 @@ export async function runComposedControl(
     storagePath: join(dir, 'control.sqlite'),
     runtimeInventory: 'empty',
     execution: { ...ports, calendar: { now: () => Date.now() + session.calendar } },
-    access: composeProductionAccess({ github, effective }),
+    access: composeProductionAccess({ github, effective: configured, ...(input.sources?.jira ? { jira: { transport: input.sources.jira } } : {}) }),
     polling: { intervalSeconds: 60, clock: time.clock },
   });
   const stop = new AbortController();

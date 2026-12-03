@@ -38,16 +38,26 @@ interface AgentTools {
   receipt: { workId: string; id: string };
   /** The capture of a round: the guest holds the proposal, and the Builder waits for the directive the factory delivers after it. */
   capture(round: number, extra: object): Promise<Record<string, unknown>>;
+  /** The relay the factory hands the Builder for its Questions. */
+  relay: Parameters<LambdaWorkerLauncher>[4];
 }
 
 const agentOf = (role: string): AgentName => (role === 'spec' ? 'o Revisor de Spec' : role === 'standards' ? 'o Revisor de Standards' : 'o Builder');
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 
-export function narratedAgents(input: { root: string; gh: GhPort; guests: ReturnType<typeof lambdaGuestFake> }) {
+export function narratedAgents(input: {
+  root: string;
+  gh: GhPort;
+  guests: ReturnType<typeof lambdaGuestFake>;
+  /** How the PR description names the Ticket: `Closes #3`, or the Jira Card's key and URL. */
+  ticketReference: () => string;
+  /** Changes the GitHub world as a push that replaces a branch does. */
+  updateRefs: (change: (refs: Record<string, string>) => void) => Promise<void>;
+}) {
   const held: HeldCall[] = [];
   /** An act that failed after its step returned (the Builder's end of turn): the scenario fails at its end. */
   const failures: unknown[] = [];
-  const launcher: LambdaWorkerLauncher = async (request, endpoint, signal, _secrets, _relay, onHandoff = () => {}) => {
+  const launcher: LambdaWorkerLauncher = async (request, endpoint, signal, _secrets, relay, onHandoff = () => {}) => {
     const context = request.context;
     const receipt = { workId: context.workId, id: randomUUID() };
     const sandbox = createSandbox({ root: input.root, toolEndpoint: endpoint });
@@ -57,6 +67,7 @@ export function narratedAgents(input: { root: string; gh: GhPort; guests: Return
     const tools: AgentTools = {
       call,
       receipt,
+      relay,
       bash: (command, handler) => {
         input.guests.world.commands[command] = (guest, run) => handler(guest, run.environment);
         return call({ name: 'bash', command });
@@ -144,6 +155,27 @@ export function narratedAgents(input: { root: string; gh: GhPort; guests: Return
       .catch(error => failures.push(error));
   };
 
+  /**
+   * `git push` of `sha` to the Work branch, with the token of the Builder's process: it creates the branch, or replaces it only while origin
+   * is still at the lease the command names.
+   */
+  const push = (tools: AgentTools, command: string, sha: (guest: FakeGuest) => string) =>
+    tools.bash(command, async (guest, environment) => {
+      const branch = /HEAD:refs\/heads\/(\S+)$|:refs\/heads\/(\S+)$/.exec(command)!.slice(1).find(Boolean)!;
+      const lease = /--force-with-lease=refs\/heads\/\S+?:([0-9a-f]*)\s/.exec(command)?.[1];
+      const status = await builderGh(input.gh, environment.GH_TOKEN ?? '', '/repos/acme/project/git/refs', { ref: `refs/heads/${branch}`, sha: sha(guest) });
+      if (status === 201) return 0;
+      // The branch exists: GitHub refused to create it only after the token proved it may write contents.
+      if (status !== 422 || !lease) return 1;
+      let replaced = false;
+      await input.updateRefs(refs => {
+        if (refs[branch] !== lease) return;
+        refs[branch] = sha(guest);
+        replaced = true;
+      });
+      return replaced ? 0 : 1;
+    });
+
   return {
     launcher,
     /** The agents whose calls still wait for a step. */
@@ -159,6 +191,39 @@ export function narratedAgents(input: { root: string; gh: GhPort; guests: Return
         afterReviews(tools, call, tools.capture(round, { declarations: { treatments: [], gates: [gate('passed')] } }), round);
         return 'waits';
       });
+    },
+
+    /** The Builder asks `question` through the relay and ends its activation with the Question. */
+    async builderAsks(until: Until, question: string) {
+      const call = await take(until, 'o Builder');
+      await call.act(async tools => {
+        const asked = {
+          questionId: randomUUID(),
+          question,
+          context: '',
+          sha256: sha(JSON.stringify({ question, context: '' })),
+          reference: { workId: call.request.context.workId, id: randomUUID() },
+        };
+        const ack = await tools.relay!.question(asked);
+        return { status: 'question', receipt: tools.receipt, question: { ...asked, acknowledged: ack.status === 'recorded' } };
+      });
+      // The environment keeps no disk: before it ends for the wait, the factory asks the Builder to publish its workspace on the Work
+      // branch, with the exact command it names.
+      const correction = await take(until, 'o Builder');
+      if (correction.phaseId !== 'builder-preservation') throw new Error(`o Builder foi chamado para ${correction.phaseId}, não para preservar o trabalho`);
+      await correction.act(async tools => {
+        const command = /^- Then publish with exactly this command, ALONE as its own bash call \(any other push is refused\): (.+)$/m.exec(
+          correction.request.prompt,
+        )![1]!;
+        await push(tools, command, guest => guest.repository!.commit);
+        return { status: 'success', receipt: tools.receipt };
+      });
+    },
+
+    /** The Builder's call after an answer carries `answer` (a continuation or a new session); the step fails when it does not. */
+    async builderReceives(until: Until, answer: string) {
+      const call = await take(until, 'o Builder');
+      if (!JSON.stringify(call.request).includes(answer)) throw new Error(`a chamada da fábrica ao Builder (${call.phaseId}) não traz a resposta "${answer}"`);
     },
 
     /** Both reviewers answer the round without findings; the step fails when either was not called. */
@@ -203,20 +268,17 @@ export function narratedAgents(input: { root: string; gh: GhPort; guests: Return
         const workId = /Work ([0-9a-f-]{36})/.exec(prompt)![1]!;
         const branch = /your branch (\S+);/.exec(prompt)![1]!;
         const verified = /verified commit ([0-9a-f]{40})/.exec(prompt)![1]!;
-        const push = /^(git -C \/workspace\/checkout push --force-with-lease=\S+ \S+ \S+)$/m.exec(prompt)![1]!;
+        const command = /^(git -C \/workspace\/checkout push --force-with-lease=\S+ \S+ \S+)$/m.exec(prompt)![1]!;
         const body = [
           `<!-- software-factory:work:${workId} -->`,
           '## Summary',
-          'Adds the smoke page. Closes #3',
+          `Adds the smoke page. ${input.ticketReference()}`,
           '## Validation',
           'Gate t1 passed.',
           '## Risk',
           'Low.',
         ].join('\n');
-        await tools.bash(push, async (_guest, environment) => {
-          await builderGh(input.gh, environment.GH_TOKEN ?? '', '/repos/acme/project/git/refs', { ref: `refs/heads/${branch}`, sha: verified });
-          return 0;
-        });
+        await push(tools, command, () => verified);
         await tools.bash(
           `gh pr create --repo acme/project --draft --base main --head ${branch} --title "Factory smoke" --body-file /artifacts/publication/pr-body.md`,
           async (_guest, environment) => {

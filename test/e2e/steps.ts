@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { After, Given, Then, When, setDefaultTimeout, setWorldConstructor } from '@cucumber/cucumber';
+import type { QuestionView } from '../../src/control/index.js';
 import { remainingMs } from '../runner/budget.js';
 import { FactoryWorld, type ListedWork } from './world.js';
 
-// The steps of the features in features/. A "Quando" acts as the developer, the operator, an agent or the repository's CI; a "Então"
-// observes only the CLI's output, the Painel and the GitHub world. The factory works, a polling cycle at a time, until a step finds what
+// The steps of the features in features/. A "Quando" acts as the developer, the operator, another person, an agent or the repository's
+// CI; a "Então" observes only the CLI's output, the Painel and the Ticket's tracker (GitHub or Jira). The factory works, a polling cycle at a time, until a step finds what
 // it expects (world.until); a "continua" observes after one full cycle past the last event (world.fullCycle).
 
 setWorldConstructor(FactoryWorld);
@@ -19,15 +20,22 @@ export const terms = {
   'limpeza concluída': (work: ListedWork) => work.cleanup?.state === 'complete',
   'espera o check': (work: ListedWork, check: string) =>
     work.checks?.latest.reasons.some(reason => reason.code === 'REQUIRED_CHECK_PENDING' && reason.subject === check) === true,
+  // The same phase the Painel reads.
+  'aguardando resposta': (work: ListedWork) => work.result === 'open' && work.phase.code === 'awaiting-answer',
+  // The Execution that asked has ended with its Question, and no Slot is held for it.
+  'sem ocupar Slot': (work: ListedWork) => work.execution?.end?.outcome === 'question' && !work.execution.slot.held,
+  // `factory show` lists, on the Work's Question, the comments that did not apply as answers.
+  ignorada: (question: QuestionView) => question.ignored.length > 0,
 } as const;
 
-/** The Work of Ticket #3 as the CLI shows it, once the term's condition `holds` on it; the factory works until then. */
+/** The Work of the scenario's Ticket as the CLI shows it, once the term's condition `holds` on it; the factory works until then. */
 async function shown(world: FactoryWorld, term: string, holds: (work: ListedWork) => boolean) {
   let last: unknown;
   return world.until(
     () => `a CLI não mostra o Trabalho ${term}: ${JSON.stringify(last)}`,
     async () => {
-      const works = (await world.works()).filter(work => work.ticket.number === 3);
+      // The world holds one Ticket: the Work the CLI lists is its Work.
+      const works = await world.works();
       const work = works.length === 1 ? works[0] : undefined;
       last = work
         ? { result: work.result, phase: work.phase, readiness: work.readiness, cleanup: work.cleanup, checks: work.checks?.latest.reasons }
@@ -50,6 +58,23 @@ const factoryUndrafts: Step = world =>
     async () => ((await world.pullRequest()).draft === false ? true : undefined),
   );
 const showsReady: Step = world => shown(world, 'Pronto para revisão humana', terms['Pronto para revisão humana']);
+/** The Question the Builder asked in the scenario: what the Ticket's comment must carry. */
+const asked = new WeakMap<FactoryWorld, string>();
+const builderAsks =
+  (question: string): Step =>
+  async world => {
+    asked.set(world, question);
+    await (await world.factory()).agents.builderAsks(world.until.bind(world), question);
+  };
+const ticketGetsQuestion =
+  (question: string): Step =>
+  world =>
+    world.until(
+      () => `o Ticket não recebeu um comentário com a Pergunta "${question}"`,
+      async () => ((await world.ticketComments()).some(comment => comment.includes(question)) ? true : undefined),
+    );
+const showsAwaitingAnswer: Step = world =>
+  shown(world, 'aguardando resposta, sem ocupar Slot', work => terms['aguardando resposta'](work) && terms['sem ocupar Slot'](work));
 
 // The scenario that narrates the way from a Ticket to a Work Pronto para revisão humana, step by step: a "Dado" that summarizes a state
 // on that way replays exactly its steps up to that state.
@@ -58,9 +83,18 @@ const toDraftPullRequest = toReady.slice(0, toReady.indexOf(builderPublishes) + 
 async function replay(world: FactoryWorld, steps: readonly Step[]) {
   for (const step of steps) await step(world);
 }
+// The scenario where the Builder asks and the developer answers, up to the Work awaiting the answer.
+const toAwaitingAnswer = (question: string) => [ticket, developerMarksReady, builderAsks(question), ticketGetsQuestion(question), showsAwaitingAnswer];
 
 Given('um Ticket no GitHub', function (this: FactoryWorld) {
   return ticket(this);
+});
+Given('um Ticket no Jira', function (this: FactoryWorld) {
+  this.ticketInJira();
+  return ticket(this);
+});
+Given('um Trabalho aguardando a resposta da Pergunta {string}', function (this: FactoryWorld, question: string) {
+  return replay(this, toAwaitingAnswer(question));
 });
 Given('um repositório que exige o check {string} para o merge', function (this: FactoryWorld, check: string) {
   this.requireCheck(check);
@@ -87,6 +121,22 @@ When('os Revisores não apontam achados', function (this: FactoryWorld) {
 When('o Builder publica a proposta num PR rascunho', function (this: FactoryWorld) {
   return builderPublishes(this);
 });
+When('o Builder pergunta {string} e para', function (this: FactoryWorld, question: string) {
+  return builderAsks(question)(this);
+});
+When('o desenvolvedor responde {string} no Ticket', function (this: FactoryWorld, answer: string) {
+  return this.answersOnTicket(answer, 'developer');
+});
+When('outra pessoa responde {string} no Ticket', function (this: FactoryWorld, answer: string) {
+  return this.answersOnTicket(answer, 'other person');
+});
+When('o operador responde {string} pela CLI', function (this: FactoryWorld, answer: string) {
+  return this.operatorAnswers(answer);
+});
+When('o Builder recebe a resposta {string} e entrega uma proposta', async function (this: FactoryWorld, answer: string) {
+  await (await this.factory()).agents.builderReceives(this.until.bind(this), answer);
+  return builderProposes(this);
+});
 When('o check {string} começa a rodar', function (this: FactoryWorld, check: string) {
   return this.checkReports(check, { status: 'in_progress', conclusion: null });
 });
@@ -108,6 +158,23 @@ Then('a CLI mostra a limpeza do Trabalho concluída', function (this: FactoryWor
 });
 Then('a CLI mostra que o Trabalho espera o check {string}', function (this: FactoryWorld, check: string) {
   return shown(this, `esperando o check ${check}`, work => terms['espera o check'](work, check));
+});
+Then('o Ticket recebe um comentário com a Pergunta', function (this: FactoryWorld) {
+  return ticketGetsQuestion(asked.get(this)!)(this);
+});
+Then('a CLI mostra o Trabalho aguardando resposta, sem ocupar Slot', function (this: FactoryWorld) {
+  return showsAwaitingAnswer(this);
+});
+Then('a CLI continua mostrando o Trabalho aguardando resposta', async function (this: FactoryWorld) {
+  await this.fullCycle();
+  const [work] = await this.works();
+  assert.ok(work && terms['aguardando resposta'](work), `a CLI não mostra o Trabalho aguardando resposta: ${JSON.stringify(work?.phase)}`);
+});
+Then('a CLI mostra a resposta como ignorada', function (this: FactoryWorld) {
+  return this.until(
+    () => 'a CLI não mostra a resposta como ignorada',
+    async () => ((await this.show()).questions.some(terms.ignorada) ? true : undefined),
+  );
 });
 Then('a fábrica tira o PR de rascunho', function (this: FactoryWorld) {
   return factoryUndrafts(this);

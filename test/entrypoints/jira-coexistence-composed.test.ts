@@ -311,7 +311,7 @@ test('GitHub acme/tickets#42 and Jira PAG-42 routed to acme/project: two Works w
   assert.deepEqual([jira.ticket.key, jira.ticket.issueId, jira.ticket.siteId, jira.repository.repository], ['PAG-42', '81042', 'site-A', 'acme/project']);
   assert.notEqual(github.work_id, jira.work_id, 'same apparent number, two identities');
 
-  // The Jira Work asks; the Question goes to its origin Card (never to acme/tickets#42) and the answer comes from the Card.
+  // The Jira Work asks and is answered on its Card (the Question and its answer are features/perguntas.feature); the journey goes on.
   await h.settle('Question published on the Card', async () => h.world.posted('81042').some(text => text.startsWith('[Software Factory · Pergunta Q-1]')));
   h.world.write('81042', '/factory sim, preserve a API');
   await h.settle('answered, resumed, published and linked', async () => (await h.status()).jiraLinks?.confirmed === 1);
@@ -339,7 +339,7 @@ test('GitHub acme/tickets#42 and Jira PAG-42 routed to acme/project: two Works w
   assert.deepEqual(
     h.github.calls.filter(call => call.method === 'postComment'),
     [],
-    'no GitHub comment: the Question lived on the Card',
+    'the Jira flow wrote no GitHub comment',
   );
   onlyAllowedJira(h.world);
   // Positive control: the host transport did read the token file and send it as basic auth; it reached nothing else.
