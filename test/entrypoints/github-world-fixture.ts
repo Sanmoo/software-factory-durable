@@ -2,7 +2,8 @@
 // (and, through installNativeAppFixture, for the App HTTPS endpoints). Never used with real
 // credentials, never connects to a network, and is not evidence of the real GitHub boundary.
 import { generateKeyPairSync } from 'node:crypto';
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { runInThisContext } from 'node:vm';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { execFile, spawn } from 'node:child_process';
 import { request, type IncomingMessage } from 'node:http';
@@ -223,7 +224,12 @@ export function pull(number: number, overrides: Partial<WorldPull> = {}): WorldP
 }
 
 /** `inProcess`: the world answers through the in-process port `gh` (also the App's native calls), without the server or any process. */
-export async function githubWorld(t: { after(fn: () => Promise<void> | void): void }, initial: World, scenario = 'world', options: { inProcess?: boolean } = {}) {
+export async function githubWorld(
+  t: { after(fn: () => Promise<void> | void): void },
+  initial: World,
+  scenario = 'world',
+  options: { inProcess?: boolean } = {},
+) {
   const root = await mkdtemp(join(tmpdir(), 'factory-gh-world-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'credentials'), { mode: 0o700 });
@@ -582,7 +588,9 @@ exit "\${response%%"
   // on its own process, the server and the in-process port on a forwarded one.
   const responder = join(root, 'gh-world-responder.mjs');
   await writeFile(responder, `${standInImports}\nexport const standIn = async process => {\n${standInBody}\n};\n`);
-  await writeFile(standIn, `#!${process.execPath}\nimport { standIn } from ${JSON.stringify(pathToFileURL(responder).href)};\nawait standIn(process);\n`, { mode: 0o700 });
+  await writeFile(standIn, `#!${process.execPath}\nimport { standIn } from ${JSON.stringify(pathToFileURL(responder).href)};\nawait standIn(process);\n`, {
+    mode: 0o700,
+  });
   const preload = join(root, 'native-fixture.mjs');
   await writeFile(
     preload,
@@ -602,7 +610,11 @@ child.on('exit',code=>{process.exitCode=code??1;});
   const files = { root, executable, revokedFile, traceFile };
   if (options.inProcess) {
     // The same answers inside the test process: one queue serializes each invocation and the test's update, as the server does.
-    const { standIn: respond } = (await import(pathToFileURL(responder).href)) as { standIn: (forwarded: object) => Promise<void> };
+    // The responder's own text, compiled here with its file functions given explicitly (its module form is for the processes).
+    const respond = runInThisContext(`(async (process, { readFileSync, appendFileSync, writeFileSync, renameSync }) => {\n${standInBody}\n})`) as (
+      forwarded: object,
+      fs: object,
+    ) => Promise<void>;
     let queue = Promise.resolve();
     const serialized = <T>(work: () => T | Promise<T>) => {
       const run = queue.then(work);
@@ -626,7 +638,7 @@ child.on('exit',code=>{process.exitCode=code??1;});
           },
         };
         // An uncaught error answers 1, as a node process exits.
-        const code = await respond(forwarded).then(
+        const code = await respond(forwarded, { readFileSync, appendFileSync, writeFileSync, renameSync }).then(
           () => 0,
           (error: unknown) => (error instanceof WorldExit ? error.code : 1),
         );

@@ -1,5 +1,6 @@
 import { mkdtemp, rm } from 'node:fs/promises';
-import { createRequire, syncBuiltinESMExports } from 'node:module';
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
@@ -39,21 +40,26 @@ export const effective = {
 
 /** The world of one Ticket (#3) on a protected `main` at `tip`, the in-memory account, its guests and the manual watch of the boots. */
 export async function lambdaWorld(t: TestContext, input: { body: string; checks?: Partial<ChecksWorld> }) {
-  const world = await githubWorld(t, {
-    issues: [issue(3, { title: 'Factory smoke', body: input.body })],
-    pulls: [],
-    refs: {},
-    rulesets: { 1: { enforcement: 'active', current_user_can_bypass: 'never' } },
-    comments: [],
-    checks: {
-      branches: { main: { sha: tip, protected: true, protection: { enabled: false, required_status_checks: { enforcement_level: 'off', contexts: [] } } } },
-      rules: { main: [pullRequestRule] },
-      checkRuns: {},
-      statuses: {},
-      compare: {},
-      ...input.checks,
+  const world = await githubWorld(
+    t,
+    {
+      issues: [issue(3, { title: 'Factory smoke', body: input.body })],
+      pulls: [],
+      refs: {},
+      rulesets: { 1: { enforcement: 'active', current_user_can_bypass: 'never' } },
+      comments: [],
+      checks: {
+        branches: { main: { sha: tip, protected: true, protection: { enabled: false, required_status_checks: { enforcement_level: 'off', contexts: [] } } } },
+        rules: { main: [pullRequestRule] },
+        checkRuns: {},
+        statuses: {},
+        compare: {},
+        ...input.checks,
+      },
     },
-  }, 'world', { inProcess: true });
+    'world',
+    { inProcess: true },
+  );
   const gh = world.gh!;
   const github = createGitHubAccess({ root: world.root, gh, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const fake = lambdaAccountFake();
@@ -153,26 +159,42 @@ export const executionsOf = (value: WorkView | undefined) => [...(value?.previou
 
 /** What the Builder's `gh`/`git` do at GitHub with the token of their process environment (the gh world answers in process). */
 export async function builderGh(gh: GhPort, token: string, endpoint: string, body: object): Promise<number> {
-  const argv = ['api', '--hostname', 'github.com', '--method', 'POST', '--include', '-H', 'Accept: application/vnd.github+json', '-H', 'X-GitHub-Api-Version: 2026-03-10', '--input', '-', '--', endpoint];
+  const argv = [
+    'api',
+    '--hostname',
+    'github.com',
+    '--method',
+    'POST',
+    '--include',
+    '-H',
+    'Accept: application/vnd.github+json',
+    '-H',
+    'X-GitHub-Api-Version: 2026-03-10',
+    '--input',
+    '-',
+    '--',
+    endpoint,
+  ];
   const { stdout } = await gh({ argv, env: { PATH: process.env.PATH ?? '', GH_TOKEN: token }, cwd: '/', input: JSON.stringify(body) });
   return Number(/^HTTP\/[\d.]+ (\d{3})/.exec(stdout)?.[1] ?? 0);
 }
 
 /** Every child process the test process creates from now until the test ends: the command of each (`node:child_process` is wrapped). */
 export function childProcesses(t: TestContext): string[] {
-  const childProcess = createRequire(import.meta.url)('node:child_process') as Record<string, (...args: unknown[]) => unknown>;
+  // The default import is the module's mutable exports object; syncing carries each wrapper to the named imports of every module.
+  const exports = childProcess as unknown as Record<string, (...args: unknown[]) => unknown>;
   const created: string[] = [];
   const names = ['spawn', 'spawnSync', 'execFile', 'execFileSync', 'exec', 'execSync', 'fork'] as const;
-  const originals = names.map(name => childProcess[name]!);
+  const originals = names.map(name => exports[name]!);
   names.forEach((name, index) => {
-    childProcess[name] = (...args: unknown[]) => {
+    exports[name] = (...args: unknown[]) => {
       created.push(String(args[0]));
       return originals[index]!(...args);
     };
   });
   syncBuiltinESMExports();
   t.after(() => {
-    names.forEach((name, index) => (childProcess[name] = originals[index]!));
+    names.forEach((name, index) => (exports[name] = originals[index]!));
     syncBuiltinESMExports();
   });
   return created;
