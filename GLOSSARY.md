@@ -39,6 +39,12 @@ Máximo de Triagers investigando ao mesmo tempo na instalação; não é um Slot
 Execution motivada por conflito, check obrigatório, review humano ou comando autorizado de correção.
 _Avoid_: hotfix
 
+**Loss** (Perda):
+Fim de um Sandbox sem que a fábrica tenha confirmado no repositório todo o trabalho do Builder; o que não estava confirmado é dado como perdido e fica registrado no Work. Não é um Impediment.
+
+**Recovery** (Recuperação):
+Execution que a fábrica começa sozinha depois de uma falha que não pede o julgamento de ninguém, como uma Perda; cada uma gasta uma unidade do orçamento de recuperações do Work. A retomada depois de um reinício feito pelo operador não é uma Recovery.
+
 **Impediment** (Bloqueio):
 Condição explícita que impede o avanço de um Work, com a sua saída e com quem a resolve: o desenvolvedor, pelo issue tracker ou pelo GitHub; o operador, na instalação; ou ninguém, quando ela se resolve sozinha.
 
@@ -63,6 +69,9 @@ Dono das sessões de agente que implementam e revisam um Work.
 
 **Builder**:
 Agente principal que implementa e decide como tratar os achados dos Reviewers.
+
+**Substitute session** (Sessão substituta):
+Sessão nova do Builder que continua um Work depois de uma Perda; recebe da fábrica o que se perdeu e os Efeitos incertos, e não recebe a conversa da sessão anterior.
 
 **Reviewers** (Revisores):
 Subagentes paralelos de Standards e Spec, sem escrita na worktree do Builder.
@@ -98,6 +107,9 @@ Dono dos ambientes isolados em que os agentes trabalham.
 
 **Sandbox**:
 Ambiente isolado em que um Builder executa código e testes de um Work.
+
+**Indeterminate effect** (Efeito incerto):
+Ação do Builder cujo resultado a fábrica não chegou a conhecer, porque o Sandbox acabou durante ela.
 
 **Investigation Environment** (Ambiente de Investigação):
 Ambiente isolado e descartável em que o Triager lê código durante uma Triage; não é um Sandbox e não pertence a um Work.

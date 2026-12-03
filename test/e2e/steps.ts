@@ -5,8 +5,9 @@ import { remainingMs } from '../runner/budget.js';
 import { incorporatedHead, repairHead } from './agents.js';
 import { FactoryWorld, type ListedWork } from './world.js';
 
-// The steps of the features in features/. A "Quando" acts as the developer, the operator, another person, an agent or the repository's
-// CI; a "Então" observes only the CLI's output, the Painel, the Ticket's tracker (GitHub or Jira) and the PR on GitHub. The factory works, a polling cycle at a time, until a step finds what
+// The steps of the features in features/. A "Quando" acts as the developer, the operator (CLI, Painel or the machine), another person, an
+// agent, or is an event of the repository's CI or of the Sandbox's infrastructure; a "Então" observes only the CLI's output, the Painel,
+// the Ticket's tracker (GitHub or Jira) and the PR on GitHub. The factory works, a polling cycle at a time, until a step finds what
 // it expects (world.until); a "continua" observes after one full cycle past the last event (world.fullCycle).
 
 setWorldConstructor(FactoryWorld);
@@ -36,6 +37,11 @@ export const terms = {
   // The factory's reply on the Ticket (its marker first) that accepts a repair request, now or at the next safe activation.
   'aceitando o pedido': (comment: string) =>
     /^<!-- software-factory:reply:[0-9a-f-]+ -->\n\*\*Software Factory\*\* — repair request /.test(comment) && /: accepted\b/.test(comment),
+  // The Loss the Work recorded for the Execution whose Sandbox died.
+  'perda do Sandbox': (work: ListedWork, executionId: string) => work.losses?.some(loss => loss.executionId === executionId) === true,
+  // The Work's counter of Recoveries.
+  'uma recuperação gasta': (work: ListedWork) => work.limits.recoveries?.consumed === 1,
+  'sem recuperação gasta': (work: ListedWork) => work.limits.recoveries?.consumed === 0,
 } as const;
 /** The reasons of a Repair as the scenarios name them. */
 const repairReasons = {
@@ -54,7 +60,15 @@ async function shown(world: FactoryWorld, term: string, holds: (work: ListedWork
       const works = await world.works();
       const work = works.length === 1 ? works[0] : undefined;
       last = work
-        ? { result: work.result, phase: work.phase, readiness: work.readiness, cleanup: work.cleanup, checks: work.checks?.latest.reasons }
+        ? {
+            result: work.result,
+            phase: work.phase,
+            readiness: work.readiness,
+            cleanup: work.cleanup,
+            checks: work.checks?.latest.reasons,
+            losses: work.losses?.map(loss => loss.executionId),
+            recoveries: work.limits.recoveries?.consumed,
+          }
         : works.length;
       return work && holds(work) ? work : undefined;
     },
@@ -158,6 +172,29 @@ When('o Builder recebe a resposta {string} e entrega uma proposta', async functi
   await (await this.factory()).agents.builderReceives(this.until.bind(this), answer);
   return builderProposes(this);
 });
+When('o Builder começa o comando {string}', async function (this: FactoryWorld, command: string) {
+  await (await this.factory()).agents.builderStarts(this.until.bind(this), command);
+});
+/** The Execution whose Sandbox died in the scenario: the one whose Loss the CLI must show. */
+const lost = new WeakMap<FactoryWorld, string>();
+When('o Sandbox do Builder morre', async function (this: FactoryWorld) {
+  lost.set(this, await this.sandboxDies());
+});
+When(
+  'o Builder retoma numa sessão substituta, que sabe que {string} ficou incerto, e entrega uma proposta',
+  async function (this: FactoryWorld, command: string) {
+    await this.recoveryWaitPasses();
+    await (await this.factory()).agents.builderSubstitutes(this.until.bind(this), command);
+    return builderProposes(this);
+  },
+);
+When('o operador reinicia a fábrica', function (this: FactoryWorld) {
+  return this.operatorRestarts();
+});
+When('o Builder retoma o Trabalho e entrega uma proposta', async function (this: FactoryWorld) {
+  await (await this.factory()).agents.builderResumes(this.until.bind(this));
+  return builderProposes(this);
+});
 When('o check {string} começa a rodar', function (this: FactoryWorld, check: string) {
   return this.checkReports(check, { status: 'in_progress', conclusion: null });
 });
@@ -208,6 +245,15 @@ Then('a CLI mostra a limpeza do Trabalho concluída', function (this: FactoryWor
 });
 Then('a CLI mostra que o Trabalho espera o check {string}', function (this: FactoryWorld, check: string) {
   return shown(this, `esperando o check ${check}`, work => terms['espera o check'](work, check));
+});
+Then('a CLI mostra a perda do Sandbox do Trabalho', function (this: FactoryWorld) {
+  return shown(this, 'com a perda do Sandbox', work => terms['perda do Sandbox'](work, lost.get(this)!));
+});
+Then('a CLI mostra uma recuperação gasta', function (this: FactoryWorld) {
+  return shown(this, 'com uma recuperação gasta', terms['uma recuperação gasta']);
+});
+Then('a CLI mostra o Trabalho sem recuperação gasta', function (this: FactoryWorld) {
+  return shown(this, 'sem recuperação gasta', terms['sem recuperação gasta']);
 });
 Then('o Ticket recebe um comentário com a Pergunta', function (this: FactoryWorld) {
   return ticketGetsQuestion(asked.get(this)!)(this);

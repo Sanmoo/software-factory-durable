@@ -339,24 +339,19 @@ test('the environment dies under a running Builder: nothing of the agent happens
   );
   assert.ok(usage.total.tokens!.total >= 66 && usage.total.measurement === 'partial', JSON.stringify(usage.total));
 
-  // 2. The substitute: back through the queue on one operational recovery (its persisted wait jumped, never slept), a new boot, and its
-  // activation ends only after the gate accepted what it published.
+  // 2. The substitute (that it is one, on a spent Recovery and knowing the uncertain effect, is `features/perda-do-sandbox.feature`): after
+  // its persisted wait jumped, never slept, a new boot, and its activation ends only after the gate accepted what it published.
   session.jumpCalendar = true;
   const asked = await settle(
     'substitute asked',
     value => value?.execution?.executionId !== first.executionId && value?.execution?.end?.outcome === 'question' && !value.execution.slot.held,
   );
   const substitute = asked.execution!;
-  assert.deepEqual(
-    [substitute.interruption?.reason, substitute.interruption?.code, substitute.charge?.kind, substitute.charge?.state],
-    ['OPERATIONAL_RECOVERY', 'SANDBOX_ENVIRONMENT_ENDED', 'recovery', 'consumed'],
-  );
   assert.notEqual(substitute.dispatch.boot, boot);
   assert.equal(fake.account.microvms.length, 2);
-  // The package, from Control's records. The notice first; then the loss, the boots with their reasons, the uncertain effect the SANDBOX
-  // reported for the lost boot, the marker Control read on origin, the consumption, and the conduct.
+  // The package, from Control's records. The notice first; then the loss, the boots with their reasons, the marker Control read on origin,
+  // the consumption, and the conduct.
   const package_ = launched[1]!;
-  assert.deepEqual([package_.phaseId, package_.executionId, package_.boot], ['builder-recovery', substitute.executionId, substitute.dispatch.boot]);
   assert.ok(package_.prompt.startsWith('Factory notice (new boot): this environment was RECREATED'), package_.prompt.slice(0, 200));
   assert.ok(package_.prompt.includes('Factory substitute-session package (recovery after a LOSS) for Ticket https://github.com/acme/project/issues/3.'));
   assert.ok(package_.prompt.includes(`LOSS declared by the Factory: the environment of boot ${boot} (Execution ${first.executionId}) ended on its own at `));
@@ -365,7 +360,6 @@ test('the environment dies under a running Builder: nothing of the agent happens
   assert.match(package_.prompt, new RegExp(`- ${boot}: began as start, ended as loss \\(\\d+(\\.\\d+)? \\S+\\)`));
   assert.ok(package_.prompt.includes(`- ${substitute.dispatch.boot}: began as start, not ended (this environment)`));
   assert.ok(package_.prompt.includes(`Loss marker ref: ${markerRef} at ${unpublished}`));
-  assert.ok(package_.prompt.includes(`- bash (call call-1-2, boot ${boot}, environment-ended, Execution ${first.executionId}): mvn deploy`), package_.prompt);
   assert.match(
     package_.prompt,
     /Accumulated consumption of this Work \(it does not restart with a loss\): 2 Execution\(s\), .* operational recoveries consumed 1 of 3/,
