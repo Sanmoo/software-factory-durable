@@ -197,6 +197,10 @@ repositories:
   privada, fica retida no Host pelo prazo de `retentionDays`, como a demais evidência do Trabalho.
 - Só há servidor MCP em URL (Streamable HTTP) com token estático opcional. Uma fonte que exige OAuth
   entra por um gateway MCP operado por Ops.
+- `factory show <work>` mostra, em `chain.executions[].mcp`, os Perfis ativos de cada Execução
+  (`active`, `null` quando não havia Perfil) e as chamadas por servidor (`calls`). Um Perfil ativo cujo
+  servidor não aparece em `calls` não foi usado. O registro guarda só nomes e contagens, nunca argumentos
+  nem resultados.
 - **Antes de voltar para uma release anterior**, tire `repositories[].mcpProfiles` da configuração: uma
   release que não conhece o campo recusa o `config.yaml` inteiro.
 

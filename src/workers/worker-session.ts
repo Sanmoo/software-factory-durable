@@ -175,7 +175,9 @@ async function copyMcpResult(options: Options, context: ToolContext, text: strin
   }
 }
 
-const noMcp = { tools: [] as ToolDefinition[], names: [] as string[], close: async () => {} };
+const noMcp = { tools: [] as ToolDefinition[], names: [] as string[], calls: undefined as Record<string, number> | undefined, close: async () => {} };
+/** What a Builder result tells of its MCP calls: per server, only when it had MCP Profiles active (undefined is dropped on the IPC). */
+const mcpCallsOf = (mcp: typeof noMcp) => (mcp.calls ? { ...mcp.calls } : undefined);
 /**
  * The tools of the repository's active MCP Profiles for a Builder session, none without them. Their client lives in this process: a source's
  * token is a secret of this worker from the moment it is read, never in the model, the guest or the Records.
@@ -195,7 +197,7 @@ async function builderMcp(options: Options, invocation: Invocation, signal: Abor
     options.records.registerSecret(token);
     options.oauth?.registerSecret(token);
   }
-  return { tools: mcp.tools, names: mcp.tools.map(tool => tool.name), close: mcp.close };
+  return { tools: mcp.tools, names: mcp.tools.map(tool => tool.name), calls: mcp.calls, close: mcp.close };
 }
 
 /** Called only after the worker composition has synced its start evidence. */
@@ -530,10 +532,23 @@ export async function executeSession(options: Options, invocation: Invocation, r
             if (!asked && !yielded) throw error;
           });
           if (asked)
-            return { status: 'question' as const, receipt, sessionFile: manager.getSessionFile() ?? null, sessionTools: [...tools].sort(), question: asked };
+            return {
+              status: 'question' as const,
+              receipt,
+              sessionFile: manager.getSessionFile() ?? null,
+              sessionTools: [...tools].sort(),
+              question: asked,
+              mcpCalls: mcpCallsOf(mcp),
+            };
           // v2 ticket 09: yielded at a call boundary for the boot swap (an outside abort, a critical failure or a closed budget still win).
           if (yielded && !signal.aborted && !interrupted && !qualification?.failed())
-            return { status: 'boot-swap' as const, receipt, sessionFile: manager.getSessionFile() ?? null, sessionTools: [...tools].sort() };
+            return {
+              status: 'boot-swap' as const,
+              receipt,
+              sessionFile: manager.getSessionFile() ?? null,
+              sessionTools: [...tools].sort(),
+              mcpCalls: mcpCallsOf(mcp),
+            };
           if (!gate || signal.aborted || interrupted || qualification?.failed()) break;
           // Ticket 13: after the session ended without a pending handoff, the Host captures once more (closing), with no model request.
           const closing = gate.pending() ? null : gate.closing();
@@ -575,6 +590,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
             sessionFile: manager.getSessionFile(),
             ...(role === 'builder' ? { sessionTools: [...tools].sort() } : {}),
             ...(role === 'builder' ? builderClosure(budgetExhausted, providerUnavailable, limitExceeded, interruptionCause) : {}),
+            mcpCalls: mcpCallsOf(mcp),
           };
         // Reviewer: the complete opinion from the FINAL assistant message is preserved durably BEFORE any notification.
         const last = [...session.messages].reverse().find(message => message.role === 'assistant');

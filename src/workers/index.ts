@@ -3,6 +3,7 @@ import { createRecords } from '../records/index.js';
 import { z } from 'zod';
 import {
   interruptionCauseSchema,
+  mcpCallsSchema,
   readSessionFile,
   sessionRefSchema,
   workerLaunchSchema,
@@ -123,14 +124,16 @@ export type { SessionProfile, WorkerSessionRef, SessionObservation } from './ses
 import type { SessionObservation, WorkerSessionRef } from './session-ref.js';
 /** `question`: the activation ended after asking; `acknowledged` says whether the worker saw a `recorded` ACK (lost ACK => false).
  * `session`: the preserved session (Builder), when its owner could observe it; absent = not recorded (never invented). */
-export type WorkerCompletion =
+/** `mcpCalls`: calls per MCP server of a Builder with active MCP Profiles, as its worker counted them (names and counts only). */
+export type WorkerCompletion = (
   | { status: 'success'; receipt: { workId: string; id: string }; opinion?: ReviewOpinion; session?: WorkerSessionRef }
   /** `cause`: what an own interrupted Builder's worker knew of its interruption; absent when unknown. `session`: the session it left, when
    * observed; `sessionAbsent`: its worker ended before the session file existed. Neither: unknown. */
   | { status: 'failure'; code: string; cause?: InterruptionCause; session?: WorkerSessionRef; sessionAbsent?: true }
   | { status: 'question'; receipt: { workId: string; id: string }; question: WorkerQuestion & { acknowledged: boolean }; session?: WorkerSessionRef }
   /** v2 ticket 09 (V2-13): the Builder yielded at a call boundary after a `boot-swap` directive; nothing of its work is concluded. */
-  | { status: 'boot-swap'; receipt: { workId: string; id: string }; session?: WorkerSessionRef };
+  | { status: 'boot-swap'; receipt: { workId: string; id: string }; session?: WorkerSessionRef }
+) & { mcpCalls?: Record<string, number> };
 
 /** `profiles` configures a model/profile per role (spec §6.1: explicit per role, may coincide; no silent fallback between roles). */
 /** `builderPrompt` (ticket 18): the Builder system prompt of ONE session, chosen from its mode (phase) and the exact tool set the SDK session
@@ -154,22 +157,25 @@ const saysSession = (completion: z.infer<typeof completionSchema>) =>
   Boolean(completion.session || (completion.status === 'failure' && completion.sessionAbsent));
 const startSchema = z.strictObject({ receipt: reference, invocation: z.strictObject({ executionId: z.string(), invocationId: z.string() }) });
 type Started = z.infer<typeof startSchema> & { harness: Harness };
+const mcpCalls = mcpCallsSchema.optional();
 const completionSchema = z.discriminatedUnion('status', [
-  z.strictObject({ status: z.literal('success'), receipt: reference, opinion: opinionSchema.optional(), session: sessionRefSchema.optional() }),
+  z.strictObject({ status: z.literal('success'), receipt: reference, opinion: opinionSchema.optional(), session: sessionRefSchema.optional(), mcpCalls }),
   z.strictObject({
     status: z.literal('failure'),
     code: z.string(),
     cause: interruptionCauseSchema.optional(),
     session: sessionRefSchema.optional(),
     sessionAbsent: z.literal(true).optional(),
+    mcpCalls,
   }),
   z.strictObject({
     status: z.literal('question'),
     receipt: reference,
     question: workerQuestionSchema.extend({ acknowledged: z.boolean() }),
     session: sessionRefSchema.optional(),
+    mcpCalls,
   }),
-  z.strictObject({ status: z.literal('boot-swap'), receipt: reference, session: sessionRefSchema.optional() }),
+  z.strictObject({ status: z.literal('boot-swap'), receipt: reference, session: sessionRefSchema.optional(), mcpCalls }),
 ]);
 
 // Ticket 13: `closing` (the Host's capture after the session ended) and the Host-resolved `declarations` (treatments, gate evidence).
@@ -695,6 +701,7 @@ export function createWorkers(configuration?: Configuration) {
                 // A preserved session is the Builder's only, under this installation's runtime tree (checked again by observe before any use).
                 if (saysSession(parsed) && context.role !== 'builder') throw new Error('WORKER_EXECUTION_UNCERTAIN');
                 if (parsed.status === 'boot-swap' && context.role !== 'builder') throw new Error('WORKER_EXECUTION_UNCERTAIN');
+                if (parsed.mcpCalls && context.role !== 'builder') throw new Error('WORKER_EXECUTION_UNCERTAIN');
                 if (parsed.status === 'question' && (context.role !== 'builder' || parsed.question.reference.workId !== context.workId))
                   throw new Error('WORKER_EXECUTION_UNCERTAIN');
                 // A reviewer opinion must be THIS invocation's, of its role and round; a Builder never returns one.

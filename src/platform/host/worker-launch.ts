@@ -7,7 +7,7 @@ import { workerLaunchSchema, type WorkerLaunch } from './worker-bootstrap.js';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { builderBudgetV1, qualificationRequestsV1, reviewerBudgetV1, type InterruptionCause } from '../../contracts/index.js';
-import { createOwnerSecretReceiver, interruptionCauseSchema, secretSyncLimit, type SecretChannelFailure } from './worker-secret-ipc.js';
+import { createOwnerSecretReceiver, interruptionCauseSchema, mcpCallsSchema, secretSyncLimit, type SecretChannelFailure } from './worker-secret-ipc.js';
 import { serveQuestionRelay, workerQuestionSchema, type QuestionRelayAck, type WorkerQuestionRequest } from './worker-question-ipc.js';
 import { copyPreservedSession, observePreservedSession, recordWorkerLaunch, sessionNeverWritten, type HostSessionRef } from './worker-session-file.js';
 
@@ -229,6 +229,7 @@ const completedSchema = z.discriminatedUnion('status', [
     receipt: reference,
     opinion: z.record(z.string(), z.json()).optional(),
     session: z.record(z.string(), z.json()).optional(),
+    mcpCalls: mcpCallsSchema.optional(),
   }),
   z.strictObject({
     status: z.literal('failure'),
@@ -236,10 +237,22 @@ const completedSchema = z.discriminatedUnion('status', [
     cause: interruptionCauseSchema.optional(),
     session: z.record(z.string(), z.json()).optional(),
     sessionAbsent: z.literal(true).optional(),
+    mcpCalls: mcpCallsSchema.optional(),
   }),
-  z.strictObject({ status: z.literal('question'), receipt: reference, question: askedSchema, session: z.record(z.string(), z.json()).optional() }),
+  z.strictObject({
+    status: z.literal('question'),
+    receipt: reference,
+    question: askedSchema,
+    session: z.record(z.string(), z.json()).optional(),
+    mcpCalls: mcpCallsSchema.optional(),
+  }),
   // v2 ticket 09 (V2-13): the Builder yielded at a call boundary because its boot is about to be swapped; its session is preserved.
-  z.strictObject({ status: z.literal('boot-swap'), receipt: reference, session: z.record(z.string(), z.json()).optional() }),
+  z.strictObject({
+    status: z.literal('boot-swap'),
+    receipt: reference,
+    session: z.record(z.string(), z.json()).optional(),
+    mcpCalls: mcpCallsSchema.optional(),
+  }),
 ]);
 /**
  * Ticket 13 (spec §6.4 "novas rodadas preferem sessões compatíveis"): a later round of the same reviewer role continues its previous
@@ -477,6 +490,7 @@ function superviseWorker(
             providerUnavailable: z.literal(true).optional(),
             limitExceeded: z.enum(['tool-bytes', 'context', 'provider-bytes']).optional(),
             cause: interruptionCauseSchema.optional(),
+            mcpCalls: mcpCallsSchema.optional(),
           }),
           z.strictObject({ kind: z.literal('worker-result'), status: z.literal('failure'), code: z.string() }),
           z.strictObject({
@@ -486,6 +500,7 @@ function superviseWorker(
             sessionFile: z.string().nullable().optional(),
             sessionTools: z.array(z.string()).max(16).optional(),
             question: askedSchema,
+            mcpCalls: mcpCallsSchema.optional(),
           }),
         ])
         .safeParse(message);
@@ -503,7 +518,8 @@ function superviseWorker(
             result.status !== 'failure' && own
               ? await observePreservedSession(root, sessionsDirectory, result.sessionFile, result.sessionTools, request).catch(() => undefined)
               : undefined;
-          const preserved = session ? { session } : {};
+          // An own Builder's MCP calls per server reach Control with its result, whatever the result is.
+          const preserved = { ...(session ? { session } : {}), ...(result.status !== 'failure' && own && result.mcpCalls ? { mcpCalls: result.mcpCalls } : {}) };
           if (result.status === 'question' && own && request.context.role === 'builder' && result.question.reference.workId === request.context.workId) {
             completeResolve({ status: 'question', receipt: result.receipt, question: result.question, ...preserved });
           } else if (result.status === 'completed' && own)
@@ -519,7 +535,11 @@ function superviseWorker(
               ...(result.status !== 'interrupted'
                 ? { code: 'WORKER_EXECUTION_UNCERTAIN' }
                 : own && request.context.role === 'builder'
-                  ? { ...builderInterrupted(result), ...(await interruptedSession(root, sessionsDirectory, session, result.sessionFile)) }
+                  ? {
+                      ...builderInterrupted(result),
+                      ...(await interruptedSession(root, sessionsDirectory, session, result.sessionFile)),
+                      ...(result.mcpCalls ? { mcpCalls: result.mcpCalls } : {}),
+                    }
                   : { code: 'WORKER_INTERRUPTED' }),
             });
           secretReceiver.close();

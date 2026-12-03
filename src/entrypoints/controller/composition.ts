@@ -194,7 +194,7 @@ export function composeProductionAccess(input: {
     if (!mcpProfiles?.length) return repository;
     if (input.root === undefined) throw new Error('MCP_ROOT_UNKNOWN');
     const registration = { servers: effective.mcpServers ?? [], profiles: effective.mcpProfiles ?? [], active: mcpProfiles };
-    return { ...repository, mcp: activeMcpSources(input.root, registration) };
+    return { ...repository, mcp: activeMcpSources(input.root, registration), mcpProfiles };
   });
   const dependencyScopes = effective.dependencyRepositories.map(entry => ({
     repository: entry.repository,

@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
-import type { ConfiguredRepository, Control, ExecutionView, ListView, WorkView } from '../../src/control/types.js';
+import type { ConfiguredRepository, Control, ExecutionView, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { app, executionDoubles, publishOwn, type Activation, type Script } from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
@@ -255,13 +255,15 @@ test('the active MCP Profiles of the repository reach the Builder that implement
       { kind: 'implement', head: 'd'.repeat(40) },
       { kind: 'publish', publish: publishOwn(), end: 'success' },
     ],
-    { repository: { ...scope, mcp } },
+    { repository: { ...scope, mcp, mcpProfiles: ['erros', 'traces'] } },
   );
   const seen: { role: string; phaseId: string; mcp: unknown }[] = [];
   const activate = h.execution.ports.workers.activate.bind(h.execution.ports.workers);
-  h.execution.ports.workers.activate = (invocation, ...rest) => {
+  h.execution.ports.workers.activate = async (invocation, ...rest) => {
     seen.push({ role: invocation.context.role, phaseId: invocation.context.phaseId, mcp: invocation.mcp ?? null });
-    return activate(invocation, ...rest);
+    const handle = await activate(invocation, ...rest);
+    // The Builder's worker counts its calls per MCP server: names and counts only.
+    return invocation.mcp ? { ...handle, completed: handle.completed.then(completed => ({ ...completed, mcpCalls: { fonte: 3 } })) } : handle;
   };
   await h.implemented();
   await h.settle(async () => publicationOf(await h.work())?.state === 'published', 'published');
@@ -280,4 +282,13 @@ test('the active MCP Profiles of the repository reach the Builder that implement
   );
   const reviewers = seen.filter(item => item.role !== 'builder');
   assert.ok(reviewers.length >= 2 && reviewers.every(item => item.mcp === null), 'the reviewers have no MCP tool');
+  const shown = (await h.control().inspect({ kind: 'show', work_id: (await h.work()).work_id })) as Extract<ShowView, { kind: 'work' }>;
+  assert.deepEqual(
+    shown.chain.executions.map(execution => execution.mcp),
+    [
+      { active: ['erros', 'traces'], calls: { fonte: 3 } },
+      { active: null, calls: {} },
+    ],
+    'per Execution: the active Profiles and the calls per server; the publication had no Profile',
+  );
 });
