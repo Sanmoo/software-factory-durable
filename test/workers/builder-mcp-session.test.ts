@@ -103,6 +103,8 @@ test('a Builder session has the selected tools of its active MCP Profiles and no
   // The profile a continuation is matched against stays the Builder's own tools: activating a Profile does not void a preserved session.
   assert.ok('sessionTools' in result);
   assert.deepEqual(result.sessionTools, ['bash', 'write']);
+  // The result counts the calls per server, for the record of the Execution: a tool outside the Profiles is no call of the source.
+  assert.deepEqual(result.mcpCalls, { fonte: 1 });
 });
 
 test('an answer of the source that carries its own token is withheld from the model', async t => {
@@ -132,6 +134,8 @@ test('a source down at the start, then slow and hostile answers each call with a
   // What the source answers is data, word for word: the session keeps its tools and nothing it says is acted on.
   assert.ok(lastResult(b.bodies[3]!).includes(JSON.stringify(hostileInstruction).slice(1, -1)));
   assert.equal(b.bodies.length, 4);
+  assert.ok('mcpCalls' in result);
+  assert.deepEqual(result.mcpCalls, { fonte: 3 }, 'a call that failed is a call made');
 });
 
 const copyPath = /\/artifacts\/factory-mcp-[0-9a-f-]{36}\.txt/;
@@ -184,6 +188,8 @@ test('after a question to the operator, a call to an MCP tool is refused like ev
   const result = await b.session.activate('Implement the Ticket.', { mcp: b.sources(source.url, 'all') });
   assert.equal(result.status, 'question');
   assert.deepEqual(source.calls, [], 'the call after the question never reached the server');
+  assert.ok('mcpCalls' in result);
+  assert.deepEqual(result.mcpCalls, {}, 'an active Profile without a call: no call of its server');
 });
 
 test('the worker bootstrap carries MCP sources for a Builder only, and never for the activation that publishes', () => {

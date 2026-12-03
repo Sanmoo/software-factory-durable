@@ -222,6 +222,13 @@ const failureEnd = (completed: WorkerCompletion) => (completed.status === 'failu
 const endedSession = (completed: WorkerCompletion, returned: SessionRef | null) =>
   completed.status === 'success' ? returned : completed.status === 'failure' ? (completed.session ?? null) : null;
 const endCause = (execution: ExecutionView) => execution.end?.cause;
+/** The calls per MCP server of the activations of one Execution, summed (a boot swap continues the same work in a new activation). */
+const summedCalls = (sum: Record<string, number> | undefined, more: Record<string, number> | undefined) => {
+  if (!more) return sum;
+  const total = { ...sum };
+  for (const [server, count] of Object.entries(more)) total[server] = (total[server] ?? 0) + count;
+  return total;
+};
 /** The Workers' refusal of a session it was asked to continue (missing, damaged or incompatible copy): the caller may fall back to a fresh one. */
 const sessionRefusal = (code: string) => /^(WORKER_)?SESSION_/.test(code);
 /**
@@ -3269,6 +3276,7 @@ export function createDispatcher(deps: {
         // declares a boot duration it may end `boot-swap` (it yielded at a call boundary): the swap then continues the SAME session in a
         // new boot and the loop goes round. Everywhere else it runs exactly once.
         let completed: Exclude<WorkerCompletion, { status: 'boot-swap' }>;
+        let mcpCalls: Record<string, number> | undefined;
         for (;;) {
           setWorking({ worker: handle.worker, invocationId: execution.invocationId });
           if (ports.reviews && handle.handoffs) {
@@ -3317,6 +3325,7 @@ export function createDispatcher(deps: {
           // Renewal happens only while waiting for THIS activity; it never restarts, replays or recovers the Builder.
           const outcome: WorkerCompletion = await wait(lifecycle.renewWhile(handle.completed));
           setWorking(null);
+          mcpCalls = summedCalls(mcpCalls, outcome.mcpCalls);
           if (outcome.status !== 'boot-swap') {
             completed = outcome;
             break;
@@ -3382,7 +3391,7 @@ export function createDispatcher(deps: {
           }
           timerStop.abort();
           const bound = own(await readQuestion(session, request.questionId));
-          await recordEnd(session, work.work_id, executionId, 'question', code, bound ? request.questionId : null, elapsed(), returned.session);
+          await recordEnd(session, work.work_id, executionId, 'question', code, bound ? request.questionId : null, elapsed(), returned.session, { mcpCalls });
         } else {
           // Ticket 13: Control's presence/correlation verification of opinions, treatments, gates and waivers, committed BEFORE the end.
           // It does not gate completion (a `completed` Execution may be `not-verified`); GitHub readiness (tickets 14/15) must consume it.
@@ -3463,7 +3472,7 @@ export function createDispatcher(deps: {
             null,
             elapsed(),
             endedSession(completed, returned.session),
-            failureEnd(completed),
+            { ...failureEnd(completed), mcpCalls },
           );
           if (completed.status === 'failure') endCode = failureCode;
           if (completed.status === 'failure') await questionUncertain();
@@ -4048,6 +4057,8 @@ export function createDispatcher(deps: {
         ...(reconciliation ? { reconciliation } : {}),
         ...(repair ? { repair } : {}),
         ...(publishInBoot ? { publishInBoot: true as const } : {}),
+        // The ids of the Profiles whose sources this Execution's Builder gets, for the operator's audit.
+        ...(policies.mcp && configuredScope?.mcpProfiles ? { mcpProfiles: [...configuredScope.mcpProfiles] } : {}),
       },
       ...(resume ? { resume } : {}),
       limits: configuredScope ?? {},

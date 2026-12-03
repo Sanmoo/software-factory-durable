@@ -262,7 +262,7 @@ test('a Host lacking a Triage prerequisite keeps the block on the source, marked
   }
 });
 
-test('a repository carries the sources of its active MCP Profiles to the Control, resolved under the installation; one without carries none', async () => {
+test('a repository carries the sources of its active MCP Profiles to the Control, resolved under the installation, and their ids; one without carries none', async () => {
   const yaml = githubOnly.replace(
     '  - {repository: equipe/checkout-web, base: main, installationId: 456, workflows: false}',
     '  - {repository: equipe/checkout-web, base: main, installationId: 456, workflows: false, mcpProfiles: [erros, tudo]}',
@@ -285,7 +285,8 @@ mcpProfiles:
       ],
     });
     assert.equal('mcp' in payments!, false, 'a repository without active Profiles reaches the Control as before');
-    assert.equal('mcpProfiles' in checkout! || 'mcpProfiles' in payments!, false, 'the Control gets the resolved sources, not the ids');
+    assert.deepEqual(checkout!.mcpProfiles, ['erros', 'tudo'], 'with the ids of the Profiles, for the record of each Execution');
+    assert.equal('mcpProfiles' in payments!, false);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -801,8 +801,9 @@ export const recordEnd = (
   elapsedMs: number | null = null,
   /** Host-observed preserved session of the Builder (ticket 11); never invented when the completion did not carry it. */
   preserved: NonNullable<ExecutionView['end']>['session'] = null,
-  /** What a failed Builder completion carried: its cause; `sessionAbsent` when its worker ended before its session file existed. */
-  { cause, sessionAbsent }: { cause?: InterruptionCause; sessionAbsent?: true } = {},
+  /** What a failed Builder completion carried: its cause; `sessionAbsent` when its worker ended before its session file existed. `mcpCalls`:
+   * the calls per MCP server its worker reported. */
+  { cause, sessionAbsent, mcpCalls }: { cause?: InterruptionCause; sessionAbsent?: true; mcpCalls?: Record<string, number> | undefined } = {},
 ) =>
   advance(session, work_id, executionId, { state: 'started', phases: ['started'] }, (execution, work) => {
     execution.state = 'ended';
@@ -816,6 +817,7 @@ export const recordEnd = (
       session: preserved,
       ...(sessionAbsent ? { sessionAbsent: true as const } : {}),
       ...(cause ? { cause } : {}),
+      ...(mcpCalls ? { mcpCalls } : {}),
     };
     reofferUnlessCompleted(work, executionId, outcome, execution.end.at);
     history(work, 'execution-ended', executionId, code ?? outcome);

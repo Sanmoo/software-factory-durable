@@ -150,6 +150,7 @@ function chainExecution(execution: ExecutionView): ChainExecutionView {
     duration: execution.timing?.duration?.kind ?? (execution.start ? 'unknown' : 'not-started'),
     verification: execution.review?.verification?.status ?? null,
     recoveries: execution.recovery?.length ?? 0,
+    mcp: { active: execution.request.mcpProfiles ?? null, calls: execution.end?.mcpCalls ?? {} },
     blockedRequest: execution.blockedRequest
       ? {
           reference: execution.blockedRequest.reference,

@@ -7,6 +7,7 @@ export {
   createOwnerSecretReceiver,
   deliverSchema,
   interruptionCauseSchema,
+  mcpCallsSchema,
   secretChannelFailures,
   secretSyncLimit,
   secretSyncSetupMargin,

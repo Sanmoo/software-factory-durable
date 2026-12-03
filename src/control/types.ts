@@ -100,6 +100,8 @@ export type ConfiguredRepository = GitHubScope & {
   builderBudget?: BuilderBudgetConfiguration | undefined;
   /** The sources of the MCP Profiles active for this repository's Builder, resolved from the configuration (absent: none). */
   mcp?: NonNullable<Invocation['mcp']>;
+  /** The ids of the MCP Profiles `mcp` was resolved from, recorded with each Execution that gets it. */
+  mcpProfiles?: readonly string[] | undefined;
 };
 /** `repositories` are executable Ticket origins; `dependencyRepositories` are readable only for native blocked_by and never executable. */
 /** `operators`: configured GitHub operator logins whose strict `/factory` comments on a Work's own Ticket may answer its Questions. */
@@ -647,6 +649,8 @@ export type ExecutionView = {
     /** Ticket 44: identity of the environment base this Execution's environment was created from (declaration hash + resolved manifest). */
     environment?: EnvironmentBaseIdentity | null;
     policies: Pick<Invocation, 'skillPack' | 'modelBudget' | 'copyOutput' | 'editSourceMaxBytes' | 'builderBudget'> & { mcp?: NonNullable<Invocation['mcp']> };
+    /** Ids of the MCP Profiles active for the Builder of this Execution (absent: none, and in older records). */
+    mcpProfiles?: string[];
     /** Resumption basis (re-checked in the admission commit): the previous Execution and what authorizes the new activation — its answered
      * Question and/or concrete scope updates. `NEW_BOOT_REPLACEMENT_SESSION` is the ticket-10 record of an answered Question. */
     resume?: {
@@ -708,6 +712,8 @@ export type ExecutionView = {
     sessionAbsent?: true;
     /** The interruption cause the Builder's worker knew (the code is unchanged); absent = unknown, never invented. */
     cause?: InterruptionCause;
+    /** Calls per MCP server the Builder's worker reported, every activation of the Execution summed; names and counts only. Absent: none reported. */
+    mcpCalls?: Record<string, number>;
   } | null;
   /** `detail` (ticket 50): what the Sandbox said about the refusal (changed identity fields, divergent seed file). */
   held: { code: string; phase: string; at: string; nextStep: string; detail?: string } | null;
@@ -2599,6 +2605,8 @@ export type ChainExecutionView = {
   duration: DurationView['state'];
   verification: string | null;
   recoveries: number;
+  /** As in a Triage attempt: `active`, the Profiles of the Execution (null: none); `calls`, per MCP server (a Profile with no call was not used). */
+  mcp: { active: string[] | null; calls: Record<string, number> };
   /** Ticket 41: the lost Builder request that blocked this Execution's recovery and the operator's explicit decision, if any. */
   blockedRequest?: {
     reference: string;
