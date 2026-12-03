@@ -18,7 +18,7 @@ test('each Work falls in the group the rule gives, evaluated in order', () => {
     ['open', 'awaiting-answer', 'question:q-1', 'Sua vez'],
     ['open', 'blocked', 'impediment:RECOVERY_BLOCKED', 'Sua vez'],
     ['open', 'awaiting-human', 'human-review-and-merge', 'Sua vez'],
-    ['open', 'awaiting-human', 'readiness', 'Vez da fábrica'],
+    ['open', 'awaiting-readiness', 'readiness', 'Vez da fábrica'],
     ['open', 'executing', null, 'Vez da fábrica'],
     ['open', 'reviewing', null, 'Vez da fábrica'],
     ['open', 'queued', 'slot-or-dependencies', 'Vez da fábrica'],

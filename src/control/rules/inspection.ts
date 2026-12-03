@@ -231,11 +231,11 @@ export function phaseOf(work: Work, questions: QuestionView[]): ChainView['phase
   if (first) return { code: 'blocked', waitingFor: 'impediment:' + first.code, nextStep: first.nextStep };
   if (work.queue.pending) return { code: work.queue.category === 'repair' ? 'queued-repair' : 'queued', waitingFor: 'slot-or-dependencies', nextStep: null };
   if (work.delivery?.state === 'watching' && work.readiness) {
-    return {
-      code: 'awaiting-human',
-      waitingFor: work.readiness.internal === 'ready' ? 'human-review-and-merge' : 'readiness',
-      nextStep: work.readiness.nextStep,
-    };
+    // Pronto para revisão humana is decided here only: internally ready and the PR observed out of draft.
+    const ready = work.readiness.internal === 'ready' && work.readiness.flag.observed === 'ready';
+    return ready
+      ? { code: 'awaiting-human', waitingFor: 'human-review-and-merge', nextStep: work.readiness.nextStep }
+      : { code: 'awaiting-readiness', waitingFor: 'readiness', nextStep: work.readiness.nextStep };
   }
   if (work.publication) return { code: 'publication-' + work.publication.state, waitingFor: null, nextStep: work.publication.nextStep };
   return { code: 'idle', waitingFor: null, nextStep: null };

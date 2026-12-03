@@ -921,7 +921,10 @@ test('the phase follows priority: delivered, a cancellation stopping on a held E
     }),
     cancellation: { request_id: 'c', requestedAt: at, state: 'stopping', ceasedAt: null, executionId: 'e-7', nextStep: 'stop' },
   } as Partial<Work>;
-  const watching = (internal: string) => ({ delivery: { state: 'watching' } as never, readiness: { internal, nextStep: 'ready-step' } as never });
+  const watching = (internal: string, observed = 'ready') => ({
+    delivery: { state: 'watching' } as never,
+    readiness: { internal, flag: { observed }, nextStep: 'ready-step' } as never,
+  });
   const cases: [Partial<Work>, never[], ReturnType<typeof phaseOf>][] = [
     [{ result: 'delivered', execution: running('started', true), ...blocking }, open, { code: 'delivered', waitingFor: null, nextStep: null }],
     [{ result: 'delivered', cleanup: cleanup('complete') }, [], { code: 'delivered', waitingFor: null, nextStep: null }],
@@ -969,7 +972,10 @@ test('the phase follows priority: delivered, a cancellation stopping on a held E
       [],
       { code: 'awaiting-human', waitingFor: 'human-review-and-merge', nextStep: 'ready-step' },
     ],
-    [watching('waiting'), [], { code: 'awaiting-human', waitingFor: 'readiness', nextStep: 'ready-step' }],
+    [watching('ready', 'draft'), [], { code: 'awaiting-readiness', waitingFor: 'readiness', nextStep: 'ready-step' }],
+    [watching('ready', 'unknown'), [], { code: 'awaiting-readiness', waitingFor: 'readiness', nextStep: 'ready-step' }],
+    [watching('not-ready'), [], { code: 'awaiting-readiness', waitingFor: 'readiness', nextStep: 'ready-step' }],
+    [watching('unknown'), [], { code: 'awaiting-readiness', waitingFor: 'readiness', nextStep: 'ready-step' }],
     [{ delivery: { state: 'watching' } as never }, [], { code: 'idle', waitingFor: null, nextStep: null }],
     [
       { delivery: { state: 'merged' } as never, readiness: { internal: 'ready', nextStep: 's' } as never },

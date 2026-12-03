@@ -260,7 +260,10 @@ export function humanFlag(view: Pick<ReadinessView, 'flag'>, observed: 'draft' |
 export const readinessFingerprint = (evaluation: ReadinessEvaluation) =>
   JSON.stringify({ ...evaluation, at: null, basis: { ...evaluation.basis, checksAt: null } });
 
-export function readinessNextStep(view: Pick<ReadinessView, 'internal' | 'humanDraft' | 'effect' | 'latest'>, blocked: string[]): string {
+export function readinessNextStep(
+  view: Pick<ReadinessView, 'internal' | 'humanDraft' | 'effect' | 'latest'> & { flag: Pick<ReadinessView['flag'], 'observed'> },
+  blocked: string[],
+): string {
   if (view.effect && view.effect.state !== 'confirmed' && view.effect.state !== 'not-applied') {
     return 'A conversion was sent or may have been sent: it is discovered (the flag is read again) before anything is repeated.';
   }
@@ -285,6 +288,8 @@ export function readinessNextStep(view: Pick<ReadinessView, 'internal' | 'humanD
       .slice(0, 8);
     return `Not ready. ${blockedMerge}${others.length ? ` Also not ready: ${others.join(', ')}.` : ''}`;
   }
+  if (view.internal === 'ready' && view.flag.observed !== 'ready')
+    return 'Internally ready, but the Factory has not yet observed the PR out of draft: the flag is read again on a later cycle.';
   if (view.internal === 'ready')
     return 'Ready for human review: the evidence is current. Human review, approval and merge are human only; the Factory never approves or merges.';
   if (view.internal === 'unknown')
