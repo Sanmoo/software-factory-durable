@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { openTriagerMcp, sourceClient } from '../../src/workers/triager-mcp.js';
+import { openMcpTools, sourceClient } from '../../src/workers/mcp-client.js';
 import { hostileInstruction, mcpSource } from '../control/mcp-source-fixture.js';
 
 // The selection of tools holds at the call. The session declares only the selected tools, so no
@@ -84,13 +84,14 @@ test('a source down when the session opens keeps the named tools of its profile;
   const source = await mcpSource(t, { giantBytes: 6 * 1024 * 1024 });
   source.mode('unavailable');
   const stop = new AbortController();
-  const mcp = await openTriagerMcp(
+  const mcp = await openMcpTools(
     {
       requestTimeoutMs: 300,
       startupTimeoutMs: 300,
       sources: [{ server: 'fonte', url: source.url, tokenFile: null, tools: ['buscar_erros', 'consultar_trace'] }],
     },
     stop.signal,
+    () => false,
   );
   t.after(() => mcp.close());
   assert.deepEqual(
@@ -115,13 +116,14 @@ test('a source down when the session opens keeps the named tools of its profile;
 test('the session declares the selected tools the server offers, and none it does not', async t => {
   const source = await mcpSource(t);
   const stop = new AbortController();
-  const mcp = await openTriagerMcp(
+  const mcp = await openMcpTools(
     {
       requestTimeoutMs: 5000,
       startupTimeoutMs: 5000,
       sources: [{ server: 'fonte', url: source.url, tokenFile: null, tools: ['consultar_trace', 'ausente_do_servidor'] }],
     },
     stop.signal,
+    () => false,
   );
   t.after(() => mcp.close());
   assert.deepEqual(

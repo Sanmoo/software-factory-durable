@@ -1,14 +1,16 @@
 import { join } from 'node:path';
-import { z } from 'zod';
+import type { McpSources } from '../platform/host/index.js';
 
-// Which MCP sources and tools an attempt of the Triager gets from the installation's registered and active MCP Profiles. No I/O: the
-// client that connects to them is triager-mcp.ts.
+// Which MCP sources and tools an agent gets from the installation's registered MCP Profiles and the ones active for it (the Triager's
+// `triager.mcpProfiles`, a repository's `repositories[].mcpProfiles` for its Builder). No I/O: the client that connects to them is mcp-client.ts.
 
-/** What the installation registered (`mcpServers`, `mcpProfiles`) and activated (`triager.mcpProfiles`). */
+export type { McpSources };
+
+/** What the installation registered (`mcpServers`, `mcpProfiles`) and the ids active for one agent. */
 export type McpRegistration = {
   servers: readonly { id: string; url: string; tokenFile?: string | undefined }[];
   profiles: readonly { id: string; server: string; tools: 'all' | readonly string[] }[];
-  /** Ids of the active MCP Profiles: they add up, for every Triage of the installation. */
+  /** Ids of the active MCP Profiles: they add up. */
   active: readonly string[];
   /** How long one request to a server may take (default 60 s). */
   requestTimeoutMs?: number;
@@ -16,29 +18,13 @@ export type McpRegistration = {
   startupTimeoutMs?: number;
 };
 
-export const triagerMcpSchema = z.strictObject({
-  requestTimeoutMs: z.number().int().positive(),
-  startupTimeoutMs: z.number().int().positive(),
-  sources: z.array(
-    z.strictObject({
-      server: z.string().min(1),
-      url: z.url(),
-      /** Absolute path of the server's token file, read by the agent: the token itself is never written anywhere else. */
-      tokenFile: z.string().min(1).nullable(),
-      tools: z.union([z.literal('all'), z.array(z.string().min(1))]),
-    }),
-  ),
-});
-/** The MCP part of an attempt's bootstrap: one source per server with an active profile, with the union of what its profiles select. */
-export type TriagerMcp = z.infer<typeof triagerMcpSchema>;
-
 /** The servers the active profiles select from, each with the union of their selections (`all` wins). An unknown reference is refused. */
-export function activeMcpSources(root: string, registration: McpRegistration): TriagerMcp {
-  const sources = new Map<string, TriagerMcp['sources'][number]>();
+export function activeMcpSources(root: string, registration: McpRegistration): McpSources {
+  const sources = new Map<string, McpSources['sources'][number]>();
   for (const id of registration.active) {
     const profile = registration.profiles.find(item => item.id === id);
     const server = registration.servers.find(item => item.id === profile?.server);
-    if (!profile || !server) throw new Error('TRIAGER_MCP_PROFILE_UNKNOWN');
+    if (!profile || !server) throw new Error('MCP_PROFILE_UNKNOWN');
     const known = sources.get(server.id) ?? {
       server: server.id,
       url: server.url,

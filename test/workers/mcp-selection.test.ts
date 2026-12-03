@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { activeMcpSources, type McpRegistration } from '../../src/workers/triager-mcp-selection.js';
+import { activeMcpSources, type McpRegistration } from '../../src/workers/mcp-selection.js';
 
 // What an attempt's bootstrap carries of the installation's MCP Profiles: one source per server of an active profile.
 const registration = (overrides: Partial<McpRegistration> = {}): McpRegistration => ({
@@ -47,7 +47,7 @@ test('two active profiles of one server add up to one source; `all` wins over an
 });
 
 test('an active profile that is not registered, or whose server is not, is refused', () => {
-  assert.throws(() => activeMcpSources('/r', registration({ active: ['ausente'] })), /^Error: TRIAGER_MCP_PROFILE_UNKNOWN$/);
+  assert.throws(() => activeMcpSources('/r', registration({ active: ['ausente'] })), /^Error: MCP_PROFILE_UNKNOWN$/);
   const orphan = registration({ profiles: [{ id: 'solto', server: 'nenhum', tools: 'all' }], active: ['solto'] });
-  assert.throws(() => activeMcpSources('/r', orphan), /^Error: TRIAGER_MCP_PROFILE_UNKNOWN$/);
+  assert.throws(() => activeMcpSources('/r', orphan), /^Error: MCP_PROFILE_UNKNOWN$/);
 });
