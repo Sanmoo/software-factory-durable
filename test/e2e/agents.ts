@@ -266,7 +266,7 @@ export function narratedAgents(input: {
       });
     },
 
-    /** The Builder's call is a substitute session's, whose package lists `command` as an effect of uncertain result; the step fails when it is not. */
+    /** The Builder's call is a substitute session's, whose package lists `command` among its Indeterminate effects; the step fails when it is not. */
     async builderSubstitutes(until: Until, command: string) {
       const call = await take(until, 'o Builder');
       const prompt = call.request.prompt;

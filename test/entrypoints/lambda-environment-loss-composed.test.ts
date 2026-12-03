@@ -339,8 +339,8 @@ test('the environment dies under a running Builder: nothing of the agent happens
   );
   assert.ok(usage.total.tokens!.total >= 66 && usage.total.measurement === 'partial', JSON.stringify(usage.total));
 
-  // 2. The substitute (that it is one, on a spent Recovery and knowing the uncertain effect, is `features/perda-do-sandbox.feature`): after
-  // its persisted wait jumped, never slept, a new boot, and its activation ends only after the gate accepted what it published.
+  // 2. The substitute, after its persisted wait jumped (never slept): a new boot, and its activation ends only after the gate accepted what
+  // it published.
   session.jumpCalendar = true;
   const asked = await settle(
     'substitute asked',
