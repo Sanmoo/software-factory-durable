@@ -120,7 +120,8 @@ export function refusalOf(message: SDKMessage, expected: readonly string[], mode
 /** For a Builder this Harness serves: the credential of the role, read from its file and registered as a secret here and with the boot owner before any use. */
 async function registeredCredential(options: Options, invocation: Invocation) {
   if (invocation.context.role !== 'builder') throw new Error('WORKER_ROLE_UNSUPPORTED');
-  // shortcut: the review handoff, the Question, the budget and the MCP Profiles are not on this Harness yet; the configuration refuses it.
+  // shortcut: the review handoff, the Question, the budget and the MCP Profiles are not on this Harness yet (the configuration refuses
+  // it); each gets its own path here before the configuration accepts the Harness.
   if (invocation.handoff !== undefined || invocation.mcp !== undefined) throw new Error('WORKER_HANDOFF_UNAVAILABLE');
   const credential = await readClaudeCodeCredential(options.profile.credentialFile);
   options.records.registerSecret(credential.value);
@@ -169,7 +170,7 @@ function builderTools(invocation: Invocation, sandbox: ToolProjection, critical:
     read: () => reviewerRead(context, sandbox, critical),
     edit: () => builderEdit(context, sandbox, critical, invocation.editSourceMaxBytes),
   };
-  // The Host derives the set as for the Pi; shortcut: ask_user and handoff are not offered on this Harness yet.
+  // The Host derives the set as for the Pi; shortcut: ask_user and handoff are not offered yet, until the Question and the review run here.
   const names = builderToolNames({ ...invocation, handoff: false }).filter(name => name in definitions);
   return names.map(name => definitions[name]!());
 }
