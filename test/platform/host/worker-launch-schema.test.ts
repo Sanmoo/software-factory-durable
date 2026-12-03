@@ -73,6 +73,14 @@ test('a push policy names the Work branch of a GitHub issue or of a Jira Card, a
   const push = (branch: string) =>
     launch(legacy, { ...builder, pushPolicy: { branch, expected: null, head: 'd'.repeat(40), remote: 'https://github.com/acme/project.git' } });
   for (const branch of ['factory/3-0b9c6a52', 'factory/jira-81042-0b9c6a52']) assert.equal(push(branch), true, branch);
-  for (const branch of ['main', 'factory/jira-PAG-42-0b9c6a52', 'factory/jira-0-0b9c6a52', 'factory/3-0b9c6a5', 'factory/x3-0b9c6a52'])
+  for (const branch of [
+    'main',
+    'factory/jira-PAG-42-0b9c6a52',
+    'factory/jira-0-0b9c6a52',
+    'factory/jira-1234567890123456789-0b9c6a52',
+    'factory/3-0b9c6a5',
+    'factory/3-0B9C6A52',
+    'factory/x3-0b9c6a52',
+  ])
     assert.equal(push(branch), false, branch);
 });
