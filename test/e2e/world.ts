@@ -376,7 +376,8 @@ export class FactoryWorld {
   /** The comments on the Ticket. */
   async ticketComments(): Promise<string[]> {
     const { world, jira, jiraCard } = await this.factory();
-    if (this.tracker === 'jira') return (jira.comments[jiraCard.id] ?? []).map(comment => comment.text);
+    // On a Card, the comments the factory's account wrote.
+    if (this.tracker === 'jira') return (jira.comments[jiraCard.id] ?? []).filter(comment => comment.accountId === 'acc-factory').map(comment => comment.text);
     let comments: string[] = [];
     await world.update(state => {
       comments = (state.comments ?? []).filter(comment => comment.issue === firstTicket).map(comment => comment.body ?? '');
