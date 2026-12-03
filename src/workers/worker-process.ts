@@ -14,9 +14,6 @@ export type WorkerIpc = { send(message: Record<string, unknown>): Promise<void>;
 
 const identifier = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/);
 const reference = z.strictObject({ workId: identifier, id: z.uuid() });
-/** The session each Harness runs, loaded only once the start receipt is synchronized. */
-const harnessSessions = { pi: () => import('./worker-session.js') };
-const sessionOf = (profile: { harness?: 'pi' }) => harnessSessions[profile.harness ?? 'pi']();
 const safeCount = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const base64 = z
   .string()
@@ -146,6 +143,19 @@ async function toolProjection(endpoint: string, context: ToolContext, signal: Ab
   };
 }
 
+type PiSessionOptions = Parameters<(typeof import('./worker-session.js'))['executeSession']>[0];
+/** Runs the session of the profile's Harness, loaded only once the start receipt is synchronized. */
+async function executeHarnessSession(
+  profile: z.infer<typeof workerBootstrapSchema>['profile'],
+  options: Omit<PiSessionOptions, 'profile' | 'oauth'> & { oauth: NonNullable<PiSessionOptions['oauth']> },
+  invocation: Parameters<typeof startWorker>[2],
+  receipt: Awaited<ReturnType<typeof startWorker>>,
+) {
+  if (profile.harness !== 'claude-code') return (await import('./worker-session.js')).executeSession({ ...options, profile }, invocation, receipt);
+  const { records, sandbox, oauth } = options;
+  return (await import('./claude-code-session.js')).executeSession({ profile, records, sandbox, oauth }, invocation, receipt);
+}
+
 /** Private bounded bootstrap, received only over the fixed entrypoint's inherited
  * IPC. No callbacks, SDK objects, environment bag or arbitrary executable input. */
 export async function run(input: unknown, parentSignal: AbortSignal, ipc?: WorkerIpc) {
@@ -256,24 +266,23 @@ export async function run(input: unknown, parentSignal: AbortSignal, ipc?: Worke
 
     const tools = await toolProjection(bootstrap.endpoint, bootstrap.context, signal);
     try {
-      // The worker runs the session of its profile's Harness; the Pi is the only one this release has.
-      const { executeSession } = await sessionOf(bootstrap.profile);
+      const oauth = {
+        factoryRoot: bootstrap.recordsRoot,
+        acknowledgeSecrets: secretPublisher.acknowledgeSecrets,
+        publicInputIsSafe: () => !containsSecret({ prompt: bootstrap.prompt, profile: publicProfile }, secrets),
+        registerSecret(value: string) {
+          records.registerSecret(value);
+          if (!secrets.includes(value)) secrets.push(value);
+        },
+      };
       const questions = bootstrap.context.role === 'builder' ? createQuestionSender(process, bootstrap.context, signal) : undefined;
-      return await executeSession(
+      return await executeHarnessSession(
+        bootstrap.profile,
         {
-          profile: bootstrap.profile,
           records,
           sandbox: tools.sandbox,
           ...(questions ? { questions: { send: question => questions.ask(question), containsSecret: text => containsSecret(text, secrets) } } : {}),
-          oauth: {
-            factoryRoot: bootstrap.recordsRoot,
-            acknowledgeSecrets: secretPublisher.acknowledgeSecrets,
-            publicInputIsSafe: () => !containsSecret({ prompt: bootstrap.prompt, profile: publicProfile }, secrets),
-            registerSecret(value) {
-              records.registerSecret(value);
-              if (!secrets.includes(value)) secrets.push(value);
-            },
-          },
+          oauth,
           ...(onHandoff ? { onHandoff } : {}),
           ...(stopSwap ? { bootSwap: swap.signal } : {}),
         },

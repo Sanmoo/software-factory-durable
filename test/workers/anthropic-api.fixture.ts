@@ -1,8 +1,8 @@
 import { createServer, type IncomingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-/** One scripted assistant turn: a text answer that ends the turn, or one tool call. */
-export type ScriptedTurn = { text: string } | { toolUse: { name: string; input: Record<string, unknown> } };
+/** One scripted assistant turn: a text answer that ends the turn, or one tool call; `model` answers as another model than the one asked. */
+export type ScriptedTurn = ({ text: string } | { toolUse: { name: string; input: Record<string, unknown> } }) & { model?: string };
 export type ReceivedRequest = { method: string; path: string; headers: IncomingHttpHeaders; body: string };
 export type AnthropicApi = {
   baseUrl: string;
@@ -11,7 +11,7 @@ export type AnthropicApi = {
   /** Every request received, in order, whatever its path. */
   requests: ReceivedRequest[];
   /** The bodies of the Messages API calls, parsed. */
-  messages(): { model: string; tools?: { name: string }[]; messages: unknown[] }[];
+  messages(): { model: string; system?: unknown; tools?: { name: string }[]; messages: unknown[]; output_config?: { effort?: string } }[];
   close(): Promise<void>;
 };
 
@@ -41,7 +41,7 @@ export async function anthropicApi(turns: readonly ScriptedTurn[]): Promise<Anth
       if (request.headers['x-api-key'] !== apiKey) return fail(401, 'authentication_error');
       const turn = turns[next++];
       if (!turn) return fail(400, 'invalid_request_error');
-      const { model } = JSON.parse(body) as { model: string };
+      const model = turn.model ?? (JSON.parse(body) as { model: string }).model;
       const id = `${next}`;
       const block = 'toolUse' in turn ? { type: 'tool_use', id: `toolu_${id}`, name: turn.toolUse.name, input: {} } : { type: 'text', text: '' };
       const delta =

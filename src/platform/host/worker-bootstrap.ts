@@ -49,6 +49,20 @@ const legacyProfile = z.strictObject({
       .max(16),
   }),
 });
+// A Builder on the Claude Code Harness. Only a worker bootstrap carries it: the installation's configuration still refuses the Harness.
+const claudeCodeProfile = z.strictObject({
+  harness: z.literal('claude-code'),
+  systemPrompt: text,
+  providerId: z.literal('anthropic'),
+  modelId: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/),
+  thinkingLevel: z.enum(workerThinkingLevels).exactOptional(),
+  credentialFile: text.regex(/^\//),
+  // The loopback double of the Anthropic API in tests: the credential never goes to any other address than the binary's own.
+  baseUrl: z
+    .string()
+    .regex(/^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/)
+    .exactOptional(),
+});
 const launchProfile = z.union([legacyProfile, oauthProfile]);
 const bootstrap = z.strictObject({
   version: z.literal(1),
@@ -198,7 +212,7 @@ const bootstrap = z.strictObject({
   recordsRoot: text,
   knownSecrets: z.array(text).max(128),
   prompt: z.string().min(1).max(16384),
-  profile: z.union([legacyProfile.extend({ directory: text }), oauthProfile.extend({ directory: text })]),
+  profile: z.union([legacyProfile.extend({ directory: text }), oauthProfile.extend({ directory: text }), claudeCodeProfile.extend({ directory: text })]),
 });
 
 function rolePolicies(input: {

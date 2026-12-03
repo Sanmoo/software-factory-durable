@@ -63,6 +63,10 @@
       "types": "./.scratch/factory-development-sdk-v3/sdk/dist/core/model-runtime.d.ts",
       "default": "./.scratch/factory-development-sdk-v3/sdk/dist/core/model-runtime.js"
     },
+    "#factory-pi-prompt-templates": {
+      "types": "./.scratch/factory-development-sdk-v3/sdk/dist/core/prompt-templates.d.ts",
+      "default": "./.scratch/factory-development-sdk-v3/sdk/dist/core/prompt-templates.js"
+    },
     "#factory-image-mime": {
       "types": "./src/workers/image-mime.d.ts",
       "default": "./.scratch/factory-development-sdk-v3/image-mime.js"
