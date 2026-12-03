@@ -61,7 +61,7 @@ const ownerLifecycleSchema = z.union([
     // without a Host abort.
     budgetExhausted: z.enum(['requests', 'tools']).optional(),
     providerUnavailable: z.literal(true).optional(),
-    // #287: one on the Claude Code Harness whose credential was refused, or whose model does not exist.
+    // One on the Claude Code Harness whose credential was refused, or whose model does not exist.
     harnessFailure: z.enum(['credential-refused', 'model-not-found']).optional(),
     // #109: one closed by a byte limit of its qualification (tool result, context, provider stream).
     limitExceeded: z.enum(['tool-bytes', 'context', 'provider-bytes']).optional(),
