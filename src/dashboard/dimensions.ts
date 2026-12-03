@@ -37,7 +37,11 @@ function execution({ execution }: WorkView): Dimension {
   return { name: 'Execução', value: `${execution.state} · ${execution.dispatch.phase}`, neutral: !running, note: execution.executionId };
 }
 
-function impediment({ impediments }: WorkView): Dimension {
+/** The Control records an open Question under an impediment code, but a Question is not an Impediment: the Work's wait already names it. */
+export const isImpediment = (code: string) => code !== 'QUESTION_PENDING';
+
+function impediment(work: WorkView): Dimension {
+  const impediments = work.impediments.filter(item => isImpediment(item.code));
   const codes = impediments.map(impediment => impediment.code).join(', ');
   return { name: 'Bloqueio', value: codes || 'nenhum', neutral: !codes, note: impediments[0]?.nextStep ?? null };
 }
