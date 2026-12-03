@@ -275,6 +275,42 @@ test('AC6 / A9 part B exception: a returned configuration failure (drift/authori
   );
 });
 
+test('#287: a credential the Harness refused blocks the Work at once, consumes no recovery and names the login; the existing override continues it', async t => {
+  const h = await harness(t);
+  await h.start([{ kind: 'fail', code: 'WORKER_CREDENTIAL_REFUSED' }, { kind: 'complete' }]);
+  await idle(h, 1);
+  h.current().doubles.jumpCalendar(600000);
+  await h.rounds(3);
+  let work = await h.work();
+  assert.deepEqual(
+    [work.execution!.end!.code, work.pendingRecovery, work.queue.pending, work.budget!.recoveries.consumed, h.current().doubles.calls('activate').length],
+    ['WORKER_CREDENTIAL_REFUSED', null, false, 0, 1],
+    'never retried, and no recovery spent on it',
+  );
+  const reference = `request:${work.execution!.invocationId}:WORKER_CREDENTIAL_REFUSED`;
+  const blocked = work.impediments.filter(item => item.code === 'RECOVERY_BLOCKED');
+  assert.equal(blocked.length, 1);
+  assert.ok(
+    blocked[0]!.nextStep.includes('Claude Code credential of the Builder') &&
+      blocked[0]!.nextStep.includes('`factory login --harness claude-code`') &&
+      blocked[0]!.nextStep.includes(`factory resume ${work.work_id} --override-blocked-recovery ${reference} --request-id <id>`),
+    blocked[0]!.nextStep,
+  );
+  // Once the operator fixed the credential, the existing override starts the substitute Execution.
+  const receipt = await h.current().control.accept({
+    request_id: 'cc-credential-override',
+    operation: 'resume',
+    work_id: work.work_id,
+    override_blocked_recovery: reference,
+    origin: 'local-cli',
+  });
+  assert.deepEqual(['outcome' in receipt && receipt.outcome, 'reason' in receipt && receipt.reason], ['accepted', null]);
+  h.current().doubles.jumpCalendar(60000);
+  await idle(h, 2);
+  work = await h.work();
+  assert.deepEqual([work.execution!.end!.outcome, work.impediments.some(item => item.code === 'RECOVERY_BLOCKED')], ['completed', false]);
+});
+
 test('AC7: an administrative stop is clean only after confirmed cessation and persistence; it continues in a new Execution without a recovery charge', async t => {
   const h = await harness(t);
   await h.start([{ kind: 'hang' }]);

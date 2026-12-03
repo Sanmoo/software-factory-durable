@@ -2,7 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { copyFile, mkdir, readdir } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { createSdkMcpServer, query, tool, type HookCallbackMatcher, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import {
+  createSdkMcpServer,
+  query,
+  tool,
+  type HookCallbackMatcher,
+  type SDKAssistantMessageError,
+  type SDKMessage,
+  type SDKUserMessage,
+} from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { createSyntheticSourceInfo, formatSkillsForPrompt, type PromptTemplate, type ToolDefinition } from '#factory-pi';
 import { expandPromptTemplate } from '#factory-pi-prompt-templates';
@@ -161,8 +169,35 @@ export function refusalOf(message: SDKMessage, expected: readonly string[], mode
     if ([...message.tools].sort().join() !== [...expected].sort().join()) return 'WORKER_TOOLS_DRIFT';
     if (message.model !== modelId) return 'WORKER_MODEL_MISMATCH';
   }
-  if (message.type === 'assistant' && message.message.model !== modelId) return 'WORKER_MODEL_MISMATCH';
+  // The binary's own message for a failed request names no model that answered.
+  if (message.type === 'assistant' && message.message.model !== modelId && message.message.model !== '<synthetic>') return 'WORKER_MODEL_MISMATCH';
   return undefined;
+}
+
+export type HarnessFailure = 'credential-refused' | 'model-not-found' | 'provider-unavailable';
+const harnessFailures: Partial<Record<SDKAssistantMessageError, HarnessFailure>> = {
+  authentication_failed: 'credential-refused',
+  oauth_org_not_allowed: 'credential-refused',
+  account_on_hold: 'credential-refused',
+  verification_required: 'credential-refused',
+  billing_error: 'credential-refused',
+  cloud_credential_error: 'credential-refused',
+  model_not_found: 'model-not-found',
+  // shortcut: the quota limit is a transient provider failure until #288 makes it a wait until its reset.
+  rate_limit: 'provider-unavailable',
+  overloaded: 'provider-unavailable',
+  server_error: 'provider-unavailable',
+};
+
+/**
+ * The failure of a request to the model this message reports, by the class the binary gives it. A refused credential or an unknown model
+ * ends the session at its first retry, since repeating cannot fix it; a transient failure only once the binary gave up retrying.
+ */
+export function harnessFailureOf(message: SDKMessage): HarnessFailure | undefined {
+  if (message.type === 'assistant' && message.error) return harnessFailures[message.error];
+  if (message.type !== 'system' || message.subtype !== 'api_retry') return undefined;
+  const failure = harnessFailures[message.error];
+  return failure === 'provider-unavailable' ? undefined : failure;
 }
 
 /** For a Builder this Harness serves: the credential of the role, read from its file and registered as a secret here and with the boot owner before any use. */
@@ -325,11 +360,20 @@ function sessionInput(prompt: string) {
  * Reads the session turn by turn, to each result (none once the session ended), refusing the first message the session must stop at.
  * A new response from the model while the Builder is halted (suspended for review, or after its Question) calls `halt`.
  */
-function sessionTurns(session: AsyncIterable<SDKMessage>, announced: readonly string[], modelId: string, halted: () => boolean, halt: () => void) {
+function sessionTurns(
+  session: AsyncIterable<SDKMessage>,
+  announced: readonly string[],
+  modelId: string,
+  halted: () => boolean,
+  halt: () => void,
+  fail: (failure: HarnessFailure) => void,
+) {
   const messages = session[Symbol.asyncIterator]();
   let sessionId: string | undefined;
   let response: string | undefined;
   const observe = (message: SDKMessage) => {
+    const failure = harnessFailureOf(message);
+    if (failure) return fail(failure);
     const refusal = refusalOf(message, announced, modelId);
     if (refusal) throw new Error(refusal);
     if (message.type === 'system' && message.subtype === 'init') sessionId ??= message.session_id;
@@ -430,7 +474,18 @@ export async function executeSession(options: Options, invocation: Invocation, r
       ...(continued && { resume: continued.file }),
     },
   });
-  const turns = sessionTurns(session, announced, profile.modelId, halted, () => ending.critical());
+  let failure: HarnessFailure | undefined;
+  const turns = sessionTurns(
+    session,
+    announced,
+    profile.modelId,
+    halted,
+    () => ending.critical(),
+    found => {
+      failure ??= found;
+      ending.critical();
+    },
+  );
   let ended: Awaited<ReturnType<typeof builderTurns>> | undefined;
   try {
     ended = await builderTurns(turns, input, builder, options, invocation, signal);
@@ -442,7 +497,13 @@ export async function executeSession(options: Options, invocation: Invocation, r
     session.close();
   }
   return {
-    ...outcome(builder.asked(), builder.yielded(), !signal.aborted && ended?.interrupted === false && ended.result?.subtype === 'success', ending.cause()),
+    ...outcome(
+      builder.asked(),
+      builder.yielded(),
+      !signal.aborted && ended?.interrupted === false && ended.result?.subtype === 'success',
+      ending.cause(),
+      failure,
+    ),
     receipt,
     sessionFile: await preservedSession(profile.directory, directories.config, turns.sessionId(), continued),
     sessionTools: builder.tools.map(definition => definition.name).sort(),
@@ -451,10 +512,15 @@ export async function executeSession(options: Options, invocation: Invocation, r
 
 /**
  * How the activation ended: a Question wins, as on the Pi; then a stop at a tool boundary for a boot swap, unless something else ended the
- * session; otherwise completed, or interrupted with the cause a tool knew.
+ * session; otherwise completed, or interrupted with the cause a tool knew and the failure of a request to the model.
  */
-function outcome(question: AskedQuestion | undefined, yielded: boolean, completed: boolean, cause: InterruptionCause | undefined) {
+function outcome(question: AskedQuestion | undefined, yielded: boolean, completed: boolean, cause: InterruptionCause | undefined, failure?: HarnessFailure) {
   if (question) return { status: 'question' as const, question };
   if (yielded && completed) return { status: 'boot-swap' as const };
-  return { status: completed ? ('completed' as const) : ('interrupted' as const), ...(cause ? { cause } : {}) };
+  if (completed) return { status: 'completed' as const };
+  return {
+    status: 'interrupted' as const,
+    ...(cause ? { cause } : {}),
+    ...(failure === 'provider-unavailable' ? { providerUnavailable: true as const } : failure ? { harnessFailure: failure } : {}),
+  };
 }

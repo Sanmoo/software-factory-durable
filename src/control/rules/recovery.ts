@@ -356,6 +356,15 @@ export function blockedRequestImpediment(workId: string, reference: string, code
   };
 }
 
+/** #287: what the operator fixes when the Claude Code Harness refused the Builder's credential or does not know its model. */
+const harnessFixes: Record<string, string> = {
+  WORKER_CREDENTIAL_REFUSED:
+    'The Harness refused the Claude Code credential of the Builder (the `credentialFile` of `models.builder`): renew it with ' +
+    '`factory login --harness claude-code`, or check the account of the subscription or API key',
+  WORKER_MODEL_NOT_FOUND:
+    'The Harness does not know the model of the Builder: fix the `modelId` of `models.builder` in the configuration and restart the Factory',
+};
+
 /**
  * Acceptance finding A9: `RECOVERY_BLOCKED` by a failure the Execution itself RETURNED, that is not transient and that the Factory does not
  * retry by itself (`returnedFailureRecovery`): a configuration or credential failure, or the same failure twice in a row. Nothing is
@@ -376,13 +385,14 @@ export function blockedFailureImpediment(
         : why === 'publication'
           ? 'not a transient operational failure of a publication activation (its effects are decided by the discovery, never by a repetition)'
           : 'not a transient operational failure';
+  const fix = harnessFixes[phases.reduce((bare, prefix) => (bare.startsWith(prefix) ? bare.slice(prefix.length) : bare), code)];
   return {
     code: 'RECOVERY_BLOCKED',
     scope: 'work',
     since,
     nextStep:
       `The Execution ended with ${code}, which is ${cause}: ` +
-      'nothing is retried automatically. Inspect the Execution evidence (`factory show`, `factory logs`) and fix the cause; then, to continue in a substitute ' +
+      `nothing is retried automatically. ${fix ?? 'Inspect the Execution evidence (`factory show`, `factory logs`) and fix the cause'}; then, to continue in a substitute ` +
       `Execution, \`factory resume ${workId} --override-blocked-recovery ${reference} --request-id <id>\` (one operational recovery unit), or \`factory cancel ${workId}\`.`,
   };
 }
@@ -399,7 +409,7 @@ const deterministicFailures: readonly RegExp[] = [
   /^ENVIRONMENT_(DECLARATION|CONFIGURATION|BASE|PREPARATION|DISK|OWNERSHIP|REF)_|^ENVIRONMENT_NOT_(DECLARED|PINNED|EVALUATED|PREPARED|OWNED)$/,
   /^(INSTALLATION|RELEASE|ARTIFACT_SEED|GUEST_ASSETS?|WORKER_PROFILE)_/,
   /^SANDBOX_(CAPABILITY_MISSING|ADAPTER_UNAVAILABLE|RUNTIME_PATH_TOO_LONG)$/,
-  /^WORKER_(NODE24_REQUIRED|PRIVATE_PATH_REQUIRED|ROLE_UNSUPPORTED|QUALIFICATION_CLOSED|BUDGET_INVALID|ENVIRONMENT_INVALID|LAUNCH_INVALID|BOOTSTRAP_INVALID|MODEL_MISMATCH|BOOT_MISMATCH)$/,
+  /^WORKER_(NODE24_REQUIRED|PRIVATE_PATH_REQUIRED|ROLE_UNSUPPORTED|QUALIFICATION_CLOSED|BUDGET_INVALID|ENVIRONMENT_INVALID|LAUNCH_INVALID|BOOTSTRAP_INVALID|MODEL_MISMATCH|MODEL_NOT_FOUND|BOOT_MISMATCH)$/,
   /_DRIFT$/,
   /_CONFIGURATION_(INVALID|MISMATCH)$/,
   /_NOT_(COMPOSED|CONFIGURED|ENABLED)$/,
