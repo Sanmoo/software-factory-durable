@@ -470,4 +470,9 @@ test('an undecided read of a live basis is anything but a refused prompt or with
   assert.equal(verifiedHeadOnOrigin({ verified: null, branch: a.branch, discoveries: [] }, { branch: a.branch, heads: [a.head] }), false);
   assert.equal(verifiedHeadOnOrigin({ verified, branch: a.branch, discoveries: [] }, { branch: a.branch, heads: [a.head] }), true);
   assert.equal(verifiedHeadOnOrigin({ verified, branch: a.branch, discoveries: [] }, null), false);
+  assert.equal(
+    verifiedHeadOnOrigin({ verified: { head: '' } as PublicationView['verified'], branch: a.branch, discoveries: [] }, { branch: a.branch, heads: [''] }),
+    false,
+    'a verified basis without a head is never on origin',
+  );
 });

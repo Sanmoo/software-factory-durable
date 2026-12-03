@@ -846,6 +846,12 @@ test('preservation decides only on a complete activity, never requires the own h
     'the own head, a Factory head and the creation of the branch require nothing',
   );
   assert.deepEqual(check(human1(), { activity: empty }), { kind: 'incomplete', code: `PRESERVATION_UNKNOWN:${human}` });
+  for (const tip of ['0'.repeat(41), `a${'0'.repeat(40)}`])
+    assert.deepEqual(
+      check(known({ required: [{ tip, paths: null }] }), { activity: empty }),
+      { kind: 'incomplete', code: `PRESERVATION_UNKNOWN:${tip}` },
+      'only the exact all-zero commit is the creation of the branch',
+    );
   assert.deepEqual(check(human1(), { activity: empty, ancestry: { [human]: { state: 'unknown', code: 'GITHUB_QUERY_FAILED' } } }), {
     kind: 'incomplete',
     code: `PRESERVATION_UNKNOWN:${human}:GITHUB_QUERY_FAILED`,

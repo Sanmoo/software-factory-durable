@@ -22,7 +22,7 @@ import { notPublishableImpediment } from './dependencies.js';
 /** `certain`: a complete, eligible read confirmed no effective impediment (the only outcome that may withdraw or lift anything). */
 export type TriggerOutcome = { kind: 'triggers'; reasons: RepairReason[] } | { kind: 'none'; why: string[]; certain: boolean };
 
-const evidenceOf = (checks: ChecksEvaluation, context: string) =>
+const evidenceOf = (checks: ChecksEvaluation, context: string | undefined) =>
   checks.requirements
     .filter(item => item.context === context)
     .flatMap(item =>
@@ -55,7 +55,7 @@ export function repairTriggers(input: {
   const head = checks.pullRequest.headSha;
   if (checks.completeness.pullRequest !== 'complete' || !head) return { kind: 'none', certain: false, why: ['PULL_REQUEST_NOT_READ'] };
   // A head the Factory never linked is a human change (ticket 21), never repaired over.
-  if (!(publication!.linkedHeads ?? []).includes(head) || head !== pull.headSha) return { kind: 'none', certain: false, why: ['HEAD_NOT_LINKED_BY_FACTORY'] };
+  if (!publication!.linkedHeads?.includes(head) || head !== pull.headSha) return { kind: 'none', certain: false, why: ['HEAD_NOT_LINKED_BY_FACTORY'] };
   const why: string[] = [];
   if (checks.reasons.some(item => item.category === 'closed') || checks.outcome === 'not-applicable') why.push('PULL_REQUEST_CLOSED');
   if (checks.reasons.some(item => item.category === 'ownership')) why.push('OWNERSHIP_DISPUTED');
@@ -76,7 +76,7 @@ export function repairTriggers(input: {
     add('MERGE_CONFLICT', checks.pullRequest.baseRef, [`mergeable:false`, `base-tip:${checks.pullRequest.baseTip ?? 'unknown'}`]);
   for (const reason of checks.reasons) {
     if (reason.category !== 'repair') continue;
-    const evidence = evidenceOf(checks, reason.subject ?? '');
+    const evidence = evidenceOf(checks, reason.subject);
     if (evidence.length) add('REQUIRED_CHECK_FAILED', reason.subject ?? null, evidence);
     else unevidenced = true;
   }
