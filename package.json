@@ -31,6 +31,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@cucumber/cucumber": "13.3.0",
     "@earendil-works/pi-coding-agent": "1.5.2",
     "@stryker-mutator/core": "10.1.1",
     "@stryker-mutator/tap-runner": "10.1.1",
@@ -65,10 +66,5 @@
       "types": "./src/workers/image-mime.d.ts",
       "default": "./.scratch/factory-development-sdk-v3/image-mime.js"
     }
-  },
-  "overrides": {
-    "cross-spawn": "7.1.2",
-    "minimatch": "11.0.10",
-    "ws": "8.23.1"
   }
 }

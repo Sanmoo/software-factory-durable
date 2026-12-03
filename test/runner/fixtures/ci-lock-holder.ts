@@ -39,6 +39,9 @@ const outcome = await runTier(
     mutation: async () => {
       throw new Error('unused');
     },
+    e2e: async () => {
+      throw new Error('unused');
+    },
     loadLevels: async () => () => 'integration',
     listTests: async () => [],
     readTestSources: async () => new Map(),

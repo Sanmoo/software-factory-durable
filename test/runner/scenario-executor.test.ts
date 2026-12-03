@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { childEnvironment, runE2E } from '../../scripts/test-runner/steps.ts';
+
+// The E2E executor fails, instead of passing, whenever a run proves nothing or proves a failure: each case runs the pinned Cucumber over a
+// feature and step definitions of its own, as the E2E tests check runs features/.
+
+const cucumber = import.meta.resolve('@cucumber/cucumber');
+const feature = (scenario: string) => `# language: pt\nFuncionalidade: Executor\n${scenario}`;
+const scenario = (steps: string) => `\n  Cenário: Um cenário\n${steps}`;
+const definitions = `import { Given, Then } from '${cucumber}';
+Given('um estado', () => {});
+Then('o resultado é {int}', value => { if (value !== 2) throw new Error('o resultado é 2, não ' + value); });
+Then('um passo por escrever', () => 'pending');
+`;
+
+async function run(t: { after(fn: () => Promise<void>): void }, input: { feature: string; support?: string }) {
+  const directory = await mkdtemp(join(tmpdir(), 'sf-scenarios-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, 'executor.feature'), input.feature);
+  await writeFile(join(directory, 'steps.mjs'), definitions + (input.support ?? ''));
+  return runE2E(process.cwd(), childEnvironment(process.env), new AbortController().signal, {
+    features: [join(directory, 'executor.feature')],
+    imports: [join(directory, 'steps.mjs')],
+  });
+}
+
+test('a scenario whose steps all pass is green, and the report gives its time and the setup of the suite', async t => {
+  const result = await run(t, { feature: feature(scenario('    Dado um estado\n    Então o resultado é 2\n')) });
+  assert.deepEqual([result.ok, result.findings], [true, []]);
+  assert.match(result.section![0]!, /^e2e: 1 scenarios; suite setup and loading \d+\.\d\d s$/);
+  assert.match(result.section![1]!, /^ {2}scenario \d+\.\d\d s .*executor\.feature:4 Um cenário$/);
+});
+
+test('a wrong assertion fails at the line of its step', async t => {
+  const result = await run(t, { feature: feature(scenario('    Dado um estado\n    Então o resultado é 3\n')) });
+  assert.equal(result.ok, false);
+  assert.deepEqual(
+    result.findings!.map(item => [item.rule, item.location.replace(/^.*\//, '')]),
+    [['e2e:failed', 'executor.feature:6 o resultado é 3 — Error: o resultado é 2, não 3']],
+  );
+});
+
+test('a run that finds no scenario fails', async t => {
+  const result = await run(t, { feature: feature('') });
+  assert.equal(result.ok, false);
+  assert.deepEqual(
+    result.findings!.map(item => item.rule),
+    ['e2e:no-scenarios'],
+  );
+});
+
+test('an undefined step fails at its line', async t => {
+  const result = await run(t, { feature: feature(scenario('    Dado um estado\n    Então algo que nenhum passo define\n')) });
+  assert.equal(result.ok, false);
+  assert.deepEqual(
+    result.findings!.map(item => [item.rule, item.location.replace(/^.*\//, '')]),
+    [['e2e:undefined', 'executor.feature:6 algo que nenhum passo define']],
+  );
+});
+
+test('a pending step fails at its line', async t => {
+  const result = await run(t, { feature: feature(scenario('    Dado um estado\n    Então um passo por escrever\n')) });
+  assert.equal(result.ok, false);
+  assert.deepEqual(
+    result.findings!.map(item => [item.rule, item.location.replace(/^.*\//, '')]),
+    [['e2e:pending', 'executor.feature:6 um passo por escrever']],
+  );
+});
+
+test('a world whose composition does not come up fails the scenario at its line', async t => {
+  const support = `import { Before } from '${cucumber}';\nBefore(() => { throw new Error('not composed: CONFIGURATION_INVALID'); });\n`;
+  const result = await run(t, { feature: feature(scenario('    Dado um estado\n    Então o resultado é 2\n')), support });
+  assert.equal(result.ok, false);
+  assert.deepEqual(
+    result.findings!.map(item => [item.rule, item.location.replace(/^.*\//, '')]),
+    [['e2e:failed', 'executor.feature:4 hook — Error: not composed: CONFIGURATION_INVALID']],
+  );
+});
+
+test('step definitions that do not load fail the run', async t => {
+  const result = await run(t, { feature: feature(scenario('    Dado um estado\n')), support: 'throw new Error("the steps do not load");\n' });
+  assert.equal(result.ok, false);
+  assert.deepEqual(
+    result.findings!.map(item => item.rule),
+    ['e2e:not-run'],
+  );
+  assert.match(result.findings![0]!.location, /the steps do not load/);
+});

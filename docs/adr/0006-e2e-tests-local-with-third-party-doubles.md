@@ -1,6 +1,6 @@
 # 0006. Os testes E2E são locais: composição de produção em processo, com dublês só nos sistemas de terceiros
 
-Status: aceita (2026-12-02, grilling de #43).
+Status: aceita (2026-12-02, grilling de #43). Emendada em 2026-12-03 (grilling de #237): o CI do repositório age no "Quando", e "o desenvolvedor" substitui "uma pessoa no GitHub ou no Jira".
 
 **Contexto.** O quality gate E2E tests estava bloqueado. O plano de adoção o definia como cenários que dirigem a CLI `factory` da release construída, e para isso esperava assets de guest bootáveis, sessões reais de modelo e autorização por execução. Uma rodada assim é paga, não determinística e rara: não serve de especificação que o mantenedor lê e que roda a cada mudança. Os testes compostos que já existiam também eram caros demais para esse papel, e uma medição de 2026-12-02 mostrou por quê: cerca de dois terços do tempo de uma jornada eram processos do dublê do GitHub (156 a 218 processos `gh` por jornada), não trabalho da fábrica.
 
@@ -10,7 +10,7 @@ Status: aceita (2026-12-02, grilling de #43).
 - Os cenários de comportamento rodam em processo, sobre a composição de produção com o adapter `lambda`, e o operador age pela CLI real sobre o socket do controlador. São dublês só os sistemas de terceiros: a conta AWS, o guest, o GitHub, o Jira, os agentes (retornos fixos das LLMs) e o relógio.
 - `createGitHubAccess` ganha uma porta opcional que responde à chamada do `gh` dentro do processo, como o Jira já tem com `send`. A produção não a usa.
 - Só a feature de instalação e diagnóstico roda sobre a release construída, com uma construção por rodada.
-- Um cenário narra na ordem em que as coisas acontecem. Agem no "Quando" uma pessoa no GitHub ou no Jira, o operador, o tempo e os agentes. A fábrica aparece só no "Então", pelo que esses atores veem: saída da CLI, Painel, PR, comentários e labels.
+- Um cenário narra na ordem em que as coisas acontecem. Agem no "Quando" o desenvolvedor (no GitHub ou no Jira), o operador, o tempo, os agentes e o CI do repositório, cujo passo é um evento ("o check "build" começa a rodar"). A fábrica aparece só no "Então", pelo que esses atores veem: saída da CLI, Painel, PR, comentários e labels.
 - Toda chamada de agente é narrada. Se a fábrica chama um agente e o cenário não diz o que ele responde, o cenário falha; um passo de agente falha se a fábrica não chamou aquele agente ali.
 - Os cenários usam só termos do [GLOSSARY.md](../../GLOSSARY.md), na forma em português.
 - Os cenários em processo rodam na validação por mudança que toque `src/`, as features ou os steps. Os de release seguem a cadência da `release-family`.

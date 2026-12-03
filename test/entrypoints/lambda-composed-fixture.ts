@@ -14,7 +14,10 @@ import { manualClock } from '../control/doubles.js';
 import { accountClock, accountImageWait, lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 import { lambdaGuestFake } from '../sandbox/lambda-guest-fake.js';
 import { manualObservationTimer } from '../sandbox/lambda-observation-timer.js';
-import { githubWorld, issue, worldScope, type ChecksWorld } from './github-world-fixture.js';
+import { githubWorld, issue, worldScope, type ChecksWorld, type WorldIssue } from './github-world-fixture.js';
+
+/** What a scenario registers to run when it ends: a `node:test` context, or the world of an E2E scenario. */
+type Cleanup = { after(fn: () => Promise<void> | void): void };
 
 // The composed Lambda scenarios share ONE setup: an owner run of the PRODUCTION composition with the Lambda adapter selected, over the
 // in-memory AWS account (`lambda-service-fake.ts`), the in-process guest behind the channel seam (`lambda-guest-fake.ts`) and the gh world
@@ -39,11 +42,11 @@ export const effective = {
 };
 
 /** The world of one Ticket (#3) on a protected `main` at `tip`, the in-memory account, its guests and the manual watch of the boots. */
-export async function lambdaWorld(t: TestContext, input: { body: string; checks?: Partial<ChecksWorld> }) {
+export async function lambdaWorld(t: Cleanup, input: { body: string; labels?: WorldIssue['labels']; checks?: Partial<ChecksWorld> }) {
   const world = await githubWorld(
     t,
     {
-      issues: [issue(3, { title: 'Factory smoke', body: input.body })],
+      issues: [issue(3, { title: 'Factory smoke', body: input.body, ...(input.labels ? { labels: input.labels } : {}) })],
       pulls: [],
       refs: {},
       rulesets: { 1: { enforcement: 'active', current_user_can_bypass: 'never' } },
@@ -94,7 +97,7 @@ export async function lambdaWorld(t: TestContext, input: { body: string; checks?
  * runs on (never slept).
  */
 export async function runComposedControl(
-  t: TestContext,
+  t: Cleanup,
   lambda: Awaited<ReturnType<typeof lambdaWorld>>,
   input: { launcher: LambdaWorkerLauncher; service?: LambdaServiceFactory; describe: (value: WorkView | undefined) => unknown },
 ) {

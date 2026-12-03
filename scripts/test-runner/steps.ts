@@ -8,6 +8,7 @@ import { changedSet, gitIn } from './changes.ts';
 import { avoidedTerms, findAvoided } from './avoided-terms.ts';
 import { directivesOf, matchSuppressions, parseTolerance as parseLintTolerance } from './lint-suppressions.ts';
 import { checkInstalledDependencies } from './deps.ts';
+import { e2eResult } from './e2e.ts';
 import { parseManifest, parseTapCounts, type FileResult, type StepResult, type Tier } from './lib.ts';
 import { acquireMachineLock, machineLockPath } from './lock.ts';
 import type { FileRun, Steps } from './runner.ts';
@@ -497,6 +498,7 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
       const path = await mkdtemp(join(tmpdir(), 'sf-test-run-'));
       return { path, cleanup: () => rm(path, { recursive: true, force: true }) };
     },
+    e2e: (run, signal) => runE2E(root, fileEnvironment(childEnv, run), signal, { features: ['features/'], imports: ['dist/test/e2e/steps.js'] }),
     runFile: async (file, run, signal) => {
       const args = [
         '--experimental-test-module-mocks',
@@ -511,6 +513,35 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
       return result;
     },
   };
+}
+
+/**
+ * One Cucumber run (the pinned @cucumber/cucumber) over `features`, with the compiled step definitions `imports`, as a child of the tree
+ * `root`. Its message stream goes to a private file and is read by e2eResult; the run's deadline bounds a step that hangs.
+ */
+export async function runE2E(
+  root: string,
+  env: NodeJS.ProcessEnv,
+  signal: AbortSignal,
+  input: { features: readonly string[]; imports: readonly string[] },
+): Promise<StepResult> {
+  const directory = await mkdtemp(join(tmpdir(), 'sf-e2e-'));
+  try {
+    const messages = join(directory, 'messages.ndjson');
+    const args = [
+      'node_modules/@cucumber/cucumber/bin/cucumber.js',
+      ...input.imports.flatMap(file => ['--import', file]),
+      '--format',
+      `message:${messages}`,
+      '--format',
+      'progress',
+      ...input.features,
+    ];
+    const exit = await execute(process.execPath, args, root, env, signal);
+    return e2eResult({ code: exit.code, output: exit.output, ms: exit.ms, messages: await readFile(messages, 'utf8').catch(() => '') });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 
 /** The pinned gitleaks: mise.toml's version, as `mise where` installs it (never installed by a run), or FACTORY_GITLEAKS. */

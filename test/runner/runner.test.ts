@@ -61,6 +61,10 @@ function fakeSteps(overrides: Partial<Steps> = {}) {
       events.push('mutation');
       return { name: 'stryker', ms: 1, ok: true, check: 'mutation', findings: [] };
     },
+    e2e: async () => {
+      events.push('e2e');
+      return { name: 'cucumber', ms: 1, ok: true, check: 'e2e-tests', findings: [] };
+    },
     listTests: async () => ['test/a.test.ts', 'test/slow.test.ts', 'test/serial.test.ts'],
     readTestSources: async () => new Map(),
     loadTimings: async () => ({}),
@@ -583,6 +587,55 @@ test('validation by change never runs Mutation: it reports the last integral res
   const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
   assert.ok(!events.includes('mutation'));
   assert.match(outcome.report, /FAILURE: periodic check mutation \(quality gate Mutation\) failed in the last integral validation/);
+});
+
+const e2eCheck = {
+  id: 'e2e-tests',
+  gate: 'E2E tests',
+  tier: 'full',
+  appliesTo: ['src/**', 'features/**', 'test/e2e/**'],
+  scope: 'whole',
+  cadence: 'change',
+  costSeconds: 15,
+};
+
+test('validation by change runs the E2E scenarios after the tests when it touches a feature; a failing step is reported under E2E tests at its line', async () => {
+  const runs: FileRun[] = [];
+  const { steps, events } = fakeSteps({
+    loadPolicy: async () => fixturePolicy({ checks: [...fixturePolicy().checks, e2eCheck] }),
+    changedSet: async base => ({ files: ['features/entrega.feature', 'src/b.ts'], deleted: [], base }),
+    staticAnalysis: async () => [
+      { name: 'depcruise', ms: 1, ok: true, check: 'boundaries', graph: graphOf({ 'src/b.ts': [], 'test/a.test.ts': ['src/b.ts'] }) },
+    ],
+    e2e: async run => {
+      runs.push(run);
+      events.push('e2e');
+      return {
+        name: 'cucumber (1 scenarios)',
+        ms: 1,
+        ok: false,
+        check: 'e2e-tests',
+        findings: [{ rule: 'e2e:failed', location: 'features/entrega.feature:29 a CLI mostra o Trabalho como Entregue' }],
+        section: ['  scenario 0.50 s features/entrega.feature:26 O merge do desenvolvedor entrega o Trabalho'],
+      };
+    },
+  });
+  const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
+  assert.equal(outcome.exitCode, 1);
+  assert.ok(events.indexOf('e2e') > events.indexOf('run test/a.test.ts'), 'after the tests');
+  assert.ok(runs[0]!.deadline !== undefined, "bounded by the run's deadline");
+  assert.match(outcome.report, /FAILURE: quality gate E2E tests \(e2e-tests\): e2e:failed at features\/entrega\.feature:29/);
+  assert.match(outcome.report, /scenario 0\.50 s features\/entrega\.feature:26/);
+});
+
+test('validation by change that touches neither src/, the features nor the steps does not run the E2E scenarios', async () => {
+  const { steps, events } = fakeSteps({
+    loadPolicy: async () => fixturePolicy({ checks: [...fixturePolicy().checks, e2eCheck] }),
+    changedSet: async base => ({ files: ['test/a.test.ts'], deleted: [], base }),
+    staticAnalysis: async () => [{ name: 'depcruise', ms: 1, ok: true, check: 'boundaries', graph: graphOf({ 'test/a.test.ts': [] }) }],
+  });
+  assert.equal((await runTier({ tier: 'ci', filters: [] }, steps)).exitCode, 0);
+  assert.ok(!events.includes('e2e'));
 });
 
 const sentinelCheck = {
