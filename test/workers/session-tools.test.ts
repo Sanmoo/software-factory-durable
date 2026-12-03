@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { builderToolNames, editOffered } from '../../src/workers/session-ref.js';
+import { builderToolNames, compareSessionProfile, editOffered } from '../../src/workers/session-ref.js';
 
 test('the native Edit is offered only to a Builder with an edit source bound, a zero bound included', () => {
   assert.equal(editOffered('builder', 8192), true);
@@ -24,4 +24,12 @@ test('a Builder session has write, bash and ask_user; read with copies or a pack
     'read',
     'write',
   ]);
+});
+
+test('a session continues only under the same Harness; a profile recorded before the Harness existed is the Pi', () => {
+  const pi = { sdkProfile: 'sdk', providerId: 'openai', modelId: 'gpt-6-luna', skillPack: 'factory-skills-v4', tools: ['bash'] };
+  assert.deepEqual(compareSessionProfile({ ...pi, harness: 'pi' }, { ...pi, harness: 'pi' }), []);
+  assert.deepEqual(compareSessionProfile({ ...pi, harness: 'pi' }, { ...pi, harness: 'claude-code' }), ['harness'], 'another Harness: substitute session');
+  assert.deepEqual(compareSessionProfile(pi, { ...pi, harness: 'pi' }), [], 'an old record without the field is read as the Pi');
+  assert.deepEqual(compareSessionProfile(pi, { ...pi, harness: 'claude-code' }), ['harness']);
 });

@@ -141,6 +141,8 @@ function chainExecution(execution: ExecutionView): ChainExecutionView {
     environment: execution.dispatch.environment,
     boot: execution.dispatch.boot,
     startedAt: execution.start?.confirmedAt ?? null,
+    // A receipt recorded before the Harness existed is the Pi's.
+    harness: execution.start ? (execution.start.harness ?? 'pi') : null,
     endedAt: execution.end?.at ?? null,
     charge: execution.charge ? `${execution.charge.kind}:${execution.charge.state}` : null,
     duration: execution.timing?.duration?.kind ?? (execution.start ? 'unknown' : 'not-started'),

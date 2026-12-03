@@ -1,6 +1,7 @@
 import type { TriageImpediment, TriageRequestState } from './rules/triage.js';
 import type {
   AccessDiagnostic,
+  Harness,
   BootUsage,
   BootUsageReport,
   PreservationObservation,
@@ -353,7 +354,7 @@ export type RuntimeInventory = {
 };
 /** Ticket 26 Q6 `observe` facet: the complete synchronized start receipt of one invocation in the protected Records, if any. */
 export type StartObservation =
-  | { kind: 'receipt'; receipt: { workId: string; id: string; executionId: string; invocationId: string }; recordedAt: string }
+  | { kind: 'receipt'; receipt: { workId: string; id: string; executionId: string; invocationId: string; harness: Harness }; recordedAt: string }
   | { kind: 'absent'; completeness: 'complete' }
   | { kind: 'uncertain'; code: string };
 /** Durable boot/live reconciliation of one interrupted Execution (spec §5.2-5.4): what was observed and decided, by which controller run. */
@@ -465,7 +466,7 @@ export type ExecutionPorts = {
       events?: ActivationEvents,
     ): Promise<{
       worker: string;
-      started: Promise<{ receipt: { workId: string; id: string }; invocation: { executionId: string; invocationId: string } }>;
+      started: Promise<{ receipt: { workId: string; id: string }; invocation: { executionId: string; invocationId: string }; harness?: Harness }>;
       completed: Promise<WorkerCompletion>;
       /** Builder with a handoff policy: next suspended handoff, or null once the worker completed. */
       handoffs?: { next(): Promise<HandoffEvent | null> };
@@ -692,7 +693,8 @@ export type ExecutionView = {
     /** Result of the withdraw-credential directive to a live worker: 'withdrawn' or a failure code; null when not sent. */
     workerNotice: string | null;
   };
-  start: { receiptId: string; confirmedAt: string } | null;
+  /** `harness`: the start receipt's (absent on a receipt recorded before the Harness existed: the Pi). */
+  start: { receiptId: string; confirmedAt: string; harness?: Harness } | null;
   /** `question`: the activation ended after a durable Question (its id; `code` when the request content was lost and no Question exists). */
   end: {
     at: string;
@@ -2590,6 +2592,8 @@ export type ChainExecutionView = {
   environment: string | null;
   boot: string | null;
   startedAt: string | null;
+  /** The Harness the Execution's start receipt names; null before it started. */
+  harness: Harness | null;
   endedAt: string | null;
   charge: string | null;
   duration: DurationView['state'];

@@ -1,6 +1,6 @@
 import { parseDocument } from 'yaml';
 import { z } from 'zod';
-import { builderBudgetMaximumFactor, builderBudgetV1, defaultWorkerThinkingLevel, workerThinkingLevels } from '../contracts/index.js';
+import { builderBudgetMaximumFactor, builderBudgetV1, defaultWorkerThinkingLevel, harnesses, workerThinkingLevels } from '../contracts/index.js';
 
 // The config.yaml schema, apart from reading the file and validating the Sandbox block, so it is decided without I/O.
 
@@ -67,6 +67,8 @@ const model = z.strictObject({
   model: text,
   credentialFile: credentialFile.optional(),
   thinkingLevel: z.enum(workerThinkingLevels).optional(),
+  // The role's Harness; absent, the Pi. `claude-code` is a known value this release still refuses (HARNESS_NOT_SUPPORTED).
+  harness: z.enum(harnesses).optional(),
 });
 const identifier = text.regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
 const unique = (values: string[]) => new Set(values).size === values.length;
@@ -303,6 +305,9 @@ const schema = z
   .superRefine(sourceIssues)
   .superRefine(oneTrackerIssues)
   .superRefine((value, context) => {
+    for (const [role, model] of Object.entries(value.models))
+      if (model.harness === 'claude-code')
+        context.addIssue({ code: 'custom', path: ['models', role, 'harness'], message: 'The Harness is not supported yet', params: { code: 'HARNESS_NOT_SUPPORTED' } });
     value.ticketSources.forEach((source, index) => {
       if (!source.triage) return;
       // The fifth role of the source, ready-for-agent: the Card's admission label, or the one of the issue's repository.
@@ -339,7 +344,12 @@ export const fieldOf = (input: unknown, key: string): unknown =>
 function configurationErrors(input: unknown, error: z.ZodError) {
   if (fieldOf(input, 'schemaVersion') !== configurationSchemaVersion) return [{ code: 'CONFIGURATION_SCHEMA_VERSION_NOT_3', path: 'schemaVersion' }];
   return error.issues.map(issue => ({
-    code: issue.code === 'too_big' && issue.path.includes('builderBudget') ? 'BUILDER_BUDGET_ABOVE_MAXIMUM' : 'CONFIGURATION_INVALID',
+    code:
+      issue.code === 'custom' && issue.params?.['code'] === 'HARNESS_NOT_SUPPORTED'
+        ? 'HARNESS_NOT_SUPPORTED'
+        : issue.code === 'too_big' && issue.path.includes('builderBudget')
+          ? 'BUILDER_BUDGET_ABOVE_MAXIMUM'
+          : 'CONFIGURATION_INVALID',
     path: issue.path.join('.'),
   }));
 }

@@ -1,9 +1,19 @@
+import type { Harness } from '../contracts/index.js';
+
 /**
  * Ticket 11 (spec §5.5/§6.1): the Host-observed identity of a Builder session preserved by its boot owner after the worker ended (Pi
  * SessionManager JSONL v3). `ref` is relative to the installation root (a host runtime path, never guest-writable); no content. `profile`
- * is what a continuation must match: SDK profile, provider/model, skill pack and the exact tool set of that session.
+ * is what a continuation must match: Harness, SDK profile, provider/model, skill pack and the exact tool set of that session. `harness` is
+ * absent in a profile recorded before the Harness existed: that session is the Pi's (no storage migration).
  */
-export type SessionProfile = { sdkProfile: string; providerId: string; modelId: string; skillPack: string | null; tools: string[] };
+export type SessionProfile = {
+  sdkProfile: string;
+  providerId: string;
+  modelId: string;
+  skillPack: string | null;
+  tools: string[];
+  harness?: Harness;
+};
 export type WorkerSessionRef = { ref: string; sessionId: string; sha256: string; bytes: number; format: 'pi-session-jsonl-v3'; profile: SessionProfile };
 /** Q6 `observe` of a preserved session for a planned continuation: available and compatible, or why it cannot be continued. */
 export type SessionObservation =
@@ -35,6 +45,7 @@ export function editOffered(role: string, editSourceMaxBytes: number | undefined
 /** Fields of a recorded session profile that differ from the planned one (empty = compatible). */
 export function compareSessionProfile(recorded: SessionProfile, planned: SessionProfile): string[] {
   const differences: string[] = [];
+  if ((recorded.harness ?? 'pi') !== (planned.harness ?? 'pi')) differences.push('harness');
   for (const key of ['sdkProfile', 'providerId', 'modelId', 'skillPack'] as const) if (recorded[key] !== planned[key]) differences.push(key);
   if (JSON.stringify([...recorded.tools].sort()) !== JSON.stringify([...planned.tools].sort())) differences.push('tools');
   return differences;

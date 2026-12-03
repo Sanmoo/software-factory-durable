@@ -206,6 +206,18 @@ test(
       next: { ...planned, editSourceMaxBytes: 8192 },
     });
     assert.deepEqual(other.session, { state: 'incompatible', code: 'SESSION_PROFILE_CHANGED', differences: ['tools'] });
+    // The preserved session says its Harness; a reference recorded before the Harness existed, without the field, is read as the Pi's.
+    assert.equal(ref.profile.harness, 'pi');
+    const { harness: _harness, ...oldProfile } = ref.profile;
+    const old = { ...ref, profile: oldProfile };
+    const observeSession = (session: typeof ref) =>
+      workers.observe({ workId: 'continue-work', executionId: 'exec-1', invocationId: 'builder-1', session, next: planned }).then(result => result.session);
+    assert.deepEqual(await observeSession(old), { state: 'compatible', session: old });
+    assert.deepEqual(await observeSession({ ...ref, profile: { ...ref.profile, harness: 'claude-code' } }), {
+      state: 'incompatible',
+      code: 'SESSION_PROFILE_CHANGED',
+      differences: ['harness'],
+    });
     // finding 2: the PACK decides whether it defines the continue protocol (v1-v3 do not); an explicit pack is required.
     assert.equal(await skillPackContinues('factory-skills-v4'), true);
     for (const older of ['factory-skills-v1', 'factory-skills-v2', 'factory-skills-v3'] as const) assert.equal(await skillPackContinues(older), false, older);

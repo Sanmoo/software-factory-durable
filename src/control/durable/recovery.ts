@@ -332,7 +332,7 @@ export async function settleInterruption(
     }
     if (start.source === 'receipt-discovered') {
       // "Recibo completo sincronizado confirma início e consumo único mesmo sem notificação".
-      execution.start = { receiptId: start.receiptId, confirmedAt: now };
+      execution.start = { receiptId: start.receiptId, confirmedAt: now, ...(observed?.kind === 'receipt' ? { harness: observed.receipt.harness } : {}) };
       work.history.push({
         at: now,
         event: 'execution-started',

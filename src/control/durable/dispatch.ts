@@ -3247,7 +3247,7 @@ export function createDispatcher(deps: {
         const startMark = clock.monotonic();
         let consumed: Awaited<ReturnType<typeof confirmStart>> | undefined;
         try {
-          consumed = await confirmStart(session, work.work_id, executionId, { ...start.receipt, ...start.invocation }, deps.controllerRunId ?? null);
+          consumed = await confirmStart(session, work.work_id, executionId, { ...start.receipt, ...start.invocation, harness: start.harness }, deps.controllerRunId ?? null);
         } finally {
           startCommitted(consumed === 'confirmed');
         }

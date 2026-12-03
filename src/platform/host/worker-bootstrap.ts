@@ -7,7 +7,12 @@ const identifier = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/);
 const text = z.string().min(1).max(4096);
 const cost = z.number().finite().nonnegative();
 const deliveredFindingId = z.string().regex(/^[A-Za-z0-9_.-]{1,32}$/);
-const publicProfile = { id: z.literal('factory-development-pi-1.5.2-read-async-bash-lexical-v3'), systemPrompt: text };
+// The profile is discriminated by its Harness (absent: the Pi, the only one this release runs); the worker runs that Harness's session.
+const publicProfile = {
+  harness: z.literal('pi').exactOptional(),
+  id: z.literal('factory-development-pi-1.5.2-read-async-bash-lexical-v3'),
+  systemPrompt: text,
+};
 const oauthProfile = z.strictObject({
   ...publicProfile,
   auth: z.literal('factory-oauth'),

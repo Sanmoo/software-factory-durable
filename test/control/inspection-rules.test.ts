@@ -629,6 +629,7 @@ test('a chained Execution carries its outcome, charge, duration, recoveries, blo
       environment: 'env-1',
       boot: 'boot-1',
       startedAt: at,
+      harness: 'pi',
       endedAt: null,
       charge: 'corrections:charged',
       duration: 'measured',
@@ -689,6 +690,7 @@ test('a chained Execution carries its outcome, charge, duration, recoveries, blo
     environment: null,
     boot: null,
     startedAt: null,
+    harness: null,
     endedAt: at,
     charge: null,
     duration: 'not-started',
@@ -1614,4 +1616,23 @@ test('a failed Builder is searched in its boot only when it started and returned
   assert.equal(unreturnedFailure({ ...failed, end: { ...failed.end!, sessionAbsent: true } }), false);
   assert.equal(unreturnedFailure({ ...failed, dispatch: { ...failed.dispatch, boot: null } }), false);
   assert.equal(unreturnedFailure({ ...failed, end: null }), false);
+});
+
+test('show says the Harness of each started Execution: the one on its start receipt, the Pi for a receipt recorded before the Harness existed', () => {
+  const recorded = basisExecution('e-1', { start: { receiptId: 'r', confirmedAt: at, harness: 'pi' } });
+  const old = basisExecution('e-2');
+  const unstarted = basisExecution('e-3', { start: null, state: 'reserved' });
+  const chain = chainOf(work({ previousExecutions: [recorded, old], execution: unstarted }), [], {
+    ageSeconds: () => null,
+    timeoutSeconds: null,
+    lastPolledAt: null,
+  });
+  assert.deepEqual(
+    chain.executions.map(item => [item.executionId, item.harness]),
+    [
+      ['e-1', 'pi'],
+      ['e-2', 'pi'],
+      ['e-3', null],
+    ],
+  );
 });
