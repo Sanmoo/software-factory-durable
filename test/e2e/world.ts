@@ -42,6 +42,8 @@ const jiraSource = {
 /** The number of the scenario's first Ticket, the one a scenario with a single Ticket calls "o Ticket". */
 const firstTicket = 3;
 const readyForAgent = { id: 55, name: 'ready-for-agent' };
+/** The id of a Ticket's timeline event: each Ticket number has its own block of ids, numbered in the order of its events. */
+const timelineEventId = (ticketNumber: number, index: number) => 71000 + 100 * ticketNumber + index;
 const pullRequestRule = { type: 'pull_request', ruleset_id: 1, ruleset_source_type: 'Repository', ruleset_source: 'acme/project' };
 const requiredChecksRule = (context: string) => ({
   type: 'required_status_checks',
@@ -100,18 +102,20 @@ export class FactoryWorld {
     this.slots = 1;
   }
 
-  /** The number of the Ticket `name`; without a name, the scenario's only Ticket. */
+  /** The number of the Ticket `name`; without a name, the scenario's only Ticket, refused when the scenario names its Tickets. */
   ticketNumber(name?: string): number {
-    if (name === undefined) return firstTicket;
+    if (name === undefined) {
+      if (this.tickets.size > 0) throw new Error('o cenário nomeia os seus Tickets: um passo sem nome não diz qual');
+      return firstTicket;
+    }
     const number = this.tickets.get(name);
     if (number === undefined) throw new Error(`o cenário não tem o Ticket "${name}"`);
     return number;
   }
 
-  /** A Ticket `name` on GitHub, not ready for agent, blocked by the Ticket `dependency` when given. */
-  async ticket(name?: string, dependency?: string) {
+  /** A named Ticket on GitHub, not ready for agent, blocked by the Ticket `dependency` when given; it starts the factory if needed. */
+  async namedTicket(name: string, dependency?: string) {
     const { world } = await this.factory();
-    if (name === undefined) return;
     const number = firstTicket + this.tickets.size;
     this.tickets.set(name, number);
     const blockedBy = dependency === undefined ? [] : [{ number: this.ticketNumber(dependency) }];
@@ -409,13 +413,14 @@ export class FactoryWorld {
     await world.update(state => {
       const ticket = state.issues.find(item => item.number === number)!;
       act(ticket);
-      const id = 71000 + 100 * number + (ticket.timeline?.length ?? 0);
+      const id = timelineEventId(number, ticket.timeline?.length ?? 0);
       ticket.timeline = [...(ticket.timeline ?? []), { id, ...event, actor: developer, created_at: new Date().toISOString() }];
     });
   }
 
   async developerMarksReady(name?: string) {
     if (this.tracker === 'jira') {
+      if (name !== undefined) throw new Error(`o mundo do Jira tem um só card, sem nome: "${name}"`);
       const { jira, jiraCard } = await this.factory();
       return jira.edit(jiraCard, { labels: [{ add: jiraSource.label }] }, { accountId: jiraDeveloper });
     }
@@ -425,7 +430,7 @@ export class FactoryWorld {
   }
 
   /** Closes the Ticket, as completed or as not planned. */
-  developerCloses(name: string | undefined, reason: 'completed' | 'not_planned') {
+  developerCloses(reason: 'completed' | 'not_planned', name?: string) {
     return this.onTicket(name, { event: 'closed', state_reason: reason }, ticket => {
       ticket.state = 'closed';
       ticket.state_reason = reason;
