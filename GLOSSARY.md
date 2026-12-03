@@ -112,6 +112,10 @@ Dono da leitura de tickets e de suas dependências nativas no GitHub e no Jira.
 **Ticket**:
 Pedido e referência de especificação em um único repositório, composto pelo corpo e por seus comentários.
 
+**Dependency** (Dependência):
+Ticket que bloqueia outro pela relação nativa do tracker; satisfeita quando entregue ou concluída. Não é um Impediment.
+_Avoid_: bloqueio, bloqueador
+
 **Ready for agent** (Pronto para agente):
 Ticket que um desenvolvedor autorizou para a fábrica com a label de admissão da sua Ticket source.
 
