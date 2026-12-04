@@ -78,6 +78,7 @@ import { counterView, defaultLimits, durationView, maxGrantAmount } from '../rul
 import { grantBudget, openCorrection, requestOperationalRecovery } from './budget.js';
 import { reconcileBoot } from './recovery.js';
 import { dispatchGate, harnessQuotaHold } from '../rules/recovery.js';
+import { reviewerRoles } from '../rules/review.js';
 import { impediment, ownedImpediment } from '../rules/impediment-owner.js';
 import { capabilityImpediment, missingCapabilities, sandboxCapabilityImpediment } from '../rules/capabilities.js';
 import { blockedReferencePattern, blockedStartCodePattern, startRetryRemedies } from '../../contracts/index.js';
@@ -235,6 +236,11 @@ const triggers = new WeakMap<
 >();
 /** Opens a correction of a Work (charged once at its confirmed start); `refused` while an Execution is active or the Work is not current. */
 type QuotaHold = ReturnType<typeof harnessQuotaHold>;
+/** The Harness credentials an Execution uses: its Builder's and, with reviews, each Reviewer's (null: the unnamed one). */
+const executionCredentials = (execution: ExecutionPorts | undefined) => [
+  execution?.builderCredential ?? null,
+  ...(execution?.reviews ? reviewerRoles.map(role => execution.reviewerCredentials?.[role] ?? null) : []),
+];
 /** The Harness quota wait a held Work shows: until when, and whose credential. */
 const quotaWaitView = (reasons: string[], quota: QuotaHold) =>
   quota && reasons.includes('HARNESS_QUOTA_WAIT') ? { quotaWait: { until: quota.notBefore, credential: quota.credential ?? null } } : {};
@@ -396,9 +402,9 @@ export async function openControl(options: {
     return missing.length ? { ...capabilityImpediment(missing, { repository: work.repository.repository }), since: work.environment.pinnedAt } : null;
   };
   // Boot facts of THIS run (ticket 26): a repository whose host Git cache was being prepared stays blocked (a fetch/clone may still run).
-  // The Harness quota wait of the Builder's credential, which holds every Work's start until its reset.
-  const quotaHold = (works: readonly WorkRecord[]) =>
-    harnessQuotaHold(works, options.execution?.builderCredential ?? null, new Date(calendar.now()).toISOString());
+  // The Harness quota wait of a credential the Execution uses (its Builder's or a Reviewer's), which holds every Work's start until its reset.
+  const credentials = executionCredentials(options.execution);
+  const quotaHold = (works: readonly WorkRecord[]) => harnessQuotaHold(works, credentials, new Date(calendar.now()).toISOString());
   const runBlockers = (work: WorkRecord, quota: QuotaHold): string[] => [
     ...(recovery?.cachePreparing.includes(work.repository.repositoryId) ? ['CACHE_RECONCILIATION_REQUIRED'] : []),
     ...(backoffRunning(work, calendar.now()) ? ['RECOVERY_BACKOFF'] : []),

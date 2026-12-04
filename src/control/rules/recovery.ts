@@ -127,12 +127,12 @@ export function harnessQuotaWait(resetsAtMs: number | null, atMs: number): { not
   return { notBeforeMs, waitSeconds: Math.ceil((notBeforeMs - atMs) / 1000) };
 }
 /**
- * The quota wait that holds every Builder of `credential` at `now` (ISO, as the waits' `notBefore`): the latest one still running, whatever
+ * The quota wait that holds every role using one of `credentials` at `now` (ISO, as the waits' `notBefore`): the latest one still running, whatever
  * became of the Work that met it (a quota wait is the credential's, not only its Work's). Null: none.
  */
-export function harnessQuotaHold(works: readonly Pick<WorkView, 'bootDeferral'>[], credential: string | null, now: string) {
+export function harnessQuotaHold(works: readonly Pick<WorkView, 'bootDeferral'>[], credentials: readonly (string | null)[], now: string) {
   const running = works.flatMap(work =>
-    work.bootDeferral?.code === harnessQuotaCode && (work.bootDeferral.credential ?? null) === credential && work.bootDeferral.notBefore > now
+    work.bootDeferral?.code === harnessQuotaCode && credentials.includes(work.bootDeferral.credential ?? null) && work.bootDeferral.notBefore > now
       ? [work.bootDeferral]
       : [],
   );

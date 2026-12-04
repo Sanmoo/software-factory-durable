@@ -44,7 +44,7 @@ const capture = (round: number, content: string, closing = false): HandoffEvent 
   ...(closing ? { closing: true as const } : {}),
 });
 /** Reviewer behaviour of ONE attempt: a verdict, a transient failure, a completion whose opinion is only in Records, or a config refusal. */
-type Behaviour = 'clean' | 'fail' | 'budget' | 'invalid' | 'credential' | 'lost' | 'lost-unreadable' | 'config' | 'unread' | 'limited' | string[];
+type Behaviour = 'clean' | 'fail' | 'budget' | 'invalid' | 'credential' | 'quota' | 'lost' | 'lost-unreadable' | 'config' | 'unread' | 'limited' | string[];
 type Role = 'standards' | 'spec';
 
 function opinionOf(invocation: Invocation, findings: string[], conclusion?: ReviewOpinion['conclusion'], code: string | null = null): ReviewOpinion {
@@ -85,6 +85,9 @@ function doubles(script: {
   /** The Host identity of round N at its k-th observation (default: the capture's content). */ identity?: (round: number, call: number) => string | null;
   /** A retry wait (ms) that never ends before an interruption, or that fails. Other durations (the Execution timer) sleep briefly for real. */
   clock?: { hang?: number; reject?: number };
+  /** The reset a reviewer's Harness gives with a `quota` behaviour. */
+  quotaResetsAt?: string;
+  credentials?: Pick<ExecutionPorts, 'builderCredential' | 'reviewerCredentials'>;
 }) {
   const directives: BuilderDirective[] = [];
   const invocations: Invocation[] = [];
@@ -122,6 +125,7 @@ function doubles(script: {
     capacity: 1,
     builder: { skillPack: 'factory-skills-v3', modelBudget: 'builder-v1', copyOutput: true },
     reviews: { reviewer: { modelBudget: 'reviewer-v1', imageSourceMaxBytes: 5242880 }, rounds: { max: 4 }, partialRecovery: true },
+    ...script.credentials,
     // Retry waits are recorded, not slept: the persisted 5/15/45 s schedule is asserted on the requested durations.
     // Fake monotonic clock, no real timer: the Execution timer (any non-retry duration) waits until a provoked hanging retry wait begins,
     // then the clock jumps past it, so the timeout fires exactly DURING that wait.
@@ -272,6 +276,12 @@ function doubles(script: {
               status: 'success' as const,
               receipt: receipt(invocation).receipt,
               opinion: opinionOf(invocation, [], 'cancelled', 'REVIEWER_BUDGET_EXHAUSTED'),
+            };
+          if (behaviour === 'quota')
+            return {
+              status: 'success' as const,
+              receipt: receipt(invocation).receipt,
+              opinion: { ...opinionOf(invocation, [], 'failure', 'WORKER_HARNESS_QUOTA_LIMIT'), quotaResetsAt: script.quotaResetsAt! },
             };
           if (behaviour === 'invalid' || behaviour === 'credential')
             return {
@@ -802,6 +812,49 @@ test('a credential the Harness refused to a reviewer blocks the Work at once, na
   );
   assert.deepEqual(after.execution!.interruption?.code, 'REVIEWER_CREDENTIAL_REFUSED');
   assert.equal(after.execution!.review!.rounds[0]!.reviewers.spec.opinion?.conclusion, 'clean');
+});
+
+test('the Harness quota of a reviewer makes the Work wait for its reset, charges nothing, then reviews only the missing role by itself', async t => {
+  const resetsAt = new Date(Date.now() + 2 * 3600_000).toISOString();
+  const h = await harness(t, {
+    captures: [capture(1, '1', true)],
+    capturesOf: activation => [capture(activation, '1', true)],
+    behaviour: (role, round) => (role === 'spec' && round === 1 ? 'quota' : 'clean'),
+    quotaResetsAt: resetsAt,
+    credentials: { builderCredential: 'credentials/builder.json', reviewerCredentials: { spec: 'credentials/spec.json' } },
+  });
+  const work = await h.settle('quota wait settled', value => value.execution?.state === 'ended' && value.execution.slot.held === false);
+  assert.deepEqual(activations(h.execution.kinds), ['activate-builder', 'activate-standards-r1a1', 'activate-spec-r1a1'], 'never retried');
+  assert.deepEqual(
+    [work.execution!.end?.code, work.impediments, work.pendingRecovery, work.budget!.recoveries.consumed],
+    ['WORKER_HARNESS_QUOTA_LIMIT', [], null, 0],
+    'neither a Blocker nor a recovery',
+  );
+  assert.deepEqual(work.bootDeferral && [work.bootDeferral.code, work.bootDeferral.notBefore], ['WORKER_HARNESS_QUOTA_LIMIT', resetsAt]);
+  const shown = await h.control.inspect({ kind: 'show', work_id: work.work_id });
+  assert.ok('work' in shown && shown.work.dispatch.reasons.includes('HARNESS_QUOTA_WAIT'), JSON.stringify('work' in shown && shown.work.dispatch));
+  assert.deepEqual('work' in shown && shown.work.dispatch.quotaWait, { until: resetsAt, credential: 'credentials/spec.json' }, 'the Reviewer credential');
+  // Before the reset nothing starts; at the reset the round is redone alone, the valid Standards opinion carried.
+  h.execution.jumpCalendar(3600_000);
+  assert.equal(activations(h.execution.kinds).length, 3);
+  h.execution.jumpCalendar(3600_000);
+  const after = await h.settle(
+    'reviewed again',
+    value => value.execution?.executionId !== work.execution!.executionId && value.execution?.end?.outcome === 'completed',
+  );
+  assert.deepEqual(activations(h.execution.kinds), [
+    'activate-builder',
+    'activate-standards-r1a1',
+    'activate-spec-r1a1',
+    'activate-builder',
+    'activate-spec-r2a1',
+  ]);
+  assert.deepEqual(
+    [after.execution!.mode, after.execution!.interruption?.code, after.budget!.recoveries.consumed],
+    ['recovery', 'WORKER_HARNESS_QUOTA_LIMIT', 0],
+  );
+  const round = after.execution!.review!.rounds[0]!;
+  assert.deepEqual([round.reviewers.standards.source, round.reviewers.spec.opinion?.conclusion], ['carried', 'clean']);
 });
 
 const notPublishable = (h: Awaited<ReturnType<typeof harness>>) =>

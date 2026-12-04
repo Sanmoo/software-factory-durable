@@ -444,7 +444,7 @@ export async function settleInterruption(
     const answered = applyConfirmedCessation(work, execution, occupancy, { returned });
     if (execution.end.outcome === 'failure') {
       const classified = classifyInterruption(execution.end.code);
-      // A9 part B: the returned failure was answered by ONE automatic operational recovery (pending): nothing blocks.
+      // A9 part B: the returned failure was answered by ONE automatic operational recovery (pending), or waits for the Harness quota's reset: nothing blocks.
       if (classified.kind === 'blocking' && answered === 'recovery') return record(startRecord, 'operational-recovery', classified.code);
       // Ticket 41 (idempotence): a block the operator already overrode is never re-blocked by a later settlement; its recovery stays pending.
       if (classified.kind === 'blocking' && execution.blockedRequest?.override && execution.blockedRequest.code === classified.code) {

@@ -1060,6 +1060,7 @@ export function applyConfirmedCessation(
     });
   } else if (end.outcome === 'failure' && !work.cancellation && waitsAfterFailure(work, execution, end)) {
     // The failure waits by itself: an operational recovery, or the Harness quota's reset.
+    answered = 'recovery';
   } else answered = settleReturnedFailure(work, execution, execution.slot.releasedAt!, options.returned);
   history(work, 'slot-released', executionId);
   settleCancelled(work, execution.slot.releasedAt!);
@@ -1069,7 +1070,8 @@ export function applyConfirmedCessation(
 /** A failed end that comes back by itself after a wait: a transient failure as ONE operational recovery, or the Harness quota at its reset. */
 function waitsAfterFailure(work: WorkRecord, execution: ExecutionView, end: NonNullable<ExecutionView['end']>): boolean {
   const at = execution.slot.releasedAt!;
-  if (end.code === harnessQuotaCode) applyHarnessQuotaWait(work, { executionId: execution.executionId, quota: end.quota, at });
+  // A review round the Harness quota stopped held its reset and credential: its end is the boot reconciliation's.
+  if (end.code === harnessQuotaCode) applyHarnessQuotaWait(work, { executionId: execution.executionId, quota: end.quota ?? execution.held?.quota, at });
   else if (classifyInterruption(end.code).kind === 'recoverable')
     applyRecoveryRequest(work, { executionId: execution.executionId, code: end.code ?? 'CONTROLLER_CRASH', at });
   else return false;
@@ -1111,6 +1113,12 @@ function settleReturnedFailure(work: WorkRecord, execution: ExecutionView, at: s
   return 'blocked';
 }
 
+/** What a hold keeps beside its code: the Sandbox's detail of a refusal (bounded), and a quota wait's reset and credential. */
+const heldFacts = (detail: string | undefined, quota: NonNullable<ExecutionView['held']>['quota']) => ({
+  ...(detail ? { detail: detail.slice(0, 512) } : {}),
+  ...(quota ? { quota } : {}),
+});
+
 /**
  * Explicit, durable hold: the Execution stops advancing, keeps its Slot (no proof of non-start/cessation) and is never retried
  * automatically. Operator recovery is ticket 26.
@@ -1125,12 +1133,20 @@ export async function holdExecution(
   provenNonStart = false,
   /** Ticket 50: the Sandbox's detail of a refusal (changed identity fields, divergent seed file), shown with the block. */
   detail?: string,
+  /** A review round stopped by the Harness quota: the reset and credential its wait takes. */
+  quota?: NonNullable<ExecutionView['held']>['quota'],
 ) {
   return session.commit(async tx => {
     const document = await tx.doc(works, work_id, null);
     const execution = document.work?.execution ?? null;
     if (!document.work || !execution || execution.executionId !== executionId || execution.state === 'released') return 'stale' as const;
-    execution.held = { code, phase: execution.dispatch.phase, at: new Date().toISOString(), nextStep, ...(detail ? { detail: detail.slice(0, 512) } : {}) };
+    execution.held = {
+      code,
+      phase: execution.dispatch.phase,
+      at: new Date().toISOString(),
+      nextStep,
+      ...heldFacts(detail, quota),
+    };
     // An explicit hold means the outcome is unknown: the scope changes it delivered are offered again, not lost.
     for (const update of deliveredBy(document.work, executionId)) {
       Object.assign(update, { state: 'pending', executionId: null, reoffers: (update.reoffers ?? 0) + 1 });

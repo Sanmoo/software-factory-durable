@@ -209,6 +209,8 @@ export type ReviewOpinion = {
     bashCalls?: number;
   };
   finalMessageSha256: string | null;
+  /** `WORKER_HARNESS_QUOTA_LIMIT`: the reset the Harness gave, when it gave one. */
+  quotaResetsAt?: string;
   recordedAt: string;
 };
 /** Small Builder handoff summary sent to Control; the full index/diffs live in the Work's artifact area for the reviewers. */

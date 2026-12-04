@@ -22,10 +22,19 @@ export function reviewerFailure(reviewer: Pick<ReviewerView, 'state' | 'opinion'
   return { code: reviewer.opinion?.code ?? reviewer.failure?.code ?? 'OPINION_MISSING' };
 }
 
-/** The reviewers of the last round whose credential the Harness refused. */
-export function credentialRefusedRoles(rounds: readonly ReviewRoundView[]): ReviewerRole[] {
+/** The reviewers of the last round that failed with `code`. */
+function failedRoles(rounds: readonly ReviewRoundView[], code: string): ReviewerRole[] {
   const round = rounds.at(-1);
-  return round ? reviewerRoles.filter(role => reviewerFailure(round.reviewers[role])?.code === 'WORKER_CREDENTIAL_REFUSED') : [];
+  return round ? reviewerRoles.filter(role => reviewerFailure(round.reviewers[role])?.code === code) : [];
+}
+/** The reviewers of the last round whose credential the Harness refused. */
+export const credentialRefusedRoles = (rounds: readonly ReviewRoundView[]) => failedRoles(rounds, 'WORKER_CREDENTIAL_REFUSED');
+/** The reviewers of the last round the Harness quota stopped, and the latest reset their Harness gave (null: none); null when none. */
+export function quotaLimitedReview(rounds: readonly ReviewRoundView[]): { roles: ReviewerRole[]; resetsAt: string | null } | null {
+  const roles = failedRoles(rounds, 'WORKER_HARNESS_QUOTA_LIMIT');
+  if (!roles.length) return null;
+  const resets = roles.flatMap(role => rounds.at(-1)!.reviewers[role].opinion?.quotaResetsAt ?? []).sort();
+  return { roles, resetsAt: resets.at(-1) ?? null };
 }
 
 // Transient model/transport/worker failures of a reviewer whose activity is known to have ended (spec §4.4 "Recuperação transitória de
