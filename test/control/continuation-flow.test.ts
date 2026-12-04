@@ -304,9 +304,17 @@ test('AC1: after an answer the compatible recorded session is CONTINUED with `co
   // the comments of the Ticket, once, with the first Execution.
   assert.ok(
     h.github.calls.every(call =>
-      ['findQuestion', 'listCandidates', 'postComment', 'readDependencyGraph', 'readInputs', 'readTicket', 'readTicketComments', 'findPublication'].includes(
-        call.method,
-      ),
+      [
+        'findQuestion',
+        'listCandidates',
+        'postComment',
+        'readDependencyGraph',
+        'readInputs',
+        'readTicket',
+        'readTicketComments',
+        'readTicketText',
+        'findPublication',
+      ].includes(call.method),
     ),
   );
   // The continued session's new identity is what a further resumption would continue.
