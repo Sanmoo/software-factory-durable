@@ -29,7 +29,7 @@ import { harnessOf, runtimeProfileOf, harnesses, type Harness, type Interruption
 import type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
 export type { ReviewerProfile, Invocation } from './worker-start.js';
 export type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
-export { claudeCodeEnvironment, claudeCodeExecutable, saveClaudeCodeCredential, type ClaudeCodeCredential } from './claude-code.js';
+export { claudeCodeEnvironment, claudeCodeExecutable, endSurvivingClaudeCode, saveClaudeCodeCredential, type ClaudeCodeCredential } from './claude-code.js';
 export { builderSkillPack, builderSkillPacks, skillPackContinues, skillPacks, type SkillPackId } from './skill-pack.js';
 /** Ticket 13 gate evidence (Host ledger) as a public Worker surface, so Control-level tests can resolve real evidence instead of
  * synthesizing it. Runtime use remains inside the Builder host (`worker-session`). */

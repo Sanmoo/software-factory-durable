@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -76,3 +78,19 @@ for (const directory of ['environments', 'run'])
     assert.deepEqual([current.dispatch, current.dispatchReason], ['closed', 'RECONCILIATION_REQUIRED']);
     assert.equal(await readFile(join(root, directory, 'unknown-resource'), 'utf8'), 'preserve me');
   });
+
+test('a restarted controller ends the Claude Code binary an earlier worker left alive before it admits any Execution', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'factory-boot-claude-code-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await prepareController(root);
+  // The survivor: a process in the Claude Code working directory of a worker of an earlier boot, where only the binary runs.
+  const work = join(root, 'r', 'boot', 'w-aaaaaa', 'profile', 'claude-code-work');
+  await mkdir(work, { recursive: true, mode: 0o700 });
+  const survivor = spawn('/usr/bin/sleep', ['600'], { cwd: work, stdio: 'ignore' });
+  t.after(() => survivor.kill('SIGKILL'));
+  const ended = once(survivor, 'exit');
+  const { runtimeInventory } = await composeRuntimeInventory({ root, effective: { sandbox } });
+  assert.deepEqual(await ended, [null, 'SIGKILL']);
+  assert.ok(runtimeInventory !== 'unknown');
+  assert.deepEqual(runtimeInventory.unknown, [], 'nothing is left to keep dispatch closed');
+});

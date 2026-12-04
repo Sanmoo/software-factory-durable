@@ -60,7 +60,16 @@ import {
   removeRecordsDetail,
 } from '../../records/index.js';
 import { readConfinedFile, readSessionFile, sessionRefOfInvocation, workerRuntimeDirectory } from '../../platform/host/index.js';
-import { activeMcpSources, createTriager, createTriagerDetails, createWorkers, skillPackContinues, skillPacks, type SkillPackId } from '../../workers/index.js';
+import {
+  activeMcpSources,
+  createTriager,
+  createTriagerDetails,
+  createWorkers,
+  endSurvivingClaudeCode,
+  skillPackContinues,
+  skillPacks,
+  type SkillPackId,
+} from '../../workers/index.js';
 import { createBuilderCredentials, createRepositoryFetchCredentials, type GitHubAccess } from '../../platform/github/index.js';
 import { factorySkillPackIds, type GitHubScope, type WorkerThinkingLevel } from '../../contracts/index.js';
 import { latestContinuationPack, productionBuilderPrompt, productionProfile } from '../release.js';
@@ -135,6 +144,7 @@ export async function composeRuntimeInventory(input: {
 }): Promise<{ runtimeInventory: RuntimeInventory | 'unknown'; unavailable?: { code: string; detail: string } }> {
   const caches = await reconcileInterruptedCaches(input.root);
   const listed = await inventoryRuntime(input.root);
+  const claudeCode = await endSurvivingClaudeCode(input.root);
   const account = await reconcileLambdaRuntime({
     root: input.root,
     configuration: input.effective.sandbox,
@@ -149,7 +159,7 @@ export async function composeRuntimeInventory(input: {
       observedAt: new Date().toISOString(),
       environments: [...listed.environments, ...own.environments],
       cache: listed.cache.map(item => ({ ...item, nextStep: caches.find(entry => entry.repositoryId === item.repositoryId)?.nextStep ?? null })),
-      unknown: [...listed.unknown, ...own.unknown],
+      unknown: [...listed.unknown, ...own.unknown, ...claudeCode.map(pid => `claude-code/${pid}`)],
     },
   };
 }

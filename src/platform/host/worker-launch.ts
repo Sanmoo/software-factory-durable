@@ -416,6 +416,7 @@ export async function launchWorker(
     // The owner endpoint this process serves for the boot must be the one of the runtime directory the worker is created in.
     if ((await hosted.ownerEndpoint(request.context)) !== join(host.runtimeDirectory, 'owner') || signal.aborted) throw new Error('WORKER_BOOT_MISMATCH');
   } else await supervisedByUnit(host as WorkerBootHost, request, root, signal);
+  // A hosted boot has no cgroup to end what the worker leaves, so its Claude Code binary dies with it (`spawnClaudeCode` in Workers).
   const child = spawn(plan.executable, plan.argv, {
     stdio: [...plan.stdio],
     detached: plan.detached,

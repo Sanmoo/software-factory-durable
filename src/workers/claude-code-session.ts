@@ -33,6 +33,7 @@ import {
   claudeCodeCredentialVariables,
   claudeCodeEnvironment,
   claudeCodeExecutable,
+  spawnClaudeCode,
   readClaudeCodeCredential,
   type ClaudeCodeCredential,
 } from './claude-code.js';
@@ -472,6 +473,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
     prompt: input.input,
     options: {
       pathToClaudeCodeExecutable: claudeCodeExecutable(),
+      spawnClaudeCodeProcess: spawned => spawnClaudeCode(spawned, signal),
       abortController: ending.abort,
       cwd: directories.work,
       env: subprocessEnvironment(profile, credential, directories.config),
