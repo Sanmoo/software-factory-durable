@@ -25,6 +25,7 @@ import {
 } from '../rules/delivery.js';
 import { ticketIndex, works, type WorkRecord } from './admission.js';
 import type { Session } from './store.js';
+import { intendLabelExit } from './label-exit.js';
 import { rememberResult } from './cycles.js';
 import { desireJiraLink } from './jira-links.js';
 import { intendJiraDelivery } from './jira-deliveries.js';
@@ -91,6 +92,7 @@ export async function recordMergeObservation(
       delivery.merge = { ...decision.merge, confirmedAt: at, observedAt: input.observedAt ?? at, duringActivity: during };
       work.result = 'delivered';
       work.queue = { ...work.queue, pending: false };
+      intendLabelExit(work, at);
       const cycles = index.memory?.[key]?.cycles ?? [];
       const remembered = cycles.some(item => item.work_id === work_id)
         ? cycles.map(item => (item.work_id === work_id ? { ...item, result: 'delivered' as const, mergeConfirmed: true } : item))

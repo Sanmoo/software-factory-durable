@@ -53,6 +53,8 @@ const permissions = {
   // One write of a Triage publication on its Ticket issue (a label added or removed by relative operation, or the
   // `not_planned` closing), each under its own single-use grant. Never a replacement of the label set, the body or any other field.
   'triage-publish': { metadata: 'read', issues: 'write' },
+  // The end of a Work's cycle takes the admission label off its Ticket issue: one DELETE of that one label, nothing else.
+  'admission-label-remove': { metadata: 'read', issues: 'write' },
   // Ticket 15 required-checks explanation (spec §9.2), GET only: the own PR (Pull requests R), base branch tip/protection summary and
   // comparison (Contents R), classic required status checks (Administration R), check-runs (Checks R), commit statuses (Statuses R).
   'checks-read': { metadata: 'read', contents: 'read', pull_requests: 'read', checks: 'read', statuses: 'read', administration: 'read' },
@@ -166,6 +168,8 @@ export interface GitHubAccess {
    * write may have been applied.
    */
   triageWrite(scope: GitHubScope, issueNumber: number, write: GitHubTriageWrite): Promise<GitHubWrite>;
+  /** The admission label taken off an issue at the end of a Work's cycle: one relative removal, same guarantees as `comment`. */
+  removeAdmissionLabel(scope: GitHubScope, issueNumber: number, label: string): Promise<GitHubWrite>;
   /**
    * Ticket 16: ONE GraphQL draft/ready mutation of one pull request node of `scope` (markPullRequestReadyForReview / convertPullRequestToDraft)
    * under a fresh single-use `readiness-write` grant used for nothing else and revoked right after. Never retried. `unknown` (transport loss,
@@ -210,6 +214,7 @@ export type GitHubCleanup<T> =
 /** `revocation`: outcome of the self-revocation (DELETE /installation/token) of the single-use grant after the POST attempt. */
 export type TokenRevocation = RevocationResult['kind'] | 'not-issued';
 /** What the caller reads beside a write that was refused locally, answered with an unexpected status, or lost. */
+const validLabel = (label: unknown) => typeof label === 'string' && /^[^\u0000-\u001f\u007f]{1,256}$/.test(label);
 const writeSteps = {
   comment: {
     invalid: 'Comment rejected locally; nothing was sent.',
@@ -671,7 +676,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
     issueNumber: number,
     valid: boolean,
     request: {
-      purpose: 'question-publish' | 'triage-publish';
+      purpose: 'question-publish' | 'triage-publish' | 'admission-label-remove';
       endpoint: string;
       /** JSON body, already serialized. */
       input?: string;
@@ -920,13 +925,23 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
           input: JSON.stringify({ state: 'closed', state_reason: 'not_planned' }),
           method: 'PATCH',
         });
-      const valid = typeof write.label === 'string' && /^[^\u0000-\u001f\u007f]{1,256}$/.test(write.label);
+      const valid = validLabel(write.label);
       if (write.kind === 'add-label')
         return issueWrite(scope, issueNumber, valid, { ...base, endpoint: `${issue}/labels`, input: JSON.stringify({ labels: [write.label] }) });
       return issueWrite(scope, issueNumber, valid && write.kind === 'remove-label', {
         ...base,
         endpoint: `${issue}/labels/${encodeURIComponent(write.label)}`,
         method: 'DELETE',
+      });
+    },
+    removeAdmissionLabel(scope, issueNumber, label) {
+      return issueWrite(scope, issueNumber, validLabel(label), {
+        purpose: 'admission-label-remove',
+        endpoint: `/repos/${scope.repository}/issues/${issueNumber}/labels/${encodeURIComponent(label)}`,
+        method: 'DELETE',
+        status: 200,
+        invalid: 'INVALID_LABEL',
+        what: 'change',
       });
     },
     setDraft(scope, pullRequest, draft, clientMutationId) {

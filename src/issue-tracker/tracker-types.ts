@@ -312,6 +312,11 @@ export interface IssueTracker<P extends TrackerKind = 'github'> {
    * outcome, and a write it accepted is confirmed only by a later read.
    */
   writeTriage?(ticket: TrackerContracts[P]['ticket'], write: TrackerContracts[P]['triageWrite']): Promise<TriageWriteResult>;
+  /**
+   * GitHub only: the admission label taken off the Ticket at the end of a Work's cycle, under its own write grant (a Card's label goes
+   * through `writeTriage`). Same reporting as `writeTriage`.
+   */
+  removeAdmissionLabel?(ticket: TrackerContracts[P]['ticket'], label: string): Promise<TriageWriteResult>;
   /** Title and body of a GitHub Ticket for the Triager's first prompt (a Card's text is `JiraContentReads.readTicketContent`). */
   readTicketText?(ticket: TrackerContracts[P]['ticket']): Promise<TrackerContracts[P]['text']>;
 }

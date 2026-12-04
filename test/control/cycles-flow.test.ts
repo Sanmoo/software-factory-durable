@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ControlStatus, ExecutionPorts, ListView } from '../../src/control/types.js';
-import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { applyLabel, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Cycle flow level: real Control (poller, cycle desk, dispatcher, Pi Durable + SQLite). Doubled: GitHub, clock, Sandbox lifecycle, Workers
@@ -206,7 +206,7 @@ test('AC2/AC3/AC7 (flow): cancel during a command withdraws credentials first, t
   await h.until(async () => (await h.work()).cancellation?.state === 'ceased', 'cessation confirmed after restart');
   work = await h.work();
   assert.deepEqual([work.execution?.slot.held, work.queue.pending, work.pendingRecovery], [false, false, null]);
-  // Persistent label, polling, late commands and restart never start anything again.
+  // Polling, late commands and restart never start anything again.
   await h.cycle();
   await h.cycle();
   assert.equal(h.calls.filter(call => call === 'activate').length, 1);
@@ -214,15 +214,19 @@ test('AC2/AC3/AC7 (flow): cancel during a command withdraws credentials first, t
   assert.equal((await h.accept({ request_id: 'scope-1', operation: 'update-scope', work_id, reason: 'More.', origin: 'local-cli' })).outcome, 'not-applied');
   const status = (await h.control().inspect({ kind: 'status' })) as ControlStatus;
   assert.deepEqual([status.works.open, status.works.cancelled, status.delivery.delivered, status.slots.held], [0, 1, 0, 0]);
-  // GitHub was only read: no comment, PR or branch change by the cancellation.
+  // GitHub was only read, but for the admission label leaving the issue: no comment, PR or branch change by the cancellation.
   assert.deepEqual(
     [...new Set(h.github.calls.map(call => call.method))].filter(
       method =>
         !['listCandidates', 'readTicket', 'readDependencyGraph', 'readInputs', 'readTicketComments', 'readTicketText', 'findPublication'].includes(method),
     ),
-    [],
+    ['removeAdmissionLabel'],
   );
-  // An explicit new cycle (no own PR existed): own Work with predecessor; the label already present does not start the old one.
+  // The cycle's end took the label off the issue; the developer puts it back for an explicit new cycle (no own PR existed): own Work with
+  // predecessor; the label present again does not start the old one.
+  await h.until(async () => (await h.work()).labelExit?.state === 'confirmed', 'the label left the issue');
+  assert.deepEqual(remote.issues[0]!.labels, []);
+  applyLabel(remote.issues[0]!, 'ready-for-agent');
   const created = (await h.accept({
     request_id: 'new-1',
     operation: 'new',

@@ -1750,6 +1750,18 @@ export type JiraAuthorizationEvidence = {
     blockers: { observedAt: string; coverage: 'visible'; blockers: JiraBlocker[]; limitations: string[] };
   };
 };
+/**
+ * Intended in the commit that ends the cycle, attempted while a complete read of the Ticket still shows the label, and confirmed only by a
+ * complete read that shows it absent. A failure is attempted again on a later pass and never becomes an impediment.
+ */
+export type LabelExitView = {
+  label: string;
+  intendedAt: string;
+  state: 'pending' | 'confirmed';
+  /** Removals sent, oldest first (bounded). None when the label was already gone at the first read. */
+  attempts: { at: string; outcome: 'accepted' | 'failed' | 'unknown'; code?: string }[];
+  confirmedAt: string | null;
+};
 export type WorkView = {
   work_id: string;
   cycle: number;
@@ -1825,6 +1837,8 @@ export type WorkView = {
   losses?: LossRecord[];
   /** v2 ticket 13 (Operator decision 8): the latest divergence of the Work branch found at a resume, and its decision. */
   originDivergence?: OriginDivergenceView;
+  /** The admission label taken off the Ticket once the cycle ended (delivery or cancellation). Absent: the cycle has not ended. */
+  labelExit?: LabelExitView;
   pendingRecovery: {
     reason: string;
     requestedAt: string;

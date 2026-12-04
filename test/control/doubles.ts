@@ -245,6 +245,25 @@ export function githubDoubles(remote: Remote) {
     ...(value.waitSeconds !== undefined ? { waitSeconds: value.waitSeconds } : {}),
     nextStep: `synthetic ${value.code}`,
   });
+  // One write on the issue, applied to the remote as GitHub would (by the App's bot), unless a fault says otherwise.
+  const applyTriageWrite = (ref: TicketRef, write: TriageWrite): TriageWriteResult => {
+    const fault = remote.triageWrites?.shift();
+    const found = remote.issues.find(i => i.ref.number === ref.number && i.ref.repository === ref.repository);
+    if (!found || fault === 'failed') return { kind: 'failed', observedAt: observedAt(), code: 'GITHUB_ACCESS_DENIED', nextStep: 'synthetic' };
+    const actor = fault === 'anonymous' ? null : factoryBot;
+    let created: TrackerComment | undefined;
+    if (fault !== 'retained' && fault !== 'unknown-not-applied') {
+      if (write.kind === 'comment') {
+        created = comment(write.body, factoryBot, ref.number, factoryAppId);
+        (remote.comments ??= {})[ref.number] = [...(remote.comments?.[ref.number] ?? []), created];
+      } else if (write.kind === 'add-label') applyLabel(found, write.label, actor);
+      else if (write.kind === 'remove-label') removeLabel(found, write.label, actor);
+      else closeIssue(found, actor, write.reason);
+      remote.afterTriageWrite?.(write, found);
+    }
+    if (fault?.startsWith('unknown')) return { kind: 'unknown', observedAt: observedAt(), code: 'GITHUB_TRANSPORT_UNAVAILABLE', nextStep: 'synthetic' };
+    return { kind: 'accepted', observedAt: observedAt(), ...(created ? { comment: { commentId: created.commentId, url: created.url } } : {}) };
+  };
   const tracker: IssueTracker = {
     checkAccess() {
       throw new Error('not used by admission');
@@ -373,30 +392,10 @@ export function githubDoubles(remote: Remote) {
         },
         ref,
       ),
-    // One write of a Triage publication, applied to the remote as GitHub would (by the App's bot), unless a fault says otherwise.
-    writeTriage: (ref, write) =>
-      track(
-        'writeTriage',
-        (): TriageWriteResult => {
-          const fault = remote.triageWrites?.shift();
-          const found = remote.issues.find(i => i.ref.number === ref.number && i.ref.repository === ref.repository);
-          if (!found || fault === 'failed') return { kind: 'failed', observedAt: observedAt(), code: 'GITHUB_ACCESS_DENIED', nextStep: 'synthetic' };
-          const actor = fault === 'anonymous' ? null : factoryBot;
-          let created: TrackerComment | undefined;
-          if (fault !== 'retained' && fault !== 'unknown-not-applied') {
-            if (write.kind === 'comment') {
-              created = comment(write.body, factoryBot, ref.number, factoryAppId);
-              (remote.comments ??= {})[ref.number] = [...(remote.comments?.[ref.number] ?? []), created];
-            } else if (write.kind === 'add-label') applyLabel(found, write.label, actor);
-            else if (write.kind === 'remove-label') removeLabel(found, write.label, actor);
-            else closeIssue(found, actor, write.reason);
-            remote.afterTriageWrite?.(write, found);
-          }
-          if (fault?.startsWith('unknown')) return { kind: 'unknown', observedAt: observedAt(), code: 'GITHUB_TRANSPORT_UNAVAILABLE', nextStep: 'synthetic' };
-          return { kind: 'accepted', observedAt: observedAt(), ...(created ? { comment: { commentId: created.commentId, url: created.url } } : {}) };
-        },
-        { number: ref.number, write },
-      ),
+    writeTriage: (ref, write) => track('writeTriage', () => applyTriageWrite(ref, write), { number: ref.number, write }),
+    // The admission label leaving the issue at the end of a cycle: the same remote and faults (`triageWrites`) as a Triage label removal.
+    removeAdmissionLabel: (ref, label) =>
+      track('removeAdmissionLabel', () => applyTriageWrite(ref, { kind: 'remove-label', label }), { number: ref.number, label }),
     // Every comment of the Ticket issue with the author's association and whether the Factory App performed it.
     readTicketComments: ref =>
       track(

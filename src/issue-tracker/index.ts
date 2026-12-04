@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import { questionMarkerPrefix, replyMarkerPrefix, type GitHubScope } from '../contracts/index.js';
-import { InvalidGitHubObservation, UnverifiedGitHubAccess, readPermissions, type GitHubAccess, type GitHubRead } from '../platform/github/index.js';
+import {
+  InvalidGitHubObservation,
+  UnverifiedGitHubAccess,
+  readPermissions,
+  type GitHubAccess,
+  type GitHubRead,
+  type GitHubWrite,
+} from '../platform/github/index.js';
 import { commentFact, commentSchema, commentsAfter, ownMarked, timelineEvents } from './github-ticket-facts.js';
 import { blockedByEdges, dependencyCountProblem, dependencySample, edgeRepository, edgeSchema, nodeIdentityProblem, type Edge } from './github-dependencies.js';
 export * from './tracker-types.js';
@@ -17,6 +24,7 @@ import type {
   TicketCommentFact,
   TrackerComment,
   TrackerUnavailable,
+  TriageWriteResult,
 } from './tracker-types.js';
 
 const issueSchema = z.object({
@@ -256,6 +264,31 @@ export function createIssueTracker(options: { github: GitHubAccess; scopes?: Git
     });
   const ownQuestions = (list: TrackerComment[], questionId: string) => ownMarked(list, questionMarker(questionId), options.github.appId);
 
+  /** One write on a GitHub Ticket issue, reported as the origin answered it; a write it accepted is confirmed only by a later read. */
+  async function issueChange(ticket: GitHubTicketRef, send: (scope: GitHubScope) => Promise<GitHubWrite>, commented: boolean): Promise<TriageWriteResult> {
+    const scope = executableScope(ticket);
+    const observedAt = new Date().toISOString();
+    if (!scope) return { kind: 'failed', observedAt, code: 'REPOSITORY_NOT_CONFIGURED', nextStep: 'Only configured repositories are written.' };
+    const written = await send(scope);
+    if (!written.ok) {
+      const { code, nextStep, waitSeconds } = written;
+      if (written.outcome === 'unknown') return { kind: 'unknown', observedAt: written.observedAt, code, nextStep };
+      return { kind: 'failed', observedAt: written.observedAt, code, ...(waitSeconds !== undefined ? { waitSeconds } : {}), nextStep };
+    }
+    if (written.repositoryId !== ticket.repositoryId)
+      return {
+        kind: 'unknown',
+        observedAt: written.observedAt,
+        code: 'GITHUB_WRITE_UNVERIFIED',
+        nextStep: 'GitHub accepted a write on a repository that is not the one of the Ticket; read the issue before any new write.',
+      };
+    const comment = commented ? commentSchema.safeParse(written.value) : undefined;
+    return {
+      kind: 'accepted',
+      observedAt: written.observedAt,
+      ...(comment?.success ? { comment: { commentId: comment.data.id, url: comment.data.html_url } } : {}),
+    };
+  }
   return {
     async readTicketComments(ticket) {
       const scope = executableScope(ticket);
@@ -382,29 +415,11 @@ export function createIssueTracker(options: { github: GitHubAccess; scopes?: Git
       };
     },
     readDependencyGraph,
-    async writeTriage(ticket, write) {
-      const scope = executableScope(ticket);
-      const observedAt = new Date().toISOString();
-      if (!scope) return { kind: 'failed', observedAt, code: 'REPOSITORY_NOT_CONFIGURED', nextStep: 'Only configured repositories are written.' };
-      const written = await options.github.triageWrite(scope, ticket.number, write);
-      if (!written.ok) {
-        const { code, nextStep, waitSeconds } = written;
-        if (written.outcome === 'unknown') return { kind: 'unknown', observedAt: written.observedAt, code, nextStep };
-        return { kind: 'failed', observedAt: written.observedAt, code, ...(waitSeconds !== undefined ? { waitSeconds } : {}), nextStep };
-      }
-      if (written.repositoryId !== ticket.repositoryId)
-        return {
-          kind: 'unknown',
-          observedAt: written.observedAt,
-          code: 'GITHUB_WRITE_UNVERIFIED',
-          nextStep: 'GitHub accepted a write on a repository that is not the one of the Ticket; read the issue before any new write.',
-        };
-      const comment = write.kind === 'comment' ? commentSchema.safeParse(written.value) : undefined;
-      return {
-        kind: 'accepted',
-        observedAt: written.observedAt,
-        ...(comment?.success ? { comment: { commentId: comment.data.id, url: comment.data.html_url } } : {}),
-      };
+    writeTriage(ticket, write) {
+      return issueChange(ticket, scope => options.github.triageWrite(scope, ticket.number, write), write.kind === 'comment');
+    },
+    removeAdmissionLabel(ticket, label) {
+      return issueChange(ticket, scope => options.github.removeAdmissionLabel(scope, ticket.number, label), false);
     },
     async readLabelHistory(ticket) {
       const scope = executableScope(ticket);
