@@ -79,7 +79,6 @@ import { grantBudget, openCorrection, requestOperationalRecovery } from './budge
 import { reconcileBoot } from './recovery.js';
 import { dispatchGate, harnessQuotaHold } from '../rules/recovery.js';
 import { impediment, ownedImpediment } from '../rules/impediment-owner.js';
-type QuotaHold = ReturnType<typeof harnessQuotaHold>;
 import { capabilityImpediment, missingCapabilities, sandboxCapabilityImpediment } from '../rules/capabilities.js';
 import { blockedReferencePattern, blockedStartCodePattern, startRetryRemedies } from '../../contracts/index.js';
 import { backoffRunning, bootDeferralRunning } from './recovery-request.js';
@@ -235,6 +234,11 @@ const triggers = new WeakMap<
   { correction(work_id: string, reason: string): Promise<string>; recovery(work_id: string, reason: string): Promise<string> }
 >();
 /** Opens a correction of a Work (charged once at its confirmed start); `refused` while an Execution is active or the Work is not current. */
+type QuotaHold = ReturnType<typeof harnessQuotaHold>;
+/** The Harness quota wait a held Work shows: until when, and whose credential. */
+const quotaWaitView = (reasons: string[], quota: QuotaHold) =>
+  quota && reasons.includes('HARNESS_QUOTA_WAIT') ? { quotaWait: { until: quota.notBefore, credential: quota.credential ?? null } } : {};
+
 export async function requestCorrection(control: Control, work_id: string, reason: string): Promise<string> {
   return triggers.get(control)?.correction(work_id, reason) ?? 'refused';
 }
@@ -392,11 +396,15 @@ export async function openControl(options: {
     return missing.length ? { ...capabilityImpediment(missing, { repository: work.repository.repository }), since: work.environment.pinnedAt } : null;
   };
   // Boot facts of THIS run (ticket 26): a repository whose host Git cache was being prepared stays blocked (a fetch/clone may still run).
-  const runBlockers = (work: WorkRecord): string[] => [
+  // The Harness quota wait of the Builder's credential, which holds every Work's start until its reset.
+  const quotaHold = (works: readonly WorkRecord[]) =>
+    harnessQuotaHold(works, options.execution?.builderCredential ?? null, new Date(calendar.now()).toISOString());
+  const runBlockers = (work: WorkRecord, quota: QuotaHold): string[] => [
     ...(recovery?.cachePreparing.includes(work.repository.repositoryId) ? ['CACHE_RECONCILIATION_REQUIRED'] : []),
     ...(backoffRunning(work, calendar.now()) ? ['RECOVERY_BACKOFF'] : []),
     ...(bootDeferralRunning(work, calendar.now()) ? ['BOOT_CAPACITY_WAIT'] : []),
     ...(capabilityGate(work) ? [sandboxCapabilityImpediment] : []),
+    ...(quota ? ['HARNESS_QUOTA_WAIT'] : []),
   ];
   const configuredRepository = (repository: string) => options.access?.repositories.find(scope => scope.repository.toLowerCase() === repository.toLowerCase());
   // Question publication and answer ingestion need the tracker; they run whatever the dispatch barrier (no spawn involved).
@@ -564,7 +572,7 @@ export async function openControl(options: {
       heldSlots: () => heldSlots(state),
       questionRecorded: () => desk?.kick(),
       controllerRunId: controller_run_id,
-      runBlockers,
+      runBlockers: (work, works) => runBlockers(work, quotaHold(works)),
       authorizationWithdrawn: (work_id, codes) => recordAuthorization(state, work_id, { kind: 'withdrawn', codes }),
     });
   // Ticket 25: authorization tracking of open Works and the reopen effects, before the dispatcher tick (a withdrawal observed now blocks it).
@@ -635,14 +643,11 @@ export async function openControl(options: {
   const pollingView = (): PollingView =>
     poller?.view() ?? { state: 'disabled', intervalSeconds: null, cycles: 0, lastCycleAt: null, source: 'in-memory-observation', repositories: [] };
   // Work-level reasons preventing a start now; the dependency evaluation must belong to the repository's current polling round.
-  // The Harness quota wait of the Builder's credential, which holds every Work's start until its reset.
-  const quotaHold = (works: WorkRecord[]) => harnessQuotaHold(works, options.execution?.builderCredential ?? null, new Date(calendar.now()).toISOString());
-  const blockers = (work: WorkRecord, quota: QuotaHold = null) => [
+  const blockers = (work: WorkRecord, quota: QuotaHold) => [
     ...dispatchBlockers({ impediments: work.impediments, evaluation: work.dependencies.latest, currentAttempt: poller?.currentAttempt(work) ?? null }),
-    ...runBlockers(work),
-    ...(quota ? ['HARNESS_QUOTA_WAIT'] : []),
+    ...runBlockers(work, quota),
   ];
-  const present = (work: WorkRecord, paused: boolean, quota: QuotaHold = null): WorkView => {
+  const present = (work: WorkRecord, paused: boolean, quota: QuotaHold): WorkView => {
     const capability = capabilityGate(work);
     const impediments: Impediment[] = [
       ...work.impediments.map(ownedImpediment),
@@ -677,7 +682,7 @@ export async function openControl(options: {
               },
             }
           : {}),
-        ...(reasons.includes('HARNESS_QUOTA_WAIT') && quota ? { quotaWait: { until: quota.notBefore, credential: quota.credential ?? null } } : {}),
+        ...quotaWaitView(reasons, quota),
       },
       limits: limitsOf(work, impediments),
     };

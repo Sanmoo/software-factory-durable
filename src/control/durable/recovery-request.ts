@@ -148,8 +148,12 @@ export function applyBootDeferral(work: WorkRecord, input: { executionId: string
  * capacity wait, until the reset the Harness gave or the fixed interval; the wait is the credential's (`harnessQuotaHold`). No budget
  * unit is touched and nothing blocks.
  */
-export function applyHarnessQuotaWait(work: WorkRecord, input: { executionId: string; resetsAt: string | null; credential: string | null; at: string }) {
-  const reset = input.resetsAt ? Date.parse(input.resetsAt) : Number.NaN;
+export function applyHarnessQuotaWait(
+  work: WorkRecord,
+  input: { executionId: string; quota: { resetsAt: string | null; credential: string | null } | undefined; at: string },
+) {
+  const credential = input.quota?.credential ?? null;
+  const reset = input.quota?.resetsAt ? Date.parse(input.quota.resetsAt) : Number.NaN;
   const wait = harnessQuotaWait(Number.isFinite(reset) ? reset : null, Date.parse(input.at));
   const notBefore = new Date(wait.notBeforeMs).toISOString();
   const { waitSeconds } = wait;
@@ -160,14 +164,14 @@ export function applyHarnessQuotaWait(work: WorkRecord, input: { executionId: st
     notBefore,
     waitSeconds,
     attempt: 0,
-    credential: input.credential,
+    credential,
   };
   work.history.push({
     at: input.at,
     event: 'harness-quota-wait',
     origin: 'controller-recovery',
     executionId: input.executionId,
-    detail: `${harnessQuotaCode}; the Harness quota of ${input.credential ?? 'the Builder credential'} waits until ${notBefore}${input.resetsAt ? '' : ' (no reset given: fixed interval)'}; nothing charged`,
+    detail: `${harnessQuotaCode}; the Harness quota of ${credential ?? 'the Builder credential'} waits until ${notBefore}${Number.isFinite(reset) ? '' : ' (no reset given: fixed interval)'}; nothing charged`,
   });
   work.queue = { ...work.queue, pending: true };
 }

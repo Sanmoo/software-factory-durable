@@ -1,5 +1,5 @@
 import type { ControlStatus } from '../control/index.js';
-import { isImpediment } from './dimensions.js';
+import { instant, isImpediment } from './dimensions.js';
 import { html, type Html } from './html.js';
 
 /**
@@ -11,7 +11,6 @@ export type Observation =
   | { state: 'unavailable' | 'incompatible'; observedAt: Date; since: Date; last?: { status: ControlStatus; observedAt: Date } };
 
 export const refreshSeconds = 10;
-export const instant = (at: Date) => `${at.toISOString().slice(0, 19).replace('T', ' ')} UTC`;
 
 /** The impediments of the open Works, each one counted (a Work with two counts twice); an open Question counts among the open Questions instead. */
 const impedimentCount = (status: ControlStatus) =>
