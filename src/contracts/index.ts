@@ -440,4 +440,5 @@ export { effectDescriptionLimit, effectTextWithheld, type ChannelDropOutcome, ty
 export { lostMarkerPattern, lostMarkerPrefix, lostMarkerRef } from './loss-marker.js';
 export { claudeCodeCredentialFile, claudeCodeCredentialFormats, claudeCodeCredentialOf, type ClaudeCodeCredentialType } from './claude-code-credential.js';
 export { githubScratchPattern, githubScratchPrefix } from './github-scratch.js';
+export { factoryCommitIdentity } from './commit-identity.js';
 export type { BootUsage, BootUsageReport, EnvironmentBuildReport, EnvironmentBuilds } from './boot-usage.js';

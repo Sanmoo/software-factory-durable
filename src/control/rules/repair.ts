@@ -243,7 +243,8 @@ export const updateTarget = (reasons: readonly RepairReason[]) =>
 
 /**
  * Supervisor decision (ticket 22): a repair NEVER rewrites human commits. With human commits on the branch the current base is merged into
- * it (merge commit, every SHA kept); a rebase only when every commit since the base is the Factory's own. Null: no base update needed.
+ * it (merge commit, every SHA kept); a rebase only when the Factory AUTHORED every commit since the base, whoever committed or pushed it
+ * (#388, `humanTips`). Null: no base update needed.
  */
 export const updateStrategy = (reasons: readonly RepairReason[], tips: readonly string[]): 'rebase' | 'merge' | null =>
   updateTarget(reasons) ? (tips.length ? 'merge' : 'rebase') : null;

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { commandLifetime, profileQualified, referenceSchema, type ReadBinding, type GuestOwner, type ToolContext, type ReadResult } from './tool-binding.js';
 import { boundStreamCopyTools } from './write-tools.js';
+import { factoryCommitIdentity } from '../contracts/index.js';
 
 // Match the native local backend's timer range; no invented global deadline.
 export const bashTimeout = z.number().finite().positive().max(2147483.647);
@@ -71,8 +72,6 @@ export const reviewerEnvironment = Object.freeze([
 ]);
 /** Without a credential: create HOME, then the command alone (`$0` stays /bin/bash, as with the credential prelude). */
 const homePrelude = 'mkdir -p "$HOME"; exec /bin/bash -c "$1"';
-/** Fixed Factory commit identity of every Builder command (never a human's, never chosen by the model); only Host configuration may replace it. */
-export const factoryCommitIdentity = Object.freeze({ name: 'Software Factory Builder', email: 'software-factory-builder@users.noreply.invalid' });
 const identityPart = /^[A-Za-z0-9 ._@+-]{1,128}$/;
 export function commitIdentityEnv(identity: Readonly<{ name: string; email: string }> = factoryCommitIdentity): string[] {
   if (!identityPart.test(identity.name) || !identityPart.test(identity.email) || !identity.email.includes('@')) throw new Error('COMMIT_IDENTITY_INVALID');
