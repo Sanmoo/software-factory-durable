@@ -557,6 +557,8 @@ export type ExecutionPorts = {
   /** Ticket 17: removal of OWN environments and preservation of their evidence after a confirmed delivery. Absent = no environment cleanup. */
   cleanup?: CleanupPorts;
 };
+/** A Harness quota limit: the reset the Harness gave (null: none) and the credential whose quota ran out (null: the unnamed one). */
+export type HarnessQuota = { resetsAt: string | null; credential: string | null };
 export type CredentialWithdrawal =
   'ended' | 'external-wait' | 'cancelled' | 'held' | 'refused' | 'owner-stopped' | 'controller-restart' | 'timeout' | 'delivered';
 /**
@@ -736,11 +738,11 @@ export type ExecutionView = {
     /** a request of the Builder's Harness ran in the subscription's paid overage, in some activation of the Execution. */
     overage?: true;
     /** the quota limit that ended it: the reset the Harness gave (null: none) and the credential of the role it stopped. */
-    quota?: { resetsAt: string | null; credential: string | null };
+    quota?: HarnessQuota;
   } | null;
   /** `detail` (ticket 50): what the Sandbox said about the refusal (changed identity fields, divergent seed file). */
   /** `quota`: a hold by `WORKER_HARNESS_QUOTA_LIMIT` in a review round, the reset and credential its wait takes. */
-  held: { code: string; phase: string; at: string; nextStep: string; detail?: string; quota?: { resetsAt: string | null; credential: string | null } } | null;
+  held: { code: string; phase: string; at: string; nextStep: string; detail?: string; quota?: HarnessQuota } | null;
   completion: { automatic: false; reason: string };
   /** Review rounds of this Execution (ticket 12); absent when reviews are not composed. Reviewers never hold a Slot of their own.
    * Ticket 13: `firstRound` continues the round numbers of earlier Executions of the Work; `verification` is Control's presence/correlation

@@ -79,6 +79,7 @@ import { grantBudget, openCorrection, requestOperationalRecovery } from './budge
 import { reconcileBoot } from './recovery.js';
 import { dispatchGate, harnessQuotaHold } from '../rules/recovery.js';
 import { reviewerRoles } from '../rules/review.js';
+import { reviewerCredential } from '../rules/review-recovery.js';
 import { impediment, ownedImpediment } from '../rules/impediment-owner.js';
 import { capabilityImpediment, missingCapabilities, sandboxCapabilityImpediment } from '../rules/capabilities.js';
 import { blockedReferencePattern, blockedStartCodePattern, startRetryRemedies } from '../../contracts/index.js';
@@ -239,7 +240,7 @@ type QuotaHold = ReturnType<typeof harnessQuotaHold>;
 /** The Harness credentials an Execution uses: its Builder's and, with reviews, each Reviewer's (null: the unnamed one). */
 const executionCredentials = (execution: ExecutionPorts | undefined) => [
   execution?.builderCredential ?? null,
-  ...(execution?.reviews ? reviewerRoles.map(role => execution.reviewerCredentials?.[role] ?? null) : []),
+  ...(execution?.reviews ? reviewerRoles.map(role => reviewerCredential(execution.reviewerCredentials, role)) : []),
 ];
 /** The Harness quota wait a held Work shows: until when, and whose credential. */
 const quotaWaitView = (reasons: string[], quota: QuotaHold) =>
