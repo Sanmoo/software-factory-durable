@@ -132,10 +132,10 @@ test('a release that does not come up fails every @release scenario at its Conte
   });
   assert.equal(result.ok, false);
   assert.equal(result.check, 'e2e-release');
-  assert.equal(result.name, 'cucumber (3 scenarios)');
+  assert.equal(result.name, 'cucumber (5 scenarios)');
   assert.deepEqual(
     result.findings!.map(item => [item.rule, item.location.split(' — ')[0]]),
-    Array(3).fill([
+    Array(5).fill([
       'e2e:failed',
       'features/instalacao-e-diagnostico.feature:8 uma release da Factory sem assets de guest, extraída numa raiz de instalação nova',
     ]),

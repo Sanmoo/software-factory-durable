@@ -316,14 +316,14 @@ const schema = z
       const issue = (key: string, code: string, message: string, extra: object = {}) =>
         context.addIssue({ code: 'custom', path: ['models', role, key], message, params: { code, ...extra } });
       const claudeCode = model.harness === 'claude-code';
-      // The Anthropic provider is the Claude Code Harness's, and only its.
-      if (claudeCode !== (model.provider === 'anthropic'))
-        issue('provider', 'HARNESS_PROVIDER_MISMATCH', 'The provider anthropic goes with the Harness claude-code, and only with it');
-      else if (claudeCode && role !== 'builder')
+      if (claudeCode && role !== 'builder')
         issue('harness', 'HARNESS_NOT_SUPPORTED', `The Claude Code Harness runs only the Builder; this role follows ${role === 'triager' ? '#279' : '#278'}`, {
           explained: true,
         });
-      // #289: `factory login --harness claude-code` writes this file and no other, so the worker reads what the login wrote.
+      // The Anthropic provider is the Claude Code Harness's, and only its.
+      else if (claudeCode !== (model.provider === 'anthropic'))
+        issue('provider', 'HARNESS_PROVIDER_MISMATCH', 'The provider anthropic goes with the Harness claude-code, and only with it');
+      // `factory login --harness claude-code` writes this file and no other, so the worker reads what the login wrote.
       else if (claudeCode && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(model.model))
         issue('model', 'CONFIGURATION_INVALID', 'A Claude Code model id is letters, digits, dots, underscores and dashes');
       else if (claudeCode && model.credentialFile !== claudeCodeCredentialFile)

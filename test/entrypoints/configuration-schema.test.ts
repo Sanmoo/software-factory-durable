@@ -420,6 +420,11 @@ test('each models entry takes `harness`: absent or `pi` is the Pi; `claude-code`
       [{ code: 'HARNESS_NOT_SUPPORTED', path: `models.${role}.harness`, message: `The Claude Code Harness runs only the Builder; this role follows ${issue}` }],
       role,
     );
+  assert.deepEqual(
+    errorsOf(configuration.replace('model: spec-model}', 'model: spec-model, harness: claude-code}')).map(error => error.code),
+    ['HARNESS_NOT_SUPPORTED'],
+    'with any provider, the role names where it is followed',
+  );
   assert.deepEqual(errorsOf(configuration.replace('model: spec-model}', 'model: spec-model, harness: codex}')), [
     { code: 'CONFIGURATION_INVALID', path: 'models.spec.harness' },
   ]);

@@ -253,7 +253,7 @@ function rolePolicies(input: {
     !(input.context.role !== 'builder' && input.copyOutput === true)
   );
 }
-/** The Claude Code Harness runs the Builder only (#278 for the Reviewers). */
+/** The Claude Code Harness runs the Builder only; the Reviewers stay on the Pi. */
 const harnessPolicy = (input: { context: { role: string }; profile: { harness?: string | undefined } }) =>
   input.profile.harness !== 'claude-code' || input.context.role === 'builder';
 /** MCP tools are a Builder's, never of the activation that publishes (its push is not the WIP one): that session reads nothing external. */
