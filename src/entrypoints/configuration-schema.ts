@@ -324,6 +324,8 @@ const schema = z
           explained: true,
         });
       // #289: `factory login --harness claude-code` writes this file and no other, so the worker reads what the login wrote.
+      else if (claudeCode && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(model.model))
+        issue('model', 'CONFIGURATION_INVALID', 'A Claude Code model id is letters, digits, dots, underscores and dashes');
       else if (claudeCode && model.credentialFile !== claudeCodeCredentialFile)
         issue('credentialFile', 'HARNESS_CREDENTIAL_FILE', `The Claude Code Builder reads ${claudeCodeCredentialFile}, the file factory login writes`);
     }

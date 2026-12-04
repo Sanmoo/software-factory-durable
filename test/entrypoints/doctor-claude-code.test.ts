@@ -4,9 +4,10 @@ import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { productionModelChecks, productionProfile } from '../../src/entrypoints/release.js';
-import { claudeCodeCredentialDiagnostic } from '../../src/workers/index.js';
+import { claudeCodeCredentialDiagnostic } from '../../src/entrypoints/doctor.js';
 
-// What `doctor` says of a Builder on the Claude Code Harness, offline: the profile it accepts and the credential file `factory login` wrote.
+// What `doctor` says of a Builder on the Claude Code Harness, offline: the profile it accepts and the content of the credential file `factory
+// login` wrote (whether the file is private is the `credential-file` check's, as for every credential).
 const pi = { provider: productionProfile.model.providerId, model: productionProfile.model.modelId };
 const day = 86_400_000;
 const token = `sk-ant-oat01-${'a'.repeat(40)}`;
@@ -37,14 +38,13 @@ async function credential(t: { after(fn: () => Promise<void>): void }, content: 
 }
 const saved = (type: string, value: string, createdAt: number) => JSON.stringify({ type, value, createdAt: new Date(createdAt).toISOString() });
 
-test('the credential check reads the file offline: present, private and in the format of its type', async t => {
+test('the credential check reads the file offline: present and in the format of its type', async t => {
   const now = Date.parse('2026-12-04T12:00:00Z');
   const ok = await claudeCodeCredentialDiagnostic(await credential(t, saved('subscription-token', token, now - 10 * day)), now);
   assert.deepEqual([ok.id, ok.status], ['claude-code-credential', 'ok']);
   assert.doesNotMatch(JSON.stringify(ok), /sk-ant/, 'the value never leaves the file');
   for (const [name, path] of [
     ['missing', join(tmpdir(), 'cc-doctor-absent', 'claude-code.json')],
-    ['readable by others', await credential(t, saved('subscription-token', token, now), 0o644)],
     ['an API key saved as a subscription token', await credential(t, saved('subscription-token', `sk-ant-api03-${'a'.repeat(40)}`, now))],
     ['not JSON', await credential(t, 'token')],
   ] as const) {

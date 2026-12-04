@@ -49,7 +49,7 @@ const legacyProfile = z.strictObject({
       .max(16),
   }),
 });
-// A Builder on the Claude Code Harness. Only a worker bootstrap carries it: the installation's configuration still refuses the Harness.
+// A Builder on the Claude Code Harness: the configuration admits it on the Builder only.
 const claudeCodeProfile = z.strictObject({
   harness: z.literal('claude-code'),
   systemPrompt: text,
@@ -63,7 +63,7 @@ const claudeCodeProfile = z.strictObject({
     .regex(/^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/)
     .exactOptional(),
 });
-const launchProfile = z.union([legacyProfile, oauthProfile]);
+const launchProfile = z.union([legacyProfile, oauthProfile, claudeCodeProfile]);
 const bootstrap = z.strictObject({
   version: z.literal(1),
   copyOutput: z.boolean().optional(),
@@ -253,10 +253,16 @@ function rolePolicies(input: {
     !(input.context.role !== 'builder' && input.copyOutput === true)
   );
 }
+/** The Claude Code Harness runs the Builder only (#278 for the Reviewers). */
+const harnessPolicy = (input: { context: { role: string }; profile: { harness?: string | undefined } }) =>
+  input.profile.harness !== 'claude-code' || input.context.role === 'builder';
 /** MCP tools are a Builder's, never of the activation that publishes (its push is not the WIP one): that session reads nothing external. */
 const mcpPolicy = (input: { context: { role: string }; mcp?: unknown; pushPolicy?: { wip?: true | undefined } | undefined }) =>
   input.mcp === undefined || (input.context.role === 'builder' && (input.pushPolicy === undefined || input.pushPolicy.wip === true));
-export const workerBootstrapSchema = bootstrap.refine(rolePolicies, 'WORKER_POLICY_ROLE_DENIED').refine(mcpPolicy, 'WORKER_POLICY_ROLE_DENIED');
+export const workerBootstrapSchema = bootstrap
+  .refine(rolePolicies, 'WORKER_POLICY_ROLE_DENIED')
+  .refine(harnessPolicy, 'WORKER_POLICY_ROLE_DENIED')
+  .refine(mcpPolicy, 'WORKER_POLICY_ROLE_DENIED');
 export const workerLaunchSchema = bootstrap
   .pick({
     context: true,
@@ -281,6 +287,7 @@ export const workerLaunchSchema = bootstrap
   .extend({ profile: launchProfile })
   .strict()
   .refine(rolePolicies, 'WORKER_POLICY_ROLE_DENIED')
+  .refine(harnessPolicy, 'WORKER_POLICY_ROLE_DENIED')
   .refine(mcpPolicy, 'WORKER_POLICY_ROLE_DENIED')
   // The continued session is resolved by the owner launcher from `continueFrom`, never supplied by the launch request.
   .refine(input => input.review?.session === undefined, 'WORKER_POLICY_ROLE_DENIED');

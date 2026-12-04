@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { composeProductionExecution, latestContinuationPack, productionSkillPack } from '../../src/entrypoints/controller/composition.js';
@@ -127,6 +128,43 @@ test('#48: a role runs at its configured reasoning level; the roles without one 
     (['builder', 'standards', 'spec'] as const).map(role => composed.summary.profiles[role].thinkingLevel),
     ['max', 'high', 'max'],
   );
+});
+
+test('#290: a Builder on the Claude Code Harness runs its configured model with the installation credential; the Reviewers stay on the Pi', async () => {
+  const builder = {
+    provider: 'anthropic',
+    model: 'claude-any-id',
+    harness: 'claude-code' as const,
+    credentialFile: 'credentials/claude-code.json',
+    thinkingLevel: 'high' as const,
+  };
+  const composed = await composeProductionExecution({
+    root: '/installation',
+    effective: { ...effective, models: { ...effective.models, builder } },
+    guestAssets,
+    github,
+  });
+  assert.equal(composed.status, 'composed');
+  if (composed.status !== 'composed') return;
+  assert.deepEqual(
+    { ...composed.summary.profiles.builder, systemPromptSha256: undefined },
+    {
+      harness: 'claude-code',
+      id: 'claude-code-2.1.335',
+      providerId: 'anthropic',
+      modelId: 'claude-any-id',
+      thinkingLevel: 'high',
+      credentialFile: '/installation/credentials/claude-code.json',
+      systemPromptSha256: undefined,
+    },
+  );
+  // The same Factory prompt as the Builder on the Pi.
+  assert.equal(composed.summary.profiles.builder.systemPromptSha256, createHash('sha256').update(productionProfile.prompts.builder).digest('hex'));
+  assert.equal(composed.summary.profiles.spec.harness, 'pi');
+  // A quota wait of the Harness holds every Builder of this credential.
+  assert.equal(composed.ports.builderCredential, 'credentials/claude-code.json');
+  const pi = await composeProductionExecution({ root: '/installation', effective, guestAssets, github });
+  assert.equal(pi.status === 'composed' && 'builderCredential' in pi.ports, false);
 });
 
 test('production composition refuses any role whose configured provider/model is not the release profile; no fallback, no partial ports', async () => {

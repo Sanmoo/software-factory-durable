@@ -440,4 +440,5 @@ test('a Harness and a provider that do not go together are refused, and the Clau
     claudeCodeBuilder.replace('credentials/claude-code.json', 'credentials/other.json'),
   ])
     assert.deepEqual(builder(entry), [{ code: 'HARNESS_CREDENTIAL_FILE', path: 'models.builder.credentialFile' }], entry);
+  assert.deepEqual(builder(claudeCodeBuilder.replace('claude-any-id', 'claude any/id')), [{ code: 'CONFIGURATION_INVALID', path: 'models.builder.model' }]);
 });

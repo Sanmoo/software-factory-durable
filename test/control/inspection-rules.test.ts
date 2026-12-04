@@ -633,6 +633,7 @@ test('a chained Execution carries its outcome, charge, duration, recoveries, blo
       boot: 'boot-1',
       startedAt: at,
       harness: 'pi',
+      profile: null,
       endedAt: null,
       charge: 'corrections:charged',
       duration: 'measured',
@@ -696,6 +697,7 @@ test('a chained Execution carries its outcome, charge, duration, recoveries, blo
     boot: null,
     startedAt: null,
     harness: null,
+    profile: null,
     endedAt: at,
     charge: null,
     duration: 'not-started',
@@ -1624,8 +1626,9 @@ test('a failed Builder is searched in its boot only when it started and returned
   assert.equal(unreturnedFailure({ ...failed, end: null }), false);
 });
 
-test('show says the Harness of each started Execution: the one on its start receipt, the Pi for a receipt recorded before the Harness existed', () => {
-  const recorded = basisExecution('e-1', { start: { receiptId: 'r', confirmedAt: at, harness: 'pi' } });
+test('show says the Harness and the profile of each started Execution: the ones on its start receipt, the Pi for a receipt recorded before the Harness existed', () => {
+  const profile = { runtime: 'claude-code-2.1.335', model: 'claude-any-id', credential: 'subscription-token' };
+  const recorded = basisExecution('e-1', { start: { receiptId: 'r', confirmedAt: at, harness: 'claude-code', profile } });
   const old = basisExecution('e-2');
   const unstarted = basisExecution('e-3', { start: null, state: 'reserved' });
   const chain = chainOf(work({ previousExecutions: [recorded, old], execution: unstarted }), [], {
@@ -1634,11 +1637,11 @@ test('show says the Harness of each started Execution: the one on its start rece
     lastPolledAt: null,
   });
   assert.deepEqual(
-    chain.executions.map(item => [item.executionId, item.harness]),
+    chain.executions.map(item => [item.executionId, item.harness, item.profile]),
     [
-      ['e-1', 'pi'],
-      ['e-2', 'pi'],
-      ['e-3', null],
+      ['e-1', 'claude-code', profile],
+      ['e-2', 'pi', null],
+      ['e-3', null, null],
     ],
   );
 });

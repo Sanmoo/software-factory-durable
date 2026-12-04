@@ -47,6 +47,25 @@ test('observeStart: the receipt names the Harness its worker ran', async () => {
   }
 });
 
+test('observeStart: the receipt says the runtime and the model its worker ran; the kind of credential is known only to the live start', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'observe-start-'));
+  try {
+    const workers = createWorkers({ root, knownSecrets: [], profile: {} as never });
+    const reference = await (
+      await createRecords({ root })
+    ).record(context, { ...receiptEvent(), harness: 'claude-code', providerId: 'anthropic', modelId: 'claude-any-id', profile: null });
+    const observed = await workers.observeStart(ids);
+    assert.deepEqual(observed.kind === 'receipt' ? observed.receipt : null, {
+      ...ids,
+      id: reference.id,
+      harness: 'claude-code',
+      profile: { runtime: 'claude-code-2.1.335', model: 'claude-any-id', credential: null },
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('observeStart: partial, multiple, mismatched or corrupt receipts are uncertain, never absence', async () => {
   const root = await mkdtemp(join(tmpdir(), 'observe-start-'));
   try {

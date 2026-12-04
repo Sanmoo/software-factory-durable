@@ -332,7 +332,7 @@ export async function settleInterruption(
     }
     if (start.source === 'receipt-discovered') {
       // "Recibo completo sincronizado confirma início e consumo único mesmo sem notificação".
-      execution.start = { receiptId: start.receiptId, confirmedAt: now, harness: receiptHarness(observed) };
+      execution.start = discoveredStart(start.receiptId, observed, now);
       work.history.push({
         at: now,
         event: 'execution-started',
@@ -477,6 +477,11 @@ function questionNoteOf(question: QuestionObservation | null | undefined): strin
 
 /** The Harness a discovered start receipt names. */
 const receiptHarness = (observed: StartObservation | null | undefined) => harnessOf(observed?.kind === 'receipt' ? observed.receipt.harness : undefined);
+/** The start a discovered receipt confirms: its Harness and, when the receipt gives one, the profile the Execution ran. */
+function discoveredStart(receiptId: string, observed: StartObservation | null | undefined, now: string) {
+  const profile = observed?.kind === 'receipt' ? observed.receipt.profile : undefined;
+  return { receiptId, confirmedAt: now, harness: receiptHarness(observed), ...(profile ? { profile } : {}) };
+}
 
 /** The start observation `startDecision` weighs: only a receipt of THIS Execution (`matching`) is one. */
 function startObservationOf(observed: StartObservation | null, matching: boolean): Parameters<typeof startDecision>[0]['observation'] {

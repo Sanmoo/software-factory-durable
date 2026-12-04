@@ -38,7 +38,7 @@ import {
 import { applyContinuationRequest, applyHarnessQuotaWait, applyRecoveryRequest, backoffRunning, bootDeferralRunning } from './recovery-request.js';
 import { budgetEndProgress, budgetExhaustedCode, originProgress } from '../rules/budget-continuation.js';
 import { impediment, type ImpedimentCode } from '../rules/impediment-owner.js';
-import type { CheckoutFingerprint, Harness, InterruptionCause } from '../../contracts/index.js';
+import type { CheckoutFingerprint, Harness, InterruptionCause, StartProfile } from '../../contracts/index.js';
 import { settleCancellation } from '../rules/cycles.js';
 
 /** Ticket 25: after a Slot/reservation release, a cancelled Work's cancellation becomes `ceased` when nothing of it can still act. */
@@ -739,12 +739,20 @@ export async function reconcileLostCredentials(session: Session, live: (executio
   return reconciled;
 }
 
+/** The start of an Execution its receipt confirms now: the Harness it names (the Pi on an older receipt) and the profile, when it gives one. */
+const confirmedStart = (receipt: { id: string; harness?: Harness | undefined; profile?: StartProfile | undefined }) => ({
+  receiptId: receipt.id,
+  confirmedAt: new Date().toISOString(),
+  harness: harnessOf(receipt.harness),
+  ...(receipt.profile ? { profile: receipt.profile } : {}),
+});
+
 /** "Confirmar início" (spec §3.4/5.3): the receipt of THIS Execution is consumed exactly once; a different receipt is a conflict. */
 export async function confirmStart(
   session: Session,
   work_id: string,
   executionId: string,
-  receipt: { workId: string; id: string; executionId: string; invocationId: string; harness?: Harness | undefined },
+  receipt: { workId: string; id: string; executionId: string; invocationId: string; harness?: Harness | undefined; profile?: StartProfile | undefined },
   /** Identity of THIS controller process: the origin of the monotonic elapsed values of this Execution. */
   origin: string | null = null,
 ): Promise<'confirmed' | 'already-confirmed' | 'conflict' | 'stale'> {
@@ -755,7 +763,7 @@ export async function confirmStart(
     if (receipt.executionId !== execution.executionId || receipt.invocationId !== execution.invocationId) return 'conflict' as const;
     if (execution.start) return execution.start.receiptId === receipt.id ? ('already-confirmed' as const) : ('conflict' as const);
     if (execution.state !== 'reserved' || execution.dispatch.phase !== 'activation-requested') return 'stale' as const;
-    execution.start = { receiptId: receipt.id, confirmedAt: new Date().toISOString(), harness: harnessOf(receipt.harness) };
+    execution.start = confirmedStart(receipt);
     execution.state = 'started';
     execution.dispatch.phase = 'started';
     execution.dispatch.updatedAt = execution.start.confirmedAt;

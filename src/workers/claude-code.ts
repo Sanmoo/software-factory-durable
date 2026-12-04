@@ -7,7 +7,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { privateSetupDirectory, privateSetupFile } from './factory-oauth.js';
-import { claudeCodeCredentialFile, type Diagnostic } from '../contracts/index.js';
+import { claudeCodeCredentialFile, claudeCodeCredentialFormats } from '../contracts/index.js';
 
 /**
  * The Claude Code binary the release ships: the native package the pinned Agent SDK brings for this platform, resolved from the
@@ -114,47 +114,13 @@ export async function readClaudeCodeCredential(path: string): Promise<ClaudeCode
   }
 }
 
-// Format only, no network: the subscription token `claude setup-token` prints, or an Anthropic API key. Pasting one kind for the other fails.
-const credentialFormats = {
-  'subscription-token': /^sk-ant-oat\d{2}-[A-Za-z0-9_-]{20,4000}$/,
-  'api-key': /^sk-ant-api\d{2}-[A-Za-z0-9_-]{20,4000}$/,
-} as const;
-
-// A subscription token from `claude setup-token` lasts one year; the doctor warns a month before.
-const subscriptionWarningDays = 335;
-/**
- * What `doctor` says of the Claude Code credential file, offline: present, private, of this user and in the format of its type, and for a
- * subscription token, whether it nears one year from the date the file records. The value never leaves the file.
- */
-export async function claudeCodeCredentialDiagnostic(path: string, now = Date.now()): Promise<Diagnostic> {
-  const login = 'Operator runs `factory login --harness claude-code --root <root>` on this host; doctor never calls the network.';
-  const credential = await readClaudeCodeCredential(path).catch(() => null);
-  if (!credential || !credentialFormats[credential.type].test(credential.value))
-    return {
-      id: 'claude-code-credential',
-      status: 'blocked',
-      message: 'The Claude Code credential file is missing, not a private file of this user, or not in the format of its type.',
-      nextStep: login,
-    };
-  const days = Math.floor((now - Date.parse(credential.createdAt)) / 86_400_000);
-  const aging = credential.type === 'subscription-token' && days >= subscriptionWarningDays;
-  return {
-    id: 'claude-code-credential',
-    status: aging ? 'unverified' : 'ok',
-    message: aging
-      ? `The subscription token was saved ${days} days ago and lasts one year: renew it before the Executions fail.`
-      : `A ${credential.type} saved ${days} days ago; its acceptance by the Harness is not tested offline.`,
-    nextStep: aging ? login : 'None.',
-  };
-}
-
 /**
  * Writes the installation's Claude Code credential file (0600) with the type, the value and the creation date. The root and its
  * `credentials` directory must be private (0700) directories of this user, with no link on the way; an existing file must be a private
  * file of this user, which the new one replaces. Throws CLAUDE_CODE_CREDENTIAL_FORMAT or CLAUDE_CODE_CREDENTIAL_PATH, never the value.
  */
 export async function saveClaudeCodeCredential(root: string, type: ClaudeCodeCredential['type'], value: string): Promise<void> {
-  if (!credentialFormats[type].test(value)) throw new Error('CLAUDE_CODE_CREDENTIAL_FORMAT');
+  if (!claudeCodeCredentialFormats[type].test(value)) throw new Error('CLAUDE_CODE_CREDENTIAL_FORMAT');
   const credential: ClaudeCodeCredential = { type, value, createdAt: new Date().toISOString() };
   const path = join(root, claudeCodeCredentialFile);
   const temporary = join(dirname(path), `.claude-code-${randomUUID()}.json`);

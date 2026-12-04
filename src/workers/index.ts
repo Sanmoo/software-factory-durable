@@ -25,18 +25,12 @@ import { observeQuestionRecord, type QuestionObservation } from './question-obse
 export type { QuestionObservation } from './question-observation.js';
 import { observeInvocationSessionUsage, observeSessionCopyUsage, observeSessionUsage, type SessionUsage, type SessionUsageCache } from './session-usage.js';
 export { claudeCodeUsage, sessionUsage, type SessionUsage, type SessionUsageEntry } from './session-usage.js';
-import { harnessOf, runtimeProfileOf, harnesses, type Harness, type InterruptionCause, type ReviewOpinion } from '../contracts/index.js';
+import { readClaudeCodeCredential } from './claude-code.js';
+import { harnessOf, runtimeProfileOf, harnesses, type Harness, type InterruptionCause, type ReviewOpinion, type StartProfile } from '../contracts/index.js';
 import type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
 export type { ReviewerProfile, Invocation } from './worker-start.js';
 export type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
-export {
-  claudeCodeCredentialDiagnostic,
-  claudeCodeEnvironment,
-  claudeCodeExecutable,
-  endSurvivingClaudeCode,
-  saveClaudeCodeCredential,
-  type ClaudeCodeCredential,
-} from './claude-code.js';
+export { claudeCodeEnvironment, claudeCodeExecutable, endSurvivingClaudeCode, saveClaudeCodeCredential, type ClaudeCodeCredential } from './claude-code.js';
 export { builderSkillPack, builderSkillPacks, skillPackContinues, skillPacks, type SkillPackId } from './skill-pack.js';
 /** Ticket 13 gate evidence (Host ledger) as a public Worker surface, so Control-level tests can resolve real evidence instead of
  * synthesizing it. Runtime use remains inside the Builder host (`worker-session`). */
@@ -173,7 +167,17 @@ const saysBuilderFacts = (completion: z.infer<typeof completionSchema>) =>
     (completion.status === 'failure' && (completion.sessionAbsent || completion.quotaResetsAt)),
   );
 const startSchema = z.strictObject({ receipt: reference, invocation: z.strictObject({ executionId: z.string(), invocationId: z.string() }) });
-type Started = z.infer<typeof startSchema> & { harness: Harness };
+type Started = z.infer<typeof startSchema> & { harness: Harness; profile: StartProfile };
+/** The profile a launch runs, as the host knows it when its worker starts; a Claude Code credential's kind is read from its file, never its value. */
+export async function startProfileOf(profile: WorkerLaunch['profile']): Promise<StartProfile> {
+  const credential =
+    profile.harness === 'claude-code'
+      ? ((await readClaudeCodeCredential(profile.credentialFile).catch(() => null))?.type ?? null)
+      : 'auth' in profile
+        ? profile.auth
+        : 'api-key';
+  return { runtime: runtimeProfileOf(profile), model: profile.modelId, credential };
+}
 const mcpCalls = mcpCallsSchema.optional();
 const overage = overageSchema;
 const completionSchema = z.discriminatedUnion('status', [
@@ -218,11 +222,21 @@ const startRecordSchema = z.object({
     suppliedContext: z.object({ workId: z.string(), executionId: z.string(), invocationId: z.string() }),
     // Absent on a receipt recorded before the Harness existed: the Pi.
     harness: z.enum(harnesses).default('pi'),
+    // The model and the Pi's SDK profile (null on the Claude Code Harness); absent on an older receipt.
+    modelId: z.string().optional(),
+    profile: z.object({ id: z.string() }).nullable().optional(),
   }),
 });
+/** The profile a `worker-start` record says its worker ran (none on an older record); the kind of credential only the live start knows. */
+const recordedProfile = (event: z.infer<typeof startRecordSchema>['event']): { profile?: StartProfile } =>
+  event.modelId ? { profile: { runtime: runtimeProfileOf({ harness: event.harness, id: event.profile?.id }), model: event.modelId, credential: null } } : {};
 /** Ticket 26: what the receipt facet of `observe` established (see `observeStart`). */
 export type StartObservation =
-  | { kind: 'receipt'; receipt: { workId: string; id: string; executionId: string; invocationId: string; harness: Harness }; recordedAt: string }
+  | {
+      kind: 'receipt';
+      receipt: { workId: string; id: string; executionId: string; invocationId: string; harness: Harness; profile?: StartProfile };
+      recordedAt: string;
+    }
   | { kind: 'absent'; completeness: 'complete' }
   | { kind: 'uncertain'; code: string };
 
@@ -297,6 +311,7 @@ export function createWorkers(configuration?: Configuration) {
             executionId: input.executionId,
             invocationId: input.invocationId,
             harness: parsed.event.harness,
+            ...recordedProfile(parsed.event),
           },
           recordedAt: parsed.recordedAt,
         };
@@ -517,6 +532,7 @@ export function createWorkers(configuration?: Configuration) {
         knownSecrets: configuration.knownSecrets,
       });
       if (!request.success || invocation.signal.aborted) throw new Error('WORKER_LAUNCH_INVALID');
+      const startProfile = await startProfileOf(request.data.profile);
       if (delivery?.credential !== undefined && (request.data.context.role !== 'builder' || typeof delivery.credential.token !== 'string'))
         throw new Error('WORKER_LAUNCH_INVALID');
       const context = request.data.context;
@@ -721,7 +737,7 @@ export function createWorkers(configuration?: Configuration) {
                   throw new Error('WORKER_EXECUTION_UNCERTAIN');
                 start = parsed;
                 // The Harness of the profile this launch ran, as the worker's start receipt records it.
-                startedResolve({ ...parsed, harness: harnessOf(request.data.profile.harness) });
+                startedResolve({ ...parsed, harness: harnessOf(request.data.profile.harness), profile: startProfile });
                 continue;
               }
               if (message.kind === 'worker-completed' && start) {

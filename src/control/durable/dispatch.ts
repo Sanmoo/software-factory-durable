@@ -3265,7 +3265,7 @@ export function createDispatcher(deps: {
             session,
             work.work_id,
             executionId,
-            { ...start.receipt, ...start.invocation, harness: start.harness },
+            { ...start.receipt, ...start.invocation, harness: start.harness, profile: start.profile },
             deps.controllerRunId ?? null,
           );
         } finally {
