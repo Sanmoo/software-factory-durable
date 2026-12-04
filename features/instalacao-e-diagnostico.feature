@@ -27,7 +27,7 @@ Funcionalidade: Instalação e diagnóstico
     Quando o operador roda `factory doctor`
     Então o doctor avisa que o Harness Claude Code é aceito e ainda não foi provado
 
-  Cenário: O doctor reprova o Claude Code nos Revisores
+  Cenário: O doctor avisa que os Revisores no Claude Code ainda não foram provados
     Dado uma instalação configurada com os Revisores no Harness Claude Code
     Quando o operador roda `factory doctor`
-    Então o doctor reprova a instalação porque o Claude Code só é aceito no Builder
+    Então o doctor avisa que o Harness Claude Code é aceito e ainda não foi provado
