@@ -148,6 +148,8 @@ type Owner = {
   answer?: (message: Record<string, unknown>, child: Child, live: { api: AnthropicApi; calls: string[] }) => void;
   /** The credential the file holds; absent, the key the API double accepts. */
   credential?: string;
+  /** The file holds the subscription token the API double accepts instead. */
+  subscription?: true;
 };
 
 async function launch(t: TestContext, turns: ScriptedTurn[], owner: Owner = {}) {
@@ -168,7 +170,10 @@ async function launch(t: TestContext, turns: ScriptedTurn[], owner: Owner = {}) 
   for (const path of [...(owner.directory ? [] : [directory, join(directory, 'sessions')]), recordsRoot, join(f.root, 't'), join(f.root, 'c')])
     await mkdir(path, { mode: 0o700 });
   const credentialFile = join(f.root, 'claude-code.json');
-  await writeFile(credentialFile, JSON.stringify({ type: 'api-key', value: owner.credential ?? api.apiKey, createdAt: new Date().toISOString() }), {
+  const declared = owner.subscription
+    ? { type: 'subscription-token', value: api.subscriptionToken }
+    : { type: 'api-key', value: owner.credential ?? api.apiKey };
+  await writeFile(credentialFile, JSON.stringify({ ...declared, createdAt: new Date().toISOString() }), {
     mode: 0o600,
   });
   // The launcher's own environment holds the other credential and a personal configuration; the worker's environment is closed.
@@ -329,6 +334,26 @@ test('a credential the Harness refuses ends the activation as a refused credenti
   const requests = run.api.messages().length;
   assert.ok(requests >= 1 && requests < 6, String(requests));
   assert.ok(run.api.requests.every(request => request.headers['x-api-key'] === 'sk-ant-api03-' + 'refused'));
+});
+
+test('a quota the subscription ran out of ends the activation as a quota limit with its reset, without retrying', { timeout: remainingMs() }, async t => {
+  const resetsAt = Math.floor(Date.now() / 1000) + 7200;
+  const run = await launch(t, [{ quota: resetsAt }], { subscription: true });
+  assert.equal(run.code, 0);
+  const result = run.messages.find(message => message.kind === 'worker-result');
+  assert.deepEqual(
+    [result?.status, result?.harnessFailure, result?.quotaResetsAt],
+    ['interrupted', 'quota-limit', new Date(resetsAt * 1000).toISOString()],
+    JSON.stringify(run.messages),
+  );
+  assert.equal(run.api.messages().length, 1);
+});
+
+test('a Builder whose request ran in the paid overage of the subscription says so in its result', { timeout: remainingMs() }, async t => {
+  const run = await launch(t, [{ text: 'done', overage: true }], { subscription: true });
+  assert.equal(run.code, 0);
+  const result = run.messages.find(message => message.kind === 'worker-result');
+  assert.deepEqual([result?.status, result?.overage], ['completed', true], JSON.stringify(run.messages));
 });
 
 const late = { name: 'mcp__factory__bash', input: { command: 'echo late' } };

@@ -157,6 +157,25 @@ test("an open Question is the Work's wait, not an impediment", async () => {
   assert.match(text, /<dt>Bloqueio<\/dt>\s*<dd><b>nenhum<\/b>/);
 });
 
+test('a Work held by the Harness quota waits for it until its reset', async () => {
+  const work = show as Extract<ShowView, { kind: 'work' }>;
+  const quota = {
+    ...work,
+    work: {
+      ...work.work,
+      impediments: [],
+      dispatch: {
+        ...work.work.dispatch,
+        reasons: ['HARNESS_QUOTA_WAIT'],
+        quotaWait: { until: '2026-12-03T15:00:00.000Z', credential: 'credentials/claude-code.json' },
+      },
+    },
+    chain: { ...work.chain, phase: { code: 'queued', waitingFor: 'slot-or-dependencies', nextStep: null } },
+  };
+  const { text } = await rendered('/works/w-1', { show: quota });
+  assert.match(text, /<dt>Espera<\/dt>\s*<dd><b>quota do Harness até 2026-12-03 15:00:00 UTC<\/b>/);
+});
+
 test('each Execution has its state, result, duration, reviews, tokens, boot time and links to its captures and history', async () => {
   const { text } = await rendered('/works/w-1', { show, usage, logs });
   const [first, second] = text.split('Execução <b>').slice(1) as [string, string];

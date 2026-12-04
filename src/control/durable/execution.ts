@@ -31,10 +31,11 @@ import {
   blockedRequestToken,
   blocksReturnedFailure,
   classifyInterruption,
+  harnessQuotaCode,
   returnedFailureRecovery,
   reviewIncompleteCode,
 } from '../rules/recovery.js';
-import { applyContinuationRequest, applyRecoveryRequest, backoffRunning, bootDeferralRunning } from './recovery-request.js';
+import { applyContinuationRequest, applyHarnessQuotaWait, applyRecoveryRequest, backoffRunning, bootDeferralRunning } from './recovery-request.js';
 import { budgetEndProgress, budgetExhaustedCode, originProgress } from '../rules/budget-continuation.js';
 import { impediment, type ImpedimentCode } from '../rules/impediment-owner.js';
 import type { CheckoutFingerprint, Harness, InterruptionCause } from '../../contracts/index.js';
@@ -803,8 +804,22 @@ export const recordEnd = (
   /** Host-observed preserved session of the Builder (ticket 11); never invented when the completion did not carry it. */
   preserved: NonNullable<ExecutionView['end']>['session'] = null,
   /** What a failed Builder completion carried: its cause; `sessionAbsent` when its worker ended before its session file existed. `mcpCalls`:
-   * the calls per MCP server its worker reported. */
-  { cause, sessionAbsent, mcpCalls }: { cause?: InterruptionCause; sessionAbsent?: true; mcpCalls?: Record<string, number> | undefined } = {},
+   * the calls per MCP server its worker reported; `overage`: a request ran in paid overage. A quota limit's reset and the Builder's credential. */
+  {
+    cause,
+    sessionAbsent,
+    mcpCalls,
+    overage,
+    quotaResetsAt,
+    credential,
+  }: {
+    cause?: InterruptionCause;
+    sessionAbsent?: true;
+    mcpCalls?: Record<string, number> | undefined;
+    overage?: true | undefined;
+    quotaResetsAt?: string | undefined;
+    credential?: string | undefined;
+  } = {},
 ) =>
   advance(session, work_id, executionId, { state: 'started', phases: ['started'] }, (execution, work) => {
     execution.state = 'ended';
@@ -819,6 +834,8 @@ export const recordEnd = (
       ...(sessionAbsent ? { sessionAbsent: true as const } : {}),
       ...(cause ? { cause } : {}),
       ...(mcpCalls ? { mcpCalls } : {}),
+      ...(overage ? { overage } : {}),
+      ...(code === harnessQuotaCode ? { quota: { resetsAt: quotaResetsAt ?? null, credential: credential ?? null } } : {}),
     };
     reofferUnlessCompleted(work, executionId, outcome, execution.end.at);
     history(work, 'execution-ended', executionId, code ?? outcome);
@@ -1020,6 +1037,13 @@ export function applyConfirmedCessation(
       code: end.code,
       at: execution.slot.releasedAt!,
       detail: `${end.code}:progress:${progress.commits ? 'commits' : ''}${progress.commits && progress.checkout ? '+' : ''}${progress.checkout ? 'checkout' : ''}`,
+    });
+  } else if (end.outcome === 'failure' && end.code === harnessQuotaCode && !work.cancellation) {
+    applyHarnessQuotaWait(work, {
+      executionId,
+      resetsAt: end.quota?.resetsAt ?? null,
+      credential: end.quota?.credential ?? null,
+      at: execution.slot.releasedAt!,
     });
   } else if (end.outcome === 'failure' && classifyInterruption(end.code).kind === 'recoverable' && !work.cancellation) {
     applyRecoveryRequest(work, { executionId, code: end.code ?? 'CONTROLLER_CRASH', at: execution.slot.releasedAt! });

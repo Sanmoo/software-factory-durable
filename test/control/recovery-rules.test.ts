@@ -9,6 +9,8 @@ import {
   classifyInterruption,
   dispatchGate,
   endDecision,
+  harnessQuotaHold,
+  harnessQuotaWait,
   interruptionRecoveryPrompt,
   interruptionSettlement,
   isDiskRemedy,
@@ -705,4 +707,28 @@ test('the substitute instruction is exact, for an operational recovery and for a
       '```',
     ].join('\n'),
   );
+});
+
+test('the quota limit of the Harness waits until the reset it gave, or a fixed interval, and holds every Builder of its credential', () => {
+  const at = '2026-12-03T10:00:00.000Z';
+  const atMs = Date.parse(at);
+  assert.equal(classifyInterruption('WORKER_HARNESS_QUOTA_LIMIT').kind, 'blocking', 'never an operational recovery');
+  assert.deepEqual(harnessQuotaWait(Date.parse('2026-12-03T15:00:00.000Z'), atMs), { notBeforeMs: Date.parse('2026-12-03T15:00:00.000Z'), waitSeconds: 18000 });
+  // No reset, or one that is not ahead: the fixed interval declared with the budgets.
+  for (const resetsAt of [null, atMs, atMs - 3600_000])
+    assert.deepEqual(harnessQuotaWait(resetsAt, atMs), { notBeforeMs: atMs + 3600_000, waitSeconds: 3600 }, String(resetsAt));
+
+  const wait = (credential: string | null, notBefore: string, result: 'open' | 'cancelled' = 'open', code = 'WORKER_HARNESS_QUOTA_LIMIT') => ({
+    result,
+    bootDeferral: { code, executionId: 'e', requestedAt: at, notBefore, waitSeconds: 1, attempt: 0, credential },
+  });
+  const now = '2026-12-03T12:00:00.000Z';
+  const works = [wait('credentials/a.json', '2026-12-03T13:00:00.000Z'), wait('credentials/a.json', '2026-12-03T14:00:00.000Z')];
+  assert.equal(harnessQuotaHold(works, 'credentials/a.json', now)?.notBefore, '2026-12-03T14:00:00.000Z', 'the latest reset of the credential');
+  assert.equal(harnessQuotaHold(works, 'credentials/b.json', now), null, 'another credential is not affected');
+  assert.equal(harnessQuotaHold(works, 'credentials/a.json', '2026-12-03T14:00:00.000Z'), null, 'the reset came');
+  assert.equal(harnessQuotaHold([wait(null, '2026-12-03T13:00:00.000Z')], null, now)?.credential, null);
+  assert.equal(harnessQuotaHold([wait('credentials/a.json', '2026-12-03T13:00:00.000Z', 'cancelled')], 'credentials/a.json', now), null);
+  assert.equal(harnessQuotaHold([wait('credentials/a.json', '2026-12-03T13:00:00.000Z', 'open', 'SANDBOX_CAPACITY')], 'credentials/a.json', now), null);
+  assert.equal(harnessQuotaHold([{ result: 'open', bootDeferral: null }], 'credentials/a.json', now), null);
 });

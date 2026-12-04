@@ -311,6 +311,39 @@ test('a credential the Harness refused blocks the Work at once, consumes no reco
   assert.deepEqual([work.execution!.end!.outcome, work.impediments.some(item => item.code === 'RECOVERY_BLOCKED')], ['completed', false]);
 });
 
+test('the Harness quota limit waits for its reset, charges nothing, holds every Builder of the credential and lets them return by themselves', async t => {
+  const h = await harness(t, { issues: [3, 4] });
+  const resetsAt = new Date(Date.now() + 2 * 3600_000).toISOString();
+  await h.start([{ kind: 'fail', code: 'WORKER_HARNESS_QUOTA_LIMIT', quotaResetsAt: resetsAt }, { kind: 'complete', overage: true }, { kind: 'complete' }]);
+  await idle(h, 1);
+  h.current().doubles.jumpCalendar(3600_000);
+  await h.rounds(3);
+  let [first, second] = [await h.work(3), await h.work(4)];
+  assert.deepEqual(
+    [first.execution!.end!.code, first.pendingRecovery, first.impediments, first.queue.pending, first.budget!.recoveries.consumed],
+    ['WORKER_HARNESS_QUOTA_LIMIT', null, [], true, 0],
+    'neither a recovery nor a Blocker',
+  );
+  assert.deepEqual(first.bootDeferral && [first.bootDeferral.code, first.bootDeferral.notBefore], ['WORKER_HARNESS_QUOTA_LIMIT', resetsAt]);
+  // The wait is the credential's: the other Work does not start either, and both say until when.
+  assert.equal(h.current().doubles.calls('activate').length, 1, 'no Builder of the credential started');
+  for (const work of [first, second]) {
+    assert.ok(work.dispatch.reasons.includes('HARNESS_QUOTA_WAIT'), work.dispatch.reasons.join());
+    assert.deepEqual(work.dispatch.quotaWait, { until: resetsAt, credential: null });
+  }
+  // The reset came: both return by themselves, and the paid overage of the Execution that ran in it is recorded.
+  h.current().doubles.jumpCalendar(3600_000);
+  await h.until(
+    async () => (await h.work(3)).execution?.end?.outcome === 'completed' && (await h.work(4)).execution?.end?.outcome === 'completed',
+    'both done',
+  );
+  [first, second] = [await h.work(3), await h.work(4)];
+  assert.deepEqual([first.execution!.end!.outcome, second.execution!.end!.outcome], ['completed', 'completed']);
+  assert.equal([first, second].filter(work => work.execution!.end!.overage).length, 1);
+  assert.equal(first.budget!.recoveries.consumed, 0);
+  assert.equal(first.dispatch.quotaWait, undefined);
+});
+
 test('AC7: an administrative stop is clean only after confirmed cessation and persistence; it continues in a new Execution without a recovery charge', async t => {
   const h = await harness(t);
   await h.start([{ kind: 'hang' }]);

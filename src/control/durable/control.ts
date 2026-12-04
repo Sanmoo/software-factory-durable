@@ -76,8 +76,9 @@ import { dispatchBlockers, selectNext } from '../rules/dependencies.js';
 import { counterView, defaultLimits, durationView, maxGrantAmount } from '../rules/budget.js';
 import { grantBudget, openCorrection, requestOperationalRecovery } from './budget.js';
 import { reconcileBoot } from './recovery.js';
-import { dispatchGate } from '../rules/recovery.js';
+import { dispatchGate, harnessQuotaHold } from '../rules/recovery.js';
 import { impediment, ownedImpediment } from '../rules/impediment-owner.js';
+type QuotaHold = ReturnType<typeof harnessQuotaHold>;
 import { capabilityImpediment, missingCapabilities, sandboxCapabilityImpediment } from '../rules/capabilities.js';
 import { blockedReferencePattern, blockedStartCodePattern, startRetryRemedies } from '../../contracts/index.js';
 import { backoffRunning, bootDeferralRunning } from './recovery-request.js';
@@ -631,11 +632,14 @@ export async function openControl(options: {
   const pollingView = (): PollingView =>
     poller?.view() ?? { state: 'disabled', intervalSeconds: null, cycles: 0, lastCycleAt: null, source: 'in-memory-observation', repositories: [] };
   // Work-level reasons preventing a start now; the dependency evaluation must belong to the repository's current polling round.
-  const blockers = (work: WorkRecord) => [
+  // #288: the Harness quota wait of the Builder's credential, which holds every Work's start until its reset.
+  const quotaHold = (works: WorkRecord[]) => harnessQuotaHold(works, options.execution?.builderCredential ?? null, new Date(calendar.now()).toISOString());
+  const blockers = (work: WorkRecord, quota: QuotaHold = null) => [
     ...dispatchBlockers({ impediments: work.impediments, evaluation: work.dependencies.latest, currentAttempt: poller?.currentAttempt(work) ?? null }),
     ...runBlockers(work),
+    ...(quota ? ['HARNESS_QUOTA_WAIT'] : []),
   ];
-  const present = (work: WorkRecord, paused: boolean): WorkView => {
+  const present = (work: WorkRecord, paused: boolean, quota: QuotaHold = null): WorkView => {
     const capability = capabilityGate(work);
     const impediments: Impediment[] = [
       ...work.impediments.map(ownedImpediment),
@@ -651,7 +655,7 @@ export async function openControl(options: {
         : []),
     ];
     const execution = work.execution && work.execution.state !== 'released' && !ceasedAndWaiting(work) ? work.execution : null;
-    const reasons = [...(execution ? [] : blockers(work)), ...(dispatchReason ? [dispatchReason] : []), ...(paused ? ['GLOBAL_PAUSE'] : [])];
+    const reasons = [...(execution ? [] : blockers(work, quota)), ...(dispatchReason ? [dispatchReason] : []), ...(paused ? ['GLOBAL_PAUSE'] : [])];
     const deferral = reasons.includes('BOOT_CAPACITY_WAIT') ? (work.bootDeferral ?? null) : null;
     return {
       ...work,
@@ -670,6 +674,7 @@ export async function openControl(options: {
               },
             }
           : {}),
+        ...(reasons.includes('HARNESS_QUOTA_WAIT') && quota ? { quotaWait: { until: quota.notBefore, credential: quota.credential ?? null } } : {}),
       },
       limits: limitsOf(work, impediments),
     };
@@ -697,10 +702,12 @@ export async function openControl(options: {
     };
   };
   // Ticket 22 (spec §4.3): repairs first, FIFO in each category; impeded Works are skipped without losing their position.
-  const selection = (works: WorkRecord[]) =>
-    selectNext(
-      queueOrder(works.filter(work => work.result === 'open' && work.queue.pending)).map(work => ({ work_id: work.work_id, blockers: blockers(work) })),
+  const selection = (works: WorkRecord[]) => {
+    const quota = quotaHold(works);
+    return selectNext(
+      queueOrder(works.filter(work => work.result === 'open' && work.queue.pending)).map(work => ({ work_id: work.work_id, blockers: blockers(work, quota) })),
     );
+  };
   const queued = (works: WorkRecord[], category: 'normal' | 'repair') =>
     queueOrder(works.filter(work => work.queue.pending && work.queue.category === category)).map(work => work.work_id);
   // Ticket 29 (spec §12.1): global impediments by code and non-token consumption, from the authority (tokens/cost: `usage`).
@@ -959,7 +966,10 @@ export async function openControl(options: {
           lastPolledAt: lastPolled?.observedAt ?? null,
           lastPolledCompleteness: lastPolled ? (polled?.completeness ?? null) : null,
         });
-        return fitShow({ kind: 'work', work: present(work, current.paused), lastPolled, questions, chain, omitted: null }, query);
+        return fitShow(
+          { kind: 'work', work: present(work, current.paused, quotaHold(await readWorks(state))), lastPolled, questions, chain, omitted: null },
+          query,
+        );
       }
       const works = await readWorks(state);
       if (query.kind === 'list') {
@@ -977,10 +987,11 @@ export async function openControl(options: {
           forgotten: await readForgotten(state),
           page: { cursor: 0, limit: works.length, returned: works.length, filtered: works.length, total: works.length, nextCursor: null, fitted: false },
         };
+        const quota = quotaHold(works);
         const listed = (items: typeof works) =>
           Promise.all(
             items.map(async work => ({
-              ...present(work, current.paused),
+              ...present(work, current.paused, quota),
               phase: phaseOf(work, await readQuestions(state, work)),
               heldExecution: heldExecutionOf(work),
             })),

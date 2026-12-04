@@ -541,6 +541,8 @@ export type ExecutionPorts = {
   capacity: number;
   /** Host Builder policies applied to every initial Builder invocation. */
   builder: Pick<Invocation, 'skillPack' | 'modelBudget' | 'copyOutput' | 'editSourceMaxBytes'>;
+  /** #288: the credential of the Builder's Harness (its `credentialFile`); a quota wait is this credential's. Absent: one unnamed credential. */
+  builderCredential?: string;
   /** Ticket 17: removal of OWN environments and preservation of their evidence after a confirmed delivery. Absent = no environment cleanup. */
   cleanup?: CleanupPorts;
 };
@@ -714,6 +716,10 @@ export type ExecutionView = {
     cause?: InterruptionCause;
     /** Calls per MCP server the Builder's worker reported, every activation of the Execution summed; names and counts only. Absent: none reported. */
     mcpCalls?: Record<string, number>;
+    /** #288: a request of the Builder's Harness ran in the subscription's paid overage, in some activation of the Execution. */
+    overage?: true;
+    /** #288: the quota limit that ended it: the reset the Harness gave (null: none) and the Builder's credential. */
+    quota?: { resetsAt: string | null; credential: string | null };
   } | null;
   /** `detail` (ticket 50): what the Sandbox said about the refusal (changed identity fields, divergent seed file). */
   held: { code: string; phase: string; at: string; nextStep: string; detail?: string } | null;
@@ -1756,6 +1762,8 @@ export type WorkView = {
     reasons: string[];
     /** The capacity wait behind `BOOT_CAPACITY_WAIT`, with its cause as the sandbox or its service gave it (Operator decision 5: the cause stays visible). */
     capacityWait?: { code: string; cause: string | null; notBefore: string; waitSeconds: number; attempt: number };
+    /** #288: the Harness quota wait behind `HARNESS_QUOTA_WAIT`: until when, and the credential whose quota ran out (null: unnamed). */
+    quotaWait?: { until: string; credential: string | null };
   };
   execution: ExecutionView | null;
   branch: string | null;
@@ -1811,6 +1819,8 @@ export type WorkView = {
     waitSeconds: number;
     attempt: number;
     /** v2 (Operator decision 5): the cause the sandbox gave for the refusal, when it gave one (the reason shown for the wait). */ detail?: string | null;
+    /** #288: a Harness quota wait (`WORKER_HARNESS_QUOTA_LIMIT`) holds every Builder of this credential (`ExecutionPorts.builderCredential`). */
+    credential?: string | null;
   } | null;
   /** Ticket 50: operator remedy accepted with a retry, applied by the NEXT preparation (recreate the divergent artifact seeds) or, ticket 47, the
    * next boot (repair/replace a preserved disk that fails its check). */
@@ -2001,7 +2011,7 @@ export type WorkView = {
     | { at: string; event: 'review-retry-limit-decided'; origin: 'local-cli' | 'jira-comment'; executionId: string; detail: string }
     /** Ticket 50: operator retry of a refused boot/preparation; capacity wait; remedy applied by a preparation (correlated with the Execution). */
     | { at: string; event: 'blocked-start-retried'; origin: 'local-cli'; executionId: string; detail: string }
-    | { at: string; event: 'boot-deferred' | 'start-remedy-applied'; origin: 'controller-recovery'; executionId: string; detail: string }
+    | { at: string; event: 'boot-deferred' | 'harness-quota-wait' | 'start-remedy-applied'; origin: 'controller-recovery'; executionId: string; detail: string }
     /** Ticket 47: how the environment's previous boot was stopped (`<boot>:clean|forced:<reason>`), recorded with the next boot. */
     | { at: string; event: 'previous-boot-stop'; origin: 'controller-recovery'; executionId: string; detail: string }
     | { at: string; event: RetentionEvent; origin: 'controller-retention' | 'local-cli'; detail: string }

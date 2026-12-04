@@ -128,15 +128,16 @@ import type { SessionObservation, WorkerSessionRef } from './session-ref.js';
 /**
  * How an activation ended. A failure's `cause`: what an own interrupted Builder's worker knew of its interruption; absent when unknown. Its
  * `session`: the session it left, when observed; `sessionAbsent`: its worker ended before the session file existed. Neither: unknown.
- * `mcpCalls`: calls per MCP server of a Builder with active MCP Profiles, as its worker counted them (names and counts only).
+ * `mcpCalls`: calls per MCP server of a Builder with active MCP Profiles, as its worker counted them (names and counts only). `overage`: a
+ * request of the Builder's Harness ran in the subscription's paid overage. A quota failure's `quotaResetsAt`: the reset the Harness gave.
  */
 export type WorkerCompletion = (
   | { status: 'success'; receipt: { workId: string; id: string }; opinion?: ReviewOpinion; session?: WorkerSessionRef }
-  | { status: 'failure'; code: string; cause?: InterruptionCause; session?: WorkerSessionRef; sessionAbsent?: true }
+  | { status: 'failure'; code: string; cause?: InterruptionCause; session?: WorkerSessionRef; sessionAbsent?: true; quotaResetsAt?: string }
   | { status: 'question'; receipt: { workId: string; id: string }; question: WorkerQuestion & { acknowledged: boolean }; session?: WorkerSessionRef }
   /** v2 ticket 09 (V2-13): the Builder yielded at a call boundary after a `boot-swap` directive; nothing of its work is concluded. */
   | { status: 'boot-swap'; receipt: { workId: string; id: string }; session?: WorkerSessionRef }
-) & { mcpCalls?: Record<string, number> };
+) & { mcpCalls?: Record<string, number>; overage?: true };
 
 /** `profiles` configures a model/profile per role (spec §6.1: explicit per role, may coincide; no silent fallback between roles). */
 /** `builderPrompt` (ticket 18): the Builder system prompt of ONE session, chosen from its mode (phase) and the exact tool set the SDK session
@@ -157,19 +158,34 @@ const presentMcp = (invocation: Pick<Invocation, 'mcp'>) => (invocation.mcp ? { 
 const reference = z.strictObject({ workId: z.string(), id: z.uuid() });
 /** The completion says something only a Builder has: a preserved session, or its MCP calls. */
 const saysBuilderFacts = (completion: z.infer<typeof completionSchema>) =>
-  Boolean(completion.session || completion.mcpCalls || (completion.status === 'failure' && completion.sessionAbsent));
+  Boolean(
+    completion.session ||
+    completion.mcpCalls ||
+    completion.overage ||
+    (completion.status === 'failure' && (completion.sessionAbsent || completion.quotaResetsAt)),
+  );
 const startSchema = z.strictObject({ receipt: reference, invocation: z.strictObject({ executionId: z.string(), invocationId: z.string() }) });
 type Started = z.infer<typeof startSchema> & { harness: Harness };
 const mcpCalls = mcpCallsSchema.optional();
+const overage = z.literal(true).optional();
 const completionSchema = z.discriminatedUnion('status', [
-  z.strictObject({ status: z.literal('success'), receipt: reference, opinion: opinionSchema.optional(), session: sessionRefSchema.optional(), mcpCalls }),
+  z.strictObject({
+    status: z.literal('success'),
+    receipt: reference,
+    opinion: opinionSchema.optional(),
+    session: sessionRefSchema.optional(),
+    mcpCalls,
+    overage,
+  }),
   z.strictObject({
     status: z.literal('failure'),
     code: z.string(),
     cause: interruptionCauseSchema.optional(),
     session: sessionRefSchema.optional(),
     sessionAbsent: z.literal(true).optional(),
+    quotaResetsAt: z.iso.datetime().optional(),
     mcpCalls,
+    overage,
   }),
   z.strictObject({
     status: z.literal('question'),
@@ -177,8 +193,9 @@ const completionSchema = z.discriminatedUnion('status', [
     question: workerQuestionSchema.extend({ acknowledged: z.boolean() }),
     session: sessionRefSchema.optional(),
     mcpCalls,
+    overage,
   }),
-  z.strictObject({ status: z.literal('boot-swap'), receipt: reference, session: sessionRefSchema.optional(), mcpCalls }),
+  z.strictObject({ status: z.literal('boot-swap'), receipt: reference, session: sessionRefSchema.optional(), mcpCalls, overage }),
 ]);
 
 // Ticket 13: `closing` (the Host's capture after the session ended) and the Host-resolved `declarations` (treatments, gate evidence).

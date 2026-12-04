@@ -1,5 +1,5 @@
 import { availableOf, counterOf, exhaustionCodes, exhaustionImpediment, initialBudget } from '../rules/budget.js';
-import { bootCapacityWait, recoveryBackoff, recoveryRequest } from '../rules/recovery.js';
+import { bootCapacityWait, harnessQuotaCode, harnessQuotaWait, recoveryBackoff, recoveryRequest } from '../rules/recovery.js';
 import type { WorkRecord } from './admission.js';
 
 /**
@@ -143,9 +143,38 @@ export function applyBootDeferral(work: WorkRecord, input: { executionId: string
   work.queue = { ...work.queue, pending: true };
 }
 
-/** Ticket 50: whether the persisted capacity wait of a Work still runs at `nowMs` (calendar). */
+/**
+ * Inside a commit (#288): the Harness ran out of the quota of the Builder's credential. The Work keeps its queue position behind the persisted
+ * wait of ticket 50, until the reset the Harness gave or the fixed interval; the wait is the credential's (`harnessQuotaHold`). No budget
+ * unit is touched and nothing blocks.
+ */
+export function applyHarnessQuotaWait(work: WorkRecord, input: { executionId: string; resetsAt: string | null; credential: string | null; at: string }) {
+  const reset = input.resetsAt ? Date.parse(input.resetsAt) : Number.NaN;
+  const wait = harnessQuotaWait(Number.isFinite(reset) ? reset : null, Date.parse(input.at));
+  const notBefore = new Date(wait.notBeforeMs).toISOString();
+  const { waitSeconds } = wait;
+  work.bootDeferral = {
+    code: harnessQuotaCode,
+    executionId: input.executionId,
+    requestedAt: input.at,
+    notBefore,
+    waitSeconds,
+    attempt: 0,
+    credential: input.credential,
+  };
+  work.history.push({
+    at: input.at,
+    event: 'harness-quota-wait',
+    origin: 'controller-recovery',
+    executionId: input.executionId,
+    detail: `${harnessQuotaCode}; the Harness quota of ${input.credential ?? 'the Builder credential'} waits until ${notBefore}${input.resetsAt ? '' : ' (no reset given: fixed interval)'}; nothing charged`,
+  });
+  work.queue = { ...work.queue, pending: true };
+}
+
+/** Ticket 50: whether the persisted capacity wait of a Work still runs at `nowMs` (calendar); a Harness quota wait is the credential's, never this. */
 export const bootDeferralRunning = (work: Pick<WorkRecord, 'bootDeferral'>, nowMs: number) =>
-  recoveryBackoff(work.bootDeferral?.notBefore ? Date.parse(work.bootDeferral.notBefore) : null, nowMs);
+  work.bootDeferral?.code !== harnessQuotaCode && recoveryBackoff(work.bootDeferral?.notBefore ? Date.parse(work.bootDeferral.notBefore) : null, nowMs);
 
 /** Whether the persisted recovery wait of a Work still runs at `nowMs` (calendar). */
 export const backoffRunning = (work: Pick<WorkRecord, 'pendingRecovery'>, nowMs: number) =>
