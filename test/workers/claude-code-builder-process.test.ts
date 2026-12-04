@@ -15,7 +15,7 @@ import { createWorkers } from '../../src/workers/index.js';
 import { sdkProfile } from '../../src/workers/sdk-profile.js';
 import { skillPackGuestFiles, skillPacks } from '../../src/workers/skill-pack.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
-import { remainingMs } from '../runner/budget.js';
+import { remainingMs, untilHolds } from '../runner/budget.js';
 import { anthropicApi, type AnthropicApi, type ScriptedTurn } from './anthropic-api.fixture.js';
 
 // The process boundary of a Builder on the Claude Code Harness: the real worker entrypoint, the pinned binary as its subprocess, the real
@@ -197,8 +197,8 @@ async function launch(t: TestContext, turns: ScriptedTurn[], owner: Owner = {}) 
     'XDG_RUNTIME_DIR',
     '-u',
     'INVOCATION_ID',
+    process.execPath,
   ];
-  scope.push(process.execPath);
   const child = fork(fileURLToPath(new URL('../../src/entrypoints/worker.js', import.meta.url)), [], {
     execPath: owner.unit ? '/usr/bin/systemd-run' : process.execPath,
     ...(owner.unit ? { execArgv: scope } : {}),
@@ -394,52 +394,48 @@ async function claudeCodeProcesses(directory: string) {
   }
   return found;
 }
-/** The Claude Code processes still alive after the end of their worker has had a few seconds to reach them. */
-async function survivors(directory: string) {
-  for (let tries = 0; tries < 50; tries++) {
-    const alive = await claudeCodeProcesses(directory);
-    if (alive.length === 0) return alive;
-    await new Promise(resolve => setTimeout(resolve, 100));
-  }
-  return claudeCodeProcesses(directory);
-}
-
-for (const unit of [false, true])
-  for (const end of ['an abort its owner asked for', 'its failure', 'an abrupt kill'] as const)
-    test(
-      `after ${end}, a worker ${unit ? 'in a systemd unit' : 'with no boot cgroup'} leaves no Claude Code process alive`,
-      { timeout: remainingMs() },
-      async t => {
-        let during: number[] = [];
-        const run = await launch(
-          t,
-          [{ toolUse: { name: 'mcp__factory__bash', input: { command: 'sleep 1' } } }, { text: 'done', model: 'claude-other-model' }, { text: 'never' }],
-          {
-            ...(unit ? { unit: true as const } : {}),
-            async onBash(child, directory) {
-              during = await claudeCodeProcesses(directory);
-              if (end === 'an abort its owner asked for') child.send({ kind: 'abort' });
-              if (end === 'an abrupt kill') child.kill('SIGKILL');
-            },
+// How the worker ends does not depend on its launch, so the launch varies only for the abrupt kill, which nothing in the worker can clean up.
+const ends = [
+  { end: 'an abort its owner asked for', unit: false },
+  { end: 'its failure', unit: false },
+  { end: 'an abrupt kill', unit: false },
+  { end: 'an abrupt kill', unit: true },
+] as const;
+for (const { end, unit } of ends)
+  test(
+    `after ${end}, a worker ${unit ? 'in a systemd unit' : 'with no boot cgroup'} leaves no Claude Code process alive`,
+    { timeout: remainingMs() },
+    async t => {
+      let during: number[] = [];
+      const run = await launch(
+        t,
+        [{ toolUse: { name: 'mcp__factory__bash', input: { command: 'sleep 1' } } }, { text: 'done', model: 'claude-other-model' }, { text: 'never' }],
+        {
+          ...(unit ? { unit: true as const } : {}),
+          async onBash(child, directory) {
+            during = await claudeCodeProcesses(directory);
+            if (end === 'an abort its owner asked for') child.send({ kind: 'abort' });
+            if (end === 'an abrupt kill') child.kill('SIGKILL');
           },
+        },
+      );
+      assert.equal(during.length, 1, run.output + JSON.stringify(run.messages));
+      const requests = run.api.requests.length;
+      await untilHolds('no Claude Code process alive', async () => (await claudeCodeProcesses(run.directory)).length === 0);
+      // Once no binary is left, no request can come any more.
+      assert.equal(run.api.requests.length, requests, 'no request reached the API after the worker ended');
+      // The worker failed on the response after the tool's; an abort or a kill reached the binary while the tool ran, before any other request.
+      if (end === 'its failure')
+        assert.ok(
+          run.messages.some(message => message.code === 'WORKER_MODEL_MISMATCH'),
+          JSON.stringify(run.messages),
         );
-        assert.equal(during.length, 1, run.output + JSON.stringify(run.messages));
-        const requests = run.api.requests.length;
-        assert.deepEqual(await survivors(run.directory), []);
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        assert.equal(run.api.requests.length, requests, 'no request reached the API after the worker ended');
-        // The worker failed on the response after the tool's; an abort or a kill reached the binary while the tool ran, before any other request.
-        if (end === 'its failure')
-          assert.ok(
-            run.messages.some(message => message.code === 'WORKER_MODEL_MISMATCH'),
-            JSON.stringify(run.messages),
-          );
-        else assert.equal(run.api.messages().length, 1);
-        // The tool call the abort found running was interrupted, and the worker said so.
-        if (end === 'an abort its owner asked for')
-          assert.equal(run.messages.find(message => message.kind === 'worker-result')?.status, 'interrupted', JSON.stringify(run.messages));
-      },
-    );
+      else assert.equal(run.api.messages().length, 1);
+      // The tool call the abort found running was interrupted, and the worker said so.
+      if (end === 'an abort its owner asked for')
+        assert.equal(run.messages.find(message => message.kind === 'worker-result')?.status, 'interrupted', JSON.stringify(run.messages));
+    },
+  );
 
 const late = { name: 'mcp__factory__bash', input: { command: 'echo late' } };
 

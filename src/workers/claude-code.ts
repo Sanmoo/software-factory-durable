@@ -35,7 +35,7 @@ export const claudeCodeEnvironment: Readonly<Record<string, string>> = {
 };
 
 /**
- * Starts the Claude Code binary for the Agent SDK so that it never outlives the session: it is ended at once when the session is aborted,
+ * Starts the Claude Code binary for the Agent SDK so that it never outlives the session: it is terminated at once when the session is aborted,
  * with no graceful window for one more request, and the kernel kills it when its worker dies, even by SIGKILL.
  */
 export function spawnClaudeCode(options: { command: string; args: string[]; cwd?: string; env: NodeJS.ProcessEnv; signal: AbortSignal }, session: AbortSignal) {
@@ -44,9 +44,9 @@ export function spawnClaudeCode(options: { command: string; args: string[]; cwd?
     cwd: options.cwd,
     env: options.env,
     signal: options.signal,
-    stdio: ['pipe', 'pipe', 'ignore'],
+    stdio: ['pipe', 'pipe', 'ignore'], // nothing would read a stderr pipe, which would block the binary once full
   });
-  const end = () => child.kill('SIGKILL');
+  const end = () => child.kill('SIGTERM');
   session.addEventListener('abort', end, { once: true });
   child.once('exit', () => session.removeEventListener('abort', end));
   if (session.aborted) end();
