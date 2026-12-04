@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createWorkers, sessionUsage } from '../../src/workers/index.js';
+import { claudeCodeUsage, createWorkers, sessionUsage } from '../../src/workers/index.js';
 import { recordWorkerLaunch, sessionNeverWritten } from '../../src/platform/host/index.js';
 
 const line = (value: unknown) => JSON.stringify(value);
@@ -165,4 +165,34 @@ test('a Builder session file that was named but never written proves there was n
   assert.equal(await never(join(sessions, 'written.jsonl')), false);
   assert.equal(await never(undefined), false, 'no name is no proof');
   assert.equal(await never(join(root, 'elsewhere.jsonl')), false, 'outside its sessions directory');
+});
+
+test("a Claude Code usage record: each turn's cost on its last response, a turn priced without a response apart, an unended turn unpriced", () => {
+  const tokens = { input: 10, output: 5, cacheRead: 3, cacheWrite: 2 };
+  const data = Buffer.from(
+    [
+      line({ type: 'session', id: 's-1' }),
+      line({ type: 'response', id: 'msg_1', model: 'claude-x', tokens }),
+      line({ type: 'response', id: 'msg_2', model: 'claude-x', tokens }),
+      line({ type: 'turn', id: 't-1', cost: 0.5 }),
+      line({ type: 'turn', id: 't-2', cost: 0.25 }),
+      line({ type: 'turn', id: 't-3', cost: 0 }),
+      'not json',
+      line({ type: 'response', id: 'msg_3', model: 'claude-x', tokens: { ...tokens, output: -1 } }),
+      line({ type: 'response', id: 'msg_4', model: 'claude-x', tokens }),
+    ].join('\n'),
+  );
+  const read = claudeCodeUsage(data);
+  assert.ok(read.state === 'read');
+  assert.deepEqual([read.sessionId, read.malformed], ['s-1', 2]);
+  assert.deepEqual(
+    read.entries.map(entry => [entry.id, entry.outcome, entry.tokens.total, entry.cost]),
+    [
+      ['msg_1', 'ok', 20, 0],
+      ['msg_2', 'ok', 20, 0.5],
+      ['t-2', 'other', 0, 0.25],
+      ['msg_4', 'ok', 20, null],
+    ],
+  );
+  assert.deepEqual(claudeCodeUsage(Buffer.from(line({ type: 'turn', id: 't', cost: 1 }))), { state: 'unavailable', code: 'USAGE_RECORD_INVALID' });
 });

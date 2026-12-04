@@ -4,7 +4,16 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { isAbsolute, join, normalize, relative, sep } from 'node:path';
-import { readSessionFile, sessionFileLimits, sessionRefOfInvocation, workerRuntimeDirectory } from '../platform/host/index.js';
+import { z } from 'zod';
+import {
+  claudeCodeUsageFile,
+  readConfinedFile,
+  readSessionFile,
+  sessionFileLimits,
+  sessionRefOfInvocation,
+  usageRefOfInvocation,
+  workerRuntimeDirectory,
+} from '../platform/host/index.js';
 
 export type SessionTokens = { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
 export type SessionUsageEntry = {
@@ -73,6 +82,89 @@ export function sessionUsage(data: Buffer, sessionId: string): Extract<SessionUs
     });
   }
   return { state: 'read', sessionId, entries, malformed };
+}
+
+const tokenCount = z.number().int().nonnegative();
+const usageLine = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('session'), id: z.string().regex(/^[A-Za-z0-9-]{1,128}$/) }),
+  z.object({
+    type: z.literal('response'),
+    id: z.string().min(1).max(256),
+    model: z.string().max(256),
+    tokens: z.object({ input: tokenCount, output: tokenCount, cacheRead: tokenCount, cacheWrite: tokenCount }),
+  }),
+  z.object({ type: z.literal('turn'), id: z.string().min(1).max(256), cost: z.number().nonnegative() }),
+]);
+export type ClaudeCodeUsageLine = z.infer<typeof usageLine>;
+
+/**
+ * Usage of the record a Builder worker on Claude Code keeps (`claude-code-session.ts`), never of its native session. Each response carries its
+ * tokens. The Harness prices a turn as a whole: its estimate goes to the turn's last response and 0 to the others, and the responses of a
+ * turn that never ended (its worker died) have no cost. A record with no session line names no session: unavailable.
+ */
+export function claudeCodeUsage(data: Buffer): SessionUsage {
+  const entries: SessionUsageEntry[] = [];
+  let sessionId: string | undefined;
+  let malformed = 0;
+  let turn: SessionUsageEntry[] = [];
+  for (const text of data.toString('utf8').split('\n')) {
+    if (!text.trim()) continue;
+    let parsed;
+    try {
+      parsed = usageLine.safeParse(JSON.parse(text));
+    } catch {
+      parsed = undefined;
+    }
+    if (!parsed?.success) {
+      malformed++;
+      continue;
+    }
+    const line = parsed.data;
+    if (line.type === 'session') sessionId ??= line.id;
+    else if (line.type === 'response') {
+      const total = line.tokens.input + line.tokens.output + line.tokens.cacheRead + line.tokens.cacheWrite;
+      turn.push({ id: line.id, provider: 'anthropic', model: line.model, outcome: 'ok', tokens: { ...line.tokens, total }, cost: null });
+      entries.push(turn.at(-1)!);
+    } else {
+      for (const entry of turn) entry.cost = 0;
+      if (turn.length) turn.at(-1)!.cost = line.cost;
+      else if (line.cost > 0)
+        entries.push({
+          id: line.id,
+          provider: 'anthropic',
+          model: null,
+          outcome: 'other',
+          tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          cost: line.cost,
+        });
+      turn = [];
+    }
+  }
+  return sessionId ? { state: 'read', sessionId, entries, malformed } : { state: 'unavailable', code: 'USAGE_RECORD_INVALID' };
+}
+
+/** The usage record of a Claude Code worker, by its confined `ref`, with the integrity the caller established. */
+async function claudeCodeRecordUsage(root: string, ref: string, integrity: 'verified' | 'unverified'): Promise<SessionUsage> {
+  const read = await readConfinedFile(root, ref, { allowEmpty: true });
+  if (read.state === 'lost') return { state: 'lost', code: 'USAGE_RECORD_MISSING' };
+  if (read.state !== 'read') return { state: 'unavailable', code: read.code };
+  const usage = claudeCodeUsage(read.data);
+  return usage.state === 'read' ? { ...usage, integrity } : usage;
+}
+
+/**
+ * The usage of a preserved Claude Code session `ref`, from the record its worker kept beside it: the session itself is only checked against
+ * its recorded hash, never interpreted. Undefined when its worker kept no record: a Pi session.
+ */
+async function claudeCodeSessionUsage(root: string, ref: string, sha256: string): Promise<SessionUsage | undefined> {
+  const record = `${ref.split('/').slice(0, 4).join('/')}/${claudeCodeUsageFile}`;
+  const usage = await claudeCodeRecordUsage(root, record, 'verified');
+  if (usage.state === 'lost') return undefined;
+  const session = await readConfinedFile(root, ref);
+  if (session.state === 'lost') return { state: 'lost', code: session.code };
+  if (session.state !== 'read') return { state: 'unavailable', code: session.code };
+  if (session.sha256 !== sha256) return { state: 'altered', code: 'SESSION_HASH_MISMATCH' };
+  return usage;
 }
 
 /**
@@ -160,6 +252,8 @@ export async function observeSessionUsage(
     return { state: 'unavailable', code: 'SESSION_BOOT_UNKNOWN' };
   }
   if (!ref.startsWith(`${runtime}/`)) return { state: 'unavailable', code: 'SESSION_NOT_OF_EXECUTION' };
+  const claudeCode = 'sha256' in session ? await claudeCodeSessionUsage(root, ref, session.sha256) : undefined;
+  if (claudeCode) return claudeCode;
   const info = 'sha256' in session && cache ? await lstat(join(root, ref)).catch(() => null) : null;
   const key = info && 'sha256' in session ? `${ref}:${session.sha256}:${info.ino}:${info.size}:${info.mtimeMs}` : null;
   const cached = key ? cache!.get(key) : undefined;
@@ -192,6 +286,8 @@ export async function observeInvocationSessionUsage(
   } catch {
     return { state: 'unavailable', code: 'SESSION_BOOT_UNKNOWN' };
   }
+  const record = await usageRefOfInvocation(root, runtime, invocation);
+  if (record) return claudeCodeRecordUsage(root, record, 'unverified');
   const found = await sessionRefOfInvocation(root, runtime, invocation);
   if (found.state !== 'found') return found;
   const read = await readSessionFile(root, found.ref);

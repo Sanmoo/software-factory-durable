@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
+import { appendFileSync, closeSync, constants, mkdirSync, openSync } from 'node:fs';
 import { copyFile, mkdir, readdir } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import {
   createSdkMcpServer,
   query,
@@ -15,6 +15,7 @@ import { z } from 'zod';
 import { createSyntheticSourceInfo, formatSkillsForPrompt, type PromptTemplate, type ToolDefinition } from '#factory-pi';
 import { expandPromptTemplate } from '#factory-pi-prompt-templates';
 import { defaultWorkerThinkingLevel, effectDescriptionLimit, effectTextWithheld, type InterruptionCause } from '../contracts/index.js';
+import { claudeCodeUsageFile } from '../platform/host/index.js';
 import type { createRecords, OutputReference } from '../records/index.js';
 import type { ToolProjection } from '../sandbox/index.js';
 import { recordedAskUser, type AskedQuestion, type QuestionChannel } from './ask-user.js';
@@ -39,8 +40,10 @@ import {
 } from './claude-code.js';
 import { builderEdit } from './edit.js';
 import { createToolLedger } from './gates.js';
+import { budgetFor, size, type QualificationLimit, type QualificationLimits } from './oauth-qualification.js';
 import { reviewerRead } from './read.js';
 import { builderToolNames } from './session-ref.js';
+import type { ClaudeCodeUsageLine } from './session-usage.js';
 import { loadSkillPack, skillPackForRole, skillPacks } from './skill-pack.js';
 import { bootSwapRefusal, verifyContinuedCopy, type ClaudeCodeProfile, type Invocation } from './worker-start.js';
 import { builderWrite } from './write.js';
@@ -216,8 +219,8 @@ export function quotaOf(message: SDKMessage): { resetsAt?: string; overage?: tru
 async function registeredCredential(options: Options, invocation: Invocation) {
   if (invocation.context.role !== 'builder') throw new Error('WORKER_ROLE_UNSUPPORTED');
   if (invocation.handoff !== undefined && !options.onHandoff) throw new Error('WORKER_HANDOFF_UNAVAILABLE');
-  // shortcut: the budget and the MCP Profiles are not on this Harness yet (the configuration refuses it); each gets its own path here
-  // before the configuration accepts the Harness.
+  // shortcut: the MCP Profiles are not on this Harness yet (the configuration refuses it); they get their own path here before the
+  // configuration accepts them.
   if (invocation.mcp !== undefined) throw new Error('WORKER_MCP_UNAVAILABLE');
   const credential = await readClaudeCodeCredential(options.profile.credentialFile);
   options.records.registerSecret(credential.value);
@@ -316,6 +319,98 @@ function afterQuestion(
   };
 }
 
+type BudgetClosure = { budgetExhausted: 'requests' | 'tools' } | { limitExceeded: QualificationLimit };
+/**
+ * The session budget on this Harness, with the Pi's limits. A tool call and its bytes are counted and refused before the tool runs. A request
+ * to the model is counted once its response is observed: the limit closes the session then, so it passes the limit by at most one request.
+ * The context and provider stream bytes, and the binary's own retries, are not measured here.
+ */
+function sessionBudget(limits: QualificationLimits, close: () => void) {
+  let requests = 0;
+  let tools = 0;
+  let closure: BudgetClosure | undefined;
+  const exceed = (reason: BudgetClosure) => {
+    closure ??= reason;
+    close();
+    return new Error('WORKER_QUALIFICATION_CLOSED');
+  };
+  return {
+    closure: () => closure,
+    response() {
+      if (++requests > limits.requests) exceed({ budgetExhausted: 'requests' });
+    },
+    tool(definition: ToolDefinition): ToolDefinition {
+      return {
+        ...definition,
+        async execute(...args: Parameters<ToolDefinition['execute']>) {
+          if (++tools > limits.tools) throw exceed({ budgetExhausted: 'tools' });
+          if (size(args[1]) > limits.toolBytes) throw exceed({ limitExceeded: 'tool-bytes' });
+          // As on the Pi: the full output a tool keeps apart never reaches the model, so only what does is measured.
+          const { structuredContent: _full, ...result } = await definition.execute(...args);
+          if (size(result) > limits.toolBytes) throw exceed({ limitExceeded: 'tool-bytes' });
+          return result;
+        },
+      };
+    },
+  };
+}
+
+/**
+ * The worker's own usage record, in its private profile directory: the session's id, each response the model streamed with its tokens, and
+ * each ended turn with the Harness's cost estimate of it. Each line is written as it happens, so it outlives the worker. The first result
+ * runs no inference (the prompt is appended without it) and carries what a continued session cost before: only later turns are priced.
+ */
+function usageRecord(profileDirectory: string) {
+  const file = join(profileDirectory, claudeCodeUsageFile);
+  mkdirSync(dirname(file), { mode: 0o700 });
+  const fd = openSync(file, 'ax', 0o600);
+  const write = (line: ClaudeCodeUsageLine) => appendFileSync(fd, `${JSON.stringify(line)}\n`);
+  let session = false;
+  let response: Extract<ClaudeCodeUsageLine, { type: 'response' }> | undefined;
+  let priced: number | undefined;
+  return {
+    observe(message: SDKMessage) {
+      if (message.type === 'system' && message.subtype === 'init' && !session) {
+        session = true;
+        write({ type: 'session', id: message.session_id });
+      }
+      if (message.type === 'result') {
+        if (priced !== undefined) write({ type: 'turn', id: randomUUID(), cost: Math.max(0, message.total_cost_usd - priced) });
+        priced = message.total_cost_usd;
+      }
+      if (message.type !== 'stream_event' || message.parent_tool_use_id !== null) return;
+      const { event } = message;
+      if (event.type === 'message_start') {
+        const usage = event.message.usage;
+        response = {
+          type: 'response',
+          id: event.message.id,
+          model: event.message.model,
+          tokens: {
+            input: usage.input_tokens,
+            output: usage.output_tokens,
+            cacheRead: usage.cache_read_input_tokens ?? 0,
+            cacheWrite: usage.cache_creation_input_tokens ?? 0,
+          },
+        };
+      } else if (event.type === 'message_delta' && response) {
+        // The final counts of the response; a count the delta does not carry stays the start's.
+        const { usage } = event;
+        response.tokens = {
+          input: usage.input_tokens ?? response.tokens.input,
+          output: usage.output_tokens,
+          cacheRead: usage.cache_read_input_tokens ?? response.tokens.cacheRead,
+          cacheWrite: usage.cache_creation_input_tokens ?? response.tokens.cacheWrite,
+        };
+      } else if (event.type === 'message_stop' && response) {
+        write(response);
+        response = undefined;
+      }
+    },
+    close: () => closeSync(fd),
+  };
+}
+
 /** Ends the Builder's turn after the call that asked a Question or handed off: the binary makes no further request in it. */
 const turnEnd = (stop: () => boolean): HookCallbackMatcher => ({ hooks: [async () => (stop() ? { continue: false } : {})] });
 
@@ -379,12 +474,14 @@ function sessionTurns(
   halted: () => boolean,
   halt: () => void,
   fail: (failure: HarnessFailure) => void,
+  observed: (message: SDKMessage) => void,
 ) {
   const messages = session[Symbol.asyncIterator]();
   let sessionId: string | undefined;
   let response: string | undefined;
   const quota: { resetsAt?: string; overage?: true } = {};
   const observe = (message: SDKMessage) => {
+    observed(message);
     Object.assign(quota, quotaOf(message));
     const failure = harnessFailureOf(message);
     if (failure) return fail(failure);
@@ -462,8 +559,11 @@ export async function executeSession(options: Options, invocation: Invocation, r
   const { systemPrompt, prompt } = await factoryPrompts(invocation, profile.systemPrompt);
   const continued = await continuedCopy(profile, invocation);
   const directories = await privateDirectories(profile.directory);
+  const limits = budgetFor(invocation.context.role, invocation.modelBudget, invocation.builderBudget);
   const ending = interruption(invocation, options.records);
   const { signal } = ending.abort;
+  const budget = sessionBudget(limits, () => ending.critical());
+  const usage = usageRecord(profile.directory);
   const builder = builderTools(options, invocation, signal, cause => ending.critical(cause));
   const announced = builder.tools.map(definition => announcedToolName(definition.name));
   const halted = () => builder.gate?.suspended() === true || builder.asked() !== undefined || builder.yielded();
@@ -476,9 +576,13 @@ export async function executeSession(options: Options, invocation: Invocation, r
       spawnClaudeCodeProcess: spawned => spawnClaudeCode(spawned, signal),
       abortController: ending.abort,
       cwd: directories.work,
-      env: subprocessEnvironment(profile, credential, directories.config),
+      // The budget's request timeout bounds each request to the model, as on the Pi.
+      env: { ...subprocessEnvironment(profile, credential, directories.config), API_TIMEOUT_MS: String(limits.deadlineMs) },
+      includePartialMessages: true,
       tools: [],
-      mcpServers: { [server]: createSdkMcpServer({ name: server, version: '1.0.0', tools: builder.tools.map(definition => mcpTool(definition, signal)) }) },
+      mcpServers: {
+        [server]: createSdkMcpServer({ name: server, version: '1.0.0', tools: builder.tools.map(definition => mcpTool(budget.tool(definition), signal)) }),
+      },
       strictMcpConfig: true,
       settingSources: [],
       systemPrompt,
@@ -501,6 +605,10 @@ export async function executeSession(options: Options, invocation: Invocation, r
       failure ??= found;
       ending.critical();
     },
+    message => {
+      if (message.type === 'stream_event' && message.event.type === 'message_start') budget.response();
+      usage.observe(message);
+    },
   );
   let ended: Awaited<ReturnType<typeof builderTurns>> | undefined;
   try {
@@ -511,6 +619,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
     ending.release();
     input.close();
     session.close();
+    usage.close();
   }
   return {
     ...outcome(
@@ -520,6 +629,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
       ending.cause(),
       failure,
       turns.quota(),
+      budget.closure(),
     ),
     receipt,
     sessionFile: await preservedSession(profile.directory, directories.config, turns.sessionId(), continued),
@@ -539,12 +649,13 @@ function outcome(
   cause: InterruptionCause | undefined,
   failure: HarnessFailure | undefined,
   quota: { resetsAt?: string; overage?: true },
+  closure: BudgetClosure | undefined,
 ) {
   const overage = quota.overage ? { overage: true as const } : {};
   if (question) return { status: 'question' as const, question, ...overage };
   if (yielded && completed) return { status: 'boot-swap' as const, ...overage };
   if (completed) return { status: 'completed' as const, ...overage };
-  return { status: 'interrupted' as const, ...(cause ? { cause } : {}), ...failed(failure, quota.resetsAt), ...overage };
+  return { status: 'interrupted' as const, ...closure, ...(cause ? { cause } : {}), ...failed(failure, quota.resetsAt), ...overage };
 }
 
 /** The failure of a request to the model as the result says it: a transient provider failure, or the Harness's own with the quota's reset. */
