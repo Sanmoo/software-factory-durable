@@ -112,7 +112,8 @@ export type QualificationLimit = 'tool-bytes' | 'context' | 'provider-bytes';
 const contextOverflow = /context[_ ]length[_ ]exceeded|exceeds the context window|maximum context length/i;
 /** What the Pi sees instead of the raw provider text: fixed, and matched by its own overflow detection. */
 const overflowMessage = 'Your input exceeds the context window of this model.';
-const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value) ?? '');
+/** The bytes of a value as JSON, as every byte bound of a session measures it. */
+export const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value) ?? '');
 const unavailable = () => new Error('WORKER_QUALIFICATION_CLOSED');
 type Stream = ReturnType<ModelRuntime['streamSimple']>;
 type Message = Awaited<ReturnType<Stream['result']>>;

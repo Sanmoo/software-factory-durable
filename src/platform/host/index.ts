@@ -19,6 +19,7 @@ export { secretChannelEndCode, sessionRequestBudget } from './worker-launch.js';
 // Same fixed child channel: one ask_user notification per Builder activation and its Control ACK.
 // Ticket 11: confined Host reads of preserved Builder sessions (runtime tree, never guest paths).
 export {
+  claudeCodeUsageFile,
   copyPreservedSession,
   launchToolNames,
   observePreservedSession,
@@ -29,6 +30,7 @@ export {
   sessionNeverWritten,
   sessionRefOfInvocation,
   sessionRefSchema,
+  usageRefOfInvocation,
   sessionFileLimits,
   type HostSessionRef,
   type WorkerLaunchRecord,

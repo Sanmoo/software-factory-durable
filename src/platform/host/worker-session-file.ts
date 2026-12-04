@@ -276,6 +276,29 @@ async function sessionRefsIn(root: string, sessions: string): Promise<string[]> 
   }
   return refs;
 }
+/** Where a Builder worker on Claude Code keeps its own usage record, under its profile directory. */
+export const claudeCodeUsageFile = 'usage/claude-code.jsonl';
+/** The `ref` of the usage record the Claude Code worker of a Builder invocation kept in the runtime tree of its boot, found by its launch record; null without one. */
+export async function usageRefOfInvocation(
+  root: string,
+  runtime: string,
+  invocation: { workId: string; executionId: string; invocationId: string },
+): Promise<string | null> {
+  for (const worker of (await readdir(runtime).catch(() => [] as string[])).filter(name => /^w-[A-Za-z0-9]{1,64}$/.test(name)).sort()) {
+    if (!builderLaunchOf(await readWorkerLaunch(join(runtime, worker)), invocation)) continue;
+    const ref = relative(root, join(runtime, worker, 'profile', claudeCodeUsageFile))
+      .split(sep)
+      .join('/');
+    if (
+      await lstat(join(root, ref)).then(
+        () => true,
+        () => false,
+      )
+    )
+      return ref;
+  }
+  return null;
+}
 /**
  * The `ref` of the ONE session file a Builder invocation wrote in the runtime tree of its boot (`runtime`, under `root`), found by the
  * launch record of its worker directory. Never a guess: no record of that invocation, no session file or more than one names nothing.

@@ -66,7 +66,8 @@ export async function anthropicApi(turns: readonly ScriptedTurn[]): Promise<Anth
             delta: { type: 'input_json_delta', partial_json: JSON.stringify(use.input) },
           }))
         : [{ start: { type: 'text', text: '' }, delta: { type: 'text_delta', text: 'text' in turn ? turn.text : '' } }];
-      const usage = { input_tokens: 10, output_tokens: 5 };
+      // As the API streams it: the output count is final only in `message_delta`.
+      const usage = { input_tokens: 10, output_tokens: 1, cache_read_input_tokens: 3, cache_creation_input_tokens: 2 };
       const message = { id: `msg_${id}`, type: 'message', role: 'assistant', model, content: [], stop_reason: null, stop_sequence: null, usage };
       const stop = uses.length ? 'tool_use' : 'end_turn';
       const overage = turn.overage
@@ -83,7 +84,7 @@ export async function anthropicApi(turns: readonly ScriptedTurn[]): Promise<Anth
               ['content_block_stop', { index }],
             ] as const,
         ),
-        ['message_delta', { delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: usage.output_tokens } }],
+        ['message_delta', { delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 5 } }],
         ['message_stop', {}],
       ] as const)
         response.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);

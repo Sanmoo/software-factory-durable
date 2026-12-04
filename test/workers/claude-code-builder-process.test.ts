@@ -5,11 +5,11 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { access, chmod, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test, type TestContext } from 'node:test';
 import { claudeCodeProfileId } from '../../src/contracts/index.js';
-import { copyPreservedSession, observePreservedSession } from '../../src/platform/host/index.js';
+import { copyPreservedSession, observePreservedSession, recordWorkerLaunch, workerRuntimeDirectory } from '../../src/platform/host/index.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 import { createWorkers } from '../../src/workers/index.js';
 import { sdkProfile } from '../../src/workers/sdk-profile.js';
@@ -249,6 +249,7 @@ async function launch(t: TestContext, turns: ScriptedTurn[], owner: Owner = {}) 
       credentialFile,
       baseUrl: api.baseUrl,
     },
+    modelBudget: 'builder-v1',
     ...owner.bootstrap,
   });
   const [code] = await exited;
@@ -380,6 +381,120 @@ test('a Builder whose request ran in the paid overage of the subscription says s
   assert.equal(run.code, 0);
   const result = run.messages.find(message => message.kind === 'worker-result');
   assert.deepEqual([result?.status, result?.overage], ['completed', true], JSON.stringify(run.messages));
+});
+
+/** The repository's adjustment of `builder-v1` the owner passes, with the release's per-request timeout. */
+const budget = (requests: number, tools: number) => ({ builderBudget: { requests, tools, deadlineMs: 60 * 60 * 1000 } });
+const bash = (command: string): ScriptedTurn => ({ toolUse: { name: 'mcp__factory__bash', input: { command } } });
+
+test('a tool call past the budget is refused before it runs and closes the session with the Pi end code', { timeout: remainingMs() }, async t => {
+  const run = await launch(t, [bash('echo one'), bash('echo two'), { text: 'never' }], { bootstrap: budget(150, 1) });
+  assert.equal(run.output, '');
+  const result = resultOf(run);
+  assert.deepEqual([result.status, result.budgetExhausted], ['interrupted', 'tools'], JSON.stringify(run.messages));
+  assert.deepEqual(run.disk.calls, ['bash echo one']);
+  assert.equal(run.api.messages().length, 2);
+});
+
+test('a tool call whose input passes the tool byte bound is refused before it runs and closes the session', { timeout: remainingMs() }, async t => {
+  const run = await launch(t, [{ toolUse: { name: 'mcp__factory__write', input: { path: 'a.txt', content: 'x'.repeat(300_000) } } }, { text: 'never' }]);
+  const result = resultOf(run);
+  assert.deepEqual([result.status, result.limitExceeded], ['interrupted', 'tool-bytes'], JSON.stringify(run.messages));
+  assert.deepEqual(run.disk.calls, []);
+  assert.equal(run.api.messages().length, 1);
+});
+
+test(
+  'requests to the model are counted from the observed responses: the session passes the limit by at most one request',
+  { timeout: remainingMs() },
+  async t => {
+    const run = await launch(t, [bash('echo 1'), bash('echo 2'), bash('echo 3'), bash('echo 4'), { text: 'never' }], { bootstrap: budget(2, 300) });
+    const result = resultOf(run);
+    assert.deepEqual([result.status, result.budgetExhausted], ['interrupted', 'requests'], JSON.stringify(run.messages));
+    assert.ok(run.api.messages().length <= 3, String(run.api.messages().length));
+    assert.deepEqual(run.disk.calls, ['bash echo 1', 'bash echo 2']);
+  },
+);
+
+/** The usage file the worker of profile `directory` keeps: one line per response and one per ended turn. */
+/** A boot of the installation and the name of its runtime tree, as the owner names it. */
+const booted = (root: string) => {
+  const boot = `boot-${randomUUID()}`;
+  return { boot, tree: basename(workerRuntimeDirectory(root, boot)) };
+};
+const usageFile = (directory: string) => join(directory, 'usage', 'claude-code.jsonl');
+
+test(
+  "the usage of each response is read from the worker's own file, with the token fields of today and the Harness cost estimate",
+  { timeout: remainingMs() },
+  async t => {
+    const installed = await installation(t);
+    const { boot, tree } = booted(installed.root);
+    const first = await installed.worker(tree, 'aaaa');
+    const run = await launch(t, [bash('echo 1'), bash('echo 2'), { text: 'done' }], { directory: first.profile });
+    const result = resultOf(run);
+    assert.equal(result.status, 'completed');
+    const ref = await observePreservedSession(installed.root, first.sessions, result.sessionFile, result.sessionTools, launched);
+    assert.ok(ref);
+    const workers = claudeCodeConfiguration(installed.root);
+    const usage = await workers.observeUsage({ workId: context.workId, boot, session: { ref: ref.ref, sha256: ref.sha256 } });
+    assert.equal(usage.state, 'read', JSON.stringify(usage));
+    assert.ok(usage.state === 'read');
+    assert.deepEqual([usage.sessionId, usage.integrity, usage.malformed], [ref.sessionId, 'verified', 0]);
+    assert.deepEqual(
+      usage.entries.map(entry => [entry.id, entry.provider, entry.model, entry.outcome, entry.tokens]),
+      ['msg_1', 'msg_2', 'msg_3'].map(id => [id, 'anthropic', modelId, 'ok', { input: 10, output: 5, cacheRead: 3, cacheWrite: 2, total: 20 }]),
+    );
+    // The Harness prices the turn as a whole: its estimate is carried by the turn's last response.
+    assert.deepEqual(
+      usage.entries.slice(0, 2).map(entry => entry.cost),
+      [0, 0],
+    );
+    assert.ok((usage.entries[2]!.cost ?? 0) > 0, JSON.stringify(usage.entries));
+
+    // The native session is never the source: without the worker's file the usage is not measured.
+    await unlink(usageFile(first.profile));
+    const gone = await workers.observeUsage({ workId: context.workId, boot, session: { ref: ref.ref, sha256: ref.sha256 } });
+    assert.notEqual(gone.state, 'read', JSON.stringify(gone));
+  },
+);
+
+test('when its worker dies mid-session, the usage of the responses already received is still counted', { timeout: remainingMs() }, async t => {
+  const installed = await installation(t);
+  const { boot, tree } = booted(installed.root);
+  const first = await installed.worker(tree, 'aaaa');
+  await recordWorkerLaunch(join(first.profile, '..'), { ...context, role: 'builder' });
+  let bashes = 0;
+  const run = await launch(t, [bash('echo 1'), bash('echo 2'), { text: 'never' }], {
+    directory: first.profile,
+    async onBash(child) {
+      if (++bashes === 2) child.kill('SIGKILL');
+    },
+  });
+  assert.equal(
+    run.messages.find(message => message.kind === 'worker-result'),
+    undefined,
+  );
+  const usage = await claudeCodeConfiguration(installed.root).observeUsage({
+    workId: context.workId,
+    boot,
+    session: { invocation: { executionId: context.executionId, invocationId: context.invocationId } },
+  });
+  assert.equal(usage.state, 'read', JSON.stringify(usage));
+  assert.ok(usage.state === 'read');
+  assert.equal(usage.integrity, 'unverified');
+  assert.deepEqual(
+    usage.entries.map(entry => [entry.id, entry.tokens.total]),
+    [
+      ['msg_1', 20],
+      ['msg_2', 20],
+    ],
+  );
+  // The turn never ended, so the Harness never priced it: its cost is unknown, never a zero.
+  assert.deepEqual(
+    usage.entries.map(entry => entry.cost),
+    [null, null],
+  );
 });
 
 /** The live processes whose working directory is the Claude Code one of the worker profile `directory`: its binary, and nothing else. */

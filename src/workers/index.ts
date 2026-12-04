@@ -24,7 +24,7 @@ export type { OpinionObservation } from './opinion-observation.js';
 import { observeQuestionRecord, type QuestionObservation } from './question-observation.js';
 export type { QuestionObservation } from './question-observation.js';
 import { observeInvocationSessionUsage, observeSessionCopyUsage, observeSessionUsage, type SessionUsage, type SessionUsageCache } from './session-usage.js';
-export { sessionUsage, type SessionUsage, type SessionUsageEntry } from './session-usage.js';
+export { claudeCodeUsage, sessionUsage, type SessionUsage, type SessionUsageEntry } from './session-usage.js';
 import { harnessOf, runtimeProfileOf, harnesses, type Harness, type InterruptionCause, type ReviewOpinion } from '../contracts/index.js';
 import type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
 export type { ReviewerProfile, Invocation } from './worker-start.js';
