@@ -27,6 +27,7 @@ import { answerAuthorLabel, validateQuestionRequest } from '../rules/questions.j
 import { retryOrCancelStep } from '../rules/feedback.js';
 import { reviewIncompleteStep, unpublishedIncompleteReview } from '../rules/recovery.js';
 import { notPublishableImpediment } from '../rules/dependencies.js';
+import type { BaseMergeAdoption } from '../rules/base-merge.js';
 import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './admission.js';
 import { questions, questionSha256, withdrawFactoryQuestion } from './questions.js';
 import { applyRecoveryRequest } from './recovery-request.js';
@@ -116,6 +117,39 @@ export async function recordStack(
     work.stack = { base: input.base, basePullRequest: input.basePullRequest, stack: input.stack, at: new Date().toISOString() };
     history(work, 'stack-joined', null, `#${input.pullRequest} on #${input.basePullRequest} in stack ${input.stack}`);
     return 'recorded' as const;
+  });
+}
+
+/**
+ * #391: GitHub's rebase after the merge of the Base, verified by its signals, becomes the own pull request's base and head, while that pull
+ * request is still at the head and base it replaces. The verified content moves with it (same patch, no new review round), and a base
+ * change the discovery had recorded is lifted: the next discovery re-reads with the trunk as the base.
+ */
+export async function adoptBaseMerge(session: Session, work_id: string, adoption: BaseMergeAdoption): Promise<'adopted' | 'stale'> {
+  return onWork(session, work_id, work => {
+    const publication = work.publication;
+    const pull = publication?.pullRequest;
+    if (!publication || !pull || pull.headSha !== adoption.from.head || publication.base !== adoption.from.base) return 'stale' as const;
+    const at = new Date().toISOString();
+    publication.base = adoption.to.base;
+    publication.pullRequest = { ...pull, base: adoption.to.base, headSha: adoption.to.head };
+    publication.linkedHeads = [...new Set([...(publication.linkedHeads ?? []), adoption.to.head])].slice(-20);
+    if (publication.verified?.head === adoption.from.head)
+      publication.verified = { ...publication.verified, head: adoption.to.head, basisHead: publication.verified.basisHead ?? adoption.from.head };
+    publication.baseMerge = { base: adoption.base, mergeCommit: adoption.mergeCommit, from: adoption.from, to: adoption.to, at };
+    if (publication.state === 'base-changed') {
+      publication.state = 'awaiting-discovery';
+      publication.baseChange = null;
+      work.impediments = work.impediments.filter(item => item.code !== baseChangeImpediment);
+    }
+    publication.updatedAt = at;
+    history(
+      work,
+      'publication-base-merge-adopted',
+      null,
+      `#${pull.number}:${adoption.from.base}->${adoption.to.base}:${adoption.from.head}->${adoption.to.head}`,
+    );
+    return 'adopted' as const;
   });
 }
 

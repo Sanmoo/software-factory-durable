@@ -6,9 +6,12 @@ import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { ExecutionPorts, AccessView, Control, ListView, ShowView, ControlStatus, WorkView } from '../../src/control/types.js';
 import { openStore } from '../../src/control/durable/store.js';
+import { works } from '../../src/control/durable/admission.js';
+import type { PullRequestObservation } from '../../src/code-repository/index.js';
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { observedPull, seedReady } from './readiness-seed.js';
 import { executionDoubles } from './publication-doubles.js';
-import { githubDoubles, manualClock, remoteIssue, foreignPull, scope, dependencyPrincipal, type Remote } from './doubles.js';
+import { githubDoubles, manualClock, mergePullRequest, remoteIssue, foreignPull, scope, dependencyPrincipal, type Remote } from './doubles.js';
 
 // Flow level (Q11): real Control + Pi Durable + temporary SQLite; only GitHub (tracker/code repository) and the clock are doubled.
 async function harness(
@@ -409,7 +412,8 @@ async function publishedPair(t: { after(fn: () => Promise<void>): void }, option
   const opened = await openStore(h.storagePath);
   const published = (number: number, branch: string, base: string) => (work: Parameters<NonNullable<Parameters<typeof seedReady>[2]>>[0]) => {
     Object.assign(work.publication!, { branch, base });
-    Object.assign(work.publication!.pullRequest!, { pullRequestId: 9000 + number, nodeId: `PR_node${number}`, number, headRef: branch });
+    Object.assign(work.publication!.pullRequest!, { pullRequestId: 9000 + number, nodeId: `PR_node${number}`, number, headRef: branch, base });
+    work.branch = branch;
     work.execution!.request.base = base;
   };
   await seedReady(opened.session, ids[1]!, published(7, 'factory/1-a', 'main'));
@@ -460,4 +464,127 @@ test("a Stacked Work's published pull request joins its Base's in a native stack
     'joined once, never again',
   );
   assert.equal((await h.byNumber())[1]!.stack, undefined, 'the Base of the stack stacks on nothing');
+});
+
+const mergeCommit = '4'.repeat(40);
+const rebasedHead = '5'.repeat(40);
+const samePatch = (from: string, to: string, mergeBase: string) => ({ state: 'complete' as const, from, to, mergeBase, behindBy: 0, patch: 'p'.repeat(64) });
+/**
+ * #1 and #2 published as a stack (#8 over #7), both ready for human review; then the human merge of #1 (its Work Delivered with merge commit
+ * `mergeCommit`) and GitHub's rebase of #8: retargeted to the trunk and force-pushed at `rebasedHead`, with what `readBaseMerge` shows.
+ */
+async function mergedBase(
+  t: { after(fn: () => Promise<void>): void },
+  facts: NonNullable<Remote['baseMerges']>[number],
+  rebased: { mergeable?: boolean } = {},
+) {
+  let shared: Remote | undefined;
+  const { h, ids } = await publishedPair(t, { execution: remote => ((shared = remote), executionDoubles(remote, []).ports) });
+  const remote = shared!;
+  for (let round = 0; round < 3 && !(await h.byNumber())[2]!.stack; round++) await h.cycle();
+  await h.stop();
+  const opened = await openStore(h.storagePath);
+  await opened.session.commit(async tx => {
+    const work = (await tx.doc(works, ids[1]!, null)).work!;
+    work.result = 'delivered';
+    const own = work.publication!.pullRequest!;
+    const merge = {
+      mergedAt: new Date().toISOString(),
+      mergeCommitSha: mergeCommit,
+      headSha: own.headSha,
+      pullRequestId: own.pullRequestId,
+      number: own.number,
+      url: own.url,
+    };
+    work.delivery = {
+      state: 'delivered',
+      pullRequest: {
+        pullRequestId: own.pullRequestId,
+        nodeId: own.nodeId,
+        number: own.number,
+        url: own.url,
+        headRef: own.headRef,
+        base: own.base,
+        heads: [own.headSha],
+      },
+      observations: [],
+      merge: { ...merge, confirmedAt: merge.mergedAt, observedAt: merge.mergedAt, duringActivity: null },
+      nextStep: '',
+    };
+  }, BACKGROUND_CONTEXT);
+  await opened.close();
+  remote.issues[0]!.state = 'closed';
+  const observed = remote.pullRequests![8]! as Extract<PullRequestObservation, { kind: 'observed' }>;
+  observed.pullRequest = { ...observed.pullRequest, baseRef: 'main', headSha: rebasedHead, ...(rebased.mergeable === false ? { mergeable: false } : {}) };
+  if (observed.recheck.state === 'complete') observed.recheck.value = { ...observed.recheck.value, baseRef: 'main', headSha: rebasedHead };
+  remote.baseMerges = { 8: facts };
+  await (await h.start()).time.sleeping();
+  for (let round = 0; round < 6; round++) await h.cycle();
+  return { h, ids, remote };
+}
+const githubRebase = {
+  events: ['automatic_base_change_succeeded', 'head_ref_force_pushed'],
+  before: samePatch('d'.repeat(40), 'd'.repeat(40), 'd'.repeat(40)),
+  after: samePatch(mergeCommit, rebasedHead, mergeCommit),
+};
+
+test("#391: after its Base's merge, GitHub's retarget and rebase of the stacked pull request are adopted: no block, no new review round", async t => {
+  const { h } = await mergedBase(t, githubRebase);
+  const stacked = (await h.byNumber())[2]!;
+  const show = (await h.control().inspect({ kind: 'show', work_id: stacked.work_id })) as Extract<ShowView, { kind: 'work' }>;
+  const publication = show.work.publication!;
+  assert.deepEqual([publication.base, publication.pullRequest?.headSha, publication.verified?.head], ['main', rebasedHead, rebasedHead]);
+  assert.equal(publication.verified?.basisHead, 'd'.repeat(40), 'the content the Reviewers verified, now at the rebased head');
+  assert.ok(show.work.history.some(item => item.event === 'publication-base-merge-adopted'));
+  assert.deepEqual(stacked.impediments, []);
+  assert.deepEqual([stacked.readiness?.internal, stacked.readiness?.flag.observed], ['ready', 'ready'], 'still ready for human review');
+  assert.equal(show.work.previousExecutions.length + (show.work.execution ? 1 : 0), 1, 'no new Execution: no new review round');
+  assert.deepEqual(
+    h.github.calls.filter(call => call.method === 'readBaseMerge').map(call => call.args),
+    [{ number: 8, before: { from: 'd'.repeat(40), to: 'd'.repeat(40) }, after: { from: mergeCommit, to: rebasedHead } }],
+    'read once: adopted, the pull request is on the trunk in the record',
+  );
+});
+
+test('#391: a missing signal (a base change by a person, a changed patch) is not adopted: the change stays a dispute of the own pull request', async t => {
+  const cases: [string, typeof githubRebase][] = [
+    ['a person changed the base', { ...githubRebase, events: ['base_ref_changed', 'head_ref_force_pushed'] }],
+    ['the patch changed', { ...githubRebase, after: { ...githubRebase.after, patch: 'q'.repeat(64) } }],
+  ];
+  for (const [label, facts] of cases) {
+    const { h } = await mergedBase(t, facts);
+    const stacked = (await h.byNumber())[2]!;
+    const show = (await h.control().inspect({ kind: 'show', work_id: stacked.work_id })) as Extract<ShowView, { kind: 'work' }>;
+    assert.deepEqual([show.work.publication?.base, show.work.publication?.pullRequest?.headSha], ['factory/1-a', 'd'.repeat(40)], label);
+    assert.ok(!show.work.history.some(item => item.event === 'publication-base-merge-adopted'), label);
+    assert.notEqual(stacked.readiness?.internal, 'ready', label);
+    await h.stop();
+  }
+});
+
+test("#391: a conflict with the trunk after GitHub's rebase opens the conflict repair of today", async t => {
+  const { h } = await mergedBase(t, githubRebase, { mergeable: false });
+  const show = (await h.control().inspect({ kind: 'show', work_id: (await h.byNumber())[2]!.work_id })) as Extract<ShowView, { kind: 'work' }>;
+  assert.equal(show.work.publication?.base, 'main');
+  assert.deepEqual(
+    show.work.correction?.reasons?.map(item => [item.code, item.subject, item.headSha]),
+    [['MERGE_CONFLICT', 'main', rebasedHead]],
+  );
+});
+
+test("#391: the merge of the stack's top pull request by merge-async (the synchronous merge answers 403) delivers the Base and the Stacked Work in one cycle", async t => {
+  let shared: Remote | undefined;
+  const { h } = await publishedPair(t, {
+    execution: remote => ((shared = remote), (remote.ownMerges = { mergedAt: {} }), executionDoubles(remote, []).ports),
+  });
+  const remote = shared!;
+  for (let round = 0; round < 3 && !(await h.byNumber())[2]!.stack; round++) await h.cycle();
+  assert.deepEqual(remote.nativeStacks, [[7, 8]]);
+  assert.deepEqual(mergePullRequest(remote, 8, 'merge'), { status: 403, message: 'Merging stacked PRs via this endpoint is not supported' });
+  const merged = (number: number) => (remote.pullRequests![number] as Extract<PullRequestObservation, { kind: 'observed' }>).pullRequest.merged;
+  assert.deepEqual([merged(7), merged(8)], [false, false], 'the refused merge merged nothing');
+  assert.deepEqual(mergePullRequest(remote, 8, 'merge-async'), { status: 200 });
+  await h.cycle();
+  const works = await h.byNumber();
+  assert.deepEqual([works[1]!.result, works[2]!.result], ['delivered', 'delivered']);
 });

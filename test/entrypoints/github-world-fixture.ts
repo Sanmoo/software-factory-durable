@@ -54,6 +54,8 @@ export type WorldPull = {
   reviews?: object[];
   /** Inline review comments served at /pulls/{n}/comments. */
   reviewComments?: object[];
+  /** #391: the pull request's timeline events served at /issues/{n}/timeline (paginated). */
+  timeline?: object[];
 };
 /** Issue comment as GitHub REST returns it (html_url/performed_via_github_app computed by the fixture when absent). */
 export type WorldComment = {
@@ -423,7 +425,8 @@ exit "\${response%%"
   body = page(issuesOf(repo).filter(i => (!state || state === 'all' || i.state === state) &&
     (!label || i.labels.some(l => l.name.toLowerCase() === label.toLowerCase()))).map(shape));
   } else if (/^\\/issues\\/\\d+\\/timeline$/.test(rest)) {
-  const found = issuesOf(repo).find(i => i.number === Number(rest.split('/')[2]));
+  // A pull request's timeline is an issue timeline too (#391: its base change and force-push events).
+  const found = issuesOf(repo).find(i => i.number === Number(rest.split('/')[2])) ?? world.pulls.find(p => p.number === Number(rest.split('/')[2]));
   if (found) body = page(found.timeline ?? []);
   else { status = 404; body = { message: 'Not Found' }; }
   } else if (/^\\/issues\\/\\d+\\/dependencies\\/blocked_by$/.test(rest)) {

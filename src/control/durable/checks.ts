@@ -2,7 +2,8 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { AccessDependencies, ChecksEvaluation, ChecksView } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
 import { evaluateChecks, type ChecksExpectation, type ChecksObservation } from '../rules/checks.js';
-import { ticketIndex, works, type WorkRecord } from './admission.js';
+import { readWork, ticketIndex, works, type WorkRecord } from './admission.js';
+import { observeBaseMerge } from './base-merge.js';
 import type { Session } from './store.js';
 
 // Ticket 15 (spec §9.2): explanation of the GitHub required checks of the Work's linked own pull request (ticket 14), as TRACKING inside the
@@ -152,7 +153,8 @@ export function createChecksTracker(deps: ChecksTrackerOptions) {
     async pass(signal: AbortSignal) {
       const now = clock.monotonic();
       while (full.length && full[0]! <= now - window.ms) full.shift();
-      const due = (await deps.readWorks())
+      const listing = await deps.readWorks();
+      const due = listing
         .flatMap(work => {
           const target = checksTarget(work);
           const active = work.execution?.state === 'reserved' || work.execution?.state === 'started';
@@ -206,7 +208,26 @@ export function createChecksTracker(deps: ChecksTrackerOptions) {
         if (observation.kind !== 'unchanged') full.push(now);
         const failures = observation.kind === 'unavailable' ? state.failures + 1 : 0;
         const delay = Math.max(minIntervalMs * 2 ** Math.min(failures, 4), waitOf(observation) * 1000);
-        const evaluation = observation.kind === 'unchanged' ? null : evaluateChecks({ at: new Date().toISOString(), expect: target.expect, observation });
+        let evaluation = observation.kind === 'unchanged' ? null : evaluateChecks({ at: new Date().toISOString(), expect: target.expect, observation });
+        let current = target;
+        // #391: GitHub's rebase after the Base's merge, once adopted, is explained against the record it became (trunk, new head).
+        // shortcut: a refused candidate reads its signals again on each full read (bounded by this schedule); record the refusal if it costs.
+        if (configured && evaluation && observation.kind === 'observed') {
+          const adopted = await observeBaseMerge({
+            session: deps.session,
+            repository: deps.access.repository,
+            repo: configured,
+            work,
+            works: listing,
+            pull: evaluation.pullRequest,
+          });
+          const fresh = adopted?.outcome === 'adopted' ? await readWork(deps.session, work.work_id) : undefined;
+          const retargeted = fresh ? checksTarget(fresh) : null;
+          if (retargeted) {
+            current = retargeted;
+            evaluation = evaluateChecks({ at: new Date().toISOString(), expect: retargeted.expect, observation });
+          }
+        }
         schedule.set(work.work_id, {
           dueAt: now + delay,
           failures,
@@ -214,7 +235,7 @@ export function createChecksTracker(deps: ChecksTrackerOptions) {
         });
         if (!evaluation) continue;
         if (latest && checksFingerprint(latest) === checksFingerprint(evaluation)) continue;
-        await recordChecks(deps.session, work.work_id, target, evaluation);
+        await recordChecks(deps.session, work.work_id, current, evaluation);
       }
     },
   };

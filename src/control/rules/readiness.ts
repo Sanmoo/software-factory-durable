@@ -135,7 +135,8 @@ export function evaluateReadiness(input: {
     else {
       const decision = publishableContent(basis);
       if (!decision.ok) for (const code of decision.reasons.slice(0, 16)) add('content', 'confirmed', 'CONTENT_NOT_VERIFIED', code);
-      else if (decision.verified.head !== verified.head || decision.verified.contentSha256 !== verified.contentSha256)
+      // #391: GitHub's rebase after the Base's merge, adopted with the same patch, is still the content this basis verified.
+      else if (decision.verified.head !== (verified.basisHead ?? verified.head) || decision.verified.contentSha256 !== verified.contentSha256)
         add('content', 'confirmed', 'VERIFIED_CONTENT_MISMATCH');
     }
   }

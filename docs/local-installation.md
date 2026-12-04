@@ -532,6 +532,10 @@ responde 404 (GitHub Enterprise Server, ou stacks não oferecidas), o resultado 
 Com stacks oferecidas, um Trabalho cuja única Dependência pendente é um Trabalho da fábrica no mesmo repositório,
 com PR Pronto para revisão humana, começa sobre a branch desse PR e abre o seu PR com base nela; a fábrica junta
 os dois PRs numa stack nativa (o App usa `pull_requests: write`, que já tem). A Dependência só é satisfeita pelo merge.
+Depois do merge da Base, o GitHub troca a base do PR empilhado para o tronco e o rebaseia. A fábrica adota esse
+novo head sem nova rodada dos Revisores quando confirma o evento `automatic_base_change_succeeded` antes do push,
+o novo head sobre o commit de merge da Base e o mesmo patch; faltando um sinal, a mudança segue tratada como de uma pessoa.
+O merge do PR de cima pela stack entrega de uma vez todos os Trabalhos abaixo dele.
 Sem `--authenticated`, o doctor conserva o comportamento offline acima.
 
 Esse caminho lê a chave protegida e emite concessões somente no controlador;
