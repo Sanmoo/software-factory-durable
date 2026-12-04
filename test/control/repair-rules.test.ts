@@ -17,10 +17,11 @@ import {
   unpublishedRepairImpediment,
 } from '../../src/control/rules/repair.js';
 import { publishableContent } from '../../src/control/rules/publication.js';
-import { humanTips } from '../../src/control/rules/divergence.js';
+import { humanTips, knownRemote } from '../../src/control/rules/divergence.js';
+import { factoryCommitIdentity } from '../../src/contracts/index.js';
 import { fenced } from '../../src/control/rules/continuation.js';
 import { feedbackSection } from '../../src/control/rules/feedback.js';
-import type { ClosedCorrection, PublicationView, RepairReason, WorkCorrection } from '../../src/control/types.js';
+import type { ClosedCorrection, DivergenceCommit, PublicationView, RepairReason, WorkCorrection } from '../../src/control/types.js';
 import { basisExecution, observedPull, readyPublication } from './readiness-fixtures.js';
 
 // Ticket 22 pure rules (R, controlled data): effective impediments of the own PR versus non-triggers, consolidation/withdrawal/repeated
@@ -414,6 +415,44 @@ test('supervisor decision 3: with human commits on the branch the base is MERGED
   assert.match(rebased, /publish it only with the leased push the preservation gate gives you/);
   assert.match(rebased, /never reset to the published tip/);
   assert.doesNotMatch(merged, /leased push the preservation gate/);
+});
+
+test('#388: the base update strategy decides by the AUTHOR of the commits, not by who pushed or committed them', () => {
+  const conflict = [{ ...reason('MERGE_CONFLICT', 'main', head, newer), evidence: [] }];
+  const factory: DivergenceCommit = { sha: '1'.repeat(40), author: null, authorName: factoryCommitIdentity.name, subject: 'feat: own' };
+  const human = { sha: '2'.repeat(40), author: { login: 'dev', id: 7 }, authorName: 'Dev', subject: 'fix: human' };
+  const divergence = (current: string, commits: DivergenceCommit[], extra: object = {}) => ({
+    current,
+    kind: 'change',
+    comparison: {
+      state: 'complete',
+      from: head,
+      to: current,
+      status: 'diverged',
+      aheadBy: commits.length,
+      behindBy: 1,
+      commits,
+      files: ['a.ts'],
+      truncated: false,
+      ...extra,
+    },
+  });
+  const branch = (...divergences: object[]) => ({ ...publication, divergences }) as unknown as PublicationView;
+  // GitHub's rebase of a stacked pull request: the committer is the account that merged the Base, the author is preserved.
+  const rebasedByGitHub = branch(divergence('a'.repeat(40), [factory, { ...factory, sha: '3'.repeat(40) }]));
+  assert.deepEqual(humanTips(rebasedByGitHub), [], 'commits the Factory authored are its own, whoever pushed them');
+  assert.equal(updateStrategy(conflict, humanTips(rebasedByGitHub)), 'rebase');
+  assert.deepEqual(knownRemote(rebasedByGitHub, false, false).waived, ['a'.repeat(40)], 'nor does the linking require keeping their SHAs');
+  for (const [why, mixed] of [
+    ['one human-authored commit', branch(divergence('c'.repeat(40), [factory, human]))],
+    ['an author spoofing the name with a linked account', branch(divergence('c'.repeat(40), [{ ...factory, author: { login: 'dev', id: 7 } }]))],
+    ['a truncated comparison', branch(divergence('c'.repeat(40), [factory], { truncated: true }))],
+    ['commits the comparison did not list', branch(divergence('c'.repeat(40), [factory], { aheadBy: 51 }))],
+    ['an unknown comparison', branch({ current: 'c'.repeat(40), kind: 'change', comparison: { state: 'unknown', code: 'x' } })],
+  ] as const) {
+    assert.deepEqual(humanTips(mixed), ['c'.repeat(40)], why);
+    assert.equal(updateStrategy(conflict, humanTips(mixed)), 'merge', why);
+  }
 });
 
 test('supervisor decision 3: a repair over human commits is publishable only when the Host capture proves the human tip is an ancestor of the new head', () => {
