@@ -114,7 +114,7 @@ const responseEntry = (line: Extract<ClaudeCodeUsageLine, { type: 'response' }>)
 });
 
 /**
- * Usage of the record a Builder worker on Claude Code keeps (`claude-code-session.ts`), never of its native session. Each response carries its
+ * Usage of the record a worker on Claude Code keeps (`claude-code-session.ts`), never of its native session. Each response carries its
  * tokens. The Harness prices a turn as a whole: its estimate goes to the turn's last response and 0 to the others, and the responses of a
  * turn that never ended (its worker died) have no cost. A record with no session line names no session: unavailable.
  */
@@ -162,12 +162,14 @@ async function claudeCodeRecordUsage(root: string, ref: string, integrity: 'veri
 
 /**
  * The usage of a preserved Claude Code session `ref`, from the record its worker kept beside it: the session itself is only checked against
- * its recorded hash, never interpreted. Undefined when its worker kept no record: a Pi session.
+ * its recorded hash, never interpreted; a Reviewer's has none, so its record is read unverified. Undefined when its worker kept no record:
+ * a Pi session.
  */
-async function claudeCodeSessionUsage(root: string, ref: string, sha256: string): Promise<SessionUsage | undefined> {
+async function claudeCodeSessionUsage(root: string, ref: string, sha256: string | undefined): Promise<SessionUsage | undefined> {
   const record = `${ref.split('/').slice(0, 4).join('/')}/${claudeCodeUsageFile}`;
-  const usage = await claudeCodeRecordUsage(root, record, 'verified');
+  const usage = await claudeCodeRecordUsage(root, record, sha256 === undefined ? 'unverified' : 'verified');
   if (usage.state === 'lost') return undefined;
+  if (sha256 === undefined) return usage;
   const session = await readConfinedFile(root, ref);
   if (session.state === 'lost') return { state: 'lost', code: session.code };
   if (session.state !== 'read') return { state: 'unavailable', code: session.code };
@@ -267,7 +269,7 @@ export async function observeSessionUsage(
   const located = executionRef(root, session, boot);
   if (!('ref' in located)) return located;
   const { ref } = located;
-  const claudeCode = 'sha256' in session ? await claudeCodeSessionUsage(root, ref, session.sha256) : undefined;
+  const claudeCode = await claudeCodeSessionUsage(root, ref, 'sha256' in session ? session.sha256 : undefined);
   if (claudeCode) return claudeCode;
   const info = 'sha256' in session && cache ? await lstat(join(root, ref)).catch(() => null) : null;
   const key = info && 'sha256' in session ? `${ref}:${session.sha256}:${info.ino}:${info.size}:${info.mtimeMs}` : null;
@@ -288,6 +290,7 @@ export async function observeSessionUsage(
 /**
  * Acceptance finding A7: usage of the session a Builder invocation left in the runtime tree of `boot` although it never returned it (its
  * boot was lost), found by the launch record of its worker directory. No hash was ever recorded for it: read `unverified`, never complete.
+ * A Reviewer's invocation is measured only from the usage record of a worker on Claude Code.
  */
 export async function observeInvocationSessionUsage(
   root: string,

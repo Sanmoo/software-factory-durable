@@ -2,11 +2,14 @@ import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { readdirSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TestContext } from 'node:test';
+import { workerRuntimeDirectory } from '../../src/platform/host/index.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
+import { createWorkers } from '../../src/workers/index.js';
 import { skillPackGuestFiles, skillPacks } from '../../src/workers/skill-pack.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { anthropicApi, type AnthropicApi, type ScriptedTurn } from './anthropic-api.fixture.js';
@@ -93,14 +96,15 @@ export const summaryOf = (round: number) => ({
 });
 
 /** A guest disk for the fixed programs of write, edit, the pack read, Bash and the Host's capture of the proposal. */
-function guestDisk(onBash: () => Promise<void>) {
+function guestDisk(onBash: () => Promise<void>, onRead: () => Promise<void>) {
   const files = new Map<string, Buffer>();
   const calls: string[] = [];
   const vm: Parameters<typeof nativeOwner>[1] = {
     exec(argv, options) {
-      const reply = (exitCode: number, data?: Buffer) => ({
+      const reply = (exitCode: number, data?: Buffer, read = false) => ({
         async *output() {
           if (argv[0] === '/usr/bin/env') await onBash();
+          if (read) await onRead();
           if (data) yield { stream: 'stdout' as const, data };
         },
         result: Promise.resolve({ exitCode }),
@@ -124,7 +128,7 @@ function guestDisk(onBash: () => Promise<void>) {
       const local = operation.startsWith(skillPacks[pack].guestDirectory)
         ? join(skillPacks[pack].directory, operation.slice(skillPacks[pack].guestDirectory.length + 1))
         : undefined;
-      return reply(0, local ? readFileSync(local) : files.get(operation));
+      return reply(0, local ? readFileSync(local) : files.get(operation), true);
     },
   };
   return { files, calls, vm };
@@ -138,6 +142,8 @@ export type Owner = {
   directory?: string;
   /** Runs while each Bash call runs in the guest, with the worker's profile directory. */
   onBash?: (child: Child, directory: string) => Promise<void>;
+  /** Runs while each read runs in the guest. */
+  onRead?: (child: Child) => Promise<void>;
   answer?: (message: Record<string, unknown>, child: Child, live: { api: AnthropicApi; calls: string[] }) => void;
   /** The credential the file holds; absent, the key the API double accepts. */
   credential?: string;
@@ -157,10 +163,13 @@ export async function launch(t: TestContext, turns: ScriptedTurn[], owner: Owner
   let worker = 0;
   const subprocesses: Record<string, string>[] = [];
   // While a Bash call runs, the environment of every process under the worker (the Claude Code subprocess and its own children).
-  const disk = guestDisk(async () => {
-    for (const pid of descendants(worker)) subprocesses.push(await environOf(pid).catch(() => ({})));
-    await owner.onBash?.(child, directory);
-  });
+  const disk = guestDisk(
+    async () => {
+      for (const pid of descendants(worker)) subprocesses.push(await environOf(pid).catch(() => ({})));
+      await owner.onBash?.(child, directory);
+    },
+    async () => owner.onRead?.(child),
+  );
   for (const [path, content] of Object.entries(owner.files ?? {})) disk.files.set(path, Buffer.from(content));
   const bound: ToolContext = { ...context, role: owner.role ?? 'builder' };
   const builder = owner.role === undefined;
@@ -253,3 +262,23 @@ export async function launch(t: TestContext, turns: ScriptedTurn[], owner: Owner
   const [code] = await exited;
   return { api, f, disk, subprocesses, decoy, directory, code, output, messages };
 }
+
+/** A private installation root, and a worker profile directory in the runtime tree of one of its boots. */
+export async function installation(t: TestContext) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'factory-cc-session-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await chmod(root, 0o700);
+  const worker = async (boot: string, id: string) => {
+    const profile = join(root, 'r', boot, `w-${id}`, 'profile');
+    await mkdir(join(profile, 'sessions'), { recursive: true, mode: 0o700 });
+    return { profile, sessions: join(profile, 'sessions') };
+  };
+  return { root, worker };
+}
+/** A boot of the installation and the name of its runtime tree, as the owner names it. */
+export const booted = (root: string) => {
+  const boot = `boot-${randomUUID()}`;
+  return { boot, tree: basename(workerRuntimeDirectory(root, boot)) };
+};
+export const claudeCodeConfiguration = (root: string) =>
+  createWorkers({ root, knownSecrets: [], profile: { harness: 'claude-code', systemPrompt: 's', providerId: 'anthropic', modelId } as never });

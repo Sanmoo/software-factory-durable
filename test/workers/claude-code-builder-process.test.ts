@@ -1,24 +1,29 @@
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
-import { createHash, randomUUID } from 'node:crypto';
-import { access, chmod, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, unlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { access, chmod, readFile, readdir, readlink, realpath, unlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { claudeCodeProfileId } from '../../src/contracts/index.js';
-import {
-  claudeCodeUsageFile,
-  copyPreservedSession,
-  observePreservedSession,
-  recordWorkerLaunch,
-  workerRuntimeDirectory,
-} from '../../src/platform/host/index.js';
+import { claudeCodeUsageFile, copyPreservedSession, observePreservedSession, recordWorkerLaunch } from '../../src/platform/host/index.js';
 import { createWorkers } from '../../src/workers/index.js';
 import { sdkProfile } from '../../src/workers/sdk-profile.js';
 import { skillPacks } from '../../src/workers/skill-pack.js';
 import { remainingMs, untilHolds } from '../runner/budget.js';
 import type { ScriptedTurn } from './anthropic-api.fixture.js';
-import { baseCommit, context, launch, modelId, pack, skill, summaryOf, type Owner } from './claude-code-worker.fixture.js';
+import {
+  baseCommit,
+  booted,
+  claudeCodeConfiguration,
+  context,
+  installation,
+  launch,
+  modelId,
+  pack,
+  skill,
+  summaryOf,
+  type Owner,
+} from './claude-code-worker.fixture.js';
 
 /** Every file under `root` holding `value`. */
 async function filesHolding(root: string, value: string) {
@@ -179,12 +184,6 @@ test(
     assert.deepEqual(run.disk.calls, ['bash echo 1', 'bash echo 2']);
   },
 );
-
-/** A boot of the installation and the name of its runtime tree, as the owner names it. */
-const booted = (root: string) => {
-  const boot = `boot-${randomUUID()}`;
-  return { boot, tree: basename(workerRuntimeDirectory(root, boot)) };
-};
 
 test(
   "the usage of each response is read from the worker's own file, with the token fields of today and the Harness cost estimate",
@@ -413,17 +412,6 @@ test('a Question from a Builder on Claude Code is preserved, sent to Control and
 });
 
 /** An installation root and the owner's runtime tree of each worker, `r/<boot>/w-<id>/profile/sessions`, every directory private. */
-async function installation(t: TestContext) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'factory-cc-session-')));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  await chmod(root, 0o700);
-  const worker = async (boot: string, id: string) => {
-    const profile = join(root, 'r', boot, `w-${id}`, 'profile');
-    await mkdir(join(profile, 'sessions'), { recursive: true, mode: 0o700 });
-    return { profile, sessions: join(profile, 'sessions') };
-  };
-  return { root, worker };
-}
 const sha = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 /** The launch the owner observes a session of: a Builder on Claude Code with the pack and an edit bound, as `launch` starts it. */
 const launched = {
@@ -432,8 +420,6 @@ const launched = {
   skillPack: pack,
   editSourceMaxBytes: 8192,
 };
-const claudeCodeConfiguration = (root: string) =>
-  createWorkers({ root, knownSecrets: [], profile: { harness: 'claude-code', systemPrompt: 's', providerId: 'anthropic', modelId } as never });
 const resultOf = (run: { messages: Record<string, unknown>[] }) => {
   const result = run.messages.find(message => message.kind === 'worker-result');
   assert.ok(result, JSON.stringify(run.messages));

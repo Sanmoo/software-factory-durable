@@ -61,7 +61,8 @@ export function builderBudgetOverrideValid(value: BuilderBudgetOverride): boolea
 /** Host-selected reviewer budget (ticket 12): one bounded Standards or Spec opinion over a handed-off proposal, read-only tools. Same
  * native SDK/no-retry path; observation limits, NOT a billing cap. The reviewers share the Execution and its Slot (no own budget/Slot).
  * Ticket 51 (operator decision 2026-11-19, pilot 35): 48 requests, 160 tool calls and 30 minutes, fixed and recorded in the release
- * (`productionProfile.limits.modelBudget.reviewerV1`); the old 24/80/15 was exhausted by the Spec review of a medium change. */
+ * (`productionProfile.limits.modelBudget.reviewerV1`); the old 24/80/15 was exhausted by the Spec review of a medium change. A Reviewer
+ * on Claude Code has the same numbers, with what that Harness does not measure (`sessionBudget` in `claude-code-session.ts`). */
 export const reviewerBudget = Object.freeze({
   requests: reviewerBudgetV1.requests,
   tools: reviewerBudgetV1.toolCalls,

@@ -1571,6 +1571,33 @@ test('a Builder that failed after its session existed is measured from it, marke
   assert.equal(usageActivity(subjects[0]!, read(['b'], { malformed: 1 }), new Set()).code, 'USAGE_ENTRIES_UNREADABLE');
 });
 
+test('a Reviewer whose worker died after it started is looked up by its invocation in its boot; one never started or in an unknown boot is not', () => {
+  const reviewer = (invocationId: string, receiptId: string | null) => ({
+    invocationId,
+    phaseId: 'p',
+    promptSha256: 'x',
+    state: 'failed' as const,
+    requestedAt: at,
+    receiptId,
+    endedAt: at,
+    opinion: null,
+    failure: { code: 'WORKER_PROCESS_FAILED' },
+    cessation: 'completion-observed' as const,
+    input: { required: [], missing: [] },
+  });
+  const execution = { ...basisExecution('e-1'), dispatch: { ...basisExecution('x').dispatch, boot: 'boot-1' } } as ExecutionView;
+  execution.review!.rounds[0]!.reviewers = { standards: reviewer('standards-i', 'r'), spec: reviewer('spec-i', null) };
+  const owner = work({ execution });
+  const [standards, spec] = usageSubjects(owner).filter(item => item.role !== 'builder');
+  assert.deepEqual([standards!.unreturned, standards!.missing, spec!.unreturned, spec!.missing?.code], [true, null, undefined, 'NOT_STARTED']);
+  assert.deepEqual(sessionLocator(owner, standards!), { invocation: { executionId: 'e-1', invocationId: 'standards-i' } });
+  const measured = usageActivity(standards!, { ...read(['a']), integrity: 'unverified' } as UsageObservation, new Set());
+  assert.deepEqual([measured.measurement, measured.code, measured.tokens?.total], ['partial', 'SESSION_ENDED_BY_INTERRUPTION', 16]);
+  const unbooted = { ...execution, dispatch: { ...execution.dispatch, boot: null } } as ExecutionView;
+  const [orphan] = usageSubjects(work({ execution: unbooted })).filter(item => item.role === 'standards');
+  assert.deepEqual([orphan!.unreturned, orphan!.missing?.code], [undefined, 'SESSION_NOT_RECORDED']);
+});
+
 test('an Execution held while it still occupies its Slot is shown with its Work, code and since when; a released or running one is not', () => {
   const held = (executionId: string, slot: boolean) =>
     basisExecution(executionId, {

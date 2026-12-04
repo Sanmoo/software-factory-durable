@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { reviewerBudgetV1 } from '../../src/contracts/index.js';
+import { recordWorkerLaunch } from '../../src/platform/host/index.js';
 import { remainingMs } from '../runner/budget.js';
-import { context, launch, modelId } from './claude-code-worker.fixture.js';
+import { booted, claudeCodeConfiguration, context, installation, launch, modelId } from './claude-code-worker.fixture.js';
 
 // A Reviewer on the Claude Code Harness at the worker process boundary: the same harness as the Builder's, with the Reviewer's policies.
 const index = '/artifacts/review/r1/index.json';
@@ -106,5 +108,103 @@ test('a response from another model than the configured one ends a Reviewer on C
   assert.deepEqual(
     run.messages.filter(message => message.kind === 'worker-error' || message.kind === 'worker-result'),
     [{ kind: 'worker-error', code: 'WORKER_MODEL_MISMATCH' }],
+  );
+});
+
+// The budget of a Reviewer on Claude Code: the numbers of `reviewer-v1`, with the relaxations of the Builder's on this Harness.
+const reads = (count: number) => Array.from({ length: count }, (_, item) => use(`checkout/f${item}`));
+const cancelled = (run: Run) => {
+  const { opinion } = resultOf(run);
+  return [resultOf(run).status, opinion.conclusion, opinion.code];
+};
+
+test(
+  'a Reviewer read past the reviewer-v1 tool calls is refused before it runs and cancels the opinion as budget exhausted',
+  { timeout: remainingMs() },
+  async t => {
+    const run = await launch(t, [{ toolUses: reads(reviewerBudgetV1.toolCalls + 1) }, { text: 'never' }], { role: 'spec', files, bootstrap: review([]) });
+    assert.deepEqual(cancelled(run), ['interrupted', 'cancelled', 'REVIEWER_BUDGET_EXHAUSTED'], JSON.stringify(run.messages));
+    assert.ok(run.disk.calls.length <= reviewerBudgetV1.toolCalls, String(run.disk.calls.length));
+    assert.equal(run.api.messages().length, 1);
+  },
+);
+
+test(
+  'a Reviewer read whose input passes the tool byte bound is refused before it runs and interrupts the opinion, as on the Pi',
+  { timeout: remainingMs() },
+  async t => {
+    const run = await launch(t, [read(`checkout/${'x'.repeat(300_000)}`), { text: 'never' }], { role: 'spec', files, bootstrap: review([]) });
+    assert.deepEqual(cancelled(run), ['interrupted', 'cancelled', 'REVIEWER_INTERRUPTED'], JSON.stringify(run.messages));
+    assert.deepEqual(run.disk.calls, []);
+  },
+);
+
+test(
+  'Reviewer requests are counted from the observed responses: the session passes the reviewer-v1 limit by at most one request',
+  { timeout: remainingMs() },
+  async t => {
+    const turns = [...reads(reviewerBudgetV1.requests + 2).map(item => ({ toolUse: item })), { text: 'never' }];
+    const run = await launch(t, turns, { role: 'spec', files, bootstrap: review([]) });
+    assert.deepEqual(cancelled(run), ['interrupted', 'cancelled', 'REVIEWER_BUDGET_EXHAUSTED'], JSON.stringify(run.messages));
+    assert.ok(run.api.messages().length <= reviewerBudgetV1.requests + 1, String(run.api.messages().length));
+    assert.equal(run.disk.calls.length, reviewerBudgetV1.requests);
+  },
+);
+
+test(
+  "a Reviewer's usage is read from its worker's own file beside its opinion's session, with the token fields of today",
+  { timeout: remainingMs() },
+  async t => {
+    const installed = await installation(t);
+    const { boot, tree } = booted(installed.root);
+    const worker = await installed.worker(tree, 'spec');
+    const run = await launch(t, [read(index), { text: verdict('clean') }], { role: 'spec', files, bootstrap: review([]), directory: worker.profile });
+    const { opinion } = resultOf(run);
+    const file = (opinion.session as { file: string }).file;
+    const usage = await claudeCodeConfiguration(installed.root).observeUsage({ workId: context.workId, boot, session: { file } });
+    assert.equal(usage.state, 'read', JSON.stringify(usage));
+    assert.ok(usage.state === 'read');
+    // A Reviewer's session has no recorded hash: measured, never complete.
+    assert.equal(usage.integrity, 'unverified');
+    assert.deepEqual(
+      usage.entries.map(entry => [entry.id, entry.provider, entry.model, entry.tokens.total]),
+      ['msg_1', 'msg_2'].map(id => [id, 'anthropic', modelId, 20]),
+    );
+    assert.ok((usage.entries[1]!.cost ?? 0) > 0, JSON.stringify(usage.entries));
+  },
+);
+
+test('when a Reviewer worker dies mid-session, the usage of the responses already received is still counted', { timeout: remainingMs() }, async t => {
+  const installed = await installation(t);
+  const { boot, tree } = booted(installed.root);
+  const worker = await installed.worker(tree, 'spec');
+  await recordWorkerLaunch(join(worker.profile, '..'), { ...context, role: 'spec' });
+  let count = 0;
+  const run = await launch(t, [read(index), read(sources), { text: 'never' }], {
+    role: 'spec',
+    files,
+    bootstrap: review([]),
+    directory: worker.profile,
+    async onRead(child) {
+      if (++count === 2) child.kill('SIGKILL');
+    },
+  });
+  assert.equal(
+    run.messages.find(message => message.kind === 'worker-result'),
+    undefined,
+  );
+  const usage = await claudeCodeConfiguration(installed.root).observeUsage({
+    workId: context.workId,
+    boot,
+    session: { invocation: { executionId: context.executionId, invocationId: context.invocationId } },
+  });
+  assert.equal(usage.state, 'read', JSON.stringify(usage));
+  assert.ok(usage.state === 'read');
+  assert.deepEqual(
+    usage.entries.map(entry => [entry.id, entry.tokens.total, entry.cost]),
+    [
+      ['msg_1', 20, null],
+      ['msg_2', 20, null],
+    ],
   );
 });
