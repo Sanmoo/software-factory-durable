@@ -1025,8 +1025,8 @@ export function createDispatcher(deps: {
   async function answeredOf(current: WorkRecord | null | undefined): Promise<AnsweredQuestion[]> {
     return current
       ? (await readQuestions(session, current))
-          // A budget Question is about the Factory's own budget, not the Ticket: nothing for the Builder.
-          .filter(item => item.state === 'answered' && item.answer && !item.budget)
+          // A Factory Question is about the Work's budget or stop, not the Ticket: nothing for the Builder.
+          .filter(item => item.state === 'answered' && item.answer && !item.budget && !item.stop)
           .map(item => ({ questionId: item.questionId, question: item.content.question, answer: item.answer!.text }))
       : [];
   }
@@ -2497,7 +2497,8 @@ export function createDispatcher(deps: {
           const nextStep =
             `The resumption context is insufficient (${read.code}): the Work branch ${execution.request.branch} on origin ` +
             `${read.current ? `is at ${read.current}, which does not continue` : 'does not continue'} ${read.confirmed}, the commit the Factory ` +
-            'confirmed before the previous boot ended. No environment was started and no Builder was activated; nothing was written. Inspect the Work and decide explicitly (ticket 26).';
+            'confirmed before the previous boot ended. No environment was started and no Builder was activated; nothing was written. The Factory asks on the ' +
+            'Ticket whether to try again (`continue`) or end the Work (`end`).';
           await blockBeforeStart(session, work.work_id, executionId, 'RECOVERY_CONTEXT_INSUFFICIENT', nextStep);
           observe(work.work_id, 'recovery-context-insufficient', [read.code]);
           return;
@@ -2735,7 +2736,7 @@ export function createDispatcher(deps: {
       if (plan.kind === 'insufficient') {
         // Spec §5.5/§6.1: insufficient recovery context blocks explicitly (before any credential), never a `continue`/recovery without context.
         const stop = await stopOwnBoot('recovery context insufficient');
-        const nextStep = `The resumption context is insufficient (${plan.reasons.join(', ')}); no Builder was activated. Inspect the Work and its preserved artifacts and decide explicitly (ticket 26).`;
+        const nextStep = `The resumption context is insufficient (${plan.reasons.join(', ')}); no Builder was activated. The Factory asks on the Ticket whether to try again after the Ticket is shortened (\`continue\`) or end the Work (\`end\`).`;
         const code = plan.reasons.some(reason => reason.includes('TOO_LARGE')) ? 'PROMPT_TOO_LARGE' : 'RECOVERY_CONTEXT_INSUFFICIENT';
         if (stop?.cessationConfirmed) await blockBeforeStart(session, work.work_id, executionId, code, nextStep);
         // Still a proven non-start (refused before any credential or worker request): the reservation is released; the Slot is kept.

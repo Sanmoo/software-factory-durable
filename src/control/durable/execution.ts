@@ -67,7 +67,8 @@ function recoveryBasis(
   // The quota of the Harness ran out: its wait charges nothing, and the Builder resumes the interrupted work when it ends.
   if (!pending)
     return end.outcome === 'failure' && end.code === harnessQuotaCode ? { previousExecutionId, reason: 'OPERATIONAL_RECOVERY', code: end.code } : null;
-  if (end.outcome === 'failure')
+  // A timeout is recovered only after the developer's `continue` lifted its block: the substitute has a new clock.
+  if (end.outcome === 'failure' || end.outcome === 'timeout')
     return {
       previousExecutionId,
       reason: pending.kind === 'budget-continuation' ? 'BUDGET_CONTINUATION' : 'OPERATIONAL_RECOVERY',

@@ -228,7 +228,8 @@ test('the timeout impediments name the timeout, the evidence and the next step',
     nextStep:
       'The Execution reached its configured timeout (120 s per Execution, measured on the controller monotonic clock); ' +
       'it is interrupted/blocked for intervention. Nothing is retried automatically and no new clock is started for it; ' +
-      'answers and grants do not remove this impediment. Inspect with `factory show`.',
+      'a grant does not remove this impediment. The Factory asks on the Ticket whether to try again in a new Execution with a new clock ' +
+      '(`continue`) or end the Work (`end`). Inspect with `factory show`.',
   });
   assert.match(timeoutImpediment(120, at, 'lower-bound').nextStep, /\(120 s per Execution, proven lower bound on the controller monotonic clock\)/);
   assert.deepEqual(overrunNotExcludedImpediment(60, at), {

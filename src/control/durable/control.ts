@@ -64,7 +64,7 @@ import { githubTriagePublisher } from './triage-publication-github.js';
 import { jiraTriagePublisher } from './triage-publication-jira.js';
 import { readTriageRequests } from './triage-requests.js';
 import { createQuestionDesk } from './question-desk.js';
-import { settleBudgetQuestions } from './budget-question.js';
+import { settleFactoryQuestions } from './budget-question.js';
 import { jiraNoticeStatus, noticeJiraImpediments } from './jira-impediments.js';
 import { jiraConversationOwners, prepareJiraQuestions } from './jira-questions.js';
 import { createJiraInputDesk } from './jira-inputs.js';
@@ -476,7 +476,7 @@ export async function openControl(options: {
             await delivery?.cycle().catch(() => {});
             await retention?.cycle().catch(() => {});
             await cycles?.cycle().catch(() => {});
-            await settleBudgetQuestions(state, () => readWorks(state), configuredRepository, interruptCancelled);
+            await settleFactoryQuestions(state, () => readWorks(state), configuredRepository, interruptCancelled);
             await desk?.cycle();
             await jiraInputs?.pass();
             // Jira ticket 08: the Works' links on their Cards (latest desired state, upsert by globalId), whatever the Work's result or cleanup.

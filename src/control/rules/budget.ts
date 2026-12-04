@@ -141,7 +141,8 @@ export function timeoutImpediment(timeoutSeconds: number, since: string, evidenc
     nextStep:
       `The Execution reached its configured timeout (${timeoutSeconds} s per Execution, ` +
       `${evidence === 'measured' ? 'measured' : 'proven lower bound'} on the controller monotonic clock); it is interrupted/blocked for intervention. Nothing is ` +
-      'retried automatically and no new clock is started for it; answers and grants do not remove this impediment. Inspect with `factory show`.',
+      'retried automatically and no new clock is started for it; a grant does not remove this impediment. The Factory asks on the Ticket whether to ' +
+      'try again in a new Execution with a new clock (`continue`) or end the Work (`end`). Inspect with `factory show`.',
   });
 }
 export function overrunNotExcludedImpediment(timeoutSeconds: number, since: string): Impediment {
