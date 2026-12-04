@@ -16,8 +16,11 @@ import type {
   TriageWriteResult,
 } from '../../src/issue-tracker/index.js';
 import type {
+  BaseMergeObservation,
   BranchComparison,
+  OwnPullRequestObservation,
   CodeRepository,
+  PatchRead,
   ConversationCommentFact,
   FeedbackObservation,
   PublicationObservation,
@@ -133,6 +136,12 @@ export type Remote = {
   environmentReads?: number;
   /** The stacks API per repository: absent = native stacks offered; `unsupported` = its 404; `unavailable` = a failed read. */
   stacks?: Record<string, 'unsupported' | Unavailable>;
+  /** #391: the native stacks `joinStack` built, bottom to top. */
+  nativeStacks?: number[][];
+  /** #391: `readOwnMerge` reads `pullRequests` (absent: the double has no delivery read); `mergedAt` per merged pull request number. */
+  ownMerges?: { mergedAt: Record<number, string> };
+  /** #391: what `readBaseMerge` observes per pull request number (absent: unavailable GITHUB_NOT_FOUND_OR_HIDDEN). */
+  baseMerges?: Record<number, { events: string[]; before: PatchRead; after: PatchRead }>;
 };
 /** A fact as a test stores it: without `authorAssociation`, the double reports the one of `associations`. */
 export type AssociationOptional<T extends { authorAssociation: string }> = Omit<T, 'authorAssociation'> & { authorAssociation?: string };
@@ -539,8 +548,31 @@ export function githubDoubles(remote: Remote) {
         },
         repo.repository,
       ),
-    // The native stack every joined pull request lands on: stack 1.
-    joinStack: (_repo, input) => track('joinStack', () => ({ kind: 'joined' as const, observedAt: observedAt(), stack: 1 }), input),
+    // A new native stack [Base, top], or the top added on the stack whose top is the Base.
+    joinStack: (_repo, input) =>
+      track(
+        'joinStack',
+        () => {
+          const stacks = (remote.nativeStacks ??= []);
+          const found = stacks.findIndex(stack => stack.at(-1) === input.basePullRequest);
+          if (found >= 0) stacks[found]!.push(input.pullRequest);
+          else stacks.push([input.basePullRequest, input.pullRequest]);
+          return { kind: 'joined' as const, observedAt: observedAt(), stack: (found >= 0 ? found : stacks.length - 1) + 1 };
+        },
+        input,
+      ),
+    ...(remote.ownMerges ? { readOwnMerge: (pr: { number: number }) => track('readOwnMerge', () => ownMerge(remote, pr.number), pr) } : {}),
+    readBaseMerge: (_repo, query) =>
+      track(
+        'readBaseMerge',
+        (): BaseMergeObservation => {
+          const found = remote.baseMerges?.[query.number];
+          return found
+            ? { kind: 'observed', observedAt: observedAt(), ...structuredClone(found) }
+            : { kind: 'unavailable', observedAt: observedAt(), code: 'GITHUB_NOT_FOUND_OR_HIDDEN', nextStep: 'synthetic' };
+        },
+        query,
+      ),
     readEnvironmentDeclaration: async () => {
       remote.environmentReads = (remote.environmentReads ?? 0) + 1;
       return {
@@ -842,4 +874,54 @@ function preservationOf(remote: Remote, preserve: string[] | undefined, branch: 
     };
   }
   return { activity, ancestry };
+}
+
+/** #391: the own pull request as the delivery read reports it, from `pullRequests` and `ownMerges`. */
+function ownMerge(remote: Remote, number: number): OwnPullRequestObservation {
+  const found = remote.pullRequests?.[number];
+  const at = new Date().toISOString();
+  if (found?.kind !== 'observed')
+    return { kind: 'unavailable', source: 'github-rest', observedAt: at, code: 'GITHUB_NOT_FOUND_OR_HIDDEN', nextStep: 'synthetic' };
+  const pull = found.pullRequest;
+  const mergedAt = remote.ownMerges?.mergedAt[number] ?? null;
+  return {
+    kind: 'observed',
+    source: 'github-rest',
+    observedAt: at,
+    repositoryId: 3,
+    pullRequest: {
+      pullRequestId: pull.pullRequestId,
+      nodeId: pull.nodeId,
+      number: pull.number,
+      url: pull.url,
+      state: pull.state,
+      draft: pull.draft,
+      merged: pull.merged,
+      mergedAt,
+      mergeCommitSha: pull.mergeCommitSha,
+      headRef: pull.headRef,
+      headSha: pull.headSha,
+      headRepositoryId: pull.headRepositoryId,
+      baseRef: pull.baseRef,
+      baseRepositoryId: 3,
+      reported: { mergeCommitSha: pull.mergeCommitSha ? 'value' : 'null', merged: 'value' },
+    },
+  };
+}
+
+/**
+ * #391: a person's merge of pull request `number` as GitHub answers it (#375). A pull request of a native stack is merged only by
+ * `merge-async` (the synchronous `merge` answers 403); merging it merges every pull request below it too, each into the trunk.
+ */
+export function mergePullRequest(remote: Remote, number: number, endpoint: 'merge' | 'merge-async'): { status: number; message?: string } {
+  const stack = remote.nativeStacks?.find(item => item.includes(number));
+  if (stack && endpoint === 'merge') return { status: 403, message: 'Merging stacked PRs via this endpoint is not supported' };
+  const merged = stack ? stack.slice(0, stack.indexOf(number) + 1) : [number];
+  for (const [index, each] of merged.entries()) {
+    const found = remote.pullRequests?.[each];
+    if (found?.kind !== 'observed') continue;
+    found.pullRequest = { ...found.pullRequest, state: 'closed', merged: true, baseRef: 'main', mergeCommitSha: String(index + 6).repeat(40) };
+    (remote.ownMerges ??= { mergedAt: {} }).mergedAt[each] = new Date().toISOString();
+  }
+  return { status: 200 };
 }

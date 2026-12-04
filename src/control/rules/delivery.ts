@@ -44,6 +44,9 @@ export function ownPullRequestOf(work: { publication?: PublicationView | null })
   return { pullRequestId: pull.pullRequestId, nodeId: pull.nodeId, number: pull.number, url: pull.url, headRef: pull.headRef, base: pull.base, heads };
 }
 
+/** The branch a Stacked Work's own pull request targets on its Base's native stack, or null. */
+export const stackedOn = (work: { stack?: unknown; publication?: { base: string } | null }) => (work.stack ? (work.publication?.base ?? null) : null);
+
 export type MergeDecision =
   { outcome: 'merged'; merge: MergeFacts } | { outcome: 'open' | 'closed-unmerged' | 'identity-mismatch' | 'merge-unconfirmed'; reasons: string[] };
 
@@ -54,7 +57,7 @@ export type MergeDecision =
  */
 export function decideMerge(
   own: OwnPullRequestIdentity,
-  expect: { repositoryId: number; branch: string | null; base: string },
+  expect: { repositoryId: number; branch: string | null; base: string; stackedOn?: string | null },
   facts: OwnPullRequestFacts,
 ): MergeDecision {
   const reasons: string[] = [];
@@ -64,7 +67,9 @@ export function decideMerge(
   if (!expect.branch) reasons.push('OWN_BRANCH_UNKNOWN');
   else if (facts.headRef !== expect.branch || own.headRef !== expect.branch) reasons.push('HEAD_BRANCH_MISMATCH');
   if (facts.headRepositoryId !== expect.repositoryId) reasons.push('HEAD_REPOSITORY_MISMATCH');
-  if (facts.baseRef !== expect.base || own.base !== expect.base || facts.baseRepositoryId !== expect.repositoryId) reasons.push('BASE_MISMATCH');
+  // #391: a Stacked Work's pull request targets its Base's branch until GitHub merges the stack into the trunk with it.
+  const ownBase = own.base === expect.base || (Boolean(expect.stackedOn) && own.base === expect.stackedOn);
+  if (facts.baseRef !== expect.base || !ownBase || facts.baseRepositoryId !== expect.repositoryId) reasons.push('BASE_MISMATCH');
   if (reasons.length) return { outcome: 'identity-mismatch', reasons };
   if (facts.state === 'open' && !facts.merged) return { outcome: 'open', reasons: [] };
   if (!facts.merged) return { outcome: 'closed-unmerged', reasons: ['CLOSED_WITHOUT_MERGE'] };

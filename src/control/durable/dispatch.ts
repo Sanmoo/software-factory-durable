@@ -187,6 +187,7 @@ import { observeRepair, recordRepairRevalidation } from './repair.js';
 import { observeFeedback } from './feedback.js';
 import { isHumanReason, undeliveredHuman } from '../rules/feedback.js';
 import { checksTarget, recordChecks } from './checks.js';
+import { observeBaseMerge } from './base-merge.js';
 import { evaluateChecks } from '../rules/checks.js';
 
 export type DispatchObservation = { at: string; work_id: string | null; outcome: string; reasons: string[] };
@@ -1769,6 +1770,9 @@ export function createDispatcher(deps: {
       observation,
       // Ticket 61: the other Works' own publication expectations (Control state): their own branch at a recorded head is not unexpected.
       others: otherPublications(listing, { workId: work.work_id, repositoryId: work.repository.repositoryId }),
+      baseMerge: publication.baseMerge
+        ? { trunk: publication.baseMerge.to.base, mergeCommit: publication.baseMerge.mergeCommit, baseBranch: publication.baseMerge.from.base }
+        : null,
     });
     return { observation, observedAt, decision };
   }
@@ -1831,6 +1835,16 @@ export function createDispatcher(deps: {
     if (!work || !publication?.verified || running.has(work.work_id)) return false;
     const verifiedPublication = { ...publication, verified: publication.verified };
     const { observation, observedAt, decision } = await discover(work, verifiedPublication, step.attempted, listing);
+    // #391: a base change that is GitHub's rebase after the Base's merge is adopted, never a block; the next discovery reads on the trunk.
+    const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
+    if (decision.outcome === 'base-changed' && configured) {
+      const pull = decision.pullRequest;
+      const adopted = await observeBaseMerge({ session, repository: deps.access.repository, repo: configured, work, works: listing, pull });
+      if (adopted?.outcome === 'adopted') {
+        observe(work.work_id, 'publication-base-merge-adopted', []);
+        return true;
+      }
+    }
     const recorded = await recordDiscovery(session, work.work_id, {
       basisExecutionId: publication.basisExecutionId,
       executionId: work.execution?.executionId ?? null,

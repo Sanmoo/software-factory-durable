@@ -1097,6 +1097,8 @@ export type PublicationView = {
     reviewedRound: number | null;
     gates: { id: string; outcome: string }[];
     requiredChecks: string[];
+    /** #391: the head the basis Execution verified, once GitHub's rebase after the Base's merge was adopted as `head` (same patch). */
+    basisHead?: string;
   } | null;
   /** Lease expectation observed BEFORE the publication activation and given to it (preserved, never recaptured as a new lease). */
   expectedRemote: BranchObservation | null;
@@ -1123,6 +1125,8 @@ export type PublicationView = {
   reconciliation?: ReconciliationView | null;
   /** Ticket 21: the own PR's base observed changed (from the Work's base), until restored. */
   baseChange?: { from: string; to: string; observedAt: string; pullRequest: number } | null;
+  /** #391: GitHub's rebase after the merge of the Base (`base`, a Work id) adopted as the own pull request's base and head. */
+  baseMerge?: { base: string; mergeCommit: string; from: { base: string; head: string }; to: { base: string; head: string }; at: string } | null;
   /** Review HIGH: commits pushed by others whose loss the operator explicitly authorized (`discard <tip>`): no longer required at linking. */
   waived?: string[];
   /** Ticket 61: the latest operator re-evaluation of a block (`reevaluate-publication`). `pending`: the next discovery pass re-reads the remote
@@ -2033,7 +2037,8 @@ export type WorkView = {
           | 'reconciliation-failed'
           | /* ticket 61 */ 'publication-reevaluated'
           | /* acceptance A6 */ 'publication-block-lifted'
-          | 'stack-joined';
+          | 'stack-joined'
+          | 'publication-base-merge-adopted';
         origin: 'controller-publication';
         executionId: string | null;
         detail: string;

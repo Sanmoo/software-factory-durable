@@ -615,3 +615,18 @@ test('the cleanup next step reports completion, the waiting reasons, or the open
     `Cleanup pending for 1 own resource(s) (environment:refused). Delivery stands. 1${operatorTail}`,
   );
 });
+
+test("#391: a Stacked Work's pull request, recorded on its Base's branch, is delivered when GitHub merged it into the trunk with the stack", () => {
+  const stacked = { ...own, base: 'factory/1-a' };
+  assert.equal(decideMerge(stacked, { ...expect, stackedOn: 'factory/1-a' }, facts()).outcome, 'merged');
+  assert.deepEqual(
+    decideMerge(stacked, { ...expect, stackedOn: 'factory/1-a' }, facts({ baseRef: 'factory/1-a' })),
+    { outcome: 'identity-mismatch', reasons: ['BASE_MISMATCH'] },
+    'merged into the Base branch, not the trunk: not delivered',
+  );
+  assert.deepEqual(
+    decideMerge(stacked, expect, facts()),
+    { outcome: 'identity-mismatch', reasons: ['BASE_MISMATCH'] },
+    'not stacked: the record must be on the trunk',
+  );
+});

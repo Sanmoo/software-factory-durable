@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import type { AccessDiagnostic, EnvironmentDeclarationObservation, GitHubScope } from '../contracts/index.js';
 import { environmentOperations } from './environment.js';
-import { stackOperations, type StackJoin } from './stacks.js';
-export type { StackJoin } from './stacks.js';
+import { stackOperations, type BaseMergeObservation, type BaseMergeQuery, type StackJoin } from './stacks.js';
+export type { BaseMergeObservation, BaseMergeQuery, PatchRead, StackJoin } from './stacks.js';
 import { InvalidGitHubObservation, type GitHubAccess } from '../platform/github/index.js';
 import { createPullRequestReader, type PullRequestObservation, type PullRequestQuery } from './pull-request.js';
 import type { BaseProtection, BranchComparison, BranchRef, IssuePublication, PullRequestCandidate } from './publication-facts.js';
@@ -130,6 +130,8 @@ export interface CodeRepository {
   readStackSupport?(repo: GitHubScope): Promise<StackSupportObservation>;
   /** A Stacked Work's `pullRequest` put on the native stack right above its Base's pull request. */
   joinStack?(repo: GitHubScope, input: { basePullRequest: number; pullRequest: number }): Promise<StackJoin>;
+  /** What tells GitHub's rebase of a stacked pull request after its Base's merge from a person's push (timeline and two comparisons). */
+  readBaseMerge?(repo: GitHubScope, query: BaseMergeQuery): Promise<BaseMergeObservation>;
   findPublication(correlation: PublicationCorrelation): Promise<PublicationObservation>;
   /** Q4B `readPullRequest` (ticket 15): current facts of a known own PR and the data its applicable checks need; never decides readiness. */
   readPullRequest(query: PullRequestQuery): Promise<PullRequestObservation>;

@@ -441,6 +441,19 @@ test('unexpected ref changes are listed sorted and bounded, also without other W
   );
 });
 
+test("#391: with the Base's merge adopted, the trunk at its merge commit and the Base's branch deleted are expected; anything else still counts", () => {
+  const merge = { trunk: 'main', mergeCommit: 'm'.repeat(40), baseBranch: 'factory/1-a' };
+  const before = { 'refs/heads/main': 'b'.repeat(40), 'refs/heads/factory/1-a': 'a'.repeat(40), 'refs/heads/other': 'o'.repeat(40) };
+  const now = { 'refs/heads/main': 'm'.repeat(40), 'refs/heads/other': 'o'.repeat(40) };
+  assert.deepEqual(unexpectedRefChanges(before, now, 'factory/x', [], merge), []);
+  assert.deepEqual(unexpectedRefChanges(before, now, 'factory/x'), ['refs/heads/factory/1-a', 'refs/heads/main'], 'without the adoption: today');
+  assert.deepEqual(
+    unexpectedRefChanges(before, { ...now, 'refs/heads/main': 'n'.repeat(40), 'refs/heads/factory/1-a': 'z'.repeat(40) }, 'factory/x', [], merge),
+    ['refs/heads/factory/1-a', 'refs/heads/main'],
+    'the trunk past the merge commit, the Base branch moved',
+  );
+});
+
 test('only reasons that start with a re-evaluable code are re-evaluable, and the re-evaluation wording is exact', () => {
   assert.equal(reevaluableReasons([]), false);
   assert.equal(reevaluableReasons(['X_UNEXPECTED_REF_CHANGE:refs/heads/main']), false);

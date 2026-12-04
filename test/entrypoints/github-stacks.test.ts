@@ -74,3 +74,53 @@ test('joinStack: a Base below the top of its stack, or the pull request in anoth
     assert.equal((await world.trace()).filter(entry => entry.method === 'POST' && entry.endpoint.includes('/stacks')).length, 0);
   }
 });
+
+test('readBaseMerge: the pull request timeline events and both comparisons, each with where its commits sit and the identity of its patch', async t => {
+  const [baseHead, oldHead, mergeCommit, newHead] = ['1', '2', '3', '4'].map(digit => digit.repeat(40)) as [string, string, string, string];
+  const file = (patch?: string) => ({ filename: 'src/a.ts', status: 'modified', ...(patch === undefined ? {} : { patch }) });
+  const compared = (mergeBase: string, files: object[]) => ({ status: 'ahead', ahead_by: 1, behind_by: 0, merge_base_commit: { sha: mergeBase }, files });
+  const pull = {
+    id: 9008,
+    node_id: 'PR_8',
+    number: 8,
+    title: 'x',
+    body: null,
+    state: 'open' as const,
+    merged_at: null,
+    head: { ref: 'factory/2-b', repo: { id: 3 } },
+    user: { id: 1, login: 'factory-app[bot]', type: 'Bot' },
+  };
+  const world = await githubWorld(t, {
+    issues: [],
+    pulls: [{ ...pull, timeline: [{ event: 'labeled' }, { event: 'automatic_base_change_succeeded' }, { event: 'head_ref_force_pushed' }] }],
+    checks: {
+      compare: {
+        [`${baseHead}...${oldHead}`]: compared(baseHead, [file('@@ -1 +1 @@\n-a\n+b')]),
+        [`${mergeCommit}...${newHead}`]: compared(mergeCommit, [file('@@ -1 +1 @@\n-a\n+b')]),
+        [`${mergeCommit}...${baseHead}`]: compared(mergeCommit, [file()]),
+      },
+    },
+  });
+  const read = (after: { from: string; to: string }) =>
+    adapter(world.root, world.executable).readBaseMerge!(worldScope, { number: 8, before: { from: baseHead, to: oldHead }, after });
+  const observed = await read({ from: mergeCommit, to: newHead });
+  assert.equal(observed.kind, 'observed');
+  if (observed.kind !== 'observed') return;
+  assert.deepEqual(observed.events, ['labeled', 'automatic_base_change_succeeded', 'head_ref_force_pushed']);
+  assert.deepEqual(
+    [observed.before.state === 'complete' && observed.before.mergeBase, observed.after.state === 'complete' && observed.after.mergeBase],
+    [baseHead, mergeCommit],
+  );
+  assert.ok(
+    observed.before.state === 'complete' && observed.after.state === 'complete' && observed.before.patch === observed.after.patch,
+    'same patch, same identity',
+  );
+  const binary = await read({ from: mergeCommit, to: baseHead });
+  assert.deepEqual(
+    binary.kind === 'observed' && binary.after,
+    { state: 'unknown', from: mergeCommit, to: baseHead, code: 'FILE_PATCH_ABSENT' },
+    'a file without a diff proves nothing',
+  );
+  const missing = await read({ from: newHead, to: mergeCommit });
+  assert.equal(missing.kind, 'unavailable', 'a failed comparison is unavailable, never a refusal by itself');
+});

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { GitHubScope } from '../contracts/index.js';
 import { InvalidGitHubObservation, type GitHubAccess } from '../platform/github/index.js';
@@ -6,6 +7,19 @@ import { InvalidGitHubObservation, type GitHubAccess } from '../platform/github/
 export type StackJoin =
   | { kind: 'joined'; observedAt: string; stack: number }
   | { kind: 'known-failure' | 'unknown'; observedAt: string; code: string; waitSeconds?: number; nextStep: string };
+/**
+ * One `from...to` comparison as the base merge adoption needs it: where the compared commits sit (`mergeBase`, `behindBy`) and the
+ * identity of their patch (sha256 of every file's name, status and diff). A file without a diff (binary or too large) or a capped file
+ * list leaves the patch unknown.
+ */
+export type PatchRead =
+  | { state: 'complete'; from: string; to: string; mergeBase: string; behindBy: number; patch: string }
+  | { state: 'unknown'; from: string; to: string; code: string };
+/** What GitHub shows about the rebase it made of a stacked pull request: its timeline events (oldest first) and two comparisons. */
+export type BaseMergeObservation =
+  | { kind: 'observed'; observedAt: string; events: string[]; before: PatchRead; after: PatchRead }
+  | { kind: 'unavailable'; observedAt: string; code: string; waitSeconds?: number; nextStep: string };
+export type BaseMergeQuery = { number: number; before: { from: string; to: string }; after: { from: string; to: string } };
 type Failure = Extract<StackJoin, { kind: 'known-failure' | 'unknown' }>;
 
 const stackSchema = z.object({
@@ -39,8 +53,65 @@ function stackStep(input: Join, current: { own: Stack | null; base: Stack | null
   return { kind: 'write' as const, write: { kind: 'add' as const, stack: current.base.number, pullRequests: [input.pullRequest] } };
 }
 
+const compareSchema = z.object({
+  merge_base_commit: z.object({ sha: z.string().regex(/^[0-9a-f]{40}$/) }),
+  behind_by: z.number().int().nonnegative().safe(),
+  files: z
+    .array(
+      z.object({
+        filename: z.string().max(4096),
+        status: z.string().max(32),
+        previous_filename: z.string().max(4096).optional(),
+        patch: z.string().optional(),
+      }),
+    )
+    .optional(),
+});
+/** GitHub lists at most 300 files in a comparison: that many may be a capped list. */
+const compareFileCap = 300;
+function patchOf(from: string, to: string, body: unknown): PatchRead {
+  const parsed = compareSchema.safeParse(body);
+  if (!parsed.success) throw new InvalidGitHubObservation();
+  const files = parsed.data.files ?? [];
+  if (files.length >= compareFileCap) return { state: 'unknown', from, to, code: 'COMPARISON_FILES_CAPPED' };
+  if (files.some(file => file.patch === undefined)) return { state: 'unknown', from, to, code: 'FILE_PATCH_ABSENT' };
+  const identity = files.map(file => [file.filename, file.status, file.previous_filename ?? '', file.patch!]).sort((a, b) => a[0]!.localeCompare(b[0]!));
+  return {
+    state: 'complete',
+    from,
+    to,
+    mergeBase: parsed.data.merge_base_commit.sha,
+    behindBy: parsed.data.behind_by,
+    patch: createHash('sha256').update(JSON.stringify(identity)).digest('hex'),
+  };
+}
+const unavailable = (read: { observedAt: string; code: string; waitSeconds?: number; nextStep: string }): BaseMergeObservation => ({
+  ...failed('known-failure', read),
+  kind: 'unavailable',
+});
+const timelineEvents = z.array(z.object({ event: z.string().max(100).optional() }));
+
 export function stackOperations(options: { github: GitHubAccess }) {
   return {
+    /**
+     * The facts that tell GitHub's rebase of a stacked pull request (after its Base's merge) from a person's push: the pull request's timeline
+     * events (issues read) and the `before` and `after` comparisons (contents read). Any failed read is unavailable; nothing is decided here.
+     */
+    async readBaseMerge(repo: GitHubScope, query: BaseMergeQuery): Promise<BaseMergeObservation> {
+      const timeline = await options.github.read(repo, 'association-read', async session => {
+        const parsed = timelineEvents.safeParse(await session.list(`/repos/${repo.repository}/issues/${query.number}/timeline`));
+        if (!parsed.success) throw new InvalidGitHubObservation();
+        return parsed.data.map(item => item.event ?? '');
+      });
+      if (!timeline.ok) return unavailable(timeline);
+      const compared = await options.github.read(repo, 'publication-read', async session => {
+        const of = async (pair: { from: string; to: string }) =>
+          patchOf(pair.from, pair.to, await session.get(`/repos/${repo.repository}/compare/${pair.from}...${pair.to}`));
+        return { before: await of(query.before), after: await of(query.after) };
+      });
+      if (!compared.ok) return unavailable(compared);
+      return { kind: 'observed', observedAt: compared.observedAt, events: timeline.value.slice(-100), ...compared.value };
+    },
     /** Puts the pull request on a native stack right above its Base's: two GETs of the stacks API, then at most one POST. */
     async joinStack(repo: GitHubScope, input: Join): Promise<StackJoin> {
       const read = await options.github.read(repo, 'repository-read', async session => {
