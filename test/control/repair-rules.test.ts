@@ -417,7 +417,7 @@ test('supervisor decision 3: with human commits on the branch the base is MERGED
   assert.doesNotMatch(merged, /leased push the preservation gate/);
 });
 
-test('#388: the base update strategy decides by the AUTHOR of the commits, not by who pushed or committed them', () => {
+test('the base update strategy decides by the AUTHOR of the commits, not by who pushed or committed them', () => {
   const conflict = [{ ...reason('MERGE_CONFLICT', 'main', head, newer), evidence: [] }];
   const factory: DivergenceCommit = { sha: '1'.repeat(40), author: null, authorName: factoryCommitIdentity.name, subject: 'feat: own' };
   const human = { sha: '2'.repeat(40), author: { login: 'dev', id: 7 }, authorName: 'Dev', subject: 'fix: human' };
@@ -438,7 +438,7 @@ test('#388: the base update strategy decides by the AUTHOR of the commits, not b
     },
   });
   const branch = (...divergences: object[]) => ({ ...publication, divergences }) as unknown as PublicationView;
-  // GitHub's rebase of a stacked pull request: the committer is the account that merged the Base, the author is preserved.
+  // GitHub's rebase of the pull request of a Stacked Work: the committer is the account that merged the Base, the author is preserved.
   const rebasedByGitHub = branch(divergence('a'.repeat(40), [factory, { ...factory, sha: '3'.repeat(40) }]));
   assert.deepEqual(humanTips(rebasedByGitHub), [], 'commits the Factory authored are its own, whoever pushed them');
   assert.equal(updateStrategy(conflict, humanTips(rebasedByGitHub)), 'rebase');

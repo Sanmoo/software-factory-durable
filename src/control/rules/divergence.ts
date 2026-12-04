@@ -43,8 +43,8 @@ export function knownRemote(
         : publication.linkedHeads?.length
           ? { state: 'present', sha: publication.linkedHeads.at(-1)! }
           : null;
-  // Review HIGH: every commit someone else pushed that Control observed (divergences with the paths they changed; discovery tips) is
-  // required at linking unless an explicit answer waived it or the Factory authored every one of its commits (#388).
+  // Every commit someone else pushed that Control observed (divergences with the paths they changed; discovery tips) is
+  // required at linking unless an explicit answer waived it or the Factory authored every one of its commits.
   const own = new Set(heads);
   const required = [
     ...(publication.divergences ?? []).map(item => ({
@@ -65,16 +65,11 @@ export function knownRemote(
       ? { remote: authorization.authorizedRemote, mode: authorization.mode, preserved: authorization.mode === 'discard' || verifiedBasisReconciles }
       : null,
     required,
-    waived: [
-      ...new Set([
-        ...(publication.waived ?? []),
-        ...(publication.divergences ?? []).filter(item => factoryAuthored(item.comparison)).map(item => item.current),
-      ]),
-    ],
+    waived: [...new Set([...(publication.waived ?? []), ...factoryAuthoredTips(publication)])],
   };
 }
 /**
- * #388: a divergence whose every commit the Factory authored (GitHub preserves the author when it rebases a stacked pull request; the
+ * A divergence whose every commit the Factory authored (GitHub preserves the author when it rebases the pull request of a Stacked Work; the
  * committer becomes whoever merged the Base). Only a complete comparison listing every commit proves it; a linked account means a human.
  */
 const factoryAuthored = (comparison: DivergenceComparison) =>
@@ -83,9 +78,11 @@ const factoryAuthored = (comparison: DivergenceComparison) =>
   comparison.aheadBy > 0 &&
   comparison.commits.length === comparison.aheadBy &&
   comparison.commits.every(commit => commit.author === null && commit.authorName === factoryCommitIdentity.name);
+const factoryAuthoredTips = (publication: PublicationView) =>
+  (publication.divergences ?? []).filter(item => factoryAuthored(item.comparison)).map(item => item.current);
 /**
- * Ticket 22 (supervisor decision): the non-own tips a repair must keep — exactly the set ticket 21's Control-side check requires at linking
- * (every observed tip someone else pushed, unless an explicit answer waived it or the Factory authored all its commits, #388). Any ⇒ the
+ * The non-own tips a repair must keep — exactly the set the Control-side check requires at linking
+ * (every observed tip someone else pushed, unless an explicit answer waived it or the Factory authored all its commits). Any ⇒ the
  * base is merged, never rebased.
  */
 export const humanTips = (publication: PublicationView | null | undefined) => (publication ? preservationTips(knownRemote(publication, false, false)) : []);
