@@ -4,6 +4,7 @@ import { z } from 'zod';
 import {
   interruptionCauseSchema,
   mcpCallsSchema,
+  overageSchema,
   readPreservedSession,
   sessionRefSchema,
   workerLaunchSchema,
@@ -167,7 +168,7 @@ const saysBuilderFacts = (completion: z.infer<typeof completionSchema>) =>
 const startSchema = z.strictObject({ receipt: reference, invocation: z.strictObject({ executionId: z.string(), invocationId: z.string() }) });
 type Started = z.infer<typeof startSchema> & { harness: Harness };
 const mcpCalls = mcpCallsSchema.optional();
-const overage = z.literal(true).optional();
+const overage = overageSchema;
 const completionSchema = z.discriminatedUnion('status', [
   z.strictObject({
     status: z.literal('success'),

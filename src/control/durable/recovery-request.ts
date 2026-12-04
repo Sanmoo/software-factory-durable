@@ -144,8 +144,8 @@ export function applyBootDeferral(work: WorkRecord, input: { executionId: string
 }
 
 /**
- * Inside a commit (#288): the Harness ran out of the quota of the Builder's credential. The Work keeps its queue position behind the persisted
- * wait of ticket 50, until the reset the Harness gave or the fixed interval; the wait is the credential's (`harnessQuotaHold`). No budget
+ * Inside a commit: the Harness ran out of the quota of the Builder's credential. The Work keeps its queue position behind the persisted
+ * capacity wait, until the reset the Harness gave or the fixed interval; the wait is the credential's (`harnessQuotaHold`). No budget
  * unit is touched and nothing blocks.
  */
 export function applyHarnessQuotaWait(work: WorkRecord, input: { executionId: string; resetsAt: string | null; credential: string | null; at: string }) {
@@ -172,7 +172,7 @@ export function applyHarnessQuotaWait(work: WorkRecord, input: { executionId: st
   work.queue = { ...work.queue, pending: true };
 }
 
-/** Ticket 50: whether the persisted capacity wait of a Work still runs at `nowMs` (calendar); a Harness quota wait is the credential's, never this. */
+/** Whether the persisted capacity wait of a Work still runs at `nowMs` (calendar); a Harness quota wait is the credential's, never this. */
 export const bootDeferralRunning = (work: Pick<WorkRecord, 'bootDeferral'>, nowMs: number) =>
   work.bootDeferral?.code !== harnessQuotaCode && recoveryBackoff(work.bootDeferral?.notBefore ? Date.parse(work.bootDeferral.notBefore) : null, nowMs);
 

@@ -7,7 +7,14 @@ import { workerLaunchSchema, type WorkerLaunch } from './worker-bootstrap.js';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { builderBudgetV1, harnessOf, qualificationRequestsV1, reviewerBudgetV1, sessionFormats, type InterruptionCause } from '../../contracts/index.js';
-import { createOwnerSecretReceiver, interruptionCauseSchema, mcpCallsSchema, secretSyncLimit, type SecretChannelFailure } from './worker-secret-ipc.js';
+import {
+  createOwnerSecretReceiver,
+  interruptionCauseSchema,
+  mcpCallsSchema,
+  overageSchema,
+  secretSyncLimit,
+  type SecretChannelFailure,
+} from './worker-secret-ipc.js';
 import { serveQuestionRelay, workerQuestionSchema, type QuestionRelayAck, type WorkerQuestionRequest } from './worker-question-ipc.js';
 import { copyPreservedSession, observePreservedSession, recordWorkerLaunch, sessionNeverWritten, type HostSessionRef } from './worker-session-file.js';
 
@@ -249,7 +256,7 @@ const completedSchema = z.discriminatedUnion('status', [
     opinion: z.record(z.string(), z.json()).optional(),
     session: z.record(z.string(), z.json()).optional(),
     mcpCalls: mcpCallsSchema.optional(),
-    overage: z.literal(true).optional(),
+    overage: overageSchema,
   }),
   z.strictObject({
     status: z.literal('failure'),
@@ -259,7 +266,7 @@ const completedSchema = z.discriminatedUnion('status', [
     sessionAbsent: z.literal(true).optional(),
     quotaResetsAt: z.iso.datetime().optional(),
     mcpCalls: mcpCallsSchema.optional(),
-    overage: z.literal(true).optional(),
+    overage: overageSchema,
   }),
   z.strictObject({
     status: z.literal('question'),
@@ -267,7 +274,7 @@ const completedSchema = z.discriminatedUnion('status', [
     question: askedSchema,
     session: z.record(z.string(), z.json()).optional(),
     mcpCalls: mcpCallsSchema.optional(),
-    overage: z.literal(true).optional(),
+    overage: overageSchema,
   }),
   // v2 ticket 09 (V2-13): the Builder yielded at a call boundary because its boot is about to be swapped; its session is preserved.
   z.strictObject({
@@ -275,7 +282,7 @@ const completedSchema = z.discriminatedUnion('status', [
     receipt: reference,
     session: z.record(z.string(), z.json()).optional(),
     mcpCalls: mcpCallsSchema.optional(),
-    overage: z.literal(true).optional(),
+    overage: overageSchema,
   }),
 ]);
 /**
@@ -519,7 +526,7 @@ function superviseWorker(
             limitExceeded: z.enum(['tool-bytes', 'context', 'provider-bytes']).optional(),
             cause: interruptionCauseSchema.optional(),
             mcpCalls: mcpCallsSchema.optional(),
-            overage: z.literal(true).optional(),
+            overage: overageSchema,
           }),
           z.strictObject({ kind: z.literal('worker-result'), status: z.literal('failure'), code: z.string() }),
           z.strictObject({
@@ -530,7 +537,7 @@ function superviseWorker(
             sessionTools: z.array(z.string()).max(16).optional(),
             question: askedSchema,
             mcpCalls: mcpCallsSchema.optional(),
-            overage: z.literal(true).optional(),
+            overage: overageSchema,
           }),
         ])
         .safeParse(message);

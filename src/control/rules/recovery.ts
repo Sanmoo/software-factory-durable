@@ -119,7 +119,7 @@ export const bootCapacityCodes = [
   'START_SERVICE_CAPACITY_REFUSED',
 ] as const;
 export const isBootCapacityRefusal = (code: string | null | undefined) => (bootCapacityCodes as readonly string[]).includes(code ?? '');
-/** #288: the Harness ran out of the quota of its credential (the subscription's); the Work waits for its reset, neither recovered nor blocked. */
+/** the Harness ran out of the quota of its credential (the subscription's); the Work waits for its reset, neither recovered nor blocked. */
 export const harnessQuotaCode = 'WORKER_HARNESS_QUOTA_LIMIT';
 /** The persisted wait of a quota limit: until the reset the Harness gave, or the fixed interval when it gave none ahead of `atMs`. */
 export function harnessQuotaWait(resetsAtMs: number | null, atMs: number): { notBeforeMs: number; waitSeconds: number } {
@@ -127,15 +127,12 @@ export function harnessQuotaWait(resetsAtMs: number | null, atMs: number): { not
   return { notBeforeMs, waitSeconds: Math.ceil((notBeforeMs - atMs) / 1000) };
 }
 /**
- * The quota wait that holds every Builder of `credential` at `now` (ISO, as the waits' `notBefore`): the latest one still running among the
- * open Works (a quota wait is the credential's, not only its Work's). Null: none.
+ * The quota wait that holds every Builder of `credential` at `now` (ISO, as the waits' `notBefore`): the latest one still running, whatever
+ * became of the Work that met it (a quota wait is the credential's, not only its Work's). Null: none.
  */
-export function harnessQuotaHold(works: readonly Pick<WorkView, 'result' | 'bootDeferral'>[], credential: string | null, now: string) {
+export function harnessQuotaHold(works: readonly Pick<WorkView, 'bootDeferral'>[], credential: string | null, now: string) {
   const running = works.flatMap(work =>
-    work.result === 'open' &&
-    work.bootDeferral?.code === harnessQuotaCode &&
-    (work.bootDeferral.credential ?? null) === credential &&
-    work.bootDeferral.notBefore > now
+    work.bootDeferral?.code === harnessQuotaCode && (work.bootDeferral.credential ?? null) === credential && work.bootDeferral.notBefore > now
       ? [work.bootDeferral]
       : [],
   );

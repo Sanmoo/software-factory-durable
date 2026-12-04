@@ -8,6 +8,7 @@ export {
   deliverSchema,
   interruptionCauseSchema,
   mcpCallsSchema,
+  overageSchema,
   secretChannelFailures,
   secretSyncLimit,
   secretSyncSetupMargin,
