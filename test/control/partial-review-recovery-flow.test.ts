@@ -764,15 +764,12 @@ const questionsOf = async (h: Awaited<ReturnType<typeof harness>>, work_id: stri
   const shown = await h.control.inspect({ kind: 'show', work_id });
   return 'work' in shown ? shown.questions.filter(item => item.stop?.code === 'PUBLICATION_NOT_PUBLISHABLE') : [];
 };
-/** The Question about the not-publishable result, once published on the Ticket: it says what continue does, and no CLI command. */
+/** The Question about the not-publishable result, and the comment that asks it on the Ticket. */
 async function askedAboutNotPublishable(h: Awaited<ReturnType<typeof harness>>) {
   const work = await h.settle('asked about the not-publishable result', value => value.impediments.some(item => item.code === 'QUESTION_PENDING'));
   const [question] = await questionsOf(h, work.work_id);
   const posted = h.remote.comments?.[3]?.find(item => item.body.includes(`software-factory:question:${question!.questionId}`))?.body ?? '';
-  assert.match(posted, /nothing was published: the result of its Execution is not verified \(.*VERIFICATION:REVIEW_INCOMPLETE/);
-  assert.match(posted, /continue\n  reviews the work again in a new review round/);
-  assert.doesNotMatch(posted, /factory resume/);
-  return question!.questionId;
+  return { questionId: question!.questionId, posted };
 }
 
 test('a reviewer that does not read again, in a continued session, a required input it already read gets ONE new attempt in a new session; the verification follows', async t => {
@@ -830,7 +827,7 @@ test('incomplete twice for an unread input: no further retry, a visible block na
     `factory update-scope ${work.work_id}`,
   ])
     assert.ok(blocked.nextStep.includes(expected), `${expected} in: ${blocked.nextStep}`);
-  const asked = await askedAboutNotPublishable(h);
+  const asked = (await askedAboutNotPublishable(h)).questionId;
   const receipt = await h.control.accept({
     request_id: 'incomplete-round',
     operation: 'resume',
@@ -871,7 +868,10 @@ test('an opinion incomplete for another reason is not retried automatically; the
   const blocked = work.impediments.find(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE')!;
   assert.ok(blocked.nextStep.includes('spec reviewer: REVIEWER_DECLARED_LIMITATION'), blocked.nextStep);
   assert.ok(blocked.nextStep.includes('--new-review-round'), blocked.nextStep);
-  const questionId = await askedAboutNotPublishable(h);
+  const { questionId, posted } = await askedAboutNotPublishable(h);
+  assert.match(posted, /nothing was published: the result of its Execution is not verified \(.*VERIFICATION:REVIEW_INCOMPLETE/);
+  assert.match(posted, /continue\n  reviews the work again in a new review round/);
+  assert.doesNotMatch(posted, /factory resume/, 'the Ticket names only the tracker act');
   h.remote.comments![3]!.push(comment(`/factory answer ${questionId} continue`, { id: 501, login: 'operator-one', type: 'User' }));
   h.execution.jumpCalendar(60000);
   const after = await h.settle(

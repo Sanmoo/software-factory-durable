@@ -327,12 +327,13 @@ test('review fixes: an explicit repair folded into an open INTERNAL correction m
 });
 
 test('review fixes: `/factory repair` on the Ticket of a Work without its own PR is refused with the update-scope next step, answered ONCE on the Ticket (discovery after an unknown outcome), cursor advanced', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], postOutcomes: ['unknown-created'] };
-  // The implementation is not publishable (failed gate): the Work is idle with no own PR.
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], comments: { 3: [] } };
+  // The implementation is not publishable (failed gate): the Work is idle with no own PR, and the Factory asks about it first.
   const h = await harness(t, remote, [{ kind: 'implement', head: first, gate: 'failed' }]);
-  await h.settle(work => work.publication?.state === 'not-publishable' && !work.pullRequest, 'idle without an own PR');
+  await h.settle(() => (remote.comments?.[3] ?? []).some(item => item.body.includes('software-factory:question:')), 'idle without an own PR, asked about it');
+  remote.postOutcomes = ['unknown-created'];
   const source = comment('/factory repair Rename the flag to --dry-run in docs/a.md.', operator, 3);
-  (remote.comments ??= {})[3] = [source];
+  remote.comments![3]!.push(source);
   await h.settle(work => Number(work.inputs.cursor ?? 0) >= source.commentId, 'cursor advanced');
   const receipt = (await h.control.inspect({ kind: 'request', request_id: `github-comment-${source.commentId}` })) as {
     receipt: { outcome: string; reason: string; nextStep: string };
@@ -341,7 +342,7 @@ test('review fixes: `/factory repair` on the Ticket of a Work without its own PR
   assert.match(receipt.receipt.nextStep, /factory update-scope .* --reason <text>/);
   await h.settle(work => work.feedback?.replies?.[0]?.publication.state === 'published', 'reply published after discovery');
   await h.cycles(3);
-  const replies = (remote.comments[3] ?? []).filter(item => item.body.startsWith('<!-- software-factory:reply:'));
+  const replies = (remote.comments![3] ?? []).filter(item => item.body.startsWith('<!-- software-factory:reply:'));
   assert.equal(replies.length, 1, 'the unknown outcome is discovered, never posted twice');
   assert.ok(
     replies[0]!.body.includes('refused: nothing changed') && replies[0]!.body.includes(source.url) && !replies[0]!.body.includes('Rename the flag'),
