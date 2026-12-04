@@ -137,7 +137,7 @@ test('an installation failure is noticed as the operator’s, with removing the 
   assert.match(unknown!.body, /^This Work stopped: its Execution ended, a failure/m);
 });
 
-test('a missing sandbox capability is noticed as the operator’s, saying the developer may cancel and fix the declaration', () => {
+test('a missing sandbox capability is noticed as the operator’s, with removing the label as the way to give up', () => {
   const [notice, ...rest] = noticesDue(work({ missingCapabilities: ['persistent-disk', 'docker'] }));
   assert.deepEqual(rest, []);
   assert.equal(notice!.key, 'SANDBOX_CAPABILITY_MISSING:docker:persistent-disk');
@@ -150,7 +150,7 @@ test('a missing sandbox capability is noticed as the operator’s, saying the de
       '',
       'Who resolves it: the operator of the Software Factory installation.',
       '',
-      "The operator changes the installation's sandbox. You may instead cancel this Work and fix the declaration on `main` for the next cycle.",
+      "The operator changes the installation's sandbox.",
       '',
       operatorFooter,
     ].join('\n'),

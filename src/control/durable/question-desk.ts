@@ -2,7 +2,7 @@ import type { IssueTracker } from '../../issue-tracker/index.js';
 import { questionCommentBody, questionNeedsDiscovery, questionPublishAllowed } from '../rules/questions.js';
 import type { WorkRecord } from './admission.js';
 import { readQuestions, recordInputsCursor, recordPublication } from './questions.js';
-import { ingestComment, recordReplyPublication } from './feedback.js';
+import { ingestComment, recordReplyPublication, type ReplyUpdate } from './feedback.js';
 import { recordNoticePublication, recordNotices } from './notices.js';
 import type { Session } from './store.js';
 
@@ -12,7 +12,6 @@ type QuestionSearch = Awaited<ReturnType<IssueTracker['findQuestion']>> | undefi
 type ReplySearch = Awaited<ReturnType<NonNullable<IssueTracker['findReply']>>> | undefined;
 type PostResult = Awaited<ReturnType<IssueTracker['postComment']>> | undefined;
 type PublicationUpdate = Parameters<typeof recordPublication>[2];
-type ReplyUpdate = Parameters<typeof recordReplyPublication>[3];
 /** A reply or a Notice to publish: its publication and the operations on it. */
 type OwnComment = {
   publication: { state: string; failures: number };
@@ -45,14 +44,14 @@ function questionPublicationResult(result: PostResult, revocation: { revocation?
   return { kind: 'result', outcome: result.kind === 'failed' ? 'failed' : 'unknown', code: result.code, nextStep: result.nextStep, ...revocation };
 }
 
-/** Ticket 23: the discovery of a reply's marker, as its publication records it. */
+/** The discovery of a reply's or Notice's marker, as its publication records it. */
 function replyDiscoveryUpdate(search: ReplySearch): ReplyUpdate {
   if (!search || search.kind !== 'observed') return { kind: 'undetermined', code: search?.code ?? 'TRACKER_UNEXPECTED_FAILURE' };
   if (search.candidates.length === 1) return { kind: 'discovered', comment: { commentId: search.candidates[0]!.commentId, url: search.candidates[0]!.url } };
   return search.candidates.length === 0 ? { kind: 'absent' } : { kind: 'undetermined', code: 'REPLY_MULTIPLE_CANDIDATES' };
 }
 
-/** Ticket 23: the outcome of a reply's POST, as its publication records it. */
+/** The outcome of a reply's or Notice's POST, as its publication records it. */
 function replyPublicationResult(result: PostResult): ReplyUpdate {
   if (!result) return { kind: 'unknown', code: 'TRACKER_UNEXPECTED_FAILURE' };
   if (result.kind === 'published') return { kind: 'published', comment: { commentId: result.commentId, url: result.url } };
@@ -72,7 +71,7 @@ function inputsCursorOf(work: WorkRecord) {
  * Question publication and answer ingestion inside the existing owner loop (after each polling iteration; no scheduler/broker).
  * Publication: intent (already committed with the Question) -> attempt commit -> postComment -> observation commit. After an
  * unknown outcome or an attempt interrupted by a crash, the marker is DISCOVERED first; an incomplete search never proves absence, several
- * candidates are never chosen and (ticket 27) a complete empty search after a possible send is `unconfirmed`, never a repost. Ingestion: complete comment listings of Works with open Questions; strict `/factory` prefix,
+ * candidates are never chosen and a complete empty search after a possible send is `unconfirmed`, never a repost. Ingestion: complete comment listings of Works with open Questions; strict `/factory` prefix,
  * developers' human accounts and this Work's own Ticket only. Replies and Notices follow the same discipline. No path launches anything.
  */
 export function createQuestionDesk(deps: {
@@ -142,7 +141,7 @@ export function createQuestionDesk(deps: {
     await comment.record(replyPublicationResult(await comment.post().catch(unexpected)));
   }
 
-  /** Ticket 23: the replies to `/factory` commands, on the Work's Ticket, with the same effect discipline as Questions. */
+  /** The replies to `/factory` commands, on the Work's Ticket, with the same effect discipline as Questions. */
   async function publishReplies() {
     for (const work of await deps.readWorks()) {
       if (!githubWork(work)) continue;

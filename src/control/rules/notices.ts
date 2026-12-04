@@ -93,9 +93,7 @@ function capabilityMissing(work: NoticeFacts): Told {
     happened: [
       `This Work cannot start: ${quoted(environmentDeclarationPath)} of ${quoted(work.repository.repository)} requires a sandbox capability this installation does not provide (${missing.join(', ')}).`,
     ],
-    act:
-      "The operator changes the installation's sandbox. You may instead cancel this Work and fix the declaration on " +
-      `${quoted(work.repository.base)} for the next cycle.`,
+    act: "The operator changes the installation's sandbox.",
   };
 }
 
