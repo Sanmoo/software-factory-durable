@@ -163,6 +163,7 @@ import { purposeOf } from './execution.js';
 import type { SessionRef } from '../types.js';
 import {
   bootCapacityWait,
+  harnessQuotaHold,
   environmentEndedCode,
   interruptionRecoveryPrompt,
   isBootCapacityRefusal,
@@ -3281,6 +3282,7 @@ export function createDispatcher(deps: {
         // new boot and the loop goes round. Everywhere else it runs exactly once.
         let completed: Exclude<WorkerCompletion, { status: 'boot-swap' }>;
         let mcpCalls: Record<string, number> | undefined;
+        let overage: true | undefined;
         for (;;) {
           setWorking({ worker: handle.worker, invocationId: execution.invocationId });
           if (ports.reviews && handle.handoffs) {
@@ -3330,6 +3332,7 @@ export function createDispatcher(deps: {
           const outcome: WorkerCompletion = await wait(lifecycle.renewWhile(handle.completed));
           setWorking(null);
           mcpCalls = summedCalls(mcpCalls, outcome.mcpCalls);
+          overage ||= outcome.overage;
           if (outcome.status !== 'boot-swap') {
             completed = outcome;
             break;
@@ -3395,7 +3398,10 @@ export function createDispatcher(deps: {
           }
           timerStop.abort();
           const bound = own(await readQuestion(session, request.questionId));
-          await recordEnd(session, work.work_id, executionId, 'question', code, bound ? request.questionId : null, elapsed(), returned.session, { mcpCalls });
+          await recordEnd(session, work.work_id, executionId, 'question', code, bound ? request.questionId : null, elapsed(), returned.session, {
+            mcpCalls,
+            overage,
+          });
         } else {
           // Ticket 13: Control's presence/correlation verification of opinions, treatments, gates and waivers, committed BEFORE the end.
           // It does not gate completion (a `completed` Execution may be `not-verified`); GitHub readiness (tickets 14/15) must consume it.
@@ -3476,7 +3482,7 @@ export function createDispatcher(deps: {
             null,
             elapsed(),
             endedSession(completed, returned.session),
-            { ...failureEnd(completed), mcpCalls },
+            { ...failureEnd(completed), mcpCalls, overage, ...(ports.builderCredential ? { credential: ports.builderCredential } : {}) },
           );
           if (completed.status === 'failure') endCode = failureCode;
           if (completed.status === 'failure') await questionUncertain();
@@ -4043,6 +4049,11 @@ export function createDispatcher(deps: {
     const policies = executionPolicies(publication, builderBudget, configuredScope);
     // v2 ticket 06 (decision 1A): without a persistent disk the Execution publishes its verified commit in its own boot.
     const publishInBoot = ports.sandbox.capabilities?.persistentDisk === false && !publication && Boolean(ports.reviews?.rounds);
+    // #288: while the Harness quota of the Builder's credential waits for its reset, no Builder of that credential starts (it would fail).
+    if (harnessQuotaHold(works, ports.builderCredential ?? null, new Date((ports.calendar ?? Date).now()).toISOString())) {
+      observe(work.work_id, 'refused', ['HARNESS_QUOTA_WAIT']);
+      return true;
+    }
     const admission = await admitExecution(session, {
       ...(interruption ? { interruption } : {}),
       now: (ports.calendar ?? Date).now(),

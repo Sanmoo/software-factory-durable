@@ -61,12 +61,15 @@ const ownerLifecycleSchema = z.union([
     // without a Host abort.
     budgetExhausted: z.enum(['requests', 'tools']).optional(),
     providerUnavailable: z.literal(true).optional(),
-    // One on the Claude Code Harness whose credential was refused, or whose model does not exist.
-    harnessFailure: z.enum(['credential-refused', 'model-not-found']).optional(),
+    // One on the Claude Code Harness whose credential was refused, whose model does not exist, or whose quota ran out (with its reset, if given).
+    harnessFailure: z.enum(['credential-refused', 'model-not-found', 'quota-limit']).optional(),
+    quotaResetsAt: z.iso.datetime().optional(),
     // #109: one closed by a byte limit of its qualification (tool result, context, provider stream).
     limitExceeded: z.enum(['tool-bytes', 'context', 'provider-bytes']).optional(),
     cause: interruptionCauseSchema.optional(),
     mcpCalls: mcpCallsSchema.optional(),
+    // A request of the Claude Code Harness ran in the subscription's paid overage.
+    overage: z.literal(true).optional(),
   }),
   z.strictObject({ kind: z.literal('worker-result'), status: z.literal('failure'), code: z.string().regex(/^[A-Z_]{1,128}$/) }),
   z.strictObject({
@@ -80,6 +83,7 @@ const ownerLifecycleSchema = z.union([
       .optional(),
     question: workerQuestionSchema.extend({ acknowledged: z.boolean() }),
     mcpCalls: mcpCallsSchema.optional(),
+    overage: z.literal(true).optional(),
   }),
   // Ticket 12 lifecycle: the suspended Builder's handoff notice (validated in full by the owner's launcher, not here).
   z.strictObject({ kind: z.literal('worker-handoff'), event: z.record(z.string(), z.json()) }),

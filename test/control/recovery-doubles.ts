@@ -22,10 +22,11 @@ export type HostState = {
 };
 /** Builder behaviour per activation: the receipt is written to the protected Records BEFORE the start notification (like the worker host). */
 export type RecoveryScript =
-  | { kind: 'complete' }
+  /** `overage`: a request of the Builder's Harness ran in paid overage. */
+  | { kind: 'complete'; overage?: true }
   | { kind: 'hang' }
   /** `session`/`sessionAbsent`: what the failed Builder completion carries of its session. */
-  | { kind: 'fail'; code: string; session?: WorkerSessionRef; sessionAbsent?: true }
+  | { kind: 'fail'; code: string; session?: WorkerSessionRef; sessionAbsent?: true; quotaResetsAt?: string }
   /** Receipt written, notification lost: `started` never resolves (the worker keeps running until its boot stops). */
   | { kind: 'lose-notification' }
   /** Activation requested, the worker never wrote its receipt (dies/hangs before it). */
@@ -425,7 +426,8 @@ export function recoveryDoubles(
         const completed = interruptible(
           invocation.signal,
           started.then(async start => {
-            if (script.kind === 'complete') return { status: 'success' as const, receipt: start.receipt };
+            if (script.kind === 'complete')
+              return { status: 'success' as const, receipt: start.receipt, ...(script.overage ? { overage: true as const } : {}) };
             if (script.kind === 'fail') {
               const { kind: _kind, ...failure } = script;
               return { status: 'failure' as const, ...failure };

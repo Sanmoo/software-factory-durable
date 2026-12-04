@@ -174,7 +174,7 @@ export function refusalOf(message: SDKMessage, expected: readonly string[], mode
   return undefined;
 }
 
-export type HarnessFailure = 'credential-refused' | 'model-not-found' | 'provider-unavailable';
+export type HarnessFailure = 'credential-refused' | 'model-not-found' | 'quota-limit' | 'provider-unavailable';
 const harnessFailures: Partial<Record<SDKAssistantMessageError, HarnessFailure>> = {
   authentication_failed: 'credential-refused',
   oauth_org_not_allowed: 'credential-refused',
@@ -183,8 +183,7 @@ const harnessFailures: Partial<Record<SDKAssistantMessageError, HarnessFailure>>
   billing_error: 'credential-refused',
   cloud_credential_error: 'credential-refused',
   model_not_found: 'model-not-found',
-  // shortcut: the quota limit is a transient provider failure until #288 makes it a wait until its reset.
-  rate_limit: 'provider-unavailable',
+  rate_limit: 'quota-limit',
   overloaded: 'provider-unavailable',
   server_error: 'provider-unavailable',
 };
@@ -197,7 +196,19 @@ export function harnessFailureOf(message: SDKMessage): HarnessFailure | undefine
   if (message.type === 'assistant' && message.error) return harnessFailures[message.error];
   if (message.type !== 'system' || message.subtype !== 'api_retry') return undefined;
   const failure = harnessFailures[message.error];
-  return failure === 'provider-unavailable' ? undefined : failure;
+  return failure === 'provider-unavailable' || failure === 'quota-limit' ? undefined : failure;
+}
+
+/**
+ * What a quota event of the subscription says: the reset of a request the quota rejected, or that the request ran in paid overage. The
+ * binary emits it only for a subscription; with an API key a quota limit carries no reset.
+ */
+export function quotaOf(message: SDKMessage): { resetsAt?: string; overage?: true } {
+  if (message.type !== 'rate_limit_event') return {};
+  const info = message.rate_limit_info;
+  if (info.isUsingOverage) return { overage: true };
+  if (info.status !== 'rejected' || !Number.isFinite(info.resetsAt)) return {};
+  return { resetsAt: new Date(info.resetsAt! * 1000).toISOString() };
 }
 
 /** For a Builder this Harness serves: the credential of the role, read from its file and registered as a secret here and with the boot owner before any use. */
@@ -371,7 +382,9 @@ function sessionTurns(
   const messages = session[Symbol.asyncIterator]();
   let sessionId: string | undefined;
   let response: string | undefined;
+  const quota: { resetsAt?: string; overage?: true } = {};
   const observe = (message: SDKMessage) => {
+    Object.assign(quota, quotaOf(message));
     const failure = harnessFailureOf(message);
     if (failure) return fail(failure);
     const refusal = refusalOf(message, announced, modelId);
@@ -384,6 +397,7 @@ function sessionTurns(
   };
   return {
     sessionId: () => sessionId,
+    quota: () => quota,
     async next() {
       for (;;) {
         const { value, done } = await messages.next();
@@ -503,6 +517,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
       !signal.aborted && ended?.interrupted === false && ended.result?.subtype === 'success',
       ending.cause(),
       failure,
+      turns.quota(),
     ),
     receipt,
     sessionFile: await preservedSession(profile.directory, directories.config, turns.sessionId(), continued),
@@ -512,15 +527,26 @@ export async function executeSession(options: Options, invocation: Invocation, r
 
 /**
  * How the activation ended: a Question wins, as on the Pi; then a stop at a tool boundary for a boot swap, unless something else ended the
- * session; otherwise completed, or interrupted with the cause a tool knew and the failure of a request to the model.
+ * session; otherwise completed, or interrupted with the cause a tool knew and the failure of a request to the model (with the quota's reset
+ * when the subscription gave it). Whatever the end, whether a request ran in paid overage.
  */
-function outcome(question: AskedQuestion | undefined, yielded: boolean, completed: boolean, cause: InterruptionCause | undefined, failure?: HarnessFailure) {
-  if (question) return { status: 'question' as const, question };
-  if (yielded && completed) return { status: 'boot-swap' as const };
-  if (completed) return { status: 'completed' as const };
+function outcome(
+  question: AskedQuestion | undefined,
+  yielded: boolean,
+  completed: boolean,
+  cause: InterruptionCause | undefined,
+  failure: HarnessFailure | undefined,
+  quota: { resetsAt?: string; overage?: true },
+) {
+  const overage = quota.overage ? { overage: true as const } : {};
+  if (question) return { status: 'question' as const, question, ...overage };
+  if (yielded && completed) return { status: 'boot-swap' as const, ...overage };
+  if (completed) return { status: 'completed' as const, ...overage };
   return {
     status: 'interrupted' as const,
     ...(cause ? { cause } : {}),
     ...(failure === 'provider-unavailable' ? { providerUnavailable: true as const } : failure ? { harnessFailure: failure } : {}),
+    ...(failure === 'quota-limit' && quota.resetsAt ? { quotaResetsAt: quota.resetsAt } : {}),
+    ...overage,
   };
 }

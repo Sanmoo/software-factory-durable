@@ -5,6 +5,8 @@ import { continuationsPerWork } from '../../contracts/index.js';
 
 /** Ticket 48: `continuations` (budget ends with progress) is fixed per Work by the release (5), not configured; only grants add to it. */
 export const defaultLimits = { corrections: 3, recoveries: 3, continuations: continuationsPerWork } as const;
+/** #288: how long a Harness quota wait lasts when the Harness gave no reset (an API key's quota limit). */
+export const harnessQuotaWaitSeconds = 3600;
 /** Upper bound of ONE grant command (typo guard); successive grants accumulate with history. */
 export const maxGrantAmount = 100;
 export type BudgetCounterName = 'corrections' | 'recoveries' | 'continuations';

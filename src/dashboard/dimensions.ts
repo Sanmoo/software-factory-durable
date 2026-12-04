@@ -1,4 +1,5 @@
 import type { ShowView, WorkView } from '../control/index.js';
+import { instant } from './page.js';
 
 type Phase = Extract<ShowView, { kind: 'work' }>['chain']['phase'];
 export interface Dimension {
@@ -18,6 +19,8 @@ function humanReview(work: WorkView, phase: Phase): Pick<Dimension, 'value' | 'n
 }
 
 function waiting(work: WorkView, phase: Phase): string | null {
+  const quota = work.dispatch.quotaWait;
+  if (quota) return `quota do Harness até ${instant(new Date(quota.until))}`;
   return phase.waitingFor ?? work.pendingRecovery?.reason ?? work.bootDeferral?.code ?? work.dispatch.capacityWait?.code ?? null;
 }
 

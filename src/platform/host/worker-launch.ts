@@ -203,7 +203,11 @@ const limitCodes = {
   'provider-bytes': 'WORKER_PROVIDER_OUTPUT_LIMIT',
 } as const;
 // The failures the Claude Code Harness reports that repeating cannot fix.
-const harnessFailureCodes = { 'credential-refused': 'WORKER_CREDENTIAL_REFUSED', 'model-not-found': 'WORKER_MODEL_NOT_FOUND' } as const;
+const harnessFailureCodes = {
+  'credential-refused': 'WORKER_CREDENTIAL_REFUSED',
+  'model-not-found': 'WORKER_MODEL_NOT_FOUND',
+  'quota-limit': 'WORKER_HARNESS_QUOTA_LIMIT',
+} as const;
 /** An own interrupted Builder: its budget count, a Harness or provider failure or a byte limit, else a plain interruption. */
 function builderInterruptedCode(result: {
   budgetExhausted?: 'requests' | 'tools' | undefined;
@@ -216,13 +220,21 @@ function builderInterruptedCode(result: {
   if (result.providerUnavailable) return 'WORKER_PROVIDER_UNAVAILABLE';
   return result.limitExceeded ? limitCodes[result.limitExceeded] : 'WORKER_INTERRUPTED';
 }
-/** The failure of an own interrupted Builder keeps its code and carries the cause its worker knew, if any. */
-function builderInterrupted(result: Parameters<typeof builderInterruptedCode>[0] & { cause?: InterruptionCause | undefined }) {
-  return { code: builderInterruptedCode(result), ...(result.cause ? { cause: result.cause } : {}) };
+/** The failure of an own interrupted Builder keeps its code and carries the cause its worker knew, if any, and the quota's reset. */
+function builderInterrupted(
+  result: Parameters<typeof builderInterruptedCode>[0] & { cause?: InterruptionCause | undefined; quotaResetsAt?: string | undefined },
+) {
+  return {
+    code: builderInterruptedCode(result),
+    ...(result.cause ? { cause: result.cause } : {}),
+    ...(result.harnessFailure === 'quota-limit' && result.quotaResetsAt ? { quotaResetsAt: result.quotaResetsAt } : {}),
+  };
 }
-/** The MCP calls per server an own Builder's result reported, whatever the result is (none for any other). */
-const ownCalls = (result: object, own: boolean) =>
-  own && 'mcpCalls' in result && result.mcpCalls ? { mcpCalls: result.mcpCalls as Record<string, number> } : {};
+/** The MCP calls per server an own Builder's result reported, and whether it ran in paid overage, whatever the result is (none for any other). */
+const ownCalls = (result: object, own: boolean) => ({
+  ...(own && 'mcpCalls' in result && result.mcpCalls ? { mcpCalls: result.mcpCalls as Record<string, number> } : {}),
+  ...(own && 'overage' in result && result.overage ? { overage: true as const } : {}),
+});
 /** The session an own interrupted Builder left, measured by `factory usage`; one never written is told apart from an unknown one. */
 async function interruptedSession(root: string, sessionsDirectory: string, session: HostSessionRef | undefined, file: unknown) {
   if (session) return { session };
@@ -237,6 +249,7 @@ const completedSchema = z.discriminatedUnion('status', [
     opinion: z.record(z.string(), z.json()).optional(),
     session: z.record(z.string(), z.json()).optional(),
     mcpCalls: mcpCallsSchema.optional(),
+    overage: z.literal(true).optional(),
   }),
   z.strictObject({
     status: z.literal('failure'),
@@ -244,7 +257,9 @@ const completedSchema = z.discriminatedUnion('status', [
     cause: interruptionCauseSchema.optional(),
     session: z.record(z.string(), z.json()).optional(),
     sessionAbsent: z.literal(true).optional(),
+    quotaResetsAt: z.iso.datetime().optional(),
     mcpCalls: mcpCallsSchema.optional(),
+    overage: z.literal(true).optional(),
   }),
   z.strictObject({
     status: z.literal('question'),
@@ -252,6 +267,7 @@ const completedSchema = z.discriminatedUnion('status', [
     question: askedSchema,
     session: z.record(z.string(), z.json()).optional(),
     mcpCalls: mcpCallsSchema.optional(),
+    overage: z.literal(true).optional(),
   }),
   // v2 ticket 09 (V2-13): the Builder yielded at a call boundary because its boot is about to be swapped; its session is preserved.
   z.strictObject({
@@ -259,6 +275,7 @@ const completedSchema = z.discriminatedUnion('status', [
     receipt: reference,
     session: z.record(z.string(), z.json()).optional(),
     mcpCalls: mcpCallsSchema.optional(),
+    overage: z.literal(true).optional(),
   }),
 ]);
 /**
@@ -497,10 +514,12 @@ function superviseWorker(
             opinion: z.record(z.string(), z.json()).optional(),
             budgetExhausted: z.enum(['requests', 'tools']).optional(),
             providerUnavailable: z.literal(true).optional(),
-            harnessFailure: z.enum(['credential-refused', 'model-not-found']).optional(),
+            harnessFailure: z.enum(['credential-refused', 'model-not-found', 'quota-limit']).optional(),
+            quotaResetsAt: z.iso.datetime().optional(),
             limitExceeded: z.enum(['tool-bytes', 'context', 'provider-bytes']).optional(),
             cause: interruptionCauseSchema.optional(),
             mcpCalls: mcpCallsSchema.optional(),
+            overage: z.literal(true).optional(),
           }),
           z.strictObject({ kind: z.literal('worker-result'), status: z.literal('failure'), code: z.string() }),
           z.strictObject({
@@ -511,6 +530,7 @@ function superviseWorker(
             sessionTools: z.array(z.string()).max(16).optional(),
             question: askedSchema,
             mcpCalls: mcpCallsSchema.optional(),
+            overage: z.literal(true).optional(),
           }),
         ])
         .safeParse(message);

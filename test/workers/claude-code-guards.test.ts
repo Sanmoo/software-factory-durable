@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { HookInput, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { readClaudeCodeCredential } from '../../src/workers/claude-code.js';
-import { harnessFailureOf, refusalOf, toolGuard } from '../../src/workers/claude-code-session.js';
+import { harnessFailureOf, quotaOf, refusalOf, toolGuard } from '../../src/workers/claude-code-session.js';
 
 const announced = ['mcp__factory__bash', 'mcp__factory__write'];
 const init = (tools: string[], model = 'claude-factory-test') => ({ type: 'system', subtype: 'init', tools, model, session_id: 's' }) as unknown as SDKMessage;
@@ -36,7 +36,10 @@ test('a failed request is classified by the class the binary gives it: credentia
   }
   assert.equal(harnessFailureOf(answer('model_not_found')), 'model-not-found');
   assert.equal(harnessFailureOf(retry('model_not_found')), 'model-not-found');
-  for (const error of ['overloaded', 'server_error', 'rate_limit']) {
+  // The quota limit ends the session once the binary gave up; with an API key it retries a 429 first, as any limit of the minute.
+  assert.equal(harnessFailureOf(answer('rate_limit')), 'quota-limit');
+  assert.equal(harnessFailureOf(retry('rate_limit')), undefined);
+  for (const error of ['overloaded', 'server_error']) {
     assert.equal(harnessFailureOf(answer(error)), 'provider-unavailable', error);
     assert.equal(harnessFailureOf(retry(error)), undefined, `the binary retries ${error}`);
   }
@@ -44,6 +47,18 @@ test('a failed request is classified by the class the binary gives it: credentia
   assert.equal(harnessFailureOf({ type: 'assistant', message: { model: 'claude-factory-test' } } as unknown as SDKMessage), undefined);
   // The binary's own message for a failed request is not an answer from another model.
   assert.equal(refusalOf(answer('authentication_failed'), announced, 'claude-factory-test'), undefined);
+});
+
+test('the quota event gives the reset of a rejected request and the paid overage of an allowed one', () => {
+  const event = (info: Record<string, unknown>) => ({ type: 'rate_limit_event', rate_limit_info: info }) as unknown as SDKMessage;
+  assert.deepEqual(quotaOf(event({ status: 'rejected', resetsAt: 1796346048, overageStatus: 'rejected', isUsingOverage: false })), {
+    resetsAt: '2026-12-04T01:00:48.000Z',
+  });
+  assert.deepEqual(quotaOf(event({ status: 'rejected', resetsAt: 1796346048, overageStatus: 'allowed', isUsingOverage: true })), { overage: true });
+  assert.deepEqual(quotaOf(event({ status: 'allowed_warning', resetsAt: 1796346048 })), {});
+  assert.deepEqual(quotaOf(event({ status: 'rejected' })), {});
+  assert.deepEqual(quotaOf(event({ status: 'rejected', resetsAt: Number.NaN })), {});
+  assert.deepEqual(quotaOf({ type: 'assistant', message: { model: 'claude-factory-test' } } as unknown as SDKMessage), {});
 });
 
 test('the tool hook denies a call outside the set, and its own failure blocks the call', async () => {
