@@ -12,9 +12,9 @@ export async function readOriginOf(
   work: Pick<WorkRecord, 'repository' | 'ticket'>,
   branch: string,
   /** v2 ticket 08: also compare this commit (the gate-confirmed one) with the branch tip when they differ (ancestry and the new commits). */
-  compareFrom?: string,
+  compareFrom: string | undefined,
   /** The branch the Execution starts over: the trunk, or a Stacked Work's Base branch. */
-  baseBranch: string = work.repository.base,
+  baseBranch: string,
 ): Promise<{ kind: 'observed'; base: string; branch: BranchObservation; comparison: OriginComparison | null } | { kind: 'unavailable'; code: string }> {
   const configured = access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
   if (!configured) return { kind: 'unavailable', code: 'REPOSITORY_NOT_CONFIGURED' };
@@ -52,7 +52,7 @@ export const readOriginTip = (
   work: Pick<WorkRecord, 'repository' | 'ticket'>,
   branch: string,
 ): Promise<OriginObservation> =>
-  readOriginOf(access, work, branch).then(
+  readOriginOf(access, work, branch, undefined, work.repository.base).then(
     read => (read.kind === 'observed' ? read.branch : { state: 'unknown' as const, code: read.code }),
     () => ({ state: 'unknown' as const, code: 'ORIGIN_NOT_READ' }),
   );

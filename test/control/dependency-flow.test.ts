@@ -452,11 +452,11 @@ test("a Stacked Work's published pull request joins its Base's in a native stack
   for (let round = 0; round < 3 && !(await h.byNumber())[2]!.stack; round++) await h.cycle();
   await h.cycle();
   const stacked = (await h.byNumber())[2]!;
-  assert.deepEqual([stacked.stack?.base, stacked.stack?.basePullRequest, stacked.stack?.number], [ids[1], 7, 1]);
+  assert.deepEqual([stacked.stack?.base, stacked.stack?.basePullRequest, stacked.stack?.stack], [ids[1], 7, 1]);
   assert.ok(stacked.history.some(item => item.event === 'stack-joined'));
   assert.deepEqual(
     h.github.calls.filter(call => call.method === 'joinStack').map(call => call.args),
-    [{ base: 7, top: 8 }],
+    [{ basePullRequest: 7, pullRequest: 8 }],
     'joined once, never again',
   );
   assert.equal((await h.byNumber())[1]!.stack, undefined, 'the Base of the stack stacks on nothing');

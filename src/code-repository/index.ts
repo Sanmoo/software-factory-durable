@@ -128,8 +128,8 @@ export interface CodeRepository {
   checkAccess(repo: GitHubScope, base: string): Promise<AccessDiagnostic>;
   /** One GET of the stacks API under `repository-read`; its 404 (GitHub Enterprise Server, stacks not offered) is `unsupported`. */
   readStackSupport?(repo: GitHubScope): Promise<StackSupportObservation>;
-  /** A Stacked Work's pull request `top` put on the native stack right above its Base's pull request `base`. */
-  joinStack?(repo: GitHubScope, input: { base: number; top: number }): Promise<StackJoin>;
+  /** A Stacked Work's `pullRequest` put on the native stack right above its Base's pull request. */
+  joinStack?(repo: GitHubScope, input: { basePullRequest: number; pullRequest: number }): Promise<StackJoin>;
   findPublication(correlation: PublicationCorrelation): Promise<PublicationObservation>;
   /** Q4B `readPullRequest` (ticket 15): current facts of a known own PR and the data its applicable checks need; never decides readiness. */
   readPullRequest(query: PullRequestQuery): Promise<PullRequestObservation>;

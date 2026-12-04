@@ -11,6 +11,7 @@ import {
   selectNext,
   stackBase,
   startable,
+  startBranch,
   type BaseFacts,
   type GraphFacts,
   type GraphNodeFacts,
@@ -398,7 +399,6 @@ const ready: BaseFacts = { repositoryId: 3, open: true, pullRequest: { number: 3
 const stacking = (overrides: Partial<Parameters<typeof stackBase>[0]> = {}) =>
   stackBase({
     result: evaluate(graph([node(7001, { blockedBy: [7299] }), node(7299)]), { 7299: own('w-299') }),
-    enabled: true,
     repositoryId: 3,
     bases: { 'w-299': ready },
     startedOn: null,
@@ -420,6 +420,8 @@ test('a Work stacks on its only pending direct Dependency when it is an own Work
   assert.deepEqual(dependencyImpediments(result, 'now'), [], 'a stacked Work is not held by its pending Dependency');
   assert.equal(startable(result), true);
   assert.equal(startable({ conclusion: 'pending' }), false);
+  assert.equal(startBranch({ repository: { base: 'main' }, dependencies: { latest: result } }), 'factory/299-base', 'it starts over its Base');
+  assert.equal(startBranch({ repository: { base: 'main' }, dependencies: { latest: { stackedOn: undefined } } }), 'main');
   assert.equal(startable({ conclusion: 'satisfied' }), true);
   assert.equal(startable({ conclusion: 'inconclusive', stackedOn: base! }), false);
 });
@@ -435,7 +437,6 @@ test('a Work waits for the merge when its Dependencies do not allow stacking', (
     ['a Base not ready for human review', { bases: { 'w-299': { ...ready, ready: false } } }],
     ['a Base no longer open', { bases: { 'w-299': { ...ready, open: false } } }],
     ['a Base whose record is missing', { bases: {} }],
-    ['the option off', { enabled: false }],
     ['a satisfied evaluation', { result: evaluate(graph([node(7001)])) }],
   ] as const)
     assert.equal(stacking(overrides), null, label);

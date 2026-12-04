@@ -52,7 +52,7 @@ import type {
 } from '../types.js';
 import { evaluateEntry, githubOnly, workBranchName } from '../rules/admission.js';
 import { evaluateJiraWorkOf, observeJiraAuthorization } from './jira-evaluation.js';
-import { dispatchBlockers, selectNext, startable, type DependencyConclusion, type OwnCycleFacts, type StackBase } from '../rules/dependencies.js';
+import { dispatchBlockers, selectNext, startable, startBranch, type DependencyConclusion, type OwnCycleFacts, type StackBase } from '../rules/dependencies.js';
 import { evaluateWorkDependencies } from './polling.js';
 import { readWork, recordTicketPresentation, type WorkRecord } from './admission.js';
 
@@ -642,7 +642,8 @@ export function createDispatcher(deps: {
     if (recorded.outcome === 'recorded') observe(work.work_id, 'loss-recorded', [at.boot, recorded.marker]);
     return recorded.outcome;
   }
-  const readOrigin = (work: WorkRecord, branch: string, compareFrom?: string, base?: string) => readOriginOf(deps.access, work, branch, compareFrom, base);
+  const readOrigin = (work: WorkRecord, branch: string, compareFrom?: string, base = work.repository.base) =>
+    readOriginOf(deps.access, work, branch, compareFrom, base);
 
   type Handle = Awaited<ReturnType<ExecutionPorts['workers']['activate']>>;
   const unavailable = (code: string): ProposalIdentity => ({ status: 'unavailable', code });
@@ -1684,6 +1685,7 @@ export function createDispatcher(deps: {
       if (running.has(listed.work_id)) continue;
       // One Work's failure is recorded and never stops the others (review LOW).
       try {
+        if (await joinStack(listed)) reads++;
         if (await reconcileOne(listed, listing)) reads++;
       } catch (error) {
         observe(listed.work_id, 'publication-reconcile-failed', [codeOf(error, 'PUBLICATION_RECONCILE_FAILED')]);
@@ -1770,40 +1772,43 @@ export function createDispatcher(deps: {
     });
     return { observation, observedAt, decision };
   }
+  /** The Base of an open Stacked Work not yet on its native stack. */
+  const unjoinedBase = (work: WorkRecord) => (work.result === 'open' && !work.stack ? work.dependencies?.latest?.stackedOn : undefined);
+  /** A Stacked Work's published own pull request not yet on its Base's native stack: the Base it stacks over and its own pull request. */
+  const stackToJoin = (work: WorkRecord) => {
+    const base = unjoinedBase(work);
+    const publication = work.publication;
+    const pull = publication?.state === 'published' && publication.base === base?.branch ? publication.pullRequest : null;
+    return base && pull ? { base, pullRequest: pull.number } : null;
+  };
+  /**
+   * Puts the Stacked Work's pull request on its Base's native stack; returns whether GitHub was read. A failure is observed and tried
+   * again on a later tick, without holding the Work's publication steps.
+   * shortcut: a join that keeps failing (another stack, a Base not on top) is read again every tick, bounded by the discovery reads.
+   */
+  async function joinStack(work: WorkRecord): Promise<boolean> {
+    const join = stackToJoin(work);
+    const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
+    if (!join || !configured || !deps.access.repository.joinStack) return false;
+    const joined = await deps.access.repository
+      .joinStack(configured, { basePullRequest: join.base.pullRequest, pullRequest: join.pullRequest })
+      .catch(() => ({ kind: 'unknown' as const, code: 'STACK_JOIN_FAILED' }));
+    if (joined.kind !== 'joined') observe(work.work_id, 'stack-not-joined', [joined.code]);
+    else {
+      const recorded = await recordStack(session, work.work_id, {
+        base: join.base.work_id,
+        basePullRequest: join.base.pullRequest,
+        pullRequest: join.pullRequest,
+        stack: joined.stack,
+      });
+      observe(work.work_id, recorded === 'stale' ? 'stack-stale' : 'stack-joined', []);
+    }
+    return true;
+  }
   /** Returns whether a discovery read was made. */
   /** `listing`: every Work of the installation, read BEFORE this Work's remote read — another Work's attempt is recorded at its activation
    * commit, before any push, so each concurrent own publication the read can observe is already in it (ticket 61). */
-  /** A Stacked Work's published own pull request not yet on its Base's native stack: the Base it stacks over and its own pull request. */
-  const stackToJoin = (work: WorkRecord) => {
-    const base = work.dependencies?.latest?.stackedOn;
-    const pull = work.publication?.state === 'published' ? work.publication.pullRequest : null;
-    return work.result === 'open' && !work.stack && base && pull && work.publication?.base === base.branch ? { base, pullRequest: pull.number } : null;
-  };
-  /** Puts the Stacked Work's pull request on its Base's native stack; a failure is observed and tried again on a later tick. */
-  async function joinStack(work: WorkRecord, join: NonNullable<ReturnType<typeof stackToJoin>>) {
-    const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
-    const joined =
-      configured && deps.access.repository.joinStack
-        ? await deps.access.repository.joinStack(configured, { base: join.base.pullRequest, top: join.pullRequest }).catch(() => null)
-        : null;
-    if (joined?.kind !== 'joined') {
-      observe(work.work_id, 'stack-not-joined', [joined?.code ?? 'STACK_JOIN_FAILED']);
-      return;
-    }
-    const recorded = await recordStack(session, work.work_id, {
-      base: join.base.work_id,
-      basePullRequest: join.base.pullRequest,
-      pullRequest: join.pullRequest,
-      number: joined.stack,
-    });
-    observe(work.work_id, recorded === 'stale' ? 'stack-stale' : 'stack-joined', []);
-  }
   async function reconcileOne(listed: WorkRecord, listing: readonly WorkRecord[]): Promise<boolean> {
-    const join = stackToJoin(listed);
-    if (join) {
-      await joinStack(listed, join);
-      return true;
-    }
     let step = publicationStep(listed);
     if (step.kind === 'evaluate') {
       const evaluated = await evaluatePublication(session, listed.work_id, step.basisExecutionId);
@@ -3822,7 +3827,7 @@ export function createDispatcher(deps: {
       observation = await deps.access.repository.readPullRequest({
         repo: configured,
         number: target.number,
-        ...(target.requirementsBase ? { requirementsBase: target.requirementsBase } : {}),
+        requirementsBase: target.requirementsBase,
       });
     } catch {
       return { kind: 'repair-not-revalidated', reasons: ['PULL_REQUEST_QUERY_FAILED'] };
@@ -4158,8 +4163,7 @@ export function createDispatcher(deps: {
       request: {
         ticket: work.ticket.url,
         repository: work.repository.repository,
-        // A Stacked Work starts over its Base's branch, and its pull request targets it.
-        base: work.dependencies?.latest?.stackedOn?.branch ?? work.repository.base,
+        base: startBranch(work),
         branch: workBranchName(work.ticket, work.work_id),
         policies,
         ...ticketText.request,

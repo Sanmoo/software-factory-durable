@@ -382,7 +382,7 @@ export function createReadinessDesk(deps: ReadinessDeskOptions) {
             const result = await deps.access.repository.readPullRequest({
               repo: configured,
               number: target.number,
-              ...(target.requirementsBase ? { requirementsBase: target.requirementsBase } : {}),
+              requirementsBase: target.requirementsBase,
             });
             observation =
               result.kind === 'unchanged'
