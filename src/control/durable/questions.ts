@@ -6,6 +6,7 @@ import type { WorkerQuestion } from '../../workers/index.js';
 import type { ControlReceipt, QuestionView } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
 import type { BudgetCounterName } from '../rules/budget.js';
+import type { StopCode } from '../rules/stop-question.js';
 import { answerDecision, questionDestination, questionDiscoveryNext, questionNeedsDiscovery, validateQuestionRequest } from '../rules/questions.js';
 import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './admission.js';
 import type { Session } from './store.js';
@@ -408,17 +409,32 @@ export async function recordInputsCursor(session: Session, work_id: string, curs
   }, BACKGROUND_CONTEXT);
 }
 
-/** In the caller's commit: the open budget Question of this counter is withdrawn, because its exhaustion was resolved another way. */
-export async function withdrawBudgetQuestion(tx: Tx, work: WorkRecord, counter: BudgetCounterName, origin: 'controller-dispatch' | 'local-cli', at: string) {
+/** The record of what a Factory Question is about, when it is about this budget counter or stop. */
+const aboutOf = (question: QuestionView, subject: { budget: BudgetCounterName } | { stop: StopCode }) =>
+  'budget' in subject ? (question.budget?.counter === subject.budget ? question.budget : null) : question.stop?.code === subject.stop ? question.stop : null;
+
+/**
+ * In the caller's commit: the open Factory Question about this budget counter or stop is withdrawn, because the exhaustion or the stop was
+ * resolved another way.
+ */
+export async function withdrawFactoryQuestion(
+  tx: Tx,
+  work: WorkRecord,
+  subject: { budget: BudgetCounterName } | { stop: StopCode },
+  origin: 'controller-dispatch' | 'local-cli',
+  at: string,
+) {
   for (const questionId of work.questions ?? []) {
     const question = (await tx.doc(questions, questionId, null)).question;
-    if (question?.budget?.counter !== counter) continue;
-    // An answer accepted but not applied yet is superseded by the grant: it no longer decides anything.
-    if (question.state === 'answered' && question.budget.decision === null) question.budget.decision = 'none';
+    const about = question && aboutOf(question, subject);
+    if (!question || !about) continue;
+    // An answer accepted but not applied yet is superseded: it no longer decides anything.
+    if (question.state === 'answered' && about.decision === null) about.decision = 'none';
     if (question.state !== 'open') continue;
     question.state = 'withdrawn';
     work.impediments = work.impediments.filter(item => !(item.code === 'QUESTION_PENDING' && item.questionId === questionId));
-    work.history.push({ at, event: 'question-withdrawn', origin, questionId, detail: `budget-resolved:${counter}` });
+    const resolved = 'budget' in subject ? `budget-resolved:${subject.budget}` : `stop-resolved:${subject.stop}`;
+    work.history.push({ at, event: 'question-withdrawn', origin, questionId, detail: resolved });
   }
 }
 

@@ -17,7 +17,7 @@ import { activeExecution } from './execution.js';
 import { applyRecoveryRequest } from './recovery-request.js';
 import type { Session } from './store.js';
 import { settleFeedback } from './feedback.js';
-import { withdrawBudgetQuestion } from './questions.js';
+import { withdrawFactoryQuestion } from './questions.js';
 import { undeliveredHuman } from '../rules/feedback.js';
 
 type Limits = Pick<ConfiguredRepository, 'correctionLimit' | 'recoveryLimit'>;
@@ -71,7 +71,7 @@ export async function grantBudget(
         now,
       );
       // The block left through `factory grant`: the budget Question still waiting for it is withdrawn.
-      if (availableOf(counter) > 0) await withdrawBudgetQuestion(tx, work, input.counter, 'local-cli', now);
+      if (availableOf(counter) > 0) await withdrawFactoryQuestion(tx, work, { budget: input.counter }, 'local-cli', now);
       receipt = { ...base, outcome: 'accepted', reason: null, budget: counterView(counter) };
     }
     request.input = input;

@@ -1254,10 +1254,16 @@ export type QuestionView = {
   recordedAt: string;
   /** `controller-divergence` (ticket 21): asked by Control itself about a concrete remote divergence (no worker; `executionId` is the basis). */
   /** `records-recovery` (ticket 27): the complete request the worker preserved, recovered from Records at boot after its notification/ACK was lost. */
-  /** `controller-budget`: asked by Control itself because a budget counter of the Work is exhausted (`executionId` is the Work's latest, if any). */
+  /** `controller-budget`: asked by Control itself because a budget counter of the Work is exhausted, or because the Work stopped where trying
+   * again by itself is not safe (`executionId` is the Work's latest, if any). */
   recordedFrom: 'worker-notification' | 'worker-completion' | 'controller-divergence' | 'records-recovery' | 'controller-budget';
   /** A `controller-budget` Question: the exhausted counter, and what its accepted answer decided once Control applied it (`null` until then). */
   budget?: { counter: 'corrections' | 'recoveries' | 'continuations'; decision: 'continue' | 'end' | 'none' | null };
+  /** A `controller-budget` Question about a stop where trying again by itself is not safe: its Impediment code, and what the answer decided. */
+  stop?: {
+    code: 'RECOVERY_BLOCKED' | 'NO_PROGRESS_BETWEEN_BOOTS' | 'EXECUTION_TIMEOUT' | 'PROMPT_TOO_LARGE' | 'RECOVERY_CONTEXT_INSUFFICIENT';
+    decision: 'continue' | 'end' | 'none' | null;
+  };
   content: { question: string; context: string; sha256: string; reference: { workId: string; id: string } };
   destination: { kind: 'issue'; ticket: TicketRef };
   /** `withdrawn`: closed unanswered by the cancellation of its Work; it can no longer be answered and protects nothing. */

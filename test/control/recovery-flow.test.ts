@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { openControl } from '../../src/control/index.js';
-import type { Control, ControlStatus, ListView, RuntimeInventory, WorkView } from '../../src/control/types.js';
+import type { Control, ControlStatus, ListView, RuntimeInventory, ShowView, WorkView } from '../../src/control/types.js';
 import { requestRecovery } from '../../src/control/durable/control.js';
-import { githubDoubles, manualClock, remoteIssue, scope } from './doubles.js';
+import { comment, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { readHost, recoveryDoubles, updateHost, type RecoveryScript } from './recovery-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
@@ -19,7 +19,8 @@ async function harness(
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-recovery-flow-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const github = githubDoubles({ pulls: {}, issues: (options.issues ?? [3]).map(number => remoteIssue(number)) });
+  const remote: Remote = { pulls: {}, issues: (options.issues ?? [3]).map(number => remoteIssue(number)) };
+  const github = githubDoubles(remote);
   let current:
     | {
         control: Control;
@@ -79,7 +80,7 @@ async function harness(
       await current!.time.sleeping();
     }
   };
-  return { dir, start, halt, work, until, rounds, current: () => current! };
+  return { dir, remote, start, halt, work, until, rounds, current: () => current! };
 }
 const idle = (h: Awaited<ReturnType<typeof harness>>, count: number) =>
   h.until(async () => h.current().doubles.calls('activate').length === count && (await h.work()).execution?.slot.held === false, `${count} activations ended`);
@@ -168,32 +169,77 @@ test('A9 part B: a returned failure that is not transient gets ONE automatic sub
   );
 });
 
-test('A9 part B: the same returned failure in the substitute Execution is not retried again: it blocks with the override as its exit', async t => {
-  const h = await harness(t);
-  const fail = { kind: 'fail' as const, code: 'WORKER_SECRET_SYNC_SCHEMA' };
-  await h.start([fail, fail, fail]);
+const developer = { id: 501, login: 'operator-one', type: 'User' };
+/** The Work after the same returned failure ended its first Execution and the substitute: blocked, with the Factory's Question published. */
+async function blockedTwice(h: Awaited<ReturnType<typeof harness>>) {
   await idle(h, 1);
   h.current().doubles.jumpCalendar(60000);
   await idle(h, 2);
   h.current().doubles.jumpCalendar(600000);
-  await h.rounds(3);
+  await h.until(
+    async () =>
+      ((await h.current().control.inspect({ kind: 'show', work_id: (await h.work()).work_id })) as ShowView & { kind: 'work' }).questions.some(
+        question => question.stop && question.publication.state === 'published',
+      ),
+    'stop question published',
+  );
   const work = await h.work();
+  const question = ((await h.current().control.inspect({ kind: 'show', work_id: work.work_id })) as ShowView & { kind: 'work' }).questions.find(
+    item => item.stop,
+  )!;
+  return { work, question, posted: h.remote.comments![3]!.find(item => item.body.includes(`software-factory:question:${question.questionId}`))!.body };
+}
+
+test('the same returned failure twice is not retried by itself: the Factory asks on the Ticket, and continue tries again even with no recovery unit left', async t => {
+  const h = await harness(t, { recoveryLimit: 1 });
+  const fail = { kind: 'fail' as const, code: 'WORKER_SECRET_SYNC_SCHEMA' };
+  await h.start([fail, fail, { kind: 'complete' }]);
+  const { work, question, posted } = await blockedTwice(h);
   const reference = `request:${work.execution!.invocationId}:WORKER_SECRET_SYNC_SCHEMA`;
   assert.deepEqual(
-    [work.pendingRecovery, work.queue.pending, work.budget!.recoveries.consumed, h.current().doubles.calls('activate').length],
-    [null, false, 1, 2],
-    'one unit, never a third activation',
+    [work.pendingRecovery, work.budget!.recoveries.consumed, h.current().doubles.calls('activate').length],
+    [null, 1, 2],
+    'one unit, never a third activation by itself',
   );
-  const blocked = work.impediments.filter(item => item.code === 'RECOVERY_BLOCKED');
   assert.deepEqual(
-    [work.impediments.length, blocked.length, work.execution!.blockedRequest!.cause, work.execution!.blockedRequest!.code],
-    [1, 1, 'returned-failure', 'WORKER_SECRET_SYNC_SCHEMA'],
+    work.impediments.map(item => item.code),
+    ['RECOVERY_BLOCKED', 'QUESTION_PENDING'],
   );
-  assert.ok(
-    blocked[0]!.nextStep.includes('the previous Execution of this Work ended with the same failure') &&
-      blocked[0]!.nextStep.includes(`factory resume ${work.work_id} --override-blocked-recovery ${reference} --request-id <id>`),
-    blocked[0]!.nextStep,
+  assert.ok(work.impediments[0]!.nextStep.includes(`factory resume ${work.work_id} --override-blocked-recovery ${reference} --request-id <id>`));
+  assert.ok(posted.includes('its Execution ended with WORKER_SECRET_SYNC_SCHEMA, the same failure as the Execution before it'), posted);
+  assert.ok(posted.includes(`/factory answer ${question.questionId} continue`) && posted.includes(`/factory answer ${question.questionId} end`));
+  assert.doesNotMatch(posted, /factory (resume|cancel|grant)|decide explicitly/);
+  // The recovery budget is used up: the same `continue` grants its initial limit again instead of asking a second Question.
+  h.remote.comments![3]!.push(comment(`/factory answer ${question.questionId} continue`, developer));
+  await h.until(
+    async () => h.current().doubles.calls('activate').length === 3 && (await h.work()).execution?.end?.outcome === 'completed',
+    'substitute completed',
   );
+  const after = await h.work();
+  assert.deepEqual(
+    [after.execution!.interruption!.reason, after.budget!.recoveries.consumed, after.budget!.grants.map(grant => [grant.counter, grant.amount, grant.origin])],
+    ['OPERATIONAL_RECOVERY', 2, [['recoveries', 1, 'github-comment']]],
+  );
+  assert.deepEqual(after.impediments, []);
+});
+
+test('a stop lifted by a CLI command withdraws its pending Question', async t => {
+  const h = await harness(t);
+  const fail = { kind: 'fail' as const, code: 'WORKER_SECRET_SYNC_SCHEMA' };
+  await h.start([fail, fail, { kind: 'complete' }]);
+  const { work, question } = await blockedTwice(h);
+  const receipt = await h.current().control.accept({
+    request_id: 'stop-override',
+    operation: 'resume',
+    work_id: work.work_id,
+    override_blocked_recovery: `request:${work.execution!.invocationId}:WORKER_SECRET_SYNC_SCHEMA`,
+    origin: 'local-cli',
+  });
+  assert.equal('outcome' in receipt && receipt.outcome, 'accepted');
+  await h.until(async () => !(await h.work()).impediments.some(item => item.code === 'QUESTION_PENDING'), 'question withdrawn');
+  const view = (await h.current().control.inspect({ kind: 'show', work_id: work.work_id })) as ShowView & { kind: 'work' };
+  assert.equal(view.questions.find(item => item.questionId === question.questionId)!.state, 'withdrawn');
+  await h.halt();
 });
 
 test('A9 part B: with the recoveries budget exhausted the automatic recovery shows the limit impediment with its Question and nothing starts', async t => {

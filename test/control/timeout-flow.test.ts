@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ControlReceipt, ListView, ShowView, WorkView } from '../../src/control/types.js';
-import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { comment, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { budgetDoubles, executionClock, type Script } from './budget-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
@@ -78,14 +78,14 @@ async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Scr
   const running = async () => {
     await settle(async () => (await work())?.execution?.state === 'started', 'Builder started');
   };
-  return { execution, monotonic, start, stop, work, show, settle, until, cycles, running, storagePath, control: () => current!.control };
+  return { remote, execution, monotonic, start, stop, work, show, settle, until, cycles, running, storagePath, control: () => current!.control };
 }
 const kinds = (h: { execution: { calls: { kind: string }[] } }) => h.execution.calls.map(call => call.kind);
 
-test('AC4/AC5/AC6: a configured per-repo timeout is measured on the local monotonic clock (calendar jumps do not count), records the timeout, interrupts and blocks', async t => {
+test('AC4/AC5/AC6: a configured per-repo timeout is measured on the local monotonic clock (calendar jumps do not count), records the timeout, interrupts and blocks until the developer answers continue', async t => {
   mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-14T10:00:00.000Z') });
   t.after(() => mock.timers.reset());
-  const h = await harness(t, [{ kind: 'hang' }], { timeoutSeconds: 120 });
+  const h = await harness(t, [{ kind: 'hang' }, { kind: 'complete' }], { timeoutSeconds: 120 });
   await h.start();
   await h.running();
   await h.until(async () => h.monotonic.sleepers() === 1, 'timer armed');
@@ -152,6 +152,29 @@ test('AC4/AC5/AC6: a configured per-repo timeout is measured on the local monoto
     'grant/restart do not bypass a reached timeout',
   );
   assert.equal(after.history.filter(item => item.event === 'timeout-reached').length, 1);
+  // The Factory asks on the Ticket; `continue` tries again in a substitute Execution with a new clock, as one operational recovery.
+  await h.settle(
+    async () => (await h.show()).questions.some(question => question.stop?.code === 'EXECUTION_TIMEOUT' && question.publication.state === 'published'),
+    'asked',
+  );
+  const asked = (await h.show()).questions.find(question => question.stop)!;
+  const posted = h.remote.comments![3]!.find(item => item.body.includes(`software-factory:question:${asked.questionId}`))!.body;
+  assert.ok(posted.includes('its Execution reached its time limit and was interrupted. Trying again starts a new Execution with a new clock.'), posted);
+  h.remote.comments![3]!.push(comment(`/factory answer ${asked.questionId} continue`, { id: 501, login: 'operator-one', type: 'User' }));
+  await h.settle(async () => Boolean((await h.work()).pendingRecovery), 'recovery requested');
+  mock.timers.setTime(Date.parse('2026-11-14T10:10:00.000Z'));
+  await h.settle(async () => (await h.work()).execution?.end?.outcome === 'completed', 'substitute completed');
+  const substitute = (await h.show()).work;
+  assert.deepEqual(
+    [
+      h.execution.activations().length,
+      substitute.execution!.interruption,
+      substitute.execution!.timing!.timeout ?? null,
+      substitute.budget!.recoveries.consumed,
+      substitute.impediments,
+    ],
+    [2, { previousExecutionId: execution.executionId, reason: 'OPERATIONAL_RECOVERY', code: 'EXECUTION_TIMEOUT' }, null, 1, []],
+  );
 });
 
 test('AC4: the timeout covers the review round inside the SAME Execution: reviewers are interrupted with the Builder, no extra Slot', async t => {
@@ -252,9 +275,10 @@ test('AC4/AC6: a question whose activity had already reached the timeout keeps E
   work = await h.work();
   assert.deepEqual(
     work.impediments.map(item => item.code),
-    ['EXECUTION_TIMEOUT'],
-    'the answer removes only its own impediment',
+    ['EXECUTION_TIMEOUT', 'QUESTION_PENDING'],
+    "the answer removes only its own impediment; the timeout's is the Factory's own Question",
   );
+  assert.ok(work.impediments[1]!.nextStep.startsWith('This Work stopped (EXECUTION_TIMEOUT).'));
   assert.equal(h.execution.activations().length, 1, 'no continuation renews the clock of a timed-out Execution');
 });
 
