@@ -42,7 +42,7 @@ import { builderEdit } from './edit.js';
 import { createToolLedger } from './gates.js';
 import { budgetFor, size, type QualificationLimit, type QualificationLimits } from './oauth-qualification.js';
 import { reviewerRead } from './read.js';
-import { composeOpinion, createReadObserver, observedRead, recordOpinion } from './review.js';
+import { composeOpinion, createReadObserver, observedRead, recordOpinion, reviewerTools } from './review.js';
 import { builderToolNames } from './session-ref.js';
 import type { ClaudeCodeUsageLine } from './session-usage.js';
 import { loadSkillPack, skillPackForRole, skillPacks } from './skill-pack.js';
@@ -300,13 +300,15 @@ function builderTools(options: Options, invocation: Invocation, signal: AbortSig
 }
 
 /**
- * A Reviewer's tools: the Factory `read`, executed in the Sandbox and observed by the Host for the opinion. A Reviewer asks no Question,
- * hands off nothing and is not swapped, so its session is never halted.
+ * A Reviewer's tools: the Factory `read`, executed in the Sandbox and observed by the Host for the opinion, and the adapter's read-only
+ * `bash` when the Host launched it with one, as on the Pi. A Reviewer asks no Question, hands off nothing and is not swapped, so its
+ * session is never halted.
  */
-function reviewerTools(options: Options, invocation: Invocation, observer: ReturnType<typeof createReadObserver>, critical: () => void) {
+function reviewerSessionTools(options: Options, invocation: Invocation, observer: ReturnType<typeof createReadObserver>, critical: () => void) {
   if (!invocation.review) throw new Error('WORKER_POLICY_ROLE_DENIED');
+  const [read, ...bash] = reviewerTools(invocation.context, options.sandbox, critical, observer, invocation.reviewerBash === true);
   return {
-    tools: [observedRead(reviewerRead(invocation.context, options.sandbox, critical), observer)],
+    tools: [observedRead(read!, observer), ...bash],
     gate: undefined,
     ledger: undefined,
     asked: () => undefined,
@@ -601,7 +603,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
   const { signal } = ending.abort;
   const budget = sessionBudget(limits, () => ending.critical());
   const usage = usageRecord(profile.directory);
-  const observer = createReadObserver();
+  const observer = createReadObserver({ bash: invocation.context.role !== 'builder' && invocation.reviewerBash === true });
   const verdict = lastAssistantText();
   const roleTools = toolsOf(options, invocation, signal, observer, ending.critical);
   const announced = roleTools.tools.map(definition => announcedToolName(definition.name));
@@ -667,7 +669,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
   return { ...(await reviewerOpinion(options, invocation, ends, verdict.text(), sessionFile, observer)), receipt };
 }
 
-/** The tools of the session's role: the Builder's, or a Reviewer's observed read. */
+/** The tools of the session's role: the Builder's, or a Reviewer's observed read and its `bash` when offered. */
 function toolsOf(
   options: Options,
   invocation: Invocation,
@@ -676,7 +678,7 @@ function toolsOf(
   critical: (cause?: InterruptionCause) => void,
 ) {
   if (invocation.context.role === 'builder') return builderTools(options, invocation, signal, critical);
-  return reviewerTools(options, invocation, observer, () => critical());
+  return reviewerSessionTools(options, invocation, observer, () => critical());
 }
 
 /** The session ended by itself, after a turn that succeeded, and no review round interrupted it. */

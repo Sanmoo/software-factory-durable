@@ -196,3 +196,60 @@ test(
     assert.ok((usage.entries[1]!.cost ?? 0) > 0, JSON.stringify(usage.entries));
   },
 );
+
+// The adapter's read-only bash of a Reviewer on Claude Code: the same set the Host derives on the Pi, and the same opinion.
+const bash = (command: string, timeout?: number) => ({ name: 'mcp__factory__bash', input: { command, ...(timeout ? { timeout } : {}) } });
+const withBash = (required: string[]) => ({ ...review(required), reviewerBash: true });
+
+test(
+  "with the adapter's bash, a Reviewer on Claude Code has exactly read and bash, counts its bash calls, and a failed bash is only that call's error",
+  { timeout: remainingMs() },
+  async t => {
+    const run = await launch(
+      t,
+      [
+        { toolUse: bash('rg -n "a =" src') },
+        { toolUse: bash('sleep 600') },
+        { toolUse: bash('sleep 5', 1) },
+        { toolUse: { name: 'Bash', input: { command: 'touch /tmp/native-ran' } } },
+        read(index),
+        { text: verdict('clean') },
+      ],
+      { role: 'spec', files, bootstrap: withBash([index]), lostBash: ['sleep 600'], onBash: () => new Promise(resolve => setTimeout(resolve, 1500)) },
+    );
+    assert.equal(run.code, 0, run.output);
+    const { status, opinion } = resultOf(run);
+    assert.equal(status, 'completed');
+    const bodies = run.api.messages();
+    assert.equal(bodies.length, 6);
+    for (const body of bodies)
+      assert.deepEqual(
+        body.tools?.map(item => item.name),
+        ['mcp__factory__bash', 'mcp__factory__read'],
+      );
+    assert.match(JSON.stringify(bodies[1]!.messages.at(-1)), /bash-ran/);
+    assert.match(JSON.stringify(bodies[2]!.messages.at(-1)), /"is_error":true/);
+    assert.match(JSON.stringify(bodies[3]!.messages.at(-1)), /timed out.*"is_error":true/);
+    assert.match(JSON.stringify(bodies[4]!.messages.at(-1)), /No such tool available: Bash/);
+    assert.deepEqual(
+      run.disk.calls,
+      ['bash rg -n "a =" src', 'bash sleep 600', 'bash sleep 5', `read ${index}`],
+      'the read after the failed commands reached the guest',
+    );
+    assert.deepEqual([opinion.conclusion, opinion.code], ['clean', null]);
+    assert.deepEqual(opinion.hostChecks, { reads: 1, failedReads: [], requiredNotFullyRead: [], downgraded: [], bashCalls: 3 });
+  },
+);
+
+test('a required input a Reviewer on Claude Code saw only through bash is not read: the opinion is incomplete', { timeout: remainingMs() }, async t => {
+  const run = await launch(t, [{ toolUse: bash(`cat ${index}`) }, { text: verdict('clean') }], { role: 'spec', files, bootstrap: withBash([index]) });
+  const { opinion } = resultOf(run);
+  assert.deepEqual([opinion.conclusion, opinion.code], ['incomplete', null]);
+  assert.deepEqual(opinion.hostChecks, {
+    reads: 0,
+    failedReads: [],
+    requiredNotFullyRead: [index],
+    downgraded: ['REQUIRED_INPUT_NOT_FULLY_READ'],
+    bashCalls: 1,
+  });
+});

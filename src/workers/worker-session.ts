@@ -22,7 +22,7 @@ import type { ToolContext, ToolProjection } from '../sandbox/index.js';
 import type { createRecords, OutputReference } from '../records/index.js';
 import { reviewerRead } from './read.js';
 import { builderWrite } from './write.js';
-import { builderBash, copyReceipt, reviewerBash } from './bash.js';
+import { builderBash, copyReceipt } from './bash.js';
 import { builderEdit } from './edit.js';
 import { bootSwapRefusal, startWorker, verifyContinuedCopy, type ReviewerProfile, type Invocation } from './worker-start.js';
 import { recordedAskUser, type AskedQuestion, type QuestionChannel } from './ask-user.js';
@@ -37,7 +37,7 @@ import {
   type HandoffEvent,
 } from './builder-handoff.js';
 import { createToolLedger } from './gates.js';
-import { composeOpinion, createReadObserver, observedRead, recordOpinion } from './review.js';
+import { composeOpinion, createReadObserver, observedRead, recordOpinion, reviewerTools } from './review.js';
 import {
   defaultWorkerThinkingLevel,
   effectDescriptionLimit,
@@ -195,27 +195,6 @@ async function builderMcp(options: Options, invocation: Invocation, signal: Abor
 /** Standards and Spec have the adapter's read-only `bash` only when the Host launched them with it. */
 const reviewerBashOffered = (invocation: Invocation) => invocation.context.role !== 'builder' && invocation.reviewerBash === true;
 const reviewerToolNames = (invocation: Invocation) => (reviewerBashOffered(invocation) ? ['read', 'bash'] : ['read']);
-/** The reviewer's tools, the `read` first: and, when offered, the `bash`, whose calls the Host observer counts (they are never reads). */
-function reviewerTools(
-  invocation: Invocation,
-  sandbox: Options['sandbox'],
-  critical: () => void,
-  observer: ReturnType<typeof createReadObserver>,
-): ToolDefinition[] {
-  const read = reviewerRead(invocation.context, sandbox, critical);
-  if (!reviewerBashOffered(invocation)) return [read];
-  const bash = reviewerBash(invocation.context, sandbox);
-  return [
-    read,
-    {
-      ...bash,
-      async execute(...args: Parameters<ToolDefinition['execute']>) {
-        observer.observeBash();
-        return bash.execute(...args);
-      },
-    },
-  ];
-}
 
 /** Called only after the worker composition has synced its start evidence. */
 export async function executeSession(options: Options, invocation: Invocation, receipt: OutputReference) {
@@ -398,7 +377,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
                 invocation.pushPolicy,
               ),
             ]
-          : reviewerTools(invocation, options.sandbox, critical, observer);
+          : reviewerTools(invocation.context, options.sandbox, critical, observer, reviewerBashOffered(invocation));
       const tools = invocation.context.role === 'builder' ? ['write', 'bash'] : reviewerToolNames(invocation);
       // Builder Read: selected output copies (copyOutput) and/or the files of its own pack version (owner-enforced exact paths).
       if (invocation.context.role === 'builder' && (copyOutput || invocation.skillPack !== undefined)) {

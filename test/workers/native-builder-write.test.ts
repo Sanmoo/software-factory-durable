@@ -268,7 +268,7 @@ test('Builder composition has host-fixed lexical Write and independent host-gate
     ? [builderWrite(invocation.context, options.sandbox, critical), builderBash(invocation.context, options.sandbox, critical, copyOutput,
       ledger ? (callId, observation) => ledger.bash(callId, observation) : undefined,
       ledger ? () => probeContent(invocation.context, options.sandbox, invocation.handoff!.baseCommit, signal) : undefined, invocation.pushPolicy)]
-    : reviewerTools(invocation, options.sandbox, critical, observer);
+    : reviewerTools(invocation.context, options.sandbox, critical, observer, reviewerBashOffered(invocation));
   const tools = invocation.context.role === 'builder' ? ['write', 'bash'] : reviewerToolNames(invocation);
   // Builder Read: selected output copies (copyOutput) and/or the files of its own pack version (owner-enforced exact paths).
   if (invocation.context.role === 'builder' && (copyOutput || invocation.skillPack !== undefined)) {
