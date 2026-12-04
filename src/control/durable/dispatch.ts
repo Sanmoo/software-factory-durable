@@ -1019,16 +1019,18 @@ export function createDispatcher(deps: {
   }
   /** The Ticket text of the request and the description of the Work's PR (read now; a failed read never stops the round), for both reviewers. */
   async function reviewContextOf(work_id: string, execution: ExecutionView) {
-    const work = await readWork(session, work_id);
     const ticket = reviewTicketOf(execution.request);
-    if (!work?.pullRequest) return { ticket, pullRequest: { kind: 'none' as const } };
-    const repo = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
-    const read =
-      repo && deps.access.repository.readPullRequestBody
-        ? await deps.access.repository.readPullRequestBody({ repo, number: work.pullRequest.number }).catch(() => null)
-        : null;
-    if (read?.kind !== 'observed') return { ticket, pullRequest: { kind: 'unreadable' as const } };
-    return { ticket, pullRequest: { kind: 'observed' as const, number: read.number, url: read.url, observedAt: read.observedAt, body: read.body } };
+    try {
+      const work = await readWork(session, work_id);
+      if (!work?.pullRequest) return { ticket, pullRequest: { kind: 'none' as const } };
+      const repo = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
+      const read =
+        repo && deps.access.repository.readPullRequestBody ? await deps.access.repository.readPullRequestBody({ repo, number: work.pullRequest.number }) : null;
+      if (read?.kind !== 'observed') return { ticket, pullRequest: { kind: 'unreadable' as const } };
+      return { ticket, pullRequest: { kind: 'observed' as const, number: read.number, url: read.url, observedAt: read.observedAt, body: read.body } };
+    } catch {
+      return { ticket, pullRequest: { kind: 'unreadable' as const } };
+    }
   }
   async function authorizedChangesOf(work_id: string, execution: ExecutionView) {
     const request = execution.request.reconciliation;

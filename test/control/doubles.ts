@@ -111,9 +111,9 @@ export type Remote = {
   /** Review HIGH: commit graph (sha -> parents) for ancestry comparisons, and the files changed between two commits (`from...to`). */
   graph?: Record<string, string[]>;
   changes?: Record<string, string[]>;
+  /** The description of a pull request as `readPullRequestBody` reports it (absent: an empty one; `unavailable`: the read fails; `throws`: it throws). */
+  pullBodies?: Record<number, string | null | 'unavailable' | 'throws'>;
   /** Ticket 23: human feedback of own PRs by number (absent = empty complete listings); `unavailable` = the read fails. */
-  /** The description of a pull request as `readPullRequestBody` reports it (absent: an empty one; `unavailable`: the read fails). */
-  pullBodies?: Record<number, string | null | 'unavailable'>;
   feedback?: Record<number, { reviews?: ReviewFact[]; reviewComments?: ReviewCommentFact[]; comments?: ConversationCommentFact[] } | 'unavailable'>;
   /** Ticket 21: tip of the base `main` in the refs listing (default 'b'*40); changing it models the base merely advancing. */
   main?: string;
@@ -632,6 +632,7 @@ export function githubDoubles(remote: Remote) {
         'readPullRequestBody',
         () => {
           const body = remote.pullBodies?.[query.number] ?? null;
+          if (body === 'throws') throw new Error('GITHUB_BODY_THROWN');
           if (body === 'unavailable')
             return { kind: 'unavailable' as const, source: 'github-rest' as const, observedAt: observedAt(), code: 'GITHUB_QUERY_FAILED' };
           return {
