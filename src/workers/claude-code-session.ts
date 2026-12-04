@@ -42,7 +42,7 @@ import { builderEdit } from './edit.js';
 import { createToolLedger } from './gates.js';
 import { budgetFor, size, type QualificationLimit, type QualificationLimits } from './oauth-qualification.js';
 import { reviewerRead } from './read.js';
-import { composeOpinion, createReadObserver, observedRead, recordOpinion, reviewerTools } from './review.js';
+import { composeOpinion, createReadObserver, observedRead, recordOpinion, reviewerBashOffered, reviewerTools } from './review.js';
 import { builderToolNames } from './session-ref.js';
 import type { ClaudeCodeUsageLine } from './session-usage.js';
 import { loadSkillPack, skillPackForRole, skillPacks } from './skill-pack.js';
@@ -306,7 +306,7 @@ function builderTools(options: Options, invocation: Invocation, signal: AbortSig
  */
 function reviewerSessionTools(options: Options, invocation: Invocation, observer: ReturnType<typeof createReadObserver>, critical: () => void) {
   if (!invocation.review) throw new Error('WORKER_POLICY_ROLE_DENIED');
-  const [read, ...bash] = reviewerTools(invocation.context, options.sandbox, critical, observer, invocation.reviewerBash === true);
+  const [read, ...bash] = reviewerTools(invocation.context, options.sandbox, critical, observer, reviewerBashOffered(invocation));
   return {
     tools: [observedRead(read!, observer), ...bash],
     gate: undefined,
@@ -603,7 +603,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
   const { signal } = ending.abort;
   const budget = sessionBudget(limits, () => ending.critical());
   const usage = usageRecord(profile.directory);
-  const observer = createReadObserver({ bash: invocation.context.role !== 'builder' && invocation.reviewerBash === true });
+  const observer = createReadObserver({ bash: reviewerBashOffered(invocation) });
   const verdict = lastAssistantText();
   const roleTools = toolsOf(options, invocation, signal, observer, ending.critical);
   const announced = roleTools.tools.map(definition => announcedToolName(definition.name));

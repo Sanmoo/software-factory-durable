@@ -37,7 +37,7 @@ import {
   type HandoffEvent,
 } from './builder-handoff.js';
 import { createToolLedger } from './gates.js';
-import { composeOpinion, createReadObserver, observedRead, recordOpinion, reviewerTools } from './review.js';
+import { composeOpinion, createReadObserver, observedRead, recordOpinion, reviewerBashOffered, reviewerTools } from './review.js';
 import {
   defaultWorkerThinkingLevel,
   effectDescriptionLimit,
@@ -192,8 +192,6 @@ async function builderMcp(options: Options, invocation: Invocation, signal: Abor
   return { tools: mcp.tools, names: mcp.tools.map(tool => tool.name), calls: mcp.calls, close: mcp.close };
 }
 
-/** Standards and Spec have the adapter's read-only `bash` only when the Host launched them with it. */
-const reviewerBashOffered = (invocation: Invocation) => invocation.context.role !== 'builder' && invocation.reviewerBash === true;
 const reviewerToolNames = (invocation: Invocation) => (reviewerBashOffered(invocation) ? ['read', 'bash'] : ['read']);
 
 /** Called only after the worker composition has synced its start evidence. */
