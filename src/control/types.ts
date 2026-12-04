@@ -85,7 +85,7 @@ import type { BlockerView, DependencyReason } from './rules/dependencies.js';
 export type AccessView = {
   kind: 'access';
   scope: 'authenticated';
-  /** `warnings` (#389): what the operator should know that blocks nothing, e.g. stacked pull requests on where GitHub offers no stacks. */
+  /** `warnings`: what the operator should know that blocks nothing, e.g. stacked pull requests on where GitHub offers no stacks. */
   results: { tracker: AccessDiagnostic; repository: AccessDiagnostic; warnings?: string[] }[];
   dependencyResults: AccessDiagnostic[];
   /** One diagnosis per configured Jira source (absent without Jira sources). */
@@ -104,7 +104,7 @@ export type ConfiguredRepository = GitHubScope & {
   mcp?: NonNullable<Invocation['mcp']>;
   /** The ids of the MCP Profiles `mcp` was resolved from, recorded with each Execution that gets it. */
   mcpProfiles?: readonly string[] | undefined;
-  /** #273: whether a Work may stack over its Base's open pull request in this repository (false by default). */
+  /** Whether a Work may stack over its Base's open pull request in this repository (false by default). */
   stackedPullRequests?: boolean | undefined;
 };
 /** `repositories` are executable Ticket origins; `dependencyRepositories` are readable only for native blocked_by and never executable. */

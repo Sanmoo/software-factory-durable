@@ -259,11 +259,15 @@ test('AC6: access preflight covers dependency-only repositories separately from 
   await control.run(stop.signal);
 });
 
-test('#389: with stackedPullRequests on, the access diagnosis warns where GitHub offers no native stacks; off, it never reads the stacks API', async t => {
+test('with stackedPullRequests on, the access diagnosis warns where GitHub offers no native stacks; off or with the repository not read, it never reads the stacks API', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'factory-stacks-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const other = { ...scope, repository: 'acme/stacked' };
-  const github = githubDoubles({ issues: [], pulls: {}, stacks: { [scope.repository]: 'unsupported', 'acme/off': 'unsupported' } });
+  const github = githubDoubles({
+    issues: [],
+    pulls: {},
+    stacks: { [scope.repository]: 'unsupported', 'acme/off': 'unsupported', 'acme/stacked': { code: 'GITHUB_RATE_LIMITED' }, 'acme/hidden': 'unsupported' },
+  });
   const diagnostic = (purpose: 'tracker' | 'repository', repository: string) => ({
     source: 'github-rest' as const,
     purpose,
@@ -280,11 +284,18 @@ test('#389: with stackedPullRequests on, the access diagnosis warns where GitHub
     runtimeInventory: 'empty',
     access: {
       tracker: { ...github.tracker, checkAccess: async (repo: { repository: string }) => diagnostic('tracker', repo.repository) },
-      repository: { ...github.repository, checkAccess: async (repo: { repository: string }) => diagnostic('repository', repo.repository) },
+      repository: {
+        ...github.repository,
+        checkAccess: async (repo: { repository: string }) => ({
+          ...diagnostic('repository', repo.repository),
+          ...(repo.repository === 'acme/hidden' ? { status: 'blocked' as const } : {}),
+        }),
+      },
       repositories: [
         { ...scope, stackedPullRequests: true },
         { ...other, stackedPullRequests: true },
         { ...scope, repository: 'acme/off' },
+        { ...scope, repository: 'acme/hidden', stackedPullRequests: true },
       ],
       sources: [],
     },
@@ -296,6 +307,7 @@ test('#389: with stackedPullRequests on, the access diagnosis warns where GitHub
       [
         `stackedPullRequests is on for ${scope.repository}, but GitHub offers no native stacks there (the stacks API answered 404): nothing will stack, and its Works wait for the merge of their Dependencies as before.`,
       ],
+      ['stackedPullRequests is on for acme/stacked, but whether GitHub offers native stacks there was not observed (GITHUB_RATE_LIMITED).'],
       undefined,
       undefined,
     ],

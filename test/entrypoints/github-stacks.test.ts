@@ -4,8 +4,8 @@ import { createGitHubAccess } from '../../src/platform/github/index.js';
 import { createCodeRepository } from '../../src/code-repository/index.js';
 import { githubWorld, worldScope } from './github-world-fixture.js';
 
-// #389 adapter evidence over the synthetic GitHub executable: the stacks API read (404 where GitHub offers no native stacks, as observed
-// in #375). Not proof of the real GitHub boundary.
+// Adapter evidence over the synthetic GitHub executable: the stacks API read (404 where GitHub offers no native stacks).
+// Not proof of the real GitHub boundary.
 const adapter = (root: string, executable: string) =>
   createCodeRepository({ github: createGitHubAccess({ root, appId: 1, privateKeyFile: 'credentials/app.pem', executable }) });
 
@@ -28,5 +28,5 @@ test('readStackSupport: a repository with native stacks is supported, with or wi
 test('readStackSupport: a failed read is unavailable with its code, never unsupported', async t => {
   const world = await githubWorld(t, { issues: [], pulls: [], faults: { '/stacks': { status: 502 } } });
   const read = await adapter(world.root, world.executable).readStackSupport!(worldScope);
-  assert.equal(read.kind, 'unavailable');
+  assert.deepEqual([read.kind, read.kind === 'unavailable' && read.code], ['unavailable', 'GITHUB_QUERY_FAILED']);
 });
