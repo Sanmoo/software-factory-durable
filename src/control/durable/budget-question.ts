@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { ConfiguredRepository, QuestionView } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
+import { impediment } from '../rules/impediment-owner.js';
 import { counterOf, exhaustionCodes, type BudgetCounterName } from '../rules/budget.js';
 import { budgetAnswer, budgetAnswerKeywords, budgetQuestion, continueAmount } from '../rules/budget-question.js';
 import { validateQuestionRequest } from '../rules/questions.js';
@@ -110,14 +111,16 @@ async function ask(tx: Tx, work: WorkRecord, counter: BudgetCounterName, limits:
   };
   work.questions = [...(work.questions ?? []), questionId];
   const { continue: proceed, end } = budgetAnswerKeywords;
-  work.impediments.push({
-    code: 'QUESTION_PENDING',
-    scope: 'work',
-    since: at,
-    questionId,
-    nextStep:
-      `The ${counter} budget of this Work is exhausted. Answer with \`/factory answer ${questionId} ${proceed}\` or \`/factory answer ${questionId} ${end}\` on the Ticket, ` +
-      `or locally with \`factory answer ${questionId} ${proceed}|${end}\`; \`factory grant\` with another amount also unblocks it.`,
-  });
+  work.impediments.push(
+    impediment({
+      code: 'QUESTION_PENDING',
+      scope: 'work',
+      since: at,
+      questionId,
+      nextStep:
+        `The ${counter} budget of this Work is exhausted. Answer with \`/factory answer ${questionId} ${proceed}\` or \`/factory answer ${questionId} ${end}\` on the Ticket, ` +
+        `or locally with \`factory answer ${questionId} ${proceed}|${end}\`; \`factory grant\` with another amount also unblocks it.`,
+    }),
+  );
   work.history.push({ at, event: 'question-recorded', origin: 'controller-dispatch', questionId, detail: `budget-exhausted:${counter}` });
 }
