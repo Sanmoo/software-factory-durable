@@ -603,13 +603,13 @@ export async function executeSession(options: Options, invocation: Invocation, r
   const observer = createReadObserver();
   const verdict = lastAssistantText();
   const review = invocation.context.role === 'builder' ? undefined : invocation.review;
-  const builder =
+  const roleTools =
     invocation.context.role !== 'builder'
       ? reviewerTools(options, invocation, observer, () => ending.critical())
       : builderTools(options, invocation, signal, cause => ending.critical(cause));
-  const announced = builder.tools.map(definition => announcedToolName(definition.name));
-  const halted = () => builder.gate?.suspended() === true || builder.asked() !== undefined || builder.yielded();
-  const stop = () => builder.swap() || halted();
+  const announced = roleTools.tools.map(definition => announcedToolName(definition.name));
+  const halted = () => roleTools.gate?.suspended() === true || roleTools.asked() !== undefined || roleTools.yielded();
+  const stop = () => roleTools.swap() || halted();
   const input = sessionInput(prompt);
   const session = query({
     prompt: input.input,
@@ -623,7 +623,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
       includePartialMessages: true,
       tools: [],
       mcpServers: {
-        [server]: createSdkMcpServer({ name: server, version: '1.0.0', tools: builder.tools.map(definition => mcpTool(budget.tool(definition), signal)) }),
+        [server]: createSdkMcpServer({ name: server, version: '1.0.0', tools: roleTools.tools.map(definition => mcpTool(budget.tool(definition), signal)) }),
       },
       strictMcpConfig: true,
       settingSources: [],
@@ -655,9 +655,9 @@ export async function executeSession(options: Options, invocation: Invocation, r
   );
   let ended: Awaited<ReturnType<typeof builderTurns>> | undefined;
   try {
-    ended = await builderTurns(turns, input, builder, options, invocation, signal);
+    ended = await builderTurns(turns, input, roleTools, options, invocation, signal);
   } catch (error) {
-    if (!signal.aborted && !builder.asked()) throw error;
+    if (!signal.aborted && !roleTools.asked()) throw error;
   } finally {
     ending.release();
     input.close();
@@ -665,8 +665,8 @@ export async function executeSession(options: Options, invocation: Invocation, r
     usage.close();
   }
   const ends = outcome(
-    builder.asked(),
-    builder.yielded(),
+    roleTools.asked(),
+    roleTools.yielded(),
     !signal.aborted && ended?.interrupted === false && ended.result?.subtype === 'success',
     ending.cause(),
     failure,
@@ -674,25 +674,40 @@ export async function executeSession(options: Options, invocation: Invocation, r
     budget.closure(),
   );
   const sessionFile = await preservedSession(profile.directory, directories.config, turns.sessionId(), continued);
-  if (!review) return { ...ends, receipt, sessionFile, sessionTools: builder.tools.map(definition => definition.name).sort() };
+  if (!review) return { ...ends, receipt, sessionFile, sessionTools: roleTools.tools.map(definition => definition.name).sort() };
+  return { ...(await reviewerOpinion(options, invocation, review, ends, verdict.text(), sessionFile, observer.summary(review.required))), receipt };
+}
+
+/** The Reviewer's opinion, composed and preserved as on the Pi, from how its session ended, its last message and the reads the Host observed. */
+async function reviewerOpinion(
+  options: Options,
+  invocation: Invocation,
+  review: NonNullable<Invocation['review']>,
+  ends: ReturnType<typeof outcome>,
+  finalText: string | null,
+  sessionFile: string | null,
+  host: ReturnType<ReturnType<typeof createReadObserver>['summary']>,
+) {
+  const { profile } = options;
   const status = ends.status === 'completed' ? ('completed' as const) : ('interrupted' as const);
   const closedBy = 'budgetExhausted' in ends ? ends.budgetExhausted : 'providerUnavailable' in ends ? ('provider' as const) : undefined;
-  const role = invocation.context.role as Exclude<typeof invocation.context.role, 'builder'>;
   const composed = composeOpinion({
-    role,
+    role: invocation.context.role as Exclude<typeof invocation.context.role, 'builder'>,
     invocationId: invocation.context.invocationId,
     review,
     status,
-    finalText: verdict.text(),
+    finalText,
     sessionFile,
-    // shortcut: every round opens a new session; the continuation of the previous round's session comes with its own ticket.
-    sessionMode: review.session ? { mode: 'replaced', from: review.session.from, code: 'SESSION_INCOMPATIBLE' } : { mode: 'new', from: null, code: null },
+    // shortcut: every round opens a new session, so one the owner continued is replaced; continue it once this Harness copies Reviewer sessions.
+    sessionMode: review.session
+      ? { mode: 'replaced', from: review.session.from, code: review.session.mode === 'replaced' ? review.session.code : 'SESSION_INCOMPATIBLE' }
+      : { mode: 'new', from: null, code: null },
     model: { providerId: profile.providerId, modelId: profile.modelId },
     profile: { id: claudeCodeProfileId, modelBudget: invocation.modelBudget ?? null },
-    host: observer.summary(review.required),
+    host,
     ...(closedBy && { closedBy }),
   });
-  return { status, receipt, sessionFile, opinion: await recordOpinion(options.records, invocation.context, composed) };
+  return { status, sessionFile, opinion: await recordOpinion(options.records, invocation.context, composed) };
 }
 
 /**

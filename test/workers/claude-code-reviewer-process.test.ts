@@ -90,11 +90,15 @@ test(
   },
 );
 
-test('a verdict a Reviewer on Claude Code wraps in prose is a failure, never zero findings', { timeout: remainingMs() }, async t => {
-  const run = await launch(t, [{ text: `Here is my verdict:\n${verdict('clean')}` }], { role: 'spec', files, bootstrap: review([]) });
-  const { opinion } = resultOf(run);
-  assert.deepEqual([opinion.conclusion, opinion.code, opinion.findings], ['failure', 'REVIEW_VERDICT_INVALID', []]);
-});
+for (const [what, text] of [
+  ['wraps in prose', `Here is my verdict:\n${verdict('clean')}`],
+  ['leaves out', ''],
+] as const)
+  test(`a verdict a Reviewer on Claude Code ${what} is a failure, never zero findings`, { timeout: remainingMs() }, async t => {
+    const run = await launch(t, [{ text }], { role: 'spec', files, bootstrap: review([]) });
+    const { opinion } = resultOf(run);
+    assert.deepEqual([opinion.conclusion, opinion.code, opinion.findings], ['failure', 'REVIEW_VERDICT_INVALID', []]);
+  });
 
 test('a response from another model than the configured one ends a Reviewer on Claude Code with the Pi code', { timeout: remainingMs() }, async t => {
   const run = await launch(t, [{ text: verdict('clean'), model: 'claude-other-model' }], { role: 'spec', files, bootstrap: review([]) });
