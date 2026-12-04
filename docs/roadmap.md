@@ -21,7 +21,8 @@ Issue: #252.
 livre.
 
 **Desejado:** num repositório que liga a opção, o Trabalho começa sobre o PR aberto da sua Dependência, no mesmo repositório,
-em vez de esperar o merge. A opção é desligada por padrão: dá mais autonomia à fábrica e mais risco de trabalho desperdiçado.
+em vez de esperar o merge, e os dois PRs formam uma stack nativa do GitHub. A opção é desligada por padrão: dá mais autonomia
+à fábrica e mais risco de trabalho desperdiçado.
 
 Issue: #273.
 
