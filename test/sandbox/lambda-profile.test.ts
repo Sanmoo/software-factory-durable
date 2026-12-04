@@ -38,6 +38,7 @@ test('the Lambda adapter declares Docker, no disk that survives the boot, its bo
     egress: { mediation: 'none', publicTcp: true, udp: false, ipv6: false, privateNetwork: false },
     channelRecovery: true,
     environmentWatch: true,
+    reviewerBash: true,
   });
   // V2-29: what Control receives (the capabilities) carries no region, size, architecture, account or AWS profile.
   assert.doesNotMatch(JSON.stringify(selection.capabilities), /us-east-1|arm64|1024|factory|acme/);
