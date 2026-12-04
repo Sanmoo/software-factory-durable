@@ -340,7 +340,11 @@ test('the Harness quota limit waits for its reset, charges nothing, holds every 
   [first, second] = [await h.work(3), await h.work(4)];
   assert.deepEqual([first.execution!.end!.outcome, second.execution!.end!.outcome], ['completed', 'completed']);
   assert.equal([first, second].filter(work => work.execution!.end!.overage).length, 1);
-  assert.equal(first.budget!.recoveries.consumed, 0);
+  // The interrupted Builder resumes its work as a recovery that charges nothing.
+  assert.deepEqual(
+    [first.execution!.mode, first.execution!.interruption?.code, first.budget!.recoveries.consumed],
+    ['recovery', 'WORKER_HARNESS_QUOTA_LIMIT', 0],
+  );
   assert.equal(first.dispatch.quotaWait, undefined);
 });
 

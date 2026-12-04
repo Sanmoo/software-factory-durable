@@ -41,6 +41,8 @@ export const interruptionCauseSchema = z.strictObject({
 });
 /** Calls per MCP server a Builder with active MCP Profiles made (names and counts only), on every hop to Control. */
 export const mcpCallsSchema = z.record(z.string().max(128), z.number().int().nonnegative());
+/** A request of the Claude Code Harness ran in the subscription's paid overage, on every hop to Control. */
+export const overageSchema = z.literal(true).optional();
 const ownerLifecycleSchema = z.union([
   z.strictObject({ kind: z.literal('worker-started'), receipt, invocation: z.strictObject({ executionId: identifier, invocationId: identifier }).optional() }),
   z.strictObject({ kind: z.literal('worker-error'), code: z.string().regex(/^[A-Z_]{1,128}$/) }),
@@ -68,8 +70,7 @@ const ownerLifecycleSchema = z.union([
     limitExceeded: z.enum(['tool-bytes', 'context', 'provider-bytes']).optional(),
     cause: interruptionCauseSchema.optional(),
     mcpCalls: mcpCallsSchema.optional(),
-    // A request of the Claude Code Harness ran in the subscription's paid overage.
-    overage: z.literal(true).optional(),
+    overage: overageSchema,
   }),
   z.strictObject({ kind: z.literal('worker-result'), status: z.literal('failure'), code: z.string().regex(/^[A-Z_]{1,128}$/) }),
   z.strictObject({
@@ -83,7 +84,7 @@ const ownerLifecycleSchema = z.union([
       .optional(),
     question: workerQuestionSchema.extend({ acknowledged: z.boolean() }),
     mcpCalls: mcpCallsSchema.optional(),
-    overage: z.literal(true).optional(),
+    overage: overageSchema,
   }),
   // Ticket 12 lifecycle: the suspended Builder's handoff notice (validated in full by the owner's launcher, not here).
   z.strictObject({ kind: z.literal('worker-handoff'), event: z.record(z.string(), z.json()) }),

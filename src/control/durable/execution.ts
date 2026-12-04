@@ -64,7 +64,9 @@ function recoveryBasis(
   end: NonNullable<ExecutionView['end']>,
   pending: WorkRecord['pendingRecovery'],
 ): NonNullable<ExecutionView['interruption']> | null {
-  if (!pending) return null;
+  // The quota of the Harness ran out: its wait charges nothing, and the Builder resumes the interrupted work when it ends.
+  if (!pending)
+    return end.outcome === 'failure' && end.code === harnessQuotaCode ? { previousExecutionId, reason: 'OPERATIONAL_RECOVERY', code: end.code } : null;
   if (end.outcome === 'failure')
     return {
       previousExecutionId,

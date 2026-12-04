@@ -635,7 +635,7 @@ export async function openControl(options: {
   const pollingView = (): PollingView =>
     poller?.view() ?? { state: 'disabled', intervalSeconds: null, cycles: 0, lastCycleAt: null, source: 'in-memory-observation', repositories: [] };
   // Work-level reasons preventing a start now; the dependency evaluation must belong to the repository's current polling round.
-  // #288: the Harness quota wait of the Builder's credential, which holds every Work's start until its reset.
+  // The Harness quota wait of the Builder's credential, which holds every Work's start until its reset.
   const quotaHold = (works: WorkRecord[]) => harnessQuotaHold(works, options.execution?.builderCredential ?? null, new Date(calendar.now()).toISOString());
   const blockers = (work: WorkRecord, quota: QuotaHold = null) => [
     ...dispatchBlockers({ impediments: work.impediments, evaluation: work.dependencies.latest, currentAttempt: poller?.currentAttempt(work) ?? null }),

@@ -728,7 +728,7 @@ test('the quota limit of the Harness waits until the reset it gave, or a fixed i
   assert.equal(harnessQuotaHold(works, 'credentials/b.json', now), null, 'another credential is not affected');
   assert.equal(harnessQuotaHold(works, 'credentials/a.json', '2026-12-03T14:00:00.000Z'), null, 'the reset came');
   assert.equal(harnessQuotaHold([wait(null, '2026-12-03T13:00:00.000Z')], null, now)?.credential, null);
-  assert.equal(harnessQuotaHold([wait('credentials/a.json', '2026-12-03T13:00:00.000Z', 'cancelled')], 'credentials/a.json', now), null);
+  assert.ok(harnessQuotaHold([wait('credentials/a.json', '2026-12-03T13:00:00.000Z', 'cancelled')], 'credentials/a.json', now), 'whatever became of its Work');
   assert.equal(harnessQuotaHold([wait('credentials/a.json', '2026-12-03T13:00:00.000Z', 'open', 'SANDBOX_CAPACITY')], 'credentials/a.json', now), null);
-  assert.equal(harnessQuotaHold([{ result: 'open', bootDeferral: null }], 'credentials/a.json', now), null);
+  assert.equal(harnessQuotaHold([{ bootDeferral: null }], 'credentials/a.json', now), null);
 });

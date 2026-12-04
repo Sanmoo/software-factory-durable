@@ -4049,7 +4049,7 @@ export function createDispatcher(deps: {
     const policies = executionPolicies(publication, builderBudget, configuredScope);
     // v2 ticket 06 (decision 1A): without a persistent disk the Execution publishes its verified commit in its own boot.
     const publishInBoot = ports.sandbox.capabilities?.persistentDisk === false && !publication && Boolean(ports.reviews?.rounds);
-    // #288: while the Harness quota of the Builder's credential waits for its reset, no Builder of that credential starts (it would fail).
+    // While the Harness quota of the Builder's credential waits for its reset, no Builder of that credential starts (it would fail).
     if (harnessQuotaHold(works, ports.builderCredential ?? null, new Date((ports.calendar ?? Date).now()).toISOString())) {
       observe(work.work_id, 'refused', ['HARNESS_QUOTA_WAIT']);
       return true;
