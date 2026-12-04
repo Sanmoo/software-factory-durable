@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { z } from 'zod';
+import type { ToolDefinition } from '#factory-pi';
 import type { ReviewerRole, ReviewOpinion } from '../contracts/index.js';
+import type { createRecords } from '../records/index.js';
+import type { ToolContext } from '../sandbox/index.js';
 
 /** Host-trusted reviewer input (spec §6.4), from Control through the Host launch; never from the model. */
 /** Ticket 13: how the reviewer's session of a later round was obtained by the owner launcher (never chosen by the model). */
@@ -115,6 +118,27 @@ export function createReadObserver() {
   };
 }
 
+/** The reviewer's read, observed by the Host on each call (reads, failures, truncation) for the opinion checks; its result is unchanged. */
+export function observedRead(read: ToolDefinition, observer: ReturnType<typeof createReadObserver>): ToolDefinition {
+  return {
+    ...read,
+    async execute(...args: Parameters<ToolDefinition['execute']>) {
+      try {
+        const result = await read.execute(...args);
+        observer.observe(args[1], {
+          details: result.details,
+          content: result.content as { type: string; text?: string }[],
+          ...(result.isError === undefined ? {} : { isError: result.isError }),
+        });
+        return result;
+      } catch (error) {
+        observer.observe(args[1], { error });
+        throw error;
+      }
+    },
+  };
+}
+
 /**
  * Builds the complete opinion from the reviewer's FINAL assistant message (never a streamed partial). The Host checks can only downgrade:
  * an unreadable source, a required input not fully read, missing context or a declared limitation prevents a clean conclusion; a
@@ -201,6 +225,24 @@ export function composeOpinion(input: {
   };
   if (Buffer.byteLength(JSON.stringify(opinion)) > opinionMaxBytes) return failed('failure', 'REVIEW_VERDICT_TOO_LARGE');
   return opinion;
+}
+
+/**
+ * Preserves the composed opinion durably, BEFORE any notification, and returns the opinion as the protected record holds it: only the
+ * REDACTED record leaves the worker, never the raw composed text.
+ */
+export async function recordOpinion(
+  records: Pick<Awaited<ReturnType<typeof createRecords>>, 'record' | 'read'>,
+  invocation: ToolContext,
+  composed: ReturnType<typeof composeOpinion>,
+): Promise<ReviewOpinion> {
+  const { phaseId: _phase, ...context } = invocation;
+  const recordedAt = new Date().toISOString();
+  const reference = await records.record({ ...context, callId: 'review-opinion' }, { kind: 'review-opinion', ...composed, recordedAt });
+  const page = await records.read({ reference, offset: 0, limit: 65536 });
+  if (page.state !== 'complete' || page.nextOffset !== page.bytes) throw new Error('PROTECTED_CAPTURE_UNAVAILABLE');
+  const { kind: _kind, ...stored } = (JSON.parse(page.data.toString('utf8')) as { event: Record<string, unknown> }).event;
+  return opinionSchema.parse({ ...stored, reference }) as ReviewOpinion;
 }
 
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);

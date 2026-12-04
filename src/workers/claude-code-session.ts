@@ -14,7 +14,7 @@ import {
 import { z } from 'zod';
 import { createSyntheticSourceInfo, formatSkillsForPrompt, type PromptTemplate, type ToolDefinition } from '#factory-pi';
 import { expandPromptTemplate } from '#factory-pi-prompt-templates';
-import { defaultWorkerThinkingLevel, effectDescriptionLimit, effectTextWithheld, type InterruptionCause } from '../contracts/index.js';
+import { claudeCodeProfileId, defaultWorkerThinkingLevel, effectDescriptionLimit, effectTextWithheld, type InterruptionCause } from '../contracts/index.js';
 import { claudeCodeUsageFile } from '../platform/host/index.js';
 import type { createRecords, OutputReference } from '../records/index.js';
 import type { ToolProjection } from '../sandbox/index.js';
@@ -42,6 +42,7 @@ import { builderEdit } from './edit.js';
 import { createToolLedger } from './gates.js';
 import { budgetFor, size, type QualificationLimit, type QualificationLimits } from './oauth-qualification.js';
 import { reviewerRead } from './read.js';
+import { composeOpinion, createReadObserver, observedRead, recordOpinion } from './review.js';
 import { builderToolNames } from './session-ref.js';
 import type { ClaudeCodeUsageLine } from './session-usage.js';
 import { loadSkillPack, skillPackForRole, skillPacks } from './skill-pack.js';
@@ -100,7 +101,7 @@ async function factoryPrompts(invocation: Invocation, systemPrompt: string) {
   const selected = skillPacks[invocation.skillPack];
   const loaded = await loadSkillPack(selected.directory, selected.id);
   if (loaded.id !== selected.id) throw new Error('WORKER_SKILL_PACK_DRIFT');
-  const pack = skillPackForRole(loaded, 'builder');
+  const pack = skillPackForRole(loaded, invocation.context.role);
   const sourceInfo = createSyntheticSourceInfo(selected.guestDirectory, { source: `factory:${selected.id}`, scope: 'temporary', origin: 'package' });
   const skills = pack.skills.map(skill => ({
     name: skill.name,
@@ -215,9 +216,8 @@ export function quotaOf(message: SDKMessage): { resetsAt?: string; overage?: tru
   return { resetsAt: new Date(info.resetsAt! * 1000).toISOString() };
 }
 
-/** For a Builder this Harness serves: the credential of the role, read from its file and registered as a secret here and with the boot owner before any use. */
+/** The credential of the role, read from its file and registered as a secret here and with the boot owner before any use. */
 async function registeredCredential(options: Options, invocation: Invocation) {
-  if (invocation.context.role !== 'builder') throw new Error('WORKER_ROLE_UNSUPPORTED');
   if (invocation.handoff !== undefined && !options.onHandoff) throw new Error('WORKER_HANDOFF_UNAVAILABLE');
   // shortcut: the MCP Profiles are not on this Harness yet (the configuration refuses it); they get their own path here before the
   // configuration accepts them.
@@ -297,6 +297,37 @@ function builderTools(options: Options, invocation: Invocation, signal: AbortSig
   const names = builderToolNames({ ...invocation, handoff: false }).filter(name => name in definitions);
   const tools = names.map(name => afterQuestion(definitions[name]!(), () => asked, ledger, swap));
   return { tools: gate ? [...tools.map(tool => suspendable(tool, gate)), gate.tool] : tools, gate, ledger, asked: () => asked, swap, yielded: () => yielded };
+}
+
+/**
+ * A Reviewer's tools: the Factory `read`, executed in the Sandbox and observed by the Host for the opinion. A Reviewer asks no Question,
+ * hands off nothing and is not swapped, so its session is never halted.
+ */
+function reviewerTools(options: Options, invocation: Invocation, observer: ReturnType<typeof createReadObserver>, critical: () => void) {
+  if (!invocation.review) throw new Error('WORKER_POLICY_ROLE_DENIED');
+  return {
+    tools: [observedRead(reviewerRead(invocation.context, options.sandbox, critical), observer)],
+    gate: undefined,
+    ledger: undefined,
+    asked: () => undefined,
+    swap: () => false,
+    yielded: () => false,
+  };
+}
+
+/** The text blocks of the last assistant message the session streamed, joined: a Reviewer's whole verdict. */
+function lastAssistantText() {
+  let id: string | undefined;
+  let blocks: string[] = [];
+  return {
+    observe(message: SDKMessage) {
+      if (message.type !== 'assistant' || message.parent_tool_use_id !== null) return;
+      // The binary emits one message per content block of a response, under the response's id.
+      if (message.message.id !== id) [id, blocks] = [message.message.id, []];
+      for (const block of message.message.content) if (block.type === 'text') blocks.push(block.text);
+    },
+    text: () => (id === undefined ? null : blocks.join('\n')),
+  };
 }
 
 /** Refuses a call once a Question is asked, or once a boot swap is due, and enters every other tool call in the Host ledger. */
@@ -553,9 +584,10 @@ async function builderTurns(
 }
 
 /**
- * The Builder's session on the Claude Code Harness, run by the Agent SDK with the pinned binary as a subprocess: the Factory's prompt and
- * tools (the Pi's definitions, served by MCP in this process, executed in the Sandbox), none of the binary's own tools, and none of the
- * operator's own Claude Code configuration. Called only after the worker composition synced its start evidence.
+ * A Builder's or a Reviewer's session on the Claude Code Harness, run by the Agent SDK with the pinned binary as a subprocess: the
+ * Factory's prompt and tools (the Pi's definitions, served by MCP in this process, executed in the Sandbox), none of the binary's own
+ * tools, and none of the operator's own Claude Code configuration. A Reviewer's opinion is composed and preserved as on the Pi, its verdict
+ * from the last assistant message streamed. Called only after the worker composition synced its start evidence.
  */
 export async function executeSession(options: Options, invocation: Invocation, receipt: OutputReference) {
   const { profile } = options;
@@ -568,7 +600,13 @@ export async function executeSession(options: Options, invocation: Invocation, r
   const { signal } = ending.abort;
   const budget = sessionBudget(limits, () => ending.critical());
   const usage = usageRecord(profile.directory);
-  const builder = builderTools(options, invocation, signal, cause => ending.critical(cause));
+  const observer = createReadObserver();
+  const verdict = lastAssistantText();
+  const review = invocation.context.role === 'builder' ? undefined : invocation.review;
+  const builder =
+    invocation.context.role !== 'builder'
+      ? reviewerTools(options, invocation, observer, () => ending.critical())
+      : builderTools(options, invocation, signal, cause => ending.critical(cause));
   const announced = builder.tools.map(definition => announcedToolName(definition.name));
   const halted = () => builder.gate?.suspended() === true || builder.asked() !== undefined || builder.yielded();
   const stop = () => builder.swap() || halted();
@@ -612,6 +650,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
     message => {
       budget.observe(message);
       usage.observe(message);
+      verdict.observe(message);
     },
   );
   let ended: Awaited<ReturnType<typeof builderTurns>> | undefined;
@@ -625,20 +664,35 @@ export async function executeSession(options: Options, invocation: Invocation, r
     session.close();
     usage.close();
   }
-  return {
-    ...outcome(
-      builder.asked(),
-      builder.yielded(),
-      !signal.aborted && ended?.interrupted === false && ended.result?.subtype === 'success',
-      ending.cause(),
-      failure,
-      turns.quota(),
-      budget.closure(),
-    ),
-    receipt,
-    sessionFile: await preservedSession(profile.directory, directories.config, turns.sessionId(), continued),
-    sessionTools: builder.tools.map(definition => definition.name).sort(),
-  };
+  const ends = outcome(
+    builder.asked(),
+    builder.yielded(),
+    !signal.aborted && ended?.interrupted === false && ended.result?.subtype === 'success',
+    ending.cause(),
+    failure,
+    turns.quota(),
+    budget.closure(),
+  );
+  const sessionFile = await preservedSession(profile.directory, directories.config, turns.sessionId(), continued);
+  if (!review) return { ...ends, receipt, sessionFile, sessionTools: builder.tools.map(definition => definition.name).sort() };
+  const status = ends.status === 'completed' ? ('completed' as const) : ('interrupted' as const);
+  const closedBy = 'budgetExhausted' in ends ? ends.budgetExhausted : 'providerUnavailable' in ends ? ('provider' as const) : undefined;
+  const role = invocation.context.role as Exclude<typeof invocation.context.role, 'builder'>;
+  const composed = composeOpinion({
+    role,
+    invocationId: invocation.context.invocationId,
+    review,
+    status,
+    finalText: verdict.text(),
+    sessionFile,
+    // shortcut: every round opens a new session; the continuation of the previous round's session comes with its own ticket.
+    sessionMode: review.session ? { mode: 'replaced', from: review.session.from, code: 'SESSION_INCOMPATIBLE' } : { mode: 'new', from: null, code: null },
+    model: { providerId: profile.providerId, modelId: profile.modelId },
+    profile: { id: claudeCodeProfileId, modelBudget: invocation.modelBudget ?? null },
+    host: observer.summary(review.required),
+    ...(closedBy && { closedBy }),
+  });
+  return { status, receipt, sessionFile, opinion: await recordOpinion(options.records, invocation.context, composed) };
 }
 
 /**

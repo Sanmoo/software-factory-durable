@@ -253,16 +253,13 @@ function rolePolicies(input: {
     !(input.context.role !== 'builder' && input.copyOutput === true)
   );
 }
-/** The Claude Code Harness runs the Builder only; the Reviewers stay on the Pi. */
+/** A launch runs the Claude Code Harness for the Builder only, until the Reviewers' rounds and failures exist on it; the worker runs any role. */
 const harnessPolicy = (input: { context: { role: string }; profile: { harness?: string | undefined } }) =>
   input.profile.harness !== 'claude-code' || input.context.role === 'builder';
 /** MCP tools are a Builder's, never of the activation that publishes (its push is not the WIP one): that session reads nothing external. */
 const mcpPolicy = (input: { context: { role: string }; mcp?: unknown; pushPolicy?: { wip?: true | undefined } | undefined }) =>
   input.mcp === undefined || (input.context.role === 'builder' && (input.pushPolicy === undefined || input.pushPolicy.wip === true));
-export const workerBootstrapSchema = bootstrap
-  .refine(rolePolicies, 'WORKER_POLICY_ROLE_DENIED')
-  .refine(harnessPolicy, 'WORKER_POLICY_ROLE_DENIED')
-  .refine(mcpPolicy, 'WORKER_POLICY_ROLE_DENIED');
+export const workerBootstrapSchema = bootstrap.refine(rolePolicies, 'WORKER_POLICY_ROLE_DENIED').refine(mcpPolicy, 'WORKER_POLICY_ROLE_DENIED');
 export const workerLaunchSchema = bootstrap
   .pick({
     context: true,
