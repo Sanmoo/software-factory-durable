@@ -128,7 +128,6 @@ async function harness(
       tracker: github.tracker,
       repository: github.repository,
       repositories: [scope],
-      operators: ['operator-one'],
       sources: cards ? [jiraSource()] : [{ tracker: 'github', repository: scope.repository, discover: true }],
       ...(cards ? { trackers: { jira: cards.tracker } } : {}),
     },

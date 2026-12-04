@@ -32,7 +32,6 @@ async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Scr
       repository: github.repository,
       repositories: [{ ...scope, recoveryLimit: 0 }],
       sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
-      operators: ['operator-one'],
       factoryApp: async () => app,
     },
     polling: { intervalSeconds: 60, clock: time.clock },

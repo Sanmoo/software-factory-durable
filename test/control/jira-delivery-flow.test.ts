@@ -91,7 +91,6 @@ async function harness(t: { after(fn: () => Promise<void>): void }, jira: Partia
         repositories: [scope],
         sources: [jiraSource()],
         trackers: { jira: doubles.tracker },
-        operators: ['operator-one'],
         factoryApp: async () => app,
       },
       polling: { intervalSeconds: 60, clock: time.clock },

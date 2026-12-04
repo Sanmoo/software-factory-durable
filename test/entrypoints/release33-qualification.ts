@@ -38,7 +38,6 @@ export function tombstonePath(phase: Phase) {
   return `${base}/intent-${phase}.json`;
 }
 const configuration = `schemaVersion: 1
-operators: [operador]
 models:
   builder: { provider: openai, model: gpt-6-luna }
   standards: { provider: openai, model: gpt-6-luna }

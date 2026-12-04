@@ -16,15 +16,18 @@ export type SelectedComment = {
 /** The selected comments after the bound, oldest first: `omitted` of the `selected` ones (always the oldest) are not in `comments`. */
 export type BoundedComments = { comments: SelectedComment[]; selected: number; omitted: number };
 
-/** GitHub associations that mean write access to the repository (decision of the map: OWNER, MEMBER or COLLABORATOR). */
-export const builderCommentAssociations: readonly string[] = ['OWNER', 'MEMBER', 'COLLABORATOR'];
+/**
+ * A developer on GitHub: an author whose `author_association` with the repository is OWNER, MEMBER or COLLABORATOR. The one rule for the
+ * comments delivered to the Builder and for who answers Questions and requests Repairs.
+ */
+export const isDeveloperAssociation = (association: string) => ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(association);
 
 type GitHubCommentFact = { commentId: number; author: { login: string }; authorAssociation: string; ownApp: boolean; body: string; createdAt: string };
 /** GitHub: the Factory's own comments and those of authors with write access; every other author is left out (ascending comment id). */
 export function githubTicketComments(comments: readonly GitHubCommentFact[]): SelectedComment[] {
   return [...comments]
     .sort((a, b) => a.commentId - b.commentId)
-    .filter(comment => comment.ownApp || builderCommentAssociations.includes(comment.authorAssociation))
+    .filter(comment => comment.ownApp || isDeveloperAssociation(comment.authorAssociation))
     .map(comment => ({
       id: String(comment.commentId),
       author: comment.author.login,

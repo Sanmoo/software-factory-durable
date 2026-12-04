@@ -18,7 +18,6 @@ export const effective = {
   models: { builder: model, standards: model, spec: model },
   repositories: [{ ...worldScope, correctionLimit: 3, recoveryLimit: 3 }],
   dependencyRepositories: [],
-  operators: ['operator-one'],
   concurrency: 1,
   ticketSources: [{ tracker: 'github' as const, repository: worldScope.repository, discover: true }],
   triage: { status: 'off' as const },

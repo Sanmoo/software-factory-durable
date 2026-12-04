@@ -7,8 +7,7 @@ import { doctor } from '../../src/entrypoints/doctor.js';
 import { lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 
 // v2 ticket 02: `factory doctor` of a Lambda installation, composed in-process over the in-memory account (the CLI itself would run `aws`).
-const configuration = (sandbox: string, concurrency = 1) => `schemaVersion: 3
-operators: [operator-one]
+const configuration = (sandbox: string, concurrency = 1) => `schemaVersion: 4
 models:
   builder: {provider: example, model: builder-model}
   standards: {provider: example, model: standards-model}

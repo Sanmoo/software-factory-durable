@@ -28,8 +28,7 @@ import { jiraHttpServer, jiraHttpWorld, jiraOrigin, type HttpCard } from './jira
 // cloned from a local upstream, and the Builder, the reviewers and the Sandbox are scripted doubles. In the Jira case the GitHub side of
 // the destination repository is `githubDoubles`. No model, credential, tenant or VM is real.
 const model = `{provider: ${productionProfile.model.providerId}, model: ${productionProfile.model.modelId}}`;
-const head = `schemaVersion: 3
-operators: [operator-one]
+const head = `schemaVersion: 4
 models:
   builder: ${model}
   standards: ${model}

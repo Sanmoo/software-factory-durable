@@ -8,8 +8,7 @@ import { readDashboardPassword } from '../../src/entrypoints/dashboard-configura
 import { doctor } from '../../src/entrypoints/doctor.js';
 
 // The optional `dashboard` block of config.yaml: where the Painel listens and whether it asks for a password.
-const current = (rest = '') => `schemaVersion: 3
-operators: [operator-one]
+const current = (rest = '') => `schemaVersion: 4
 models:
   builder: {provider: example, model: builder-model}
   standards: {provider: example, model: standards-model}

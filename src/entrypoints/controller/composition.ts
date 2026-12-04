@@ -183,7 +183,7 @@ export async function composeRuntimeInventory(input: {
 /**
  * Production composition of Control's GitHub access (the owner's tracking/admission, questions, publication discovery, checks, readiness,
  * delivery and branch cleanup): executable repositories are Ticket origins; dependency-only repositories are read solely for native
- * blocked_by, with their own installation; operators answer Questions; the Factory App bot identity is resolved lazily (ticket 14), never
+ * blocked_by, with their own installation; the Factory App bot identity is resolved lazily (ticket 14), never
  * configured. One function for the controller owner, the composed journey test and the ticket 18 recipe (no per-ticket wiring).
  */
 /** Host access of one configured Jira site, given to its transport only: the credential is read lazily from the installation root. */
@@ -203,7 +203,6 @@ export function composeProductionAccess(input: {
     mcpServers?: readonly McpServerConfiguration[];
     mcpProfiles?: readonly McpProfileConfiguration[];
     dependencyRepositories: readonly { repository: string; installationId: number }[];
-    operators: (string | { login: string; id?: number })[];
     ticketSources: readonly TicketSourceConfiguration[];
     /** Whether Triage is on in this installation. */
     triage: TriageAvailability;
@@ -283,7 +282,6 @@ export function composeProductionAccess(input: {
     repository: createCodeRepository({ github }),
     repositories,
     dependencyRepositories: dependencyScopes,
-    operators: effective.operators,
     sources,
     ...(jira ? { trackers: { jira } } : {}),
     factoryApp: async () => (repositories[0] ? github.appIdentity(repositories[0]) : null),

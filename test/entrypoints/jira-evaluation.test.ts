@@ -15,8 +15,7 @@ import type { JiraHttpExchange, JiraHttpResult } from '../../src/issue-tracker/i
 // decides eligible / blocked / unverifiable / not-candidate. No Work, no comment, no dispatch: the only requests are reads.
 const sentinel = 'synthetic-jira-token-SENTINEL';
 const origin = 'https://equipe.atlassian.net';
-const yaml = `schemaVersion: 3
-operators: [operator-one]
+const yaml = `schemaVersion: 4
 models:
   builder: {provider: example, model: builder-model}
   standards: {provider: example, model: standards-model}

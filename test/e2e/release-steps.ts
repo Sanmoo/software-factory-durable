@@ -73,7 +73,7 @@ Given(/^uma instalação configurada com (o Builder|os Revisores) no Harness Cla
   await writeFile(join(this.root, 'credentials', 'claude-code.json'), JSON.stringify(credential), { mode: 0o600 });
 });
 
-/** `factory setup`, then a config.yaml with the operator, the release's model in each role (or Claude Code in `claudeCodeRoles`), and the adapter. */
+/** `factory setup`, then a config.yaml with the release's model in each role (or Claude Code in `claudeCodeRoles`), and the adapter. */
 async function configured(world: ReleaseWorld, adapter: string, claudeCodeRoles: string[] = []) {
   const setup = world.factory(['setup']);
   assert.equal(setup.status, 0, setup.output);
@@ -82,7 +82,7 @@ async function configured(world: ReleaseWorld, adapter: string, claudeCodeRoles:
     adapter === 'lambda'
       ? 'sandbox:\n  schemaVersion: 1\n  adapter: lambda\n  awsProfile: factory\n  installation: acme\n'
       : 'sandbox:\n  schemaVersion: 1\n  adapter: gondolin\n  profile: gondolin-qemu-alpine-dev-v1\n';
-  let configuration = (await readFile(path, 'utf8')).replace('operators: []', 'operators: [operador]');
+  let configuration = await readFile(path, 'utf8');
   for (const role of claudeCodeRoles) configuration = configuration.replace(`${role}: { provider: null, model: null }`, `${role}: ${claudeCode}`);
   configuration = configuration
     .replaceAll('{ provider: null, model: null }', '{ provider: openai, model: gpt-6-luna }')

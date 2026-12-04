@@ -16,7 +16,7 @@ const cardStep = (nextStep: string, ref: string, questionId: string) =>
   nextStep
     .split(`/factory answer ${questionId}`)
     .join(`/factory q${ref.slice(2)}:`)
-    .replace(' by a configured operator on the Ticket', ' on the Jira Card (any account allowed to comment)')
+    .replace(' by a developer of the repository on the Ticket', ' on the Jira Card (any account allowed to comment)')
     .replace(' on the Ticket,', ' on the Jira Card,');
 
 /**

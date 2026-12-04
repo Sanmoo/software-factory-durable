@@ -105,14 +105,11 @@ export type ConfiguredRepository = GitHubScope & {
   mcpProfiles?: readonly string[] | undefined;
 };
 /** `repositories` are executable Ticket origins; `dependencyRepositories` are readable only for native blocked_by and never executable. */
-/** `operators`: configured GitHub operator logins whose strict `/factory` comments on a Work's own Ticket may answer its Questions. */
 export type AccessDependencies = {
   tracker: IssueTracker;
   repository: CodeRepository;
   repositories: ConfiguredRepository[];
   dependencyRepositories?: GitHubScope[];
-  /** Login, or `{login, id}` with the pinned GitHub user id (then matched by id only). */
-  operators?: (string | { login: string; id?: number })[];
   /** Ticket 14: resolves the Factory App's bot identity (lazy, safe read); null/absent = unknown, and then nothing is publishable. */
   factoryApp?: () => Promise<FactoryAppIdentity | null>;
   /** The configured Ticket sources. */

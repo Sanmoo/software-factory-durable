@@ -8,8 +8,7 @@ import { readConfiguration } from '../../src/entrypoints/configuration.js';
 import { setup } from '../../src/entrypoints/setup.js';
 
 // The schema variations are unit tests (configuration-schema.test.ts); here the file is read, the Sandbox block composed and the exit code set.
-const configuration = `schemaVersion: 3
-operators: [operator-one]
+const configuration = `schemaVersion: 4
 models:
   builder: {provider: example, model: builder-model}
   standards: {provider: example, model: standards-model}
@@ -104,7 +103,7 @@ test('the schema errors and the Sandbox errors are reported together, with no ef
   );
 });
 
-test('the config.yaml written by `factory setup` is a valid schema 3 once its blanks are filled, with no Ticket source', async () => {
+test('the config.yaml written by `factory setup` is a valid schema 4 once its blanks are filled, with no Ticket source', async () => {
   const root = await mkdtemp(join(tmpdir(), 'factory-config-setup-'));
   try {
     await setup(root);
@@ -112,14 +111,13 @@ test('the config.yaml written by `factory setup` is a valid schema 3 once its bl
     await writeFile(
       join(root, 'config.yaml'),
       template
-        .replace('operators: []', 'operators: [operator-one]')
         .replaceAll('{ provider: null, model: null }', '{ provider: example, model: some-model }')
         .replace('appId: null', 'appId: 123'),
     );
     const { configuration } = await readConfiguration(root);
     assert.equal(configuration.valid, true, JSON.stringify(configuration));
     if (!configuration.valid) return;
-    assert.equal(configuration.effective.schemaVersion, 3);
+    assert.equal(configuration.effective.schemaVersion, 4);
     assert.deepEqual(configuration.effective.ticketSources, []);
     assert.equal(configuration.effective.models.triager.model, 'some-model');
   } finally {

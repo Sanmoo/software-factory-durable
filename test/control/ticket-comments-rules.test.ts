@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   boundTicketComments,
   githubTicketComments,
+  isDeveloperAssociation,
   jiraTicketComments,
   ticketCommentsBound,
   ticketCommentsLines,
@@ -46,6 +47,14 @@ test('rule: of a GitHub issue only the comments of the Factory and of OWNER, MEM
   assert.deepEqual(
     selected.map(item => item.body),
     ['from the owner', 'from a member', 'from a collaborator', 'Verdict of the Factory'],
+  );
+});
+
+test('rule: OWNER, MEMBER and COLLABORATOR are developer associations; every other association GitHub sends, or a lower-case one, is not', () => {
+  const associations = ['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR', 'FIRST_TIME_CONTRIBUTOR', 'FIRST_TIMER', 'MANNEQUIN', 'NONE', 'owner', ''];
+  assert.deepEqual(
+    associations.filter(isDeveloperAssociation),
+    ['OWNER', 'MEMBER', 'COLLABORATOR'],
   );
 });
 

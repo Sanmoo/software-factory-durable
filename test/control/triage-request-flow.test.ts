@@ -35,7 +35,7 @@ const triageCard = (issueId: string, key: string, overrides: Parameters<typeof c
 
 async function harness(
   t: { after(fn: () => Promise<void>): void },
-  options: { github?: Remote; jira?: JiraRemote; sources: TicketSource[]; operators?: string[] },
+  options: { github?: Remote; jira?: JiraRemote; sources: TicketSource[] },
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-triage-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -56,7 +56,6 @@ async function harness(
         repositories: [scope, other],
         sources,
         trackers: { jira: jira.tracker },
-        ...(options.operators ? { operators: options.operators } : {}),
       },
       polling: { intervalSeconds: 60, clock: time.clock },
     });
@@ -132,10 +131,10 @@ test('Jira: a source without the triage block creates no request for needs-triag
   assert.ok(!h.jira.methods().includes('readLabelHistory'));
 });
 
-test('only an open Ticket without Work gets a request, queued in arrival order; the label author is not checked against operators', async t => {
+test('only an open Ticket without Work gets a request, queued in arrival order; the label author is not checked', async t => {
   const admitted = remoteIssue(3);
   const remote: Remote = { issues: [triageIssue(1), triageIssue(2, { state: 'closed' }), admitted, triageIssue(4)], pulls: {} };
-  const h = await harness(t, { github: remote, sources: [githubSource()], operators: ['operator'] });
+  const h = await harness(t, { github: remote, sources: [githubSource()] });
   await h.start();
   const first = await h.requests();
   assert.deepEqual(
@@ -156,7 +155,7 @@ test('only an open Ticket without Work gets a request, queued in arrival order; 
     first[0]!.timeline.map(entry => entry.event),
     ['requested'],
   );
-  assert.equal(remote.issues[0]!.labelEvents![0]!.actor!.login, 'stranger', 'the person who labelled is no operator');
+  assert.equal(remote.issues[0]!.labelEvents![0]!.actor!.login, 'stranger', 'the person who labelled is no developer');
 
   // Issue 3 has a Work (admitted by its admission label). A person swaps its label to needs-triage: a Ticket with a Work is never triaged,
   // active or cancelled.

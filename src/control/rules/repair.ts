@@ -271,8 +271,8 @@ const describe: Record<RepairReason['code'], string> = {
   MERGE_CONFLICT: 'GitHub confirms a merge conflict between your branch and the current base',
   REQUIRED_CHECK_FAILED: 'a check GitHub REQUIRES for merging failed on your current head',
   STRICT_UPDATE_REQUIRED: 'a strict required-checks rule requires your branch to be up to date with the current base',
-  HUMAN_CHANGES_REQUESTED: 'a configured operator submitted a review requesting changes (detailed below)',
-  EXPLICIT_REPAIR: 'a configured operator explicitly requested this repair (detailed below)',
+  HUMAN_CHANGES_REQUESTED: 'a developer submitted a review requesting changes (detailed below)',
+  EXPLICIT_REPAIR: 'a person explicitly requested this repair (detailed below)',
 };
 /**
  * The repair section of the Builder's first prompt (continue or replacement): the effective reasons with their evidence (fenced data,

@@ -289,7 +289,7 @@ export function needsStop(execution: ExecutionView): boolean {
   return !(execution.state === 'ended' && execution.end?.cessation === 'confirmed');
 }
 
-async function runControl(phase: 'ask' | 'continue' | 'scope', save: (name: string, data: unknown) => Promise<void>, pinned: { login: string; id: number }[]) {
+async function runControl(phase: 'ask' | 'continue' | 'scope', save: (name: string, data: unknown) => Promise<void>, _pinned: { login: string; id: number }[]) {
   const events: unknown[] = [];
   const log = (entry: Record<string, unknown>) => {
     events.push({ at: new Date().toISOString(), ...entry });
@@ -394,7 +394,6 @@ async function runControl(phase: 'ask' | 'continue' | 'scope', save: (name: stri
       repositories: [repository],
       sources: [{ tracker: 'github', repository: repository.repository, discover: true }],
       dependencyRepositories: [],
-      operators: pinned,
     },
     polling: { intervalSeconds: 30 },
     execution,

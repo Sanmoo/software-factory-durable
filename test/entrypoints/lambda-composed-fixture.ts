@@ -36,7 +36,6 @@ export const effective = {
   models: { builder: model, standards: model, spec: model },
   repositories: [repository],
   dependencyRepositories: [],
-  operators: ['operator-one'],
   concurrency: 1,
   ticketSources: [{ tracker: 'github' as const, repository: repository.repository, discover: true }],
   triage: { status: 'off' as const },
@@ -107,8 +106,6 @@ export async function runComposedControl(
     describe: (value: WorkView | undefined) => unknown;
     /** The installation's Ticket sources, and the Jira sites' transport when one of them is Jira; the GitHub source by default. */
     sources?: { ticketSources: TicketSourceConfiguration[]; jira?: (site: JiraSiteAccess) => JiraTransport };
-    /** The configured operators, `operator-one` by login by default. */
-    operators?: (typeof effective)['operators'] | { login: string; id: number }[];
     /** The directory of the Control storage of a stopped run, which this run reopens (a restart); a new one by default. */
     storage?: string;
     /** The installation's Slots; the fixture's configuration otherwise. */
@@ -126,7 +123,6 @@ export async function runComposedControl(
     ...effective,
     concurrency: input.concurrency ?? effective.concurrency,
     ticketSources: input.sources?.ticketSources ?? effective.ticketSources,
-    ...(input.operators ? { operators: input.operators } : {}),
     triage: input.triage ? ({ status: 'on' } as const) : effective.triage,
     models: { ...effective.models, builder: input.builder ?? effective.models.builder },
   };

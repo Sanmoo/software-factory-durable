@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import { configurationDocument, parseConfiguration } from '../../src/entrypoints/configuration-schema.js';
 
 // The config.yaml schema decided on the text alone: reading the file, the Sandbox block and the exit code are in configuration.test.ts.
-const configuration = `schemaVersion: 3
-operators: [operator-one]
+const configuration = `schemaVersion: 4
 models:
   builder: {provider: example, model: builder-model}
   standards: {provider: example, model: standards-model}
@@ -65,7 +64,6 @@ test('a complete document takes only the approved defaults and the explicit role
 
 test('an invalid document is refused as a whole, with no secret in what is reported', () => {
   const invalid = [
-    ['operator omitted', configuration.replace('operators: [operator-one]\n', '')],
     ['model omitted', configuration.replace('  spec: {provider: example, model: spec-model}\n', '')],
     ['workflow choice omitted', configuration.replace('    workflows: false\n', '')],
     ['base omitted', configuration.replace('    base: main\n', '')],
@@ -90,16 +88,28 @@ test('an invalid document is refused as a whole, with no secret in what is repor
   }
 });
 
-test('any schema version but 3 is refused as such, in place of the other issues', () => {
-  assert.deepEqual(errorsOf(configuration.replace('schemaVersion: 3', 'schemaVersion: 4') + 'concurrency: 0\n'), [
-    { code: 'CONFIGURATION_SCHEMA_VERSION_NOT_3', path: 'schemaVersion' },
+test('any schema version but 4 is refused as such, in place of the other issues', () => {
+  assert.deepEqual(errorsOf(configuration.replace('schemaVersion: 4', 'schemaVersion: 5') + 'concurrency: 0\n'), [
+    { code: 'CONFIGURATION_SCHEMA_VERSION_NOT_4', path: 'schemaVersion' },
   ]);
+});
+
+test('a version 3 document is refused with the instruction to remove operators and declare version 4; version 4 has no operators', () => {
+  assert.deepEqual(errorsOf(configuration.replace('schemaVersion: 4', 'schemaVersion: 3\noperators: [operator-one]')), [
+    {
+      code: 'CONFIGURATION_SCHEMA_VERSION_NOT_4',
+      path: 'schemaVersion',
+      message:
+        'Remove operators and declare schemaVersion: 4. On GitHub, developers are recognized by their association with the repository (OWNER, MEMBER or COLLABORATOR).',
+    },
+  ]);
+  assert.deepEqual(errorsOf(configuration + 'operators: [operator-one]\n'), [{ code: 'CONFIGURATION_INVALID', path: '' }]);
 });
 
 test('a document that is not plain YAML is unreadable, and the refusal never carries the offending text', () => {
   for (const [name, yaml] of [
     ['invalid YAML containing secret', configuration + 'bad: [ghp_SYNTHETIC_SECRET\n'],
-    ['duplicate YAML key', configuration + 'operators: [other]\n'],
+    ['duplicate YAML key', configuration + 'githubApp: {appId: 1, privateKeyFile: credentials/other.pem}\n'],
     ['alias', configuration + 'anchor: &a [ghp_SYNTHETIC_SECRET]\nalias: *a\n'],
   ]) {
     assert.throws(
@@ -149,10 +159,6 @@ test('model credentials are installation file references, never inline values or
   }
 });
 
-test('explicitly empty operators authorizes no remote operator rather than inheriting an identity', () => {
-  assert.deepEqual(effectiveOf(configuration.replace('operators: [operator-one]', 'operators: []')).operators, []);
-});
-
 test('dependency-only repositories are explicit, read-only and distinct from executable repositories', () => {
   const withDependencies =
     configuration +
@@ -171,20 +177,6 @@ test('dependency-only repositories are explicit, read-only and distinct from exe
     ['installation omitted', configuration + 'dependencyRepositories: [{repository: a/b}]\n'],
   ])
     assert.equal(parse(yaml!).valid, false, name);
-});
-
-test('an operator can be pinned by immutable GitHub user id next to the login; duplicate ids/logins and invalid ids are refused', () => {
-  assert.deepEqual(effectiveOf(configuration.replace('operators: [operator-one]', 'operators: [operator-one, {login: Sanmoo, id: 4242}]')).operators, [
-    'operator-one',
-    { login: 'Sanmoo', id: 4242 },
-  ]);
-  for (const bad of [
-    'operators: [{login: Sanmoo, id: 0}]',
-    'operators: [{login: Sanmoo, id: 1}, {login: other, id: 1}]',
-    'operators: [sanmoo, {login: Sanmoo, id: 3}]',
-    'operators: [{login: Sanmoo, id: 3, extra: 1}]',
-  ])
-    assert.equal(parse(configuration.replace('operators: [operator-one]', bad)).valid, false, bad);
 });
 
 test('a repository adjusts the Builder budget up to 2x of 150 requests / 300 tool calls / 60 minutes; above it the configuration is refused', () => {
@@ -223,8 +215,7 @@ test('a role may configure its reasoning level; absent keeps the release default
 });
 
 // The Triage configuration: Ticket sources with their triage labels, the installation `triager` block, `models.triager` and MCP.
-const triageBase = `operators: [operator-one]
-githubApp: {appId: 123, privateKeyFile: credentials/app.pem}
+const triageBase = `githubApp: {appId: 123, privateKeyFile: credentials/app.pem}
 sandbox: {schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
 repositories:
   - {repository: equipe/checkout-web, base: main, installationId: 456, workflows: false}
@@ -245,12 +236,12 @@ const jiraSource = (extra = '') => `  - tracker: jira
     routes:
       - {componentId: '10021', repository: equipe/checkout-web}
 ${extra}`;
-/** A schema 3 document: `triager` is the `models.triager` line, `sources` the `ticketSources` items, `rest` further top-level blocks. */
-const v3 = ({
+/** A schema 4 document: `triager` is the `models.triager` line, `sources` the `ticketSources` items, `rest` further top-level blocks. */
+const v4 = ({
   triager = '  triager: {provider: example, model: triager-model}\n',
   sources = '  - {tracker: github, repository: equipe/payments-api, discover: true}\n',
   rest = '',
-} = {}) => `schemaVersion: 3\n${triageBase}models:\n${roles}${triager}ticketSources:\n${sources}${rest}`;
+} = {}) => `schemaVersion: 4\n${triageBase}models:\n${roles}${triager}ticketSources:\n${sources}${rest}`;
 const refusedPaths = (yaml: string) => errorsOf(yaml).map(error => `${error.code}:${error.path}`);
 const mcp = `mcpServers:
   - {id: observabilidade, url: https://mcp.example.org/observabilidade, tokenFile: credentials/observabilidade-token}
@@ -262,7 +253,7 @@ mcpProfiles:
 
 test('`triage: {}` on a source takes the four default label names, and a source without it carries no triage block', () => {
   const effective = effectiveOf(
-    v3({
+    v4({
       sources: `  - {tracker: github, repository: equipe/payments-api, discover: true, triage: {}}
 ${jiraSource().replace("projectId: '10010'", "projectId: '10011'")}${jiraSource('    triage: {needsTriage: triar, wontfix: recusado}\n')}`,
     }),
@@ -275,16 +266,16 @@ ${jiraSource().replace("projectId: '10010'", "projectId: '10011'")}${jiraSource(
       { needsTriage: 'triar', needsInfo: 'needs-info', readyForHuman: 'ready-for-human', wontfix: 'recusado' },
     ],
   );
-  assert.deepEqual(effectiveOf(v3()).ticketSources, [{ tracker: 'github', repository: 'equipe/payments-api', discover: true }]);
+  assert.deepEqual(effectiveOf(v4()).ticketSources, [{ tracker: 'github', repository: 'equipe/payments-api', discover: true }]);
 });
 
 test('a repository takes Tickets from one tracker: a GitHub source that is also a Jira route destination is refused at both sources', () => {
   const github = (discover: boolean, repository = 'equipe/checkout-web') => `  - {tracker: github, repository: ${repository}, discover: ${discover}}\n`;
   const both = ['CONFIGURATION_INVALID:ticketSources.0.repository', 'CONFIGURATION_INVALID:ticketSources.1.routes.0.repository'];
-  assert.deepEqual(refusedPaths(v3({ sources: github(true) + jiraSource() })), both);
-  assert.deepEqual(refusedPaths(v3({ sources: github(false) + jiraSource() })), both);
-  assert.deepEqual(refusedPaths(v3({ sources: github(true) + jiraSource().replace('discover: true', 'discover: false') })), both);
-  assert.deepEqual(refusedPaths(v3({ sources: jiraSource() + github(true, 'Equipe/Checkout-Web') })), [
+  assert.deepEqual(refusedPaths(v4({ sources: github(true) + jiraSource() })), both);
+  assert.deepEqual(refusedPaths(v4({ sources: github(false) + jiraSource() })), both);
+  assert.deepEqual(refusedPaths(v4({ sources: github(true) + jiraSource().replace('discover: true', 'discover: false') })), both);
+  assert.deepEqual(refusedPaths(v4({ sources: jiraSource() + github(true, 'Equipe/Checkout-Web') })), [
     'CONFIGURATION_INVALID:ticketSources.1.repository',
     'CONFIGURATION_INVALID:ticketSources.0.routes.0.repository',
   ]);
@@ -293,24 +284,24 @@ test('a repository takes Tickets from one tracker: a GitHub source that is also 
 test('GitHub and Jira share an installation on different repositories, and Jira projects share and split destinations freely', () => {
   const several = jiraSource("      - {componentId: '10022', repository: equipe/payments-api}\n");
   const another = jiraSource().replace("projectId: '10010'", "projectId: '10011'");
-  assert.equal(effectiveOf(v3({ sources: several + another })).ticketSources.length, 2);
-  assert.equal(effectiveOf(v3({ sources: `  - {tracker: github, repository: equipe/payments-api, discover: true}\n${jiraSource()}` })).ticketSources.length, 2);
+  assert.equal(effectiveOf(v4({ sources: several + another })).ticketSources.length, 2);
+  assert.equal(effectiveOf(v4({ sources: `  - {tracker: github, repository: equipe/payments-api, discover: true}\n${jiraSource()}` })).ticketSources.length, 2);
 });
 
 test('the ready-for-agent role is never configured apart and no triage label repeats another role of the source', () => {
-  const source = (triage: string) => v3({ sources: `  - {tracker: github, repository: equipe/payments-api, discover: true, triage: ${triage}}\n` });
+  const source = (triage: string) => v4({ sources: `  - {tracker: github, repository: equipe/payments-api, discover: true, triage: ${triage}}\n` });
   assert.deepEqual(refusedPaths(source('{readyForAgent: ready-for-agent}')), ['CONFIGURATION_INVALID:ticketSources.0.triage']);
   assert.deepEqual(refusedPaths(source('{needsInfo: Needs-Triage}')), ['CONFIGURATION_INVALID:ticketSources.0.triage']);
   // The admission label of the destination (`repositories[].label`, here `implement-me`) is the ready-for-agent role of this source.
   assert.deepEqual(refusedPaths(source('{wontfix: implement-me}')), ['CONFIGURATION_INVALID:ticketSources.0.triage']);
-  assert.deepEqual(refusedPaths(v3({ sources: jiraSource('    triage: {readyForHuman: factory-ready}\n') })), ['CONFIGURATION_INVALID:ticketSources.0.triage']);
-  assert.deepEqual(refusedPaths(v3({ sources: jiraSource('    triage: {needsInfo: "two words"}\n') })), [
+  assert.deepEqual(refusedPaths(v4({ sources: jiraSource('    triage: {readyForHuman: factory-ready}\n') })), ['CONFIGURATION_INVALID:ticketSources.0.triage']);
+  assert.deepEqual(refusedPaths(v4({ sources: jiraSource('    triage: {needsInfo: "two words"}\n') })), [
     'CONFIGURATION_INVALID:ticketSources.0.triage.needsInfo',
   ]);
 });
 
 test('the installation `triager` block has the spec defaults and accepts each limit', () => {
-  assert.deepEqual(effectiveOf(v3()).triager, {
+  assert.deepEqual(effectiveOf(v4()).triager, {
     capacity: 1,
     investigationMinutes: 15,
     attempts: 2,
@@ -318,27 +309,27 @@ test('the installation `triager` block has the spec defaults and accepts each li
     mcpProfiles: [],
   });
   assert.deepEqual(
-    effectiveOf(v3({ rest: 'triager: {capacity: 3, investigationMinutes: 20, attempts: 1, environment: {memoryGiB: 4, commandSeconds: 60}}\n' })).triager,
+    effectiveOf(v4({ rest: 'triager: {capacity: 3, investigationMinutes: 20, attempts: 1, environment: {memoryGiB: 4, commandSeconds: 60}}\n' })).triager,
     { capacity: 3, investigationMinutes: 20, attempts: 1, environment: { memoryGiB: 4, processes: 512, commandSeconds: 60 }, mcpProfiles: [] },
   );
   for (const block of ['{capacity: 0}', '{attempts: 0}', '{investigationMinutes: 1.5}', '{environment: {processes: 0}}', '{slots: 2}'])
-    assert.equal(parse(v3({ rest: `triager: ${block}\n` })).valid, false, block);
+    assert.equal(parse(v4({ rest: `triager: ${block}\n` })).valid, false, block);
 });
 
 test('models.triager defaults thinkingLevel to max; `off` and an absent models.triager are refused', () => {
-  assert.deepEqual(effectiveOf(v3()).models.triager, { provider: 'example', model: 'triager-model', thinkingLevel: 'max' });
+  assert.deepEqual(effectiveOf(v4()).models.triager, { provider: 'example', model: 'triager-model', thinkingLevel: 'max' });
   assert.equal(
-    effectiveOf(v3({ triager: '  triager: {provider: example, model: triager-model, thinkingLevel: high}\n' })).models.triager?.thinkingLevel,
+    effectiveOf(v4({ triager: '  triager: {provider: example, model: triager-model, thinkingLevel: high}\n' })).models.triager?.thinkingLevel,
     'high',
   );
-  assert.deepEqual(refusedPaths(v3({ triager: '  triager: {provider: example, model: triager-model, thinkingLevel: off}\n' })), [
+  assert.deepEqual(refusedPaths(v4({ triager: '  triager: {provider: example, model: triager-model, thinkingLevel: off}\n' })), [
     'CONFIGURATION_INVALID:models.triager.thinkingLevel',
   ]);
-  assert.deepEqual(refusedPaths(v3({ triager: '' })), ['CONFIGURATION_INVALID:models.triager']);
+  assert.deepEqual(refusedPaths(v4({ triager: '' })), ['CONFIGURATION_INVALID:models.triager']);
 });
 
 test('MCP servers and MCP Profiles are registered by id; only the profiles `triager.mcpProfiles` names are active', () => {
-  const registered = effectiveOf(v3({ rest: mcp }));
+  const registered = effectiveOf(v4({ rest: mcp }));
   assert.deepEqual(registered.mcpServers, [
     { id: 'observabilidade', url: 'https://mcp.example.org/observabilidade', tokenFile: 'credentials/observabilidade-token' },
     { id: 'interno', url: 'http://mcp.internal:8080/mcp' },
@@ -348,12 +339,12 @@ test('MCP servers and MCP Profiles are registered by id; only the profiles `tria
     { id: 'tudo', server: 'interno', tools: 'all' },
   ]);
   assert.deepEqual(registered.triager.mcpProfiles, [], 'registering activates nothing');
-  assert.deepEqual(effectiveOf(v3({ rest: `${mcp}triager: {mcpProfiles: [investigar-erros]}\n` })).triager.mcpProfiles, ['investigar-erros']);
+  assert.deepEqual(effectiveOf(v4({ rest: `${mcp}triager: {mcpProfiles: [investigar-erros]}\n` })).triager.mcpProfiles, ['investigar-erros']);
 });
 
 const checkoutWeb = '{repository: equipe/checkout-web, base: main, installationId: 456, workflows: false}';
-/** A schema 3 document with MCP registered where `equipe/checkout-web` carries `fields` (`, mcpProfiles: [...]`). */
-const withRepository = (fields: string, rest = '') => v3({ rest: `${mcp}${rest}` }).replace(checkoutWeb, `${checkoutWeb.slice(0, -1)}${fields}}`);
+/** A schema 4 document with MCP registered where `equipe/checkout-web` carries `fields` (`, mcpProfiles: [...]`). */
+const withRepository = (fields: string, rest = '') => v4({ rest: `${mcp}${rest}` }).replace(checkoutWeb, `${checkoutWeb.slice(0, -1)}${fields}}`);
 
 test('a repository activates registered MCP Profiles for its Builder, none by default, independently of the Triager', () => {
   const [checkout, payments] = effectiveOf(withRepository(', mcpProfiles: [investigar-erros, tudo]')).repositories;
@@ -373,9 +364,9 @@ test('a repository that activates an unknown or a repeated MCP Profile is a conf
 });
 
 test('a profile of an unknown server, an unknown active profile, stdio and legacy SSE are configuration errors', () => {
-  const valid = (rest: string) => parse(v3({ rest })).valid;
-  assert.deepEqual(refusedPaths(v3({ rest: 'mcpProfiles:\n  - {id: p, server: ausente, tools: all}\n' })), ['CONFIGURATION_INVALID:mcpProfiles.0.server']);
-  assert.deepEqual(refusedPaths(v3({ rest: `${mcp}triager: {mcpProfiles: [ausente]}\n` })), ['CONFIGURATION_INVALID:triager.mcpProfiles.0']);
+  const valid = (rest: string) => parse(v4({ rest })).valid;
+  assert.deepEqual(refusedPaths(v4({ rest: 'mcpProfiles:\n  - {id: p, server: ausente, tools: all}\n' })), ['CONFIGURATION_INVALID:mcpProfiles.0.server']);
+  assert.deepEqual(refusedPaths(v4({ rest: `${mcp}triager: {mcpProfiles: [ausente]}\n` })), ['CONFIGURATION_INVALID:triager.mcpProfiles.0']);
   for (const server of [
     '{id: s, command: npx, args: [server]}',
     '{id: s, url: https://mcp.example.org/x, command: npx}',
@@ -390,14 +381,14 @@ test('a profile of an unknown server, an unknown active profile, stdio and legac
   assert.equal(valid('mcpServers:\n  - {id: s, url: https://a.example/x}\nmcpProfiles:\n  - {id: p, server: s, tools: []}\n'), false, 'no empty selection');
 });
 
-test('schema 1, schema 2 and an unknown or absent schemaVersion are refused as such: this release reads only schema 3', () => {
+test('schema 1, schema 2 and an unknown or absent schemaVersion are refused as such: this release reads only schema 4', () => {
   const older = {
     1: `schemaVersion: 1\n${triageBase}models:\n${roles}`,
     2: `schemaVersion: 2\n${triageBase}models:\n${roles}ticketSources:\n  - {tracker: github, repository: equipe/payments-api, discover: true}\n`,
   };
-  const unknown = v3().replace('schemaVersion: 3', 'schemaVersion: 4');
-  for (const yaml of [older[1], older[2], unknown, v3().replace('schemaVersion: 3\n', ''), `${older[1]}unknownSection: true\n`])
-    assert.deepEqual(refusedPaths(yaml), ['CONFIGURATION_SCHEMA_VERSION_NOT_3:schemaVersion'], yaml);
+  const unknown = v4().replace('schemaVersion: 4', 'schemaVersion: 5');
+  for (const yaml of [older[1], older[2], unknown, v4().replace('schemaVersion: 4\n', ''), `${older[1]}unknownSection: true\n`])
+    assert.deepEqual(refusedPaths(yaml), ['CONFIGURATION_SCHEMA_VERSION_NOT_4:schemaVersion'], yaml);
 });
 
 const claudeCodeBuilder = '{provider: anthropic, model: claude-any-id, harness: claude-code, credentialFile: credentials/claude-code.json}';

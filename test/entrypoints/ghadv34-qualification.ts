@@ -1262,7 +1262,7 @@ export function progressFingerprint(work: WorkView | undefined, questions: reado
 }
 const lineNumbers = () => Object.values(tickets).map(item => item.number);
 
-async function runControl(phase: ControlPhase, save: Save, load: Load, operator: { login: string; id: number }) {
+async function runControl(phase: ControlPhase, save: Save, load: Load, _operator: { login: string; id: number }) {
   const spec = phaseSpec[phase];
   const number = tickets[spec.line].number;
   const { github, tracker: rawTracker, codeRepository, createBuilderCredentials, createRepositoryFetchCredentials } = await compose();
@@ -1310,7 +1310,6 @@ async function runControl(phase: ControlPhase, save: Save, load: Load, operator:
   const boots: { environment: string; boot: string | null; start: 'confirmed' | 'uncertain' }[] = [];
   let prepares = 0,
     activations = 0;
-  const operators = spec.operators === 'sentinel' ? [{ login: sentinelOperator }] : [operator];
   const repositoryPort = {
     ...codeRepository,
     async readPullRequest(query: Parameters<typeof codeRepository.readPullRequest>[0]) {
@@ -1345,7 +1344,6 @@ async function runControl(phase: ControlPhase, save: Save, load: Load, operator:
       repositories: [repository],
       sources: [{ tracker: 'github', repository: repository.repository, discover: true }],
       dependencyRepositories: [],
-      operators,
       factoryApp: () => github.appIdentity(repository),
       repository: repositoryPort as never,
     },

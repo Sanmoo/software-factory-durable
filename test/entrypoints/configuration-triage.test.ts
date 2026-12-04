@@ -10,8 +10,7 @@ import { productionModelChecks, productionProfile } from '../../src/entrypoints/
 
 // Reading the Triage configuration with the Host probe: the schema refinements are in configuration-schema.test.ts and what the
 // Host lacks, from the outcomes of its probes, in test/sandbox/investigation-prerequisite-rules.test.ts.
-const base = `operators: [operator-one]
-githubApp: {appId: 123, privateKeyFile: credentials/app.pem}
+const base = `githubApp: {appId: 123, privateKeyFile: credentials/app.pem}
 sandbox: {schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
 repositories:
   - {repository: equipe/checkout-web, base: main, installationId: 456, workflows: false}
@@ -32,12 +31,12 @@ const jiraSource = (extra = '') => `  - tracker: jira
     routes:
       - {componentId: '10021', repository: equipe/checkout-web}
 ${extra}`;
-/** A schema 3 document: `triager` is the `models.triager` line, `sources` the `ticketSources` items, `rest` further top-level blocks. */
+/** A schema 4 document: `triager` is the `models.triager` line, `sources` the `ticketSources` items, `rest` further top-level blocks. */
 const v3 = ({
   triager = '  triager: {provider: example, model: triager-model}\n',
   sources = '  - {tracker: github, repository: equipe/payments-api, discover: true}\n',
   rest = '',
-} = {}) => `schemaVersion: 3\n${base}models:\n${roles}${triager}ticketSources:\n${sources}${rest}`;
+} = {}) => `schemaVersion: 4\n${base}models:\n${roles}${triager}ticketSources:\n${sources}${rest}`;
 const capable: InvestigationHostProbe = async () => [];
 
 async function read(yaml: string, triageHost: InvestigationHostProbe = capable) {
@@ -49,7 +48,7 @@ async function read(yaml: string, triageHost: InvestigationHostProbe = capable) 
     await rm(root, { recursive: true, force: true });
   }
 }
-test('schema 3 without a triage block is valid and changes no source: Triage is off', async () => {
+test('schema 4 without a triage block is valid and changes no source: Triage is off', async () => {
   let probed = false;
   const result = await read(v3(), async () => {
     probed = true;
@@ -58,7 +57,7 @@ test('schema 3 without a triage block is valid and changes no source: Triage is 
   assert.equal(result.configuration.valid, true, JSON.stringify(result.configuration));
   if (!result.configuration.valid) return;
   const configuration = result.configuration.effective;
-  assert.equal(configuration.schemaVersion, 3);
+  assert.equal(configuration.schemaVersion, 4);
   assert.deepEqual(configuration.ticketSources, [{ tracker: 'github', repository: 'equipe/payments-api', discover: true }]);
   assert.deepEqual(configuration.triage, { status: 'off' });
   assert.deepEqual(triageSources(configuration), []);

@@ -87,7 +87,6 @@ async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Scr
         repositories: [scope],
         sources: [jiraSource()],
         trackers: { jira: doubles.tracker },
-        operators: ['operator-one'],
         factoryApp: async () => app,
       },
       polling: { intervalSeconds: 60, clock: time.clock },

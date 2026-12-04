@@ -9,10 +9,9 @@ import { spawn } from 'node:child_process';
 import { claudeCodeEnvironment, claudeCodeExecutable, firstFactoryOAuthLogin, saveClaudeCodeCredential, type ClaudeCodeCredential } from '../workers/index.js';
 
 const directories = ['releases', 'assets', 'credentials', 'data', 'environments', 'run'];
-const initialConfiguration = `# Complete explicit operators, models and GitHub App references before operation.
+const initialConfiguration = `# Complete explicit models and GitHub App references before operation.
 # No repositories or Ticket sources are authorized by setup. Never put secret values in this file.
-schemaVersion: 3
-operators: []
+schemaVersion: 4
 models:
   builder: { provider: null, model: null }
   standards: { provider: null, model: null }

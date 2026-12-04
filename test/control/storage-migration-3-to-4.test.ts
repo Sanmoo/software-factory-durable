@@ -156,7 +156,6 @@ test('after the migration the Control runs on the same Works and Question, publi
       repository: github.repository,
       repositories: [scope],
       sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
-      operators: ['operator-one'],
     },
   });
   const stop = new AbortController();

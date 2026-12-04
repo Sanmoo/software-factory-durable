@@ -158,7 +158,6 @@ test('a release verifies EVERY distributed byte and fails closed without a manif
   };
   const configuration = (text: string) =>
     text
-      .replace('operators: []', 'operators: [operador]')
       .replaceAll('{ provider: null, model: null }', '{ provider: openai, model: gpt-6-luna }')
       .replace('appId: null', 'appId: 123');
   // (1) A guest-asset file whose bytes change while the release manifest still claims the original hash: refused by release integrity.

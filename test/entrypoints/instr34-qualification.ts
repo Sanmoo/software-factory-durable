@@ -520,7 +520,7 @@ async function agentsAt(github: Awaited<ReturnType<typeof compose>>['github'], r
   return /404/.test(JSON.stringify(read)) ? { read: 'ok', sha: 'absent' } : { read: 'unreadable', sha: null };
 }
 
-async function runControl(phase: ControlPhase, save: Save, operator: { login: string; id: number }) {
+async function runControl(phase: ControlPhase, save: Save, _operator: { login: string; id: number }) {
   const spec = phaseSpec[phase];
   const number = ticket.number;
   const { github, tracker: rawTracker, codeRepository, createBuilderCredentials, createRepositoryFetchCredentials } = await compose();
@@ -584,7 +584,6 @@ async function runControl(phase: ControlPhase, save: Save, operator: { login: st
       repositories: [repository],
       sources: [{ tracker: 'github', repository: repository.repository, discover: true }],
       dependencyRepositories: [],
-      operators: [operator],
       factoryApp: () => github.appIdentity(repository),
       repository: repositoryPort as never,
     },
