@@ -136,11 +136,11 @@ export type SessionFormat = (typeof sessionFormats)[Harness];
  * A test keeps it equal to the installed package.
  */
 export const claudeCodeProfileId = 'claude-code-2.1.335';
-/** The installation's Claude Code credential file: the one `factory login --harness claude-code` writes and the Claude Code Builder reads. */
-export const claudeCodeCredentialFile = 'credentials/claude-code.json';
 /** The runtime profile a session of this profile runs on: the Pi's SDK profile, or the Claude Code binary of this release. */
 export const runtimeProfileOf = (profile: { harness?: Harness | undefined; id?: string | undefined }) =>
   harnessOf(profile.harness) === 'claude-code' ? claudeCodeProfileId : String(profile.id);
+/** What `show` says of the profile an Execution ran: its runtime (`runtimeProfileOf`), its model id and the kind of its credential (null: unknown). */
+export type StartProfile = { runtime: string; model: string; credential: string | null };
 /** The model requests of a session launched without a Host budget policy (the bounded OAuth qualification). */
 export const qualificationRequestsV1 = 2;
 /** Ticket 48: per-repository Builder budget adjustment as configured (each field optional; absent = the release value). */
@@ -426,5 +426,6 @@ export {
 export { declaresCapability, sandboxCapabilityNames, type SandboxCapabilities, type SandboxCapabilityName } from './sandbox-capabilities.js';
 export { effectDescriptionLimit, effectTextWithheld, type ChannelDropOutcome, type ChannelReport, type IndeterminateEffect } from './channel-report.js';
 export { lostMarkerPattern, lostMarkerPrefix, lostMarkerRef } from './loss-marker.js';
+export { claudeCodeCredentialFile, claudeCodeCredentialFormats, claudeCodeCredentialOf, type ClaudeCodeCredentialType } from './claude-code-credential.js';
 export { githubScratchPattern, githubScratchPrefix } from './github-scratch.js';
 export type { BootUsage, BootUsageReport, EnvironmentBuildReport, EnvironmentBuilds } from './boot-usage.js';

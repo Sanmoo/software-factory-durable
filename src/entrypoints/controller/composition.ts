@@ -71,7 +71,7 @@ import {
   type SkillPackId,
 } from '../../workers/index.js';
 import { createBuilderCredentials, createRepositoryFetchCredentials, type GitHubAccess } from '../../platform/github/index.js';
-import { factorySkillPackIds, type GitHubScope, type WorkerThinkingLevel } from '../../contracts/index.js';
+import { factorySkillPackIds, runtimeProfileOf, type GitHubScope, type Harness, type WorkerThinkingLevel } from '../../contracts/index.js';
 import { latestContinuationPack, productionBuilderPrompt, productionProfile } from '../release.js';
 
 export { latestContinuationPack };
@@ -103,7 +103,16 @@ export type ProductionInput = {
   root: string;
   /** Validated effective configuration (subset used here); sandbox stays opaque, interpreted by the Sandbox only. */
   effective: {
-    models: Record<Role, { provider: string; model: string; thinkingLevel?: WorkerThinkingLevel | undefined }>;
+    models: Record<
+      Role,
+      {
+        provider: string;
+        model: string;
+        thinkingLevel?: WorkerThinkingLevel | undefined;
+        harness?: Harness | undefined;
+        credentialFile?: string | undefined;
+      }
+    >;
     repositories: readonly GitHubScope[];
     concurrency: number;
     sandbox: unknown;
@@ -339,6 +348,45 @@ export function productionSkillPack(): Promise<SkillPackId> {
   return latestContinuationPack(factorySkillPackIds, skillPackContinues);
 }
 
+/** #290: the Builder on the Claude Code Harness, with the Factory's prompt, its configured model and the installation credential; else `pi`. */
+function builderProfile<Pi>(input: ProductionInput, pi: Pi) {
+  const model = input.effective.models.builder;
+  if (model.harness !== 'claude-code' || !model.credentialFile) return pi;
+  return {
+    harness: 'claude-code' as const,
+    systemPrompt: productionProfile.prompts.builder,
+    providerId: 'anthropic' as const,
+    modelId: model.model,
+    thinkingLevel: model.thinkingLevel ?? productionProfile.model.thinkingLevel.default,
+    credentialFile: join(input.root, model.credentialFile),
+  };
+}
+/** A quota wait of the Claude Code Harness holds every Builder of this credential (its `credentialFile`); the Pi names none. */
+const builderCredentialOf = (builder: { harness: Harness }, model: { credentialFile?: string | undefined }) =>
+  builder.harness === 'claude-code' && model.credentialFile ? { builderCredential: model.credentialFile } : {};
+
+/** What the composition says of a role's profile: the Pi's SDK profile, or the Claude Code binary with the installation credential file. */
+type ProfileSummary =
+  | {
+      harness: 'pi';
+      id: string;
+      auth: string;
+      providerId: string;
+      modelId: string;
+      api: string;
+      thinkingLevel: WorkerThinkingLevel;
+      systemPromptSha256: string;
+    }
+  | {
+      harness: 'claude-code';
+      id: string;
+      providerId: 'anthropic';
+      modelId: string;
+      thinkingLevel: WorkerThinkingLevel;
+      credentialFile: string;
+      systemPromptSha256: string;
+    };
+
 type CompositionRefusal =
   | { status: 'refused'; code: 'WORKER_PROFILE_UNSUPPORTED'; roles: Role[] }
   /** v2 ticket 01 (V2-01/V2-04): the sandbox section selects no adapter this release can compose (never replaced by another one). */
@@ -350,9 +398,11 @@ type CompositionRefusal =
 function compositionRefusal(
   input: ProductionInput,
 ): CompositionRefusal | { status: 'selected'; adapter: Extract<ReturnType<typeof selectSandboxAdapter>, { status: 'selected' }> } {
+  // The configuration admits the Claude Code Harness on the Builder only, with any Anthropic model id.
   const unsupported = (['builder', 'standards', 'spec'] as const).filter(
     role =>
-      input.effective.models[role].provider !== productionProfile.model.providerId || input.effective.models[role].model !== productionProfile.model.modelId,
+      input.effective.models[role].harness !== 'claude-code' &&
+      (input.effective.models[role].provider !== productionProfile.model.providerId || input.effective.models[role].model !== productionProfile.model.modelId),
   );
   if (unsupported.length > 0) return { status: 'refused', code: 'WORKER_PROFILE_UNSUPPORTED', roles: unsupported };
   // v2 ticket 01 (V2-01/V2-03): the installation's ONE adapter, selected statically from the configuration, and the capabilities it declares.
@@ -377,19 +427,7 @@ export async function composeProductionExecution(input: ProductionInput): Promis
       summary: {
         guestAssets: GuestAssetPin | null;
         artifactSeeds: string[];
-        profiles: Record<
-          Role,
-          {
-            harness: 'pi';
-            id: string;
-            auth: string;
-            providerId: string;
-            modelId: string;
-            api: string;
-            thinkingLevel: WorkerThinkingLevel;
-            systemPromptSha256: string;
-          }
-        >;
+        profiles: Record<Role, ProfileSummary>;
       };
     }
   | CompositionRefusal
@@ -402,7 +440,6 @@ export async function composeProductionExecution(input: ProductionInput): Promis
   // declared capabilities and an opaque `configuration` that is null for it (the profile is given to the Sandbox here, never through Control).
   const lambda = adapter.adapter === 'lambda';
   const profile = (role: Role) => ({
-    // The configuration refuses every Harness but the Pi, the only one this release composes.
     harness: 'pi' as const,
     id: productionProfile.sdkProfileId,
     systemPrompt: productionProfile.prompts[role],
@@ -413,7 +450,7 @@ export async function composeProductionExecution(input: ProductionInput): Promis
     // #48: the role's configured reasoning level; absent, the release default (the maximum).
     thinkingLevel: input.effective.models[role].thinkingLevel ?? productionProfile.model.thinkingLevel.default,
   });
-  const profiles = { builder: profile('builder'), standards: profile('standards'), spec: profile('spec') };
+  const profiles = { builder: builderProfile(input, profile('builder')), standards: profile('standards'), spec: profile('spec') };
   const skillPack = await productionSkillPack();
   const pack = skillPacks[skillPack];
   const sandbox = createSandbox({
@@ -490,6 +527,7 @@ export async function composeProductionExecution(input: ProductionInput): Promis
     credentials: createBuilderCredentials({ github: input.github, repositories: input.effective.repositories }),
     configuration: lambda ? null : input.effective.sandbox,
     capacity: input.effective.concurrency,
+    ...builderCredentialOf(profiles.builder, input.effective.models.builder),
     // No `deadlineMs` policy: the worker gets no clock from production (spec §4.4). `modelBudget` bounds requests/tools/bytes only.
     // Per-repository correction/recovery limits and the optional `timeoutSeconds` (ticket 19) reach Control with the configured repositories.
     builder: { ...productionProfile.builder, skillPack },
@@ -528,21 +566,10 @@ export async function composeProductionExecution(input: ProductionInput): Promis
       profiles: Object.fromEntries(
         roles.map(role => {
           const { systemPrompt, ...rest } = profiles[role];
-          return [role, { ...rest, systemPromptSha256: sha(systemPrompt) }];
+          // The runtime a session of this role runs on: the Pi's SDK profile, or the release's Claude Code binary.
+          return [role, { ...rest, id: runtimeProfileOf(rest), systemPromptSha256: sha(systemPrompt) }];
         }),
-      ) as Record<
-        Role,
-        {
-          harness: 'pi';
-          id: string;
-          auth: string;
-          providerId: string;
-          modelId: string;
-          api: string;
-          thinkingLevel: WorkerThinkingLevel;
-          systemPromptSha256: string;
-        }
-      >,
+      ) as Record<Role, ProfileSummary>,
     },
   };
 }

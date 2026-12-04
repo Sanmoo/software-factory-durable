@@ -84,3 +84,18 @@ test('a push policy names the Work branch of a GitHub issue or of a Jira Card, a
   ])
     assert.equal(push(branch), false, branch);
 });
+
+test('#290: a launch takes a Claude Code profile for the Builder only, with an absolute credential file and no credential value', () => {
+  const claudeCode = {
+    harness: 'claude-code',
+    systemPrompt: 'Build.',
+    providerId: 'anthropic',
+    modelId: 'claude-any-id',
+    credentialFile: '/installation/credentials/claude-code.json',
+  };
+  const builder = { context: { ...context, role: 'builder', phaseId: 'implementation' } };
+  assert.equal(launch(claudeCode, builder), true);
+  assert.equal(launch(claudeCode), false, 'a Reviewer stays on the Pi');
+  for (const override of [{ credentialFile: 'credentials/claude-code.json' }, { providerId: 'openai' }, { apiKey: 'forbidden' }])
+    assert.equal(launch({ ...claudeCode, ...override }, builder), false, JSON.stringify(override));
+});

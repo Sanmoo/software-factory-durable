@@ -1,9 +1,8 @@
-import { constants, lstat, realpath, access } from 'node:fs/promises';
+import { constants, lstat, readFile, realpath, access } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import type { Diagnostic } from '../contracts/index.js';
+import { claudeCodeCredentialOf, type Diagnostic } from '../contracts/index.js';
 import { readConfiguration } from './configuration.js';
 import { dashboardDiagnostics } from './dashboard-configuration.js';
-import { claudeCodeCredentialDiagnostic } from '../workers/index.js';
 import { applicationRoot, guestAssetsRequirement, inspectRelease, productionModelChecks, productionProfile } from './release.js';
 import {
   capacityDiagnostic,
@@ -14,6 +13,42 @@ import {
   type InvestigationHostProbe,
   type LambdaServiceFactory,
 } from '../sandbox/index.js';
+
+// A subscription token from `claude setup-token` lasts one year; the doctor warns a month before.
+const subscriptionWarningDays = 335;
+const login = 'Operator runs `factory login --harness claude-code --root <root>` on this host; doctor never calls the network.';
+
+/**
+ * What `doctor` says of the Claude Code credential file, offline: readable and in the format of its type, and for a subscription token,
+ * whether it nears one year from the date the file records. Whether it is a private file of this user is the `credential-file` check's.
+ * The value never leaves this function.
+ */
+export async function claudeCodeCredentialDiagnostic(path: string, now = Date.now()): Promise<Diagnostic> {
+  const text = await readFile(path, 'utf8').catch(() => '');
+  let credential: ReturnType<typeof claudeCodeCredentialOf> = null;
+  try {
+    credential = text.length <= 16384 ? claudeCodeCredentialOf(JSON.parse(text)) : null;
+  } catch {
+    /* Not JSON: refused below like any other content. */
+  }
+  if (!credential)
+    return {
+      id: 'claude-code-credential',
+      status: 'blocked',
+      message: 'The Claude Code credential file is missing, unreadable or not in the format of its type.',
+      nextStep: login,
+    };
+  const days = Math.floor((now - Date.parse(credential.createdAt)) / 86_400_000);
+  const aging = credential.type === 'subscription-token' && days >= subscriptionWarningDays;
+  return {
+    id: 'claude-code-credential',
+    status: aging ? 'unverified' : 'ok',
+    message: aging
+      ? `The subscription token was saved ${days} days ago and lasts one year: renew it before the Executions fail.`
+      : `A ${credential.type} saved ${days} days ago; its acceptance by the Harness is not tested offline.`,
+    nextStep: aging ? login : 'None.',
+  };
+}
 
 /** What a valid configuration itself asks of the installation: the production model roles of a release and the Painel block. */
 async function effectiveDiagnostics(root: string, released: boolean, configuration: Awaited<ReturnType<typeof readConfiguration>>['configuration']) {
