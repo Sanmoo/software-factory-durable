@@ -185,6 +185,7 @@ export async function runSandboxAdapter(root: string, environment: EnvironmentRe
     const ticks = processStartTicks(await readFile(`/proc/${pid}/stat`, 'utf8'));
     if ((await readFile(`/proc/${pid}/cgroup`, 'utf8')).trim() !== `0::${cgroup}` || processStartTicks(await readFile(`/proc/${pid}/stat`, 'utf8')) !== ticks)
       throw new Error('VMM_SUPERVISION_MISMATCH');
+    // The reviewers' Bash switches to the guest's unprivileged user (`gondolinReviewerPrelude`).
     readTools = await serveOwnerRegistration(
       await realpath(root),
       { workId: owner.workId, environmentRef: environment, bootRef: boot },
@@ -199,7 +200,7 @@ export async function runSandboxAdapter(root: string, environment: EnvironmentRe
         ...namespaces,
         runtimeDirectory: runtime.directory,
       },
-      { profileOrigin, copyOutput: true },
+      { profileOrigin, copyOutput: true, reviewerBash: true },
     );
     await durableJson(join(path, 'operational.json'), { version: 1, boot, session: vm.id, vmmPid: pid, vmmStartTicks: ticks });
     operational = true;

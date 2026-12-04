@@ -30,6 +30,8 @@ export const gondolinCapabilities: SandboxCapabilities = Object.freeze({
   persistentDisk: true,
   bootDuration: null,
   egress: Object.freeze({ mediation: 'http', publicTcp: false, udp: false, ipv6: false, privateNetwork: false }),
+  // The reviewers' Bash runs as the guest's unprivileged user, switched by a fixed Host prelude (`sandbox/bash-tools.ts`).
+  reviewerBash: true,
 });
 
 export type SandboxAdapterSelection =

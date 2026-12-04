@@ -33,11 +33,12 @@ export async function serveOwnerRegistration(
   identity: { workId: string; environmentRef: string; bootRef: BootRef },
   vm: GuestOwner,
   host: WorkerBootHost,
-  capabilities?: Pick<ReadBinding, 'profileOrigin' | 'copyOutput'>,
+  capabilities?: Pick<ReadBinding, 'profileOrigin' | 'copyOutput' | 'reviewerBash'>,
 ) {
   const privateCapabilities = Object.freeze({
     ...(capabilities?.profileOrigin === undefined ? {} : { profileOrigin: capabilities.profileOrigin }),
     copyOutput: capabilities?.copyOutput === true,
+    ...(capabilities?.reviewerBash === true ? { reviewerBash: true } : {}),
   });
   const bindings = await serveReadToolBindings([], vm);
   return serveBootOwner(root, identity, {

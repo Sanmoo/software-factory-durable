@@ -159,8 +159,11 @@ export function createCheckouts(options: {
   const chains = new Map<number, Promise<unknown>>();
   const github = (repository: string) => `https://github.com/${repository}.git`;
 
-  /** `lock`: the repository's git lock, held by `flock` for the lifetime of THIS git process (it survives a controller crash with it). */
-  async function run(args: string[], cwd: string, home: string, token?: string, timeout = 600000, lock?: string) {
+  /**
+   * `lock`: the repository's git lock, held by `flock` for the lifetime of THIS git process (it survives a controller crash with it).
+   * `shared`: git creates with the umask `022` instead of the controller's `077`, so the guest's reviewer user reads what it writes.
+   */
+  async function run(args: string[], cwd: string, home: string, token?: string, timeout = 600000, lock?: string, shared = false) {
     // Fixed argv/env; output never recorded (it could echo remote text). Exit code is the observation.
     const env = gitEnvironment(home, token);
     const fixed = [
@@ -185,10 +188,11 @@ export function createCheckouts(options: {
       '-c',
       'init.templateDir=',
     ];
+    const git = shared ? ['/bin/sh', '-c', 'umask 022 && exec /usr/bin/git "$@"', 'git'] : ['/usr/bin/git'];
     return new Promise<string>((resolve, reject) => {
       execFile(
-        lock ? '/usr/bin/flock' : '/usr/bin/git',
-        [...(lock ? ['--exclusive', lock, '/usr/bin/git'] : []), ...fixed, ...args],
+        lock ? '/usr/bin/flock' : git[0]!,
+        [...(lock ? ['--exclusive', lock, ...git] : git.slice(1)), ...fixed, ...args],
         { cwd, env, timeout, maxBuffer: 1024 * 1024, shell: false, encoding: 'utf8' },
         (error, stdout) => (error ? reject(new CheckoutFailure('indeterminate', 'CHECKOUT_GIT_FAILED')) : resolve(stdout.trim())),
       );
@@ -291,10 +295,11 @@ export function createCheckouts(options: {
       undefined,
       600000,
       gitLock,
+      true,
     );
     const origin = github(request.repository);
-    await run(['-C', checkout, 'remote', 'set-url', 'origin', origin], home, home, undefined, 600000, gitLock);
-    await run(['-C', checkout, 'checkout', '--quiet', '--no-track', '-b', request.branch, baseCommit], home, home, undefined, 600000, gitLock);
+    await run(['-C', checkout, 'remote', 'set-url', 'origin', origin], home, home, undefined, 600000, gitLock, true);
+    await run(['-C', checkout, 'checkout', '--quiet', '--no-track', '-b', request.branch, baseCommit], home, home, undefined, 600000, gitLock, true);
     if (
       (await exists(join(checkout, '.git', 'objects', 'info', 'alternates'))) ||
       (await run(['-C', checkout, 'config', '--get', 'remote.origin.url'], home, home, undefined, 600000, gitLock)) !== origin ||

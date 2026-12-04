@@ -15,6 +15,7 @@ import {
 } from './environment-base.js';
 import type { EnvironmentBaseIdentity } from '../contracts/index.js';
 import { cleanupRequested } from './cleanup-records.js';
+import { createDirectory, shareDirectory } from './work-areas.js';
 
 export type EnvironmentRef = string & { readonly environmentRef: unique symbol };
 export type PrepareResult =
@@ -116,8 +117,9 @@ export async function prepareEnvironment(
       if (!disk.isFile() || disk.nlink !== 1 || disk.uid !== process.getuid?.() || (disk.mode & 0o077) !== 0) {
         return { status: 'indeterminate', code: 'ENVIRONMENT_DISK_UNSAFE' };
       }
-      await privateDirectory(join(directory, 'workspace'));
-      await privateDirectory(join(directory, 'artifacts'));
+      // The reviewer user of the guest traverses both; an environment prepared with owner-only modes is brought to the same modes.
+      await shareDirectory(join(directory, 'workspace'));
+      await shareDirectory(join(directory, 'artifacts'));
       const base = environmentBaseRecordSchema.optional().safeParse(previous.environmentBase);
       if (!base.success) return { status: 'failure', code: 'ENVIRONMENT_CONFIGURATION_MISMATCH', detail: 'environment base record unreadable' };
       return { status: 'success', environment, ...(base.data ? { base: identityOf(base.data, true) } : {}) };
@@ -173,8 +175,8 @@ export async function prepareEnvironment(
   await syncDirectory(directory);
   await syncDirectory(environments);
   try {
-    await mkdir(join(directory, 'workspace'), { mode: 0o700 });
-    await mkdir(join(directory, 'artifacts'), { mode: 0o700 });
+    await createDirectory(join(directory, 'workspace'));
+    await createDirectory(join(directory, 'artifacts'));
     // Only the successful new intermediate is disposable; failed preparations
     // retain their candidate and are never adopted/retried automatically.
     try {

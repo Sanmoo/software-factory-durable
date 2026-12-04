@@ -35,7 +35,7 @@ test('naming the Gondolin adapter explicitly yields the same effective configura
   assert.deepEqual(selectSandboxAdapter(selection.configuration), selection);
 });
 
-test('Gondolin declares Docker, a disk that survives the boot, no maximum boot duration and HTTP(S)-mediated egress', () => {
+test("Gondolin declares Docker, a disk that survives the boot, no maximum boot duration, HTTP(S)-mediated egress and the reviewers' Bash", () => {
   const selection = selectSandboxAdapter(existing);
   assert.equal(selection.status, 'selected');
   if (selection.status !== 'selected') return;
@@ -44,6 +44,7 @@ test('Gondolin declares Docker, a disk that survives the boot, no maximum boot d
     persistentDisk: true,
     bootDuration: null,
     egress: { mediation: 'http', publicTcp: false, udp: false, ipv6: false, privateNetwork: false },
+    reviewerBash: true,
   });
 });
 

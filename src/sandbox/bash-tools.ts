@@ -26,9 +26,9 @@ export type BashProgress = z.infer<typeof bashProgressSchema>;
 // Guest-only fixed prelude (never run on the host). The token arrives on stdin, never in argv or the exec wire environment, and is exported
 // only to this command's process tree as GH_TOKEN plus a gh credential helper for GitHub HTTPS (spec §8: no stored secret, no remote URL).
 export const credentialPrelude =
-  'mkdir -p "$HOME"; IFS= read -r GH_TOKEN || exit 97; export GH_TOKEN; export GH_HOST=github.com GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 ' +
+  'umask 022; mkdir -p -m 700 "$HOME"; IFS= read -r GH_TOKEN || exit 97; export GH_TOKEN; export GH_HOST=github.com GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 ' +
   'GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.https://github.com.helper "GIT_CONFIG_VALUE_0=!/usr/bin/gh auth git-credential" ' +
-  'GH_CONFIG_DIR="${GH_CONFIG_DIR:-/tmp/factory-gh-config}"; exec /bin/bash -c "$1"';
+  'GH_CONFIG_DIR="${GH_CONFIG_DIR:-/tmp/factory-gh-config}"; mkdir -p -m 700 "$GH_CONFIG_DIR"; exec /bin/bash -c "$1"';
 
 /**
  * v2 ticket 05 (V2-24): the fixed prelude of a Builder command on a guest reached over a channel (`guestConventions: 'ssh-channel'`,
@@ -70,8 +70,38 @@ export const reviewerEnvironment = Object.freeze([
   'GIT_CONFIG_KEY_0=safe.directory',
   'GIT_CONFIG_VALUE_0=/workspace/checkout',
 ]);
-/** Without a credential: create HOME, then the command alone (`$0` stays /bin/bash, as with the credential prelude). */
-const homePrelude = 'mkdir -p "$HOME"; exec /bin/bash -c "$1"';
+/** Without a credential: create HOME, then the command alone (`$0` stays /bin/bash, as with the credential prelude). The Gondolin
+ * guest daemon hands commands the umask `077`; a Builder command creates with `022`, so that the reviewer user reads what it made (the Builder's
+ * HOME stays its own). */
+const homePrelude = 'umask 022; mkdir -p -m 700 "$HOME"; exec /bin/bash -c "$1"';
+/** The unprivileged guest user a Gondolin reviewer command switches to (Alpine `nobody`: no group, not in `docker`). */
+export const gondolinReviewerUid = 65534;
+/** HOME of a Gondolin reviewer command: the guest has no `reviewer` account, and `nobody` creates and owns this one itself. */
+export const gondolinReviewerHome = '/tmp/factory-reviewer-home';
+/**
+ * The fixed prelude of a reviewer command on Gondolin, where every guest program runs as the Builder's user. Guest-only,
+ * never run on the host. It drops every group and switches to `gondolinReviewerUid` (the model never chooses the user), checks that no id of
+ * the Builder survived, creates its own private HOME (refusing one it does not own), and replaces itself with Bash under the reviewer's
+ * fixed environment: the `reviewerEnvironment` rules with this HOME. The command is its last argument, data and never part of the program. Busybox `su` is not used: it keeps groups.
+ */
+export const gondolinReviewerPrelude = `import os, stat, sys
+os.setgroups([])
+os.setgid(${gondolinReviewerUid})
+os.setuid(${gondolinReviewerUid})
+if os.getresuid() != (${gondolinReviewerUid},) * 3 or os.getresgid() != (${gondolinReviewerUid},) * 3 or os.getgroups():
+    os._exit(125)
+os.umask(0o077)
+try:
+    os.mkdir(${JSON.stringify(gondolinReviewerHome)}, 0o700)
+except FileExistsError:
+    pass
+info = os.lstat(${JSON.stringify(gondolinReviewerHome)})
+if not stat.S_ISDIR(info.st_mode) or info.st_uid != ${gondolinReviewerUid} or info.st_mode & 0o077:
+    os._exit(125)
+os.execve("/bin/bash", ["/bin/bash", "-c", sys.argv[2]], ${JSON.stringify({
+  ...Object.fromEntries(reviewerEnvironment.map(entry => entry.split('=', 2))),
+  HOME: gondolinReviewerHome,
+})})`;
 const identityPart = /^[A-Za-z0-9 ._@+-]{1,128}$/;
 export function commitIdentityEnv(identity: Readonly<{ name: string; email: string }> = factoryCommitIdentity): string[] {
   if (!identityPart.test(identity.name) || !identityPart.test(identity.email) || !identity.email.includes('@')) throw new Error('COMMIT_IDENTITY_INVALID');
@@ -103,6 +133,15 @@ function commandEnvironment(reviewer: boolean, identity: readonly string[]) {
   return reviewer
     ? { name: 'factory-reviewer', fixed: [...reviewerEnvironment] }
     : { name: 'factory-builder', fixed: [...identity, `PATH=${guestPath}`, `HOME=${guestHome}`] };
+}
+
+/** The guest argv of one command: the channel prelude (Lambda), the reviewer's user switch (Gondolin) or the Builder's own preludes. */
+function commandArgv(channel: boolean, reviewer: boolean, credential: string | undefined, identity: readonly string[], command: string) {
+  const { name, fixed } = commandEnvironment(reviewer, identity);
+  if (channel) return ['/bin/bash', '-c', channelPrelude, name, command, ...fixed];
+  if (reviewer) return ['/usr/bin/env', '-i', '/usr/bin/python3', '-I', '-S', '-c', gondolinReviewerPrelude, name, command];
+  if (credential === undefined) return ['/usr/bin/env', '-i', ...fixed, '/bin/bash', '-c', homePrelude, name, command];
+  return ['/usr/bin/env', '-i', ...fixed, '/bin/bash', '-c', credentialPrelude, 'factory-builder-credential', command];
 }
 
 /** Existing owner only. The callback's cwd/env never crosses this authority boundary.
@@ -183,12 +222,7 @@ export function boundBashTools(options: ReadBinding & { vm: GuestOwner }, valid:
       // A fixed, EXPORTED guest PATH (ticket 14 real run): with `env -i` bash only has an unexported default PATH, so child programs that
       // resolve executables from their environment (gh resolving git) found none. Never the host's PATH.
       const channel = options.guestConventions === 'ssh-channel';
-      const { name, fixed } = commandEnvironment(reviewer, identity);
-      const argv = channel
-        ? ['/bin/bash', '-c', channelPrelude, name, call.command, ...fixed]
-        : credential === undefined
-          ? ['/usr/bin/env', '-i', ...fixed, '/bin/bash', '-c', homePrelude, name, call.command]
-          : ['/usr/bin/env', '-i', ...fixed, '/bin/bash', '-c', credentialPrelude, 'factory-builder-credential', call.command];
+      const argv = commandArgv(channel, reviewer, credential, identity, call.command);
       const process = options.vm.exec(argv, {
         stdout: 'pipe',
         stderr: 'pipe',
