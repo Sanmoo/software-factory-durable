@@ -61,13 +61,18 @@ export const opinionMaxBytes = 20 * 1024;
 export type FailedRead = { path: string; code: string; offset?: number };
 // The native SDK read refusal for a window starting after the last line (pi-coding-agent core/tools/read.js).
 const pastEndMessage = /^Offset \d+ is beyond end of file \(\d+ lines? total\)$/;
-export function createReadObserver() {
+export function createReadObserver(options: { bash?: boolean } = {}) {
   const reads = new Map<string, { covered: number; full: boolean }>();
   const failures: FailedRead[] = [];
   const pastEnd: FailedRead[] = [];
   let count = 0;
+  let bashCount = 0;
   const normalize = (path: unknown) => (typeof path === 'string' ? posix.normalize(path.startsWith('/') ? path : `/workspace/${path}`) : '');
   return {
+    /** A `bash` call of the reviewer: counted for the opinion, never a read (nothing it shows covers a required input). */
+    observeBash() {
+      bashCount++;
+    },
     observe(args: unknown, outcome: { details?: unknown; isError?: boolean; content?: readonly { type: string; text?: string }[] } | { error: unknown }) {
       count++;
       const input = (args ?? {}) as { path?: unknown; offset?: unknown; limit?: unknown };
@@ -113,7 +118,12 @@ export function createReadObserver() {
     },
     summary(required: readonly string[]) {
       const unread = pastEnd.filter(item => !reads.get(item.path)?.full);
-      return { reads: count, failedReads: [...failures, ...unread].slice(0, 50), requiredNotFullyRead: required.filter(path => !reads.get(path)?.full) };
+      return {
+        reads: count,
+        failedReads: [...failures, ...unread].slice(0, 50),
+        requiredNotFullyRead: required.filter(path => !reads.get(path)?.full),
+        ...(options.bash === true ? { bashCalls: bashCount } : {}),
+      };
     },
   };
 }
@@ -296,6 +306,7 @@ export const opinionSchema = z.strictObject({
       .max(50),
     requiredNotFullyRead: z.array(z.string().max(1024)).max(32),
     downgraded: z.array(z.string().max(64)).max(8),
+    bashCalls: count.optional(),
   }),
   finalMessageSha256: z
     .string()

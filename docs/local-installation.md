@@ -83,7 +83,9 @@ sem edição e com a mesma configuração efetiva) ou `lambda`, que tem perfil p
 repositório ou por Trabalho, seleção automática nem fallback. Cada adapter declara suas
 capacidades (Docker, disco que sobrevive ao boot, duração máxima do boot, saída de rede); um
 repositório cuja declaração de ambiente exige capacidade não declarada (por exemplo `images`
-sem Docker) não inicia e mostra o impedimento `SANDBOX_CAPABILITY_MISSING`.
+sem Docker) não inicia e mostra o impedimento `SANDBOX_CAPABILITY_MISSING`. Os Revisores
+têm `read` e `bash` com o adapter `lambda`, que declara que oferece o `bash` do Revisor; com o `gondolin`,
+que ainda não declara, têm só o `read`.
 
 Defaults aprovados, visíveis em `doctor --json` (`configuration.effective`):
 

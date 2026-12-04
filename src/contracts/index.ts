@@ -201,7 +201,13 @@ export type ReviewOpinion = {
   coverage: { scope: 'incremental' | 'broad'; justification: string; examined: string[] } | null;
   findings: ReviewFinding[];
   limitations: ReviewLimitation[];
-  hostChecks: { reads: number; failedReads: { path: string; code: string; offset?: number }[]; requiredNotFullyRead: string[]; downgraded: string[] };
+  hostChecks: {
+    reads: number;
+    failedReads: { path: string; code: string; offset?: number }[];
+    requiredNotFullyRead: string[];
+    downgraded: string[];
+    bashCalls?: number;
+  };
   finalMessageSha256: string | null;
   recordedAt: string;
 };

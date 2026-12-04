@@ -23,12 +23,12 @@ import type { GuestExecRequest, GuestExecResult, GuestUser, LambdaChannel } from
  * boot's SSH channel standing where the Gondolin VM stands (`GuestOwner`).
  *
  * Authenticating the tunnel authorizes nothing. Each invocation is bound by the HOST to one role on one boot, and the role decides two
- * independent layers: the tools the binding accepts (reviewers: `read` only) and the guest Unix user its programs run as (`reviewer`:
+ * independent layers: the tools the binding accepts (reviewers: `read` and `bash`) and the guest Unix user its programs run as (`reviewer`:
  * owns nothing, no `docker` group, no forwarding). A context of another invocation, Work, environment or boot is refused.
  *
  * Residual risk, documented (V2-23): the `reviewer` user can reach the guest's local ports over loopback (the hook agent on 9000, `sshd`,
- * the WebSocket listener, anything a container publishes). It has no tool that opens a connection: its only program is the fixed read.
- */
+ * the WebSocket listener, anything a container publishes) and the network of the Sandbox, because its `bash` is an ordinary command of that
+ * user. It cannot write, use Docker or reach a credential; it can read whatever the user can read, the Builder's output copies included. */
 export const lambdaToolOrigin: QualifiedProfileOrigin = 'factory-lambda-ssh-channel-v1';
 /** The guest Unix user of a role. Reviewers of either kind share the one read-only user. */
 export const guestUserOfRole = (role: ToolContext['role']): GuestUser => (role === 'builder' ? 'builder' : 'reviewer');
@@ -263,7 +263,7 @@ export function lambdaGuestOwner(channel: LambdaChannel, recovery?: ChannelRecov
 }
 
 /** What the host states for one invocation. The adapter's qualification and guest conventions are the adapter's, never the caller's. */
-export type LambdaToolBinding = Omit<ReadBinding, 'profileOrigin' | 'guestConventions' | 'uncertainEffect'>;
+export type LambdaToolBinding = Omit<ReadBinding, 'profileOrigin' | 'guestConventions' | 'uncertainEffect' | 'reviewerBash'>;
 export type LambdaTools = {
   /**
    * Binds one invocation to its role on THIS boot and serves its tools on `endpoint` (the worker's `connectReadTools` side is unchanged).
@@ -434,6 +434,7 @@ export async function serveLambdaTools(
             vm,
             profileOrigin: lambdaToolOrigin,
             guestConventions: 'ssh-channel',
+            reviewerBash: true,
             uncertainEffect,
             environmentEnded: () => gone.signal.aborted,
           });

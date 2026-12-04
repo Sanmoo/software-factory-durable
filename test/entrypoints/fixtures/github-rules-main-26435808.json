@@ -1,43 +1,39 @@
 {
- "provenance": "VERBATIM value of GET /repos/Sanmoo/java-springboot-event-sourcing/rules/branches/main from the real q39-mergeblock-v1 preflight (2026-11-15T15:49:06Z, GET only, operator-authorized; docs/evidence/39-real-mergeblock-preflight-2026-11-15.json). Ruleset 26435808 with update re-enabled.",
- "rules": [
-  {
-   "type": "pull_request",
-   "parameters": {
-    "required_approving_review_count": 1,
-    "dismiss_stale_reviews_on_push": true,
-    "required_reviewers": [],
-    "require_code_owner_review": false,
-    "require_last_push_approval": false,
-    "required_review_thread_resolution": false,
-    "require_extra_approval_for_unattributed_changes": true,
-    "allowed_merge_methods": [
-     "merge",
-     "squash",
-     "rebase"
-    ]
-   },
-   "ruleset_source_type": "Repository",
-   "ruleset_source": "Sanmoo/java-springboot-event-sourcing",
-   "ruleset_id": 26435808
-  },
-  {
-   "type": "non_fast_forward",
-   "ruleset_source_type": "Repository",
-   "ruleset_source": "Sanmoo/java-springboot-event-sourcing",
-   "ruleset_id": 26435808
-  },
-  {
-   "type": "deletion",
-   "ruleset_source_type": "Repository",
-   "ruleset_source": "Sanmoo/java-springboot-event-sourcing",
-   "ruleset_id": 26435808
-  },
-  {
-   "type": "update",
-   "ruleset_source_type": "Repository",
-   "ruleset_source": "Sanmoo/java-springboot-event-sourcing",
-   "ruleset_id": 26435808
-  }
- ]
+  "provenance": "VERBATIM value of GET /repos/Sanmoo/java-springboot-event-sourcing/rules/branches/main from the real q39-mergeblock-v1 preflight (2026-11-15T15:49:06Z, GET only, operator-authorized; docs/evidence/39-real-mergeblock-preflight-2026-11-15.json). Ruleset 26435808 with update re-enabled.",
+  "rules": [
+    {
+      "type": "pull_request",
+      "parameters": {
+        "required_approving_review_count": 1,
+        "dismiss_stale_reviews_on_push": true,
+        "required_reviewers": [],
+        "require_code_owner_review": false,
+        "require_last_push_approval": false,
+        "required_review_thread_resolution": false,
+        "require_extra_approval_for_unattributed_changes": true,
+        "allowed_merge_methods": ["merge", "squash", "rebase"]
+      },
+      "ruleset_source_type": "Repository",
+      "ruleset_source": "Sanmoo/java-springboot-event-sourcing",
+      "ruleset_id": 26435808
+    },
+    {
+      "type": "non_fast_forward",
+      "ruleset_source_type": "Repository",
+      "ruleset_source": "Sanmoo/java-springboot-event-sourcing",
+      "ruleset_id": 26435808
+    },
+    {
+      "type": "deletion",
+      "ruleset_source_type": "Repository",
+      "ruleset_source": "Sanmoo/java-springboot-event-sourcing",
+      "ruleset_id": 26435808
+    },
+    {
+      "type": "update",
+      "ruleset_source_type": "Repository",
+      "ruleset_source": "Sanmoo/java-springboot-event-sourcing",
+      "ruleset_id": 26435808
+    }
+  ]
 }

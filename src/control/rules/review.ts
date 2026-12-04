@@ -41,6 +41,17 @@ function authorizedChangesNote(changes: { questionId: string; commits: readonly 
 }
 
 /** The branch's commits, so a reviewer can judge the history without git; free text stays quoted. */
+/** What the reviewer is told it has. With the adapter's `bash` it also learns the limits of that tool and that it never counts as a read. */
+function toolsNote(bash: boolean): string {
+  const read = 'paths under /workspace and /artifacts; use offset/limit to continue a truncated read; images are supported';
+  return bash
+    ? `You have the read and bash tools. read (${read}) is the only way to read a required input. bash runs as a user that only reads and serves search, ` +
+        'directory listing and git (log, diff, blame): you cannot write to the checkout or the artifacts, use Docker or reach any credential, and a file ' +
+        'you saw through bash does not count as a required input read. Never ask for more tools.'
+    : `You have ONLY the read tool (${read}). You cannot run commands, list directories, search, write or reach the network: the proposal index lists ` +
+        'every changed path. Never ask for more tools.';
+}
+
 function commitsNote(handoff: ProposalHandoff): string[] {
   if (!handoff.commits?.length) return [];
   const truncated = handoff.commitsTruncated ? ` (only the latest 20 of ${handoff.commitCount ?? 'more'})` : '';
@@ -99,6 +110,8 @@ export function planReviews(input: {
   operatorRequests?: readonly AuthorizedRequest[];
   /** The failure of the role's previous attempt in this round (a retry), so a refused verdict format is explained. */
   previousFailures?: ReviewFailures;
+  /** The adapter runs the reviewers' Bash as a user that only reads; absent, the reviewers have only `read`. */
+  reviewerBash?: boolean;
 }): ReviewPlan[] {
   const { handoff, round, attempt } = input;
   return reviewerRoles.map(role => {
@@ -128,8 +141,7 @@ export function planReviews(input: {
           'is a judgement call: basis "heuristic", never presented as a violation. A documented repository standard overrides the baseline. Skip what tooling enforces.';
     const prompt = [
       `You are the Factory ${role === 'spec' ? 'Spec' : 'Standards'} reviewer of review round ${round} (attempt ${attempt}) of Execution ${input.executionId}.`,
-      'You have ONLY the read tool (paths under /workspace and /artifacts; use offset/limit to continue a truncated read; images are supported). You cannot run ' +
-        'commands, list directories, search, write or reach the network: the proposal index lists every changed path. Never ask for more tools.',
+      toolsNote(input.reviewerBash === true),
       `Proposal index: ${handoff.index} (sha256 ${handoff.indexSha256}). Patches: committed ${handoff.patches.committed.path}, staged ${handoff.patches.staged.path}, ` +
         `unstaged ${handoff.patches.unstaged.path}. Checkout /workspace/checkout, branch ${handoff.branch ?? '(detached)'}, head ${handoff.head}, base ${handoff.base}.`,
       ...(own

@@ -258,3 +258,68 @@ export function builderBash(
     },
   };
 }
+
+/** What the model reads in place of the native "Full output" path of a truncated reviewer output (no copy exists, and a host path means nothing). */
+const reviewerTruncationNotice = 'Output truncated and not recoverable: repeat the command with a smaller selection (head, a narrower search, one file)]';
+/** The error a failed reviewer command answers with: the timeout, the abort or the Sandbox's own code. It ends nothing else. */
+function reviewerFailure(code: string, options: DrainAwareOptions): Error {
+  if (code === 'BASH_TIMEOUT_EFFECTS_UNKNOWN') return new Error(`timeout: ${options.timeout}`);
+  return new Error(options.signal?.aborted ? 'aborted' : code);
+}
+/**
+ * The Bash of a Standards or Spec reviewer: the native tool over the Sandbox's `bash`, which runs it as the guest's read-only user. Unlike the
+ * Builder's, a failed, timed out or lost command is an ordinary tool error: the reviewer has no effects to protect, so its `read` goes on.
+ * No output copy (a truncated output is repeated with a smaller selection), no gate evidence and no push policy.
+ */
+export function reviewerBash(context: ToolContext, sandbox: ToolProjection): ToolDefinition {
+  const definition = createBashTool('/workspace', {
+    exposeSessionEnvironment: false,
+    spawnHook: ({ command }) => ({ command, cwd: bashCwd, env: {} }),
+    operations: {
+      async exec(command, _cwd, options: DrainAwareOptions) {
+        if (typeof options.onDataAsync !== 'function') throw new Error('BASH_ASYNC_CAPTURE_REQUIRED');
+        const result = await sandbox.executeTool(
+          context,
+          { name: 'bash', command, callId: randomUUID(), ...(options.timeout === undefined ? {} : { timeout: options.timeout }) },
+          options.onDataAsync,
+          options.signal,
+        );
+        if (result.status === 'failure') throw reviewerFailure(result.code, options);
+        if (result.format !== 'text' || result.exitCode === undefined) throw new Error('BASH_RESULT_UNAVAILABLE');
+        return { exitCode: result.exitCode };
+      },
+    },
+  });
+  let running = false;
+  return {
+    name: 'bash',
+    label: 'bash',
+    executionMode: 'sequential',
+    description:
+      'Run Bash as a user that only reads, in the Sandbox of the review: search, directory listing and git (log, diff, blame, show) over /workspace/checkout. ' +
+      'It cannot write to the checkout or the artifacts, use Docker or reach a credential. A file seen here does not count as a required input read: use read. ' +
+      'Fixed environment and /workspace cwd; one command at a time; UTF-8 text only. A truncated output is not recoverable.',
+    parameters: definition.parameters,
+    ...(definition.outputSchema === undefined ? {} : { outputSchema: definition.outputSchema }),
+    async execute(callId, args, signal, onUpdate) {
+      if (context.role === 'builder') throw new Error('BASH_ROLE_DENIED');
+      if (running) throw new Error('BASH_IN_PROGRESS');
+      running = true;
+      try {
+        const result = await definition.execute(callId, args as { command: string; timeout?: number }, signal, onUpdate);
+        const host = result.details?.fullOutputPath;
+        if (host === undefined) return result;
+        const { fullOutputPath: _path, ...details } = result.details ?? {};
+        return {
+          ...result,
+          content: result.content.map(block =>
+            block.type === 'text' ? { ...block, text: block.text.replace(`. Full output: ${host}]`, `. ${reviewerTruncationNotice}`) } : block,
+          ),
+          details,
+        };
+      } finally {
+        running = false;
+      }
+    },
+  };
+}

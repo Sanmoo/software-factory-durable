@@ -105,6 +105,9 @@ export type ReadBinding = {
    * command's explicit process environment (V2-24), Bash merges stderr inside the guest, and files the Builder tools create stay
    * readable by the reviewer's own read-only user (V2-23). */
   guestConventions?: 'ssh-channel';
+  /** Host-only (never accepted from tool JSON): the adapter offers the Bash to the reviewers, as a command of their own read-only guest user.
+   * Absent: a reviewer's Bash is refused. */
+  reviewerBash?: boolean;
   /** Trusted host precondition: selected native truncated Bash output. Default deny. */
   copyOutput?: boolean;
   /** Exact Host-selected reviewer copies; absent is empty, never Builder authority. */

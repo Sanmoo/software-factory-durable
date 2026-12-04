@@ -55,6 +55,8 @@ export function lambdaCapabilities(profile: LambdaProfile): SandboxCapabilities 
     channelRecovery: true,
     // V2-15: the boot owner asks the service about the environment every `observationIntervalSeconds` (`lambda/tools.ts`).
     environmentWatch: true,
+    // The reviewers' Bash runs as the guest's read-only `reviewer` user (`lambda/tools.ts`).
+    reviewerBash: true,
   });
 }
 

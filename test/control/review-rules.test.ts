@@ -74,6 +74,20 @@ test('AC2/AC6: plans keep Spec on the preserved request and Standards on the pre
   }
 });
 
+test('the reviewer prompt tells what the reviewer has: only read, or read and bash with its limits when the adapter offers it', () => {
+  for (const plan of planReviews({ executionId: 'x', round: 1, attempt: 1, handoff })) {
+    assert.match(plan.prompt, /You have ONLY the read tool/);
+    assert.match(plan.prompt, /cannot run commands, list directories, search/);
+  }
+  for (const plan of planReviews({ executionId: 'x', round: 1, attempt: 1, handoff, reviewerBash: true })) {
+    assert.match(plan.prompt, /You have the read and bash tools/);
+    assert.match(plan.prompt, /bash runs as a user that only reads and serves search, directory listing and git/);
+    assert.match(plan.prompt, /cannot write to the checkout or the artifacts, use Docker or reach any credential/);
+    assert.match(plan.prompt, /a file you saw through bash does not count as a required input read/);
+    assert.doesNotMatch(plan.prompt, /ONLY the read tool/);
+  }
+});
+
 test('AC6 review fix 1: non-empty patches and the changed files (bounded) are required inputs, so an unresolved truncation prevents a clean conclusion', () => {
   const changed = Array.from({ length: 20 }, (_, i) => `/workspace/checkout/f${i}.ts`);
   const withContent = {
