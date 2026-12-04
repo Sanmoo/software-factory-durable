@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { readdirSync, readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
-import { access, chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, unlink, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { access, chmod, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -143,13 +143,15 @@ type Owner = {
   bootstrap?: Record<string, unknown>;
   /** The worker's profile directory, with its sessions directory, in the owner's runtime tree; absent, one of this run. */
   directory?: string;
-  /** Runs while each Bash call runs in the guest. */
-  onBash?: (child: Child) => Promise<void>;
+  /** Runs while each Bash call runs in the guest, with the worker's profile directory. */
+  onBash?: (child: Child, directory: string) => Promise<void>;
   answer?: (message: Record<string, unknown>, child: Child, live: { api: AnthropicApi; calls: string[] }) => void;
   /** The credential the file holds; absent, the key the API double accepts. */
   credential?: string;
   /** The file holds the subscription token the API double accepts instead. */
   subscription?: true;
+  /** The worker runs in a transient systemd unit of its own, as under the Gondolin boot owner; absent, a plain child, as on the Lambda. */
+  unit?: true;
 };
 
 async function launch(t: TestContext, turns: ScriptedTurn[], owner: Owner = {}) {
@@ -160,7 +162,7 @@ async function launch(t: TestContext, turns: ScriptedTurn[], owner: Owner = {}) 
   // While a Bash call runs, the environment of every process under the worker (the Claude Code subprocess and its own children).
   const disk = guestDisk(async () => {
     for (const pid of descendants(worker)) subprocesses.push(await environOf(pid).catch(() => ({})));
-    await owner.onBash?.(child);
+    await owner.onBash?.(child, directory);
   });
   const f = await nativeOwner(context, disk.vm, { skillPackFiles: await skillPackGuestFiles(pack), editSourceMaxBytes: 8192 });
   t.after(() => f.close());
@@ -182,9 +184,33 @@ async function launch(t: TestContext, turns: ScriptedTurn[], owner: Owner = {}) 
     process.env = saved;
   });
   Object.assign(process.env, { CLAUDE_CODE_OAUTH_TOKEN: 'decoy-subscription-token', HOME: decoy.home, CLAUDE_CONFIG_DIR: join(decoy.home, '.claude') });
+  // A scope keeps the forked worker this process's child, with its IPC, inside a unit cgroup of the user manager. The manager's
+  // address is for systemd-run only, and the scope's invocation id is dropped: the worker's environment stays the closed one.
+  const scope = [
+    '--user',
+    '--scope',
+    '--quiet',
+    '--collect',
+    `--unit=factory-test-worker-${randomUUID()}`,
+    '/usr/bin/env',
+    '-u',
+    'XDG_RUNTIME_DIR',
+    '-u',
+    'INVOCATION_ID',
+  ];
+  scope.push(process.execPath);
   const child = fork(fileURLToPath(new URL('../../src/entrypoints/worker.js', import.meta.url)), [], {
-    execPath: process.execPath,
-    env: { PATH: '', LANG: 'C', LC_ALL: 'C', NODE_DISABLE_COMPILE_CACHE: '1', TMPDIR: join(f.root, 't'), XDG_CACHE_HOME: join(f.root, 'c') },
+    execPath: owner.unit ? '/usr/bin/systemd-run' : process.execPath,
+    ...(owner.unit ? { execArgv: scope } : {}),
+    env: {
+      PATH: '',
+      LANG: 'C',
+      LC_ALL: 'C',
+      NODE_DISABLE_COMPILE_CACHE: '1',
+      TMPDIR: join(f.root, 't'),
+      XDG_CACHE_HOME: join(f.root, 'c'),
+      ...(owner.unit ? { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid!()}` } : {}),
+    },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
   worker = child.pid!;
@@ -355,6 +381,65 @@ test('a Builder whose request ran in the paid overage of the subscription says s
   const result = run.messages.find(message => message.kind === 'worker-result');
   assert.deepEqual([result?.status, result?.overage], ['completed', true], JSON.stringify(run.messages));
 });
+
+/** The live processes whose working directory is the Claude Code one of the worker profile `directory`: its binary, and nothing else. */
+async function claudeCodeProcesses(directory: string) {
+  const work = join(await realpath(directory), 'claude-code-work');
+  const pids = readdirSync('/proc').filter(name => /^[0-9]+$/.test(name));
+  const found: number[] = [];
+  for (const pid of pids) {
+    const cwd = await readlink(`/proc/${pid}/cwd`).catch(() => '');
+    const state = await readFile(`/proc/${pid}/stat`, 'utf8').catch(() => '');
+    if (cwd === work && !/^\S+ \(.*\) Z/.test(state)) found.push(Number(pid));
+  }
+  return found;
+}
+/** The Claude Code processes still alive after the end of their worker has had a few seconds to reach them. */
+async function survivors(directory: string) {
+  for (let tries = 0; tries < 50; tries++) {
+    const alive = await claudeCodeProcesses(directory);
+    if (alive.length === 0) return alive;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  return claudeCodeProcesses(directory);
+}
+
+for (const unit of [false, true])
+  for (const end of ['an abort its owner asked for', 'its failure', 'an abrupt kill'] as const)
+    test(
+      `after ${end}, a worker ${unit ? 'in a systemd unit' : 'with no boot cgroup'} leaves no Claude Code process alive`,
+      { timeout: remainingMs() },
+      async t => {
+        let during: number[] = [];
+        const run = await launch(
+          t,
+          [{ toolUse: { name: 'mcp__factory__bash', input: { command: 'sleep 1' } } }, { text: 'done', model: 'claude-other-model' }, { text: 'never' }],
+          {
+            ...(unit ? { unit: true as const } : {}),
+            async onBash(child, directory) {
+              during = await claudeCodeProcesses(directory);
+              if (end === 'an abort its owner asked for') child.send({ kind: 'abort' });
+              if (end === 'an abrupt kill') child.kill('SIGKILL');
+            },
+          },
+        );
+        assert.equal(during.length, 1, run.output + JSON.stringify(run.messages));
+        const requests = run.api.requests.length;
+        assert.deepEqual(await survivors(run.directory), []);
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        assert.equal(run.api.requests.length, requests, 'no request reached the API after the worker ended');
+        // The worker failed on the response after the tool's; an abort or a kill reached the binary while the tool ran, before any other request.
+        if (end === 'its failure')
+          assert.ok(
+            run.messages.some(message => message.code === 'WORKER_MODEL_MISMATCH'),
+            JSON.stringify(run.messages),
+          );
+        else assert.equal(run.api.messages().length, 1);
+        // The tool call the abort found running was interrupted, and the worker said so.
+        if (end === 'an abort its owner asked for')
+          assert.equal(run.messages.find(message => message.kind === 'worker-result')?.status, 'interrupted', JSON.stringify(run.messages));
+      },
+    );
 
 const late = { name: 'mcp__factory__bash', input: { command: 'echo late' } };
 

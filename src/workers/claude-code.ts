@@ -1,5 +1,6 @@
+import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
-import { lstat, open, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, open, readdir, readlink, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { arch, platform } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -32,6 +33,56 @@ export const claudeCodeEnvironment: Readonly<Record<string, string>> = {
   CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
   CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
 };
+
+/**
+ * Starts the Claude Code binary for the Agent SDK so that it never outlives the session: it is ended at once when the session is aborted,
+ * with no graceful window for one more request, and the kernel kills it when its worker dies, even by SIGKILL.
+ */
+export function spawnClaudeCode(options: { command: string; args: string[]; cwd?: string; env: NodeJS.ProcessEnv; signal: AbortSignal }, session: AbortSignal) {
+  // A boot with no cgroup of its own (the Lambda's), or a worker that dies while its unit lives on, has nothing else to end the binary.
+  const child = spawn('/usr/bin/setpriv', ['--pdeathsig', 'KILL', '--', options.command, ...options.args], {
+    cwd: options.cwd,
+    env: options.env,
+    signal: options.signal,
+    stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  const end = () => child.kill('SIGKILL');
+  session.addEventListener('abort', end, { once: true });
+  child.once('exit', () => session.removeEventListener('abort', end));
+  if (session.aborted) end();
+  return child;
+}
+
+/** The live processes whose working directory is the Claude Code one of a worker of the installation at `root`: only the binary runs there. */
+async function claudeCodeProcesses(root: string) {
+  const runtime = `${await realpath(root)}/r/`;
+  const found: number[] = [];
+  for (const pid of (await readdir('/proc')).filter(name => /^[0-9]+$/.test(name))) {
+    const cwd = await readlink(`/proc/${pid}/cwd`).catch(() => '');
+    if (cwd.startsWith(runtime) && /^[^/]+\/w-[^/]+\/profile\/claude-code-work$/.test(cwd.slice(runtime.length))) found.push(Number(pid));
+  }
+  return found;
+}
+
+/**
+ * The boot reconciliation's part for Claude Code: kills every binary the workers of an earlier controller left alive, and returns the
+ * pids still alive a few seconds later. Each one keeps dispatch closed, so no new Execution is admitted beside it.
+ */
+export async function endSurvivingClaudeCode(root: string): Promise<number[]> {
+  for (const pid of await claudeCodeProcesses(root)) {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      /* already gone, or not ours: the next listing says which */
+    }
+  }
+  for (let tries = 0; tries < 50; tries++) {
+    const alive = await claudeCodeProcesses(root);
+    if (alive.length === 0) return alive;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  return claudeCodeProcesses(root);
+}
 
 /** The variable that carries each kind of Claude Code credential: the subscription token `claude setup-token` makes, or an API key. */
 export const claudeCodeCredentialVariables = { 'subscription-token': 'CLAUDE_CODE_OAUTH_TOKEN', 'api-key': 'ANTHROPIC_API_KEY' } as const;
