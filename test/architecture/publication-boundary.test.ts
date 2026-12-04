@@ -47,11 +47,17 @@ test('AC1/AC5: no controller push/PR-creation path, no Git/gh wrapper or shell p
   // The one PATCH is the `not_planned` closing of a Ticket issue by a Triage publication; never a pull request or a ref.
   assert.equal((github.match(/method: 'PATCH'/g) ?? []).length, 1, 'a single PATCH');
   assert.match(github, /input: JSON\.stringify\(\{ state: 'closed', state_reason: 'not_planned' \}\), method: 'PATCH'/, 'which closes an issue');
-  // Labels change by relative operation on one issue, never by replacing the set: ONE POST adds a label, ONE DELETE removes one.
+  // Labels change by relative operation on one issue, never by replacing the set: ONE POST adds a label; each DELETE removes one label,
+  // either for a Triage publication or for the admission label leaving the Ticket when a Work's cycle ends.
   assert.equal((github.match(/JSON\.stringify\(\{ labels:/g) ?? []).length, 1, 'a single label POST');
   assert.match(github, /endpoint: `\$\{issue\}\/labels`, input: JSON\.stringify\(\{ labels: \[write\.label\] \}\)/, 'which adds one label to an issue');
-  assert.equal((github.match(/method: 'DELETE'/g) ?? []).length, 1, 'a single DELETE');
-  assert.match(github, /endpoint: `\$\{issue\}\/labels\/\$\{encodeURIComponent\(write\.label\)\}`, method: 'DELETE'/, 'which removes one label of an issue');
+  assert.equal((github.match(/method: 'DELETE'/g) ?? []).length, 2, 'two label DELETEs');
+  assert.match(github, /endpoint: `\$\{issue\}\/labels\/\$\{encodeURIComponent\(write\.label\)\}`, method: 'DELETE'/, 'one removes a label by Triage');
+  assert.match(
+    github,
+    /endpoint: `\/repos\/\$\{scope\.repository\}\/issues\/\$\{issueNumber\}\/labels\/\$\{encodeURIComponent\(label\)\}`, method: 'DELETE'/,
+    'the other removes the admission label of one issue',
+  );
   // The CodeRepository contract stays read-only for the implementation publication.
   const repository = files.find(item => item.path === 'src/code-repository/index.ts')!.text;
   const contract = /export interface CodeRepository \{([\s\S]*?)\n\}/.exec(repository)![1]!;
