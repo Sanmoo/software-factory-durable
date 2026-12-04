@@ -37,13 +37,12 @@ import {
   type HandoffEvent,
 } from './builder-handoff.js';
 import { createToolLedger } from './gates.js';
-import { composeOpinion, createReadObserver, opinionSchema } from './review.js';
+import { composeOpinion, createReadObserver, observedRead, recordOpinion } from './review.js';
 import {
   defaultWorkerThinkingLevel,
   effectDescriptionLimit,
   effectTextWithheld,
   type InterruptionCause,
-  type ReviewOpinion,
   type WorkerThinkingLevel,
 } from '../contracts/index.js';
 export type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
@@ -388,26 +387,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
       mcp = await builderMcp(options, invocation, signal);
       customTools.push(...mcp.tools);
       // Reviewer with a review input: the SAME native read, observed by the Host (reads, failures, truncation) for the opinion checks.
-      if (invocation.context.role !== 'builder' && invocation.review) {
-        const reviewer = customTools[0]!;
-        customTools[0] = {
-          ...reviewer,
-          async execute(...args: Parameters<ToolDefinition['execute']>) {
-            try {
-              const result = await reviewer.execute(...args);
-              observer.observe(args[1], {
-                details: result.details,
-                content: result.content as { type: string; text?: string }[],
-                ...(result.isError === undefined ? {} : { isError: result.isError }),
-              });
-              return result;
-            } catch (error) {
-              observer.observe(args[1], { error });
-              throw error;
-            }
-          },
-        };
-      }
+      if (invocation.context.role !== 'builder' && invocation.review) customTools[0] = observedRead(customTools[0]!, observer);
 
       if (invocation.context.role === 'builder' && options.questions) {
         customTools.push(
@@ -590,14 +570,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
           host: observer.summary(invocation.review.required),
           ...(budgetExhausted ? { closedBy: budgetExhausted } : providerUnavailable ? { closedBy: 'provider' as const } : {}),
         });
-        const { phaseId: _phase, ...context } = invocation.context;
-        const recordedAt = new Date().toISOString();
-        const reference = await options.records.record({ ...context, callId: 'review-opinion' }, { kind: 'review-opinion', ...composed, recordedAt });
-        // Only the REDACTED protected record leaves this worker, never the raw composed text.
-        const page = await options.records.read({ reference, offset: 0, limit: 65536 });
-        if (page.state !== 'complete' || page.nextOffset !== page.bytes) throw new Error('PROTECTED_CAPTURE_UNAVAILABLE');
-        const { kind: _kind, ...stored } = (JSON.parse(page.data.toString('utf8')) as { event: Record<string, unknown> }).event;
-        const opinion: ReviewOpinion = opinionSchema.parse({ ...stored, reference }) as ReviewOpinion;
+        const opinion = await recordOpinion(options.records, invocation.context, composed);
         return { status, receipt, sessionFile: manager.getSessionFile(), opinion };
       } finally {
         unsubscribe();
