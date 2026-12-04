@@ -24,6 +24,8 @@ export const maxCycles = 200;
 const developer = { id: 9, login: 'operator-one', type: 'User' };
 /** "Outra pessoa", "uma pessoa de fora do repositório": a GitHub account the factory does not recognize as developer. */
 const otherPerson = { id: 77, login: 'someone-else', type: 'User' };
+/** The association with the repository GitHub sends with what each person writes: the developer has write access, the other person none. */
+const associationOf = { developer: 'COLLABORATOR', 'other person': 'NONE' } as const;
 /** The developer's account on the Jira site. */
 const jiraDeveloper = 'acc-developer';
 /** The tip of `main` after the developer merges another PR. */
@@ -467,6 +469,7 @@ export class FactoryWorld {
           issue: firstTicket,
           body: `/factory answer ${question.questionId} ${text}`,
           user: who === 'developer' ? developer : otherPerson,
+          author_association: associationOf[who],
           created_at: at,
           updated_at: at,
         },
@@ -656,6 +659,7 @@ export class FactoryWorld {
         {
           id,
           user: who === 'developer' ? developer : otherPerson,
+          author_association: associationOf[who],
           state: 'CHANGES_REQUESTED',
           commit_id: pull.head.sha,
           submitted_at: new Date().toISOString(),
@@ -673,7 +677,18 @@ export class FactoryWorld {
     const id = (this.lastCommentId += 1);
     await world.update(state => {
       const number = state.pulls[0]!.number;
-      state.comments = [...(state.comments ?? []), { id, issue: number, body: `/factory repair ${reason}`, user: developer, created_at: at, updated_at: at }];
+      state.comments = [
+        ...(state.comments ?? []),
+        {
+          id,
+          issue: number,
+          body: `/factory repair ${reason}`,
+          user: developer,
+          author_association: associationOf.developer,
+          created_at: at,
+          updated_at: at,
+        },
+      ];
     });
   }
 

@@ -108,6 +108,19 @@ test('AC2: a 5xx after the write is UNKNOWN (the comment may exist), a 4xx is a 
   assert.doesNotMatch(JSON.stringify(failed), /synthetic-installation-secret/);
 });
 
+test('the comments read as inputs carry the association of their author with the repository as GitHub sends it, NONE when absent', async t => {
+  const comments = [
+    { id: 20, issue: 3, body: '/factory answer', user: { id: 9, login: 'human', type: 'User' }, author_association: 'COLLABORATOR' },
+    { id: 21, issue: 3, body: '/factory answer', user: { id: 10, login: 'someone', type: 'User' } },
+  ];
+  const world = await compose(t, { issues: [issue(3)], pulls: [], comments });
+  const inputs = await world.tracker.readInputs(ticket, null);
+  assert.deepEqual(inputs.kind === 'observed' && inputs.comments.map(comment => [comment.commentId, comment.authorAssociation]), [
+    [20, 'COLLABORATOR'],
+    [21, 'NONE'],
+  ]);
+});
+
 test('a comment listing beyond the page cap is incomplete (unavailable), never a partial result, an empty search or absence', async t => {
   const comments = Array.from({ length: 12 }, (_, i) => ({ id: 100 + i, issue: 3, body: `c${i}`, user: { id: 9, login: 'human', type: 'User' } }));
   const world = await compose(t, { pageSize: 1, issues: [issue(3)], pulls: [], comments });

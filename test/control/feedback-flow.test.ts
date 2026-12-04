@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ControlReceipt, ExecutionView, ListView, WorkView } from '../../src/control/types.js';
 import type { ConversationCommentFact, ReviewFact } from '../../src/code-repository/index.js';
-import { comment, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { comment, githubDoubles, manualClock, remoteIssue, scope, type Remote, type AssociationOptional } from './doubles.js';
 import { app, executionDoubles, leasedPublish, type Activation, type Script } from './publication-doubles.js';
 import { observedPull } from './readiness-seed.js';
 import { untilHolds } from '../runner/budget.js';
@@ -104,7 +104,7 @@ const publishAt = (sha: string) => (remote: Remote, activation: Activation) => {
   observe(remote, sha);
 };
 let reviewSequence = 500;
-const review = (state: string, author: ReviewFact['author'], commitId: string, body: string): ReviewFact => {
+const review = (state: string, author: ReviewFact['author'], commitId: string, body: string): AssociationOptional<ReviewFact> => {
   const id = ++reviewSequence;
   // Submitted now (after the Work's admission): a review older than the Work never triggers it.
   return {
@@ -117,11 +117,12 @@ const review = (state: string, author: ReviewFact['author'], commitId: string, b
     url: `https://github.com/acme/project/pull/4#pullrequestreview-${id}`,
   };
 };
-const prComment = (body: string, author = operator): ConversationCommentFact => {
+const prComment = (body: string, author = operator): AssociationOptional<ConversationCommentFact> => {
   const made = comment(body, author, 4);
   return { ...made, url: `https://github.com/acme/project/pull/4#issuecomment-${made.commentId}` };
 };
-const reviewsOf = (remote: Remote) => ((remote.feedback ??= {})[4] ??= {}) as { reviews?: ReviewFact[]; comments?: ConversationCommentFact[] };
+const reviewsOf = (remote: Remote) =>
+  ((remote.feedback ??= {})[4] ??= {}) as { reviews?: AssociationOptional<ReviewFact>[]; comments?: AssociationOptional<ConversationCommentFact>[] };
 const executionsOf = (work: WorkView): ExecutionView[] => [...work.previousExecutions, ...(work.execution ? [work.execution] : [])];
 const repairs = (work: WorkView) => executionsOf(work).filter(item => item.request.resume?.reason === 'REPAIR_REQUESTED');
 const events = (work: WorkView, name: string) => work.history.filter(item => item.event === name).length;
