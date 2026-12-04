@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { ExecutionPorts, AccessView, Control, ListView, ShowView, ControlStatus, WorkView } from '../../src/control/types.js';
 import { openStore } from '../../src/control/durable/store.js';
-import { works } from '../../src/control/durable/admission.js';
+import { works, type WorkRecord } from '../../src/control/durable/admission.js';
+import { baseHeadOf } from '../../src/control/durable/repair.js';
 import type { PullRequestObservation } from '../../src/code-repository/index.js';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { basisExecution, observedPull, readyPublication, seedReady } from './readiness-seed.js';
@@ -683,4 +684,22 @@ test("GitHub's merge of a stacked pull request fails while it does not descend l
   remote.graph = { [topHead]: ['d'.repeat(40)] };
   remote.pullRequests![8] = pull(8, topHead);
   assert.deepEqual(mergePullRequest(remote, 8, 'merge-async'), { status: 200 });
+});
+
+test('a Base counts as ready only at its pull request current head, with no correction or activity of its own', () => {
+  const publication = readyPublication('w-base', { headSha: divergedHead });
+  const at = (headSha: string, change: Partial<WorkRecord> = {}) =>
+    baseHeadOf({
+      work_id: 'w-base',
+      result: 'open',
+      publication,
+      correction: null,
+      queue: { pending: false },
+      execution: null,
+      readiness: { internal: 'ready', flag: { observed: 'ready' }, latest: { basis: { headSha } } },
+      ...change,
+    } as unknown as WorkRecord)?.ready;
+  assert.equal(at(divergedHead), true);
+  assert.equal(at('d'.repeat(40)), false, 'ready at an older head: its own Repair is not re-evaluated yet');
+  assert.equal(at(divergedHead, { queue: { pending: true } } as Partial<WorkRecord>), false, 'a Repair of its own is queued');
 });

@@ -6,7 +6,7 @@ import { correctionNextStep, freeCorrection, repairSection, updateStrategy, upda
 import { chargeDecision } from '../../src/control/rules/budget.js';
 import { initialBudget } from '../../src/control/rules/budget.js';
 
-// Rule level (Q11): a Stacked Work is rebased onto its Base's head when that Base is ready for human review at a head that is not an
+// Rule level: a Stacked Work is rebased onto its Base's head when that Base is ready for human review at a head that is not an
 // ancestor of the Stacked Work's head.
 const head = '1'.repeat(40);
 const baseHead = '2'.repeat(40);
