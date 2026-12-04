@@ -226,7 +226,7 @@ function admissionAuthorization(jira: JiraAdmissionEvidence | null, github: GitH
           limitations: github!.publication.limitations,
         },
         tracking:
-          'Authorization recorded at admission. Later label removal/closure tracking is not part of this increment; absence from a listing is never treated as withdrawal.',
+          'Authorization recorded at admission. While the Work is open, complete reads of the Ticket that find it closed or without the label in a row cancel it; absence from a listing is never treated as withdrawal.',
       };
 }
 

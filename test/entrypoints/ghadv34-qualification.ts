@@ -443,7 +443,12 @@ export const humanStepRules: Record<
     observed: facts => builderQuestion(facts)?.state === 'answered' && has(facts.work, 'AUTHORIZATION_WITHDRAWN'),
   },
   8: { phase: 'withdraw', ready: facts => facts.observed.has(7), observed: facts => ignored(builderQuestion(facts), 'QUESTION_ALREADY_ANSWERED') },
-  9: { phase: 'withdraw', ready: facts => facts.observed.has(8), observed: facts => Boolean(facts.work?.authorization.withdrawal?.restoredObservedAt) },
+  9: {
+    phase: 'withdraw',
+    ready: facts => facts.observed.has(8),
+    // A field of the release this recipe qualified, since retired: read as recorded.
+    observed: facts => Boolean((facts.work?.authorization.withdrawal as { restoredObservedAt?: string | null } | null | undefined)?.restoredObservedAt),
+  },
   10: { phase: 'human-commit', ready: facts => idlePublished(facts.work), observed: facts => Boolean(facts.seen.humanTip) },
   11: { phase: 'human-commit', ready: facts => facts.observed.has(10), observed: facts => repairRecorded(facts.work, repairReasons.humanCommit) },
   // Only when the Factory asks (a divergence Question about the human commit): the operator authorizes incorporating it.

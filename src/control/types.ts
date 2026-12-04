@@ -160,9 +160,8 @@ export type ControlInput =
   /** Ticket 16 (spec §9.3): authorize ONE repeat of a conversion that was not applied (a human draft needs
    * none). Never a readiness certificate: the conversion still needs a complete current evaluation and the pre-conversion recheck. */
   | { request_id: string; operation: 'authorize-readiness'; work_id: string; reason: string; origin: 'local-cli' }
-  /** Ticket 25 (spec §4.1/§11.3/§12.3): `cancel` ends the cycle (prohibition first, stop requested, artifacts and GitHub untouched); `resume`
-   * lifts ONLY the suspension of a withdrawn authorization or a reopened PR, revalidated on the next read; `reopen` reopens the Work's OWN pull
-   * request closed without merge (never budget/scope/resume). */
+  /** `cancel` ends the cycle (prohibition first, stop requested, artifacts and GitHub untouched); `resume` lifts ONLY the suspension of a
+   * reopened PR; `reopen` reopens the Work's OWN pull request closed without merge (never budget/scope/resume). */
   | { request_id: string; operation: 'cancel' | 'resume' | 'reopen'; work_id: string; origin: 'local-cli' }
   /** Ticket 41: `resume <work> --override-blocked-recovery <reference>` — the operator's explicit decision to continue a Work blocked
    * (`RECOVERY_BLOCKED`) by a lost Builder request whose blocked reference is EXACTLY `override_blocked_recovery`. Revalidated in the commit;
@@ -250,9 +249,9 @@ export type ControlReceipt =
       reason: string | null;
       purpose: 'repeat-conversion' | null;
     }
-  /** Ticket 25. `accepted`: recorded (cancel: prohibition durable, stop requested; reopen: effect intended, its result is observed later; resume:
-   * suspension lifted pending the next authorization read; new: the new Work `created`); `already-satisfied`: nothing to do (e.g. already
-   * cancelled, an activity already running for resume); `not-applied`: refused, nothing changed (`reason`). An ACK never proves cessation or effect. */
+  /** `accepted`: recorded (cancel: prohibition durable, stop requested; reopen: effect intended, its result is observed later; resume:
+   * suspension lifted; new: the new Work `created`); `already-satisfied`: nothing to do (e.g. already cancelled, an activity already running
+   * for resume); `not-applied`: refused, nothing changed (`reason`). An ACK never proves cessation or effect. */
   | {
       kind: 'durable';
       request_id: string;
@@ -1762,9 +1761,9 @@ export type WorkView = {
     state: 'authorized' | 'withdrawn';
     observedAt: string;
     tracking: string;
-    /** Ticket 25: the latest complete authorization read of the Ticket and an observed withdrawal (label removed / issue closed). */
+    /** The latest complete authorization read of the Ticket, and the reads in a row that found it closed or without the label. */
     lastObservedAt?: string | null;
-    withdrawal?: { observedAt: string; codes: string[]; restoredObservedAt: string | null } | null;
+    withdrawal?: { observedAt: string; codes: string[]; reads: number } | null;
   };
   /** Ticket 25 (spec §12.3): the operator's cancellation. `stopping` until every own activity is confirmed ceased (Slot released only then). */
   cancellation?: CancellationView | null;
@@ -1923,7 +1922,7 @@ export type WorkView = {
     | {
         at: string;
         event: 'question-recorded' | 'question-published' | 'question-answered' | 'question-refused' | 'question-withdrawn';
-        origin: 'controller-dispatch' | 'controller-publication' | 'github-comment' | 'local-cli' | 'records-recovery' | 'jira-comment';
+        origin: 'controller-dispatch' | 'controller-publication' | 'controller-cycles' | 'github-comment' | 'local-cli' | 'records-recovery' | 'jira-comment';
         questionId: string;
         detail?: string;
       }
@@ -2072,13 +2071,10 @@ export type ReviewRetryLimitDecisionView = {
 /** Ticket 25 history events (cycle, authorization, cancellation, closure/reopen). */
 export type CycleEvent =
   | 'authorization-withdrawn'
-  | 'authorization-restored-observed'
-  | 'authorization-confirmed'
+  | 'authorization-restored'
   | 'cancel-requested'
   | 'cancellation-ceased'
   | 'resume-accepted'
-  | 'resume-confirmed'
-  | 'resume-not-confirmed'
   | 'pull-request-closed-unmerged'
   | 'reopen-intended'
   | 'reopen-attempted'

@@ -10,7 +10,6 @@ export const impedimentOwners = {
   HUMAN_CHANGE_RECONCILIATION: 'developer',
   PULL_REQUEST_CLOSED_UNMERGED: 'developer',
   RESUME_REQUIRED: 'developer',
-  AUTHORIZATION_WITHDRAWN: 'developer',
   ENVIRONMENT_NOT_DECLARED: 'developer',
   ENVIRONMENT_DECLARATION_INVALID: 'developer',
   BASE_TARGET_CHANGED: 'developer',
@@ -39,9 +38,11 @@ export const impedimentOwners = {
   DEPENDENCY_PENDING: 'none',
   DEPENDENCY_EVALUATION_INCONCLUSIVE: 'none',
   ENVIRONMENT_NOT_EVALUATED: 'none',
+  WORK_CANCELLED: 'none',
+  // No longer created: a Work suspended by an earlier version keeps them until the next complete read of its Ticket.
+  AUTHORIZATION_WITHDRAWN: 'developer',
   AUTHORIZATION_RESUME_PENDING: 'none',
   AUTHORIZATION_NOT_CONFIRMED: 'none',
-  WORK_CANCELLED: 'none',
 } as const satisfies Record<string, ImpedimentOwner>;
 export type ImpedimentCode = keyof typeof impedimentOwners;
 

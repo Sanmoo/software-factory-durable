@@ -135,7 +135,7 @@ Ticket que bloqueia outro pela relação nativa do tracker; satisfeita quando en
 _Avoid_: bloqueio, bloqueador
 
 **Ready for agent** (Pronto para agente):
-Ticket aberto com a label de admissão da sua Ticket source, posta por um desenvolvedor. A fábrica só trabalha num Ticket enquanto ele está Pronto para agente, e ela mesma tira a label quando o ciclo termina.
+Ticket aberto com a label de admissão da sua Ticket source. A fábrica só trabalha num Ticket enquanto ele está Pronto para agente, e ela mesma tira a label quando o ciclo termina.
 
 **Ticket source**:
 Origem configurada de onde a instalação recebe Tickets: um repositório do GitHub ou um projeto do Jira. As Ticket sources de um repositório são todas do mesmo tracker.

@@ -1,17 +1,11 @@
-// Ticket 25 pure rules (spec §3.3 invariants 1/7/9, §4.1, §11.3, §12.3): withdrawal of authorization, cancellation, PR closed without merge,
-// reopen, resume and explicit new cycles. No I/O, clock or storage: callers pass the facts and the instant.
-import { impediment } from './impediment-owner.js';
-import type { CancellationView, ExecutionView, Impediment, WorkView } from '../types.js';
+// Pure cycle rules: the authorization reads of an open Work, cancellation, PR closed without merge, reopen, resume and explicit new
+// cycles. No I/O, clock or storage: callers pass the facts and the instant.
+import type { CancellationView, ExecutionView, WorkView } from '../types.js';
 import type { TicketFacts } from './admission.js';
 import { evaluateEntry } from './admission.js';
+import type { MergeDecision } from './delivery.js';
 
 export const cycleImpediments = {
-  /** Label removed or issue closed was observed: no new activation until an explicit `resume` and a confirming read (spec §4.1). */
-  withdrawn: 'AUTHORIZATION_WITHDRAWN',
-  /** `resume` accepted; the next complete read of the Ticket must confirm the current authorization before anything starts. */
-  resumePending: 'AUTHORIZATION_RESUME_PENDING',
-  /** A new cycle starts suspended until its first complete authorization read (it was not admitted by polling). */
-  notConfirmed: 'AUTHORIZATION_NOT_CONFIRMED',
   cancelled: 'WORK_CANCELLED',
   closedUnmerged: 'PULL_REQUEST_CLOSED_UNMERGED',
   /** The own PR was reopened: continuing still needs `resume` (reopen never grants resume, scope or budget). */
@@ -62,74 +56,57 @@ export function confirmedWithdrawal(codes: string[]): { kind: 'withdrawn'; codes
   return confirmed.length ? { kind: 'withdrawn', codes: confirmed } : { kind: 'unknown', code: codes[0] ?? 'AUTHORIZATION_UNKNOWN' };
 }
 
+/** Complete reads in a row without authorization that cancel an open Work: one alone may be a mistaken click, undone by the next read. */
+const readsToCancel = 2;
+/** The suspension recorded before the label decided the Work: the next complete read lifts it, and the label decides from then on. */
+const retiredSuspension = ['AUTHORIZATION_WITHDRAWN', 'AUTHORIZATION_RESUME_PENDING', 'AUTHORIZATION_NOT_CONFIRMED'];
+
 export type AuthorizationChange = {
-  add: Impediment[];
   remove: string[];
-  events: {
-    event: 'authorization-withdrawn' | 'authorization-restored-observed' | 'authorization-confirmed' | 'resume-confirmed' | 'resume-not-confirmed';
-    detail: string;
-  }[];
+  events: { event: 'authorization-withdrawn' | 'authorization-restored'; detail: string }[];
   withdrawal: NonNullable<Work['authorization']['withdrawal']> | null;
   state: 'authorized' | 'withdrawn';
+  /** This read is the last of the reads in a row without authorization: the Work is cancelled, as `factory cancel` does. */
+  cancel: boolean;
 };
 
 /**
- * What one observation changes on a CURRENT open Work. A withdrawal suspends next activations (the active Execution is not cut); a restored
- * label/reopened issue is only recorded: the suspension stays until `resume` (spec §4.1). Only the authorization impediments are touched.
+ * What one complete read of the Ticket changes on a CURRENT open Work: a read without authorization counts, a read with it starts the count
+ * over. Only the reads that conclude reach here: an unavailable one neither counts nor resets.
  */
 export function authorizationChange(
   work: Pick<Work, 'impediments' | 'authorization'>,
   observed: { kind: 'authorized' } | { kind: 'withdrawn'; codes: string[] },
   at: string,
-  /** When the read STARTED (review LOW): a read begun before a `resume` commit never confirms it. Default: `at`. */
-  readStartedAt = at,
 ): AuthorizationChange {
-  const withdrawn = hasImpediment(work, cycleImpediments.withdrawn);
+  const remove = retiredSuspension.filter(code => hasImpediment(work, code));
   const previous = work.authorization.withdrawal ?? null;
-  const change: AuthorizationChange = { add: [], remove: [], events: [], withdrawal: previous, state: withdrawn ? 'withdrawn' : 'authorized' };
-  if (observed.kind === 'withdrawn') {
-    change.state = 'withdrawn';
-    for (const code of [cycleImpediments.resumePending, cycleImpediments.notConfirmed])
-      if (hasImpediment(work, code)) {
-        change.remove.push(code);
-        if (code === cycleImpediments.resumePending) change.events.push({ event: 'resume-not-confirmed', detail: observed.codes.join(',') });
-      }
-    if (!withdrawn) {
-      change.add.push(
-        impediment({
-          code: cycleImpediments.withdrawn,
-          scope: 'work',
-          since: at,
-          nextStep:
-            `The Ticket no longer authorizes work (${observed.codes.join(', ')}). ` +
-            'No new activation starts; an activity already running may conclude/publish. Restoring the label or reopening the issue is NOT enough: ' +
-            '`factory resume <work>` is required, and the current authorization is re-read before anything starts.',
-        }),
-      );
-      change.events.push({ event: 'authorization-withdrawn', detail: observed.codes.join(',') });
-      change.withdrawal = { observedAt: at, codes: [...observed.codes], restoredObservedAt: null };
-    } else if (previous?.restoredObservedAt) change.withdrawal = { ...previous, restoredObservedAt: null };
-    return change;
+  if (observed.kind === 'authorized') {
+    const events = remove.length || previous ? [{ event: 'authorization-restored' as const, detail: 'label present and issue open' }] : [];
+    return { remove, events, withdrawal: null, state: 'authorized', cancel: false };
   }
-  if (withdrawn) {
-    // Restoration is observed and kept visible, never a trigger.
-    if (!previous?.restoredObservedAt) {
-      change.events.push({ event: 'authorization-restored-observed', detail: 'label present and issue open; suspension kept until `factory resume`' });
-      change.withdrawal = { ...(previous ?? { observedAt: at, codes: [] }), restoredObservedAt: at };
-    }
-    return change;
-  }
-  const pending = work.impediments.find(item => item.code === cycleImpediments.resumePending);
-  if (pending && (pending.since === undefined || readStartedAt > pending.since)) {
-    change.remove.push(cycleImpediments.resumePending);
-    change.events.push({ event: 'resume-confirmed', detail: 'authorized' });
-  }
-  if (hasImpediment(work, cycleImpediments.notConfirmed)) {
-    change.remove.push(cycleImpediments.notConfirmed);
-    change.events.push({ event: 'authorization-confirmed', detail: 'authorized' });
-  }
-  if (change.remove.length) change.withdrawal = null;
-  return change;
+  // A withdrawal recorded by the earlier suspension carries no count: its reads start over.
+  const counted = previous?.reads ?? 0;
+  const reads = counted + 1;
+  return {
+    remove,
+    events: [{ event: 'authorization-withdrawn', detail: `${observed.codes.join(',')}:read ${reads}` }],
+    withdrawal: { observedAt: counted ? previous!.observedAt : at, codes: [...observed.codes], reads },
+    state: 'withdrawn',
+    cancel: reads >= readsToCancel,
+  };
+}
+
+/**
+ * A closed issue may be the merge of the Work's own pull request (`Closes #n`), which is its delivery: the closure withdraws only when the own
+ * pull request, read in the same pass, cannot be merged, or when there is none.
+ */
+export function closureWithdrawal(
+  observed: { kind: 'withdrawn'; codes: string[] },
+  ownPullRequest: 'none' | 'unread' | MergeDecision['outcome'],
+): { kind: 'withdrawn'; codes: string[] } | { kind: 'unknown'; code: string } {
+  const notDelivered = ['none', 'open', 'closed-unmerged', 'identity-mismatch'].includes(ownPullRequest);
+  return notDelivered ? observed : { kind: 'unknown', code: 'DELIVERY_NOT_EXCLUDED' };
 }
 
 /** `cancel`: allowed for an open or closed-unmerged current cycle; a cancelled one is already satisfied; a delivered one is never cancelled. */
@@ -167,7 +144,7 @@ export function settleCancellation(
   return true;
 }
 
-/** `resume` (spec §11.3): lifts ONLY the suspension of a withdrawn authorization or of a reopened PR; never revives cancelled/delivered. */
+/** `resume`: lifts ONLY the suspension of a reopened PR; never revives cancelled/delivered. */
 export function resumeDecision(
   work: Work | null,
   current: boolean,
@@ -177,9 +154,7 @@ export function resumeDecision(
   if (work.result === 'cancelled') return { kind: 'refuse', code: 'WORK_CANCELLED' };
   if (work.result === 'delivered') return { kind: 'refuse', code: 'WORK_DELIVERED' };
   if (work.result === 'closed-unmerged') return { kind: 'refuse', code: 'PULL_REQUEST_CLOSED_REOPEN_REQUIRED' };
-  const remove = [cycleImpediments.withdrawn, cycleImpediments.resumeRequired].filter(code => hasImpediment(work, code));
-  if (remove.length) return { kind: 'accept', remove };
-  if (hasImpediment(work, cycleImpediments.resumePending)) return { kind: 'already', code: 'RESUME_PENDING_AUTHORIZATION_READ' };
+  if (hasImpediment(work, cycleImpediments.resumeRequired)) return { kind: 'accept', remove: [cycleImpediments.resumeRequired] };
   // Spec §11.3: resume during an activity informs it is active, never launches a second Builder.
   if (work.execution && occupying(work.execution)) return { kind: 'already', code: 'EXECUTION_ACTIVE' };
   return { kind: 'refuse', code: 'NOTHING_TO_RESUME' };
