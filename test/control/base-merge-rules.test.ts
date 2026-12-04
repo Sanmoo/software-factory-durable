@@ -10,8 +10,8 @@ const mergeCommit = '4'.repeat(40);
 const stacked = {
   result: 'open',
   repository: { base: 'main' },
-  stack: { base: 'w-base', basePullRequest: 7 },
-  publication: { base: 'factory/1-a', pullRequest: { number: 8, headSha: oldHead } },
+  stack: { base: 'w-base' },
+  publication: { base: 'factory/1-a', pullRequest: { headSha: oldHead } },
 };
 const base = {
   work_id: 'w-base',
@@ -32,13 +32,13 @@ const observed = (overrides: Partial<Extract<BaseMergeFacts, { kind: 'observed' 
 
 test('a Stacked Work whose delivered Base was merged, with its pull request now on the trunk at a new head, is a candidate', () => {
   assert.deepEqual(adoption, {
-    base: 'w-base',
-    basePullRequest: 7,
+    baseWork: 'w-base',
+    baseHead,
     mergeCommit,
-    from: { base: 'factory/1-a', head: oldHead },
-    to: { base: 'main', head: newHead },
+    from: { branch: 'factory/1-a', head: oldHead },
+    to: { branch: 'main', head: newHead },
   });
-  assert.deepEqual(baseMergeQuery(adoption, 8, baseHead), {
+  assert.deepEqual(baseMergeQuery(adoption, 8), {
     number: 8,
     before: { from: baseHead, to: oldHead },
     after: { from: mergeCommit, to: newHead },

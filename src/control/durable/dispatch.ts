@@ -111,6 +111,7 @@ import {
 } from '../rules/continuation.js';
 import {
   attemptsOf,
+  baseMergeRefs,
   decideDiscovery,
   otherPublications,
   publicationAttempted,
@@ -118,6 +119,7 @@ import {
   publicationResumes,
   publicationStep,
   type DescriptionTicket,
+  type DiscoveryDecision,
   type DiscoveryObservation,
 } from '../rules/publication.js';
 import {
@@ -1770,9 +1772,7 @@ export function createDispatcher(deps: {
       observation,
       // Ticket 61: the other Works' own publication expectations (Control state): their own branch at a recorded head is not unexpected.
       others: otherPublications(listing, { workId: work.work_id, repositoryId: work.repository.repositoryId }),
-      baseMerge: publication.baseMerge
-        ? { trunk: publication.baseMerge.to.base, mergeCommit: publication.baseMerge.mergeCommit, baseBranch: publication.baseMerge.from.base }
-        : null,
+      baseMerge: baseMergeRefs(publication.baseMerge),
     });
     return { observation, observedAt, decision };
   }
@@ -1809,6 +1809,17 @@ export function createDispatcher(deps: {
     }
     return true;
   }
+  /** The own branch as the discovery read it. */
+  const observedBranch = (observation: DiscoveryObservation) =>
+    observation.kind === 'observed' ? observation.branch : { state: 'unknown' as const, code: observation.code };
+  /** A base change that is GitHub's rebase after the Base's merge is adopted, never a block: the next discovery reads on the trunk. */
+  async function adoptedBaseMerge(work: WorkRecord, decision: DiscoveryDecision, listing: readonly WorkRecord[]): Promise<boolean> {
+    const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
+    if (decision.outcome !== 'base-changed' || !configured) return false;
+    const adopted = await observeBaseMerge({ session, repository: deps.access.repository, repo: configured, work, works: listing, pull: decision.pullRequest });
+    if (adopted?.outcome === 'adopted') observe(work.work_id, 'publication-base-merge-adopted', []);
+    return adopted?.outcome === 'adopted';
+  }
   /** Returns whether a discovery read was made. */
   /** `listing`: every Work of the installation, read BEFORE this Work's remote read — another Work's attempt is recorded at its activation
    * commit, before any push, so each concurrent own publication the read can observe is already in it (ticket 61). */
@@ -1835,16 +1846,7 @@ export function createDispatcher(deps: {
     if (!work || !publication?.verified || running.has(work.work_id)) return false;
     const verifiedPublication = { ...publication, verified: publication.verified };
     const { observation, observedAt, decision } = await discover(work, verifiedPublication, step.attempted, listing);
-    // #391: a base change that is GitHub's rebase after the Base's merge is adopted, never a block; the next discovery reads on the trunk.
-    const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
-    if (decision.outcome === 'base-changed' && configured) {
-      const pull = decision.pullRequest;
-      const adopted = await observeBaseMerge({ session, repository: deps.access.repository, repo: configured, work, works: listing, pull });
-      if (adopted?.outcome === 'adopted') {
-        observe(work.work_id, 'publication-base-merge-adopted', []);
-        return true;
-      }
-    }
+    if (await adoptedBaseMerge(work, decision, listing)) return true;
     const recorded = await recordDiscovery(session, work.work_id, {
       basisExecutionId: publication.basisExecutionId,
       executionId: work.execution?.executionId ?? null,
@@ -1852,7 +1854,7 @@ export function createDispatcher(deps: {
       observedAt,
       ...descriptionTicket(work.ticket),
       decision,
-      branch: observation.kind === 'observed' ? observation.branch : { state: 'unknown', code: observation.code },
+      branch: observedBranch(observation),
     });
     observe(work.work_id, recorded === 'stale' ? 'publication-stale' : `publication-${decision.outcome}`, decision.reasons);
     return true;
@@ -2130,7 +2132,7 @@ export function createDispatcher(deps: {
         ...descriptionTicket(fresh.ticket),
         decision,
         live: true,
-        branch: observation.kind === 'observed' ? observation.branch : { state: 'unknown', code: observation.code },
+        branch: observedBranch(observation),
       });
       observe(work.work_id, recorded === 'stale' ? 'publication-stale' : `publication-${decision.outcome}`, decision.reasons);
       if (recorded === 'stale') return;

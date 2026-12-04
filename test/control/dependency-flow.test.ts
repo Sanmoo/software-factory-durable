@@ -528,7 +528,7 @@ const githubRebase = {
   after: samePatch(mergeCommit, rebasedHead, mergeCommit),
 };
 
-test("#391: after its Base's merge, GitHub's retarget and rebase of the stacked pull request are adopted: no block, no new review round", async t => {
+test("after its Base's merge, GitHub's retarget and rebase of the stacked pull request are adopted: no block, no new review round", async t => {
   const { h } = await mergedBase(t, githubRebase);
   const stacked = (await h.byNumber())[2]!;
   const show = (await h.control().inspect({ kind: 'show', work_id: stacked.work_id })) as Extract<ShowView, { kind: 'work' }>;
@@ -546,7 +546,7 @@ test("#391: after its Base's merge, GitHub's retarget and rebase of the stacked 
   );
 });
 
-test('#391: a missing signal (a base change by a person, a changed patch) is not adopted: the change stays a dispute of the own pull request', async t => {
+test('a missing signal (a base change by a person, a changed patch) is not adopted: the change stays a dispute of the own pull request', async t => {
   const cases: [string, typeof githubRebase][] = [
     ['a person changed the base', { ...githubRebase, events: ['base_ref_changed', 'head_ref_force_pushed'] }],
     ['the patch changed', { ...githubRebase, after: { ...githubRebase.after, patch: 'q'.repeat(64) } }],
@@ -562,7 +562,7 @@ test('#391: a missing signal (a base change by a person, a changed patch) is not
   }
 });
 
-test("#391: a conflict with the trunk after GitHub's rebase opens the conflict repair of today", async t => {
+test("a conflict with the trunk after GitHub's rebase opens the conflict repair of today", async t => {
   const { h } = await mergedBase(t, githubRebase, { mergeable: false });
   const show = (await h.control().inspect({ kind: 'show', work_id: (await h.byNumber())[2]!.work_id })) as Extract<ShowView, { kind: 'work' }>;
   assert.equal(show.work.publication?.base, 'main');
@@ -572,7 +572,7 @@ test("#391: a conflict with the trunk after GitHub's rebase opens the conflict r
   );
 });
 
-test("#391: the merge of the stack's top pull request by merge-async (the synchronous merge answers 403) delivers the Base and the Stacked Work in one cycle", async t => {
+test("the merge of the stack's top pull request by merge-async (the synchronous merge answers 403) delivers the Base and the Stacked Work in one cycle", async t => {
   let shared: Remote | undefined;
   const { h } = await publishedPair(t, {
     execution: remote => ((shared = remote), (remote.ownMerges = { mergedAt: {} }), executionDoubles(remote, []).ports),

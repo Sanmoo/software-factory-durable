@@ -1,4 +1,5 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
+import type { GitHubScope } from '../../contracts/index.js';
 import type { AccessDependencies, ChecksEvaluation, ChecksView } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
 import { evaluateChecks, type ChecksExpectation, type ChecksObservation } from '../rules/checks.js';
@@ -135,6 +136,32 @@ export type ChecksTrackerOptions = {
  * and a global sliding-window bound on full collections. A Work with a running activity is skipped. An explanation identical to the
  * recorded one is not committed. Memory only (rebuilt after restart: then every linked PR is due once).
  */
+/**
+ * The explanation of a full read (none for a light read that found nothing new). GitHub's rebase of a Stacked Work after its Base's merge, once adopted, is explained against the record it
+ * became (trunk, new head). shortcut: a refused candidate reads its signals again on each full read (bounded by the schedule); record the
+ * refusal if that costs.
+ */
+async function explain(input: {
+  session: Session;
+  repository: AccessDependencies['repository'];
+  configured: GitHubScope | undefined;
+  work: WorkRecord;
+  works: readonly WorkRecord[];
+  target: ChecksTarget;
+  observation: ChecksObservation | { kind: 'unchanged' };
+}): Promise<{ target: ChecksTarget; evaluation: ChecksEvaluation | null }> {
+  const { configured, observation } = input;
+  if (observation.kind === 'unchanged') return { target: input.target, evaluation: null };
+  const evaluation = evaluateChecks({ at: new Date().toISOString(), expect: input.target.expect, observation });
+  if (!configured || observation.kind !== 'observed') return { target: input.target, evaluation };
+  const adopted = await observeBaseMerge({ ...input, repo: configured, pull: evaluation.pullRequest });
+  const fresh = adopted?.outcome === 'adopted' ? await readWork(input.session, input.work.work_id) : undefined;
+  const target = fresh ? checksTarget(fresh) : null;
+  return target
+    ? { target, evaluation: evaluateChecks({ at: new Date().toISOString(), expect: target.expect, observation }) }
+    : { target: input.target, evaluation };
+}
+
 export function createChecksTracker(deps: ChecksTrackerOptions) {
   const clock = deps.clock ?? { monotonic: () => performance.now() };
   const minIntervalMs = deps.minIntervalMs ?? 60000;
@@ -208,26 +235,8 @@ export function createChecksTracker(deps: ChecksTrackerOptions) {
         if (observation.kind !== 'unchanged') full.push(now);
         const failures = observation.kind === 'unavailable' ? state.failures + 1 : 0;
         const delay = Math.max(minIntervalMs * 2 ** Math.min(failures, 4), waitOf(observation) * 1000);
-        let evaluation = observation.kind === 'unchanged' ? null : evaluateChecks({ at: new Date().toISOString(), expect: target.expect, observation });
-        let current = target;
-        // #391: GitHub's rebase after the Base's merge, once adopted, is explained against the record it became (trunk, new head).
-        // shortcut: a refused candidate reads its signals again on each full read (bounded by this schedule); record the refusal if it costs.
-        if (configured && evaluation && observation.kind === 'observed') {
-          const adopted = await observeBaseMerge({
-            session: deps.session,
-            repository: deps.access.repository,
-            repo: configured,
-            work,
-            works: listing,
-            pull: evaluation.pullRequest,
-          });
-          const fresh = adopted?.outcome === 'adopted' ? await readWork(deps.session, work.work_id) : undefined;
-          const retargeted = fresh ? checksTarget(fresh) : null;
-          if (retargeted) {
-            current = retargeted;
-            evaluation = evaluateChecks({ at: new Date().toISOString(), expect: retargeted.expect, observation });
-          }
-        }
+        const explained = await explain({ session: deps.session, repository: deps.access.repository, configured, work, works: listing, target, observation });
+        const { evaluation } = explained;
         schedule.set(work.work_id, {
           dueAt: now + delay,
           failures,
@@ -235,7 +244,7 @@ export function createChecksTracker(deps: ChecksTrackerOptions) {
         });
         if (!evaluation) continue;
         if (latest && checksFingerprint(latest) === checksFingerprint(evaluation)) continue;
-        await recordChecks(deps.session, work.work_id, current, evaluation);
+        await recordChecks(deps.session, work.work_id, explained.target, evaluation);
       }
     },
   };

@@ -9,7 +9,7 @@ export type StackJoin =
   | { kind: 'known-failure' | 'unknown'; observedAt: string; code: string; waitSeconds?: number; nextStep: string };
 /**
  * One `from...to` comparison as the base merge adoption needs it: where the compared commits sit (`mergeBase`, `behindBy`) and the
- * identity of their patch (sha256 of every file's name, status and diff). A file without a diff (binary or too large) or a capped file
+ * identity of their patch (sha256 of every file's name, status and diff, without the hunks' line numbers). A file without a diff (binary or too large) or a capped file
  * list leaves the patch unknown.
  */
 export type PatchRead =
@@ -67,6 +67,8 @@ const compareSchema = z.object({
     )
     .optional(),
 });
+/** The line numbers of a hunk header: a clean rebase over a trunk that changed lines above the hunk shifts them, never the patch. */
+const hunkLines = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/gm;
 /** GitHub lists at most 300 files in a comparison: that many may be a capped list. */
 const compareFileCap = 300;
 function patchOf(from: string, to: string, body: unknown): PatchRead {
@@ -75,7 +77,9 @@ function patchOf(from: string, to: string, body: unknown): PatchRead {
   const files = parsed.data.files ?? [];
   if (files.length >= compareFileCap) return { state: 'unknown', from, to, code: 'COMPARISON_FILES_CAPPED' };
   if (files.some(file => file.patch === undefined)) return { state: 'unknown', from, to, code: 'FILE_PATCH_ABSENT' };
-  const identity = files.map(file => [file.filename, file.status, file.previous_filename ?? '', file.patch!]).sort((a, b) => a[0]!.localeCompare(b[0]!));
+  const identity = files
+    .map(file => [file.filename, file.status, file.previous_filename ?? '', file.patch!.replace(hunkLines, '@@')])
+    .sort((a, b) => a[0]!.localeCompare(b[0]!));
   return {
     state: 'complete',
     from,

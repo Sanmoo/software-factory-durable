@@ -441,7 +441,7 @@ test('unexpected ref changes are listed sorted and bounded, also without other W
   );
 });
 
-test("#391: with the Base's merge adopted, the trunk at its merge commit and the Base's branch deleted are expected; anything else still counts", () => {
+test("with the Base's merge adopted, the trunk at its merge commit and the Base's branch deleted are expected; anything else still counts", () => {
   const merge = { trunk: 'main', mergeCommit: 'm'.repeat(40), baseBranch: 'factory/1-a' };
   const before = { 'refs/heads/main': 'b'.repeat(40), 'refs/heads/factory/1-a': 'a'.repeat(40), 'refs/heads/other': 'o'.repeat(40) };
   const now = { 'refs/heads/main': 'm'.repeat(40), 'refs/heads/other': 'o'.repeat(40) };

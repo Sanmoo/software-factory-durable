@@ -136,11 +136,11 @@ export type Remote = {
   environmentReads?: number;
   /** The stacks API per repository: absent = native stacks offered; `unsupported` = its 404; `unavailable` = a failed read. */
   stacks?: Record<string, 'unsupported' | Unavailable>;
-  /** #391: the native stacks `joinStack` built, bottom to top. */
+  /** the native stacks `joinStack` built, bottom to top. */
   nativeStacks?: number[][];
-  /** #391: `readOwnMerge` reads `pullRequests` (absent: the double has no delivery read); `mergedAt` per merged pull request number. */
+  /** `readOwnMerge` reads `pullRequests` (absent: the double has no delivery read); `mergedAt` per merged pull request number. */
   ownMerges?: { mergedAt: Record<number, string> };
-  /** #391: what `readBaseMerge` observes per pull request number (absent: unavailable GITHUB_NOT_FOUND_OR_HIDDEN). */
+  /** what `readBaseMerge` observes per pull request number (absent: unavailable GITHUB_NOT_FOUND_OR_HIDDEN). */
   baseMerges?: Record<number, { events: string[]; before: PatchRead; after: PatchRead }>;
 };
 /** A fact as a test stores it: without `authorAssociation`, the double reports the one of `associations`. */
@@ -876,7 +876,7 @@ function preservationOf(remote: Remote, preserve: string[] | undefined, branch: 
   return { activity, ancestry };
 }
 
-/** #391: the own pull request as the delivery read reports it, from `pullRequests` and `ownMerges`. */
+/** the own pull request as the delivery read reports it, from `pullRequests` and `ownMerges`. */
 function ownMerge(remote: Remote, number: number): OwnPullRequestObservation {
   const found = remote.pullRequests?.[number];
   const at = new Date().toISOString();
@@ -910,7 +910,7 @@ function ownMerge(remote: Remote, number: number): OwnPullRequestObservation {
 }
 
 /**
- * #391: a person's merge of pull request `number` as GitHub answers it (#375). A pull request of a native stack is merged only by
+ * a person's merge of pull request `number` as GitHub answers it. A pull request of a native stack is merged only by
  * `merge-async` (the synchronous `merge` answers 403); merging it merges every pull request below it too, each into the trunk.
  */
 export function mergePullRequest(remote: Remote, number: number, endpoint: 'merge' | 'merge-async'): { status: number; message?: string } {
