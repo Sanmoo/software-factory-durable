@@ -196,7 +196,7 @@ test('A9 part B: the same returned failure in the substitute Execution is not re
   );
 });
 
-test('A9 part B: with the recoveries budget exhausted the automatic recovery shows the usual limit impediment and nothing starts', async t => {
+test('A9 part B: with the recoveries budget exhausted the automatic recovery shows the limit impediment with its Question and nothing starts', async t => {
   const h = await harness(t, { recoveryLimit: 0 });
   await h.start([{ kind: 'fail', code: 'WORKER_SECRET_SYNC_SCHEMA' }, { kind: 'complete' }]);
   await idle(h, 1);
@@ -205,7 +205,7 @@ test('A9 part B: with the recoveries budget exhausted the automatic recovery sho
   const work = await h.work();
   assert.deepEqual(
     [work.impediments.map(item => item.code), work.pendingRecovery!.reason, work.budget!.recoveries.consumed, h.current().doubles.calls('activate').length],
-    [['RECOVERY_LIMIT_REACHED'], 'returned-failure:WORKER_SECRET_SYNC_SCHEMA', 0, 1],
+    [['RECOVERY_LIMIT_REACHED', 'QUESTION_PENDING'], 'returned-failure:WORKER_SECRET_SYNC_SCHEMA', 0, 1],
   );
 });
 
