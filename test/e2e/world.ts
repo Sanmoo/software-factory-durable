@@ -51,15 +51,13 @@ const jiraSource = {
   linkTypes: [],
   triage: triageLabels,
 };
-/** The `models.builder` entry of an installation with the Builder on the Claude Code Harness. */
+/** The `models` entry of a role on the Claude Code Harness: every such entry names the file `factory login` writes. */
 const claudeCodeBuilder = {
   provider: 'anthropic',
   model: 'claude-sonnet-5-5',
   harness: 'claude-code' as const,
   credentialFile: 'credentials/claude-code.json',
 };
-/** The credential of each Reviewer on the Claude Code Harness: both entries name the file `factory login` writes. */
-const claudeCodeReviewers = { standards: claudeCodeBuilder.credentialFile, spec: claudeCodeBuilder.credentialFile };
 /** The number of the scenario's first Ticket, the one a scenario with a single Ticket calls "o Ticket". */
 const firstTicket = 3;
 const readyForAgent = { id: 55, name: 'ready-for-agent' };
@@ -237,7 +235,7 @@ export class FactoryWorld {
         concurrency: this.slots,
         triage,
         ...(this.claudeCodeBuilder ? { builder: claudeCodeBuilder } : {}),
-        ...(this.claudeCodeReviewers ? { reviewerCredentials: claudeCodeReviewers } : {}),
+        ...(this.claudeCodeReviewers ? { reviewers: claudeCodeBuilder } : {}),
       });
     const run = await compose();
     this.after(() => {

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { until } from '../runner/budget.js';
 import { createGitHubAccess, type GhPort } from '../../src/platform/github/index.js';
-import { openControl, type ExecutionPorts, type ListView, type TriagePorts, type WorkView } from '../../src/control/index.js';
+import { openControl, type ListView, type TriagePorts, type WorkView } from '../../src/control/index.js';
 import { composeProductionAccess, composeProductionExecution, type JiraSiteAccess } from '../../src/entrypoints/controller/composition.js';
 import type { TicketSourceConfiguration } from '../../src/entrypoints/configuration.js';
 import type { JiraTransport } from '../../src/issue-tracker/index.js';
@@ -114,8 +114,8 @@ export async function runComposedControl(
     triage?: TriagePorts;
     /** The `models.builder` entry; the release's Pi profile by default. */
     builder?: { provider: string; model: string; harness?: 'pi' | 'claude-code'; credentialFile?: string };
-    /** shortcut: the Reviewers' Claude Code credentials, which production does not compose yet; drop it when it composes them from `models`. */
-    reviewerCredentials?: ExecutionPorts['reviewerCredentials'];
+    /** The `models.standards` and `models.spec` entry; the release's Pi profile by default. */
+    reviewers?: { provider: string; model: string; harness?: 'pi' | 'claude-code'; credentialFile?: string };
   },
 ) {
   const { world, github, fake, guests, clock, watch } = lambda;
@@ -124,7 +124,11 @@ export async function runComposedControl(
     concurrency: input.concurrency ?? effective.concurrency,
     ticketSources: input.sources?.ticketSources ?? effective.ticketSources,
     triage: input.triage ? ({ status: 'on' } as const) : effective.triage,
-    models: { ...effective.models, builder: input.builder ?? effective.models.builder },
+    models: {
+      ...effective.models,
+      builder: input.builder ?? effective.models.builder,
+      ...(input.reviewers ? { standards: input.reviewers, spec: input.reviewers } : {}),
+    },
   };
   const composed = await composeProductionExecution({
     root: world.root,
@@ -141,7 +145,7 @@ export async function runComposedControl(
     },
   });
   if (composed.status !== 'composed') throw new Error(`not composed: ${JSON.stringify(composed)}`);
-  const ports: ExecutionPorts = { ...composed.ports, ...(input.reviewerCredentials ? { reviewerCredentials: input.reviewerCredentials } : {}) };
+  const { ports } = composed;
   const dir = input.storage ?? (await mkdtemp(join(tmpdir(), 'factory-lambda-')));
   if (!input.storage) t.after(() => rm(dir, { recursive: true, force: true }));
   const time = manualClock();
