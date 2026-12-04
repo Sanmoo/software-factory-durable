@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { claudeCodeUsage, createWorkers, sessionUsage } from '../../src/workers/index.js';
-import { recordWorkerLaunch, sessionNeverWritten } from '../../src/platform/host/index.js';
+import { claudeCodeUsageFile, recordWorkerLaunch, sessionNeverWritten } from '../../src/platform/host/index.js';
 
 const line = (value: unknown) => JSON.stringify(value);
 const usage = { input: 3, output: 2, cacheRead: 1, cacheWrite: 0, totalTokens: 6, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.01 } };
@@ -141,6 +141,21 @@ test('A7: the session of an invocation that never returned is found by the launc
   assert.deepEqual(await observe(boot, { executionId: 'e-1', invocationId: 'standards-1' }), { state: 'unavailable', code: 'SESSION_NOT_RECORDED' });
   assert.deepEqual(await observe(other, builder), { state: 'unavailable', code: 'SESSION_NOT_RECORDED' });
   assert.deepEqual(await observe(null, builder), { state: 'unavailable', code: 'SESSION_BOOT_UNKNOWN' });
+  // A Reviewer on Claude Code whose worker died is measured from the usage record its worker kept, never from its native session.
+  const reviewer = await launch(boot, 'w-ccspec', { ...builder, invocationId: 'spec-1', role: 'spec' }, []);
+  await mkdir(join(reviewer, 'profile', 'usage'), { mode: 0o700 });
+  const tokens = { input: 10, output: 5, cacheRead: 3, cacheWrite: 2 };
+  await writeFile(
+    join(reviewer, 'profile', claudeCodeUsageFile),
+    [line({ type: 'session', id: 'cc-spec' }), line({ type: 'response', id: 'msg_1', model: 'm', tokens })].join('\n') + '\n',
+    { mode: 0o600 },
+  );
+  const died = await observe(boot, { executionId: 'e-1', invocationId: 'spec-1' });
+  assert.deepEqual(died.state === 'read' && [died.sessionId, died.integrity, died.entries.map(item => [item.id, item.tokens.total, item.cost])], [
+    'cc-spec',
+    'unverified',
+    [['msg_1', 20, null]],
+  ]);
   // The runtime tree of the boot is gone (environment removed): lost, like any removed session file.
   assert.deepEqual(await observe('boot-77777777-2222-4333-8444-555555555555', builder), { state: 'lost', code: 'SESSION_FILE_MISSING' });
   // A worker that wrote no session, or more than one, is never guessed.

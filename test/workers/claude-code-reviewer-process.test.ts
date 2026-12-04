@@ -3,7 +3,6 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { reviewerBudgetV1 } from '../../src/contracts/index.js';
-import { recordWorkerLaunch } from '../../src/platform/host/index.js';
 import { remainingMs } from '../runner/budget.js';
 import { booted, claudeCodeConfiguration, context, installation, launch, modelId } from './claude-code-worker.fixture.js';
 
@@ -114,8 +113,8 @@ test('a response from another model than the configured one ends a Reviewer on C
 // The budget of a Reviewer on Claude Code: the numbers of `reviewer-v1`, with the relaxations of the Builder's on this Harness.
 const reads = (count: number) => Array.from({ length: count }, (_, item) => use(`checkout/f${item}`));
 const cancelled = (run: Run) => {
-  const { opinion } = resultOf(run);
-  return [resultOf(run).status, opinion.conclusion, opinion.code];
+  const { status, opinion } = resultOf(run);
+  return [status, opinion.conclusion, opinion.code];
 };
 
 test(
@@ -173,38 +172,3 @@ test(
     assert.ok((usage.entries[1]!.cost ?? 0) > 0, JSON.stringify(usage.entries));
   },
 );
-
-test('when a Reviewer worker dies mid-session, the usage of the responses already received is still counted', { timeout: remainingMs() }, async t => {
-  const installed = await installation(t);
-  const { boot, tree } = booted(installed.root);
-  const worker = await installed.worker(tree, 'spec');
-  await recordWorkerLaunch(join(worker.profile, '..'), { ...context, role: 'spec' });
-  let count = 0;
-  const run = await launch(t, [read(index), read(sources), { text: 'never' }], {
-    role: 'spec',
-    files,
-    bootstrap: review([]),
-    directory: worker.profile,
-    async onRead(child) {
-      if (++count === 2) child.kill('SIGKILL');
-    },
-  });
-  assert.equal(
-    run.messages.find(message => message.kind === 'worker-result'),
-    undefined,
-  );
-  const usage = await claudeCodeConfiguration(installed.root).observeUsage({
-    workId: context.workId,
-    boot,
-    session: { invocation: { executionId: context.executionId, invocationId: context.invocationId } },
-  });
-  assert.equal(usage.state, 'read', JSON.stringify(usage));
-  assert.ok(usage.state === 'read');
-  assert.deepEqual(
-    usage.entries.map(entry => [entry.id, entry.tokens.total, entry.cost]),
-    [
-      ['msg_1', 20, null],
-      ['msg_2', 20, null],
-    ],
-  );
-});

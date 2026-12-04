@@ -111,8 +111,12 @@ export type StartRetryRemedy = (typeof startRetryRemedies)[number];
  */
 export const builderBudgetV1 = Object.freeze({ requests: 150, toolCalls: 300, requestTimeoutMinutes: 60 });
 export const builderBudgetMaximumFactor = 2;
-/** Ticket 51 (operator decision 2026-11-19, pilot 35): the fixed reviewer budget of ONE opinion (`reviewer-v1`). Ticket 59: one source for the
- * worker limits, the release record and the owner's secret-sync bound. */
+/**
+ * The fixed reviewer budget of ONE opinion (`reviewer-v1`): one source for the worker limits, the release record and the owner's
+ * secret-sync bound. On the Claude Code Harness the numbers are the same, with the Builder's relaxations: requests are counted once their
+ * response is observed (the session passes the limit by at most one request), and the context bytes, the provider stream bytes and the
+ * binary's own retries are not measured.
+ */
 export const reviewerBudgetV1 = Object.freeze({ requests: 48, toolCalls: 160, requestTimeoutMinutes: 30 });
 /** The fixed model budget of ONE attempt of a Triager (`triager-v1`); the definitive values come from the real qualification. */
 export const triagerBudgetV1 = Object.freeze({ requests: 48, toolCalls: 160, requestTimeoutMinutes: 30 });

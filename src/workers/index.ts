@@ -347,7 +347,7 @@ export function createWorkers(configuration?: Configuration) {
         | { ref: string; sha256: string }
         | { file: string }
         | { copy: { workId: string; name: string; sha256: string } }
-        /** Acceptance finding A7: the session an invocation of THIS Work left in `boot` without returning it (a lost boot, or a dead worker). */
+        /** The session an invocation of THIS Work left in `boot` without returning it (a lost boot, or a dead worker). */
         | { invocation: { executionId: string; invocationId: string } };
     }): Promise<SessionUsage> {
       if (!configuration) return { state: 'unavailable', code: 'WORKER_EXECUTION_NOT_ENABLED' };

@@ -263,7 +263,7 @@ export async function launch(t: TestContext, turns: ScriptedTurn[], owner: Owner
   return { api, f, disk, subprocesses, decoy, directory, code, output, messages };
 }
 
-/** A private installation root, and a worker profile directory in the runtime tree of one of its boots. */
+/** An installation root and the owner's runtime tree of each worker, `r/<boot>/w-<id>/profile/sessions`, every directory private. */
 export async function installation(t: TestContext) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'factory-cc-session-')));
   t.after(() => rm(root, { recursive: true, force: true }));
