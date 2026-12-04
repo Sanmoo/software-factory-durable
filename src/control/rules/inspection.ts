@@ -610,24 +610,36 @@ export function usageSubjects(work: Work): UsageSubject[] {
       for (const role of ['standards', 'spec'] as const) {
         const reviewer = reviewRound.reviewers?.[role];
         if (!reviewer || reviewer.state === 'not-required' || reviewer.source === 'carried') continue;
-        const file = reviewer.opinion?.session.file ?? null;
-        // A Reviewer that started and failed without an opinion in a known boot: its worker's usage record is looked up there.
-        const unreturned = !file && reviewer.receiptId !== null && reviewer.state === 'failed' && Boolean(execution.dispatch.boot);
-        subjects.push({
-          executionId: execution.executionId,
-          role,
-          round: reviewRound.round,
-          attempt: reviewer.attempt ?? 1,
-          invocationId: reviewer.invocationId,
-          outcome: reviewer.opinion?.conclusion ?? reviewer.failure?.code ?? reviewer.state,
-          session: reviewer.opinion ? { sessionId: null, mode: reviewer.opinion.session.mode ?? 'new' } : unreturned ? { sessionId: null, mode: 'new' } : null,
-          missing: unreturned ? null : reviewerMissing(reviewer, file),
-          ...(unreturned && { unreturned: true as const, endedBy: 'interruption' as const }),
-        });
+        subjects.push(reviewerSubject(execution, reviewRound.round, role, reviewer));
       }
   }
   return subjects;
 }
+
+function reviewerSubject(execution: ExecutionView, round: number, role: 'standards' | 'spec', reviewer: ReviewerView): UsageSubject {
+  const base = {
+    executionId: execution.executionId,
+    role,
+    round,
+    attempt: reviewer.attempt ?? 1,
+    invocationId: reviewer.invocationId,
+    outcome: reviewerOutcome(reviewer),
+  };
+  if (reviewerUnreturned(execution, reviewer))
+    return { ...base, session: { sessionId: null, mode: 'new' }, missing: null, unreturned: true, endedBy: 'interruption' };
+  const { opinion } = reviewer;
+  return {
+    ...base,
+    session: opinion ? { sessionId: null, mode: opinion.session.mode ?? 'new' } : null,
+    missing: reviewerMissing(reviewer, opinion?.session.file ?? null),
+  };
+}
+
+const reviewerOutcome = (reviewer: ReviewerView) => reviewer.opinion?.conclusion ?? reviewer.failure?.code ?? reviewer.state;
+
+/** A Reviewer that started and failed without an opinion in a known boot: its worker's usage record is looked up there. */
+const reviewerUnreturned = (execution: ExecutionView, reviewer: ReviewerView) =>
+  !reviewer.opinion?.session.file && reviewer.receiptId !== null && reviewer.state === 'failed' && Boolean(execution.dispatch.boot);
 
 function builderSubject(work: Work, execution: ExecutionView): UsageSubject {
   const session = execution.end?.session ?? null;
@@ -702,13 +714,11 @@ export function sessionLocator(
   const execution = executionsOf(work).find(item => item.executionId === subject.executionId);
   if (!execution) return null;
   if (subject.role === 'builder') return builderLocator(execution, subject);
-  for (const reviewRound of execution.review?.rounds ?? []) {
-    const reviewer = reviewRound.round === subject.round ? reviewRound.reviewers?.[subject.role as 'standards' | 'spec'] : undefined;
-    if (reviewer?.invocationId !== subject.invocationId) continue;
-    if (reviewer.opinion?.session.file) return { file: reviewer.opinion.session.file };
-    if (subject.unreturned) return { invocation: { executionId: execution.executionId, invocationId: reviewer.invocationId } };
-  }
-  return null;
+  const reviewer = (execution.review?.rounds ?? [])
+    .map(item => (item.round === subject.round ? item.reviewers?.[subject.role as 'standards' | 'spec'] : undefined))
+    .find(item => item?.invocationId === subject.invocationId);
+  if (reviewer?.opinion?.session.file) return { file: reviewer.opinion.session.file };
+  return reviewer && subject.unreturned ? { invocation: { executionId: execution.executionId, invocationId: reviewer.invocationId } } : null;
 }
 
 /** The Builder's recorded session ref; for a lost boot (finding A7), its invocation to look the session up by. */
