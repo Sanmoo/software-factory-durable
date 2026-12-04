@@ -42,7 +42,7 @@ import { builderEdit } from './edit.js';
 import { createToolLedger } from './gates.js';
 import { budgetFor, size, type QualificationLimit, type QualificationLimits } from './oauth-qualification.js';
 import { reviewerRead } from './read.js';
-import { composeOpinion, createReadObserver, observedRead, recordOpinion, reviewerBashOffered, reviewerTools } from './review.js';
+import { composeOpinion, createReadObserver, type SessionMode, observedRead, recordOpinion, reviewerBashOffered, reviewerTools } from './review.js';
 import { builderToolNames } from './session-ref.js';
 import type { ClaudeCodeUsageLine } from './session-usage.js';
 import { loadSkillPack, skillPackForRole, skillPacks } from './skill-pack.js';
@@ -142,8 +142,6 @@ async function continuedCopy(profile: ClaudeCodeProfile, invocation: Invocation)
   if (basename(copy.file) !== `${copy.sessionId}.jsonl`) throw new Error('WORKER_SESSION_INVALID');
   return copy;
 }
-
-type SessionMode = { mode: 'new' | 'continued' | 'replaced'; from: string | null; code: string | null };
 
 /**
  * The session a Reviewer's round opens, as on the Pi: the owner's copy of the earlier round's session, resumed by its path, or a new one,
@@ -675,15 +673,20 @@ export async function executeSession(options: Options, invocation: Invocation, r
   const opened: ReturnType<typeof open>[] = [];
   let ended: Awaited<ReturnType<typeof builderTurns>> | undefined;
   try {
+    const reviewerCopy = continued !== undefined && continued === reviewer.copy ? continued : undefined;
     const first = await firstTurn(
-      resume => opened[opened.push(open(resume)) - 1]!,
-      continued?.file,
-      continued !== undefined && continued === reviewer.copy,
-      () => {
-        continued = undefined;
-        reviewer.mode = { mode: 'replaced', from: reviewer.mode.from, code: 'SESSION_RESUME_FAILED' };
+      resume => {
+        const session = open(resume);
+        opened.push(session);
+        return session;
       },
+      continued?.file,
+      reviewerCopy?.sessionId,
     );
+    if (first.unresumed) {
+      continued = undefined;
+      reviewer.mode = { mode: 'replaced', from: reviewer.mode.from, code: 'SESSION_OPEN_FAILED' };
+    }
     ended = await builderTurns(first.turns, first.input, roleTools, options, invocation, signal);
   } catch (error) {
     if (!signal.aborted && !roleTools.asked()) throw error;
@@ -703,22 +706,20 @@ export async function executeSession(options: Options, invocation: Invocation, r
 }
 
 /**
- * The session after its first turn, in which the binary announces its inventory. It announces none for a Reviewer's copy it cannot resume:
- * that round goes on in a new session, a substitute as on the Pi (`substitute`).
+ * The session after its first turn, in which the binary announces its inventory. For a Reviewer's copy (`reviewerCopy`, its session id)
+ * the binary did not resume, announcing none or another session, the round goes on in a new session, `unresumed`, as on the Pi.
  */
 async function firstTurn<T extends { turns: { next(): Promise<unknown>; sessionId(): string | undefined } }>(
   open: (resume: string | undefined) => T,
   resume: string | undefined,
-  reviewerCopy: boolean,
-  substitute: () => void,
+  reviewerCopy: string | undefined,
 ) {
   const resumed = open(resume);
   await resumed.turns.next();
-  if (!reviewerCopy || resumed.turns.sessionId() !== undefined) return resumed;
-  substitute();
+  if (reviewerCopy === undefined || resumed.turns.sessionId() === reviewerCopy) return { ...resumed, unresumed: false };
   const opened = open(undefined);
   await opened.turns.next();
-  return opened;
+  return { ...opened, unresumed: true };
 }
 
 /** The tools of the session's role: the Builder's, or a Reviewer's observed read and its `bash` when offered. */
