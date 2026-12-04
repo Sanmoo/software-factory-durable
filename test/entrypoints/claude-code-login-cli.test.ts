@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { ended, remainingMs } from '../runner/budget.js';
 
 // A local executable stands in for the release's Claude Code binary; `script` gives the CLI the operator's terminal.
 const cli = resolve('dist/src/entrypoints/cli.js');
@@ -16,7 +17,7 @@ async function installation(t: TestContext) {
   const base = await mkdtemp(join(tmpdir(), 'factory-cc-login-'));
   t.after(() => rm(base, { recursive: true, force: true }));
   const root = join(base, 'root');
-  assert.equal(spawnSync(process.execPath, [cli, 'setup', '--root', root, '--json']).status, 0);
+  assert.equal(spawnSync(process.execPath, [cli, 'setup', '--root', root, '--json'], { timeout: remainingMs() }).status, 0);
   const fake = join(base, 'fake');
   await mkdir(fake);
   const trace = join(base, 'trace');
@@ -31,9 +32,13 @@ async function installation(t: TestContext) {
 }
 
 /** Runs `factory login` on a pseudo-terminal, pastes `paste` once the prompt shows, and returns the exit code and what the terminal showed. */
-function login(fake: string, args: string[], paste?: string): Promise<{ code: number; screen: string }> {
+async function login(fake: string, args: string[], paste?: string): Promise<{ code: number; screen: string }> {
   const command = [process.execPath, '--import', hooks, cli, 'login', ...args].map(quote).join(' ');
-  const child = spawn('script', ['-qec', command, '/dev/null'], { env: { ...process.env, FAKE_CLAUDE_CODE_PACKAGE: fake }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn('script', ['-qec', command, '/dev/null'], {
+    env: { ...process.env, FAKE_CLAUDE_CODE_PACKAGE: fake },
+    stdio: ['pipe', 'pipe', 'pipe'],
+    detached: true,
+  });
   let screen = '';
   let pasted = false;
   const onOutput = (chunk: Buffer) => {
@@ -45,7 +50,8 @@ function login(fake: string, args: string[], paste?: string): Promise<{ code: nu
   };
   child.stdout.on('data', onOutput);
   child.stderr.on('data', onOutput);
-  return new Promise(resolvePromise => child.on('exit', code => resolvePromise({ code: code ?? -1, screen })));
+  const { code } = await ended(child, () => (pasted ? 'after the paste' : `before the prompt: ${JSON.stringify(screen)}`));
+  return { code: code ?? -1, screen };
 }
 
 const traces = async (trace: string) =>
@@ -81,7 +87,7 @@ test('the API key login saves the pasted key without running setup-token, and a 
   assert.equal((await stat(f.file)).mode & 0o777, 0o600);
 });
 
-test('a value of the wrong format, an open existing file or an open credentials directory is refused without writing', async t => {
+test('a value of the wrong format, an open existing file, an open credentials directory or a link is refused without writing', async t => {
   const f = await installation(t);
   for (const paste of ['not-a-token', apiKey]) {
     const result = await login(f.fake, ['--harness', 'claude-code', '--root', f.root], paste);
@@ -100,6 +106,12 @@ test('a value of the wrong format, an open existing file or an open credentials 
   assert.equal(open.code, 2);
   assert.match(open.screen, /CLAUDE_CODE_CREDENTIAL_PATH/);
   await assert.rejects(stat(f.file));
+  const elsewhere = join(f.root, '..', 'elsewhere');
+  await mkdir(elsewhere, { mode: 0o700 });
+  await symlink(join(elsewhere, 'claude-code.json'), f.file);
+  const linked = await login(f.fake, ['--harness', 'claude-code', '--root', f.root, '--api-key'], apiKey);
+  assert.match(linked.screen, /CLAUDE_CODE_CREDENTIAL_PATH/);
+  await assert.rejects(stat(join(elsewhere, 'claude-code.json')));
 });
 
 test('login arguments: the Pi login is unchanged, and the Claude Code login takes only a canonical root and --api-key', async t => {

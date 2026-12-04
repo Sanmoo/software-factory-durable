@@ -63,7 +63,7 @@ export async function readClaudeCodeCredential(path: string): Promise<ClaudeCode
 }
 
 /** The installation's Claude Code credential file, which `factory login --harness claude-code` writes. */
-export const claudeCodeCredentialFile = 'credentials/claude-code.json';
+const claudeCodeCredentialFile = 'credentials/claude-code.json';
 // Format only, no network: the subscription token `claude setup-token` prints, or an Anthropic API key. Pasting one kind for the other fails.
 const credentialFormats = {
   'subscription-token': /^sk-ant-oat\d{2}-[A-Za-z0-9_-]{20,4000}$/,
