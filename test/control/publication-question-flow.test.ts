@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { openControl } from '../../src/control/index.js';
+import type { ListView, ShowView, WorkView } from '../../src/control/types.js';
+import { comment, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { app, executionDoubles, publishOwn, type Script } from './publication-doubles.js';
+import { untilHolds } from '../runner/budget.js';
+
+// Flow level: real Control + Pi Durable + temporary SQLite with the real review rounds; GitHub, Sandbox, Workers and credentials doubled.
+// A publication stop is asked about on the Ticket and the developer's `continue` decides it. Not evidence of a real VM, worker or GitHub.
+const developer = { id: 501, login: 'operator-one', type: 'User' };
+
+async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Script[]) {
+  const dir = await mkdtemp(join(tmpdir(), 'factory-publication-question-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], comments: { 3: [] } };
+  const github = githubDoubles(remote);
+  const execution = executionDoubles(remote, scripts);
+  // The calendar of the persisted recovery waits, moved forward while the test waits.
+  let calendarOffset = 0;
+  execution.ports.calendar = { now: () => Date.now() + calendarOffset };
+  const time = manualClock();
+  const control = await openControl({
+    storagePath: join(dir, 'control.sqlite'),
+    runtimeInventory: 'empty',
+    execution: execution.ports,
+    access: {
+      tracker: github.tracker,
+      repository: github.repository,
+      repositories: [{ ...scope, recoveryLimit: 0 }],
+      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+      operators: ['operator-one'],
+      factoryApp: async () => app,
+    },
+    polling: { intervalSeconds: 60, clock: time.clock },
+  });
+  const stop = new AbortController();
+  const running = control.run(stop.signal);
+  t.after(async () => {
+    stop.abort();
+    await running;
+  });
+  const work = async () => ((await control.inspect({ kind: 'list' })) as ListView).works[0] as WorkView;
+  const questions = async () => {
+    const listed = await work();
+    if (!listed) return [];
+    return ((await control.inspect({ kind: 'show', work_id: listed.work_id })) as Extract<ShowView, { kind: 'work' }>).questions.filter(item => item.stop);
+  };
+  const settle = (predicate: () => Promise<boolean>, label: string) =>
+    untilHolds(
+      label,
+      async () => {
+        if (await predicate()) return true;
+        if (time.isSleeping()) time.advance();
+        calendarOffset += 60000;
+        return false;
+      },
+      5,
+    );
+  const asked = async (code: string) => {
+    await settle(async () => (await questions()).some(item => item.stop!.code === code && item.publication.state === 'published'), `asked about ${code}`);
+    const question = (await questions()).find(item => item.stop!.code === code)!;
+    const posted = remote.comments![3]!.find(item => item.body.includes(`software-factory:question:${question.questionId}`))!.body;
+    return { question, posted };
+  };
+  const answer = (questionId: string, word: string) => remote.comments![3]!.push(comment(`/factory answer ${questionId} ${word}`, developer));
+  const activations = () => execution.calls.filter(call => call.kind === 'activate').length;
+  return { remote, work, questions, settle, asked, answer, activations };
+}
+
+test('a publication that left nothing on GitHub is asked about; continue reads the remote again and, still undecided, brings the Work back as a recovery that publishes', async t => {
+  const h = await harness(t, [
+    { kind: 'implement', head: 'd'.repeat(40) },
+    { kind: 'publish', publish: () => {}, end: 'success' },
+    { kind: 'implement', head: 'e'.repeat(40) },
+    { kind: 'publish', publish: publishOwn(), end: 'success' },
+  ]);
+  const { question, posted } = await h.asked('PUBLICATION_BLOCKED');
+  assert.match(posted, /its publication could not be decided \(PUBLICATION_OUTCOME_UNCONFIRMED/);
+  assert.match(posted, /if that read does not decide either, the Work comes back in a new Execution/);
+  assert.doesNotMatch(posted, /factory reevaluate-publication/);
+  assert.equal(h.activations(), 2);
+  h.answer(question.questionId, 'continue');
+  await h.settle(async () => (await h.work()).publication?.state === 'published', 'published by the recovery');
+  const work = await h.work();
+  assert.deepEqual(
+    [work.publication!.linkedHeads, work.impediments, work.budget!.recoveries.granted, h.activations()],
+    [['e'.repeat(40)], [], 1, 4],
+    'the read decided nothing, so one recovery implemented and published again, granted by the same answer',
+  );
+  const reevaluated = work.history.find(item => item.event === 'publication-reevaluated');
+  assert.match(reevaluated && 'detail' in reevaluated ? reevaluated.detail : '', new RegExp(`^factory-question-${question.questionId}:still-blocked:`));
+  assert.deepEqual(
+    (await h.questions()).map(item => [item.state, item.stop!.decision]),
+    [['answered', 'continue']],
+  );
+});
+
+test('a publication session that did more than publish is asked about with what it did; continue reads the remote again and decides from it', async t => {
+  const h = await harness(t, [
+    { kind: 'implement', head: 'd'.repeat(40) },
+    { kind: 'publish', publish: publishOwn({ draft: false }), end: 'success' },
+  ]);
+  const { question, posted } = await h.asked('GUEST_EFFECT_OUT_OF_SCOPE');
+  assert.match(posted, /its publication session did more than publish: PULL_REQUEST_NOT_DRAFT/);
+  assert.deepEqual(
+    (await h.questions()).map(item => item.stop!.code),
+    ['GUEST_EFFECT_OUT_OF_SCOPE'],
+    'one Question for the block',
+  );
+  // The developer puts the pull request back to draft on GitHub, then answers.
+  h.remote.pulls[3]![0]!.draft = true;
+  h.answer(question.questionId, 'continue');
+  await h.settle(async () => (await h.work()).publication?.state === 'published', 'linked after the read');
+  const work = await h.work();
+  assert.deepEqual(
+    [work.publication!.reevaluation!.state, work.publication!.reevaluation!.outcome, work.impediments, h.activations()],
+    ['accepted', 'linked', [], 2],
+    'nothing is published again',
+  );
+});

@@ -414,6 +414,8 @@ async function acceptNewReviewRound(session: Session, input: Extract<CycleInput,
       at,
       reason: 'operator-new-review-round',
     });
+    // After a review that ended incomplete, the Question about nothing publishable is decided by this command.
+    await withdrawFactoryQuestion(tx, work!, { stop: 'PUBLICATION_NOT_PUBLISHABLE' }, 'local-cli', at);
     return receiptOf(input, work!.work_id, 'accepted', null);
   });
 }

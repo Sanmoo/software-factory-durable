@@ -6,19 +6,23 @@ import { counterOf, exhaustionCodes, type BudgetCounterName } from '../rules/bud
 import { budgetAnswer, budgetAnswerKeywords, budgetQuestion, continueAmount } from '../rules/budget-question.js';
 import { occupying } from '../rules/cycles.js';
 import { impediment } from '../rules/impediment-owner.js';
+import { guestEffectOutOfScope, liveBasisRecoverable, liveBlockUnread, reevaluableReasons } from '../rules/publication.js';
+import { readinessAction } from '../rules/readiness.js';
 import { validateQuestionRequest } from '../rules/questions.js';
-import { continueStop, stopQuestion, stopsOf } from '../rules/stop-question.js';
+import { continueStop, stopQuestion, stopsOf, type StopCode } from '../rules/stop-question.js';
 import { ticketIndex, works, type WorkRecord } from './admission.js';
 import { applyGrant, ensureBudget } from './budget.js';
 import { cancelIn } from './cycles.js';
+import { liftLiveBlock } from './publication.js';
 import { questions, questionSha256, readQuestions, withdrawFactoryQuestion, type FactorySubject } from './questions.js';
 import { applyRecoveryRequest } from './recovery-request.js';
 import type { Session } from './store.js';
 
 // The Factory's own Questions on the Ticket: when a budget counter of a Work is exhausted, and when the Work stopped where trying again by
-// itself is not safe. This pass runs after each polling cycle, one commit per Work: it applies the accepted answers not applied yet
-// (`continue` grants or tries again, `end` cancels, anything else decides nothing), then asks for each exhaustion or stop without an open
-// Question and withdraws the Question of one that was resolved another way (a `factory grant`, a `factory resume`).
+// itself is not safe, its publication included. This pass runs after each polling cycle, one commit per Work: it applies the accepted
+// answers not applied yet (`continue` grants, tries again, has the remote read again or repeats the conversion; `end` cancels; anything else
+// decides nothing), then asks for each exhaustion or stop without an open Question and withdraws the Question of one that was resolved
+// another way (a `factory grant`, `resume`, `reevaluate-publication` or `authorize-readiness`).
 
 type Limits = Pick<ConfiguredRepository, 'correctionLimit' | 'recoveryLimit'>;
 type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
@@ -27,7 +31,26 @@ const counters: readonly BudgetCounterName[] = ['corrections', 'recoveries', 'co
 const exhausted = (work: WorkRecord, counter: BudgetCounterName) => work.impediments.some(item => item.code === exhaustionCodes[counter]);
 /** Nothing of the Work runs: its Execution, if any, ended and released its Slot. */
 const idle = (work: WorkRecord) => !(work.execution && occupying(work.execution));
-const stopsOfWork = (work: WorkRecord) => stopsOf({ impediments: work.impediments, blockedRequest: work.execution?.blockedRequest });
+/** The blocked publication, as the publication stops see it. */
+function blockedPublication(work: WorkRecord) {
+  const publication = work.publication;
+  if (publication?.state !== 'blocked') return null;
+  return { reevaluable: reevaluableReasons(publication.reasons), rereading: publication.reevaluation?.state === 'pending' || liveBlockUnread(publication) };
+}
+/** The not-applied conversion that waits for a decision to be repeated, while no other conversion is under way. */
+function awaitingConversion(work: WorkRecord) {
+  const view = work.readiness;
+  if (!view || (view.effect && (view.effect.state === 'intended' || view.effect.state === 'attempted'))) return null;
+  return readinessAction({ evaluation: view.latest, view, observed: view.flag.observed }).awaiting ?? null;
+}
+const stopsOfWork = (work: WorkRecord) =>
+  stopsOf({
+    impediments: work.impediments,
+    blockedRequest: work.execution?.blockedRequest,
+    publication: blockedPublication(work),
+    returning: work.queue.pending || Boolean(work.pendingRecovery),
+    conversionNotApplied: Boolean(awaitingConversion(work)),
+  });
 /** What the Work needs a decision on now. */
 const subjects = (work: WorkRecord): Subject[] => [
   ...counters.filter(counter => exhausted(work, counter)).map(budget => ({ budget })),
@@ -110,25 +133,78 @@ async function apply(tx: Tx, work: WorkRecord, question: QuestionView, subject: 
   const grant = (counter: BudgetCounterName, amount: number) =>
     applyGrant(work, configured, { request_id, origin: answer!.origin.kind, answer: { questionId, author: answer!.author }, counter, amount }, at);
   if ('budget' in subject) grant(subject.budget, continueAmount(counterOf(budget, subject.budget)));
-  else tryAgain(work, continueStop(subject.stop, budget.recoveries), grant, request_id, at);
+  else continueOn(work, subject.stop, budget.recoveries, grant, request_id, at);
   return decision;
 }
 
-/** `continue` on a stop: the stop is lifted and the Work returns as one operational recovery. */
-function tryAgain(
+/** `continue` on a stop, as the rule plans it. */
+function continueOn(
   work: WorkRecord,
-  plan: ReturnType<typeof continueStop>,
+  code: StopCode,
+  recoveries: Parameters<typeof continueStop>[1],
   grant: (counter: 'recoveries', amount: number) => unknown,
   request_id: string,
   at: string,
 ) {
-  work.impediments = work.impediments.filter(item => item.code !== plan.lift);
-  if (plan.bootsFromZero) work.bootLedger = [];
+  const plan = continueStop(code, recoveries);
   // `continue` never leads straight to a Question for lack of a recovery unit: the same answer grants the initial limit again.
   if (plan.grantRecoveries) grant('recoveries', plan.grantRecoveries);
-  applyRecoveryRequest(work, { executionId: work.execution?.executionId ?? null, code: plan.lift, at, reason: `question-continue:${plan.lift}` });
-  work.history.push({ at, event: 'resume-accepted', origin: 'controller-dispatch', detail: `${request_id}:${plan.lift}` });
+  if (plan.then === 'recover') tryAgain(work, plan, request_id, at);
+  else if (plan.then === 'repeat-conversion') repeatConversion(work, request_id, at);
+  else reevaluate(work, code, request_id, at);
 }
+
+/** `continue` on a stop: the stop is lifted and the Work returns as one operational recovery (a new review round after nothing publishable). */
+function tryAgain(work: WorkRecord, plan: ReturnType<typeof continueStop>, request_id: string, at: string) {
+  const code = plan.lift!;
+  work.impediments = work.impediments.filter(item => item.code !== code);
+  if (plan.bootsFromZero) work.bootLedger = [];
+  applyRecoveryRequest(work, { executionId: work.execution?.executionId ?? null, code, at, reason: `question-continue:${code}` });
+  work.history.push({ at, event: 'resume-accepted', origin: 'controller-dispatch', detail: `${request_id}:${code}` });
+}
+
+/**
+ * `continue` on a blocked publication: the next discovery pass reads the remote again in full and decides, as `factory reevaluate-publication`
+ * would, without its eligibility (the answer is the decision). The block stays until that read; nothing is published by the answer itself.
+ * A live-basis block whose verified commit is known on the Work branch returns to the ordinary discovery at once.
+ */
+function reevaluate(work: WorkRecord, code: StopCode, request_id: string, at: string) {
+  const publication = work.publication!;
+  work.history.push({ at, event: 'publication-reevaluation-requested', origin: 'controller-dispatch', detail: request_id });
+  if (liveBasisRecoverable(publication, work.preservation ?? null)) {
+    liftLiveBlock(work, at, `question:${request_id}`);
+    return;
+  }
+  publication.reevaluation = {
+    request_id,
+    reason: `question-continue:${code}`,
+    requestedAt: at,
+    state: 'pending',
+    settledAt: null,
+    outcome: null,
+    reasons: [],
+  };
+  publication.updatedAt = at;
+}
+
+/** `continue` on a not-applied conversion: ONE authorization to repeat it, bound to that conversion, as `factory authorize-readiness` gives. */
+function repeatConversion(work: WorkRecord, request_id: string, at: string) {
+  const awaiting = awaitingConversion(work)!;
+  const purpose = 'repeat-conversion' as const;
+  work.readiness!.authorization = { request_id, at, reason: 'question-continue', purpose, binding: { kind: 'not-applied', effectId: awaiting.effectId } };
+  work.history.push({ at, event: 'readiness-authorized', origin: 'controller-dispatch', detail: `${purpose}:${request_id}` });
+}
+
+const listed = (reasons: readonly string[]) => reasons.slice(0, 8).join(', ') || null;
+const reasonsOf = (work: WorkRecord) => listed(work.publication?.reasons ?? []);
+/** What the Question about a stop names: the failure, the reasons of the publication, what it did out of scope, or where the conversion went. */
+const detailOf: Partial<Record<StopCode, (work: WorkRecord) => string | null>> = {
+  RECOVERY_BLOCKED: work => work.execution?.blockedRequest?.code ?? null,
+  PUBLICATION_NOT_PUBLISHABLE: reasonsOf,
+  PUBLICATION_BLOCKED: reasonsOf,
+  GUEST_EFFECT_OUT_OF_SCOPE: work => listed(guestEffectOutOfScope(work.publication?.reasons ?? [])),
+  CONVERSION_NOT_APPLIED: work => (awaitingConversion(work)?.action === 'convert-to-draft' ? 'back to draft' : 'to ready for review'),
+};
 
 /** The Question about a budget counter or a stop, and the next step its pending Impediment shows. */
 function questionOf(work: WorkRecord, subject: Subject, questionId: string, limits: (repository: string) => Limits | undefined, at: string) {
@@ -143,10 +219,9 @@ function questionOf(work: WorkRecord, subject: Subject, questionId: string, limi
       about: { budget: { counter: subject.budget, decision: null } },
     };
   }
-  const execution = work.execution;
-  const failure = subject.stop === 'RECOVERY_BLOCKED' ? (execution?.blockedRequest?.code ?? null) : null;
+  const detail = detailOf[subject.stop]?.(work) ?? null;
   return {
-    text: stopQuestion({ questionId, workId: work.work_id, code: subject.stop, failure, publication: Boolean(execution?.request.publication) }),
+    text: stopQuestion({ questionId, workId: work.work_id, code: subject.stop, detail, publication: Boolean(work.execution?.request.publication) }),
     nextStep: `This Work stopped (${subject.stop}). ${answers}.`,
     detail: `stopped:${subject.stop}`,
     about: { stop: { code: subject.stop, decision: null } },

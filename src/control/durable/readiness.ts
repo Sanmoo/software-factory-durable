@@ -10,6 +10,7 @@ import { evaluateJiraWorkOf } from './jira-evaluation.js';
 import type { OwnCycleFacts } from '../rules/dependencies.js';
 import type { DependencyEvaluation } from '../types.js';
 import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './admission.js';
+import { withdrawFactoryQuestion } from './questions.js';
 import type { Session } from './store.js';
 
 // Ticket 16 (spec §3.4, §9.2 steps 6-7, §9.3): internal readiness of the linked own PR and its draft/ready conversion, a CONTROLLER effect:
@@ -296,6 +297,7 @@ export async function acceptReadinessAuthorization(
       const binding = { kind: 'not-applied' as const, effectId: last.effectId };
       view.authorization = { request_id: input.request_id, at, reason: input.reason, purpose, binding };
       work.history.push({ at, event: 'readiness-authorized', origin: 'local-cli', detail: `${purpose}:${input.request_id}` });
+      await withdrawFactoryQuestion(tx, work, { stop: 'CONVERSION_NOT_APPLIED' }, 'local-cli', at);
       receipt = {
         kind: 'durable',
         request_id: input.request_id,

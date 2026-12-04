@@ -1261,7 +1261,16 @@ export type QuestionView = {
   budget?: { counter: 'corrections' | 'recoveries' | 'continuations'; decision: 'continue' | 'end' | 'none' | null };
   /** A `controller-budget` Question about a stop where trying again by itself is not safe: its Impediment code, and what the answer decided. */
   stop?: {
-    code: 'RECOVERY_BLOCKED' | 'NO_PROGRESS_BETWEEN_BOOTS' | 'EXECUTION_TIMEOUT' | 'PROMPT_TOO_LARGE' | 'RECOVERY_CONTEXT_INSUFFICIENT';
+    code:
+      | 'RECOVERY_BLOCKED'
+      | 'NO_PROGRESS_BETWEEN_BOOTS'
+      | 'EXECUTION_TIMEOUT'
+      | 'PROMPT_TOO_LARGE'
+      | 'RECOVERY_CONTEXT_INSUFFICIENT'
+      | 'PUBLICATION_NOT_PUBLISHABLE'
+      | 'GUEST_EFFECT_OUT_OF_SCOPE'
+      | 'PUBLICATION_BLOCKED'
+      | 'CONVERSION_NOT_APPLIED';
     decision: 'continue' | 'end' | 'none' | null;
   };
   content: { question: string; context: string; sha256: string; reference: { workId: string; id: string } };
@@ -1997,7 +2006,7 @@ export type WorkView = {
         detail: string;
       }
     /** Ticket 61: the operator asked to re-evaluate a blocked publication (`<request id>`). */
-    | { at: string; event: 'publication-reevaluation-requested'; origin: 'local-cli'; detail: string }
+    | { at: string; event: 'publication-reevaluation-requested'; origin: 'local-cli' | 'controller-dispatch'; detail: string }
     | { at: string; event: 'checks-evaluated'; origin: 'controller-checks'; detail: string }
     /* ticket 44 */
     | { at: string; event: 'environment-evaluated'; origin: 'github-polling' | 'jira-polling' | 'controller-dispatch'; detail: string }
@@ -2009,7 +2018,7 @@ export type WorkView = {
         origin: 'controller-readiness';
         detail: string;
       }
-    | { at: string; event: 'readiness-authorized'; origin: 'local-cli'; detail: string }
+    | { at: string; event: 'readiness-authorized'; origin: 'local-cli' | 'controller-dispatch'; detail: string }
     | {
         at: string;
         event: 'delivery-observed' | 'delivery-confirmed' | 'cleanup-evaluated' | 'evidence-preserved' | 'cleanup-intended' | 'cleanup-result';

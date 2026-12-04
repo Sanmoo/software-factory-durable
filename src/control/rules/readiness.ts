@@ -5,6 +5,7 @@ import type {
   Impediment,
   PublicationView,
   ReadinessBasis,
+  ReadinessEffect,
   ReadinessEvaluation,
   ReadinessReason,
   ReadinessView,
@@ -191,7 +192,14 @@ export function evaluateReadiness(input: {
   };
 }
 
-export type ReadinessAction = { action: 'none' | 'mark-ready' | 'convert-to-draft'; blocked: string[]; notes: string[]; authorization: string | null };
+/** `awaiting`: the not-applied conversion a repetition must be authorized for, when that is what blocks. */
+export type ReadinessAction = {
+  action: 'none' | 'mark-ready' | 'convert-to-draft';
+  blocked: string[];
+  notes: string[];
+  authorization: string | null;
+  awaiting?: Pick<ReadinessEffect, 'effectId' | 'action'>;
+};
 /**
  * Spec §9.3: which conversion applies to the OBSERVED flag. Ready → mark ready, whoever placed the draft (a person who wants to hold the PR
  * requests changes or cancels the Work); confirmed loss → back to draft only when the Factory placed ready; unknown → nothing (no flag
@@ -225,7 +233,7 @@ export function readinessAction(input: {
     if (!(failed.neverSent && unsent <= 1)) {
       const binding = granted?.binding;
       if (granted?.purpose !== 'repeat-conversion' || binding?.kind !== 'not-applied' || binding.effectId !== failed.effectId)
-        return none(['CONVERSION_NOT_APPLIED_AUTHORIZATION_REQUIRED']);
+        return { ...none(['CONVERSION_NOT_APPLIED_AUTHORIZATION_REQUIRED']), awaiting: { effectId: failed.effectId, action: failed.action } };
       authorization = granted.request_id;
     }
   }

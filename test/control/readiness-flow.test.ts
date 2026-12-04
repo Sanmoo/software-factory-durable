@@ -9,6 +9,8 @@ import type { Session } from '../../src/control/durable/store.js';
 import { heldSlots, initializeSlots } from '../../src/control/durable/execution.js';
 import { createChecksTracker, checksTarget } from '../../src/control/durable/checks.js';
 import { acceptReadinessAuthorization, createReadinessDesk } from '../../src/control/durable/readiness.js';
+import { settleFactoryQuestions } from '../../src/control/durable/factory-question.js';
+import { acceptAnswer, readQuestions } from '../../src/control/durable/questions.js';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { PullRequestObservation } from '../../src/code-repository/index.js';
 import { githubDoubles, remoteIssue, scope, ticket, type Remote } from './doubles.js';
@@ -68,6 +70,16 @@ async function world(t: { after(fn: () => Promise<void>): void }, remote: Partia
   };
   const calls = (method: string) => github.calls.filter(call => call.method === method);
   const work = async () => (await readWork(session, id))!;
+  /** The pass that asks the Factory's Questions and applies their answers; the Question about a not-applied conversion, if any. */
+  const ask = async () => {
+    await settleFactoryQuestions(
+      session,
+      () => readWorks(session),
+      () => undefined,
+      () => {},
+    );
+    return (await readQuestions(session, await work())).filter(item => item.stop?.code === 'CONVERSION_NOT_APPLIED');
+  };
   /** Cycles until `done` (a stable explanation of an unchanged head is fully re-read by ticket 15 every 10 intervals; light reads in between). */
   const until = async (done: () => Promise<boolean>, max = 12) => {
     for (let i = 0; i < max && !(await done()); i++) await cycle();
@@ -78,6 +90,7 @@ async function world(t: { after(fn: () => Promise<void>): void }, remote: Partia
     github,
     calls,
     work,
+    ask,
     cycle,
     until,
     desk,
@@ -159,6 +172,8 @@ test('AC3: an uncertain conversion is discovered before anything else; one that 
   await g.cycle();
   assert.equal(g.calls('setDraft').length, 1, 'no implicit retry');
   assert.match((await g.work()).readiness!.nextStep, /authorize-readiness/);
+  const [asked] = await g.ask();
+  assert.match(asked!.content.question, /converting its pull request to ready for review was not applied/);
   const receipt = await acceptReadinessAuthorization(g.session, {
     request_id: 'op-1',
     operation: 'authorize-readiness',
@@ -167,6 +182,11 @@ test('AC3: an uncertain conversion is discovered before anything else; one that 
     origin: 'local-cli',
   });
   assert.deepEqual(receipt.kind === 'durable' ? [receipt.outcome, receipt.purpose] : receipt, ['accepted', 'repeat-conversion']);
+  assert.deepEqual(
+    (await g.ask()).map(item => item.state),
+    ['withdrawn'],
+    'the command decided the Question',
+  );
   await g.cycle();
   const ready = (await g.work()).readiness!;
   assert.deepEqual(
@@ -182,6 +202,27 @@ test('AC3: an uncertain conversion is discovered before anything else; one that 
     origin: 'local-cli',
   });
   assert.deepEqual(again.kind === 'durable' ? [again.outcome, again.reason] : again, ['not-applied', 'NOTHING_TO_AUTHORIZE']);
+});
+
+test('a conversion that did not apply is asked about; continue repeats it once, and a second failure asks again', async t => {
+  const h = await world(t, { pullRequests: { 7: observedPull() }, drafts: ['unknown-not-applied', 'unknown-not-applied'] });
+  await h.cycle();
+  const [first] = await h.ask();
+  assert.equal(first!.state, 'open');
+  await acceptAnswer(h.session, { request_id: 'answer-1', question_id: first!.questionId, text: 'continue', origin: { kind: 'local-cli' } });
+  const [answered] = await h.ask();
+  assert.deepEqual([answered!.stop!.decision, (await h.work()).readiness!.authorization?.request_id], ['continue', `factory-question-${first!.questionId}`]);
+  await h.cycle();
+  await h.cycle();
+  assert.equal(h.calls('setDraft').length, 2, 'repeated exactly once');
+  assert.deepEqual(
+    (await h.ask()).map(item => [item.state, item.stop!.decision]),
+    [
+      ['answered', 'continue'],
+      ['open', null],
+    ],
+    'the repetition did not apply either: a new Question, never a third attempt by itself',
+  );
 });
 
 test('V-12: an intent committed before a crash is discovered from the flag after the restart, and the mutation is never resent', async t => {
