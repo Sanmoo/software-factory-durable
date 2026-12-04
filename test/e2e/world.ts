@@ -57,7 +57,7 @@ const claudeCodeBuilder = {
   credentialFile: 'credentials/claude-code.json',
 };
 /** The credential of each Reviewer on the Claude Code Harness: both entries name the file `factory login` writes. */
-const claudeCodeReviewers = { standards: 'credentials/claude-code.json', spec: 'credentials/claude-code.json' };
+const claudeCodeReviewers = { standards: claudeCodeBuilder.credentialFile, spec: claudeCodeBuilder.credentialFile };
 /** The number of the scenario's first Ticket, the one a scenario with a single Ticket calls "o Ticket". */
 const firstTicket = 3;
 const readyForAgent = { id: 55, name: 'ready-for-agent' };
