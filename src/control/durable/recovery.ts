@@ -299,13 +299,8 @@ export async function settleInterruption(
       // Cessation confirmed and nothing started: Slot and reservation free, the Work keeps its queue position.
       delete occupancy.held[execution.executionId];
       execution.slot = { ...execution.slot, held: false, releasedAt: now };
-      const automatic =
-        settlement.decision === 'blocked' && blockingStartRefusal(settlement.code) && work.result === 'open' && !work.cancellation
-          ? automaticStartRemedy(settlement.code, work.startRemedy?.remedy ?? null)
-          : null;
-      // A refused automatic attempt still spends its recovery unit: the budget, not the operator, bounds the retries.
-      if (automatic && execution.charge?.kind === 'recovery') spendRefusedAttempt(work, execution, now);
-      else releaseReservation(work, execution, now);
+      const automatic = automaticStartOf(work, settlement.decision === 'blocked' ? settlement.code : null);
+      settleRefusedCharge(work, execution, automatic, now);
       const code = execution.held?.code ?? null;
       execution.state = 'released';
       execution.held ??= {
@@ -318,25 +313,7 @@ export async function settleInterruption(
       work.history.push({ at: now, event: 'slot-released', origin: 'controller-dispatch', executionId: execution.executionId });
       if (settlement.decision === 'blocked') {
         const blocked = settlement.code!;
-        if (automatic?.kind === 'retry') {
-          const request_id = `automatic:${execution.executionId}`;
-          if (automatic.remedy) work.startRemedy = { remedy: automatic.remedy, request_id, executionId: execution.executionId, at: now, seeds: [] };
-          else work.environmentRetry = { request_id, executionId: execution.executionId, at: now };
-          applyRecoveryRequest(work, {
-            executionId: execution.executionId,
-            code: blocked,
-            at: now,
-            reason: `start-remedy:${blocked}:${automatic.remedy ?? 'prepare-again'}`,
-          });
-          return record(settlement.start, 'requeued', blocked);
-        }
-        // Ticket 50: a refused boot/preparation keeps its code and the Sandbox's detail, with the explicit operator retry as its exit.
-        if (blockingStartRefusal(blocked)) {
-          const detail = execution.held?.detail ?? null;
-          execution.blockedStart = { code: blocked, detail, at: now, cessation: input.cessation.result, retry: null };
-          addImpediment(work, blockedStartImpediment(work.work_id, blocked, detail, now));
-        } else addImpediment(work, recoveryImpediment('RECOVERY_BLOCKED', blocked, now));
-        return record(settlement.start, 'blocked', blocked);
+        return record(settlement.start, settleRefusedStart(work, execution, blocked, automatic, input.cessation.result, now), blocked);
       }
       // Ticket 50: lack of host memory/storage passes on its own: same queue position behind a persisted capacity wait, nothing charged.
       // v2 (Operator decision 5): a refusal of the sandbox's service waits the same way, and its cause is the visible reason of the wait.
@@ -681,4 +658,50 @@ export async function reconcileBoot(deps: RecoveryDeps): Promise<RecoveryView> {
       .filter(item => item.state !== 'idle')
       .map(item => ({ repositoryId: item.repositoryId, state: item.state, nextStep: item.nextStep ?? null })),
   };
+}
+
+type AutomaticStart = ReturnType<typeof automaticStartRemedy>;
+
+/** The automatic retry of a start refused with `code` on an open Work that is not being cancelled; null for any other end. */
+function automaticStartOf(work: WorkRecord, code: string | null): AutomaticStart {
+  if (!blockingStartRefusal(code) || work.result !== 'open' || work.cancellation) return null;
+  return automaticStartRemedy(code, work.startRemedy?.remedy ?? null);
+}
+
+/** A refused automatic attempt still spends its recovery unit (the budget, not the operator, bounds the retries); any other is released. */
+function settleRefusedCharge(work: WorkRecord, execution: ExecutionView, automatic: AutomaticStart, at: string) {
+  if (automatic && execution.charge?.kind === 'recovery') spendRefusedAttempt(work, execution, at);
+  else releaseReservation(work, execution, at);
+}
+
+/**
+ * A refused start that blocks: retried by the Factory through ONE operational recovery when it can (the base prepared again, or the next
+ * disk remedy for the next boot only); otherwise it keeps its code and the Sandbox's detail, with the explicit operator retry as its exit.
+ */
+function settleRefusedStart(
+  work: WorkRecord,
+  execution: ExecutionView,
+  blocked: string,
+  automatic: AutomaticStart,
+  cessation: 'confirmed' | 'unconfirmed',
+  at: string,
+): 'requeued' | 'blocked' {
+  if (automatic?.kind === 'retry') {
+    const request_id = `automatic:${execution.executionId}`;
+    if (automatic.remedy) work.startRemedy = { remedy: automatic.remedy, request_id, executionId: execution.executionId, at, seeds: [] };
+    else work.environmentRetry = { request_id, executionId: execution.executionId, at };
+    applyRecoveryRequest(work, {
+      executionId: execution.executionId,
+      code: blocked,
+      at,
+      reason: `start-remedy:${blocked}:${automatic.remedy ?? 'prepare-again'}`,
+    });
+    return 'requeued';
+  }
+  if (blockingStartRefusal(blocked)) {
+    const detail = execution.held?.detail ?? null;
+    execution.blockedStart = { code: blocked, detail, at, cessation, retry: null };
+    addImpediment(work, blockedStartImpediment(work.work_id, blocked, detail, at));
+  } else addImpediment(work, recoveryImpediment('RECOVERY_BLOCKED', blocked, at));
+  return 'blocked';
 }
