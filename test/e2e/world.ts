@@ -56,6 +56,8 @@ const claudeCodeBuilder = {
   harness: 'claude-code' as const,
   credentialFile: 'credentials/claude-code.json',
 };
+/** The credential of each Reviewer on the Claude Code Harness: both entries name the file `factory login` writes. */
+const claudeCodeReviewers = { standards: 'credentials/claude-code.json', spec: 'credentials/claude-code.json' };
 /** The number of the scenario's first Ticket, the one a scenario with a single Ticket calls "o Ticket". */
 const firstTicket = 3;
 const readyForAgent = { id: 55, name: 'ready-for-agent' };
@@ -98,6 +100,8 @@ export class FactoryWorld {
   private cardWithoutComponent = false;
   /** The installation's Builder runs on the Claude Code Harness instead of the Pi. */
   private claudeCodeBuilder = false;
+  /** The installation's Reviewers run on the Claude Code Harness instead of the Pi. */
+  private claudeCodeReviewers = false;
   /** The scenario's Tickets named by a letter, with their numbers on GitHub. */
   private readonly tickets = new Map<string, number>();
   private started: Awaited<ReturnType<FactoryWorld['start']>> | undefined;
@@ -140,6 +144,12 @@ export class FactoryWorld {
   builderOnClaudeCode() {
     if (this.started) throw new Error('a instalação muda antes de a fábrica começar');
     this.claudeCodeBuilder = true;
+  }
+
+  /** The installation's Reviewers run on the Claude Code Harness, with the credential file `factory login` writes, before the factory starts. */
+  reviewersOnClaudeCode() {
+    if (this.started) throw new Error('a instalação muda antes de a fábrica começar');
+    this.claudeCodeReviewers = true;
   }
 
   /** The installation's capacity, before the factory starts. */
@@ -226,6 +236,7 @@ export class FactoryWorld {
         concurrency: this.slots,
         triage,
         ...(this.claudeCodeBuilder ? { builder: claudeCodeBuilder } : {}),
+        ...(this.claudeCodeReviewers ? { reviewerCredentials: claudeCodeReviewers } : {}),
       });
     const run = await compose();
     this.after(() => {

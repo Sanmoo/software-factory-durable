@@ -172,6 +172,40 @@ export function narratedAgents(input: {
       () => held.find(entry => entry.agent === agent && (workId === undefined || entry.request.context.workId === workId)),
     );
 
+  /** Both reviewers answer the round: without findings, except `failing`, whose opinion ends with the failure its Harness reported. */
+  const reviewersAnswer = async (until: Until, workId?: string, failing?: { agent: AgentName; code: string; quotaResetsAt?: string }) => {
+    const calls = [await take(until, 'o Revisor de Spec', workId), await take(until, 'o Revisor de Standards', workId)];
+    for (const call of calls)
+      await call.act(async tools => {
+        const review = call.request.review!;
+        // A reviewer reads the proposal with its own read-only binding before it answers.
+        await tools.call({ name: 'read', operation: 'capture', path: '/workspace/checkout/docs/FACTORY_SMOKE.md' });
+        const context = call.request.context;
+        const fails = failing?.agent === call.agent;
+        const opinion: ReviewOpinion = {
+          version: 1,
+          role: context.role as 'spec',
+          round: review.round,
+          attempt: 1,
+          invocationId: context.invocationId,
+          reference: { workId: context.workId, id: randomUUID() },
+          session: { file: `/run/w-${context.role}/s.jsonl`, mode: 'new', from: null, code: null },
+          model: { providerId: 'openai', modelId: 'gpt-6-luna' },
+          profile: { id: 'p', modelBudget: 'reviewer-v1' },
+          input: { handoffIndexSha256: review.handoffIndexSha256, required: [...review.required], missing: [...review.missing] },
+          conclusion: fails ? 'failure' : 'clean',
+          code: fails ? failing.code : null,
+          coverage: { scope: 'broad', justification: 'all', examined: [] },
+          findings: [],
+          limitations: [],
+          hostChecks: { reads: 1, failedReads: [], requiredNotFullyRead: [], downgraded: [] },
+          finalMessageSha256: null,
+          recordedAt: new Date().toISOString(),
+          ...(fails && failing.quotaResetsAt ? { quotaResetsAt: failing.quotaResetsAt } : {}),
+        };
+        return { status: 'success', receipt: tools.receipt, opinion: opinion as unknown as Record<string, never> };
+      });
+  };
   /** The Builder's turn after the directive of its last capture: it ends after reviews without findings; after a finding, a step narrates it. */
   const afterReviews = (tools: AgentTools, call: HeldCall, directive: Promise<Record<string, unknown>>, round: number) => {
     const found = (next: Record<string, unknown>) => Object.values((next.findings ?? {}) as Record<string, unknown[]>).some(ids => ids.length > 0);
@@ -352,37 +386,14 @@ export function narratedAgents(input: {
     },
 
     /** Both reviewers answer the round without findings; the step fails when either was not called. */
-    async reviewersFindNothing(until: Until, workId?: string) {
-      const calls = [await take(until, 'o Revisor de Spec', workId), await take(until, 'o Revisor de Standards', workId)];
-      for (const call of calls)
-        await call.act(async tools => {
-          const review = call.request.review!;
-          // A reviewer reads the proposal with its own read-only binding before it answers.
-          await tools.call({ name: 'read', operation: 'capture', path: '/workspace/checkout/docs/FACTORY_SMOKE.md' });
-          const context = call.request.context;
-          const opinion: ReviewOpinion = {
-            version: 1,
-            role: context.role as 'spec',
-            round: review.round,
-            attempt: 1,
-            invocationId: context.invocationId,
-            reference: { workId: context.workId, id: randomUUID() },
-            session: { file: `/run/w-${context.role}/s.jsonl`, mode: 'new', from: null, code: null },
-            model: { providerId: 'openai', modelId: 'gpt-6-luna' },
-            profile: { id: 'p', modelBudget: 'reviewer-v1' },
-            input: { handoffIndexSha256: review.handoffIndexSha256, required: [...review.required], missing: [...review.missing] },
-            conclusion: 'clean',
-            code: null,
-            coverage: { scope: 'broad', justification: 'all', examined: [] },
-            findings: [],
-            limitations: [],
-            hostChecks: { reads: 1, failedReads: [], requiredNotFullyRead: [], downgraded: [] },
-            finalMessageSha256: null,
-            recordedAt: new Date().toISOString(),
-          };
-          return { status: 'success', receipt: tools.receipt, opinion: opinion as unknown as Record<string, never> };
-        });
-    },
+    reviewersFindNothing: (until: Until, workId?: string) => reviewersAnswer(until, workId),
+
+    /**
+     * The opinion of `agent` ends with a failure its Harness reported (the code, and the quota's reset when there is one) and the other
+     * reviewer answers without findings: the round ends when both have answered.
+     */
+    reviewerFails: (until: Until, agent: AgentName, code: string, quotaResetsAt?: string) =>
+      reviewersAnswer(until, undefined, { agent, code, ...(quotaResetsAt ? { quotaResetsAt } : {}) }),
 
     /**
      * The publish-only Builder pushes the verified commit to its branch, with the token of its process, then does what the call says: opens
