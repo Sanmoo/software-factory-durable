@@ -208,7 +208,7 @@ function cancellerOf(by: CancelBy) {
   return 'Cancelled by the operator';
 }
 
-/** Ticket 51: a cancel of a Work stopped in its review round (REVIEWER_RETRY_LIMIT, or a refused reviewer credential) IS the operator's decision on it (the other one is a new review round). */
+/** A cancel of a Work stopped in its review round (REVIEWER_RETRY_LIMIT, or a refused reviewer credential) IS the operator's decision on it (the other one is a new review round). */
 function decideReviewRetryLimitByCancel(work: WorkRecord, request_id: string, by: CancelBy, at: string) {
   const execution = work.execution;
   // The Ticket read is no one's decision on the review limit: the cancellation records the reads instead.
