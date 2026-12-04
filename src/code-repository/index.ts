@@ -116,7 +116,7 @@ export type PullRequestReopen =
   | { kind: 'applied'; observedAt: string; revocation: string }
   | { kind: 'known-failure' | 'unknown'; observedAt: string; code: string; waitSeconds?: number; nextStep: string; revocation: string };
 
-/** #389: whether GitHub offers native stacked pull requests in the repository, or why that was not observed. */
+/** Whether GitHub offers native stacked pull requests in the repository, or why that was not observed. */
 export type StackSupportObservation =
   | { kind: 'supported'; observedAt: string }
   | { kind: 'unsupported'; observedAt: string }
@@ -124,7 +124,7 @@ export type StackSupportObservation =
 
 export interface CodeRepository {
   checkAccess(repo: GitHubScope, base: string): Promise<AccessDiagnostic>;
-  /** #389: one GET of the stacks API under `repository-read`; its 404 (GitHub Enterprise Server, stacks not offered) is `unsupported`. */
+  /** One GET of the stacks API under `repository-read`; its 404 (GitHub Enterprise Server, stacks not offered) is `unsupported`. */
   readStackSupport?(repo: GitHubScope): Promise<StackSupportObservation>;
   findPublication(correlation: PublicationCorrelation): Promise<PublicationObservation>;
   /** Q4B `readPullRequest` (ticket 15): current facts of a known own PR and the data its applicable checks need; never decides readiness. */

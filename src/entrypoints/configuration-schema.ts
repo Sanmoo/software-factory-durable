@@ -125,7 +125,7 @@ const repository = z.strictObject({
     .optional(),
   /** The MCP Profiles active for this repository's Builder (none by default); independent of `triager.mcpProfiles`. */
   mcpProfiles: z.array(identifier).default([]).refine(unique, 'Each MCP Profile is activated once'),
-  /** #273: a Work may start over the open pull request of its Base and join it in a native GitHub stack; off by default. */
+  /** A Work may start over the open pull request of its Base and join it in a native GitHub stack; off by default. */
   stackedPullRequests: z.boolean().default(false),
 });
 // Readable ONLY for native dependency reads (a blocker in another repository): never a Ticket origin, never executable, no base/label/limits.

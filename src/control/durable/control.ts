@@ -805,7 +805,7 @@ export async function openControl(options: {
       },
     };
   };
-  /** #389: with `stackedPullRequests` on, whether GitHub offers native stacks there; without them nothing stacks and Works wait for the merge. */
+  /** With `stackedPullRequests` on, whether GitHub offers native stacks there; without them nothing stacks and Works wait for the merge. */
   const stackWarnings = async (repository: AccessDependencies['repository'], repo: AccessDependencies['repositories'][number]): Promise<string[]> => {
     const support = await repository.readStackSupport?.(repo);
     if (!support || support.kind === 'supported') return [];
@@ -821,10 +821,13 @@ export async function openControl(options: {
     const results = [];
     // In-memory observations only: no token or issuer result enters a durable task/commit.
     for (const repo of options.access.repositories) {
-      const warnings = repo.stackedPullRequests ? await stackWarnings(options.access.repository, repo) : [];
+      const tracker = await options.access.tracker.checkAccess(repo);
+      const repository = await options.access.repository.checkAccess(repo, repo.base);
+      // Only a repository read as ok: a 404 there may be the repository itself, hidden, and not the absence of stacks.
+      const warnings = repo.stackedPullRequests && repository.status === 'ok' ? await stackWarnings(options.access.repository, repo) : [];
       results.push({
-        tracker: await options.access.tracker.checkAccess(repo),
-        repository: await options.access.repository.checkAccess(repo, repo.base),
+        tracker,
+        repository,
         ...(warnings.length ? { warnings } : {}),
       });
     }

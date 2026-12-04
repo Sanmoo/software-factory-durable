@@ -131,7 +131,7 @@ export type Remote = {
   /** Ticket 44: what readEnvironmentDeclaration observes (default: `declaredEnvironment` at the base tip); not tracked in `calls`. */
   environment?: EnvironmentDeclarationObservation extends infer O ? (O extends unknown ? Omit<O, 'observedAt'> : never) : never;
   environmentReads?: number;
-  /** #389: the stacks API per repository: absent = native stacks offered; `unsupported` = its 404; `unavailable` = a failed read. */
+  /** The stacks API per repository: absent = native stacks offered; `unsupported` = its 404; `unavailable` = a failed read. */
   stacks?: Record<string, 'unsupported' | Unavailable>;
 };
 /** A fact as a test stores it: without `authorAssociation`, the double reports the one of `associations`. */

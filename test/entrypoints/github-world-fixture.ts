@@ -116,7 +116,7 @@ export type World = {
   tokenLifetimeSeconds?: number;
   /** Endpoint substrings whose request fails at the transport (no response at all: outcome unknown to the caller). */
   transportFailures?: string[];
-  /** #389: the stacks API per repository name, GET /stacks (default: stacks offered, none created; null = not offered: 404). */
+  /** The stacks API per repository name, GET /stacks (default: stacks offered, none created; null = not offered: 404). */
   stacks?: Record<string, object[] | null>;
   /** Ticket 15: required-checks world of acme/project (read-only GET endpoints). */
   checks?: ChecksWorld;
