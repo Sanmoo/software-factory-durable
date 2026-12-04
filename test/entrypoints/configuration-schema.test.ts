@@ -56,6 +56,7 @@ test('a complete document takes only the approved defaults and the explicit role
       correctionLimit: 3,
       recoveryLimit: 3,
       mcpProfiles: [],
+      stackedPullRequests: false,
     },
   ]);
   assert.deepEqual(effective.sandbox, { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' }, 'the Sandbox block is left to the Sandbox');
@@ -144,7 +145,22 @@ test('explicit overrides include the Workflows permission, the limits and the ti
     recoveryLimit: 4,
     timeoutSeconds: 300,
     mcpProfiles: [],
+    stackedPullRequests: false,
   });
+});
+
+test('a repository turns stackedPullRequests on with a boolean; absent is false and any other value is refused', () => {
+  assert.equal(
+    effectiveOf(configuration.replace('workflows: false', 'workflows: false\n    stackedPullRequests: true')).repositories[0]?.stackedPullRequests,
+    true,
+  );
+  for (const value of ['"true"', '1', 'yes-please', '{}'])
+    assert.ok(
+      errorsOf(configuration.replace('workflows: false', `workflows: false\n    stackedPullRequests: ${value}`)).some(error =>
+        JSON.stringify(error).includes('stackedPullRequests'),
+      ),
+      value,
+    );
 });
 
 test('model credentials are installation file references, never inline values or personal paths', () => {

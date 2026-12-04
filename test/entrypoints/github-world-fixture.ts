@@ -116,6 +116,8 @@ export type World = {
   tokenLifetimeSeconds?: number;
   /** Endpoint substrings whose request fails at the transport (no response at all: outcome unknown to the caller). */
   transportFailures?: string[];
+  /** #389: the stacks API per repository name, GET /stacks (default: stacks offered, none created; null = not offered: 404). */
+  stacks?: Record<string, object[] | null>;
   /** Ticket 15: required-checks world of acme/project (read-only GET endpoints). */
   checks?: ChecksWorld;
   /** Ticket 16: POST graphql (draft mutations): answer with this status / GraphQL `errors`; `applied` decides whether the flag changed anyway;
@@ -587,6 +589,10 @@ exit "\${response%%"
   const found = issuesOf(repo).find(i => i.number === Number(rest.split('/')[2]));
   if (found) body = shape(found);
   else { status = 404; body = { message: 'Not Found' }; }
+  } else if (rest === '/stacks') {
+  const stacks = world.stacks ?? {};
+  const listed = Object.hasOwn(stacks, repo.name) ? stacks[repo.name] : [];
+  if (listed === null) { status = 404; body = { message: 'Not Found' }; } else body = listed.slice(0, Number(url.searchParams.get('per_page') ?? '30'));
   } else if (rest === '/activity' && repo.id === 3) {
   // Ticket 21 review: push activity of a branch (none recorded by this fixture unless given).
   body = page((world.activity ?? {})[url.searchParams.get('ref') ?? ''] ?? []);

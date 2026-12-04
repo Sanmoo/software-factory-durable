@@ -805,16 +805,29 @@ export async function openControl(options: {
       },
     };
   };
+  /** #389: with `stackedPullRequests` on, whether GitHub offers native stacks there; without them nothing stacks and Works wait for the merge. */
+  const stackWarnings = async (repository: AccessDependencies['repository'], repo: AccessDependencies['repositories'][number]): Promise<string[]> => {
+    const support = await repository.readStackSupport?.(repo);
+    if (!support || support.kind === 'supported') return [];
+    if (support.kind === 'unsupported')
+      return [
+        `stackedPullRequests is on for ${repo.repository}, but GitHub offers no native stacks there (the stacks API answered 404): nothing will stack, and its Works wait for the merge of their Dependencies as before.`,
+      ];
+    return [`stackedPullRequests is on for ${repo.repository}, but whether GitHub offers native stacks there was not observed (${support.code}).`];
+  };
   /** `access` diagnostics, in memory only: no token or issuer result enters a durable task/commit. */
   const accessDiagnostics = async (): Promise<AccessView> => {
     if (!options.access) throw new Error('AUTHENTICATED_DIAGNOSTICS_UNAVAILABLE');
     const results = [];
     // In-memory observations only: no token or issuer result enters a durable task/commit.
-    for (const repo of options.access.repositories)
+    for (const repo of options.access.repositories) {
+      const warnings = repo.stackedPullRequests ? await stackWarnings(options.access.repository, repo) : [];
       results.push({
         tracker: await options.access.tracker.checkAccess(repo),
         repository: await options.access.repository.checkAccess(repo, repo.base),
+        ...(warnings.length ? { warnings } : {}),
       });
+    }
     const dependencyResults = [];
     for (const repo of options.access.dependencyRepositories ?? [])
       dependencyResults.push(await options.access.tracker.checkAccess({ ...repo, role: 'dependency-only' }));

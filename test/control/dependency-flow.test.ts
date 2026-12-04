@@ -258,3 +258,53 @@ test('AC6: access preflight covers dependency-only repositories separately from 
   stop.abort();
   await control.run(stop.signal);
 });
+
+test('#389: with stackedPullRequests on, the access diagnosis warns where GitHub offers no native stacks; off, it never reads the stacks API', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'factory-stacks-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const other = { ...scope, repository: 'acme/stacked' };
+  const github = githubDoubles({ issues: [], pulls: {}, stacks: { [scope.repository]: 'unsupported', 'acme/off': 'unsupported' } });
+  const diagnostic = (purpose: 'tracker' | 'repository', repository: string) => ({
+    source: 'github-rest' as const,
+    purpose,
+    observedAt: 'now',
+    repository,
+    status: 'ok' as const,
+    code: 'OPERATIONAL_ACCESS_VERIFIED',
+    completeness: 'complete' as const,
+    certifiesMergeSafety: false as const,
+    nextStep: 'x',
+  });
+  const control = await openControl({
+    storagePath: join(dir, 'control.sqlite'),
+    runtimeInventory: 'empty',
+    access: {
+      tracker: { ...github.tracker, checkAccess: async (repo: { repository: string }) => diagnostic('tracker', repo.repository) },
+      repository: { ...github.repository, checkAccess: async (repo: { repository: string }) => diagnostic('repository', repo.repository) },
+      repositories: [
+        { ...scope, stackedPullRequests: true },
+        { ...other, stackedPullRequests: true },
+        { ...scope, repository: 'acme/off' },
+      ],
+      sources: [],
+    },
+  });
+  const view = (await control.inspect({ kind: 'access' })) as AccessView;
+  assert.deepEqual(
+    view.results.map(result => result.warnings),
+    [
+      [
+        `stackedPullRequests is on for ${scope.repository}, but GitHub offers no native stacks there (the stacks API answered 404): nothing will stack, and its Works wait for the merge of their Dependencies as before.`,
+      ],
+      undefined,
+      undefined,
+    ],
+  );
+  assert.deepEqual(
+    github.calls.filter(call => call.method === 'readStackSupport').map(call => call.args),
+    [scope.repository, other.repository],
+  );
+  const stop = new AbortController();
+  stop.abort();
+  await control.run(stop.signal);
+});

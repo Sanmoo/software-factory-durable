@@ -101,6 +101,7 @@ Defaults aprovados, visíveis em `doctor --json` (`configuration.effective`):
 | `repositories[].correctionLimit`, `recoveryLimit` | 3 / 3 (inteiros >= 0)                           |
 | `repositories[].timeoutSeconds`                   | ausente; se presente, inteiro positivo          |
 | `repositories[].mcpProfiles`                      | `[]` (nenhum Perfil MCP ativo para o Builder)   |
+| `repositories[].stackedPullRequests`              | `false` (booleano; ver Stacked Work, #273)      |
 | `recoveryBackoffSeconds`                          | saída fixa `[5,15,45]`, não override arbitrário |
 | `sandbox.memoryMiB`, `vcpus`, `diskGiB`           | 2048 MiB, 2, 40 GiB                             |
 | `sandbox.shutdownGraceSeconds`, `minFreeSpaceGiB` | 30 s, 4 GiB                                     |
@@ -525,6 +526,9 @@ pertinente. Resultado bloqueado retorna exit 3; observações bem-sucedidas reto
 Com fontes Jira, `jiraResults` traz o diagnóstico da conta Jira de cada fonte
 (ver [Jira Cloud como origem de Tickets](jira-installation.md#3-conferir-o-acesso)); resultado Jira
 bloqueado também retorna exit 3.
+Num repositório com `stackedPullRequests: true`, o diagnóstico consulta a API de stacks do GitHub; se ela
+responde 404 (GitHub Enterprise Server, ou stacks não oferecidas), o resultado do repositório traz em
+`warnings` que nada vai empilhar ali e que os Trabalhos esperam o merge como antes. O aviso não muda o exit.
 Sem `--authenticated`, o doctor conserva o comportamento offline acima.
 
 Esse caminho lê a chave protegida e emite concessões somente no controlador;
