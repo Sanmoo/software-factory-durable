@@ -8,7 +8,18 @@ import { environmentImpedimentCodes, environmentNotEvaluated, environmentOutcome
 import type { ControlInput, ControlReceipt, DependencyEvaluation, ForgottenWork, Impediment, JiraAuthorizationEvidence, WorkView } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
 import { initialBudget } from '../rules/budget.js';
-import { dependencyImpedimentCodes, dependencyImpediments, ownCycleFor, type OwnCycle, type OwnCycleFacts } from '../rules/dependencies.js';
+import {
+  dependencyImpedimentCodes,
+  dependencyImpediments,
+  ownCycleFor,
+  stackBase,
+  type BaseFacts,
+  type DependencyConclusion,
+  type OwnCycle,
+  type OwnCycleFacts,
+  type StackBase,
+} from '../rules/dependencies.js';
+import { readyForHumanReview } from '../rules/readiness.js';
 import type { Session } from './store.js';
 
 type History = { request_id: string; operation: 'pause' | 'unpause'; before: boolean; after: boolean; origin: 'local-cli' };
@@ -382,6 +393,39 @@ export async function ownCycles(session: Session, issueIds: number[]): Promise<R
     if (facts) result[issueId] = facts;
   }
   return result;
+}
+
+/**
+ * The Base a Work may start stacked over now, or null (the pure `stackBase` over the Work records). Before the Work's first stacked start
+ * on that Base, GitHub must offer native stacks in the repository (`supported`, read only then): without them the Work waits for the merge.
+ */
+export async function stackBaseFor(
+  session: Session,
+  work_id: string,
+  result: Pick<DependencyConclusion, 'conclusion' | 'blockers'>,
+  options: { enabled: boolean; supported: () => Promise<boolean> },
+): Promise<StackBase | null> {
+  if (!options.enabled || result.conclusion !== 'pending') return null;
+  const work = (await session.snapshot(works, work_id, BACKGROUND_CONTEXT))?.work;
+  if (!work) return null;
+  const bases: Record<string, BaseFacts> = {};
+  for (const blocker of result.blockers) {
+    if (!blocker.direct || blocker.satisfied || !blocker.work_id) continue;
+    const base = (await session.snapshot(works, blocker.work_id, BACKGROUND_CONTEXT))?.work;
+    const pull = base?.publication?.state === 'published' ? base.publication.pullRequest : null;
+    if (base)
+      bases[blocker.work_id] = {
+        repositoryId: base.repository.repositoryId,
+        open: base.result === 'open',
+        pullRequest: pull ? { number: pull.number, branch: pull.headRef } : null,
+        ready: Boolean(base.readiness && readyForHumanReview(base.readiness)),
+      };
+  }
+  const started = [...(work.previousExecutions ?? []), ...(work.execution ? [work.execution] : [])].at(-1)?.request.base ?? null;
+  const startedOn = started !== work.repository.base ? started : null;
+  const found = stackBase({ result, enabled: true, repositoryId: work.repository.repositoryId, bases, startedOn });
+  if (!found || (startedOn !== found.branch && !(await options.supported()))) return null;
+  return found;
 }
 
 /** The last complete evaluation after `evaluation`: itself when complete and conclusive, otherwise the previous one. */

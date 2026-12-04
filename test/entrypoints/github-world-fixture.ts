@@ -324,6 +324,7 @@ exit "\${response%%"
   process.exit(1);
   }
   // The writes of a Triage publication (a label added or removed by relative operation, the closing of an issue).
+  const stackWrite = method === 'POST' && /^\\/stacks(\\/\\d+\\/add)?$/.test(rest);
   const triageWrite = (method === 'POST' && /^\\/issues\\/\\d+\\/labels$/.test(rest)) || (method === 'DELETE' && /^\\/issues\\/\\d+\\/labels\\/[^/]+$/.test(rest)) || (method === 'PATCH' && /^\\/issues\\/\\d+$/.test(rest));
   const issuesOf = r => world.issues.filter(i => (i.repository ?? 'acme/project').toLowerCase() === r.name.toLowerCase());
   const shape = i => {
@@ -414,7 +415,7 @@ exit "\${response%%"
   else if (granted.contents !== 'write') { graphqlErrors = true; body = { data: { updateRefs: null }, errors: [{ type: 'FORBIDDEN', message: 'Resource not accessible by integration' }] }; }
   else if (refs[branch] !== update.beforeOid) { graphqlErrors = true; body = { data: { updateRefs: null }, errors: [{ type: 'UNPROCESSABLE', message: 'A ref was not at its expected beforeOid' }] }; }
   else { delete refs[branch]; if (marker) world.factoryRefs = refs; else world.refs = refs; saveWorld(world); body = { data: { updateRefs: { clientMutationId: null } } }; }
-  } else if (app || (method !== 'GET' && !(method === 'POST' && /^\\/repos\\/[^/]+\\/[^/]+\\/(issues\\/\\d+\\/comments|git\\/refs|pulls)$/.test(path)) && !(method === 'PATCH' && /^\\/pulls\\/\\d+$/.test(rest)) && !triageWrite)) process.exit(16);
+  } else if (app || (method !== 'GET' && !(method === 'POST' && /^\\/repos\\/[^/]+\\/[^/]+\\/(issues\\/\\d+\\/comments|git\\/refs|pulls)$/.test(path)) && !(method === 'PATCH' && /^\\/pulls\\/\\d+$/.test(rest)) && !triageWrite && !stackWrite)) process.exit(16);
   else if (!repo) process.exit(11);
   else if (rest === '') body = { id: repo.id, node_id: 'R_' + repo.id, full_name: repo.name, default_branch: 'main', owner: { login: repo.name.split('/')[0] } };
   else if (rest === '/issues') {
@@ -506,7 +507,7 @@ exit "\${response%%"
   else if (!found) { status = 404; body = { message: 'Not Found' }; }
   else if (Object.keys(request).some(key => key !== 'body' && key !== 'title')) process.exit(20);
   else { Object.assign(found, request); saveWorld(world); body = { ...found, html_url: 'https://github.com/' + repo.name + '/pull/' + found.number }; }
-  } else if (method !== 'GET') process.exit(16);
+  } else if (method !== 'GET' && !stackWrite) process.exit(16);
   else if (/^\\/pulls\\/\\d+\\/(reviews|comments)$/.test(rest) && repo.id === 3) {
   const [, , number, kind] = rest.split('/');
   const found = world.pulls.find(p => p.number === Number(number));
@@ -589,10 +590,31 @@ exit "\${response%%"
   const found = issuesOf(repo).find(i => i.number === Number(rest.split('/')[2]));
   if (found) body = shape(found);
   else { status = 404; body = { message: 'Not Found' }; }
+  } else if ((rest === '/stacks' || /^\\/stacks\\/\\d+\\/add$/.test(rest)) && method === 'POST') {
+  // A stack created from pull requests (bottom to top), or pull requests added on its top, with the reduced \`stack-write\` grant.
+  if (args[args.indexOf('--input') + 1] !== '-') process.exit(19);
+  let input = ''; for await (const data of process.stdin) input += data;
+  const request = JSON.parse(input);
+  trace.body = input;
+  const stacks = world.stacks ?? {};
+  const listed = Object.hasOwn(stacks, repo.name) ? stacks[repo.name] : [];
+  const entry = number => ({ number, state: 'open', draft: false, merged_at: null });
+  const added = rest === '/stacks' ? null : listed?.find(item => item.number === Number(rest.split('/')[2]));
+  if ((known?.permissions ?? {}).pull_requests !== 'write') { status = 403; body = { message: 'Resource not accessible by integration' }; }
+  else if (listed === null || added === undefined) { status = 404; body = { message: 'Not Found' }; }
+  else if (added) { added.pull_requests.push(...request.pull_requests.map(entry)); body = added; }
+  else {
+    const number = listed.length + 1;
+    body = { id: 100 + number, number, open: true, base: { ref: 'main' }, pull_requests: request.pull_requests.map(entry) };
+    stacks[repo.name] = [...listed, body]; status = 201;
+  }
+  world.stacks = stacks; saveWorld(world);
   } else if (rest === '/stacks') {
   const stacks = world.stacks ?? {};
   const listed = Object.hasOwn(stacks, repo.name) ? stacks[repo.name] : [];
-  if (listed === null) { status = 404; body = { message: 'Not Found' }; } else body = listed.slice(0, Number(url.searchParams.get('per_page') ?? '30'));
+  const member = url.searchParams.get('pull_request');
+  if (listed === null) { status = 404; body = { message: 'Not Found' }; }
+  else body = listed.filter(item => member === null || item.pull_requests.some(pull => pull.number === Number(member))).slice(0, Number(url.searchParams.get('per_page') ?? '30'));
   } else if (rest === '/activity' && repo.id === 3) {
   // Ticket 21 review: push activity of a branch (none recorded by this fixture unless given).
   body = page((world.activity ?? {})[url.searchParams.get('ref') ?? ''] ?? []);

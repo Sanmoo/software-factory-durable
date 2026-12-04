@@ -539,6 +539,8 @@ export function githubDoubles(remote: Remote) {
         },
         repo.repository,
       ),
+    // The native stack every joined pull request lands on: stack 1.
+    joinStack: (repo, input) => track('joinStack', () => ({ kind: 'joined' as const, observedAt: observedAt(), stack: 1 }), input),
     readEnvironmentDeclaration: async () => {
       remote.environmentReads = (remote.environmentReads ?? 0) + 1;
       return {

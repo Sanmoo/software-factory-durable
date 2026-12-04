@@ -105,6 +105,20 @@ async function onWork<T>(session: Session, work_id: string, change: (work: WorkR
   }, BACKGROUND_CONTEXT);
 }
 
+/** The native stack a Stacked Work's own pull request joined, above its Base's: recorded once, while that pull request is still its own. */
+export async function recordStack(
+  session: Session,
+  work_id: string,
+  input: { base: string; basePullRequest: number; pullRequest: number; number: number },
+): Promise<'recorded' | 'stale'> {
+  return onWork(session, work_id, work => {
+    if (work.stack || work.publication?.pullRequest?.number !== input.pullRequest) return 'stale' as const;
+    work.stack = { base: input.base, basePullRequest: input.basePullRequest, number: input.number, at: new Date().toISOString() };
+    history(work, 'stack-joined', null, `#${input.pullRequest} on #${input.basePullRequest} in stack ${input.number}`);
+    return 'recorded' as const;
+  });
+}
+
 /**
  * Records the publication basis of a NEW completed implementation Execution: `awaiting-discovery` with the verified content (ticket 13's
  * verification) or `not-publishable` with its reasons. Never requests anything by itself: the discovery decides.

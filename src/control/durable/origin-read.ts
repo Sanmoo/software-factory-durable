@@ -13,6 +13,8 @@ export async function readOriginOf(
   branch: string,
   /** v2 ticket 08: also compare this commit (the gate-confirmed one) with the branch tip when they differ (ancestry and the new commits). */
   compareFrom?: string,
+  /** The branch the Execution starts over: the trunk, or a Stacked Work's Base branch. */
+  baseBranch: string = work.repository.base,
 ): Promise<{ kind: 'observed'; base: string; branch: BranchObservation; comparison: OriginComparison | null } | { kind: 'unavailable'; code: string }> {
   const configured = access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
   if (!configured) return { kind: 'unavailable', code: 'REPOSITORY_NOT_CONFIGURED' };
@@ -21,11 +23,11 @@ export async function readOriginOf(
     const read = await access.repository.findPublication({
       repo: configured,
       issueNumbers: work.ticket.tracker === 'github' ? [work.ticket.number] : [],
-      knownBranches: [branch, work.repository.base],
+      knownBranches: [branch, baseBranch],
       ...(compareFrom ? { compareFrom } : {}),
     });
     if (read.kind !== 'observed') return { kind: 'unavailable', code: `ORIGIN_NOT_READ_${read.code}`.slice(0, 64) };
-    const base = read.branches[work.repository.base],
+    const base = read.branches[baseBranch],
       tip = read.branches[branch];
     if (!base || base.state !== 'present') return { kind: 'unavailable', code: base?.state === 'absent' ? 'ORIGIN_BASE_ABSENT' : 'ORIGIN_BASE_NOT_READ' };
     if (!tip || tip.state === 'unknown') return { kind: 'unavailable', code: 'ORIGIN_BRANCH_NOT_READ' };

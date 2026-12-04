@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import type { AccessDiagnostic, EnvironmentDeclarationObservation, GitHubScope } from '../contracts/index.js';
 import { environmentOperations } from './environment.js';
+import { stackOperations, type StackJoin } from './stacks.js';
+export type { StackJoin } from './stacks.js';
 import { InvalidGitHubObservation, type GitHubAccess } from '../platform/github/index.js';
 import { createPullRequestReader, type PullRequestObservation, type PullRequestQuery } from './pull-request.js';
 import type { BaseProtection, BranchComparison, BranchRef, IssuePublication, PullRequestCandidate } from './publication-facts.js';
@@ -126,6 +128,8 @@ export interface CodeRepository {
   checkAccess(repo: GitHubScope, base: string): Promise<AccessDiagnostic>;
   /** One GET of the stacks API under `repository-read`; its 404 (GitHub Enterprise Server, stacks not offered) is `unsupported`. */
   readStackSupport?(repo: GitHubScope): Promise<StackSupportObservation>;
+  /** A Stacked Work's pull request `top` put on the native stack right above its Base's pull request `base`. */
+  joinStack?(repo: GitHubScope, input: { base: number; top: number }): Promise<StackJoin>;
   findPublication(correlation: PublicationCorrelation): Promise<PublicationObservation>;
   /** Q4B `readPullRequest` (ticket 15): current facts of a known own PR and the data its applicable checks need; never decides readiness. */
   readPullRequest(query: PullRequestQuery): Promise<PullRequestObservation>;
@@ -317,6 +321,7 @@ export function createCodeRepository(options: { github: GitHubAccess }): CodeRep
     ...lossMarkerOperations(options),
     ...feedbackOperations(options),
     ...environmentOperations(options),
+    ...stackOperations(options),
     checkAccess(repo, base) {
       return options.github.diagnose(repo, 'repository', async session => {
         if (!base || /[\x00-\x20\x7f]/.test(base)) throw new InvalidGitHubObservation();

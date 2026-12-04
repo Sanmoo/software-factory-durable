@@ -48,7 +48,13 @@ export type PullRequestFacts = {
 };
 /** `unless`: a light read — when the open PR still has exactly this head and base (and, ticket 16, this draft flag when given), only the PR is
  * read and `unchanged` is returned. */
-export type PullRequestQuery = { repo: GitHubScope; number: number; unless?: { headSha: string; baseRef: string; draft?: boolean } };
+export type PullRequestQuery = {
+  repo: GitHubScope;
+  number: number;
+  unless?: { headSha: string; baseRef: string; draft?: boolean };
+  /** The branch whose rules apply, when not the pull request's own base: a stacked pull request's rules are the trunk's. */
+  requirementsBase?: string;
+};
 /** Base tip and requirements (classic + rules), read at collection start and again at its end. */
 export type Requirements = { baseTip: Known<string>; classic: Known<ClassicChecks>; rules: Known<BranchRule[]> };
 /** Separate GET reads under one reduced `checks-read` grant: NOT an atomic snapshot; the PR and the requirements are re-read at the end. */
@@ -189,7 +195,7 @@ export function createPullRequestReader(options: { github: GitHubAccess }) {
         baseRef: pull.baseRef,
       };
     }
-    const base = pull.baseRef;
+    const base = query.requirementsBase ?? pull.baseRef;
     if (!/^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,200}$/.test(base))
       return {
         kind: 'unavailable',

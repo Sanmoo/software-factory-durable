@@ -172,8 +172,10 @@ export function evaluateReadiness(input: {
   for (const impediment of facts.impediments.slice(0, 32)) add('impediment', 'confirmed', impediment.code, impediment.questionId);
   const conclusion = facts.dependencies.latest?.conclusion ?? null;
   if (input.dependencyAttempt && facts.dependencies.latest?.attemptId !== input.dependencyAttempt) add('dependencies', 'uncertain', 'DEPENDENCIES_NOT_CURRENT');
-  if (conclusion === 'pending') add('dependencies', 'confirmed', 'DEPENDENCIES_PENDING');
-  else if (conclusion !== 'satisfied') add('dependencies', 'uncertain', 'DEPENDENCIES_NOT_CONFIRMED', conclusion ?? 'not-evaluated');
+  // A Stacked Work may be ready while its Base is open: GitHub keeps its merge behind the Base's.
+  if (conclusion === 'pending') {
+    if (!facts.dependencies.latest?.stackedOn) add('dependencies', 'confirmed', 'DEPENDENCIES_PENDING');
+  } else if (conclusion !== 'satisfied') add('dependencies', 'uncertain', 'DEPENDENCIES_NOT_CONFIRMED', conclusion ?? 'not-evaluated');
   // Concurrency: an unsettled or queued activity may change the content; an installation reconciliation does not exclude a concurrent writer.
   if (unsettled(facts.execution)) add('concurrency', 'confirmed', 'ACTIVITY_UNSETTLED', facts.execution!.executionId);
   if (facts.queue.pending) add('concurrency', 'confirmed', 'ACTIVITY_PENDING');

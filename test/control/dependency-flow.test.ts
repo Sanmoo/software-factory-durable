@@ -4,11 +4,19 @@ import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
-import type { AccessView, Control, ListView, ShowView, ControlStatus, WorkView } from '../../src/control/types.js';
+import type { ExecutionPorts, AccessView, Control, ListView, ShowView, ControlStatus, WorkView } from '../../src/control/types.js';
+import { openStore } from '../../src/control/durable/store.js';
+import { observedPull, seedReady } from './readiness-seed.js';
+import { executionDoubles } from './publication-doubles.js';
 import { githubDoubles, manualClock, remoteIssue, foreignPull, scope, dependencyPrincipal, type Remote } from './doubles.js';
 
 // Flow level (Q11): real Control + Pi Durable + temporary SQLite; only GitHub (tracker/code repository) and the clock are doubled.
-async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote) {
+async function harness(
+  t: { after(fn: () => Promise<void>): void },
+  remote: Remote,
+  configured: typeof scope & { stackedPullRequests?: boolean } = scope,
+  execution?: ExecutionPorts,
+) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-dependencies-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const github = githubDoubles(remote);
@@ -19,10 +27,11 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
     const control = await openControl({
       storagePath,
       runtimeInventory: 'empty',
+      ...(execution ? { execution } : {}),
       access: {
         tracker: github.tracker,
         repository: github.repository,
-        repositories: [scope],
+        repositories: [configured],
         sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
       },
       polling: { intervalSeconds: 60, clock: time.clock },
@@ -319,4 +328,136 @@ test('with stackedPullRequests on, the access diagnosis warns where GitHub offer
   const stop = new AbortController();
   stop.abort();
   await control.run(stop.signal);
+});
+
+/**
+ * Admits #1 (blocked by #2) and #2, records #2's Work with its own published pull request #7, as its flows would, and lets the readiness
+ * desk take it out of draft: #2 is then ready for human review.
+ */
+async function withReadyBase(t: { after(fn: () => Promise<void>): void }, remote: Remote, configured: typeof scope & { stackedPullRequests?: boolean }) {
+  remote.pullRequests = { 7: observedPull() };
+  const h = await harness(t, remote, configured);
+  await (await h.start()).time.sleeping();
+  const base = (await h.byNumber())[2]!.work_id;
+  await h.stop();
+  const opened = await openStore(h.storagePath);
+  await seedReady(opened.session, base);
+  await opened.close();
+  await (await h.start()).time.sleeping();
+  for (let round = 0; round < 5 && (await h.byNumber())[2]!.readiness?.flag.observed !== 'ready'; round++) await h.cycle();
+  assert.equal((await h.byNumber())[2]!.readiness?.flag.observed, 'ready', 'the Base is ready for human review');
+  await h.cycle();
+  return { h, base };
+}
+
+test('with stackedPullRequests on, a Work whose only pending Dependency is an own Work ready for human review stacks over its pull request', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(1, { blockedBy: [2] }), remoteIssue(2)] };
+  const { h, base } = await withReadyBase(t, remote, { ...scope, stackedPullRequests: true });
+  const work = (await h.byNumber())[1]!;
+  const latest = work.dependencies.latest!;
+  assert.equal(latest.conclusion, 'pending', 'stacking never satisfies the Dependency');
+  assert.deepEqual(latest.stackedOn, { work_id: base, issueId: 7002, number: 2, url: remoteIssue(2).ref.url, pullRequest: 7, branch: 'factory/3-abcdef12' });
+  assert.deepEqual([work.impediments, work.dispatch.reasons], [[], ['EXECUTION_NOT_ENABLED']]);
+  assert.equal((await h.list()).selection.next, work.work_id);
+  assert.deepEqual(
+    h.github.calls.filter(call => call.method === 'readStackSupport').map(call => call.args),
+    [scope.repository],
+    'the stacks API is read only when a Base is found',
+  );
+});
+
+test('without native stacks in the repository, or with stackedPullRequests off, the Work waits for the merge of its ready Base', async t => {
+  for (const [label, remote, configured] of [
+    ['stacks API 404', { stacks: { [scope.repository]: 'unsupported' } }, { ...scope, stackedPullRequests: true }],
+    ['option off', {}, scope],
+  ] as const) {
+    const { h } = await withReadyBase(t, { pulls: {}, issues: [remoteIssue(1, { blockedBy: [2] }), remoteIssue(2)], ...remote }, configured);
+    const work = (await h.byNumber())[1]!;
+    assert.equal(work.dependencies.latest!.stackedOn, undefined, label);
+    assert.deepEqual(
+      work.impediments.map(item => item.code),
+      ['DEPENDENCY_PENDING'],
+      label,
+    );
+    await h.stop();
+  }
+});
+
+/**
+ * #1 published with pull request #7 and #2 published with #8 over #1's branch (it started stacked), both taken out of draft by the
+ * readiness desk; `top` adds #3 blocked by #2.
+ */
+async function publishedPair(t: { after(fn: () => Promise<void>): void }, options: { top?: boolean; execution?: (remote: Remote) => ExecutionPorts } = {}) {
+  const pull = (number: number, headRef: string, baseRef: string) => {
+    const observed = observedPull();
+    const recheck = observed.recheck.state === 'complete' ? { ...observed.recheck, value: { ...observed.recheck.value, baseRef } } : observed.recheck;
+    return {
+      ...observed,
+      recheck,
+      pullRequest: { ...observed.pullRequest, pullRequestId: 9000 + number, nodeId: `PR_node${number}`, number, headRef, baseRef },
+    };
+  };
+  const remote: Remote = {
+    pulls: {},
+    issues: [remoteIssue(1), remoteIssue(2, { blockedBy: [1] }), ...(options.top ? [remoteIssue(3, { blockedBy: [2] })] : [])],
+    pullRequests: { 7: pull(7, 'factory/1-a', 'main'), 8: pull(8, 'factory/2-b', 'factory/1-a') },
+  };
+  const h = await harness(t, remote, { ...scope, stackedPullRequests: true }, options.execution?.(remote));
+  await (await h.start()).time.sleeping();
+  const ids = Object.fromEntries(Object.entries(await h.byNumber()).map(([number, work]) => [number, work.work_id]));
+  await h.stop();
+  const opened = await openStore(h.storagePath);
+  const published = (number: number, branch: string, base: string) => (work: Parameters<NonNullable<Parameters<typeof seedReady>[2]>>[0]) => {
+    Object.assign(work.publication!, { branch, base });
+    Object.assign(work.publication!.pullRequest!, { pullRequestId: 9000 + number, nodeId: `PR_node${number}`, number, headRef: branch });
+    work.execution!.request.base = base;
+  };
+  await seedReady(opened.session, ids[1]!, published(7, 'factory/1-a', 'main'));
+  await seedReady(opened.session, ids[2]!, published(8, 'factory/2-b', 'factory/1-a'));
+  await opened.close();
+  await (await h.start()).time.sleeping();
+  for (let round = 0; round < 6; round++) {
+    const works = await h.byNumber();
+    if (works[1]!.readiness?.flag.observed === 'ready' && works[2]!.readiness?.flag.observed === 'ready') break;
+    await h.cycle();
+  }
+  await h.cycle();
+  return { h, ids };
+}
+
+test('a stack of three: #3 stacks over #2, itself stacked over #1, and both Dependencies stay pending until their merge', async t => {
+  const { h } = await publishedPair(t, { top: true });
+  const works = await h.byNumber();
+  assert.deepEqual(
+    [works[1]!.readiness?.flag.observed, works[2]!.readiness?.flag.observed],
+    ['ready', 'ready'],
+    'both lower Works are ready for human review: #2 while its Base is open',
+  );
+  assert.deepEqual(
+    [works[2]!.dependencies.latest!.conclusion, works[2]!.dependencies.latest!.stackedOn?.number],
+    ['pending', 1],
+    '#2 started over #1 and stays stacked',
+  );
+  const top = works[3]!;
+  assert.equal(top.dependencies.latest!.conclusion, 'pending');
+  assert.deepEqual(
+    [top.dependencies.latest!.stackedOn?.number, top.dependencies.latest!.stackedOn?.pullRequest, top.dependencies.latest!.stackedOn?.branch],
+    [2, 8, 'factory/2-b'],
+  );
+  assert.deepEqual([top.impediments, top.dispatch.reasons], [[], ['EXECUTION_NOT_ENABLED']]);
+});
+
+test("a Stacked Work's published pull request joins its Base's in a native stack, once", async t => {
+  const { h, ids } = await publishedPair(t, { execution: remote => executionDoubles(remote, []).ports });
+  for (let round = 0; round < 3 && !(await h.byNumber())[2]!.stack; round++) await h.cycle();
+  await h.cycle();
+  const stacked = (await h.byNumber())[2]!;
+  assert.deepEqual([stacked.stack?.base, stacked.stack?.basePullRequest, stacked.stack?.number], [ids[1], 7, 1]);
+  assert.ok(stacked.history.some(item => item.event === 'stack-joined'));
+  assert.deepEqual(
+    h.github.calls.filter(call => call.method === 'joinStack').map(call => call.args),
+    [{ base: 7, top: 8 }],
+    'joined once, never again',
+  );
+  assert.equal((await h.byNumber())[1]!.stack, undefined, 'the Base of the stack stacks on nothing');
 });

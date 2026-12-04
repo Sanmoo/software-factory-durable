@@ -17,7 +17,7 @@ import {
   timeoutReached,
   type Motive,
 } from '../rules/budget.js';
-import { dispatchBlockers, notPublishableImpediment } from '../rules/dependencies.js';
+import { dispatchBlockers, notPublishableImpediment, startable } from '../rules/dependencies.js';
 import { installation, legacyCredentialLifecycle, ticketIndex, works, type WorkRecord } from './admission.js';
 import { questions } from './questions.js';
 import { fingerprint } from '../rules/repair.js';
@@ -167,7 +167,7 @@ export async function admitExecution(
     if (!work.queue.pending || activeExecution(work.execution ?? null)) reasons.push('EXECUTION_ALREADY_ACTIVE');
     const latest = work.dependencies?.latest ?? null;
     reasons.push(...dispatchBlockers({ impediments: work.impediments, evaluation: latest, currentAttempt: input.attemptId }));
-    if (latest && latest.conclusion !== 'satisfied' && !reasons.length) reasons.push('DEPENDENCIES_NOT_SATISFIED');
+    if (latest && !startable(latest) && !reasons.length) reasons.push('DEPENDENCIES_NOT_SATISFIED');
     const occupancy = await tx.doc(slots);
     if (Object.keys(occupancy.held).length >= input.capacity) reasons.push('NO_SLOT_AVAILABLE');
     // Ticket 26: the persisted recovery wait is never anticipated, and an interruption basis must still name the Work's current Execution.
@@ -553,7 +553,7 @@ export const confirmActivation = (
     // Ticket 17: a Work delivered (merged) meanwhile is never activated: no new agent action after delivery.
     if (work.result !== 'open') reasons.push('WORK_NOT_OPEN');
     reasons.push(...dispatchBlockers({ impediments: work.impediments, evaluation: work.dependencies?.latest ?? null, currentAttempt: attemptId }));
-    if (work.dependencies?.latest?.conclusion !== 'satisfied' && !reasons.length) reasons.push('DEPENDENCIES_NOT_SATISFIED');
+    if (!(work.dependencies?.latest && startable(work.dependencies.latest)) && !reasons.length) reasons.push('DEPENDENCIES_NOT_SATISFIED');
     if (!execution.slot.held) reasons.push('SLOT_NOT_HELD');
     // Ticket 14: only a publication activation holds a publication grant, and it always does.
     if (credential.purpose !== purposeOf(execution)) reasons.push('CREDENTIAL_PURPOSE_MISMATCH');

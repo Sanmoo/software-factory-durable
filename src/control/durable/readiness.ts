@@ -7,7 +7,7 @@ import { evaluateReadiness, internalReadiness, isHumanReady, readinessAction, re
 import { checksTarget, recordChecks, type ChecksTarget } from './checks.js';
 import { evaluateWorkDependencies } from './polling.js';
 import { evaluateJiraWorkOf } from './jira-evaluation.js';
-import type { OwnCycleFacts } from '../rules/dependencies.js';
+import type { DependencyConclusion, OwnCycleFacts, StackBase } from '../rules/dependencies.js';
 import type { DependencyEvaluation } from '../types.js';
 import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './admission.js';
 import { withdrawFactoryQuestion } from './questions.js';
@@ -324,6 +324,7 @@ export type ReadinessDeskOptions = {
   /** Fresh native dependency evaluation before every recheck (spec §9.3: no dependency impediment, as of NOW). */
   dependencies: {
     ownCycles(issueIds: number[]): Promise<Record<number, OwnCycleFacts>>;
+    stackBase?(work_id: string, result: DependencyConclusion): Promise<StackBase | null>;
     record(work_id: string, evaluation: DependencyEvaluation): Promise<unknown>;
   };
   clock?: { monotonic(): number };
@@ -338,7 +339,13 @@ async function freshDependencies(deps: ReadinessDeskOptions, work: WorkRecord, d
   const { evaluation } =
     work.ticket.tracker === 'jira'
       ? await evaluateJiraWorkOf(deps.access, work.ticket, dependencyAttempt)
-      : await evaluateWorkDependencies(deps.access.tracker, deps.dependencies.ownCycles, githubOnly(work.ticket), dependencyAttempt);
+      : await evaluateWorkDependencies(
+          deps.access.tracker,
+          deps.dependencies.ownCycles,
+          githubOnly(work.ticket),
+          dependencyAttempt,
+          async result => (await deps.dependencies.stackBase?.(work.work_id, result)) ?? null,
+        );
   return evaluation;
 }
 
@@ -372,7 +379,11 @@ export function createReadinessDesk(deps: ReadinessDeskOptions) {
         const read = async (): Promise<ChecksEvaluation> => {
           let observation: ChecksObservation;
           try {
-            const result = await deps.access.repository.readPullRequest({ repo: configured, number: target.number });
+            const result = await deps.access.repository.readPullRequest({
+              repo: configured,
+              number: target.number,
+              ...(target.requirementsBase ? { requirementsBase: target.requirementsBase } : {}),
+            });
             observation =
               result.kind === 'unchanged'
                 ? {
