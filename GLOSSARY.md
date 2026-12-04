@@ -60,6 +60,13 @@ Work cujo PR saiu de rascunho, com reviews dos agentes concluídos, validações
 **Delivered** (Entregue):
 Work cujo merge foi confirmado no GitHub.
 
+**Stacked Work** (Trabalho empilhado):
+Work que começou sobre o PR aberto da sua única Dependency pendente, em vez de esperar o merge dela. Empilhar não satisfaz a Dependency.
+_Avoid_: stacked PR, que é só o efeito visível no GitHub
+
+**Base**:
+Work sobre cujo PR um Stacked Work começou. Não é a branch `base` do repositório nem o tronco da stack no GitHub.
+
 **Cleanup** (Limpeza):
 Remoção dos recursos próprios de um Work encerrado: o ambiente e a branch. Não inclui o histórico do Work, que tem retenção própria.
 
