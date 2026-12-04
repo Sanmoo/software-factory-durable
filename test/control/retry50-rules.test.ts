@@ -146,12 +146,12 @@ test('a Work closed otherwise is not open, another impediment is no block, and a
 });
 
 test('the Factory retries a refused start by itself: the environment base is prepared again, a failing preserved disk is repaired, then replaced', () => {
-  assert.deepEqual(automaticStartRemedy('PREPARE_ENVIRONMENT_BASE_PREPARATION_FAILED', null), { remedy: null });
-  assert.deepEqual(automaticStartRemedy('PREPARE_ENVIRONMENT_BASE_PREPARATION_INCOMPLETE', null), { remedy: null });
+  assert.deepEqual(automaticStartRemedy('PREPARE_ENVIRONMENT_BASE_PREPARATION_FAILED', null), { kind: 'retry', remedy: null });
+  assert.deepEqual(automaticStartRemedy('PREPARE_ENVIRONMENT_BASE_PREPARATION_INCOMPLETE', null), { kind: 'retry', remedy: null });
   const disk = 'START_PRESERVED_DISK_CHECK_REQUIRED';
   assert.deepEqual(
     [automaticStartRemedy(disk, null), automaticStartRemedy(disk, 'repair-disk'), automaticStartRemedy(disk, 'replace-disk')],
-    [{ remedy: 'repair-disk' }, { remedy: 'replace-disk' }, null],
+    [{ kind: 'retry', remedy: 'repair-disk' }, { kind: 'retry', remedy: 'replace-disk' }, { kind: 'exhausted' }],
     'a replaced disk that still fails is the operator decision',
   );
   for (const other of ['START_ENVIRONMENT_CONFIGURATION_MISMATCH', 'PREPARE_ENVIRONMENT_CONFIGURATION_MISMATCH', 'START_GUEST_ASSETS_INVALID'])

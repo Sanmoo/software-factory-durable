@@ -308,7 +308,7 @@ test('a preserved disk still failing after its replacement is the operator decis
   const h = await diskHarness(t, 3);
   await diskUntil(h, work => work?.impediments.some(item => item.code === 'RECOVERY_BLOCKED') ?? false, 'blocked');
   const work = await h.work();
-  assert.deepEqual(diskRemedies(h), [null, 'repair-disk', 'replace-disk']);
+  assert.deepEqual([diskRemedies(h), work.budget!.recoveries.consumed], [[null, 'repair-disk', 'replace-disk'], 2], 'each attempt spent its unit');
   const impediment = work.impediments.find(item => item.code === 'RECOVERY_BLOCKED')!;
   assert.ok(impediment.nextStep.includes('--remedy repair-disk|replace-disk') && impediment.nextStep.includes('e2fsck -p'), impediment.nextStep);
   assert.deepEqual(outcome(await h.retry(work.work_id, 'START_PRESERVED_DISK_CHECK_REQUIRED', 'r-disk', 'replace-disk')), ['accepted', null]);

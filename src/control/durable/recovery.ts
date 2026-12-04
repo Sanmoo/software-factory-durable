@@ -318,7 +318,7 @@ export async function settleInterruption(
       work.history.push({ at: now, event: 'slot-released', origin: 'controller-dispatch', executionId: execution.executionId });
       if (settlement.decision === 'blocked') {
         const blocked = settlement.code!;
-        if (automatic) {
+        if (automatic?.kind === 'retry') {
           const request_id = `automatic:${execution.executionId}`;
           if (automatic.remedy) work.startRemedy = { remedy: automatic.remedy, request_id, executionId: execution.executionId, at: now, seeds: [] };
           else work.environmentRetry = { request_id, executionId: execution.executionId, at: now };
