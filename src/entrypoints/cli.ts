@@ -6,7 +6,7 @@ import type { Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { connect, protocolVersion, type Envelope } from '../protocol/index.js';
 import { pathToFileURL } from 'node:url';
-import { setup, setupService, firstHumanLogin } from './setup.js';
+import { setup, setupService, firstHumanLogin, claudeCodeLogin } from './setup.js';
 import { doctor } from './doctor.js';
 import { triageUsage } from './triage-cli-arguments.js';
 import { isTriageCommand, triageCommand } from './triage-cli.js';
@@ -17,7 +17,7 @@ import { commandPayload, confirmationExitCode, exitCode, isMutable, parseCommand
 const usage =
   'factory <setup|doctor|cleanup-images [<image name>] [--yes]|run|web|status|list [--cursor <n> --limit <n>]|show <work> [--cursor <n> --limit <n>]|history <work>|logs <work> [--after <capture>] [--read <capture> [--offset <n>]]|usage [<work>]|question <id>|pause|unpause|answer <question> <text>|grant <work> (--corrections <n>|--recoveries <n>|--continuations <n>)|update-scope <work> --reason <text>|authorize-readiness <work> --reason <text>|repair <work> --reason <text>|reevaluate-publication <work> --reason <text>|cancel <work>|resume <work> [--override-blocked-recovery <reference> --request-id <id>|--new-review-round --request-id <id>|--retry-blocked-start <code> [--remedy <recreate-artifact-seed|repair-disk|replace-disk>] --request-id <id>]|reopen <work>|new <owner/repo#number> [--keep-predecessor-pr]|cleanup <work> --select <logs,sessions,environment,remote-branch> [--yes]|cleanup-confirm <work> <plan>|forget <work> [--yes]|forget-confirm <work> <plan>|request <id>|' +
   triageUsage +
-  '|upgrade <check|apply|status|resume|rollback> [--migrate <id>]> [--root <installation>] [--json] [--request-id <id>] [doctor --authenticated] [setup --service [--service-directory <absolute dir>]] [history|logs: --execution <id> --role <builder|standards|spec> --limit <n>; history: --cursor <n>]; factory login --root <canonical-absolute-installation>';
+  '|upgrade <check|apply|status|resume|rollback> [--migrate <id>]> [--root <installation>] [--json] [--request-id <id>] [doctor --authenticated] [setup --service [--service-directory <absolute dir>]] [history|logs: --execution <id> --role <builder|standards|spec> --limit <n>; history: --cursor <n>]; factory login [--harness claude-code] --root <canonical-absolute-installation> [--api-key (claude-code only)]';
 const upgradeUsage =
   'factory upgrade <check|apply|status|resume|rollback> [--root <installation>] [--migrate <migration id>[,<next id>...]] — run with the NEW release: ' +
   '<root>/releases/<id>/node/bin/node <root>/releases/<id>/dist/src/entrypoints/cli.js upgrade ...';
@@ -118,20 +118,24 @@ async function launch(root: string, upgrade?: string[], entry: './controller.js'
   }
 }
 
-async function login(args: string[], installation: string | undefined): Promise<number> {
+/** The installation root of `<command> --root <root>`, or undefined after reporting the refusal. */
+function loginRoot(args: string[], installation: string | undefined): string | undefined {
   // Strict explicit root only; never accept an auth file, provider, key, JSON
   // output, environment/profile default or silently canonicalize aliases.
-  if (
-    args.length !== 3 ||
-    args[1] !== '--root' ||
-    !args[2]?.startsWith('/') ||
-    resolve(args[2]) !== args[2] ||
-    (installation !== undefined && args[2] !== installation)
-  ) {
-    console.error(JSON.stringify({ code: installation !== undefined && args[2] !== installation ? 'RELEASE_ROOT_MISMATCH' : 'INVALID_ARGUMENTS' }));
-    return 2;
-  }
-  return firstHumanLogin(args[2]);
+  const root = args[2];
+  if (args.length === 3 && args[1] === '--root' && root?.startsWith('/') && resolve(root) === root && (installation === undefined || root === installation))
+    return root;
+  console.error(JSON.stringify({ code: installation !== undefined && root !== installation ? 'RELEASE_ROOT_MISMATCH' : 'INVALID_ARGUMENTS' }));
+  return undefined;
+}
+
+/** `login --root <root>` is the Pi login; `login --harness claude-code --root <root> [--api-key]`, the Claude Code one. */
+async function login(args: string[], installation: string | undefined): Promise<number> {
+  const claudeCode = args[1] === '--harness' && args[2] === 'claude-code';
+  const apiKey = claudeCode && args.at(-1) === '--api-key';
+  const root = loginRoot(args.slice(claudeCode ? 2 : 0, apiKey ? -1 : undefined), installation);
+  if (root === undefined) return 2;
+  return claudeCode ? claudeCodeLogin(root, apiKey ? 'api-key' : 'subscription-token') : firstHumanLogin(root);
 }
 
 export async function main(args: string[]): Promise<number> {
