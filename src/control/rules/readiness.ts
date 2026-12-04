@@ -13,6 +13,7 @@ import type {
 } from '../types.js';
 import { mergeStep } from './checks.js';
 import { publicationStep, publishableContent } from './publication.js';
+import { startable } from './dependencies.js';
 
 // Pure rules of ticket 16 (spec §3.3, §9.2 steps 1-7, §9.3): internal readiness of the Work's own PR from CURRENT evidence only, and which
 // draft/ready conversion (a controller effect) applies. No I/O, clock or randomness. Ticket 15's checks explanation and ticket 14's
@@ -90,6 +91,8 @@ const unsettled = (execution: ExecutionView | null) =>
     execution.slot.held ||
     (execution.state === 'ended' && execution.end?.cessation !== 'confirmed'));
 
+/** The Dependencies as readiness sees them: a Stacked Work may be ready while its Base is open (GitHub keeps its merge behind the Base's). */
+const dependencyStanding = (latest: Parameters<typeof startable>[0] | null) => (latest && startable(latest) ? 'satisfied' : (latest?.conclusion ?? null));
 /**
  * Spec §9.2 steps 1-5 and §9.3: one evaluation from the given facts. Every unmet condition is an independent reason (none hides another).
  * `ready` only with no reason at all; any confirmed reason makes it `not-ready`; otherwise an uncertain one makes it `unknown`.
@@ -170,12 +173,10 @@ export function evaluateReadiness(input: {
   }
   // Every pertinent impediment of the Work (authorization, question, limits, publication, recovery, timeout...), each independent.
   for (const impediment of facts.impediments.slice(0, 32)) add('impediment', 'confirmed', impediment.code, impediment.questionId);
-  const conclusion = facts.dependencies.latest?.conclusion ?? null;
+  const conclusion = dependencyStanding(facts.dependencies.latest);
   if (input.dependencyAttempt && facts.dependencies.latest?.attemptId !== input.dependencyAttempt) add('dependencies', 'uncertain', 'DEPENDENCIES_NOT_CURRENT');
-  // A Stacked Work may be ready while its Base is open: GitHub keeps its merge behind the Base's.
-  if (conclusion === 'pending') {
-    if (!facts.dependencies.latest?.stackedOn) add('dependencies', 'confirmed', 'DEPENDENCIES_PENDING');
-  } else if (conclusion !== 'satisfied') add('dependencies', 'uncertain', 'DEPENDENCIES_NOT_CONFIRMED', conclusion ?? 'not-evaluated');
+  if (conclusion === 'pending') add('dependencies', 'confirmed', 'DEPENDENCIES_PENDING');
+  else if (conclusion !== 'satisfied') add('dependencies', 'uncertain', 'DEPENDENCIES_NOT_CONFIRMED', conclusion ?? 'not-evaluated');
   // Concurrency: an unsettled or queued activity may change the content; an installation reconciliation does not exclude a concurrent writer.
   if (unsettled(facts.execution)) add('concurrency', 'confirmed', 'ACTIVITY_UNSETTLED', facts.execution!.executionId);
   if (facts.queue.pending) add('concurrency', 'confirmed', 'ACTIVITY_PENDING');

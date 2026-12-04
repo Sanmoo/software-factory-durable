@@ -1858,7 +1858,8 @@ export type WorkView = {
   /** v2 ticket 13 (Operator decision 8): the latest divergence of the Work branch found at a resume, and its decision. */
   originDivergence?: OriginDivergenceView;
   /** The native GitHub stack the Factory put this Stacked Work's pull request on, above its Base's pull request. */
-  stack?: { base: string; basePullRequest: number; number: number; at: string } | null;
+  /** `base`: the Base's work_id; `stack`: the stack's number on GitHub. */
+  stack?: { base: string; basePullRequest: number; stack: number; at: string } | null;
   /** The admission label taken off the Ticket once the cycle ended (delivery or cancellation). Absent: the cycle has not ended. */
   labelExit?: LabelExitView;
   pendingRecovery: {

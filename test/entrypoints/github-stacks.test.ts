@@ -45,7 +45,7 @@ test('joinStack: a new stack [Base, top], or the top added on the stack whose to
     ['already joined', [stack(2, [5, 6])], 2, []],
   ] as const) {
     const world = await githubWorld(t, { issues: [], pulls: [], stacks: { 'acme/project': structuredClone([...stacks]) as object[] } });
-    const joined = await adapter(world.root, world.executable).joinStack!(worldScope, { base: 5, top: 6 });
+    const joined = await adapter(world.root, world.executable).joinStack!(worldScope, { basePullRequest: 5, pullRequest: 6 });
     assert.deepEqual([joined.kind, joined.kind === 'joined' && joined.stack], ['joined', expected], label);
     const posted = (await world.trace()).filter(entry => entry.method === 'POST' && entry.endpoint.includes('/stacks'));
     assert.deepEqual(
@@ -69,7 +69,7 @@ test('joinStack: a Base below the top of its stack, or the pull request in anoth
     [[stack(1, [4, 6])], 'PULL_REQUEST_IN_ANOTHER_STACK'],
   ] as const) {
     const world = await githubWorld(t, { issues: [], pulls: [], stacks: { 'acme/project': structuredClone([...stacks]) as object[] } });
-    const joined = await adapter(world.root, world.executable).joinStack!(worldScope, { base: 5, top: 6 });
+    const joined = await adapter(world.root, world.executable).joinStack!(worldScope, { basePullRequest: 5, pullRequest: 6 });
     assert.deepEqual([joined.kind, joined.kind !== 'joined' && joined.code], ['known-failure', code]);
     assert.equal((await world.trace()).filter(entry => entry.method === 'POST' && entry.endpoint.includes('/stacks')).length, 0);
   }

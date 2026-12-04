@@ -109,12 +109,12 @@ async function onWork<T>(session: Session, work_id: string, change: (work: WorkR
 export async function recordStack(
   session: Session,
   work_id: string,
-  input: { base: string; basePullRequest: number; pullRequest: number; number: number },
+  input: { base: string; basePullRequest: number; pullRequest: number; stack: number },
 ): Promise<'recorded' | 'stale'> {
   return onWork(session, work_id, work => {
     if (work.stack || work.publication?.pullRequest?.number !== input.pullRequest) return 'stale' as const;
-    work.stack = { base: input.base, basePullRequest: input.basePullRequest, number: input.number, at: new Date().toISOString() };
-    history(work, 'stack-joined', null, `#${input.pullRequest} on #${input.basePullRequest} in stack ${input.number}`);
+    work.stack = { base: input.base, basePullRequest: input.basePullRequest, stack: input.stack, at: new Date().toISOString() };
+    history(work, 'stack-joined', null, `#${input.pullRequest} on #${input.basePullRequest} in stack ${input.stack}`);
     return 'recorded' as const;
   });
 }

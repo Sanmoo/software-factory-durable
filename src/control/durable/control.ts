@@ -419,10 +419,8 @@ export async function openControl(options: {
   const stackBase = async (work_id: string, result: DependencyConclusion) => {
     const work = await readWork(state, work_id);
     const scope = work ? configuredRepository(work.repository.repository) : undefined;
-    return stackBaseFor(state, work_id, result, {
-      enabled: Boolean(scope?.stackedPullRequests),
-      supported: async () => (await options.access?.repository.readStackSupport?.(scope!))?.kind === 'supported',
-    });
+    if (!scope?.stackedPullRequests) return null;
+    return stackBaseFor(state, work_id, result, async () => (await options.access?.repository.readStackSupport?.(scope))?.kind === 'supported');
   };
   // Question publication and answer ingestion need the tracker; they run whatever the dispatch barrier (no spawn involved).
   const jiraTracker = pollingJira(options);

@@ -52,7 +52,7 @@ export type PullRequestQuery = {
   repo: GitHubScope;
   number: number;
   unless?: { headSha: string; baseRef: string; draft?: boolean };
-  /** The branch whose rules apply, when not the pull request's own base: a stacked pull request's rules are the trunk's. */
+  /** The branch whose rules apply (default: the pull request's base): the trunk's, also for a pull request on a native stack. */
   requirementsBase?: string;
 };
 /** Base tip and requirements (classic + rules), read at collection start and again at its end. */
@@ -126,6 +126,9 @@ const facts = (pull: z.infer<typeof pullSchema>): PullRequestFacts => ({
   mergeableState: pull.mergeable_state ?? null,
   author: { id: pull.user.id, login: pull.user.login, type: pull.user.type },
 });
+
+/** The branch whose rules a read applies. */
+const rulesBranch = (query: PullRequestQuery, pull: { baseRef: string }) => query.requirementsBase ?? pull.baseRef;
 export function createPullRequestReader(options: { github: GitHubAccess }) {
   const read = <T>(repo: GitHubScope, inspect: (session: GitHubSession) => Promise<T>) => options.github.read(repo, 'checks-read', inspect);
   /** Base branch: tip and the classic protection summary; strictness/integrations from the protection detail; then every active rule. */
@@ -195,7 +198,7 @@ export function createPullRequestReader(options: { github: GitHubAccess }) {
         baseRef: pull.baseRef,
       };
     }
-    const base = query.requirementsBase ?? pull.baseRef;
+    const base = rulesBranch(query, pull);
     if (!/^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,200}$/.test(base))
       return {
         kind: 'unavailable',
