@@ -21,3 +21,13 @@ Funcionalidade: Instalação e diagnóstico
     Dado uma instalação configurada com o adapter de Sandbox `gondolin`
     Quando o operador roda `factory doctor`
     Então o doctor reprova a instalação por falta dos assets de guest
+
+  Cenário: O doctor avisa que o Harness Claude Code ainda não foi provado
+    Dado uma instalação configurada com o Builder no Harness Claude Code
+    Quando o operador roda `factory doctor`
+    Então o doctor avisa que o Harness Claude Code é aceito e ainda não foi provado
+
+  Cenário: O doctor reprova o Claude Code nos Revisores
+    Dado uma instalação configurada com os Revisores no Harness Claude Code
+    Quando o operador roda `factory doctor`
+    Então o doctor reprova a instalação porque o Claude Code só é aceito no Builder

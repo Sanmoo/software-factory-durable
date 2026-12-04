@@ -93,7 +93,7 @@ Agente que avalia sozinho um Ticket ainda não especificado e decide seu estado 
 Avaliação de um Ticket pelo Triager, anterior a qualquer Work e distinta de uma Execution.
 
 **Harness**:
-Runtime de agente substituível em que Builder, Revisores e Triager rodam; hoje, Pi.
+Runtime de agente substituível em que Builder, Revisores e Triager rodam, escolhido por papel: Pi ou Claude Code. As ferramentas executam no Sandbox, não no Harness.
 
 **MCP Profile** (Perfil MCP):
 Seleção nomeada de ferramentas de um servidor MCP que um agente usa depois de ativada: o Triager numa Triage, o Builder numa Execution.

@@ -54,6 +54,13 @@ export const terms = {
   'sem ocupar Capacidade de Triagem': (request: TriageRequestShown) => request.capacity === 'none',
   // The factory's comment that publishes a Verdict: its marker first, and the text the narrated Triager recorded.
   'comentário com o Parecer': (comment: string) => comment.startsWith('<!-- software-factory:triage:') && comment.includes(verdictText),
+  // The wait the factory gives a Work while the quota of the Builder's credential runs out, with when it ends.
+  'aguarda a quota do Harness': (work: ListedWork) => work.result === 'open' && work.dispatch.quotaWait !== undefined,
+  'aguarda a quota do Harness até': (work: ListedWork, until: string) => work.dispatch.quotaWait?.until === until,
+  // The Work's Impediment for the credential the Harness refused, and the step it names to resolve it.
+  'Bloqueio de credencial do Harness': (work: ListedWork) =>
+    work.impediments.some(impediment => impediment.code === 'RECOVERY_BLOCKED' && impediment.nextStep.includes('WORKER_CREDENTIAL_REFUSED')),
+  'como próximo passo': (work: ListedWork, command: string) => work.impediments.some(impediment => impediment.nextStep.includes(command)),
 } as const;
 /** The outcomes of a Verdict as the scenarios name them. */
 const outcomes = {
@@ -203,6 +210,18 @@ const builderReceivesVerdict: Step = async world => {
   await (await world.factory()).agents.builderReceives(world.until.bind(world), verdictText);
   return builderProposes(world);
 };
+// The Harness Claude Code feature: the reset of the quota the Builder ran into, as an instant of the factory's calendar.
+const quotaReset = new WeakMap<FactoryWorld, string>();
+const builderHitsQuota =
+  (hour: number): Step =>
+  async world => {
+    const reset = await world.nextHour(hour);
+    quotaReset.set(world, reset);
+    await (await world.factory()).agents.builderFails(world.until.bind(world), 'WORKER_HARNESS_QUOTA_LIMIT', reset);
+  };
+const showsQuotaWait: Step = (world, name) => shown(world, 'aguardando a quota do Harness', terms['aguarda a quota do Harness'], name);
+const toExecuting = [ticket, developerMarksReady, showsExecuting];
+
 // The first scenario of the Triage feature, up to the CLI showing the request under investigation.
 const toInvestigating = [ticket, developerRequestsTriage, showsInvestigating];
 
@@ -572,6 +591,45 @@ Then('a fábrica põe no card o componente do repositório', function (this: Fac
   );
 });
 
+Given('uma instalação com o Builder no Harness Claude Code', function (this: FactoryWorld) {
+  this.builderOnClaudeCode();
+});
+Given('um Trabalho em execução', function (this: FactoryWorld) {
+  return replay(this, toExecuting);
+});
+Given('um Trabalho que aguarda a quota do Harness', function (this: FactoryWorld) {
+  return replay(this, [...toExecuting, builderHitsQuota(19), showsQuotaWait]);
+});
+When(/^o Builder esbarra no limite de quota do Harness, com reinício às (\d\d):00$/, function (this: FactoryWorld, hour: string) {
+  return builderHitsQuota(Number(hour))(this);
+});
+When('o Builder tem a credencial recusada pelo Harness', async function (this: FactoryWorld) {
+  await (await this.factory()).agents.builderFails(this.until.bind(this), 'WORKER_CREDENTIAL_REFUSED');
+});
+When(/^chegam as (\d\d):00$/, function (this: FactoryWorld, hour: string) {
+  const reset = quotaReset.get(this)!;
+  assert.equal(new Date(reset).getUTCHours(), Number(hour), 'o cenário chega à hora do reinício da quota');
+  return this.calendarReaches(reset);
+});
+When('o desenvolvedor marca outro Ticket como pronto para agente', async function (this: FactoryWorld) {
+  await this.namedTicket('outro');
+  await this.developerMarksReady('outro');
+});
+Then(/^a CLI mostra que o Trabalho aguarda a quota do Harness até as (\d\d):00$/, async function (this: FactoryWorld, hour: string) {
+  const reset = quotaReset.get(this)!;
+  assert.equal(new Date(reset).getUTCHours(), Number(hour), 'o reinício que o Builder recebeu');
+  await shown(this, `aguardando a quota do Harness até ${reset}`, work => terms['aguarda a quota do Harness até'](work, reset));
+});
+Then('a CLI mostra que o novo Trabalho aguarda a quota do Harness', function (this: FactoryWorld) {
+  return showsQuotaWait(this, 'outro');
+});
+Then('a CLI mostra o Trabalho com um Bloqueio de credencial do Harness', function (this: FactoryWorld) {
+  return shown(this, 'com um Bloqueio de credencial do Harness', terms['Bloqueio de credencial do Harness']);
+});
+Then(/^a CLI mostra `(factory login --harness claude-code)` como próximo passo$/, function (this: FactoryWorld, command: string) {
+  return shown(this, `com \`${command}\` como próximo passo`, work => terms['como próximo passo'](work, `\`${command}\``));
+});
+
 /**
  * The Painel page the operator has open, and whether the browser sends the credential. It refreshes itself, so a "Então" reads it again as
  * the factory works until it shows what it expects.
@@ -634,6 +692,12 @@ Then('o Painel mostra uma Pergunta na Espera do Trabalho', function (this: Facto
     /· Espera <b>question:[^<]+<\/b>/.test(row(page) ?? '') ? true : undefined,
   );
 });
+Then('o Painel mostra que o Trabalho aguarda a quota do Harness', function (this: FactoryWorld) {
+  if (!opened.has(this)) opened.set(this, { path: '/', credential: true });
+  return onPage(this, 'o Painel não mostra a quota do Harness na Espera do Trabalho', page =>
+    /· Espera <b>quota do Harness até [^<]+<\/b>/.test(row(page) ?? '') ? true : undefined,
+  );
+});
 Then('o Painel mostra a Pergunta {string}', function (this: FactoryWorld, question: string) {
   return onPage(this, `a página do Trabalho não mostra a Pergunta "${question}"`, page => (group(page, 'Perguntas').includes(question) ? true : undefined));
 });
@@ -659,12 +723,15 @@ Then('o Painel continua listando o Trabalho em {string}, como última observaç�
 });
 
 // A scenario ends with no call to an agent left unanswered, then everything it started is stopped and removed. A factory the operator
-// stopped already slept before the stop.
-After(async function (this: FactoryWorld) {
+// stopped already slept before the stop. A scenario whose last step sees a Work in execution ends with its Builder at work: that one call
+// stays open.
+After(async function (this: FactoryWorld, { pickle }) {
   try {
     if (!this.running) return;
     if (!this.stopped) await this.settle();
     const waiting = (await this.factory()).agents.waiting();
+    const working = pickle.steps.at(-1)?.text.startsWith('a CLI mostra um Trabalho em execução') === true;
+    if (working && waiting.includes('o Builder')) waiting.splice(waiting.indexOf('o Builder'), 1);
     assert.deepEqual(waiting, [], `o cenário terminou com chamadas sem resposta: ${waiting.join(', ')}`);
     assert.deepEqual((await this.factory()).agents.failures(), [], 'um ato de agente falhou depois do seu passo');
   } finally {

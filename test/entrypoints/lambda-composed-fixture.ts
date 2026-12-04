@@ -115,6 +115,8 @@ export async function runComposedControl(
     concurrency?: number;
     /** What composes a Triager attempt: Triage is on for the sources with a `triage` block; off by default. */
     triage?: TriagePorts;
+    /** The `models.builder` entry; the release's Pi profile by default. */
+    builder?: { provider: string; model: string; harness?: 'pi' | 'claude-code'; credentialFile?: string };
   },
 ) {
   const { world, github, fake, guests, clock, watch } = lambda;
@@ -124,6 +126,7 @@ export async function runComposedControl(
     ticketSources: input.sources?.ticketSources ?? effective.ticketSources,
     ...(input.operators ? { operators: input.operators } : {}),
     triage: input.triage ? ({ status: 'on' } as const) : effective.triage,
+    models: { ...effective.models, builder: input.builder ?? effective.models.builder },
   };
   const composed = await composeProductionExecution({
     root: world.root,
