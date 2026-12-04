@@ -16,7 +16,7 @@ import type { AccessDependencies } from '../../src/control/types.js';
 import { githubDoubles, remoteIssue, scope, ticket, type Remote } from './doubles.js';
 import { deliveryRepository, merged, ownFacts, seedPublishedWork, store } from './delivery-fixture.js';
 
-// Ticket 25 storage-real commits and desks (Pi Durable + SQLite). Doubled: GitHub (tracker reads, own PR reads, the reopen mutation). The
+// Storage-real cycle commits and desks (Pi Durable + SQLite). Doubled: GitHub (tracker reads, own PR reads, the reopen mutation). The
 // reopen/merge/closure semantics are exercised here at the commit/desk level; the live interruption is in cycles-flow.test.ts. Not GitHub evidence.
 async function harness(t: { after(fn: () => Promise<void> | void): void }, options: { active?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'factory-cycles-'));
@@ -85,7 +85,8 @@ async function harness(t: { after(fn: () => Promise<void> | void): void }, optio
     readWorks: () => readWorks(session),
     stopped: () => false,
   });
-  const cycles = createCycleDesk({ session, access, readWorks: () => readWorks(session), stopped: () => false });
+  const cancelled: string[] = [];
+  const cycles = createCycleDesk({ session, access, readWorks: () => readWorks(session), stopped: () => false, cancelled: id => cancelled.push(id) });
   const cmd = <T extends string>(operation: T, request_id: string, id = work_id) => ({ request_id, operation, work_id: id, origin: 'local-cli' as const });
   const newDeps = { configured: () => scope, tracker: github.tracker };
   return {
@@ -99,6 +100,7 @@ async function harness(t: { after(fn: () => Promise<void> | void): void }, optio
     reopens,
     deliveryDesk,
     cycles,
+    cancelled,
     interrupts,
     cmd,
     work: async (id = work_id) => (await readWork(session, id))!,
@@ -202,7 +204,7 @@ test('AC2/AC7: boot reconciliation of a cancelled Work releases the Slot only wi
   assert.ok(work.history.some(item => item.event === 'cancellation-ceased'));
 });
 
-test('AC4/AC5: own PR closed without merge stays current/undelivered; resume refused; reopen is one observed effect that grants nothing; resume then confirmed by a read', async t => {
+test('own PR closed without merge stays current/undelivered; resume refused; reopen is one observed effect that grants nothing; resume lifts only its suspension', async t => {
   const h = await harness(t);
   const before = await h.work();
   h.pr.pull = ownFacts({ state: 'closed' });
@@ -242,67 +244,88 @@ test('AC4/AC5: own PR closed without merge stays current/undelivered; resume ref
   );
   assert.deepEqual(work.budget, before.budget, 'no budget granted');
   assert.equal(((await acceptReopen(h.session, h.cmd('reopen', 'reopen-4'))) as { reason: string }).reason, 'PULL_REQUEST_NOT_CLOSED_UNMERGED');
-  // resume lifts ONLY that suspension, pending the next complete authorization read.
+  // resume lifts ONLY that suspension.
   assert.equal(((await acceptResume(h.session, h.cmd('resume', 'resume-2'))) as { outcome: string }).outcome, 'accepted');
-  assert.deepEqual(
-    (await h.work()).impediments.map(item => item.code),
-    ['AUTHORIZATION_RESUME_PENDING'],
-  );
-  await h.cycles.cycle();
-  work = await h.work();
-  assert.deepEqual(work.impediments, []);
-  assert.ok(work.history.some(item => item.event === 'resume-confirmed'));
+  assert.deepEqual((await h.work()).impediments, []);
 });
 
-test('AC1/AC7: label removal / issue closure suspend durably; restoring them is only observed; resume removes only that suspension and needs a confirming read', async t => {
+test('two complete reads in a row without the label cancel the Work like `factory cancel`; an unavailable read neither counts nor resets; the label back starts over', async t => {
   const h = await harness(t);
-  // Another impediment that resume must never remove.
-  await h.session.commit(async tx => {
-    (await tx.doc(works, h.work_id, null)).work!.impediments.push({ code: 'EXECUTION_TIMEOUT', scope: 'work', owner: 'developer', nextStep: 'x' });
-  }, BACKGROUND_CONTEXT);
   h.remote.issues[0]!.labels = [];
   await h.cycles.cycle();
   let work = await h.work();
-  assert.equal(work.authorization.state, 'withdrawn');
-  assert.deepEqual(work.authorization.withdrawal?.codes, ['LABEL_NOT_PRESENT']);
-  assert.deepEqual(
-    work.impediments.map(item => item.code),
-    ['EXECUTION_TIMEOUT', 'AUTHORIZATION_WITHDRAWN'],
-  );
-  // An unavailable read concludes nothing (neither withdrawal nor restoration).
+  assert.deepEqual([work.result, work.authorization.withdrawal?.reads], ['open', 1]);
   h.remote.readFailure = { code: 'GITHUB_QUERY_FAILED' };
+  await h.cycles.cycle();
+  assert.deepEqual([(await h.work()).result, (await h.work()).authorization.withdrawal?.reads], ['open', 1], 'an unavailable read neither counts nor resets');
+  delete h.remote.readFailure;
   h.remote.issues[0]!.labels = [{ id: 55, name: 'ready-for-agent' }];
   await h.cycles.cycle();
-  assert.equal((await h.work()).authorization.withdrawal?.restoredObservedAt, null);
-  delete h.remote.readFailure;
+  assert.equal((await h.work()).authorization.withdrawal, null, 'the label back within the window starts the count over');
+  h.remote.issues[0]!.labels = [];
   await h.cycles.cycle();
+  assert.equal((await h.work()).result, 'open');
+  assert.deepEqual(h.cancelled, []);
   await h.cycles.cycle();
   work = await h.work();
-  assert.ok(work.authorization.withdrawal?.restoredObservedAt, 'restoration observed');
-  assert.ok(
-    work.impediments.some(item => item.code === 'AUTHORIZATION_WITHDRAWN'),
-    'but the suspension stays',
+  assert.deepEqual([work.result, work.cancellation?.request_id], ['cancelled', `ticket-withdrawn-${h.work_id}`]);
+  assert.match(work.impediments.find(item => item.code === 'WORK_CANCELLED')?.nextStep ?? '', /without its label \(LABEL_NOT_PRESENT\)/);
+  assert.deepEqual(
+    work.history.filter(item => item.event === 'cancel-requested').map(item => item.origin),
+    ['controller-cycles'],
   );
-  assert.equal(work.history.filter(item => item.event === 'authorization-restored-observed').length, 1, 'observed once');
-  // resume while the issue is closed again: the confirming read re-suspends it.
-  assert.equal(((await acceptResume(h.session, h.cmd('resume', 'resume-1'))) as { outcome: string }).outcome, 'accepted');
-  assert.equal(((await acceptResume(h.session, h.cmd('resume', 'resume-1b'))) as { reason: string }).reason, 'RESUME_PENDING_AUTHORIZATION_READ');
+  assert.deepEqual(h.cancelled, [h.work_id], 'its activity is interrupted after the commit');
+  await h.cycles.cycle();
+  assert.deepEqual(h.cancelled, [h.work_id], 'a cancelled Work is no longer read');
+  assert.equal(((await acceptResume(h.session, h.cmd('resume', 'resume-1'))) as { reason: string }).reason, 'WORK_CANCELLED');
+});
+
+test('a closed issue counts only once the own PR, read in the same pass, is known not merged; closed by the merge, the Work is delivered', async t => {
+  const h = await harness(t);
   h.remote.issues[0]!.state = 'closed';
+  h.pr.pull = 'unavailable';
   await h.cycles.cycle();
-  work = await h.work();
-  assert.deepEqual(
-    work.impediments.map(item => item.code),
-    ['EXECUTION_TIMEOUT', 'AUTHORIZATION_WITHDRAWN'],
-  );
-  assert.ok(work.history.some(item => item.event === 'resume-not-confirmed'));
-  h.remote.issues[0]!.state = 'open';
-  await acceptResume(h.session, h.cmd('resume', 'resume-2'));
   await h.cycles.cycle();
+  assert.deepEqual([(await h.work()).result, (await h.work()).authorization.withdrawal ?? null], ['open', null], 'an unread own PR never lets it count');
+  h.pr.pull = merged();
+  await h.cycles.cycle();
+  await h.cycles.cycle();
+  assert.deepEqual([(await h.work()).result, (await h.work()).authorization.withdrawal ?? null], ['open', null]);
+  await h.deliveryDesk.cycle();
+  assert.equal((await h.work()).result, 'delivered');
+
+  const open = await harness(t);
+  open.remote.issues[0]!.state = 'closed';
+  await open.cycles.cycle();
+  await open.cycles.cycle();
+  const work = await open.work();
+  assert.deepEqual([work.result, work.authorization.withdrawal?.codes], ['cancelled', ['TICKET_NOT_OPEN']], 'the own PR is open: the closure cancels');
+});
+
+test('a Work recorded as suspended when the label was removed loses the suspension at the first read with the label, and continues', async t => {
+  const h = await harness(t);
+  const earlier = '2026-11-15T11:00:00.000Z';
+  await h.session.commit(async tx => {
+    const work = (await tx.doc(works, h.work_id, null)).work!;
+    work.impediments.push(
+      { code: 'EXECUTION_TIMEOUT', scope: 'work', owner: 'developer', nextStep: 'x' },
+      { code: 'AUTHORIZATION_WITHDRAWN', scope: 'work', owner: 'developer', nextStep: 'x' },
+    );
+    work.authorization = {
+      ...work.authorization,
+      state: 'withdrawn',
+      withdrawal: { observedAt: earlier, codes: ['LABEL_NOT_PRESENT'], restoredObservedAt: earlier } as unknown as NonNullable<
+        typeof work.authorization.withdrawal
+      >,
+    };
+  }, BACKGROUND_CONTEXT);
+  await h.cycles.cycle();
+  const work = await h.work();
   assert.deepEqual(
-    (await h.work()).impediments.map(item => item.code),
-    ['EXECUTION_TIMEOUT'],
-    'resolving one impediment never removes the others',
+    [work.result, work.impediments.map(item => item.code), work.authorization.state, work.authorization.withdrawal],
+    ['open', ['EXECUTION_TIMEOUT'], 'authorized', null],
   );
+  assert.ok(work.history.some(item => item.event === 'authorization-restored'));
 });
 
 test('AC6/AC7: new only after delivery or a ceased cancellation, with predecessor and own resources; an open predecessor PR needs an explicit decision; polling never re-admits', async t => {
@@ -485,29 +508,6 @@ test('review LOW-MED: cancel before the reopen is sent settles it not applied (n
     ['confirmed', 'cancelled'],
     'the sent effect is reconciled; cancel still prevails over the cycle',
   );
-});
-
-test('review LOW: RESUME_PENDING clears only with a Ticket read that STARTED after the resume commit', async t => {
-  const h = await harness(t);
-  h.remote.issues[0]!.labels = [];
-  await h.cycles.cycle();
-  h.remote.issues[0]!.labels = [{ id: 55, name: 'ready-for-agent' }];
-  let release!: () => void;
-  h.remote.hang = new Promise<void>(resolve => {
-    release = resolve;
-  });
-  const reading = h.cycles.cycle();
-  await new Promise(resolve => setTimeout(resolve, 20));
-  await acceptResume(h.session, h.cmd('resume', 'resume-1'));
-  release();
-  await reading;
-  delete h.remote.hang;
-  assert.ok(
-    (await h.work()).impediments.some(item => item.code === 'AUTHORIZATION_RESUME_PENDING'),
-    'a read begun before the resume never confirms it',
-  );
-  await h.cycles.cycle();
-  assert.deepEqual((await h.work()).impediments, []);
 });
 
 test('review LOW: a request id reused by another operation is a conflict, in both directions', async t => {

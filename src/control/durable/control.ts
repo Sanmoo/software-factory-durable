@@ -83,7 +83,7 @@ import { capabilityImpediment, missingCapabilities, sandboxCapabilityImpediment 
 import { blockedReferencePattern, blockedStartCodePattern, startRetryRemedies } from '../../contracts/index.js';
 import { backoffRunning, bootDeferralRunning } from './recovery-request.js';
 import { createDeliveryDesk } from './delivery-desk.js';
-import { acceptCancel, acceptNewCycle, acceptReopen, acceptResume, createCycleDesk, recordAuthorization } from './cycles.js';
+import { acceptCancel, acceptNewCycle, acceptReopen, acceptResume, createCycleDesk } from './cycles.js';
 import { createRetentionDesk } from './retention-desk.js';
 import { acceptCleanupConfirm, acceptCleanupPlan, plannedResourcesOf } from './retention.js';
 import { planCleanup } from '../rules/delivery.js';
@@ -218,7 +218,7 @@ const limitations = [
   'A resumed Builder continues its previous session only when that session was recorded, is intact and compatible; otherwise it is replaced with a recorded reason and an explicit recovery instruction. Delivering context is not proof that the Builder consumed it.',
   'Only `update-scope` (or an accepted answer) authorizes a concrete change of the request, for the next safe activation; a later Ticket or link edit is never a trigger or an authorization.',
   "Delivery (ticket 17) is only a human merge of the Work's own pull request, confirmed by its identity; closing the Ticket or the pull request, or any agent message, is not delivery. The Factory never merges.",
-  'Ticket 25: an observed label removal or issue closure suspends next activations (an active Execution may conclude/publish); restoring them never lifts the suspension: `resume` does, confirmed by the next complete Ticket read. `cancel` records the prohibition first, withdraws the activity credentials, then requests the stop; the Slot is released only after confirmed cessation and nothing on GitHub (branch, PR) is undone. A confirmed merge still delivers a cancelled cycle. An own PR closed without merge keeps the cycle current and undelivered (no automatic reopen/replacement/resume); `reopen` reopens only it and grants nothing. `new` is the only way to another cycle, after delivery or a ceased cancellation.',
+  'The Factory works on a Ticket while it is open with its admission label: no activation starts otherwise, and two complete reads in a row that find it closed or without the label cancel the Work like `cancel` (a read with the label starts the count over; an unavailable read neither counts nor resets; a closure counts only once the own PR, read in the same pass, is known not merged). `cancel` records the prohibition first, withdraws the activity credentials, then requests the stop; the Slot is released only after confirmed cessation and nothing on GitHub (branch, PR) is undone. A confirmed merge still delivers a cancelled cycle. An own PR closed without merge keeps the cycle current and undelivered (no automatic reopen/replacement/resume); `reopen` reopens only it and grants nothing. `new` is the only way to another cycle, after delivery or a ceased cancellation.',
   "Repairs (ticket 22) follow the SAME own pull request: only an effective impediment of its current Factory head (confirmed conflict, a current required check that failed, a strict rule that requires updating the branch) opens or extends the Work's correction, charged once at its confirmed start; pending CI/review, unknown mergeability, optional/old results, a base merely advancing, operational causes, base rules that block the merge and human flags never do. Reasons are read again right before admission (gone = withdrawn without charge); a repeated event on the same head blocks instead of spending again. The Factory never bypasses, approves or merges.",
   "Human feedback (ticket 23) is evidence only from configured operators: a CHANGES_REQUESTED review of the own PR (whatever commit it was on; a push never removes it) and an explicit `repair` (local CLI or a strict `/factory repair` comment on the Ticket or the own PR) are recorded with identity/origin/version/content, folded into the Work's correction at its next safe activation (commit order) and charged once to `corrections`; prose, bots and third parties grant nothing. A later approval or a dismissal removes only that review's trigger and never means the human merge approval is satisfied. Nothing is delivered to a running activity, nothing is launched by a command, and nothing approves, merges or bypasses.",
   'Cleanup after delivery removes only own resources (own environments with their checkout/local branch/temporaries, the own remote branch under its own cleanup grant), after confirmed cessation and preserved evidence; base, shared cache, other Works and Docker are never touched. A failed or pending cleanup is shown separately and never undoes delivery.',
@@ -573,12 +573,20 @@ export async function openControl(options: {
       questionRecorded: () => desk?.kick(),
       controllerRunId: controller_run_id,
       runBlockers: (work, works) => runBlockers(work, quotaHold(works)),
-      authorizationWithdrawn: (work_id, codes) => recordAuthorization(state, work_id, { kind: 'withdrawn', codes }),
     });
-  // Ticket 25: authorization tracking of open Works and the reopen effects, before the dispatcher tick (a withdrawal observed now blocks it).
+  // Authorization reads of open Works and the reopen effects, before the dispatcher tick. A Work its reads cancel is interrupted like after
+  // `cancel` (credentials first, then stop), after the commit.
   const cycles =
     options.access && options.polling
-      ? createCycleDesk({ session: state, access: options.access, readWorks: () => readWorks(state), stopped: () => stopped })
+      ? createCycleDesk({
+          session: state,
+          access: options.access,
+          readWorks: () => readWorks(state),
+          stopped: () => stopped,
+          cancelled: work_id => {
+            void dispatcher?.cancel(work_id).catch(() => {});
+          },
+        })
       : undefined;
   // Ticket 17: delivery observation and owned cleanup, in the same owner loop (tracking reads run whatever the dispatch barrier; cleanup
   // itself revalidates cessation per Work). Before the dispatcher tick, so a merge observed now is never followed by a new activation.

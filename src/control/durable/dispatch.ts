@@ -1,4 +1,3 @@
-import { confirmedWithdrawal } from '../rules/cycles.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { BuilderGrant, ChannelReport } from '../../contracts/index.js';
@@ -499,8 +498,6 @@ export function createDispatcher(deps: {
   /** Ticket 26: boot facts of this run and the persisted recovery wait, blocking a Work's start beyond its durable impediments; from all the
    * Works, the Harness quota wait of the Builder's credential. */
   runBlockers?(work: WorkRecord, works: readonly WorkRecord[]): string[];
-  /** Ticket 25: a dispatch revalidation that observed the Ticket no longer authorizing work (label removed, issue closed) records it durably. */
-  authorizationWithdrawn?(work_id: string, codes: string[]): Promise<unknown>;
 }) {
   const { session, ports } = deps;
   // Live duration/timeout clock (spec §5.7): local monotonic, separate from the polling cadence and from Pi Durable's own timers.
@@ -3924,10 +3921,7 @@ export function createDispatcher(deps: {
     }
     const authorization = await revalidateAuthorization(work);
     if (!authorization.ok) {
-      // Ticket 25: an observed withdrawal suspends the Work durably (only `resume` lifts it); an unavailable read concludes nothing.
-      // Review MED: only a confirmed closure/label absence is durable; every other code is transient.
-      const withdrawal = confirmedWithdrawal(authorization.reasons);
-      if (withdrawal.kind === 'withdrawn') await deps.authorizationWithdrawn?.(work.work_id, withdrawal.codes);
+      // Nothing starts without the Ticket's authorization; only the cycle desk's reads count towards cancelling the Work.
       observe(work.work_id, 'authorization-not-confirmed', authorization.reasons);
       return true;
     }

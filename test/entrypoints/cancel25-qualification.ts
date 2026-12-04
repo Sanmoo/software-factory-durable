@@ -211,7 +211,8 @@ export function ticketMatches(observed: {
 export function runVerdict(work: WorkView | undefined, events: { call: string; [key: string]: unknown }[]): { status: 'success' | 'held'; reasons: string[] } {
   const reasons: string[] = [];
   if (!work) return { status: 'held', reasons: ['WORK_NOT_FOUND'] };
-  const history = work.history.map(item => item.event);
+  // Events of the release this recipe qualified, some since retired: read as recorded.
+  const history: string[] = work.history.map(item => item.event);
   const execution = work.execution;
   if (!history.includes('authorization-withdrawn')) reasons.push('WITHDRAWAL_NOT_RECORDED');
   if (events.find(item => item.call === 'withdrawal-observed')?.executionState !== 'started') reasons.push('WITHDRAWAL_NOT_DURING_ACTIVITY');
@@ -479,7 +480,7 @@ async function runCancellation(save: (name: string, data: unknown) => Promise<vo
     await save('human-step-2-restore-label', { work_id: started.work_id, action: `re-add the label ${repository.label} to issue #${syntheticTicket.number}` });
     const restored = await waitFor(waits.humanStepMinutes, async () => {
       const w = await work();
-      return w?.authorization.withdrawal?.restoredObservedAt ? w : null;
+      return (w?.authorization.withdrawal as { restoredObservedAt?: string | null } | null | undefined)?.restoredObservedAt ? w : null;
     });
     if (!restored) {
       outcome = 'RESTORATION_NOT_OBSERVED';

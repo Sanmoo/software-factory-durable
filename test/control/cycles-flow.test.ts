@@ -8,7 +8,7 @@ import type { Control, ControlStatus, ExecutionPorts, ListView } from '../../src
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
-// Ticket 25 flow level: real Control (poller, cycle desk, dispatcher, Pi Durable + SQLite). Doubled: GitHub, clock, Sandbox lifecycle, Workers
+// Cycle flow level: real Control (poller, cycle desk, dispatcher, Pi Durable + SQLite). Doubled: GitHub, clock, Sandbox lifecycle, Workers
 // and credentials. Each activation hangs until the test completes it, or until its activity signal aborts. Not evidence of real GitHub/VM.
 const environment = `env-${'c'.repeat(64)}`;
 function ports(calls: string[], options: { stopConfirmed: () => boolean; startGate?: () => Promise<void> }) {
@@ -155,45 +155,23 @@ async function harness(
   return { github, calls, start, stop, work, until, cycle, accept, complete, control: () => current!.control };
 }
 
-test('AC1/AC7 (flow): label removed during an activity suspends next activations without cutting it; restored label is not enough; resume + confirming read is', async t => {
+test('the label removed during an activity cancels the Work after two reads: the activity is interrupted as by `cancel`, and nothing starts again', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(t, remote);
   await h.start();
-  await h.until(async () => (await h.work())?.execution?.state === 'started', 'first activity started');
-  const work_id = (await h.work()).work_id;
+  await h.until(async () => (await h.work())?.execution?.state === 'started', 'activity started');
   remote.issues[0]!.labels = [];
   await h.cycle();
-  let work = await h.work();
-  assert.ok(
-    work.impediments.some(item => item.code === 'AUTHORIZATION_WITHDRAWN'),
-    'withdrawal recorded durably',
-  );
-  assert.equal(work.execution?.state, 'started', 'the authorized activity is not cut');
-  assert.equal(h.calls.includes('activity-aborted'), false);
-  h.complete();
-  await h.until(async () => (await h.work()).execution?.slot.held === false, 'activity concluded and ceased');
-  // A scope update would resume the Work, but the suspension holds it.
-  assert.equal(
-    (await h.accept({ request_id: 'scope-1', operation: 'update-scope', work_id, reason: 'Also cover the empty case.', origin: 'local-cli' })).outcome,
-    'accepted',
-  );
+  assert.deepEqual([(await h.work()).result, h.calls.includes('activity-aborted')], ['open', false], 'one read leaves the window to undo it');
+  await h.cycle();
+  await h.until(async () => h.calls.includes('stop'), 'activity stopped');
+  const work = await h.work();
+  assert.deepEqual([work.result, work.execution?.end?.code, work.execution?.credentialLifecycle.reason], ['cancelled', 'WORK_CANCELLED', 'cancelled']);
+  assert.ok(h.calls.indexOf('deliver-withdraw-credential') < h.calls.indexOf('activity-aborted'), h.calls.join(','));
   remote.issues[0]!.labels = [{ id: 55, name: 'ready-for-agent' }];
   await h.cycle();
   await h.cycle();
-  assert.equal(h.calls.filter(call => call === 'activate').length, 1, 'restoring the label never resumes by itself');
-  work = await h.work();
-  assert.deepEqual(
-    work.dispatch.reasons.filter(code => code.startsWith('AUTHORIZATION')),
-    ['AUTHORIZATION_WITHDRAWN'],
-  );
-  assert.equal((await h.accept({ request_id: 'resume-1', operation: 'resume', work_id, origin: 'local-cli' })).outcome, 'accepted');
-  await h.cycle();
-  await h.until(async () => h.calls.filter(call => call === 'activate').length === 2, 'resumed after the confirming read');
-  assert.equal(
-    (await h.accept({ request_id: 'resume-2', operation: 'resume', work_id, origin: 'local-cli' })).reason,
-    'EXECUTION_ACTIVE',
-    'resume informs the activity, never a second Builder',
-  );
+  assert.equal(h.calls.filter(call => call === 'activate').length, 1, 'the label back never revives a cancelled Work');
 });
 
 test('AC2/AC3/AC7 (flow): cancel during a command withdraws credentials first, then stops; Slot after confirmed cessation; nothing on GitHub undone; nothing revives it', async t => {

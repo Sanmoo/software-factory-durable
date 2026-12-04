@@ -153,17 +153,17 @@ function changesAfterFirstRead<T>(target: object, field: string, first: T, then:
   Object.defineProperty(target, field, { get: () => (reads++ === 0 ? first : then), enumerable: true });
 }
 
-test('the entry label removed after admission: revalidation at the origin withdraws the Work and starts nothing', async t => {
+test('the entry label removed after admission: nothing starts, and two reads of the Card without it cancel the Work', async t => {
   const item = card('81017', 'PAG-42');
   changesAfterFirstRead(item, 'labels', ['factory-ready'], ['other']);
   // Listed explicitly: the listing does not consume the first read of the label (the admission re-read does).
   const h = await harness(t, { cards: [item], listed: [refOf(item)] });
-  await untilHolds('withdrawal recorded', async () => (await h.works())[0]?.authorization.state === 'withdrawn', 5);
+  await untilHolds('first read without the label', async () => (await h.works())[0]?.authorization.state === 'withdrawn', 5);
+  assert.equal((await h.works())[0]!.result, 'open');
+  h.time.advance();
+  await h.time.sleeping();
   const [work] = await h.works();
-  assert.ok(
-    work!.impediments.some(entry => entry.code.startsWith('AUTHORIZATION_')),
-    JSON.stringify(work!.impediments),
-  );
+  assert.deepEqual([work!.result, work!.authorization.withdrawal?.codes], ['cancelled', ['LABEL_NOT_PRESENT']]);
   assert.deepEqual(
     h.calls.filter(call => call.kind === 'prepare'),
     [],

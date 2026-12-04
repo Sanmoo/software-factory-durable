@@ -10,6 +10,7 @@ import {
   authorizationChange,
   authorizationFacts,
   cancelDecision,
+  closureWithdrawal,
   cycleImpediments,
   hasImpediment,
   newCycleDecision,
@@ -52,7 +53,7 @@ const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const history = (
   work: WorkRecord,
   event: CycleEvent,
-  origin: 'controller-cycles' | 'local-cli' | 'jira-comment',
+  origin: 'controller-cycles' | 'controller-dispatch' | 'local-cli' | 'jira-comment',
   detail: string,
   at = new Date().toISOString(),
 ) => work.history.push({ at, event, origin, detail: detail.slice(0, 512) });
@@ -101,8 +102,17 @@ const receiptOf = (
   created: string | null = null,
 ): Receipt => ({ kind: 'durable', request_id: input.request_id, operation: input.operation, work_id, outcome, reason, created });
 
-/** Who cancels: the local operator, the accepted answer of a Question Control asked, or `/factory cancel` on the Work's origin Jira Card. */
-export type CancelBy = { kind: 'local-cli' } | { kind: 'question'; questionId: string } | { kind: 'jira-comment'; accountId: string; commentId: string };
+/**
+ * Who cancels: the local operator, the accepted answer of a Question Control asked, `/factory cancel` on the Work's origin Jira Card, or
+ * the Ticket itself, read closed or without the admission label in a row.
+ */
+export type CancelBy =
+  | { kind: 'local-cli' }
+  | { kind: 'question'; questionId: string }
+  | { kind: 'jira-comment'; accountId: string; commentId: string }
+  | { kind: 'ticket'; codes: string[] };
+/** The history origin of a cancellation's records. */
+const originOf = (by: CancelBy) => (by.kind === 'question' ? 'controller-dispatch' : by.kind === 'ticket' ? 'controller-cycles' : by.kind);
 
 /**
  * `cancel <work>` (spec §3.4 "Interromper/cancelar", §12.3): in ONE commit the prohibition (result `cancelled`, impediment, queue work dropped,
@@ -165,7 +175,7 @@ export async function cancelIn(
       origin: 'controller-dispatch',
       detail: `${input.request_id}:answer of Question ${by.questionId}`.slice(0, 512),
     });
-  else history(work!, 'cancel-requested', by.kind, `${input.request_id}${active ? `:active:${active}` : ''}`, at);
+  else history(work!, 'cancel-requested', originOf(by), `${input.request_id}${active ? `:active:${active}` : ''}`, at);
   await withdrawQuestions(tx, work!, by, `cancelled:${input.request_id}`, at);
   decideReviewRetryLimitByCancel(work!, input.request_id, by, at);
   if (settleCancellation(work!, at)) history(work!, 'cancellation-ceased', 'controller-cycles', 'no own activity was running', at);
@@ -183,7 +193,7 @@ async function withdrawQuestions(tx: Parameters<Parameters<Session['commit']>[0]
     if (question?.state !== 'open') continue;
     question.state = 'withdrawn';
     work.impediments = work.impediments.filter(item => !(item.code === 'QUESTION_PENDING' && item.questionId === questionId));
-    work.history.push({ at, event: 'question-withdrawn', origin: by.kind === 'question' ? 'controller-dispatch' : by.kind, questionId, detail });
+    work.history.push({ at, event: 'question-withdrawn', origin: originOf(by), questionId, detail });
   }
 }
 
@@ -191,13 +201,16 @@ async function withdrawQuestions(tx: Parameters<Parameters<Session['commit']>[0]
 function cancellerOf(by: CancelBy) {
   if (by.kind === 'question') return `Ended by the accepted answer to Question ${by.questionId}`;
   if (by.kind === 'jira-comment') return `Cancelled by comment ${by.commentId} of Jira account ${by.accountId} on the origin Card`;
+  if (by.kind === 'ticket') return `Cancelled because consecutive complete reads found the Ticket closed or without its label (${by.codes.join(', ')})`;
   return 'Cancelled by the operator';
 }
 
 /** Ticket 51: a cancel of a Work stopped by REVIEWER_RETRY_LIMIT IS the operator's decision on it (the other one is a new review round). */
 function decideReviewRetryLimitByCancel(work: WorkRecord, request_id: string, by: CancelBy, at: string) {
   const execution = work.execution;
+  // The Ticket read is no one's decision on the review limit: the cancellation records the reads instead.
   if (
+    by.kind === 'ticket' ||
     !execution ||
     execution.reviewRetryLimit ||
     !(execution.end ? execution.end.code === reviewerRetryLimitCode : execution.held?.code === reviewerRetryLimitCode)
@@ -219,7 +232,7 @@ function decideReviewRetryLimitByCancel(work: WorkRecord, request_id: string, by
   });
 }
 
-/** `resume <work>`: removes ONLY the suspension codes it answers and leaves a pending-read impediment; never touches any other impediment. */
+/** `resume <work>`: removes ONLY the suspension code it answers; never touches any other impediment. */
 export async function acceptResume(
   session: Session,
   input: CycleInput & { operation: 'resume' },
@@ -244,18 +257,6 @@ export async function acceptResume(
       const at = new Date().toISOString();
       removeImpediments(work, [noProgressCode, ...(decision.kind === 'accept' ? decision.remove : [])]);
       work.bootLedger = [];
-      if (decision.kind === 'accept')
-        addImpediment(
-          work,
-          impediment({
-            code: cycleImpediments.resumePending,
-            scope: 'work',
-            since: at,
-            nextStep:
-              'Resume accepted: the next complete read of the Ticket must ' +
-              'show it open with the configured label; then the Work re-enters its queue position. Other impediments still apply.',
-          }),
-        );
       applyRecoveryRequest(work, { executionId: work.execution?.executionId ?? null, code: noProgressCode, at, reason: `operator-resume:${noProgressCode}` });
       history(
         work,
@@ -270,17 +271,6 @@ export async function acceptResume(
     if (decision.kind === 'already') return receiptOf(input, input.work_id, 'already-satisfied', decision.code);
     const at = new Date().toISOString();
     removeImpediments(work!, decision.remove);
-    addImpediment(
-      work!,
-      impediment({
-        code: cycleImpediments.resumePending,
-        scope: 'work',
-        since: at,
-        nextStep:
-          'Resume accepted: the next complete read of the Ticket must ' +
-          'show it open with the configured label; then the Work re-enters its queue position. Other impediments still apply.',
-      }),
-    );
     history(work!, 'resume-accepted', 'local-cli', `${input.request_id}:${decision.remove.join(',')}`, at);
     return receiptOf(input, work!.work_id, 'accepted', null);
   });
@@ -718,24 +708,27 @@ function predecessorOf(memory: ForgottenWork): WorkRecord {
   };
 }
 
-/** One complete authorization read of a CURRENT open Work (cycle desk or dispatch revalidation). Unknown reads are never recorded as change. */
+/**
+ * One complete authorization read of a CURRENT open Work; unknown reads are never recorded. The last read of a row without authorization
+ * cancels the Work in the same commit, by the cancellation of `factory cancel`: the caller then interrupts its activity.
+ */
 export async function recordAuthorization(
   session: Session,
   work_id: string,
   observed: { kind: 'authorized' } | { kind: 'withdrawn'; codes: string[] },
-  readStartedAt?: string,
-): Promise<'recorded' | 'stale'> {
+): Promise<'recorded' | 'cancelled' | 'stale'> {
   return session.commit(async tx => {
     const index = await tx.doc(ticketIndex);
     const work = (await tx.doc(works, work_id, null)).work;
     if (!work || work.result !== 'open' || index.tickets[ticketKey(work.ticket)]?.current !== work_id) return 'stale' as const;
     const at = new Date().toISOString();
-    const change = authorizationChange(work, observed, at, readStartedAt ?? at);
+    const change = authorizationChange(work, observed, at);
     removeImpediments(work, change.remove);
-    for (const item of change.add) addImpediment(work, item);
     for (const event of change.events) history(work, event.event, 'controller-cycles', event.detail, at);
     work.authorization = { ...work.authorization, state: change.state, lastObservedAt: at, withdrawal: change.withdrawal };
-    return 'recorded' as const;
+    if (!change.cancel) return 'recorded' as const;
+    await cancelIn(tx, { request_id: `ticket-withdrawn-${work_id}`, operation: 'cancel', work_id }, { kind: 'ticket', codes: change.withdrawal!.codes });
+    return 'cancelled' as const;
   }, BACKGROUND_CONTEXT);
 }
 
@@ -849,9 +842,9 @@ async function recordReopen(
 }
 
 /**
- * Ticket 25 cycle desk, in the existing owner loop (no daemon/scheduler), BEFORE the dispatcher tick: (1) a bounded number of complete Ticket
- * re-reads of current open Works, least recently observed first, recording withdrawal/restoration/confirmations; (2) the reopen effects the
- * operator intended: observe first (a human reopen needs no write), send at most once, then observe again and confirm.
+ * The cycle desk, in the existing owner loop (no daemon/scheduler), BEFORE the dispatcher tick: (1) a bounded number of complete Ticket
+ * re-reads of current open Works, least recently observed first, which cancel a Work read without authorization in a row; (2) the reopen
+ * effects the operator intended: observe first (a human reopen needs no write), send at most once, then observe again and confirm.
  */
 export function createCycleDesk(deps: {
   session: Session;
@@ -859,6 +852,8 @@ export function createCycleDesk(deps: {
   readWorks(): Promise<WorkRecord[]>;
   stopped(): boolean;
   readsPerCycle?: number;
+  /** A Work was cancelled by its Ticket reads: its activity is interrupted, as after `factory cancel`. */
+  cancelled?(work_id: string): void;
 }) {
   const readsPerCycle = deps.readsPerCycle ?? 8;
   const configured = (repository: string) => deps.access.repositories.find(scope => scope.repository.toLowerCase() === repository.toLowerCase());
@@ -868,42 +863,42 @@ export function createCycleDesk(deps: {
     failures.splice(0, Math.max(0, failures.length - 50));
   };
 
-  /** One read; returns the decision that was recorded (null when nothing could be concluded). */
-  async function observeAuthorization(work: WorkRecord) {
-    // Authorization of a Work is observed at its Ticket's ORIGIN: a Jira Work by its Card's entry label (Jira ticket 04), never the GitHub one.
+  /** One complete read of the Ticket, at its ORIGIN: a Jira Work by its Card's entry label, never the GitHub one. Null: nothing concluded. */
+  async function readAuthorization(work: WorkRecord) {
     if (work.ticket.tracker === 'jira') {
-      const startedAt = new Date().toISOString();
       const { observation, facts } = await observeJiraAuthorization(deps.access, work);
       if (observation.kind === 'observed') await recordTicketPresentation(deps.session, work.work_id, observation.ticket).catch(() => 'unchanged');
-      if (facts.kind === 'unknown') return null;
-      await recordAuthorization(deps.session, work.work_id, facts, startedAt);
       return facts;
     }
     if (work.ticket.tracker !== 'github') return null;
     const ticket = work.ticket;
-    const scope = configured(work.repository.repository);
-    let facts;
-    const startedAt = new Date().toISOString();
-    try {
-      facts = await deps.access.tracker.readTicket(ticket);
-    } catch {
-      return null;
-    }
-    const observed = authorizationFacts({ configuredLabel: scope?.label, ticket, facts });
-    if (observed.kind === 'unknown') return null;
-    await recordAuthorization(deps.session, work.work_id, observed, startedAt);
-    return observed;
+    const facts = await deps.access.tracker.readTicket(ticket).catch(() => null);
+    if (!facts) return null;
+    const observed = authorizationFacts({ configuredLabel: configured(work.repository.repository)?.label, ticket, facts });
+    // A closed issue may be the merge of the own pull request: it is read in this same pass before the closure counts.
+    return observed.kind === 'withdrawn' && observed.codes.includes('TICKET_NOT_OPEN') ? closureWithdrawal(observed, await ownOutcome(work)) : observed;
   }
-  async function observeOwn(work: WorkRecord) {
+  async function observeAuthorization(work: WorkRecord) {
+    const observed = await readAuthorization(work);
+    if (!observed || observed.kind === 'unknown') return;
+    if ((await recordAuthorization(deps.session, work.work_id, observed)) === 'cancelled') deps.cancelled?.(work.work_id);
+  }
+  /** The own pull request as GitHub shows it now: `none` without one, `unread` when no read concluded. */
+  async function ownOutcome(work: WorkRecord) {
     const own = ownPullRequestOf(work);
+    if (!own) return 'none' as const;
     const scope = configured(work.repository.repository);
-    if (!own || !scope || !deps.access.repository.readOwnMerge) return null;
+    if (!scope || !deps.access.repository.readOwnMerge) return 'unread' as const;
     const read = await deps.access.repository
       .readOwnMerge({ repo: scope, repositoryId: work.repository.repositoryId, number: own.number, pullRequestId: own.pullRequestId, nodeId: own.nodeId })
       .catch(() => null);
-    if (!read || read.kind !== 'observed') return null;
-    const decision = decideMerge(own, { repositoryId: work.repository.repositoryId, branch: work.branch, base: work.repository.base }, read.pullRequest);
-    return decision.outcome === 'open' || decision.outcome === 'closed-unmerged' ? decision.outcome : ('other' as const);
+    if (!read || read.kind !== 'observed') return 'unread' as const;
+    return decideMerge(own, { repositoryId: work.repository.repositoryId, branch: work.branch, base: work.repository.base }, read.pullRequest).outcome;
+  }
+  async function observeOwn(work: WorkRecord) {
+    const outcome = await ownOutcome(work);
+    if (outcome === 'none' || outcome === 'unread') return null;
+    return outcome === 'open' || outcome === 'closed-unmerged' ? outcome : ('other' as const);
   }
   /** Only a reopen still closed after a refusal asks why: the own branch absent on origin explains it (a read that does not conclude explains nothing). */
   async function refusedForAbsentBranch(work: WorkRecord, after: 'open' | 'closed-unmerged' | 'other', sent: { outcome: string } | null) {
