@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { stackRebaseQuery, stackRebaseReason, type BaseHead } from '../../src/control/rules/stack-rebase.js';
+import type { StackAncestry } from '../../src/control/types.js';
+import { correctionNextStep, freeCorrection, repairSection, updateStrategy, updateTarget } from '../../src/control/rules/repair.js';
+import { chargeDecision } from '../../src/control/rules/budget.js';
+import { initialBudget } from '../../src/control/rules/budget.js';
+
+// Rule level (Q11): a Stacked Work is rebased onto its Base's head when that Base is ready for human review at a head that is not an
+// ancestor of the Stacked Work's head.
+const head = '1'.repeat(40);
+const baseHead = '2'.repeat(40);
+const at = '2026-12-04T10:00:00.000Z';
+const stacked = (ancestry: StackAncestry | null = null, change: { head?: string; linked?: string[]; base?: string } = {}) => ({
+  result: 'open',
+  stack: { base: 'w-base', ancestry },
+  publication: {
+    state: 'published',
+    base: change.base ?? 'factory/1-a',
+    linkedHeads: change.linked ?? [head],
+    pullRequest: { headSha: change.head ?? head },
+  },
+});
+const base = (change: Partial<BaseHead> = {}): BaseHead => ({ work_id: 'w-base', ready: true, branch: 'factory/1-a', head: baseHead, ...change });
+const notContained = { baseHead, head, contained: false, at };
+
+test('a ready Base whose head is not an ancestor of the Stacked Work head gives the base update reason onto the Base branch and head', () => {
+  assert.deepEqual(stackRebaseQuery(stacked(), base()), { baseHead, head });
+  assert.deepEqual(stackRebaseReason(stacked(notContained), base()), {
+    kind: 'triggers',
+    reason: {
+      code: 'BASE_UPDATE_REQUIRED',
+      subject: 'factory/1-a',
+      headSha: head,
+      baseTip: baseHead,
+      observedAt: at,
+      evidence: ['base-work:w-base', `base-head:${baseHead}`, 'base-head-not-an-ancestor'],
+    },
+  });
+});
+
+test('nothing is decided while the comparison of the current heads is not recorded; an ancestor Base head needs no rebase', () => {
+  assert.deepEqual(stackRebaseReason(stacked(), base()), { kind: 'unknown' });
+  assert.deepEqual(stackRebaseReason(stacked({ ...notContained, baseHead: '9'.repeat(40) }), base()), { kind: 'unknown' }, 'an older Base head');
+  assert.deepEqual(stackRebaseReason(stacked({ ...notContained, contained: true }), base()), { kind: 'none' });
+});
+
+test('a Base not ready (its Repair under way), another Base, the same head or a head the Factory never linked trigger nothing', () => {
+  const cases: [string, ReturnType<typeof stacked>, BaseHead | null][] = [
+    ['Base not ready', stacked(notContained), base({ ready: false })],
+    ['no Base record', stacked(notContained), null],
+    ['another Work below', stacked(notContained), base({ work_id: 'w-other' })],
+    ['pull request on another branch', stacked(notContained, { base: 'main' }), base()],
+    ['Base head is the own head', stacked(notContained), base({ head })],
+    ['head not linked', stacked(notContained, { linked: [] }), base()],
+  ];
+  for (const [label, work, below] of cases) assert.deepEqual(stackRebaseReason(work, below), { kind: 'none' }, label);
+});
+
+const reason = (code: 'BASE_UPDATE_REQUIRED' | 'MERGE_CONFLICT') => ({
+  code,
+  subject: code === 'MERGE_CONFLICT' ? 'factory/1-a' : 'factory/9-z',
+  headSha: head,
+  baseTip: code === 'MERGE_CONFLICT' ? '7'.repeat(40) : baseHead,
+  observedAt: at,
+  evidence: [],
+});
+
+test('the base update repair rebases onto the branch it names, also another than the Execution base, and merges over human commits', () => {
+  assert.deepEqual(updateTarget([reason('MERGE_CONFLICT'), reason('BASE_UPDATE_REQUIRED')]), { tip: baseHead, branch: 'factory/9-z' });
+  assert.deepEqual(updateTarget([reason('MERGE_CONFLICT')]), { tip: '7'.repeat(40), branch: null });
+  assert.equal(updateStrategy([reason('BASE_UPDATE_REQUIRED')], []), 'rebase');
+  assert.equal(updateStrategy([reason('BASE_UPDATE_REQUIRED')], ['3'.repeat(40)]), 'merge');
+  const section = repairSection({
+    correctionId: 'c',
+    base: 'factory/1-a',
+    branch: 'factory/2-b',
+    checkout: '/w',
+    reasons: [reason('BASE_UPDATE_REQUIRED')],
+  }).join('\n');
+  assert.match(section, /git -C \/w fetch origin factory\/9-z and check that FETCH_HEAD is exactly 2{40}/);
+  assert.match(section, /rebase your commits onto it/);
+});
+
+test('a correction of base updates only is free: it reserves no corrections budget, even exhausted, and says so', () => {
+  assert.equal(freeCorrection([reason('BASE_UPDATE_REQUIRED')]), true);
+  assert.equal(freeCorrection([reason('BASE_UPDATE_REQUIRED'), reason('MERGE_CONFLICT')]), false);
+  assert.equal(freeCorrection([]), false);
+  const budget = initialBudget({ correctionLimit: 0 }, 'acme/project', at);
+  assert.deepEqual(chargeDecision(budget, { kind: 'correction', correctionId: 'c', consumed: false, free: true }), { kind: 'free', correctionId: 'c' });
+  assert.equal(chargeDecision(budget, { kind: 'correction', correctionId: 'c', consumed: false }).kind, 'exhausted');
+  assert.match(correctionNextStep([reason('BASE_UPDATE_REQUIRED')], budget.corrections), /not charged to the corrections budget/);
+});

@@ -235,11 +235,20 @@ export function unpublishedRepairImpediment(input: { workId: string; correctionI
   });
 }
 
-/** Whether the repair must update the branch onto the current base (conflict or strict) and onto which tip (null = unknown). */
-export const updateTarget = (reasons: readonly RepairReason[]) =>
-  reasons.some(item => item.code === 'MERGE_CONFLICT' || item.code === 'STRICT_UPDATE_REQUIRED')
-    ? { tip: reasons.find(item => item.baseTip)?.baseTip ?? null }
+/**
+ * Whether the repair must update the branch (conflict, strict, or its Base's new head), onto which tip (null = unknown) and which branch:
+ * the one a base update names (a Base's branch, maybe not the Execution's base), or null for the Execution's base.
+ */
+export function updateTarget(reasons: readonly RepairReason[]): { tip: string | null; branch: string | null } | null {
+  const base = reasons.find(item => item.code === 'BASE_UPDATE_REQUIRED');
+  if (base) return { tip: base.baseTip, branch: base.subject };
+  return reasons.some(item => item.code === 'MERGE_CONFLICT' || item.code === 'STRICT_UPDATE_REQUIRED')
+    ? { tip: reasons.find(item => item.baseTip)?.baseTip ?? null, branch: null }
     : null;
+}
+/** A correction that only rebases a Stacked Work onto its Base's new head: required for the merge, so never charged to the budget. */
+export const freeCorrection = (reasons: readonly RepairReason[] | undefined) =>
+  Boolean(reasons?.length) && reasons!.every(item => item.code === 'BASE_UPDATE_REQUIRED');
 
 /**
  * A repair NEVER rewrites human commits. With human commits on the branch the current base is merged into
@@ -253,6 +262,11 @@ export const repairPreserve = (request: RepairRequest | null | undefined) => req
 const available = (counter: BudgetCounter) => Math.max(0, counter.limit + counter.granted - counter.consumed - (counter.reserved ? 1 : 0));
 /** The Work's next step for its correction; under strict (supervisor decision) it states that every base advance costs a correction. */
 export function correctionNextStep(reasons: readonly RepairReason[], counter: BudgetCounter | null | undefined): string {
+  if (freeCorrection(reasons))
+    return (
+      "A correction rebases this Stacked Work onto its Base's new head, which GitHub requires before merging the stack; it is not charged to the " +
+      'corrections budget and never bypasses, approves or merges.'
+    );
   const base =
     `A correction repairs ${
       reasons
@@ -272,6 +286,7 @@ const describe: Record<RepairReason['code'], string> = {
   MERGE_CONFLICT: 'GitHub confirms a merge conflict between your branch and the current base',
   REQUIRED_CHECK_FAILED: 'a check GitHub REQUIRES for merging failed on your current head',
   STRICT_UPDATE_REQUIRED: 'a strict required-checks rule requires your branch to be up to date with the current base',
+  BASE_UPDATE_REQUIRED: 'the Base below your pull request in the stack is ready for human review at a head that is not an ancestor of yours',
   HUMAN_CHANGES_REQUESTED: 'a developer submitted a review requesting changes (detailed below)',
   EXPLICIT_REPAIR: 'a person explicitly requested this repair (detailed below)',
 };
@@ -291,7 +306,7 @@ export function repairSection(input: {
   const update = updateTarget(input.reasons);
   const tips = input.humanTips ?? [];
   const fetch = update
-    ? `Update your branch ${input.branch} with the current base: git -C ${input.checkout} fetch origin ${input.base}` +
+    ? `Update your branch ${input.branch} with the current base: git -C ${input.checkout} fetch origin ${update.branch ?? input.base}` +
       `${update.tip ? ` and check that FETCH_HEAD is exactly ${update.tip} (otherwise stop and report it)` : ''}; `
     : '';
   const strategy = !update

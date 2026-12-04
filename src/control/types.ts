@@ -1440,7 +1440,8 @@ export type Selection = { next: string | null; skipped: { work_id: string; reaso
  * pending/unknown/optional/old result, a base advancing, an operational cause or a base rule that needs the operator.
  */
 export type RepairReason = {
-  code: 'MERGE_CONFLICT' | 'REQUIRED_CHECK_FAILED' | 'STRICT_UPDATE_REQUIRED' | HumanFeedbackCode;
+  /** `BASE_UPDATE_REQUIRED`: a Stacked Work's Base is ready at a head that is not an ancestor of the Work's (subject: the Base's branch). */
+  code: 'MERGE_CONFLICT' | 'REQUIRED_CHECK_FAILED' | 'STRICT_UPDATE_REQUIRED' | 'BASE_UPDATE_REQUIRED' | HumanFeedbackCode;
   subject: string | null;
   headSha: string;
   baseTip: string | null;
@@ -1552,6 +1553,8 @@ export type RepairRequest = {
    * rebase that rewrites them) and the Host capture must prove the latest one is an ancestor of the new head. */
   humanTips?: string[];
 };
+/** The recorded comparison of a Stacked Work's Base head with its own head: `contained` when the first is an ancestor of the second. */
+export type StackAncestry = { baseHead: string; head: string; contained: boolean; at: string };
 /** Orthogonal dimensions of one Work (spec §3.3): result, authorization, queue, impediments, execution, publication. */
 /** Semantic state of one current result (spec §9.2 table): check-run and commit-status semantics are distinct. */
 export type CheckClassification = 'satisfied' | 'waiting' | 'failed' | 'operational' | 'uncertain';
@@ -1869,7 +1872,8 @@ export type WorkView = {
   originDivergence?: OriginDivergenceView;
   /** The native GitHub stack the Factory put this Stacked Work's pull request on, above its Base's pull request. */
   /** `base`: the Base's work_id; `stack`: the stack's number on GitHub. */
-  stack?: { base: string; basePullRequest: number; stack: number; at: string } | null;
+  /** `ancestry`: the latest comparison of the Base's head with this Work's head (rebase onto the Base when it changes). */
+  stack?: { base: string; basePullRequest: number; stack: number; at: string; ancestry?: StackAncestry | null } | null;
   /** The admission label taken off the Ticket once the cycle ended (delivery or cancellation). Absent: the cycle has not ended. */
   labelExit?: LabelExitView;
   pendingRecovery: {

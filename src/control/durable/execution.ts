@@ -4,7 +4,7 @@ import { defineDoc } from '@earendil-works/pi-durable';
 import { blockedRequestReference, harnessOf, type BuilderGrantMetadata, type RevocationResult } from '../../contracts/index.js';
 import type { CredentialGrantRecord, CredentialWithdrawal, ExecutionCharge, ExecutionView, HarnessQuota, OriginObservation } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
-import { observationDriven } from '../rules/repair.js';
+import { freeCorrection, observationDriven } from '../rules/repair.js';
 import { undeliveredHuman } from '../rules/feedback.js';
 import {
   chargeDecision,
@@ -329,18 +329,7 @@ export async function admitExecution(
       return { kind: 'refused' as const, reasons: [decision.code] };
     }
     const executionId = randomUUID();
-    const charge: ExecutionCharge =
-      decision.kind === 'reserve'
-        ? {
-            kind: decision.counter === 'corrections' ? 'correction' : decision.counter === 'continuations' ? 'continuation' : 'recovery',
-            correctionId: decision.correctionId,
-            counter: decision.counter,
-            state: 'reserved',
-            settledAt: null,
-          }
-        : decision.kind === 'preserve'
-          ? { kind: 'correction', correctionId: decision.correctionId, counter: 'corrections', state: 'preserved', settledAt: now }
-          : { kind: 'none', correctionId: null, counter: null, state: 'none', settledAt: null };
+    const charge = chargeOf(decision, now);
     if (decision.kind === 'reserve') {
       counterOf(work.budget, decision.counter).reserved = executionId;
       budgetHistory(work, 'budget-reserved', executionId, decision.counter);
@@ -443,12 +432,30 @@ const requestOf = <T extends { publication?: unknown; reconciliation?: unknown; 
   const { publication: _publication, reconciliation: _reconciliation, repair: _repair, ...rest } = request;
   return rest;
 };
+/** The charge an admitted Execution carries for the budget decision. */
+function chargeOf(decision: Exclude<ReturnType<typeof chargeDecision>, { kind: 'exhausted' }>, now: string): ExecutionCharge {
+  if (decision.kind === 'reserve') {
+    const kind = decision.counter === 'corrections' ? 'correction' : decision.counter === 'continuations' ? 'continuation' : 'recovery';
+    return { kind, correctionId: decision.correctionId, counter: decision.counter, state: 'reserved', settledAt: null };
+  }
+  if (decision.kind === 'preserve')
+    return { kind: 'correction', correctionId: decision.correctionId, counter: 'corrections', state: 'preserved', settledAt: now };
+  // No counter: the confirmed start marks the correction as started, nothing is consumed.
+  if (decision.kind === 'free') return { kind: 'correction', correctionId: decision.correctionId, counter: null, state: 'reserved', settledAt: null };
+  return { kind: 'none', correctionId: null, counter: null, state: 'none', settledAt: null };
+}
 /** Motive of the next activation: a pending operational recovery, else the open correction (charged once), else nothing to charge. */
 function motiveOf(work: WorkRecord): Motive {
   // Ticket 48: a pending continuation after a budget end with progress draws on `continuations`, never on `recoveries`.
   if (work.pendingRecovery)
     return { kind: work.pendingRecovery.kind === 'budget-continuation' ? 'continuation' : 'recovery', correctionId: work.correction?.correctionId ?? null };
-  if (work.correction) return { kind: 'correction', correctionId: work.correction.correctionId, consumed: work.correction.consumed };
+  if (work.correction)
+    return {
+      kind: 'correction',
+      correctionId: work.correction.correctionId,
+      consumed: work.correction.consumed,
+      free: freeCorrection(work.correction.reasons),
+    };
   return { kind: 'none' };
 }
 export const budgetHistory = (
@@ -461,12 +468,14 @@ export const budgetHistory = (
 /** Consumption exactly once with the confirmed start (spec §3.4 "Confirmar início"); events, tests, pushes and renewals never charge. */
 export function consumeReservation(work: WorkRecord, execution: ExecutionView, at: string) {
   const charge = execution.charge;
-  if (!charge || charge.state !== 'reserved' || !charge.counter || !work.budget) return;
+  if (!charge || charge.state !== 'reserved' || !work.budget) return;
+  Object.assign(charge, { state: 'consumed', settledAt: at });
+  if (charge.kind === 'correction' && work.correction?.correctionId === charge.correctionId) work.correction.consumed = true;
+  // A free correction: started, nothing consumed.
+  if (!charge.counter) return;
   const counter = counterOf(work.budget, charge.counter);
   if (counter.reserved === execution.executionId) counter.reserved = null;
   counter.consumed += 1;
-  Object.assign(charge, { state: 'consumed', settledAt: at });
-  if (charge.kind === 'correction' && work.correction?.correctionId === charge.correctionId) work.correction.consumed = true;
   if (charge.kind === 'recovery' || charge.kind === 'continuation') work.pendingRecovery = null;
   budgetHistory(work, 'budget-consumed', execution.executionId, charge.counter);
 }
@@ -483,7 +492,8 @@ export function spendRefusedAttempt(work: WorkRecord, execution: ExecutionView, 
 /** Proven non-start (spec §4.4): the reservation is released without consumption; the correction/recovery stays pending. */
 export function releaseReservation(work: WorkRecord, execution: ExecutionView, at: string) {
   const charge = execution.charge;
-  if (!charge || charge.state !== 'reserved' || !charge.counter || !work.budget) return;
+  if (!charge || charge.state !== 'reserved' || !work.budget) return;
+  if (!charge.counter) return void Object.assign(charge, { state: 'released', settledAt: at });
   const counter = counterOf(work.budget, charge.counter);
   if (counter.reserved === execution.executionId) counter.reserved = null;
   Object.assign(charge, { state: 'released', settledAt: at });

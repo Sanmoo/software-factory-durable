@@ -562,6 +562,29 @@ export function githubDoubles(remote: Remote) {
         input,
       ),
     ...(remote.ownMerges ? { readOwnMerge: (pr: { number: number }) => track('readOwnMerge', () => ownMerge(remote, pr.number), pr) } : {}),
+    // `from...to` over the synthetic graph: `identical`, `ahead` (from is an ancestor of to) or `diverged`; `comparisons` overrides it.
+    compareCommits: (_repo, from, to) =>
+      track(
+        'compareCommits',
+        (): BranchComparison => {
+          const configured = remote.comparisons?.[`${from}...${to}`];
+          if (configured === 'unknown') return { state: 'unknown', code: 'GITHUB_QUERY_FAILED' };
+          if (configured) return structuredClone(configured);
+          const status = from === to ? 'identical' : reachable(remote, from, to) ? 'ahead' : 'diverged';
+          return {
+            state: 'complete',
+            from,
+            to,
+            status,
+            aheadBy: status === 'identical' ? 0 : 1,
+            behindBy: status === 'diverged' ? 1 : 0,
+            commits: [],
+            files: [],
+            truncated: false,
+          };
+        },
+        { from, to },
+      ),
     readBaseMerge: (_repo, query) =>
       track(
         'readBaseMerge',
@@ -917,6 +940,10 @@ export function mergePullRequest(remote: Remote, number: number, endpoint: 'merg
   const stack = remote.nativeStacks?.find(item => item.includes(number));
   if (stack && endpoint === 'merge') return { status: 403, message: 'Merging stacked PRs via this endpoint is not supported' };
   const merged = stack ? stack.slice(0, stack.indexOf(number) + 1) : [number];
+  // Each pull request must descend linearly from the one below it: its head reaches the head below in the commit graph.
+  const headOf = (each: number) => (remote.pullRequests?.[each] as Extract<PullRequestObservation, { kind: 'observed' }> | undefined)?.pullRequest.headSha;
+  if (merged.some((each, index) => index > 0 && headOf(each) !== headOf(merged[index - 1]!) && !reachable(remote, headOf(merged[index - 1]!)!, headOf(each)!)))
+    return { status: 405, message: 'Stack needs to be rebased' };
   for (const [index, each] of merged.entries()) {
     const found = remote.pullRequests?.[each];
     if (found?.kind !== 'observed') continue;

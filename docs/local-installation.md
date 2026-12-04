@@ -536,6 +536,11 @@ Depois do merge da Base, o GitHub troca a base do PR empilhado para o tronco e o
 novo head sem nova rodada dos Revisores quando confirma o evento `automatic_base_change_succeeded` antes do push,
 o novo head sobre o commit de merge da Base e o mesmo patch; faltando um sinal, a mudança segue tratada como de uma pessoa.
 O merge do PR de cima pela stack entrega de uma vez todos os Trabalhos abaixo dele.
+Quando a Base volta a ficar Pronta com um head que não é ascendente do Trabalho empilhado (o GitHub recusa o merge
+com "Stack needs to be rebased" e não sinaliza isso no PR), a fábrica compara os dois heads (`compare`, leitura de
+conteúdo) e abre um Reparo que atualiza a branch sobre o head da Base: rebase, ou merge se há commits humanos. Esse Reparo
+não gasta o orçamento de correções. Commits da Base enquanto ela não está Pronta não disparam nada; numa pilha alta o
+rebase sobe um nível de cada vez.
 Sem `--authenticated`, o doctor conserva o comportamento offline acima.
 
 Esse caminho lê a chave protegida e emite concessões somente no controlador;
