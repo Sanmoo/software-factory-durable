@@ -602,11 +602,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
   const usage = usageRecord(profile.directory);
   const observer = createReadObserver();
   const verdict = lastAssistantText();
-  const review = invocation.context.role === 'builder' ? undefined : invocation.review;
-  const roleTools =
-    invocation.context.role !== 'builder'
-      ? reviewerTools(options, invocation, observer, () => ending.critical())
-      : builderTools(options, invocation, signal, cause => ending.critical(cause));
+  const roleTools = toolsOf(options, invocation, signal, observer, ending.critical);
   const announced = roleTools.tools.map(definition => announcedToolName(definition.name));
   const halted = () => roleTools.gate?.suspended() === true || roleTools.asked() !== undefined || roleTools.yielded();
   const stop = () => roleTools.swap() || halted();
@@ -664,31 +660,40 @@ export async function executeSession(options: Options, invocation: Invocation, r
     session.close();
     usage.close();
   }
-  const ends = outcome(
-    roleTools.asked(),
-    roleTools.yielded(),
-    !signal.aborted && ended?.interrupted === false && ended.result?.subtype === 'success',
-    ending.cause(),
-    failure,
-    turns.quota(),
-    budget.closure(),
-  );
+  const ends = outcome(roleTools.asked(), roleTools.yielded(), completedNormally(signal, ended), ending.cause(), failure, turns.quota(), budget.closure());
   const sessionFile = await preservedSession(profile.directory, directories.config, turns.sessionId(), continued);
-  if (!review) return { ...ends, receipt, sessionFile, sessionTools: roleTools.tools.map(definition => definition.name).sort() };
-  return { ...(await reviewerOpinion(options, invocation, review, ends, verdict.text(), sessionFile, observer.summary(review.required))), receipt };
+  if (invocation.context.role === 'builder') return { ...ends, receipt, sessionFile, sessionTools: roleTools.tools.map(definition => definition.name).sort() };
+  return { ...(await reviewerOpinion(options, invocation, ends, verdict.text(), sessionFile, observer)), receipt };
 }
+
+/** The tools of the session's role: the Builder's, or a Reviewer's observed read. */
+function toolsOf(
+  options: Options,
+  invocation: Invocation,
+  signal: AbortSignal,
+  observer: ReturnType<typeof createReadObserver>,
+  critical: (cause?: InterruptionCause) => void,
+) {
+  if (invocation.context.role === 'builder') return builderTools(options, invocation, signal, critical);
+  return reviewerTools(options, invocation, observer, () => critical());
+}
+
+/** The session ended by itself, after a turn that succeeded, and no review round interrupted it. */
+const completedNormally = (signal: AbortSignal, ended: Awaited<ReturnType<typeof builderTurns>> | undefined) =>
+  !signal.aborted && ended?.interrupted === false && ended.result?.subtype === 'success';
 
 /** The Reviewer's opinion, composed and preserved as on the Pi, from how its session ended, its last message and the reads the Host observed. */
 async function reviewerOpinion(
   options: Options,
   invocation: Invocation,
-  review: NonNullable<Invocation['review']>,
   ends: ReturnType<typeof outcome>,
   finalText: string | null,
   sessionFile: string | null,
-  host: ReturnType<ReturnType<typeof createReadObserver>['summary']>,
+  observer: ReturnType<typeof createReadObserver>,
 ) {
   const { profile } = options;
+  // A Reviewer's tools exist only with its review input.
+  const review = invocation.review!;
   const status = ends.status === 'completed' ? ('completed' as const) : ('interrupted' as const);
   const closedBy = 'budgetExhausted' in ends ? ends.budgetExhausted : 'providerUnavailable' in ends ? ('provider' as const) : undefined;
   const composed = composeOpinion({
@@ -704,7 +709,7 @@ async function reviewerOpinion(
       : { mode: 'new', from: null, code: null },
     model: { providerId: profile.providerId, modelId: profile.modelId },
     profile: { id: claudeCodeProfileId, modelBudget: invocation.modelBudget ?? null },
-    host,
+    host: observer.summary(review.required),
     ...(closedBy && { closedBy }),
   });
   return { status, sessionFile, opinion: await recordOpinion(options.records, invocation.context, composed) };
