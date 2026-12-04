@@ -288,7 +288,7 @@ export async function observeSessionUsage(
 }
 
 /**
- * Acceptance finding A7: usage of the session a Builder invocation left in the runtime tree of `boot` although it never returned it (its
+ * Usage of the session a Builder invocation left in the runtime tree of `boot` although it never returned it (its
  * boot was lost), found by the launch record of its worker directory. No hash was ever recorded for it: read `unverified`, never complete.
  * A Reviewer's invocation is measured only from the usage record of a worker on Claude Code.
  */

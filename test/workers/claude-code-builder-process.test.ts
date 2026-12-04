@@ -411,7 +411,6 @@ test('a Question from a Builder on Claude Code is preserved, sent to Control and
   assert.deepEqual(run.disk.calls, []);
 });
 
-/** An installation root and the owner's runtime tree of each worker, `r/<boot>/w-<id>/profile/sessions`, every directory private. */
 const sha = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 /** The launch the owner observes a session of: a Builder on Claude Code with the pack and an edit bound, as `launch` starts it. */
 const launched = {
