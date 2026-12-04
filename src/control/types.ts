@@ -2068,7 +2068,7 @@ export type ReviewRetryLimitDecisionView = {
   operator: { kind: 'local-administrator' } | { kind: 'jira'; accountId: string };
   at: string;
 };
-/** Ticket 25 history events (cycle, authorization, cancellation, closure/reopen). */
+/** History events of a Work's cycle (authorization reads, cancellation, closure/reopen). */
 export type CycleEvent =
   | 'authorization-withdrawn'
   | 'authorization-restored'

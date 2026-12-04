@@ -257,7 +257,8 @@ test('two complete reads in a row without the label cancel the Work like `factor
   assert.deepEqual([work.result, work.authorization.withdrawal?.reads], ['open', 1]);
   h.remote.readFailure = { code: 'GITHUB_QUERY_FAILED' };
   await h.cycles.cycle();
-  assert.deepEqual([(await h.work()).result, (await h.work()).authorization.withdrawal?.reads], ['open', 1], 'an unavailable read neither counts nor resets');
+  work = await h.work();
+  assert.deepEqual([work.result, work.authorization.withdrawal?.reads], ['open', 1], 'an unavailable read neither counts nor resets');
   delete h.remote.readFailure;
   h.remote.issues[0]!.labels = [{ id: 55, name: 'ready-for-agent' }];
   await h.cycles.cycle();
@@ -282,24 +283,33 @@ test('two complete reads in a row without the label cancel the Work like `factor
 
 test('a closed issue counts only once the own PR, read in the same pass, is known not merged; closed by the merge, the Work is delivered', async t => {
   const h = await harness(t);
+  const counted = async () => {
+    const work = await h.work();
+    return [work.result, work.authorization.withdrawal ?? null];
+  };
   h.remote.issues[0]!.state = 'closed';
   h.pr.pull = 'unavailable';
   await h.cycles.cycle();
   await h.cycles.cycle();
-  assert.deepEqual([(await h.work()).result, (await h.work()).authorization.withdrawal ?? null], ['open', null], 'an unread own PR never lets it count');
+  assert.deepEqual(await counted(), ['open', null], 'an unread own PR never lets it count');
   h.pr.pull = merged();
   await h.cycles.cycle();
   await h.cycles.cycle();
-  assert.deepEqual([(await h.work()).result, (await h.work()).authorization.withdrawal ?? null], ['open', null]);
+  assert.deepEqual(await counted(), ['open', null]);
   await h.deliveryDesk.cycle();
   assert.equal((await h.work()).result, 'delivered');
+});
 
-  const open = await harness(t);
-  open.remote.issues[0]!.state = 'closed';
-  await open.cycles.cycle();
-  await open.cycles.cycle();
-  const work = await open.work();
-  assert.deepEqual([work.result, work.authorization.withdrawal?.codes], ['cancelled', ['TICKET_NOT_OPEN']], 'the own PR is open: the closure cancels');
+test('a Work whose own PR was closed without merge is still in its cycle: the closed issue cancels it', async t => {
+  const h = await harness(t);
+  h.pr.pull = ownFacts({ state: 'closed' });
+  await h.deliveryDesk.cycle();
+  assert.equal((await h.work()).result, 'closed-unmerged');
+  h.remote.issues[0]!.state = 'closed';
+  await h.cycles.cycle();
+  await h.cycles.cycle();
+  const work = await h.work();
+  assert.deepEqual([work.result, work.authorization.withdrawal?.codes], ['cancelled', ['TICKET_NOT_OPEN']]);
 });
 
 test('a Work recorded as suspended when the label was removed loses the suspension at the first read with the label, and continues', async t => {

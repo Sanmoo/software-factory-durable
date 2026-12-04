@@ -71,8 +71,8 @@ export type AuthorizationChange = {
 };
 
 /**
- * What one complete read of the Ticket changes on a CURRENT open Work: a read without authorization counts, a read with it starts the count
- * over. Only the reads that conclude reach here: an unavailable one neither counts nor resets.
+ * What one complete read of the Ticket changes on a CURRENT Work in its cycle: a read without authorization counts, a read with it starts the
+ * count over. Only the reads that conclude reach here: an unavailable one neither counts nor resets.
  */
 export function authorizationChange(
   work: Pick<Work, 'impediments' | 'authorization'>,

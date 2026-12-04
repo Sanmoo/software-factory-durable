@@ -60,6 +60,8 @@ const history = (
 const addImpediment = (work: WorkRecord, impediment: Impediment) => {
   if (!hasImpediment(work, impediment.code)) work.impediments.push(impediment);
 };
+/** A Work whose cycle has not ended: the label still decides it, even with its own PR closed without merge. */
+const inCycle = (work: WorkRecord) => work.result === 'open' || work.result === 'closed-unmerged';
 const removeImpediments = (work: WorkRecord, codes: string[]) => {
   work.impediments = work.impediments.filter(item => !codes.includes(item.code));
 };
@@ -709,8 +711,9 @@ function predecessorOf(memory: ForgottenWork): WorkRecord {
 }
 
 /**
- * One complete authorization read of a CURRENT open Work; unknown reads are never recorded. The last read of a row without authorization
- * cancels the Work in the same commit, by the cancellation of `factory cancel`: the caller then interrupts its activity.
+ * One complete authorization read of a CURRENT Work still in its cycle (open, or its own PR closed without merge); unknown reads are never
+ * recorded. The last read of a row without authorization cancels the Work in the same commit, by the cancellation of `factory cancel`: the
+ * caller then interrupts its activity.
  */
 export async function recordAuthorization(
   session: Session,
@@ -720,7 +723,7 @@ export async function recordAuthorization(
   return session.commit(async tx => {
     const index = await tx.doc(ticketIndex);
     const work = (await tx.doc(works, work_id, null)).work;
-    if (!work || work.result !== 'open' || index.tickets[ticketKey(work.ticket)]?.current !== work_id) return 'stale' as const;
+    if (!work || !inCycle(work) || index.tickets[ticketKey(work.ticket)]?.current !== work_id) return 'stale' as const;
     const at = new Date().toISOString();
     const change = authorizationChange(work, observed, at);
     removeImpediments(work, change.remove);
@@ -843,7 +846,7 @@ async function recordReopen(
 
 /**
  * The cycle desk, in the existing owner loop (no daemon/scheduler), BEFORE the dispatcher tick: (1) a bounded number of complete Ticket
- * re-reads of current open Works, least recently observed first, which cancel a Work read without authorization in a row; (2) the reopen
+ * re-reads of current Works in their cycle, least recently observed first, which cancel a Work read without authorization in a row; (2) the reopen
  * effects the operator intended: observe first (a human reopen needs no write), send at most once, then observe again and confirm.
  */
 export function createCycleDesk(deps: {
@@ -876,7 +879,9 @@ export function createCycleDesk(deps: {
     if (!facts) return null;
     const observed = authorizationFacts({ configuredLabel: configured(work.repository.repository)?.label, ticket, facts });
     // A closed issue may be the merge of the own pull request: it is read in this same pass before the closure counts.
-    return observed.kind === 'withdrawn' && observed.codes.includes('TICKET_NOT_OPEN') ? closureWithdrawal(observed, await ownOutcome(work)) : observed;
+    return observed.kind === 'withdrawn' && observed.codes.includes('TICKET_NOT_OPEN')
+      ? closureWithdrawal(observed, await ownPullRequestOutcome(work))
+      : observed;
   }
   async function observeAuthorization(work: WorkRecord) {
     const observed = await readAuthorization(work);
@@ -884,7 +889,7 @@ export function createCycleDesk(deps: {
     if ((await recordAuthorization(deps.session, work.work_id, observed)) === 'cancelled') deps.cancelled?.(work.work_id);
   }
   /** The own pull request as GitHub shows it now: `none` without one, `unread` when no read concluded. */
-  async function ownOutcome(work: WorkRecord) {
+  async function ownPullRequestOutcome(work: WorkRecord) {
     const own = ownPullRequestOf(work);
     if (!own) return 'none' as const;
     const scope = configured(work.repository.repository);
@@ -896,7 +901,7 @@ export function createCycleDesk(deps: {
     return decideMerge(own, { repositoryId: work.repository.repositoryId, branch: work.branch, base: work.repository.base }, read.pullRequest).outcome;
   }
   async function observeOwn(work: WorkRecord) {
-    const outcome = await ownOutcome(work);
+    const outcome = await ownPullRequestOutcome(work);
     if (outcome === 'none' || outcome === 'unread') return null;
     return outcome === 'open' || outcome === 'closed-unmerged' ? outcome : ('other' as const);
   }
@@ -952,7 +957,7 @@ export function createCycleDesk(deps: {
         return;
       }
       const tracked = all
-        .filter(work => work.result === 'open' && configured(work.repository.repository))
+        .filter(work => inCycle(work) && configured(work.repository.repository))
         .sort((a, b) => (a.authorization.lastObservedAt ?? '').localeCompare(b.authorization.lastObservedAt ?? ''));
       for (const work of tracked.slice(0, readsPerCycle)) {
         if (deps.stopped()) return;
