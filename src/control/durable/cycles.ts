@@ -35,6 +35,7 @@ import { readWork, recordTicketPresentation, requests, ticketIndex, works, type 
 import { observeJiraAuthorization } from './jira-evaluation.js';
 import { questions, withdrawFactoryQuestion } from './questions.js';
 import { desireJiraLink } from './jira-links.js';
+import { createLabelExitDesk, intendLabelExit } from './label-exit.js';
 import { applyRecoveryRequest } from './recovery-request.js';
 import { readOriginTip } from './origin-read.js';
 import type { Session } from './store.js';
@@ -181,6 +182,7 @@ export async function cancelIn(
   await withdrawQuestions(tx, work!, by, `cancelled:${input.request_id}`, at);
   decideReviewRetryLimitByCancel(work!, input.request_id, by, at);
   if (settleCancellation(work!, at)) history(work!, 'cancellation-ceased', 'controller-cycles', 'no own activity was running', at);
+  intendLabelExit(work!, at);
   rememberResult(index, work!);
   return receiptOf(input, work!.work_id, 'accepted', null);
 }
@@ -862,6 +864,9 @@ export function createCycleDesk(deps: {
 }) {
   const readsPerCycle = deps.readsPerCycle ?? 8;
   const configured = (repository: string) => deps.access.repositories.find(scope => scope.repository.toLowerCase() === repository.toLowerCase());
+  const { tracker, trackers } = deps.access;
+  // The label of a cycle that ended leaves its Ticket (a delivery confirmed earlier in the same owner cycle included).
+  const labelExit = createLabelExitDesk({ session: deps.session, tracker, jira: trackers?.jira, readWorks: deps.readWorks, stopped: deps.stopped });
   const failures: { at: string; work_id: string; step: string }[] = [];
   const failed = (work_id: string, step: string) => {
     failures.push({ at: new Date().toISOString(), work_id, step });
@@ -952,6 +957,7 @@ export function createCycleDesk(deps: {
     /** Never throws: the question desk and the dispatcher run after it in the same owner cycle. */
     async cycle() {
       if (deps.stopped()) return;
+      await labelExit.pass().catch(() => {});
       let all: WorkRecord[];
       try {
         all = await deps.readWorks();

@@ -92,3 +92,30 @@ test('the four writes go as one comment, relative label operations and a not_pla
   const foreign = await world.tracker.writeTriage!({ ...ticket, repository: 'acme/elsewhere' }, { kind: 'add-label', label: 'wontfix' });
   assert.deepEqual([foreign.kind, foreign.kind === 'failed' && foreign.code], ['failed', 'REPOSITORY_NOT_CONFIGURED']);
 });
+
+test('the admission label leaves by one DELETE of that label under its own revoked issues:write grant; a 5xx is unknown, a label already gone changed nothing', async t => {
+  const world = await compose(t, { issues: [issue(3)], pulls: [] });
+  assert.equal((await world.tracker.removeAdmissionLabel!(ticket, 'ready-for-agent')).kind, 'accepted');
+
+  const trace = await world.trace();
+  const sent = trace.filter(entry => entry.method !== 'GET' && !entry.endpoint.includes('access_tokens') && entry.endpoint !== '/installation/token');
+  assert.deepEqual(
+    sent.map(entry => [entry.method, entry.endpoint, entry.request ?? entry.body]),
+    [['DELETE', '/repos/acme/project/issues/3/labels/ready-for-agent', undefined]],
+  );
+  const grants = trace.filter(entry => entry.endpoint.includes('access_tokens'));
+  assert.deepEqual(
+    grants.map(entry => entry.permissions),
+    [{ metadata: 'read', issues: 'write' }],
+  );
+  assert.equal(trace.filter(entry => entry.endpoint === '/installation/token' && entry.method === 'DELETE').length, 1, 'the grant is revoked');
+  const read = await world.tracker.readTicket(ticket);
+  assert.deepEqual(read.kind === 'observed' && read.labels, []);
+
+  assert.equal((await world.tracker.removeAdmissionLabel!(ticket, 'ready-for-agent')).kind, 'failed', 'GitHub answers 404 for a label the issue lacks');
+  await world.update(value => {
+    value.issues[0]!.labels = [{ id: 55, name: 'ready-for-agent' }];
+    value.triageFault = { status: 502, applied: true };
+  });
+  assert.equal((await world.tracker.removeAdmissionLabel!(ticket, 'ready-for-agent')).kind, 'unknown', 'the label may be gone: the Control reads the issue');
+});

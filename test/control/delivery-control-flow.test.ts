@@ -217,6 +217,8 @@ test('AC1/AC7 (control flow): merge observed during an activity delivers, interr
   assert.equal(delivered.result, 'delivered');
   assert.equal(delivered.delivery?.merge?.duringActivity, active);
   assert.ok(calls.includes('activity-aborted'), 'the running activity was interrupted');
+  assert.equal(delivered.labelExit?.state, 'confirmed', 'the delivery took the admission label off the Ticket');
+  assert.deepEqual(remote.issues[0]!.labels, []);
   assert.deepEqual(
     [delivered.execution!.end?.outcome, delivered.execution!.end?.code, delivered.execution!.end?.cessation, delivered.execution!.credentialLifecycle.reason],
     ['failure', 'WORK_DELIVERED', 'confirmed', 'delivered'],
