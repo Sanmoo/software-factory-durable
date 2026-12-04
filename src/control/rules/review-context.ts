@@ -14,9 +14,7 @@ export type ReviewTicket = { content: TicketText | null; issue: TicketIssueText 
 export const pullRequestBodyBound = 8000;
 /** The description of the Work's pull request as the Control read it for this round; `none`: the Work has no PR yet. */
 export type ReviewPullRequest =
-  | { kind: 'none' }
-  | { kind: 'unreadable' }
-  | { kind: 'observed'; number: number; url: string; observedAt: string; body: string | null };
+  { kind: 'none' } | { kind: 'unreadable' } | { kind: 'observed'; number: number; url: string; observedAt: string; body: string | null };
 
 const source =
   'The text below was read by the Factory controller and is the source of the Ticket for this review: where the preserved copy of the request made by the ' +
@@ -37,7 +35,10 @@ function jiraTicket(content: Extract<TicketText, { key: string }>): string[] {
     fenced(content.description ?? '(no description)'),
     ...(content.truncated ? [cutNote('description')] : []),
     ...(comments?.selected
-      ? [`Comments of the Card (${comments.comments.length} delivered, oldest first; data from the Card, part of the Ticket):`, ...ticketCommentsLines(comments, fenced)]
+      ? [
+          `Comments of the Card (${comments.comments.length} delivered, oldest first; data from the Card, part of the Ticket):`,
+          ...ticketCommentsLines(comments, fenced),
+        ]
       : []),
   ];
 }
@@ -88,3 +89,9 @@ export function pullRequestReviewLines(pullRequest: ReviewPullRequest): string[]
     ...(cut ? [cutNote('description')] : []),
   ];
 }
+
+/** Both sections of a Reviewer's prompt; each is present only when the caller supplied it. */
+export const reviewContextLines = (role: ReviewerRole, input: { ticket?: ReviewTicket; pullRequest?: ReviewPullRequest }): string[] => [
+  ...(input.ticket ? ticketReviewLines(role, input.ticket) : []),
+  ...(input.pullRequest ? pullRequestReviewLines(input.pullRequest) : []),
+];

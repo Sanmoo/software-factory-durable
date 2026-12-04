@@ -145,7 +145,15 @@ export interface CodeRepository {
 export { parseEnvironmentDeclaration } from './environment.js';
 export type { ConversationCommentFact, FeedbackAuthor, FeedbackObservation, FeedbackQuery, ReviewCommentFact, ReviewFact } from './feedback.js';
 export type { LostMarker, LostMarkerCleanupResult, LostMarkerSelection, LostMarkersObservation } from './loss-markers.js';
-export type { PullRequestBodyObservation, PullRequestRef, OwnPullRequestFacts, OwnPullRequestObservation, BranchCleanupSelection, CleanupEffect, BranchCleanupResult } from './delivery.js';
+export type {
+  PullRequestBodyObservation,
+  PullRequestRef,
+  OwnPullRequestFacts,
+  OwnPullRequestObservation,
+  BranchCleanupSelection,
+  CleanupEffect,
+  BranchCleanupResult,
+} from './delivery.js';
 
 /** The tips to compare with the own branch's tip: the preserved ones and those of its complete push activity, other than that tip. */
 function preservedTips(preserve: readonly string[], activity: BranchActivity, tip: string): string[] {

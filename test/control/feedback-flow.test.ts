@@ -189,7 +189,9 @@ test('AC1/AC2/AC3/AC5: an operator CHANGES_REQUESTED (not prose, bots or third p
   );
   // The reviewers of the repair also receive the description of the PR (context, not a requirement); the first implementation had no PR.
   assert.ok(specPrompts[0]!.includes('has no pull request yet'));
-  assert.ok(specPrompts.at(-1)!.includes('PR #4') && specPrompts.at(-1)!.includes('Adds the dry run flag.') && specPrompts.at(-1)!.includes('not a requirement'));
+  assert.ok(
+    specPrompts.at(-1)!.includes('PR #4') && specPrompts.at(-1)!.includes('Adds the dry run flag.') && specPrompts.at(-1)!.includes('not a requirement'),
+  );
   // The review stays CHANGES_REQUESTED on GitHub after the push (commit `first`, head now `second`): treated, never a second charge.
   await h.cycles(5);
   work = await h.work();

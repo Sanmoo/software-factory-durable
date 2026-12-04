@@ -104,7 +104,14 @@ export function deliveryOperations(options: { github: GitHubAccess }) {
         return parsed.data;
       });
       if (!read.ok) return { kind: 'unavailable', source: 'github-rest', observedAt: read.observedAt, code: read.code };
-      return { kind: 'observed', source: 'github-rest', observedAt: read.observedAt, number: query.number, url: read.value.html_url, body: read.value.body ?? null };
+      return {
+        kind: 'observed',
+        source: 'github-rest',
+        observedAt: read.observedAt,
+        number: query.number,
+        url: read.value.html_url,
+        body: read.value.body ?? null,
+      };
     },
     async readOwnMerge(pr: PullRequestRef): Promise<OwnPullRequestObservation> {
       if (!Number.isSafeInteger(pr.number) || pr.number <= 0) throw new Error('INVALID_PULL_REQUEST_REF');
