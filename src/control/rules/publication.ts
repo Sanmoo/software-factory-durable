@@ -842,7 +842,8 @@ export function publicationStep(work: WorkFacts): PublicationStep {
   if (!last?.end || last.end.cessation !== 'confirmed') return { kind: 'none' };
   const publication = work.publication ?? null;
   const newBasis = isNewBasis(last, publication);
-  // A block the developer's `continue` turned into a recovery: that recovery's completed Execution is a new basis.
+  // Nothing runs while the block's Impediment stands; once the developer's `continue` lifts it for a recovery, that recovery's completed
+  // Execution is a new basis.
   if (publication?.state === 'blocked' && !newBasis) return blockedStep(work, publication);
   if (publication?.state === 'diverged') {
     const divergence = publication.divergences?.at(-1);
@@ -865,8 +866,8 @@ const isNewBasis = (last: ExecutionView, publication: PublicationView | null) =>
   !last.request.publication && last.end?.outcome === 'completed' && publication?.basisExecutionId !== last.executionId;
 
 /**
- * Ticket 61: a block is settled, except for ONE discovery an operator or the developer's `continue` explicitly asked for, and (#124) a
- * live-basis block never read. A head never attempted is read as before any attempt.
+ * A block is settled, except for ONE discovery an operator or the developer's `continue` explicitly asked for, and a live-basis block
+ * never read. A head never attempted is read as before any attempt.
  */
 function blockedStep(work: WorkFacts, publication: PublicationView): PublicationStep {
   if (liveBlockUnread(publication)) return { kind: 'discover', trigger: 'verified', attempted: false };

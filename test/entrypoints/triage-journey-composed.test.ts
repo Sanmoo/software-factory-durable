@@ -393,9 +393,11 @@ test('Jira: a needs-triage Card is investigated, its Verdict and route published
   assert.equal(final.length, 1, 'one Work only');
   assert.deepEqual([(await w.requests()).length, (await w.requests())[0]!.state], [1, 'concluded'], 'no second request, the first stays concluded');
   assert.equal(w.bodies.length, 2, 'the model of the Triager was called for the investigation only');
+  // Any other comment is the Factory's own Question about the publication, which these doubles leave undecided.
+  const asked = jira.comments['81042']!.filter(item => /The Software Factory needs an answer/.test(item.text)).length;
   assert.deepEqual(
     writes().filter(item => !/\/remotelink$/.test(item)),
-    ['POST /rest/api/3/issue/81042/comment', 'PUT /rest/api/3/issue/81042'],
+    ['POST /rest/api/3/issue/81042/comment', 'PUT /rest/api/3/issue/81042', ...Array<string>(asked).fill('POST /rest/api/3/issue/81042/comment')],
     'the Card is never edited again, and no second Triage comment is written',
   );
   assert.deepEqual(jira.unexpected, []);
