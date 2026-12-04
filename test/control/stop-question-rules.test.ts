@@ -33,19 +33,83 @@ test('a blocked recovery is a stop only when the Execution returned a failure re
 
 test('continue lifts the stop and asks for one recovery; it grants the initial recovery limit again only when no unit is left', () => {
   const recoveries = (limit: number, consumed: number, reserved: string | null = null) => ({ limit, granted: 0, consumed, reserved });
-  assert.deepEqual(continueStop('EXECUTION_TIMEOUT', recoveries(3, 1)), { lift: 'EXECUTION_TIMEOUT', bootsFromZero: false, grantRecoveries: 0 });
-  assert.deepEqual(continueStop('NO_PROGRESS_BETWEEN_BOOTS', recoveries(3, 3)), {
-    lift: 'NO_PROGRESS_BETWEEN_BOOTS',
-    bootsFromZero: true,
-    grantRecoveries: 3,
+  const recover = (lift: string, bootsFromZero: boolean, grantRecoveries: number) => ({ lift, bootsFromZero, grantRecoveries, then: 'recover' });
+  assert.deepEqual(continueStop('EXECUTION_TIMEOUT', recoveries(3, 1)), recover('EXECUTION_TIMEOUT', false, 0));
+  assert.deepEqual(continueStop('NO_PROGRESS_BETWEEN_BOOTS', recoveries(3, 3)), recover('NO_PROGRESS_BETWEEN_BOOTS', true, 3));
+  assert.deepEqual(continueStop('RECOVERY_BLOCKED', recoveries(2, 1, 'e1')), recover('RECOVERY_BLOCKED', false, 2));
+  assert.deepEqual(continueStop('PROMPT_TOO_LARGE', recoveries(0, 0)), recover('PROMPT_TOO_LARGE', false, 1));
+  assert.deepEqual(continueStop('PUBLICATION_NOT_PUBLISHABLE', recoveries(3, 3)), recover('PUBLICATION_NOT_PUBLISHABLE', false, 3), 'a new review round');
+});
+
+test('continue on a publication stop: a full read of the remote decides, and only an undecided read brings the Work back as a recovery', () => {
+  const recoveries = (limit: number, consumed: number) => ({ limit, granted: 0, consumed, reserved: null });
+  assert.deepEqual(continueStop('GUEST_EFFECT_OUT_OF_SCOPE', recoveries(3, 3)), { lift: null, bootsFromZero: false, grantRecoveries: 0, then: 'reevaluate' });
+  assert.deepEqual(
+    continueStop('PUBLICATION_BLOCKED', recoveries(3, 3)),
+    { lift: null, bootsFromZero: false, grantRecoveries: 3, then: 'reevaluate-or-recover' },
+    'the recovery an undecided read may need never waits for a budget Question',
+  );
+  assert.deepEqual(continueStop('PUBLICATION_BLOCKED', recoveries(3, 1)).grantRecoveries, 0);
+  assert.deepEqual(continueStop('CONVERSION_NOT_APPLIED', recoveries(3, 3)), {
+    lift: null,
+    bootsFromZero: false,
+    grantRecoveries: 0,
+    then: 'repeat-conversion',
   });
-  assert.deepEqual(continueStop('RECOVERY_BLOCKED', recoveries(2, 1, 'e1')), { lift: 'RECOVERY_BLOCKED', bootsFromZero: false, grantRecoveries: 2 });
-  assert.deepEqual(continueStop('PROMPT_TOO_LARGE', recoveries(0, 0)), { lift: 'PROMPT_TOO_LARGE', bootsFromZero: false, grantRecoveries: 1 });
+});
+
+test('the publication stops the Factory asks about', () => {
+  const work = (codes: string[], more: Partial<Parameters<typeof stopsOf>[0]> = {}) => stopsOf({ ...facts(codes), ...more });
+  const blockedPublication = { reevaluable: false, rereading: false };
+  assert.deepEqual(work(['PUBLICATION_NOT_PUBLISHABLE']), ['PUBLICATION_NOT_PUBLISHABLE']);
+  assert.deepEqual(work(['PUBLICATION_NOT_PUBLISHABLE'], { returning: true }), [], 'a scope update or a new review round already brings it back');
+  assert.deepEqual(work(['PUBLICATION_BLOCKED'], { publication: blockedPublication }), ['PUBLICATION_BLOCKED']);
+  assert.deepEqual(
+    work(['PUBLICATION_BLOCKED', 'GUEST_EFFECT_OUT_OF_SCOPE'], { publication: blockedPublication }),
+    ['GUEST_EFFECT_OUT_OF_SCOPE'],
+    'one Question: the one that lists what the session did',
+  );
+  assert.deepEqual(
+    work(['PUBLICATION_BLOCKED', 'GUEST_EFFECT_OUT_OF_SCOPE'], { publication: { reevaluable: true, rereading: false } }),
+    [],
+    'an unexpected branch or pull request: corrected on GitHub, not answered, even when the session made it',
+  );
+  assert.deepEqual(
+    work(['PUBLICATION_BLOCKED', 'GUEST_EFFECT_OUT_OF_SCOPE'], { publication: { reevaluable: false, rereading: true } }),
+    [],
+    'being read again',
+  );
+  assert.deepEqual(work(['PUBLICATION_BLOCKED']), [], 'no blocked publication behind the Impediment');
+  assert.deepEqual(work([], { conversionNotApplied: true }), ['CONVERSION_NOT_APPLIED']);
+});
+
+test('a publication Question says what was done or why nothing was decided, and what continue does', () => {
+  const ask = (code: Parameters<typeof stopQuestion>[0]['code'], detail: string) => stopQuestion({ questionId, workId: 'w1', code, detail, publication: true });
+  assert.match(
+    ask('PUBLICATION_NOT_PUBLISHABLE', 'VERIFICATION:REVIEW_INCOMPLETE').question,
+    /nothing was published.*VERIFICATION:REVIEW_INCOMPLETE.*\n.*continue\n  reviews the work again in a new review round/s,
+  );
+  const outOfScope = ask('GUEST_EFFECT_OUT_OF_SCOPE', 'PULL_REQUEST_NOT_DRAFT, UNEXPECTED_REF_CHANGE:refs/heads/main').question;
+  assert.match(outOfScope, /did more than publish: PULL_REQUEST_NOT_DRAFT, UNEXPECTED_REF_CHANGE:refs\/heads\/main\. Inspect/);
+  assert.match(outOfScope, /continue\n  the Factory reads the repository again in full/);
+  assert.match(
+    ask('PUBLICATION_BLOCKED', 'PUBLICATION_OUTCOME_UNCONFIRMED').question,
+    /if that read does not decide either, the Work comes back in a new Execution/,
+  );
+  assert.match(
+    ask('CONVERSION_NOT_APPLIED', 'to ready for review').question,
+    /converting its pull request to ready for review was not applied.*\n.*continue\n  tries the conversion once more/s,
+  );
+  for (const code of ['PUBLICATION_NOT_PUBLISHABLE', 'GUEST_EFFECT_OUT_OF_SCOPE', 'PUBLICATION_BLOCKED', 'CONVERSION_NOT_APPLIED'] as const) {
+    const text = ask(code, 'X');
+    assert.doesNotMatch(text.question, /factory (reevaluate-publication|authorize-readiness|resume)|decide explicitly/, code);
+    assert.ok(validateQuestionRequest({ questionId, ...text }).valid, code);
+  }
 });
 
 test('the Question says what stopped and why, with the probable cause or what to change, and the exact comment for each answer', () => {
-  const ask = (code: Parameters<typeof stopQuestion>[0]['code'], failure: string | null = null, publication = false) =>
-    stopQuestion({ questionId, workId: 'w1', code, failure, publication });
+  const ask = (code: Parameters<typeof stopQuestion>[0]['code'], detail: string | null = null, publication = false) =>
+    stopQuestion({ questionId, workId: 'w1', code, detail, publication });
   const repeated = ask('RECOVERY_BLOCKED', 'WORKER_SECRET_SYNC_SCHEMA');
   assert.deepEqual(repeated, {
     question:

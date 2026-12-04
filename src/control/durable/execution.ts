@@ -74,10 +74,15 @@ function recoveryBasis(
       reason: pending.kind === 'budget-continuation' ? 'BUDGET_CONTINUATION' : 'OPERATIONAL_RECOVERY',
       code: end.code ?? 'CONTROLLER_CRASH',
     };
-  // The completed Execution is recovered like an interrupted one: its Builder resumes the preserved work and hands off again.
-  return end.outcome === 'completed' && pending.reason === 'operator-new-review-round'
-    ? { previousExecutionId, reason: 'OPERATIONAL_RECOVERY', code: reviewIncompleteCode }
-    : null;
+  return end.outcome === 'completed' ? completedRecovery(previousExecutionId, pending.reason) : null;
+}
+/**
+ * The completed Execution is recovered like an interrupted one: its Builder resumes the preserved work and hands off again. So it is after
+ * the operator's new review round and after the developer's `continue` on a publication stop (the stop's code follows the prefix).
+ */
+function completedRecovery(previousExecutionId: string, reason: string): NonNullable<ExecutionView['interruption']> | null {
+  const code = reason === 'operator-new-review-round' ? reviewIncompleteCode : /^question-continue:(.+)$/.exec(reason)?.[1];
+  return code ? { previousExecutionId, reason: 'OPERATIONAL_RECOVERY', code } : null;
 }
 // A substitute (interruption basis) is a recovery as much as a resume is (#29); only a first implementation is `initial`.
 const admissionMode = (input: { resume?: unknown; interruption?: unknown }): ExecutionView['mode'] =>

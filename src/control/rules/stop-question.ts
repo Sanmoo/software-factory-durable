@@ -4,9 +4,21 @@ import { budgetAnswerKeywords, continueAmount } from './budget-question.js';
 import { catalogedFailure, failurePhases } from './impediment-owner.js';
 
 // The Question the Factory asks on the Ticket when a Work stopped where trying again by itself is not safe: `continue` tries again in a
-// substitute Execution, as one operational recovery; `end` cancels the Work; anything else decides nothing. No I/O, clock or randomness.
+// substitute Execution, as one operational recovery, or, on a publication stop, has the Factory read the remote again or repeat the
+// conversion once; `end` cancels the Work; anything else decides nothing. No I/O, clock or randomness.
 
-export const stopCodes = ['RECOVERY_BLOCKED', 'NO_PROGRESS_BETWEEN_BOOTS', 'EXECUTION_TIMEOUT', 'PROMPT_TOO_LARGE', 'RECOVERY_CONTEXT_INSUFFICIENT'] as const;
+export const stopCodes = [
+  'RECOVERY_BLOCKED',
+  'NO_PROGRESS_BETWEEN_BOOTS',
+  'EXECUTION_TIMEOUT',
+  'PROMPT_TOO_LARGE',
+  'RECOVERY_CONTEXT_INSUFFICIENT',
+  'PUBLICATION_NOT_PUBLISHABLE',
+  'GUEST_EFFECT_OUT_OF_SCOPE',
+  'PUBLICATION_BLOCKED',
+  /** Not an Impediment: the conversion of the own pull request to ready or to draft was not applied, and is never repeated by itself. */
+  'CONVERSION_NOT_APPLIED',
+] as const;
 export type StopCode = (typeof stopCodes)[number];
 
 const contextCodes: readonly string[] = ['PROMPT_TOO_LARGE', 'RECOVERY_CONTEXT_INSUFFICIENT'];
@@ -24,24 +36,63 @@ const bare = (code: string) => {
 export function stopsOf(input: {
   impediments: readonly { code: string }[];
   blockedRequest: { code: string; cause?: 'returned-failure' | undefined; override: unknown } | null | undefined;
+  /**
+   * The blocked publication behind a publication Impediment: `reevaluable` when only an unexpected branch or pull request blocks it (the
+   * developer corrects that on GitHub; there is nothing to answer), `rereading` while the Factory already reads the remote again for it.
+   */
+  publication?: { reevaluable: boolean; rereading: boolean } | null;
+  /** The Work already comes back by itself (a scope update or a new review round is queued). */
+  returning?: boolean;
+  /** A not-applied conversion waits for a decision. */
+  conversionNotApplied?: boolean;
 }): StopCode[] {
   const request = input.blockedRequest;
-  const askable = (code: StopCode) =>
-    code !== 'RECOVERY_BLOCKED' ||
-    Boolean(
-      request && request.cause === 'returned-failure' && !request.override && (!catalogedFailure(request.code) || contextCodes.includes(bare(request.code))),
-    );
-  return stopCodes.filter(code => input.impediments.some(item => item.code === code) && askable(code));
+  const has = (code: string) => input.impediments.some(item => item.code === code);
+  // A block only by an unexpected branch or pull request is corrected on GitHub, even when the publication session made it: nothing to answer.
+  const blocked = input.publication && !input.publication.rereading && !input.publication.reevaluable ? input.publication : null;
+  const askable: Record<StopCode, () => boolean> = {
+    RECOVERY_BLOCKED: () =>
+      Boolean(
+        request && request.cause === 'returned-failure' && !request.override && (!catalogedFailure(request.code) || contextCodes.includes(bare(request.code))),
+      ),
+    NO_PROGRESS_BETWEEN_BOOTS: () => true,
+    EXECUTION_TIMEOUT: () => true,
+    PROMPT_TOO_LARGE: () => true,
+    RECOVERY_CONTEXT_INSUFFICIENT: () => true,
+    PUBLICATION_NOT_PUBLISHABLE: () => !input.returning,
+    GUEST_EFFECT_OUT_OF_SCOPE: () => Boolean(blocked),
+    // One Question per block: the one about what the publication session did, when it did something out of its scope.
+    PUBLICATION_BLOCKED: () => Boolean(blocked && !has('GUEST_EFFECT_OUT_OF_SCOPE')),
+    CONVERSION_NOT_APPLIED: () => true,
+  };
+  const present = (code: StopCode) => (code === 'CONVERSION_NOT_APPLIED' ? Boolean(input.conversionNotApplied) : has(code));
+  return stopCodes.filter(code => present(code) && askable[code]());
 }
 
-/** What one `continue` does: lifts the stop and asks for one recovery, granting the initial recovery limit again when no unit is left. */
-export const continueStop = (code: StopCode, recoveries: BudgetCounter) => ({
-  lift: code,
-  bootsFromZero: code === 'NO_PROGRESS_BETWEEN_BOOTS',
-  grantRecoveries: availableOf(recoveries) === 0 ? continueAmount(recoveries) : 0,
-});
+/** After a `continue`: a recovery, a full read of the remote, that read and a recovery if it decides nothing, or the conversion once more. */
+export type ContinueThen = 'recover' | 'reevaluate' | 'reevaluate-or-recover' | 'repeat-conversion';
+const thenOf: Partial<Record<StopCode, ContinueThen>> = {
+  GUEST_EFFECT_OUT_OF_SCOPE: 'reevaluate',
+  PUBLICATION_BLOCKED: 'reevaluate-or-recover',
+  CONVERSION_NOT_APPLIED: 'repeat-conversion',
+};
 
-const why: Record<StopCode, (failure: string, publication: boolean) => string> = {
+/**
+ * What one `continue` does. A recovery lifts the stop at once; a read of the remote leaves the block to what the read decides. Whenever a
+ * recovery may follow and no unit is left, the same answer grants the initial recovery limit again.
+ */
+export function continueStop(code: StopCode, recoveries: BudgetCounter) {
+  const then = thenOf[code] ?? 'recover';
+  const recovers = then === 'recover' || then === 'reevaluate-or-recover';
+  return {
+    lift: then === 'recover' ? code : null,
+    bootsFromZero: code === 'NO_PROGRESS_BETWEEN_BOOTS',
+    grantRecoveries: recovers && availableOf(recoveries) === 0 ? continueAmount(recoveries) : 0,
+    then,
+  };
+}
+
+const why: Record<StopCode, (detail: string, publication: boolean) => string> = {
   RECOVERY_BLOCKED: (failure, publication) =>
     publication
       ? `its publication activation ended with ${failure}, and a publication is never repeated by itself.`
@@ -54,21 +105,39 @@ const why: Record<StopCode, (failure: string, publication: boolean) => string> =
     'what the Builder must read (the Ticket, its comments and the context of the work so far) does not fit its prompt. Shorten the Ticket, then try again.',
   RECOVERY_CONTEXT_INSUFFICIENT: () =>
     'the context the Builder needs to resume the work could not be assembled. Shorten the Ticket or make it state what is still to do, then try again.',
+  PUBLICATION_NOT_PUBLISHABLE: detail => `nothing was published: the result of its Execution is not verified (${detail}).`,
+  GUEST_EFFECT_OUT_OF_SCOPE: detail =>
+    `its publication session did more than publish: ${detail}. Inspect the branches and pull requests on GitHub before you decide.`,
+  PUBLICATION_BLOCKED: detail =>
+    `its publication could not be decided (${detail}), and a publication is never repeated by itself. Inspect the branch and pull requests on GitHub before you decide.`,
+  CONVERSION_NOT_APPLIED: detail => `converting its pull request ${detail} was not applied, and a conversion is never repeated by itself.`,
 };
 
-export function stopQuestion(input: { questionId: string; workId: string; code: StopCode; failure: string | null; publication: boolean }): {
+const continues: Record<ContinueThen, (code: StopCode) => string> = {
+  recover: code =>
+    code === 'PUBLICATION_NOT_PUBLISHABLE'
+      ? 'reviews the work again in a new review round (one operational recovery).'
+      : 'tries again in a new Execution (one operational recovery).',
+  reevaluate: () => 'the Factory reads the repository again in full and decides the publication from that read; nothing is published again by this answer.',
+  'reevaluate-or-recover': () =>
+    'the Factory reads the repository again in full and decides the publication from that read; if that read does not decide either, the Work comes back in a new Execution (one operational recovery).',
+  'repeat-conversion': () => 'tries the conversion once more.',
+};
+
+/** `detail`: the failure of a blocked recovery, the reasons of a publication stop, or where the conversion went (`to ready for review`). */
+export function stopQuestion(input: { questionId: string; workId: string; code: StopCode; detail: string | null; publication: boolean }): {
   question: string;
   context: string;
 } {
   const command = (word: string) => `/factory answer ${input.questionId} ${word}`;
   const question = [
-    `Work ${input.workId} stopped: ${why[input.code](input.failure ?? 'a failure', input.publication)} Nothing runs until you decide.`,
+    `Work ${input.workId} stopped: ${why[input.code](input.detail ?? 'a failure', input.publication)} Nothing runs until you decide.`,
     'Reply with a new comment, exactly one of:',
     command(budgetAnswerKeywords.continue),
-    '  tries again in a new Execution (one operational recovery).',
+    `  ${continues[thenOf[input.code] ?? 'recover'](input.code)}`,
     command(budgetAnswerKeywords.end),
     '  ends the Work (it is cancelled; nothing on GitHub is undone).',
     'Any other reply decides nothing, and this question is asked again.',
   ].join('\n');
-  return { question, context: `Stopped by ${input.code}${input.failure ? ` (${input.failure})` : ''}.` };
+  return { question, context: `Stopped by ${input.code}${input.detail ? ` (${input.detail})` : ''}.` };
 }

@@ -841,7 +841,9 @@ export function publicationStep(work: WorkFacts): PublicationStep {
   const last = [work.execution, ...[...(work.previousExecutions ?? [])].reverse()].find(item => item?.end) ?? null;
   if (!last?.end || last.end.cessation !== 'confirmed') return { kind: 'none' };
   const publication = work.publication ?? null;
-  if (publication?.state === 'blocked') return blockedStep(work, publication);
+  const newBasis = isNewBasis(last, publication);
+  // A block the developer's `continue` turned into a recovery: that recovery's completed Execution is a new basis.
+  if (publication?.state === 'blocked' && !newBasis) return blockedStep(work, publication);
   if (publication?.state === 'diverged') {
     const divergence = publication.divergences?.at(-1);
     return divergence && divergence.state === 'awaiting-answer'
@@ -850,8 +852,7 @@ export function publicationStep(work: WorkFacts): PublicationStep {
   }
   // A changed base is re-read every cycle until restored (spec §10.1: no continuation before that).
   if (publication?.state === 'base-changed') return { kind: 'discover', trigger: 'reconciliation', attempted: publicationAttempted(work) };
-  if (!last.request.publication && last.end.outcome === 'completed' && publication?.basisExecutionId !== last.executionId)
-    return { kind: 'evaluate', basisExecutionId: last.executionId };
+  if (newBasis) return { kind: 'evaluate', basisExecutionId: last.executionId };
   if (publication?.state === 'awaiting-discovery') {
     const attempted = publicationAttempted(work);
     return { kind: 'discover', trigger: attempted ? 'after-publication' : 'verified', attempted };
@@ -859,12 +860,19 @@ export function publicationStep(work: WorkFacts): PublicationStep {
   return { kind: 'none' };
 }
 
-/** Ticket 61: a block is settled, except for ONE discovery an operator explicitly asked for, and (#124) a live-basis block never read. */
+/** A completed implementation Execution the publication was not evaluated for. */
+const isNewBasis = (last: ExecutionView, publication: PublicationView | null) =>
+  !last.request.publication && last.end?.outcome === 'completed' && publication?.basisExecutionId !== last.executionId;
+
+/**
+ * Ticket 61: a block is settled, except for ONE discovery an operator or the developer's `continue` explicitly asked for, and (#124) a
+ * live-basis block never read. A head never attempted is read as before any attempt.
+ */
 function blockedStep(work: WorkFacts, publication: PublicationView): PublicationStep {
   if (liveBlockUnread(publication)) return { kind: 'discover', trigger: 'verified', attempted: false };
-  return publication.reevaluation?.state === 'pending' && publicationAttempted(work)
-    ? { kind: 'discover', trigger: 'after-publication', attempted: true }
-    : { kind: 'none' };
+  if (publication.reevaluation?.state !== 'pending') return { kind: 'none' };
+  const attempted = publicationAttempted(work);
+  return { kind: 'discover', trigger: attempted ? 'after-publication' : 'verified', attempted };
 }
 
 /** The Execution a publication activation resumes from: the verified basis itself (completed), or an earlier publication activation of

@@ -9,7 +9,7 @@ import { pendingReviewerReservations, settleReviewerReservations } from '../../s
 import type { WorkRecord } from '../../src/control/durable/admission.js';
 import type { ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
 import type { BuilderDirective, HandoffEvent, Invocation, OpinionObservation } from '../../src/workers/index.js';
-import { foreignPull, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { comment, foreignPull, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { recipeWork, verdict } from '../entrypoints/review28-qualification.js';
 import { until } from '../runner/budget.js';
 
@@ -331,7 +331,7 @@ async function harness(
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-review28-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const remote: Remote = world.remote ?? { pulls: {}, issues: [remoteIssue(3)] };
+  const remote: Remote = world.remote ?? { pulls: {}, issues: [remoteIssue(3)], comments: { 3: [] } };
   const github = githubDoubles(remote);
   const execution = doubles(script);
   const time = manualClock();
@@ -344,6 +344,7 @@ async function harness(
       repository: github.repository,
       repositories: [{ ...scope, ...limits }],
       sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+      operators: ['operator-one'],
     },
     polling: { intervalSeconds: 60, clock: time.clock },
   });
@@ -390,7 +391,7 @@ async function harness(
       },
       5,
     );
-  return { execution, work: current, shown: 'work' in shown ? shown.work : undefined, list: await list(), control, settle };
+  return { execution, work: current, shown: 'work' in shown ? shown.work : undefined, list: await list(), control, settle, remote };
 }
 const activations = (kinds: string[]) => kinds.filter(kind => kind.startsWith('activate-'));
 
@@ -805,6 +806,20 @@ test('a credential the Harness refused to a reviewer blocks the Work at once, na
 
 const notPublishable = (h: Awaited<ReturnType<typeof harness>>) =>
   h.settle('incomplete review blocked', value => value.impediments.some(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE'));
+const questionsOf = async (h: Awaited<ReturnType<typeof harness>>, work_id: string) => {
+  const shown = await h.control.inspect({ kind: 'show', work_id });
+  return 'work' in shown ? shown.questions.filter(item => item.stop?.code === 'PUBLICATION_NOT_PUBLISHABLE') : [];
+};
+/** The Question about the not-publishable result, once published on the Ticket: it says what continue does, and no CLI command. */
+async function askedAboutNotPublishable(h: Awaited<ReturnType<typeof harness>>) {
+  const work = await h.settle('asked about the not-publishable result', value => value.impediments.some(item => item.code === 'QUESTION_PENDING'));
+  const [question] = await questionsOf(h, work.work_id);
+  const posted = h.remote.comments?.[3]?.find(item => item.body.includes(`software-factory:question:${question!.questionId}`))?.body ?? '';
+  assert.match(posted, /nothing was published: the result of its Execution is not verified \(.*VERIFICATION:REVIEW_INCOMPLETE/);
+  assert.match(posted, /continue\n  reviews the work again in a new review round/);
+  assert.doesNotMatch(posted, /factory resume/);
+  return question!.questionId;
+}
 
 test('a reviewer that does not read again, in a continued session, a required input it already read gets ONE new attempt in a new session; the verification follows', async t => {
   const h = await harness(t, {
@@ -861,6 +876,7 @@ test('incomplete twice for an unread input: no further retry, a visible block na
     `factory update-scope ${work.work_id}`,
   ])
     assert.ok(blocked.nextStep.includes(expected), `${expected} in: ${blocked.nextStep}`);
+  const asked = await askedAboutNotPublishable(h);
   const receipt = await h.control.accept({
     request_id: 'incomplete-round',
     operation: 'resume',
@@ -869,6 +885,7 @@ test('incomplete twice for an unread input: no further retry, a visible block na
     origin: 'local-cli',
   });
   assert.deepEqual(['outcome' in receipt && receipt.outcome, 'reason' in receipt && receipt.reason], ['accepted', null]);
+  assert.equal((await questionsOf(h, work.work_id)).find(item => item.questionId === asked)!.state, 'withdrawn', 'the command decided it');
   h.execution.jumpCalendar(60000);
   const after = await h.settle(
     'recovery reviewed and completed',
@@ -885,13 +902,38 @@ test('incomplete twice for an unread input: no further retry, a visible block na
   );
 });
 
-test('an opinion incomplete for another reason is not retried automatically, but leaves the visible block', async t => {
-  const h = await harness(t, { captures: [capture(1, '1', true)], behaviour: role => (role === 'spec' ? 'limited' : 'clean') });
+test('an opinion incomplete for another reason is not retried automatically; the developer is asked, and continue reviews again in a new round', async t => {
+  const h = await harness(
+    t,
+    {
+      captures: [capture(1, '1', true)],
+      capturesOf: activation => (activation === 1 ? [capture(1, '1', true)] : [capture(2, '1', true)]),
+      behaviour: (role, round) => (role === 'spec' && round === 1 ? 'limited' : 'clean'),
+    },
+    { recoveryLimit: 0 },
+  );
   const work = await notPublishable(h);
   assert.deepEqual(activations(h.execution.kinds), ['activate-builder', 'activate-standards-r1a1', 'activate-spec-r1a1']);
   const blocked = work.impediments.find(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE')!;
   assert.ok(blocked.nextStep.includes('spec reviewer: REVIEWER_DECLARED_LIMITATION'), blocked.nextStep);
   assert.ok(blocked.nextStep.includes('--new-review-round'), blocked.nextStep);
+  const questionId = await askedAboutNotPublishable(h);
+  h.remote.comments![3]!.push(comment(`/factory answer ${questionId} continue`, { id: 501, login: 'operator-one', type: 'User' }));
+  h.execution.jumpCalendar(60000);
+  const after = await h.settle(
+    'reviewed again after continue',
+    value => value.execution?.executionId !== work.execution!.executionId && value.execution?.end?.outcome === 'completed',
+  );
+  assert.deepEqual(after.execution!.interruption, {
+    previousExecutionId: work.execution!.executionId,
+    reason: 'OPERATIONAL_RECOVERY',
+    code: 'PUBLICATION_NOT_PUBLISHABLE',
+  });
+  assert.deepEqual(
+    [after.execution!.review!.verification!.reasons.includes('REVIEW_INCOMPLETE'), after.budget!.recoveries.granted],
+    [false, 1],
+    'a new round with complete opinions; the same answer granted the recovery it needed',
+  );
 });
 
 test('the qualification recipe world: issue #3 (labeled, with a foreign draft PR attached) is held FOREIGN_PULL_REQUEST — no Work, no Slot — and only #6 runs; the recipe verdict reads #6', async t => {

@@ -13,6 +13,7 @@ import {
   publicationStep,
   publishableContent,
   liveBasisRecoverable,
+  reevaluableReasons,
   liveBlockUnread,
   reevaluationEligibility,
   reevaluationGuidance,
@@ -27,7 +28,8 @@ import { retryOrCancelStep } from '../rules/feedback.js';
 import { reviewIncompleteStep, unpublishedIncompleteReview } from '../rules/recovery.js';
 import { notPublishableImpediment } from '../rules/dependencies.js';
 import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './admission.js';
-import { questions, questionSha256 } from './questions.js';
+import { questions, questionSha256, withdrawFactoryQuestion } from './questions.js';
+import { applyRecoveryRequest } from './recovery-request.js';
 import { desireJiraLink } from './jira-links.js';
 import type { Session } from './store.js';
 
@@ -48,6 +50,16 @@ export const guestEffectImpediment = 'GUEST_EFFECT_OUT_OF_SCOPE';
 export const reconciliationImpediment = 'HUMAN_CHANGE_RECONCILIATION';
 /** Ticket 21: the own PR's base was changed outside the Factory: no continuation until it is restored. */
 export const baseChangeImpediment = 'BASE_TARGET_CHANGED';
+/**
+ * The developer's `continue` had the remote read again and the read decides nothing either: the Work comes back as one operational recovery
+ * (its new verified result is published anew). A block only by an unexpected branch or pull request is corrected on GitHub instead.
+ */
+function recoverUndecided(work: WorkRecord, reevaluation: { reason: string } | null, reasons: readonly string[], outOfScope: readonly string[], at: string) {
+  const code = publicationImpediment;
+  if (reevaluation?.reason !== `question-continue:${code}` || outOfScope.length || reevaluableReasons(reasons) || work.result !== 'open') return;
+  work.impediments = work.impediments.filter(item => item.code !== code);
+  applyRecoveryRequest(work, { executionId: work.execution?.executionId ?? null, code, at, reason: `question-continue:${code}` });
+}
 /** Re-derives, from the current publication, the Impediment of a refused publication without the Work's own PR. */
 function syncNotPublishableImpediment(work: WorkRecord, at: string) {
   work.impediments = work.impediments.filter(item => item.code !== notPublishableImpediment);
@@ -582,6 +594,7 @@ export async function recordDiscovery(
             }),
           );
         if (!reevaluation) history(work, 'publication-blocked', input.executionId, decision.reasons.join(','));
+        recoverUndecided(work, reevaluation, decision.reasons, outOfScope, at);
       } else if (decision.outcome === 'diverged') {
         // Ticket 21 (spec §10.1): never a recapture of the remote tip as a new lease. The divergence, its Question and the write block share
         // this commit; the local result and the earlier expectation stay as they are. An authorization in force for another tip is superseded.
@@ -817,8 +830,13 @@ export async function acceptPublicationReevaluation(
     } else {
       const eligible = reevaluationEligibility(publication, work.preservation ?? null);
       const at = new Date().toISOString();
+      // The Factory's Question about this block, if any, is withdrawn: the command decided it.
+      const withdraw = async () => {
+        for (const stop of [publicationImpediment, guestEffectImpediment] as const) await withdrawFactoryQuestion(tx, work, { stop }, 'local-cli', at);
+      };
       if (!eligible.ok) receipt = refuse(eligible.code);
       else if (eligible.liveBasis) {
+        await withdraw();
         // A6: a Work already blocked with its verified commit on the own branch: the request itself lifts the block (nothing is read here).
         work.history.push({ at, event: 'publication-reevaluation-requested', origin: 'local-cli', detail: input.request_id });
         liftLiveBlock(work, at, `reevaluation:${input.request_id}`);
@@ -840,6 +858,7 @@ export async function acceptPublicationReevaluation(
             're-reads the remote (complete read required) and applies the discovery rule; nothing is published by this command.',
         };
       } else {
+        await withdraw();
         publication.reevaluation = {
           request_id: input.request_id,
           reason: input.reason,
