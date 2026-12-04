@@ -116,8 +116,16 @@ export type PullRequestReopen =
   | { kind: 'applied'; observedAt: string; revocation: string }
   | { kind: 'known-failure' | 'unknown'; observedAt: string; code: string; waitSeconds?: number; nextStep: string; revocation: string };
 
+/** #389: whether GitHub offers native stacked pull requests in the repository, or why that was not observed. */
+export type StackSupportObservation =
+  | { kind: 'supported'; observedAt: string }
+  | { kind: 'unsupported'; observedAt: string }
+  | { kind: 'unavailable'; observedAt: string; code: string; waitSeconds?: number; nextStep: string };
+
 export interface CodeRepository {
   checkAccess(repo: GitHubScope, base: string): Promise<AccessDiagnostic>;
+  /** #389: one GET of the stacks API under `repository-read`; its 404 (GitHub Enterprise Server, stacks not offered) is `unsupported`. */
+  readStackSupport?(repo: GitHubScope): Promise<StackSupportObservation>;
   findPublication(correlation: PublicationCorrelation): Promise<PublicationObservation>;
   /** Q4B `readPullRequest` (ticket 15): current facts of a known own PR and the data its applicable checks need; never decides readiness. */
   readPullRequest(query: PullRequestQuery): Promise<PullRequestObservation>;
@@ -316,6 +324,25 @@ export function createCodeRepository(options: { github: GitHubAccess }): CodeRep
         if (!z.object({ name: z.literal(base), commit: z.object({ sha: z.string().regex(/^[a-f0-9]{40}$/) }) }).safeParse(branch).success)
           throw new InvalidGitHubObservation();
       });
+    },
+    async readStackSupport(repo) {
+      const read = await options.github.read(repo, 'repository-read', async session => {
+        try {
+          if (!Array.isArray(await session.get(`/repos/${repo.repository}/stacks?per_page=1`))) throw new InvalidGitHubObservation();
+          return 'supported' as const;
+        } catch (error) {
+          if (error instanceof Error && error.message === 'GITHUB_NOT_FOUND_OR_HIDDEN') return 'unsupported' as const;
+          throw error;
+        }
+      });
+      if (read.ok) return { kind: read.value, observedAt: read.observedAt };
+      return {
+        kind: 'unavailable',
+        observedAt: read.observedAt,
+        code: read.code,
+        ...(read.waitSeconds !== undefined ? { waitSeconds: read.waitSeconds } : {}),
+        nextStep: read.nextStep,
+      };
     },
     async findPublication(correlation) {
       const { repo } = correlation;

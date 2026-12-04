@@ -131,6 +131,8 @@ export type Remote = {
   /** Ticket 44: what readEnvironmentDeclaration observes (default: `declaredEnvironment` at the base tip); not tracked in `calls`. */
   environment?: EnvironmentDeclarationObservation extends infer O ? (O extends unknown ? Omit<O, 'observedAt'> : never) : never;
   environmentReads?: number;
+  /** #389: the stacks API per repository: absent = native stacks offered; `unsupported` = its 404; `unavailable` = a failed read. */
+  stacks?: Record<string, 'unsupported' | Unavailable>;
 };
 /** A fact as a test stores it: without `authorAssociation`, the double reports the one of `associations`. */
 export type AssociationOptional<T extends { authorAssociation: string }> = Omit<T, 'authorAssociation'> & { authorAssociation?: string };
@@ -527,6 +529,16 @@ export function githubDoubles(remote: Remote) {
     checkAccess() {
       throw new Error('not used by admission');
     },
+    readStackSupport: repo =>
+      track(
+        'readStackSupport',
+        () => {
+          const stacks = remote.stacks?.[repo.repository];
+          if (stacks === undefined || stacks === 'unsupported') return { kind: stacks ?? ('supported' as const), observedAt: observedAt() };
+          return { kind: 'unavailable' as const, observedAt: observedAt(), code: stacks.code, nextStep: `synthetic ${stacks.code}` };
+        },
+        repo.repository,
+      ),
     readEnvironmentDeclaration: async () => {
       remote.environmentReads = (remote.environmentReads ?? 0) + 1;
       return {
