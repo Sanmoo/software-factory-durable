@@ -209,6 +209,22 @@ test('AC1/AC2/AC3/AC5: an operator CHANGES_REQUESTED (not prose, bots or third p
   assert.equal(work.readiness?.stages.humanReview ?? 'human-stage', 'human-stage', 'the human review/merge stage stays human');
 });
 
+test('a pull request description that cannot be read does not stop the review round: the reviewers are told it could not be read', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], pullBodies: { 4: 'throws' } };
+  const h = await harness(t, remote, [
+    { kind: 'implement', head: first },
+    { kind: 'publish', publish: publishAt(first), end: 'success' },
+    { kind: 'implement', head: second },
+    { kind: 'publish', publish: publishAt(second), end: 'success' },
+  ]);
+  await h.settle(work => work.publication?.state === 'published', 'publication');
+  observe(remote, first);
+  reviewsOf(remote).reviews = [review('CHANGES_REQUESTED', operator, first, 'Rename the `--dry` flag to `--dry-run` in docs/a.md.')];
+  await h.settle(work => (work.corrections ?? []).length === 1, 'correction closed');
+  const specPrompts = h.execution.calls.filter(call => call.kind === 'activate-spec').map(call => (call.detail as { prompt: string }).prompt);
+  assert.ok(specPrompts.at(-1)!.includes('The description of the pull request could not be read for this round'));
+});
+
 test('AC4/AC5/AC6/AC7: feedback during the repair accumulates for its next safe activation — same correction, preserved charge, no interruption, no duplicate; repair/resume during activity answer by phase', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const receipts: Promise<unknown>[] = [];
