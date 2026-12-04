@@ -110,6 +110,18 @@ test('a response from another model than the configured one ends a Reviewer on C
   );
 });
 
+test(
+  'a credential the Harness refuses ends a Reviewer on Claude Code with its own failure code, apart from a transient provider failure',
+  { timeout: remainingMs() },
+  async t => {
+    const run = await launch(t, [{ text: 'never answered' }], { role: 'spec', files, bootstrap: review([]), credential: 'sk-ant-api03-' + 'refused' });
+    assert.equal(run.code, 0, run.output);
+    const { status, opinion } = resultOf(run);
+    assert.deepEqual([status, opinion.conclusion, opinion.code, opinion.findings], ['interrupted', 'failure', 'WORKER_CREDENTIAL_REFUSED', []]);
+    assert.ok(run.api.messages().length < 6, String(run.api.messages().length));
+  },
+);
+
 // The budget of a Reviewer on Claude Code: the numbers of `reviewer-v1`, with the relaxations of the Builder's on this Harness.
 const reads = (count: number) => Array.from({ length: count }, (_, item) => use(`checkout/f${item}`));
 const cancelled = (run: Run) => {

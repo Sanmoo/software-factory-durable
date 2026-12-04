@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   classifyInterruption,
+  blocksReturnedFailure,
   newReviewRoundDecision,
+  reviewerCredentialImpediment,
   reviewerRetryLimitImpediment,
   reviewIncompleteStep,
   unpublishedIncompleteReview,
@@ -10,6 +12,7 @@ import {
 } from '../../src/control/rules/recovery.js';
 import { interruptedEnd } from '../../src/control/rules/questions.js';
 import type { ReviewOpinion } from '../../src/contracts/index.js';
+import { retryDecision } from '../../src/control/rules/review-recovery.js';
 import type { PublicationView } from '../../src/control/types.js';
 
 // Rules level, ticket 51: the operator's explicit decision on an Execution stopped by REVIEWER_RETRY_LIMIT (ticket 28's cap of 2 retries per
@@ -184,4 +187,29 @@ test('a new review round is refused for a Work closed otherwise, and until the E
   assert.equal(decided(facts({ work: { result: 'superseded', current: true, impediments: [{ code: 'RECOVERY_BLOCKED' }] } })), 'refuse:WORK_NOT_OPEN');
   assert.equal(decided(facts({}, { state: 'held' })), 'refuse:CESSATION_NOT_CONFIRMED');
   assert.equal(decided(facts({}, { end: null })), 'refuse:CESSATION_NOT_CONFIRMED');
+});
+
+test('a credential the Harness refused to a reviewer is never retried; it blocks for the operator, names its login and is answered by a new review round', () => {
+  const identity = { status: 'observed', consistent: true, sha256: 'a', indexSha256: 'b' } as never;
+  const reviewer = {
+    state: 'ended',
+    opinion: { conclusion: 'failure', code: 'WORKER_CREDENTIAL_REFUSED' },
+    cessation: 'completion-observed',
+    attempt: 1,
+  } as never;
+  assert.deepEqual(retryDecision({ reviewer, before: identity, now: identity }), { kind: 'not-retried', code: 'REVIEWER_FAILURE_NOT_TRANSIENT' });
+  assert.deepEqual(classifyInterruption('REVIEWER_CREDENTIAL_REFUSED'), { kind: 'blocking', code: 'REVIEWER_CREDENTIAL_REFUSED' });
+  // The settlement names its own Impediment: the generic returned-failure block does not apply.
+  const end = { outcome: 'failure', code: 'REVIEWER_CREDENTIAL_REFUSED' };
+  assert.equal(blocksReturnedFailure({ result: 'open', cancelling: false, pendingRecovery: false, impediments: [], end, decided: false }), null);
+  const { code, nextStep } = reviewerCredentialImpediment('w-1', ['standards', 'spec'], '2026-12-04T10:00:00.000Z');
+  assert.equal(code, 'RECOVERY_BLOCKED');
+  assert.match(
+    nextStep,
+    /Claude Code credential of the standards reviewer \(the `credentialFile` of `models\.standards`\) and of the spec reviewer \(the `credentialFile` of `models\.spec`\)/,
+  );
+  assert.match(nextStep, /`factory login --harness claude-code`/);
+  assert.ok(nextStep.includes('factory resume w-1 --new-review-round --request-id <id>') && nextStep.includes('factory cancel w-1'), nextStep);
+  const refused = { held: { code: 'REVIEWER_CREDENTIAL_REFUSED' }, end: { outcome: 'failure', code: 'REVIEWER_CREDENTIAL_REFUSED', cessation: 'confirmed' } };
+  assert.equal(decided(facts({}, refused)), 'accept');
 });

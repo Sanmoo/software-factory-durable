@@ -27,6 +27,7 @@ import {
   positiveResolution,
   retriesEnvironmentBase,
   retryBlockedStartDecision,
+  isReviewerStop,
   reviewerRetryLimitCode,
   reviewIncompleteCode,
   unpublishedIncompleteReview,
@@ -207,17 +208,11 @@ function cancellerOf(by: CancelBy) {
   return 'Cancelled by the operator';
 }
 
-/** Ticket 51: a cancel of a Work stopped by REVIEWER_RETRY_LIMIT IS the operator's decision on it (the other one is a new review round). */
+/** Ticket 51: a cancel of a Work stopped in its review round (REVIEWER_RETRY_LIMIT, or a refused reviewer credential) IS the operator's decision on it (the other one is a new review round). */
 function decideReviewRetryLimitByCancel(work: WorkRecord, request_id: string, by: CancelBy, at: string) {
   const execution = work.execution;
   // The Ticket read is no one's decision on the review limit: the cancellation records the reads instead.
-  if (
-    by.kind === 'ticket' ||
-    !execution ||
-    execution.reviewRetryLimit ||
-    !(execution.end ? execution.end.code === reviewerRetryLimitCode : execution.held?.code === reviewerRetryLimitCode)
-  )
-    return;
+  if (by.kind === 'ticket' || !execution || execution.reviewRetryLimit || !isReviewerStop(execution.end ? execution.end.code : execution.held?.code)) return;
   const jira = by.kind === 'jira-comment';
   execution.reviewRetryLimit = {
     decision: 'cancel',
@@ -370,9 +365,12 @@ function blockedRequestResolved(execution: WorkRecord['execution'] | null, bound
  * the ordinary path (persisted wait; one `recoveries` unit at the confirmed start). The not-publishable block stays until that recovery's
  * admission lifts it. Nothing is launched here; the recovery's Builder hands off again for a new round.
  */
-/** What the new review round answers: REVIEW_INCOMPLETE when nothing was published from the current Execution for it, else REVIEWER_RETRY_LIMIT. */
-const newReviewRoundCode = (work: WorkRecord | null | undefined) =>
-  unpublishedIncompleteReview(work?.publication, work?.execution?.executionId) ? reviewIncompleteCode : reviewerRetryLimitCode;
+/** What the new review round answers: REVIEW_INCOMPLETE when nothing was published from the current Execution for it, else the reviewer stop. */
+const newReviewRoundCode = (work: WorkRecord | null | undefined) => {
+  if (unpublishedIncompleteReview(work?.publication, work?.execution?.executionId)) return reviewIncompleteCode;
+  const code = work?.execution?.end?.code;
+  return code && isReviewerStop(code) ? code : reviewerRetryLimitCode;
+};
 async function acceptNewReviewRound(session: Session, input: Extract<CycleInput, { new_review_round: true }>, facts: { running(work_id: string): boolean }) {
   return command(session, input, async tx => {
     const index = await tx.doc(ticketIndex);

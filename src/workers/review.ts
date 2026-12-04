@@ -155,8 +155,8 @@ export function composeOpinion(input: {
   model: { providerId: string; modelId: string };
   profile: { id: string; modelBudget: string | null };
   host: ReturnType<ReturnType<typeof createReadObserver>['summary']>;
-  /** Ticket 57: why an interrupted session closed (Host fact): its own request/tool budget count, or a model request that failed without a Host abort. */
-  closedBy?: 'requests' | 'tools' | 'provider';
+  /** Ticket 57: why an interrupted session closed (Host fact): its own request/tool budget count, a model request that failed without a Host abort, or a credential the Harness refused. */
+  closedBy?: 'requests' | 'tools' | 'provider' | 'credential';
 }): Omit<ReviewOpinion, 'reference' | 'recordedAt'> {
   const base = {
     version: 1 as const,
@@ -183,7 +183,9 @@ export function composeOpinion(input: {
   if (input.status !== 'completed')
     return input.closedBy === 'provider'
       ? failed('failure', 'WORKER_PROVIDER_UNAVAILABLE')
-      : failed('cancelled', input.closedBy ? 'REVIEWER_BUDGET_EXHAUSTED' : 'REVIEWER_INTERRUPTED');
+      : input.closedBy === 'credential'
+        ? failed('failure', 'WORKER_CREDENTIAL_REFUSED')
+        : failed('cancelled', input.closedBy ? 'REVIEWER_BUDGET_EXHAUSTED' : 'REVIEWER_INTERRUPTED');
   // The WHOLE final message is the verdict: a bare JSON object, or exactly one fenced block holding it. Never extracted from prose.
   const message = (input.finalText ?? '').trim();
   const fenced = /^```(?:json)?[ \t]*\n([\s\S]*?)\n[ \t]*```$/.exec(message);

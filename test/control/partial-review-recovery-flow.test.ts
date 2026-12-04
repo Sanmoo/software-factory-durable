@@ -44,7 +44,7 @@ const capture = (round: number, content: string, closing = false): HandoffEvent 
   ...(closing ? { closing: true as const } : {}),
 });
 /** Reviewer behaviour of ONE attempt: a verdict, a transient failure, a completion whose opinion is only in Records, or a config refusal. */
-type Behaviour = 'clean' | 'fail' | 'budget' | 'invalid' | 'lost' | 'lost-unreadable' | 'config' | 'unread' | 'limited' | string[];
+type Behaviour = 'clean' | 'fail' | 'budget' | 'invalid' | 'credential' | 'lost' | 'lost-unreadable' | 'config' | 'unread' | 'limited' | string[];
 type Role = 'standards' | 'spec';
 
 function opinionOf(invocation: Invocation, findings: string[], conclusion?: ReviewOpinion['conclusion'], code: string | null = null): ReviewOpinion {
@@ -273,11 +273,11 @@ function doubles(script: {
               receipt: receipt(invocation).receipt,
               opinion: opinionOf(invocation, [], 'cancelled', 'REVIEWER_BUDGET_EXHAUSTED'),
             };
-          if (behaviour === 'invalid')
+          if (behaviour === 'invalid' || behaviour === 'credential')
             return {
               status: 'success' as const,
               receipt: receipt(invocation).receipt,
-              opinion: opinionOf(invocation, [], 'failure', 'REVIEW_VERDICT_INVALID'),
+              opinion: opinionOf(invocation, [], 'failure', behaviour === 'invalid' ? 'REVIEW_VERDICT_INVALID' : 'WORKER_CREDENTIAL_REFUSED'),
             };
           // The worker preserved the complete opinion before notifying; the notification arrives without it (or the record is unreadable).
           if (behaviour === 'lost') {
@@ -755,6 +755,52 @@ test('the operator CANCELS instead: the decision is recorded and the cancellatio
   const round = await h.control.accept({ request_id: 'r51-late', operation: 'resume', work_id: work.work_id, new_review_round: true, origin: 'local-cli' });
   assert.equal('reason' in round && round.reason, 'WORK_CANCELLED', 'a cancel decision is final');
   assert.equal(activations(h.execution.kinds).filter(kind => kind === 'activate-builder').length, 1, 'nothing runs again');
+});
+
+test('a credential the Harness refused to a reviewer blocks the Work at once, names its login and spends no retry and no recovery', async t => {
+  const h = await harness(
+    t,
+    {
+      captures: [capture(1, '1', true)],
+      capturesOf: activation => [capture(activation, '1', true)],
+      behaviour: (role, round) => (role === 'spec' && round === 1 ? 'credential' : 'clean'),
+    },
+    { recoveryLimit: 10 },
+  );
+  const work = await h.settle('credential block settled', value => value.execution?.state === 'ended' && value.execution.slot.held === false);
+  const round = work.execution!.review!.rounds[0]!;
+  assert.deepEqual(activations(h.execution.kinds), ['activate-builder', 'activate-standards-r1a1', 'activate-spec-r1a1'], 'never retried');
+  assert.deepEqual([round.reviewers.spec.attempt ?? 1, work.budget!.recoveries.consumed, work.pendingRecovery], [1, 0, null]);
+  assert.equal(h.execution.directives.length, 0, 'the unverified round never reaches the Builder');
+  assert.deepEqual(
+    [work.execution!.end?.outcome, work.execution!.end?.code, work.execution!.end?.cessation],
+    ['failure', 'REVIEWER_CREDENTIAL_REFUSED', 'confirmed'],
+  );
+  const blocked = work.impediments.filter(item => item.code === 'RECOVERY_BLOCKED');
+  assert.equal(blocked.length, 1);
+  assert.ok(
+    blocked[0]!.nextStep.includes('Claude Code credential of the spec reviewer (the `credentialFile` of `models.spec`)') &&
+      !blocked[0]!.nextStep.includes('models.standards') &&
+      blocked[0]!.nextStep.includes('`factory login --harness claude-code`') &&
+      blocked[0]!.nextStep.includes(`factory resume ${work.work_id} --new-review-round --request-id <id>`),
+    blocked[0]!.nextStep,
+  );
+  // Once the operator fixed the credential, a new review round reviews again.
+  const receipt = await h.control.accept({
+    request_id: 'cc-review-credential',
+    operation: 'resume',
+    work_id: work.work_id,
+    new_review_round: true,
+    origin: 'local-cli',
+  });
+  assert.deepEqual(['outcome' in receipt && receipt.outcome, 'reason' in receipt && receipt.reason], ['accepted', null]);
+  h.execution.jumpCalendar(60000);
+  const after = await h.settle(
+    'reviewed again',
+    value => value.execution?.executionId !== work.execution!.executionId && value.execution?.end?.outcome === 'completed',
+  );
+  assert.deepEqual(after.execution!.interruption?.code, 'REVIEWER_CREDENTIAL_REFUSED');
+  assert.equal(after.execution!.review!.rounds[0]!.reviewers.spec.opinion?.conclusion, 'clean');
 });
 
 const notPublishable = (h: Awaited<ReturnType<typeof harness>>) =>
