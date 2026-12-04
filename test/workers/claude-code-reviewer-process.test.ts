@@ -282,7 +282,7 @@ test(
     // The first request to the API double carries the earlier round's turns; the session goes on in the copy, the original unchanged.
     const [request] = two.api.messages();
     assert.match(JSON.stringify(request!.messages), /FIRST-ROUND-MARKER/);
-    assert.ok(session.mode === 'continued');
+    assert.ok(session.mode === 'continued'); // narrows its type
     assert.equal(result.sessionFile, session.file);
     assert.deepEqual(result.opinion.session, { file: session.file, mode: 'continued', from, code: null });
     assert.deepEqual(await readFile(from), original);
@@ -290,7 +290,7 @@ test(
 );
 
 test(
-  'a Reviewer on Claude Code opens a substitute session, its reason in the opinion, when the owner replaced the earlier one or the binary cannot resume it',
+  'a Reviewer on Claude Code opens a new session, the reason it replaced the earlier one in the opinion: given by the owner, a copy out of place, or one the binary cannot resume',
   { timeout: remainingMs() },
   async t => {
     const installed = await installation(t);
@@ -309,7 +309,7 @@ test(
     assert.deepEqual([first.status, first.opinion.conclusion], ['completed', 'clean']);
     assert.deepEqual(first.opinion.session, { file: first.sessionFile, mode: 'replaced', from, code: 'SESSION_UNSAFE' });
 
-    // A copy the binary cannot resume: the round goes on in a substitute session, and the copy is left as it was.
+    // A copy the binary cannot resume: the round goes on in a new session, and the copy is left as it was.
     const broken = await installed.worker('boot-a', 'cccccc');
     const copy = join(broken.sessions, '0b6c4c3e-6f0a-4d47-9a8e-5d7c1f2a3b4c.jsonl');
     await writeFile(copy, 'not a session\n', { mode: 0o600 });
@@ -321,8 +321,19 @@ test(
     });
     const second = resultOf(unresumed);
     assert.deepEqual([second.status, second.opinion.conclusion], ['completed', 'clean']);
-    assert.deepEqual(second.opinion.session, { file: second.sessionFile, mode: 'replaced', from, code: 'SESSION_RESUME_FAILED' });
+    assert.deepEqual(second.opinion.session, { file: second.sessionFile, mode: 'replaced', from, code: 'SESSION_OPEN_FAILED' });
     assert.notEqual(second.sessionFile, copy);
     assert.equal(await readFile(copy, 'utf8'), 'not a session\n');
+
+    // A copy outside the worker's own sessions directory is never resumed.
+    const elsewhere = await installed.worker('boot-a', 'dddddd');
+    const outside = await launch(t, [{ text: verdict('clean') }], {
+      role: 'spec',
+      files,
+      directory: elsewhere.profile,
+      bootstrap: round({ mode: 'continued', from, file: copy }),
+    });
+    const third = resultOf(outside);
+    assert.deepEqual(third.opinion.session, { file: third.sessionFile, mode: 'replaced', from, code: 'SESSION_OPEN_FAILED' });
   },
 );

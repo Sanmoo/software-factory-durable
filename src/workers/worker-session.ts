@@ -37,7 +37,7 @@ import {
   type HandoffEvent,
 } from './builder-handoff.js';
 import { createToolLedger } from './gates.js';
-import { composeOpinion, createReadObserver, observedRead, recordOpinion, reviewerBashOffered, reviewerTools } from './review.js';
+import { composeOpinion, createReadObserver, type SessionMode, observedRead, recordOpinion, reviewerBashOffered, reviewerTools } from './review.js';
 import {
   defaultWorkerThinkingLevel,
   effectDescriptionLimit,
@@ -314,7 +314,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
       // Otherwise a new session. Never a personal or another worker's session directory.
       const sessions = join(profile.directory, 'sessions');
       const requested = role !== 'builder' ? invocation.review?.session : undefined;
-      let sessionMode: { mode: 'new' | 'continued' | 'replaced'; from: string | null; code: string | null } = requested
+      let sessionMode: SessionMode = requested
         ? { mode: requested.mode, from: requested.from, code: requested.mode === 'replaced' ? requested.code : null }
         : { mode: 'new', from: null, code: null };
       let manager: SessionManager;

@@ -11,6 +11,8 @@ import { reviewerRead } from './read.js';
 /** Host-trusted reviewer input (spec §6.4), from Control through the Host launch; never from the model. */
 /** Ticket 13: how the reviewer's session of a later round was obtained by the owner launcher (never chosen by the model). */
 export type ReviewerSession = { mode: 'continued'; from: string; file: string } | { mode: 'replaced'; from: string; code: string };
+/** How a Reviewer's session of this round was opened, as its opinion records it. */
+export type SessionMode = { mode: 'new' | 'continued' | 'replaced'; from: string | null; code: string | null };
 export type ReviewInput = {
   round: number;
   attempt: number;
@@ -205,7 +207,7 @@ export function composeOpinion(input: {
   status: 'completed' | 'interrupted';
   finalText: string | null;
   sessionFile: string | null;
-  sessionMode?: { mode: 'new' | 'continued' | 'replaced'; from: string | null; code: string | null };
+  sessionMode?: SessionMode;
   model: { providerId: string; modelId: string };
   profile: { id: string; modelBudget: string | null };
   host: ReturnType<ReturnType<typeof createReadObserver>['summary']>;
