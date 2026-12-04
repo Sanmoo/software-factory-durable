@@ -155,7 +155,7 @@ async function harness(
   return { github, calls, start, stop, work, until, cycle, accept, complete, control: () => current!.control };
 }
 
-test('the label removed during an activity cancels the Work after two reads: the activity is interrupted as by `cancel`, and nothing starts again', async t => {
+test('the label removed during an activity cancels the Work after two reads: the activity is interrupted as by `cancel`, and nothing is published or started again', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(t, remote);
   await h.start();
@@ -168,10 +168,12 @@ test('the label removed during an activity cancels the Work after two reads: the
   const work = await h.work();
   assert.deepEqual([work.result, work.execution?.end?.code, work.execution?.credentialLifecycle.reason], ['cancelled', 'WORK_CANCELLED', 'cancelled']);
   assert.ok(h.calls.indexOf('deliver-withdraw-credential') < h.calls.indexOf('activity-aborted'), h.calls.join(','));
+  // The Builder's activity ending after the cancellation publishes nothing, and the label back never revives the Work.
+  h.complete();
   remote.issues[0]!.labels = [{ id: 55, name: 'ready-for-agent' }];
   await h.cycle();
   await h.cycle();
-  assert.equal(h.calls.filter(call => call === 'activate').length, 1, 'the label back never revives a cancelled Work');
+  assert.deepEqual([h.calls.filter(call => call === 'activate').length, (await h.work()).publication?.state ?? null], [1, null]);
 });
 
 test('AC2/AC3/AC7 (flow): cancel during a command withdraws credentials first, then stops; Slot after confirmed cessation; nothing on GitHub undone; nothing revives it', async t => {
