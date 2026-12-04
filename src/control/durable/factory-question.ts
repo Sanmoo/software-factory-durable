@@ -7,7 +7,7 @@ import { budgetAnswer, budgetAnswerKeywords, budgetQuestion, continueAmount } fr
 import { occupying } from '../rules/cycles.js';
 import { impediment } from '../rules/impediment-owner.js';
 import { validateQuestionRequest } from '../rules/questions.js';
-import { continueStop, stopQuestion, stopsOf, type StopCode } from '../rules/stop-question.js';
+import { continueStop, stopQuestion, stopsOf } from '../rules/stop-question.js';
 import { ticketIndex, works, type WorkRecord } from './admission.js';
 import { applyGrant, ensureBudget } from './budget.js';
 import { cancelIn } from './cycles.js';
