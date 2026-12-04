@@ -41,9 +41,9 @@ models:
     provider: provedor-explicito
     model: modelo-builder
     credentialFile: credentials/model.json # opcional; somente referência
-  standards: {provider: provedor-explicito, model: modelo-standards, thinkingLevel: high} # opcional; ver abaixo
-  spec: {provider: provedor-explicito, model: modelo-spec}
-  triager: {provider: provedor-explicito, model: modelo-triager} # obrigatório, mesmo sem Triagem; thinkingLevel padrão max
+  standards: { provider: provedor-explicito, model: modelo-standards, thinkingLevel: high } # opcional; ver abaixo
+  spec: { provider: provedor-explicito, model: modelo-spec }
+  triager: { provider: provedor-explicito, model: modelo-triager } # obrigatório, mesmo sem Triagem; thinkingLevel padrão max
 githubApp:
   appId: 123
   privateKeyFile: credentials/github-app.pem
@@ -56,7 +56,7 @@ repositories:
     installationId: 456
     workflows: false # escolha obrigatória: true ou false, nunca presumida
 ticketSources: # sempre explícito; [] é válido e não admite Ticket nenhum
-  - {tracker: github, repository: owner/repo, discover: true}
+  - { tracker: github, repository: owner/repo, discover: true }
 ```
 
 `models.<papel>.thinkingLevel` (opcional) é o nível de raciocínio do modelo naquele papel:
@@ -66,8 +66,10 @@ cujo modelo não aceite o nível pedido é recusada com `WORKER_THINKING_LEVEL_U
 redução silenciosa.
 
 `models.<papel>.harness` (opcional) é o Harness do papel. Ausente, vale `pi`, e uma configuração
-existente continua válida sem edição. Esta release só aceita `pi`: `claude-code` é recusado na
-validação e no `doctor` com `HARNESS_NOT_SUPPORTED: models.<papel>.harness`.
+existente continua válida sem edição. `claude-code` é aceito só em `models.builder`: ver
+[Claude Code no Builder](#claude-code-no-builder). Nos demais papéis ele é recusado na validação e
+no `doctor` com `HARNESS_NOT_SUPPORTED: models.<papel>.harness`, e a mensagem aponta a issue que
+trata o papel (#278 para `standards` e `spec`, #279 para `triager`).
 
 `gondolin-qemu-alpine-dev-v1` é identidade fixa **de desenvolvimento**, sem assets
 ou release homologados. A factory pública `createSandbox({root}).validate(configuration)`
@@ -85,18 +87,18 @@ sem Docker) não inicia e mostra o impedimento `SANDBOX_CAPABILITY_MISSING`.
 
 Defaults aprovados, visíveis em `doctor --json` (`configuration.effective`):
 
-| Campo | Default |
-| --- | --- |
-| `concurrency` | 1 |
-| `pollingSeconds` | 60 |
-| `retentionDays` | 30 |
-| `repositories[].label` | `ready-for-agent` |
-| `repositories[].correctionLimit`, `recoveryLimit` | 3 / 3 (inteiros >= 0) |
-| `repositories[].timeoutSeconds` | ausente; se presente, inteiro positivo |
-| `repositories[].mcpProfiles` | `[]` (nenhum Perfil MCP ativo para o Builder) |
-| `recoveryBackoffSeconds` | saída fixa `[5,15,45]`, não override arbitrário |
-| `sandbox.memoryMiB`, `vcpus`, `diskGiB` | 2048 MiB, 2, 40 GiB |
-| `sandbox.shutdownGraceSeconds`, `minFreeSpaceGiB` | 30 s, 4 GiB |
+| Campo                                             | Default                                         |
+| ------------------------------------------------- | ----------------------------------------------- |
+| `concurrency`                                     | 1                                               |
+| `pollingSeconds`                                  | 60                                              |
+| `retentionDays`                                   | 30                                              |
+| `repositories[].label`                            | `ready-for-agent`                               |
+| `repositories[].correctionLimit`, `recoveryLimit` | 3 / 3 (inteiros >= 0)                           |
+| `repositories[].timeoutSeconds`                   | ausente; se presente, inteiro positivo          |
+| `repositories[].mcpProfiles`                      | `[]` (nenhum Perfil MCP ativo para o Builder)   |
+| `recoveryBackoffSeconds`                          | saída fixa `[5,15,45]`, não override arbitrário |
+| `sandbox.memoryMiB`, `vcpus`, `diskGiB`           | 2048 MiB, 2, 40 GiB                             |
+| `sandbox.shutdownGraceSeconds`, `minFreeSpaceGiB` | 30 s, 4 GiB                                     |
 
 Recursos/prazos da sandbox são inteiros positivos, sem coerção; MiB/GiB são
 binários. Capacidade virtual não é reserva física, vCPUs não são núcleos exclusivos,
@@ -113,6 +115,56 @@ Doctor não lê conteúdo das credenciais nem testa autenticação/provider.
 Configuração inválida não produz `effective`, aplicação parcial, escrita de estado
 ou substituição pelo perfil pessoal. Alterações operacionais futuras entram por
 reinício, não hot reload; este incremento nunca aplica configuração ao controlador.
+
+## Claude Code no Builder
+
+O Builder pode rodar no Claude Code, com um modelo da Anthropic, enquanto os Revisores e o Triager
+continuam no Pi:
+
+```yaml
+models:
+  builder:
+    provider: anthropic
+    model: claude-sonnet-5-5 # qualquer id de modelo da Anthropic
+    harness: claude-code
+    credentialFile: credentials/claude-code.json # obrigatório, e sempre este arquivo
+```
+
+- O provedor `anthropic` vai com `harness: claude-code`, e só com ele. `pi` com `anthropic`, ou
+  `claude-code` com outro provedor, são recusados com `HARNESS_PROVIDER_MISMATCH`.
+- `credentialFile` é o arquivo que `factory login --harness claude-code` grava. Outro valor, ou a
+  ausência dele, é recusado com `HARNESS_CREDENTIAL_FILE`. Assim o login nunca grava um arquivo que o
+  worker não lê.
+- O id do modelo não depende de release: um modelo novo da Anthropic se usa pelo id. Ele tem letras,
+  dígitos, `.`, `_` e `-`.
+- A versão do binário do Claude Code é a que a release traz. Nada da configuração pessoal do Claude
+  Code do operador entra na sessão.
+
+A credencial entra por `factory login --harness claude-code --root <raiz>`, num terminal:
+
+- **Assinatura** (padrão): o login roda o `claude setup-token` do binário da release no terminal do
+  operador. É o fluxo oficial da Anthropic, e o uso é o do próprio operador, pela sua assinatura. O
+  operador cola o token que o comando mostrou; o login confere o formato e grava o arquivo.
+- **API key** (`--api-key`): a alternativa que não depende das condições da assinatura. O operador
+  cola a chave, cobrada por uso na conta da API.
+
+O arquivo é `credentials/claude-code.json`, modo `0600`, com o tipo, o valor e a data em que foi
+gravado. A fábrica nunca o renova: quando ele expira ou é revogado, o operador roda o login de novo.
+
+O `doctor` confere, sem chamada de rede, que o arquivo existe, é privado e está no formato do seu
+tipo (`claude-code-credential`). O token de assinatura vale um ano: a partir de 335 dias da data
+gravada, o `doctor` avisa para renová-lo. O `doctor` também marca o perfil do Builder como
+`unverified`: **o Harness Claude Code é aceito e ainda não foi provado** por um aceite real.
+
+Uma credencial recusada pelo Harness bloqueia o Trabalho com `WORKER_CREDENTIAL_REFUSED` e indica
+`factory login --harness claude-code`. O limite de quota da assinatura faz o Trabalho esperar até o
+reinício que o Harness informou, sem gastar Recuperação, e nenhuma Execução nova começa com a mesma
+credencial enquanto isso. O `show` diz, em cada Execução da cadeia, o Harness e o `profile` com que
+ela rodou: `runtime` (a versão do binário, ou o perfil do Pi), `model` e `credential` (o tipo da
+credencial).
+
+Para trocar o Harness do Builder: parar a fábrica, editar `config.yaml` e reiniciar. A fábrica nunca
+troca de Harness, de modelo ou de credencial por conta própria.
 
 ## Fontes de Tickets
 
@@ -134,14 +186,14 @@ ticketSources:
     discover: true
     triage: {} # opt-in por fonte; nomes padrão de docs/agents/triage-labels.md
 mcpServers:
-  - {id: observabilidade, url: https://mcp.example.org/observabilidade, tokenFile: credentials/observabilidade-token}
+  - { id: observabilidade, url: https://mcp.example.org/observabilidade, tokenFile: credentials/observabilidade-token }
 mcpProfiles:
-  - {id: investigar-erros, server: observabilidade, tools: [buscar_erros, consultar_trace]} # ou tools: all
+  - { id: investigar-erros, server: observabilidade, tools: [buscar_erros, consultar_trace] } # ou tools: all
 triager:
   capacity: 1
   investigationMinutes: 15
   attempts: 2
-  environment: {memoryGiB: 2, processes: 512, commandSeconds: 120}
+  environment: { memoryGiB: 2, processes: 512, commandSeconds: 120 }
   mcpProfiles: [investigar-erros]
 ```
 
@@ -217,19 +269,20 @@ Cada check tem `id`, `status` (`ok`, `blocked`, `unverified`), motivo e `nextSte
 Diagnósticos não imprimem valores rejeitados nem mensagens cruas do parser YAML.
 Config incompleta, pré-requisito ausente e runtime não qualificado são distintos:
 
-| Resultado | Exit | Semântica |
-| --- | --- | --- |
-| `SETUP_PREPARED` | 0 | Setup criou/preservou recursos próprios; ler diagnostics, não inicia operação. |
-| `INVALID_CONFIGURATION` | 2 | Doctor encontrou YAML/campos requeridos inválidos; nenhum effective. |
-| `PREREQUISITES_MISSING` | 3 | Config válida, mas ao menos um pré-requisito está bloqueado. |
-| `RUNTIME_UNQUALIFIED` | 0 | Diagnóstico executado sem bloqueio estático; checks não comprovados permanecem `unverified`. **Não significa runtime pronto.** |
-| `INVALID_ARGUMENTS` / `LOCAL_IO_FAILED` | 2 | Uso inválido ou falha local; sem reparo automático. |
+| Resultado                               | Exit | Semântica                                                                                                                      |
+| --------------------------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `SETUP_PREPARED`                        | 0    | Setup criou/preservou recursos próprios; ler diagnostics, não inicia operação.                                                 |
+| `INVALID_CONFIGURATION`                 | 2    | Doctor encontrou YAML/campos requeridos inválidos; nenhum effective.                                                           |
+| `PREREQUISITES_MISSING`                 | 3    | Config válida, mas ao menos um pré-requisito está bloqueado.                                                                   |
+| `RUNTIME_UNQUALIFIED`                   | 0    | Diagnóstico executado sem bloqueio estático; checks não comprovados permanecem `unverified`. **Não significa runtime pronto.** |
+| `INVALID_ARGUMENTS` / `LOCAL_IO_FAILED` | 2    | Uso inválido ou falha local; sem reparo automático.                                                                            |
 
 Acesso RW a `/dev/kvm` não prova KVM funcional/nested; presença/versão de systemd não
 prova supervisão/permissões. Statfs/free-space não prova locks, fsync ou recuperação
 após perda de energia. Não se faz boot/TCG fallback, teste Docker/TLS, montagem FUSE,
 criação de units, alteração de permissões ou reparo. Esses checks permanecem
 explicitamente `unverified` e exigem integração real autorizada antes da operação.
+
 ## Release autocontida (incremento 32)
 
 A release é construída **fora** do host operador por
@@ -309,9 +362,9 @@ O bloco `dashboard` do `config.yaml` é opcional em qualquer `schemaVersion` e n
 
 ```yaml
 dashboard:
-  listen: {host: 127.0.0.1, port: 8420}   # padrão; port 0 pede uma porta livre ao sistema
-  auth:                                   # ausente = sem autenticação
-    username: operador                    # um único usuário, sem ':'
+  listen: { host: 127.0.0.1, port: 8420 } # padrão; port 0 pede uma porta livre ao sistema
+  auth: # ausente = sem autenticação
+    username: operador # um único usuário, sem ':'
     passwordFile: credentials/dashboard-password
 ```
 
@@ -331,10 +384,10 @@ dashboard:
 O `doctor` valida só o estático e nunca imprime a senha. Bloco inválido é `INVALID_CONFIGURATION` (exit 2), como qualquer
 campo. Com o bloco válido, dois checks:
 
-| Check | Bloqueado quando |
-| --- | --- |
-| `dashboard:listen` | `listen.host` fora do loopback sem `auth`. `ok` não prova que o Painel roda nem que a porta está livre. |
-| `dashboard:password-file` (só com `auth`) | O arquivo falta, não é regular, não tem modo `0600` ou tem menos de 16 caracteres. |
+| Check                                     | Bloqueado quando                                                                                        |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `dashboard:listen`                        | `listen.host` fora do loopback sem `auth`. `ok` não prova que o Painel roda nem que a porta está livre. |
+| `dashboard:password-file` (só com `auth`) | O arquivo falta, não é regular, não tem modo `0600` ou tem menos de 16 caracteres.                      |
 
 Um check bloqueado dá `PREREQUISITES_MISSING` (exit 3).
 
@@ -347,15 +400,15 @@ Um check bloqueado dá `PREREQUISITES_MISSING` (exit 3).
 Em primeiro plano, sem outra flag (`--json` é `INVALID_ARGUMENTS`). Sobe e fica de pé com ou sem controlador, em qualquer
 ordem. Só recusa iniciar por erro próprio, com exit 2 e uma linha JSON `{code, message}` em stderr:
 
-| Código | Causa |
-| --- | --- |
-| `CONFIGURATION_UNREADABLE` | `config.yaml` ausente, não regular ou YAML inválido. |
-| `CONFIGURATION_INVALID` | Bloco `dashboard` inválido; a mensagem nomeia os campos, nunca os valores. |
-| `DASHBOARD_EXPOSED_WITHOUT_AUTH` | Escuta fora do loopback sem `auth`. |
-| `DASHBOARD_PASSWORD_INVALID` | Arquivo de senha ausente, sem modo `0600` ou curto; rodar `doctor`. |
-| `DASHBOARD_PORT_IN_USE` | Porta ocupada. Não há lock: é isso que impede uma segunda instância. |
-| `DASHBOARD_LISTEN_FAILED` | Outra falha ao escutar no endereço. |
-| `DASHBOARD_START_FAILED` | A raiz da instalação não pode ser lida. |
+| Código                           | Causa                                                                      |
+| -------------------------------- | -------------------------------------------------------------------------- |
+| `CONFIGURATION_UNREADABLE`       | `config.yaml` ausente, não regular ou YAML inválido.                       |
+| `CONFIGURATION_INVALID`          | Bloco `dashboard` inválido; a mensagem nomeia os campos, nunca os valores. |
+| `DASHBOARD_EXPOSED_WITHOUT_AUTH` | Escuta fora do loopback sem `auth`.                                        |
+| `DASHBOARD_PASSWORD_INVALID`     | Arquivo de senha ausente, sem modo `0600` ou curto; rodar `doctor`.        |
+| `DASHBOARD_PORT_IN_USE`          | Porta ocupada. Não há lock: é isso que impede uma segunda instância.       |
+| `DASHBOARD_LISTEN_FAILED`        | Outra falha ao escutar no endereço.                                        |
+| `DASHBOARD_START_FAILED`         | A raiz da instalação não pode ser lida.                                    |
 
 SIGTERM ou Ctrl+C param de aceitar conexões, esperam as respostas em curso por até 5 s e saem com 0.
 
@@ -378,13 +431,13 @@ logout: para sair, feche o navegador. Não há endpoint de saúde; um proxy que 
 
 Cada carga de página consulta o controlador na hora, sem cache, com prazo de 5 s por consulta. A faixa do topo distingue:
 
-| Estado | Quando | O que a tela mostra |
-| --- | --- | --- |
-| Disponível | O controlador respondeu. | O conteúdo, com o instante da observação. |
-| Indisponível | Socket ausente, conexão recusada ou prazo estourado. | "Controlador indisponível desde <instante>". A tela principal mostra a última observação boa, esmaecida e datada; as outras, só a faixa. |
-| Reiniciado | O controlador mudou de execução no meio do ciclo, ou responde com um run id diferente do da última observação. | No meio do ciclo, refaz o ciclo uma vez. Avisa "controlador reiniciado às <instante>" só na carga que detectou o reinício. |
-| Incompatível | O canal fechou sem resposta. | Pede para reiniciar o `factory web` da release atual. |
-| Sem observação | Nenhuma resposta boa desde que o Painel subiu. | Aviso próprio, sem conteúdo. |
+| Estado         | Quando                                                                                                         | O que a tela mostra                                                                                                                      |
+| -------------- | -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Disponível     | O controlador respondeu.                                                                                       | O conteúdo, com o instante da observação.                                                                                                |
+| Indisponível   | Socket ausente, conexão recusada ou prazo estourado.                                                           | "Controlador indisponível desde <instante>". A tela principal mostra a última observação boa, esmaecida e datada; as outras, só a faixa. |
+| Reiniciado     | O controlador mudou de execução no meio do ciclo, ou responde com um run id diferente do da última observação. | No meio do ciclo, refaz o ciclo uma vez. Avisa "controlador reiniciado às <instante>" só na carga que detectou o reinício.               |
+| Incompatível   | O canal fechou sem resposta.                                                                                   | Pede para reiniciar o `factory web` da release atual.                                                                                    |
+| Sem observação | Nenhuma resposta boa desde que o Painel subiu.                                                                 | Aviso próprio, sem conteúdo.                                                                                                             |
 
 Uma linha de log no stderr por transição, nunca uma por ciclo: `{"event":"controller","state":"<estado>","at":"<instante ISO>"}`,
 com `state` `available`, `unavailable`, `incompatible` ou `restarted`. Indisponível nunca é lista vazia.

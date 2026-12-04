@@ -280,6 +280,12 @@ export function narratedAgents(input: {
       });
     },
 
+    /** The Builder's call ends with a failure its Harness reported: the code the worker gives it, and the quota's reset when there is one. */
+    async builderFails(until: Until, code: string, quotaResetsAt?: string, workId?: string) {
+      const call = await take(until, 'o Builder', workId);
+      await call.act(async () => ({ status: 'failure', code, ...(quotaResetsAt ? { quotaResetsAt } : {}) }));
+    },
+
     /** The Builder asks `question` through the relay and ends its activation with the Question. */
     async builderAsks(until: Until, question: string) {
       const call = await take(until, 'o Builder');

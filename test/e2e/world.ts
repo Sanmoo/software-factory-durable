@@ -49,6 +49,13 @@ const jiraSource = {
   linkTypes: [],
   triage: triageLabels,
 };
+/** The `models.builder` entry of an installation with the Builder on the Claude Code Harness. */
+const claudeCodeBuilder = {
+  provider: 'anthropic',
+  model: 'claude-sonnet-5-5',
+  harness: 'claude-code' as const,
+  credentialFile: 'credentials/claude-code.json',
+};
 /** The number of the scenario's first Ticket, the one a scenario with a single Ticket calls "o Ticket". */
 const firstTicket = 3;
 const readyForAgent = { id: 55, name: 'ready-for-agent' };
@@ -89,6 +96,8 @@ export class FactoryWorld {
   private slots = 2;
   /** The scenario's Card has no component: no route to the repository until one is put on it. */
   private cardWithoutComponent = false;
+  /** The installation's Builder runs on the Claude Code Harness instead of the Pi. */
+  private claudeCodeBuilder = false;
   /** The scenario's Tickets named by a letter, with their numbers on GitHub. */
   private readonly tickets = new Map<string, number>();
   private started: Awaited<ReturnType<FactoryWorld['start']>> | undefined;
@@ -125,6 +134,12 @@ export class FactoryWorld {
   cardHasNoComponent() {
     if (this.started) throw new Error('o card muda antes de a fábrica começar');
     this.cardWithoutComponent = true;
+  }
+
+  /** The installation's Builder runs on the Claude Code Harness, with the credential file `factory login` writes, before the factory starts. */
+  builderOnClaudeCode() {
+    if (this.started) throw new Error('a instalação muda antes de a fábrica começar');
+    this.claudeCodeBuilder = true;
   }
 
   /** The installation's capacity, before the factory starts. */
@@ -210,6 +225,7 @@ export class FactoryWorld {
         ...(storage ? { storage } : {}),
         concurrency: this.slots,
         triage,
+        ...(this.claudeCodeBuilder ? { builder: claudeCodeBuilder } : {}),
       });
     const run = await compose();
     this.after(() => {
@@ -308,6 +324,21 @@ export class FactoryWorld {
         return true;
       },
     );
+  }
+
+  /** The next `hour`:00 UTC on the factory's calendar, as an instant. */
+  async nextHour(hour: number): Promise<string> {
+    const { session } = await this.factory();
+    const now = new Date(Date.now() + session.calendar);
+    const at = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), hour));
+    if (at <= now) at.setUTCDate(at.getUTCDate() + 1);
+    return at.toISOString();
+  }
+
+  /** The factory's calendar reaches `instant`: it jumps once, while the factory waits, never with each polling cycle. */
+  async calendarReaches(instant: string) {
+    const { session } = await this.factory();
+    session.calendar += Math.max(0, Date.parse(instant) - (Date.now() + session.calendar)) + 1000;
   }
 
   /**

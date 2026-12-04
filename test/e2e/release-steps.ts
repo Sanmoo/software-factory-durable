@@ -58,24 +58,41 @@ Given('uma release da Factory sem assets de guest, extraída numa raiz de instal
   for (const directory of [this.env.HOME!, this.env.XDG_CONFIG_HOME!]) await mkdir(directory);
 });
 
-Given(/^uma instalação configurada com o adapter de Sandbox `(gondolin|lambda)`$/, async function (this: ReleaseWorld, adapter: string) {
-  const setup = this.factory(['setup']);
+/** The `models` entry of a role on the Claude Code Harness, with the credential file `factory login --harness claude-code` writes. */
+const claudeCode = '{ provider: anthropic, model: claude-sonnet-5-5, harness: claude-code, credentialFile: credentials/claude-code.json }';
+
+Given(/^uma instalação configurada com o adapter de Sandbox `(gondolin|lambda)`$/, function (this: ReleaseWorld, adapter: string) {
+  return configured(this, adapter);
+});
+
+Given(/^uma instalação configurada com (o Builder|os Revisores) no Harness Claude Code$/, async function (this: ReleaseWorld, roles: string) {
+  await configured(this, 'lambda', roles === 'o Builder' ? ['builder'] : ['standards', 'spec']);
+  // What `factory login --harness claude-code` writes: a subscription token of today, synthetic.
+  const token = ['sk', 'ant', 'oat01', 'x'.repeat(40)].join('-');
+  const credential = { type: 'subscription-token', value: token, createdAt: new Date().toISOString() };
+  await writeFile(join(this.root, 'credentials', 'claude-code.json'), JSON.stringify(credential), { mode: 0o600 });
+});
+
+/** `factory setup`, then a config.yaml with the operator, the release's model in each role (or Claude Code in `claudeCodeRoles`), and the adapter. */
+async function configured(world: ReleaseWorld, adapter: string, claudeCodeRoles: string[] = []) {
+  const setup = world.factory(['setup']);
   assert.equal(setup.status, 0, setup.output);
-  const path = join(this.root, 'config.yaml');
+  const path = join(world.root, 'config.yaml');
   const sandbox =
     adapter === 'lambda'
       ? 'sandbox:\n  schemaVersion: 1\n  adapter: lambda\n  awsProfile: factory\n  installation: acme\n'
       : 'sandbox:\n  schemaVersion: 1\n  adapter: gondolin\n  profile: gondolin-qemu-alpine-dev-v1\n';
-  const configuration = (await readFile(path, 'utf8'))
-    .replace('operators: []', 'operators: [operador]')
+  let configuration = (await readFile(path, 'utf8')).replace('operators: []', 'operators: [operador]');
+  for (const role of claudeCodeRoles) configuration = configuration.replace(`${role}: { provider: null, model: null }`, `${role}: ${claudeCode}`);
+  configuration = configuration
     .replaceAll('{ provider: null, model: null }', '{ provider: openai, model: gpt-6-luna }')
     .replace('appId: null', 'appId: 123')
     .replace(/^sandbox:\n(?: {2}.*\n)+/m, sandbox);
   assert.ok(configuration.includes(sandbox), 'the sandbox section of config.yaml');
   await writeFile(path, configuration);
   // Synthetic: the doctor never reads the key.
-  await writeFile(join(this.root, 'credentials', 'github-app.pem'), 'synthetic-never-read', { mode: 0o600 });
-});
+  await writeFile(join(world.root, 'credentials', 'github-app.pem'), 'synthetic-never-read', { mode: 0o600 });
+}
 
 When(/^o operador roda `factory (setup|doctor)`$/, function (this: ReleaseWorld, command: string) {
   this.last = this.factory([command]);
@@ -114,4 +131,18 @@ Then('o doctor não exige assets de guest', function (this: ReleaseWorld) {
 Then('o doctor reprova a instalação por falta dos assets de guest', function (this: ReleaseWorld) {
   assert.notEqual(this.last!.status, 0, this.last!.output);
   assert.match(this.last!.output, /^release:assets-required: blocked — RELEASE_GUEST_ASSETS_ABSENT/m);
+});
+
+Then('o doctor avisa que o Harness Claude Code é aceito e ainda não foi provado', function (this: ReleaseWorld) {
+  assert.match(this.last!.output, /^worker-profile:builder: unverified — The Claude Code Harness .* accepted and not yet proven/m, this.last!.output);
+});
+
+Then('o doctor reprova a instalação porque o Claude Code só é aceito no Builder', function (this: ReleaseWorld) {
+  assert.notEqual(this.last!.status, 0, this.last!.output);
+  for (const role of ['standards', 'spec'])
+    assert.match(
+      this.last!.output,
+      new RegExp(`^HARNESS_NOT_SUPPORTED: models\\.${role}\\.harness — The Claude Code Harness runs only the Builder`, 'm'),
+      this.last!.output,
+    );
 });
