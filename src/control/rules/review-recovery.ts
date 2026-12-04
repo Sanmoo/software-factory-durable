@@ -170,13 +170,13 @@ export function packIdentity(pack: PackRef): { name: string; manifestSha256: str
   const name = (typeof pack === 'string' ? pack : pack.name).replace(/^factory\/skill-pack\//, '');
   return { name, manifestSha256: typeof pack === 'string' ? null : pack.manifestSha256 };
 }
+type ReviewerPolicy = { modelBudget?: string | undefined; imageSourceMaxBytes?: number | undefined; reviewerBash?: boolean | undefined };
+const policyKey = (reviewer: ReviewerPolicy) =>
+  JSON.stringify([reviewer.modelBudget ?? null, reviewer.imageSourceMaxBytes ?? null, reviewer.reviewerBash ?? false]);
 /**
  * The reviewer profile of the interrupted round and of this capture are the same: same pack (name AND manifest — a side without a manifest
  * never matches, it cannot be demonstrated) and the same reviewer policy fields. Never a serialized-object comparison.
  */
-type ReviewerPolicy = { modelBudget?: string | undefined; imageSourceMaxBytes?: number | undefined; reviewerBash?: boolean | undefined };
-const policyKey = (reviewer: ReviewerPolicy) =>
-  JSON.stringify([reviewer.modelBudget ?? null, reviewer.imageSourceMaxBytes ?? null, reviewer.reviewerBash ?? false]);
 export function sameReviewProfile(a: { skillPack: PackRef; reviewer: ReviewerPolicy }, b: { skillPack: PackRef; reviewer: ReviewerPolicy }): boolean {
   const left = packIdentity(a.skillPack),
     right = packIdentity(b.skillPack);

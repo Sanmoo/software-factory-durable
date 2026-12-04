@@ -124,9 +124,10 @@ export interface CodeRepository {
   /** Q4B `setDraft(pr, draft, effect)` (ticket 16): one draft/ready conversion of a known own PR, correlated by the effect identity. The
    * decision and its evidence belong to Control; a remote flag never stands in for internal readiness. Never review, approval or merge. */
   setDraft(pr: { repo: GitHubScope; number: number; nodeId: string }, draft: boolean, effect: { effectId: string }): Promise<DraftConversion>;
-  /** Ticket 17: narrow delivery read (one GET under `delivery-read`) of a KNOWN own pull request: merged_at/merge/closure/head/base facts.
-   * Distinct from the Q4B `readPullRequest` of ticket 15 (checks/readiness facts, no merged_at); not a delivery decision. */
+  /** The description of a KNOWN pull request as written at the origin: one GET under `delivery-read`; untrusted text, never a decision. */
   readPullRequestBody?(query: { repo: GitHubScope; number: number }): Promise<PullRequestBodyObservation>;
+  /** Narrow delivery read (one GET under `delivery-read`) of a KNOWN own pull request: merged_at/merge/closure/head/base facts.
+   * Distinct from the Q4B `readPullRequest` (checks/readiness facts, no merged_at); not a delivery decision. */
   readOwnMerge?(pr: PullRequestRef): Promise<OwnPullRequestObservation>;
   /** Ticket 17 (Q4B): delete ONE selected own branch under its own cleanup grant, revalidating ownership/concurrency first. */
   cleanupBranch?(selection: BranchCleanupSelection, effect: CleanupEffect): Promise<BranchCleanupResult>;
