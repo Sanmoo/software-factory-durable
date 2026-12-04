@@ -79,8 +79,8 @@ export type Remote = {
   /** readDependencyGraph throws (unexpected adapter failure). */
   graphThrows?: boolean;
   /** Issue comments by issue number (ascending ids). postComment appends App-bot comments here. */
-  comments?: Record<number, TrackerComment[]>;
-  /** GitHub's `author_association` by author login (absent = NONE), as readTicketComments reports it. */
+  comments?: Record<number, (TrackerComment & { authorAssociation?: string })[]>;
+  /** GitHub's `author_association` by author login (absent = NONE), as the comment and feedback reads report it unless the fact says its own. */
   associations?: Record<string, string>;
   /** Number of next readTicketComments calls that are incomplete (unavailable). */
   incompleteTicketComments?: number;
@@ -113,14 +113,24 @@ export type Remote = {
   changes?: Record<string, string[]>;
   /** The description of a pull request as `readPullRequestBody` reports it (absent: an empty one; `unavailable`: the read fails; `throws`: it throws). */
   pullBodies?: Record<number, string | null | 'unavailable' | 'throws'>;
-  /** Ticket 23: human feedback of own PRs by number (absent = empty complete listings); `unavailable` = the read fails. */
-  feedback?: Record<number, { reviews?: ReviewFact[]; reviewComments?: ReviewCommentFact[]; comments?: ConversationCommentFact[] } | 'unavailable'>;
+  /** Human feedback of own PRs by number (absent = empty complete listings); `unavailable` = the read fails. */
+  feedback?: Record<
+    number,
+    | {
+        reviews?: AssociationOptional<ReviewFact>[];
+        reviewComments?: AssociationOptional<ReviewCommentFact>[];
+        comments?: AssociationOptional<ConversationCommentFact>[];
+      }
+    | 'unavailable'
+  >;
   /** Ticket 21: tip of the base `main` in the refs listing (default 'b'*40); changing it models the base merely advancing. */
   main?: string;
   /** Ticket 44: what readEnvironmentDeclaration observes (default: `declaredEnvironment` at the base tip); not tracked in `calls`. */
   environment?: EnvironmentDeclarationObservation extends infer O ? (O extends unknown ? Omit<O, 'observedAt'> : never) : never;
   environmentReads?: number;
 };
+/** A fact as a test stores it: without `authorAssociation`, the double reports the one of `associations`. */
+export type AssociationOptional<T extends { authorAssociation: string }> = Omit<T, 'authorAssociation'> & { authorAssociation?: string };
 let commentSequence = 80000;
 /** A comment as the tracker adapter reports it. */
 export function comment(
@@ -224,6 +234,15 @@ export function githubDoubles(remote: Remote) {
   let active = 0;
   let maxActive = 0;
   const observedAt = () => new Date().toISOString();
+  const associationOf = (author: { login: string } | null) => (author && remote.associations?.[author.login]) || 'NONE';
+  const associated = <T extends { author: { login: string } | null; authorAssociation?: string }>(item: T) => ({
+    ...item,
+    authorAssociation: item.authorAssociation ?? associationOf(item.author),
+  });
+  const asFact = (item: TrackerComment & { authorAssociation?: string }) => ({
+    ...associated(item),
+    ownApp: item.viaApp === factoryAppId && item.author.type === 'Bot',
+  });
   const track = async <T>(method: string, body: () => T | Promise<T>, args?: unknown): Promise<T> => {
     calls.push({ method, at: calls.length, args });
     active++;
@@ -411,11 +430,7 @@ export function githubDoubles(remote: Remote) {
             observedAt: observedAt(),
             ticket: ref,
             completeness: 'complete' as const,
-            comments: structuredClone(remote.comments?.[ref.number] ?? []).map(item => ({
-              ...item,
-              authorAssociation: remote.associations?.[item.author.login] ?? 'NONE',
-              ownApp: item.viaApp === factoryAppId && item.author.type === 'Bot',
-            })),
+            comments: structuredClone(remote.comments?.[ref.number] ?? []).map(asFact),
             limitations: ['synthetic'],
           };
         },
@@ -437,7 +452,7 @@ export function githubDoubles(remote: Remote) {
             observedAt: observedAt(),
             ticket: ref,
             completeness: 'complete' as const,
-            comments: structuredClone(after),
+            comments: structuredClone(after).map(asFact),
             cursor: all.length ? Math.max(cursor ?? 0, all.at(-1)!.commentId) : cursor,
             limitations: ['synthetic'],
           };
@@ -665,9 +680,9 @@ export function githubDoubles(remote: Remote) {
             observedAt: observedAt(),
             repository: query.repo.repository,
             number: query.number,
-            reviews: structuredClone(found?.reviews ?? []),
-            reviewComments: structuredClone(found?.reviewComments ?? []),
-            comments: structuredClone(found?.comments ?? []),
+            reviews: structuredClone(found?.reviews ?? []).map(associated),
+            reviewComments: structuredClone(found?.reviewComments ?? []).map(associated),
+            comments: structuredClone(found?.comments ?? []).map(associated),
             limitations: ['synthetic'],
           };
         },

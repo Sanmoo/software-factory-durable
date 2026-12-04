@@ -131,13 +131,13 @@ export type InputsObservation =
       observedAt: string;
       ticket: GitHubTicketRef;
       completeness: 'complete';
-      comments: TrackerComment[];
+      comments: TicketCommentFact[];
       cursor: number | null;
       limitations: string[];
     }
   | TrackerUnavailable;
 /**
- * One comment of the Ticket issue as a fact for whoever composes the Ticket text. `authorAssociation`: GitHub's
+ * One comment of the Ticket issue as a fact, for the Ticket text and for the commands read from it. `authorAssociation`: GitHub's
  * `author_association` as sent (`NONE` when absent); `ownApp`: performed by THIS installation's App as its bot. Never filtered here.
  */
 export type TicketCommentFact = TrackerComment & { authorAssociation: string; ownApp: boolean };

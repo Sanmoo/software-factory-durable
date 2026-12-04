@@ -33,6 +33,7 @@ const review = (
 ): ReviewFact => ({
   reviewId: ++sequence,
   author,
+  authorAssociation: 'OWNER',
   state,
   commitId,
   submittedAt: at,
@@ -59,6 +60,7 @@ test("AC1: only a configured human operator's CHANGES_REQUESTED is a trigger; bo
         commentId: 1,
         reviewId: reviews[0]!.reviewId,
         author: operator,
+        authorAssociation: 'OWNER',
         body: 'here',
         path: 'src/a.ts',
         line: 3,
@@ -340,6 +342,7 @@ test('a review request keeps its own first inline comments in id order, bounds e
     commentId,
     reviewId,
     author: operator,
+    authorAssociation: 'OWNER',
     body,
     path,
     line: commentId,

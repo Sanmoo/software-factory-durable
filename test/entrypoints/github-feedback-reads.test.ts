@@ -79,6 +79,7 @@ const pages = () => ({
       created_at: '2026-11-15T10:00:00Z',
       updated_at: '2026-11-15T10:00:00Z',
       diff_hunk: '@@',
+      author_association: 'MEMBER',
     },
   ],
   '/issues/4/comments': [
@@ -101,11 +102,12 @@ const pages = () => ({
       created_at: '2026-11-15T10:01:00Z',
       updated_at: '2026-11-15T10:01:00Z',
       performed_via_github_app: null,
+      author_association: 'COLLABORATOR',
     },
   ],
 });
 
-test('AC1/AC2: readFeedback reads the three complete listings under feedback-read (GET only) and keeps identity/author/commit/content as facts', async () => {
+test('readFeedback reads the three complete listings under feedback-read (GET only) and keeps identity/author/commit/content as facts', async () => {
   const seen = { paths: [] as string[] } as { purpose?: string; paths: string[] };
   const observed = await createCodeRepository({ github: stub(pages(), seen) }).readFeedback!({ repo, number: 4 });
   assert.equal(seen.purpose, 'feedback-read');
@@ -114,21 +116,22 @@ test('AC1/AC2: readFeedback reads the three complete listings under feedback-rea
   assert.equal(observed.kind, 'observed');
   if (observed.kind !== 'observed') return;
   assert.deepEqual(
-    observed.reviews.map(item => [item.reviewId, item.state, item.author?.login ?? null, item.commitId, item.body]),
+    observed.reviews.map(item => [item.reviewId, item.state, item.author?.login ?? null, item.commitId, item.body, item.authorAssociation]),
     [
-      [80, 'CHANGES_REQUESTED', 'operator-one', sha, 'Rename the flag.'],
-      [81, 'DISMISSED', null, sha, ''],
+      [80, 'CHANGES_REQUESTED', 'operator-one', sha, 'Rename the flag.', 'OWNER'],
+      [81, 'DISMISSED', null, sha, '', 'NONE'],
     ],
+    'the author association as GitHub sends it; absent, NONE',
   );
   assert.deepEqual(
-    observed.reviewComments.map(item => [item.commentId, item.reviewId, item.path, item.line]),
-    [[90, 80, 'docs/a.md', 3]],
+    observed.reviewComments.map(item => [item.commentId, item.reviewId, item.path, item.line, item.authorAssociation]),
+    [[90, 80, 'docs/a.md', 3, 'MEMBER']],
   );
   assert.deepEqual(
-    observed.comments.map(item => [item.commentId, item.viaApp, item.author.type]),
+    observed.comments.map(item => [item.commentId, item.viaApp, item.author.type, item.authorAssociation]),
     [
-      [100, null, 'User'],
-      [101, 1, 'Bot'],
+      [100, null, 'User', 'COLLABORATOR'],
+      [101, 1, 'Bot', 'NONE'],
     ],
     'ascending ids, App-performed marked',
   );
