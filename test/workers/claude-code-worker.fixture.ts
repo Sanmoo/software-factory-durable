@@ -96,7 +96,7 @@ export const summaryOf = (round: number) => ({
 });
 
 /** A guest disk for the fixed programs of write, edit, the pack read, Bash and the Host's capture of the proposal. */
-function guestDisk(onBash: () => Promise<void>, onRead: () => Promise<void>) {
+function guestDisk(onBash: () => Promise<void>, onRead: () => Promise<void>, lost: readonly string[]) {
   const files = new Map<string, Buffer>();
   const calls: string[] = [];
   const vm: Parameters<typeof nativeOwner>[1] = {
@@ -107,7 +107,7 @@ function guestDisk(onBash: () => Promise<void>, onRead: () => Promise<void>) {
           if (read) await onRead();
           if (data) yield { stream: 'stdout' as const, data };
         },
-        result: Promise.resolve({ exitCode }),
+        result: argv[0] === '/usr/bin/env' && lost.includes(String(argv.at(-1))) ? Promise.reject(new Error('channel lost')) : Promise.resolve({ exitCode }),
       });
       const capture = /^exec \/usr\/bin\/python3 -I -S - \/workspace\/checkout \/artifacts ([0-9]+) /.exec(String(argv.at(-1)));
       if (argv[0] === '/usr/bin/env' && capture)
@@ -142,6 +142,8 @@ export type Owner = {
   directory?: string;
   /** Runs while each Bash call runs in the guest, with the worker's profile directory. */
   onBash?: (child: Child, directory: string) => Promise<void>;
+  /** Bash commands whose channel to the guest is lost while they run. */
+  lostBash?: string[];
   /** Runs while each read runs in the guest. */
   onRead?: (child: Child) => Promise<void>;
   answer?: (message: Record<string, unknown>, child: Child, live: { api: AnthropicApi; calls: string[] }) => void;
@@ -169,11 +171,16 @@ export async function launch(t: TestContext, turns: ScriptedTurn[], owner: Owner
       await owner.onBash?.(child, directory);
     },
     async () => owner.onRead?.(child),
+    owner.lostBash ?? [],
   );
   for (const [path, content] of Object.entries(owner.files ?? {})) disk.files.set(path, Buffer.from(content));
   const bound: ToolContext = { ...context, role: owner.role ?? 'builder' };
   const builder = owner.role === undefined;
-  const f = await nativeOwner(bound, disk.vm, builder ? { skillPackFiles: await skillPackGuestFiles(pack), editSourceMaxBytes: 8192 } : {});
+  const f = await nativeOwner(
+    bound,
+    disk.vm,
+    builder ? { skillPackFiles: await skillPackGuestFiles(pack), editSourceMaxBytes: 8192 } : { reviewerBash: owner.bootstrap?.reviewerBash === true },
+  );
   t.after(() => f.close());
   const decoy = await decoyConfiguration(f.root);
   const directory = owner.directory ?? join(f.root, 'profile');
