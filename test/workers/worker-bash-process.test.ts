@@ -42,7 +42,7 @@ for (const mode of ['complete', 'session-failure'] as const) {
           'HOME=/workspace/home',
           '/bin/bash',
           '-c',
-          'mkdir -p "$HOME"; exec /bin/bash -c "$1"',
+          'umask 022; mkdir -p -m 700 "$HOME"; exec /bin/bash -c "$1"',
           'factory-builder',
           "printf 'syn''thetic-se''cret'; printf 'tail π' >&2",
         ]);

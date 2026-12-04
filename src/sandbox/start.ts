@@ -14,6 +14,7 @@ import type { EnvironmentRef } from './prepare.js';
 import { checkDiskFilesystem, repairPreservedDisk, replacePreservedDisk } from './filesystem.js';
 import { readGuestStop, type GuestStop } from './guest-shutdown.js';
 import { cleanupRequested } from './cleanup-records.js';
+import { readableDirectory } from './work-areas.js';
 import {
   currentSchema,
   identitySchema,
@@ -54,7 +55,7 @@ export type StartRemedyOutcome = { remedy: DiskRemedy; outcome: 'applied' | 'not
 
 async function workAreasUnsafe(directory: string) {
   try {
-    for (const name of ['workspace', 'artifacts']) await privateDirectory(join(directory, name));
+    for (const name of ['workspace', 'artifacts']) await readableDirectory(join(directory, name));
     return false;
   } catch {
     return true;
@@ -165,7 +166,7 @@ export async function startEnvironment(
       const disk = join(directory, 'root.qcow2');
       let diskSafe = true;
       try {
-        for (const name of ['workspace', 'artifacts']) await privateDirectory(join(directory, name));
+        for (const name of ['workspace', 'artifacts']) await readableDirectory(join(directory, name));
         const diskInfo = await lstat(disk);
         if (!diskInfo.isFile() || diskInfo.isSymbolicLink() || diskInfo.nlink !== 1 || diskInfo.uid !== process.getuid?.() || diskInfo.mode & 0o077)
           throw new Error('UNSAFE_ROOT_DISK');

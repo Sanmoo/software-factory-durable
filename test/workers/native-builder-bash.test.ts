@@ -35,7 +35,7 @@ test('native Bash custom exec streams ordered protected UTF-8 fragments includin
           'HOME=/workspace/home',
           '/bin/bash',
           '-c',
-          'mkdir -p "$HOME"; exec /bin/bash -c "$1"',
+          'umask 022; mkdir -p -m 700 "$HOME"; exec /bin/bash -c "$1"',
           'factory-builder',
           'model command is data',
         ],

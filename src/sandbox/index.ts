@@ -342,7 +342,7 @@ export function createSandbox({
     /**
      * v2 ticket 05 (V2-02 Executar ferramenta): the tool owner of an active Lambda boot, for the trusted host process that launches its
      * workers. `tools.bind` binds one invocation to its role on the boot and serves the unchanged worker tool endpoint; reviewers get
-     * `read` only and run in the guest as the read-only `reviewer` user.
+     * `read` and `bash` and run in the guest as the read-only `reviewer` user.
      */
     async serveTools({
       environment,

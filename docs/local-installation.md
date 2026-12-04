@@ -87,8 +87,20 @@ repositório ou por Trabalho, seleção automática nem fallback. Cada adapter d
 capacidades (Docker, disco que sobrevive ao boot, duração máxima do boot, saída de rede); um
 repositório cuja declaração de ambiente exige capacidade não declarada (por exemplo `images`
 sem Docker) não inicia e mostra o impedimento `SANDBOX_CAPABILITY_MISSING`. Os Revisores
-têm `read` e `bash` com o adapter `lambda`, que declara que oferece o `bash` do Revisor; com o `gondolin`,
-que ainda não declara, têm só o `read`.
+têm `read` e `bash` nos dois adapters, que declaram que oferecem o `bash` do Revisor. O `bash` do Revisor
+roda como um usuário do guest que só lê, com um ambiente fixo, sem token do GitHub nem identidade de
+commit, e serve para busca, listagem e git. No `lambda` é o usuário `reviewer` do guest (ver
+[instalação Lambda](lambda-installation.md)). No `gondolin`, onde todos os programas rodam como o usuário
+do Builder, um prelúdio fixo do Host troca para o usuário `nobody` do guest antes do comando: sem grupos,
+fora do grupo do Docker, com HOME próprio em `/tmp/factory-reviewer-home`; o modelo não escolhe o
+usuário. Para o `nobody` ler, o checkout, `/workspace`, `/artifacts` e o que o Builder cria neles são
+legíveis por outros usuários e graváveis só pelo dono, sem setuid; o HOME do Builder (`/workspace/home`)
+e a configuração do `gh` continuam só dele. No host, o diretório do ambiente continua privado. Um ambiente preparado antes desta versão tem
+os diretórios `workspace` e `artifacts` ajustados no próximo preparo, mas os arquivos que já existiam
+mantêm o modo só do dono, e o `bash` do Revisor não os lê. Risco residual no `gondolin`: o Revisor
+alcança as portas locais do guest, a rede mediada do Sandbox e qualquer arquivo legível por outros
+usuários, as cópias de saída do Builder e o que os comandos dele deixam em `/tmp` inclusive. Só o
+`read` conta como leitura de uma entrada obrigatória.
 
 Defaults aprovados, visíveis em `doctor --json` (`configuration.effective`):
 

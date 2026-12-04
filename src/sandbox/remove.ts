@@ -38,7 +38,8 @@ async function safeTree(path: string, device: number): Promise<void> {
   }
 }
 
-async function deleteResource(path: string, directory: boolean): Promise<ResourceRemoval['status']> {
+/** `unsafeBits`: mode bits that refuse the removal. The Gondolin `workspace`/`artifacts` are readable by others by design, never writable. */
+async function deleteResource(path: string, directory: boolean, unsafeBits: number): Promise<ResourceRemoval['status']> {
   try {
     let info;
     try {
@@ -48,7 +49,12 @@ async function deleteResource(path: string, directory: boolean): Promise<Resourc
       await syncDirectory(dirname(path));
       return 'absent';
     }
-    if (info.isSymbolicLink() || info.uid !== process.getuid?.() || info.mode & 0o077 || (directory ? !info.isDirectory() : !info.isFile() || info.nlink !== 1))
+    if (
+      info.isSymbolicLink() ||
+      info.uid !== process.getuid?.() ||
+      info.mode & unsafeBits ||
+      (directory ? !info.isDirectory() : !info.isFile() || info.nlink !== 1)
+    )
       throw new UnsafeResource();
     // Reject mount aliases, including same-device bind mounts, before recursive rm.
     const mounts = await readFile('/proc/self/mountinfo', 'utf8');
@@ -141,13 +147,13 @@ export async function removeEnvironment(root: string, environment: EnvironmentRe
       const requestPath = join(directory, 'cleanup-request.json');
       await publishCleanupRecord(requestPath, request, cleanupRequestSchema);
       const targets = [
-        ['disk', 'root.qcow2', false],
-        ['workspace', 'workspace', true],
-        ['artifacts', 'artifacts', true],
+        ['disk', 'root.qcow2', false, 0o077],
+        ['workspace', 'workspace', true, 0o022],
+        ['artifacts', 'artifacts', true, 0o022],
       ] as const;
-      for (const [resource, name, tree] of targets) {
+      for (const [resource, name, tree, unsafeBits] of targets) {
         await assertStopped();
-        resources.push({ resource, status: await deleteResource(join(directory, name), tree) });
+        resources.push({ resource, status: await deleteResource(join(directory, name), tree, unsafeBits) });
       }
       const canonical = await realpath(root);
       let runtimeStatus: ResourceRemoval['status'] = 'absent';
@@ -164,7 +170,7 @@ export async function removeEnvironment(root: string, environment: EnvironmentRe
         try {
           await privateDirectory(join(canonical, 'r'));
           await retainRuntimeOwner(directory, runtime, environment, boot);
-          const status = await deleteResource(runtime, true);
+          const status = await deleteResource(runtime, true, 0o077);
           if (status === 'failed' || status === 'refused') runtimeStatus = status;
           else if (runtimeStatus === 'absent') runtimeStatus = status;
         } catch (e) {

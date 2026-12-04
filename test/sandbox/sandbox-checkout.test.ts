@@ -242,6 +242,11 @@ test('a failed preparation leaves an explicit tombstone: never retried or adopte
 test('AC3/AC4: Sandbox.prepare composes the own checkout and seeds versioned Factory material once into /artifacts, never overwriting a version', async t => {
   const { createSandbox } = await import('../../src/sandbox/index.js');
   const { createHash } = await import('node:crypto');
+  // The controller's umask, under which every mode the Host creates with is masked to owner-only.
+  const umask = process.umask(0o077);
+  t.after(async () => {
+    process.umask(umask);
+  });
   const w = await world(t);
   const project = await upstream(w.dir, 'project');
   const sha = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
@@ -296,6 +301,19 @@ test('AC3/AC4: Sandbox.prepare composes the own checkout and seeds versioned Fac
   assert.equal(first.checkout.baseCommit, project.head);
   assert.deepEqual(first.seeds, [{ name: 'factory/skill-pack/pack-v1', manifestSha256: sha(packManifest), reused: false }]);
   assert.equal(await readFile(join(directory, 'artifacts', 'factory', 'skill-pack', 'pack-v1', 'skills', 'implement', 'SKILL.md'), 'utf8'), 'implement v1');
+  // The guest's reviewer user reads the work areas (an environment prepared before with 0o700 is brought in), the checkout and the
+  // seeds; nothing there is writable by anyone but the owner, and the environment directory stays private on the host.
+  assert.equal((await lstat(directory)).mode & 0o777, 0o700);
+  const unreadable: string[] = [];
+  for (const area of ['workspace', 'artifacts']) {
+    assert.equal((await lstat(join(directory, area))).mode & 0o777, 0o755, area);
+    for (const name of await readdir(join(directory, area), { recursive: true })) {
+      const info = await lstat(join(directory, area, name));
+      if (!info.isSymbolicLink() && ((info.mode & 0o044) !== 0o044 || info.mode & 0o022 || (info.isDirectory() && (info.mode & 0o011) !== 0o011)))
+        unreadable.push(`${area}/${name} ${(info.mode & 0o777).toString(8)}`);
+    }
+  }
+  assert.deepEqual(unreadable, []);
   const again = await sandbox.prepare({ workId, configuration, checkout });
   assert.ok(again.status === 'success' && 'checkout' in again && again.checkout.reused && again.seeds[0]!.reused);
   // Review 7: on reuse EVERY listed file is verified, not just the manifest; a modified copy is a conflict, never overwritten.

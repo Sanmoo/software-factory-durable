@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
+import { lstat, readFile, realpath, rename } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { readConfined } from './confined.js';
+import { createDirectory, writeSharedFile } from './work-areas.js';
 
 /** Trusted, read-only Factory material (e.g. the versioned skill pack) copied ONCE per environment under /artifacts/<name>. */
 export type ArtifactSeed = { name: string; directory: string };
@@ -107,21 +108,22 @@ export async function seedArtifacts(
         replaced = `${seed.name}.divergent-${stamp(options.now?.() ?? new Date())}`;
         await rename(target, join(artifacts, replaced));
       }
+      // What the Host seeds is readable by the guest's reviewer user (`work-areas.ts`).
       for (const prefix of ['factory', seed.name.split('/').slice(0, 2).join('/')]) {
-        if (!(await components(artifacts, prefix))) await mkdir(join(artifacts, prefix), { mode: 0o700 });
+        if (!(await components(artifacts, prefix))) await createDirectory(join(artifacts, prefix));
       }
-      await mkdir(target, { mode: 0o700 });
+      await createDirectory(target);
       for (const file of files) {
         let parent = target;
         for (const part of dirname(file.path) === '.' ? [] : dirname(file.path).split('/')) {
           parent = join(parent, part);
-          await mkdir(parent, { mode: 0o700 }).catch(async error => {
+          await createDirectory(parent).catch(async error => {
             if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || !(await lstat(parent)).isDirectory()) throw error;
           });
         }
-        await writeFile(join(target, file.path), file.bytes, { flag: 'wx', mode: 0o600 });
+        await writeSharedFile(join(target, file.path), file.bytes);
       }
-      await writeFile(join(target, 'manifest.json'), manifest, { flag: 'wx', mode: 0o600 });
+      await writeSharedFile(join(target, 'manifest.json'), manifest);
       result.push({ name: seed.name, manifestSha256, reused: false, ...(replaced ? { replaced } : {}) });
     }
     return { status: 'success', seeds: result };

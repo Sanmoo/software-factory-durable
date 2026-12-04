@@ -41,7 +41,7 @@ for (const mode of ['complete', 'binary', 'capture-failure', 'transport-loss', '
           'HOME=/workspace/home',
           '/bin/bash',
           '-c',
-          'mkdir -p "$HOME"; exec /bin/bash -c "$1"',
+          'umask 022; mkdir -p -m 700 "$HOME"; exec /bin/bash -c "$1"',
           'factory-builder',
           command,
         ]);

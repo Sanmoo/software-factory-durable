@@ -14,7 +14,9 @@ assert any(k.arg == "dir_fd" and isinstance(k.value, ast.Name) and k.value.id ==
 assert isinstance(create.args[0], ast.Name) and create.args[0].id == "leaf"
 flags = next(n for n in ast.walk(tree) if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "flags" for t in n.targets))
 assert {"O_DIRECTORY", "O_NOFOLLOW", "O_CLOEXEC"} <= {n.attr for n in ast.walk(flags) if isinstance(n, ast.Attribute)}
-main = tree.body[2].body
+# Every guest write program first sets the umask 022, so the reviewer user reads what it creates.
+assert source.startswith('import os\\nos.umask(0o022)\\n')
+main = next(n for n in tree.body if isinstance(n, ast.Try)).body
 assert any(isinstance(n, ast.FunctionDef) and n.name == "authorize" for n in main)
 if len(sys.argv) > 1 and sys.argv[1] == "stream":
     assert not any(isinstance(n, ast.Attribute) and n.attr in ("ftruncate", "mkdir") for n in ast.walk(tree))
@@ -64,7 +66,7 @@ assert source.index('os.ftruncate(fd, 0)') < source.index('os.read(0, 65536)') <
 assert 'parent = os.open(parts[1], flags, dir_fd=base)' in source
 assert source.count('child = os.open(leaf, flags, dir_fd=parent)') == 2
 assert 'authorize(parent)\\n    directories' in source
-assert 'authorize(parent)\\n            os.mkdir(leaf, mode=0o700, dir_fd=parent)' in source
+assert 'authorize(parent)\\n            os.mkdir(leaf, mode=0o755, dir_fd=parent)' in source
 assert 'authorize(parent)\\n        leaf = parts[-1]' in source
 assert 'leaf in ("", ".", "..") or "/" in leaf' in source
 assert 'target in ("/workspace", "/artifacts")' in source
