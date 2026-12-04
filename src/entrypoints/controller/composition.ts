@@ -71,7 +71,14 @@ import {
   type SkillPackId,
 } from '../../workers/index.js';
 import { createBuilderCredentials, createRepositoryFetchCredentials, type GitHubAccess } from '../../platform/github/index.js';
-import { factorySkillPackIds, runtimeProfileOf, type GitHubScope, type Harness, type WorkerThinkingLevel } from '../../contracts/index.js';
+import {
+  factorySkillPackIds,
+  runtimeProfileOf,
+  type GitHubScope,
+  type SandboxCapabilities,
+  type Harness,
+  type WorkerThinkingLevel,
+} from '../../contracts/index.js';
 import { latestContinuationPack, productionBuilderPrompt, productionProfile } from '../release.js';
 
 export { latestContinuationPack };
@@ -397,6 +404,12 @@ type CompositionRefusal =
   | { status: 'refused'; code: 'RELEASE_GUEST_ASSETS_ABSENT'; roles: [] };
 
 /** What refuses the whole composition before anything is composed, or the installation's selected adapter. */
+/** The reviewers' Host policy: the release's, plus the Bash when the installation's adapter declares it. */
+const reviewerPolicy = (capabilities: SandboxCapabilities) => ({
+  ...productionProfile.reviewer,
+  ...(capabilities.reviewerBash === true ? { reviewerBash: true } : {}),
+});
+
 function compositionRefusal(
   input: ProductionInput,
 ): CompositionRefusal | { status: 'selected'; adapter: Extract<ReturnType<typeof selectSandboxAdapter>, { status: 'selected' }> } {
@@ -525,7 +538,11 @@ export async function composeProductionExecution(input: ProductionInput): Promis
     records: inspectionRecords(input.root),
     // Ticket 13: multi-round reviews (treatments, Host-evidenced gates, end-of-Execution verification) with the release's bound.
     // Ticket 28: partial review recovery (only the failed reviewer re-obtained on the unchanged proposal; lost notifications from Records).
-    reviews: { reviewer: { ...productionProfile.reviewer }, rounds: { ...productionProfile.reviewRounds }, partialRecovery: true },
+    reviews: {
+      reviewer: reviewerPolicy(adapter.capabilities),
+      rounds: { ...productionProfile.reviewRounds },
+      partialRecovery: true,
+    },
     credentials: createBuilderCredentials({ github: input.github, repositories: input.effective.repositories }),
     configuration: lambda ? null : input.effective.sandbox,
     capacity: input.effective.concurrency,

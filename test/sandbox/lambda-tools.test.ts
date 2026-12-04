@@ -324,11 +324,10 @@ test('interrupting a Builder command closes its connection to the guest; a timeo
   assert.deepEqual(await timed.call({ name: 'bash', command: 'docker ps' }, () => {}), { status: 'failure', code: 'STALE_TOOL_CONTEXT' });
 });
 
-test('the role of each call is the one the host bound: a reviewer has only read, and a context of another invocation, Work or boot is refused', async t => {
+test('the role of each call is the one the host bound: a reviewer has read and bash but no write, and a context of another invocation, Work or boot is refused', async t => {
   const { sandbox, guest, environment, boot, startBoot, tools, records, root, invocation } = await activeBoot(t);
   const reviewer = await invocation({ role: 'standards', editSourceMaxBytes: 8192, copyOutput: true });
   const before = guest.executions.length;
-  assert.deepEqual(await reviewer.call({ name: 'bash', command: 'docker ps' }, () => {}), { status: 'failure', code: 'BASH_ROLE_DENIED' });
   assert.deepEqual(await reviewer.call({ name: 'write', operation: 'create', path: '/workspace/checkout/x', content: 'x' }), {
     status: 'failure',
     code: 'WRITE_ROLE_DENIED',
@@ -343,6 +342,10 @@ test('the role of each call is the one the host bound: a reviewer has only read,
   const refused = await reviewer.client.executeTool(claimed, { name: 'bash', command: 'docker ps', callId: 'claimed-1' }, () => {});
   assert.equal(refused.status, 'failure', JSON.stringify(refused));
   assert.equal(guest.executions.length, before);
+  assert.deepEqual(await reviewer.call({ name: 'bash', operation: 'copy-output', reference: { workId, id: '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1a99' } }), {
+    status: 'failure',
+    code: 'BASH_COPY_DENIED',
+  });
 
   // The host binds only invocations of THIS Work on THIS boot, once.
   const signal = new AbortController().signal;
@@ -477,6 +480,57 @@ test('the channel prelude of a Builder command, run by a real bash: only the fix
     [`HOME=${home}`, 'home-created'],
     'the fixed HOME replaces the ambient one, created by the prelude',
   );
+});
+
+test('a reviewer runs Bash as the read-only guest user with a fixed environment, and a failing command leaves its read working', async t => {
+  const { guests, guest, records, invocation } = await activeBoot(t);
+  records.registerSecret(builderToken);
+  let seen: Record<string, string> = {};
+  guests.world.commands['git log --oneline'] = (_guest, run) => {
+    seen = run.environment;
+    run.emit(`${builderToken} listed\n`);
+    return 0;
+  };
+  guests.world.commands['sleep 600'] = async (_guest, run) => {
+    run.emit('started\n');
+    await run.disconnected;
+    return 0;
+  };
+  for (const role of ['standards', 'spec'] as const) {
+    const reviewer = await invocation({ role, credential: { current: () => builderToken }, copyOutput: true });
+    const lines: string[] = [];
+    const ran = await reviewer.call({ name: 'bash', command: 'git log --oneline' }, data => lines.push(data.toString()));
+    assert.equal(ran.status === 'success' && 'exitCode' in ran && ran.exitCode, 0, JSON.stringify(ran));
+    assert.ok(!lines.join('').includes(builderToken), 'the output passes the same secret filter as the Builder output');
+    assert.deepEqual(seen, {
+      PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+      HOME: '/home/reviewer',
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'safe.directory',
+      GIT_CONFIG_VALUE_0: '/workspace/checkout',
+    });
+    const executed = guest.executions.at(-1)!;
+    assert.deepEqual({ user: executed.user, environmentNames: executed.environmentNames }, { user: 'reviewer', environmentNames: [] });
+    // A reviewer's one command at a time, the timeout and the failure code are the Builder's, but the invocation lives on.
+    const timed = await reviewer.call({ name: 'bash', command: 'sleep 600', timeout: 0.02 }, () => {});
+    assert.deepEqual(timed, { status: 'failure', code: 'BASH_TIMEOUT_EFFECTS_UNKNOWN' });
+    assert.equal(await reviewer.read('/workspace/checkout/absent.md'), 'READ_NOT_FOUND');
+    assert.equal((await reviewer.call({ name: 'bash', command: 'git log --oneline' }, () => {})).status, 'success');
+  }
+});
+
+test('a channel that drops under a reviewer command is an error with no uncertain effect, and the reviewer read still works', async t => {
+  const { guests, sandbox, environment, boot, invocation } = await activeBoot(t);
+  guests.world.commands['rg -n pattern'] = async (_guest, run) => {
+    guests.drop();
+    await run.killed;
+    return 0;
+  };
+  const reviewer = await invocation({ role: 'standards' });
+  const result = await reviewer.call({ name: 'bash', command: 'rg -n pattern' }, () => {});
+  assert.equal(result.status, 'failure', JSON.stringify(result));
+  assert.equal((await sandbox.channelReport({ environment, boot })).indeterminateEffects.length, 0);
+  assert.equal(await reviewer.read('/workspace/checkout/absent.md'), 'READ_NOT_FOUND');
 });
 
 test('a Builder copies a command output into /artifacts and reads it; a reviewer reads that copy only when the host selected it', async t => {

@@ -37,6 +37,11 @@ export type SandboxCapabilities = {
    * nobody watches the environment (the MVP rule; a guest that is a process of the host ends with its boot owner).
    */
   environmentWatch?: boolean;
+  /**
+   * The adapter runs the Bash of the reviewers (Standards and Spec) as a guest user that only reads. Absent or `false`: the reviewers have
+   * only `read`, and their prompt says so.
+   */
+  reviewerBash?: boolean;
 };
 
 /** The capabilities a repository can REQUIRE (V2-04). Names are shown to the operator in diagnostics. */

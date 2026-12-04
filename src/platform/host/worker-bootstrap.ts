@@ -67,6 +67,7 @@ const launchProfile = z.union([legacyProfile, oauthProfile, claudeCodeProfile]);
 const bootstrap = z.strictObject({
   version: z.literal(1),
   copyOutput: z.boolean().optional(),
+  reviewerBash: z.boolean().optional(),
   // Host-selected Builder start policies (ticket 09): the Factory skill pack and the bounded Builder model budget.
   skillPack: z.enum(factorySkillPackIds).optional(),
   modelBudget: z.enum(['builder-v1', 'reviewer-v1']).optional(),
@@ -218,6 +219,7 @@ const bootstrap = z.strictObject({
 function rolePolicies(input: {
   context: { role: string };
   copyOutput?: boolean | undefined;
+  reviewerBash?: boolean | undefined;
   selectedOutputCopies?: readonly string[] | undefined;
   skillPackFiles?: readonly string[] | undefined;
   skillPack?: string | undefined;
@@ -259,7 +261,13 @@ const harnessPolicy = (input: { context: { role: string }; profile: { harness?: 
 /** MCP tools are a Builder's, never of the activation that publishes (its push is not the WIP one): that session reads nothing external. */
 const mcpPolicy = (input: { context: { role: string }; mcp?: unknown; pushPolicy?: { wip?: true | undefined } | undefined }) =>
   input.mcp === undefined || (input.context.role === 'builder' && (input.pushPolicy === undefined || input.pushPolicy.wip === true));
-export const workerBootstrapSchema = bootstrap.refine(rolePolicies, 'WORKER_POLICY_ROLE_DENIED').refine(mcpPolicy, 'WORKER_POLICY_ROLE_DENIED');
+/** The reviewers' Bash is a Standards/Spec policy, never a Builder's. */
+const reviewerBashPolicy = (input: { context: { role: string }; reviewerBash?: boolean | undefined }) =>
+  input.reviewerBash === undefined || input.context.role !== 'builder';
+export const workerBootstrapSchema = bootstrap
+  .refine(rolePolicies, 'WORKER_POLICY_ROLE_DENIED')
+  .refine(reviewerBashPolicy, 'WORKER_POLICY_ROLE_DENIED')
+  .refine(mcpPolicy, 'WORKER_POLICY_ROLE_DENIED');
 export const workerLaunchSchema = bootstrap
   .pick({
     context: true,
@@ -268,6 +276,7 @@ export const workerLaunchSchema = bootstrap
     imageSourceMaxBytes: true,
     editSourceMaxBytes: true,
     copyOutput: true,
+    reviewerBash: true,
     selectedOutputCopies: true,
     skillPack: true,
     skillPackFiles: true,
@@ -284,6 +293,7 @@ export const workerLaunchSchema = bootstrap
   .extend({ profile: launchProfile })
   .strict()
   .refine(rolePolicies, 'WORKER_POLICY_ROLE_DENIED')
+  .refine(reviewerBashPolicy, 'WORKER_POLICY_ROLE_DENIED')
   .refine(harnessPolicy, 'WORKER_POLICY_ROLE_DENIED')
   .refine(mcpPolicy, 'WORKER_POLICY_ROLE_DENIED')
   // The continued session is resolved by the owner launcher from `continueFrom`, never supplied by the launch request.

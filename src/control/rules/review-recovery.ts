@@ -174,21 +174,17 @@ export function packIdentity(pack: PackRef): { name: string; manifestSha256: str
  * The reviewer profile of the interrupted round and of this capture are the same: same pack (name AND manifest — a side without a manifest
  * never matches, it cannot be demonstrated) and the same reviewer policy fields. Never a serialized-object comparison.
  */
-export function sameReviewProfile(
-  a: { skillPack: PackRef; reviewer: { modelBudget?: string | undefined; imageSourceMaxBytes?: number | undefined } },
-  b: { skillPack: PackRef; reviewer: { modelBudget?: string | undefined; imageSourceMaxBytes?: number | undefined } },
-): boolean {
+type ReviewerPolicy = { modelBudget?: string | undefined; imageSourceMaxBytes?: number | undefined; reviewerBash?: boolean | undefined };
+const policyKey = (reviewer: ReviewerPolicy) =>
+  JSON.stringify([reviewer.modelBudget ?? null, reviewer.imageSourceMaxBytes ?? null, reviewer.reviewerBash ?? false]);
+export function sameReviewProfile(a: { skillPack: PackRef; reviewer: ReviewerPolicy }, b: { skillPack: PackRef; reviewer: ReviewerPolicy }): boolean {
   const left = packIdentity(a.skillPack),
     right = packIdentity(b.skillPack);
   const packs =
     left === null && right === null
       ? true
       : Boolean(left && right && left.name === right.name && left.manifestSha256 !== null && left.manifestSha256 === right.manifestSha256);
-  return (
-    packs &&
-    (a.reviewer.modelBudget ?? null) === (b.reviewer.modelBudget ?? null) &&
-    (a.reviewer.imageSourceMaxBytes ?? null) === (b.reviewer.imageSourceMaxBytes ?? null)
-  );
+  return packs && policyKey(a.reviewer) === policyKey(b.reviewer);
 }
 /** The profile a round records (`versions.profile`) and a carry compares against: ONE construction for both sides. */
 export function reviewProfile(

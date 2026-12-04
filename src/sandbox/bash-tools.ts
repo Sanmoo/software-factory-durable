@@ -58,6 +58,17 @@ export const guestPath = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbi
 /** Fixed guest HOME of every Builder command: tools derive their caches from it (Go: GOPATH, GOCACHE). Outside the checkout, so it is in no
  * content snapshot or publication, and on the workspace disk, so it lasts between the commands of an Execution. */
 export const guestHome = '/workspace/home';
+/** Fixed guest HOME of every reviewer command: the home of the `reviewer` guest user, outside the checkout and the artifacts. */
+export const reviewerHome = '/home/reviewer';
+/** The environment a reviewer command gets, chosen by the Host alone: no credential and no commit identity, and the checkout declared a safe
+ * Git directory (it belongs to another user, and Git refuses `log`, `diff` and `blame` there otherwise). */
+export const reviewerEnvironment = Object.freeze([
+  `PATH=${guestPath}`,
+  `HOME=${reviewerHome}`,
+  'GIT_CONFIG_COUNT=1',
+  'GIT_CONFIG_KEY_0=safe.directory',
+  'GIT_CONFIG_VALUE_0=/workspace/checkout',
+]);
 /** Without a credential: create HOME, then the command alone (`$0` stays /bin/bash, as with the credential prelude). */
 const homePrelude = 'mkdir -p "$HOME"; exec /bin/bash -c "$1"';
 /** Fixed Factory commit identity of every Builder command (never a human's, never chosen by the model); only Host configuration may replace it. */
@@ -76,11 +87,33 @@ export function commitIdentityEnv(identity: Readonly<{ name: string; email: stri
 /** Existing owner only. The callback's cwd/env never crosses this authority boundary.
  * UTF-8 is intentionally fatal (Records default): arbitrary binary Bash is OPEN.
  */
+/**
+ * What the role changes in a Bash command. A reviewer has the Bash only where the adapter offers it (Host-only flag), never the output copy
+ * and no uncertain effect: it has no write effects to protect, so a failed command answers an error and its `read` goes on (`invalidate`).
+ */
+function rolePolicy(options: ReadBinding, role: ToolContext['role'], revoke: () => void) {
+  const reviewer = role !== 'builder';
+  return {
+    reviewer,
+    denied: reviewer && options.reviewerBash !== true,
+    copyAllowed: !reviewer && options.copyOutput === true && profileQualified(options.profileOrigin),
+    invalidate: reviewer ? noop : revoke,
+    uncertainEffect: reviewer ? undefined : options.uncertainEffect,
+  };
+}
+function noop() {}
+/** The fixed variables and the program name of a command: the reviewer's own environment, or the Builder's identity, PATH and HOME. */
+function commandEnvironment(reviewer: boolean, identity: readonly string[]) {
+  return reviewer
+    ? { name: 'factory-reviewer', fixed: [...reviewerEnvironment] }
+    : { name: 'factory-builder', fixed: [...identity, `PATH=${guestPath}`, `HOME=${guestHome}`] };
+}
+
 export function boundBashTools(options: ReadBinding & { vm: GuestOwner }, valid: () => boolean, revoke: () => void, publishedCopies = new Set<string>()) {
   const bound = Object.freeze({ ...options.context });
   // Trusted host snapshot precedes any await. JSON cannot qualify a VM or
   // select policy. Host must select native-truncated output; no second truncator.
-  const copyAllowed = options.copyOutput === true && profileQualified(options.profileOrigin);
+  const { reviewer, denied, copyAllowed, invalidate, uncertainEffect } = rolePolicy(options, bound.role, revoke);
   const copy = boundStreamCopyTools(options, valid, revoke, publishedCopies);
   // Builder-only, host-delivered holder; its CURRENT value is snapshotted per command (renewal reaches new commands only).
   const holder = bound.role === 'builder' ? options.credential : undefined;
@@ -91,7 +124,7 @@ export function boundBashTools(options: ReadBinding & { vm: GuestOwner }, valid:
   return async (context: ToolContext, call: BashCall, progress: (frame: BashProgress) => Promise<void>): Promise<ReadResult> => {
     const failure = (code: string): ReadResult => ({ status: 'failure', code });
     if (!valid() || Object.keys(bound).some(key => bound[key as keyof ToolContext] !== context[key as keyof ToolContext])) return failure('STALE_TOOL_CONTEXT');
-    if (bound.role !== 'builder') return failure('BASH_ROLE_DENIED');
+    if (denied) return failure('BASH_ROLE_DENIED');
     if ('operation' in call) {
       if (
         !copyAllowed ||
@@ -151,11 +184,11 @@ export function boundBashTools(options: ReadBinding & { vm: GuestOwner }, valid:
       // A fixed, EXPORTED guest PATH (ticket 14 real run): with `env -i` bash only has an unexported default PATH, so child programs that
       // resolve executables from their environment (gh resolving git) found none. Never the host's PATH.
       const channel = options.guestConventions === 'ssh-channel';
-      const fixed = [...identity, `PATH=${guestPath}`, `HOME=${guestHome}`];
+      const { name, fixed } = commandEnvironment(reviewer, identity);
       const argv = channel
-        ? ['/bin/bash', '-c', channelPrelude, 'factory-builder', call.command, ...fixed]
+        ? ['/bin/bash', '-c', channelPrelude, name, call.command, ...fixed]
         : credential === undefined
-          ? ['/usr/bin/env', '-i', ...fixed, '/bin/bash', '-c', homePrelude, 'factory-builder', call.command]
+          ? ['/usr/bin/env', '-i', ...fixed, '/bin/bash', '-c', homePrelude, name, call.command]
           : ['/usr/bin/env', '-i', ...fixed, '/bin/bash', '-c', credentialPrelude, 'factory-builder-credential', call.command];
       const process = options.vm.exec(argv, {
         stdout: 'pipe',
@@ -180,7 +213,7 @@ export function boundBashTools(options: ReadBinding & { vm: GuestOwner }, valid:
       // v2 ticket 11: the channel dropped under a command that had started. The host records the effect as uncertain; when the adapter
       // ended the orphan, the session gets "indeterminate" and keeps this binding (nothing more can come from that command).
       if (result.channel !== undefined && valid() && !lifetime.signal.aborted) {
-        await options.uncertainEffect?.({ tool: 'bash', callId: call.callId, description: call.command, outcome: result.channel });
+        await uncertainEffect?.({ tool: 'bash', callId: call.callId, description: call.command, outcome: result.channel });
         if (result.channel === 'orphan-ended' && valid() && !lifetime.signal.aborted) return failure(bashResultIndeterminate);
       }
       if (!valid() || lifetime.signal.aborted || !Number.isInteger(result.exitCode) || result.exitCode === null || result.exitCode < 0 || result.exitCode > 255)
@@ -208,7 +241,7 @@ export function boundBashTools(options: ReadBinding & { vm: GuestOwner }, valid:
     } catch {
       // Abort requests are NOT proof of physical cessation. Never retry or claim
       // known non-effect after transport/capture failure or null exit.
-      revoke();
+      invalidate();
       lifetime.abort();
       if (timedOut) return failure('BASH_TIMEOUT_EFFECTS_UNKNOWN');
       return failure(attempted ? 'BASH_EFFECTS_OR_CAPTURE_UNKNOWN' : 'PROTECTED_BASH_UNAVAILABLE');
@@ -220,7 +253,7 @@ export function boundBashTools(options: ReadBinding & { vm: GuestOwner }, valid:
         try {
           await output.abort();
         } catch {
-          revoke();
+          invalidate();
         }
       }
     }

@@ -25,7 +25,7 @@ const sha = (text: string) => createHash('sha256').update(text).digest('hex');
  * The guest's shell commands are handlers on the fake guest, registered by exact text.
  */
 function scriptedWorkers(input: { root: string; gh: GhPort; guests: ReturnType<typeof lambdaGuestFake> }) {
-  const launched: { role: string; phaseId: string; prompt: string; pushPolicy: unknown; handoff: boolean; boot: string }[] = [];
+  const launched: { role: string; phaseId: string; prompt: string; pushPolicy: unknown; handoff: boolean; boot: string; reviewerBash: boolean | null }[] = [];
   const effects: { kind: string; detail?: unknown }[] = [];
   const commands = input.guests.world.commands;
   const launcher: LambdaWorkerLauncher = async (request, endpoint, signal, _secrets, _relay, onHandoff = () => {}) => {
@@ -37,6 +37,7 @@ function scriptedWorkers(input: { root: string; gh: GhPort; guests: ReturnType<t
       pushPolicy: request.pushPolicy ?? null,
       handoff: request.handoff !== undefined,
       boot: context.bootRef,
+      reviewerBash: request.reviewerBash ?? null,
     });
     const receipt = { workId: context.workId, id: randomUUID() };
     const tools = createSandbox({ root: input.root, toolEndpoint: endpoint });
@@ -58,10 +59,10 @@ function scriptedWorkers(input: { root: string; gh: GhPort; guests: ReturnType<t
     if (context.role !== 'builder') {
       const review = request.review!;
       const completed = (async () => {
-        // A reviewer reads the proposal with its own read-only binding (the `reviewer` user of the guest); it has no other tool.
+        // A reviewer reads the proposal with its own read-only binding (the `reviewer` user of the guest); it also has the Bash, as that same user.
         const readable = await read('/workspace/checkout/docs/FACTORY_SMOKE.md');
-        const denied = await call({ name: 'bash', command: 'git status' });
-        effects.push({ kind: `reviewer-bash:${context.role}`, detail: denied.status === 'failure' ? denied.code : denied.status });
+        const listed = await call({ name: 'bash', command: 'git status' });
+        effects.push({ kind: `reviewer-bash:${context.role}`, detail: listed.status === 'failure' ? listed.code : listed.status });
         // Round 1: Spec finds the page lacks its Validation line; round 2 (the fix) is clean for both.
         const findings =
           context.role === 'spec' && review.round === 1 && readable
@@ -304,11 +305,17 @@ test('with the Lambda adapter, a Work without external waits goes from the Ticke
   const programs = guest.executions.map(item => item.program);
   assert.equal(programs.filter(name => name === 'proposal-identity').length >= 4, true, programs.join(','));
   assert.deepEqual([...new Set(guest.executions.filter(item => item.program === 'proposal-identity').map(item => item.user))], ['builder']);
-  // The reviewers ran as the read-only user and had no other tool.
+  // The installation's adapter declares the reviewers' Bash, so every reviewer was launched with it and no Builder was.
+  assert.deepEqual([...new Set(workers.launched.map(item => `${item.role === 'builder' ? 'builder' : 'reviewer'}:${item.reviewerBash}`))].sort(), [
+    'builder:null',
+    'reviewer:true',
+  ]);
+  // The reviewers ran as the read-only user, with `read` and `bash`.
   assert.deepEqual(
     workers.effects.filter(effect => effect.kind.startsWith('reviewer-bash')).map(effect => effect.detail),
-    ['BASH_ROLE_DENIED', 'BASH_ROLE_DENIED', 'BASH_ROLE_DENIED', 'BASH_ROLE_DENIED'],
+    ['success', 'success', 'success', 'success'],
   );
+  assert.ok(guest.executions.some(item => item.user === 'reviewer' && item.script.includes('git status')));
   assert.equal(
     workers.effects.filter(effect => effect.kind.startsWith('read:')).every(effect => effect.detail === '/workspace/checkout/docs/FACTORY_SMOKE.md'),
     true,

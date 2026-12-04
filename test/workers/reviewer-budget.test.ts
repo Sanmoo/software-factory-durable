@@ -42,3 +42,18 @@ test('ticket 51: the 48th request and the 160th tool call run; the next one clos
   for (let i = 0; i < 160; i++) await read.execute(`c${i}`, { path: '/workspace/a' } as never, undefined, undefined, undefined as never);
   await assert.rejects(read.execute('c160', { path: '/workspace/a' } as never, undefined, undefined, undefined as never), /WORKER_QUALIFICATION_CLOSED/);
 });
+
+test('the reviewer bash counts in the same tool-call budget as its read', async () => {
+  const tools = qualifyOAuth(
+    { streamSimple: () => ({ push() {}, end() {} }) } as unknown as ModelRuntime,
+    new AbortController().signal,
+    () => true,
+    () => {},
+    reviewerBudget,
+  );
+  const read = tools.tool({ name: 'read', execute: async () => ({ content: [], details: undefined }) } as unknown as ToolDefinition);
+  const bash = tools.tool({ name: 'bash', execute: async () => ({ content: [], details: undefined }) } as unknown as ToolDefinition);
+  for (let i = 0; i < 80; i++) await read.execute(`r${i}`, { path: '/workspace/a' } as never, undefined, undefined, undefined as never);
+  for (let i = 0; i < 80; i++) await bash.execute(`b${i}`, { command: 'rg a' } as never, undefined, undefined, undefined as never);
+  await assert.rejects(bash.execute('b80', { command: 'rg a' } as never, undefined, undefined, undefined as never), /WORKER_QUALIFICATION_CLOSED/);
+});

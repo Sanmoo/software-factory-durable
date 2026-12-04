@@ -42,8 +42,19 @@ const directories = new Set(['/artifacts/spec/v1']);
 const missing = new Set(['/workspace/checkout/GLOSSARY.md', '/workspace/checkout/docs/adr']);
 type Step = { tools?: { name: string; arguments: object }[]; text?: string };
 const guestReads: string[] = [];
+/** The reviewer's Bash commands (the guest runs them as its read-only user): the text of the command, what it prints and how it ends. */
+const bashRuns: Record<string, { stdout: string; exitCode: number } | 'lost'> = {};
 const vm: GuestOwner = {
   exec(argv) {
+    if (argv.includes('factory-reviewer')) {
+      const run = bashRuns[argv[argv.indexOf('factory-reviewer') + 1]!] ?? { stdout: '', exitCode: 127 };
+      return {
+        async *output() {
+          if (run !== 'lost' && run.stdout) yield { stream: 'stdout' as const, data: Buffer.from(run.stdout) };
+        },
+        result: run === 'lost' ? Promise.reject(new Error('channel lost')) : Promise.resolve({ exitCode: run.exitCode }),
+      };
+    }
     const path = argv[5]!;
     guestReads.push(path);
     const content = files[path];
@@ -128,9 +139,9 @@ const clean = (role: string) => ({
 });
 const review = (required: string[], missing: string[] = []) => ({ round: 1, attempt: 1, handoffIndexSha256: 'e'.repeat(64), required, missing });
 
-async function reviewerSession(t: Parameters<typeof provider>[0] & { after(fn: () => Promise<void>): void }, role: 'standards' | 'spec') {
+async function reviewerSession(t: Parameters<typeof provider>[0] & { after(fn: () => Promise<void>): void }, role: 'standards' | 'spec', reviewerBash = false) {
   guestReads.length = 0;
-  const f = await nativeOwner(reviewer(role), vm, { imageSourceMaxBytes: 1048576 });
+  const f = await nativeOwner(reviewer(role), vm, { imageSourceMaxBytes: 1048576, ...(reviewerBash ? { reviewerBash } : {}) });
   t.after(() => f.close());
   const directory = join(f.root, 'profile');
   await mkdir(join(directory, 'sessions'), { recursive: true, mode: 0o700 });
@@ -141,7 +152,7 @@ async function reviewerSession(t: Parameters<typeof provider>[0] & { after(fn: (
 }
 
 test(
-  'AC4/AC5: Spec reviewer gets ONLY native read (confined guest backend), reads beyond the hunks and preserves a complete durable opinion before returning',
+  "AC4/AC5: without the adapter's bash, the Spec reviewer gets ONLY native read (confined guest backend), reads beyond the hunks and preserves a complete durable opinion before returning",
   { timeout: remainingMs() },
   async t => {
     const bodies = provider(t, [
@@ -196,6 +207,65 @@ test(
     );
   },
 );
+
+test(
+  "with the adapter's bash, a reviewer has read and bash, the opinion counts its bash calls, and a bash failure neither downgrades it nor ends its read",
+  { timeout: remainingMs() },
+  async t => {
+    bashRuns['rg -n "a =" src'] = { stdout: 'src/a.ts:1:export const a = 1;\n', exitCode: 0 };
+    bashRuns['git log -1'] = { stdout: '', exitCode: 128 };
+    bashRuns['sleep 600'] = 'lost';
+    const bodies = provider(t, [
+      {
+        tools: [
+          { name: 'bash', arguments: { command: 'rg -n "a =" src' } },
+          { name: 'bash', arguments: { command: 'git log -1' } },
+          { name: 'bash', arguments: { command: 'sleep 600' } },
+        ],
+      },
+      { tools: [{ name: 'read', arguments: { path: index } }] },
+      { text: verdict(clean('standards')) },
+    ]);
+    const { f, session } = await reviewerSession(t, 'standards', true);
+    const result = await session.activate({
+      context: reviewer('standards'),
+      prompt: 'Review round 1.',
+      signal: f.authority.signal,
+      review: review([index]),
+      reviewerBash: true,
+    });
+    assert.deepEqual(
+      bodies.map(body => body.tools),
+      [
+        ['bash', 'read'],
+        ['bash', 'read'],
+        ['bash', 'read'],
+      ],
+    );
+    assert.ok('opinion' in result && result.opinion);
+    assert.deepEqual([result.opinion.conclusion, result.opinion.code], ['clean', null]);
+    assert.deepEqual(result.opinion.hostChecks, { reads: 1, failedReads: [], requiredNotFullyRead: [], downgraded: [], bashCalls: 3 });
+    assert.deepEqual(guestReads, [index], 'the read after the failed commands still reached the guest');
+  },
+);
+
+test('a required input seen only through bash is not read: the opinion is incomplete', { timeout: remainingMs() }, async t => {
+  bashRuns[`cat ${index}`] = { stdout: files[index]!, exitCode: 0 };
+  provider(t, [{ tools: [{ name: 'bash', arguments: { command: `cat ${index}` } }] }, { text: verdict(clean('spec')) }]);
+  const { f, session } = await reviewerSession(t, 'spec', true);
+  const result = await session.activate({
+    context: reviewer('spec'),
+    prompt: 'Review round 1.',
+    signal: f.authority.signal,
+    review: review([index]),
+    reviewerBash: true,
+  });
+  assert.ok('opinion' in result && result.opinion);
+  assert.equal(result.opinion.conclusion, 'incomplete');
+  assert.deepEqual(result.opinion.hostChecks.downgraded, ['REQUIRED_INPUT_NOT_FULLY_READ']);
+  assert.deepEqual(result.opinion.hostChecks.requiredNotFullyRead, [index]);
+  assert.equal(result.opinion.hostChecks.bashCalls, 1);
+});
 
 test(
   'AC6: unreadable source, unread required input and missing context prevent a clean conclusion; Standards keeps heuristic distinct from rule',
