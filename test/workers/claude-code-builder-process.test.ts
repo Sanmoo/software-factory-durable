@@ -9,7 +9,13 @@ import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test, type TestContext } from 'node:test';
 import { claudeCodeProfileId } from '../../src/contracts/index.js';
-import { copyPreservedSession, observePreservedSession, recordWorkerLaunch, workerRuntimeDirectory } from '../../src/platform/host/index.js';
+import {
+  claudeCodeUsageFile,
+  copyPreservedSession,
+  observePreservedSession,
+  recordWorkerLaunch,
+  workerRuntimeDirectory,
+} from '../../src/platform/host/index.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 import { createWorkers } from '../../src/workers/index.js';
 import { sdkProfile } from '../../src/workers/sdk-profile.js';
@@ -416,13 +422,11 @@ test(
   },
 );
 
-/** The usage file the worker of profile `directory` keeps: one line per response and one per ended turn. */
 /** A boot of the installation and the name of its runtime tree, as the owner names it. */
 const booted = (root: string) => {
   const boot = `boot-${randomUUID()}`;
   return { boot, tree: basename(workerRuntimeDirectory(root, boot)) };
 };
-const usageFile = (directory: string) => join(directory, 'usage', 'claude-code.jsonl');
 
 test(
   "the usage of each response is read from the worker's own file, with the token fields of today and the Harness cost estimate",
@@ -453,7 +457,7 @@ test(
     assert.ok((usage.entries[2]!.cost ?? 0) > 0, JSON.stringify(usage.entries));
 
     // The native session is never the source: without the worker's file the usage is not measured.
-    await unlink(usageFile(first.profile));
+    await unlink(join(first.profile, claudeCodeUsageFile));
     const gone = await workers.observeUsage({ workId: context.workId, boot, session: { ref: ref.ref, sha256: ref.sha256 } });
     assert.notEqual(gone.state, 'read', JSON.stringify(gone));
   },
