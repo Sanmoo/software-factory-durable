@@ -542,11 +542,12 @@ function outcome(
   if (question) return { status: 'question' as const, question, ...overage };
   if (yielded && completed) return { status: 'boot-swap' as const, ...overage };
   if (completed) return { status: 'completed' as const, ...overage };
-  return {
-    status: 'interrupted' as const,
-    ...(cause ? { cause } : {}),
-    ...(failure === 'provider-unavailable' ? { providerUnavailable: true as const } : failure ? { harnessFailure: failure } : {}),
-    ...(failure === 'quota-limit' && quota.resetsAt ? { quotaResetsAt: quota.resetsAt } : {}),
-    ...overage,
-  };
+  return { status: 'interrupted' as const, ...(cause ? { cause } : {}), ...failed(failure, quota.resetsAt), ...overage };
+}
+
+/** The failure of a request to the model as the result says it: a transient provider failure, or the Harness's own with the quota's reset. */
+function failed(failure: HarnessFailure | undefined, resetsAt: string | undefined) {
+  if (failure === 'provider-unavailable') return { providerUnavailable: true as const };
+  if (!failure) return {};
+  return { harnessFailure: failure, ...(failure === 'quota-limit' && resetsAt ? { quotaResetsAt: resetsAt } : {}) };
 }

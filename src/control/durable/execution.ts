@@ -795,6 +795,11 @@ export function reofferUnlessCompleted(work: WorkRecord, executionId: string, ou
 }
 const deliveredBy = (work: WorkRecord, executionId: string) =>
   (work.scopeUpdates ?? []).filter(update => update.state === 'delivered' && update.executionId === executionId);
+/** What the Builder's Harness said at the end: paid overage, and for a quota limit its reset and the Builder's credential. */
+const harnessEnd = (code: string | null, facts: { overage?: true | undefined; quotaResetsAt?: string | undefined; credential?: string | undefined }) => ({
+  ...(facts.overage ? { overage: facts.overage } : {}),
+  ...(code === harnessQuotaCode ? { quota: { resetsAt: facts.quotaResetsAt ?? null, credential: facts.credential ?? null } } : {}),
+});
 export const recordEnd = (
   session: Session,
   work_id: string,
@@ -836,8 +841,7 @@ export const recordEnd = (
       ...(sessionAbsent ? { sessionAbsent: true as const } : {}),
       ...(cause ? { cause } : {}),
       ...(mcpCalls ? { mcpCalls } : {}),
-      ...(overage ? { overage } : {}),
-      ...(code === harnessQuotaCode ? { quota: { resetsAt: quotaResetsAt ?? null, credential: credential ?? null } } : {}),
+      ...harnessEnd(code, { overage, quotaResetsAt, credential }),
     };
     reofferUnlessCompleted(work, executionId, outcome, execution.end.at);
     history(work, 'execution-ended', executionId, code ?? outcome);
@@ -1040,19 +1044,22 @@ export function applyConfirmedCessation(
       at: execution.slot.releasedAt!,
       detail: `${end.code}:progress:${progress.commits ? 'commits' : ''}${progress.commits && progress.checkout ? '+' : ''}${progress.checkout ? 'checkout' : ''}`,
     });
-  } else if (end.outcome === 'failure' && end.code === harnessQuotaCode && !work.cancellation) {
-    applyHarnessQuotaWait(work, {
-      executionId,
-      resetsAt: end.quota?.resetsAt ?? null,
-      credential: end.quota?.credential ?? null,
-      at: execution.slot.releasedAt!,
-    });
-  } else if (end.outcome === 'failure' && classifyInterruption(end.code).kind === 'recoverable' && !work.cancellation) {
-    applyRecoveryRequest(work, { executionId, code: end.code ?? 'CONTROLLER_CRASH', at: execution.slot.releasedAt! });
+  } else if (end.outcome === 'failure' && !work.cancellation && waitsAfterFailure(work, execution, end)) {
+    // The failure waits by itself: an operational recovery, or the Harness quota's reset.
   } else answered = settleReturnedFailure(work, execution, execution.slot.releasedAt!, options.returned);
   history(work, 'slot-released', executionId);
   settleCancelled(work, execution.slot.releasedAt!);
   return answered;
+}
+
+/** A failed end that comes back by itself after a wait: a transient failure as ONE operational recovery, or the Harness quota at its reset. */
+function waitsAfterFailure(work: WorkRecord, execution: ExecutionView, end: NonNullable<ExecutionView['end']>): boolean {
+  const at = execution.slot.releasedAt!;
+  if (end.code === harnessQuotaCode) applyHarnessQuotaWait(work, { executionId: execution.executionId, quota: end.quota, at });
+  else if (classifyInterruption(end.code).kind === 'recoverable')
+    applyRecoveryRequest(work, { executionId: execution.executionId, code: end.code ?? 'CONTROLLER_CRASH', at });
+  else return false;
+  return true;
 }
 
 /**

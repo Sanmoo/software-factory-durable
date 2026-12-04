@@ -163,7 +163,6 @@ import { purposeOf } from './execution.js';
 import type { SessionRef } from '../types.js';
 import {
   bootCapacityWait,
-  harnessQuotaHold,
   environmentEndedCode,
   interruptionRecoveryPrompt,
   isBootCapacityRefusal,
@@ -226,6 +225,8 @@ const failureEnd = (completed: WorkerCompletion) => (completed.status === 'failu
 const endedSession = (completed: WorkerCompletion, returned: SessionRef | null) =>
   completed.status === 'success' ? returned : completed.status === 'failure' ? (completed.session ?? null) : null;
 const endCause = (execution: ExecutionView) => execution.end?.cause;
+/** Whether a request of the Builder's Harness ran in paid overage in some activation of one Execution. */
+const anyOverage = (seen: true | undefined, more: true | undefined) => seen ?? more;
 /** The calls per MCP server of the activations of one Execution, summed (a boot swap continues the same work in a new activation). */
 const summedCalls = (sum: Record<string, number> | undefined, more: Record<string, number> | undefined) => {
   if (!more) return sum;
@@ -495,8 +496,9 @@ export function createDispatcher(deps: {
   questionRecorded?(): void;
   /** Identity of this controller process: origin of the monotonic elapsed values it records. */
   controllerRunId?: string;
-  /** Ticket 26: boot facts of this run and the persisted recovery wait, blocking a Work's start beyond its durable impediments. */
-  runBlockers?(work: WorkRecord): string[];
+  /** Ticket 26: boot facts of this run and the persisted recovery wait, blocking a Work's start beyond its durable impediments; from all the
+   * Works, the Harness quota wait of the Builder's credential. */
+  runBlockers?(work: WorkRecord, works: readonly WorkRecord[]): string[];
   /** Ticket 25: a dispatch revalidation that observed the Ticket no longer authorizing work (label removed, issue closed) records it durably. */
   authorizationWithdrawn?(work_id: string, codes: string[]): Promise<unknown>;
 }) {
@@ -3331,7 +3333,7 @@ export function createDispatcher(deps: {
           const outcome: WorkerCompletion = await wait(lifecycle.renewWhile(handle.completed));
           setWorking(null);
           mcpCalls = summedCalls(mcpCalls, outcome.mcpCalls);
-          overage ||= outcome.overage;
+          overage = anyOverage(overage, outcome.overage);
           if (outcome.status !== 'boot-swap') {
             completed = outcome;
             break;
@@ -3481,7 +3483,7 @@ export function createDispatcher(deps: {
             null,
             elapsed(),
             endedSession(completed, returned.session),
-            { ...failureEnd(completed), mcpCalls, overage, ...(ports.builderCredential ? { credential: ports.builderCredential } : {}) },
+            { ...failureEnd(completed), mcpCalls, overage, credential: ports.builderCredential },
           );
           if (completed.status === 'failure') endCode = failureCode;
           if (completed.status === 'failure') await questionUncertain();
@@ -3878,7 +3880,7 @@ export function createDispatcher(deps: {
     ).map(work => ({
       work_id: work.work_id,
       blockers: dispatchBlockers({ impediments: work.impediments, evaluation: work.dependencies.latest, currentAttempt: deps.currentAttempt(work) }).concat(
-        deps.runBlockers?.(work) ?? [],
+        deps.runBlockers?.(work, works) ?? [],
       ),
     }));
     // Ticket 22: a repair whose fresh revalidation cannot conclude (read failed, not configured, stale) or that was withdrawn is skipped for
@@ -4048,11 +4050,6 @@ export function createDispatcher(deps: {
     const policies = executionPolicies(publication, builderBudget, configuredScope);
     // v2 ticket 06 (decision 1A): without a persistent disk the Execution publishes its verified commit in its own boot.
     const publishInBoot = ports.sandbox.capabilities?.persistentDisk === false && !publication && Boolean(ports.reviews?.rounds);
-    // While the Harness quota of the Builder's credential waits for its reset, no Builder of that credential starts (it would fail).
-    if (harnessQuotaHold(works, ports.builderCredential ?? null, new Date((ports.calendar ?? Date).now()).toISOString())) {
-      observe(work.work_id, 'refused', ['HARNESS_QUOTA_WAIT']);
-      return true;
-    }
     const admission = await admitExecution(session, {
       ...(interruption ? { interruption } : {}),
       now: (ports.calendar ?? Date).now(),

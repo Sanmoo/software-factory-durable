@@ -1,5 +1,4 @@
 import type { ShowView, WorkView } from '../control/index.js';
-import { instant } from './page.js';
 
 type Phase = Extract<ShowView, { kind: 'work' }>['chain']['phase'];
 export interface Dimension {
@@ -17,6 +16,8 @@ function humanReview(work: WorkView, phase: Phase): Pick<Dimension, 'value' | 'n
     ? { value: 'Pronto para revisão humana', neutral: false }
     : { value: `interno ${internal} · PR ${flag.observed}`, neutral: internal !== 'ready' };
 }
+
+export const instant = (at: Date) => `${at.toISOString().slice(0, 19).replace('T', ' ')} UTC`;
 
 function waiting(work: WorkView, phase: Phase): string | null {
   const quota = work.dispatch.quotaWait;
