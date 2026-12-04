@@ -53,7 +53,8 @@ async function harness(t: { after(fn: () => Promise<void>): void }, github: Remo
     const before = doubles.github.calls.filter(call => call.method === 'listCandidates').length;
     await settle('one more polling pass', async () => doubles.github.calls.filter(call => call.method === 'listCandidates').length > before + 1);
   };
-  return { ...doubles, works, show, settle, cancel, pass };
+  const accept = (input: Parameters<typeof control.accept>[0]) => control.accept(input);
+  return { ...doubles, works, show, settle, cancel, accept, pass };
 }
 const githubWork = async (h: Awaited<ReturnType<typeof harness>>) => {
   await h.settle('the GitHub Work admitted', async () => (await h.works()).some(work => work.ticket.tracker === 'github'));
@@ -133,4 +134,25 @@ test('a Card cancelled by /factory cancel loses its entry label by the edit the 
     { kind: 'edit', mark: `software-factory:label-exit:${work_id}`, addLabels: [], removeLabels: ['factory-ready'], addComponents: [] },
     { kind: 'edit', mark: `software-factory:label-exit:${work_id}`, addLabels: [], removeLabels: ['factory-ready'], addComponents: [] },
   ]);
+});
+
+test('a removal still pending when `factory new` admits the next cycle under the same label leaves that label to the new cycle', async t => {
+  const github: Remote = { issues: [remoteIssue(3)], pulls: {}, triageWrites: ['failed', 'failed', 'failed', 'failed'] };
+  const h = await harness(t, github, { cards: [] });
+  const work_id = await githubWork(h);
+  await h.cancel(work_id);
+  await h.settle('a removal refused', async () => (await h.show(work_id)).labelExit?.attempts.length === 1);
+  const created = (await h.accept({
+    request_id: 'new-1',
+    operation: 'new',
+    ticket: { repository: 'acme/project', number: 3 },
+    keepPredecessorPullRequest: false,
+    origin: 'local-cli',
+  })) as unknown as { created: string | null };
+  assert.ok(created.created);
+  await h.settle('the ended cycle let go of the label', async () => (await h.show(work_id)).labelExit?.state === 'superseded');
+
+  assert.deepEqual(labels(github), ['ready-for-agent']);
+  assert.equal((await h.show(work_id)).labelExit!.attempts.length, 1);
+  assert.equal((await h.show(created.created)).labelExit, undefined);
 });

@@ -213,8 +213,8 @@ export type GitHubCleanup<T> =
     };
 /** `revocation`: outcome of the self-revocation (DELETE /installation/token) of the single-use grant after the POST attempt. */
 export type TokenRevocation = RevocationResult['kind'] | 'not-issued';
-/** What the caller reads beside a write that was refused locally, answered with an unexpected status, or lost. */
 const validLabel = (label: unknown) => typeof label === 'string' && /^[^\u0000-\u001f\u007f]{1,256}$/.test(label);
+/** What the caller reads beside a write that was refused locally, answered with an unexpected status, or lost. */
 const writeSteps = {
   comment: {
     invalid: 'Comment rejected locally; nothing was sent.',
