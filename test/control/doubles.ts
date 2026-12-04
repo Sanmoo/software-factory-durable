@@ -292,6 +292,17 @@ export function githubDoubles(remote: Remote) {
     if (fault?.startsWith('unknown')) return { kind: 'unknown', observedAt: observedAt(), code: 'GITHUB_TRANSPORT_UNAVAILABLE', nextStep: 'synthetic' };
     return { kind: 'accepted', observedAt: observedAt(), ...(created ? { comment: { commentId: created.commentId, url: created.url } } : {}) };
   };
+  /** Comments of the Factory's App on issue `number` led by `marker`. */
+  const ownMarked = (number: number, marker: string) => ({
+    kind: 'observed' as const,
+    source: 'github-rest' as const,
+    observedAt: observedAt(),
+    completeness: 'complete' as const,
+    candidates: (remote.comments?.[number] ?? [])
+      .filter(item => item.viaApp === factoryAppId && item.body.startsWith(`<!-- ${marker} -->\n`))
+      .map(item => ({ commentId: item.commentId, url: item.url, createdAt: item.createdAt })),
+    limitations: ['synthetic'],
+  });
   const tracker: IssueTracker = {
     checkAccess() {
       throw new Error('not used by admission');
@@ -490,31 +501,20 @@ export function githubDoubles(remote: Remote) {
         },
         { number: ref.number, questionId },
       ),
-    // Ticket 23: the controller's replies to `/factory` commands carry their own marker.
-    findReply: (ref, replyId) =>
-      track(
-        'findReply',
-        () => {
-          const candidates = (remote.comments?.[ref.number] ?? [])
-            .filter(item => item.viaApp === factoryAppId && item.body.startsWith(`<!-- software-factory:reply:${replyId} -->\n`))
-            .map(item => ({ commentId: item.commentId, url: item.url, createdAt: item.createdAt }));
-          return {
-            kind: 'observed' as const,
-            source: 'github-rest' as const,
-            observedAt: observedAt(),
-            completeness: 'complete' as const,
-            candidates,
-            limitations: ['synthetic'],
-          };
-        },
-        { number: ref.number, replyId },
-      ),
+    // The controller's replies to `/factory` commands carry their own marker; so do the Notices.
+    findReply: (ref, replyId) => track('findReply', () => ownMarked(ref.number, `software-factory:reply:${replyId}`), { number: ref.number, replyId }),
+    findNotice: (ref, noticeId) => track('findNotice', () => ownMarked(ref.number, `software-factory:notice:${noticeId}`), { number: ref.number, noticeId }),
     postComment: (ref, posted, effect) =>
       track(
         'postComment',
         () => {
           const outcome = remote.postOutcomes?.shift();
-          const marker = posted.kind === 'question' ? `software-factory:question:${posted.questionId}` : `software-factory:reply:${posted.replyId}`;
+          const marker =
+            posted.kind === 'question'
+              ? `software-factory:question:${posted.questionId}`
+              : posted.kind === 'reply'
+                ? `software-factory:reply:${posted.replyId}`
+                : `software-factory:notice:${posted.noticeId}`;
           const created = comment(`<!-- ${marker} -->\n${posted.body}`, { id: 41898282, login: 'factory-app[bot]', type: 'Bot' }, ref.number, factoryAppId);
           if (outcome !== 'unknown-not-created' && outcome !== 'failed')
             (remote.comments ??= {})[ref.number] = [...(remote.comments?.[ref.number] ?? []), created];

@@ -1,0 +1,190 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { impediment } from '../../src/control/rules/impediment-owner.js';
+import { noticesDue, type NoticeFacts } from '../../src/control/rules/notices.js';
+import { blockedFailureImpediment, blockedStartImpediment } from '../../src/control/rules/recovery.js';
+import type { WorkEnvironment } from '../../src/control/types.js';
+
+const at = '2026-12-04T10:00:00.000Z';
+const work = (facts: Partial<NoticeFacts> = {}): NoticeFacts => ({
+  result: 'open',
+  repository: { repository: 'acme/project', repositoryId: 1, base: 'main' },
+  impediments: [],
+  authorization: {
+    source: 'github-rest',
+    basis: { repositoryConfigured: true, issueState: 'open', label: { id: 5, name: 'ready-for-agent' } },
+    publication: { observedAt: at, completeness: 'complete', associatedPullRequests: 0, limitations: [] },
+    state: 'authorized',
+    observedAt: at,
+    tracking: 'labels',
+  },
+  execution: null,
+  missingCapabilities: [],
+  told: [],
+  ...facts,
+});
+const notDeclared = impediment({ code: 'ENVIRONMENT_NOT_DECLARED', scope: 'work', since: at, nextStep: 'run `factory new`' });
+const invalid = impediment({ code: 'ENVIRONMENT_DECLARATION_INVALID', scope: 'work', since: at, nextStep: 'run `factory new`' });
+const baseChanged = impediment({ code: 'BASE_TARGET_CHANGED', scope: 'work', since: at, nextStep: 'run `factory resume`' });
+const environment = (sha256: string): WorkEnvironment => ({
+  state: 'invalid',
+  commit: 'c'.repeat(40),
+  sha256,
+  errors: [
+    { path: 'apk[0].version', message: 'must be exact' },
+    { path: 'images', message: 'must be a list' },
+  ] as never,
+  observedAt: at,
+});
+const operatorFooter = 'There is nothing to answer here. Removing the label `ready-for-agent` from this issue cancels the Work.';
+
+test('a missing environment declaration is noticed to the developer with the commit on the base as the act', () => {
+  const [notice, ...rest] = noticesDue(work({ impediments: [notDeclared], environment: { state: 'not-declared', commit: 'c', observedAt: at } }));
+  assert.deepEqual(rest, []);
+  assert.deepEqual(notice, {
+    key: 'ENVIRONMENT_NOT_DECLARED',
+    code: 'ENVIRONMENT_NOT_DECLARED',
+    owner: 'developer',
+    body: [
+      '**Software Factory notice**',
+      '',
+      'This Work cannot start: `acme/project` has no `.factory/environment.yaml` on `main`.',
+      '',
+      'Who resolves it: you, on GitHub.',
+      '',
+      'Commit `.factory/environment.yaml`, declaring the environment the Work runs in, to `main`. The Software Factory reads it again on each pass and starts the Work.',
+    ].join('\n'),
+  });
+});
+
+test('an invalid declaration is noticed with its errors; another content of the file is another Notice', () => {
+  const facts = work({ impediments: [invalid], environment: environment('s1') });
+  const [notice] = noticesDue(facts);
+  assert.equal(notice!.key, 'ENVIRONMENT_DECLARATION_INVALID:s1');
+  assert.equal(notice!.owner, 'developer');
+  assert.equal(
+    notice!.body,
+    [
+      '**Software Factory notice**',
+      '',
+      'This Work cannot start: `.factory/environment.yaml` on `main` is invalid:',
+      '',
+      '```\napk[0].version: must be exact\nimages: must be a list\n```',
+      '',
+      'Who resolves it: you, on GitHub.',
+      '',
+      'Commit a fix of `.factory/environment.yaml` to `main`. The Software Factory reads it again on each pass and starts the Work.',
+    ].join('\n'),
+  );
+  assert.deepEqual(noticesDue({ ...facts, told: ['ENVIRONMENT_DECLARATION_INVALID:s1'] }), [], 'the same Impediment is never told again');
+  assert.equal(
+    noticesDue({ ...facts, environment: environment('s2'), told: ['ENVIRONMENT_DECLARATION_INVALID:s1'] })[0]!.key,
+    'ENVIRONMENT_DECLARATION_INVALID:s2',
+  );
+});
+
+test('a changed pull request base is noticed with restoring it as the act', () => {
+  const change = { from: 'main', to: 'release', pullRequest: 7 };
+  const [notice] = noticesDue(work({ impediments: [baseChanged], publication: { baseChange: change } }));
+  assert.equal(notice!.key, 'BASE_TARGET_CHANGED:release');
+  assert.equal(
+    notice!.body,
+    [
+      '**Software Factory notice**',
+      '',
+      'The base of pull request #7 was changed from `main` to `release` outside the Software Factory; this Work does not continue on another base.',
+      '',
+      'Who resolves it: you, on GitHub.',
+      '',
+      'Change the base of pull request #7 back to `main`. The Software Factory reads it again on each pass and resumes the Work.',
+    ].join('\n'),
+  );
+});
+
+test('an installation failure is noticed as the operator’s, with removing the label as the way to give up', () => {
+  const credential = blockedFailureImpediment('w', 'ref', 'ACTIVATE_CREDENTIAL_UNAVAILABLE', at, 'deterministic');
+  const [notice] = noticesDue(work({ impediments: [credential], execution: { blockedRequest: { code: 'ACTIVATE_CREDENTIAL_UNAVAILABLE' } } }));
+  assert.equal(notice!.key, 'RECOVERY_BLOCKED:ACTIVATE_CREDENTIAL_UNAVAILABLE');
+  assert.equal(notice!.owner, 'operator');
+  assert.equal(
+    notice!.body,
+    [
+      '**Software Factory notice**',
+      '',
+      'This Work stopped: its Execution ended with `ACTIVATE_CREDENTIAL_UNAVAILABLE`, a failure of the Software Factory installation (its configuration, credentials or login) that trying again cannot fix.',
+      '',
+      'Who resolves it: the operator of the Software Factory installation.',
+      '',
+      'The operator fixes the installation; there is nothing to do on this Ticket.',
+      '',
+      operatorFooter,
+    ].join('\n'),
+  );
+
+  const mismatch = blockedStartImpediment('w', 'START_ENVIRONMENT_CONFIGURATION_MISMATCH', null, at);
+  const [refused] = noticesDue(
+    work({ impediments: [mismatch], execution: { blockedStart: { code: 'START_ENVIRONMENT_CONFIGURATION_MISMATCH' }, blockedRequest: { code: 'X' } } }),
+  );
+  assert.equal(refused!.key, 'RECOVERY_BLOCKED:START_ENVIRONMENT_CONFIGURATION_MISMATCH');
+  assert.match(refused!.body, /^This Work stopped: its start was refused with `START_ENVIRONMENT_CONFIGURATION_MISMATCH`, a failure/m);
+
+  const [held] = noticesDue(work({ impediments: [credential], execution: { held: { code: 'WORKER_PROFILE_INVALID' } } }));
+  assert.equal(held!.key, 'RECOVERY_BLOCKED:WORKER_PROFILE_INVALID');
+  assert.match(held!.body, /its Execution ended with `WORKER_PROFILE_INVALID`/);
+
+  const [unknown] = noticesDue(work({ impediments: [credential] }));
+  assert.equal(unknown!.key, 'RECOVERY_BLOCKED');
+  assert.match(unknown!.body, /^This Work stopped: its Execution ended, a failure/m);
+});
+
+test('a missing sandbox capability is noticed as the operator’s, saying the developer may cancel and fix the declaration', () => {
+  const [notice, ...rest] = noticesDue(work({ missingCapabilities: ['persistent-disk', 'docker'] }));
+  assert.deepEqual(rest, []);
+  assert.equal(notice!.key, 'SANDBOX_CAPABILITY_MISSING:docker:persistent-disk');
+  assert.equal(
+    notice!.body,
+    [
+      '**Software Factory notice**',
+      '',
+      'This Work cannot start: `.factory/environment.yaml` of `acme/project` requires a sandbox capability this installation does not provide (docker, persistent-disk).',
+      '',
+      'Who resolves it: the operator of the Software Factory installation.',
+      '',
+      "The operator changes the installation's sandbox. You may instead cancel this Work and fix the declaration on `main` for the next cycle.",
+      '',
+      operatorFooter,
+    ].join('\n'),
+  );
+  const jira = work({ missingCapabilities: ['docker'], authorization: { ...work().authorization, basis: { project: 'P' } } as never });
+  assert.match(noticesDue(jira)[0]!.body, /Removing the admission label from this issue cancels the Work\.$/);
+});
+
+test('no Notice for a closed Work, a wait without owner, the pause, a Question, a stop of the developer’s or what the Factory recovers from', () => {
+  const declared = { impediments: [notDeclared], environment: { state: 'not-declared' as const, commit: 'c', observedAt: at } };
+  assert.deepEqual(noticesDue(work({ ...declared, result: 'cancelled' })), []);
+  assert.deepEqual(noticesDue(work({ ...declared, result: 'closed-unmerged' })), []);
+  const silent = [
+    impediment({ code: 'DEPENDENCY_PENDING', scope: 'work', since: at, nextStep: '' }),
+    impediment({ code: 'ENVIRONMENT_NOT_EVALUATED', scope: 'work', since: at, nextStep: '' }),
+    impediment({ code: 'GLOBAL_PAUSE', scope: 'installation', nextStep: '' }),
+    impediment({ code: 'RECOVERY_CESSATION_UNCONFIRMED', scope: 'work', since: at, nextStep: '' }),
+    impediment({ code: 'EXECUTION_TIMEOUT', scope: 'work', since: at, nextStep: '' }),
+    impediment({ code: 'PULL_REQUEST_CLOSED_UNMERGED', scope: 'work', since: at, nextStep: '' }),
+    // A blocked recovery the developer decides is asked by a Question, never noticed.
+    blockedFailureImpediment('w', 'ref', 'BUILDER_FAILED', at, 'repeated'),
+    { ...blockedFailureImpediment('w', 'ref', 'ACTIVATE_CREDENTIAL_UNAVAILABLE', at, 'deterministic'), questionId: 'q' },
+  ];
+  assert.deepEqual(noticesDue(work({ impediments: silent })), []);
+  // The Impediment's facts are not there (a record read before them): nothing is told on a guess.
+  assert.deepEqual(noticesDue(work({ impediments: [notDeclared, invalid, baseChanged] })), []);
+});
+
+test('two Impediments at once are two Notices; the same one recorded twice is one', () => {
+  const due = noticesDue(
+    work({ impediments: [notDeclared, notDeclared], environment: { state: 'not-declared', commit: 'c', observedAt: at }, missingCapabilities: ['docker'] }),
+  );
+  assert.deepEqual(
+    due.map(item => item.key),
+    ['ENVIRONMENT_NOT_DECLARED', 'SANDBOX_CAPABILITY_MISSING:docker'],
+  );
+});

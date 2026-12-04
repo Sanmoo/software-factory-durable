@@ -1497,6 +1497,20 @@ export type FeedbackReply = {
     updatedAt: string;
   };
 };
+/**
+ * A Notice on the Work's Ticket: an Impediment that waits for a native act of the developer or for the operator, told once. `key` is its
+ * identity (code and reasons). Published as the replies are: intent before the effect, discovery after doubt; `withdrawn` when the Impediment
+ * left, or the Work ended, before anything was sent.
+ */
+export type WorkNotice = {
+  noticeId: string;
+  key: string;
+  code: string;
+  owner: 'developer' | 'operator';
+  body: string;
+  recordedAt: string;
+  publication: Omit<FeedbackReply['publication'], 'state'> & { state: FeedbackReply['publication']['state'] | 'withdrawn' };
+};
 /** The correction under way (identity kept across its activations, charged once at its confirmed start). Ticket 22 fields are absent on
  * corrections opened before it (seams of ticket 19). */
 export type WorkCorrection = {
@@ -1847,6 +1861,8 @@ export type WorkView = {
   corrections?: ClosedCorrection[];
   /** Ticket 23 (absent on earlier records): human feedback of the own PR/Ticket recorded for the next safe activation of a correction. */
   feedback?: FeedbackView | null;
+  /** The Notices of the Work's Impediments on its Ticket (absent on earlier records), most recent last. */
+  notices?: WorkNotice[];
   /** A pending operational recovery (ticket 26 decides it); consumed by the start of the recovery Execution. */
   /** v2 ticket 07: absent until a preservation gate accepted (only on a sandbox without a persistent disk). */
   preservation?: PreservationView;

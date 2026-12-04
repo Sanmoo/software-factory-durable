@@ -398,10 +398,15 @@ export async function openControl(options: {
   const calendar = options.execution?.calendar ?? { now: () => Date.now() };
   // v2 (V2-04): a Work whose pinned declaration requires a capability the installation's sandbox does not declare never starts. Derived at
   // each read from the pin and the declared capabilities (both fixed for this run), never stored: no fallback, nothing prepared on a guess.
+  const missingOf = (work: WorkRecord) =>
+    work.result === 'open' && work.environment?.state === 'pinned'
+      ? missingCapabilities(work.environment.pin.declaration, options.execution?.sandbox.capabilities)
+      : [];
   const capabilityGate = (work: WorkRecord): Impediment | null => {
-    if (work.result !== 'open' || work.environment?.state !== 'pinned') return null;
-    const missing = missingCapabilities(work.environment.pin.declaration, options.execution?.sandbox.capabilities);
-    return missing.length ? { ...capabilityImpediment(missing, { repository: work.repository.repository }), since: work.environment.pinnedAt } : null;
+    const missing = missingOf(work);
+    return missing.length && work.environment?.state === 'pinned'
+      ? { ...capabilityImpediment(missing, { repository: work.repository.repository }), since: work.environment.pinnedAt }
+      : null;
   };
   // Boot facts of THIS run (ticket 26): a repository whose host Git cache was being prepared stays blocked (a fetch/clone may still run).
   // The Harness quota wait of a credential the Execution uses (its Builder's or a Reviewer's), which holds every Work's start until its reset.
@@ -432,6 +437,7 @@ export async function openControl(options: {
           tracker: options.access.tracker,
           readWorks: () => readWorks(state),
           stopped: () => stopped,
+          missingCapabilities: missingOf,
         })
       : undefined;
   // Jira ticket 06: answers (and guidance) read from the origin Card of each Jira Work; publication goes through the Jira source round below.

@@ -133,3 +133,37 @@ test('a comment listing beyond the page cap is incomplete (unavailable), never a
     assert.equal('candidates' in read || 'comments' in read, false, 'never an empty search or proven absence');
   }
 });
+
+test('a Notice is ONE issue comment led by its own marker under a single-use issues:write grant; findNotice discovers only the App’s', async t => {
+  const nid = '7d3f2a10-1b2c-4d5e-8f90-a1b2c3d4e5f6';
+  const world = await compose(t, {
+    issues: [issue(3)],
+    pulls: [],
+    comments: [{ id: 10, issue: 3, body: `<!-- software-factory:notice:${nid} -->\nquoted`, user: { id: 9, login: 'human', type: 'User' } }],
+  });
+  const notice = { kind: 'notice' as const, noticeId: nid, body: 'This Work cannot start.' };
+  const rejected = [
+    await world.tracker.postComment(ticket, notice, { effectId: effect.effectId, noticeId: qid }),
+    await world.tracker.postComment(ticket, notice, effect),
+    await world.tracker.postComment(ticket, { ...notice, body: `<!-- software-factory:reply:${qid} -->` }, { effectId: effect.effectId, noticeId: nid }),
+  ];
+  assert.deepEqual(
+    rejected.map(item => item.kind === 'failed' && item.code),
+    ['INVALID_QUESTION_COMMENT', 'INVALID_QUESTION_COMMENT', 'INVALID_QUESTION_COMMENT'],
+    'an uncorrelated effect or a body carrying a marker is rejected locally',
+  );
+
+  const result = await world.tracker.postComment(ticket, notice, { effectId: effect.effectId, noticeId: nid });
+  assert.equal(result.kind, 'published');
+  const trace = await world.trace();
+  const posts = trace.filter(entry => entry.method === 'POST' && entry.endpoint.includes('/comments'));
+  assert.deepEqual(
+    posts.map(entry => [entry.endpoint, entry.body]),
+    [['/repos/acme/project/issues/3/comments', `<!-- software-factory:notice:${nid} -->\nThis Work cannot start.`]],
+  );
+  assert.deepEqual(trace.find(entry => entry.endpoint.includes('access_tokens'))?.permissions, { metadata: 'read', issues: 'write' });
+  assert.equal(trace.filter(entry => entry.endpoint === '/installation/token' && entry.method === 'DELETE').length, 1, 'the grant is revoked');
+  const found = await world.tracker.findNotice!(ticket, nid);
+  assert.deepEqual(found.kind === 'observed' && found.candidates.map(item => item.commentId), [result.kind === 'published' && result.commentId]);
+  await assert.rejects(world.tracker.findNotice!(ticket, 'not-an-id'), /INVALID_NOTICE_ID/);
+});

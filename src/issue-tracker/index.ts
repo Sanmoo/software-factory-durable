@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { questionMarkerPrefix, replyMarkerPrefix, type GitHubScope } from '../contracts/index.js';
+import { noticeMarkerPrefix, questionMarkerPrefix, replyMarkerPrefix, type GitHubScope } from '../contracts/index.js';
 import {
   InvalidGitHubObservation,
   UnverifiedGitHubAccess,
@@ -19,8 +19,11 @@ import type {
   DependencyPrincipal,
   DependencyProblem,
   GitHubTicketRef,
+  CommentEffect,
   GitHubTrackerScope,
   IssueTracker,
+  QuestionComment,
+  QuestionSearch,
   TicketCommentFact,
   TrackerComment,
   TrackerUnavailable,
@@ -46,6 +49,16 @@ const maxGraphNodes = 100;
 const maxCommentPages = 10;
 const questionMarker = (questionId: string) => `<!-- ${questionMarkerPrefix}${questionId} -->`;
 const replyMarker = (replyId: string) => `<!-- ${replyMarkerPrefix}${replyId} -->`;
+const noticeMarker = (noticeId: string) => `<!-- ${noticeMarkerPrefix}${noticeId} -->`;
+/** Each comment kind: its identity, whether the effect correlates to it, and its marker. */
+function commentIdentity(comment: QuestionComment, effect: CommentEffect) {
+  if (comment.kind === 'question')
+    return { id: comment.questionId, correlated: 'questionId' in effect && effect.questionId === comment.questionId, marker: questionMarker };
+  if (comment.kind === 'reply') return { id: comment.replyId, correlated: 'replyId' in effect && effect.replyId === comment.replyId, marker: replyMarker };
+  if (comment.kind === 'notice')
+    return { id: comment.noticeId, correlated: 'noticeId' in effect && effect.noticeId === comment.noticeId, marker: noticeMarker };
+  return null;
+}
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const graphLimitations = [
   'Only native blocked_by relations are read; prose, "Depends on", labels, duplicates and the inverse blocking relation are never substitutes.',
@@ -289,6 +302,26 @@ export function createIssueTracker(options: { github: GitHubAccess; scopes?: Git
       ...(comment?.success ? { comment: { commentId: comment.data.id, url: comment.data.html_url } } : {}),
     };
   }
+  /** Comments of this installation's App led by `marker` (a reply or a Notice) on the Ticket; several candidates are reported, never chosen. */
+  async function findMarked(ticket: GitHubTicketRef, id: string, marker: string, invalid: string): Promise<QuestionSearch> {
+    const scope = executableScope(ticket);
+    if (!scope) return notConfigured(ticket);
+    if (!uuid.test(id)) throw new Error(invalid);
+    const read = await comments(scope, ticket);
+    if (!read.ok) return unavailable(scope.repository, read);
+    return {
+      kind: 'observed',
+      source: 'github-rest',
+      observedAt: read.observedAt,
+      completeness: 'complete',
+      candidates: ownMarked(read.value, marker, options.github.appId).map(comment => ({
+        commentId: comment.commentId,
+        url: comment.url,
+        createdAt: comment.createdAt,
+      })),
+      limitations: ["Only comments performed by this installation's App with the exact marker count; a listing is not an atomic snapshot."],
+    };
+  }
   return {
     async readTicketComments(ticket) {
       const scope = executableScope(ticket);
@@ -342,42 +375,29 @@ export function createIssueTracker(options: { github: GitHubAccess; scopes?: Git
         limitations: ["Only comments performed by this installation's App with the exact marker line count; a listing is not an atomic snapshot."],
       };
     },
-    async findReply(ticket, replyId) {
-      const scope = executableScope(ticket);
-      if (!scope) return notConfigured(ticket);
-      if (!uuid.test(replyId)) throw new Error('INVALID_REPLY_ID');
-      const read = await comments(scope, ticket);
-      if (!read.ok) return unavailable(scope.repository, read);
-      return {
-        kind: 'observed',
-        source: 'github-rest',
-        observedAt: read.observedAt,
-        completeness: 'complete',
-        candidates: ownMarked(read.value, replyMarker(replyId), options.github.appId).map(comment => ({
-          commentId: comment.commentId,
-          url: comment.url,
-          createdAt: comment.createdAt,
-        })),
-        limitations: ["Only comments performed by this installation's App with the exact reply marker count; a listing is not an atomic snapshot."],
-      };
-    },
+    findReply: (ticket, replyId) => findMarked(ticket, replyId, replyMarker(replyId), 'INVALID_REPLY_ID'),
+    findNotice: (ticket, noticeId) => findMarked(ticket, noticeId, noticeMarker(noticeId), 'INVALID_NOTICE_ID'),
     async postComment(ticket, comment, effect) {
       const scope = executableScope(ticket);
       const observedAt = new Date().toISOString();
       if (!scope) return { kind: 'failed', observedAt, code: 'REPOSITORY_NOT_CONFIGURED', nextStep: 'Only configured repositories receive Questions.' };
-      const id = comment.kind === 'question' ? comment.questionId : comment.kind === 'reply' ? comment.replyId : '';
-      const correlated = comment.kind === 'question' ? 'questionId' in effect && effect.questionId === id : 'replyId' in effect && effect.replyId === id;
+      const identity = commentIdentity(comment, effect);
       if (
-        (comment.kind !== 'question' && comment.kind !== 'reply') ||
-        !uuid.test(id) ||
-        !correlated ||
-        comment.body.includes(questionMarkerPrefix) ||
-        comment.body.includes(replyMarkerPrefix)
+        !identity ||
+        !uuid.test(identity.id) ||
+        !identity.correlated ||
+        [questionMarkerPrefix, replyMarkerPrefix, noticeMarkerPrefix].some(prefix => comment.body.includes(prefix))
       ) {
         return { kind: 'failed', observedAt, code: 'INVALID_QUESTION_COMMENT', nextStep: 'Rejected locally; nothing was sent.' };
       }
-      const marker = comment.kind === 'question' ? questionMarker(id) : replyMarker(id);
-      const written = await options.github.comment(scope, ticket.number, `${marker}\n${comment.body}`);
+      const marker = identity.marker(identity.id);
+      // A Notice goes under its own write grant; a Question and a reply under the Question's.
+      const written = await options.github.comment(
+        scope,
+        ticket.number,
+        `${marker}\n${comment.body}`,
+        comment.kind === 'notice' ? 'notice-publish' : 'question-publish',
+      );
       const revocation = written.revocation;
       if (!written.ok)
         return written.outcome === 'unknown'
