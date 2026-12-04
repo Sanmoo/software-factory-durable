@@ -151,8 +151,9 @@ A credencial entra por `factory login --harness claude-code --root <raiz>`, num 
 O arquivo é `credentials/claude-code.json`, modo `0600`, com o tipo, o valor e a data em que foi
 gravado. A fábrica nunca o renova: quando ele expira ou é revogado, o operador roda o login de novo.
 
-O `doctor` confere, sem chamada de rede, que o arquivo existe, é privado e está no formato do seu
-tipo (`claude-code-credential`). O token de assinatura vale um ano: a partir de 335 dias da data
+O `doctor` confere, sem chamada de rede, que o arquivo é privado e deste usuário
+(`credential-file:models.builder`, como toda credencial) e que existe e está no formato do seu tipo
+(`claude-code-credential`). O token de assinatura vale um ano: a partir de 335 dias da data
 gravada, o `doctor` avisa para renová-lo. O `doctor` também marca o perfil do Builder como
 `unverified`: **o Harness Claude Code é aceito e ainda não foi provado** por um aceite real.
 
@@ -161,7 +162,8 @@ Uma credencial recusada pelo Harness bloqueia o Trabalho com `WORKER_CREDENTIAL_
 reinício que o Harness informou, sem gastar Recuperação, e nenhuma Execução nova começa com a mesma
 credencial enquanto isso. O `show` diz, em cada Execução da cadeia, o Harness e o `profile` com que
 ela rodou: `runtime` (a versão do binário, ou o perfil do Pi), `model` e `credential` (o tipo da
-credencial).
+credencial). Uma Execução cujo início a fábrica só confirmou ao se recuperar, pelo recibo gravado,
+tem `credential: null`: o tipo só é conhecido no início ao vivo.
 
 Para trocar o Harness do Builder: parar a fábrica, editar `config.yaml` e reiniciar. A fábrica nunca
 troca de Harness, de modelo ou de credencial por conta própria.

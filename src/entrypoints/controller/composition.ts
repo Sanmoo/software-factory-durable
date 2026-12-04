@@ -348,10 +348,12 @@ export function productionSkillPack(): Promise<SkillPackId> {
   return latestContinuationPack(factorySkillPackIds, skillPackContinues);
 }
 
-/** #290: the Builder on the Claude Code Harness, with the Factory's prompt, its configured model and the installation credential; else `pi`. */
+/** The Builder on the Claude Code Harness, with the Factory's prompt, its configured model and the installation credential; else `pi`. */
 function builderProfile<Pi>(input: ProductionInput, pi: Pi) {
   const model = input.effective.models.builder;
-  if (model.harness !== 'claude-code' || !model.credentialFile) return pi;
+  if (model.harness !== 'claude-code') return pi;
+  // The configuration requires the file; without it the Builder is refused, never put back on the Pi.
+  if (!model.credentialFile) throw new Error('HARNESS_CREDENTIAL_FILE');
   return {
     harness: 'claude-code' as const,
     systemPrompt: productionProfile.prompts.builder,

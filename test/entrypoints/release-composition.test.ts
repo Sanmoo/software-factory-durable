@@ -130,7 +130,7 @@ test('#48: a role runs at its configured reasoning level; the roles without one 
   );
 });
 
-test('#290: a Builder on the Claude Code Harness runs its configured model with the installation credential; the Reviewers stay on the Pi', async () => {
+test('a Builder on the Claude Code Harness runs its configured model with the installation credential; the Reviewers stay on the Pi', async () => {
   const builder = {
     provider: 'anthropic',
     model: 'claude-any-id',

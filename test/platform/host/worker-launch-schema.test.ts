@@ -85,7 +85,7 @@ test('a push policy names the Work branch of a GitHub issue or of a Jira Card, a
     assert.equal(push(branch), false, branch);
 });
 
-test('#290: a launch takes a Claude Code profile for the Builder only, with an absolute credential file and no credential value', () => {
+test('a launch takes a Claude Code profile for the Builder only, with an absolute credential file and no credential value', () => {
   const claudeCode = {
     harness: 'claude-code',
     systemPrompt: 'Build.',
