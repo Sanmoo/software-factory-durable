@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { CodeRepository, FeedbackObservation } from '../../code-repository/index.js';
-import type { ControlReceipt, ConversationCommentFact, FeedbackRequest, FeedbackView, HumanFeedback, WorkCorrection } from '../types.js';
+import type { ControlReceipt, ConversationCommentFact, FeedbackReply, FeedbackRequest, FeedbackView, HumanFeedback, WorkCorrection } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
 import {
   commentCommand,
@@ -371,7 +371,7 @@ export function createFeedbackDesk(deps: Parameters<typeof observeFeedback>[0] &
   };
 }
 
-type ReplyUpdate =
+export type ReplyUpdate =
   | { kind: 'begin' }
   | { kind: 'published'; comment: { commentId: number; url: string } }
   | { kind: 'failed' | 'unknown'; code: string }
@@ -384,19 +384,22 @@ export async function recordReplyPublication(session: Session, work_id: string, 
     const work = (await tx.doc(works, work_id, null)).work;
     const reply = work?.feedback?.replies?.find(item => item.replyId === replyId);
     if (!reply) return 'stale';
-    const publication = reply.publication;
-    const at = new Date().toISOString();
-    if (update.kind === 'begin') {
-      if (publication.state !== 'intended' && publication.state !== 'failed') return 'stale';
-      Object.assign(publication, { state: 'attempting', updatedAt: at });
-    } else if (update.kind === 'published' || update.kind === 'discovered')
-      Object.assign(publication, { state: 'published', comment: update.comment, code: null, updatedAt: at });
-    else if (update.kind === 'failed') Object.assign(publication, { state: 'failed', failures: publication.failures + 1, code: update.code, updatedAt: at });
-    else if (update.kind === 'unknown' || update.kind === 'undetermined') Object.assign(publication, { state: 'ambiguous', code: update.code, updatedAt: at });
-    // Discovery proved no reply exists: it may be attempted again (the same intent).
-    else Object.assign(publication, { state: 'intended', updatedAt: at });
-    return publication.state;
+    return commentTransition(reply.publication, update, new Date().toISOString());
   }, BACKGROUND_CONTEXT);
+}
+
+/** One transition of the publication of a Factory comment (a reply or a Notice), in the caller's commit; `stale` when it does not apply. */
+export function commentTransition(publication: Omit<FeedbackReply['publication'], 'state'> & { state: string }, update: ReplyUpdate, at: string): string {
+  if (update.kind === 'begin') {
+    if (publication.state !== 'intended' && publication.state !== 'failed') return 'stale';
+    Object.assign(publication, { state: 'attempting', updatedAt: at });
+  } else if (update.kind === 'published' || update.kind === 'discovered')
+    Object.assign(publication, { state: 'published', comment: update.comment, code: null, updatedAt: at });
+  else if (update.kind === 'failed') Object.assign(publication, { state: 'failed', failures: publication.failures + 1, code: update.code, updatedAt: at });
+  else if (update.kind === 'unknown' || update.kind === 'undetermined') Object.assign(publication, { state: 'ambiguous', code: update.code, updatedAt: at });
+  // Discovery proved no comment exists: it may be attempted again (the same intent).
+  else Object.assign(publication, { state: 'intended', updatedAt: at });
+  return publication.state;
 }
 
 /** Inside a commit: the Work's pending human requests that were folded into `correction` become part of it (identity kept). */

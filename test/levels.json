@@ -27,6 +27,7 @@
     "test/control/jira-conversation-rules.test.ts",
     "test/control/jira-link-rules.test.ts",
     "test/control/jira-notice-rules.test.ts",
+    "test/control/notice-rules.test.ts",
     "test/control/forget-rules.test.ts",
     "test/control/loss-rules.test.ts",
     "test/control/mergeblock-rules.test.ts",

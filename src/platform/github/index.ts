@@ -50,6 +50,8 @@ const permissions = {
   'repository-fetch': { metadata: 'read', contents: 'read' },
   // Controller publication of a durable Question on its Ticket issue (spec §5.5): one POST of an issue comment, nothing else.
   'question-publish': { metadata: 'read', issues: 'write' },
+  // Controller publication of a Notice on its Ticket issue: one POST of an issue comment, nothing else.
+  'notice-publish': { metadata: 'read', issues: 'write' },
   // One write of a Triage publication on its Ticket issue (a label added or removed by relative operation, or the
   // `not_planned` closing), each under its own single-use grant. Never a replacement of the label set, the body or any other field.
   'triage-publish': { metadata: 'read', issues: 'write' },
@@ -160,10 +162,11 @@ export interface GitHubAccess {
   /** Ticket 14: the App's bot user (`<slug>[bot]` from GET /app, its user id read with an installation token of `scope`); null when unknown. */
   appIdentity(scope: GitHubScope, purpose?: 'publication-read' | 'tracker-read'): Promise<{ login: string; id: number } | null>;
   /**
-   * The Question write: one POST of an issue comment under a fresh reduced `question-publish` grant (issues:write, this repository only).
-   * Never retried. `unknown` (transport loss, 5xx, unexpected success payload) means the comment may exist: discover it before posting again.
+   * The Question write: one POST of an issue comment under a fresh reduced `question-publish` grant (issues:write, this repository only), or
+   * `notice-publish` for a Notice. Never retried. `unknown` (transport loss, 5xx, unexpected success payload) means the comment may exist:
+   * discover it before posting again.
    */
-  comment(scope: GitHubScope, issueNumber: number, body: string): Promise<GitHubWrite>;
+  comment(scope: GitHubScope, issueNumber: number, body: string, purpose?: 'question-publish' | 'notice-publish'): Promise<GitHubWrite>;
   /**
    * One write of a Triage publication on an issue: its comment, one label added or removed by relative operation (never the
    * whole set), or the `not_planned` closing. Same guarantees as `comment`: a fresh single-use grant, never retried, `unknown` when the
@@ -686,7 +689,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
     issueNumber: number,
     valid: boolean,
     request: {
-      purpose: 'question-publish' | 'triage-publish' | 'admission-label-remove' | 'stack-write';
+      purpose: 'question-publish' | 'notice-publish' | 'triage-publish' | 'admission-label-remove' | 'stack-write';
       endpoint: string;
       /** JSON body, already serialized. */
       input?: string;
@@ -913,10 +916,10 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
       });
       return read.ok ? read.value : null;
     },
-    comment(scope, issueNumber, body) {
+    comment(scope, issueNumber, body, purpose = 'question-publish') {
       const valid = typeof body === 'string' && Boolean(body) && body.length <= 60000;
       return issueWrite(scope, issueNumber, valid, {
-        purpose: 'question-publish',
+        purpose,
         endpoint: `/repos/${scope.repository}/issues/${issueNumber}/comments`,
         input: JSON.stringify({ body }),
         status: 201,

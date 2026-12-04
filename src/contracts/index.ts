@@ -73,6 +73,8 @@ export interface RepositoryFetchCredentials {
 export const questionMarkerPrefix = 'software-factory:question:';
 /** Ticket 23: stable correlation marker of the controller's reply to a `/factory` command: `<!-- software-factory:reply:<reply-id> -->`. */
 export const replyMarkerPrefix = 'software-factory:reply:';
+/** Stable correlation marker of a Notice on the Work's Ticket: `<!-- software-factory:notice:<notice-id> -->`. */
+export const noticeMarkerPrefix = 'software-factory:notice:';
 /** Stable correlation marker of a published Verdict: first line `<!-- software-factory:triage:<triage-request-id> -->`. */
 export const triageMarkerPrefix = 'software-factory:triage:';
 /**
