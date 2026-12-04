@@ -122,6 +122,18 @@ test(
   },
 );
 
+test('a quota the subscription ran out of ends a Reviewer on Claude Code with its own failure code and the reset', { timeout: remainingMs() }, async t => {
+  const resetsAt = Math.floor(Date.now() / 1000) + 7200;
+  const run = await launch(t, [{ quota: resetsAt }], { role: 'spec', files, bootstrap: review([]), subscription: true });
+  assert.equal(run.code, 0, run.output);
+  const { status, opinion } = resultOf(run);
+  assert.deepEqual(
+    [status, opinion.conclusion, opinion.code, opinion.quotaResetsAt],
+    ['interrupted', 'failure', 'WORKER_HARNESS_QUOTA_LIMIT', new Date(resetsAt * 1000).toISOString()],
+  );
+  assert.equal(run.api.messages().length, 1, 'never retried');
+});
+
 // The budget of a Reviewer on Claude Code: the numbers of `reviewer-v1`, with the relaxations of the Builder's on this Harness.
 const reads = (count: number) => Array.from({ length: count }, (_, item) => use(`checkout/f${item}`));
 const cancelled = (run: Run) => {

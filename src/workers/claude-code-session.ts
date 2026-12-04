@@ -683,6 +683,9 @@ function toolsOf(
 const completedNormally = (signal: AbortSignal, ended: Awaited<ReturnType<typeof builderTurns>> | undefined) =>
   !signal.aborted && ended?.interrupted === false && ended.result?.subtype === 'success';
 
+/** The Harness failures that close a Reviewer's session with their own opinion code; any other one is a plain interruption. */
+const reviewerClosures: Partial<Record<HarnessFailure, 'credential' | 'quota'>> = { 'credential-refused': 'credential', 'quota-limit': 'quota' };
+
 /** The Reviewer's opinion, composed and preserved as on the Pi, from how its session ended, its last message and the reads the Host observed. */
 async function reviewerOpinion(
   options: Options,
@@ -701,8 +704,8 @@ async function reviewerOpinion(
       ? ends.budgetExhausted
       : 'providerUnavailable' in ends
         ? ('provider' as const)
-        : 'harnessFailure' in ends && ends.harnessFailure === 'credential-refused'
-          ? ('credential' as const)
+        : 'harnessFailure' in ends
+          ? reviewerClosures[ends.harnessFailure]
           : undefined;
   const composed = composeOpinion({
     role: invocation.context.role as Exclude<typeof invocation.context.role, 'builder'>,
@@ -719,6 +722,7 @@ async function reviewerOpinion(
     profile: { id: claudeCodeProfileId, modelBudget: invocation.modelBudget ?? null },
     host: observer.summary(review.required),
     ...(closedBy && { closedBy }),
+    quotaResetsAt: 'quotaResetsAt' in ends ? ends.quotaResetsAt : undefined,
   });
   return { status, sessionFile, opinion: await recordOpinion(options.records, invocation.context, composed) };
 }

@@ -552,6 +552,8 @@ export type ExecutionPorts = {
   builder: Pick<Invocation, 'skillPack' | 'modelBudget' | 'copyOutput' | 'editSourceMaxBytes'>;
   /** the credential of the Builder's Harness (its `credentialFile`); a quota wait is this credential's. Absent: one unnamed credential. */
   builderCredential?: string;
+  /** the credential of each Reviewer's Harness, as `builderCredential`: a quota wait of it holds the Executions and review rounds that use it. */
+  reviewerCredentials?: Partial<Record<ReviewerRole, string>>;
   /** Ticket 17: removal of OWN environments and preservation of their evidence after a confirmed delivery. Absent = no environment cleanup. */
   cleanup?: CleanupPorts;
 };
@@ -731,11 +733,12 @@ export type ExecutionView = {
     mcpCalls?: Record<string, number>;
     /** a request of the Builder's Harness ran in the subscription's paid overage, in some activation of the Execution. */
     overage?: true;
-    /** the quota limit that ended it: the reset the Harness gave (null: none) and the Builder's credential. */
+    /** the quota limit that ended it: the reset the Harness gave (null: none) and the credential of the role it stopped. */
     quota?: { resetsAt: string | null; credential: string | null };
   } | null;
   /** `detail` (ticket 50): what the Sandbox said about the refusal (changed identity fields, divergent seed file). */
-  held: { code: string; phase: string; at: string; nextStep: string; detail?: string } | null;
+  /** `quota`: a hold by `WORKER_HARNESS_QUOTA_LIMIT` in a review round, the reset and credential its wait takes. */
+  held: { code: string; phase: string; at: string; nextStep: string; detail?: string; quota?: { resetsAt: string | null; credential: string | null } } | null;
   completion: { automatic: false; reason: string };
   /** Review rounds of this Execution (ticket 12); absent when reviews are not composed. Reviewers never hold a Slot of their own.
    * Ticket 13: `firstRound` continues the round numbers of earlier Executions of the Work; `verification` is Control's presence/correlation
@@ -1841,7 +1844,7 @@ export type WorkView = {
     waitSeconds: number;
     attempt: number;
     /** v2 (Operator decision 5): the cause the sandbox gave for the refusal, when it gave one (the reason shown for the wait). */ detail?: string | null;
-    /** a Harness quota wait (`WORKER_HARNESS_QUOTA_LIMIT`) holds every Builder of this credential (`ExecutionPorts.builderCredential`). */
+    /** a Harness quota wait (`WORKER_HARNESS_QUOTA_LIMIT`) holds every role of this credential (`ExecutionPorts.builderCredential`, `reviewerCredentials`). */
     credential?: string | null;
   } | null;
   /** Ticket 50: operator remedy accepted with a retry, applied by the NEXT preparation (recreate the divergent artifact seeds) or, ticket 47, the

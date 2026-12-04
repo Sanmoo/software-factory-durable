@@ -148,9 +148,16 @@ export function observedRead(read: ToolDefinition, observer: ReturnType<typeof c
 const closedOpinions = {
   provider: ['failure', 'WORKER_PROVIDER_UNAVAILABLE'],
   credential: ['failure', 'WORKER_CREDENTIAL_REFUSED'],
+  quota: ['failure', 'WORKER_HARNESS_QUOTA_LIMIT'],
   requests: ['cancelled', 'REVIEWER_BUDGET_EXHAUSTED'],
   tools: ['cancelled', 'REVIEWER_BUDGET_EXHAUSTED'],
 } as const;
+
+const closedOpinion = (closedBy: keyof typeof closedOpinions | undefined) =>
+  closedBy ? closedOpinions[closedBy] : (['cancelled', 'REVIEWER_INTERRUPTED'] as const);
+/** The reset the Harness gave with the quota that closed the session. */
+const quotaReset = ({ closedBy, quotaResetsAt }: { closedBy?: string | undefined; quotaResetsAt?: string | undefined }) =>
+  closedBy === 'quota' && quotaResetsAt ? { quotaResetsAt } : {};
 
 export function composeOpinion(input: {
   role: ReviewerRole;
@@ -163,8 +170,10 @@ export function composeOpinion(input: {
   model: { providerId: string; modelId: string };
   profile: { id: string; modelBudget: string | null };
   host: ReturnType<ReturnType<typeof createReadObserver>['summary']>;
-  /** Why an interrupted session closed (Host fact): its own request/tool budget count, a model request that failed without a Host abort, or a credential the Harness refused. */
-  closedBy?: 'requests' | 'tools' | 'provider' | 'credential';
+  /** Why an interrupted session closed (Host fact): its own request/tool budget count, a model request that failed without a Host abort, a
+   * credential the Harness refused, or the quota of that credential (with the reset the Harness gave). */
+  closedBy?: 'requests' | 'tools' | 'provider' | 'credential' | 'quota';
+  quotaResetsAt?: string | undefined;
 }): Omit<ReviewOpinion, 'reference' | 'recordedAt'> {
   const base = {
     version: 1 as const,
@@ -189,8 +198,8 @@ export function composeOpinion(input: {
     hostChecks,
   });
   if (input.status !== 'completed') {
-    const [conclusion, code] = input.closedBy ? closedOpinions[input.closedBy] : (['cancelled', 'REVIEWER_INTERRUPTED'] as const);
-    return failed(conclusion, code);
+    const [conclusion, code] = closedOpinion(input.closedBy);
+    return { ...failed(conclusion, code), ...quotaReset(input) };
   }
   // The WHOLE final message is the verdict: a bare JSON object, or exactly one fenced block holding it. Never extracted from prose.
   const message = (input.finalText ?? '').trim();
@@ -301,5 +310,6 @@ export const opinionSchema = z.strictObject({
     .string()
     .regex(/^[0-9a-f]{64}$/)
     .nullable(),
+  quotaResetsAt: z.iso.datetime().optional(),
   recordedAt: z.iso.datetime(),
 });
