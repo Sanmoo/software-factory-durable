@@ -140,12 +140,7 @@ function executionDoubles(control: () => Control, scripts: Script[], options: { 
   return { ports, calls, acks };
 }
 
-async function harness(
-  t: { after(fn: () => Promise<void>): void },
-  remote: Remote,
-  scripts: Script[],
-  options: { cessation?: boolean } = {},
-) {
+async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote, scripts: Script[], options: { cessation?: boolean } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-question-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const github = githubDoubles(remote);
@@ -647,9 +642,9 @@ const at = (iso: string, body: string, author = operator, overrides: Partial<Ret
   updatedAt: iso,
   ...overrides,
 });
-test('review 2/3/4/6: edited, older, App-performed, non-developer and control-character answers never apply; unauthorized comments leave no request document', async t => {
+test('edited, older, App-performed, non-developer and control-character answers never apply; unauthorized comments leave no request document', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const h = await harness(t, remote, [{ kind: 'ask', questionId: qid(30), question: 'Pinned?' }]);
+  const h = await harness(t, remote, [{ kind: 'ask', questionId: qid(30), question: 'Which file?' }]);
   await h.start();
   await h.until(async () => (await h.byNumber())[3]?.execution?.slot.held === false);
   await h.until(async () => (remote.comments?.[3] ?? []).length === 1);

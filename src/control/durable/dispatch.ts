@@ -694,7 +694,7 @@ export function createDispatcher(deps: {
             attempt: 1,
             handoff: event.summary,
             authorizedChanges: await authorizedChangesOf(work.work_id, execution),
-            operatorRequests: await operatorRequestsOf(work.work_id),
+            developerRequests: await developerRequestsOf(work.work_id),
             ...(await reviewContextOf(work.work_id, execution)),
             ...(multi
               ? {
@@ -904,7 +904,7 @@ export function createDispatcher(deps: {
         attempt: decision.attempt,
         handoff: event.summary,
         authorizedChanges: await authorizedChangesOf(work.work_id, execution),
-        operatorRequests: await operatorRequestsOf(work.work_id),
+        developerRequests: await developerRequestsOf(work.work_id),
         ...(await reviewContextOf(work.work_id, execution)),
         previousFailures: { [plan.role]: reviewerFailure(reviewer) },
         ...continuedSession(plan, decision),
@@ -1009,8 +1009,8 @@ export function createDispatcher(deps: {
 
   /** The Execution interrupted before this one when ticket 26 readmitted the Work through the queue (`interruption`), or null. */
   /** Ticket 21 (real run q21-human-v7): the preserved remote commits/files of the reconciliation this Execution carries, for its reviewers. */
-  /** Ticket 23 (real run q23-feedback-v2): the operator requests this Work accepted (treated or in its correction), for its reviewers. */
-  async function operatorRequestsOf(work_id: string) {
+  /** The developer requests this Work accepted (treated or in its correction), for its reviewers. */
+  async function developerRequestsOf(work_id: string) {
     return ((await readWork(session, work_id))?.feedback?.requests ?? [])
       .filter(item => item.state === 'treated' || item.state === 'in-correction')
       .map(item => ({
@@ -3762,10 +3762,7 @@ export function createDispatcher(deps: {
     if (!target || !configured) return { kind: 'repair-not-revalidated', reasons: [target ? 'REPOSITORY_NOT_CONFIGURED' : 'OWN_PULL_REQUEST_NOT_PUBLISHED'] };
     // Ticket 23: the human feedback is read again too — a review approved/dismissed just before the start withdraws ITS reason (no charge
     // when nothing remains); an unreadable feedback never confirms a review request that is still relevant.
-    const feedback = await observeFeedback(
-      { session, repository: deps.access.repository, repo: () => configured },
-      work,
-    );
+    const feedback = await observeFeedback({ session, repository: deps.access.repository, repo: () => configured }, work);
     if (feedback !== 'observed' && (work.correction?.reasons ?? []).some(item => item.code === 'HUMAN_CHANGES_REQUESTED')) {
       return { kind: 'repair-not-revalidated', reasons: ['PULL_REQUEST_FEEDBACK_NOT_READ'] };
     }

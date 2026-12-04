@@ -157,9 +157,7 @@ test('a release verifies EVERY distributed byte and fails closed without a manif
     return directory;
   };
   const configuration = (text: string) =>
-    text
-      .replaceAll('{ provider: null, model: null }', '{ provider: openai, model: gpt-6-luna }')
-      .replace('appId: null', 'appId: 123');
+    text.replaceAll('{ provider: null, model: null }', '{ provider: openai, model: gpt-6-luna }').replace('appId: null', 'appId: 123');
   // (1) A guest-asset file whose bytes change while the release manifest still claims the original hash: refused by release integrity.
   const tampered = await extract('asset-tampered');
   assert.equal(spawnSync(join(tampered, 'factory'), ['setup', '--json']).status, 0);

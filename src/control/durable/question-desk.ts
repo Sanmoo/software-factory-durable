@@ -66,12 +66,7 @@ function inputsCursorOf(work: WorkRecord) {
  * candidates are never chosen and (ticket 27) a complete empty search after a possible send is `unconfirmed`, never a repost. Ingestion: complete comment listings of Works with open Questions; strict `/factory` prefix,
  * developers' human accounts and this Work's own Ticket only. Neither path launches anything.
  */
-export function createQuestionDesk(deps: {
-  session: Session;
-  tracker: IssueTracker;
-  readWorks(): Promise<WorkRecord[]>;
-  stopped(): boolean;
-}) {
+export function createQuestionDesk(deps: { session: Session; tracker: IssueTracker; readWorks(): Promise<WorkRecord[]>; stopped(): boolean }) {
   const { session, tracker } = deps;
   let chain: Promise<void> = Promise.resolve();
   const unexpected = () => undefined;
