@@ -8,9 +8,12 @@ import type { Session } from './store.js';
 /** Notices kept per Work: an Impediment told longer ago than the kept ones may be told again. */
 const kept = 50;
 
-/** What the Work owes now, before what it already told. */
-const due = (work: WorkRecord, missingCapabilities: readonly string[], told = (work.notices ?? []).map(item => item.key)) =>
-  noticesDue({ ...work, missingCapabilities, told });
+/** What the Work owes now, before what it already told: a withdrawn Notice told nothing. */
+const due = (
+  work: WorkRecord,
+  missingCapabilities: readonly string[],
+  told = (work.notices ?? []).filter(item => item.publication.state !== 'withdrawn').map(item => item.key),
+) => noticesDue({ ...work, missingCapabilities, told });
 
 /**
  * Records, in ONE commit and before any effect, the intent of every Notice the Work owes as committed. Returns how many were recorded; a

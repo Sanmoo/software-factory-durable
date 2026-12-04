@@ -95,14 +95,23 @@ test('a Work without its environment declaration gets one Notice on its Ticket, 
   assert.equal(h.notices().length, 1);
 });
 
-test('a Notice whose Impediment left before it could be sent is withdrawn, never sent', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], environment: { kind: 'missing', commit: 'b'.repeat(40) }, postOutcomes: ['failed'] };
+test('a Notice whose Impediment left before it could be sent is withdrawn, never sent, and the Impediment coming back is told', async t => {
+  const missing = { kind: 'missing' as const, commit: 'b'.repeat(40) };
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], environment: missing, postOutcomes: ['failed'] };
   const h = await harness(t, remote);
   await h.until(async () => (await h.work()).notices?.[0]?.publication.state === 'failed', 'the first POST failed');
-  remote.environment = { kind: 'declared', commit: 'c'.repeat(40), sha256: declaredEnvironmentSha256, declaration: declaredEnvironment };
-  await h.until(async () => (await h.work()).notices?.[0]?.publication.state === 'withdrawn', 'withdrawn');
-  assert.equal(h.posts().length, 1);
-  assert.equal(h.notices().length, 0);
+  remote.environment = { kind: 'invalid', commit: 'c'.repeat(40), sha256: '1'.repeat(64), errors: [{ path: 'apk', message: 'unknown key' }] };
+  await h.until(async () => published(await h.work(), 'ENVIRONMENT_DECLARATION_INVALID'), 'the invalid declaration is told');
+  assert.equal((await h.work()).notices?.[0]?.publication.state, 'withdrawn');
+  assert.equal(h.notices().length, 1, 'the withdrawn Notice was never sent');
+
+  // The file is removed again: the withdrawn Notice told nothing, so the missing declaration is told now.
+  remote.environment = missing;
+  await h.until(async () => published(await h.work(), 'ENVIRONMENT_NOT_DECLARED'), 'the missing declaration is told');
+  assert.deepEqual(
+    h.notices().map(item => /has no|is invalid/.exec(item.body)?.[0]),
+    ['is invalid', 'has no'],
+  );
 });
 
 test('a start refused because the configuration changed the prepared environment is noticed as the operator’s, with the label as the way out', async t => {
