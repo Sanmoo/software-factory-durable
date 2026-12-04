@@ -117,7 +117,7 @@ export async function runComposedControl(
     triage?: TriagePorts;
     /** The `models.builder` entry; the release's Pi profile by default. */
     builder?: { provider: string; model: string; harness?: 'pi' | 'claude-code'; credentialFile?: string };
-    /** shortcut: the Reviewers' Claude Code credentials, which production does not compose yet; upgrade when #361 composes them from `models`. */
+    /** shortcut: the Reviewers' Claude Code credentials, which production does not compose yet; drop it when it composes them from `models`. */
     reviewerCredentials?: ExecutionPorts['reviewerCredentials'];
   },
 ) {

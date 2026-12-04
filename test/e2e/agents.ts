@@ -27,6 +27,8 @@ const pageAt = (commit: string) => (commit === proposalHead ? page : page.replac
 export const verdictText = 'Brief: add docs/FACTORY_SMOKE.md with the smoke page, validated by test -f docs/FACTORY_SMOKE.md.';
 
 export type AgentName = 'o Builder' | 'o Revisor de Spec' | 'o Revisor de Standards' | 'o Triador';
+/** A failure the Harness of `agent` reported: the code the worker gives it, and the quota's reset when there is one. */
+export type HarnessFailure = { agent: AgentName; code: string; quotaResetsAt?: string };
 type Launch = Parameters<LambdaWorkerLauncher>[0];
 type Result = Awaited<ReturnType<LambdaWorkerLauncher>>;
 type Completion = Awaited<Result['completed']>;
@@ -173,7 +175,7 @@ export function narratedAgents(input: {
     );
 
   /** Both reviewers answer the round: without findings, except `failing`, whose opinion ends with the failure its Harness reported. */
-  const reviewersAnswer = async (until: Until, workId?: string, failing?: { agent: AgentName; code: string; quotaResetsAt?: string }) => {
+  const reviewersAnswer = async (until: Until, workId?: string, failing?: HarnessFailure) => {
     const calls = [await take(until, 'o Revisor de Spec', workId), await take(until, 'o Revisor de Standards', workId)];
     for (const call of calls)
       await call.act(async tools => {
@@ -392,8 +394,7 @@ export function narratedAgents(input: {
      * The opinion of `agent` ends with a failure its Harness reported (the code, and the quota's reset when there is one) and the other
      * reviewer answers without findings: the round ends when both have answered.
      */
-    reviewerFails: (until: Until, agent: AgentName, code: string, quotaResetsAt?: string) =>
-      reviewersAnswer(until, undefined, { agent, code, ...(quotaResetsAt ? { quotaResetsAt } : {}) }),
+    reviewerFails: (until: Until, failing: HarnessFailure) => reviewersAnswer(until, undefined, failing),
 
     /**
      * The publish-only Builder pushes the verified commit to its branch, with the token of its process, then does what the call says: opens
