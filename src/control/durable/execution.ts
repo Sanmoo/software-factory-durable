@@ -470,6 +470,16 @@ export function consumeReservation(work: WorkRecord, execution: ExecutionView, a
   if (charge.kind === 'recovery' || charge.kind === 'continuation') work.pendingRecovery = null;
   budgetHistory(work, 'budget-consumed', execution.executionId, charge.counter);
 }
+/** A refused automatic start attempt spends its recovery unit even though nothing started (the refusal's hold may have released it already). */
+export function spendRefusedAttempt(work: WorkRecord, execution: ExecutionView, at: string) {
+  const charge = execution.charge;
+  if (charge?.state === 'reserved') return consumeReservation(work, execution, at);
+  if (charge?.kind !== 'recovery' || charge.state !== 'released' || !work.budget) return;
+  counterOf(work.budget, 'recoveries').consumed += 1;
+  Object.assign(charge, { state: 'consumed', settledAt: at });
+  work.pendingRecovery = null;
+  budgetHistory(work, 'budget-consumed', execution.executionId, 'recoveries');
+}
 /** Proven non-start (spec §4.4): the reservation is released without consumption; the correction/recovery stays pending. */
 export function releaseReservation(work: WorkRecord, execution: ExecutionView, at: string) {
   const charge = execution.charge;

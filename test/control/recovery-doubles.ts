@@ -279,7 +279,7 @@ export function recoveryDoubles(
       async start(input) {
         const refusal = options.startRefusal?.();
         if (refusal) {
-          log('start-refused', refusal);
+          log('start-refused', { ...refusal, diskRemedy: input.diskRemedy ?? null });
           return refusal;
         }
         const boot = `boot-${randomUUID()}`;

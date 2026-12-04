@@ -34,12 +34,21 @@ import {
   reviewerRetryLimitImpediment,
   startDecision,
   withoutCessationBlock,
+  automaticStartRemedy,
 } from '../rules/recovery.js';
 import { credentialRefusedRoles, settleInterruptedReviews } from '../rules/review-recovery.js';
-import { applyBootDeferral } from './recovery-request.js';
+import { applyBootDeferral, applyRecoveryRequest } from './recovery-request.js';
 import { interruptedEnd, questionRecordFound, recoveredQuestionDecision } from '../rules/questions.js';
 import { readWork, ticketIndex, works, type WorkRecord } from './admission.js';
-import { applyConfirmedCessation, consumeReservation, reofferUnlessCompleted, releaseReservation, settleCancelled, slots } from './execution.js';
+import {
+  applyConfirmedCessation,
+  consumeReservation,
+  reofferUnlessCompleted,
+  releaseReservation,
+  settleCancelled,
+  slots,
+  spendRefusedAttempt,
+} from './execution.js';
 import { intactRequest, questions, recordQuestionDocument } from './questions.js';
 import { pendingReviewerReservations, settleReviewerReservations } from './review-recovery.js';
 import type { Session } from './store.js';
@@ -290,7 +299,13 @@ export async function settleInterruption(
       // Cessation confirmed and nothing started: Slot and reservation free, the Work keeps its queue position.
       delete occupancy.held[execution.executionId];
       execution.slot = { ...execution.slot, held: false, releasedAt: now };
-      releaseReservation(work, execution, now);
+      const automatic =
+        settlement.decision === 'blocked' && blockingStartRefusal(settlement.code) && work.result === 'open' && !work.cancellation
+          ? automaticStartRemedy(settlement.code, work.startRemedy?.remedy ?? null)
+          : null;
+      // A refused automatic attempt still spends its recovery unit: the budget, not the operator, bounds the retries.
+      if (automatic && execution.charge?.kind === 'recovery') spendRefusedAttempt(work, execution, now);
+      else releaseReservation(work, execution, now);
       const code = execution.held?.code ?? null;
       execution.state = 'released';
       execution.held ??= {
@@ -303,6 +318,18 @@ export async function settleInterruption(
       work.history.push({ at: now, event: 'slot-released', origin: 'controller-dispatch', executionId: execution.executionId });
       if (settlement.decision === 'blocked') {
         const blocked = settlement.code!;
+        if (automatic) {
+          const request_id = `automatic:${execution.executionId}`;
+          if (automatic.remedy) work.startRemedy = { remedy: automatic.remedy, request_id, executionId: execution.executionId, at: now, seeds: [] };
+          else work.environmentRetry = { request_id, executionId: execution.executionId, at: now };
+          applyRecoveryRequest(work, {
+            executionId: execution.executionId,
+            code: blocked,
+            at: now,
+            reason: `start-remedy:${blocked}:${automatic.remedy ?? 'prepare-again'}`,
+          });
+          return record(settlement.start, 'requeued', blocked);
+        }
         // Ticket 50: a refused boot/preparation keeps its code and the Sandbox's detail, with the explicit operator retry as its exit.
         if (blockingStartRefusal(blocked)) {
           const detail = execution.held?.detail ?? null;
