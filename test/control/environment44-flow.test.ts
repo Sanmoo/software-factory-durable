@@ -118,39 +118,28 @@ test('AC2/AC3: a repository without .factory/environment.yaml never starts its W
   );
 });
 
-test('AC9: a failed environment base preparation is a visible impediment with its cause, never retried implicitly; --retry-blocked-start retries the base (set aside, prepared again)', async t => {
-  const detail =
-    'guest preparation exit 1 (a declared version missing from https://dl-cdn.alpinelinux.org/alpine/v3.23 ...): ERROR: unable to select packages: openjdk25-jdk-25.0.5.1_p2-r0';
+test('a failed environment base preparation is prepared again by the Factory (failed attempt set aside), for one recovery unit and without a block', async t => {
+  const detail = 'guest preparation exit 1: ERROR: temporary error (try again later)';
   const h = await harness(t, {}, [{ status: 'failure', code: 'ENVIRONMENT_BASE_PREPARATION_FAILED', detail }]);
-  await h.until(async () => (await h.work())?.impediments.some(item => item.code === 'RECOVERY_BLOCKED') ?? false, 'blocked');
-  let work = await h.work();
-  assert.equal(work.execution!.blockedStart!.code, 'PREPARE_ENVIRONMENT_BASE_PREPARATION_FAILED');
-  assert.deepEqual(
-    [work.execution!.state, work.execution!.slot.held, work.execution!.blockedStart!.cessation],
-    ['released', false, 'confirmed'],
-    'Slot freed at once',
-  );
-  const blocked = work.impediments.find(item => item.code === 'RECOVERY_BLOCKED')!.nextStep;
-  assert.match(blocked, /unable to select packages: openjdk25-jdk-25\.0\.5\.1_p2-r0/, 'the cause is visible');
-  assert.match(blocked, /Nothing else was installed instead/);
-  assert.match(blocked, new RegExp(`factory resume ${work.work_id} --retry-blocked-start PREPARE_ENVIRONMENT_BASE_PREPARATION_FAILED`));
-  for (let i = 0; i < 3; i++) {
-    h.time.advance();
-    await h.time.sleeping();
-  }
-  assert.equal(h.doubles.calls('prepare').length, 1, 'no implicit retry');
-  const receipt = await h.accept({
-    request_id: 'retry-env-1',
-    operation: 'resume',
-    work_id: work.work_id,
-    retry_blocked_start: 'PREPARE_ENVIRONMENT_BASE_PREPARATION_FAILED',
-    origin: 'local-cli',
-  });
-  assert.equal((receipt as { outcome: string }).outcome, 'accepted');
-  assert.deepEqual((await h.work()).environmentRetry?.request_id, 'retry-env-1');
-  await h.until(async () => (await h.work()).execution?.end?.outcome === 'completed', 'retried and started');
+  await h.until(async () => (await h.work())?.execution?.end?.outcome === 'completed', 'prepared again and started');
   const calls = h.doubles.calls('prepare').map(item => (item.detail as { retryEnvironmentBase: boolean }).retryEnvironmentBase);
-  assert.deepEqual(calls, [false, true], 'only the retried preparation retries the base');
-  work = await h.work();
-  assert.equal(work.environmentRetry, null, 'consumed by that preparation');
+  assert.deepEqual(calls, [false, true], 'only the preparation after the failure retries the base');
+  const work = await h.work();
+  assert.deepEqual([work.impediments, work.environmentRetry, work.budget!.recoveries.consumed], [[], null, 1]);
+});
+
+test('an environment base that keeps failing spends the recovery budget, one unit per attempt, and then stops on the recovery budget block', async t => {
+  const failure = { status: 'failure' as const, code: 'ENVIRONMENT_BASE_PREPARATION_FAILED', detail: 'guest preparation exit 1' };
+  const h = await harness(
+    t,
+    {},
+    Array.from({ length: 10 }, () => failure),
+  );
+  await h.until(async () => (await h.work())?.impediments.some(item => item.code === 'RECOVERY_LIMIT_REACHED') ?? false, 'budget exhausted');
+  const work = await h.work();
+  assert.deepEqual(
+    [work.impediments.map(item => item.code), work.budget!.recoveries.consumed, h.doubles.calls('prepare').length],
+    [['RECOVERY_LIMIT_REACHED'], 3, 4],
+    'the first refusal plus three attempts, no RECOVERY_BLOCKED',
+  );
 });

@@ -536,6 +536,16 @@ const remedyEffects: Record<StartRetryRemedy, string> = {
 export const remediesFor = (code: string) =>
   (Object.keys(startRetryRemedyCodes) as StartRetryRemedy[]).filter(remedy => startRetryRemedyCodes[remedy].includes(code));
 
+/**
+ * A refused start the Factory retries by itself, one recovery unit per attempt: the environment base is prepared again; a preserved disk
+ * that fails its check is first repaired on a copy, then replaced. `tried`: the disk remedy the refused start already carried. Else null (a block).
+ */
+export function automaticStartRemedy(code: string, tried: StartRetryRemedy | null): { remedy: 'repair-disk' | 'replace-disk' | null } | null {
+  if (retriesEnvironmentBase(code)) return { remedy: null };
+  if (code !== 'START_PRESERVED_DISK_CHECK_REQUIRED' || tried === 'replace-disk') return null;
+  return { remedy: tried === 'repair-disk' ? 'replace-disk' : 'repair-disk' };
+}
+
 /** `RECOVERY_BLOCKED` by a boot/preparation refusal (ticket 50), with its explicit exit (operator retry through one operational recovery). */
 export function blockedStartImpediment(workId: string, code: string, detail: string | null, since: string): Impediment {
   const remedies = remediesFor(code);

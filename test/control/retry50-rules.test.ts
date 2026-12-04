@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { blockedStartCodePattern } from '../../src/contracts/index.js';
 import {
+  automaticStartRemedy,
   blockedStartImpediment,
   blockingStartRefusal,
   bootCapacityWait,
@@ -142,4 +143,17 @@ test('a Work closed otherwise is not open, another impediment is no block, and a
   assert.equal(outcome(facts({ work: { result: 'open', current: true, impediments: [{ code: 'QUESTION_PENDING' }] } })), 'RECOVERY_NOT_BLOCKED');
   assert.equal(outcome(facts({ work: { result: 'open', current: true, impediments: [] }, execution: null })), 'RECOVERY_NOT_BLOCKED');
   assert.equal(outcome(facts({ remedy: 'rebuild-everything' as never })), 'REMEDY_NOT_APPLICABLE');
+});
+
+test('the Factory retries a refused start by itself: the environment base is prepared again, a failing preserved disk is repaired, then replaced', () => {
+  assert.deepEqual(automaticStartRemedy('PREPARE_ENVIRONMENT_BASE_PREPARATION_FAILED', null), { remedy: null });
+  assert.deepEqual(automaticStartRemedy('PREPARE_ENVIRONMENT_BASE_PREPARATION_INCOMPLETE', null), { remedy: null });
+  const disk = 'START_PRESERVED_DISK_CHECK_REQUIRED';
+  assert.deepEqual(
+    [automaticStartRemedy(disk, null), automaticStartRemedy(disk, 'repair-disk'), automaticStartRemedy(disk, 'replace-disk')],
+    [{ remedy: 'repair-disk' }, { remedy: 'replace-disk' }, null],
+    'a replaced disk that still fails is the operator decision',
+  );
+  for (const other of ['START_ENVIRONMENT_CONFIGURATION_MISMATCH', 'PREPARE_ENVIRONMENT_CONFIGURATION_MISMATCH', 'START_GUEST_ASSETS_INVALID'])
+    assert.equal(automaticStartRemedy(other, null), null, `${other} stays an operator block`);
 });
