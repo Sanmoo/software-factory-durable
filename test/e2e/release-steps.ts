@@ -65,8 +65,11 @@ Given(/^uma instalação configurada com o adapter de Sandbox `(gondolin|lambda)
   return configured(this, adapter);
 });
 
+// The roles a scenario configured on the Harness Claude Code.
+const claudeCodeRoles = new WeakMap<ReleaseWorld, string[]>();
 Given(/^uma instalação configurada com (o Builder|os Revisores) no Harness Claude Code$/, async function (this: ReleaseWorld, roles: string) {
-  await configured(this, 'lambda', roles === 'o Builder' ? ['builder'] : ['standards', 'spec']);
+  claudeCodeRoles.set(this, roles === 'o Builder' ? ['builder'] : ['standards', 'spec']);
+  await configured(this, 'lambda', claudeCodeRoles.get(this));
   // What `factory login --harness claude-code` writes: a subscription token of today, synthetic.
   const token = ['sk', 'ant', 'oat01', 'x'.repeat(40)].join('-');
   const credential = { type: 'subscription-token', value: token, createdAt: new Date().toISOString() };
@@ -134,15 +137,10 @@ Then('o doctor reprova a instalação por falta dos assets de guest', function (
 });
 
 Then('o doctor avisa que o Harness Claude Code é aceito e ainda não foi provado', function (this: ReleaseWorld) {
-  assert.match(this.last!.output, /^worker-profile:builder: unverified — The Claude Code Harness .* accepted and not yet proven/m, this.last!.output);
-});
-
-Then('o doctor reprova a instalação porque o Claude Code só é aceito no Builder', function (this: ReleaseWorld) {
-  assert.notEqual(this.last!.status, 0, this.last!.output);
-  for (const role of ['standards', 'spec'])
-    assert.match(
-      this.last!.output,
-      new RegExp(`^HARNESS_NOT_SUPPORTED: models\\.${role}\\.harness — The Claude Code Harness runs only the Builder`, 'm'),
-      this.last!.output,
-    );
+  const output = this.last!.output;
+  for (const role of claudeCodeRoles.get(this)!) {
+    assert.match(output, new RegExp(`^worker-profile:${role}: unverified — The Claude Code Harness .* accepted and not yet proven`, 'm'), output);
+    // Each role's credential is read on its own, offline.
+    assert.match(output, new RegExp(`^claude-code-credential:models\\.${role}: ok — `, 'm'), output);
+  }
 });

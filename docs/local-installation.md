@@ -121,10 +121,13 @@ Configuração inválida não produz `effective`, aplicação parcial, escrita d
 ou substituição pelo perfil pessoal. Alterações operacionais futuras entram por
 reinício, não hot reload; este incremento nunca aplica configuração ao controlador.
 
-## Claude Code no Builder
+## Claude Code no Builder e nos Revisores
 
-O Builder pode rodar no Claude Code, com um modelo da Anthropic, enquanto os Revisores e o Triager
-continuam no Pi:
+O Builder, o Revisor de Standards e o Revisor de Spec podem rodar no Claude Code, com um modelo da
+Anthropic. Cada papel escolhe o seu Harness, independente dos outros: o Builder no Pi com os
+Revisores no Claude Code, o inverso, um Revisor em cada Harness ou os três no Claude Code são
+configurações válidas. O Triager continua só no Pi: `harness: claude-code` em `triager` é recusado
+com `HARNESS_NOT_SUPPORTED`, e a mensagem aponta a #279.
 
 ```yaml
 models:
@@ -133,13 +136,24 @@ models:
     model: claude-sonnet-5-5 # qualquer id de modelo da Anthropic
     harness: claude-code
     credentialFile: credentials/claude-code.json # obrigatório, e sempre este arquivo
+  standards:
+    provider: anthropic
+    model: claude-haiku-5-5 # cada papel com o seu modelo
+    harness: claude-code
+    credentialFile: credentials/claude-code.json
+  spec: { provider: openai, model: gpt-6-luna } # este Revisor fica no Pi
 ```
+
+Um Revisor no Claude Code tem as mesmas ferramentas que teria no Pi (`read`, e `bash` de leitura onde o
+adapter de Sandbox o oferece), o prompt da fábrica para o seu papel, o orçamento `reviewer-v1` e o
+mesmo formato de parecer.
 
 - O provedor `anthropic` vai com `harness: claude-code`, e só com ele. `pi` com `anthropic`, ou
   `claude-code` com outro provedor, são recusados com `HARNESS_PROVIDER_MISMATCH`.
 - `credentialFile` é o arquivo que `factory login --harness claude-code` grava. Outro valor, ou a
   ausência dele, é recusado com `HARNESS_CREDENTIAL_FILE`. Assim o login nunca grava um arquivo que o
-  worker não lê.
+  worker não lê. Cada papel usa a credencial da sua própria entrada; hoje todas apontam para o mesmo
+  arquivo.
 - O id do modelo não depende de release: um modelo novo da Anthropic se usa pelo id. Ele tem letras,
   dígitos, `.`, `_` e `-`.
 - A versão do binário do Claude Code é a que a release traz. Nada da configuração pessoal do Claude
@@ -156,21 +170,24 @@ A credencial entra por `factory login --harness claude-code --root <raiz>`, num 
 O arquivo é `credentials/claude-code.json`, modo `0600`, com o tipo, o valor e a data em que foi
 gravado. A fábrica nunca o renova: quando ele expira ou é revogado, o operador roda o login de novo.
 
-O `doctor` confere, sem chamada de rede, que o arquivo é privado e deste usuário
-(`credential-file:models.builder`, como toda credencial) e que existe e está no formato do seu tipo
-(`claude-code-credential`). O token de assinatura vale um ano: a partir de 335 dias da data
-gravada, o `doctor` avisa para renová-lo. O `doctor` também marca o perfil do Builder como
-`unverified`: **o Harness Claude Code é aceito e ainda não foi provado** por um aceite real.
+O `doctor` confere, sem chamada de rede e para cada papel no Claude Code, que o arquivo é privado e
+deste usuário (`credential-file:models.<papel>`, como toda credencial) e que existe e está no formato
+do seu tipo (`claude-code-credential:models.<papel>`). O token de assinatura vale um ano: a partir de
+335 dias da data gravada, o `doctor` avisa para renová-lo. O `doctor` também marca o perfil de cada
+papel no Claude Code como `unverified` (`worker-profile:<papel>`): **o Harness Claude Code é aceito e
+ainda não foi provado** por um aceite real.
 
 Uma credencial recusada pelo Harness bloqueia o Trabalho com `WORKER_CREDENTIAL_REFUSED` e indica
 `factory login --harness claude-code`. O limite de quota da assinatura faz o Trabalho esperar até o
 reinício que o Harness informou, sem gastar Recuperação, e nenhuma Execução nova começa com a mesma
-credencial enquanto isso. O `show` diz, em cada Execução da cadeia, o Harness e o `profile` com que
-ela rodou: `runtime` (a versão do binário, ou o perfil do Pi), `model` e `credential` (o tipo da
-credencial). Uma Execução cujo início a fábrica só confirmou ao se recuperar, pelo recibo gravado,
-tem `credential: null`: o tipo só é conhecido no início ao vivo.
+credencial enquanto isso. O mesmo vale para um Revisor: a credencial recusada bloqueia o Trabalho
+nomeando a credencial daquele papel, e a quota faz a rodada esperar. O `show` diz, em cada Execução da
+cadeia e em cada Revisor das suas rodadas, o Harness e o `profile` com que rodou: `runtime` (a versão
+do binário, ou o perfil do Pi), `model` e `credential` (o tipo da credencial). Uma Execução cujo início
+a fábrica só confirmou ao se recuperar, pelo recibo gravado, tem `credential: null`, e um Revisor nessa
+situação tem `profile: null`: o perfil só é conhecido no início ao vivo.
 
-Para trocar o Harness do Builder: parar a fábrica, editar `config.yaml` e reiniciar. A fábrica nunca
+Para trocar o Harness de um papel: parar a fábrica, editar `config.yaml` e reiniciar. A fábrica nunca
 troca de Harness, de modelo ou de credencial por conta própria.
 
 ## Fontes de Tickets
