@@ -11,7 +11,7 @@ import { continueStop, stopQuestion, stopsOf, type StopCode } from '../rules/sto
 import { ticketIndex, works, type WorkRecord } from './admission.js';
 import { applyGrant, ensureBudget } from './budget.js';
 import { cancelIn } from './cycles.js';
-import { questions, questionSha256, readQuestions, withdrawFactoryQuestion } from './questions.js';
+import { questions, questionSha256, readQuestions, withdrawFactoryQuestion, type FactorySubject } from './questions.js';
 import { applyRecoveryRequest } from './recovery-request.js';
 import type { Session } from './store.js';
 
@@ -22,9 +22,11 @@ import type { Session } from './store.js';
 
 type Limits = Pick<ConfiguredRepository, 'correctionLimit' | 'recoveryLimit'>;
 type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
-type Subject = { budget: BudgetCounterName } | { stop: StopCode };
+type Subject = FactorySubject;
 const counters: readonly BudgetCounterName[] = ['corrections', 'recoveries', 'continuations'];
 const exhausted = (work: WorkRecord, counter: BudgetCounterName) => work.impediments.some(item => item.code === exhaustionCodes[counter]);
+/** Nothing of the Work runs: its Execution, if any, ended and released its Slot. */
+const idle = (work: WorkRecord) => !(work.execution && occupying(work.execution));
 const stopsOfWork = (work: WorkRecord) => stopsOf({ impediments: work.impediments, blockedRequest: work.execution?.blockedRequest });
 /** What the Work needs a decision on now. */
 const subjects = (work: WorkRecord): Subject[] => [
@@ -61,7 +63,7 @@ async function settle(tx: Tx, work_id: string, limits: (repository: string) => L
   if (open === 'cancelled') return open;
   const now = subjects(work);
   // A stop is asked about only once nothing of the Work runs: its Execution ended and released its Slot.
-  const settled = !(work.execution && occupying(work.execution));
+  const settled = idle(work);
   for (const subject of now) if (!open.has(key(subject)) && ('budget' in subject || settled)) await ask(tx, work, subject, limits, at);
   const current = new Set(now.map(key));
   for (const subject of open.values()) if (!current.has(key(subject))) await withdrawFactoryQuestion(tx, work, subject, 'controller-dispatch', at);
@@ -94,7 +96,7 @@ async function currentWork(tx: Tx, work_id: string) {
  */
 async function apply(tx: Tx, work: WorkRecord, question: QuestionView, subject: Subject, limits: (repository: string) => Limits | undefined, at: string) {
   const { questionId, answer } = question;
-  const live = 'budget' in subject || (stopsOfWork(work).includes(subject.stop) && !(work.execution && occupying(work.execution)));
+  const live = 'budget' in subject || (stopsOfWork(work).includes(subject.stop) && idle(work));
   const decision = live ? budgetAnswer(answer!.text) : 'none';
   decided(question).decision = decision;
   const request_id = `factory-question-${questionId}`;

@@ -409,21 +409,17 @@ export async function recordInputsCursor(session: Session, work_id: string, curs
   }, BACKGROUND_CONTEXT);
 }
 
+/** What a Factory Question is about: an exhausted budget counter, or a stop where trying again by itself is not safe. */
+export type FactorySubject = { budget: BudgetCounterName } | { stop: StopCode };
 /** The record of what a Factory Question is about, when it is about this budget counter or stop. */
-const aboutOf = (question: QuestionView, subject: { budget: BudgetCounterName } | { stop: StopCode }) =>
+const aboutOf = (question: QuestionView, subject: FactorySubject) =>
   'budget' in subject ? (question.budget?.counter === subject.budget ? question.budget : null) : question.stop?.code === subject.stop ? question.stop : null;
 
 /**
  * In the caller's commit: the open Factory Question about this budget counter or stop is withdrawn, because the exhaustion or the stop was
  * resolved another way.
  */
-export async function withdrawFactoryQuestion(
-  tx: Tx,
-  work: WorkRecord,
-  subject: { budget: BudgetCounterName } | { stop: StopCode },
-  origin: 'controller-dispatch' | 'local-cli',
-  at: string,
-) {
+export async function withdrawFactoryQuestion(tx: Tx, work: WorkRecord, subject: FactorySubject, origin: 'controller-dispatch' | 'local-cli', at: string) {
   for (const questionId of work.questions ?? []) {
     const question = (await tx.doc(questions, questionId, null)).question;
     const about = question && aboutOf(question, subject);
