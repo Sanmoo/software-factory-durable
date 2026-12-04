@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { After, Given, Then, When, setDefaultTimeout, setWorldConstructor } from '@cucumber/cucumber';
 import type { QuestionView } from '../../src/control/index.js';
 import { remainingMs } from '../runner/budget.js';
-import { incorporatedHead, repairHead, verdictText } from './agents.js';
+import { incorporatedHead, repairHead, verdictText, type AgentName } from './agents.js';
 import { FactoryWorld, triageLabels, type ListedWork } from './world.js';
 
 // The steps of the features in features/. A "Quando" acts as the developer, the operator (CLI, Painel or the machine), another person, an
@@ -54,12 +54,12 @@ export const terms = {
   'sem ocupar Capacidade de Triagem': (request: TriageRequestShown) => request.capacity === 'none',
   // The factory's comment that publishes a Verdict: its marker first, and the text the narrated Triager recorded.
   'comentário com o Parecer': (comment: string) => comment.startsWith('<!-- software-factory:triage:') && comment.includes(verdictText),
-  // The wait the factory gives a Work while the quota of the Builder's credential runs out, with when it ends.
+  // The wait the factory gives a Work while the quota of an agent's credential runs out, with when it ends.
   'aguarda a quota do Harness': (work: ListedWork) => work.result === 'open' && work.dispatch.quotaWait !== undefined,
   'aguarda a quota do Harness até': (work: ListedWork, until: string) => work.dispatch.quotaWait?.until === until,
-  // The Work's Impediment for the credential the Harness refused, and the step it names to resolve it.
+  // The Work's Impediment for the credential the Harness refused (the Builder's or a Reviewer's), and the step it names to resolve it.
   'Bloqueio de credencial do Harness': (work: ListedWork) =>
-    work.impediments.some(impediment => impediment.code === 'RECOVERY_BLOCKED' && impediment.nextStep.includes('WORKER_CREDENTIAL_REFUSED')),
+    work.impediments.some(impediment => impediment.code === 'RECOVERY_BLOCKED' && /\b(WORKER|REVIEWER)_CREDENTIAL_REFUSED\b/.test(impediment.nextStep)),
   'como próximo passo': (work: ListedWork, command: string) => work.impediments.some(impediment => impediment.nextStep.includes(command)),
 } as const;
 /** The outcomes of a Verdict as the scenarios name them. */
@@ -210,15 +210,21 @@ const builderReceivesVerdict: Step = async world => {
   await (await world.factory()).agents.builderReceives(world.until.bind(world), verdictText);
   return builderProposes(world);
 };
-// The Harness Claude Code feature: the reset of the quota the Builder ran into, as an instant of the factory's calendar.
+// The Harness Claude Code feature: the reset of the quota an agent ran into, as an instant of the factory's calendar.
 const quotaReset = new WeakMap<FactoryWorld, string>();
-const builderHitsQuota =
-  (hour: number): Step =>
+const hitsQuota =
+  (agent: AgentName, hour: number): Step =>
   async world => {
     const reset = await world.nextHour(hour);
     quotaReset.set(world, reset);
-    await (await world.factory()).agents.builderFails(world.until.bind(world), 'WORKER_HARNESS_QUOTA_LIMIT', reset);
+    await harnessFails(world, agent, 'WORKER_HARNESS_QUOTA_LIMIT', reset);
   };
+/** The call of `agent` ends with a failure its Harness reported: the Builder's call fails; a Reviewer's opinion carries it. */
+async function harnessFails(world: FactoryWorld, agent: AgentName, code: string, quotaResetsAt?: string) {
+  const { agents } = await world.factory();
+  const until = world.until.bind(world);
+  return agent === 'o Builder' ? agents.builderFails(until, code, quotaResetsAt) : agents.reviewerFails(until, agent, code, quotaResetsAt);
+}
 const showsQuotaWait: Step = (world, name) => shown(world, 'aguardando a quota do Harness', terms['aguarda a quota do Harness'], name);
 const toExecuting = [ticket, developerMarksReady, showsExecuting];
 
@@ -598,13 +604,22 @@ Given('um Trabalho em execução', function (this: FactoryWorld) {
   return replay(this, toExecuting);
 });
 Given('um Trabalho que aguarda a quota do Harness', function (this: FactoryWorld) {
-  return replay(this, [...toExecuting, builderHitsQuota(19), showsQuotaWait]);
+  return replay(this, [...toExecuting, hitsQuota('o Builder', 19), showsQuotaWait]);
 });
-When(/^o Builder esbarra no limite de quota do Harness, com reinício às (\d\d):00$/, function (this: FactoryWorld, hour: string) {
-  return builderHitsQuota(Number(hour))(this);
+Given('uma instalação com os Revisores no Harness Claude Code', function (this: FactoryWorld) {
+  this.reviewersOnClaudeCode();
 });
-When('o Builder tem a credencial recusada pelo Harness', async function (this: FactoryWorld) {
-  await (await this.factory()).agents.builderFails(this.until.bind(this), 'WORKER_CREDENTIAL_REFUSED');
+Given('um Trabalho em revisão', function (this: FactoryWorld) {
+  return replay(this, [...toExecuting, builderProposes]);
+});
+When(
+  /^(o Builder|o Revisor de Standards|o Revisor de Spec) esbarra no limite de quota do Harness, com reinício às (\d\d):00$/,
+  function (this: FactoryWorld, agent: AgentName, hour: string) {
+    return hitsQuota(agent, Number(hour))(this);
+  },
+);
+When(/^(o Builder|o Revisor de Standards|o Revisor de Spec) tem a credencial recusada pelo Harness$/, function (this: FactoryWorld, agent: AgentName) {
+  return harnessFails(this, agent, 'WORKER_CREDENTIAL_REFUSED');
 });
 When(/^chegam as (\d\d):00$/, function (this: FactoryWorld, hour: string) {
   const reset = quotaReset.get(this)!;

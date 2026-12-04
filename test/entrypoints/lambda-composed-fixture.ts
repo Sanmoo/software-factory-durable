@@ -117,6 +117,8 @@ export async function runComposedControl(
     triage?: TriagePorts;
     /** The `models.builder` entry; the release's Pi profile by default. */
     builder?: { provider: string; model: string; harness?: 'pi' | 'claude-code'; credentialFile?: string };
+    /** shortcut: the Reviewers' Claude Code credentials, which production does not compose yet; upgrade when #361 composes them from `models`. */
+    reviewerCredentials?: ExecutionPorts['reviewerCredentials'];
   },
 ) {
   const { world, github, fake, guests, clock, watch } = lambda;
@@ -143,7 +145,7 @@ export async function runComposedControl(
     },
   });
   if (composed.status !== 'composed') throw new Error(`not composed: ${JSON.stringify(composed)}`);
-  const ports: ExecutionPorts = composed.ports;
+  const ports: ExecutionPorts = { ...composed.ports, ...(input.reviewerCredentials ? { reviewerCredentials: input.reviewerCredentials } : {}) };
   const dir = input.storage ?? (await mkdtemp(join(tmpdir(), 'factory-lambda-')));
   if (!input.storage) t.after(() => rm(dir, { recursive: true, force: true }));
   const time = manualClock();
