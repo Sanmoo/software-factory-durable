@@ -84,9 +84,6 @@ export function commitIdentityEnv(identity: Readonly<{ name: string; email: stri
   ];
 }
 
-/** Existing owner only. The callback's cwd/env never crosses this authority boundary.
- * UTF-8 is intentionally fatal (Records default): arbitrary binary Bash is OPEN.
- */
 /**
  * What the role changes in a Bash command. A reviewer has the Bash only where the adapter offers it (Host-only flag), never the output copy
  * and no uncertain effect: it has no write effects to protect, so a failed command answers an error and its `read` goes on (`invalidate`).
@@ -109,6 +106,9 @@ function commandEnvironment(reviewer: boolean, identity: readonly string[]) {
     : { name: 'factory-builder', fixed: [...identity, `PATH=${guestPath}`, `HOME=${guestHome}`] };
 }
 
+/** Existing owner only. The callback's cwd/env never crosses this authority boundary.
+ * UTF-8 is intentionally fatal (Records default): arbitrary binary Bash is OPEN.
+ */
 export function boundBashTools(options: ReadBinding & { vm: GuestOwner }, valid: () => boolean, revoke: () => void, publishedCopies = new Set<string>()) {
   const bound = Object.freeze({ ...options.context });
   // Trusted host snapshot precedes any await. JSON cannot qualify a VM or

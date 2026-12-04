@@ -403,13 +403,13 @@ type CompositionRefusal =
   /** #62: the Gondolin adapter boots the release's guest assets, and this release distributes none. */
   | { status: 'refused'; code: 'RELEASE_GUEST_ASSETS_ABSENT'; roles: [] };
 
-/** What refuses the whole composition before anything is composed, or the installation's selected adapter. */
 /** The reviewers' Host policy: the release's, plus the Bash when the installation's adapter declares it. */
 const reviewerPolicy = (capabilities: SandboxCapabilities) => ({
   ...productionProfile.reviewer,
   ...(capabilities.reviewerBash === true ? { reviewerBash: true } : {}),
 });
 
+/** What refuses the whole composition before anything is composed, or the installation's selected adapter. */
 function compositionRefusal(
   input: ProductionInput,
 ): CompositionRefusal | { status: 'selected'; adapter: Extract<ReturnType<typeof selectSandboxAdapter>, { status: 'selected' }> } {

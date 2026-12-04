@@ -41,7 +41,6 @@ function authorizedChangesNote(changes: { questionId: string; commits: readonly 
   );
 }
 
-/** The branch's commits, so a reviewer can judge the history without git; free text stays quoted. */
 /** What the reviewer is told it has. With the adapter's `bash` it also learns the limits of that tool and that it never counts as a read. */
 function toolsNote(bash: boolean): string {
   const read = 'paths under /workspace and /artifacts; use offset/limit to continue a truncated read; images are supported';
@@ -53,6 +52,7 @@ function toolsNote(bash: boolean): string {
         'every changed path. Never ask for more tools.';
 }
 
+/** The branch's commits, so a reviewer can judge the history without git; free text stays quoted. */
 function commitsNote(handoff: ProposalHandoff): string[] {
   if (!handoff.commits?.length) return [];
   const truncated = handoff.commitsTruncated ? ` (only the latest 20 of ${handoff.commitCount ?? 'more'})` : '';

@@ -26,7 +26,7 @@ import type { GuestExecRequest, GuestExecResult, GuestUser, LambdaChannel } from
  * independent layers: the tools the binding accepts (reviewers: `read` and `bash`) and the guest Unix user its programs run as (`reviewer`:
  * owns nothing, no `docker` group, no forwarding). A context of another invocation, Work, environment or boot is refused.
  *
- * Residual risk, documented (V2-23): the `reviewer` user can reach the guest's local ports over loopback (the hook agent on 9000, `sshd`,
+ * Residual risk, documented: the `reviewer` user can reach the guest's local ports over loopback (the hook agent on 9000, `sshd`,
  * the WebSocket listener, anything a container publishes) and the network of the Sandbox, because its `bash` is an ordinary command of that
  * user. It cannot write, use Docker or reach a credential; it can read whatever the user can read, the Builder's output copies included. */
 export const lambdaToolOrigin: QualifiedProfileOrigin = 'factory-lambda-ssh-channel-v1';
