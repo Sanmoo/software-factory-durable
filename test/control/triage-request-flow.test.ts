@@ -33,10 +33,7 @@ const triageCard = (issueId: string, key: string, overrides: Parameters<typeof c
   return item;
 };
 
-async function harness(
-  t: { after(fn: () => Promise<void>): void },
-  options: { github?: Remote; jira?: JiraRemote; sources: TicketSource[] },
-) {
+async function harness(t: { after(fn: () => Promise<void>): void }, options: { github?: Remote; jira?: JiraRemote; sources: TicketSource[] }) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-triage-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const remote = options.github ?? { issues: [], pulls: {} };

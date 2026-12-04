@@ -19,7 +19,7 @@ import { activeExecution } from './execution.js';
 import { acceptAnswer, readQuestion, recordIgnored } from './questions.js';
 import type { Session } from './store.js';
 
-// Ticket 23 (spec §10, §11.3): human feedback — a developer's CHANGES_REQUESTED review of the own PR, an explicit `repair` (local CLI or a
+// Human feedback — a developer's CHANGES_REQUESTED review of the own PR, an explicit `repair` (local CLI or a
 // strict `/factory repair` comment on the Ticket or the own PR) — is RECORDED on the Work with its identity, origin, version and content,
 // whatever the Work is doing; nothing is delivered to a running activity, nothing is launched, nothing is charged here. The repair
 // observation (ticket 22's desk) folds the records into the Work's correction at its next safe point, in commit order.
@@ -55,11 +55,7 @@ function ignore(feedback: FeedbackView, at: string, origin: string, code: string
  * (content as submitted); a recorded review whose trigger a later approval/dismissal removed is withdrawn — only that one, never an
  * independent request, and never a statement that human merge approval is satisfied. Unauthorized reviews leave a bounded summary only.
  */
-export async function recordReviewFeedback(
-  session: Session,
-  work_id: string,
-  observation: Extract<FeedbackObservation, { kind: 'observed' }>,
-) {
+export async function recordReviewFeedback(session: Session, work_id: string, observation: Extract<FeedbackObservation, { kind: 'observed' }>) {
   return session.commit(async tx => {
     const index = await tx.doc(ticketIndex);
     const work = (await tx.doc(works, work_id, null)).work;
@@ -238,7 +234,7 @@ export async function acceptRepairRequest(
         };
       }
     }
-    // Spec §11.3: a developer's comment command is answered on the Ticket (intent here, in the SAME commit; published by the question desk).
+    // A developer's comment command is answered on the Ticket (intent here, in the SAME commit; published by the question desk).
     if (work && input.origin.kind === 'github-comment') {
       const record = feedbackOf(work);
       const at = new Date().toISOString();
@@ -271,11 +267,7 @@ export async function acceptRepairRequest(
  * The single ingestion of a `/factory` comment of a Work (its Ticket or its own PR): one authentication/correlation rule for answers and
  * repairs. Unauthorized or ineligible commands leave a bounded summary only; prose is nothing.
  */
-export async function ingestComment(
-  session: Session,
-  work: Pick<WorkRecord, 'work_id' | 'admittedAt'>,
-  comment: ConversationCommentFact,
-) {
+export async function ingestComment(session: Session, work: Pick<WorkRecord, 'work_id' | 'admittedAt'>, comment: ConversationCommentFact) {
   const command = commentCommand(
     { ...comment, createdAt: Date.parse(comment.createdAt), updatedAt: Date.parse(comment.updatedAt) },
     { admittedAt: Date.parse(work.admittedAt) },

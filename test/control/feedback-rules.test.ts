@@ -40,7 +40,7 @@ const review = (
   body,
   url: `https://github.com/acme/project/pull/4#pullrequestreview-${sequence}`,
 });
-test("AC1: only a developer's CHANGES_REQUESTED is a trigger; bots, App-performed, third parties and COMMENTED reviews grant nothing", () => {
+test("only a developer's CHANGES_REQUESTED is a trigger; bots, App-performed, third parties and COMMENTED reviews grant nothing", () => {
   const reviews = [
     review('CHANGES_REQUESTED'),
     { ...review('CHANGES_REQUESTED', { id: 9, login: 'stranger', type: 'User' }), authorAssociation: 'NONE' },
@@ -77,7 +77,10 @@ test("AC1: only a developer's CHANGES_REQUESTED is a trigger; bots, App-performe
     ['AUTHOR_NOT_DEVELOPER', 'AUTHOR_IS_BOT', 'AUTHOR_UNKNOWN'],
   );
   const notDeveloper = reviewRequests({
-    reviews: [{ ...review('CHANGES_REQUESTED'), authorAssociation: 'CONTRIBUTOR' }, review('CHANGES_REQUESTED', { id: 7, login: 'acme', type: 'Organization' })],
+    reviews: [
+      { ...review('CHANGES_REQUESTED'), authorAssociation: 'CONTRIBUTOR' },
+      review('CHANGES_REQUESTED', { id: 7, login: 'acme', type: 'Organization' }),
+    ],
     reviewComments: [],
     digest,
   });
@@ -277,9 +280,7 @@ test('AC5: the human part of the prompt carries identity/version/content as data
   assert.ok(section.includes('where they conflict, the request prevails over that answer'), 'a human request prevails over earlier Question answers');
   const prompt = repairSection({ correctionId: 'c1', base: 'main', branch: 'factory/3-x', checkout: '/workspace/checkout', reasons: [reason] }).join('\n');
   assert.ok(
-    prompt.includes('HUMAN_CHANGES_REQUESTED (') &&
-      prompt.includes('NEVER push in this activation') &&
-      prompt.includes('Human requests from developers'),
+    prompt.includes('HUMAN_CHANGES_REQUESTED (') && prompt.includes('NEVER push in this activation') && prompt.includes('Human requests from developers'),
   );
   assert.ok(!prompt.includes('Update your branch'), 'a human request alone never updates the base');
   // Tools named are only those of the Builder session (ask_user, handoff); no other tool is invented.

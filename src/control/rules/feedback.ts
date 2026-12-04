@@ -12,7 +12,7 @@ import type {
 import { fenced, scopeReasonDecision } from './continuation.js';
 import { authorizeCommentAuthor, parseFactoryCommand } from './questions.js';
 
-// Pure rules of ticket 23 (spec §10, §11.3): which human feedback is a trigger (a developer's CHANGES_REQUESTED review, an explicit
+// Pure rules of human feedback: which human feedback is a trigger (a developer's CHANGES_REQUESTED review, an explicit
 // authorized repair request), when a review's trigger is removed (a later approval of the same reviewer, a dismissal), where an explicit
 // repair lands by phase, which human reasons of a correction were never delivered to its Builder, and the human part of the repair prompt.
 // No I/O, clock or randomness: callers supply every fact (and the digest). Nothing here approves, merges or bypasses anything.
@@ -24,15 +24,11 @@ type Digest = (text: string) => string;
 
 export type ReviewOutcome = { active: HumanFeedback[]; inactive: Record<string, 'APPROVED_LATER' | 'DISMISSED'>; ignored: { origin: string; code: string }[] };
 /**
- * Spec §10: a developer's `CHANGES_REQUESTED` review is a trigger whatever commit it was submitted on (a push never removes it). A LATER
+ * A developer's `CHANGES_REQUESTED` review is a trigger whatever commit it was submitted on (a push never removes it). A LATER
  * `APPROVED` review by the same reviewer, or the review's dismissal (GitHub then reports it `DISMISSED`), removes ITS trigger only. A
  * `COMMENTED` review is prose. Bots, App-performed and third-party reviews grant nothing. Content = body + its inline comments (bounded).
  */
-export function reviewRequests(input: {
-  reviews: readonly ReviewFact[];
-  reviewComments: readonly ReviewCommentFact[];
-  digest: Digest;
-}): ReviewOutcome {
+export function reviewRequests(input: { reviews: readonly ReviewFact[]; reviewComments: readonly ReviewCommentFact[]; digest: Digest }): ReviewOutcome {
   // GitHub's ISO-8601 UTC instants order lexicographically; a review without one (pending/draft) was never submitted.
   const submitted = input.reviews
     .filter(review => typeof review.submittedAt === 'string' && review.submittedAt.length > 0)
@@ -47,9 +43,7 @@ export function reviewRequests(input: {
       continue;
     }
     if (review.state !== 'CHANGES_REQUESTED') continue;
-    const author = review.author
-      ? authorizeCommentAuthor(review.author, review.authorAssociation)
-      : { authorized: false as const, code: 'AUTHOR_UNKNOWN' };
+    const author = review.author ? authorizeCommentAuthor(review.author, review.authorAssociation) : { authorized: false as const, code: 'AUTHOR_UNKNOWN' };
     if (!author.authorized) {
       ignored.push({ origin: `github-review:${review.reviewId}`, code: author.code });
       continue;
@@ -85,9 +79,9 @@ export type CommentCommand =
   | { kind: 'prose' }
   | { kind: 'ignored'; code: string; questionId?: string };
 /**
- * The ONE authentication/correlation path of `/factory` comments (Ticket or own PR, spec §11.3): strict prefix, a developer's human account,
+ * The ONE authentication/correlation path of `/factory` comments (Ticket or own PR): strict prefix, a developer's human account,
  * no App-performed comment. A repair must be unedited and written after the Work's admission (an older comment never authorizes this Work).
- * Answers keep their Question-specific eligibility (ticket 10), decided by the caller.
+ * Answers keep their Question-specific eligibility, decided by the caller.
  */
 export function commentCommand(
   comment: Pick<ConversationCommentFact, 'author' | 'authorAssociation' | 'body' | 'viaApp'> & { createdAt: number; updatedAt: number },
@@ -157,7 +151,7 @@ export function repairNextStep(workId: string, outcome: RepairRequestDecision['o
 }
 
 /**
- * Spec §11.3: the visible answer of the controller to a developer's `/factory repair` comment (on the Work's Ticket). Factory text only:
+ * The visible answer of the controller to a developer's `/factory repair` comment (on the Work's Ticket). Factory text only:
  * the developer's reason is never echoed, nothing here is a command, and the outcome is the durable receipt's.
  */
 export function repairReplyBody(input: {

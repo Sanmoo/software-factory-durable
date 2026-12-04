@@ -156,11 +156,15 @@ test('incompatibility is refused before any change: not paused, unclean stop, un
     { mode: 0o600 },
   );
   await writeFile(join(bad.root, 'environments', environment, 'ready.json'), JSON.stringify({ environment }), { mode: 0o600 });
-  await writeFile(join(bad.root, 'config.yaml'), 'schemaVersion: 4\n', { mode: 0o600 });
+  await writeFile(join(bad.root, 'config.yaml'), 'schemaVersion: 3\noperators: [operador]\n', { mode: 0o600 });
   const snapshotBad = await snapshot(bad.root, bad.context.storagePath);
   const refused = await upgrade(bad.context, 'apply', { migrate: fromOne });
   assert.equal(refused.code, 'UPGRADE_INCOMPATIBLE');
   assert.deepEqual(blocked(refused), ['upgrade:configuration', 'upgrade:storage', 'upgrade:environments']);
+  assert.match(
+    refused.checks.find(item => item.id === 'upgrade:configuration')!.message,
+    /CONFIGURATION_SCHEMA_VERSION_NOT_4 schemaVersion \(Remove operators and declare schemaVersion: 4\./,
+  );
   assert.match(refused.checks.find(item => item.id === 'upgrade:storage')!.message, /STORAGE_DOCUMENT_UNKNOWN/);
   assert.deepEqual(await snapshot(bad.root, bad.context.storagePath), snapshotBad, 'nothing deleted, resubmitted or migrated');
   await assert.rejects(stat(join(bad.root, 'data', 'upgrade')), { code: 'ENOENT' });

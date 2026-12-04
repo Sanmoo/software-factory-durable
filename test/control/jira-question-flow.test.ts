@@ -179,7 +179,11 @@ test('the Question is published on the origin Card; a shared-account /factory an
   assert.equal(h.posts().length, 1);
   assert.equal(h.posts()[0]![0], '[Software Factory · Pergunta Q-1]');
   assert.ok(h.posts()[0]!.includes('Preservo a API v1?'));
-  assert.ok((await h.work()).impediments.some(item => item.code === 'QUESTION_PENDING' && item.nextStep.includes('/factory q1: <text>')));
+  assert.ok(
+    (await h.work()).impediments.some(
+      item => item.code === 'QUESTION_PENDING' && item.nextStep.includes('`/factory q1: <text>` on the Jira Card (any account allowed to comment), or locally'),
+    ),
+  );
   // Conversation, then the answer, both from the Factory's shared account: only the reserved header marks automatic text.
   h.jira.write('81017', 'acho que sim, mas vou confirmar');
   const answerId = h.jira.write('81017', '/factory sim, preserve a API');

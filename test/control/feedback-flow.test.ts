@@ -170,9 +170,7 @@ test('AC1/AC2/AC3/AC5: an operator CHANGES_REQUESTED (not prose, bots or third p
   const builder = h.activations()[2]!;
   assert.equal(builder.phaseId, 'builder-continuation');
   assert.ok(
-    builder.prompt.includes('Human requests from developers') &&
-      builder.prompt.includes('`--dry-run` in docs/a.md') &&
-      builder.prompt.includes('use ask_user'),
+    builder.prompt.includes('Human requests from developers') && builder.prompt.includes('`--dry-run` in docs/a.md') && builder.prompt.includes('use ask_user'),
   );
   assert.ok(
     !builder.prompt.includes('Delete the whole module') && !builder.prompt.includes('Looks fine to me'),

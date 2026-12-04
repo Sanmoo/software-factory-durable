@@ -331,7 +331,7 @@ async function compatibility(context: UpgradeContext, phase: 'before-migration' 
               .filter(item => item.status !== 'ok')
               .map(item => item.id)
               .join(', ')}.`
-        : `config.yaml is invalid for the target release: ${configuration.configuration.errors.map(error => `${error.code} ${error.path}`).join('; ')}.`,
+        : `config.yaml is invalid for the target release: ${configuration.configuration.errors.map(error => `${error.code} ${error.path}${'message' in error ? ` (${error.message})` : ''}`).join('; ')}.`,
       'Fix config.yaml explicitly before upgrading; the upgrade never edits configuration.',
     ),
   );

@@ -399,7 +399,7 @@ test('operator requests are the latest ten, each fenced, bounded and never empty
   const requests = Array.from({ length: 11 }, (_, i) => ({ feedbackId: `f${i}`, code: 'REVIEW', author: 'ana', content: `request ${i}` }));
   requests[9]!.content = 'x'.repeat(700);
   requests[10]!.content = '';
-  const [standards] = planReviews({ executionId: 'e', round: 2, attempt: 1, handoff: summary(2), operatorRequests: requests });
+  const [standards] = planReviews({ executionId: 'e', round: 2, attempt: 1, handoff: summary(2), developerRequests: requests });
   const listed = requests
     .slice(1)
     .map((item, i) => `REVIEW f${i + 1} by ana:\n\`\`\`\n${i === 8 ? 'x'.repeat(600) : i === 9 ? '(no text)' : item.content}\n\`\`\``);

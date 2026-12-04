@@ -62,7 +62,7 @@ function commitsNote(handoff: ProposalHandoff): string[] {
   ];
 }
 
-/** Ticket 23 (real run q23-feedback-v2): the developer requests this Work accepted (reviews/explicit repairs), as data for the reviewers. */
+/** The developer requests this Work accepted (reviews/explicit repairs), as data for the reviewers. */
 export type AuthorizedRequest = { feedbackId: string; code: string; author: string; content: string };
 function developerRequestsNote(requests: readonly AuthorizedRequest[]) {
   const listed = requests.slice(-10).map(item => `${item.code} ${item.feedbackId} by ${item.author}:\n${fenced(item.content.slice(0, 600) || '(no text)')}`);
@@ -107,8 +107,8 @@ export function planReviews(input: {
   previousSessions?: Partial<Record<ReviewerRole, string | null>>;
   /** Ticket 21 (real run q21-human-v7): the remote changes the operator's answered Question authorized a reconciliation to keep, as data. */
   authorizedChanges?: { questionId: string; commits: readonly string[]; files: readonly string[] } | null;
-  /** Ticket 23: operator requests accepted in this Work (treated or in the current correction). */
-  operatorRequests?: readonly AuthorizedRequest[];
+  /** Developer requests accepted in this Work (treated or in the current correction). */
+  developerRequests?: readonly AuthorizedRequest[];
   /** The failure of the role's previous attempt in this round (a retry), so a refused verdict format is explained. */
   previousFailures?: ReviewFailures;
   /** The adapter runs the reviewers' Bash as a user that only reads; absent, the reviewers have only `read`. */
@@ -169,7 +169,7 @@ export function planReviews(input: {
         'never makes your opinion incomplete: judge with what exists (you may mention the absence in a coverage justification). Only a REQUIRED input that ' +
         'is missing, or an EXISTING file that cannot be read, is a limitation (SOURCE_UNREADABLE).',
       ...(input.authorizedChanges ? [authorizedChangesNote(input.authorizedChanges)] : []),
-      ...(input.operatorRequests?.length ? [developerRequestsNote(input.operatorRequests)] : []),
+      ...(input.developerRequests?.length ? [developerRequestsNote(input.developerRequests)] : []),
       ...refusedVerdictNote(role, input.previousFailures),
       reviewVerdictFormat(role),
     ].join('\n\n');

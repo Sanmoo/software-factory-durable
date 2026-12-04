@@ -110,9 +110,7 @@ test('the config.yaml written by `factory setup` is a valid schema 4 once its bl
     const template = await readFile(join(root, 'config.yaml'), 'utf8');
     await writeFile(
       join(root, 'config.yaml'),
-      template
-        .replaceAll('{ provider: null, model: null }', '{ provider: example, model: some-model }')
-        .replace('appId: null', 'appId: 123'),
+      template.replaceAll('{ provider: null, model: null }', '{ provider: example, model: some-model }').replace('appId: null', 'appId: 123'),
     );
     const { configuration } = await readConfiguration(root);
     assert.equal(configuration.valid, true, JSON.stringify(configuration));
