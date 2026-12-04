@@ -640,7 +640,8 @@ export const isReviewerStop = (code: string | null | undefined) => code === revi
 
 /** `RECOVERY_BLOCKED` by REVIEWER_CREDENTIAL_REFUSED, naming the credential of each refused reviewer and the login that renews it. */
 export function reviewerCredentialImpediment(workId: string, roles: readonly ReviewerRole[], since: string): Impediment {
-  const credentials = roles.map(role => `the ${role} reviewer (the \`credentialFile\` of \`models.${role}\`)`).join(' and of ');
+  const named = roles.map(role => `the ${role} reviewer (the \`credentialFile\` of \`models.${role}\`)`).join(' and of ');
+  const credentials = named || 'a reviewer (the `credentialFile` of its entry in `models`)';
   return impediment(
     {
       code: 'RECOVERY_BLOCKED',

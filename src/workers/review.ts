@@ -144,6 +144,14 @@ export function observedRead(read: ToolDefinition, observer: ReturnType<typeof c
  * an unreadable source, a required input not fully read, missing context or a declared limitation prevents a clean conclusion; a
  * missing/invalid verdict is a failure, never zero findings.
  */
+/** The failed opinion of a session that closed before its verdict, by why it closed. */
+const closedOpinions = {
+  provider: ['failure', 'WORKER_PROVIDER_UNAVAILABLE'],
+  credential: ['failure', 'WORKER_CREDENTIAL_REFUSED'],
+  requests: ['cancelled', 'REVIEWER_BUDGET_EXHAUSTED'],
+  tools: ['cancelled', 'REVIEWER_BUDGET_EXHAUSTED'],
+} as const;
+
 export function composeOpinion(input: {
   role: ReviewerRole;
   invocationId: string;
@@ -155,7 +163,7 @@ export function composeOpinion(input: {
   model: { providerId: string; modelId: string };
   profile: { id: string; modelBudget: string | null };
   host: ReturnType<ReturnType<typeof createReadObserver>['summary']>;
-  /** Ticket 57: why an interrupted session closed (Host fact): its own request/tool budget count, a model request that failed without a Host abort, or a credential the Harness refused. */
+  /** Why an interrupted session closed (Host fact): its own request/tool budget count, a model request that failed without a Host abort, or a credential the Harness refused. */
   closedBy?: 'requests' | 'tools' | 'provider' | 'credential';
 }): Omit<ReviewOpinion, 'reference' | 'recordedAt'> {
   const base = {
@@ -180,12 +188,10 @@ export function composeOpinion(input: {
     limitations: [],
     hostChecks,
   });
-  if (input.status !== 'completed')
-    return input.closedBy === 'provider'
-      ? failed('failure', 'WORKER_PROVIDER_UNAVAILABLE')
-      : input.closedBy === 'credential'
-        ? failed('failure', 'WORKER_CREDENTIAL_REFUSED')
-        : failed('cancelled', input.closedBy ? 'REVIEWER_BUDGET_EXHAUSTED' : 'REVIEWER_INTERRUPTED');
+  if (input.status !== 'completed') {
+    const [conclusion, code] = input.closedBy ? closedOpinions[input.closedBy] : (['cancelled', 'REVIEWER_INTERRUPTED'] as const);
+    return failed(conclusion, code);
+  }
   // The WHOLE final message is the verdict: a bare JSON object, or exactly one fenced block holding it. Never extracted from prose.
   const message = (input.finalText ?? '').trim();
   const fenced = /^```(?:json)?[ \t]*\n([\s\S]*?)\n[ \t]*```$/.exec(message);
