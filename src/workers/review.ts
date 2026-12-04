@@ -130,6 +130,10 @@ export function createReadObserver(options: { bash?: boolean } = {}) {
   };
 }
 
+/** Standards and Spec have the adapter's read-only `bash` only when the Host launched them with it. */
+export const reviewerBashOffered = (invocation: { context: ToolContext; reviewerBash?: boolean | undefined }) =>
+  invocation.context.role !== 'builder' && invocation.reviewerBash === true;
+
 /** The reviewer's tools, on either Harness, the `read` first: and, with the adapter's `bash`, the `bash`, whose calls the Host observer counts (they are never reads). */
 export function reviewerTools(
   context: ToolContext,
