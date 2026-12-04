@@ -123,3 +123,11 @@ export function ticketCommentsLines(bounded: BoundedComments, fenced: (text: str
     ...bounded.comments.flatMap((comment, index) => commentLines(comment, first + index, bounded.selected, fenced)),
   ];
 }
+
+/** Bound of the body of a GitHub issue, in characters: the same as the description of a Jira Card (`maxDescriptionChars` of the Jira adapter). */
+export const ticketBodyBound = 8000;
+/** The body within the bound; `truncated` says the end was cut. */
+export function boundTicketBody(body: string | null): { body: string | null; truncated: boolean } {
+  if (body === null || body.length <= ticketBodyBound) return { body, truncated: false };
+  return { body: body.slice(0, ticketBodyBound), truncated: true };
+}

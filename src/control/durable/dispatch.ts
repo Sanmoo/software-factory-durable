@@ -79,7 +79,7 @@ import {
   withdrawCredentials,
 } from './execution.js';
 import { systemClock } from './polling.js';
-import { ticketOf, ticketTextOf } from './ticket-comments.js';
+import { reviewTicketOf, ticketOf, ticketTextOf } from './ticket-comments.js';
 import { timeoutReached } from '../rules/budget.js';
 import { intactRequest, readQuestion, readQuestions, recordContentLost, registerQuestion } from './questions.js';
 import { pendingScope } from './scope.js';
@@ -684,6 +684,7 @@ export function createDispatcher(deps: {
             handoff: event.summary,
             authorizedChanges: await authorizedChangesOf(work.work_id, execution),
             operatorRequests: await operatorRequestsOf(work.work_id),
+            ...(await reviewContextOf(work.work_id, execution)),
             ...(multi
               ? {
                   previousSessions: {
@@ -896,6 +897,7 @@ export function createDispatcher(deps: {
         handoff: event.summary,
         authorizedChanges: await authorizedChangesOf(work.work_id, execution),
         operatorRequests: await operatorRequestsOf(work.work_id),
+        ...(await reviewContextOf(work.work_id, execution)),
         previousFailures: { [plan.role]: reviewerFailure(reviewer) },
         ...continuedSession(plan, decision),
       }).find(item => item.role === plan.role)!;
@@ -1014,6 +1016,16 @@ export function createDispatcher(deps: {
         author: item.feedback.author?.login ?? 'local administrator',
         content: item.feedback.content,
       }));
+  }
+  /** The Ticket text of the request and the description of the Work's PR (read now; a failed read never stops the round), for both reviewers. */
+  async function reviewContextOf(work_id: string, execution: ExecutionView) {
+    const work = await readWork(session, work_id);
+    const ticket = reviewTicketOf(execution.request);
+    if (!work?.pullRequest) return { ticket, pullRequest: { kind: 'none' as const } };
+    const repo = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
+    const read = repo && deps.access.repository.readPullRequestBody ? await deps.access.repository.readPullRequestBody({ repo, number: work.pullRequest.number }).catch(() => null) : null;
+    if (read?.kind !== 'observed') return { ticket, pullRequest: { kind: 'unreadable' as const } };
+    return { ticket, pullRequest: { kind: 'observed' as const, number: read.number, url: read.url, observedAt: read.observedAt, body: read.body } };
   }
   async function authorizedChangesOf(work_id: string, execution: ExecutionView) {
     const request = execution.request.reconciliation;

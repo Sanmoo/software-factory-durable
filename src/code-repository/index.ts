@@ -41,6 +41,7 @@ import {
   type BranchCleanupSelection,
   type CleanupEffect,
   type OwnPullRequestObservation,
+  type PullRequestBodyObservation,
   type PullRequestRef,
 } from './delivery.js';
 
@@ -125,6 +126,7 @@ export interface CodeRepository {
   setDraft(pr: { repo: GitHubScope; number: number; nodeId: string }, draft: boolean, effect: { effectId: string }): Promise<DraftConversion>;
   /** Ticket 17: narrow delivery read (one GET under `delivery-read`) of a KNOWN own pull request: merged_at/merge/closure/head/base facts.
    * Distinct from the Q4B `readPullRequest` of ticket 15 (checks/readiness facts, no merged_at); not a delivery decision. */
+  readPullRequestBody?(query: { repo: GitHubScope; number: number }): Promise<PullRequestBodyObservation>;
   readOwnMerge?(pr: PullRequestRef): Promise<OwnPullRequestObservation>;
   /** Ticket 17 (Q4B): delete ONE selected own branch under its own cleanup grant, revalidating ownership/concurrency first. */
   cleanupBranch?(selection: BranchCleanupSelection, effect: CleanupEffect): Promise<BranchCleanupResult>;
@@ -143,7 +145,7 @@ export interface CodeRepository {
 export { parseEnvironmentDeclaration } from './environment.js';
 export type { ConversationCommentFact, FeedbackAuthor, FeedbackObservation, FeedbackQuery, ReviewCommentFact, ReviewFact } from './feedback.js';
 export type { LostMarker, LostMarkerCleanupResult, LostMarkerSelection, LostMarkersObservation } from './loss-markers.js';
-export type { PullRequestRef, OwnPullRequestFacts, OwnPullRequestObservation, BranchCleanupSelection, CleanupEffect, BranchCleanupResult } from './delivery.js';
+export type { PullRequestBodyObservation, PullRequestRef, OwnPullRequestFacts, OwnPullRequestObservation, BranchCleanupSelection, CleanupEffect, BranchCleanupResult } from './delivery.js';
 
 /** The tips to compare with the own branch's tip: the preserved ones and those of its complete push activity, other than that tip. */
 function preservedTips(preserve: readonly string[], activity: BranchActivity, tip: string): string[] {
