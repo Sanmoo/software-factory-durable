@@ -131,3 +131,10 @@ test('the binary version a Claude Code session records is the one the pinned Age
   };
   assert.equal(claudeCodeProfileId, `claude-code-${manifest.claudeCodeVersion}`);
 });
+
+test('the native compaction stays on, as on the Pi: the environment of the Claude Code binary turns none of it off', () => {
+  assert.deepEqual(
+    Object.keys(claudeCodeEnvironment).filter(name => /COMPACT/.test(name)),
+    [],
+  );
+});

@@ -143,6 +143,22 @@ async function continuedCopy(profile: ClaudeCodeProfile, invocation: Invocation)
   return copy;
 }
 
+type SessionMode = { mode: 'new' | 'continued' | 'replaced'; from: string | null; code: string | null };
+
+/**
+ * The session a Reviewer's round opens, as on the Pi: the owner's copy of the earlier round's session, resumed by its path, or a new one,
+ * with the mode its opinion records. A copy outside this worker's sessions directory, or not named by its id, is never resumed.
+ */
+function reviewerSession(profile: ClaudeCodeProfile, invocation: Invocation): { copy?: { file: string; sessionId: string }; mode: SessionMode } {
+  const requested = invocation.context.role === 'builder' ? undefined : invocation.review?.session;
+  if (!requested) return { mode: { mode: 'new', from: null, code: null } };
+  if (requested.mode === 'replaced') return { mode: { ...requested } };
+  const sessionId = basename(requested.file, '.jsonl');
+  if (dirname(requested.file) !== join(profile.directory, 'sessions') || !/^[A-Za-z0-9-]{1,128}\.jsonl$/.test(basename(requested.file)))
+    return { mode: { mode: 'replaced', from: requested.from, code: 'SESSION_OPEN_FAILED' } };
+  return { copy: { file: requested.file, sessionId }, mode: { mode: 'continued', from: requested.from, code: null } };
+}
+
 /**
  * The session the worker leaves to its owner, in its sessions directory and named by its id: the continued copy, or a copy of the new
  * native session (never read). None when the binary wrote none, or continued another session than the copy.
@@ -558,7 +574,6 @@ async function builderTurns(
   invocation: Invocation,
   signal: AbortSignal,
 ) {
-  await turns.next();
   if (turns.sessionId() === undefined) throw new Error('WORKER_TOOLS_DRIFT');
   input.turn([]);
   let result = await turns.next();
@@ -596,7 +611,8 @@ export async function executeSession(options: Options, invocation: Invocation, r
   const { profile } = options;
   const credential = await registeredCredential(options, invocation);
   const { systemPrompt, prompt } = await factoryPrompts(invocation, profile.systemPrompt);
-  const continued = await continuedCopy(profile, invocation);
+  const reviewer = reviewerSession(profile, invocation);
+  let continued = (await continuedCopy(profile, invocation)) ?? reviewer.copy;
   const directories = await privateDirectories(profile.directory);
   const limits = budgetFor(invocation.context.role, invocation.modelBudget, invocation.builderBudget);
   const ending = interruption(invocation, options.records);
@@ -609,64 +625,100 @@ export async function executeSession(options: Options, invocation: Invocation, r
   const announced = roleTools.tools.map(definition => announcedToolName(definition.name));
   const halted = () => roleTools.gate?.suspended() === true || roleTools.asked() !== undefined || roleTools.yielded();
   const stop = () => roleTools.swap() || halted();
-  const input = sessionInput(prompt);
-  const session = query({
-    prompt: input.input,
-    options: {
-      pathToClaudeCodeExecutable: claudeCodeExecutable(),
-      spawnClaudeCodeProcess: spawned => spawnClaudeCode(spawned, signal),
-      abortController: ending.abort,
-      cwd: directories.work,
-      // The budget's request timeout bounds each request to the model, as on the Pi.
-      env: { ...subprocessEnvironment(profile, credential, directories.config), API_TIMEOUT_MS: String(limits.deadlineMs) },
-      includePartialMessages: true,
-      tools: [],
-      mcpServers: {
-        [server]: createSdkMcpServer({ name: server, version: '1.0.0', tools: roleTools.tools.map(definition => mcpTool(budget.tool(definition), signal)) }),
-      },
-      strictMcpConfig: true,
-      settingSources: [],
-      systemPrompt,
-      model: profile.modelId,
-      effort: profile.thinkingLevel ?? defaultWorkerThinkingLevel,
-      permissionMode: 'dontAsk',
-      allowedTools: announced,
-      hooks: { PreToolUse: [toolGuard(announced)], PostToolUse: [turnEnd(stop)] },
-      ...(continued && { resume: continued.file }),
-    },
-  });
   let failure: HarnessFailure | undefined;
-  const turns = sessionTurns(
-    session,
-    announced,
-    profile.modelId,
-    halted,
-    () => ending.critical(),
-    found => {
-      failure ??= found;
-      ending.critical();
-    },
-    message => {
-      budget.observe(message);
-      usage.observe(message);
-      verdict.observe(message);
-    },
-  );
+  // The session, resuming `resume` when given; opened again, new, when the binary could not resume a Reviewer's copy.
+  const open = (resume: string | undefined) => {
+    const input = sessionInput(prompt);
+    const session = query({
+      prompt: input.input,
+      options: {
+        pathToClaudeCodeExecutable: claudeCodeExecutable(),
+        spawnClaudeCodeProcess: spawned => spawnClaudeCode(spawned, signal),
+        abortController: ending.abort,
+        cwd: directories.work,
+        // The budget's request timeout bounds each request to the model, as on the Pi.
+        env: { ...subprocessEnvironment(profile, credential, directories.config), API_TIMEOUT_MS: String(limits.deadlineMs) },
+        includePartialMessages: true,
+        tools: [],
+        mcpServers: {
+          [server]: createSdkMcpServer({ name: server, version: '1.0.0', tools: roleTools.tools.map(definition => mcpTool(budget.tool(definition), signal)) }),
+        },
+        strictMcpConfig: true,
+        settingSources: [],
+        systemPrompt,
+        model: profile.modelId,
+        effort: profile.thinkingLevel ?? defaultWorkerThinkingLevel,
+        permissionMode: 'dontAsk',
+        allowedTools: announced,
+        hooks: { PreToolUse: [toolGuard(announced)], PostToolUse: [turnEnd(stop)] },
+        ...(resume && { resume }),
+      },
+    });
+    const turns = sessionTurns(
+      session,
+      announced,
+      profile.modelId,
+      halted,
+      () => ending.critical(),
+      found => {
+        failure ??= found;
+        ending.critical();
+      },
+      message => {
+        budget.observe(message);
+        usage.observe(message);
+        verdict.observe(message);
+      },
+    );
+    return { input, session, turns };
+  };
+  const opened: ReturnType<typeof open>[] = [];
   let ended: Awaited<ReturnType<typeof builderTurns>> | undefined;
   try {
-    ended = await builderTurns(turns, input, roleTools, options, invocation, signal);
+    const first = await firstTurn(
+      resume => opened[opened.push(open(resume)) - 1]!,
+      continued?.file,
+      continued !== undefined && continued === reviewer.copy,
+      () => {
+        continued = undefined;
+        reviewer.mode = { mode: 'replaced', from: reviewer.mode.from, code: 'SESSION_RESUME_FAILED' };
+      },
+    );
+    ended = await builderTurns(first.turns, first.input, roleTools, options, invocation, signal);
   } catch (error) {
     if (!signal.aborted && !roleTools.asked()) throw error;
   } finally {
     ending.release();
-    input.close();
-    session.close();
+    for (const { input, session } of opened) {
+      input.close();
+      session.close();
+    }
     usage.close();
   }
+  const { turns } = opened.at(-1)!;
   const ends = outcome(roleTools.asked(), roleTools.yielded(), completedNormally(signal, ended), ending.cause(), failure, turns.quota(), budget.closure());
   const sessionFile = await preservedSession(profile.directory, directories.config, turns.sessionId(), continued);
   if (invocation.context.role === 'builder') return { ...ends, receipt, sessionFile, sessionTools: roleTools.tools.map(definition => definition.name).sort() };
-  return { ...(await reviewerOpinion(options, invocation, ends, verdict.text(), sessionFile, observer)), receipt };
+  return { ...(await reviewerOpinion(options, invocation, ends, verdict.text(), { file: sessionFile, ...reviewer.mode }, observer)), receipt };
+}
+
+/**
+ * The session after its first turn, in which the binary announces its inventory. It announces none for a Reviewer's copy it cannot resume:
+ * that round goes on in a new session, a substitute as on the Pi (`substitute`).
+ */
+async function firstTurn<T extends { turns: { next(): Promise<unknown>; sessionId(): string | undefined } }>(
+  open: (resume: string | undefined) => T,
+  resume: string | undefined,
+  reviewerCopy: boolean,
+  substitute: () => void,
+) {
+  const resumed = open(resume);
+  await resumed.turns.next();
+  if (!reviewerCopy || resumed.turns.sessionId() !== undefined) return resumed;
+  substitute();
+  const opened = open(undefined);
+  await opened.turns.next();
+  return opened;
 }
 
 /** The tools of the session's role: the Builder's, or a Reviewer's observed read and its `bash` when offered. */
@@ -694,7 +746,7 @@ async function reviewerOpinion(
   invocation: Invocation,
   ends: ReturnType<typeof outcome>,
   finalText: string | null,
-  sessionFile: string | null,
+  session: SessionMode & { file: string | null },
   observer: ReturnType<typeof createReadObserver>,
 ) {
   const { profile } = options;
@@ -715,18 +767,15 @@ async function reviewerOpinion(
     review,
     status,
     finalText,
-    sessionFile,
-    // shortcut: every round opens a new session, so one the owner continued is replaced; continue it once this Harness copies Reviewer sessions.
-    sessionMode: review.session
-      ? { mode: 'replaced', from: review.session.from, code: review.session.mode === 'replaced' ? review.session.code : 'SESSION_INCOMPATIBLE' }
-      : { mode: 'new', from: null, code: null },
+    sessionFile: session.file,
+    sessionMode: { mode: session.mode, from: session.from, code: session.code },
     model: { providerId: profile.providerId, modelId: profile.modelId },
     profile: { id: claudeCodeProfileId, modelBudget: invocation.modelBudget ?? null },
     host: observer.summary(review.required),
     ...(closedBy && { closedBy }),
     quotaResetsAt: 'quotaResetsAt' in ends ? ends.quotaResetsAt : undefined,
   });
-  return { status, sessionFile, opinion: await recordOpinion(options.records, invocation.context, composed) };
+  return { status, sessionFile: session.file, opinion: await recordOpinion(options.records, invocation.context, composed) };
 }
 
 /**

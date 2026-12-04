@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { reviewerBudgetV1 } from '../../src/contracts/index.js';
 import { remainingMs } from '../runner/budget.js';
+import { prepareReviewerContinuation } from '../../src/platform/host/index.js';
 import { booted, claudeCodeConfiguration, context, installation, launch, modelId } from './claude-code-worker.fixture.js';
 
 // A Reviewer on the Claude Code Harness at the worker process boundary: the same harness as the Builder's, with the Reviewer's policies.
@@ -253,3 +254,75 @@ test('a required input a Reviewer on Claude Code saw only through bash is not re
     bashCalls: 1,
   });
 });
+
+test(
+  'a later round of a Reviewer on Claude Code continues the earlier session of its boot: the owner copies it and the new worker resumes it',
+  { timeout: remainingMs() },
+  async t => {
+    const installed = await installation(t);
+    const first = await installed.worker('boot-a', 'aaaaaa');
+    const one = await launch(t, [{ text: `FIRST-ROUND-MARKER\n${verdict('clean')}` }], {
+      role: 'spec',
+      files,
+      directory: first.profile,
+      bootstrap: review([]),
+    });
+    const earlier = resultOf(one);
+    assert.deepEqual(earlier.opinion.session, { file: earlier.sessionFile, mode: 'new', from: null, code: null });
+    const from = earlier.sessionFile as string;
+    const original = await readFile(from);
+
+    const second = await installed.worker('boot-a', 'bbbbbb');
+    const session = await prepareReviewerContinuation(join(installed.root, 'r', 'boot-a'), second.profile, from);
+    assert.equal(session.mode, 'continued');
+    const later = { review: { ...review([]).review, round: 2, session } };
+    const two = await launch(t, [{ text: verdict('clean') }], { role: 'spec', files, directory: second.profile, bootstrap: later });
+    const result = resultOf(two);
+
+    // The first request to the API double carries the earlier round's turns; the session goes on in the copy, the original unchanged.
+    const [request] = two.api.messages();
+    assert.match(JSON.stringify(request!.messages), /FIRST-ROUND-MARKER/);
+    assert.ok(session.mode === 'continued');
+    assert.equal(result.sessionFile, session.file);
+    assert.deepEqual(result.opinion.session, { file: session.file, mode: 'continued', from, code: null });
+    assert.deepEqual(await readFile(from), original);
+  },
+);
+
+test(
+  'a Reviewer on Claude Code opens a substitute session, its reason in the opinion, when the owner replaced the earlier one or the binary cannot resume it',
+  { timeout: remainingMs() },
+  async t => {
+    const installed = await installation(t);
+    const from = join(installed.root, 'r', 'boot-a', 'w-aaaaaa', 'profile', 'sessions', 'earlier.jsonl');
+    const round = (session: Record<string, string>) => ({ review: { ...review([]).review, round: 2, session } });
+
+    // The owner's reason (outside the boot, lost, unsafe, its copy failed) reaches the opinion; the round goes on in a new session.
+    const owner = await installed.worker('boot-a', 'bbbbbb');
+    const replaced = await launch(t, [{ text: verdict('clean') }], {
+      role: 'spec',
+      files,
+      directory: owner.profile,
+      bootstrap: round({ mode: 'replaced', from, code: 'SESSION_UNSAFE' }),
+    });
+    const first = resultOf(replaced);
+    assert.deepEqual([first.status, first.opinion.conclusion], ['completed', 'clean']);
+    assert.deepEqual(first.opinion.session, { file: first.sessionFile, mode: 'replaced', from, code: 'SESSION_UNSAFE' });
+
+    // A copy the binary cannot resume: the round goes on in a substitute session, and the copy is left as it was.
+    const broken = await installed.worker('boot-a', 'cccccc');
+    const copy = join(broken.sessions, '0b6c4c3e-6f0a-4d47-9a8e-5d7c1f2a3b4c.jsonl');
+    await writeFile(copy, 'not a session\n', { mode: 0o600 });
+    const unresumed = await launch(t, [{ text: verdict('clean') }], {
+      role: 'spec',
+      files,
+      directory: broken.profile,
+      bootstrap: round({ mode: 'continued', from, file: copy }),
+    });
+    const second = resultOf(unresumed);
+    assert.deepEqual([second.status, second.opinion.conclusion], ['completed', 'clean']);
+    assert.deepEqual(second.opinion.session, { file: second.sessionFile, mode: 'replaced', from, code: 'SESSION_RESUME_FAILED' });
+    assert.notEqual(second.sessionFile, copy);
+    assert.equal(await readFile(copy, 'utf8'), 'not a session\n');
+  },
+);
