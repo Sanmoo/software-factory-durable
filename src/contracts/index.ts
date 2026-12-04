@@ -136,6 +136,8 @@ export type SessionFormat = (typeof sessionFormats)[Harness];
  * A test keeps it equal to the installed package.
  */
 export const claudeCodeProfileId = 'claude-code-2.1.335';
+/** The installation's Claude Code credential file: the one `factory login --harness claude-code` writes and the Claude Code Builder reads. */
+export const claudeCodeCredentialFile = 'credentials/claude-code.json';
 /** The runtime profile a session of this profile runs on: the Pi's SDK profile, or the Claude Code binary of this release. */
 export const runtimeProfileOf = (profile: { harness?: Harness | undefined; id?: string | undefined }) =>
   harnessOf(profile.harness) === 'claude-code' ? claudeCodeProfileId : String(profile.id);

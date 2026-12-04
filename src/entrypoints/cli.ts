@@ -212,7 +212,9 @@ export async function main(args: string[]): Promise<number> {
     if (command === 'doctor' && authenticated) return await operational(root, parsed);
     if (command === 'doctor') {
       const report = await doctor(root);
-      const errors = !report.configuration.valid ? report.configuration.errors.map(error => `${error.code}: ${error.path}`).join('\n') + '\n' : '';
+      const errors = !report.configuration.valid
+        ? report.configuration.errors.map(error => `${error.code}: ${error.path}${'message' in error ? ` — ${error.message}` : ''}`).join('\n') + '\n'
+        : '';
       console.log(
         json
           ? JSON.stringify(report)

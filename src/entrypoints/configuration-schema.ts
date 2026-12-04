@@ -1,6 +1,13 @@
 import { parseDocument } from 'yaml';
 import { z } from 'zod';
-import { builderBudgetMaximumFactor, builderBudgetV1, defaultWorkerThinkingLevel, harnesses, workerThinkingLevels } from '../contracts/index.js';
+import {
+  builderBudgetMaximumFactor,
+  builderBudgetV1,
+  claudeCodeCredentialFile,
+  defaultWorkerThinkingLevel,
+  harnesses,
+  workerThinkingLevels,
+} from '../contracts/index.js';
 
 // The config.yaml schema, apart from reading the file and validating the Sandbox block, so it is decided without I/O.
 
@@ -67,7 +74,7 @@ const model = z.strictObject({
   model: text,
   credentialFile: credentialFile.optional(),
   thinkingLevel: z.enum(workerThinkingLevels).optional(),
-  // The role's Harness; absent, the Pi. `claude-code` is a known value this release still refuses (HARNESS_NOT_SUPPORTED).
+  // The role's Harness; absent, the Pi. `claude-code` runs the Builder only, with the provider `anthropic` and any model id.
   harness: z.enum(harnesses).optional(),
 });
 const identifier = text.regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
@@ -305,14 +312,21 @@ const schema = z
   .superRefine(sourceIssues)
   .superRefine(oneTrackerIssues)
   .superRefine((value, context) => {
-    for (const [role, model] of Object.entries(value.models))
-      if (model.harness === 'claude-code')
-        context.addIssue({
-          code: 'custom',
-          path: ['models', role, 'harness'],
-          message: 'The Harness is not supported yet',
-          params: { code: 'HARNESS_NOT_SUPPORTED' },
+    for (const [role, model] of Object.entries(value.models)) {
+      const issue = (key: string, code: string, message: string, extra: object = {}) =>
+        context.addIssue({ code: 'custom', path: ['models', role, key], message, params: { code, ...extra } });
+      const claudeCode = model.harness === 'claude-code';
+      // The Anthropic provider is the Claude Code Harness's, and only its.
+      if (claudeCode !== (model.provider === 'anthropic'))
+        issue('provider', 'HARNESS_PROVIDER_MISMATCH', 'The provider anthropic goes with the Harness claude-code, and only with it');
+      else if (claudeCode && role !== 'builder')
+        issue('harness', 'HARNESS_NOT_SUPPORTED', `The Claude Code Harness runs only the Builder; this role follows ${role === 'triager' ? '#279' : '#278'}`, {
+          explained: true,
         });
+      // #289: `factory login --harness claude-code` writes this file and no other, so the worker reads what the login wrote.
+      else if (claudeCode && model.credentialFile !== claudeCodeCredentialFile)
+        issue('credentialFile', 'HARNESS_CREDENTIAL_FILE', `The Claude Code Builder reads ${claudeCodeCredentialFile}, the file factory login writes`);
+    }
     value.ticketSources.forEach((source, index) => {
       if (!source.triage) return;
       // The fifth role of the source, ready-for-agent: the Card's admission label, or the one of the issue's repository.
@@ -350,12 +364,14 @@ function configurationErrors(input: unknown, error: z.ZodError) {
   if (fieldOf(input, 'schemaVersion') !== configurationSchemaVersion) return [{ code: 'CONFIGURATION_SCHEMA_VERSION_NOT_3', path: 'schemaVersion' }];
   return error.issues.map(issue => ({
     code:
-      issue.code === 'custom' && issue.params?.['code'] === 'HARNESS_NOT_SUPPORTED'
-        ? 'HARNESS_NOT_SUPPORTED'
+      issue.code === 'custom' && typeof issue.params?.['code'] === 'string'
+        ? (issue.params['code'] as string)
         : issue.code === 'too_big' && issue.path.includes('builderBudget')
           ? 'BUILDER_BUDGET_ABOVE_MAXIMUM'
           : 'CONFIGURATION_INVALID',
     path: issue.path.join('.'),
+    // Only an error that points the operator somewhere carries its message.
+    ...(issue.code === 'custom' && issue.params?.['explained'] ? { message: issue.message } : {}),
   }));
 }
 
