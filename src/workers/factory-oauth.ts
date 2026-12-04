@@ -339,7 +339,7 @@ export type FirstFactoryOAuthLoginOptions = {
   tty: { isTTY: boolean; authorizationURL(url: string): void };
 };
 
-function privateSetupDirectory(path: string, create = false) {
+export function privateSetupDirectory(path: string, create = false) {
   if (create) {
     try {
       mkdirSync(path, { mode: 0o700 });
@@ -365,7 +365,7 @@ function absent(path: string) {
   }
   throw unavailable();
 }
-function privateSetupFile(path: string) {
+export function privateSetupFile(path: string) {
   const info = lstatSync(path);
   requireCondition(
     info.isFile() &&

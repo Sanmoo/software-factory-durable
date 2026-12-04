@@ -5,7 +5,8 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { openSync, closeSync, writeSync, constants } from 'node:fs';
 import { isatty } from 'node:tty';
 import { createRecords } from '../records/index.js';
-import { firstFactoryOAuthLogin } from '../workers/index.js';
+import { spawn } from 'node:child_process';
+import { claudeCodeEnvironment, claudeCodeExecutable, firstFactoryOAuthLogin, saveClaudeCodeCredential } from '../workers/index.js';
 
 const directories = ['releases', 'assets', 'credentials', 'data', 'environments', 'run'];
 const initialConfiguration = `# Complete explicit operators, models and GitHub App references before operation.
@@ -195,4 +196,65 @@ export async function firstHumanLogin(root: string): Promise<number> {
       }
     }
   }
+}
+
+/**
+ * `factory login --harness claude-code`: for a subscription token, runs the release binary's `setup-token` on the operator's terminal,
+ * never reading its output; then takes the pasted value without echo, checks its format and saves the installation's credential file.
+ * Nothing is renewed: when the credential expires or is revoked, the operator runs the login again.
+ */
+export async function claudeCodeLogin(root: string, type: 'subscription-token' | 'api-key'): Promise<number> {
+  const { stdin: input, stdout: output } = process;
+  if (!input.isTTY || !output.isTTY) {
+    console.error(JSON.stringify({ code: 'TTY_REQUIRED' }));
+    return 2;
+  }
+  try {
+    if (type === 'subscription-token') {
+      const code = await new Promise<number | null>((resolve, reject) => {
+        const child = spawn(claudeCodeExecutable(), ['setup-token'], { stdio: 'inherit', env: { ...process.env, ...claudeCodeEnvironment } });
+        child.once('error', reject);
+        child.once('exit', resolve);
+      });
+      if (code !== 0) throw new Error('CLAUDE_CODE_SETUP_TOKEN_FAILED');
+    }
+    const value = await readHidden(
+      input,
+      output,
+      `Paste the Claude Code ${type === 'api-key' ? 'API key' : 'subscription token'} (it is not shown), then press Enter: `,
+    );
+    output.write('\n');
+    await saveClaudeCodeCredential(root, type, value);
+    output.write(`Claude Code credential saved (${type}). It is never renewed: when it expires or is revoked, run this login again.\n`);
+    return 0;
+  } catch (error) {
+    // Only our own codes are shown: no native message can carry the value.
+    const code = error instanceof Error && /^CLAUDE_CODE_[A-Z_]+$/.test(error.message) ? error.message : 'CLAUDE_CODE_LOGIN_FAILED';
+    output.write(`\n${code}: no credential saved.\n`);
+    return 2;
+  }
+}
+
+/** One line from the terminal in raw mode, set before the prompt shows, so nothing is echoed. Bracketed-paste markers are dropped; Ctrl-C or Ctrl-D cancels. */
+function readHidden(input: NodeJS.ReadStream, output: NodeJS.WriteStream, prompt: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let value = '';
+    const finish = (settle: () => void) => {
+      input.off('data', onData);
+      input.setRawMode(false);
+      input.pause();
+      settle();
+    };
+    const onData = (chunk: Buffer) => {
+      for (const character of chunk.toString('utf8').replace(/\x1b\[20[01]~/g, '')) {
+        if (character === '\r' || character === '\n') return finish(() => resolve(value.trim()));
+        if (character === '\x03' || character === '\x04') return finish(() => reject(new Error('CLAUDE_CODE_LOGIN_CANCELLED')));
+        value = character === '\x7f' || character === '\b' ? value.slice(0, -1) : value + character;
+      }
+    };
+    input.setRawMode(true);
+    input.on('data', onData);
+    input.resume();
+    output.write(prompt);
+  });
 }
