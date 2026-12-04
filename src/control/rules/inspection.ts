@@ -1,6 +1,6 @@
 // Ticket 29 (spec §2.3 `inspect`, §11.3 history/logs, §12.1-12.2): pure presentation rules of the correlated inspection and consumption.
 // Nothing here is authority: the Work's dimensions stay the source; these rules only correlate, page and classify them, without I/O or clocks.
-import { harnessOf, type BootUsageReport } from '../../contracts/index.js';
+import { harnessOf, type BootUsageReport, type Harness, type StartProfile } from '../../contracts/index.js';
 import { notPublishableImpediment } from './dependencies.js';
 import { budgetExhaustedCode } from './budget-continuation.js';
 import { awaitsAnswer } from './questions.js';
@@ -131,6 +131,11 @@ function purposeOf(execution: ExecutionView): ChainExecutionView['purpose'] {
 
 /** The Harness on the Execution's start receipt (one recorded before the Harness existed is the Pi's); null before it started. */
 const startedHarness = (execution: ExecutionView) => (execution.start ? harnessOf(execution.start.harness) : null);
+/** As an Execution's, for a Reviewer: the Harness on its start receipt (the Pi on an older one) and the profile it names. */
+const reviewerStart = (reviewer: { receiptId: string | null; harness?: Harness; profile?: StartProfile }) => ({
+  harness: reviewer.receiptId ? harnessOf(reviewer.harness) : null,
+  profile: reviewer.profile ?? null,
+});
 /** The runtime, model and kind of credential on the start receipt; null before the start or on an older receipt. */
 const startedProfile = (execution: ExecutionView) => execution.start?.profile ?? null;
 /** As in a Triage attempt: the Profiles of the Execution (null: none, also in an older record) and its calls per MCP server. */
@@ -199,6 +204,7 @@ function chainExecution(execution: ExecutionView): ChainExecutionView {
             conclusion: reviewer.opinion?.conclusion ?? reviewer.failure?.code ?? null,
             source: reviewer.source ?? (reviewer.opinion ? 'notification' : null),
             opinion: reviewer.opinion ? `${reviewer.opinion.reference.workId}/${reviewer.opinion.reference.id}` : null,
+            ...reviewerStart(reviewer),
           };
         }),
     })),

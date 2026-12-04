@@ -53,11 +53,16 @@ export async function claudeCodeCredentialDiagnostic(path: string, now = Date.no
 /** What a valid configuration itself asks of the installation: the production model roles of a release and the Painel block. */
 async function effectiveDiagnostics(root: string, released: boolean, configuration: Awaited<ReturnType<typeof readConfiguration>>['configuration']) {
   if (!configuration.valid) return [];
-  const { builder } = configuration.effective.models;
+  // The configuration requires, for each role on Claude Code, the file `factory login --harness claude-code` writes; its content is checked
+  // here, offline, once per role (two roles may name the same file).
+  const claudeCode = Object.entries(configuration.effective.models).flatMap(([role, model]) =>
+    model.harness === 'claude-code' && model.credentialFile ? [{ role, file: model.credentialFile }] : [],
+  );
   return [
     ...(released ? productionModelChecks(configuration.effective.models) : []),
-    // The configuration requires the file `factory login --harness claude-code` writes; its content is checked here, offline.
-    ...(builder.harness === 'claude-code' && builder.credentialFile ? [await claudeCodeCredentialDiagnostic(join(root, builder.credentialFile))] : []),
+    ...(await Promise.all(
+      claudeCode.map(async ({ role, file }) => ({ ...(await claudeCodeCredentialDiagnostic(join(root, file))), id: `claude-code-credential:models.${role}` })),
+    )),
     ...(await dashboardDiagnostics(root, configuration.effective.dashboard)),
   ];
 }

@@ -649,8 +649,8 @@ test('a chained Execution carries its outcome, charge, duration, recoveries, blo
           kind: 'final',
           conclusion: 'findings',
           reviewers: [
-            { role: 'standards', state: 'failed', attempt: 1, conclusion: 'REVIEWER_FAILED', source: null, opinion: null },
-            { role: 'spec', state: 'ended', attempt: 3, conclusion: 'clean', source: 'carried', opinion: 'w/o' },
+            { role: 'standards', state: 'failed', attempt: 1, conclusion: 'REVIEWER_FAILED', source: null, opinion: null, harness: null, profile: null },
+            { role: 'spec', state: 'ended', attempt: 3, conclusion: 'clean', source: 'carried', opinion: 'w/o', harness: null, profile: null },
           ],
         },
         {
@@ -658,14 +658,16 @@ test('a chained Execution carries its outcome, charge, duration, recoveries, blo
           attempt: 1,
           kind: 'review',
           conclusion: null,
-          reviewers: [{ role: 'spec', state: 'ended', attempt: 1, conclusion: 'findings', source: 'notification', opinion: 'w/p' }],
+          reviewers: [
+            { role: 'spec', state: 'ended', attempt: 1, conclusion: 'findings', source: 'notification', opinion: 'w/p', harness: null, profile: null },
+          ],
         },
         {
           round: 3,
           attempt: 1,
           kind: 'review',
           conclusion: null,
-          reviewers: [{ role: 'standards', state: 'started', attempt: 1, conclusion: null, source: null, opinion: null }],
+          reviewers: [{ role: 'standards', state: 'started', attempt: 1, conclusion: null, source: null, opinion: null, harness: null, profile: null }],
         },
         { round: 4, attempt: 1, kind: 'review', conclusion: null, reviewers: [] },
       ],
@@ -1669,6 +1671,35 @@ test('show says the Harness and the profile of each started Execution: the ones 
       ['e-1', 'claude-code', profile],
       ['e-2', 'pi', null],
       ['e-3', null, null],
+    ],
+  );
+});
+
+test('show says the Harness and the profile of each started Reviewer: the ones on its start receipt, the Pi for one recorded before them', () => {
+  const profile = { runtime: 'claude-code-2.1.335', model: 'claude-spec', credential: 'api-key' };
+  const execution = basisExecution('e-1', {
+    review: {
+      rounds: [
+        {
+          round: 1,
+          attempt: 1,
+          conclusion: null,
+          reviewers: {
+            standards: { state: 'started', receiptId: 'r-standards' },
+            spec: { state: 'started', receiptId: 'r-spec', harness: 'claude-code', profile },
+          },
+        },
+        { round: 2, attempt: 1, conclusion: null, reviewers: { spec: { state: 'requested', receiptId: null } } },
+      ],
+    },
+  });
+  const chain = chainOf(work({ execution }), [], { ageSeconds: () => null, timeoutSeconds: null, lastPolledAt: null });
+  assert.deepEqual(
+    chain.executions[0]!.reviews.flatMap(round => round.reviewers.map(reviewer => [round.round, reviewer.role, reviewer.harness, reviewer.profile])),
+    [
+      [1, 'standards', 'pi', null],
+      [1, 'spec', 'claude-code', profile],
+      [2, 'spec', null, null],
     ],
   );
 });

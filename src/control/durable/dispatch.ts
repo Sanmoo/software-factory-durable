@@ -831,7 +831,14 @@ export function createDispatcher(deps: {
       }
       try {
         const start = await scope.wait(reviewer.started);
-        if ((await recordReviewerStart(session, work.work_id, executionId, round, plan.role, { id: start.receipt.id, ...start.invocation })) !== 'recorded') {
+        if (
+          (await recordReviewerStart(session, work.work_id, executionId, round, plan.role, {
+            id: start.receipt.id,
+            ...start.invocation,
+            harness: start.harness,
+            profile: start.profile,
+          })) !== 'recorded'
+        ) {
           await recordReviewerEnd(session, work.work_id, executionId, round, plan.role, {
             failure: 'REVIEWER_START_RECEIPT_CONFLICT',
             cessation: 'unconfirmed',

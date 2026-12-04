@@ -49,7 +49,7 @@ const legacyProfile = z.strictObject({
       .max(16),
   }),
 });
-// A Builder on the Claude Code Harness: the configuration admits it on the Builder only.
+// A role on the Claude Code Harness: the configuration admits it on the Builder and the Reviewers.
 const claudeCodeProfile = z.strictObject({
   harness: z.literal('claude-code'),
   systemPrompt: text,
@@ -255,9 +255,6 @@ function rolePolicies(input: {
     !(input.context.role !== 'builder' && input.copyOutput === true)
   );
 }
-/** shortcut: a launch runs the Claude Code Harness for the Builder only, though the worker runs any role; lift it once the Reviewers' rounds and failures run on it. */
-const harnessPolicy = (input: { context: { role: string }; profile: { harness?: string | undefined } }) =>
-  input.profile.harness !== 'claude-code' || input.context.role === 'builder';
 /** MCP tools are a Builder's, never of the activation that publishes (its push is not the WIP one): that session reads nothing external. */
 const mcpPolicy = (input: { context: { role: string }; mcp?: unknown; pushPolicy?: { wip?: true | undefined } | undefined }) =>
   input.mcp === undefined || (input.context.role === 'builder' && (input.pushPolicy === undefined || input.pushPolicy.wip === true));
@@ -294,7 +291,6 @@ export const workerLaunchSchema = bootstrap
   .strict()
   .refine(rolePolicies, 'WORKER_POLICY_ROLE_DENIED')
   .refine(reviewerBashPolicy, 'WORKER_POLICY_ROLE_DENIED')
-  .refine(harnessPolicy, 'WORKER_POLICY_ROLE_DENIED')
   .refine(mcpPolicy, 'WORKER_POLICY_ROLE_DENIED')
   // The continued session is resolved by the owner launcher from `continueFrom`, never supplied by the launch request.
   .refine(input => input.review?.session === undefined, 'WORKER_POLICY_ROLE_DENIED');

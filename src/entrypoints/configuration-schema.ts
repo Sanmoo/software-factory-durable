@@ -73,7 +73,7 @@ const model = z.strictObject({
   model: text,
   credentialFile: credentialFile.optional(),
   thinkingLevel: z.enum(workerThinkingLevels).optional(),
-  // The role's Harness; absent, the Pi. `claude-code` runs the Builder only, with the provider `anthropic` and any model id.
+  // The role's Harness; absent, the Pi. `claude-code` runs the Builder and the Reviewers, with the provider `anthropic` and any model id.
   harness: z.enum(harnesses).optional(),
 });
 const identifier = text.regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
@@ -307,10 +307,8 @@ const schema = z
       const issue = (key: string, code: string, message: string, extra: object = {}) =>
         context.addIssue({ code: 'custom', path: ['models', role, key], message, params: { code, ...extra } });
       const claudeCode = model.harness === 'claude-code';
-      if (claudeCode && role !== 'builder')
-        issue('harness', 'HARNESS_NOT_SUPPORTED', `The Claude Code Harness runs only the Builder; this role follows ${role === 'triager' ? '#279' : '#278'}`, {
-          explained: true,
-        });
+      if (claudeCode && role === 'triager')
+        issue('harness', 'HARNESS_NOT_SUPPORTED', 'The Claude Code Harness does not run the Triager yet; this role follows #279', { explained: true });
       // The Anthropic provider is the Claude Code Harness's, and only its.
       else if (claudeCode !== (model.provider === 'anthropic'))
         issue('provider', 'HARNESS_PROVIDER_MISMATCH', 'The provider anthropic goes with the Harness claude-code, and only with it');
@@ -318,7 +316,7 @@ const schema = z
       else if (claudeCode && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(model.model))
         issue('model', 'CONFIGURATION_INVALID', 'A Claude Code model id is letters, digits, dots, underscores and dashes');
       else if (claudeCode && model.credentialFile !== claudeCodeCredentialFile)
-        issue('credentialFile', 'HARNESS_CREDENTIAL_FILE', `The Claude Code Builder reads ${claudeCodeCredentialFile}, the file factory login writes`);
+        issue('credentialFile', 'HARNESS_CREDENTIAL_FILE', `A role on Claude Code reads ${claudeCodeCredentialFile}, the file factory login writes`);
     }
     value.ticketSources.forEach((source, index) => {
       if (!source.triage) return;

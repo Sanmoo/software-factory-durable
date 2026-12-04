@@ -2,7 +2,7 @@ import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { readdirSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readlink, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -144,8 +144,8 @@ export type Owner = {
   onBash?: (child: Child, directory: string) => Promise<void>;
   /** Bash commands whose channel to the guest is lost while they run. */
   lostBash?: string[];
-  /** Runs while each read runs in the guest. */
-  onRead?: (child: Child) => Promise<void>;
+  /** Runs while each read runs in the guest, with the worker's profile directory. */
+  onRead?: (child: Child, directory: string) => Promise<void>;
   answer?: (message: Record<string, unknown>, child: Child, live: { api: AnthropicApi; calls: string[] }) => void;
   /** The credential the file holds; absent, the key the API double accepts. */
   credential?: string;
@@ -170,7 +170,7 @@ export async function launch(t: TestContext, turns: ScriptedTurn[], owner: Owner
       for (const pid of descendants(worker)) subprocesses.push(await environOf(pid).catch(() => ({})));
       await owner.onBash?.(child, directory);
     },
-    async () => owner.onRead?.(child),
+    async () => owner.onRead?.(child, directory),
     owner.lostBash ?? [],
   );
   for (const [path, content] of Object.entries(owner.files ?? {})) disk.files.set(path, Buffer.from(content));
@@ -289,3 +289,16 @@ export const booted = (root: string) => {
 };
 export const claudeCodeConfiguration = (root: string) =>
   createWorkers({ root, knownSecrets: [], profile: { harness: 'claude-code', systemPrompt: 's', providerId: 'anthropic', modelId } as never });
+
+/** The live processes whose working directory is the Claude Code one of the worker profile `directory`: its binary, and nothing else. */
+export async function claudeCodeProcesses(directory: string) {
+  const work = join(await realpath(directory), 'claude-code-work');
+  const pids = readdirSync('/proc').filter(name => /^[0-9]+$/.test(name));
+  const found: number[] = [];
+  for (const pid of pids) {
+    const cwd = await readlink(`/proc/${pid}/cwd`).catch(() => '');
+    const state = await readFile(`/proc/${pid}/stat`, 'utf8').catch(() => '');
+    if (cwd === work && !/^\S+ \(.*\) Z/.test(state)) found.push(Number(pid));
+  }
+  return found;
+}
