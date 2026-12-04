@@ -464,7 +464,7 @@ export function blocksReturnedFailure(input: {
 }): string | null {
   if (input.end.outcome !== 'failure' || input.result !== 'open' || input.cancelling || input.pendingRecovery || input.decided) return null;
   const classified = classifyInterruption(input.end.code);
-  if (classified.kind !== 'blocking' || classified.code === reviewerRetryLimitCode) return null;
+  if (classified.kind !== 'blocking' || isReviewerStop(classified.code)) return null;
   return input.impediments.some(item => item.code === 'RECOVERY_BLOCKED' || item.code === classified.code) ? null : classified.code;
 }
 
@@ -633,6 +633,29 @@ export function reviewerRetryLimitImpediment(workId: string, since: string): Imp
   );
 }
 
+/** The code of an Execution stopped because the Harness refused a reviewer's credential: retrying the reviewer cannot fix it. */
+export const reviewerCredentialCode = 'REVIEWER_CREDENTIAL_REFUSED';
+/** An Execution stopped in its review round for the operator's decision: a new review round, or cancel. */
+export const isReviewerStop = (code: string | null | undefined) => code === reviewerRetryLimitCode || code === reviewerCredentialCode;
+
+/** `RECOVERY_BLOCKED` by REVIEWER_CREDENTIAL_REFUSED, naming the credential of each refused reviewer and the login that renews it. */
+export function reviewerCredentialImpediment(workId: string, roles: readonly ReviewerRole[], since: string): Impediment {
+  const credentials = roles.map(role => `the ${role} reviewer (the \`credentialFile\` of \`models.${role}\`)`).join(' and of ');
+  return impediment(
+    {
+      code: 'RECOVERY_BLOCKED',
+      scope: 'work',
+      since,
+      nextStep:
+        `The Harness refused the Claude Code credential of ${credentials} (REVIEWER_CREDENTIAL_REFUSED); its own boot was stopped and nothing is ` +
+        'retried automatically. Renew it with `factory login --harness claude-code`, or check the account of the subscription or API key; then ' +
+        `\`factory resume ${workId} --new-review-round --request-id <id>\` (one operational recovery unit: the Builder resumes on the preserved ` +
+        `workspace and hands off again for a new round), or \`factory cancel ${workId}\`.`,
+    },
+    blockedRecoveryOwner(null),
+  );
+}
+
 /** A completed Execution's verification reason when its reviewed round had no complete opinion of both reviewers. */
 export const reviewIncompleteCode = 'REVIEW_INCOMPLETE';
 type ReviewerOutcome = { opinion: Pick<ReviewOpinion, 'conclusion' | 'hostChecks' | 'limitations'> | null };
@@ -686,7 +709,7 @@ export type NewReviewRoundFacts = {
 /** The Impediment a new review round answers: RECOVERY_BLOCKED by REVIEWER_RETRY_LIMIT, or the not-publishable incomplete review; else null. */
 function pendingRoundBlock({ execution, reviewIncomplete }: NewReviewRoundFacts): string | null {
   if (!execution) return null;
-  if ((execution.end ? execution.end.code : execution.held?.code) === reviewerRetryLimitCode) return 'RECOVERY_BLOCKED';
+  if (isReviewerStop(execution.end ? execution.end.code : execution.held?.code)) return 'RECOVERY_BLOCKED';
   return reviewIncomplete && execution.end?.outcome === 'completed' ? notPublishableImpediment : null;
 }
 

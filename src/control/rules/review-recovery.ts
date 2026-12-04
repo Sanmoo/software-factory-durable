@@ -22,6 +22,12 @@ export function reviewerFailure(reviewer: Pick<ReviewerView, 'state' | 'opinion'
   return { code: reviewer.opinion?.code ?? reviewer.failure?.code ?? 'OPINION_MISSING' };
 }
 
+/** The reviewers of the last round whose credential the Harness refused. */
+export function credentialRefusedRoles(rounds: readonly ReviewRoundView[]): ReviewerRole[] {
+  const round = rounds.at(-1);
+  return round ? reviewerRoles.filter(role => reviewerFailure(round.reviewers[role])?.code === 'WORKER_CREDENTIAL_REFUSED') : [];
+}
+
 // Transient model/transport/worker failures of a reviewer whose activity is known to have ended (spec §4.4 "Recuperação transitória de
 // modelo/transporte/worker"). Configuration, authorization, correlation/integrity and session-safety failures are never retried.
 const transient = new Set([

@@ -696,7 +696,14 @@ async function reviewerOpinion(
   // A Reviewer's tools exist only with its review input.
   const review = invocation.review!;
   const status = ends.status === 'completed' ? ('completed' as const) : ('interrupted' as const);
-  const closedBy = 'budgetExhausted' in ends ? ends.budgetExhausted : 'providerUnavailable' in ends ? ('provider' as const) : undefined;
+  const closedBy =
+    'budgetExhausted' in ends
+      ? ends.budgetExhausted
+      : 'providerUnavailable' in ends
+        ? ('provider' as const)
+        : 'harnessFailure' in ends && ends.harnessFailure === 'credential-refused'
+          ? ('credential' as const)
+          : undefined;
   const composed = composeOpinion({
     role: invocation.context.role as Exclude<typeof invocation.context.role, 'builder'>,
     invocationId: invocation.context.invocationId,

@@ -25,6 +25,7 @@ import {
   preservedReviewContext,
   reviewerFailure,
   incorporable,
+  credentialRefusedRoles,
   retryCause,
   retryDecision,
   reviewProfile,
@@ -166,7 +167,8 @@ import {
   interruptionRecoveryPrompt,
   isBootCapacityRefusal,
   isDiskRemedy,
-  reviewerRetryLimitCode,
+  isReviewerStop,
+  reviewerCredentialCode,
   refusedWithoutActivity,
 } from '../rules/recovery.js';
 import { recordEnvironmentEnd } from './environment-end.js';
@@ -944,6 +946,15 @@ export function createDispatcher(deps: {
             'The partial review recovery failed unexpectedly; both reviewers ended, nothing is retried automatically and the Builder stays suspended. Operator recovery (ticket 26/28).',
           );
       }
+      // A credential the Harness refused to a reviewer: no retry fixes it, and the operator renews it before a new round.
+      const shown = (await deps.readWorks()).find(item => item.work_id === work.work_id)?.execution;
+      const rounds = shown?.executionId === executionId ? (shown.review?.rounds.filter(item => item.round === round) ?? []) : [];
+      if (credentialRefusedRoles(rounds).length && !(await stillRunning(work.work_id, executionId, round)))
+        return hold(
+          reviewerCredentialCode,
+          'The Harness refused the Claude Code credential of a reviewer; nothing is retried. The own boot is stopped now; renew the credential with ' +
+            '`factory login --harness claude-code`, then decide: `factory resume <work> --new-review-round --request-id <id>` or `factory cancel <work>`.',
+        );
       // Operator decision 2026-11-15: two failed retries of the same role in this round hold the Execution, whatever budget remains.
       if (retryLimited && !(await stillRunning(work.work_id, executionId, round)))
         return hold(
@@ -3306,7 +3317,7 @@ export function createDispatcher(deps: {
               // (suspended Builder) is stopped now and the Execution settled like an interruption, so its Slot is released and it never
               // stays held. Unconfirmed cessation keeps it held (RECOVERY_CESSATION_UNCONFIRMED) for the next boot, as usual.
               const shown = await readWork(session, work.work_id);
-              if (shown?.execution?.executionId === executionId && shown.execution.state === 'held' && shown.execution.held?.code === reviewerRetryLimitCode) {
+              if (shown?.execution?.executionId === executionId && shown.execution.state === 'held' && isReviewerStop(shown.execution.held?.code)) {
                 timerStop.abort();
                 await checkBeforeStop('a reviewer failed beyond its retries and the Operator must decide');
                 const stop = await stopOwnBoot(stopReasonOf('reviewer retry limit: waiting for the operator decision'));

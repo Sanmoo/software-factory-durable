@@ -28,12 +28,14 @@ import {
   observedCessation,
   preparationCessation,
   recoveryImpediment,
+  reviewerCredentialCode,
+  reviewerCredentialImpediment,
   reviewerRetryLimitCode,
   reviewerRetryLimitImpediment,
   startDecision,
   withoutCessationBlock,
 } from '../rules/recovery.js';
-import { settleInterruptedReviews } from '../rules/review-recovery.js';
+import { credentialRefusedRoles, settleInterruptedReviews } from '../rules/review-recovery.js';
 import { applyBootDeferral } from './recovery-request.js';
 import { interruptedEnd, questionRecordFound, recoveredQuestionDecision } from '../rules/questions.js';
 import { readWork, ticketIndex, works, type WorkRecord } from './admission.js';
@@ -451,20 +453,19 @@ export async function settleInterruption(
       if (classified.kind === 'blocking') {
         const lost =
           execution.blockedRequest && !execution.blockedRequest.override && execution.blockedRequest.code === classified.code ? execution.blockedRequest : null;
-        // Ticket 51: REVIEWER_RETRY_LIMIT names its two operator decisions (new review round, cancel).
-        addImpediment(
-          work,
-          lost
-            ? blockedRequestImpediment(work.work_id, lost.reference, lost.code, now)
-            : classified.code === reviewerRetryLimitCode
-              ? reviewerRetryLimitImpediment(work.work_id, now)
-              : recoveryImpediment('RECOVERY_BLOCKED', classified.code, now),
-        );
+        addImpediment(work, lost ? blockedRequestImpediment(work.work_id, lost.reference, lost.code, now) : blockOf(work, execution, classified.code, now));
         return record(startRecord, 'blocked', classified.code);
       }
     }
     return record(startRecord, decision, code);
   }, BACKGROUND_CONTEXT);
+}
+
+/** The Impediment of a settled failure that blocks. A reviewer stop names its two operator decisions (new review round, cancel). */
+function blockOf(work: WorkRecord, execution: NonNullable<WorkRecord['execution']>, code: string, now: string) {
+  if (code === reviewerRetryLimitCode) return reviewerRetryLimitImpediment(work.work_id, now);
+  if (code === reviewerCredentialCode) return reviewerCredentialImpediment(work.work_id, credentialRefusedRoles(execution.review?.rounds ?? []), now);
+  return recoveryImpediment('RECOVERY_BLOCKED', code, now);
 }
 
 /** Ticket 27: what the reconciliation found of the Builder's preserved `ask_user` request, as its recovery record notes it. */
