@@ -3,7 +3,9 @@
   "findings": {
     "1": {
       "standards": [],
-      "spec": ["S1"]
+      "spec": [
+        "S1"
+      ]
     },
     "2": {
       "standards": [],
