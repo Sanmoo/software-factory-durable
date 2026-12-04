@@ -238,8 +238,10 @@ export function openCorrectionPending(
 ): Opened {
   ensureBudget(work, limits, at);
   const outcome = openCorrectionIn(work, index, at, reason, repair);
-  if (outcome === 'opened' && freeCorrection(work.correction?.reasons)) work.queue = { ...work.queue, pending: true };
-  else if (outcome === 'opened') markPending(work, 'corrections', at);
+  if (outcome !== 'opened') return outcome;
+  // A free correction is never charged: no exhaustion to show.
+  if (freeCorrection(work.correction?.reasons)) work.queue = { ...work.queue, pending: true };
+  else markPending(work, 'corrections', at);
   return outcome;
 }
 

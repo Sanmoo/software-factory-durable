@@ -227,10 +227,15 @@ function noteWaiting(work: WorkRecord, now: string) {
 export function baseHeadOf(base: WorkRecord | null | undefined): BaseHead | null {
   const pull = base?.result === 'open' && base.publication?.state === 'published' ? base.publication.pullRequest : null;
   if (!base || !pull) return null;
-  return { work_id: base.work_id, ready: settledReady(base), branch: pull.headRef, head: pull.headSha };
+  return { work_id: base.work_id, ready: settledReady(base, pull.headSha), branch: pull.headRef, head: pull.headSha };
 }
-const settledReady = (base: WorkRecord) =>
-  !base.correction && !base.queue.pending && !activeExecution(base.execution ?? null) && Boolean(base.readiness && readyForHumanReview(base.readiness));
+/** Out of draft and ready at the pull request's CURRENT head (a readiness of an older head says nothing), with nothing of its own under way. */
+const settledReady = (base: WorkRecord, head: string) =>
+  !base.correction &&
+  !base.queue.pending &&
+  !activeExecution(base.execution ?? null) &&
+  base.readiness?.latest.basis.headSha === head &&
+  readyForHumanReview(base.readiness);
 
 /**
  * Compares the head of a Stacked Work's ready Base with the Work's head, when that comparison is not recorded yet, and records it on the
