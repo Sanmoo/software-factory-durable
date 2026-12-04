@@ -236,7 +236,11 @@ test('a stop lifted by a CLI command withdraws its pending Question', async t =>
     origin: 'local-cli',
   });
   assert.equal('outcome' in receipt && receipt.outcome, 'accepted');
-  await h.until(async () => !(await h.work()).impediments.some(item => item.code === 'QUESTION_PENDING'), 'question withdrawn');
+  assert.equal(
+    (await h.work()).impediments.some(item => item.code === 'QUESTION_PENDING'),
+    false,
+    'withdrawn with the command',
+  );
   const view = (await h.current().control.inspect({ kind: 'show', work_id: work.work_id })) as ShowView & { kind: 'work' };
   assert.equal(view.questions.find(item => item.questionId === question.questionId)!.state, 'withdrawn');
   await h.halt();

@@ -33,7 +33,7 @@ import {
 } from '../rules/recovery.js';
 import { readWork, recordTicketPresentation, requests, ticketIndex, works, type WorkRecord } from './admission.js';
 import { observeJiraAuthorization } from './jira-evaluation.js';
-import { questions } from './questions.js';
+import { questions, withdrawFactoryQuestion } from './questions.js';
 import { desireJiraLink } from './jira-links.js';
 import { applyRecoveryRequest } from './recovery-request.js';
 import { readOriginTip } from './origin-read.js';
@@ -260,6 +260,7 @@ export async function acceptResume(
       removeImpediments(work, [noProgressCode, ...(decision.kind === 'accept' ? decision.remove : [])]);
       work.bootLedger = [];
       applyRecoveryRequest(work, { executionId: work.execution?.executionId ?? null, code: noProgressCode, at, reason: `operator-resume:${noProgressCode}` });
+      await withdrawFactoryQuestion(tx, work, { stop: noProgressCode }, 'local-cli', at);
       history(
         work,
         'resume-accepted',
@@ -315,6 +316,7 @@ async function acceptBlockedRecoveryOverride(
     if (decision.kind === 'already') return receiptOf(input, input.work_id, 'already-satisfied', decision.code);
     const at = new Date().toISOString();
     removeImpediments(work!, ['RECOVERY_BLOCKED']);
+    await withdrawFactoryQuestion(tx, work!, { stop: 'RECOVERY_BLOCKED' }, 'local-cli', at);
     work!.history.push({
       at,
       event: 'blocked-recovery-overridden',

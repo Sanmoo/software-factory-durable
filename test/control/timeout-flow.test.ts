@@ -82,7 +82,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Scr
 }
 const kinds = (h: { execution: { calls: { kind: string }[] } }) => h.execution.calls.map(call => call.kind);
 
-test('AC4/AC5/AC6: a configured per-repo timeout is measured on the local monotonic clock (calendar jumps do not count), records the timeout, interrupts and blocks until the developer answers continue', async t => {
+test('a configured per-repo timeout is measured on the local monotonic clock (calendar jumps do not count), records the timeout, interrupts and blocks until the developer answers continue', async t => {
   mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-14T10:00:00.000Z') });
   t.after(() => mock.timers.reset());
   const h = await harness(t, [{ kind: 'hang' }, { kind: 'complete' }], { timeoutSeconds: 120 });

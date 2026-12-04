@@ -64,7 +64,7 @@ import { githubTriagePublisher } from './triage-publication-github.js';
 import { jiraTriagePublisher } from './triage-publication-jira.js';
 import { readTriageRequests } from './triage-requests.js';
 import { createQuestionDesk } from './question-desk.js';
-import { settleFactoryQuestions } from './budget-question.js';
+import { settleFactoryQuestions } from './factory-question.js';
 import { jiraNoticeStatus, noticeJiraImpediments } from './jira-impediments.js';
 import { jiraConversationOwners, prepareJiraQuestions } from './jira-questions.js';
 import { createJiraInputDesk } from './jira-inputs.js';
