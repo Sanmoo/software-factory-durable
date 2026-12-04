@@ -616,7 +616,7 @@ test('the cleanup next step reports completion, the waiting reasons, or the open
   );
 });
 
-test("#391: a Stacked Work's pull request, recorded on its Base's branch, is delivered when GitHub merged it into the trunk with the stack", () => {
+test("a Stacked Work's pull request, recorded on its Base's branch, is delivered when GitHub merged it into the trunk with the stack", () => {
   const stacked = { ...own, base: 'factory/1-a' };
   assert.equal(decideMerge(stacked, { ...expect, stackedOn: 'factory/1-a' }, facts()).outcome, 'merged');
   assert.deepEqual(

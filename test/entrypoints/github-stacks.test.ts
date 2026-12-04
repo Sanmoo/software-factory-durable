@@ -96,7 +96,8 @@ test('readBaseMerge: the pull request timeline events and both comparisons, each
     checks: {
       compare: {
         [`${baseHead}...${oldHead}`]: compared(baseHead, [file('@@ -1 +1 @@\n-a\n+b')]),
-        [`${mergeCommit}...${newHead}`]: compared(mergeCommit, [file('@@ -1 +1 @@\n-a\n+b')]),
+        // The trunk added lines above the hunk: only its line numbers moved.
+        [`${mergeCommit}...${newHead}`]: compared(mergeCommit, [file('@@ -4 +4 @@\n-a\n+b')]),
         [`${mergeCommit}...${baseHead}`]: compared(mergeCommit, [file()]),
       },
     },

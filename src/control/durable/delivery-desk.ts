@@ -14,7 +14,7 @@ import {
   ownPullRequestOf,
   planCleanup,
   selectPending,
-  stackedOn,
+  mergeExpectation,
 } from '../rules/delivery.js';
 import { consumeExplicitCleanup, recordCleanupIntent, recordCleanupResult, recordMergeObservation, recordPreservation, recordSweep } from './delivery.js';
 import { dropExplicitResources, preserveSessions } from './retention.js';
@@ -87,11 +87,7 @@ export function createDeliveryDesk(deps: {
     }).catch(() => ({ kind: 'unavailable' as const, code: 'DELIVERY_READ_FAILED', observedAt: null }));
     const decision =
       observation.kind === 'observed'
-        ? decideMerge(
-            own,
-            { repositoryId: work.repository.repositoryId, branch: work.branch, base: work.repository.base, stackedOn: stackedOn(work) },
-            observation.pullRequest,
-          )
+        ? decideMerge(own, mergeExpectation(work), observation.pullRequest)
         : { outcome: 'unavailable' as const, reasons: [observation.code] };
     const recorded = await recordMergeObservation(deps.session, work.work_id, { own, observedAt: observation.observedAt, decision });
     // Merge during an activity is still delivery; the activity is interrupted so the agent takes no new action (its commits already refuse).

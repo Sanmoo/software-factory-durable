@@ -291,13 +291,13 @@ export function unexpectedRefChanges(
   now: Record<string, string>,
   ownBranch: string,
   others: readonly OtherPublication[] = [],
-  baseMerge: BaseMergeRefs | null = null,
+  baseMerge?: BaseMergeRefs | null,
 ): string[] {
   const own = `refs/heads/${ownBranch}`;
   const attributable = (ref: string) => others.some(other => other.heads.includes(now[ref]!) && `refs/heads/${other.branch}` === ref);
-  // #391: the merge of the Base moved the trunk to its merge commit, and the Base's branch may be gone after it.
+  // The merge of the Base moved the trunk to its merge commit, and the Base's branch may be gone after it.
   const merged = (ref: string) =>
-    baseMerge !== null &&
+    !!baseMerge &&
     ((ref === `refs/heads/${baseMerge.trunk}` && now[ref] === baseMerge.mergeCommit) ||
       (ref === `refs/heads/${baseMerge.baseBranch}` && now[ref] === undefined));
   return [...new Set([...Object.keys(before), ...Object.keys(now)])]
@@ -305,8 +305,10 @@ export function unexpectedRefChanges(
     .sort()
     .slice(0, 16);
 }
-/** #391: the ref changes the adopted merge of the Base explains. */
+/** The ref changes an adopted merge of the Base explains: the trunk moved to its merge commit, the Base's branch deleted. */
 export type BaseMergeRefs = { trunk: string; mergeCommit: string; baseBranch: string };
+export const baseMergeRefs = (adopted: PublicationView['baseMerge']): BaseMergeRefs | null =>
+  adopted ? { trunk: adopted.to.branch, mergeCommit: adopted.mergeCommit, baseBranch: adopted.from.branch } : null;
 /**
  * Acceptance finding A13: whether every one of `changed` (the result of `unexpectedRefChanges`) is the own branch of another Work whose
  * Execution is still running, created or moved (never deleted). Such a push may be work in progress its preservation gate has not confirmed
@@ -432,7 +434,7 @@ export function decideDiscovery(input: {
   refsBefore?: Record<string, string> | null;
   /** Ticket 61: the other Works' own publication expectations in this installation (Control state). */
   others?: readonly OtherPublication[];
-  /** #391: the adopted merge of the Base, whose ref changes are expected. */
+  /** The adopted merge of the Base, whose ref changes are expected. */
   baseMerge?: BaseMergeRefs | null;
   /** The only attempt of this head expected the own branch ABSENT (it pushed); no PR-only continuation ran yet. */
   prOnlyRecovery?: boolean;
@@ -481,7 +483,7 @@ export function decideDiscovery(input: {
   // Contents W is repository-wide: after an attempt, any other branch/tag changed since the request's snapshot blocks (explicit refs).
   if (input.attempted && input.refsBefore) {
     if (observation.refs.state !== 'complete') return { outcome: 'incomplete', reasons: [`REFS_UNKNOWN:${observation.refs.code}`], candidates };
-    const changed = unexpectedRefChanges(input.refsBefore, observation.refs.refs, expect.branch, input.others ?? [], input.baseMerge ?? null);
+    const changed = unexpectedRefChanges(input.refsBefore, observation.refs.refs, expect.branch, input.others ?? [], input.baseMerge);
     if (input.wipPushes === true && unsettledConcurrentPushes(changed, observation.refs.refs, input.others ?? []))
       return { outcome: 'incomplete', reasons: [`CONCURRENT_WORK_PUSH_UNSETTLED:${changed.join(',')}`], candidates };
     if (changed.length) return blocked([`UNEXPECTED_REF_CHANGE:${changed.join(',')}`], own[0] ?? null);

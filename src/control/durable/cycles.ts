@@ -19,7 +19,7 @@ import {
   resumeDecision,
   settleCancellation,
 } from '../rules/cycles.js';
-import { decideMerge, ownPullRequestOf, stackedOn } from '../rules/delivery.js';
+import { decideMerge, mergeExpectation, ownPullRequestOf } from '../rules/delivery.js';
 import { noProgressCode } from '../rules/boot-rotation.js';
 import {
   newReviewRoundDecision,
@@ -905,11 +905,7 @@ export function createCycleDesk(deps: {
       .readOwnMerge({ repo: scope, repositoryId: work.repository.repositoryId, number: own.number, pullRequestId: own.pullRequestId, nodeId: own.nodeId })
       .catch(() => null);
     if (!read || read.kind !== 'observed') return 'unread' as const;
-    return decideMerge(
-      own,
-      { repositoryId: work.repository.repositoryId, branch: work.branch, base: work.repository.base, stackedOn: stackedOn(work) },
-      read.pullRequest,
-    ).outcome;
+    return decideMerge(own, mergeExpectation(work), read.pullRequest).outcome;
   }
   async function observeOwn(work: WorkRecord) {
     const outcome = await ownPullRequestOutcome(work);

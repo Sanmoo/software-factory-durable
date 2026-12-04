@@ -120,35 +120,39 @@ export async function recordStack(
   });
 }
 
+/** The verified content moves to the adopted head; the head the Reviewers verified is kept. */
+function moveVerified(publication: PublicationView, adoption: BaseMergeAdoption) {
+  const verified = publication.verified;
+  if (verified?.head === adoption.from.head)
+    publication.verified = { ...verified, head: adoption.to.head, basisHead: verified.basisHead ?? adoption.from.head };
+}
+/** A base change the discovery recorded is lifted: the next discovery re-reads with the trunk as the base. */
+function liftBaseChange(work: WorkRecord, publication: PublicationView) {
+  if (publication.state !== 'base-changed') return;
+  publication.state = 'awaiting-discovery';
+  publication.baseChange = null;
+  work.impediments = work.impediments.filter(item => item.code !== baseChangeImpediment);
+}
+
 /**
- * #391: GitHub's rebase after the merge of the Base, verified by its signals, becomes the own pull request's base and head, while that pull
- * request is still at the head and base it replaces. The verified content moves with it (same patch, no new review round), and a base
- * change the discovery had recorded is lifted: the next discovery re-reads with the trunk as the base.
+ * GitHub's rebase after the merge of the Base, verified by its signals, becomes the own pull request's branch and head, while that pull
+ * request is still at the head and branch it replaces. The verified content moves with it (same patch, no new review round).
  */
 export async function adoptBaseMerge(session: Session, work_id: string, adoption: BaseMergeAdoption): Promise<'adopted' | 'stale'> {
   return onWork(session, work_id, work => {
     const publication = work.publication;
     const pull = publication?.pullRequest;
-    if (!publication || !pull || pull.headSha !== adoption.from.head || publication.base !== adoption.from.base) return 'stale' as const;
+    if (!publication || pull?.headSha !== adoption.from.head || publication.base !== adoption.from.branch) return 'stale' as const;
     const at = new Date().toISOString();
-    publication.base = adoption.to.base;
-    publication.pullRequest = { ...pull, base: adoption.to.base, headSha: adoption.to.head };
+    publication.base = adoption.to.branch;
+    publication.pullRequest = { ...pull, base: adoption.to.branch, headSha: adoption.to.head };
     publication.linkedHeads = [...new Set([...(publication.linkedHeads ?? []), adoption.to.head])].slice(-20);
-    if (publication.verified?.head === adoption.from.head)
-      publication.verified = { ...publication.verified, head: adoption.to.head, basisHead: publication.verified.basisHead ?? adoption.from.head };
-    publication.baseMerge = { base: adoption.base, mergeCommit: adoption.mergeCommit, from: adoption.from, to: adoption.to, at };
-    if (publication.state === 'base-changed') {
-      publication.state = 'awaiting-discovery';
-      publication.baseChange = null;
-      work.impediments = work.impediments.filter(item => item.code !== baseChangeImpediment);
-    }
+    moveVerified(publication, adoption);
+    publication.baseMerge = { baseWork: adoption.baseWork, mergeCommit: adoption.mergeCommit, from: adoption.from, to: adoption.to, at };
+    liftBaseChange(work, publication);
     publication.updatedAt = at;
-    history(
-      work,
-      'publication-base-merge-adopted',
-      null,
-      `#${pull.number}:${adoption.from.base}->${adoption.to.base}:${adoption.from.head}->${adoption.to.head}`,
-    );
+    const { from, to } = adoption;
+    history(work, 'publication-base-merge-adopted', null, `#${pull.number}:${from.branch}->${to.branch}:${from.head}->${to.head}`);
     return 'adopted' as const;
   });
 }
