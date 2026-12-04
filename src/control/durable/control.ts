@@ -549,6 +549,7 @@ export async function openControl(options: {
           readWorks: () => readWorks(state),
           busy: work_id => dispatcher?.active(work_id) ?? false,
           limits: configuredRepository,
+          stacks: { repository: options.access.repository, repo: configuredRepository },
         })
       : undefined;
   // Queued Triage requests are investigated by a Triager when the Triage ports are composed.

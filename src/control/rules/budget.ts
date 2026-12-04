@@ -59,13 +59,16 @@ export function counterView(counter: BudgetCounter): CounterView {
 /** Why the next activation of a Work runs: the initial implementation charges nothing; a correction once; each operational recovery once. */
 export type Motive =
   | { kind: 'none' }
-  | { kind: 'correction'; correctionId: string; consumed: boolean }
+  /** `free`: a correction that only rebases a Stacked Work onto its Base (never charged). */
+  | { kind: 'correction'; correctionId: string; consumed: boolean; free?: boolean }
   | { kind: 'recovery'; correctionId: string | null }
   /** Ticket 48: a continuation after a Builder budget end with progress (charged once to `continuations`, never to `recoveries`). */
   | { kind: 'continuation'; correctionId: string | null };
 export type ChargeDecision =
   | { kind: 'none' }
   | { kind: 'preserve'; correctionId: string }
+  /** Runs as a correction without reserving any counter. */
+  | { kind: 'free'; correctionId: string }
   | { kind: 'reserve'; counter: BudgetCounterName; correctionId: string | null }
   | { kind: 'exhausted'; counter: BudgetCounterName; code: (typeof exhaustionCodes)[BudgetCounterName] };
 
@@ -73,6 +76,7 @@ export type ChargeDecision =
 export function chargeDecision(budget: WorkBudget, motive: Motive): ChargeDecision {
   if (motive.kind === 'none') return { kind: 'none' };
   if (motive.kind === 'correction' && motive.consumed) return { kind: 'preserve', correctionId: motive.correctionId };
+  if (motive.kind === 'correction' && motive.free) return { kind: 'free', correctionId: motive.correctionId };
   const counter: BudgetCounterName = motive.kind === 'correction' ? 'corrections' : motive.kind === 'continuation' ? 'continuations' : 'recoveries';
   if (availableOf(counterOf(budget, counter)) === 0) return { kind: 'exhausted', counter, code: exhaustionCodes[counter] };
   return { kind: 'reserve', counter, correctionId: motive.correctionId };

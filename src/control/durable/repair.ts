@@ -17,6 +17,10 @@ import {
   type TriggerOutcome,
 } from '../rules/repair.js';
 import { humanReasons, isHumanReason, undeliveredHuman } from '../rules/feedback.js';
+import { readyForHumanReview } from '../rules/readiness.js';
+import { ancestryAnswers, stackRebaseQuery, stackRebaseReason, type BaseHead } from '../rules/stack-rebase.js';
+import type { CodeRepository } from '../../code-repository/index.js';
+import type { GitHubScope } from '../../contracts/index.js';
 import { markInCorrection } from './feedback.js';
 import { ticketIndex, works, type WorkRecord } from './admission.js';
 import { closeCorrection, openCorrectionPending } from './budget.js';
@@ -109,7 +113,7 @@ export async function observeRepair(session: Session, work_id: string, limits: (
       noteWaiting(work, now);
       return { outcome: 'closed' as const, correctionId, reasons: [closure.outcome] };
     }
-    const observed = repairTriggers({ checks: work.checks?.latest ?? null, publication: work.publication, readiness: work.readiness ?? null });
+    const observed = observedTriggers(work, work.stack ? (await tx.doc(works, work.stack.base, null)).work : null);
     // Ticket 23: human triggers join the observed ones — pending requests open/extend a correction only on the Work's published own PR.
     const published = work.publication?.state === 'published';
     const human = humanReasons(published ? requests : requests.filter(item => item.state === 'in-correction'), work.correction?.correctionId ?? null, head);
@@ -185,6 +189,17 @@ export async function observeRepair(session: Session, work_id: string, limits: (
   }, BACKGROUND_CONTEXT);
 }
 
+/**
+ * The effective impediments of the own pull request, and for a Stacked Work the rebase onto its Base (`base`: the Base's record) when that
+ * Base is ready at a head the Work does not contain; a comparison not yet read leaves an otherwise empty observation uncertain.
+ */
+function observedTriggers(work: WorkRecord, base: WorkRecord | null): TriggerOutcome {
+  const checked = repairTriggers({ checks: work.checks?.latest ?? null, publication: work.publication, readiness: work.readiness ?? null });
+  const stacked = stackRebaseReason(work, baseHeadOf(base));
+  if (stacked.kind === 'triggers') return { kind: 'triggers', reasons: [...(checked.kind === 'triggers' ? checked.reasons : []), stacked.reason] };
+  return stacked.kind === 'unknown' && checked.kind === 'none' ? { kind: 'none', certain: false, why: ['BASE_ANCESTRY_NOT_READ'] } : checked;
+}
+
 /** Ticket 23: human reasons folded into an INTERNAL correction make it observation-driven (mixed): its Builder receives them like any repair. */
 function adoptHuman(work: WorkRecord) {
   const correction = work.correction;
@@ -203,6 +218,39 @@ function noteWaiting(work: WorkRecord, now: string) {
   if (waiting && !feedback.waiting) feedback.waiting = { since: now, nextStep: waitingStep };
   else if (!waiting && feedback.waiting) feedback.waiting = null;
 }
+
+/**
+ * The Base of a Stacked Work as the stack rebase rule sees it: open, with its published pull request; null otherwise. Ready only out of
+ * draft with no correction or activity of its own under way: a Base that is itself being rebased moves the Work above only once it is
+ * ready again (one level at a time).
+ */
+export function baseHeadOf(base: WorkRecord | null | undefined): BaseHead | null {
+  const pull = base?.result === 'open' && base.publication?.state === 'published' ? base.publication.pullRequest : null;
+  if (!base || !pull) return null;
+  return { work_id: base.work_id, ready: settledReady(base), branch: pull.headRef, head: pull.headSha };
+}
+const settledReady = (base: WorkRecord) =>
+  !base.correction && !base.queue.pending && !activeExecution(base.execution ?? null) && Boolean(base.readiness && readyForHumanReview(base.readiness));
+
+/**
+ * Compares the head of a Stacked Work's ready Base with the Work's head, when that comparison is not recorded yet, and records it on the
+ * Work's stack (still the same heads). A failed read records nothing: the Repair waits for the next pass.
+ */
+async function recordStackAncestry(deps: { stacks?: StackComparison; session: Session }, work: WorkRecord, listing: readonly WorkRecord[]) {
+  const stack = work.stack;
+  const repo = deps.stacks?.repo(work.repository.repository);
+  if (!stack || !repo || !deps.stacks?.repository.compareCommits) return;
+  const query = stackRebaseQuery(work, baseHeadOf(listing.find(item => item.work_id === stack.base)));
+  if (!query || ancestryAnswers(stack.ancestry, query)) return;
+  const compared = await deps.stacks.repository.compareCommits(repo, query.baseHead, query.head).catch(() => null);
+  if (compared?.state !== 'complete') return;
+  await deps.session.commit(async tx => {
+    const current = (await tx.doc(works, work.work_id, null)).work;
+    if (!current?.stack || current.publication?.pullRequest?.headSha !== query.head) return;
+    current.stack.ancestry = { ...query, contained: compared.status === 'ahead' || compared.status === 'identical', at: new Date().toISOString() };
+  }, BACKGROUND_CONTEXT);
+}
+type StackComparison = { repository: Pick<CodeRepository, 'compareCommits'>; repo(repository: string): GitHubScope | undefined };
 
 /** History of the fresh revalidation that let the repair proceed to admission (its reasons, as read immediately before). */
 export const recordRepairRevalidation = (session: Session, work_id: string, correctionId: string, detail: string) =>
@@ -226,13 +274,18 @@ export function createRepairDesk(deps: {
   readWorks(): Promise<WorkRecord[]>;
   busy(work_id: string): boolean;
   limits(repository: string): Limits | undefined;
+  /** Absent: no Stacked Work is compared with its Base (nothing rebases it). */
+  stacks?: StackComparison;
 }) {
   return {
     async pass(signal: AbortSignal) {
-      for (const work of await deps.readWorks()) {
+      const listing = await deps.readWorks();
+      for (const work of listing) {
         if (signal.aborted) return;
+        if (work.result !== 'open' || deps.busy(work.work_id)) continue;
+        await recordStackAncestry(deps, work, listing);
         const pending = (work.feedback?.requests ?? []).some(item => item.state === 'pending') || Boolean(work.feedback?.waiting);
-        if (work.result !== 'open' || deps.busy(work.work_id) || (!work.correction && work.publication?.state !== 'published' && !pending)) continue;
+        if (!work.correction && work.publication?.state !== 'published' && !pending) continue;
         await observeRepair(deps.session, work.work_id, deps.limits);
       }
     },

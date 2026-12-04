@@ -19,6 +19,7 @@ import type { Session } from './store.js';
 import { settleFeedback } from './feedback.js';
 import { withdrawFactoryQuestion } from './questions.js';
 import { undeliveredHuman } from '../rules/feedback.js';
+import { freeCorrection } from '../rules/repair.js';
 
 type Limits = Pick<ConfiguredRepository, 'correctionLimit' | 'recoveryLimit'>;
 type GrantInput = { request_id: string; operation: 'grant'; work_id: string; counter: BudgetCounterName; amount: number; origin: 'local-cli' };
@@ -237,7 +238,8 @@ export function openCorrectionPending(
 ): Opened {
   ensureBudget(work, limits, at);
   const outcome = openCorrectionIn(work, index, at, reason, repair);
-  if (outcome === 'opened') markPending(work, 'corrections', at);
+  if (outcome === 'opened' && freeCorrection(work.correction?.reasons)) work.queue = { ...work.queue, pending: true };
+  else if (outcome === 'opened') markPending(work, 'corrections', at);
   return outcome;
 }
 

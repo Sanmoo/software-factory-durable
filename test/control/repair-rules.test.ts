@@ -361,7 +361,7 @@ test('AC5: the Builder gets every reason with its evidence, the base update targ
     { ...reason('MERGE_CONFLICT', 'main', head, newer), evidence: ['mergeable:false'] },
     { ...reason('REQUIRED_CHECK_FAILED', 'ci'), evidence: ['check-run:ci:failure:https://x/1'] },
   ];
-  assert.deepEqual(updateTarget(reasons), { tip: newer });
+  assert.deepEqual(updateTarget(reasons), { tip: newer, branch: null });
   assert.equal(updateTarget([reason('REQUIRED_CHECK_FAILED', 'ci')]), null, 'a failing check alone never rebases');
   const text = repairSection({ correctionId: 'c1', base: 'main', branch: 'factory/3-x', checkout: '/workspace/checkout', reasons }).join('\n');
   for (const fact of [
@@ -836,8 +836,8 @@ test('the next step of a correction lists its reasons and, under strict, the cor
 });
 
 test('the base update target follows a conflict or a strict update, with the first known base tip', () => {
-  assert.deepEqual(updateTarget([reason('STRICT_UPDATE_REQUIRED', 'main', head, null), reason('STRICT_UPDATE_REQUIRED', 'main')]), { tip });
-  assert.deepEqual(updateTarget([reason('STRICT_UPDATE_REQUIRED', 'main', head, null)]), { tip: null });
+  assert.deepEqual(updateTarget([reason('STRICT_UPDATE_REQUIRED', 'main', head, null), reason('STRICT_UPDATE_REQUIRED', 'main')]), { tip, branch: null });
+  assert.deepEqual(updateTarget([reason('STRICT_UPDATE_REQUIRED', 'main', head, null)]), { tip: null, branch: null });
 });
 
 test('the repair section states every reason, its evidence and the update strategy exactly', () => {

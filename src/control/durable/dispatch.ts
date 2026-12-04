@@ -3855,7 +3855,12 @@ export function createDispatcher(deps: {
     // An uncertain/ineligible fresh read decides nothing (never admits on stale reasons, never withdraws).
     const fresh0 = repairTriggers({ checks: evaluation, publication: work.publication, readiness: work.readiness ?? null });
     // (Ticket 23: a correction of human requests only does not depend on the checks being conclusive.)
-    if (fresh0.kind === 'none' && !fresh0.certain && (work.correction?.reasons ?? []).some(item => !isHumanReason(item)))
+    // (Nor does a base update of a Stacked Work: its own reason is the comparison with its Base, read by the repair pass.)
+    if (
+      fresh0.kind === 'none' &&
+      !fresh0.certain &&
+      (work.correction?.reasons ?? []).some(item => !isHumanReason(item) && item.code !== 'BASE_UPDATE_REQUIRED')
+    )
       return { kind: 'repair-not-revalidated', reasons: fresh0.why };
     const observed = await observeRepair(session, work.work_id, () =>
       deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase()),

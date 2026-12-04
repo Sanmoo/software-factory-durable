@@ -9,7 +9,7 @@ import { openStore } from '../../src/control/durable/store.js';
 import { works } from '../../src/control/durable/admission.js';
 import type { PullRequestObservation } from '../../src/code-repository/index.js';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import { observedPull, seedReady } from './readiness-seed.js';
+import { basisExecution, observedPull, readyPublication, seedReady } from './readiness-seed.js';
 import { executionDoubles } from './publication-doubles.js';
 import { githubDoubles, manualClock, mergePullRequest, remoteIssue, foreignPull, scope, dependencyPrincipal, type Remote } from './doubles.js';
 
@@ -17,7 +17,7 @@ import { githubDoubles, manualClock, mergePullRequest, remoteIssue, foreignPull,
 async function harness(
   t: { after(fn: () => Promise<void>): void },
   remote: Remote,
-  configured: typeof scope & { stackedPullRequests?: boolean } = scope,
+  configured: typeof scope & { stackedPullRequests?: boolean; correctionLimit?: number } = scope,
   execution?: ExecutionPorts,
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-dependencies-'));
@@ -390,9 +390,18 @@ test('without native stacks in the repository, or with stackedPullRequests off, 
  * #1 published with pull request #7 and #2 published with #8 over #1's branch (it started stacked), both taken out of draft by the
  * readiness desk; `top` adds #3 blocked by #2.
  */
-async function publishedPair(t: { after(fn: () => Promise<void>): void }, options: { top?: boolean; execution?: (remote: Remote) => ExecutionPorts } = {}) {
-  const pull = (number: number, headRef: string, baseRef: string) => {
-    const observed = observedPull();
+async function publishedPair(
+  t: { after(fn: () => Promise<void>): void },
+  options: {
+    top?: boolean | 'published';
+    execution?: (remote: Remote) => ExecutionPorts;
+    /** The head of each Work's pull request by Ticket number (default: the fixtures' head for all). */
+    heads?: Record<number, string>;
+    configured?: { correctionLimit?: number };
+  } = {},
+) {
+  const pull = (number: number, headRef: string, baseRef: string, headSha?: string) => {
+    const observed = observedPull(headSha ? { headSha } : {});
     const recheck = observed.recheck.state === 'complete' ? { ...observed.recheck, value: { ...observed.recheck.value, baseRef } } : observed.recheck;
     return {
       ...observed,
@@ -403,14 +412,20 @@ async function publishedPair(t: { after(fn: () => Promise<void>): void }, option
   const remote: Remote = {
     pulls: {},
     issues: [remoteIssue(1), remoteIssue(2, { blockedBy: [1] }), ...(options.top ? [remoteIssue(3, { blockedBy: [2] })] : [])],
-    pullRequests: { 7: pull(7, 'factory/1-a', 'main'), 8: pull(8, 'factory/2-b', 'factory/1-a') },
+    pullRequests: {
+      7: pull(7, 'factory/1-a', 'main', options.heads?.[1]),
+      8: pull(8, 'factory/2-b', 'factory/1-a', options.heads?.[2]),
+      ...(options.top === 'published' ? { 9: pull(9, 'factory/3-c', 'factory/2-b', options.heads?.[3]) } : {}),
+    },
   };
-  const h = await harness(t, remote, { ...scope, stackedPullRequests: true }, options.execution?.(remote));
+  const h = await harness(t, remote, { ...scope, stackedPullRequests: true, ...options.configured }, options.execution?.(remote));
   await (await h.start()).time.sleeping();
   const ids = Object.fromEntries(Object.entries(await h.byNumber()).map(([number, work]) => [number, work.work_id]));
   await h.stop();
   const opened = await openStore(h.storagePath);
   const published = (number: number, branch: string, base: string) => (work: Parameters<NonNullable<Parameters<typeof seedReady>[2]>>[0]) => {
+    const own = options.heads?.[number - 6];
+    if (own) Object.assign(work, { publication: readyPublication(work.work_id, { headSha: own }), execution: basisExecution(undefined, own) });
     Object.assign(work.publication!, { branch, base });
     Object.assign(work.publication!.pullRequest!, { pullRequestId: 9000 + number, nodeId: `PR_node${number}`, number, headRef: branch, base });
     work.branch = branch;
@@ -418,11 +433,12 @@ async function publishedPair(t: { after(fn: () => Promise<void>): void }, option
   };
   await seedReady(opened.session, ids[1]!, published(7, 'factory/1-a', 'main'));
   await seedReady(opened.session, ids[2]!, published(8, 'factory/2-b', 'factory/1-a'));
+  if (options.top === 'published') await seedReady(opened.session, ids[3]!, published(9, 'factory/3-c', 'factory/2-b'));
   await opened.close();
   await (await h.start()).time.sleeping();
   for (let round = 0; round < 6; round++) {
     const works = await h.byNumber();
-    if (works[1]!.readiness?.flag.observed === 'ready' && works[2]!.readiness?.flag.observed === 'ready') break;
+    if ([1, 2, ...(options.top === 'published' ? [3] : [])].every(number => works[number]!.readiness?.flag.observed === 'ready')) break;
     await h.cycle();
   }
   await h.cycle();
@@ -587,4 +603,84 @@ test("the merge of the stack's top pull request by merge-async (the synchronous 
   await h.cycle();
   const works = await h.byNumber();
   assert.deepEqual([works[1]!.result, works[2]!.result], ['delivered', 'delivered']);
+});
+
+const divergedHead = 'e'.repeat(40);
+const topHead = 'f'.repeat(40);
+/** The Repair of a Work's pull request, as `show` presents its open correction. */
+const correctionOf = async (h: Awaited<ReturnType<typeof publishedPair>>['h'], work_id: string) =>
+  ((await h.control().inspect({ kind: 'show', work_id })) as Extract<ShowView, { kind: 'work' }>).work.correction;
+/** Cycles until every Work of the published stack joined it (the comparison with the Base is read on its stack). */
+async function joined(h: Awaited<ReturnType<typeof publishedPair>>['h'], numbers: number[]) {
+  for (let round = 0; round < 6; round++) {
+    const works = await h.byNumber();
+    if (numbers.every(number => works[number]!.stack)) break;
+    await h.cycle();
+  }
+  for (let round = 0; round < 3; round++) await h.cycle();
+}
+
+test('a ready Base whose head is not an ancestor of the Stacked Work opens the base update Repair onto its head, without spending the budget', async t => {
+  const { h, ids } = await publishedPair(t, {
+    heads: { 2: divergedHead },
+    configured: { correctionLimit: 0 },
+    execution: remote => executionDoubles(remote, []).ports,
+  });
+  await joined(h, [2]);
+  const stacked = (await h.byNumber())[2]!;
+  const correction = await correctionOf(h, stacked.work_id);
+  assert.deepEqual(
+    correction?.reasons?.map(item => [item.code, item.subject, item.headSha, item.baseTip]),
+    [['BASE_UPDATE_REQUIRED', 'factory/1-a', divergedHead, 'd'.repeat(40)]],
+  );
+  assert.match(correction?.nextStep ?? '', /not charged to the corrections budget/);
+  // With the corrections budget at zero the Repair is still admitted (the seeded Work has no session to resume: that is what stops it).
+  assert.ok(!stacked.impediments.some(item => item.code === 'CORRECTION_LIMIT_REACHED'), 'no exhaustion block');
+  const show = (await h.control().inspect({ kind: 'show', work_id: stacked.work_id })) as Extract<ShowView, { kind: 'work' }>;
+  const charges = [...show.work.previousExecutions, ...(show.work.execution ? [show.work.execution] : [])].map(item => item.charge);
+  assert.deepEqual(charges.at(-1) && [charges.at(-1)!.kind, charges.at(-1)!.counter, charges.at(-1)!.correctionId], [
+    'correction',
+    null,
+    correction?.correctionId,
+  ]);
+  assert.equal(show.work.budget?.corrections.consumed, 0);
+  assert.deepEqual(
+    h.github.calls.filter(call => call.method === 'compareCommits').map(call => call.args),
+    [{ from: 'd'.repeat(40), to: divergedHead }],
+    'compared once for the two heads',
+  );
+  assert.equal(await correctionOf(h, ids[1]!), null, 'the Base is not repaired');
+});
+
+test('a Stacked Work that already contains its Base head is not repaired', async t => {
+  const { h } = await publishedPair(t, {
+    heads: { 2: divergedHead },
+    execution: remote => ((remote.graph = { [divergedHead]: ['d'.repeat(40)] }), executionDoubles(remote, []).ports),
+  });
+  await joined(h, [2]);
+  assert.equal(await correctionOf(h, (await h.byNumber())[2]!.work_id), null);
+});
+
+test('in a stack of three, only the Work right above the changed Base is rebased: the one above it waits for it to be ready again', async t => {
+  const { h } = await publishedPair(t, {
+    top: 'published',
+    heads: { 2: divergedHead, 3: topHead },
+    execution: remote => executionDoubles(remote, []).ports,
+  });
+  await joined(h, [2, 3]);
+  const works = await h.byNumber();
+  assert.equal((await correctionOf(h, works[2]!.work_id))?.reasons?.[0]?.code, 'BASE_UPDATE_REQUIRED');
+  assert.equal(await correctionOf(h, works[3]!.work_id), null, '#2 has its own Repair under way: #3 is not rebased onto a head about to change');
+});
+
+test("GitHub's merge of a stacked pull request fails while it does not descend linearly from its Base, and succeeds after its rebase", () => {
+  const pull = (number: number, headSha: string) => {
+    const observed = observedPull({ headSha });
+    return { ...observed, pullRequest: { ...observed.pullRequest, number } };
+  };
+  const remote: Remote = { pulls: {}, issues: [], nativeStacks: [[7, 8]], pullRequests: { 7: pull(7, 'd'.repeat(40)), 8: pull(8, divergedHead) } };
+  assert.deepEqual(mergePullRequest(remote, 8, 'merge-async'), { status: 405, message: 'Stack needs to be rebased' });
+  remote.graph = { [topHead]: ['d'.repeat(40)] };
+  remote.pullRequests![8] = pull(8, topHead);
+  assert.deepEqual(mergePullRequest(remote, 8, 'merge-async'), { status: 200 });
 });
