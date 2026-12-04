@@ -127,7 +127,7 @@ const repairs = (work: WorkView) => executionsOf(work).filter(item => item.reque
 const events = (work: WorkView, name: string) => work.history.filter(item => item.event === name).length;
 
 test('AC1/AC2/AC3/AC5: an operator CHANGES_REQUESTED (not prose, bots or third parties) becomes ONE correction with its preserved content; after the push it is treated, never lost or re-charged', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], pullBodies: { 4: 'Adds the dry run flag.' } };
   const h = await harness(t, remote, [
     { kind: 'implement', head: first },
     { kind: 'publish', publish: publishAt(first), end: 'success' },
@@ -187,6 +187,9 @@ test('AC1/AC2/AC3/AC5: an operator CHANGES_REQUESTED (not prose, bots or third p
       specPrompts.at(-1)!.includes('`--dry-run` in docs/a.md') &&
       specPrompts.at(-1)!.includes('in scope'),
   );
+  // The reviewers of the repair also receive the description of the PR (context, not a requirement); the first implementation had no PR.
+  assert.ok(specPrompts[0]!.includes('has no pull request yet'));
+  assert.ok(specPrompts.at(-1)!.includes('PR #4') && specPrompts.at(-1)!.includes('Adds the dry run flag.') && specPrompts.at(-1)!.includes('not a requirement'));
   // The review stays CHANGES_REQUESTED on GitHub after the push (commit `first`, head now `second`): treated, never a second charge.
   await h.cycles(5);
   work = await h.work();

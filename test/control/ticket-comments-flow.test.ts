@@ -313,3 +313,39 @@ test('a Ticket whose comments cannot be read does not start on a guess; it start
   await h.settle('dispatched after a complete read', async () => h.prompts().length === 1);
   assert.ok(h.prompts()[0]!.includes('Comment 1 of 1, by dona (OWNER) at '));
 });
+
+test('GitHub: the title and body of the issue are read with the first Execution, carried unchanged by the next, and an edit never enters', async t => {
+  const remote: Remote = {
+    pulls: {},
+    issues: [{ ...remoteIssue(3), title: 'Retry the upload', body: 'Retry three times.' }],
+    associations,
+    comments: { 3: [comment('The retry must be configurable.', user(11, 'dona'), 3)] },
+  };
+  const h = await harness(t, remote, null, { asks: 1 });
+  await h.settle('question wait', async () => (await h.works())[0]?.execution?.end?.outcome === 'question');
+  const first = (await h.works())[0]!.execution!.request.ticketIssue!;
+  assert.deepEqual([first.title, first.body, first.truncated], ['Retry the upload', 'Retry three times.', false]);
+  remote.issues[0]!.body = 'EDITED-LATER rewrite everything.';
+  assert.equal(((await h.answer('Use five attempts.')) as { outcome?: string }).outcome, 'accepted');
+  await h.settle('second Execution ended', async () => h.prompts().length === 2 && (await h.works())[0]!.execution!.state === 'ended');
+  const [work] = await h.works();
+  assert.deepEqual(work!.execution!.request.ticketIssue, first);
+  assert.equal(h.github.calls.filter(call => call.method === 'readTicketText').length, 1, 'the issue text is read once');
+  assert.doesNotMatch(h.prompts().join('\n'), /Retry the upload|EDITED-LATER/, 'the Builder prompt does not carry the issue text');
+});
+
+test('GitHub: the body is cut at the bound of a Card description and the record says so', async t => {
+  const remote: Remote = { pulls: {}, issues: [{ ...remoteIssue(3), title: 'Long', body: 'x'.repeat(9000) }], associations };
+  const h = await harness(t, remote, null);
+  await h.settle('dispatched', async () => h.prompts().length === 1);
+  const issue = (await h.works())[0]!.execution!.request.ticketIssue!;
+  assert.deepEqual([issue.body!.length, issue.truncated], [8000, true]);
+});
+
+test('GitHub: an issue whose text cannot be read does not start the Work', async t => {
+  const remote: Remote = { pulls: {}, issues: [{ ...remoteIssue(3), textUnreadable: { code: 'GITHUB_QUERY_FAILED' } }], associations };
+  const h = await harness(t, remote, null);
+  await h.settle('read attempted', async () => h.github.calls.some(call => call.method === 'readTicketText'));
+  assert.equal(h.prompts().length, 0);
+  assert.equal((await h.works())[0]!.execution, null);
+});

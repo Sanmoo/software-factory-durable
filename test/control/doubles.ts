@@ -112,6 +112,8 @@ export type Remote = {
   graph?: Record<string, string[]>;
   changes?: Record<string, string[]>;
   /** Ticket 23: human feedback of own PRs by number (absent = empty complete listings); `unavailable` = the read fails. */
+  /** The description of a pull request as `readPullRequestBody` reports it (absent: an empty one; `unavailable`: the read fails). */
+  pullBodies?: Record<number, string | null | 'unavailable'>;
   feedback?: Record<number, { reviews?: ReviewFact[]; reviewComments?: ReviewCommentFact[]; comments?: ConversationCommentFact[] } | 'unavailable'>;
   /** Ticket 21: tip of the base `main` in the refs listing (default 'b'*40); changing it models the base merely advancing. */
   main?: string;
@@ -622,6 +624,23 @@ export function githubDoubles(remote: Remote) {
                 code: 'GITHUB_NOT_FOUND_OR_HIDDEN',
                 nextStep: 'synthetic',
               };
+        },
+        query,
+      ),
+    readPullRequestBody: query =>
+      track(
+        'readPullRequestBody',
+        () => {
+          const body = remote.pullBodies?.[query.number] ?? null;
+          if (body === 'unavailable') return { kind: 'unavailable' as const, source: 'github-rest' as const, observedAt: observedAt(), code: 'GITHUB_QUERY_FAILED' };
+          return {
+            kind: 'observed' as const,
+            source: 'github-rest' as const,
+            observedAt: observedAt(),
+            number: query.number,
+            url: `https://github.com/${query.repo.repository}/pull/${query.number}`,
+            body,
+          };
         },
         query,
       ),

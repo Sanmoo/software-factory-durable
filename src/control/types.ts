@@ -659,6 +659,8 @@ export type ExecutionView = {
     ticketContent?: TicketContent;
     /** The selected comments of a GitHub issue (the Builder reads the issue itself; a Jira Card carries them in `ticketContent`). */
     ticketComments?: TicketComments;
+    /** The title and body of a GitHub issue as the controller read them with the Work's first Execution (v1); only the Reviewers receive them. */
+    ticketIssue?: TicketIssueText;
     skillPack: { name: string; manifestSha256: string } | null;
     /** Ticket 44: identity of the environment base this Execution's environment was created from (declaration hash + resolved manifest). */
     environment?: EnvironmentBaseIdentity | null;
@@ -1718,6 +1720,8 @@ export type ReadinessView = {
  * version v1 of the Ticket) and carried unchanged by every later Execution; a comment written later is never read into it.
  */
 export type TicketComments = BoundedComments & { observedAt: string; sha256: string };
+/** The title and body of a GitHub issue (the body bounded: `truncated` says so), read ONCE with the Work's first Execution and carried unchanged. */
+export type TicketIssueText = { observedAt: string; title: string | null; body: string | null; truncated: boolean; sha256: string };
 /** Jira ticket 04: a Jira Card's summary and description (ADF as plain text, bounded: `truncated` says so) as read at dispatch. */
 export type TicketContent = {
   source: 'jira-rest';

@@ -8,6 +8,7 @@ import {
 } from '../../contracts/index.js';
 import type { ExecutionView, QuestionView, ReviewRoundView, VerificationView } from '../types.js';
 import { fenced } from './continuation.js';
+import { pullRequestReviewLines, ticketReviewLines, type ReviewPullRequest, type ReviewTicket } from './review-context.js';
 
 export const reviewerRoles: readonly ReviewerRole[] = ['standards', 'spec'];
 export type ReviewPlan = {
@@ -112,6 +113,9 @@ export function planReviews(input: {
   previousFailures?: ReviewFailures;
   /** The adapter runs the reviewers' Bash as a user that only reads; absent, the reviewers have only `read`. */
   reviewerBash?: boolean;
+  /** The Ticket text the Control read (absent: no section) and the description of the Work's pull request, for both reviewers. */
+  ticket?: ReviewTicket;
+  pullRequest?: ReviewPullRequest;
 }): ReviewPlan[] {
   const { handoff, round, attempt } = input;
   return reviewerRoles.map(role => {
@@ -152,6 +156,8 @@ export function planReviews(input: {
           ]
         : []),
       ...commitsNote(handoff),
+      ...(input.ticket ? ticketReviewLines(role, input.ticket) : []),
+      ...(input.pullRequest ? pullRequestReviewLines(input.pullRequest) : []),
       `Preserved sources for your axis: ${sources}.`,
       axis,
       `Required inputs (read every required input completely, following each truncation's offset until the end): ${required.join(', ')}` +
