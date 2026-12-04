@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import type { Diagnostic } from '../contracts/index.js';
 import { readConfiguration } from './configuration.js';
 import { dashboardDiagnostics } from './dashboard-configuration.js';
+import { claudeCodeCredentialDiagnostic } from '../workers/index.js';
 import { applicationRoot, guestAssetsRequirement, inspectRelease, productionModelChecks, productionProfile } from './release.js';
 import {
   capacityDiagnostic,
@@ -17,7 +18,13 @@ import {
 /** What a valid configuration itself asks of the installation: the production model roles of a release and the Painel block. */
 async function effectiveDiagnostics(root: string, released: boolean, configuration: Awaited<ReturnType<typeof readConfiguration>>['configuration']) {
   if (!configuration.valid) return [];
-  return [...(released ? productionModelChecks(configuration.effective.models) : []), ...(await dashboardDiagnostics(root, configuration.effective.dashboard))];
+  const { builder } = configuration.effective.models;
+  return [
+    ...(released ? productionModelChecks(configuration.effective.models) : []),
+    // The configuration requires the file `factory login --harness claude-code` writes; its content is checked here, offline.
+    ...(builder.harness === 'claude-code' && builder.credentialFile ? [await claudeCodeCredentialDiagnostic(join(root, builder.credentialFile))] : []),
+    ...(await dashboardDiagnostics(root, configuration.effective.dashboard)),
+  ];
 }
 /** `lambdaService` (v2 ticket 02): composition input for a Lambda installation's account diagnosis (the `aws` CLI by default).
  * `lambdaHostTool`: composition input for its host tool diagnosis (`ssh`, `websocat`; the real PATH by default). */

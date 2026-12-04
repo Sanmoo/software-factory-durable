@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import {
+  claudeCodeProfileId,
   builderBudgetMaximumFactor,
   builderBudgetV1,
   continuationsPerWork,
@@ -13,6 +14,7 @@ import {
   defaultWorkerThinkingLevel,
   workerThinkingLevels,
   type Diagnostic,
+  type Harness,
 } from '../contracts/index.js';
 
 /**
@@ -627,16 +629,26 @@ export function guestAssetsRequirement(release: { release: ReleaseView | null },
 /**
  * Exact configured provider/model of every role against the release's single production worker profile (no fallback).
  */
-export function productionModelChecks(models: Record<'builder' | 'standards' | 'spec' | 'triager', { provider: string; model: string }>): Diagnostic[] {
+export function productionModelChecks(
+  models: Record<'builder' | 'standards' | 'spec' | 'triager', { provider: string; model: string; harness?: Harness | undefined }>,
+): Diagnostic[] {
   const configured = { builder: models.builder, standards: models.standards, spec: models.spec, triager: models.triager };
   return Object.entries(configured).map(([role, model]) => {
+    // The configuration admits the Claude Code Harness on the Builder only, with the provider anthropic and any model id.
+    if (model.harness === 'claude-code')
+      return {
+        id: `worker-profile:${role}`,
+        status: 'unverified' as const,
+        message: `The Claude Code Harness (${claudeCodeProfileId}) runs the Builder with ${model.model}: accepted and not yet proven by a real acceptance.`,
+        nextStep: 'None required; the Harness is marked proven once its real acceptance passes. Model access is not tested offline.',
+      };
     const supported = model.provider === productionProfile.model.providerId && model.model === productionProfile.model.modelId;
     return {
       id: `worker-profile:${role}`,
       status: supported ? ('ok' as const) : ('blocked' as const),
       message: supported
         ? `Supported by ${productionProfile.sdkProfileId} (${productionProfile.model.auth}); model access not tested offline.`
-        : `This release supports only provider ${productionProfile.model.providerId} with model ${productionProfile.model.modelId} for every role.`,
+        : `On the Pi, this release supports only provider ${productionProfile.model.providerId} with model ${productionProfile.model.modelId}; the Builder may run on the Claude Code Harness instead.`,
       nextStep: 'Configure the supported provider/model explicitly per role; no default, inheritance or silent fallback exists.',
     };
   });

@@ -400,16 +400,44 @@ test('schema 1, schema 2 and an unknown or absent schemaVersion are refused as s
     assert.deepEqual(refusedPaths(yaml), ['CONFIGURATION_SCHEMA_VERSION_NOT_3:schemaVersion'], yaml);
 });
 
-test('each models entry takes `harness`: absent or `pi` is the Pi; `claude-code` is refused in any entry as not yet supported', () => {
+const claudeCodeBuilder = '{provider: anthropic, model: claude-any-id, harness: claude-code, credentialFile: credentials/claude-code.json}';
+test('each models entry takes `harness`: absent or `pi` is the Pi; `claude-code` is accepted on the Builder only, with any Anthropic model id', () => {
   assert.equal('harness' in effectiveOf(configuration).models.builder, false, 'absent: the Pi, and an existing document needs no edit');
   assert.equal(effectiveOf(configuration.replace('model: builder-model}', 'model: builder-model, harness: pi}')).models.builder.harness, 'pi');
-  for (const role of ['builder', 'standards', 'spec', 'triager'])
+  assert.deepEqual(effectiveOf(configuration.replace('{provider: example, model: builder-model}', claudeCodeBuilder)).models.builder, {
+    provider: 'anthropic',
+    model: 'claude-any-id',
+    harness: 'claude-code',
+    credentialFile: 'credentials/claude-code.json',
+  });
+  for (const [role, issue] of [
+    ['standards', '#278'],
+    ['spec', '#278'],
+    ['triager', '#279'],
+  ] as const)
     assert.deepEqual(
-      errorsOf(configuration.replace(`model: ${role}-model}`, `model: ${role}-model, harness: claude-code}`)),
-      [{ code: 'HARNESS_NOT_SUPPORTED', path: `models.${role}.harness` }],
+      errorsOf(configuration.replace(`{provider: example, model: ${role}-model}`, claudeCodeBuilder)),
+      [{ code: 'HARNESS_NOT_SUPPORTED', path: `models.${role}.harness`, message: `The Claude Code Harness runs only the Builder; this role follows ${issue}` }],
       role,
     );
   assert.deepEqual(errorsOf(configuration.replace('model: spec-model}', 'model: spec-model, harness: codex}')), [
     { code: 'CONFIGURATION_INVALID', path: 'models.spec.harness' },
   ]);
+});
+
+test('a Harness and a provider that do not go together are refused, and the Claude Code Builder names the file `factory login` writes', () => {
+  const builder = (entry: string) => errorsOf(configuration.replace('{provider: example, model: builder-model}', entry));
+  assert.deepEqual(builder('{provider: anthropic, model: claude-any-id}'), [{ code: 'HARNESS_PROVIDER_MISMATCH', path: 'models.builder.provider' }]);
+  assert.deepEqual(builder('{provider: anthropic, model: claude-any-id, harness: pi}'), [
+    { code: 'HARNESS_PROVIDER_MISMATCH', path: 'models.builder.provider' },
+  ]);
+  assert.deepEqual(errorsOf(configuration.replace('{provider: example, model: spec-model}', '{provider: anthropic, model: m}')), [
+    { code: 'HARNESS_PROVIDER_MISMATCH', path: 'models.spec.provider' },
+  ]);
+  assert.deepEqual(builder(claudeCodeBuilder.replace('anthropic', 'openai')), [{ code: 'HARNESS_PROVIDER_MISMATCH', path: 'models.builder.provider' }]);
+  for (const entry of [
+    '{provider: anthropic, model: claude-any-id, harness: claude-code}',
+    claudeCodeBuilder.replace('credentials/claude-code.json', 'credentials/other.json'),
+  ])
+    assert.deepEqual(builder(entry), [{ code: 'HARNESS_CREDENTIAL_FILE', path: 'models.builder.credentialFile' }], entry);
 });
