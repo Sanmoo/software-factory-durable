@@ -447,7 +447,7 @@ export type UsageSubject = {
   lost?: { boot: string };
   /** A Builder that failed after its session existed: measured from it, and marked by how it ended. */
   endedBy?: 'interruption' | 'budget';
-  /** A Builder that failed without returning its session: it is looked up by its invocation in its own boot and read unverified. */
+  /** A Builder (or a Reviewer, without an opinion) that failed without returning its session: it is looked up by its invocation in its own boot and read unverified. */
   unreturned?: true;
 };
 /** The code of a measured session that ended by the loss of its boot (finding A7): counted, never complete. */
@@ -611,6 +611,8 @@ export function usageSubjects(work: Work): UsageSubject[] {
         const reviewer = reviewRound.reviewers?.[role];
         if (!reviewer || reviewer.state === 'not-required' || reviewer.source === 'carried') continue;
         const file = reviewer.opinion?.session.file ?? null;
+        // A Reviewer that started and failed without an opinion in a known boot: its worker's usage record is looked up there.
+        const unreturned = !file && reviewer.receiptId !== null && reviewer.state === 'failed' && Boolean(execution.dispatch.boot);
         subjects.push({
           executionId: execution.executionId,
           role,
@@ -618,8 +620,9 @@ export function usageSubjects(work: Work): UsageSubject[] {
           attempt: reviewer.attempt ?? 1,
           invocationId: reviewer.invocationId,
           outcome: reviewer.opinion?.conclusion ?? reviewer.failure?.code ?? reviewer.state,
-          session: reviewer.opinion ? { sessionId: null, mode: reviewer.opinion.session.mode ?? 'new' } : null,
-          missing: reviewerMissing(reviewer, file),
+          session: reviewer.opinion ? { sessionId: null, mode: reviewer.opinion.session.mode ?? 'new' } : unreturned ? { sessionId: null, mode: 'new' } : null,
+          missing: unreturned ? null : reviewerMissing(reviewer, file),
+          ...(unreturned && { unreturned: true as const, endedBy: 'interruption' as const }),
         });
       }
   }
@@ -701,7 +704,9 @@ export function sessionLocator(
   if (subject.role === 'builder') return builderLocator(execution, subject);
   for (const reviewRound of execution.review?.rounds ?? []) {
     const reviewer = reviewRound.round === subject.round ? reviewRound.reviewers?.[subject.role as 'standards' | 'spec'] : undefined;
-    if (reviewer?.invocationId === subject.invocationId && reviewer.opinion?.session.file) return { file: reviewer.opinion.session.file };
+    if (reviewer?.invocationId !== subject.invocationId) continue;
+    if (reviewer.opinion?.session.file) return { file: reviewer.opinion.session.file };
+    if (subject.unreturned) return { invocation: { executionId: execution.executionId, invocationId: reviewer.invocationId } };
   }
   return null;
 }

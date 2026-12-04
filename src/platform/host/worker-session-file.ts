@@ -262,11 +262,9 @@ async function readWorkerLaunch(directory: string): Promise<WorkerLaunchRecord |
 }
 /** The launch record is the Builder launch of exactly this invocation. */
 const builderLaunchOf = (launch: WorkerLaunchRecord | null, invocation: { workId: string; executionId: string; invocationId: string }) =>
-  launch !== null &&
-  launch.role === 'builder' &&
-  launch.workId === invocation.workId &&
-  launch.executionId === invocation.executionId &&
-  launch.invocationId === invocation.invocationId;
+  launch?.role === 'builder' && launchOf(launch, invocation);
+const launchOf = (launch: WorkerLaunchRecord | null, invocation: { workId: string; executionId: string; invocationId: string }) =>
+  launch !== null && launch.workId === invocation.workId && launch.executionId === invocation.executionId && launch.invocationId === invocation.invocationId;
 /** The `ref` of every session file of one worker's sessions directory, in name order (an unreadable directory has none). */
 async function sessionRefsIn(root: string, sessions: string): Promise<string[]> {
   const refs: string[] = [];
@@ -276,16 +274,16 @@ async function sessionRefsIn(root: string, sessions: string): Promise<string[]> 
   }
   return refs;
 }
-/** Where a Builder worker on Claude Code keeps its own usage record, under its profile directory. */
+/** Where a worker on Claude Code keeps its own usage record, under its profile directory. */
 export const claudeCodeUsageFile = 'usage/claude-code.jsonl';
-/** The `ref` of the usage record the Claude Code worker of a Builder invocation kept in the runtime tree of its boot, found by its launch record; null without one. */
+/** The `ref` of the usage record the Claude Code worker of an invocation (any role) kept in the runtime tree of its boot, found by its launch record; null without one. */
 export async function usageRefOfInvocation(
   root: string,
   runtime: string,
   invocation: { workId: string; executionId: string; invocationId: string },
 ): Promise<string | null> {
   for (const worker of (await readdir(runtime).catch(() => [] as string[])).filter(name => /^w-[A-Za-z0-9]{1,64}$/.test(name)).sort()) {
-    if (!builderLaunchOf(await readWorkerLaunch(join(runtime, worker)), invocation)) continue;
+    if (!launchOf(await readWorkerLaunch(join(runtime, worker)), invocation)) continue;
     const ref = relative(root, join(runtime, worker, 'profile', claudeCodeUsageFile))
       .split(sep)
       .join('/');
