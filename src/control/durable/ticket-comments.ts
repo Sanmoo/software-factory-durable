@@ -5,7 +5,14 @@ import { readJiraContent } from './jira-evaluation.js';
 import type { TicketRef } from '../../issue-tracker/index.js';
 import type { TicketText } from '../rules/continuation.js';
 import type { ReviewTicket } from '../rules/review-context.js';
-import { boundTicketBody, boundTicketComments, githubTicketComments, jiraTicketComments, ticketCommentsBound, type SelectedComment } from '../rules/ticket-comments.js';
+import {
+  boundTicketBody,
+  boundTicketComments,
+  githubTicketComments,
+  jiraTicketComments,
+  ticketCommentsBound,
+  type SelectedComment,
+} from '../rules/ticket-comments.js';
 
 // The Control reads the comments of the Ticket with its own adapters, selects and bounds them, and hands them to
 // the Builder with the request. The Builder never fetches comments: what is not delivered here is not part of the Ticket.
@@ -76,7 +83,9 @@ async function ticketIssueFor(
   const read = await access.tracker.readTicketText(work.ticket).catch(() => failed('GITHUB_READ_FAILED'));
   if (read.kind !== 'observed') return failed(read.code);
   const bounded = boundTicketBody(read.body);
-  const sha256 = createHash('sha256').update(JSON.stringify([read.title, bounded.body])).digest('hex');
+  const sha256 = createHash('sha256')
+    .update(JSON.stringify([read.title, bounded.body]))
+    .digest('hex');
   return { kind: 'observed', issue: { observedAt: read.observedAt, title: read.title, body: bounded.body, truncated: bounded.truncated, sha256 } };
 }
 const refused = (reason: string, read: Unavailable) => ({ kind: 'unavailable' as const, reasons: [reason, read.code] });
@@ -94,7 +103,10 @@ export async function ticketOf(
     if (comments.kind !== 'observed') return refused('TICKET_COMMENTS_UNAVAILABLE', comments);
     const issue = await ticketIssueFor(access, work);
     if (issue.kind !== 'observed') return refused('TICKET_TEXT_UNAVAILABLE', issue);
-    return { kind: 'observed', request: { ...(comments.comments ? { ticketComments: comments.comments } : {}), ...(issue.issue ? { ticketIssue: issue.issue } : {}) } };
+    return {
+      kind: 'observed',
+      request: { ...(comments.comments ? { ticketComments: comments.comments } : {}), ...(issue.issue ? { ticketIssue: issue.issue } : {}) },
+    };
   }
   const content = await readJiraContent(access, work.ticket);
   if (content.kind !== 'observed') return refused('TICKET_CONTENT_UNAVAILABLE', content);

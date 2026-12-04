@@ -632,7 +632,8 @@ export function githubDoubles(remote: Remote) {
         'readPullRequestBody',
         () => {
           const body = remote.pullBodies?.[query.number] ?? null;
-          if (body === 'unavailable') return { kind: 'unavailable' as const, source: 'github-rest' as const, observedAt: observedAt(), code: 'GITHUB_QUERY_FAILED' };
+          if (body === 'unavailable')
+            return { kind: 'unavailable' as const, source: 'github-rest' as const, observedAt: observedAt(), code: 'GITHUB_QUERY_FAILED' };
           return {
             kind: 'observed' as const,
             source: 'github-rest' as const,

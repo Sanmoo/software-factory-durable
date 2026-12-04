@@ -1023,7 +1023,10 @@ export function createDispatcher(deps: {
     const ticket = reviewTicketOf(execution.request);
     if (!work?.pullRequest) return { ticket, pullRequest: { kind: 'none' as const } };
     const repo = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
-    const read = repo && deps.access.repository.readPullRequestBody ? await deps.access.repository.readPullRequestBody({ repo, number: work.pullRequest.number }).catch(() => null) : null;
+    const read =
+      repo && deps.access.repository.readPullRequestBody
+        ? await deps.access.repository.readPullRequestBody({ repo, number: work.pullRequest.number }).catch(() => null)
+        : null;
     if (read?.kind !== 'observed') return { ticket, pullRequest: { kind: 'unreadable' as const } };
     return { ticket, pullRequest: { kind: 'observed' as const, number: read.number, url: read.url, observedAt: read.observedAt, body: read.body } };
   }
