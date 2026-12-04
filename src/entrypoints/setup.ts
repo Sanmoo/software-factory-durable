@@ -6,7 +6,7 @@ import { openSync, closeSync, writeSync, constants } from 'node:fs';
 import { isatty } from 'node:tty';
 import { createRecords } from '../records/index.js';
 import { spawn } from 'node:child_process';
-import { claudeCodeEnvironment, claudeCodeExecutable, firstFactoryOAuthLogin, saveClaudeCodeCredential } from '../workers/index.js';
+import { claudeCodeEnvironment, claudeCodeExecutable, firstFactoryOAuthLogin, saveClaudeCodeCredential, type ClaudeCodeCredential } from '../workers/index.js';
 
 const directories = ['releases', 'assets', 'credentials', 'data', 'environments', 'run'];
 const initialConfiguration = `# Complete explicit operators, models and GitHub App references before operation.
@@ -203,7 +203,7 @@ export async function firstHumanLogin(root: string): Promise<number> {
  * never reading its output; then takes the pasted value without echo, checks its format and saves the installation's credential file.
  * Nothing is renewed: when the credential expires or is revoked, the operator runs the login again.
  */
-export async function claudeCodeLogin(root: string, type: 'subscription-token' | 'api-key'): Promise<number> {
+export async function claudeCodeLogin(root: string, type: ClaudeCodeCredential['type']): Promise<number> {
   const { stdin: input, stdout: output } = process;
   if (!input.isTTY || !output.isTTY) {
     console.error(JSON.stringify({ code: 'TTY_REQUIRED' }));

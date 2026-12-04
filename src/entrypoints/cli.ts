@@ -120,7 +120,7 @@ async function launch(root: string, upgrade?: string[], entry: './controller.js'
 
 /** The installation root of `<command> --root <root>`, or undefined after reporting the refusal. */
 function loginRoot(args: string[], installation: string | undefined): string | undefined {
-  // Strict explicit root only; never accept an auth file, provider, key, JSON
+  // Strict explicit root only; never accept an auth file, provider, key value, JSON
   // output, environment/profile default or silently canonicalize aliases.
   const root = args[2];
   if (args.length === 3 && args[1] === '--root' && root?.startsWith('/') && resolve(root) === root && (installation === undefined || root === installation))
@@ -133,7 +133,9 @@ function loginRoot(args: string[], installation: string | undefined): string | u
 async function login(args: string[], installation: string | undefined): Promise<number> {
   const claudeCode = args[1] === '--harness' && args[2] === 'claude-code';
   const apiKey = claudeCode && args.at(-1) === '--api-key';
-  const root = loginRoot(args.slice(claudeCode ? 2 : 0, apiKey ? -1 : undefined), installation);
+  // What remains is `<word> --root <root>`, the Pi login's own shape.
+  const rootArguments = claudeCode ? args.slice(2, apiKey ? -1 : undefined) : args;
+  const root = loginRoot(rootArguments, installation);
   if (root === undefined) return 2;
   return claudeCode ? claudeCodeLogin(root, apiKey ? 'api-key' : 'subscription-token') : firstHumanLogin(root);
 }
