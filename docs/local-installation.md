@@ -95,7 +95,7 @@ do Builder, um prelúdio fixo do Host troca para o usuário `nobody` do guest an
 fora do grupo do Docker, com HOME próprio em `/tmp/factory-reviewer-home`; o modelo não escolhe o
 usuário. Para o `nobody` ler, o checkout, `/workspace`, `/artifacts` e o que o Builder cria neles são
 legíveis por outros usuários e graváveis só pelo dono, sem setuid; o HOME do Builder (`/workspace/home`)
-e a configuração do `gh` continuam só dele. No host, o diretório do ambiente continua privado. Um ambiente preparado antes desta versão tem
+continua só dele. No host, o diretório do ambiente continua privado. Um ambiente preparado antes desta versão tem
 os diretórios `workspace` e `artifacts` ajustados no próximo preparo, mas os arquivos que já existiam
 mantêm o modo só do dono, e o `bash` do Revisor não os lê. Risco residual no `gondolin`: o Revisor
 alcança as portas locais do guest, a rede mediada do Sandbox e qualquer arquivo legível por outros

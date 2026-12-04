@@ -61,19 +61,20 @@ test('production composition: the release profile for all three roles, the deriv
   const { ports, summary } = composed;
   assert.equal(ports.capacity, 2);
   assert.equal(ports.configuration, effective.sandbox);
-  // v2 ticket 01 (V2-03): Control receives the capabilities the configured adapter declares (Gondolin: Docker, persistent disk, no boot
-  // limit, mediated egress), never the adapter itself.
+  // Control receives the capabilities the configured adapter declares (Gondolin: Docker, persistent disk, no boot limit, mediated egress,
+  // the reviewers' Bash), never the adapter itself.
   assert.deepEqual(ports.sandbox.capabilities, {
     docker: true,
     persistentDisk: true,
     bootDuration: null,
     egress: { mediation: 'http', publicTcp: false, udp: false, ipv6: false, privateNetwork: false },
+    reviewerBash: true,
   });
   assert.deepEqual(ports.builder, { skillPack: pack, modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 });
   // Ticket 13: production repeats review rounds inside the Execution (treatments/gates/verification), bounded by the release profile.
   // Ticket 28: and recovers partial reviews (only the failed reviewer; lost notifications from Records; carried opinions after recovery).
   assert.deepEqual(ports.reviews, {
-    reviewer: { modelBudget: 'reviewer-v1', imageSourceMaxBytes: 5 * 1024 * 1024 },
+    reviewer: { modelBudget: 'reviewer-v1', imageSourceMaxBytes: 5 * 1024 * 1024, reviewerBash: true },
     rounds: { max: 4 },
     partialRecovery: true,
   });

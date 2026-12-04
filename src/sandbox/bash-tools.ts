@@ -28,7 +28,7 @@ export type BashProgress = z.infer<typeof bashProgressSchema>;
 export const credentialPrelude =
   'umask 022; mkdir -p -m 700 "$HOME"; IFS= read -r GH_TOKEN || exit 97; export GH_TOKEN; export GH_HOST=github.com GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 ' +
   'GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.https://github.com.helper "GIT_CONFIG_VALUE_0=!/usr/bin/gh auth git-credential" ' +
-  'GH_CONFIG_DIR="${GH_CONFIG_DIR:-/tmp/factory-gh-config}"; mkdir -p -m 700 "$GH_CONFIG_DIR"; exec /bin/bash -c "$1"';
+  'GH_CONFIG_DIR="${GH_CONFIG_DIR:-/tmp/factory-gh-config}"; exec /bin/bash -c "$1"';
 
 /**
  * v2 ticket 05 (V2-24): the fixed prelude of a Builder command on a guest reached over a channel (`guestConventions: 'ssh-channel'`,
