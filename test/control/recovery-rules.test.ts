@@ -28,7 +28,7 @@ import {
   startDecision,
   withoutCessationBlock,
 } from '../../src/control/rules/recovery.js';
-import { quotaLimitedReview, retryDecision } from '../../src/control/rules/review-recovery.js';
+import { heldRoundStop, quotaLimitedReview, quotaWaitOf, retryDecision, roundStopOf } from '../../src/control/rules/review-recovery.js';
 
 // Rules level (Q11), ticket 26: deterministic functions over canonical inputs; every instant is supplied by the test (no clock, no I/O).
 const t0 = Date.parse('2026-11-14T10:00:00.000Z');
@@ -753,12 +753,50 @@ test('the Harness quota of a reviewer is never retried; the round names the role
   });
   const clean = { state: 'ended', opinion: { conclusion: 'clean', code: null } };
   const round = (standards: object, spec: object) => ({ reviewers: { standards, spec } }) as never;
-  assert.deepEqual(quotaLimitedReview([round(clean, quota('2026-12-04T19:00:00.000Z'))]), { roles: ['spec'], resetsAt: '2026-12-04T19:00:00.000Z' });
+  assert.deepEqual(quotaLimitedReview([round(clean, quota('2026-12-04T19:00:00.000Z'))]), { role: 'spec', resetsAt: '2026-12-04T19:00:00.000Z' });
+  // Two roles stopped: the wait is the first one's, with ITS reset (the other's credential waits at its next round).
   assert.deepEqual(quotaLimitedReview([round(quota('2026-12-04T20:00:00.000Z'), quota('2026-12-04T19:00:00.000Z'))]), {
-    roles: ['standards', 'spec'],
+    role: 'standards',
     resetsAt: '2026-12-04T20:00:00.000Z',
   });
-  assert.deepEqual(quotaLimitedReview([round(quota(), clean)]), { roles: ['standards'], resetsAt: null }, 'an API key gives no reset');
+  assert.deepEqual(quotaLimitedReview([round(quota(), clean)]), { role: 'standards', resetsAt: null }, 'an API key gives no reset');
   assert.equal(quotaLimitedReview([round(quota(), clean), round(clean, clean)]), null, 'only the last round counts');
   assert.equal(quotaLimitedReview([]), null);
+
+  // The round stops on the quota with the reset and the stopped role's credential; a refused credential comes first.
+  const credentialOf = (role: string) => `credentials/${role}.json`;
+  const stop = roundStopOf([round(clean, quota('2026-12-04T19:00:00.000Z'))], false, credentialOf);
+  assert.deepEqual([stop?.[0], stop?.[2]], ['WORKER_HARNESS_QUOTA_LIMIT', { resetsAt: '2026-12-04T19:00:00.000Z', credential: 'credentials/spec.json' }]);
+  const refused = { state: 'ended', opinion: { conclusion: 'failure', code: 'WORKER_CREDENTIAL_REFUSED' } };
+  assert.equal(roundStopOf([round(refused, quota())], false, credentialOf)?.[0], 'REVIEWER_CREDENTIAL_REFUSED');
+  assert.equal(roundStopOf([round(clean, clean)], false, credentialOf), null);
+  assert.equal(roundStopOf([round(clean, clean)], true, credentialOf)?.[0], 'REVIEWER_RETRY_LIMIT');
+  // The held round is settled like a reviewer stop, waiting for the reset instead of a decision.
+  const held = (code: string) => ({ execution: { executionId: 'e', state: 'held', held: { code } } }) as never;
+  assert.equal(heldRoundStop(held('WORKER_HARNESS_QUOTA_LIMIT'), 'e')?.waiting, 'the quota reset');
+  assert.equal(heldRoundStop(held('REVIEWER_RETRY_LIMIT'), 'e')?.waiting, 'the operator decision');
+  assert.equal(heldRoundStop(held('WORKER_HARNESS_QUOTA_LIMIT'), 'other'), null);
+  assert.equal(heldRoundStop(held('REVIEW_DELIVERY_FAILED'), 'e'), null);
+});
+
+test('a review round does not launch a reviewer whose credential waits for its Harness quota: the Work waits for that reset too', () => {
+  const now = '2026-12-04T12:00:00.000Z';
+  const works = [
+    {
+      bootDeferral: {
+        code: 'WORKER_HARNESS_QUOTA_LIMIT',
+        executionId: 'e',
+        requestedAt: now,
+        notBefore: '2026-12-04T19:00:00.000Z',
+        waitSeconds: 1,
+        attempt: 0,
+        credential: 'credentials/spec.json',
+      },
+    },
+  ];
+  const stop = quotaWaitOf(works, ['credentials/standards.json', 'credentials/spec.json'], now);
+  assert.deepEqual([stop?.[0], stop?.[2]], ['WORKER_HARNESS_QUOTA_LIMIT', { resetsAt: '2026-12-04T19:00:00.000Z', credential: 'credentials/spec.json' }]);
+  assert.match(stop![1], /credentials\/spec\.json ran out.*redone by itself after 2026-12-04T19:00:00\.000Z, charging nothing/);
+  assert.equal(quotaWaitOf(works, ['credentials/standards.json'], now), null, 'another credential launches');
+  assert.equal(quotaWaitOf(works, ['credentials/spec.json'], '2026-12-04T19:00:00.000Z'), null, 'the reset came');
 });

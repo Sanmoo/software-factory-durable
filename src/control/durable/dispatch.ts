@@ -25,8 +25,10 @@ import {
   preservedReviewContext,
   reviewerFailure,
   incorporable,
-  credentialRefusedRoles,
-  quotaLimitedReview,
+  heldRoundStop,
+  quotaWaitOf,
+  reviewerCredential,
+  roundStopOf,
   retryCause,
   retryDecision,
   reviewProfile,
@@ -44,6 +46,7 @@ import type {
   FactoryAppIdentity,
   OriginObservation,
   PreservationOccasion,
+  HarnessQuota,
   PublicationView,
   ReviewRoundView,
 } from '../types.js';
@@ -169,10 +172,6 @@ import {
   interruptionRecoveryPrompt,
   isBootCapacityRefusal,
   isDiskRemedy,
-  isReviewerStop,
-  harnessQuotaCode,
-  harnessQuotaHold,
-  reviewerCredentialCode,
   refusedWithoutActivity,
 } from '../rules/recovery.js';
 import { recordEnvironmentEnd } from './environment-end.js';
@@ -222,6 +221,8 @@ const reconciliationInterrupted = (work: WorkRecord, previous: ExecutionView) =>
   );
 };
 /** The session of each role's opinion in the last reviewed round, which a later round prefers to continue (null: none). */
+/** The calendar's now (ISO), as the persisted waits record it. */
+const nowOf = (ports: Pick<ExecutionPorts, 'calendar'>) => new Date((ports.calendar ?? Date).now()).toISOString();
 const sessionsOf = (previous: ReviewRoundView | null | undefined) => ({
   standards: previous?.reviewers.standards.opinion?.session.file ?? null,
   spec: previous?.reviewers.spec.opinion?.session.file ?? null,
@@ -448,52 +449,6 @@ function observedSessionPolicies(policies: ExecutionView['request']['policies'])
 const originChangeOf = (continuity: string | undefined) =>
   continuity === 'rewritten' ? 'ORIGIN_HISTORY_REWRITTEN' : continuity === 'restarted' ? 'ORIGIN_BRANCH_ABSENT' : null;
 
-/** The reset and credential the wait of a review round stopped by the Harness quota takes. */
-type HeldQuota = NonNullable<ExecutionView['held']>['quota'];
-/** The Harness credential of a reviewer role (null: the unnamed one). */
-const reviewerCredential = (ports: Pick<ExecutionPorts, 'reviewerCredentials'>, role: ReviewerRole) => ports.reviewerCredentials?.[role] ?? null;
-/** The next step of a review round the Harness quota stopped. */
-const quotaStep = (credential: string | null, until: string | null) =>
-  `The Harness quota of ${credential ?? 'a reviewer credential'} ran out; the own boot is stopped and the review round is redone by itself ` +
-  `${until ? `after ${until}` : 'after the fixed wait'}, charging nothing.`;
-type RoundStop = [code: string, nextStep: string, quota?: HeldQuota];
-/** The hold of a round whose reviewer credential is in a quota wait: no reviewer of it starts, and the Work waits for that reset too. */
-function quotaWaitOf(works: readonly WorkRecord[], credentials: (string | null)[], ports: Pick<ExecutionPorts, 'calendar'>): RoundStop | null {
-  const waiting = harnessQuotaHold(works, credentials, new Date((ports.calendar ?? Date).now()).toISOString());
-  if (!waiting) return null;
-  const credential = waiting.credential ?? null;
-  return [harnessQuotaCode, quotaStep(credential, waiting.notBefore), { resetsAt: waiting.notBefore, credential }];
-}
-/** Why the round stops once both reviewers ended: a refused credential, the Harness quota (waits for its reset), or the retry limit; else null. */
-function roundStopOf(rounds: readonly ReviewRoundView[], retryLimited: boolean, credentialOf: (role: ReviewerRole) => string | null): RoundStop | null {
-  // A credential the Harness refused to a reviewer: no retry fixes it, and the operator renews it before a new round.
-  if (credentialRefusedRoles(rounds).length)
-    return [
-      reviewerCredentialCode,
-      'The Harness refused the Claude Code credential of a reviewer; nothing is retried. The own boot is stopped now; renew the credential with ' +
-        '`factory login --harness claude-code`, then decide: `factory resume <work> --new-review-round --request-id <id>` or `factory cancel <work>`.',
-    ];
-  const quota = quotaLimitedReview(rounds);
-  // shortcut: the wait takes the first stopped role's credential; when both roles' credentials ran out apart, the other's waits at its next round.
-  if (quota) {
-    const credential = credentialOf(quota.roles[0]!);
-    return [harnessQuotaCode, quotaStep(credential, quota.resetsAt), { resetsAt: quota.resetsAt, credential }];
-  }
-  // Operator decision 2026-11-15: two failed retries of the same role in this round hold the Execution, whatever budget remains.
-  if (!retryLimited) return null;
-  return [
-    'REVIEWER_RETRY_LIMIT',
-    'A reviewer failed again after its 2 automatic retries in this round; nothing more is retried. The own boot is stopped now (ticket 51); then decide: ' +
-      '`factory resume <work> --new-review-round --request-id <id>` or `factory cancel <work>`.',
-  ];
-}
-/** A review round held for a wait with nothing running: the operator's decision on a reviewer stop, or the reset of a reviewer's Harness quota. */
-function heldRoundStop(shown: WorkRecord | null | undefined, executionId: string) {
-  const held = shown?.execution?.executionId === executionId && shown.execution.state === 'held' ? shown.execution.held : null;
-  if (held?.code === harnessQuotaCode) return { code: held.code, why: 'the Harness quota of a reviewer ran out', waiting: 'the quota reset' };
-  if (!held || !isReviewerStop(held.code)) return null;
-  return { code: held.code, why: 'a reviewer stopped the review round and the Operator must decide', waiting: 'the operator decision' };
-}
 type PublicationRead = Awaited<ReturnType<AccessDependencies['repository']['findPublication']>>;
 type ObservedPublicationRead = Extract<PublicationRead, { kind: 'observed' }>;
 
@@ -696,7 +651,7 @@ export function createDispatcher(deps: {
     boot: BootRef,
     handle: Handle,
     event: HandoffEvent,
-    holdExecutionAndWithdraw: (code: string, nextStep: string, quota?: HeldQuota) => Promise<void>,
+    holdExecutionAndWithdraw: (code: string, nextStep: string, quota?: HarnessQuota) => Promise<void>,
     /** The Execution's activity scope: reviewers share its clock/timeout (spec §5.6/§5.7); an interruption ends the round at once. */
     scope: { wait<T>(promise: Promise<T>): Promise<T>; signal: AbortSignal; interrupted(): boolean; activity(event: string): Promise<void> },
     firstRound = 1,
@@ -709,11 +664,11 @@ export function createDispatcher(deps: {
     const lastSlot = multi && round >= firstRound + reviews.rounds!.max - 1;
     const prior = multi ? ((await deps.readWorks()).find(item => item.work_id === work.work_id)?.execution?.review?.rounds ?? []) : [];
     // The Execution's own hold: also withdraws the Builder credentials (ticket 20), even while it is suspended for review.
-    const hold = async (code: string, nextStep: string, quota?: HeldQuota) => {
+    const hold = async (code: string, nextStep: string, quota?: HarnessQuota) => {
       await holdExecutionAndWithdraw(code, nextStep, quota);
       return false;
     };
-    const credentialOf = (role: ReviewerRole) => reviewerCredential(ports, role);
+    const credentialOf = (role: ReviewerRole) => reviewerCredential(ports.reviewerCredentials, role);
     const observeProposal = async () =>
       ports.sandbox.observeProposal
         ? ports.sandbox.observeProposal({ environment, round }).catch(() => unavailable('PROPOSAL_IDENTITY_UNAVAILABLE'))
@@ -982,7 +937,6 @@ export function createDispatcher(deps: {
       }
       return next;
     };
-    /** The stop of the round for the operator's decision, once both reviewers ended: a refused credential, or the retry limit. */
     /** The stop of the round once both reviewers ended: a refused credential, the Harness quota, or the retry limit. */
     const reviewerStop = async () => {
       const shown = (await deps.readWorks()).find(item => item.work_id === work.work_id)?.execution;
@@ -1001,7 +955,7 @@ export function createDispatcher(deps: {
       const waiting = quotaWaitOf(
         await deps.readWorks(),
         launched.map(plan => credentialOf(plan.role)),
-        ports,
+        nowOf(ports),
       );
       if (waiting) return hold(...waiting);
       // Every role's activity is awaited even if one recovery loop fails: never conclude/deliver while a sibling reviewer may still run.
@@ -1880,7 +1834,7 @@ export function createDispatcher(deps: {
           ].includes(error.message)));
     // A held Execution is not authorized to advance: its credentials are withdrawn and known grants revocation is attempted, even if the
     // hold commit itself fails.
-    const hold = async (code: string, nextStep: string, provenNonStart = false, detail?: string, quota?: HeldQuota) => {
+    const hold = async (code: string, nextStep: string, provenNonStart = false, detail?: string, quota?: HarnessQuota) => {
       try {
         await holdExecution(session, work.work_id, executionId, code, nextStep, provenNonStart, detail, quota);
         observe(work.work_id, 'held', [code]);
