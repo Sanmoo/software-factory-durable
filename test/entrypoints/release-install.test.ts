@@ -23,7 +23,6 @@ async function configuredInstallation(name: string): Promise<string> {
   await writeFile(
     join(installation, 'config.yaml'),
     (await readFile(join(installation, 'config.yaml'), 'utf8'))
-      .replace('operators: []', 'operators: [operador]')
       .replaceAll('{ provider: null, model: null }', '{ provider: openai, model: gpt-6-luna }')
       .replace('appId: null', 'appId: 123'),
   );
@@ -64,7 +63,6 @@ test('extracted release: repeated setup and offline doctor verify integrity with
   assert.equal(prepared.diagnostics.versions.node, '24.21.0');
   // Complete configuration with the release's single supported worker profile, then setup again: nothing created or overwritten.
   const configuration = (await readFile(join(root, 'config.yaml'), 'utf8'))
-    .replace('operators: []', 'operators: [operador]')
     .replaceAll('{ provider: null, model: null }', '{ provider: openai, model: gpt-6-luna }')
     .replace('appId: null', 'appId: 123');
   await writeFile(join(root, 'config.yaml'), configuration);

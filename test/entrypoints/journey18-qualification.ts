@@ -614,7 +614,6 @@ export function guardAccess(access: AccessDependencies, phase: OwnerPhase, issue
     repositories: access.repositories,
     sources: access.repositories.map(item => ({ tracker: 'github' as const, repository: item.repository, discover: true })),
     ...(access.dependencyRepositories ? { dependencyRepositories: access.dependencyRepositories } : {}),
-    ...(access.operators ? { operators: access.operators } : {}),
     ...(access.factoryApp ? { factoryApp: access.factoryApp } : {}),
     tracker: guardedTracker,
     repository: guardedRepository,
@@ -1044,8 +1043,7 @@ async function preflight(issue: number, save: (name: string, data: unknown) => P
   await pin(pins.repository, { nodeId, repositoryId });
   const model = { provider: 'openai', model: 'gpt-6-luna' };
   const configuration = {
-    schemaVersion: 3,
-    operators: [operator],
+    schemaVersion: 4,
     models: { builder: model, standards: model, spec: model, triager: model },
     githubApp,
     sandbox,

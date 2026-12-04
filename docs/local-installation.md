@@ -23,19 +23,22 @@ perfil confiável aprovado; não prometemos instalador resistente a atacantes lo
 
 Setup retorna `SETUP_PREPARED` quando preparou/preservou recursos próprios e inclui
 `diagnostics`. O exemplo inicial é **deliberadamente incompleto** (models e App ID
-nulos), com `repositories: []`, `ticketSources: []` e `operators: []`; seu diagnóstico não é verde.
+nulos), com `repositories: []` e `ticketSources: []`; seu diagnóstico não é verde.
 É preciso completar a configuração, não assumir que preparação é início operacional.
 
 ## `config.yaml`
 
-A release lê um único schema, `schemaVersion: 3`. Qualquer outro valor, ou a ausência dele, é recusado
-com `CONFIGURATION_SCHEMA_VERSION_NOT_3` em `schemaVersion`; do resto do documento, só a seção `sandbox` ainda é avaliada.
+A release lê um único schema, `schemaVersion: 4`. Qualquer outro valor, ou a ausência dele, é recusado
+com `CONFIGURATION_SCHEMA_VERSION_NOT_4` em `schemaVersion`; do resto do documento, só a seção `sandbox` ainda é avaliada.
+Um arquivo da versão 3 é recusado com a instrução de remover `operators` e declarar a versão 4: a versão 4 não tem lista de
+contas autorizadas. No GitHub, responde Perguntas, pede Reparos e abre um Reparo com review pedindo mudanças o desenvolvedor,
+a conta de usuário com associação `OWNER`, `MEMBER` ou `COLLABORATOR` com o repositório. Bots e comentários feitos por Apps
+são recusados com qualquer associação. No Jira, comanda quem pode comentar no Card.
 
 Exemplo sintético estruturalmente completo; não acessa os serviços indicados:
 
 ```yaml
-schemaVersion: 3
-operators: [operador-github] # [] explícito não autoriza comentários remotos
+schemaVersion: 4
 models:
   builder:
     provider: provedor-explicito

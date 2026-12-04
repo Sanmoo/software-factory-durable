@@ -141,7 +141,6 @@ test('format 2 → 3 → 4: the explicit migration is one commit that preserves 
         repository: github.repository,
         repositories: [scope],
         sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
-        operators: ['operator-one'],
         trackers: { jira: jira.tracker },
       },
     }).then(control => ({ control, time }));

@@ -3763,7 +3763,7 @@ export function createDispatcher(deps: {
     // Ticket 23: the human feedback is read again too — a review approved/dismissed just before the start withdraws ITS reason (no charge
     // when nothing remains); an unreadable feedback never confirms a review request that is still relevant.
     const feedback = await observeFeedback(
-      { session, repository: deps.access.repository, operators: deps.access.operators ?? [], repo: () => configured },
+      { session, repository: deps.access.repository, repo: () => configured },
       work,
     );
     if (feedback !== 'observed' && (work.correction?.reasons ?? []).some(item => item.code === 'HUMAN_CHANGES_REQUESTED')) {

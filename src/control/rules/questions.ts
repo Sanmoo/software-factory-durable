@@ -2,6 +2,7 @@ import { questionMarkerPrefix } from '../../contracts/index.js';
 import type { QuestionView, WorkView } from '../types.js';
 import { fenced, scopeSection, ticketContentSection, type ScopeText, type TicketText } from './continuation.js';
 import { preservationClaim, recreatedClaim, withNotice, type RecreatedContext } from './boot-notice.js';
+import { isDeveloperAssociation } from './ticket-comments.js';
 
 // Pure rules for durable Questions (spec §5.5/§11.3): command parsing, authorization of the author, answer acceptance, destination,
 // published text and the explicit recovery instruction. No I/O, clock or randomness: callers supply every fact.
@@ -41,31 +42,20 @@ export function parseFactoryCommand(body: string): FactoryCommand {
 }
 
 export type CommentAuthor = { id: number; login: string; type: string };
-/** A configured operator: login, and optionally the pinned immutable GitHub user id (then ONLY the id matches). */
-export type OperatorRef = string | { login: string; id?: number };
-/**
- * Configured GitHub operators, human accounts only. An operator with a pinned id matches by id alone (renames are fine, a reused login is
- * not); a login-only operator matches by login (case-insensitive). Bots, App-performed comments and third parties never authorize.
- */
+/** A developer's human account (see `isDeveloperAssociation`). Bots and App-performed comments never authorize, whatever their association. */
 export function authorizeCommentAuthor(
   author: CommentAuthor,
-  operators: readonly OperatorRef[],
+  association: string,
   viaApp: number | null = null,
-): { authorized: true } | { authorized: false; code: 'AUTHOR_IS_BOT' | 'AUTHOR_NOT_OPERATOR' | 'AUTHOR_VIA_APP' } {
+): { authorized: true } | { authorized: false; code: 'AUTHOR_IS_BOT' | 'AUTHOR_NOT_DEVELOPER' | 'AUTHOR_VIA_APP' } {
   if (author.type === 'Bot' || /\[bot\]$/i.test(author.login)) return { authorized: false, code: 'AUTHOR_IS_BOT' };
   if (viaApp !== null) return { authorized: false, code: 'AUTHOR_VIA_APP' };
-  const matches = (operator: OperatorRef) =>
-    typeof operator === 'string'
-      ? operator.toLowerCase() === author.login.toLowerCase()
-      : operator.id !== undefined
-        ? operator.id === author.id
-        : operator.login.toLowerCase() === author.login.toLowerCase();
-  if (author.type !== 'User' || !operators.some(matches)) return { authorized: false, code: 'AUTHOR_NOT_OPERATOR' };
+  if (author.type !== 'User' || !isDeveloperAssociation(association)) return { authorized: false, code: 'AUTHOR_NOT_DEVELOPER' };
   return { authorized: true };
 }
 
 /**
- * An answer comment must be unedited (its text is what the operator wrote once) and written after the Question was recorded and after its
+ * An answer comment must be unedited (its text is what the developer wrote once) and written after the Question was recorded and after its
  * published comment. Times are epoch milliseconds supplied by the caller (GitHub createdAt/updatedAt, local recordedAt).
  */
 export function commentEligibility(
@@ -217,7 +207,7 @@ export function questionCommentBody(input: { questionId: string; workId: string;
   return [
     `**Software Factory question** \`${input.questionId}\``,
     '',
-    `Work \`${input.workId}\` (Execution \`${input.executionId}\`) is waiting for an answer from a configured operator. It no longer occupies a Slot.`,
+    `Work \`${input.workId}\` (Execution \`${input.executionId}\`) is waiting for an answer from a developer of the repository. It no longer occupies a Slot.`,
     '',
     'Question:',
     '',
@@ -230,7 +220,7 @@ export function questionCommentBody(input: { questionId: string; workId: string;
     `/factory answer ${input.questionId} <your answer>`,
     '```',
     '',
-    'Only configured operators can answer. Prose, bots and other accounts are ignored. The first valid answer recorded by the Factory is final; ' +
+    'Only developers of the repository (owners, members and collaborators) can answer. Prose, bots and other accounts are ignored. The first valid answer recorded by the Factory is final; ' +
       'a correction needs a new question. Answering does not start an agent directly: the Work returns to its queue position.',
   ].join('\n');
 }

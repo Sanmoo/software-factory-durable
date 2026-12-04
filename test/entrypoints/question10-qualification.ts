@@ -244,7 +244,7 @@ export function settled(list: ListView, questions: QuestionView[], executionsBef
   return stopped && questions.every(question => question.state !== 'open' || !['intended', 'attempting'].includes(question.publication.state));
 }
 
-async function runControl(phase: 'ask' | 'resume', save: (name: string, data: unknown) => Promise<void>, pinned: { login: string; id: number }[]) {
+async function runControl(phase: 'ask' | 'resume', save: (name: string, data: unknown) => Promise<void>, _pinned: { login: string; id: number }[]) {
   const events: unknown[] = [];
   const { github, tracker, codeRepository, createBuilderCredentials, createRepositoryFetchCredentials } = await compose(events);
   const { createSandbox } = await import('../../src/sandbox/index.js');
@@ -340,7 +340,6 @@ async function runControl(phase: 'ask' | 'resume', save: (name: string, data: un
       repositories: [repository],
       sources: [{ tracker: 'github', repository: repository.repository, discover: true }],
       dependencyRepositories: [],
-      operators: pinned,
     },
     polling: { intervalSeconds: 30 },
     execution,

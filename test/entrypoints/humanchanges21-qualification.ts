@@ -557,7 +557,7 @@ export async function ceaseStartedBoots(
   return results;
 }
 
-async function runControl(phase: ControlPhase, save: (name: string, data: unknown) => Promise<void>, operators: { login: string; id: number }[]) {
+async function runControl(phase: ControlPhase, save: (name: string, data: unknown) => Promise<void>, _operators: { login: string; id: number }[]) {
   const { github, tracker: rawTracker, codeRepository, createBuilderCredentials, createRepositoryFetchCredentials } = await compose();
   const { createSandbox } = await import('../../src/sandbox/index.js');
   const { createWorkers, builderSkillPacks } = await import('../../src/workers/index.js');
@@ -622,7 +622,6 @@ async function runControl(phase: ControlPhase, save: (name: string, data: unknow
       repositories: [repository],
       sources: [{ tracker: 'github', repository: repository.repository, discover: true }],
       dependencyRepositories: [],
-      operators,
       factoryApp: () => github.appIdentity(repository),
       repository: {
         checkAccess: (repo, base) => codeRepository.checkAccess(repo, base),

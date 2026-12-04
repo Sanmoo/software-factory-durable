@@ -34,8 +34,8 @@ formato de token (`ATATT…`) dentro do `config.yaml` fazem a configuração int
 ## 2. Configurar a fonte (`config.yaml`)
 
 ```yaml
-schemaVersion: 3
-# ... operators, models, githubApp, sandbox como na instalação local ...
+schemaVersion: 4
+# ... models, githubApp, sandbox como na instalação local ...
 repositories:
   - {repository: equipe/payments-api, base: main, installationId: 456, workflows: false}
   - {repository: equipe/checkout-web, base: main, installationId: 456, workflows: false}

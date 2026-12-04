@@ -16,7 +16,7 @@ import { incorporatedHead, narratedAgents, proposalHead } from './agents.js';
 // The world of one scenario: the production composition in this process with the `lambda` adapter, over the fake AWS account and guest,
 // the GitHub world answering in memory, the manual polling clock, and the real CLI talking to the controller over its socket.
 // The default world: one configured repository, `main` protected by a PR rule, the App installed, the developer's account recognized by the
-// installation and configured as operator with its id pinned, no required check, two Slots and a Painel with no credential. Its Ticket
+// installation through its association with the repository, no required check, two Slots and a Painel with no credential. Its Ticket
 // source asks for Triage, with the default labels and a Triage capacity of 1. A "Dado" says only what departs from it.
 
 /** Polling cycles the factory may take to fall asleep before a step looks at it: a bound against a factory that never settles. */
@@ -227,7 +227,6 @@ export class FactoryWorld {
       runComposedControl(this, lambda, {
         launcher: agents.launcher,
         describe: value => value,
-        operators: [{ login: developer.login, id: developer.id }],
         sources: inJira
           ? {
               ticketSources: [jiraSource],

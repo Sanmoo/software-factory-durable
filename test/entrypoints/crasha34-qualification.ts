@@ -553,7 +553,6 @@ async function child(step: Step) {
   }
   const { verifyControllerLock } = await import('../../src/platform/host/index.js');
   await verifyControllerLock(`${directory}/control.lock`);
-  const preflight = JSON.parse(await fs.readFile(`${observations}/preflight-result.json`, 'utf8')) as { operators: { login: string; id: number }[] };
   const ownRoot = rootOf(step);
   const { createSandbox, inventoryRuntime, reconcileInterruptedCaches } = await import('../../src/sandbox/index.js');
   const caches = await reconcileInterruptedCaches(ownRoot);
@@ -646,7 +645,6 @@ async function child(step: Step) {
       repositories: [repository],
       sources: [{ tracker: 'github', repository: repository.repository, discover: true }],
       dependencyRepositories: [],
-      operators: preflight.operators,
       factoryApp: () => github.appIdentity(repository),
       repository: {
         checkAccess: (repo, base) => codeRepository.checkAccess(repo, base),

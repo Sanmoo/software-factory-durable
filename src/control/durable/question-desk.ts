@@ -1,5 +1,5 @@
 import type { IssueTracker } from '../../issue-tracker/index.js';
-import { questionCommentBody, questionNeedsDiscovery, questionPublishAllowed, type OperatorRef } from '../rules/questions.js';
+import { questionCommentBody, questionNeedsDiscovery, questionPublishAllowed } from '../rules/questions.js';
 import type { WorkRecord } from './admission.js';
 import { readQuestions, recordInputsCursor, recordPublication } from './questions.js';
 import { ingestComment, recordReplyPublication } from './feedback.js';
@@ -64,12 +64,11 @@ function inputsCursorOf(work: WorkRecord) {
  * Publication: intent (already committed with the Question) -> attempt commit -> postComment -> observation commit. After an
  * unknown outcome or an attempt interrupted by a crash, the marker is DISCOVERED first; an incomplete search never proves absence, several
  * candidates are never chosen and (ticket 27) a complete empty search after a possible send is `unconfirmed`, never a repost. Ingestion: complete comment listings of Works with open Questions; strict `/factory` prefix,
- * configured human operators and this Work's own Ticket only. Neither path launches anything.
+ * developers' human accounts and this Work's own Ticket only. Neither path launches anything.
  */
 export function createQuestionDesk(deps: {
   session: Session;
   tracker: IssueTracker;
-  operators: readonly OperatorRef[];
   readWorks(): Promise<WorkRecord[]>;
   stopped(): boolean;
 }) {
@@ -156,7 +155,7 @@ export function createQuestionDesk(deps: {
       // Unavailable/partial listing: no conclusion and the cursor does not move.
       if (!inputs || inputs.kind !== 'observed') continue;
       // The single ingestion of `/factory` comments (answers and repairs; ticket 23); unauthorized ones leave a bounded summary only.
-      for (const comment of inputs.comments) await ingestComment(session, work, comment, deps.operators);
+      for (const comment of inputs.comments) await ingestComment(session, work, comment);
       await recordInputsCursor(session, work.work_id, inputs.cursor);
     }
   }

@@ -26,7 +26,7 @@ const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 export const questionSha256 = (question: string, context: string) => sha256(JSON.stringify({ question, context }));
 const keep = <T>(items: T[]) => items.slice(-50);
 const pendingStep = (questionId: string) =>
-  `Answer with a comment \`/factory answer ${questionId} <text>\` by a configured operator on the Ticket, or locally with ` +
+  `Answer with a comment \`/factory answer ${questionId} <text>\` by a developer of the repository on the Ticket, or locally with ` +
   `\`factory answer ${questionId} <text>\`. The Work then returns to its queue position; nothing starts directly.`;
 
 export type RegisterOutcome = { kind: 'recorded' | 'known' } | { kind: 'refused'; code: string };

@@ -66,7 +66,6 @@ const text = z
     'Secret values are forbidden',
   );
 const positive = z.number().int().positive().safe();
-const login = text.regex(/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/);
 const credentialFile = text.regex(/^credentials\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/);
 // `thinkingLevel` is the role's reasoning level; absent, the role runs at the release default (the maximum). There is no `off`.
 const model = z.strictObject({
@@ -136,7 +135,7 @@ const dependencyRepository = z.strictObject({
  * The one config.yaml schema version this release reads, declared in the release manifest (metadata.formats.configuration) and
  * compared by `upgrade rollback`.
  */
-export const configurationSchemaVersion = 3;
+export const configurationSchemaVersion = 4;
 const exclusive = (value: { repositories: { repository: string }[]; dependencyRepositories: { repository: string }[] }) =>
   !value.dependencyRepositories.some(dependency =>
     value.repositories.some(executable => executable.repository.toLowerCase() === dependency.repository.toLowerCase()),
@@ -280,14 +279,6 @@ const triager = z.strictObject({
 const schema = z
   .strictObject({
     schemaVersion: z.literal(configurationSchemaVersion),
-    // Login, or {login, id}: the pinned immutable GitHub user id (comments then match by id only).
-    operators: z
-      .array(z.union([login, z.strictObject({ login, id: positive })]))
-      .refine(values => new Set(values.map(value => (typeof value === 'string' ? value : value.login).toLowerCase())).size === values.length)
-      .refine(values => {
-        const ids = values.flatMap(value => (typeof value === 'string' ? [] : [value.id]));
-        return new Set(ids).size === ids.length;
-      }),
     models: z.strictObject({ builder: model, standards: model, spec: model, triager: triagerModel }),
     githubApp: z.strictObject({
       appId: positive,
@@ -363,7 +354,18 @@ export const fieldOf = (input: unknown, key: string): unknown =>
 
 /** Why a document is refused: any schema version but the one read is refused as such, in place of the document's other schema issues. */
 function configurationErrors(input: unknown, error: z.ZodError) {
-  if (fieldOf(input, 'schemaVersion') !== configurationSchemaVersion) return [{ code: 'CONFIGURATION_SCHEMA_VERSION_NOT_3', path: 'schemaVersion' }];
+  const version = fieldOf(input, 'schemaVersion');
+  // Version 3 differs only by `operators`; dropping it silently would leave the operator believing only those accounts command.
+  if (version === 3)
+    return [
+      {
+        code: 'CONFIGURATION_SCHEMA_VERSION_NOT_4',
+        path: 'schemaVersion',
+        message:
+          'Remove operators and declare schemaVersion: 4. On GitHub, developers are recognized by their association with the repository (OWNER, MEMBER or COLLABORATOR).',
+      },
+    ];
+  if (version !== configurationSchemaVersion) return [{ code: 'CONFIGURATION_SCHEMA_VERSION_NOT_4', path: 'schemaVersion' }];
   return error.issues.map(issue => ({
     code:
       issue.code === 'custom' && typeof issue.params?.['code'] === 'string'

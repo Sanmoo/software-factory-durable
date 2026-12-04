@@ -80,7 +80,10 @@ export type Remote = {
   graphThrows?: boolean;
   /** Issue comments by issue number (ascending ids). postComment appends App-bot comments here. */
   comments?: Record<number, (TrackerComment & { authorAssociation?: string })[]>;
-  /** GitHub's `author_association` by author login (absent = NONE), as the comment and feedback reads report it unless the fact says its own. */
+  /**
+   * GitHub's `author_association` by author login (absent = NONE), as the comment and feedback reads report it unless the fact says its own.
+   * `operator-one`, the developer of these tests, is a COLLABORATOR unless this says otherwise.
+   */
   associations?: Record<string, string>;
   /** Number of next readTicketComments calls that are incomplete (unavailable). */
   incompleteTicketComments?: number;
@@ -234,7 +237,11 @@ export function githubDoubles(remote: Remote) {
   let active = 0;
   let maxActive = 0;
   const observedAt = () => new Date().toISOString();
-  const associationOf = (author: { login: string } | null) => (author && remote.associations?.[author.login]) || 'NONE';
+  // Logins compare case-insensitively, as on GitHub.
+  const associationOf = (author: { login: string } | null) =>
+    (author &&
+      Object.entries({ 'operator-one': 'COLLABORATOR', ...remote.associations }).find(([login]) => login.toLowerCase() === author.login.toLowerCase())?.[1]) ||
+    'NONE';
   const associated = <T extends { author: { login: string } | null; authorAssociation?: string }>(item: T) => ({
     ...item,
     authorAssociation: item.authorAssociation ?? associationOf(item.author),

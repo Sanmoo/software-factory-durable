@@ -9,8 +9,7 @@ import { createSandbox, type EnvironmentRef } from '../../src/sandbox/index.js';
 import { accountClock, lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 
 // v2 ticket 15: `factory cleanup-images`, composed in-process over the in-memory account (the CLI itself would run `aws`).
-const configuration = (sandbox: string) => `schemaVersion: 3
-operators: [operator-one]
+const configuration = (sandbox: string) => `schemaVersion: 4
 models:
   builder: {provider: example, model: builder-model}
   standards: {provider: example, model: standards-model}

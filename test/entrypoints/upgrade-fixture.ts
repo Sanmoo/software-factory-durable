@@ -12,8 +12,7 @@ import { configurationSchemaVersion } from '../../src/entrypoints/configuration.
 // runnable code: the upgrade logic runs in this process as the target. Not evidence of a built release (see release33-qualification).
 export const assetsSha256 = '9bf9e4c0a3af47bc92a350509f4ddfe7de3d319b5b63ca42a2939ad73b6ef80f';
 const sha = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
-export const configuration = `schemaVersion: 3
-operators: [operador]
+export const configuration = `schemaVersion: 4
 models:
   builder: { provider: openai, model: gpt-6-luna }
   standards: { provider: openai, model: gpt-6-luna }

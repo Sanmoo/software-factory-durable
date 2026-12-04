@@ -616,7 +616,7 @@ async function questionsOf(control: { inspect(query: never): Promise<unknown> },
   return found;
 }
 
-async function runControl(phase: ControlPhase, save: Save, load: Load, operator: { login: string; id: number }) {
+async function runControl(phase: ControlPhase, save: Save, load: Load, _operator: { login: string; id: number }) {
   const spec = phaseSpec[phase];
   const number = ticket.number;
   const { github, tracker: rawTracker, codeRepository, createBuilderCredentials, createRepositoryFetchCredentials } = await compose();
@@ -697,7 +697,6 @@ async function runControl(phase: ControlPhase, save: Save, load: Load, operator:
       repositories: [repository],
       sources: [{ tracker: 'github', repository: repository.repository, discover: true }],
       dependencyRepositories: [],
-      operators: [operator],
       factoryApp: () => github.appIdentity(repository),
       repository: repositoryPort as never,
     },

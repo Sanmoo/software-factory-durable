@@ -144,7 +144,7 @@ async function harness(
   t: { after(fn: () => Promise<void>): void },
   remote: Remote,
   scripts: Script[],
-  options: { cessation?: boolean; operators?: (string | { login: string; id: number })[] } = {},
+  options: { cessation?: boolean } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-question-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -163,7 +163,6 @@ async function harness(
         repository: github.repository,
         repositories: [scope],
         sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
-        operators: options.operators ?? ['operator-one'],
       },
       polling: { intervalSeconds: 60, clock: time.clock },
     });
@@ -329,7 +328,7 @@ test("AC4: bot, third party, prose, wrong prefix and another Work's Ticket never
   let view = await h.show(work.work_id);
   assert.equal(view.questions[0]!.state, 'open');
   assert.ok(view.work.impediments.some(item => item.code === 'QUESTION_PENDING'));
-  assert.deepEqual(view.questions[0]!.ignored.map(item => item.code).sort(), ['AUTHOR_IS_BOT', 'AUTHOR_NOT_OPERATOR', 'QUESTION_NOT_IN_CONTEXT']);
+  assert.deepEqual(view.questions[0]!.ignored.map(item => item.code).sort(), ['AUTHOR_IS_BOT', 'AUTHOR_NOT_DEVELOPER', 'QUESTION_NOT_IN_CONTEXT']);
   assert.equal(h.activations().length, 2, 'nothing reactivated');
   const before = h.activations().length;
   const receipt = await answer(h.control(), 'cli-answer-1', qid(2), 'Yes, seams approved: the public module API.');
@@ -648,9 +647,9 @@ const at = (iso: string, body: string, author = operator, overrides: Partial<Ret
   updatedAt: iso,
   ...overrides,
 });
-test('review 2/3/4/6: edited, older, App-performed, id-mismatched and control-character answers never apply; unauthorized comments leave no request document', async t => {
+test('review 2/3/4/6: edited, older, App-performed, non-developer and control-character answers never apply; unauthorized comments leave no request document', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const h = await harness(t, remote, [{ kind: 'ask', questionId: qid(30), question: 'Pinned?' }], { operators: [{ login: 'operator-one', id: 501 }] });
+  const h = await harness(t, remote, [{ kind: 'ask', questionId: qid(30), question: 'Pinned?' }]);
   await h.start();
   await h.until(async () => (await h.byNumber())[3]?.execution?.slot.held === false);
   await h.until(async () => (remote.comments?.[3] ?? []).length === 1);
@@ -659,25 +658,24 @@ test('review 2/3/4/6: edited, older, App-performed, id-mismatched and control-ch
   const edited = at(later, `/factory answer ${qid(30)} edited`, operator, { updatedAt: new Date(Date.now() + 5000).toISOString() });
   const older = at('2020-01-01T00:00:00Z', `/factory answer ${qid(30)} older`);
   const viaApp = { ...at(later, `/factory answer ${qid(30)} via app`), viaApp: 77 };
-  const impostor = at(later, `/factory answer ${qid(30)} same login, other id`, { id: 999, login: 'operator-one', type: 'User' });
+  const outsider = at(later, `/factory answer ${qid(30)} not a developer`, { id: 999, login: 'outsider', type: 'User' });
   const control = at(later, `/factory answer ${qid(30)} bell\u0007here`);
-  remote.comments![3]!.push(edited, older, viaApp, impostor, control);
+  remote.comments![3]!.push(edited, older, viaApp, outsider, control);
   await h.cycle();
   const view = await h.show(work.work_id);
   assert.equal(view.questions[0]!.state, 'open');
   assert.deepEqual(
     view.questions[0]!.ignored.map(item => item.code).sort(),
-    ['AUTHOR_NOT_OPERATOR', 'AUTHOR_VIA_APP', 'COMMENT_EDITED', 'COMMENT_PREDATES_QUESTION'].sort(),
+    ['AUTHOR_NOT_DEVELOPER', 'AUTHOR_VIA_APP', 'COMMENT_EDITED', 'COMMENT_PREDATES_QUESTION'].sort(),
   );
-  for (const item of [edited, older, viaApp, impostor]) {
+  for (const item of [edited, older, viaApp, outsider]) {
     assert.deepEqual(
       await h.control().inspect({ kind: 'request', request_id: `github-comment-${item.commentId}` }),
       { kind: 'request', receipt: null },
       'no durable request per refused comment',
     );
   }
-  // The pinned operator (id 501) answers: accepted even under another login spelling.
-  remote.comments![3]!.push(at(new Date(Date.now() + 2000).toISOString(), `/factory answer ${qid(30)} ok`, { id: 501, login: 'Operator-One', type: 'User' }));
+  remote.comments![3]!.push(at(new Date(Date.now() + 2000).toISOString(), `/factory answer ${qid(30)} ok`));
   await h.cycle();
   assert.equal((await h.show(work.work_id)).questions[0]!.answer!.text, 'ok');
 });

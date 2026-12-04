@@ -53,20 +53,15 @@ test('AC4: only a comment whose first characters are the strict /factory prefix 
   assert.deepEqual(parseFactoryCommand(`/factory answer ${qid} ${'x'.repeat(2001)}`), { kind: 'invalid', code: 'ANSWER_TOO_LONG' });
 });
 
-test('AC4: only a configured human operator (case-insensitive login, type User) is authorized; bots and third parties never are', () => {
-  const operators = ['Sanmoo', 'other-op'];
-  assert.deepEqual(authorizeCommentAuthor({ id: 1, login: 'sanmoo', type: 'User' }, operators), { authorized: true });
-  assert.deepEqual(authorizeCommentAuthor({ id: 2, login: 'OTHER-OP', type: 'User' }, operators), { authorized: true });
-  assert.deepEqual(authorizeCommentAuthor({ id: 3, login: 'sanmoo[bot]', type: 'Bot' }, operators), { authorized: false, code: 'AUTHOR_IS_BOT' });
-  assert.deepEqual(authorizeCommentAuthor({ id: 4, login: 'Sanmoo', type: 'Bot' }, operators), { authorized: false, code: 'AUTHOR_IS_BOT' });
-  assert.deepEqual(authorizeCommentAuthor({ id: 5, login: 'stranger', type: 'User' }, operators), { authorized: false, code: 'AUTHOR_NOT_OPERATOR' });
-  assert.deepEqual(authorizeCommentAuthor({ id: 6, login: 'sanmoo', type: 'Organization' }, operators), { authorized: false, code: 'AUTHOR_NOT_OPERATOR' });
-  assert.deepEqual(authorizeCommentAuthor({ id: 7, login: 'sanmoo', type: 'User' }, []), { authorized: false, code: 'AUTHOR_NOT_OPERATOR' });
-  // Review 3: an operator pinned by id matches by id only; App-performed comments never authorize.
-  const pinned = [{ login: 'Sanmoo', id: 42 }];
-  assert.deepEqual(authorizeCommentAuthor({ id: 42, login: 'renamed', type: 'User' }, pinned), { authorized: true });
-  assert.deepEqual(authorizeCommentAuthor({ id: 43, login: 'Sanmoo', type: 'User' }, pinned), { authorized: false, code: 'AUTHOR_NOT_OPERATOR' });
-  assert.deepEqual(authorizeCommentAuthor({ id: 42, login: 'Sanmoo', type: 'User' }, pinned, 9), { authorized: false, code: 'AUTHOR_VIA_APP' });
+test('only a human account with a developer association is authorized; bots and App-performed comments never are, whatever their association', () => {
+  assert.deepEqual(authorizeCommentAuthor({ id: 1, login: 'sanmoo', type: 'User' }, 'OWNER'), { authorized: true });
+  assert.deepEqual(authorizeCommentAuthor({ id: 2, login: 'colega', type: 'User' }, 'COLLABORATOR'), { authorized: true });
+  assert.deepEqual(authorizeCommentAuthor({ id: 3, login: 'sanmoo[bot]', type: 'Bot' }, 'OWNER'), { authorized: false, code: 'AUTHOR_IS_BOT' });
+  assert.deepEqual(authorizeCommentAuthor({ id: 4, login: 'Sanmoo', type: 'Bot' }, 'MEMBER'), { authorized: false, code: 'AUTHOR_IS_BOT' });
+  assert.deepEqual(authorizeCommentAuthor({ id: 5, login: 'helper[bot]', type: 'User' }, 'OWNER'), { authorized: false, code: 'AUTHOR_IS_BOT' });
+  assert.deepEqual(authorizeCommentAuthor({ id: 6, login: 'stranger', type: 'User' }, 'CONTRIBUTOR'), { authorized: false, code: 'AUTHOR_NOT_DEVELOPER' });
+  assert.deepEqual(authorizeCommentAuthor({ id: 7, login: 'acme', type: 'Organization' }, 'OWNER'), { authorized: false, code: 'AUTHOR_NOT_DEVELOPER' });
+  assert.deepEqual(authorizeCommentAuthor({ id: 8, login: 'sanmoo', type: 'User' }, 'OWNER', 9), { authorized: false, code: 'AUTHOR_VIA_APP' });
 });
 
 const question = (overrides: Partial<Parameters<typeof answerDecision>[0]['question']> = {}) => ({
@@ -360,10 +355,8 @@ test('a repair command carries its trimmed reason, bounded and without control c
   assert.deepEqual(parseFactoryCommand('/factory repair\u00a0'), { kind: 'invalid', code: 'REPAIR_REASON_MISSING' });
 });
 
-test('a bot is named by its suffix only, and an operator without a pinned id matches by its login', () => {
-  assert.deepEqual(authorizeCommentAuthor({ id: 1, login: 'a[bot]b', type: 'User' }, ['a[bot]b']), { authorized: true });
-  assert.deepEqual(authorizeCommentAuthor({ id: 1, login: 'sanmoo', type: 'User' }, [{ login: 'SANMOO' }]), { authorized: true });
-  assert.deepEqual(authorizeCommentAuthor({ id: 1, login: 'sanmoo', type: 'User' }, [{ login: 'other' }]), { authorized: false, code: 'AUTHOR_NOT_OPERATOR' });
+test('a bot is named by its suffix only', () => {
+  assert.deepEqual(authorizeCommentAuthor({ id: 1, login: 'a[bot]b', type: 'User' }, 'MEMBER'), { authorized: true });
 });
 
 test('a comment at the very instant of the Question is eligible; the published comment itself is not', () => {
@@ -420,13 +413,13 @@ test('the published Question is exactly its fixed text, with the context section
     `/factory answer ${qid} <your answer>`,
     '```',
     '',
-    'Only configured operators can answer. Prose, bots and other accounts are ignored. The first valid answer recorded by the Factory is final; ' +
+    'Only developers of the repository (owners, members and collaborators) can answer. Prose, bots and other accounts are ignored. The first valid answer recorded by the Factory is final; ' +
       'a correction needs a new question. Answering does not start an agent directly: the Work returns to its queue position.',
   ];
   const head = [
     `**Software Factory question** \`${qid}\``,
     '',
-    'Work `work-a` (Execution `exec-1`) is waiting for an answer from a configured operator. It no longer occupies a Slot.',
+    'Work `work-a` (Execution `exec-1`) is waiting for an answer from a developer of the repository. It no longer occupies a Slot.',
     '',
     'Question:',
     '',

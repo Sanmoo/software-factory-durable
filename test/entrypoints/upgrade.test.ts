@@ -156,7 +156,7 @@ test('incompatibility is refused before any change: not paused, unclean stop, un
     { mode: 0o600 },
   );
   await writeFile(join(bad.root, 'environments', environment, 'ready.json'), JSON.stringify({ environment }), { mode: 0o600 });
-  await writeFile(join(bad.root, 'config.yaml'), 'schemaVersion: 3\n', { mode: 0o600 });
+  await writeFile(join(bad.root, 'config.yaml'), 'schemaVersion: 4\n', { mode: 0o600 });
   const snapshotBad = await snapshot(bad.root, bad.context.storagePath);
   const refused = await upgrade(bad.context, 'apply', { migrate: fromOne });
   assert.equal(refused.code, 'UPGRADE_INCOMPATIBLE');
@@ -358,7 +358,7 @@ test("rollback pre-checks the config.yaml's schema version against what the prev
   const before = await snapshot(fixture.root, fixture.context.storagePath);
   const refused = await upgrade(fixture.context, 'rollback');
   assert.deepEqual([refused.code, blocked(refused)], ['ROLLBACK_CONFIGURATION_INCOMPATIBLE', ['rollback:configuration']]);
-  assert.match(refused.checks.find(item => item.id === 'rollback:configuration')!.message, /schema version 3; release mvp-32\.1 validates only 2/);
+  assert.match(refused.checks.find(item => item.id === 'rollback:configuration')!.message, /schema version 4; release mvp-32\.1 validates only 2/);
   assert.match(refused.nextStep, /correct forward/);
   assert.deepEqual(await snapshot(fixture.root, fixture.context.storagePath), before, 'nothing changed (selection, journal, storage)');
 });

@@ -38,7 +38,6 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
       repository: github.repository,
       repositories: [{ ...scope, ...limits }],
       sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
-      operators: [{ login: 'operator-one', id: 7 }],
       factoryApp: async () => app,
     },
     polling: { intervalSeconds: 60, clock: time.clock },
@@ -149,7 +148,7 @@ test('AC1/AC2/AC3/AC5: an operator CHANGES_REQUESTED (not prose, bots or third p
   await h.cycles(4);
   let work = await h.work();
   assert.deepEqual([work.correction, h.activations().length, work.feedback?.requests.length ?? 0], [null, 2, 0]);
-  assert.deepEqual(work.feedback!.ignored.map(item => item.code).sort(), ['AUTHOR_IS_BOT', 'AUTHOR_NOT_OPERATOR', 'REVIEW_PREDATES_WORK']);
+  assert.deepEqual(work.feedback!.ignored.map(item => item.code).sort(), ['AUTHOR_IS_BOT', 'AUTHOR_NOT_DEVELOPER', 'REVIEW_PREDATES_WORK']);
   // The operator requests changes on the CURRENT head `first`.
   const requested = review('CHANGES_REQUESTED', operator, first, 'Rename the `--dry` flag to `--dry-run` in docs/a.md.');
   feedback.reviews.push(requested);
@@ -171,7 +170,7 @@ test('AC1/AC2/AC3/AC5: an operator CHANGES_REQUESTED (not prose, bots or third p
   const builder = h.activations()[2]!;
   assert.equal(builder.phaseId, 'builder-continuation');
   assert.ok(
-    builder.prompt.includes('Human requests from configured operators') &&
+    builder.prompt.includes('Human requests from developers') &&
       builder.prompt.includes('`--dry-run` in docs/a.md') &&
       builder.prompt.includes('use ask_user'),
   );
@@ -181,9 +180,9 @@ test('AC1/AC2/AC3/AC5: an operator CHANGES_REQUESTED (not prose, bots or third p
   );
   // Real run q23-feedback-v2: the reviewers of the repair judge it with the operator's request as part of the authorized request (never "out of scope").
   const specPrompts = h.execution.calls.filter(call => call.kind === 'activate-spec').map(call => (call.detail as { prompt: string }).prompt);
-  assert.ok(specPrompts.length >= 2 && !specPrompts[0]!.includes('Operator requests authorized in this Work'), 'the first implementation has none');
+  assert.ok(specPrompts.length >= 2 && !specPrompts[0]!.includes('Developer requests authorized in this Work'), 'the first implementation has none');
   assert.ok(
-    specPrompts.at(-1)!.includes('Operator requests authorized in this Work') &&
+    specPrompts.at(-1)!.includes('Developer requests authorized in this Work') &&
       specPrompts.at(-1)!.includes(`review-${requested.reviewId}`) &&
       specPrompts.at(-1)!.includes('`--dry-run` in docs/a.md') &&
       specPrompts.at(-1)!.includes('in scope'),

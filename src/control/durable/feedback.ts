@@ -13,13 +13,13 @@ import {
   reviewRequests,
   undeliveredHuman,
 } from '../rules/feedback.js';
-import { commentEligibility, type OperatorRef } from '../rules/questions.js';
+import { commentEligibility } from '../rules/questions.js';
 import { requests, ticketIndex, works, type WorkRecord } from './admission.js';
 import { activeExecution } from './execution.js';
 import { acceptAnswer, readQuestion, recordIgnored } from './questions.js';
 import type { Session } from './store.js';
 
-// Ticket 23 (spec §10, §11.3): human feedback — an operator's CHANGES_REQUESTED review of the own PR, an explicit `repair` (local CLI or a
+// Ticket 23 (spec §10, §11.3): human feedback — a developer's CHANGES_REQUESTED review of the own PR, an explicit `repair` (local CLI or a
 // strict `/factory repair` comment on the Ticket or the own PR) — is RECORDED on the Work with its identity, origin, version and content,
 // whatever the Work is doing; nothing is delivered to a running activity, nothing is launched, nothing is charged here. The repair
 // observation (ticket 22's desk) folds the records into the Work's correction at its next safe point, in commit order.
@@ -51,7 +51,7 @@ function ignore(feedback: FeedbackView, at: string, origin: string, code: string
 }
 
 /**
- * One commit per complete feedback observation of the Work's linked own PR: new operator CHANGES_REQUESTED reviews are recorded once
+ * One commit per complete feedback observation of the Work's linked own PR: new developer CHANGES_REQUESTED reviews are recorded once
  * (content as submitted); a recorded review whose trigger a later approval/dismissal removed is withdrawn — only that one, never an
  * independent request, and never a statement that human merge approval is satisfied. Unauthorized reviews leave a bounded summary only.
  */
@@ -59,7 +59,6 @@ export async function recordReviewFeedback(
   session: Session,
   work_id: string,
   observation: Extract<FeedbackObservation, { kind: 'observed' }>,
-  operators: readonly OperatorRef[],
 ) {
   return session.commit(async tx => {
     const index = await tx.doc(ticketIndex);
@@ -76,7 +75,6 @@ export async function recordReviewFeedback(
     const outcome = reviewRequests({
       reviews: observation.reviews.filter(item => !older.includes(item)),
       reviewComments: observation.reviewComments,
-      operators,
       digest,
     });
     for (const item of outcome.ignored) ignore(feedback, now, item.origin, item.code);
@@ -240,7 +238,7 @@ export async function acceptRepairRequest(
         };
       }
     }
-    // Spec §11.3: an operator's comment command is answered on the Ticket (intent here, in the SAME commit; published by the question desk).
+    // Spec §11.3: a developer's comment command is answered on the Ticket (intent here, in the SAME commit; published by the question desk).
     if (work && input.origin.kind === 'github-comment') {
       const record = feedbackOf(work);
       const at = new Date().toISOString();
@@ -277,11 +275,10 @@ export async function ingestComment(
   session: Session,
   work: Pick<WorkRecord, 'work_id' | 'admittedAt'>,
   comment: ConversationCommentFact,
-  operators: readonly OperatorRef[],
 ) {
   const command = commentCommand(
     { ...comment, createdAt: Date.parse(comment.createdAt), updatedAt: Date.parse(comment.updatedAt) },
-    { operators, admittedAt: Date.parse(work.admittedAt) },
+    { admittedAt: Date.parse(work.admittedAt) },
   );
   const origin = `github-comment:${comment.commentId}`;
   if (command.kind === 'prose') return;
@@ -354,7 +351,6 @@ export async function observeFeedback(
   deps: {
     session: Session;
     repository: Pick<CodeRepository, 'readFeedback'>;
-    operators: readonly OperatorRef[];
     repo(repository: string): Parameters<NonNullable<CodeRepository['readFeedback']>>[0]['repo'] | undefined;
   },
   work: WorkRecord,
@@ -363,10 +359,10 @@ export async function observeFeedback(
   if (!deps.repository.readFeedback || !repo || !work.pullRequest || work.result !== 'open') return 'skipped';
   const observation = await deps.repository.readFeedback({ repo, number: work.pullRequest.number }).catch(() => null);
   if (!observation || observation.kind !== 'observed') return 'unavailable';
-  if ((await recordReviewFeedback(deps.session, work.work_id, observation, deps.operators)) === 'stale') return 'skipped';
+  if ((await recordReviewFeedback(deps.session, work.work_id, observation)) === 'stale') return 'skipped';
   const cursor = work.feedback?.pullRequestCursor ?? null;
   const fresh = observation.comments.filter(item => cursor === null || item.commentId > cursor);
-  for (const comment of fresh) await ingestComment(deps.session, work, comment, deps.operators);
+  for (const comment of fresh) await ingestComment(deps.session, work, comment);
   if (fresh.length) await recordPullRequestCursor(deps.session, work.work_id, fresh.at(-1)!.commentId);
   return 'observed';
 }

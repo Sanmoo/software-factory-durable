@@ -570,7 +570,6 @@ async function runControl(
       repositories: [repository],
       sources: [{ tracker: 'github', repository: repository.repository, discover: true }],
       dependencyRepositories: [],
-      operators,
       factoryApp: () => github.appIdentity(repository),
       repository: {
         checkAccess: (repo, base) => codeRepository.checkAccess(repo, base),

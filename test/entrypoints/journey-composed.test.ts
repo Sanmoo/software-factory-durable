@@ -42,7 +42,6 @@ const effective = {
   models: { builder: model, standards: model, spec: model },
   repositories: [repository],
   dependencyRepositories: [],
-  operators: ['operator-one'],
   concurrency: 1,
   ticketSources: [{ tracker: 'github' as const, repository: repository.repository, discover: true }],
   triage: { status: 'off' as const },
@@ -455,7 +454,7 @@ test('composed: one owner run of the production composition carries ONE Ticket f
     },
     10,
   );
-  // The operator answers on the Ticket (a configured operator's strict /factory comment), never the agent.
+  // A developer answers on the Ticket (a strict /factory comment of a COLLABORATOR), never the agent.
   // ONE instant for both timestamps, as GitHub reports a comment never edited: two clock reads can straddle a millisecond under load,
   // and the Control then rightly ignores the answer as COMMENT_EDITED, leaving the Work stopped at QUESTION_PENDING (#61).
   const answeredAt = new Date().toISOString();
@@ -467,6 +466,7 @@ test('composed: one owner run of the production composition carries ONE Ticket f
         issue: 3,
         body: `/factory answer ${qid} Not required: keep the Rollback section out.`,
         user: { id: 9, login: 'operator-one', type: 'User' },
+        author_association: 'COLLABORATOR',
         created_at: answeredAt,
         updated_at: answeredAt,
       },

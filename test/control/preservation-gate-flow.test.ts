@@ -38,7 +38,6 @@ async function harness(
       repository: github.repository,
       repositories: [scope],
       sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
-      operators: ['operator-one'],
       factoryApp: async () => app,
     },
     polling: { intervalSeconds: 60, clock: time.clock },

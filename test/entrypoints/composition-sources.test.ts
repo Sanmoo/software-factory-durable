@@ -11,8 +11,7 @@ import type { JiraRequest } from '../../src/issue-tracker/index.js';
 // GitHub sources alone compose GitHub only, never opening a Jira credential nor creating
 // a Jira client; a Jira source composes the Jira adapter beside it, selected by the Ticket's origin, with discovery of new Jira Tickets as configured.
 const sentinel = 'SYNTHETIC-JIRA-TOKEN-0f6c';
-const header = `operators: [operator-one]
-models:
+const header = `models:
   builder: {provider: example, model: builder-model}
   standards: {provider: example, model: standards-model}
   spec: {provider: example, model: spec-model}
@@ -23,12 +22,12 @@ repositories:
   - {repository: equipe/checkout-web, base: main, installationId: 456, workflows: false}
   - {repository: equipe/payments-api, base: main, installationId: 456, workflows: false}
 `;
-const githubOnly = `schemaVersion: 3\n${header}ticketSources:
+const githubOnly = `schemaVersion: 4\n${header}ticketSources:
   - {tracker: github, repository: equipe/checkout-web, discover: true}
   - {tracker: github, repository: equipe/payments-api, discover: true}
 `;
 // One tracker per repository: GitHub feeds equipe/payments-api, the Jira project routes to equipe/checkout-web.
-const withJira = `schemaVersion: 3\n${header}ticketSources:
+const withJira = `schemaVersion: 4\n${header}ticketSources:
   - {tracker: github, repository: equipe/payments-api, discover: true}
   - tracker: jira
     discover: true
@@ -185,7 +184,7 @@ test('the Jira token file is refused when it is not a private regular file of th
 });
 
 // The `triage` block reaches the Control only through `triageSources(effective)`.
-const v3 = `schemaVersion: 3\n${header}ticketSources:
+const v4 = `schemaVersion: 4\n${header}ticketSources:
   - {tracker: github, repository: equipe/payments-api, discover: true, triage: {}}
   - tracker: jira
     discover: true
@@ -214,7 +213,7 @@ async function triageInstallation(missing: ('rg' | 'bwrap')[]) {
   await chmod(root, 0o700);
   await mkdir(join(root, 'credentials'), { mode: 0o700 });
   await writeFile(join(root, 'credentials', 'jira-token'), `${sentinel}\n`, { mode: 0o600 });
-  await writeFile(join(root, 'config.yaml'), v3);
+  await writeFile(join(root, 'config.yaml'), v4);
   const configuration = (await readConfiguration(root, undefined, { triageHost: async () => missing })).configuration;
   assert.equal(configuration.valid, true, JSON.stringify(configuration));
   if (!configuration.valid) throw new Error('unreachable');

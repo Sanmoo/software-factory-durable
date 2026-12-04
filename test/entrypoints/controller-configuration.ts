@@ -7,8 +7,7 @@ export async function prepareController(root: string): Promise<void> {
   await setup(root);
   await writeFile(
     join(root, 'config.yaml'),
-    `schemaVersion: 3
-operators: []
+    `schemaVersion: 4
 models:
   builder: {provider: synthetic, model: unused}
   standards: {provider: synthetic, model: unused}

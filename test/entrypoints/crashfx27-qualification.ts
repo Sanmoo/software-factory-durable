@@ -493,7 +493,6 @@ async function child(step: Step) {
       repositories: [repository],
       sources: [{ tracker: 'github', repository: repository.repository, discover: true }],
       dependencyRepositories: [],
-      operators: preflight.operators,
       factoryApp: () => github.appIdentity(repository),
       repository: {
         checkAccess: (repo, base) => codeRepository.checkAccess(repo, base),

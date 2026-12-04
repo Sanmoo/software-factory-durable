@@ -23,8 +23,7 @@ const sentinel = 'synthetic-jira-token-SENTINEL-7d1e';
 const cardUrl = `${jiraOrigin}/browse/PAG-42`;
 const prUrl = 'https://github.com/acme/project/pull/4';
 const qid = '0b9c6a52-3d3e-4c8f-9a51-000000000042';
-const header = `operators: [operator-one]
-models:
+const header = `models:
   builder: {provider: example, model: builder-model}
   standards: {provider: example, model: standards-model}
   spec: {provider: example, model: spec-model}
@@ -34,13 +33,13 @@ sandbox: {schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
 repositories:
   - {repository: acme/project, base: main, installationId: 2, workflows: false, label: ready-for-agent}
 `;
-const githubOnly = `schemaVersion: 3\n${header}ticketSources:
+const githubOnly = `schemaVersion: 4\n${header}ticketSources:
   - {tracker: github, repository: acme/project, discover: true}
 `;
 // One tracker per repository: GitHub feeds acme/tickets, the Jira project routes to acme/project.
 const withJira = (
   discover: boolean,
-) => `schemaVersion: 3\n${header}  - {repository: acme/tickets, base: main, installationId: 2, workflows: false, label: ready-for-agent}
+) => `schemaVersion: 4\n${header}  - {repository: acme/tickets, base: main, installationId: 2, workflows: false, label: ready-for-agent}
 ticketSources:
   - {tracker: github, repository: acme/tickets, discover: true}
   - tracker: jira
