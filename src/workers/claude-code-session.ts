@@ -157,6 +157,13 @@ function reviewerSession(profile: ClaudeCodeProfile, invocation: Invocation): { 
   return { copy: { file: requested.file, sessionId }, mode: { mode: 'continued', from: requested.from, code: null } };
 }
 
+/** The session this activation resumes, a Builder's or a Reviewer's copy, and the mode a Reviewer's opinion records. */
+async function sessionToResume(profile: ClaudeCodeProfile, invocation: Invocation) {
+  const reviewer = reviewerSession(profile, invocation);
+  const continued: { file: string; sessionId: string } | undefined = (await continuedCopy(profile, invocation)) ?? reviewer.copy;
+  return { continued, reviewerCopy: reviewer.copy, mode: reviewer.mode };
+}
+
 /**
  * The session the worker leaves to its owner, in its sessions directory and named by its id: the continued copy, or a copy of the new
  * native session (never read). None when the binary wrote none, or continued another session than the copy.
@@ -609,8 +616,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
   const { profile } = options;
   const credential = await registeredCredential(options, invocation);
   const { systemPrompt, prompt } = await factoryPrompts(invocation, profile.systemPrompt);
-  const reviewer = reviewerSession(profile, invocation);
-  let continued = (await continuedCopy(profile, invocation)) ?? reviewer.copy;
+  const resumed = await sessionToResume(profile, invocation);
   const directories = await privateDirectories(profile.directory);
   const limits = budgetFor(invocation.context.role, invocation.modelBudget, invocation.builderBudget);
   const ending = interruption(invocation, options.records);
@@ -625,7 +631,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
   const stop = () => roleTools.swap() || halted();
   let failure: HarnessFailure | undefined;
   // The session, resuming `resume` when given; opened again, new, when the binary could not resume a Reviewer's copy.
-  const open = (resume: string | undefined) => {
+  const open = (resume: { file: string } | undefined) => {
     const input = sessionInput(prompt);
     const session = query({
       prompt: input.input,
@@ -649,7 +655,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
         permissionMode: 'dontAsk',
         allowedTools: announced,
         hooks: { PreToolUse: [toolGuard(announced)], PostToolUse: [turnEnd(stop)] },
-        ...(resume && { resume }),
+        ...(resume && { resume: resume.file }),
       },
     });
     const turns = sessionTurns(
@@ -673,20 +679,12 @@ export async function executeSession(options: Options, invocation: Invocation, r
   const opened: ReturnType<typeof open>[] = [];
   let ended: Awaited<ReturnType<typeof builderTurns>> | undefined;
   try {
-    const reviewerCopy = continued !== undefined && continued === reviewer.copy ? continued : undefined;
-    const first = await firstTurn(
-      resume => {
-        const session = open(resume);
-        opened.push(session);
-        return session;
-      },
-      continued?.file,
-      reviewerCopy?.sessionId,
-    );
-    if (first.unresumed) {
-      continued = undefined;
-      reviewer.mode = { mode: 'replaced', from: reviewer.mode.from, code: 'SESSION_OPEN_FAILED' };
-    }
+    const first = await firstTurn(item => {
+      const session = open(item);
+      opened.push(session);
+      return session;
+    }, resumed);
+    Object.assign(resumed, first.resumed);
     ended = await builderTurns(first.turns, first.input, roleTools, options, invocation, signal);
   } catch (error) {
     if (!signal.aborted && !roleTools.asked()) throw error;
@@ -700,26 +698,27 @@ export async function executeSession(options: Options, invocation: Invocation, r
   }
   const { turns } = opened.at(-1)!;
   const ends = outcome(roleTools.asked(), roleTools.yielded(), completedNormally(signal, ended), ending.cause(), failure, turns.quota(), budget.closure());
-  const sessionFile = await preservedSession(profile.directory, directories.config, turns.sessionId(), continued);
+  const sessionFile = await preservedSession(profile.directory, directories.config, turns.sessionId(), resumed.continued);
   if (invocation.context.role === 'builder') return { ...ends, receipt, sessionFile, sessionTools: roleTools.tools.map(definition => definition.name).sort() };
-  return { ...(await reviewerOpinion(options, invocation, ends, verdict.text(), { file: sessionFile, ...reviewer.mode }, observer)), receipt };
+  return { ...(await reviewerOpinion(options, invocation, ends, verdict.text(), { file: sessionFile, ...resumed.mode }, observer)), receipt };
 }
 
 /**
- * The session after its first turn, in which the binary announces its inventory. For a Reviewer's copy (`reviewerCopy`, its session id)
- * the binary did not resume, announcing none or another session, the round goes on in a new session, `unresumed`, as on the Pi.
+ * The session after its first turn, in which the binary announces its inventory. A Reviewer's copy the binary did not resume, announcing
+ * none or another session, gives way to a new session, as on the Pi: `resumed` then says the earlier one was replaced.
  */
 async function firstTurn<T extends { turns: { next(): Promise<unknown>; sessionId(): string | undefined } }>(
-  open: (resume: string | undefined) => T,
-  resume: string | undefined,
-  reviewerCopy: string | undefined,
+  open: (resume: { file: string } | undefined) => T,
+  resumed: Awaited<ReturnType<typeof sessionToResume>>,
 ) {
-  const resumed = open(resume);
-  await resumed.turns.next();
-  if (reviewerCopy === undefined || resumed.turns.sessionId() === reviewerCopy) return { ...resumed, unresumed: false };
+  const first = open(resumed.continued);
+  await first.turns.next();
+  const copy = resumed.reviewerCopy;
+  if (copy === undefined || first.turns.sessionId() === copy.sessionId) return { ...first, resumed };
   const opened = open(undefined);
   await opened.turns.next();
-  return { ...opened, unresumed: true };
+  const mode: SessionMode = { mode: 'replaced', from: resumed.mode.from, code: 'SESSION_OPEN_FAILED' };
+  return { ...opened, resumed: { ...resumed, continued: undefined, mode } };
 }
 
 /** The tools of the session's role: the Builder's, or a Reviewer's observed read and its `bash` when offered. */
