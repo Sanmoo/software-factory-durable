@@ -1757,7 +1757,8 @@ export type JiraAuthorizationEvidence = {
 export type LabelExitView = {
   label: string;
   intendedAt: string;
-  state: 'pending' | 'confirmed';
+  /** `superseded`: a later cycle of the Ticket became current first, and the label is its own (never removed for the ended one). */
+  state: 'pending' | 'confirmed' | 'superseded';
   /** Removals sent, oldest first (bounded). None when the label was already gone at the first read. */
   attempts: { at: string; outcome: 'accepted' | 'failed' | 'unknown'; code?: string }[];
   confirmedAt: string | null;

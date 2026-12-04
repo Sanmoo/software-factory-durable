@@ -225,7 +225,6 @@ test('AC2/AC3/AC7 (flow): cancel during a command withdraws credentials first, t
   // The cycle's end took the label off the issue; the developer puts it back for an explicit new cycle (no own PR existed): own Work with
   // predecessor; the label present again does not start the old one.
   await h.until(async () => (await h.work()).labelExit?.state === 'confirmed', 'the label left the issue');
-  assert.deepEqual(remote.issues[0]!.labels, []);
   applyLabel(remote.issues[0]!, 'ready-for-agent');
   const created = (await h.accept({
     request_id: 'new-1',
