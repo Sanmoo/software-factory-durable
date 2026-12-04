@@ -103,8 +103,8 @@ export const startRetryRemedies = ['recreate-artifact-seed', /* ticket 47 */ 're
 export type StartRetryRemedy = (typeof startRetryRemedies)[number];
 
 /**
- * Ticket 48 (operator decision 2026-11-19, pilot 35): the Builder budget of ONE Execution (`builder-v1`): model requests, tool calls and the
- * timeout of each model request (the SDK request timeout; there is no worker clock in production, spec §4.4). A repository may adjust each
+ * The Builder budget of ONE Execution (`builder-v1`): model requests, tool calls and the timeout of each model request (the SDK request
+ * timeout; there is no worker clock in production). A repository may adjust each
  * value from 1 up to `builderBudgetMaximumFactor` times it; above that the configuration is refused (no silent fallback).
  * On the Claude Code Harness the numbers are the same, but its requests are counted once their response is observed (the session passes the
  * limit by at most one request), and the context bytes, the provider stream bytes and the binary's own retries are not measured.

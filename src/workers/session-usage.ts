@@ -97,6 +97,22 @@ const usageLine = z.discriminatedUnion('type', [
 ]);
 export type ClaudeCodeUsageLine = z.infer<typeof usageLine>;
 
+const usageLineOf = (text: string) => {
+  try {
+    return usageLine.safeParse(JSON.parse(text)).data;
+  } catch {
+    return undefined;
+  }
+};
+const responseEntry = (line: Extract<ClaudeCodeUsageLine, { type: 'response' }>): SessionUsageEntry => ({
+  id: line.id,
+  provider: 'anthropic',
+  model: line.model,
+  outcome: 'ok',
+  tokens: { ...line.tokens, total: line.tokens.input + line.tokens.output + line.tokens.cacheRead + line.tokens.cacheWrite },
+  cost: null,
+});
+
 /**
  * Usage of the record a Builder worker on Claude Code keeps (`claude-code-session.ts`), never of its native session. Each response carries its
  * tokens. The Harness prices a turn as a whole: its estimate goes to the turn's last response and 0 to the others, and the responses of a
@@ -107,23 +123,15 @@ export function claudeCodeUsage(data: Buffer): SessionUsage {
   let sessionId: string | undefined;
   let malformed = 0;
   let turn: SessionUsageEntry[] = [];
-  for (const text of data.toString('utf8').split('\n')) {
-    if (!text.trim()) continue;
-    let parsed;
-    try {
-      parsed = usageLine.safeParse(JSON.parse(text));
-    } catch {
-      parsed = undefined;
-    }
-    if (!parsed?.success) {
-      malformed++;
-      continue;
-    }
-    const line = parsed.data;
-    if (line.type === 'session') sessionId ??= line.id;
+  for (const text of data
+    .toString('utf8')
+    .split('\n')
+    .filter(item => item.trim())) {
+    const line = usageLineOf(text);
+    if (!line) malformed++;
+    else if (line.type === 'session') sessionId ??= line.id;
     else if (line.type === 'response') {
-      const total = line.tokens.input + line.tokens.output + line.tokens.cacheRead + line.tokens.cacheWrite;
-      turn.push({ id: line.id, provider: 'anthropic', model: line.model, outcome: 'ok', tokens: { ...line.tokens, total }, cost: null });
+      turn.push(responseEntry(line));
       entries.push(turn.at(-1)!);
     } else {
       for (const entry of turn) entry.cost = 0;
@@ -231,12 +239,8 @@ export async function observeSessionCopyUsage(root: string, copy: { workId: stri
 
 /** Cache of hash-verified observations keyed by the file identity (ref, recorded hash, inode, size, mtime): a changed file is read again. */
 export type SessionUsageCache = Map<string, SessionUsage>;
-export async function observeSessionUsage(
-  root: string,
-  session: { ref: string; sha256: string } | { file: string },
-  boot: string | null,
-  cache?: SessionUsageCache,
-): Promise<SessionUsage> {
+/** The confined `ref` of a session in the runtime tree of `boot`, or why it is not one of that boot's. */
+function executionRef(root: string, session: { ref: string } | { file: string }, boot: string | null): { ref: string } | SessionUsage {
   let ref: string;
   if ('ref' in session) ref = session.ref;
   else {
@@ -251,7 +255,18 @@ export async function observeSessionUsage(
   } catch {
     return { state: 'unavailable', code: 'SESSION_BOOT_UNKNOWN' };
   }
-  if (!ref.startsWith(`${runtime}/`)) return { state: 'unavailable', code: 'SESSION_NOT_OF_EXECUTION' };
+  return ref.startsWith(`${runtime}/`) ? { ref } : { state: 'unavailable', code: 'SESSION_NOT_OF_EXECUTION' };
+}
+
+export async function observeSessionUsage(
+  root: string,
+  session: { ref: string; sha256: string } | { file: string },
+  boot: string | null,
+  cache?: SessionUsageCache,
+): Promise<SessionUsage> {
+  const located = executionRef(root, session, boot);
+  if (!('ref' in located)) return located;
+  const { ref } = located;
   const claudeCode = 'sha256' in session ? await claudeCodeSessionUsage(root, ref, session.sha256) : undefined;
   if (claudeCode) return claudeCode;
   const info = 'sha256' in session && cache ? await lstat(join(root, ref)).catch(() => null) : null;

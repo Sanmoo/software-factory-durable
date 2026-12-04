@@ -336,8 +336,9 @@ function sessionBudget(limits: QualificationLimits, close: () => void) {
   };
   return {
     closure: () => closure,
-    response() {
-      if (++requests > limits.requests) exceed({ budgetExhausted: 'requests' });
+    /** Counts the request whose response starts streaming. */
+    observe(message: SDKMessage) {
+      if (sessionEvent(message)?.type === 'message_start' && ++requests > limits.requests) exceed({ budgetExhausted: 'requests' });
     },
     tool(definition: ToolDefinition): ToolDefinition {
       return {
@@ -366,8 +367,8 @@ function usageRecord(profileDirectory: string) {
   const fd = openSync(file, 'ax', 0o600);
   const write = (line: ClaudeCodeUsageLine) => appendFileSync(fd, `${JSON.stringify(line)}\n`);
   let session = false;
-  let response: Extract<ClaudeCodeUsageLine, { type: 'response' }> | undefined;
   let priced: number | undefined;
+  const responses = responseUsage(write);
   return {
     observe(message: SDKMessage) {
       if (message.type === 'system' && message.subtype === 'init' && !session) {
@@ -378,36 +379,39 @@ function usageRecord(profileDirectory: string) {
         if (priced !== undefined) write({ type: 'turn', id: randomUUID(), cost: Math.max(0, message.total_cost_usd - priced) });
         priced = message.total_cost_usd;
       }
-      if (message.type !== 'stream_event' || message.parent_tool_use_id !== null) return;
-      const { event } = message;
-      if (event.type === 'message_start') {
-        const usage = event.message.usage;
-        response = {
-          type: 'response',
-          id: event.message.id,
-          model: event.message.model,
-          tokens: {
-            input: usage.input_tokens,
-            output: usage.output_tokens,
-            cacheRead: usage.cache_read_input_tokens ?? 0,
-            cacheWrite: usage.cache_creation_input_tokens ?? 0,
-          },
-        };
-      } else if (event.type === 'message_delta' && response) {
-        // The final counts of the response; a count the delta does not carry stays the start's.
-        const { usage } = event;
-        response.tokens = {
-          input: usage.input_tokens ?? response.tokens.input,
-          output: usage.output_tokens,
-          cacheRead: usage.cache_read_input_tokens ?? response.tokens.cacheRead,
-          cacheWrite: usage.cache_creation_input_tokens ?? response.tokens.cacheWrite,
-        };
-      } else if (event.type === 'message_stop' && response) {
-        write(response);
-        response = undefined;
-      }
+      const event = sessionEvent(message);
+      if (event) responses(event);
     },
     close: () => closeSync(fd),
+  };
+}
+
+/** A stream event of the session's own model responses; never one of a subagent's. */
+const sessionEvent = (message: SDKMessage) => (message.type === 'stream_event' && message.parent_tool_use_id === null ? message.event : undefined);
+type UsageCounts = {
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  cache_read_input_tokens?: number | null;
+  cache_creation_input_tokens?: number | null;
+};
+/** The token counts a usage object carries; a count it does not carry is the `known` one. */
+const tokensOf = (usage: UsageCounts, known = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }) => ({
+  input: usage.input_tokens ?? known.input,
+  output: usage.output_tokens ?? known.output,
+  cacheRead: usage.cache_read_input_tokens ?? known.cacheRead,
+  cacheWrite: usage.cache_creation_input_tokens ?? known.cacheWrite,
+});
+/** Writes each response the model streamed once it stopped, with its final counts: the start's, updated by its delta. */
+function responseUsage(write: (line: ClaudeCodeUsageLine) => void) {
+  let response: Extract<ClaudeCodeUsageLine, { type: 'response' }> | undefined;
+  return (event: NonNullable<ReturnType<typeof sessionEvent>>) => {
+    if (event.type === 'message_start')
+      response = { type: 'response', id: event.message.id, model: event.message.model, tokens: tokensOf(event.message.usage) };
+    else if (event.type === 'message_delta' && response) response.tokens = tokensOf(event.usage, response.tokens);
+    else if (event.type === 'message_stop' && response) {
+      write(response);
+      response = undefined;
+    }
   };
 }
 
@@ -606,7 +610,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
       ending.critical();
     },
     message => {
-      if (message.type === 'stream_event' && message.event.type === 'message_start') budget.response();
+      budget.observe(message);
       usage.observe(message);
     },
   );
