@@ -37,6 +37,7 @@ import {
   indexedWork,
   initialize,
   ownCycles,
+  stackBaseFor,
   pendingJiraWorks,
   pendingWorks,
   recordTicketPresentation,
@@ -73,7 +74,7 @@ import { jiraDeliveryOwner } from './jira-deliveries.js';
 import { acceptAnswer, readQuestion, readQuestions } from './questions.js';
 import { acceptScopeUpdate } from './scope.js';
 import { acceptPublicationReevaluation } from './publication.js';
-import { dispatchBlockers, selectNext } from '../rules/dependencies.js';
+import { dispatchBlockers, selectNext, type DependencyConclusion } from '../rules/dependencies.js';
 import { counterView, defaultLimits, durationView, maxGrantAmount } from '../rules/budget.js';
 import { grantBudget, openCorrection, requestOperationalRecovery } from './budget.js';
 import { reconcileBoot } from './recovery.js';
@@ -414,6 +415,15 @@ export async function openControl(options: {
     ...(quota ? ['HARNESS_QUOTA_WAIT'] : []),
   ];
   const configuredRepository = (repository: string) => options.access?.repositories.find(scope => scope.repository.toLowerCase() === repository.toLowerCase());
+  /** The Base a Work may stack over, under its repository's `stackedPullRequests` and GitHub's native stacks there. */
+  const stackBase = async (work_id: string, result: DependencyConclusion) => {
+    const work = await readWork(state, work_id);
+    const scope = work ? configuredRepository(work.repository.repository) : undefined;
+    return stackBaseFor(state, work_id, result, {
+      enabled: Boolean(scope?.stackedPullRequests),
+      supported: async () => (await options.access?.repository.readStackSupport?.(scope!))?.kind === 'supported',
+    });
+  };
   // Question publication and answer ingestion need the tracker; they run whatever the dispatch barrier (no spawn involved).
   const jiraTracker = pollingJira(options);
   const jiraLinks = jiraTracker ? createJiraLinkDesk({ session: state, tracker: jiraTracker, stopped: () => stopped }) : undefined;
@@ -473,6 +483,7 @@ export async function openControl(options: {
               await recordTicketPresentation(state, work_id, fresh);
           },
           ownCycles: issueIds => ownCycles(state, issueIds),
+          stackBase,
           record: (work_id, evaluation) => recordDependencies(state, work_id, evaluation),
           recordEnvironment: (work_id, observation) => recordEnvironment(state, work_id, observation),
           triage: createTriageDiscovery({ session: state, access: options.access }),
@@ -515,6 +526,7 @@ export async function openControl(options: {
           installation: () => (dispatchReason === 'RECONCILIATION_REQUIRED' ? 'reconciliation-required' : 'settled'),
           dependencies: {
             ownCycles: issueIds => ownCycles(state, issueIds),
+            stackBase,
             record: (work_id, evaluation) => recordDependencies(state, work_id, evaluation, { published: true }),
           },
           clock: options.polling.clock ?? systemClock,
@@ -572,6 +584,7 @@ export async function openControl(options: {
       currentAttempt: work => poller.currentAttempt(work),
       readWorks: () => readWorks(state),
       ownCycles: issueIds => ownCycles(state, issueIds),
+      stackBase,
       record: (work_id, evaluation) => recordDependencies(state, work_id, evaluation),
       paused: async () => (await readInstallation(state)).paused,
       heldSlots: () => heldSlots(state),

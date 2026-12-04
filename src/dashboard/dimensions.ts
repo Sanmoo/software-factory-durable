@@ -27,6 +27,8 @@ function waiting(work: WorkView, phase: Phase): string | null {
 
 function dependency(work: WorkView): Dimension {
   const conclusion = work.dependencies.latest?.conclusion;
+  const base = work.dependencies.latest?.stackedOn;
+  if (conclusion === 'pending' && base) return { name: 'Dependência', value: `empilhado sobre #${base.number}`, neutral: false, note: null };
   return { name: 'Dependência', value: conclusion ?? 'não avaliada', neutral: conclusion !== 'pending' && conclusion !== 'inconclusive', note: null };
 }
 

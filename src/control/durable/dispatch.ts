@@ -52,7 +52,7 @@ import type {
 } from '../types.js';
 import { evaluateEntry, githubOnly, workBranchName } from '../rules/admission.js';
 import { evaluateJiraWorkOf, observeJiraAuthorization } from './jira-evaluation.js';
-import { dispatchBlockers, selectNext, type OwnCycleFacts } from '../rules/dependencies.js';
+import { dispatchBlockers, selectNext, startable, type DependencyConclusion, type OwnCycleFacts, type StackBase } from '../rules/dependencies.js';
 import { evaluateWorkDependencies } from './polling.js';
 import { readWork, recordTicketPresentation, type WorkRecord } from './admission.js';
 
@@ -161,6 +161,7 @@ import {
   evaluateLivePublication,
   evaluatePublication,
   recordDiscovery,
+  recordStack,
   resolveDivergence,
   settleLivePublication,
 } from './publication.js';
@@ -500,6 +501,7 @@ export function createDispatcher(deps: {
   currentAttempt(work: WorkRecord): string | null;
   readWorks(): Promise<WorkRecord[]>;
   ownCycles(issueIds: number[]): Promise<Record<number, OwnCycleFacts>>;
+  stackBase?(work_id: string, result: DependencyConclusion): Promise<StackBase | null>;
   record(work_id: string, evaluation: DependencyEvaluation): Promise<unknown>;
   paused(): Promise<boolean>;
   heldSlots(): Promise<number>;
@@ -580,7 +582,13 @@ export function createDispatcher(deps: {
     const { evaluation } =
       work.ticket.tracker === 'jira'
         ? await evaluateJiraWorkOf(deps.access, work.ticket, attemptId)
-        : await evaluateWorkDependencies(deps.access.tracker, deps.ownCycles, work.ticket, attemptId);
+        : await evaluateWorkDependencies(
+            deps.access.tracker,
+            deps.ownCycles,
+            work.ticket,
+            attemptId,
+            async result => (await deps.stackBase?.(work.work_id, result)) ?? null,
+          );
     await deps.record(work.work_id, evaluation);
     return { attemptId, evaluation };
   }
@@ -634,7 +642,7 @@ export function createDispatcher(deps: {
     if (recorded.outcome === 'recorded') observe(work.work_id, 'loss-recorded', [at.boot, recorded.marker]);
     return recorded.outcome;
   }
-  const readOrigin = (work: WorkRecord, branch: string, compareFrom?: string) => readOriginOf(deps.access, work, branch, compareFrom);
+  const readOrigin = (work: WorkRecord, branch: string, compareFrom?: string, base?: string) => readOriginOf(deps.access, work, branch, compareFrom, base);
 
   type Handle = Awaited<ReturnType<ExecutionPorts['workers']['activate']>>;
   const unavailable = (code: string): ProposalIdentity => ({ status: 'unavailable', code });
@@ -1144,7 +1152,7 @@ export function createDispatcher(deps: {
     const repair = repairRequest
       ? repairSection({
           correctionId: repairRequest.correctionId,
-          base: work.repository.base,
+          base: execution.request.base,
           branch: execution.request.branch,
           checkout: prepared.checkout.path,
           reasons: repairRequest.reasons,
@@ -1212,7 +1220,7 @@ export function createDispatcher(deps: {
           : interruptionRecoveryPrompt({
               ticketUrl: work.ticket.url,
               repository: work.repository.repository,
-              base: work.repository.base,
+              base: execution.request.base,
               baseCommit: prepared.checkout.baseCommit,
               branch: execution.request.branch,
               checkout: prepared.checkout.path,
@@ -1246,7 +1254,7 @@ export function createDispatcher(deps: {
       const initial = initialPrompt({
         ticketUrl: work.ticket.url,
         repository: work.repository.repository,
-        base: work.repository.base,
+        base: execution.request.base,
         baseCommit: prepared.checkout.baseCommit,
         branch: execution.request.branch,
         checkout: prepared.checkout.path,
@@ -1368,7 +1376,7 @@ export function createDispatcher(deps: {
     const recovered = recoveryPrompt({
       ticketUrl: work.ticket.url,
       repository: work.repository.repository,
-      base: work.repository.base,
+      base: execution.request.base,
       baseCommit: prepared.checkout.baseCommit,
       branch: execution.request.branch,
       checkout: prepared.checkout.path,
@@ -1480,7 +1488,7 @@ export function createDispatcher(deps: {
       executionId: execution.executionId,
       ticketUrl: current.ticket.url,
       repository: current.repository.repository,
-      base: current.repository.base,
+      base: execution.request.base,
       branch: execution.request.branch,
       checkout: prepared.checkout.path,
       remote: publicationRemote(current.repository.repository),
@@ -1640,7 +1648,7 @@ export function createDispatcher(deps: {
       ticketUrl: work.ticket.url,
       workId: work.work_id,
       repository: work.repository.repository,
-      base: work.repository.base,
+      base: execution.request.base,
       baseCommit: prepared.checkout.baseCommit,
       branch: execution.request.branch,
       checkout: prepared.checkout.path,
@@ -1728,7 +1736,8 @@ export function createDispatcher(deps: {
           issueNumbers: jira ? [] : [githubOnly(work.ticket).number],
           knownBranches: [publication.branch],
           refs: true,
-          base: publication.base,
+          // A stacked pull request targets its Base's branch, but its protection is the trunk's: GitHub evaluates rules against the trunk.
+          base: work.repository.base,
           ...(compareFrom ? { compareFrom } : {}),
           preserve: preservationTips(known),
         });
@@ -1764,7 +1773,37 @@ export function createDispatcher(deps: {
   /** Returns whether a discovery read was made. */
   /** `listing`: every Work of the installation, read BEFORE this Work's remote read — another Work's attempt is recorded at its activation
    * commit, before any push, so each concurrent own publication the read can observe is already in it (ticket 61). */
+  /** A Stacked Work's published own pull request not yet on its Base's native stack: the Base it stacks over and its own pull request. */
+  const stackToJoin = (work: WorkRecord) => {
+    const base = work.dependencies?.latest?.stackedOn;
+    const pull = work.publication?.state === 'published' ? work.publication.pullRequest : null;
+    return work.result === 'open' && !work.stack && base && pull && work.publication?.base === base.branch ? { base, pullRequest: pull.number } : null;
+  };
+  /** Puts the Stacked Work's pull request on its Base's native stack; a failure is observed and tried again on a later tick. */
+  async function joinStack(work: WorkRecord, join: NonNullable<ReturnType<typeof stackToJoin>>) {
+    const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
+    const joined =
+      configured && deps.access.repository.joinStack
+        ? await deps.access.repository.joinStack(configured, { base: join.base.pullRequest, top: join.pullRequest }).catch(() => null)
+        : null;
+    if (joined?.kind !== 'joined') {
+      observe(work.work_id, 'stack-not-joined', [joined?.code ?? 'STACK_JOIN_FAILED']);
+      return;
+    }
+    const recorded = await recordStack(session, work.work_id, {
+      base: join.base.work_id,
+      basePullRequest: join.base.pullRequest,
+      pullRequest: join.pullRequest,
+      number: joined.stack,
+    });
+    observe(work.work_id, recorded === 'stale' ? 'stack-stale' : 'stack-joined', []);
+  }
   async function reconcileOne(listed: WorkRecord, listing: readonly WorkRecord[]): Promise<boolean> {
+    const join = stackToJoin(listed);
+    if (join) {
+      await joinStack(listed, join);
+      return true;
+    }
     let step = publicationStep(listed);
     if (step.kind === 'evaluate') {
       const evaluated = await evaluatePublication(session, listed.work_id, step.basisExecutionId);
@@ -2160,7 +2199,7 @@ export function createDispatcher(deps: {
       const commit = decision.outcome === 'accepted' ? decision.commit : null;
       for (const head of commit ? refused : []) {
         if (head === commit) continue;
-        const read = await readOrigin(work, execution.request.branch, head).catch(() => null);
+        const read = await readOrigin(work, execution.request.branch, head, execution.request.base).catch(() => null);
         const comparison = read?.kind === 'observed' ? read.comparison : null;
         if (!(comparison?.state === 'complete' && comparison.behindBy === 0)) lost.push(head);
       }
@@ -2412,7 +2451,7 @@ export function createDispatcher(deps: {
       const endTip: OriginObservation =
         end === 'end'
           ? { state: 'unknown', code: 'ORIGIN_NOT_READ' }
-          : await readOrigin(work, execution.request.branch).then(
+          : await readOrigin(work, execution.request.branch, undefined, execution.request.base).then(
               read => (read.kind === 'observed' ? read.branch : { state: 'unknown' as const, code: read.code }),
               () => ({ state: 'unknown' as const, code: 'ORIGIN_READ_FAILED' }),
             );
@@ -2452,7 +2491,7 @@ export function createDispatcher(deps: {
           repository: work.repository.repository,
           repositoryId: work.repository.repositoryId,
           installationId: configured.installationId,
-          base: work.repository.base,
+          base: execution.request.base,
           branch: execution.request.branch,
         },
         ...(remedy?.remedy === 'recreate-artifact-seed' ? { recreateSeeds: remedy.seeds } : {}),
@@ -2492,7 +2531,12 @@ export function createDispatcher(deps: {
         // v2 ticket 08 (V2-11): continuity is a fact of `origin`. With a commit the preservation gate confirmed, the Work branch tip must be
         // that commit or descend from it (whoever pushed on top of it); the boot then starts at the tip.
         const confirmed = work.preservation ?? null;
-        const origin = await readOrigin(work, execution.request.branch, confirmed?.branch === execution.request.branch ? confirmed.commit : undefined);
+        const origin = await readOrigin(
+          work,
+          execution.request.branch,
+          confirmed?.branch === execution.request.branch ? confirmed.commit : undefined,
+          execution.request.base,
+        );
         if (origin.kind !== 'observed') {
           await releaseBeforeStart(session, work.work_id, executionId, [origin.code]);
           observe(work.work_id, 'released-before-start', [origin.code]);
@@ -2523,7 +2567,7 @@ export function createDispatcher(deps: {
           const settled = await settleBranchAbsent(session, work.work_id, executionId, {
             branch: execution.request.branch,
             confirmed: read.confirmed,
-            base: work.repository.base,
+            base: execution.request.base,
           });
           if (settled.kind === 'asked') deps.questionRecorded?.();
           // "End the Work": the ordinary cancellation, by the answer (nothing of this Execution ever started).
@@ -2714,7 +2758,7 @@ export function createDispatcher(deps: {
         return;
       }
       // Cheap pre-check so no credential is issued for a refused activation; the commit below re-checks the same facts.
-      if (evaluation.conclusion !== 'satisfied') {
+      if (!startable(evaluation)) {
         await refuse([`DEPENDENCIES_${evaluation.conclusion.toUpperCase()}`]);
         return;
       }
@@ -2758,7 +2802,7 @@ export function createDispatcher(deps: {
                   ...(continuity.outcome === 'rewritten'
                     ? { origin: { kind: 'rewritten' as const, confirmed: continuity.confirmed, current: continuity.current } }
                     : continuity.outcome === 'restarted'
-                      ? { origin: { kind: 'restarted' as const, confirmed: continuity.confirmed, base: work.repository.base } }
+                      ? { origin: { kind: 'restarted' as const, confirmed: continuity.confirmed, base: execution.request.base } }
                       : {}),
                 }),
               ),
@@ -3580,7 +3624,7 @@ export function createDispatcher(deps: {
                 // (A budget end that left unpublished work is a loss: V2-10, one operational recovery and a substitute session.)
                 atEnd: null,
                 guestStop: null,
-                origin: await readOrigin(work, execution.request.branch).then(read =>
+                origin: await readOrigin(work, execution.request.branch, undefined, execution.request.base).then(read =>
                   read.kind === 'observed' ? read.branch : { state: 'unknown' as const, code: read.code },
                 ),
               }
@@ -3775,7 +3819,11 @@ export function createDispatcher(deps: {
     }
     let observation;
     try {
-      observation = await deps.access.repository.readPullRequest({ repo: configured, number: target.number });
+      observation = await deps.access.repository.readPullRequest({
+        repo: configured,
+        number: target.number,
+        ...(target.requirementsBase ? { requirementsBase: target.requirementsBase } : {}),
+      });
     } catch {
       return { kind: 'repair-not-revalidated', reasons: ['PULL_REQUEST_QUERY_FAILED'] };
     }
@@ -4110,7 +4158,8 @@ export function createDispatcher(deps: {
       request: {
         ticket: work.ticket.url,
         repository: work.repository.repository,
-        base: work.repository.base,
+        // A Stacked Work starts over its Base's branch, and its pull request targets it.
+        base: work.dependencies?.latest?.stackedOn?.branch ?? work.repository.base,
         branch: workBranchName(work.ticket, work.work_id),
         policies,
         ...ticketText.request,

@@ -9,6 +9,9 @@ import {
   evaluateDependencies,
   ownCycleFor,
   selectNext,
+  stackBase,
+  startable,
+  type BaseFacts,
   type GraphFacts,
   type GraphNodeFacts,
   type OwnCycleFacts,
@@ -384,4 +387,62 @@ test('every unsatisfied blocker code is a pending dependency and anything else i
       nextStep: 'Dependency evaluation inconclusive (DEPENDENCY_CYCLE, DEPENDENCY_TARGET_UNREAD); an earlier evaluation never releases. one. two. three.',
     },
   ]);
+});
+
+const own = (work_id: string): OwnCycleFacts => ({
+  source: 'work',
+  applicable: { work_id, cycle: 1, result: 'open', mergeConfirmed: false },
+  previousCycles: [],
+});
+const ready: BaseFacts = { repositoryId: 3, open: true, pullRequest: { number: 310, branch: 'factory/299-base' }, ready: true };
+const stacking = (overrides: Partial<Parameters<typeof stackBase>[0]> = {}) =>
+  stackBase({
+    result: evaluate(graph([node(7001, { blockedBy: [7299] }), node(7299)]), { 7299: own('w-299') }),
+    enabled: true,
+    repositoryId: 3,
+    bases: { 'w-299': ready },
+    startedOn: null,
+    ...overrides,
+  });
+
+test('a Work stacks on its only pending direct Dependency when it is an own Work of the same repository with an open pull request ready for human review', () => {
+  const base = stacking();
+  assert.deepEqual(base, {
+    work_id: 'w-299',
+    issueId: 7299,
+    number: 299,
+    url: 'https://github.com/acme/project/issues/299',
+    pullRequest: 310,
+    branch: 'factory/299-base',
+  });
+  const result = { ...evaluate(graph([node(7001, { blockedBy: [7299] }), node(7299)]), { 7299: own('w-299') }), stackedOn: base! };
+  assert.equal(result.conclusion, 'pending', 'stacking never satisfies the Dependency');
+  assert.deepEqual(dependencyImpediments(result, 'now'), [], 'a stacked Work is not held by its pending Dependency');
+  assert.equal(startable(result), true);
+  assert.equal(startable({ conclusion: 'pending' }), false);
+  assert.equal(startable({ conclusion: 'satisfied' }), true);
+  assert.equal(startable({ conclusion: 'inconclusive', stackedOn: base! }), false);
+});
+
+test('a Work waits for the merge when its Dependencies do not allow stacking', () => {
+  const two = evaluate(graph([node(7001, { blockedBy: [7299, 7298] }), node(7299), node(7298)]), { 7299: own('w-299'), 7298: own('w-298') });
+  const external = evaluate(graph([node(7001, { blockedBy: [7299] }), node(7299)]));
+  for (const [label, overrides] of [
+    ['two pending Dependencies', { result: two, bases: { 'w-299': ready, 'w-298': ready } }],
+    ['an external Dependency (an issue whose pull request a person opened included)', { result: external }],
+    ['an own Dependency of another repository', { bases: { 'w-299': { ...ready, repositoryId: 4 } } }],
+    ['a Base without its own pull request', { bases: { 'w-299': { ...ready, pullRequest: null } } }],
+    ['a Base not ready for human review', { bases: { 'w-299': { ...ready, ready: false } } }],
+    ['a Base no longer open', { bases: { 'w-299': { ...ready, open: false } } }],
+    ['a Base whose record is missing', { bases: {} }],
+    ['the option off', { enabled: false }],
+    ['a satisfied evaluation', { result: evaluate(graph([node(7001)])) }],
+  ] as const)
+    assert.equal(stacking(overrides), null, label);
+});
+
+test('once a Work started on its Base, the Base back to draft or not ready keeps it stacked', () => {
+  const base = { 'w-299': { ...ready, ready: false } };
+  assert.equal(stacking({ bases: base, startedOn: 'factory/299-base' })?.work_id, 'w-299');
+  assert.equal(stacking({ bases: base, startedOn: 'main' }), null, 'a start on another branch does not count');
 });

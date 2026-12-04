@@ -79,7 +79,7 @@ export type { BranchCleanupResult, OwnPullRequestFacts } from '../code-repositor
 export type { ConversationCommentFact, FeedbackObservation, ReviewCommentFact, ReviewFact } from '../code-repository/index.js';
 import type { Hold } from './rules/admission.js';
 import type { BoundedComments } from './rules/ticket-comments.js';
-import type { BlockerView, DependencyReason } from './rules/dependencies.js';
+import type { BlockerView, DependencyReason, StackBase } from './rules/dependencies.js';
 
 /** `dependencyResults`: preflight of repositories accessible only for dependency reads (no issue/relation is created). */
 export type AccessView = {
@@ -1415,6 +1415,8 @@ export type DependencyEvaluation = {
   shared: number[];
   reasons: DependencyReason[];
   limitations: string[];
+  /** The Base this Work may start stacked over (the conclusion stays `pending`). */
+  stackedOn?: StackBase;
   /** Jira ticket 04: the visible blockers observed (local diagnosis: a neighbour may belong to a restricted project). */
   jira?: { blockers: JiraBlocker[] };
 };
@@ -1855,6 +1857,8 @@ export type WorkView = {
   losses?: LossRecord[];
   /** v2 ticket 13 (Operator decision 8): the latest divergence of the Work branch found at a resume, and its decision. */
   originDivergence?: OriginDivergenceView;
+  /** The native GitHub stack the Factory put this Stacked Work's pull request on, above its Base's pull request. */
+  stack?: { base: string; basePullRequest: number; number: number; at: string } | null;
   /** The admission label taken off the Ticket once the cycle ended (delivery or cancellation). Absent: the cycle has not ended. */
   labelExit?: LabelExitView;
   pendingRecovery: {
@@ -2027,7 +2031,8 @@ export type WorkView = {
           | 'publication-base-restored'
           | 'reconciliation-failed'
           | /* ticket 61 */ 'publication-reevaluated'
-          | /* acceptance A6 */ 'publication-block-lifted';
+          | /* acceptance A6 */ 'publication-block-lifted'
+          | 'stack-joined';
         origin: 'controller-publication';
         executionId: string | null;
         detail: string;

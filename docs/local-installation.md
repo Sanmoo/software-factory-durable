@@ -529,6 +529,9 @@ bloqueado também retorna exit 3.
 Num repositório com `stackedPullRequests: true`, o diagnóstico consulta a API de stacks do GitHub; se ela
 responde 404 (GitHub Enterprise Server, ou stacks não oferecidas), o resultado do repositório traz em
 `warnings` que nada vai empilhar ali e que os Trabalhos esperam o merge como antes. O aviso não muda o exit.
+Com stacks oferecidas, um Trabalho cuja única Dependência pendente é um Trabalho da fábrica no mesmo repositório,
+com PR Pronto para revisão humana, começa sobre a branch desse PR e abre o seu PR com base nela; a fábrica junta
+os dois PRs numa stack nativa (o App usa `pull_requests: write`, que já tem). A Dependência só é satisfeita pelo merge.
 Sem `--authenticated`, o doctor conserva o comportamento offline acima.
 
 Esse caminho lê a chave protegida e emite concessões somente no controlador;

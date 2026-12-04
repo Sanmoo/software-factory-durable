@@ -9,7 +9,8 @@ import type { Session } from './store.js';
 // existing owner loop: safe reads outside any commit, one commit per explanation, never a Slot, a queue entry, an impediment, a repair or a
 // readiness decision. Nothing new: no broker, scheduler or registry.
 
-export type ChecksTarget = { number: number; nodeId: string; expect: ChecksExpectation };
+/** `requirementsBase`: a stacked pull request (its base is not the trunk) has the trunk's rules, as GitHub evaluates them. */
+export type ChecksTarget = { number: number; nodeId: string; expect: ChecksExpectation; requirementsBase?: string };
 
 /** The linked own PR of an open Work whose ticket 14 publication is `published`, or null: nothing else is ever evaluated or adopted here. */
 export function checksTarget(work: WorkRecord): ChecksTarget | null {
@@ -19,6 +20,7 @@ export function checksTarget(work: WorkRecord): ChecksTarget | null {
   return {
     number: pull.number,
     nodeId: pull.nodeId,
+    ...(publication.base !== work.repository.base ? { requirementsBase: work.repository.base } : {}),
     expect: {
       own: {
         pullRequestId: pull.pullRequestId,
@@ -183,6 +185,7 @@ export function createChecksTracker(deps: ChecksTrackerOptions) {
             observation = await deps.access.repository.readPullRequest({
               repo: configured,
               number: target.number,
+              ...(target.requirementsBase ? { requirementsBase: target.requirementsBase } : {}),
               ...(light
                 ? {
                     unless: {

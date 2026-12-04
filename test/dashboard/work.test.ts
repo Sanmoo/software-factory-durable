@@ -157,6 +157,22 @@ test("an open Question is the Work's wait, not an impediment", async () => {
   assert.match(text, /<dt>Bloqueio<\/dt>\s*<dd><b>nenhum<\/b>/);
 });
 
+test('a Stacked Work shows the Base it is stacked over in the Dependency dimension, not a pending Dependency', async () => {
+  const work = show as Extract<ShowView, { kind: 'work' }>;
+  const stacked = {
+    ...work,
+    work: {
+      ...work.work,
+      dependencies: {
+        latest: { conclusion: 'pending', stackedOn: { work_id: 'w-0', issueId: 99, number: 6, url: 'u', pullRequest: 11, branch: 'factory/6' } },
+        lastComplete: null,
+      },
+    },
+  };
+  const { text } = await rendered('/works/w-1', { show: stacked });
+  assert.match(text, /<dt>Dependência<\/dt>\s*<dd><b>empilhado sobre #6<\/b>/);
+});
+
 test('a Work held by the Harness quota waits for it until its reset', async () => {
   const work = show as Extract<ShowView, { kind: 'work' }>;
   const quota = {

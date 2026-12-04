@@ -79,7 +79,45 @@ export type DependencyConclusion = {
   cycles: number[][];
   shared: number[];
   reasons: DependencyReason[];
+  /** Set when the Work may start stacked over this Base's open pull request: the Dependency itself stays pending. */
+  stackedOn?: StackBase;
 };
+/** The Base a Stacked Work starts over: its Ticket and the branch of its open pull request. */
+export type StackBase = { work_id: string; issueId: number; number: number; url: string; pullRequest: number; branch: string };
+/** What the Factory knows of a Base candidate's Work: its destination, whether it is open, its own pull request and its readiness. */
+export type BaseFacts = { repositoryId: number; open: boolean; pullRequest: { number: number; branch: string } | null; ready: boolean };
+
+/**
+ * Whether a Work with `stackedPullRequests` on may start over the open pull request of its Dependency: exactly one pending direct
+ * Dependency, an own Work of the same destination with its own pull request open and ready for human review. Ready decides only the
+ * start: once the Work started on that branch (`startedOn`), it stays stacked.
+ */
+export function stackBase(input: {
+  result: Pick<DependencyConclusion, 'conclusion' | 'blockers'>;
+  enabled: boolean;
+  repositoryId: number;
+  bases: Record<string, BaseFacts | undefined>;
+  startedOn: string | null;
+}): StackBase | null {
+  if (!input.enabled || input.result.conclusion !== 'pending') return null;
+  const pending = input.result.blockers.filter(item => item.direct && !item.satisfied);
+  const blocker = pending.length === 1 ? pending[0]! : null;
+  if (!blocker?.work_id || blocker.classification !== 'own') return null;
+  const base = input.bases[blocker.work_id];
+  if (!base?.open || !base.pullRequest || base.repositoryId !== input.repositoryId) return null;
+  if (!base.ready && input.startedOn !== base.pullRequest.branch) return null;
+  return {
+    work_id: blocker.work_id,
+    issueId: blocker.issueId,
+    number: blocker.number,
+    url: blocker.url,
+    pullRequest: base.pullRequest.number,
+    branch: base.pullRequest.branch,
+  };
+}
+/** Whether an evaluation lets the Work start: its Dependencies satisfied, or pending with a Base to stack on. */
+export const startable = (evaluation: { conclusion: string; stackedOn?: StackBase | undefined }) =>
+  evaluation.conclusion === 'satisfied' || (evaluation.conclusion === 'pending' && Boolean(evaluation.stackedOn));
 
 /** Depth-first walk from the root over read edges: an edge to a node on the current path is a cycle; to a finished node, sharing. */
 export function analyseGraph(graph: GraphFacts): { cycles: number[][]; shared: number[] } {
@@ -236,7 +274,8 @@ export function dependencyImpediments(
   result: DependencyConclusion,
   since: string,
 ): { code: (typeof dependencyImpedimentCodes)[number]; scope: 'work'; since: string; nextStep: string }[] {
-  const pending = result.reasons.filter(reason => satisfactionCodes.has(reason.code));
+  // A stacked Work is not held by its pending Dependency: it starts over its Base.
+  const pending = result.stackedOn ? [] : result.reasons.filter(reason => satisfactionCodes.has(reason.code));
   const structural = result.reasons.filter(reason => !satisfactionCodes.has(reason.code));
   return [
     ...(pending.length

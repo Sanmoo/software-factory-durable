@@ -14,7 +14,7 @@ import type {
   TicketSource,
 } from '../types.js';
 import { evaluateEntry, evaluatePublication, pollDelaySeconds, type Hold, type PublicationFacts } from '../rules/admission.js';
-import { evaluateDependencies, type OwnCycleFacts } from '../rules/dependencies.js';
+import { evaluateDependencies, type DependencyConclusion, type OwnCycleFacts, type StackBase } from '../rules/dependencies.js';
 import { suspendsAdmission } from '../rules/triage.js';
 import type { TriageDiscovery } from './triage-discovery.js';
 import type { AdmissionEvidence, AdmissionResult, WorkRecord } from './admission.js';
@@ -29,6 +29,8 @@ export async function evaluateWorkDependencies(
   ownCycles: (issueIds: number[]) => Promise<Record<number, OwnCycleFacts>>,
   ticket: GitHubTicketRef,
   attemptId: string,
+  /** The Base the Work may stack over, given this evaluation (absent: nothing stacks). */
+  stackBase?: (result: DependencyConclusion) => Promise<StackBase | null>,
 ): Promise<{ evaluation: DependencyEvaluation; graph: DependencyGraphObservation }> {
   let graph: DependencyGraphObservation;
   try {
@@ -56,6 +58,7 @@ export async function evaluateWorkDependencies(
   }
   const own = await ownCycles(graph.nodes.map(node => node.issueId).filter(id => id !== ticket.issueId));
   const result = evaluateDependencies({ graph: { rootIssueId: ticket.issueId, nodes: graph.nodes, problems: graph.problems }, own });
+  const stackedOn = (await stackBase?.(result)) ?? null;
   return {
     graph,
     evaluation: {
@@ -72,6 +75,7 @@ export async function evaluateWorkDependencies(
       shared: result.shared,
       reasons: result.reasons,
       limitations: graph.limitations,
+      ...(stackedOn ? { stackedOn } : {}),
     },
   };
 }
@@ -157,6 +161,7 @@ export function createPoller(deps: {
   /** Ticket 44: record a read of the environment declaration on a pending Work not pinned yet. */
   recordEnvironment?(work_id: string, observation: EnvironmentDeclarationObservation): Promise<unknown>;
   ownCycles(issueIds: number[]): Promise<Record<number, OwnCycleFacts>>;
+  stackBase?(work_id: string, result: DependencyConclusion): Promise<StackBase | null>;
   record(work_id: string, evaluation: DependencyEvaluation): Promise<unknown>;
   /** Called after every completed polling iteration (same loop; no scheduler). */
   afterCycle?(): Promise<void>;
@@ -408,7 +413,13 @@ export function createPoller(deps: {
       const refreshed = await refreshEnvironment(work, configured, attemptId);
       waitSeconds = widerWait(waitSeconds, refreshed.waitSeconds);
       if (refreshed.failed) failed = true;
-      const { evaluation, graph } = await evaluateWorkDependencies(tracker, deps.ownCycles, ticket, attemptId);
+      const { evaluation, graph } = await evaluateWorkDependencies(
+        tracker,
+        deps.ownCycles,
+        ticket,
+        attemptId,
+        async result => (await deps.stackBase?.(work.work_id, result)) ?? null,
+      );
       await deps.record(work.work_id, evaluation);
       for (const problem of graph.problems) {
         waitSeconds = widerWait(waitSeconds, problem.waitSeconds);

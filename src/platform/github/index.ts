@@ -61,6 +61,8 @@ const permissions = {
   // Ticket 16 readiness conversion (spec §9.2 step 7/§9.3), a controller effect: ONE draft/ready GraphQL mutation of the own PR, fresh grant
   // per conversion, used for that mutation only and revoked right after. Pull requests W is the narrowest App permission carrying it.
   'readiness-write': { metadata: 'read', pull_requests: 'write' },
+  // A Stacked Work's pull request joins its Base's in a native stack: ONE POST to the stacks API (create, or add on top), nothing else.
+  'stack-write': { metadata: 'read', pull_requests: 'write' },
   // Ticket 25 `reopen <work>` (spec §11.3), a controller effect: ONE reopenPullRequest GraphQL mutation of the Work's OWN pull request closed
   // without merge, fresh single-use grant revoked right after. Pull requests W only; never merge, review or any other state change.
   'pull-request-reopen': { metadata: 'read', pull_requests: 'write' },
@@ -168,6 +170,14 @@ export interface GitHubAccess {
    * write may have been applied.
    */
   triageWrite(scope: GitHubScope, issueNumber: number, write: GitHubTriageWrite): Promise<GitHubWrite>;
+  /**
+   * A native stack of pull requests: one POST creating it from `pullRequests` (bottom to top), or adding them on top of stack `stack`. Same
+   * guarantees as `comment`; `unknown` means the stack may have changed: read it before any new write.
+   */
+  stackWrite(
+    scope: GitHubScope,
+    write: { kind: 'create'; pullRequests: number[] } | { kind: 'add'; stack: number; pullRequests: number[] },
+  ): Promise<GitHubWrite>;
   /** The admission label taken off an issue at the end of a Work's cycle: one relative removal, same guarantees as `comment`. */
   removeAdmissionLabel(scope: GitHubScope, issueNumber: number, label: string): Promise<GitHubWrite>;
   /**
@@ -676,7 +686,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
     issueNumber: number,
     valid: boolean,
     request: {
-      purpose: 'question-publish' | 'triage-publish' | 'admission-label-remove';
+      purpose: 'question-publish' | 'triage-publish' | 'admission-label-remove' | 'stack-write';
       endpoint: string;
       /** JSON body, already serialized. */
       input?: string;
@@ -932,6 +942,18 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
         ...base,
         endpoint: `${issue}/labels/${encodeURIComponent(write.label)}`,
         method: 'DELETE',
+      });
+    },
+    stackWrite(scope, write) {
+      const valid = write.pullRequests.length > 0 && write.pullRequests.every(number => Number.isSafeInteger(number) && number > 0);
+      const add = write.kind === 'add';
+      return issueWrite(scope, add ? write.stack : write.pullRequests[0]!, valid, {
+        purpose: 'stack-write',
+        endpoint: `/repos/${scope.repository}/stacks${add ? `/${write.stack}/add` : ''}`,
+        input: JSON.stringify({ pull_requests: write.pullRequests }),
+        status: add ? 200 : 201,
+        invalid: 'INVALID_STACK_WRITE',
+        what: 'change',
       });
     },
     removeAdmissionLabel(scope, issueNumber, label) {
