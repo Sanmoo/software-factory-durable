@@ -609,7 +609,7 @@ const sdkDouble = {
               'HOME=/workspace/home',
               '/bin/bash',
               '-c',
-              'mkdir -p "$HOME"; exec /bin/bash -c "$1"',
+              'umask 022; mkdir -p -m 700 "$HOME"; exec /bin/bash -c "$1"',
               'factory-builder',
               "printf 'syn''thetic-se''cret'; printf 'tail π' >&2",
             ]);
@@ -788,6 +788,15 @@ const sdkDouble = {
         throw new Error('UNEXPECTED_FILESYSTEM_ACCESS');
       }
       realpathSync() {
+        throw new Error('UNEXPECTED_FILESYSTEM_ACCESS');
+      }
+      async open() {
+        throw new Error('UNEXPECTED_FILESYSTEM_ACCESS');
+      }
+      async mkdir() {
+        throw new Error('UNEXPECTED_FILESYSTEM_ACCESS');
+      }
+      async chmod() {
         throw new Error('UNEXPECTED_FILESYSTEM_ACCESS');
       }
     },

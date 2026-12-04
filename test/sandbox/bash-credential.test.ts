@@ -111,7 +111,7 @@ test('without a delivered credential the guest argv/stdin has no credential prel
     'HOME=/workspace/home',
     '/bin/bash',
     '-c',
-    'mkdir -p "$HOME"; exec /bin/bash -c "$1"',
+    'umask 022; mkdir -p -m 700 "$HOME"; exec /bin/bash -c "$1"',
     'factory-builder',
     'echo "${GH_TOKEN-unset}"',
   ]);
@@ -150,7 +150,7 @@ test('ticket 20 AC2: a renewed credential reaches only NEW commands; a command a
   assert.equal((await h.run('echo "${GH_TOKEN-unset}"')).trim(), 'unset');
   assert.deepEqual(
     [h.seen[2]!.argv.at(-3), h.seen[2]!.stdin],
-    ['mkdir -p "$HOME"; exec /bin/bash -c "$1"', ''],
+    ['umask 022; mkdir -p -m 700 "$HOME"; exec /bin/bash -c "$1"', ''],
     'the home prelude, not the credential prelude, and an empty stdin',
   );
 });
