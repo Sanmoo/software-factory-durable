@@ -284,11 +284,17 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: { r
   };
 }
 
-/** Only reads plus the comment, remote link and JQL search POSTs: never a status, assignee or resolution write, never another origin. */
+/** Only reads, the comment, remote link and JQL search POSTs and the edit that takes a label off: never a status, assignee or resolution write, never another origin. */
 function onlyAllowedJira(world: ReturnType<typeof jiraHttpWorld>) {
   assert.deepEqual(world.unexpected, []);
-  for (const request of world.requests())
+  for (const [index, request] of world.requests().entries()) {
+    if (/^PUT \/rest\/api\/3\/issue\/\d+$/.test(request)) {
+      const update = (JSON.parse(world.exchanges[index]!.body ?? '{}') as { update?: Record<string, { remove?: string }[]> }).update ?? {};
+      assert.ok(Object.keys(update).join() === 'labels' && update.labels!.every(operation => Object.keys(operation).join() === 'remove'), request);
+      continue;
+    }
     assert.ok(request.startsWith('GET ') || /^POST \/rest\/api\/3\/(search\/jql|issue\/\d+\/(comment|remotelink))$/.test(request), request);
+  }
 }
 
 test('GitHub acme/tickets#42 and Jira PAG-42 routed to acme/project: two Works with distinct origins; the Card runs to its answer, PR, merge, link and notice', async t => {
