@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import type { ProposalIdentity, ReviewerRole, ReviewOpinion } from '../../contracts/index.js';
+import type { Harness, ProposalIdentity, ReviewerRole, ReviewOpinion, StartProfile } from '../../contracts/index.js';
 import type { HandoffEvent } from '../../workers/index.js';
 import type { ExecutionView, QuestionView, ReviewRoundView } from '../types.js';
 import { concludeRound, inheritedRounds, lastReviewed, reviewerRoles, verifyExecution, type CaptureClass, type ReviewPlan } from '../rules/review.js';
@@ -187,6 +187,12 @@ export function settleReviewerCharge(
   budgetHistory(work, state === 'consumed' ? 'budget-consumed' : 'budget-released', executionId, `recoveries:${reviewer.invocationId}`);
 }
 
+/** The Harness and the profile a start receipt names, when it names them. */
+const startedAs = ({ harness, profile }: { harness?: Harness | undefined; profile?: StartProfile | undefined }) => ({
+  ...(harness ? { harness } : {}),
+  ...(profile ? { profile } : {}),
+});
+
 /** A reviewer's start receipt (its own invocation of THIS Execution) is consumed once. */
 export function recordReviewerStart(
   session: Session,
@@ -194,7 +200,7 @@ export function recordReviewerStart(
   executionId: string,
   round: number,
   role: ReviewerRole,
-  receipt: { id: string; invocationId: string; executionId: string },
+  receipt: { id: string; invocationId: string; executionId: string; harness?: Harness | undefined; profile?: StartProfile | undefined },
 ) {
   return withRound(session, work_id, executionId, round, ({ work, current }) => {
     const reviewer = current?.reviewers[role];
@@ -209,6 +215,7 @@ export function recordReviewerStart(
       return 'conflict' as const;
     reviewer.state = 'started';
     reviewer.receiptId = receipt.id;
+    Object.assign(reviewer, startedAs(receipt));
     // Ticket 28: a retry attempt consumes its reserved operational recovery unit exactly once, with its confirmed start.
     settleReviewerCharge(work, executionId, reviewer, 'consumed');
     history(work, 'reviewer-started', executionId, `r${round}:${role}${reviewer.attempt && reviewer.attempt > 1 ? `:a${reviewer.attempt}` : ''}`);

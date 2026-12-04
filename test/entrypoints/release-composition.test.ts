@@ -167,6 +167,39 @@ test('a Builder on the Claude Code Harness runs its configured model with the in
   assert.equal(pi.status === 'composed' && 'builderCredential' in pi.ports, false);
 });
 
+test("each Reviewer on the Claude Code Harness runs its own configured model and its own entry's credential, with the Factory's prompt", async () => {
+  const claudeCode = (model: string) => ({
+    provider: 'anthropic',
+    model,
+    harness: 'claude-code' as const,
+    credentialFile: 'credentials/claude-code.json',
+  });
+  const composed = await composeProductionExecution({
+    root: '/installation',
+    effective: { ...effective, models: { ...effective.models, standards: claudeCode('claude-standards'), spec: claudeCode('claude-spec') } },
+    guestAssets,
+    github,
+  });
+  assert.equal(composed.status, 'composed');
+  if (composed.status !== 'composed') return;
+  for (const role of ['standards', 'spec'] as const)
+    assert.deepEqual(composed.summary.profiles[role], {
+      harness: 'claude-code',
+      id: 'claude-code-2.1.335',
+      providerId: 'anthropic',
+      modelId: `claude-${role}`,
+      thinkingLevel: 'max',
+      credentialFile: '/installation/credentials/claude-code.json',
+      systemPromptSha256: createHash('sha256').update(productionProfile.prompts[role]).digest('hex'),
+    });
+  assert.equal(composed.summary.profiles.builder.harness, 'pi', 'the Builder stays where it is configured');
+  // A quota wait of the Harness holds every Reviewer of its credential; the Builder on the Pi names none.
+  assert.deepEqual(composed.ports.reviewerCredentials, { standards: 'credentials/claude-code.json', spec: 'credentials/claude-code.json' });
+  assert.equal('builderCredential' in composed.ports, false);
+  const pi = await composeProductionExecution({ root: '/installation', effective, guestAssets, github });
+  assert.equal(pi.status === 'composed' && 'reviewerCredentials' in pi.ports, false);
+});
+
 test('production composition refuses any role whose configured provider/model is not the release profile; no fallback, no partial ports', async () => {
   for (const role of ['builder', 'standards', 'spec'] as const) {
     const models = { ...effective.models, [role]: { provider: 'openai', model: 'other-model' } };

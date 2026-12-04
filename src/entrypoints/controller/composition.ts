@@ -353,24 +353,36 @@ export function productionSkillPack(): Promise<SkillPackId> {
   return latestContinuationPack(factorySkillPackIds, skillPackContinues);
 }
 
-/** The Builder on the Claude Code Harness, with the Factory's prompt, its configured model and the installation credential; else `pi`. */
-function builderProfile<Pi>(input: ProductionInput, pi: Pi) {
-  const model = input.effective.models.builder;
+/** The role on the Claude Code Harness, with the Factory's prompt, its configured model and its own entry's credential; else `pi`. */
+function claudeCodeProfile<Pi>(input: ProductionInput, role: Role, pi: Pi) {
+  const model = input.effective.models[role];
   if (model.harness !== 'claude-code') return pi;
-  // The configuration requires the file; without it the Builder is refused, never put back on the Pi.
+  // The configuration requires the file; without it the role is refused, never put back on the Pi.
   if (!model.credentialFile) throw new Error('HARNESS_CREDENTIAL_FILE');
   return {
     harness: 'claude-code' as const,
-    systemPrompt: productionProfile.prompts.builder,
+    systemPrompt: productionProfile.prompts[role],
     providerId: 'anthropic' as const,
     modelId: model.model,
     thinkingLevel: model.thinkingLevel ?? productionProfile.model.thinkingLevel.default,
     credentialFile: join(input.root, model.credentialFile),
   };
 }
-/** A quota wait of the Claude Code Harness holds every Builder of this credential (its `credentialFile`); the Pi names none. */
-const builderCredentialOf = (builder: { harness: Harness }, model: { credentialFile?: string | undefined }) =>
-  builder.harness === 'claude-code' && model.credentialFile ? { builderCredential: model.credentialFile } : {};
+/** A quota wait of the Claude Code Harness holds every role of this credential (its entry's `credentialFile`); the Pi names none. */
+const claudeCodeCredentialOf = (input: ProductionInput, role: Role) => {
+  const model = input.effective.models[role];
+  return model.harness === 'claude-code' ? model.credentialFile : undefined;
+};
+function quotaCredentials(input: ProductionInput) {
+  const builder = claudeCodeCredentialOf(input, 'builder');
+  const reviewers = Object.fromEntries(
+    (['standards', 'spec'] as const).flatMap(role => {
+      const credential = claudeCodeCredentialOf(input, role);
+      return credential ? [[role, credential]] : [];
+    }),
+  );
+  return { ...(builder ? { builderCredential: builder } : {}), ...(Object.keys(reviewers).length ? { reviewerCredentials: reviewers } : {}) };
+}
 
 /** What the composition says of a role's profile: the Pi's SDK profile, or the Claude Code binary with the installation credential file. */
 type ProfileSummary =
@@ -411,7 +423,7 @@ const reviewerPolicy = (capabilities: SandboxCapabilities) => ({
 function compositionRefusal(
   input: ProductionInput,
 ): CompositionRefusal | { status: 'selected'; adapter: Extract<ReturnType<typeof selectSandboxAdapter>, { status: 'selected' }> } {
-  // The configuration admits the Claude Code Harness on the Builder only, with any Anthropic model id.
+  // The configuration admits the Claude Code Harness on the Builder and the Reviewers, with any Anthropic model id.
   const unsupported = (['builder', 'standards', 'spec'] as const).filter(
     role =>
       input.effective.models[role].harness !== 'claude-code' &&
@@ -463,7 +475,11 @@ export async function composeProductionExecution(input: ProductionInput): Promis
     // #48: the role's configured reasoning level; absent, the release default (the maximum).
     thinkingLevel: input.effective.models[role].thinkingLevel ?? productionProfile.model.thinkingLevel.default,
   });
-  const profiles = { builder: builderProfile(input, profile('builder')), standards: profile('standards'), spec: profile('spec') };
+  const profiles = {
+    builder: claudeCodeProfile(input, 'builder', profile('builder')),
+    standards: claudeCodeProfile(input, 'standards', profile('standards')),
+    spec: claudeCodeProfile(input, 'spec', profile('spec')),
+  };
   const skillPack = await productionSkillPack();
   const pack = skillPacks[skillPack];
   const sandbox = createSandbox({
@@ -544,7 +560,7 @@ export async function composeProductionExecution(input: ProductionInput): Promis
     credentials: createBuilderCredentials({ github: input.github, repositories: input.effective.repositories }),
     configuration: lambda ? null : input.effective.sandbox,
     capacity: input.effective.concurrency,
-    ...builderCredentialOf(profiles.builder, input.effective.models.builder),
+    ...quotaCredentials(input),
     // No `deadlineMs` policy: the worker gets no clock from production (spec §4.4). `modelBudget` bounds requests/tools/bytes only.
     // Per-repository correction/recovery limits and the optional `timeoutSeconds` (ticket 19) reach Control with the configured repositories.
     builder: { ...productionProfile.builder, skillPack },

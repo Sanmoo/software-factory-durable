@@ -392,7 +392,7 @@ test('schema 1, schema 2 and an unknown or absent schemaVersion are refused as s
 });
 
 const claudeCodeBuilder = '{provider: anthropic, model: claude-any-id, harness: claude-code, credentialFile: credentials/claude-code.json}';
-test('each models entry takes `harness`: absent or `pi` is the Pi; `claude-code` is accepted on the Builder only, with any Anthropic model id', () => {
+test('each models entry takes `harness`: absent or `pi` is the Pi; `claude-code` is accepted on the Builder and the Reviewers, with any Anthropic model id', () => {
   assert.equal('harness' in effectiveOf(configuration).models.builder, false, 'absent: the Pi, and an existing document needs no edit');
   assert.equal(effectiveOf(configuration.replace('model: builder-model}', 'model: builder-model, harness: pi}')).models.builder.harness, 'pi');
   assert.deepEqual(effectiveOf(configuration.replace('{provider: example, model: builder-model}', claudeCodeBuilder)).models.builder, {
@@ -401,20 +401,25 @@ test('each models entry takes `harness`: absent or `pi` is the Pi; `claude-code`
     harness: 'claude-code',
     credentialFile: 'credentials/claude-code.json',
   });
-  for (const [role, issue] of [
-    ['standards', '#278'],
-    ['spec', '#278'],
-    ['triager', '#279'],
-  ] as const)
-    assert.deepEqual(
-      errorsOf(configuration.replace(`{provider: example, model: ${role}-model}`, claudeCodeBuilder)),
-      [{ code: 'HARNESS_NOT_SUPPORTED', path: `models.${role}.harness`, message: `The Claude Code Harness runs only the Builder; this role follows ${issue}` }],
-      role,
+  const onClaudeCode = (roles: string[]) =>
+    roles.reduce(
+      (yaml, role) => yaml.replace(`{provider: example, model: ${role}-model}`, claudeCodeBuilder.replace('claude-any-id', `claude-${role}`)),
+      configuration,
     );
+  // Each Reviewer is independent of the other and of the Builder: every mixed arrangement is a valid configuration.
+  for (const roles of [['standards', 'spec'], ['builder'], ['standards'], ['spec'], ['builder', 'standards', 'spec']]) {
+    const models = effectiveOf(onClaudeCode(roles)).models as Record<string, { harness?: string; model: string }>;
+    for (const role of ['builder', 'standards', 'spec'])
+      assert.equal(models[role]!.harness === 'claude-code', roles.includes(role), `${roles.join('+')}: ${role}`);
+    for (const role of roles) assert.equal(models[role]!.model, `claude-${role}`, 'each role its own model id');
+  }
+  assert.deepEqual(errorsOf(configuration.replace('{provider: example, model: triager-model}', claudeCodeBuilder)), [
+    { code: 'HARNESS_NOT_SUPPORTED', path: 'models.triager.harness', message: 'The Claude Code Harness does not run the Triager yet; this role follows #279' },
+  ]);
   assert.deepEqual(
-    errorsOf(configuration.replace('model: spec-model}', 'model: spec-model, harness: claude-code}')).map(error => error.code),
+    errorsOf(configuration.replace('model: triager-model}', 'model: triager-model, harness: claude-code}')).map(error => error.code),
     ['HARNESS_NOT_SUPPORTED'],
-    'with any provider, the role names where it is followed',
+    'with any provider, the Triager names where it is followed',
   );
   assert.deepEqual(errorsOf(configuration.replace('model: spec-model}', 'model: spec-model, harness: codex}')), [
     { code: 'CONFIGURATION_INVALID', path: 'models.spec.harness' },
@@ -437,4 +442,11 @@ test('a Harness and a provider that do not go together are refused, and the Clau
   ])
     assert.deepEqual(builder(entry), [{ code: 'HARNESS_CREDENTIAL_FILE', path: 'models.builder.credentialFile' }], entry);
   assert.deepEqual(builder(claudeCodeBuilder.replace('claude-any-id', 'claude any/id')), [{ code: 'CONFIGURATION_INVALID', path: 'models.builder.model' }]);
+  for (const role of ['standards', 'spec']) {
+    const reviewer = (entry: string) => errorsOf(configuration.replace(`{provider: example, model: ${role}-model}`, entry));
+    assert.deepEqual(reviewer(claudeCodeBuilder.replace('anthropic', 'openai')), [{ code: 'HARNESS_PROVIDER_MISMATCH', path: `models.${role}.provider` }]);
+    assert.deepEqual(reviewer('{provider: anthropic, model: claude-any-id, harness: claude-code}'), [
+      { code: 'HARNESS_CREDENTIAL_FILE', path: `models.${role}.credentialFile` },
+    ]);
+  }
 });

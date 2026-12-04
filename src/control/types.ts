@@ -1162,6 +1162,9 @@ export type ReviewerView = {
   state: 'requested' | 'started' | 'ended' | 'failed' | 'not-required';
   requestedAt: string;
   receiptId: string | null;
+  /** The Harness and the profile its start receipt names (absent on a receipt recorded before them, or one only discovered by recovery). */
+  harness?: Harness;
+  profile?: StartProfile;
   endedAt: string | null;
   opinion: ReviewOpinion | null;
   failure: { code: string } | null;
@@ -2696,7 +2699,17 @@ export type ChainExecutionView = {
     attempt: number;
     kind: string;
     conclusion: string | null;
-    reviewers: { role: 'standards' | 'spec'; state: string; attempt: number; conclusion: string | null; source: string | null; opinion: string | null }[];
+    reviewers: {
+      role: 'standards' | 'spec';
+      state: string;
+      attempt: number;
+      conclusion: string | null;
+      source: string | null;
+      opinion: string | null;
+      /** As an Execution's: the Harness and the profile on the Reviewer's start receipt (the Pi on an older one); null before it started. */
+      harness: Harness | null;
+      profile: StartProfile | null;
+    }[];
   }[];
 };
 /** Ticket 29: the read-only Records facets inspection uses (spec §2.3 `Records.read`). */

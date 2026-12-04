@@ -633,13 +633,14 @@ export function productionModelChecks(
   models: Record<'builder' | 'standards' | 'spec' | 'triager', { provider: string; model: string; harness?: Harness | undefined }>,
 ): Diagnostic[] {
   const configured = { builder: models.builder, standards: models.standards, spec: models.spec, triager: models.triager };
+  const names: Record<string, string> = { builder: 'Builder', standards: 'Standards Reviewer', spec: 'Spec Reviewer' };
   return Object.entries(configured).map(([role, model]) => {
-    // The configuration admits the Claude Code Harness on the Builder only, with the provider anthropic and any model id.
+    // The configuration admits the Claude Code Harness on the Builder and the Reviewers, with the provider anthropic and any model id.
     if (model.harness === 'claude-code')
       return {
         id: `worker-profile:${role}`,
         status: 'unverified' as const,
-        message: `The Claude Code Harness (${claudeCodeProfileId}) runs the Builder with ${model.model}: accepted and not yet proven by a real acceptance.`,
+        message: `The Claude Code Harness (${claudeCodeProfileId}) runs the ${names[role]} with ${model.model}: accepted and not yet proven by a real acceptance.`,
         nextStep: 'None required; the Harness is marked proven once its real acceptance passes. Model access is not tested offline.',
       };
     const supported = model.provider === productionProfile.model.providerId && model.model === productionProfile.model.modelId;
@@ -648,7 +649,7 @@ export function productionModelChecks(
       status: supported ? ('ok' as const) : ('blocked' as const),
       message: supported
         ? `Supported by ${productionProfile.sdkProfileId} (${productionProfile.model.auth}); model access not tested offline.`
-        : `On the Pi, this release supports only provider ${productionProfile.model.providerId} with model ${productionProfile.model.modelId}; the Builder may run on the Claude Code Harness instead.`,
+        : `On the Pi, this release supports only provider ${productionProfile.model.providerId} with model ${productionProfile.model.modelId}; the Builder and the Reviewers may run on the Claude Code Harness instead.`,
       nextStep: 'Configure the supported provider/model explicitly per role; no default, inheritance or silent fallback exists.',
     };
   });

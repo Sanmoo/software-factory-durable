@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
-import { readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { access, chmod, readFile, readdir, readlink, realpath, unlink, writeFile } from 'node:fs/promises';
+import { access, chmod, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { claudeCodeProfileId } from '../../src/contracts/index.js';
@@ -15,6 +14,7 @@ import {
   baseCommit,
   booted,
   claudeCodeConfiguration,
+  claudeCodeProcesses,
   context,
   installation,
   launch,
@@ -258,18 +258,6 @@ test('when its worker dies mid-session, the usage of the responses already recei
   );
 });
 
-/** The live processes whose working directory is the Claude Code one of the worker profile `directory`: its binary, and nothing else. */
-async function claudeCodeProcesses(directory: string) {
-  const work = join(await realpath(directory), 'claude-code-work');
-  const pids = readdirSync('/proc').filter(name => /^[0-9]+$/.test(name));
-  const found: number[] = [];
-  for (const pid of pids) {
-    const cwd = await readlink(`/proc/${pid}/cwd`).catch(() => '');
-    const state = await readFile(`/proc/${pid}/stat`, 'utf8').catch(() => '');
-    if (cwd === work && !/^\S+ \(.*\) Z/.test(state)) found.push(Number(pid));
-  }
-  return found;
-}
 // How the worker ends does not depend on its launch, so the launch varies only for the abrupt kill, which nothing in the worker can clean up.
 const ends = [
   { end: 'an abort its owner asked for', unit: false },

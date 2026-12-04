@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { productionModelChecks, productionProfile } from '../../src/entrypoints/release.js';
 import { claudeCodeCredentialDiagnostic } from '../../src/entrypoints/doctor.js';
 
-// What `doctor` says of a Builder on the Claude Code Harness, offline: the profile it accepts and the content of the credential file `factory
+// What `doctor` says of a role on the Claude Code Harness, offline: the profile it accepts and the content of the credential file `factory
 // login` wrote (whether the file is private is the `credential-file` check's, as for every credential).
 const pi = { provider: productionProfile.model.providerId, model: productionProfile.model.modelId };
 const day = 86_400_000;
@@ -26,6 +26,24 @@ test('a Builder on the Claude Code Harness is accepted with any Anthropic model 
     checks.filter(check => check.id !== 'worker-profile:builder').map(check => check.status),
     ['ok', 'ok', 'ok'],
   );
+});
+
+test('the Reviewers on the Claude Code Harness are accepted with any Anthropic model id and marked as not yet proven, each on its own', () => {
+  const claudeCode = (model: string) => ({ provider: 'anthropic', model, harness: 'claude-code' as const });
+  const checks = productionModelChecks({ builder: pi, standards: claudeCode('claude-standards'), spec: claudeCode('claude-spec'), triager: pi });
+  assert.deepEqual(
+    checks.map(check => [check.id, check.status]),
+    [
+      ['worker-profile:builder', 'ok'],
+      ['worker-profile:standards', 'unverified'],
+      ['worker-profile:spec', 'unverified'],
+      ['worker-profile:triager', 'ok'],
+    ],
+  );
+  for (const role of ['standards', 'spec']) {
+    const message = checks.find(check => check.id === `worker-profile:${role}`)?.message ?? '';
+    assert.match(message, new RegExp(`runs the ${role === 'spec' ? 'Spec' : 'Standards'} Reviewer with claude-${role}: accepted and not yet proven`));
+  }
 });
 
 async function credential(t: { after(fn: () => Promise<void>): void }, content: string, mode = 0o600) {

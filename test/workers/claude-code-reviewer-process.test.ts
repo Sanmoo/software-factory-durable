@@ -3,9 +3,9 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { reviewerBudgetV1 } from '../../src/contracts/index.js';
-import { remainingMs } from '../runner/budget.js';
+import { remainingMs, untilHolds } from '../runner/budget.js';
 import { prepareReviewerContinuation } from '../../src/platform/host/index.js';
-import { booted, claudeCodeConfiguration, context, installation, launch, modelId } from './claude-code-worker.fixture.js';
+import { booted, claudeCodeConfiguration, claudeCodeProcesses, context, installation, launch, modelId } from './claude-code-worker.fixture.js';
 
 // A Reviewer on the Claude Code Harness at the worker process boundary: the same harness as the Builder's, with the Reviewer's policies.
 const index = '/artifacts/review/r1/index.json';
@@ -337,3 +337,43 @@ test(
     assert.deepEqual(third.opinion.session, { file: third.sessionFile, mode: 'replaced', from, code: 'SESSION_OPEN_FAILED' });
   },
 );
+
+// The two Reviewers of a round run at the same time, each with its own binary; how their workers end does not depend on the role.
+for (const end of ['an abort its owner asked for', 'their failure', 'an abrupt kill'] as const)
+  test(`after ${end}, two Reviewers on Claude Code running at the same time leave no Claude Code process alive`, { timeout: remainingMs() }, async t => {
+    // Both workers wait inside their first read until the other is in its own: then both binaries are alive at once.
+    const during: number[][] = [];
+    let arrive!: () => void;
+    const both = new Promise<void>(resolve => (arrive = resolve));
+    const reviewer = (role: 'standards' | 'spec') =>
+      launch(t, [read(index), { text: verdict('clean'), model: 'claude-other-model' }, { text: 'never' }], {
+        role,
+        files,
+        bootstrap: review([]),
+        async onRead(child, directory) {
+          during.push(await claudeCodeProcesses(directory));
+          if (during.length === 2) arrive();
+          await both;
+          if (end === 'an abort its owner asked for') child.send({ kind: 'abort' });
+          if (end === 'an abrupt kill') child.kill('SIGKILL');
+        },
+      });
+    const runs = await Promise.all([reviewer('standards'), reviewer('spec')]);
+    assert.deepEqual(
+      during.map(pids => pids.length),
+      [1, 1],
+      runs.map(run => run.output).join(''),
+    );
+    for (const run of runs) {
+      const requests = run.api.requests.length;
+      await untilHolds('no Claude Code process alive', async () => (await claudeCodeProcesses(run.directory)).length === 0);
+      assert.equal(run.api.requests.length, requests, 'no request reached the API after the worker ended');
+      // The worker failed on the response after the read's; an abort or a kill reached the binary while the read ran.
+      if (end === 'their failure')
+        assert.ok(
+          run.messages.some(message => message.code === 'WORKER_MODEL_MISMATCH'),
+          JSON.stringify(run.messages),
+        );
+      else assert.equal(run.api.messages().length, 1);
+    }
+  });
