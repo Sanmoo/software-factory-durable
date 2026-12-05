@@ -156,14 +156,28 @@ test('a Builder whose request ran in the paid overage of the subscription says s
 const budget = (requests: number, tools: number) => ({ builderBudget: { requests, tools, deadlineMs: 60 * 60 * 1000 } });
 const bash = (command: string): ScriptedTurn => ({ toolUse: { name: 'mcp__factory__bash', input: { command } } });
 
+/**
+ * The model was asked `asked` times before a refused call closed the session. The close interrupts that call in the binary, which may ask
+ * the model once more before it exits: that request carries only the error of the interrupted call, never a tool output.
+ */
+function askedBeforeClose(run: Awaited<ReturnType<typeof launch>>, asked: number) {
+  const bodies = run.api.messages();
+  if (bodies.length === asked) return;
+  assert.equal(bodies.length, asked + 1);
+  const last = bodies.at(-1)!.messages.at(-1) as { content: { type: string; is_error?: boolean }[] };
+  assert.ok(
+    last.content.every(block => block.type === 'tool_result' && block.is_error === true),
+    JSON.stringify(last),
+  );
+}
+
 test('a tool call past the budget is refused before it runs and closes the session with the Pi end code', { timeout: remainingMs() }, async t => {
   const run = await launch(t, [bash('echo one'), bash('echo two'), { text: 'never' }], { bootstrap: budget(150, 1) });
   assert.equal(run.output, '');
   const result = resultOf(run);
   assert.deepEqual([result.status, result.budgetExhausted], ['interrupted', 'tools'], JSON.stringify(run.messages));
   assert.deepEqual(run.disk.calls, ['bash echo one']);
-  // The close interrupts the refused call in the binary, which may ask the model once more, with that interruption, before it exits.
-  assert.ok([2, 3].includes(run.api.messages().length), String(run.api.messages().length));
+  askedBeforeClose(run, 2);
 });
 
 test('a tool call whose input passes the tool byte bound is refused before it runs and closes the session', { timeout: remainingMs() }, async t => {
@@ -171,8 +185,7 @@ test('a tool call whose input passes the tool byte bound is refused before it ru
   const result = resultOf(run);
   assert.deepEqual([result.status, result.limitExceeded], ['interrupted', 'tool-bytes'], JSON.stringify(run.messages));
   assert.deepEqual(run.disk.calls, []);
-  // The close interrupts the refused call in the binary, which may ask the model once more, with that interruption, before it exits.
-  assert.ok([1, 2].includes(run.api.messages().length), String(run.api.messages().length));
+  askedBeforeClose(run, 1);
 });
 
 test(
