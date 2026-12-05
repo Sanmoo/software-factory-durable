@@ -13,7 +13,8 @@
 #   echo 'e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080  /tmp/gitleaks.tgz' | sha256sum -c
 #   mkdir -p "$HOME/.local/bin" && tar -xzf /tmp/gitleaks.tgz -C "$HOME/.local/bin" gitleaks
 # Run the Entry Points with a short TMPDIR, as AGENTS.md says. The tests that start a controller hold it with util-linux flock (BusyBox's
-# has no --no-fork), the Claude Code Harness drops privileges with setpriv, and the Investigation Environment confines with bubblewrap.
+# has no --no-fork), the Claude Code Harness drops privileges with setpriv, the Investigation Environment confines with bubblewrap, and
+# tests run util-linux script and prlimit (util-linux-misc). The release build needs GNU tar (BusyBox's has no --format or --sort).
 schemaVersion: 1
 apk:
   - name: libstdc++
@@ -26,3 +27,7 @@ apk:
     version: 2.41.6-r1
   - name: bubblewrap
     version: 0.12.0-r0
+  - name: util-linux-misc
+    version: 2.41.6-r1
+  - name: tar
+    version: 1.35-r4

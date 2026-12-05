@@ -38,7 +38,7 @@ test('manifest refuses a missing file, an entry without a flag or reason, unknow
     problems({ schemaVersion: 1, files: { 'test/gone.test.ts': { slow: true, reason: 'x' } } }),
     /TIERS_MANIFEST_INVALID[\s\S]*test\/gone\.test\.ts: listed file does not exist/,
   );
-  assert.match(problems({ schemaVersion: 1, files: { 'test/ok.test.ts': { reason: 'x' } } }), /needs slow, serial, full or quarantine/);
+  assert.match(problems({ schemaVersion: 1, files: { 'test/ok.test.ts': { reason: 'x' } } }), /needs slow, serial, full, quarantine or requires/);
   assert.match(problems({ schemaVersion: 1, files: { 'test/ok.test.ts': { slow: true } } }), /needs a non-empty reason/);
   assert.match(problems({ schemaVersion: 1, files: { 'test/ok.test.ts': { slow: true, reason: 'x', fast: true } } }), /unknown key "fast"/);
   assert.match(problems({ schemaVersion: 1, files: { 'test/ok.test.ts': { slow: false, reason: 'x' } } }), /slow must be true when present/);
@@ -115,6 +115,65 @@ test('lanes: a full-only file runs only in full (both passes), never in fast or 
     failures: [],
   });
   assert.match(report, /full only, left to the nightly: test\/nightly\.test\.ts/);
+});
+
+test('a file that requires a capability the host lacks runs in no tier, and the report names it with the missing capability', () => {
+  const manifest = parseManifest(
+    {
+      schemaVersion: 1,
+      files: {
+        'test/unit.test.ts': { requires: ['systemd-user'], reason: 'starts a transient unit' },
+        'test/unit-serial.test.ts': { requires: ['systemd-user'], serial: true, reason: 'starts a transient unit' },
+      },
+    },
+    () => true,
+  );
+  assert.deepEqual(manifest.get('test/unit.test.ts'), {
+    slow: false,
+    serial: false,
+    full: false,
+    requires: ['systemd-user'],
+    reason: 'starts a transient unit',
+  });
+  const files = ['test/a.test.ts', 'test/unit.test.ts', 'test/unit-serial.test.ts'];
+  const capable = planLanes('ci', files, manifest, 8, {});
+  assert.deepEqual([capable.parallel, capable.serial, capable.unsupported], [['test/a.test.ts', 'test/unit.test.ts'], ['test/unit-serial.test.ts'], []]);
+  for (const tier of ['fast', 'ci', 'full'] as const) {
+    const plan = planLanes(tier, files, manifest, 8, {}, new Set(['systemd-user']));
+    assert.deepEqual([plan.parallel, plan.serial], [['test/a.test.ts'], []], tier);
+    assert.deepEqual(
+      plan.unsupported,
+      [
+        { file: 'test/unit-serial.test.ts', lacking: ['systemd-user'] },
+        { file: 'test/unit.test.ts', lacking: ['systemd-user'] },
+      ],
+      tier,
+    );
+  }
+  const report = formatReport({
+    tier: 'ci',
+    lockWaitMs: 0,
+    totalMs: 1,
+    budgetMs: 600_000,
+    load: { start: [0], end: [0] },
+    static: [],
+    lanes: [],
+    quarantined: [],
+    skippedSlow: [],
+    unsupported: planLanes('ci', files, manifest, 8, {}, new Set(['systemd-user'])).unsupported,
+    filtered: false,
+    failures: [],
+  });
+  assert.match(report, /excluded, this host lacks systemd-user \(not coverage\): test\/unit-serial\.test\.ts, test\/unit\.test\.ts/);
+});
+
+test('manifest refuses an unknown, empty or repeated capability requirement', () => {
+  const refused = (requires: unknown) =>
+    assert.throws(() => parseManifest({ schemaVersion: 1, files: { 'test/ok.test.ts': { requires, reason: 'x' } } }, () => true), /requires must list/);
+  refused([]);
+  refused(['kvm']);
+  refused('systemd-user');
+  refused(['systemd-user', 'systemd-user']);
 });
 
 test('concurrency: fast uses at most half the cores, ci/full all of them, never zero', () => {

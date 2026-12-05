@@ -1,7 +1,7 @@
 // Layer R: the production Triager agent in the real Investigation Environment, one scenario. The fixed
 // `triager` entrypoint is started by a real transient unit of the user manager, reads its private bootstrap, runs a real session against
 // a scripted model provider (a local HTTP server: the agent stays outside the confinement) and runs its commands through real bubblewrap.
-// Without bubblewrap or the user manager this test FAILS; it never skips.
+// Without bubblewrap this test FAILS; it never skips. A host without the user manager does not run it (`requires` in test/tiers.json).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';

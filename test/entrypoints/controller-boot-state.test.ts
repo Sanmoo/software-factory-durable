@@ -86,7 +86,7 @@ test('a restarted controller ends the Claude Code binary an earlier worker left 
   // The survivor: a process in the Claude Code working directory of a worker of an earlier boot, where only the binary runs.
   const work = join(root, 'r', 'boot', 'w-aaaaaa', 'profile', 'claude-code-work');
   await mkdir(work, { recursive: true, mode: 0o700 });
-  const survivor = spawn('/usr/bin/sleep', ['600'], { cwd: work, stdio: 'ignore' });
+  const survivor = spawn('sleep', ['600'], { cwd: work, stdio: 'ignore' });
   t.after(() => survivor.kill('SIGKILL'));
   const ended = once(survivor, 'exit');
   const { runtimeInventory } = await composeRuntimeInventory({ root, effective: { sandbox } });

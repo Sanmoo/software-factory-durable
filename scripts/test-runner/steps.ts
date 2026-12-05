@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { availableParallelism, homedir, loadavg, tmpdir } from 'node:os';
@@ -10,7 +10,7 @@ import { parseFileCostTolerance } from './cost-sentinel.ts';
 import { directivesOf, matchSuppressions, parseTolerance as parseLintTolerance } from './lint-suppressions.ts';
 import { checkInstalledDependencies } from './deps.ts';
 import { e2eResult } from './e2e.ts';
-import { parseManifest, parseTapCounts, type FileResult, type StepResult, type Tier } from './lib.ts';
+import { parseManifest, parseTapCounts, type Capability, type FileResult, type StepResult, type Tier } from './lib.ts';
 import { acquireMachineLock, machineLockPath } from './lock.ts';
 import type { E2ECheck, FileRun, Steps } from './runner.ts';
 import { matchSecrets, parseTolerance as parseSecretsTolerance, readGitleaks, type SecretFinding } from './secrets.ts';
@@ -233,6 +233,7 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
   };
   return {
     cpus: availableParallelism(),
+    lacking: hostLacks(childEnv),
     now: () => Date.now(),
     log,
     loadAverage: () => loadavg(),
@@ -704,4 +705,11 @@ export function auditFindings(output: string): { rule: string; location: string 
   } catch {
     return undefined;
   }
+}
+
+/** The capabilities this host lacks, detected (never inferred from the machine's name or kind): a systemd user manager the test files reach. */
+export function hostLacks(env: NodeJS.ProcessEnv): Set<Capability> {
+  const lacking = new Set<Capability>();
+  if (spawnSync('systemctl', ['--user', 'show-environment'], { env, stdio: 'ignore', timeout: 10_000 }).status !== 0) lacking.add('systemd-user');
+  return lacking;
 }

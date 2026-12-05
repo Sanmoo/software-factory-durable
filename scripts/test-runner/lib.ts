@@ -11,17 +11,28 @@ export const tierNames: readonly Tier[] = ['fast', 'ci', 'full'];
  */
 export const budgetsMs: Readonly<Record<Tier, number | undefined>> = Object.freeze({ fast: 180_000, ci: undefined, full: undefined });
 
-/** `full`: nightly only (excluded from fast and ci), for files too expensive for the per-integration gate. */
+/**
+ * What a test may need from the host and some supported hosts lack: the systemd user manager (the Factory's Lambda guest, Alpine, has
+ * none). No ci test needs KVM or the Gondolin native runner: the real-VM tests are skipped or run only in full.
+ */
+export const capabilities = ['systemd-user'] as const;
+export type Capability = (typeof capabilities)[number];
+
+/**
+ * `full`: nightly only (excluded from fast and ci), for files too expensive for the per-integration gate. `requires`: runs only on a host
+ * with every capability listed; elsewhere it runs in no tier and the report lists it as not coverage.
+ */
 export interface ManifestEntry {
   slow: boolean;
   serial: boolean;
   full: boolean;
   quarantine?: string;
+  requires?: Capability[];
   reason: string;
 }
 export type Manifest = ReadonlyMap<string, ManifestEntry>;
 
-const entryKeys = new Set(['slow', 'serial', 'full', 'quarantine', 'reason']);
+const entryKeys = new Set(['slow', 'serial', 'full', 'quarantine', 'requires', 'reason']);
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** `test/tiers.json`: only exceptions. An unlisted file is fast and parallel. */
@@ -48,10 +59,19 @@ export function parseManifest(value: unknown, exists: (file: string) => boolean)
         for (const key of Object.keys(raw)) if (!entryKeys.has(key)) at(`unknown key "${key}"`);
         for (const flag of ['slow', 'serial', 'full'] as const) if (flag in raw && raw[flag] !== true) at(`${flag} must be true when present`);
         if ('quarantine' in raw && (typeof raw.quarantine !== 'string' || !raw.quarantine.trim())) at('quarantine must name its ticket');
-        if (raw.slow !== true && raw.serial !== true && raw.full !== true && !('quarantine' in raw)) at('needs slow, serial, full or quarantine');
+        const requires = raw.requires;
+        const known =
+          Array.isArray(requires) &&
+          requires.length > 0 &&
+          new Set(requires).size === requires.length &&
+          requires.every(item => capabilities.includes(item as Capability));
+        if ('requires' in raw && !known) at(`requires must list distinct capabilities among ${capabilities.join(', ')}`);
+        if (raw.slow !== true && raw.serial !== true && raw.full !== true && !('quarantine' in raw) && !('requires' in raw))
+          at('needs slow, serial, full, quarantine or requires');
         if (typeof raw.reason !== 'string' || !raw.reason.trim()) at('needs a non-empty reason');
         const entry: ManifestEntry = { slow: raw.slow === true, serial: raw.serial === true, full: raw.full === true, reason: String(raw.reason ?? '') };
         if (typeof raw.quarantine === 'string') entry.quarantine = raw.quarantine;
+        if (known) entry.requires = requires as Capability[];
         entries.set(file, entry);
       }
   }
@@ -72,11 +92,32 @@ export interface LanePlan {
   quarantined: string[];
   skippedSlow: string[];
   skippedFull: string[];
+  unsupported: Unsupported[];
+}
+/** A file left out because the host lacks capabilities it requires. */
+export interface Unsupported {
+  file: string;
+  lacking: Capability[];
 }
 
-/** Longest known duration first; without history, slow-listed first; then by name. */
-export function planLanes(tier: Tier, files: readonly string[], manifest: Manifest, cpus: number, timings: Readonly<Record<string, number>>): LanePlan {
-  const plan: LanePlan = { parallel: [], serial: [], concurrency: concurrencyFor(tier, cpus), quarantined: [], skippedSlow: [], skippedFull: [] };
+/** Longest known duration first; without history, slow-listed first; then by name. `lacking`: the capabilities this host does not have. */
+export function planLanes(
+  tier: Tier,
+  files: readonly string[],
+  manifest: Manifest,
+  cpus: number,
+  timings: Readonly<Record<string, number>>,
+  lacking: ReadonlySet<Capability> = new Set(),
+): LanePlan {
+  const plan: LanePlan = {
+    parallel: [],
+    serial: [],
+    concurrency: concurrencyFor(tier, cpus),
+    quarantined: [],
+    skippedSlow: [],
+    skippedFull: [],
+    unsupported: [],
+  };
   const byCost = (a: string, b: string) =>
     (timings[b] ?? -1) - (timings[a] ?? -1) || Number(manifest.get(b)?.slow ?? false) - Number(manifest.get(a)?.slow ?? false) || byName(a, b);
   for (const file of [...files].sort(byCost)) {
@@ -84,12 +125,15 @@ export function planLanes(tier: Tier, files: readonly string[], manifest: Manife
     if (entry?.quarantine) plan.quarantined.push(file);
     else if (tier !== 'full' && entry?.full) plan.skippedFull.push(file);
     else if (tier === 'fast' && entry?.slow) plan.skippedSlow.push(file);
+    else if (entry?.requires?.some(capability => lacking.has(capability)))
+      plan.unsupported.push({ file, lacking: entry.requires.filter(capability => lacking.has(capability)) });
     else (entry?.serial ? plan.serial : plan.parallel).push(file);
   }
   plan.serial.sort(byName);
   plan.quarantined.sort(byName);
   plan.skippedSlow.sort(byName);
   plan.skippedFull.sort(byName);
+  plan.unsupported.sort((a, b) => byName(a.file, b.file));
   return plan;
 }
 
@@ -172,6 +216,7 @@ export interface RunSummary {
   quarantined: string[];
   skippedSlow: string[];
   skippedFull?: string[];
+  unsupported?: Unsupported[];
   filtered: boolean;
   failures: string[];
   seed?: number;
@@ -207,6 +252,10 @@ export function formatReport(summary: RunSummary): string {
   if (summary.skippedSlow.length) lines.push(`slow, left to ci: ${summary.skippedSlow.length} files`);
   if (summary.skippedFull?.length) lines.push(`full only, left to the nightly: ${summary.skippedFull.join(', ')}`);
   if (summary.quarantined.length) lines.push(`quarantined (not coverage): ${summary.quarantined.join(', ')}`);
+  for (const capability of capabilities) {
+    const files = (summary.unsupported ?? []).filter(item => item.lacking.includes(capability)).map(item => item.file);
+    if (files.length) lines.push(`excluded, this host lacks ${capability} (not coverage): ${files.join(', ')}`);
+  }
   lines.push('slowest files:');
   [...all]
     .sort((a, b) => b.ms - a.ms)
