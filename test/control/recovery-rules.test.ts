@@ -429,11 +429,11 @@ test('each recovery impediment says what is kept and what the operator inspects,
   assert.deepEqual(recoveryImpediment('RECOVERY_START_UNCERTAIN', 'START_RECEIPT_INCOMPLETE', since), {
     code: 'RECOVERY_START_UNCERTAIN',
     scope: 'work',
-    owner: 'developer',
+    owner: 'none',
     since,
     nextStep:
-      'It cannot be established whether the interrupted Execution started (START_RECEIPT_INCOMPLETE); its budget reservation is kept (never consumed ' +
-      'or released by guess). Inspect the Records evidence of the Execution and decide explicitly.',
+      'It cannot be established whether the interrupted Execution started (START_RECEIPT_INCOMPLETE); its budget reservation counts as spent, and ' +
+      'the Factory resumes the Work by itself in one operational recovery once nothing of the Execution can still act.',
   });
   assert.deepEqual(recoveryImpediment('RECOVERY_BLOCKED', 'WORKER_EXECUTION_UNCERTAIN', since), {
     code: 'RECOVERY_BLOCKED',
@@ -456,17 +456,18 @@ test('each recovery impediment says what is kept and what the operator inspects,
   });
 });
 
-test('a lost request and a returned failure block with their exact explicit exit', () => {
+test('a lost request says the Factory continues without it by itself; a returned failure blocks with its exact explicit exit', () => {
   const since = '2026-11-16T10:00:00.000Z';
   const exit = '`factory resume w-1 --override-blocked-recovery request:b-1:CODE --request-id <id>` (one operational recovery unit), or `factory cancel w-1`.';
   assert.deepEqual(blockedRequestImpediment('w-1', 'request:b-1:CODE', 'QUESTION_RECORD_INCOMPLETE', since), {
     code: 'RECOVERY_BLOCKED',
     scope: 'work',
-    owner: 'developer',
+    owner: 'none',
     since,
     nextStep:
-      'The interrupted Builder preserved a request in Records that could not be read intact (QUESTION_RECORD_INCOMPLETE); nothing is retried ' +
-      `automatically and the lost request is never reconstructed. Inspect the Execution evidence; to continue WITHOUT it, ${exit}`,
+      'The interrupted Builder preserved a request in Records that could not be read intact (QUESTION_RECORD_INCOMPLETE); the lost request is ' +
+      'never reconstructed. The Factory continues WITHOUT it by itself, in one operational recovery unit, once nothing of the Execution can still ' +
+      'act; or `factory resume w-1 --override-blocked-recovery request:b-1:CODE --request-id <id>`, or `factory cancel w-1`.',
   });
   const failure = (why: 'deterministic' | 'repeated' | 'publication' | 'reconciled') => blockedFailureImpediment('w-1', 'request:b-1:CODE', 'CODE', since, why);
   const tail =
@@ -625,17 +626,17 @@ test('a refused boot or preparation names its cause, the exact retry command and
   );
 });
 
-test('the reviewer retry limit blocks with its exact two decisions', () => {
+test('the reviewer retry limit says the Factory opens a new review round by itself, and names the two commands that decide sooner', () => {
   assert.deepEqual(reviewerRetryLimitImpediment('w-1', '2026-11-19T10:00:00.000Z'), {
     code: 'RECOVERY_BLOCKED',
     scope: 'work',
-    owner: 'developer',
+    owner: 'none',
     since: '2026-11-19T10:00:00.000Z',
     nextStep:
-      'A reviewer failed again after its 2 automatic retries in the review round (REVIEWER_RETRY_LIMIT); its own boot was stopped and nothing is ' +
-      'retried automatically. Inspect the reviewer failures (`factory show`), then decide: a new review round, `factory resume w-1 --new-review-round ' +
-      '--request-id <id>` (one operational recovery unit: the Builder resumes on the preserved workspace and hands off again for a new round with ' +
-      'the current reviewer budget), or `factory cancel w-1`. The unverified round is never accepted as verified.',
+      'A reviewer failed again after its 2 automatic retries in the review round (REVIEWER_RETRY_LIMIT); its own boot was stopped. The Factory ' +
+      'opens a new review round by itself, in one operational recovery unit (the Builder resumes on the preserved workspace and hands off again ' +
+      'for a new round with the current reviewer budget); or `factory resume w-1 --new-review-round --request-id <id>`, or `factory cancel w-1`. ' +
+      'The unverified round is never accepted as verified.',
   });
 });
 

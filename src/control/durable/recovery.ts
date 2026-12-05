@@ -51,6 +51,7 @@ import {
 } from './execution.js';
 import { intactRequest, questions, recordQuestionDocument } from './questions.js';
 import { pendingReviewerReservations, settleReviewerReservations } from './review-recovery.js';
+import { recoverInternalLosses } from './self-recovery.js';
 import type { Session } from './store.js';
 
 // Ticket 26 (spec §5.2-5.4/§11.4): boot reconciliation of interrupted Executions — own survivors are stopped, never adopted; the start is
@@ -215,7 +216,7 @@ export async function settleInterruption(
       end: execution.end ? `${execution.end.outcome}:${execution.end.code ?? ''}` : null,
       origin: execution.timing?.origin ?? null,
     };
-    const record = (start: RecoveryRecord['start'], decision: RecoveryRecord['decision'], code: string | null) => {
+    const record = async (start: RecoveryRecord['start'], decision: RecoveryRecord['decision'], code: string | null) => {
       // Assigned as a new array: a doc value assigned then mutated in place is not what the commit persists.
       execution.recovery = [
         ...(execution.recovery ?? []),
@@ -240,6 +241,8 @@ export async function settleInterruption(
       });
       // Ticket 25: a cancelled Work is never requeued by its reconciliation; its cancellation ceases once nothing of it can act.
       settleCancelled(work, now);
+      // An internal loss this settlement found is lifted in the same commit: the Work resumes without ever waiting on it.
+      await recoverInternalLosses(tx, work, false, now);
       return decision;
     };
     const preActivation = ['reserved', 'prepared', 'booted'].includes(execution.dispatch.phase) && !execution.start;

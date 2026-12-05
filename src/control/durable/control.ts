@@ -66,6 +66,7 @@ import { jiraTriagePublisher } from './triage-publication-jira.js';
 import { readTriageRequests } from './triage-requests.js';
 import { createQuestionDesk } from './question-desk.js';
 import { settleFactoryQuestions } from './factory-question.js';
+import { settleInternalLosses } from './self-recovery.js';
 import { jiraNoticeStatus, noticeJiraImpediments } from './jira-impediments.js';
 import { jiraConversationOwners, prepareJiraQuestions } from './jira-questions.js';
 import { createJiraInputDesk } from './jira-inputs.js';
@@ -497,6 +498,11 @@ export async function openControl(options: {
             await delivery?.cycle().catch(() => {});
             await retention?.cycle().catch(() => {});
             await cycles?.cycle().catch(() => {});
+            await settleInternalLosses(
+              state,
+              () => readWorks(state),
+              work_id => dispatcher?.active(work_id) ?? false,
+            );
             await settleFactoryQuestions(state, () => readWorks(state), configuredRepository, interruptCancelled);
             await desk?.cycle();
             await jiraInputs?.pass();

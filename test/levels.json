@@ -44,6 +44,7 @@
     "test/control/repair-rules.test.ts",
     "test/control/retention-rules.test.ts",
     "test/control/retry50-rules.test.ts",
+    "test/control/self-recovery-rules.test.ts",
     "test/control/stack-rebase-rules.test.ts",
     "test/control/review-round51-rules.test.ts",
     "test/control/review-rules.test.ts",

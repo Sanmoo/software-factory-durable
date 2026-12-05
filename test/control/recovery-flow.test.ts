@@ -444,6 +444,51 @@ test('AC7: a stop whose cessation is unconfirmed is `uncertain`, never clean; th
   );
 });
 
+test('a start that cannot be established after a restart counts its reservation as spent and the Work resumes by itself in one recovery', async t => {
+  const h = await harness(t);
+  // The uncertain Execution is itself a recovery: its reserved unit is the one that counts as spent.
+  await h.start([{ kind: 'fail', code: 'WORKER_EXECUTION_UNCERTAIN' }, { kind: 'no-receipt' }]);
+  await idle(h, 1);
+  h.current().doubles.jumpCalendar(60000);
+  await h.until(async () => (await h.work()).execution?.dispatch.phase === 'activation-requested', 'recovery activation requested');
+  const uncertain = (await h.work()).execution!;
+  assert.deepEqual([uncertain.charge!.kind, uncertain.charge!.state], ['recovery', 'reserved']);
+  updateHost(h.dir, state => {
+    state.stuck.push(uncertain.dispatch.boot!);
+  });
+  assert.deepEqual(await h.halt(), { kind: 'uncertain' });
+  updateHost(h.dir, state => {
+    state.stuck = [];
+  });
+  // The next owner cannot read start receipts: whether the interrupted Execution started stays uncertain.
+  await h.start([{ kind: 'complete' }], 'empty', { observeStart: false });
+  const settled = async () => {
+    const value = await h.work();
+    return { work: value, execution: [value.execution!, ...value.previousExecutions].find(item => item.executionId === uncertain.executionId)! };
+  };
+  await h.until(async () => Boolean((await settled()).execution.end), 'uncertain Execution settled');
+  let { work, execution } = await settled();
+  assert.deepEqual(
+    [execution.end!.code, execution.recovery!.at(-1)!.start.kind, execution.charge!.state, work.budget!.recoveries.consumed],
+    ['START_RECEIPT_OBSERVATION_NOT_COMPOSED', 'uncertain', 'consumed', 1],
+  );
+  assert.ok(
+    work.history.some(item => item.event === 'internal-loss-recovered' && item.detail === 'RECOVERY_START_UNCERTAIN'),
+    'no block waits for anyone',
+  );
+  assert.equal(
+    work.impediments.some(item => item.code === 'RECOVERY_START_UNCERTAIN'),
+    false,
+  );
+  h.current().doubles.jumpCalendar(60000);
+  await h.until(async () => (await h.work()).execution?.end?.outcome === 'completed', 'resumed');
+  ({ work, execution } = await settled());
+  assert.deepEqual(
+    [work.execution!.interruption, work.execution!.charge!.kind, work.budget!.recoveries.consumed],
+    [{ previousExecutionId: execution.executionId, reason: 'OPERATIONAL_RECOVERY', code: 'START_RECEIPT_OBSERVATION_NOT_COMPOSED' }, 'recovery', 2],
+  );
+});
+
 test('AC7: an administrative stop while the start receipt is awaited consults the receipt facet: a discovered start ends as a stopped continuation', async t => {
   const h = await harness(t);
   await h.start([{ kind: 'lose-notification' }]);

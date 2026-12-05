@@ -315,7 +315,7 @@ async function reopen(t: { after(fn: () => Promise<void>): void }, storagePath: 
   return { control, time };
 }
 
-test('AC5/AC6: after a real controller crash the duration is a lower bound, never zero or measured, and an overrun that cannot be excluded blocks automatic resumption', async t => {
+test('AC5/AC6: after a real controller crash the duration is a lower bound, never zero or measured, and an overrun that cannot be excluded resumes the Work by itself', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'factory-timing-crash-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const storagePath = join(dir, 'timeout.sqlite');
@@ -338,7 +338,9 @@ test('AC5/AC6: after a real controller crash the duration is a lower bound, neve
     'lower bound, never zero/measured',
   );
   assert.deepEqual([lower.provenMs, timing.overrun], [0, 'not-excludable']);
-  assert.ok(work.impediments.some(item => item.code === 'TIMEOUT_OVERRUN_NOT_EXCLUDED'));
+  // The lost end blocks no one: once the crashed Execution's cessation is confirmed the Work resumes in one operational recovery.
+  assert.deepEqual([work.impediments.some(item => item.code === 'TIMEOUT_OVERRUN_NOT_EXCLUDED'), Boolean(work.pendingRecovery)], [false, true]);
+  assert.ok(work.history.some(item => item.event === 'internal-loss-recovered' && item.detail === 'TIMEOUT_OVERRUN_NOT_EXCLUDED'));
   assert.equal(work.history.filter(item => item.event === 'duration-reconciled').length, 1);
   stop.abort();
   assert.deepEqual(await running, { kind: 'clean' });

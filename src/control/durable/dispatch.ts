@@ -80,6 +80,7 @@ import {
   releaseAfterCessation,
   releaseBeforeStart,
   resumeBasis,
+  awaitsAnswer,
   stopRenewal,
   withdrawCredentials,
 } from './execution.js';
@@ -4033,7 +4034,7 @@ export function createDispatcher(deps: {
         candidate.publication?.state === 'published' &&
         undeliveredHuman(pending, [...candidate.previousExecutions, ...(candidate.execution ? [candidate.execution] : [])]).length,
       );
-      if (resumeBasis(candidate)?.end?.outcome === 'question' || !pending || (pending.consumed && !continuation) || !observationDriven(pending)) {
+      if (awaitsAnswer(resumeBasis(candidate)?.end) || !pending || (pending.consumed && !continuation) || !observationDriven(pending)) {
         work = candidate;
         break;
       }
@@ -4068,7 +4069,7 @@ export function createDispatcher(deps: {
     }
     if (resume) {
       /* ticket 22 repair resumption decided above */
-    } else if (previous?.end?.outcome === 'question') {
+    } else if (previous?.end && awaitsAnswer(previous.end)) {
       const answered = previous.end.questionId ? await readQuestion(session, previous.end.questionId) : null;
       if (!answered?.answer || answered.workId !== work.work_id || answered.executionId !== previous.executionId) {
         observe(work.work_id, 'refused', ['QUESTION_NOT_ANSWERED']);

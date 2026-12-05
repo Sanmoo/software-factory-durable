@@ -43,7 +43,7 @@ test("the owner follows the exit: a decision about the Work is the developer's, 
   assert.equal(impedimentOwner('DEPENDENCY_PENDING'), 'none');
   assert.equal(impedimentOwner('ENVIRONMENT_NOT_EVALUATED'), 'none');
   assert.equal(impedimentOwner('AUTHORIZATION_RESUME_PENDING'), 'none');
-  assert.equal(impedimentOwner('QUESTION_CONTENT_LOST'), 'developer');
+  assert.equal(impedimentOwner('QUESTION_CONTENT_LOST'), 'none');
 });
 
 test('an unknown code, and a blocked recovery read without its cause, belong to the operator', () => {

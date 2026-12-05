@@ -30,7 +30,9 @@ const qid = (n: number) => `0b9c6a52-3d3e-4c8f-9a51-${String(n).padStart(12, '0'
 function executionDoubles(control: () => Control, scripts: Script[], options: { cessation?: boolean } = {}) {
   const calls: { kind: string; detail?: unknown }[] = [];
   const acks: { ack: QuestionAck; show: Extract<ShowView, { kind: 'work' }> }[] = [];
+  const calendar = { offsetMs: 0 };
   const ports: ExecutionPorts = {
+    calendar: { now: () => Date.now() + calendar.offsetMs },
     configuration: { schemaVersion: 1 },
     capacity: 1,
     builder: { skillPack: 'factory-skills-v2', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
@@ -137,7 +139,7 @@ function executionDoubles(control: () => Control, scripts: Script[], options: { 
       },
     },
   };
-  return { ports, calls, acks };
+  return { ports, calls, acks, jumpCalendar: (ms: number) => void (calendar.offsetMs += ms) };
 }
 
 async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote, scripts: Script[], options: { cessation?: boolean } = {}) {
@@ -390,7 +392,7 @@ test('AC5: a lost ACK recovers the SAME identity/content from the completion; a 
   await h.until(async () => (remote.comments?.[4] ?? []).length === 1 && (remote.comments?.[3] ?? []).length === 1, 'each Question published once');
 });
 
-test('AC5/AC7: same identity with different content is a conflict; lost content is never invented (no Question, explicit impediment)', async t => {
+test('AC5/AC7: same identity with different content is a conflict that waits for the recorded Question; lost content is never invented and its Builder asks again', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3), remoteIssue(4)] };
   const h = await harness(t, remote, [
     { kind: 'ask', questionId: qid(6), question: 'Original', completion: 'other-content' },
@@ -406,13 +408,24 @@ test('AC5/AC7: same identity with different content is a conflict; lost content 
   const conflict = await h.show(works[3]!.work_id);
   assert.equal(conflict.questions[0]!.content.question, 'Original', 'recorded content is never replaced');
   assert.equal(conflict.work.execution!.end!.code, 'QUESTION_ID_CONFLICT');
+  // The Question recorded first is intact: the Work waits for its answer, and nothing else.
+  assert.deepEqual(
+    [conflict.questions[0]!.state, conflict.work.impediments.map(item => item.code), conflict.work.pendingRecovery],
+    ['open', ['QUESTION_PENDING'], null],
+  );
   const lost = await h.show(works[4]!.work_id);
   assert.deepEqual(lost.questions, []);
-  assert.ok(lost.work.impediments.some(item => item.code === 'QUESTION_CONTENT_LOST'));
   assert.deepEqual([lost.work.execution!.end!.outcome, lost.work.execution!.end!.code], ['question', 'QUESTION_CONTENT_LOST']);
   assert.equal((remote.comments?.[4] ?? []).length, 0, 'nothing invented or published');
-  assert.equal(lost.work.dispatch.state, 'held');
-  assert.equal(h.activations().length, 2);
+  // Nothing waits for anyone: the Builder gets the Work back in one operational recovery.
+  assert.deepEqual([lost.work.impediments, lost.work.pendingRecovery?.reason], [[], 'self-recovery:QUESTION_CONTENT_LOST']);
+  h.execution.jumpCalendar(60000);
+  await h.settle(async () => (await h.byNumber())[4]!.execution?.end?.outcome === 'completed', 'the Builder ran again');
+  const after = (await h.byNumber())[4]!;
+  assert.deepEqual(
+    [after.execution!.interruption, after.budget!.recoveries.consumed],
+    [{ previousExecutionId: works[4]!.execution!.executionId, reason: 'OPERATIONAL_RECOVERY', code: 'QUESTION_CONTENT_LOST' }, 1],
+  );
 });
 
 test('AC2: ambiguous publication is discovered before any repost; an incomplete search never proves absence; several candidates are never chosen', async t => {
@@ -675,13 +688,19 @@ test('edited, older, App-performed, non-developer and control-character answers 
   assert.equal((await h.show(work.work_id)).questions[0]!.answer!.text, 'ok');
 });
 
-test('review 5: a recorded Question followed by a failed/uncertain completion leaves an explicit impediment, never a silently stuck Work', async t => {
+test('a recorded Question followed by a failed completion is withdrawn and the Work goes back to its Builder, never a silently stuck Work', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(t, remote, [{ kind: 'ask', questionId: qid(31), question: 'Then crash?', completion: 'failure' }]);
   await h.start();
-  await h.until(async () => Boolean((await h.byNumber())[3]?.execution?.end));
+  await h.settle(async () => {
+    const work = (await h.byNumber())[3];
+    return Boolean(work?.execution?.end && work.execution.slot.held === false && !work.impediments.length);
+  }, 'the loss lifted');
   const view = await h.show((await h.byNumber())[3]!.work_id);
-  assert.equal(view.questions[0]!.questionId, qid(31));
-  const impediment = view.work.impediments.find(item => item.code === 'QUESTION_RECORDED_EXECUTION_UNCERTAIN');
-  assert.ok(impediment && impediment.questionId === qid(31) && /decide explicitly/.test(impediment.nextStep), JSON.stringify(view.work.impediments));
+  assert.deepEqual([view.questions[0]!.questionId, view.questions[0]!.state], [qid(31), 'withdrawn']);
+  assert.ok(view.work.pendingRecovery, 'one operational recovery brings the Builder back');
+  assert.ok(
+    view.work.history.some(item => item.event === 'internal-loss-recovered' && item.detail === 'QUESTION_RECORDED_EXECUTION_UNCERTAIN'),
+    JSON.stringify(view.work.history.slice(-6)),
+  );
 });

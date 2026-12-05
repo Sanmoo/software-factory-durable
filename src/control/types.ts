@@ -2113,6 +2113,8 @@ export type WorkView = {
     /** Ticket 50: operator retry of a refused boot/preparation; capacity wait; remedy applied by a preparation (correlated with the Execution). */
     | { at: string; event: 'blocked-start-retried'; origin: 'local-cli'; executionId: string; detail: string }
     | { at: string; event: 'boot-deferred' | 'harness-quota-wait' | 'start-remedy-applied'; origin: 'controller-recovery'; executionId: string; detail: string }
+    /** The Factory lifted internal losses of the Execution by itself (the lifted Impediment codes). */
+    | { at: string; event: 'internal-loss-recovered'; origin: 'controller-recovery'; executionId: string; detail: string }
     /** Ticket 47: how the environment's previous boot was stopped (`<boot>:clean|forced:<reason>`), recorded with the next boot. */
     | { at: string; event: 'previous-boot-stop'; origin: 'controller-recovery'; executionId: string; detail: string }
     | { at: string; event: RetentionEvent; origin: 'controller-retention' | 'local-cli'; detail: string }
@@ -2143,14 +2145,22 @@ export type BlockedRequestView = {
   /** Acceptance finding A9: absent = a lost Builder request (ticket 27). `returned-failure` = the Execution itself returned a failure that is
    * not transient (no request was lost, `records` is empty): the same block, reference and explicit operator override. */
   cause?: 'returned-failure';
-  override: { request_id: string; operator: { kind: 'local-administrator' }; at: string; reference: string; recoveryRequest: 'requested' } | null;
+  /** `factory`: the Factory continued by itself without the lost request (one operational recovery). */
+  override: {
+    request_id: string;
+    operator: { kind: 'local-administrator' } | { kind: 'factory' };
+    at: string;
+    reference: string;
+    recoveryRequest: 'requested';
+  } | null;
 };
 /** Ticket 51: the operator's decision on REVIEWER_RETRY_LIMIT. There is no decision that accepts the unverified round. */
 export type ReviewRetryLimitDecisionView = {
   decision: 'new-review-round' | 'cancel';
   request_id: string;
   /** Jira ticket 07: `jira` = a `/factory cancel` on the Work's origin Card (the observed author account). */
-  operator: { kind: 'local-administrator' } | { kind: 'jira'; accountId: string };
+  /** `factory`: the Factory opened the new review round by itself. */
+  operator: { kind: 'local-administrator' } | { kind: 'jira'; accountId: string } | { kind: 'factory' };
   at: string;
 };
 /** History events of a Work's cycle (authorization reads, cancellation, closure/reopen). */
@@ -2731,7 +2741,7 @@ export type ChainExecutionView = {
     reference: string;
     code: string;
     state: 'blocking' | 'overridden';
-    override: { request_id: string; at: string; operator: { kind: 'local-administrator' } } | null;
+    override: { request_id: string; at: string; operator: { kind: 'local-administrator' } | { kind: 'factory' } } | null;
   } | null;
   /** Ticket 50: the boot/preparation refusal that blocked this Execution's recovery and the operator's retry, if any. */
   blockedStart?: {
