@@ -10,7 +10,7 @@ import { reevaluableReasons } from './publication.js';
 export type NoticeFacts = Pick<WorkView, 'result' | 'repository' | 'impediments' | 'environment' | 'authorization' | 'newCycleRefusal'> & {
   closure?: { observedAt: string; pullRequest: number } | null | undefined;
   /** The Ticket's tracker (GitHub when absent): it names where the label is and how the text is laid out. */
-  ticket?: { tracker: string };
+  ticket?: Pick<WorkView['ticket'], 'tracker'>;
   publication?:
     | {
         state?: string | undefined;
