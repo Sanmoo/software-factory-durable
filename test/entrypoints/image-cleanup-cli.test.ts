@@ -67,6 +67,7 @@ test("cleanup-images shows the plan, refuses an image a Work still holds, and de
   const clock = accountClock(fake);
   const sandbox = createSandbox({
     root,
+    adapter: 'lambda',
     lambdaService: fake.service,
     lambdaBootClock: clock,
     lambdaImageWait: { intervalSeconds: 10, maxSeconds: 900, sleep: clock.sleep },

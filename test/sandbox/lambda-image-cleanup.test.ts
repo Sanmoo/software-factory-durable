@@ -33,6 +33,7 @@ async function installation(t: TestContext) {
   const clock = accountClock(fake);
   const sandbox = createSandbox({
     root,
+    adapter: 'lambda',
     lambdaService: fake.service,
     lambdaTransport: guest.transport,
     lambdaBootClock: clock,

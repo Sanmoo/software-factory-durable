@@ -43,6 +43,7 @@ async function installation(t: TestContext) {
   const lambda = { lambdaService: fake.service, lambdaBootClock: clock };
   const sandbox = createSandbox({
     root,
+    adapter: 'lambda',
     ...lambda,
     lambdaTransport: guest.transport,
     lambdaImageWait: { intervalSeconds: 10, maxSeconds: 900, sleep: clock.sleep },

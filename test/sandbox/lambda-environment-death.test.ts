@@ -41,6 +41,7 @@ async function watchedBoot(t: TestContext) {
   });
   const sandbox = createSandbox({
     root,
+    adapter: 'lambda',
     lambdaService: fake.service,
     lambdaTransport: guests.transport,
     lambdaBootClock: clock,
