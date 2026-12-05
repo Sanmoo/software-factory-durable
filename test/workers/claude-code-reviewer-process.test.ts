@@ -354,7 +354,11 @@ for (const end of ['an abort its owner asked for', 'their failure', 'an abrupt k
           during.push(await claudeCodeProcesses(directory));
           if (during.length === 2) arrive();
           await both;
-          if (end === 'an abort its owner asked for') child.send({ kind: 'abort' });
+          if (end === 'an abort its owner asked for') {
+            child.send({ kind: 'abort' });
+            // The abort arrives while the read runs: the read answers only once it ended the binary.
+            await untilHolds('the abort ended the binary', async () => (await claudeCodeProcesses(directory)).length === 0);
+          }
           if (end === 'an abrupt kill') child.kill('SIGKILL');
         },
       });
