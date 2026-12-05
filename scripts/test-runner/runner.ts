@@ -31,6 +31,8 @@ export interface RunOptions {
   filters: readonly string[];
   seed?: number;
   budgetMs?: number;
+  /** Stops the run from outside (cli.ts: SIGTERM, the ceiling of the nightly unit); its reason names the cause in the report. */
+  interrupt?: AbortSignal;
 }
 /**
  * What a test file receives from its run. `deadline` (epoch ms) is the tier's budget end: a file derives any guard against a hung
@@ -99,13 +101,30 @@ export interface Outcome {
   report: string;
 }
 
-async function lane(name: string, files: readonly string[], concurrency: number, run: FileRun, steps: Steps, signal: AbortSignal): Promise<LaneResult> {
+/** What the run is doing now, named by the report of an interrupted run. */
+interface Progress {
+  stage: string;
+  running: Set<string>;
+}
+
+async function lane(
+  name: string,
+  files: readonly string[],
+  concurrency: number,
+  run: FileRun,
+  steps: Steps,
+  signal: AbortSignal,
+  progress: Progress,
+): Promise<LaneResult> {
   const started = steps.now(),
     results: FileResult[] = [],
     queue = [...files];
+  progress.stage = `lane ${name}`;
   const worker = async () => {
     for (let file = queue.shift(); file !== undefined && !signal.aborted; file = queue.shift()) {
+      progress.running.add(file);
       const result = await steps.runFile(file, run, signal);
+      progress.running.delete(file);
       results.push(result);
       steps.log(`${result.ok ? 'ok  ' : 'FAIL'} ${(result.ms / 1000).toFixed(1).padStart(6)} s ${file}`);
       if (!result.ok && result.output) steps.log(result.output.trimEnd());
@@ -168,6 +187,14 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
       load = steps.loadAverage();
     const controller = new AbortController();
     const timer = budgetMs === undefined ? undefined : setTimeout(() => controller.abort(), budgetMs);
+    const progress: Progress = { stage: 'static analysis', running: new Set() };
+    let interrupted: string | undefined;
+    const interrupt = () => {
+      interrupted ??= `${progress.stage}${progress.running.size ? ` (in progress: ${[...progress.running].sort().join(', ')})` : ''}`;
+      controller.abort();
+    };
+    if (options.interrupt?.aborted) interrupt();
+    options.interrupt?.addEventListener('abort', interrupt, { once: true });
     const summary: RunSummary = {
       tier,
       lockWaitMs: lock?.waitedMs ?? 0,
@@ -240,7 +267,10 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
             ' scripts/test-runner/policy.json for this change, or split it.';
         }
         // Dependency vulnerabilities runs before the tests when the plan selects it; its failure stops validation by change like a static one.
-        if (selects('vulnerabilities') && summary.validation.inconclusive === undefined) record(await steps.audit(controller.signal));
+        if (selects('vulnerabilities') && summary.validation.inconclusive === undefined) {
+          progress.stage = 'vulnerabilities';
+          record(await steps.audit(controller.signal));
+        }
       }
       const proceed = !controller.signal.aborted && summary.validation?.inconclusive === undefined && (mode === 'integral' || !summary.failures.length);
       if (proceed) {
@@ -266,8 +296,8 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
           run.sandboxRoot = sandbox.path;
         }
         const first = [
-          await lane('parallel', lanePlan.parallel, lanePlan.concurrency, run, steps, controller.signal),
-          await lane('serial', lanePlan.serial, 1, run, steps, controller.signal),
+          await lane('parallel', lanePlan.parallel, lanePlan.concurrency, run, steps, controller.signal, progress),
+          await lane('serial', lanePlan.serial, 1, run, steps, controller.signal, progress),
         ];
         summary.lanes.push(...first);
         const firstOk = first.every(item => item.files.every(file => file.ok));
@@ -286,8 +316,8 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
           summary.seed = seed;
           const random = { ...run, randomSeed: seed };
           const second = [
-            await lane('random-parallel', shuffle(lanePlan.parallel, seed), lanePlan.concurrency, random, steps, controller.signal),
-            await lane('random-serial', shuffle(lanePlan.serial, seed), 1, random, steps, controller.signal),
+            await lane('random-parallel', shuffle(lanePlan.parallel, seed), lanePlan.concurrency, random, steps, controller.signal, progress),
+            await lane('random-serial', shuffle(lanePlan.serial, seed), 1, random, steps, controller.signal, progress),
           ];
           summary.lanes.push(...second);
           outcomes['random-order'] = second.every(item => item.files.every(file => file.ok)) ? 'passed' : 'failed';
@@ -329,12 +359,20 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
             section: judged.section,
           });
         }
-        for (const check of e2eChecks) if (selects(check)) record(await steps.e2e(check, run, controller.signal));
+        for (const check of e2eChecks)
+          if (selects(check)) {
+            progress.stage = check;
+            record(await steps.e2e(check, run, controller.signal));
+          }
         // Mutation runs over the compiled tree the lanes ran on, after them: its mutants are killed by the unit level only.
-        if (selects('mutation')) record(await steps.mutation(controller.signal));
+        if (selects('mutation')) {
+          progress.stage = 'mutation';
+          record(await steps.mutation(controller.signal));
+        }
       }
     } finally {
       if (timer) clearTimeout(timer);
+      options.interrupt?.removeEventListener('abort', interrupt);
       await sandbox?.cleanup();
       await shared?.cleanup();
     }
@@ -342,8 +380,12 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
     summary.load.end = steps.loadAverage();
     const exceeded =
       budgetExceeded(tier, summary.totalMs, budgetMs) ??
-      (controller.signal.aborted ? budgetExceeded(tier, Math.max(summary.totalMs, (budgetMs ?? 0) + 1), budgetMs) : undefined);
+      (controller.signal.aborted && interrupted === undefined ? budgetExceeded(tier, Math.max(summary.totalMs, (budgetMs ?? 0) + 1), budgetMs) : undefined);
     if (exceeded) summary.failures.unshift(exceeded);
+    if (interrupted !== undefined)
+      summary.failures.unshift(
+        `INTERRUPTED: tier ${tier} stopped by ${String(options.interrupt?.reason)} after ${(summary.totalMs / 1000).toFixed(1)} s, during ${interrupted}`,
+      );
     if (mode === 'integral' && plan && !summary.filtered) {
       for (const entry of plan.entries) if (entry.decision === 'run' && !(entry.check.id in outcomes)) outcomes[entry.check.id] = 'not run';
       await steps.saveIntegral({

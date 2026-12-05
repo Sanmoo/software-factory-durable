@@ -85,7 +85,10 @@ ordem aleatória. A execução noturna é versionada, **não instalada**:
   validado e avisa quando o `main` local está atrás. Falha de fetch, do worktree ou de `npm ci` vira
   relatório vermelho que nomeia a falha do ambiente (`NIGHTLY_FETCH_FAILED`, `NIGHTLY_WORKTREE_FAILED`,
   `NIGHTLY_WORKTREE_DIRTY`, `NIGHTLY_INSTALL_FAILED`), sem validar a árvore anterior. A execução usa rede no horário do timer.
-- `scripts/test-runner/systemd/software-factory-nightly-tests.{service,timer}`: unit do usuário (03:30).
+- `scripts/test-runner/systemd/software-factory-nightly-tests.{service,timer}`: unit do usuário (03:30). O teto
+  da validação integral é o `TimeoutStartSec=` da unit (`RuntimeMaxSec=` não vale com `Type=oneshot`): ao atingi-lo, o
+  systemd manda `SIGTERM` ao grupo, o runner para e escreve o relatório com `INTERRUPTED` e o passo ou os arquivos em curso
+  (#411). A unit roda com `TMPDIR=/var/tmp`: o `/tmp` desta máquina tem cota por usuário, e os testes travaram ao estourá-la.
 
 Instalação, quando o operador decidir:
 

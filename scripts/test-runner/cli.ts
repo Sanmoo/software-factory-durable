@@ -33,6 +33,10 @@ for (let i = 0; i < rest.length; i++) {
 if (options.seed !== undefined && !Number.isSafeInteger(options.seed)) fail(usage);
 
 const log = (line: string) => process.stdout.write(`${line}\n`);
+// SIGTERM (the nightly unit's ceiling, or a stop) aborts the run, which still writes its report naming what was in progress.
+const interrupt = new AbortController();
+process.once('SIGTERM', () => interrupt.abort('SIGTERM'));
+options.interrupt = interrupt.signal;
 const outcome = await runTier(options, realSteps(root, process.env, log));
 if (reportPath) {
   mkdirSync(dirname(resolve(reportPath)), { recursive: true });

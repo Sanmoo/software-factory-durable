@@ -4,17 +4,23 @@ import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { ended } from './budget.ts';
+import { ended, untilHolds } from './budget.ts';
 
 const nightly = resolve('scripts/test-runner/nightly');
 // Run from the pre-commit hook, the inherited environment carries GIT_DIR/GIT_INDEX_FILE of this checkout: never pass them on.
 const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
 
-// A stand-in for the runner, committed in the fixture: it records which tree it ran on and passes (STUB_NO_REPORT: writes nothing).
+// A stand-in for the runner, committed in the fixture: it records which tree it ran on and passes (STUB_NO_REPORT: writes nothing;
+// STUB_HANG: creates that file once it handles SIGTERM and runs until it, then reports the interruption as the real runner does).
 const stubRunner = `#!/bin/sh
 set -eu
 [ "$1" = full ] && [ "$2" = --report ] || exit 64
 [ -z "\${STUB_NO_REPORT:-}" ] || exit 0
+if [ -n "\${STUB_HANG:-}" ]; then
+  trap 'printf "FAILURE: INTERRUPTED (stub)\\nRESULT: FAIL\\n" > "$3"; exit 1' TERM
+  : > "$STUB_HANG"
+  while :; do sleep 1; done
+fi
 printf 'RESULT: PASS (stub run of %s)\\n' "$(git rev-parse HEAD)" > "$3"
 `;
 
@@ -68,7 +74,12 @@ function world() {
     let output = '';
     child.stdout.on('data', chunk => (output += chunk));
     child.stderr.on('data', chunk => (output += chunk));
+    // STUB_HANG: once the runner runs, SIGTERM the whole group, as systemd stops the unit at its ceiling.
+    const stop = env.STUB_HANG
+      ? untilHolds('the stub runner started', async () => existsSync(env.STUB_HANG!)).then(() => process.kill(-child.pid!, 'SIGTERM'))
+      : undefined;
     const exit = await ended(child, () => output);
+    await stop;
     const last = existsSync(reports)
       ? readdirSync(reports)
           .filter(name => name.endsWith('.txt'))
@@ -133,6 +144,15 @@ test('a runner that ends without a report is a red report and a failed run', asy
   t.after(w.cleanup);
   const { code, report } = await w.run({ STUB_NO_REPORT: '1' });
   assert.match(report, /RESULT: FAIL \(the runner wrote no report/);
+  assert.equal(code, 1);
+});
+
+test('a run stopped by SIGTERM (the unit ceiling) still leaves the report of the interrupted runner and fails', async t => {
+  const w = world();
+  t.after(w.cleanup);
+  const { code, report } = await w.run({ STUB_HANG: join(w.dir, 'stub-running') });
+  assert.match(report, /^validated commit: /);
+  assert.match(report, /FAILURE: INTERRUPTED \(stub\)\nRESULT: FAIL/);
   assert.equal(code, 1);
 });
 
