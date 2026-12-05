@@ -444,6 +444,9 @@ When('o Builder retoma o Trabalho e entrega uma proposta', async function (this:
 When('o desenvolvedor tira a label do Ticket', function (this: FactoryWorld) {
   return developerRemovesLabel(this);
 });
+When('o operador cancela o Trabalho pela CLI', function (this: FactoryWorld) {
+  return this.operatorCancels();
+});
 When('passam {int} minutos', function (this: FactoryWorld, minutes: number) {
   return this.timePasses(minutes);
 });
