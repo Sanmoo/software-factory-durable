@@ -544,7 +544,7 @@ responde 404 (GitHub Enterprise Server, ou stacks não oferecidas), o resultado 
 `warnings` que nada vai empilhar ali e que os Trabalhos esperam o merge como antes. O aviso não muda o exit.
 Com stacks oferecidas, um Trabalho cuja Dependência pendente é um Trabalho da fábrica no mesmo repositório,
 com PR Pronto para revisão humana, começa sobre a branch desse PR e abre o seu PR com base nela; a fábrica junta
-os dois PRs numa stack nativa (o App usa `pull_requests: write`, que já tem). A Dependência só é satisfeita pelo merge.
+os dois PRs numa stack nativa (o App usa `pull_requests: write`, que já tem). Empilhar não satisfaz a Dependência: ela só é satisfeita quando está Done e o ciclo dela terminou ([ADR 0011](adr/0011-dependency-satisfied-when-done.md)).
 Com várias Dependências pendentes na mesma pilha, ele começa sobre a mais alta, que precisa estar Pronta; em pilhas
 diferentes ou fora de pilha, ele espera. Irmãos sobre a mesma Dependência começam em paralelo e entram na stack pelo
 topo, na ordem de publicação: quando o topo é PR de outro Trabalho da fábrica, ela troca a base do PR para a branch do

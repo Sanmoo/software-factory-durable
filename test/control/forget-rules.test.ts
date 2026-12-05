@@ -167,7 +167,7 @@ test('AC3: the minimal memory keeps identities, order/link, result and the deliv
   assert.deepEqual([cancelled.result, cancelled.pullRequest, cancelled.mergeConfirmed, cancelled.mergeConfirmedAt], ['cancelled', null, false, null]);
 });
 
-test('AC5: from the minimal memory alone an own delivered blocker is satisfied, a cancelled one is not, a new cycle is the evaluated one; never external', () => {
+test('AC5: from the minimal memory alone an own Done blocker is satisfied once its cycle ended, delivered or cancelled; a new open cycle holds it; never external', () => {
   const node = (issueId: number, blockedBy: number[] | null, state: 'open' | 'closed' = 'open') => ({
     issueId,
     nodeId: `N${issueId}`,
@@ -191,18 +191,14 @@ test('AC5: from the minimal memory alone an own delivered blocker is satisfied, 
     memory: [{ ...delivered, result: 'cancelled', mergeConfirmed: false }],
     records: {},
   });
-  const refused = evaluateDependencies({ graph, own: { 3: cancelled } });
-  assert.deepEqual([refused.conclusion, refused.blockers[0]?.classification, refused.reasons[0]?.code], ['pending', 'own', 'OWN_CYCLE_CANCELLED']);
+  const released = evaluateDependencies({ graph, own: { 3: cancelled } });
+  assert.deepEqual([released.conclusion, released.blockers[0]?.classification], ['satisfied', 'own']);
   const successor = ownCycleFor({
     indexed: { current: 'w-2', previous: ['w-1'] },
     memory: [delivered, { work_id: 'w-2', cycle: 2, result: 'open', mergeConfirmed: false }],
     records: {},
   });
-  assert.deepEqual(
-    evaluateDependencies({ graph, own: { 3: successor } }).reasons[0]?.code,
-    'OWN_CYCLE_NOT_DELIVERED',
-    'the new cycle never inherits the old merge',
-  );
+  assert.deepEqual(evaluateDependencies({ graph, own: { 3: successor } }).reasons[0]?.code, 'OWN_CYCLE_OPEN', 'the new cycle is the evaluated one');
 });
 
 test('AC6: the plan names what becomes unrecoverable, what stays and what forget never reaches; the forgotten view is never "not found" or "expired"', () => {
