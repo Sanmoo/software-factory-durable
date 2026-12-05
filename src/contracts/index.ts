@@ -5,6 +5,9 @@ export interface Diagnostic {
   nextStep: string;
 }
 
+/** Who resolves an Impediment: the developer (tracker or GitHub), the operator (the installation) or none (it passes by itself). */
+export type ImpedimentOwner = 'developer' | 'operator' | 'none';
+
 export interface GitHubScope {
   repository: string;
   installationId: number;

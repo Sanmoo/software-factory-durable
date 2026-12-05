@@ -1,6 +1,6 @@
 // Pure Dependency rules over the neutral observation of any tracker, so one rule judges every origin. No I/O, clock, storage or tracker
 // types: callers pass data and time.
-import type { DependencyObservation, DependencyProblemCause, ObservedDependency } from '../../contracts/index.js';
+import type { DependencyObservation, DependencyProblemCause, ImpedimentOwner, ObservedDependency } from '../../contracts/index.js';
 
 /** Minimal per-cycle memory (spec §12.4): identity/order, result and confirmed merge; no request content. */
 export type OwnCycle = { work_id: string; cycle: number; result: 'open' | 'cancelled' | 'closed-unmerged' | 'delivered'; mergeConfirmed: boolean };
@@ -48,7 +48,8 @@ export type BlockerView = {
   classification: 'own' | 'external';
   work_id: string | null;
   satisfied: boolean;
-  reason: string | null;
+  /** Why it is not satisfied (its reason's code, `DEPENDENCY_STATUS_UNKNOWN` when its status was not read); null when satisfied. */
+  code: string | null;
 };
 export type DependencyConclusion = {
   conclusion: 'satisfied' | 'pending' | 'inconclusive';
@@ -173,34 +174,28 @@ function own(
   return { satisfied: true, code: null, work_id: cycle.work_id, nextStep: '' };
 }
 
-type Judgement = { satisfied: boolean; code: string | null; work_id: string | null; nextStep: string };
+/** How one Dependency was judged; `code` says why it is not satisfied (null: satisfied), `cause` when that is a problem of its read. */
+type Judgement = { satisfied: boolean; code: string | null; cause?: DependencyProblemCause; work_id: string | null; nextStep: string };
+const statusUnknown = 'DEPENDENCY_STATUS_UNKNOWN';
 /** One Dependency: own when the index knows its Ticket, else external. Its status unknown, it is never satisfied (a known own one stays held). */
-function judge(item: ObservedDependency, facts: OwnCycleFacts | undefined): Judgement & { reason: DependencyReason | null } {
-  const at = { ticket: item.ticket, url: item.url };
+function judge(item: ObservedDependency, facts: OwnCycleFacts | undefined): Judgement {
   if (facts?.source !== 'missing' && item.done === null)
     return {
       satisfied: false,
-      code: null,
+      code: statusUnknown,
+      cause: 'read',
       work_id: null,
-      nextStep: '',
-      reason: {
-        code: 'DEPENDENCY_STATUS_UNKNOWN',
-        cause: 'read',
-        ...at,
-        nextStep: `The status of Dependency ${item.label} (${item.url}) could not be read; nothing is concluded.`,
-      },
+      nextStep: `The status of Dependency ${item.label} (${item.url}) could not be read; nothing is concluded.`,
     };
-  const judged: Judgement = facts
-    ? own(facts, item, item.done === true)
-    : item.done
-      ? { satisfied: true, code: null, work_id: null, nextStep: '' }
-      : {
-          satisfied: false,
-          code: 'EXTERNAL_BLOCKER_NOT_DONE',
-          work_id: null,
-          nextStep: `Blocker ${item.label} (${item.url}) must be ${doneStep}; nothing else proves completion.`,
-        };
-  return { ...judged, reason: judged.code ? { code: judged.code, ...at, nextStep: judged.nextStep } : null };
+  if (facts) return own(facts, item, item.done === true);
+  return item.done
+    ? { satisfied: true, code: null, work_id: null, nextStep: '' }
+    : {
+        satisfied: false,
+        code: 'EXTERNAL_BLOCKER_NOT_DONE',
+        work_id: null,
+        nextStep: `Blocker ${item.label} (${item.url}) must be ${doneStep}; nothing else proves completion.`,
+      };
 }
 
 /**
@@ -214,13 +209,12 @@ export function evaluateDependencies(input: { observation: DependencyObservation
   const blockers: BlockerView[] = [];
   for (const item of observation.dependencies) {
     const facts = item.ticket === null ? undefined : input.own[item.ticket];
-    const judged = judge(item, facts);
-    if (judged.reason) reasons.push(judged.reason);
-    blockers.push({ ...item, classification: facts ? 'own' : 'external', work_id: judged.work_id, satisfied: judged.satisfied, reason: judged.code });
+    const { code, cause, work_id, satisfied, nextStep } = judge(item, facts);
+    if (code) reasons.push({ code, ...(cause ? { cause } : {}), ticket: item.ticket, url: item.url, nextStep });
+    blockers.push({ ...item, classification: facts ? 'own' : 'external', work_id, satisfied, code });
   }
-  // Neither satisfied nor held by a reason: its status is unknown.
-  const unknown = blockers.some(item => !item.satisfied && item.reason === null);
-  const pending = blockers.some(item => item.reason !== null);
+  const unknown = blockers.some(item => item.code === statusUnknown);
+  const pending = blockers.some(item => item.code !== null);
   return {
     conclusion: observation.problems.length || unknown ? 'inconclusive' : pending ? 'pending' : 'satisfied',
     completeness: observation.completeness,
@@ -232,8 +226,6 @@ export function evaluateDependencies(input: { observation: DependencyObservation
 export const dependencyImpedimentCodes = ['DEPENDENCIES_NOT_EVALUATED', 'DEPENDENCY_PENDING', 'DEPENDENCY_EVALUATION_INCONCLUSIVE'] as const;
 const satisfactionCodes = new Set(['EXTERNAL_BLOCKER_NOT_DONE', 'OWN_TICKET_NOT_DONE', 'OWN_CYCLE_OPEN', 'OWN_CYCLE_MEMORY_MISSING']);
 
-/** Who removes an Impediment, as control/types names it; repeated here because control/types imports this module. */
-type ImpedimentOwner = 'developer' | 'operator' | 'none';
 const causeOwners: Record<DependencyProblemCause, ImpedimentOwner> = {
   'dependency-cycle': 'developer',
   'link-direction': 'developer',

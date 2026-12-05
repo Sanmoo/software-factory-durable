@@ -57,7 +57,7 @@ test('an external Dependency is satisfied only when Done; not Done it is pending
   const done = evaluate(observe([dependency(2, true)]));
   assert.deepEqual(
     [done.conclusion, done.blockers],
-    ['satisfied', [{ ticket: key(2), url: url(2), label: '#2', done: true, classification: 'external', work_id: null, satisfied: true, reason: null }]],
+    ['satisfied', [{ ticket: key(2), url: url(2), label: '#2', done: true, classification: 'external', work_id: null, satisfied: true, code: null }]],
   );
   const card: ObservedDependency = { ticket: 'jira:site:s:issue:70002', url: 'https://acme.atlassian.net/browse/PAG-2', label: 'PAG-2', done: false };
   for (const item of [dependency(2), card]) {
@@ -72,7 +72,7 @@ test('an external Dependency is satisfied only when Done; not Done it is pending
       },
     ]);
     assert.deepEqual(
-      result.blockers.map(blocker => [blocker.classification, blocker.satisfied, blocker.reason]),
+      result.blockers.map(blocker => [blocker.classification, blocker.satisfied, blocker.code]),
       [['external', false, 'EXTERNAL_BLOCKER_NOT_DONE']],
     );
   }
@@ -100,7 +100,7 @@ test('own blocker is satisfied by Done unless its applicable cycle is still open
       const result = evaluate(done, own(applicable, source));
       assert.deepEqual([result.conclusion, codes(result)], ['satisfied', []], `Done with a ${applicable.result} cycle via ${source}`);
       assert.deepEqual(
-        result.blockers.map(item => [item.classification, item.work_id, item.satisfied, item.reason]),
+        result.blockers.map(item => [item.classification, item.work_id, item.satisfied, item.code]),
         [['own', 'w', true, null]],
       );
     }
@@ -160,9 +160,9 @@ test('a Dependency of unknown status is never satisfied: the evaluation is incon
       },
     ]);
     assert.deepEqual(
-      result.blockers.map(item => [item.label, item.satisfied, item.reason]),
+      result.blockers.map(item => [item.label, item.satisfied, item.code]),
       [
-        ['#2', false, null],
+        ['#2', false, 'DEPENDENCY_STATUS_UNKNOWN'],
         ['#3', true, null],
       ],
     );
