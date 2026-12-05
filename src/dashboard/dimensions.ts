@@ -25,10 +25,16 @@ function waiting(work: WorkView, phase: Phase): string | null {
   return phase.waitingFor ?? work.pendingRecovery?.reason ?? work.bootDeferral?.code ?? work.dispatch.capacityWait?.code ?? null;
 }
 
+/** The Base the Work started over: a Card by its key, a GitHub Ticket by its number. */
+function startedOver(work: WorkView): string | null {
+  const base = work.dependencies.latest?.stackedOn;
+  return base ? (base.key ?? `#${base.number}`) : null;
+}
+
 function dependency(work: WorkView): Dimension {
   const conclusion = work.dependencies.latest?.conclusion;
   // The Base registered on the stack (the Work right below, maybe not the Dependency), else the one it started over.
-  const base = work.stack?.ticket ?? (work.dependencies.latest?.stackedOn ? `#${work.dependencies.latest.stackedOn.number}` : null);
+  const base = work.stack?.ticket ?? startedOver(work);
   if (conclusion === 'pending' && base) return { name: 'Dependência', value: `empilhado sobre ${base}`, neutral: false, note: null };
   return { name: 'Dependência', value: conclusion ?? 'não avaliada', neutral: conclusion !== 'pending' && conclusion !== 'inconclusive', note: null };
 }

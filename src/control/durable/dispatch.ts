@@ -4,7 +4,7 @@ import type { BuilderGrant, ChannelReport, GitHubScope } from '../../contracts/i
 import type { BootRef, EnvironmentRef } from '../../sandbox/index.js';
 import type { PreservationObservation, ProposalIdentity, ReviewerRole, ReviewOpinion } from '../../contracts/index.js';
 import type { HandoffEvent } from '../../workers/index.js';
-import type { TicketRef } from '../../issue-tracker/index.js';
+import type { JiraBlocker, TicketRef } from '../../issue-tracker/index.js';
 import {
   classifyRepairCapture,
   exemptionBasis,
@@ -54,7 +54,16 @@ import type {
 } from '../types.js';
 import { evaluateEntry, githubOnly, workBranchName } from '../rules/admission.js';
 import { evaluateJiraWorkOf, observeJiraAuthorization } from './jira-evaluation.js';
-import { dispatchBlockers, selectNext, startable, startBranch, type DependencyConclusion, type OwnCycleFacts, type StackBase } from '../rules/dependencies.js';
+import {
+  dispatchBlockers,
+  selectNext,
+  stackBaseLabel,
+  startable,
+  startBranch,
+  type DependencyConclusion,
+  type OwnCycleFacts,
+  type StackBase,
+} from '../rules/dependencies.js';
 import { evaluateWorkDependencies } from './polling.js';
 import { readWork, recordTicketPresentation, type WorkRecord } from './admission.js';
 
@@ -510,6 +519,8 @@ export function createDispatcher(deps: {
   readWorks(): Promise<WorkRecord[]>;
   ownCycles(issueIds: number[]): Promise<Record<number, OwnCycleFacts>>;
   stackBase?(work_id: string, result: DependencyConclusion): Promise<StackBase | null>;
+  /** The Base a Jira Work may stack over, given its Card's visible blockers. */
+  jiraStackBase?(work_id: string, blockers: readonly JiraBlocker[]): Promise<StackBase | null>;
   record(work_id: string, evaluation: DependencyEvaluation): Promise<unknown>;
   paused(): Promise<boolean>;
   heldSlots(): Promise<number>;
@@ -589,7 +600,7 @@ export function createDispatcher(deps: {
     // Jira ticket 04: a Jira Work's blockers are its Card's visible "is blocked by" neighbours (never the GitHub native graph).
     const { evaluation } =
       work.ticket.tracker === 'jira'
-        ? await evaluateJiraWorkOf(deps.access, work.ticket, attemptId)
+        ? await evaluateJiraWorkOf(deps.access, work.ticket, attemptId, async blockers => (await deps.jiraStackBase?.(work.work_id, blockers)) ?? null)
         : await evaluateWorkDependencies(
             deps.access.tracker,
             deps.ownCycles,
@@ -1797,7 +1808,7 @@ export function createDispatcher(deps: {
   /** The Base the Work started over, while its pull request still targets that Base's branch. */
   const startedJoin = (work: WorkRecord) => {
     const base = work.dependencies?.latest?.stackedOn;
-    return base && work.publication?.base === base.branch ? { work_id: base.work_id, pullRequest: base.pullRequest, ticket: `#${base.number}` } : null;
+    return base && work.publication?.base === base.branch ? { work_id: base.work_id, pullRequest: base.pullRequest, ticket: stackBaseLabel(base) } : null;
   };
   /**
    * Puts the Stacked Work's pull request on its native stack, right above its Base; returns whether GitHub was read. When the stack's top

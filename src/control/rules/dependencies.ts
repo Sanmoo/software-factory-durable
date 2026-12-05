@@ -82,8 +82,14 @@ export type DependencyConclusion = {
   /** Set when the Work may start stacked over this Base's open pull request: the Dependency itself stays pending. */
   stackedOn?: StackBase;
 };
-/** The Base a Stacked Work starts over: its Ticket and the branch of its open pull request. */
-export type StackBase = { work_id: string; issueId: number; number: number; url: string; pullRequest: number; branch: string };
+/** The Base a Stacked Work starts over: its Ticket (`key`: a Jira Card's) and the branch of its open pull request. */
+export type StackBase = { work_id: string; issueId: number; number: number; key?: string; url: string; pullRequest: number; branch: string };
+/** What the stack rule reads of one Dependency: a GitHub blocker, or a Jira Card's visible blocker linked to its Factory Work. */
+export type StackBlocker = Pick<BlockerView, 'issueId' | 'number' | 'url' | 'classification' | 'work_id' | 'direct' | 'satisfied'> & { key?: string };
+/** The Dependencies the stack rule judges: an evaluation's conclusion and its blockers. */
+export type StackDependencies = { conclusion: DependencyConclusion['conclusion']; blockers: readonly StackBlocker[] };
+/** How the Painel and the stack name a Base: its Card key, else `#<issue number>`. */
+export const stackBaseLabel = (base: Pick<StackBase, 'number' | 'key'>) => base.key ?? `#${base.number}`;
 /**
  * What the Factory knows of a Base candidate's Work: its destination, whether it is open, its own pull request, its readiness and the
  * Work right below it in its pile (null: at the bottom, over the trunk).
@@ -102,7 +108,7 @@ export type BaseFacts = {
  * pull request open and ready for human review. Ready decides only the start: once the Work started stacked (`started`), it stays stacked.
  */
 export function stackBase(input: {
-  result: Pick<DependencyConclusion, 'conclusion' | 'blockers'>;
+  result: StackDependencies;
   repositoryId: number;
   bases: Record<string, BaseFacts | undefined>;
   started: boolean;
@@ -121,13 +127,14 @@ export function stackBase(input: {
     work_id: blocker.work_id!,
     issueId: blocker.issueId,
     number: blocker.number,
+    ...(blocker.key ? { key: blocker.key } : {}),
     url: blocker.url,
     pullRequest: base.pullRequest.number,
     branch: base.pullRequest.branch,
   };
 }
 /** The pending direct Dependencies of a pending evaluation when every one is an own Work; otherwise none. */
-function pendingOwn(result: Pick<DependencyConclusion, 'conclusion' | 'blockers'>): BlockerView[] {
+function pendingOwn(result: StackDependencies): StackBlocker[] {
   const pending = result.conclusion === 'pending' ? result.blockers.filter(item => item.direct && !item.satisfied) : [];
   return pending.every(item => item.work_id && item.classification === 'own') ? pending : [];
 }
