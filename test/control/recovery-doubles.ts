@@ -100,7 +100,8 @@ export type Review28 = 'lost' | 'retry' | 'complete';
 const writes = new Map<string, Set<Promise<unknown>>>();
 /** Resolves once every worker write of the doubles over `dir` ended: only then may a test remove `dir`. */
 export async function workerWritesSettled(dir: string) {
-  await Promise.allSettled([...(writes.get(dir) ?? [])]);
+  // A write may start while another is awaited: wait until none is left.
+  while (writes.get(dir)?.size) await Promise.allSettled([...writes.get(dir)!]);
   writes.delete(dir);
 }
 
