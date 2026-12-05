@@ -62,6 +62,31 @@ function recoverUndecided(work: WorkRecord, reevaluation: { reason: string } | n
   work.impediments = work.impediments.filter(item => item.code !== code);
   applyRecoveryRequest(work, { executionId: work.execution?.executionId ?? null, code, at, reason: `question-continue:${code}` });
 }
+/**
+ * The operator's pending re-evaluation, by the read it asked for. An incomplete read decides nothing: the block and its reasons stay, and
+ * the re-evaluation stays pending (read again on a later cycle).
+ */
+function settleReevaluation(
+  work: WorkRecord,
+  reevaluation: NonNullable<Publication['reevaluation']>,
+  decision: DiscoveryDecision,
+  read: { repeated: boolean; executionId: string | null; at: string },
+): 'undecided' | 'settled' {
+  if (decision.outcome === 'incomplete' || decision.outcome === 'held') {
+    if (!read.repeated)
+      history(work, 'publication-discovery-incomplete', read.executionId, `reevaluation:${reevaluation.request_id}:${decision.reasons.join(',')}`);
+    return 'undecided';
+  }
+  const blocked = decision.outcome === 'blocked';
+  Object.assign(reevaluation, { settledAt: read.at, outcome: decision.outcome, reasons: [...decision.reasons], state: blocked ? 'still-blocked' : 'accepted' });
+  history(
+    work,
+    'publication-reevaluated',
+    read.executionId,
+    `${reevaluation.request_id}:${reevaluation.state}:${blocked ? decision.reasons.join(',') : decision.outcome}`,
+  );
+  return 'settled';
+}
 /** A read that decided a block: its impediments are this read's, and anything but another block applies as a discovery after the attempt would. */
 function liftDecidedBlock(work: WorkRecord, publication: Publication, outcome: DiscoveryDecision['outcome']) {
   work.impediments = work.impediments.filter(item => item.code !== publicationImpediment && item.code !== guestEffectImpediment);
@@ -550,26 +575,8 @@ export async function recordDiscovery(
         liftLiveBlock(work, at, 'discovery');
         return copy(publication);
       }
-      if (reevaluation) {
-        // An incomplete read decides nothing: the block and its reasons stay, the re-evaluation stays pending (read again on a later cycle).
-        if (decision.outcome === 'incomplete' || decision.outcome === 'held') {
-          if (!repeated)
-            history(work, 'publication-discovery-incomplete', input.executionId, `reevaluation:${reevaluation.request_id}:${decision.reasons.join(',')}`);
-          return copy(publication);
-        }
-        Object.assign(reevaluation, {
-          settledAt: at,
-          outcome: decision.outcome,
-          reasons: [...decision.reasons],
-          state: decision.outcome === 'blocked' ? 'still-blocked' : 'accepted',
-        });
-        history(
-          work,
-          'publication-reevaluated',
-          input.executionId,
-          `${reevaluation.request_id}:${reevaluation.state}${decision.outcome === 'blocked' ? `:${decision.reasons.join(',')}` : `:${decision.outcome}`}`,
-        );
-      }
+      if (reevaluation && settleReevaluation(work, reevaluation, decision, { repeated, executionId: input.executionId, at }) === 'undecided')
+        return copy(publication);
       if (reevaluation || correcting) liftDecidedBlock(work, publication, decision.outcome);
       publication.reasons = [...decision.reasons];
       // Ticket 21: the changed base was restored (the linked own PR targets the Work's base again): the block lifts and the decision applies.
