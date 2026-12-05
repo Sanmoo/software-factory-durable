@@ -5,6 +5,10 @@ import type { StackStop } from '../types.js';
 // for the reopen of that pull request or for the removal of its label. No I/O, clock or randomness.
 
 export const stackStopImpediment = 'STACK_STOPPED';
+type JoinRefusal = Extract<StackStop, { cause: 'join-refused' }>['code'];
+const joinRefusals: readonly string[] = ['BASE_NOT_STACK_TOP', 'BASE_NOT_IN_STACK', 'PULL_REQUEST_IN_ANOTHER_STACK'] satisfies JoinRefusal[];
+/** A join refused by a stack a person arranged: the Factory neither stacks over a person's pull request nor rewrites the stack. */
+export const arrangedByPerson = (code: string): code is JoinRefusal => joinRefusals.includes(code);
 
 /** What the walk down a pile needs of each Work record. */
 export type PileWork = {

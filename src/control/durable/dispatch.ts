@@ -202,7 +202,7 @@ import type { Session } from './store.js';
 import { fingerprint, queueOrder, repairPreserve, repairSection, repairTriggers, observationDriven, updateTarget } from '../rules/repair.js';
 import { baseHeadOf, observeRepair, recordRepairRevalidation } from './repair.js';
 import { retargetedJoin } from '../rules/stack-rebase.js';
-import { pileStop, rightAbove, sameStop } from '../rules/stack-stops.js';
+import { arrangedByPerson, pileStop, rightAbove, sameStop } from '../rules/stack-stops.js';
 import type { ObservedStackStop, StackStop } from '../types.js';
 import { observeFeedback } from './feedback.js';
 import { isHumanReason, undeliveredHuman } from '../rules/feedback.js';
@@ -1848,7 +1848,6 @@ export function createDispatcher(deps: {
     if (stop ? sameStop(current, { ...stop, since: '' } as StackStop) : !current || !lifts.includes(current.cause)) return;
     const recorded = await recordStackStop(session, work.work_id, stop, lifts);
     if (recorded === 'stopped' || recorded === 'resumed') observe(work.work_id, `stack-${recorded}`, stop ? [stop.cause] : []);
-    work.stackStop = recorded === 'stopped' ? ({ ...stop, since: '' } as StackStop) : recorded === 'resumed' ? null : current;
   }
   /**
    * Whether the joined Work's pull request is still right above its Base's on a stack: off it (a person's unstack), the Work stops until a
@@ -1902,8 +1901,6 @@ export function createDispatcher(deps: {
     await refusedJoin(work, listing, { configured, pullRequest: join.pullRequest, basePullRequest: join.base.pullRequest }, joined);
     return true;
   }
-  /** Codes of a join refused by a stack a person arranged: the Factory neither stacks over a person's pull request nor rewrites the stack. */
-  const arrangedByPerson: readonly string[] = ['BASE_NOT_STACK_TOP', 'BASE_NOT_IN_STACK', 'PULL_REQUEST_IN_ANOTHER_STACK'];
   /** A refused join: retargeted to a top of the Factory, stopped by a stack a person arranged, or observed to be tried again. */
   async function refusedJoin(
     work: WorkRecord,
@@ -1916,8 +1913,8 @@ export function createDispatcher(deps: {
       await retargetToTop(work, join.configured, join.pullRequest, top);
       return settleStackStop(work, null, ['join-refused']);
     }
-    if (joined.kind !== 'known-failure' || !arrangedByPerson.includes(joined.code)) return observe(work.work_id, 'stack-not-joined', [joined.code]);
-    const code = joined.code as Extract<StackStop, { cause: 'join-refused' }>['code'];
+    const code = joined.code;
+    if (joined.kind !== 'known-failure' || !arrangedByPerson(code)) return observe(work.work_id, 'stack-not-joined', [code]);
     const named = joined.top === undefined ? {} : { top: joined.top };
     await settleStackStop(work, { cause: 'join-refused', code, pullRequest: join.pullRequest, basePullRequest: join.basePullRequest, ...named }, []);
   }
