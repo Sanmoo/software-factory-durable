@@ -548,21 +548,48 @@ export function githubDoubles(remote: Remote) {
         },
         repo.repository,
       ),
-    // A new native stack [Base, top], or the top added on the stack whose top is the Base; a Base below the top is refused, naming the top.
+    // As GitHub's stacks API: already right above the Base is joined, on another stack or under a Base off the stack it joined is refused;
+    // otherwise a new native stack [Base, top], or the top added on the stack whose top is the Base (a Base below the top is refused, naming it).
     joinStack: (_repo, input) =>
       track(
         'joinStack',
         () => {
           const stacks = (remote.nativeStacks ??= []);
+          const refused = (code: string, top?: number) => ({
+            kind: 'known-failure' as const,
+            observedAt: observedAt(),
+            code,
+            nextStep: 'synthetic',
+            ...(top === undefined ? {} : { top }),
+          });
+          const own = stacks.findIndex(stack => stack.includes(input.pullRequest));
+          if (own >= 0)
+            return stacks[own]![stacks[own]!.indexOf(input.pullRequest) - 1] === input.basePullRequest
+              ? { kind: 'joined' as const, observedAt: observedAt(), stack: own + 1 }
+              : refused('PULL_REQUEST_IN_ANOTHER_STACK');
           const found = stacks.findIndex(stack => stack.includes(input.basePullRequest));
+          if (found < 0 && input.baseOnStack) return refused('BASE_NOT_IN_STACK');
           const top = stacks[found]?.at(-1);
-          if (top !== undefined && top !== input.basePullRequest)
-            return { kind: 'known-failure' as const, observedAt: observedAt(), code: 'BASE_NOT_STACK_TOP', nextStep: 'synthetic', top };
+          if (top !== undefined && top !== input.basePullRequest) return refused('BASE_NOT_STACK_TOP', top);
           if (found >= 0) stacks[found]!.push(input.pullRequest);
           else stacks.push([input.basePullRequest, input.pullRequest]);
           return { kind: 'joined' as const, observedAt: observedAt(), stack: (found >= 0 ? found : stacks.length - 1) + 1 };
         },
         input,
+      ),
+    // The stack the pull request is on (its number is its position in `nativeStacks`, from 1), or none.
+    readStack: (repo, pullRequest) =>
+      track(
+        'readStack',
+        () => {
+          const failed = remote.stacks?.[repo.repository];
+          if (failed !== undefined && failed !== 'unsupported')
+            return { kind: 'unavailable' as const, observedAt: observedAt(), code: failed.code, nextStep: `synthetic ${failed.code}` };
+          const found = (remote.nativeStacks ?? []).findIndex(stack => stack.includes(pullRequest));
+          const stack = found < 0 ? null : { number: found + 1, pullRequests: [...remote.nativeStacks![found]!] };
+          return { kind: 'observed' as const, observedAt: observedAt(), stack };
+        },
+        pullRequest,
       ),
     // The observed pull request targets the new base (its recheck too).
     changePullBase: (_repo, input) =>
@@ -947,6 +974,23 @@ function ownMerge(remote: Remote, number: number): OwnPullRequestObservation {
       reported: { mergeCommitSha: pull.mergeCommitSha ? 'value' : 'null', merged: 'value' },
     },
   };
+}
+
+/**
+ * A person closes pull request `number` without merge, or reopens it. As GitHub shows it: a closed pull request keeps its position in its
+ * stack, and the stack is as it was once it is reopened.
+ */
+export function setPullState(remote: Remote, number: number, state: 'open' | 'closed') {
+  const found = remote.pullRequests?.[number];
+  if (found?.kind !== 'observed') throw new Error(`pull request #${number} is not observed`);
+  found.pullRequest = { ...found.pullRequest, state };
+  if (found.recheck.state === 'complete') found.recheck.value = { ...found.recheck.value, state };
+}
+/** A person's unstack, as GitHub shows it: the stack is gone (its number is not reused); its pull requests stay open, with their bases. */
+export function unstack(remote: Remote, number: number) {
+  const stack = remote.nativeStacks?.find(item => item.includes(number));
+  if (!stack) throw new Error(`pull request #${number} is on no stack`);
+  stack.length = 0;
 }
 
 /**

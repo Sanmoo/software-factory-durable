@@ -630,3 +630,19 @@ test("a Stacked Work's pull request, recorded on its Base's branch, is delivered
     'not stacked: the record must be on the trunk',
   );
 });
+
+test("a Stacked Work's pull request on its Base's branch is open, or closed without merge, as any own pull request", () => {
+  const stacked = { ...own, base: 'factory/1-a' };
+  const onBase = { ...expect, stackedOn: 'factory/1-a' };
+  const unmerged = { merged: false, mergedAt: null, mergeCommitSha: null };
+  assert.deepEqual(decideMerge(stacked, onBase, facts({ baseRef: 'factory/1-a', state: 'open', ...unmerged })), { outcome: 'open', reasons: [] });
+  assert.deepEqual(decideMerge(stacked, onBase, facts({ baseRef: 'factory/1-a', state: 'closed', ...unmerged })), {
+    outcome: 'closed-unmerged',
+    reasons: ['CLOSED_WITHOUT_MERGE'],
+  });
+  assert.deepEqual(
+    decideMerge(stacked, onBase, facts({ baseRef: 'factory/9-z', state: 'closed', ...unmerged })),
+    { outcome: 'identity-mismatch', reasons: ['BASE_MISMATCH'] },
+    'on another branch: not this Work',
+  );
+});

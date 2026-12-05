@@ -12,7 +12,19 @@ import type { PullRequestObservation } from '../../src/code-repository/index.js'
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { basisExecution, observedPull, readyPublication, seedReady } from './readiness-seed.js';
 import { executionDoubles } from './publication-doubles.js';
-import { githubDoubles, manualClock, mergePullRequest, remoteIssue, foreignPull, scope, dependencyPrincipal, type Remote } from './doubles.js';
+import {
+  githubDoubles,
+  manualClock,
+  mergePullRequest,
+  remoteIssue,
+  foreignPull,
+  removeLabel,
+  scope,
+  dependencyPrincipal,
+  setPullState,
+  unstack,
+  type Remote,
+} from './doubles.js';
 
 // Flow level (Q11): real Control + Pi Durable + temporary SQLite; only GitHub (tracker/code repository) and the clock are doubled.
 async function harness(
@@ -493,7 +505,7 @@ test("a Stacked Work's published pull request joins its Base's in a native stack
   assert.ok(stacked.history.some(item => item.event === 'stack-joined'));
   assert.deepEqual(
     h.github.calls.filter(call => call.method === 'joinStack').map(call => call.args),
-    [{ basePullRequest: 7, pullRequest: 8 }],
+    [{ basePullRequest: 7, pullRequest: 8, baseOnStack: false }],
     'joined once, never again',
   );
   assert.equal((await h.byNumber())[1]!.stack, undefined, 'the Base of the stack stacks on nothing');
@@ -854,4 +866,156 @@ test('a Base counts as ready only at its pull request current head, with no corr
   assert.equal(at(divergedHead), true);
   assert.equal(at('d'.repeat(40)), false, 'ready at an older head: its own Repair is not re-evaluated yet');
   assert.equal(at(divergedHead, { queue: { pending: true } } as Partial<WorkRecord>), false, 'a Repair of its own is queued');
+});
+
+/** Cycles until `predicate` holds over the Works by Ticket number (at most `rounds` polling cycles). */
+async function until(h: Awaited<ReturnType<typeof publishedPair>>['h'], predicate: (works: Record<number, WorkView>) => boolean, label: string, rounds = 8) {
+  for (let round = 0; round < rounds && !predicate(await h.byNumber()); round++) await h.cycle();
+  assert.ok(predicate(await h.byNumber()), label);
+}
+const stopOf = (work: WorkView) => [work.impediments.filter(item => item.code === 'STACK_STOPPED').length, work.stackStop?.cause ?? null];
+const stoppedNotices = (remote: Remote, number: number) =>
+  (remote.comments?.[number] ?? []).filter(item => item.body.includes('Software Factory notice') && item.body.includes('in its stack'));
+
+/** [#1, #2, #3] on one native stack [7, 8, 9], each over the Work below it, with the merges of the own pull requests read. */
+async function stackOfThree(t: { after(fn: () => Promise<void>): void }) {
+  let shared: Remote | undefined;
+  const { h, ids } = await publishedPair(t, {
+    top: 'published',
+    execution: remote => {
+      shared = remote;
+      remote.ownMerges = { mergedAt: {} };
+      return executionDoubles(remote, []).ports;
+    },
+  });
+  await joined(h, [2, 3]);
+  assert.deepEqual(shared!.nativeStacks, [[7, 8, 9]]);
+  return { h, ids, remote: shared! };
+}
+
+test('a Base closed without merge stops the Stacked Work with a Notice; reopening it resumes the Work with no act of the operator', async t => {
+  const { h, remote } = await stackOfThree(t);
+  setPullState(remote, 8, 'closed');
+  await until(h, works => works[2]!.result === 'closed-unmerged' && works[3]!.stackStop != null, '#3 stops once #2 is closed');
+  const stopped = (await h.byNumber())[3]!;
+  assert.deepEqual(stopped.stackStop && 'stopped' in stopped.stackStop && [stopped.stackStop.stopped.ticket, stopped.stackStop.stopped.pullRequest], ['#2', 8]);
+  assert.deepEqual([stopOf(stopped), stopped.dispatch.reasons.includes('STACK_STOPPED')], [[1, 'base-closed'], true], 'no new Execution starts');
+  await until(h, () => stoppedNotices(remote, 3).length === 1, 'one Notice on #3');
+  assert.match(stoppedNotices(remote, 3)[0]!.body, /Reopen pull request #8 to continue/);
+  assert.doesNotMatch(stoppedNotices(remote, 3)[0]!.body, /not a Dependency/, '#2 is the Dependency of #3');
+  assert.deepEqual(remote.nativeStacks, [[7, 8, 9]], 'nothing is taken off the stack');
+  setPullState(remote, 8, 'open');
+  await until(h, works => works[2]!.result === 'open' && !works[3]!.stackStop, 'reopening #8 resumes #3');
+  assert.deepEqual(stopOf((await h.byNumber())[3]!), [0, null]);
+  assert.equal(stoppedNotices(remote, 3).length, 1, 'nothing else is told');
+});
+
+test('a pull request closed without merge stops every Work above it in the stack, each with its own Notice; reopening it resumes them all', async t => {
+  const { h, remote } = await siblings(t, { fourth: true, merges: true });
+  const order = remote.nativeStacks![0]!;
+  assert.equal(order.length, 4);
+  const [, middle, ...above] = order;
+  const numberOf = (pull: number) => pull - 6;
+  setPullState(remote, middle!, 'closed');
+  await until(h, works => above.every(pull => works[numberOf(pull)]!.stackStop != null), 'every Work above the closed pull request stops');
+  const works = await h.byNumber();
+  for (const pull of above) {
+    const stop = works[numberOf(pull)]!.stackStop;
+    assert.deepEqual(
+      stop && 'stopped' in stop && [stop.cause, stop.stopped.pullRequest, stop.dependency],
+      ['base-closed', middle, false],
+      `#${numberOf(pull)}`,
+    );
+  }
+  assert.deepEqual([works[1]!.stackStop ?? null, works[1]!.result], [null, 'open'], 'the Work below is not stopped');
+  await until(h, () => above.every(pull => stoppedNotices(remote, numberOf(pull)).length === 1), 'one Notice per Ticket');
+  for (const pull of above)
+    assert.match(
+      stoppedNotices(remote, numberOf(pull))[0]!.body,
+      new RegExp(`Pull request #${middle} of #${numberOf(middle!)}.*\\n#${numberOf(middle!)} is not a Dependency of this Work`),
+    );
+  setPullState(remote, middle!, 'open');
+  await until(h, works => above.every(pull => !works[numberOf(pull)]!.stackStop), 'reopening it resumes the whole pile');
+});
+
+test('a cancelled Base stops the Stacked Work; removing the label of the stopped Work cancels it', async t => {
+  const { h, remote } = await stackOfThree(t);
+  removeLabel(remote.issues[1]!, 'ready-for-agent');
+  await until(h, works => works[2]!.result === 'cancelled' && works[3]!.stackStop?.cause === 'base-cancelled', '#3 stops once #2 is cancelled');
+  assert.equal(stopOf((await h.byNumber())[3]!)[0], 1);
+  removeLabel(remote.issues[2]!, 'ready-for-agent');
+  await until(h, works => works[3]!.result === 'cancelled', 'removing the label cancels the stopped Work');
+  assert.deepEqual(remote.nativeStacks, [[7, 8, 9]], 'nothing is taken off the stack');
+});
+
+test('a stack undone by a person stops its Works with a Notice; the Factory never stacks them again; stacking them again resumes them', async t => {
+  const { h, remote } = await stackOfThree(t);
+  const joins = () => h.github.calls.filter(call => call.method === 'joinStack').length;
+  const before = joins();
+  unstack(remote, 9);
+  await until(h, works => works[2]!.stackStop?.cause === 'unstacked' && works[3]!.stackStop?.cause === 'unstacked', 'both stop');
+  await until(h, () => stoppedNotices(remote, 3).length === 1 || (remote.comments?.[3] ?? []).some(item => /taken off its stack/.test(item.body)), 'a Notice');
+  assert.ok((remote.comments?.[3] ?? []).some(item => /Pull request #9 of this Work was taken off its stack on GitHub/.test(item.body)));
+  for (let round = 0; round < 3; round++) await h.cycle();
+  assert.deepEqual([joins(), remote.nativeStacks], [before, [[]]], 'the Factory does not stack them again');
+  remote.nativeStacks!.push([7, 8, 9]);
+  await until(h, works => !works[2]!.stackStop && !works[3]!.stackStop, 'the stack done again resumes both');
+  removeLabel(remote.issues[2]!, 'ready-for-agent');
+  unstack(remote, 9);
+  await until(h, works => works[3]!.result === 'cancelled', 'removing the label cancels a Work stopped by an undone stack');
+});
+
+test("a join refused because a person's pull request is the top of the stack stops the Work; arranging the stack resumes it", async t => {
+  let shared: Remote | undefined;
+  const { h } = await publishedPair(t, {
+    execution: remote => {
+      shared = remote;
+      remote.nativeStacks = [[7, 99]];
+      return executionDoubles(remote, []).ports;
+    },
+  });
+  await until(h, works => works[2]!.stackStop?.cause === 'join-refused', 'the join is refused');
+  const stop = (await h.byNumber())[2]!.stackStop;
+  assert.deepEqual(stop?.cause === 'join-refused' && [stop.code, stop.top], ['BASE_NOT_STACK_TOP', 99]);
+  assert.deepEqual(shared!.nativeStacks, [[7, 99]], "nothing is stacked over a person's pull request");
+  assert.equal(h.github.calls.filter(call => call.method === 'changePullBase').length, 0, 'the pull request is not retargeted');
+  shared!.nativeStacks![0]!.pop();
+  await until(h, works => !works[2]!.stackStop && works[2]!.stack?.stack != null, 'arranging the stack resumes the Work, which joins it');
+  assert.deepEqual(shared!.nativeStacks, [[7, 8]]);
+});
+
+test('a join refused because the pull request is already on another stack stops the Work; arranging the stack resumes it', async t => {
+  let shared: Remote | undefined;
+  const { h } = await publishedPair(t, {
+    execution: remote => {
+      shared = remote;
+      remote.nativeStacks = [[50, 8]];
+      return executionDoubles(remote, []).ports;
+    },
+  });
+  await until(h, works => works[2]!.stackStop?.cause === 'join-refused', 'the join is refused');
+  const refused = (await h.byNumber())[2]!.stackStop;
+  assert.equal(refused?.cause === 'join-refused' && refused.code, 'PULL_REQUEST_IN_ANOTHER_STACK');
+  shared!.nativeStacks = [[7, 8]];
+  await until(h, works => !works[2]!.stackStop && works[2]!.stack?.stack != null, 'arranged: it resumes');
+});
+
+test('a Work whose Base was taken off the stack it joined is refused rather than put with it at the bottom of a new stack', async t => {
+  const { h, ids, remote } = await stackOfThree(t);
+  await h.stop();
+  unstack(remote, 9);
+  const opened = await openStore(h.storagePath);
+  await opened.session.commit(async tx => {
+    // #3 had not joined yet when a person took #2 off the stack.
+    (await tx.doc(works, ids[3]!, null)).work!.stack = null;
+  }, BACKGROUND_CONTEXT);
+  await opened.close();
+  await (await h.start()).time.sleeping();
+  await until(h, works => works[3]!.stackStop?.cause === 'join-refused', '#3 is refused');
+  const refused = (await h.byNumber())[3]!.stackStop;
+  assert.equal(refused?.cause === 'join-refused' && refused.code, 'BASE_NOT_IN_STACK');
+  assert.deepEqual([(await h.byNumber())[2]!.stackStop?.cause, remote.nativeStacks], ['unstacked', [[]]], 'no new stack');
+  remote.nativeStacks!.push([7, 8]);
+  await until(h, works => !works[2]!.stackStop && !works[3]!.stackStop, '#2 back on its stack: both resume');
+  assert.deepEqual(remote.nativeStacks, [[], [7, 8, 9]]);
 });

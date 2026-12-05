@@ -57,6 +57,12 @@ export const mergeExpectation = (work: {
 const ownBaseRecorded = (own: OwnPullRequestIdentity, expect: { base: string; stackedOn?: string | null }) =>
   own.base === expect.base || (Boolean(expect.stackedOn) && own.base === expect.stackedOn);
 
+/** The pull request's base as Control recorded it; unmerged, a Stacked Work's still targets its Base's branch (GitHub merges it only into the trunk). */
+function baseMatches(own: OwnPullRequestIdentity, expect: { repositoryId: number; base: string; stackedOn?: string | null }, facts: OwnPullRequestFacts) {
+  const onBase = !facts.merged && Boolean(expect.stackedOn) && facts.baseRef === expect.stackedOn;
+  return (facts.baseRef === expect.base || onBase) && ownBaseRecorded(own, expect) && facts.baseRepositoryId === expect.repositoryId;
+}
+
 export type MergeDecision =
   { outcome: 'merged'; merge: MergeFacts } | { outcome: 'open' | 'closed-unmerged' | 'identity-mismatch' | 'merge-unconfirmed'; reasons: string[] };
 
@@ -77,7 +83,7 @@ export function decideMerge(
   if (!expect.branch) reasons.push('OWN_BRANCH_UNKNOWN');
   else if (facts.headRef !== expect.branch || own.headRef !== expect.branch) reasons.push('HEAD_BRANCH_MISMATCH');
   if (facts.headRepositoryId !== expect.repositoryId) reasons.push('HEAD_REPOSITORY_MISMATCH');
-  if (facts.baseRef !== expect.base || !ownBaseRecorded(own, expect) || facts.baseRepositoryId !== expect.repositoryId) reasons.push('BASE_MISMATCH');
+  if (!baseMatches(own, expect, facts)) reasons.push('BASE_MISMATCH');
   if (reasons.length) return { outcome: 'identity-mismatch', reasons };
   if (facts.state === 'open' && !facts.merged) return { outcome: 'open', reasons: [] };
   if (!facts.merged) return { outcome: 'closed-unmerged', reasons: ['CLOSED_WITHOUT_MERGE'] };

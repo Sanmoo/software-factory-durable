@@ -1,0 +1,84 @@
+import type { StackStop } from '../types.js';
+
+// Pure rules of the stops of a Stacked Work: a Work below it in its pile closed without merge or cancelled stops every Work above it, also
+// one that sits above it only because independent Works line up on one stack. Nothing is discarded or taken off the stack: the Work waits
+// for the reopen of that pull request or for the removal of its label. No I/O, clock or randomness.
+
+export const stackStopImpediment = 'STACK_STOPPED';
+
+/** What the walk down a pile needs of each Work record. */
+export type PileWork = {
+  work_id: string;
+  result: string;
+  ticket: { tracker: 'github'; issueId: number; number: number } | { tracker: 'jira'; key: string };
+  repository: { base: string };
+  branch?: string | null | undefined;
+  stack?: { base: string } | null | undefined;
+  closure?: { pullRequest: number } | null | undefined;
+  publication?: { pullRequest?: { number: number } | null | undefined } | null | undefined;
+  execution?: { request: { base: string } } | null | undefined;
+  previousExecutions?: readonly { request: { base: string } }[] | undefined;
+};
+export type PileStop = Omit<Extract<StackStop, { cause: 'base-closed' | 'base-cancelled' }>, 'since'>;
+
+const stops: Readonly<Record<string, PileStop['cause']>> = { 'closed-unmerged': 'base-closed', cancelled: 'base-cancelled' };
+
+/**
+ * The Work right below this one: the Base recorded once it went on a stack, else the Work whose branch its last Execution started over (the
+ * evaluation of its Dependencies drops a Base that is no longer open, and a new cycle of that Base has another branch).
+ */
+function below(work: PileWork, records: readonly PileWork[]): PileWork | null {
+  if (work.stack) return records.find(item => item.work_id === work.stack!.base) ?? null;
+  const started = [...(work.previousExecutions ?? []), ...(work.execution ? [work.execution] : [])].at(-1)?.request.base;
+  if (!started || started === work.repository.base) return null;
+  return records.find(item => item.work_id !== work.work_id && item.branch === started) ?? null;
+}
+
+const ticketOf = (work: PileWork) => (work.ticket.tracker === 'github' ? `#${work.ticket.number}` : work.ticket.key);
+
+/**
+ * The stop of a Work by its pile: the first Work below it closed without merge or cancelled, before a delivered one ends the pile.
+ * `dependencies`: the Work's Dependencies, by issue, to tell whether the stopped Work is one of them.
+ */
+export function pileStop(work: PileWork, records: readonly PileWork[], dependencies: readonly { issueId: number }[]): PileStop | null {
+  const seen = new Set([work.work_id]);
+  for (let at = below(work, records); at && !seen.has(at.work_id); at = below(at, records)) {
+    seen.add(at.work_id);
+    if (at.result === 'delivered') return null;
+    const cause = stops[at.result];
+    if (cause) return { cause, stopped: stoppedOf(at), dependency: dependencies.some(item => isTicket(at, item.issueId)) };
+  }
+  return null;
+}
+const stoppedOf = (work: PileWork) => ({
+  work_id: work.work_id,
+  ticket: ticketOf(work),
+  pullRequest: work.closure?.pullRequest ?? work.publication?.pullRequest?.number ?? null,
+});
+const isTicket = (work: PileWork, issueId: number) => work.ticket.tracker === 'github' && work.ticket.issueId === issueId;
+
+/** Whether `pullRequest` is right above `basePullRequest` in a stack's pull requests, bottom to top. */
+export const rightAbove = (order: readonly number[], pullRequest: number, basePullRequest: number) => {
+  const at = order.indexOf(pullRequest);
+  return at > 0 && order[at - 1] === basePullRequest;
+};
+
+/** What tells one stop from another: a stop that persists keeps its `since`, and so its Notice. */
+function identity(stop: StackStop | null | undefined): string | null {
+  if (!stop) return null;
+  if ('stopped' in stop) return [stop.cause, stop.stopped.work_id, stop.stopped.pullRequest].join(':');
+  return [stop.cause, stop.pullRequest, stop.basePullRequest, ...(stop.cause === 'join-refused' ? [stop.code, stop.top ?? ''] : [])].join(':');
+}
+/** Whether two stops are the same one, the instant each began aside. */
+export const sameStop = (a: Parameters<typeof identity>[0], b: Parameters<typeof identity>[0]) => identity(a) !== null && identity(a) === identity(b);
+
+/** The next step of a `STACK_STOPPED` Impediment: the act on GitHub that resumes the Work, or the removal of its label that cancels it. */
+export function stackStopStep(stop: StackStop): string {
+  const cancel = 'removing the admission label cancels it.';
+  if (stop.cause === 'base-closed')
+    return `Pull request #${stop.stopped.pullRequest ?? '?'} of ${stop.stopped.ticket}, below it in its stack, was closed without merge: reopening it resumes this Work; ${cancel}`;
+  if (stop.cause === 'base-cancelled') return `The Work of ${stop.stopped.ticket}, below it in its stack, was cancelled: ${cancel}`;
+  if (stop.cause === 'unstacked')
+    return `Pull request #${stop.pullRequest} was taken off its stack: stacking it right above #${stop.basePullRequest} on GitHub resumes this Work; ${cancel}`;
+  return `Pull request #${stop.pullRequest} cannot join right above #${stop.basePullRequest} (${stop.code}): arranging the stack on GitHub resumes this Work; ${cancel}`;
+}
