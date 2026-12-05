@@ -24,12 +24,15 @@ function cyclesOf(nodes: ReadonlyMap<number, DependencyNode>, rootIssueId: numbe
   return cycles;
 }
 
-/** A GitHub issue as a direct Dependency: Done only when closed as completed; its index key needs its repository's id. */
-const dependencyOf = (node: DependencyNode): ObservedDependency => ({
-  ticket: node.repositoryId === null ? null : ticketKey({ repositoryId: node.repositoryId, issueId: node.issueId }),
+/**
+ * A GitHub issue as a direct Dependency: Done only when closed as completed. Its index key needs its repository's id; without it the issue
+ * may still be a Factory Ticket whose cycle is open, so its status is unknown rather than an external Done.
+ */
+const dependencyOf = ({ repositoryId, issueId, ...node }: DependencyNode): ObservedDependency => ({
+  ticket: repositoryId === null ? null : ticketKey({ repositoryId, issueId }),
   url: node.url,
   label: `#${node.number}`,
-  done: node.state === 'closed' && node.stateReason === 'completed',
+  done: repositoryId === null ? null : node.state === 'closed' && node.stateReason === 'completed',
 });
 
 /** An edge to an issue that was not read: the graph is incomplete. */

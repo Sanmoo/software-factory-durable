@@ -109,10 +109,11 @@ test(
         ['https://github.com/acme/deps/issues/5', '#5', 'external', true, null],
       ],
     );
-    // #3: the blocker lives in a repository that is not configured: inconclusive, never released, never read with another identity.
+    // #3: the blocker lives in a repository that is not configured: inconclusive, never released, never read with another identity; without
+    // its repository's identity its status is unknown.
     assert.deepEqual(
       [works[3]!.dependencies.latest!.conclusion, works[3]!.dependencies.latest!.reasons.map(r => r.code)],
-      ['inconclusive', ['DEPENDENCY_REPOSITORY_NOT_CONFIGURED']],
+      ['inconclusive', ['DEPENDENCY_REPOSITORY_NOT_CONFIGURED', 'DEPENDENCY_STATUS_UNKNOWN']],
     );
     assert.deepEqual(works[1]!.dispatch.reasons, ['DEPENDENCY_PENDING', 'EXECUTION_NOT_ENABLED']);
     assert.deepEqual(works[3]!.dispatch.reasons, ['DEPENDENCY_EVALUATION_INCONCLUSIVE', 'EXECUTION_NOT_ENABLED']);

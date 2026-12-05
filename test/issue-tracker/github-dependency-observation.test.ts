@@ -104,6 +104,15 @@ test('every read problem of the graph is a read problem of the observation, whic
   assert.equal(unconfigured.dependencies[0]!.ticket, null);
 });
 
+test('a Done Dependency whose repository identity was not read is of unknown status, never an external Done that releases', () => {
+  // Without its index key it could be a Factory Ticket whose cycle is still open: nothing is concluded, even with no graph problem.
+  const unidentified = closed(8001, 'completed', { repositoryId: null, access: 'edge-only', blockedBy: null });
+  for (const problems of [[], [{ code: 'DEPENDENCY_READ_UNAVAILABLE', issueId: 8001, nextStep: 'retry' }]])
+    assert.deepEqual(observe([node(7001, { blockedBy: [8001] }), unidentified], problems).dependencies, [
+      { ticket: null, url: 'https://github.com/acme/project/issues/1001', label: '#1001', done: null },
+    ]);
+});
+
 test('an unread root or an unread edge target is an incomplete read, never ignored', () => {
   const rootUnread = { code: 'DEPENDENCY_ROOT_UNREAD', cause: 'read', nextStep: 'The Ticket native blockers were not read; nothing is concluded.' };
   for (const root of [node(7001, { access: 'edge-only' }), node(7001, { blockedBy: null })]) {
