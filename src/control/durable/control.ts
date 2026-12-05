@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { z } from 'zod';
 import type {
+  AdapterExecutionPorts,
   AccessDependencies,
   AccessView,
   ConfiguredRepository,
@@ -369,20 +370,31 @@ const ceasedAndWaiting = (work: WorkRecord) =>
   !work.execution.slot.held &&
   (work.execution.end?.outcome === 'question' || work.queue.pending || work.impediments.length > 0);
 
-export async function openControl(options: {
+/** The ordered list of Sandbox adapters, run on its first adapter; the single `sandbox` form is a list of one. */
+function singleSandbox(execution: ExecutionPorts | AdapterExecutionPorts | undefined): ExecutionPorts | undefined {
+  if (!execution || !('sandboxes' in execution)) return execution;
+  const { sandboxes, ...common } = execution;
+  // shortcut: only the first adapter is used, until admission chooses among the adapters of the list.
+  const [first] = sandboxes;
+  if (!first) throw new Error('SANDBOX_ADAPTERS_EMPTY: the execution ports list no Sandbox adapter');
+  return { ...common, sandbox: first.sandbox, configuration: first.configuration, capacity: first.capacity };
+}
+
+export async function openControl(input: {
   storagePath: string;
   /** Host inventory of own runtime resources taken after the lock (ticket 26). `empty`/`unknown` are the coarse legacy forms. */
   runtimeInventory: 'empty' | 'unknown' | RuntimeInventory;
   access?: AccessDependencies;
   polling?: PollingOptions;
   /** Execution boundaries (sandbox lifecycle, Workers activation, Builder credentials). Absent: dispatch stays closed (EXECUTION_NOT_ENABLED). */
-  execution?: ExecutionPorts;
+  execution?: ExecutionPorts | AdapterExecutionPorts;
   /** What composes a Triager attempt. Absent: Triage requests are created and queued, never investigated. */
   triage?: TriagePorts;
   /** The session files of the Triager attempts, for the explicit transcript command, usage and retention.
    * Absent: the requests are still shown (metadata), no transcript is read and no detail is removed. */
   triageDetails?: TriageDetailPorts;
 }): Promise<Control> {
+  const options = { ...input, execution: singleSandbox(input.execution) };
   // Closed before any storage open; this increment exposes no dispatch, task, or external-effect entrypoint.
   let dispatchReason: DispatchReason | null = 'RECONCILIATION_REQUIRED';
   const controller_run_id = randomUUID();
