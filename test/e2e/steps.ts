@@ -30,8 +30,14 @@ export const terms = {
     work.checks?.latest.reasons.some(reason => reason.code === 'REQUIRED_CHECK_PENDING' && reason.subject === check) === true,
   // The same phase the Painel reads.
   'aguardando resposta': (work: ListedWork) => work.result === 'open' && work.phase.code === 'awaiting-answer',
-  // The Execution that asked has ended with its Question, and no Slot is held for it.
-  'sem ocupar Slot': (work: ListedWork) => work.execution?.end?.outcome === 'question' && !work.execution.slot.held,
+  // The Work's last Execution has ended (with its Question, its timeout or its delivery), and no Slot is held for it.
+  'sem ocupar Slot': (work: ListedWork) => Boolean(work.execution?.end) && !work.execution!.slot.held,
+  // The factory's Question on the Ticket (its marker first) that names the reason it stopped and offers both answers.
+  'Pergunta da fábrica sobre': (comment: string, reason: string) =>
+    /^<!-- software-factory:question:[0-9a-f-]+ -->\n/.test(comment) &&
+    comment.includes(reason) &&
+    / continue\n/.test(comment) &&
+    / end\n/.test(comment),
   // `factory show` lists, on the Work's Question, the comments that did not apply as answers.
   ignorada: (question: QuestionView) => question.ignored.length > 0,
   // The Work's open correction and its reason, not the phase of the queue: with a free Slot the repair queue lasts less than a polling cycle.
@@ -69,6 +75,12 @@ const outcomes = {
   'não será implementado': 'wontfix',
 } as const;
 type OutcomeName = keyof typeof outcomes;
+/** The reasons of a Question of the factory as the scenarios name them, and how its text names each. */
+const stopReasons = {
+  'o orçamento de correções': 'its correction budget is exhausted',
+  'o tempo limite': 'its Execution reached its time limit',
+} as const;
+type StopReason = keyof typeof stopReasons;
 /** The reasons of a Repair as the scenarios name them. */
 const repairReasons = {
   'mudanças pedidas no review': { code: 'HUMAN_CHANGES_REQUESTED', subject: null },
@@ -157,6 +169,11 @@ const ticketGetsQuestion =
     );
 const showsAwaitingAnswer: Step = world =>
   shown(world, 'aguardando resposta, sem ocupar Slot', work => terms['aguardando resposta'](work) && terms['sem ocupar Slot'](work));
+const ticketGetsFactoryQuestion = (reason: StopReason) => (world: FactoryWorld) =>
+  world.until(
+    () => `o Ticket não recebeu um comentário com a Pergunta da fábrica sobre ${reason}`,
+    async () => ((await world.ticketComments()).some(comment => terms['Pergunta da fábrica sobre'](comment, stopReasons[reason])) ? true : undefined),
+  );
 
 // The scenario that narrates the way from a Ticket to a Work Pronto para revisão humana, step by step: a "Dado" that summarizes a state
 // on that way replays exactly its steps up to that state.
@@ -266,6 +283,9 @@ Given('um Trabalho com PR rascunho publicado', function (this: FactoryWorld) {
 });
 Given('um Trabalho Pronto para revisão humana', function (this: FactoryWorld) {
   return replay(this, toReady);
+});
+Given('um repositório com orçamento de uma correção', function (this: FactoryWorld) {
+  this.configureRepository({ correctionLimit: 1 });
 });
 
 When('o desenvolvedor marca o Ticket como pronto para agente', function (this: FactoryWorld) {
@@ -443,6 +463,9 @@ Then('a CLI mostra o Trabalho sem recuperação gasta', function (this: FactoryW
 });
 Then('o Ticket recebe um comentário com a Pergunta', function (this: FactoryWorld) {
   return ticketGetsQuestion(asked.get(this)!)(this);
+});
+Then(/^o Ticket recebe um comentário com a Pergunta da fábrica sobre (o orçamento de correções|o tempo limite)$/, function (this: FactoryWorld, reason: StopReason) {
+  return ticketGetsFactoryQuestion(reason)(this);
 });
 Then('a CLI mostra o Trabalho aguardando resposta, sem ocupar Slot', function (this: FactoryWorld) {
   return showsAwaitingAnswer(this);
