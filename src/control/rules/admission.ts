@@ -51,20 +51,7 @@ export type PublicationFacts =
     }
   | Unavailable;
 
-/** Identity part of a GitHub Ticket reference (untagged = GitHub: persisted format-2 shapes carry no other tracker). */
-type GitHubKeyRef = Pick<Ref, 'repositoryId' | 'issueId'> & { tracker?: 'github' };
-/** Identity part of a Jira Ticket reference: (siteId, issueId). The visible key (PAG-42) never takes part. */
-type JiraKeyRef = { tracker: 'jira'; siteId: string; issueId: string };
-
-/**
- * Durable index key: tracker + immutable ids, never number/key/title/url. GitHub keeps exactly `github:repository:<id>:issue:<id>`; Jira is
- * `jira:site:<siteId>:issue:<issueId>` with each part percent-encoded (`:` included), so no two tuples share a key and no Jira key matches
- * the GitHub form.
- */
-export function ticketKey(ref: GitHubKeyRef | JiraKeyRef): string {
-  if (ref.tracker === 'jira') return `jira:site:${encodeURIComponent(ref.siteId)}:issue:${encodeURIComponent(ref.issueId)}`;
-  return `github:repository:${ref.repositoryId}:issue:${ref.issueId}`;
-}
+export { ticketKey } from '../../contracts/index.js';
 
 /** Narrows a Ticket reference to GitHub on a path that only GitHub origins reach (Jira Works are refused before it); throws otherwise. */
 export function githubOnly<T extends { tracker: string }>(ref: T): Extract<T, { tracker: 'github' }> {

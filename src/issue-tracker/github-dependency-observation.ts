@@ -1,4 +1,4 @@
-import type { DependencyObservation, DependencyObservationProblem, ObservedDependency } from '../contracts/index.js';
+import { ticketKey, type DependencyObservation, type DependencyObservationProblem, type ObservedDependency } from '../contracts/index.js';
 import type { DependencyGraphObservation, DependencyNode } from './tracker-types.js';
 
 // The pure mapping of GitHub's reachable blocked_by graph to the neutral observation of a Ticket's direct Dependencies: the graph, its
@@ -26,7 +26,7 @@ function cyclesOf(nodes: ReadonlyMap<number, DependencyNode>, rootIssueId: numbe
 
 /** A GitHub issue as a direct Dependency: Done only when closed as completed; its index key needs its repository's id. */
 const dependencyOf = (node: DependencyNode): ObservedDependency => ({
-  ticket: node.repositoryId === null ? null : `github:repository:${node.repositoryId}:issue:${node.issueId}`,
+  ticket: node.repositoryId === null ? null : ticketKey({ repositoryId: node.repositoryId, issueId: node.issueId }),
   url: node.url,
   label: `#${node.number}`,
   done: node.state === 'closed' && node.stateReason === 'completed',
