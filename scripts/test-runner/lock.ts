@@ -1,17 +1,50 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { closeSync, openSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { accessSync, closeSync, constants, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 
 export interface MachineLock {
   waitedMs: number;
   release(): void;
 }
 
-/** One heavy tier (ci/full) at a time on this machine, across worktrees and sessions. */
-export function machineLockPath(env: NodeJS.ProcessEnv = process.env): string {
+/** What the lock's place depends on about the machine: the account, its home and whether it has a runtime directory of its own. */
+export interface LockHost {
+  uid: number | undefined;
+  home: string;
+  /** Whether `path` is a directory this account owns and can write. */
+  usable(path: string): boolean;
+}
+
+export function realLockHost(): LockHost {
+  const uid = process.getuid?.();
+  return {
+    uid,
+    home: homedir(),
+    usable: path => {
+      try {
+        const info = statSync(path);
+        if (!info.isDirectory() || info.uid !== uid) return false;
+        accessSync(path, constants.W_OK);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
+/**
+ * One heavy tier (ci/full) at a time on this machine, across worktrees and sessions. The lock is a file of the account's runtime
+ * directory: XDG_RUNTIME_DIR, else the standard /run/user/<uid> when the account has it, so a session that exports the variable and one
+ * that does not share one lock. A machine with no runtime directory (a guest without a login session) keeps it in the account's state
+ * directory, which does not change with TMPDIR.
+ */
+export function machineLockPath(env: NodeJS.ProcessEnv = process.env, host: LockHost = realLockHost()): string {
   if (env.FACTORY_TEST_RUNNER_LOCK) return env.FACTORY_TEST_RUNNER_LOCK;
-  if (!env.XDG_RUNTIME_DIR) throw new Error('TEST_RUNNER_LOCK_UNAVAILABLE: XDG_RUNTIME_DIR is not set, so there is no machine lock for ci/full');
-  return join(env.XDG_RUNTIME_DIR, 'software-factory-test-runner.lock');
+  const runtime = env.XDG_RUNTIME_DIR || (host.uid !== undefined && host.usable(`/run/user/${host.uid}`) ? `/run/user/${host.uid}` : undefined);
+  if (runtime) return join(runtime, 'software-factory-test-runner.lock');
+  return join(env.XDG_STATE_HOME || join(host.home, '.local/state'), 'software-factory/test-runner.lock');
 }
 
 /**
@@ -20,6 +53,7 @@ export function machineLockPath(env: NodeJS.ProcessEnv = process.env): string {
  * Node opens files close-on-exec, so test processes never inherit it.
  */
 export async function acquireMachineLock(path: string, holder: Record<string, unknown>, log: (line: string) => void, now = Date.now): Promise<MachineLock> {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const fd = openSync(path, 'a', 0o600);
   const started = now();
   const stdio = ['ignore', 'ignore', 'pipe', fd] as const;
