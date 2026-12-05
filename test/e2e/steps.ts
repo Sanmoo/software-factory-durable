@@ -314,10 +314,11 @@ async function harnessFails(world: FactoryWorld, failing: HarnessFailure) {
 /** One Reviewer answers on its own, where the two differ. */
 const reviewerAnswers = (agent: AgentName, answer: ReviewAnswer) => async (world: FactoryWorld) =>
   (await world.factory()).agents.reviewerAnswers(world.until.bind(world), agent, answer);
-const reviewer = '(o Revisor de Spec|o Revisor de Standards)';
+const reviewers = 'o Revisor de Spec|o Revisor de Standards';
+const reviewer = `(${reviewers})`;
 const builderTreats = (treatment: Treatment) => async (world: FactoryWorld) => (await world.factory()).agents.builderTreats(world.until.bind(world), treatment);
 /** The agents whose Harness a scenario of the Harness Claude Code feature makes fail. */
-const harnessAgent = '(o Builder|o Revisor de Standards|o Revisor de Spec)';
+const harnessAgent = `(o Builder|${reviewers})`;
 const showsQuotaWait: Step = (world, name) => shown(world, 'aguardando a quota do Harness', terms['aguarda a quota do Harness'], name);
 // The first scenario of the Entrega feature, up to the CLI showing the Work in execution, with its Builder at work.
 const toExecuting = [ticket, developerMarksReady, showsExecuting, (world: FactoryWorld) => world.executionStarted()];
