@@ -138,6 +138,34 @@ test('an installation failure is noticed as the operator’s, with removing the 
   assert.match(unknown!.body, /^This Work stopped: its Execution ended, a failure/m);
 });
 
+test('on a Jira Card the same Impediments are noticed with the same identity, without the title and with the label on the Card', () => {
+  const credential = blockedFailureImpediment('w', 'ref', 'ACTIVATE_CREDENTIAL_UNAVAILABLE', at, 'deterministic');
+  const onCard = (facts: Partial<NoticeFacts>) =>
+    work({ ticket: { tracker: 'jira' }, authorization: { ...work().authorization, basis: { label: { name: 'factory-ready' } } } as never, ...facts });
+  const github = noticesDue(work({ impediments: [credential], execution: { blockedRequest: { code: 'ACTIVATE_CREDENTIAL_UNAVAILABLE' } } }))[0]!;
+  const [notice, ...rest] = noticesDue(onCard({ impediments: [credential], execution: { blockedRequest: { code: 'ACTIVATE_CREDENTIAL_UNAVAILABLE' } } }));
+  assert.deepEqual(rest, []);
+  assert.equal(notice!.key, github.key);
+  assert.equal(
+    notice!.body,
+    github.body
+      .replace('**Software Factory notice**\n\n', '')
+      .replace(operatorFooter, 'There is nothing to answer here. Removing the label `factory-ready` from this Card cancels the Work.'),
+  );
+  const closedOnCard = onCard({
+    result: 'closed-unmerged',
+    impediments: [impediment({ code: 'PULL_REQUEST_CLOSED_UNMERGED', scope: 'work', since: at, nextStep: '' })],
+    closure: { observedAt: at, pullRequest: 7 },
+  });
+  assert.deepEqual(
+    noticesDue(closedOnCard).map(item => item.key),
+    [`PULL_REQUEST_CLOSED_UNMERGED:${at}`],
+    'a cycle closed with its pull request is told on the Card too',
+  );
+  // The label back on an ended cycle is told on the Card by its notices before admission.
+  assert.deepEqual(noticesDue(onCard({ result: 'cancelled', newCycleRefusal: { codes: ['PREDECESSOR_PULL_REQUEST_OPEN'], since: at } })), []);
+});
+
 test('a missing sandbox capability is noticed as the operator’s, and tells the developer to cancel, change the declaration and put the label back', () => {
   const [notice, ...rest] = noticesDue(work({ missingCapabilities: ['persistent-disk', 'docker'] }));
   assert.deepEqual(rest, []);

@@ -21,7 +21,9 @@ export type JiraCommentPurpose =
   /** Jira ticket 06: guidance to a `/factory` comment of the Card that did not apply (by its ingress request). */
   | { kind: 'reply'; workId: string; request_id: string }
   /** Jira ticket 09: the delivery notice of a Work whose own PR was merged (told once; delivery never depends on it). */
-  | { kind: 'delivery'; workId: string };
+  | { kind: 'delivery'; workId: string }
+  /** The Notice of a Jira Work that waits for a native act or for the operator (one per Notice the Work recorded). */
+  | { kind: 'notice'; workId: string; noticeId: string };
 /** An unsettled effect is never abandoned (spec §4/§5): it stays pending and visible, retried with bounded backoff, never blindly. */
 export type JiraCommentState = 'intended' | 'attempting' | 'unknown' | 'pending' | 'failed' | 'published' | 'withdrawn';
 export type JiraCommentEffect = {
