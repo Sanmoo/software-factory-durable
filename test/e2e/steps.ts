@@ -37,10 +37,7 @@ export const terms = {
   'sem ocupar Slot': (work: ListedWork) => Boolean(work.execution?.end) && !work.execution!.slot.held,
   // The factory's Question on the Ticket (its marker first) that names the reason it stopped and offers both answers.
   'Pergunta da fábrica sobre': (comment: string, reason: string) =>
-    /^<!-- software-factory:question:[0-9a-f-]+ -->\n/.test(comment) &&
-    comment.includes(reason) &&
-    / continue\n/.test(comment) &&
-    / end\n/.test(comment),
+    /^<!-- software-factory:question:[0-9a-f-]+ -->\n/.test(comment) && comment.includes(reason) && / continue\n/.test(comment) && / end\n/.test(comment),
   // `factory show` lists, on the Work's Question, the comments that did not apply as answers.
   ignorada: (question: QuestionView) => question.ignored.length > 0,
   // The Work's open correction and its reason, not the phase of the queue: with a free Slot the repair queue lasts less than a polling cycle.
@@ -566,9 +563,12 @@ Then('a CLI mostra o Trabalho sem recuperação gasta', function (this: FactoryW
 Then('o Ticket recebe um comentário com a Pergunta', function (this: FactoryWorld) {
   return ticketGetsQuestion(asked.get(this)!)(this);
 });
-Then(/^o Ticket recebe um comentário com a Pergunta da fábrica sobre (o orçamento de correções|o tempo limite)$/, function (this: FactoryWorld, reason: StopReason) {
-  return ticketGetsFactoryQuestion(reason)(this);
-});
+Then(
+  /^o Ticket recebe um comentário com a Pergunta da fábrica sobre (o orçamento de correções|o tempo limite)$/,
+  function (this: FactoryWorld, reason: StopReason) {
+    return ticketGetsFactoryQuestion(reason)(this);
+  },
+);
 Then('a CLI mostra o Trabalho aguardando resposta, sem ocupar Slot', function (this: FactoryWorld) {
   return showsAwaitingAnswer(this);
 });
