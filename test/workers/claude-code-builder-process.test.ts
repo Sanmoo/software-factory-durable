@@ -461,9 +461,18 @@ test(
     const second = await installed.worker('boot-b', 'bbbb');
     const copied = await copyPreservedSession(root, second.sessions, ref, ref.format);
     const answer = 'FACTORY ANSWER: use docs/smoke.md.';
-    const run = await launch(t, [{ text: 'done' }], { directory: second.profile, bootstrap: { prompt: answer, continuedSession: copied } });
+    // The binary writes the continued session in place: when the worker reports it, the binary is gone and the file is final.
+    let aliveAtResult: Promise<number[]> | undefined;
+    const run = await launch(t, [{ text: 'done' }], {
+      directory: second.profile,
+      bootstrap: { prompt: answer, continuedSession: copied },
+      answer: message => {
+        if (message.kind === 'worker-result') aliveAtResult ??= claudeCodeProcesses(second.profile);
+      },
+    });
     const result = resultOf(run);
     assert.equal(result.status, 'completed');
+    assert.deepEqual(await aliveAtResult, []);
 
     // The first request to the API double carries the earlier turns, then the answer.
     const [request] = run.api.messages();

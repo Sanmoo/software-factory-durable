@@ -630,6 +630,8 @@ export async function executeSession(options: Options, invocation: Invocation, r
   const halted = () => roleTools.gate?.suspended() === true || roleTools.asked() !== undefined || roleTools.yielded();
   const stop = () => roleTools.swap() || halted();
   let failure: HarnessFailure | undefined;
+  // The binary writes a continued session in place until it exits: the session is reported only after every binary ended.
+  const exits: Promise<unknown>[] = [];
   // The session, resuming `resume` when given; opened again, new, when the binary could not resume a Reviewer's copy.
   const open = (resume: { file: string } | undefined) => {
     const input = sessionInput(prompt);
@@ -637,7 +639,11 @@ export async function executeSession(options: Options, invocation: Invocation, r
       prompt: input.input,
       options: {
         pathToClaudeCodeExecutable: claudeCodeExecutable(),
-        spawnClaudeCodeProcess: spawned => spawnClaudeCode(spawned, signal),
+        spawnClaudeCodeProcess: spawned => {
+          const child = spawnClaudeCode(spawned, signal);
+          exits.push(new Promise(resolve => child.once('exit', resolve).once('error', resolve)));
+          return child;
+        },
         abortController: ending.abort,
         cwd: directories.work,
         // The budget's request timeout bounds each request to the model, as on the Pi.
@@ -696,6 +702,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
     }
     usage.close();
   }
+  await Promise.all(exits);
   const { turns } = opened.at(-1)!;
   const ends = outcome(roleTools.asked(), roleTools.yielded(), completedNormally(signal, ended), ending.cause(), failure, turns.quota(), budget.closure());
   const sessionFile = await preservedSession(profile.directory, directories.config, turns.sessionId(), resumed.continued);
