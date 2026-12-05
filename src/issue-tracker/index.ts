@@ -15,7 +15,7 @@ export { githubDependencyObservation } from './github-dependency-observation.js'
 import { githubDependencyObservation } from './github-dependency-observation.js';
 export * from './jira-types.js';
 export { createJiraTracker, jiraInputsOf } from './jira.js';
-export { jiraVisibleBlockers, readJiraDependencies } from './jira-dependencies.js';
+export { readJiraDependencies } from './jira-dependencies.js';
 import type {
   DependencyGraphObservation,
   DependencyNode,

@@ -129,3 +129,28 @@ test("who removes an inconclusive evaluation follows its cause: a link type with
   await h.until(works => inconclusive(works)?.owner === 'developer', 'an ambiguous direction waits for the developer');
   assert.deepEqual(latest((await h.byKey())['PAG-1']!), ['inconclusive', ['JIRA_LINK_DIRECTION_AMBIGUOUS']]);
 });
+
+test('a Card with a pending or inconclusive Dependency is admitted pending, with no notice on the Card, and starts by itself once it is Done', async t => {
+  const ops9 = card('70202', 'OPS-9', { projectId: '10099', labels: [], statusCategory: 'indeterminate' });
+  const depends = { id: '10500', name: 'Depends', inward: 'depends on', outward: 'is depended on by' };
+  const jira: JiraRemote = {
+    cards: [
+      card('70001', 'PAG-1', { links: [blockedBy('911', '70202', 'OPS-9')] }),
+      card('70002', 'PAG-2', { links: [{ linkId: '912', type: depends, end: 'inward', issue: { issueId: '70202', key: 'OPS-9' } }] }),
+      ops9,
+    ],
+    catalogue: [blocksType, depends],
+  };
+  const h = await harness(t, jira, remote => executionDoubles(remote, []).ports);
+  await h.start();
+  await h.until(works => Boolean(works['PAG-1']?.dependencies.latest && works['PAG-2']?.dependencies.latest), 'both Cards are admitted and evaluated');
+  const works = await h.byKey();
+  assert.deepEqual(latest(works['PAG-1']!), ['pending', ['EXTERNAL_BLOCKER_NOT_DONE']]);
+  assert.deepEqual(latest(works['PAG-2']!), ['inconclusive', ['JIRA_LINK_TYPE_CUSTOM']]);
+  assert.equal(works['PAG-1']!.execution, null);
+  assert.deepEqual(h.doubles.comments, {}, 'no notice on any Card for a Dependency');
+  ops9.statusCategory = 'done';
+  await h.until(works => Boolean(works['PAG-1']?.execution), 'Done releases PAG-1 and it starts');
+  assert.deepEqual(latest((await h.byKey())['PAG-1']!), ['satisfied', []]);
+  assert.deepEqual(h.doubles.comments, {});
+});

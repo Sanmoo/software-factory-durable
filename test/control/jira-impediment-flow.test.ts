@@ -33,16 +33,15 @@ const card = (issueId: string, key: string): JiraTicketRef => ({
 });
 const pag42 = card('81017', 'PAG-42');
 const routeNone: JiraEvaluation = { decision: 'blocked', reasons: [{ code: 'JIRA_ROUTE_NONE', nextStep: 'No component routes; set one routed component.' }] };
-const blocker: JiraEvaluation = {
+const divergent: JiraEvaluation = {
   decision: 'blocked',
-  reasons: [{ code: 'JIRA_BLOCKER_NOT_DONE', blocker: { issueId: '70301', key: 'SEC-10' }, nextStep: 'A visible blocker of the Card is not Done.' }],
+  reasons: [{ code: 'JIRA_ROUTE_DIVERGENT', repositories: ['equipe/a', 'equipe/b'], nextStep: 'Keep components that route to one repository.' }],
 };
 const candidate = (ticket: JiraTicketRef, evaluation: JiraEvaluation): JiraCandidateEvaluation => ({
   ticket,
   evaluation,
   observedAt: '2026-11-21T10:00:00.000Z',
   route: evaluation.decision === 'not-candidate' ? null : { kind: 'none' },
-  blockers: null,
 });
 const round = (...candidates: JiraCandidateEvaluation[]): JiraSourceEvaluation => ({
   kind: 'evaluated',
@@ -163,10 +162,9 @@ test('a refused Card is told once per impediment, again for a new reason, never 
     assert.ok(body.includes('- No component routes; set one routed component.'));
     await notice(round(candidate(pag42, routeNone)));
     assert.equal(site.posts.length, 1, 'the same impediment is not told twice');
-    await notice(round(candidate(pag42, blocker)));
+    await notice(round(candidate(pag42, divergent)));
     assert.equal(site.posts.length, 2, 'a new reason is told');
     assert.notEqual(site.posts[1]!.lines[0], header, 'with another logical reference');
-    assert.doesNotMatch(site.posts[1]!.lines.join('\n'), /SEC-10|70301/, 'never the neighbour');
     await notice(round(candidate(pag42, { decision: 'not-candidate', reasons: [] })));
     await notice(
       round(candidate(card('81018', 'PAG-43'), { decision: 'unverifiable', reasons: [{ code: 'JIRA_COMPONENTS_UNVERIFIABLE', nextStep: 'Read again.' }] })),
@@ -315,7 +313,7 @@ test('a crash between the attempt and the answer is reconciled at the next start
     );
 
     site.outcomes.push('refused');
-    await noticeJiraImpediments({ session: store.session, tracker: site.tracker, source, evaluation: round(candidate(card('81018', 'PAG-43'), blocker)) });
+    await noticeJiraImpediments({ session: store.session, tracker: site.tracker, source, evaluation: round(candidate(card('81018', 'PAG-43'), divergent)) });
     assert.equal(site.posts.length, 3);
     await noticeJiraImpediments({
       session: store.session,
@@ -328,7 +326,7 @@ test('a crash between the attempt and the answer is reconciled at the next start
       (await readJiraNotices(store.session)).comments.map(item => item.state),
       ['published', 'withdrawn'],
     );
-    await noticeJiraImpediments({ session: store.session, tracker: site.tracker, source, evaluation: round(candidate(card('81018', 'PAG-43'), blocker)) });
+    await noticeJiraImpediments({ session: store.session, tracker: site.tracker, source, evaluation: round(candidate(card('81018', 'PAG-43'), divergent)) });
     assert.equal(site.posts.length, 4, 'label back with the same reason: told, since the withdrawn notice never reached the Card');
   } finally {
     await store.close();

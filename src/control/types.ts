@@ -68,7 +68,6 @@ import type {
   IssueTracker,
   DependencyReads,
   JiraAccessDiagnostic,
-  JiraBlocker,
   JiraBlockerReads,
   JiraContentReads,
   JiraComments,
@@ -1408,7 +1407,6 @@ export type Impediment = {
  * produced it: only an evaluation of the current round may release a start/resume/repair.
  */
 export type DependencyEvaluation = {
-  /** `jira-rest` (Jira ticket 04): visible "is blocked by" neighbours of a Jira Work's Card (principals/blockers/cycles empty; reasons carry the Jira codes). */
   evaluationId: string;
   attemptId: string;
   source: 'github-rest' | 'jira-rest';
@@ -1429,8 +1427,6 @@ export type DependencyEvaluation = {
   limitations: string[];
   /** The Base this Work may start stacked over (the conclusion stays `pending`). */
   stackedOn?: StackBase;
-  /** Jira ticket 04: the visible blockers observed (local diagnosis: a neighbour may belong to a restricted project). */
-  jira?: { blockers: JiraBlocker[] };
 };
 export type DependencyState = {
   latest: DependencyEvaluation | null;
@@ -1805,7 +1801,7 @@ export type TicketContent = {
 };
 /**
  * Jira ticket 04: evidence of a Jira Work's admission (spec §3.5): the Card re-read by ID immediately before the commit, with the source
- * configuration in force — entry label, the single destination its components route to, and the visible blockers all in Done.
+ * configuration in force — entry label and the single destination its components route to.
  */
 export type JiraAuthorizationEvidence = {
   source: 'jira-rest';
@@ -1815,7 +1811,6 @@ export type JiraAuthorizationEvidence = {
     projectId: string;
     label: { name: string };
     route: { componentIds: string[]; repository: string };
-    blockers: { observedAt: string; coverage: 'visible'; blockers: JiraBlocker[]; limitations: string[] };
   };
 };
 /**

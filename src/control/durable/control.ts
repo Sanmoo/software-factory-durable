@@ -37,7 +37,6 @@ import {
   admitTicket,
   polledWork,
   initialize,
-  candidateStackBase,
   ownCycles,
   stackBaseFor,
   pendingJiraWorks,
@@ -56,7 +55,7 @@ import {
 import { acceptForgetConfirm, acceptForgetPlan } from './forget.js';
 import { ticketKey } from '../rules/admission.js';
 import { forgottenNextStep, forgottenNotRecoverable } from '../rules/forget.js';
-import { createPoller, systemClock, type StackTarget } from './polling.js';
+import { createPoller, systemClock } from './polling.js';
 import { triageCapacity, triageRequestImpediments } from '../rules/triage-operator.js';
 import { createTriageOperator } from './triage-operator.js';
 import { createTriageDiscovery } from './triage-discovery.js';
@@ -424,19 +423,12 @@ export async function openControl(options: {
     ...(quota ? ['HARNESS_QUOTA_WAIT'] : []),
   ];
   const configuredRepository = (repository: string) => options.access?.repositories.find(scope => scope.repository.toLowerCase() === repository.toLowerCase());
-  /**
-   * The Base a Work (by id), or a Ticket not admitted yet in its destination, may stack over: under the repository's `stackedPullRequests`
-   * and GitHub's native stacks there, whatever the Ticket's tracker.
-   */
-  const stackBase = async (target: StackTarget, result: StackDependencies) => {
-    if (typeof target !== 'string') {
-      if (!target.repository.stackedPullRequests) return null;
-      return candidateStackBase(state, target.repositoryId, result, stacksSupported(target.repository));
-    }
-    const work = await readWork(state, target);
+  /** The Base a Work may stack over: under the repository's `stackedPullRequests` and GitHub's native stacks there, whatever its tracker. */
+  const stackBase = async (work_id: string, result: StackDependencies) => {
+    const work = await readWork(state, work_id);
     const scope = work ? configuredRepository(work.repository.repository) : undefined;
     if (!scope?.stackedPullRequests) return null;
-    return stackBaseFor(state, target, result, stacksSupported(scope));
+    return stackBaseFor(state, work_id, result, stacksSupported(scope));
   };
   const stacksSupported = (scope: ConfiguredRepository) => async () => (await options.access?.repository.readStackSupport?.(scope))?.kind === 'supported';
   // Question publication and answer ingestion need the tracker; they run whatever the dispatch barrier (no spawn involved).

@@ -2,7 +2,6 @@
 // included (a Proxy records any method not modelled and answers unavailable), so a test can assert absence of comments/writes.
 import {
   jiraInputsOf,
-  jiraVisibleBlockers,
   readJiraDependencies,
   type JiraLinkTypeIndication,
   type JiraComponentEvent,
@@ -352,8 +351,6 @@ export function jiraDoubles(remote: JiraRemote) {
       return { kind: 'observed', source: 'jira-rest', observedAt: observedAt(), siteId, issueId, key: found.key, statusCategory: found.statusCategory };
     },
     // The adapter's own assembly over these modelled reads: direction and the mapping to the neutral observation are the adapter's.
-    readVisibleBlockers: (root, links, readAt, catalogue) =>
-      jiraVisibleBlockers(reads, root, links, readAt, catalogue ?? (() => reads.readLinkTypes(root.siteId)), remote.linkTypes ?? []),
     readDependencies: ticket => {
       calls.push({ method: 'readDependencies', args: ticket.issueId });
       return readJiraDependencies(reads, ticket, remote.linkTypes ?? []);

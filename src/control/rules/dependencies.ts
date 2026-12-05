@@ -230,13 +230,7 @@ export function evaluateDependencies(input: { observation: DependencyObservation
 }
 
 export const dependencyImpedimentCodes = ['DEPENDENCIES_NOT_EVALUATED', 'DEPENDENCY_PENDING', 'DEPENDENCY_EVALUATION_INCONCLUSIVE'] as const;
-const satisfactionCodes = new Set([
-  'EXTERNAL_BLOCKER_NOT_DONE',
-  'OWN_TICKET_NOT_DONE',
-  'OWN_CYCLE_OPEN',
-  'OWN_CYCLE_MEMORY_MISSING',
-  /** Jira ticket 04: a visible "is blocked by" neighbour of a Jira Work's Card not in the Done category. */ 'JIRA_BLOCKER_NOT_DONE',
-]);
+const satisfactionCodes = new Set(['EXTERNAL_BLOCKER_NOT_DONE', 'OWN_TICKET_NOT_DONE', 'OWN_CYCLE_OPEN', 'OWN_CYCLE_MEMORY_MISSING']);
 
 /** Who removes an Impediment, as control/types names it; repeated here because control/types imports this module. */
 type ImpedimentOwner = 'developer' | 'operator' | 'none';

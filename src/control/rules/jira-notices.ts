@@ -3,15 +3,8 @@
 import type { JiraEvaluation, JiraReason, JiraReasonCode } from './jira-admission.js';
 import { newCycleRefusalCodes } from './new-cycle.js';
 
-/** Reasons a Card may be told about: known impediments whose `nextStep` never names a neighbour (it may be in a restricted project). */
-const communicable: ReadonlySet<JiraReasonCode> = new Set([
-  'JIRA_ROUTE_NONE',
-  'JIRA_ROUTE_DIVERGENT',
-  'JIRA_BLOCKER_NOT_DONE',
-  'JIRA_LINK_TYPE_CUSTOM',
-  'JIRA_LINK_DIRECTION_AMBIGUOUS',
-  ...newCycleRefusalCodes,
-]);
+/** Reasons a Card may be told about: known impediments to its admission. A Dependency is never one (the Panel and the CLI show it). */
+const communicable: ReadonlySet<JiraReasonCode> = new Set(['JIRA_ROUTE_NONE', 'JIRA_ROUTE_DIVERGENT', ...newCycleRefusalCodes]);
 export type NoticeLocalCode = 'JIRA_NOTICE_NOT_CANDIDATE' | 'JIRA_NOTICE_ELIGIBLE' | 'JIRA_NOTICE_UNVERIFIABLE' | 'JIRA_NOTICE_AUDIENCE_UNCERTAIN';
 export type NoticeDecision =
   | { kind: 'notify'; reasonKey: string; steps: string[] }
@@ -20,7 +13,7 @@ export type NoticeDecision =
 
 /**
  * Identity of the impediment as the Card would read it: the communicable codes and the configuration data they carry (divergent
- * repositories). Neighbour identities are local diagnosis and never part of it: another hidden blocker is the same visible impediment.
+ * repositories).
  */
 function reasonKey(reasons: readonly JiraReason[]): string {
   return [
@@ -33,23 +26,11 @@ function reasonKey(reasons: readonly JiraReason[]): string {
 }
 
 /**
- * Whether the notice's audience is confirmed, from observed facts only: the comment is posted without a visibility restriction, so it
- * reaches whoever can see the Card; that audience is acceptable when the Card itself was just re-read by ID with the configured account
- * (`cardReread`) and the text carries no data of another issue (no neighbour key or ID in any step). It never claims more: who can see the
- * Card is not provable by one account (`doctor` keeps `commentAudience` unverified).
- */
-function audienceConfirmed(cardReread: boolean, reasons: readonly JiraReason[], steps: readonly string[]): boolean {
-  if (!cardReread) return false;
-  const neighbours = reasons.flatMap(reason => (reason.blocker ? [reason.blocker.key, reason.blocker.issueId] : [])).filter(Boolean);
-  return !steps.some(step =>
-    neighbours.some(neighbour => new RegExp(`(?<![A-Za-z0-9-])${neighbour.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9])`).test(step)),
-  );
-}
-
-/**
  * Whether a freshly evaluated Card is told why its Work did not start (spec §3 step 4). Only a `blocked` Card whose label was just re-read
- * (intent confirmed) and whose audience is confirmed ({@link audienceConfirmed}) is told; the same impediment is never told twice in a row,
- * a different one is. Label gone, eligible, unverifiable or an audience that cannot be confirmed: local only.
+ * (intent confirmed) is told: the comment is posted without a visibility restriction, so it reaches whoever can see the Card, which the
+ * configured account just re-read by ID (who can see the Card is not provable by one account: `doctor` keeps `commentAudience`
+ * unverified). The same impediment is never told twice in a row, a different one is. Label gone, eligible, unverifiable or a Card not
+ * re-read: local only.
  */
 export function impedimentNotice(input: { evaluation: JiraEvaluation; cardReread: boolean; notified: string | null }): NoticeDecision {
   const { evaluation } = input;
@@ -59,7 +40,7 @@ export function impedimentNotice(input: { evaluation: JiraEvaluation; cardReread
   if (evaluation.decision === 'unverifiable' || !told.length) return { kind: 'local', code: 'JIRA_NOTICE_UNVERIFIABLE', reasonKey: null };
   const key = reasonKey(told);
   const steps = [...new Set(told.map(reason => reason.nextStep))];
-  if (!audienceConfirmed(input.cardReread, evaluation.reasons, steps)) return { kind: 'local', code: 'JIRA_NOTICE_AUDIENCE_UNCERTAIN', reasonKey: key };
+  if (!input.cardReread) return { kind: 'local', code: 'JIRA_NOTICE_AUDIENCE_UNCERTAIN', reasonKey: key };
   if (input.notified === key) return { kind: 'already-notified', reasonKey: key };
   return { kind: 'notify', reasonKey: key, steps };
 }

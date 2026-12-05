@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { jiraInputOrder } from '../contracts/index.js';
 import type { DependencyReads, IssueTracker, TriageWriteResult } from './tracker-types.js';
-import { jiraVisibleBlockers, readJiraDependencies } from './jira-dependencies.js';
+import { readJiraDependencies } from './jira-dependencies.js';
 import type {
   JiraBlockerReads,
   JiraCapabilityFact,
@@ -694,9 +694,6 @@ export function createJiraTracker(options: {
     },
     async readDependencyGraph(ticket) {
       return notAvailable(ticket.siteId);
-    },
-    async readVisibleBlockers(root, links, readAt, catalogue) {
-      return jiraVisibleBlockers(tracker, root, links, readAt, catalogue ?? (() => tracker.readLinkTypes(root.siteId)), linkTypesOf(root.siteId));
     },
     async readDependencies(ticket) {
       return readJiraDependencies(tracker, ticket, linkTypesOf(ticket.siteId));

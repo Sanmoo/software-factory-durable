@@ -74,7 +74,12 @@ async function withReadyCard(t: { after(fn: () => Promise<void>): void }, config
   const h = await harness(t, jira, configured, execution ? remote => executionDoubles(remote, []).ports : undefined);
   await h.start();
   const first = await h.byKey();
-  assert.deepEqual(Object.keys(first), ['PAG-1'], 'a Card blocked by a Card without a ready pull request is not admitted');
+  const waiting = first['PAG-2']!.dependencies.latest!;
+  assert.deepEqual(
+    [waiting.conclusion, waiting.reasons.map(reason => reason.code), waiting.stackedOn],
+    ['pending', ['OWN_TICKET_NOT_DONE'], undefined],
+    'a Card blocked by a Card without a ready pull request is admitted and waits',
+  );
   const base = first['PAG-1']!.work_id;
   await h.stop();
   const opened = await openStore(h.storagePath);
@@ -111,9 +116,10 @@ test('a stacked Card starts its Execution over the branch of its Base', async t 
   assert.deepEqual([work.execution?.request.base, work.dependencies.latest?.stackedOn?.label], ['factory/3-abcdef12', 'PAG-1']);
 });
 
-test('with stackedPullRequests off, a Card blocked by a Card whose Work is ready waits for its blocker, not admitted', async t => {
+test('with stackedPullRequests off, a Card blocked by a Card whose Work is ready waits for its blocker, never stacked', async t => {
   const { h } = await withReadyCard(t, scope);
-  assert.deepEqual(Object.keys(await h.byKey()), ['PAG-1']);
+  const latest = (await h.byKey())['PAG-2']!.dependencies.latest!;
+  assert.deepEqual([latest.conclusion, latest.stackedOn], ['pending', undefined]);
 });
 
 /** An own pull request of a Card's Work, `number` from `headRef` into `baseRef`. */
@@ -131,7 +137,7 @@ const published = (number: number, branch: string, base: string) => (work: WorkR
 
 /**
  * PAG-1, PAG-2 blocked by PAG-1 and PAG-3 blocked by PAG-2, each published as soon as admitted (#7, #8 over PAG-1's branch, #9 over PAG-2's),
- * cycled until #8 and #9 joined one native stack [7, 8, 9] (unless `nativeStacks` were arranged by a person beforehand). A Card is admitted only once its blocker is ready, so each is seeded in turn.
+ * cycled until #8 and #9 joined one native stack [7, 8, 9] (unless `nativeStacks` were arranged by a person beforehand). Each is seeded in turn.
  */
 async function stackOfThreeCards(t: { after(fn: () => Promise<void>): void }, nativeStacks?: number[][]) {
   const jira: JiraRemote = {
@@ -156,7 +162,7 @@ async function stackOfThreeCards(t: { after(fn: () => Promise<void>): void }, na
   ];
   await h.start({ executing: false });
   for (const [key, seed] of seeds) {
-    await until(h, works => Boolean(works[key]), `${key} is admitted once its blocker is ready`);
+    await until(h, works => Boolean(works[key]), `${key} is admitted`);
     const work = (await h.byKey())[key]!;
     await h.stop();
     const opened = await openStore(h.storagePath);

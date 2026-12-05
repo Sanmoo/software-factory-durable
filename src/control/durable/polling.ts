@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { DependencyObservation, GitHubTicketRef, JiraLinkTypesObservation, JiraTicketRef, TicketRef } from '../../issue-tracker/index.js';
+import type { DependencyObservation, GitHubTicketRef, JiraTicketRef, TicketRef } from '../../issue-tracker/index.js';
 import type { EnvironmentDeclarationObservation } from '../../contracts/index.js';
 import type { WorkEnvironment } from '../types.js';
 import type {
@@ -19,7 +19,7 @@ import { evaluateDependencies, type DependencyConclusion, type OwnCycleFacts, ty
 import { suspendsAdmission } from '../rules/triage.js';
 import type { TriageDiscovery } from './triage-discovery.js';
 import type { AdmissionEvidence, AdmissionResult, WorkRecord } from './admission.js';
-import { admittedJiraEvaluation, evaluateJiraTicket, jiraStackDependencies, type JiraCandidateEvaluation } from './jira-evaluation.js';
+import { evaluateJiraTicket, type JiraCandidateEvaluation } from './jira-evaluation.js';
 
 const maxTimer = 2 ** 31 - 1;
 
@@ -135,10 +135,7 @@ function unavailableSignals(
     ...(transientCodes.has(facts.code) ? { failed: true as const } : {}),
   };
 }
-/** A Work by its id, or a Ticket not admitted yet in its destination. */
-export type StackTarget = string | { repository: ConfiguredRepository; repositoryId: number };
 type JiraTracker = NonNullable<NonNullable<AccessDependencies['trackers']>['jira']>;
-type ObservedBlockers = Extract<NonNullable<JiraCandidateEvaluation['blockers']>, { kind: 'observed' }>;
 
 /**
  * Single sequential polling loop in the existing owner (no scheduler/broker). Each cycle visits due repositories one at a time, so
@@ -164,8 +161,8 @@ export function createPoller(deps: {
   /** Ticket 44: record a read of the environment declaration on a pending Work not pinned yet. */
   recordEnvironment?(work_id: string, observation: EnvironmentDeclarationObservation): Promise<unknown>;
   ownCycles(tickets: string[]): Promise<Record<string, OwnCycleFacts>>;
-  /** The Base a Work (by id), or a Ticket not admitted yet in its destination, may stack over, given its pending Dependencies. */
-  stackBase?(target: StackTarget, result: StackDependencies): Promise<StackBase | null>;
+  /** The Base a Work may stack over, given its pending Dependencies. */
+  stackBase?(work_id: string, result: StackDependencies): Promise<StackBase | null>;
   record(work_id: string, evaluation: DependencyEvaluation): Promise<unknown>;
   /** Called after every completed polling iteration (same loop; no scheduler). */
   afterCycle?(): Promise<void>;
@@ -562,15 +559,11 @@ export function createPoller(deps: {
 
   /**
    * Jira ticket 04, one listed Card: index -> pause -> FRESH re-read by ID with the CURRENT source configuration (label, components ->
-   * destination, visible blockers) -> admission of an eligible Card to its single revalidated destination. Refusals create nothing and
-   * write nothing to Jira (impediment notices are ticket 05's); index and pause are checked again inside the admission commit.
+   * destination) -> admission of an eligible Card to its single revalidated destination, whatever its Dependencies (the round's pending
+   * Works evaluate them next, as GitHub's). Refusals create nothing and write nothing to Jira (impediment notices are ticket 05's); index
+   * and pause are checked again inside the admission commit.
    */
-  async function jiraEntry(
-    source: JiraSource,
-    ref: JiraTicketRef,
-    attemptId: string,
-    catalogue: () => Promise<JiraLinkTypesObservation>,
-  ): Promise<Outcome & { evaluated?: JiraCandidateEvaluation }> {
+  async function jiraEntry(source: JiraSource, ref: JiraTicketRef, attemptId: string): Promise<Outcome & { evaluated?: JiraCandidateEvaluation }> {
     const tracker = deps.access.trackers!.jira!;
     const existing = answeringWork(await deps.indexed(ref));
     if (existing) {
@@ -583,7 +576,7 @@ export function createPoller(deps: {
       };
     let evaluated;
     try {
-      evaluated = await evaluateJiraTicket({ tracker, source, authorizedRepositories: executable(), ticket: ref, catalogue });
+      evaluated = await evaluateJiraTicket({ tracker, source, authorizedRepositories: executable(), ticket: ref });
     } catch {
       return {
         view: held(ref, [
@@ -602,11 +595,10 @@ export function createPoller(deps: {
         evaluated,
         view: held(ticket, [notCandidateHold(source, evaluated)], observedAt),
       };
-    if (evaluation.decision !== 'eligible') return blockedEntry(source, evaluated, attemptId);
+    if (evaluation.decision !== 'eligible') return { evaluated, view: held(ticket, evaluation.reasons, observedAt), ...jiraSignals(evaluation.reasons) };
     const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === evaluation.repository.toLowerCase())!;
     const repositoryId = repositoryIds.get(configured.repository.toLowerCase());
-    const blockers = evaluated.blockers;
-    if (repositoryId === undefined || blockers?.kind !== 'observed')
+    if (repositoryId === undefined)
       return {
         view: held(
           ticket,
@@ -619,56 +611,16 @@ export function createPoller(deps: {
           observedAt,
         ),
       };
-    return admitJiraCard(source, evaluated, configured, repositoryId, blockers, attemptId);
+    return admitJiraCard(source, evaluated, configured, repositoryId, attemptId);
   }
 
-  /** A blocked Card: admitted when it may start stacked, otherwise held with its reasons. */
-  async function blockedEntry(source: JiraSource, evaluated: JiraCandidateEvaluation, attemptId: string) {
-    const stacked = await stackedCandidate(evaluated);
-    if (stacked) return admitJiraCard(source, stacked.evaluated, stacked.configured, stacked.repositoryId, stacked.blockers, attemptId, stacked.stacked);
-    const { ticket, observedAt, evaluation } = evaluated;
-    return {
-      evaluated,
-      view: held(
-        ticket,
-        evaluation.reasons.map(reason => ({ ...reason })),
-        observedAt,
-      ),
-      ...jiraSignals(evaluation.reasons),
-    };
-  }
-  /**
-   * A Card blocked only by visible blockers not in Done, routed to a single destination, that may start stacked over its Base there: it is
-   * admitted as an eligible one, with its pending blockers and that Base. Otherwise (null) it waits, as any blocked Card.
-   */
-  async function stackedCandidate(evaluated: JiraCandidateEvaluation) {
-    const destination = onlyBlockedByCards(evaluated);
-    if (!destination) return null;
-    const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === destination.repository.toLowerCase());
-    const repositoryId = configured ? repositoryIds.get(configured.repository.toLowerCase()) : undefined;
-    if (!configured || repositoryId === undefined) return null;
-    const stackedOn = await deps.stackBase?.({ repository: configured, repositoryId }, jiraStackDependencies(evaluated.ticket, destination.blockers.blockers));
-    if (!stackedOn) return null;
-    const eligible = { decision: 'eligible' as const, repository: destination.repository, reasons: [] as [] };
-    const stacked = { stackedOn, reasons: evaluated.evaluation.reasons };
-    return { evaluated: { ...evaluated, evaluation: eligible }, configured, repositoryId, blockers: destination.blockers, stacked };
-  }
-  /** The single destination and the observed blockers of a Card held only by visible blockers not in Done; null otherwise. */
-  function onlyBlockedByCards({ evaluation, route, blockers }: JiraCandidateEvaluation) {
-    if (evaluation.decision !== 'blocked' || route?.kind !== 'single' || blockers?.kind !== 'observed') return null;
-    return evaluation.reasons.every(reason => reason.code === 'JIRA_BLOCKER_NOT_DONE') ? { repository: route.repository, blockers } : null;
-  }
-
-  /** Jira ticket 04: admission of an eligible Card to its revalidated destination, with the round's environment read and visible blockers. */
+  /** Jira ticket 04: admission of an eligible Card to its revalidated destination, with the round's environment read. */
   async function admitJiraCard(
     source: JiraSource,
     evaluated: JiraCandidateEvaluation,
     configured: ConfiguredRepository,
     repositoryId: number,
-    blockers: ObservedBlockers,
     attemptId: string,
-    /** The Card starts stacked over this Base, its blockers still pending. */
-    stacked?: Parameters<typeof admittedJiraEvaluation>[2],
   ): Promise<Outcome & { evaluated?: JiraCandidateEvaluation }> {
     const { ticket, observedAt } = evaluated;
     const environment = await readEnvironment(configured, attemptId);
@@ -677,7 +629,6 @@ export function createPoller(deps: {
       repository: { repository: configured.repository, repositoryId, base: configured.base },
       observedAt,
       environment,
-      dependencies: admittedJiraEvaluation(blockers, attemptId, stacked),
       authorization: {
         source: 'jira-rest',
         basis: {
@@ -692,12 +643,6 @@ export function createPoller(deps: {
               )
               .map(route => route.componentId),
             repository: configured.repository,
-          },
-          blockers: {
-            observedAt: blockers.observedAt,
-            coverage: 'visible',
-            blockers: structuredClone(blockers.blockers),
-            limitations: [...blockers.limitations],
           },
         },
       },
@@ -754,19 +699,8 @@ export function createPoller(deps: {
       unavailable('JIRA_TRACKER_NOT_COMPOSED', 'This installation has no Jira adapter composed; nothing is read from the source.', new Date().toISOString());
       return;
     }
-    let types: Promise<JiraLinkTypesObservation> | undefined;
-    const catalogue = () =>
-      (types ??= tracker.readLinkTypes(source.siteId).catch(() => ({
-        kind: 'unavailable' as const,
-        source: 'jira-rest' as const,
-        observedAt: new Date().toISOString(),
-        siteId: source.siteId,
-        completeness: 'incomplete' as const,
-        code: 'POLLING_QUERY_FAILED',
-        nextStep: 'Unexpected failure while reading the link types.',
-      })));
     const discovered = source.discover
-      ? await jiraDiscovery(source, tracker, attemptId, catalogue)
+      ? await jiraDiscovery(source, tracker, attemptId)
       : { kind: 'observed' as const, observedAt: null, candidates: null, evaluatedCards: [], waitSeconds: undefined, failed: false };
     if (discovered.kind !== 'observed') {
       const { listing } = discovered;
@@ -793,7 +727,7 @@ export function createPoller(deps: {
   }
 
   /** Jira ticket 04: the listing of a discovering source and the admission of its Cards, one at a time until Jira asks to wait. */
-  async function jiraDiscovery(source: JiraSource, tracker: JiraTracker, attemptId: string, catalogue: () => Promise<JiraLinkTypesObservation>) {
+  async function jiraDiscovery(source: JiraSource, tracker: JiraTracker, attemptId: string) {
     const listing = await guarded(source.siteId, () =>
       tracker.listCandidates({ tracker: 'jira', siteId: source.siteId, url: source.url, projectId: source.projectId, label: source.label }),
     );
@@ -812,7 +746,7 @@ export function createPoller(deps: {
         });
         continue;
       }
-      const outcome = await jiraEntry(source, ref, attemptId, catalogue);
+      const outcome = await jiraEntry(source, ref, attemptId);
       if (outcome.evaluated) evaluatedCards.push(outcome.evaluated);
       waitSeconds = widerWait(waitSeconds, outcome.waitSeconds);
       failed ||= Boolean(outcome.failed);

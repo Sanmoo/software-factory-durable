@@ -162,7 +162,6 @@ export const works = defineDocFamily<{ work: WorkRecord | null }, null>({
 export type AdmissionEvidence = GitHubAdmissionEvidence | JiraAdmissionEvidence;
 /**
  * Jira ticket 04 (spec §3.5): a Jira Card re-read by ID and decided eligible with the current configuration immediately before the commit.
- * `dependencies` is that same read's visible-blockers evaluation (current round): no `DEPENDENCIES_NOT_EVALUATED` is added for Jira.
  * `repository.repositoryId` is the destination's GitHub identity (observed by the GitHub polling of that repository), never a Jira fact.
  */
 export type JiraAdmissionEvidence = {
@@ -170,7 +169,6 @@ export type JiraAdmissionEvidence = {
   repository: { repository: string; repositoryId: number; base: string };
   observedAt: string;
   authorization: JiraAuthorizationEvidence;
-  dependencies: DependencyEvaluation;
   environment?: EnvironmentDeclarationObservation;
 };
 export type GitHubAdmissionEvidence = {
@@ -197,19 +195,15 @@ export async function initialize(session: Session) {
   }, BACKGROUND_CONTEXT);
 }
 
-/** GitHub: replaced by the first native dependency evaluation of the same polling round; Jira: evaluated by the admitting re-read. */
-function admissionImpediments(jira: JiraAdmissionEvidence | null, admittedAt: string): Impediment[] {
-  return jira
-    ? []
-    : [
-        impediment({
-          code: 'DEPENDENCIES_NOT_EVALUATED',
-          scope: 'work',
-          since: admittedAt,
-          nextStep: 'Native blocked_by evaluation must complete before any dispatch; the next polling round evaluates it.',
-        }),
-      ];
-}
+/** Replaced by the first Dependency evaluation of the same polling round, whatever the tracker. */
+const admissionImpediments = (admittedAt: string): Impediment[] => [
+  impediment({
+    code: 'DEPENDENCIES_NOT_EVALUATED',
+    scope: 'work',
+    since: admittedAt,
+    nextStep: 'The Dependency evaluation must complete before any dispatch; the next polling round evaluates it.',
+  }),
+];
 
 /** Ticket 44: the outcome of the environment declaration read in the admitting round (null when the caller read none). */
 function admissionEnvironment(evidence: AdmissionEvidence, work_id: string, admittedAt: string) {
@@ -248,16 +242,6 @@ function admissionAuthorization(jira: JiraAdmissionEvidence | null, github: GitH
         tracking:
           'Authorization recorded at admission. While the Work is open, complete reads of the Ticket that find it closed or without the label in a row cancel it; absence from a listing is never treated as withdrawal.',
       };
-}
-
-/** Jira: the visible-blockers evaluation of the admitting re-read is the Work's current one; GitHub: none yet. */
-function admissionDependencies(jira: JiraAdmissionEvidence | null): WorkRecord['dependencies'] {
-  return jira
-    ? {
-        latest: jira.dependencies,
-        lastComplete: { evaluationId: jira.dependencies.evaluationId, observedAt: jira.dependencies.observedAt, conclusion: jira.dependencies.conclusion },
-      }
-    : { latest: null, lastComplete: null };
 }
 
 /**
@@ -327,9 +311,8 @@ export async function admitTicket(
     const jira = evidence.ticket.tracker === 'jira' ? (evidence as JiraAdmissionEvidence) : null;
     const github = jira ? null : (evidence as GitHubAdmissionEvidence);
     const origin = jira ? ('jira-polling' as const) : ('github-polling' as const);
-    // GitHub: replaced by the first native dependency evaluation of the same polling round; a crash in between keeps the Work held.
-    // Jira: the visible blockers were evaluated by the re-read that decided this admission (recorded as the Work's current evaluation).
-    const impediments = admissionImpediments(jira, admittedAt);
+    // Replaced by the first Dependency evaluation of the same polling round; a crash in between keeps the Work held.
+    const impediments = admissionImpediments(admittedAt);
     // Ticket 44: the environment declaration read at the base tip in the same round, pinned with the Work (or the impediment saying why not).
     const outcome = admissionEnvironment(evidence, work_id, admittedAt);
     if (outcome?.impediment) impediments.push(outcome.impediment);
@@ -343,7 +326,7 @@ export async function admitTicket(
       authorization: admissionAuthorization(jira, github),
       queue: { category: 'normal', sequence, pending: true },
       impediments,
-      dependencies: admissionDependencies(jira),
+      dependencies: { latest: null, lastComplete: null },
       execution: null,
       branch: null,
       pullRequest: null,
@@ -495,9 +478,6 @@ async function withOwnWorks(session: Session, blockers: StackDependencies['block
     return current ? { ...item, work_id: current, classification: 'own' as const } : item;
   });
 }
-/** The Base a Ticket not admitted yet may start stacked over in its destination: {@link stackBaseFor} before any start. */
-export const candidateStackBase = (session: Session, repositoryId: number, result: StackDependencies, supported: () => Promise<boolean>) =>
-  stackOver(session, { repositoryId, started: false }, result, supported);
 async function stackOver(
   session: Session,
   target: { repositoryId: number; started: boolean },

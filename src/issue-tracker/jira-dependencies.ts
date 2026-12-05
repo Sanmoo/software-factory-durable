@@ -70,7 +70,7 @@ export type JiraBlockerSource = {
  * The visible blockers of a Card from its links as just read (`null`: not read completely, never "no link"): the catalogue (once per call of
  * `catalogue`) gives each link its direction, then each distinct blocker neighbour's status category is read by ID. A failed read stops.
  */
-export async function jiraVisibleBlockers(
+async function jiraVisibleBlockers(
   reads: JiraBlockerSource,
   root: JiraTicketRef,
   observed: readonly JiraLink[] | null,

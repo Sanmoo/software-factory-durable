@@ -64,13 +64,16 @@ ticketSources:
   também destino de rota Jira faz a configuração ser recusada, com o caminho das duas fontes, mesmo
   quando uma delas tem `discover: false`. GitHub e Jira convivem na mesma instalação em repositórios
   diferentes; vários projetos Jira podem rotear para o mesmo repositório, e um projeto para vários.
-- Um Card é admitido quando tem a etiqueta, está no projeto, os componentes levam a **um único**
-  destino e os bloqueadores visíveis (`is blocked by`) estão em *Done*. Rota ausente, destinos
-  divergentes ou bloqueador aberto viram um aviso no Card; leitura incompleta fica só no diagnóstico
-  local. A Factory só enxerga o que a conta enxerga: ausência visível não prova ausência global.
+- Um Card é admitido quando tem a etiqueta, está no projeto e os componentes levam a **um único**
+  destino. Rota ausente ou destinos divergentes viram um aviso no Card; leitura incompleta fica só no
+  diagnóstico local. As Dependências (bloqueadores visíveis, `is blocked by`) não impedem a admissão:
+  o Trabalho fica pendente até cada uma estar na categoria *Done* e começa sozinho depois. O Card não
+  recebe aviso por Dependência; o Painel e a CLI mostram o impedimento e o dono dele. A Factory só
+  enxerga o que a conta enxerga: ausência visível não prova ausência global.
 - O tipo `Blocks` padrão do site (nome e rótulos originais, único) é interpretado sozinho. Um tipo de
   vínculo customizado (`JIRA_LINK_TYPE_CUSTOM`) ou um `Blocks` editado/duplicado
-  (`JIRA_LINK_DIRECTION_AMBIGUOUS`) **impede a admissão** até você indicar o sentido em `linkTypes`, pelo
+  (`JIRA_LINK_DIRECTION_AMBIGUOUS`) deixa a avaliação de Dependências do Trabalho **inconclusiva** (ele
+  não começa) até você indicar o sentido em `linkTypes`, pelo
   ID do tipo (`GET /rest/api/3/issueLinkType`; o diagnóstico mostra o ID): `inward` = o vizinho que vem
   como `inwardIssue` bloqueia o Card, `outward` = o que vem como `outwardIssue` bloqueia, `none` = o tipo
   nunca bloqueia. A indicação nunca substitui o `Blocks` padrão nem os tipos padrão que não bloqueiam.
