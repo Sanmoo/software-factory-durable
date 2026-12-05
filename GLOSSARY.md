@@ -39,6 +39,12 @@ Máximo de Triagers investigando ao mesmo tempo na instalação; não é um Slot
 Execution motivada por conflito, check obrigatório, review humano ou comando autorizado de correção.
 _Avoid_: hotfix
 
+**Budget** (Orçamento):
+Limites de um Work, fixados na sua admissão: correções, recuperações e continuações. Quando um deles acaba, o Work espera a decisão de um desenvolvedor.
+
+**Execution timeout** (Tempo limite):
+Duração máxima de uma Execution, configurada por repositório. Uma Execution que a ultrapassa é interrompida.
+
 **Loss** (Perda):
 Fim de um Sandbox sem que a fábrica tenha confirmado no repositório todo o trabalho do Builder; o que não estava confirmado é dado como perdido e fica registrado no Work. Não é um Impediment.
 
@@ -59,6 +65,9 @@ Work cujo PR saiu de rascunho, com reviews dos agentes concluídos, validações
 
 **Delivered** (Entregue):
 Work cujo merge foi confirmado no GitHub.
+
+**Cancelled** (Cancelado):
+Work encerrado sem entrega por decisão de uma pessoa: o desenvolvedor tirou a label de admissão, fechou o Ticket ou respondeu `end`, ou o operador o cancelou na instalação.
 
 **Stacked Work** (Trabalho empilhado):
 Work que começou sobre o PR aberto da sua Dependency pendente, em vez de esperar o merge dela, e entra na pilha dela pelo topo. Empilhar não satisfaz a Dependency.
