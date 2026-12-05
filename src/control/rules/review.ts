@@ -8,6 +8,7 @@ import {
 } from '../../contracts/index.js';
 import type { ExecutionView, QuestionView, ReviewRoundView, VerificationView } from '../types.js';
 import { fenced } from './continuation.js';
+import { freeCorrection } from './repair.js';
 import { reviewContextLines, type ReviewPullRequest, type ReviewTicket } from './review-context.js';
 
 export const reviewerRoles: readonly ReviewerRole[] = ['standards', 'spec'];
@@ -328,13 +329,59 @@ export function classifyCapture(input: { summary: ProposalHandoff; identity: Pro
   if (now.content.clean && now.content.headMatches) return { kind: 'exemption', exemption: { kind: 'identical-commit', ...exemption } };
   return { kind: 'review' };
 }
+/**
+ * {@link classifyCapture}, and before any reviewed round of the Execution, a base update Repair's capture that commits exactly the patch
+ * the published round reviewed (`rebased`, {@link rebaseBasis}), rebased onto the Base's head, needs no reviewer either.
+ */
+export function classifyRepairCapture(input: Parameters<typeof classifyCapture>[0] & { rebased: Reviewed | null }): CaptureClass {
+  return !lastReviewed(input.rounds) && input.rebased ? rebasedCapture(input.summary, input.rebased) : classifyCapture(input);
+}
+const sameVersion = (a: ProposalHandoff['spec'], b: ProposalHandoff['spec']) =>
+  (a?.version ?? null) === (b?.version ?? null) && (a?.sha256 ?? null) === (b?.sha256 ?? null);
+/** Same patch identity (blind to line numbers), committed with a clean tree whose HEAD holds that content. */
+const samePatch = (now: ProposalHandoff, before: ProposalHandoff) =>
+  Boolean(now.content?.clean && now.content.headMatches && now.patchId && now.patchId === before.patchId);
+/** Same request, instructions and branch. */
+const sameContext = (now: ProposalHandoff, before: ProposalHandoff) =>
+  sameVersion(now.spec, before.spec) && sameVersion(now.instructions, before.instructions) && now.branch === before.branch;
+function rebasedCapture(now: ProposalHandoff, reviewed: Reviewed): CaptureClass {
+  const before = reviewed.handoff.summary;
+  const applicable = ['clean', 'findings'].includes(reviewed.conclusion ?? '') && reviewed.applicability === 'current';
+  if (!before || !applicable || !samePatch(now, before) || !sameContext(now, before)) return { kind: 'review' };
+  return {
+    kind: 'exemption',
+    exemption: { kind: 'rebased', reviewedRound: reviewed.round, head: now.head, reviewedHead: before.head, contentSha256: now.content!.sha256 },
+  };
+}
+/** The reviewed round an exemption stands on: the published round for `rebased`, else the Execution's last reviewed round. */
+export const exemptionBasis = <T extends Pick<ReviewRoundView, 'kind'>>(
+  exemption: Pick<NonNullable<ReviewRoundView['exemption']>, 'kind'> | null | undefined,
+  rounds: readonly T[],
+  rebased: T | null,
+): T | undefined => (!exemption ? undefined : exemption.kind === 'rebased' ? (rebased ?? undefined) : lastReviewed(rounds));
+/**
+ * The reviewed round a base update Repair (only `BASE_UPDATE_REQUIRED` reasons) may stand on: the verified reviewed round of the Execution
+ * whose content the Work's pull request carries. Null for any other Execution.
+ */
+export function rebaseBasis(
+  work: { publication?: { basisExecutionId: string } | null; previousExecutions?: readonly ExecutionView[] | null },
+  execution: Pick<ExecutionView, 'request'>,
+): ReviewRoundView | null {
+  if (!freeCorrection(execution.request.repair?.reasons)) return null;
+  const basis = (work.previousExecutions ?? []).find(item => item.executionId === work.publication?.basisExecutionId);
+  const verification = basis?.review?.verification;
+  if (verification?.status !== 'verified') return null;
+  return basis!.review!.rounds.find(item => item.round === verification.reviewedRound && (item.kind ?? 'review') === 'review') ?? null;
+}
 
 /** Pure: what the Builder receives when no new round is needed (or, for the closing capture, the ending notice). */
 export function exemptionPrompt(input: { round: number; exemption: NonNullable<ReviewRoundView['exemption']>; conclusion: string }): string {
   const why =
     input.exemption.kind === 'identical-commit'
       ? `commit ${input.exemption.head} holds exactly the content reviewed in round ${input.exemption.reviewedRound} (clean tree, same content identity ${input.exemption.contentSha256})`
-      : `the content and context are unchanged since review round ${input.exemption.reviewedRound}`;
+      : input.exemption.kind === 'rebased'
+        ? `commit ${input.exemption.head} carries exactly the patch reviewed in round ${input.exemption.reviewedRound}, rebased onto the Base's head (clean tree)`
+        : `the content and context are unchanged since review round ${input.exemption.reviewedRound}`;
   return (
     `FACTORY REVIEW — capture ${input.round}: no new reviewer round is needed: ${why}. The round ${input.exemption.reviewedRound} opinions (conclusion ` +
     `${input.conclusion}) still apply, and your treatments and gates of this capture are recorded. Your tools are available again. If you change anything, ` +
@@ -420,6 +467,9 @@ export function inheritedFindings(rounds: readonly ReviewRoundView[]): { round: 
  * finding, the gates and the waivers, over the FINAL captured content. Control never interprets the documents or certifies the sources;
  * absence of evidence is never success; a human waiver never satisfies a GitHub required check.
  */
+/** The round whose opinions apply to the final capture: the published one for a final `rebased` exemption, else the last reviewed one. */
+const verifiedRound = (rounds: readonly ReviewRoundView[], rebased: ReviewRoundView | null | undefined) =>
+  rounds.at(-1)?.exemption?.kind === 'rebased' ? exemptionBasis(rounds.at(-1)!.exemption, rounds, rebased ?? null) : lastReviewed(rounds);
 export function verifyExecution(input: {
   at: string;
   workId: string;
@@ -428,6 +478,8 @@ export function verifyExecution(input: {
    * their findings is known and validated (never TREATMENT_UNKNOWN_FINDING), but an untreated one is not owed here, since the continuation is
    * reviewed again. They never count as this Execution's reviewed or final round. */
   inherited?: readonly ReviewRoundView[];
+  /** The reviewed round a `rebased` exemption stands on ({@link rebaseBasis}): it counts as the reviewed round only through that exemption. */
+  rebased?: ReviewRoundView | null;
   question(id: string): { workId: string; state: QuestionView['state'] } | null;
   /** True only for a preserved source file the Host verified (exists, regular/no-follow, listed in that version's sources.json). */
   source(reference: string): boolean;
@@ -435,7 +487,7 @@ export function verifyExecution(input: {
   const reasons: string[] = [];
   const rounds = input.rounds;
   const last = rounds.at(-1);
-  const reviewed = lastReviewed(rounds);
+  const reviewed = verifiedRound(rounds, input.rebased);
   const result = (extra: Partial<VerificationView>): VerificationView => ({
     at: input.at,
     status: reasons.length ? 'not-verified' : 'verified',

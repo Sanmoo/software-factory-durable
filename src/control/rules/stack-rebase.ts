@@ -4,19 +4,40 @@ import type { RepairReason, StackAncestry } from '../types.js';
 // the Stacked Work's head. GitHub does not say it in the pull request nor in the stack, so the Factory compares the two heads itself. A
 // Base that is not ready (a Repair still under way) triggers nothing. No I/O, clock or randomness.
 
-/** What the Factory knows of the Base: its work_id, whether it is ready for human review, its pull request's branch and head. */
-export type BaseHead = { work_id: string; ready: boolean; branch: string; head: string };
+/**
+ * What the Factory knows of the Base: its work_id, whether its head is settled (nothing of its own under way) and also ready for human
+ * review, its pull request's branch and head.
+ */
+export type BaseHead = { work_id: string; settled: boolean; ready: boolean; branch: string; head: string };
 type StackedWork = {
   result: string;
-  stack?: { base: string; ancestry?: StackAncestry | null } | null;
+  stack?: { base: string; stack?: number | null; ancestry?: StackAncestry | null } | null;
   publication?: { state: string; base: string; linkedHeads?: string[]; pullRequest: { headSha: string } | null } | null;
 };
 
-/** The two heads to compare, or null when the Base is not this Work's, not ready, or the Work's head is not one the Factory linked. */
+/**
+ * The two heads to compare, or null when the Base is not this Work's, not ready, or the Work's head is not one the Factory linked. The top
+ * of the stack a Work was retargeted to (not joined yet) needs only a settled head: the join does not wait for it to be ready.
+ */
 export function stackRebaseQuery(work: StackedWork, base: BaseHead | null): { baseHead: string; head: string } | null {
   const head = linkedHead(work);
-  if (work.result !== 'open' || !base?.ready || base.work_id !== work.stack?.base || work.publication?.base !== base.branch) return null;
+  if (!base || !moves(work, base) || !onBase(work, base)) return null;
   return head && head !== base.head ? { baseHead: base.head, head } : null;
+}
+const moves = (work: StackedWork, base: BaseHead) => (work.stack?.stack === null ? base.settled : base.ready);
+const onBase = (work: StackedWork, base: BaseHead) => work.result === 'open' && base.work_id === work.stack?.base && work.publication?.base === base.branch;
+/**
+ * The top a Work was retargeted to, as the Base it joins right above, once its pull request at `head` contains that top's current head
+ * (the same head, or the recorded comparison of these two heads); null before.
+ */
+export function retargetedJoin(
+  stack: { basePullRequest: number; ticket?: string; ancestry?: StackAncestry | null },
+  top: BaseHead | null,
+  head: string,
+): { work_id: string; pullRequest: number; ticket: string } | null {
+  const ancestry = stack.ancestry;
+  const contains = top && (top.head === head || (ancestry?.contained === true && ancestryAnswers(ancestry, { baseHead: top.head, head })));
+  return contains ? { work_id: top.work_id, pullRequest: stack.basePullRequest, ticket: stack.ticket ?? '' } : null;
 }
 /** The head of the Work's published pull request when the Factory linked it. */
 function linkedHead(work: StackedWork): string | null {

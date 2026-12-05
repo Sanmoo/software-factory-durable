@@ -508,7 +508,8 @@ exit "\${response%%"
   trace.body = input;
   if ((known?.permissions ?? {}).pull_requests !== 'write') { status = 403; body = { message: 'Resource not accessible by integration' }; }
   else if (!found) { status = 404; body = { message: 'Not Found' }; }
-  else if (Object.keys(request).some(key => key !== 'body' && key !== 'title')) process.exit(20);
+  else if (Object.keys(request).some(key => key !== 'body' && key !== 'title' && key !== 'base')) process.exit(20);
+  else if (request.base !== undefined) { found.base = { ...found.base, ref: request.base }; saveWorld(world); body = { ...found, html_url: 'https://github.com/' + repo.name + '/pull/' + found.number }; }
   else { Object.assign(found, request); saveWorld(world); body = { ...found, html_url: 'https://github.com/' + repo.name + '/pull/' + found.number }; }
   } else if (method !== 'GET' && !stackWrite) process.exit(16);
   else if (/^\\/pulls\\/\\d+\\/(reviews|comments)$/.test(rest) && repo.id === 3) {

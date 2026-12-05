@@ -84,24 +84,39 @@ export type DependencyConclusion = {
 };
 /** The Base a Stacked Work starts over: its Ticket and the branch of its open pull request. */
 export type StackBase = { work_id: string; issueId: number; number: number; url: string; pullRequest: number; branch: string };
-/** What the Factory knows of a Base candidate's Work: its destination, whether it is open, its own pull request and its readiness. */
-export type BaseFacts = { repositoryId: number; open: boolean; pullRequest: { number: number; branch: string } | null; ready: boolean };
+/**
+ * What the Factory knows of a Base candidate's Work: its destination, whether it is open, its own pull request, its readiness and the
+ * Work right below it in its pile (null: at the bottom, over the trunk).
+ */
+export type BaseFacts = {
+  repositoryId: number;
+  open: boolean;
+  pullRequest: { number: number; branch: string } | null;
+  ready: boolean;
+  below: string | null;
+};
 
 /**
- * Whether a Work (in a repository with `stackedPullRequests` on) may start over the open pull request of its Dependency: exactly one pending direct
- * Dependency, an own Work of the same destination with its own pull request open and ready for human review. Ready decides only the
- * start: once the Work started on that branch (`startedOn`), it stays stacked.
+ * Whether a Work (in a repository with `stackedPullRequests` on) may start over the open pull request of its Dependency: every pending direct
+ * Dependency an own Work, all in the same pile, and the highest of them (which contains the others) of the same destination with its own
+ * pull request open and ready for human review. Ready decides only the start: once the Work started stacked (`started`), it stays stacked.
  */
 export function stackBase(input: {
   result: Pick<DependencyConclusion, 'conclusion' | 'blockers'>;
   repositoryId: number;
   bases: Record<string, BaseFacts | undefined>;
-  startedOn: string | null;
+  started: boolean;
 }): StackBase | null {
-  const blocker = onlyPendingOwn(input.result);
+  const pending = pendingOwn(input.result);
+  const pile = (work_id: string) => {
+    const ids: string[] = [];
+    for (let at: string | null = work_id; at && !ids.includes(at); at = input.bases[at]?.below ?? null) ids.push(at);
+    return ids;
+  };
+  const blocker = pending.find(item => pending.every(other => pile(item.work_id!).includes(other.work_id!)));
   const base = blocker ? input.bases[blocker.work_id!] : undefined;
   if (!blocker || !base?.open || !base.pullRequest || base.repositoryId !== input.repositoryId) return null;
-  if (!base.ready && input.startedOn !== base.pullRequest.branch) return null;
+  if (!base.ready && !input.started) return null;
   return {
     work_id: blocker.work_id!,
     issueId: blocker.issueId,
@@ -111,17 +126,26 @@ export function stackBase(input: {
     branch: base.pullRequest.branch,
   };
 }
-/** The only pending direct Dependency of a pending evaluation, when it is an own Work; otherwise null. */
-function onlyPendingOwn(result: Pick<DependencyConclusion, 'conclusion' | 'blockers'>): BlockerView | null {
+/** The pending direct Dependencies of a pending evaluation when every one is an own Work; otherwise none. */
+function pendingOwn(result: Pick<DependencyConclusion, 'conclusion' | 'blockers'>): BlockerView[] {
   const pending = result.conclusion === 'pending' ? result.blockers.filter(item => item.direct && !item.satisfied) : [];
-  const blocker = pending.length === 1 ? pending[0]! : null;
-  return blocker?.work_id && blocker.classification === 'own' ? blocker : null;
+  return pending.every(item => item.work_id && item.classification === 'own') ? pending : [];
 }
-/** The branch an Execution of the Work starts over: its Base's branch while it is stacked, else the trunk. */
+/** The Work right below this one in its pile: the recorded Base once it went on a stack, else the Base it started over; null otherwise. */
+export const stackedBase = (work: {
+  stack?: { base: string } | null | undefined;
+  dependencies?: { latest: { stackedOn?: StackBase | undefined } | null } | null | undefined;
+}) => work.stack?.base ?? work.dependencies?.latest?.stackedOn?.work_id ?? null;
+/**
+ * The branch an Execution of the Work starts over: once on a stack (or retargeted to its top), the branch its own pull request targets;
+ * else, while it is stacked, its Base's branch; else the trunk.
+ */
 export const startBranch = (work: {
   repository: { base: string };
+  stack?: unknown;
+  publication?: { base: string } | null;
   dependencies?: { latest: { stackedOn?: StackBase | undefined } | null } | null | undefined;
-}) => work.dependencies?.latest?.stackedOn?.branch ?? work.repository.base;
+}) => (work.stack && work.publication ? work.publication.base : (work.dependencies?.latest?.stackedOn?.branch ?? work.repository.base));
 /** Whether an evaluation lets the Work start: its Dependencies satisfied, or pending with a Base to stack on. */
 export const startable = (evaluation: { conclusion: DependencyConclusion['conclusion']; stackedOn?: StackBase | undefined }) =>
   evaluation.conclusion === 'satisfied' || (evaluation.conclusion === 'pending' && Boolean(evaluation.stackedOn));

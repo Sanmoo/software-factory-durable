@@ -16,6 +16,7 @@ import {
   dependencyImpediments,
   ownCycleFor,
   stackBase,
+  stackedBase,
   type BaseFacts,
   type DependencyConclusion,
   type OwnCycle,
@@ -447,12 +448,20 @@ export async function ownCycles(session: Session, issueIds: number[]): Promise<R
   return result;
 }
 
-/** What the Factory knows of each pending own direct Dependency's Work, by work_id: a Base candidate. */
+/**
+ * What the Factory knows of each pending own direct Dependency's Work, by work_id, and of every Work below it in its pile: Base candidates.
+ * shortcut: a pile deeper than 64 Works is read only that far (it then makes no single pile); raise it if specs grow that long.
+ */
 async function baseFacts(session: Session, blockers: DependencyConclusion['blockers']): Promise<Record<string, BaseFacts>> {
   const bases: Record<string, BaseFacts> = {};
-  for (const blocker of blockers.filter(item => item.direct && !item.satisfied && item.work_id)) {
-    const base = (await session.snapshot(works, blocker.work_id!, BACKGROUND_CONTEXT))?.work;
-    if (base) bases[blocker.work_id!] = baseFactsOf(base);
+  const queue = blockers.filter(item => item.direct && !item.satisfied && item.work_id).map(item => item.work_id!);
+  for (let read = 0; queue.length && read < 64; read++) {
+    const work_id = queue.shift()!;
+    if (bases[work_id]) continue;
+    const base = (await session.snapshot(works, work_id, BACKGROUND_CONTEXT))?.work;
+    if (!base) continue;
+    bases[work_id] = baseFactsOf(base);
+    if (bases[work_id].below) queue.push(bases[work_id].below);
   }
   return bases;
 }
@@ -463,17 +472,18 @@ const baseFactsOf = (base: WorkRecord): BaseFacts => {
     open: base.result === 'open',
     pullRequest: pull ? { number: pull.number, branch: pull.headRef } : null,
     ready: Boolean(base.readiness && readyForHumanReview(base.readiness)),
+    below: stackedBase(base),
   };
 };
-/** The branch the Work's last Execution started over, when not the trunk: a Stacked Work's Base branch. */
-function startedOn(work: WorkRecord): string | null {
+/** Whether the Work's last Execution started over another branch than the trunk: it started stacked. */
+function startedStacked(work: WorkRecord): boolean {
   const started = [...(work.previousExecutions ?? []), ...(work.execution ? [work.execution] : [])].at(-1)?.request.base ?? null;
-  return started !== work.repository.base ? started : null;
+  return started !== null && started !== work.repository.base;
 }
 
 /**
  * The Base a Work may start stacked over now, or null (the pure `stackBase` over the Work records), in a repository with
- * `stackedPullRequests` on. Before the Work's first start on that Base, GitHub must offer native stacks in the repository (`supported`, read
+ * `stackedPullRequests` on. Before the Work's first start stacked, GitHub must offer native stacks in the repository (`supported`, read
  * only then): without them the Work waits for the merge.
  */
 export async function stackBaseFor(
@@ -484,9 +494,9 @@ export async function stackBaseFor(
 ): Promise<StackBase | null> {
   const work = (await session.snapshot(works, work_id, BACKGROUND_CONTEXT))?.work;
   if (!work || result.conclusion !== 'pending') return null;
-  const started = startedOn(work);
-  const found = stackBase({ result, repositoryId: work.repository.repositoryId, bases: await baseFacts(session, result.blockers), startedOn: started });
-  return found && (started === found.branch || (await supported())) ? found : null;
+  const started = startedStacked(work);
+  const found = stackBase({ result, repositoryId: work.repository.repositoryId, bases: await baseFacts(session, result.blockers), started });
+  return found && (started || (await supported())) ? found : null;
 }
 
 /** The last complete evaluation after `evaluation`: itself when complete and conclusive, otherwise the previous one. */

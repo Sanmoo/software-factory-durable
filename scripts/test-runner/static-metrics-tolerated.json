@@ -791,8 +791,8 @@
     {
       "file": "src/control/durable/review.ts",
       "function": "recordHandoff > arrow#1",
-      "complexity": 47,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 47."
+      "complexity": 46,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 47. Baixou para 46 com a base da isenção de rodada fora do commit da captura."
     },
     {
       "file": "src/control/durable/review.ts",

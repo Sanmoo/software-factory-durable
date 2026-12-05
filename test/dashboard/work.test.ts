@@ -171,6 +171,9 @@ test('a Stacked Work shows the Base it is stacked over in the Dependency dimensi
   };
   const { text } = await rendered('/works/w-1', { show: stacked });
   assert.match(text, /<dt>Dependência<\/dt>\s*<dd><b>empilhado sobre #6<\/b>/);
+  const above = { ...stacked, work: { ...stacked.work, stack: { base: 'w-sibling', ticket: '#5', basePullRequest: 12, stack: 1, at: 'now' } } };
+  const linearized = await rendered('/works/w-1', { show: above });
+  assert.match(linearized.text, /<dt>Dependência<\/dt>\s*<dd><b>empilhado sobre #5<\/b>/, 'the Work right below on the stack, not the Dependency');
 });
 
 test('a Work held by the Harness quota waits for it until its reset', async () => {

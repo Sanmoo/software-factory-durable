@@ -220,22 +220,20 @@ function noteWaiting(work: WorkRecord, now: string) {
 }
 
 /**
- * The Base of a Stacked Work as the stack rebase rule sees it: open, with its published pull request; null otherwise. Ready only out of
- * draft with no correction or activity of its own under way: a Base that is itself being rebased moves the Work above only once it is
- * ready again (one level at a time).
+ * The Base of a Stacked Work as the stack rebase rule sees it: open, with its published pull request; null otherwise. Settled with no
+ * correction or activity of its own under way (its head is not about to change), and ready when also ready for human review at that head:
+ * a Base that is itself being rebased moves the Work above only once it is ready again (one level at a time).
  */
 export function baseHeadOf(base: WorkRecord | null | undefined): BaseHead | null {
   const pull = base?.result === 'open' && base.publication?.state === 'published' ? base.publication.pullRequest : null;
   if (!base || !pull) return null;
-  return { work_id: base.work_id, ready: settledReady(base, pull.headSha), branch: pull.headRef, head: pull.headSha };
+  const settled = settledOf(base);
+  return { work_id: base.work_id, settled, ready: settled && readyAt(base, pull.headSha), branch: pull.headRef, head: pull.headSha };
 }
-/** Out of draft and ready at the pull request's CURRENT head (a readiness of an older head says nothing), with nothing of its own under way. */
-const settledReady = (base: WorkRecord, head: string) =>
-  !base.correction &&
-  !base.queue.pending &&
-  !activeExecution(base.execution ?? null) &&
-  base.readiness?.latest.basis.headSha === head &&
-  readyForHumanReview(base.readiness);
+/** Nothing of the Work's own under way: no correction, no pending queue entry, no active Execution. */
+const settledOf = (base: WorkRecord) => !base.correction && !base.queue.pending && !activeExecution(base.execution ?? null);
+/** Out of draft and ready at the pull request's CURRENT head (a readiness of an older head says nothing). */
+const readyAt = (base: WorkRecord, head: string) => base.readiness?.latest.basis.headSha === head && readyForHumanReview(base.readiness);
 
 /**
  * Compares the head of a Stacked Work's ready Base with the Work's head, when that comparison is not recorded yet, and records it on the

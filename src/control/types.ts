@@ -1163,7 +1163,7 @@ export type VerificationView = {
   reviewedRound: number | null;
   finalRound: number | null;
   contentSha256: string | null;
-  applicability: { kind: 'reviewed' | 'unchanged' | 'identical-commit' | 'none'; head: string | null; reviewedHead: string | null };
+  applicability: { kind: 'reviewed' | 'unchanged' | 'identical-commit' | 'rebased' | 'none'; head: string | null; reviewedHead: string | null };
   gates: { id: string; outcome: string; current: boolean; boundToFinalContent: boolean; requiredCheck: string | null }[];
   treatments: { round: number; role: ReviewerRole; findingId: string; outcome: 'fixed' | 'not-adopted' | 'missing' }[];
   /** GitHub required checks named by gates: always still evaluated by the GitHub readiness (a waiver never satisfies them). */
@@ -1236,10 +1236,12 @@ export type ReviewRoundView = {
   attempt: number;
   state: 'reviewing' | 'concluded' | 'delivered';
   /** Ticket 13: `exemption` = no reviewer ran because the content of the last reviewed round is demonstrably unchanged (`unchanged`) or
-   * held exactly by a new commit (`identical-commit`); `closing` = the Host's capture after the Builder session ended. Absent = review. */
+   * held exactly by a new commit (`identical-commit`), or the same patch rebased onto its Base's head by a base update Repair (`rebased`:
+   * the reviewed round is the one of the Execution the published pull request carries); `closing` = the Host's capture after the Builder
+   * session ended. Absent = review. */
   kind?: 'review' | 'exemption';
   closing?: boolean;
-  exemption?: { kind: 'unchanged' | 'identical-commit'; reviewedRound: number; head: string; reviewedHead: string; contentSha256: string } | null;
+  exemption?: { kind: 'unchanged' | 'identical-commit' | 'rebased'; reviewedRound: number; head: string; reviewedHead: string; contentSha256: string } | null;
   /** Treatments and Host gate evidence the Builder host attached to this capture. */
   declarations?: HandoffDeclarations | null;
   handoff: { at: string; invocationId: string; status: 'captured' | 'failure'; code: string | null; detail: string | null; summary: ProposalHandoff | null };
@@ -1887,10 +1889,13 @@ export type WorkView = {
   losses?: LossRecord[];
   /** v2 ticket 13 (Operator decision 8): the latest divergence of the Work branch found at a resume, and its decision. */
   originDivergence?: OriginDivergenceView;
-  /** The native GitHub stack the Factory put this Stacked Work's pull request on, above its Base's pull request. */
-  /** `base`: the Base's work_id; `stack`: the stack's number on GitHub. */
-  /** `ancestry`: the latest comparison of the Base's head with this Work's head (rebase onto the Base when it changes). */
-  stack?: { base: string; basePullRequest: number; stack: number; at: string; ancestry?: StackAncestry | null } | null;
+  /**
+   * The native GitHub stack the Factory put this Stacked Work's pull request on, right above its Base's pull request. `base`: the Base's
+   * work_id (the Work right below, maybe not its Dependency); `ticket`: the Base's Ticket as shown (`#n` or a Jira key); `stack`: the stack's
+   * number on GitHub, null while the pull request, retargeted to the stack's top, waits to contain that top's head before it joins.
+   * `ancestry`: the latest comparison of the Base's head with this Work's head (rebase onto the Base when it changes).
+   */
+  stack?: { base: string; ticket?: string; basePullRequest: number; stack: number | null; at: string; ancestry?: StackAncestry | null } | null;
   /** The admission label taken off the Ticket once the cycle ended (delivery or cancellation). Absent: the cycle has not ended. */
   labelExit?: LabelExitView;
   /** Why the admission label back on the Ticket did not start the next cycle yet (latest reasons, re-read on each pass); absent: none. */
@@ -2067,6 +2072,7 @@ export type WorkView = {
           | /* ticket 61 */ 'publication-reevaluated'
           | /* acceptance A6 */ 'publication-block-lifted'
           | 'stack-joined'
+          | 'stack-retargeted'
           | 'publication-base-merge-adopted';
         origin: 'controller-publication';
         executionId: string | null;

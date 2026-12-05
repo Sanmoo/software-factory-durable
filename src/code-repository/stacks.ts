@@ -6,7 +6,10 @@ import { InvalidGitHubObservation, type GitHubAccess } from '../platform/github/
 /** The outcome of putting a Stacked Work's pull request on its Base's native stack; `unknown` means the stack may have changed. */
 export type StackJoin =
   | { kind: 'joined'; observedAt: string; stack: number }
-  | { kind: 'known-failure' | 'unknown'; observedAt: string; code: string; waitSeconds?: number; nextStep: string };
+  | { kind: 'known-failure' | 'unknown'; observedAt: string; code: string; waitSeconds?: number; nextStep: string; top?: number };
+/** The own pull request's base moved to another branch (the top of the stack it joins next); `unknown` means it may have changed. */
+export type PullBaseChange =
+  { kind: 'changed'; observedAt: string } | { kind: 'known-failure' | 'unknown'; observedAt: string; code: string; waitSeconds?: number; nextStep: string };
 /**
  * One `from...to` comparison as the base merge adoption needs it: where the compared commits sit (`mergeBase`, `behindBy`) and the
  * identity of their patch (sha256 of every file's name, status and diff, without the hunks' line numbers). A file without a diff (binary or too large) or a capped file
@@ -20,7 +23,7 @@ export type BaseMergeObservation =
   | { kind: 'observed'; observedAt: string; events: string[]; before: PatchRead; after: PatchRead }
   | { kind: 'unavailable'; observedAt: string; code: string; waitSeconds?: number; nextStep: string };
 export type BaseMergeQuery = { number: number; before: { from: string; to: string }; after: { from: string; to: string } };
-type Failure = Extract<StackJoin, { kind: 'known-failure' | 'unknown' }>;
+type Failure = Extract<PullBaseChange, { kind: 'known-failure' | 'unknown' }>;
 
 const stackSchema = z.object({
   number: z.number().int().positive().safe(),
@@ -49,7 +52,8 @@ function stackStep(input: Join, current: { own: Stack | null; base: Stack | null
       : { kind: 'refused' as const, code: 'PULL_REQUEST_IN_ANOTHER_STACK', stack: current.own.number };
   }
   if (!current.base) return { kind: 'write' as const, write: { kind: 'create' as const, pullRequests: [input.basePullRequest, input.pullRequest] } };
-  if (order(current.base).at(-1) !== input.basePullRequest) return { kind: 'refused' as const, code: 'BASE_NOT_STACK_TOP', stack: current.base.number };
+  const top = order(current.base).at(-1)!;
+  if (top !== input.basePullRequest) return { kind: 'refused' as const, code: 'BASE_NOT_STACK_TOP', stack: current.base.number, top };
   return { kind: 'write' as const, write: { kind: 'add' as const, stack: current.base.number, pullRequests: [input.pullRequest] } };
 }
 
@@ -116,6 +120,11 @@ export function stackOperations(options: { github: GitHubAccess }) {
       if (!compared.ok) return unavailable(compared);
       return { kind: 'observed', observedAt: compared.observedAt, events: timeline.value.slice(-100), ...compared.value };
     },
+    /** Retargets the own pull request to `base`, the branch of the stack's top it joins next: ONE PATCH of the pull request. */
+    async changePullBase(repo: GitHubScope, input: { pullRequest: number; base: string }): Promise<PullBaseChange> {
+      const written = await options.github.pullBaseWrite(repo, input.pullRequest, input.base);
+      return written.ok ? { kind: 'changed', observedAt: written.observedAt } : failed(written.outcome, written);
+    },
     /** Puts the pull request on a native stack right above its Base's: two GETs of the stacks API, then at most one POST. */
     async joinStack(repo: GitHubScope, input: Join): Promise<StackJoin> {
       const read = await options.github.read(repo, 'repository-read', async session => {
@@ -130,11 +139,14 @@ export function stackOperations(options: { github: GitHubAccess }) {
       const step = stackStep(input, read.value);
       if (step.kind === 'joined') return { kind: 'joined', observedAt: read.observedAt, stack: step.stack };
       if (step.kind === 'refused')
-        return failed('known-failure', {
-          observedAt: read.observedAt,
-          code: step.code,
-          nextStep: `Pull request #${input.pullRequest} cannot go right above #${input.basePullRequest} in stack ${step.stack}; nothing was written.`,
-        });
+        return {
+          ...failed('known-failure', {
+            observedAt: read.observedAt,
+            code: step.code,
+            nextStep: `Pull request #${input.pullRequest} cannot go right above #${input.basePullRequest} in stack ${step.stack}; nothing was written.`,
+          }),
+          ...('top' in step ? { top: step.top } : {}),
+        };
       const written = await options.github.stackWrite(repo, step.write);
       if (!written.ok) return failed(written.outcome, written);
       const parsed = stackSchema.safeParse(written.value);

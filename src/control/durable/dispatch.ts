@@ -1,12 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { BuilderGrant, ChannelReport } from '../../contracts/index.js';
+import type { BuilderGrant, ChannelReport, GitHubScope } from '../../contracts/index.js';
 import type { BootRef, EnvironmentRef } from '../../sandbox/index.js';
 import type { PreservationObservation, ProposalIdentity, ReviewerRole, ReviewOpinion } from '../../contracts/index.js';
 import type { HandoffEvent } from '../../workers/index.js';
 import type { TicketRef } from '../../issue-tracker/index.js';
 import {
-  classifyCapture,
+  classifyRepairCapture,
+  exemptionBasis,
+  rebaseBasis,
   deliveryPrompt,
   exemptionPrompt,
   inheritedFindings,
@@ -165,6 +167,7 @@ import {
   evaluatePublication,
   recordDiscovery,
   recordStack,
+  retargetStack,
   resolveDivergence,
   settleLivePublication,
 } from './publication.js';
@@ -186,7 +189,8 @@ import { reconcileExecution } from './recovery.js';
 import type { WorkerCompletion, WorkerQuestion } from '../../workers/index.js';
 import type { Session } from './store.js';
 import { fingerprint, queueOrder, repairPreserve, repairSection, repairTriggers, observationDriven, updateTarget } from '../rules/repair.js';
-import { observeRepair, recordRepairRevalidation } from './repair.js';
+import { baseHeadOf, observeRepair, recordRepairRevalidation } from './repair.js';
+import { retargetedJoin } from '../rules/stack-rebase.js';
 import { observeFeedback } from './feedback.js';
 import { isHumanReason, undeliveredHuman } from '../rules/feedback.js';
 import { checksTarget, recordChecks } from './checks.js';
@@ -695,7 +699,9 @@ export function createDispatcher(deps: {
       failure = 'PROPOSAL_INDEX_MISMATCH';
     // No new round only when demonstrably unchanged or held exactly by a new commit (spec §6.4); an old approval is never reused otherwise.
     const classification: CaptureClass =
-      multi && !failure && event.status === 'captured' ? classifyCapture({ summary: event.summary, identity: before, rounds: prior }) : { kind: 'review' };
+      multi && !failure && event.status === 'captured'
+        ? classifyRepairCapture({ summary: event.summary, identity: before, rounds: prior, rebased: rebaseBasis(work, execution) })
+        : { kind: 'review' };
     // A later round prefers each role's compatible session of the last reviewed round (the Workers decide and record continuation/replacement).
     const previous = lastReviewed(prior);
     const plans: ReviewPlan[] =
@@ -799,7 +805,7 @@ export function createDispatcher(deps: {
       return true;
     };
     if (classification.kind === 'exemption') {
-      const reviewed = lastReviewed(prior);
+      const reviewed = exemptionBasis(classification.exemption, prior, rebaseBasis(work, execution));
       const ok = await deliver(
         exemptionPrompt({ round, exemption: classification.exemption, conclusion: reviewed?.conclusion ?? 'unknown' }),
         event.closing === true,
@@ -1689,7 +1695,7 @@ export function createDispatcher(deps: {
       if (running.has(listed.work_id)) continue;
       // One Work's failure is recorded and never stops the others (review LOW).
       try {
-        if (await joinStack(listed)) reads++;
+        if (await joinStack(listed, listing)) reads++;
         if (await reconcileOne(listed, listing)) reads++;
       } catch (error) {
         observe(listed.work_id, 'publication-reconcile-failed', [codeOf(error, 'PUBLICATION_RECONCILE_FAILED')]);
@@ -1777,39 +1783,78 @@ export function createDispatcher(deps: {
     });
     return { observation, observedAt, decision };
   }
-  /** The Base of an open Stacked Work not yet on its native stack. */
-  const unjoinedBase = (work: WorkRecord) => (work.result === 'open' && !work.stack ? work.dependencies?.latest?.stackedOn : undefined);
-  /** A Stacked Work's published own pull request not yet on its Base's native stack: the Base it stacks over and its own pull request. */
-  const stackToJoin = (work: WorkRecord) => {
-    const base = unjoinedBase(work);
+  /**
+   * A Stacked Work's published own pull request not yet on its native stack, and the Base it goes right above: the Base it started over,
+   * or, once retargeted to the stack's top, that top as soon as the Work contains the top's current head.
+   */
+  const stackToJoin = (work: WorkRecord, listing: readonly WorkRecord[]) => {
     const publication = work.publication;
-    const pull = publication?.state === 'published' && publication.base === base?.branch ? publication.pullRequest : null;
-    return base && pull ? { base, pullRequest: pull.number } : null;
+    const pull = work.result === 'open' && publication?.state === 'published' ? publication.pullRequest : null;
+    if (!pull || work.stack?.stack != null) return null;
+    const base = work.stack ? retargetedJoin(work.stack, baseHeadOf(listing.find(item => item.work_id === work.stack!.base)), pull.headSha) : startedJoin(work);
+    return base ? { base, pullRequest: pull.number } : null;
+  };
+  /** The Base the Work started over, while its pull request still targets that Base's branch. */
+  const startedJoin = (work: WorkRecord) => {
+    const base = work.dependencies?.latest?.stackedOn;
+    return base && work.publication?.base === base.branch ? { work_id: base.work_id, pullRequest: base.pullRequest, ticket: `#${base.number}` } : null;
   };
   /**
-   * Puts the Stacked Work's pull request on its Base's native stack; returns whether GitHub was read. A failure is observed and tried
-   * again on a later tick, without holding the Work's publication steps.
-   * shortcut: a join that keeps failing (another stack, a Base not on top) is read again every tick, bounded by the discovery reads.
+   * Puts the Stacked Work's pull request on its native stack, right above its Base; returns whether GitHub was read. When the stack's top
+   * is another Work of the Factory, the pull request is retargeted to that top's branch, which becomes its Base: the stack rebase Repair
+   * takes it over the top's head, and it joins on a later pass (a new top meanwhile repeats this). A failure is observed and tried again on
+   * a later tick, without holding the Work's publication steps.
+   * shortcut: a join that keeps failing (another stack, a person's pull request on top) is read again every tick, bounded by the discovery reads.
    */
-  async function joinStack(work: WorkRecord): Promise<boolean> {
-    const join = stackToJoin(work);
+  async function joinStack(work: WorkRecord, listing: readonly WorkRecord[]): Promise<boolean> {
+    const join = stackToJoin(work, listing);
     const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
     if (!join || !configured || !deps.access.repository.joinStack) return false;
     const joined = await deps.access.repository
       .joinStack(configured, { basePullRequest: join.base.pullRequest, pullRequest: join.pullRequest })
-      .catch(() => ({ kind: 'unknown' as const, code: 'STACK_JOIN_FAILED' }));
-    if (joined.kind !== 'joined') observe(work.work_id, 'stack-not-joined', [joined.code]);
-    else {
+      .catch(() => ({ kind: 'unknown' as const, code: 'STACK_JOIN_FAILED', top: undefined }));
+    if (joined.kind === 'joined') {
       const recorded = await recordStack(session, work.work_id, {
         base: join.base.work_id,
+        ticket: join.base.ticket,
         basePullRequest: join.base.pullRequest,
         pullRequest: join.pullRequest,
         stack: joined.stack,
       });
       observe(work.work_id, recorded === 'stale' ? 'stack-stale' : 'stack-joined', []);
+      return true;
     }
+    const top = joined.code === 'BASE_NOT_STACK_TOP' ? ownTop(work, listing, joined.top) : null;
+    if (top) await retargetToTop(work, configured, join.pullRequest, top);
+    else observe(work.work_id, 'stack-not-joined', [joined.code]);
     return true;
   }
+  /** Retargets the Work's own pull request to the branch of the stack's top, and records that top as its Base. */
+  async function retargetToTop(work: WorkRecord, configured: GitHubScope, pullRequest: number, top: NonNullable<ReturnType<typeof ownTop>>) {
+    const changed = deps.access.repository.changePullBase
+      ? await deps.access.repository
+          .changePullBase(configured, { pullRequest, base: top.branch })
+          .catch(() => ({ kind: 'unknown' as const, code: 'PULL_BASE_CHANGE_FAILED' }))
+      : { kind: 'known-failure' as const, code: 'PULL_BASE_CHANGE_NOT_COMPOSED' };
+    if (changed.kind !== 'changed') return observe(work.work_id, 'stack-not-retargeted', [changed.code]);
+    const recorded = await retargetStack(session, work.work_id, { ...top, pullRequest });
+    observe(work.work_id, recorded === 'stale' ? 'stack-stale' : 'stack-retargeted', []);
+  }
+  /** The stack's top pull request as another open Work of the Factory in the same repository; null when it is not (a person's, #393). */
+  const ownTop = (work: WorkRecord, listing: readonly WorkRecord[], number: number | undefined) => {
+    const top = listing.find(
+      item =>
+        item.work_id !== work.work_id &&
+        item.result === 'open' &&
+        item.repository.repositoryId === work.repository.repositoryId &&
+        item.publication?.state === 'published' &&
+        item.publication.pullRequest?.number === number,
+    );
+    const pull = top?.publication?.pullRequest;
+    if (!top || !pull) return null;
+    const ticket = top.ticket.tracker === 'github' ? `#${top.ticket.number}` : top.ticket.key;
+    return { base: top.work_id, ticket, basePullRequest: pull.number, branch: pull.headRef };
+  };
   /** The own branch as the discovery read it. */
   const observedBranch = (observation: DiscoveryObservation) =>
     observation.kind === 'observed' ? observation.branch : { state: 'unknown' as const, code: observation.code };

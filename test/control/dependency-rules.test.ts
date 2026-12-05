@@ -395,13 +395,13 @@ const own = (work_id: string): OwnCycleFacts => ({
   applicable: { work_id, cycle: 1, result: 'open', mergeConfirmed: false },
   previousCycles: [],
 });
-const ready: BaseFacts = { repositoryId: 3, open: true, pullRequest: { number: 310, branch: 'factory/299-base' }, ready: true };
+const ready: BaseFacts = { repositoryId: 3, open: true, pullRequest: { number: 310, branch: 'factory/299-base' }, ready: true, below: null };
 const stacking = (overrides: Partial<Parameters<typeof stackBase>[0]> = {}) =>
   stackBase({
     result: evaluate(graph([node(7001, { blockedBy: [7299] }), node(7299)]), { 7299: own('w-299') }),
     repositoryId: 3,
     bases: { 'w-299': ready },
-    startedOn: null,
+    started: false,
     ...overrides,
   });
 
@@ -422,6 +422,8 @@ test('a Work stacks on its only pending direct Dependency when it is an own Work
   assert.equal(startable({ conclusion: 'pending' }), false);
   assert.equal(startBranch({ repository: { base: 'main' }, dependencies: { latest: result } }), 'factory/299-base', 'it starts over its Base');
   assert.equal(startBranch({ repository: { base: 'main' }, dependencies: { latest: { stackedOn: undefined } } }), 'main');
+  const retargeted = { repository: { base: 'main' }, dependencies: { latest: result }, stack: { base: 'w-300' }, publication: { base: 'factory/300-top' } };
+  assert.equal(startBranch(retargeted), 'factory/300-top', 'on a stack, over the branch its pull request targets');
   assert.equal(startable({ conclusion: 'satisfied' }), true);
   assert.equal(startable({ conclusion: 'inconclusive', stackedOn: base! }), false);
 });
@@ -430,7 +432,8 @@ test('a Work waits for the merge when its Dependencies do not allow stacking', (
   const two = evaluate(graph([node(7001, { blockedBy: [7299, 7298] }), node(7299), node(7298)]), { 7299: own('w-299'), 7298: own('w-298') });
   const external = evaluate(graph([node(7001, { blockedBy: [7299] }), node(7299)]));
   for (const [label, overrides] of [
-    ['two pending Dependencies', { result: two, bases: { 'w-299': ready, 'w-298': ready } }],
+    ['two pending Dependencies, each in its own pile', { result: two, bases: { 'w-299': ready, 'w-298': ready } }],
+    ['two pending Dependencies, one of them out of the pile', { result: two, bases: { 'w-299': { ...ready, below: 'w-297' }, 'w-298': ready } }],
     ['an external Dependency (an issue whose pull request a person opened included)', { result: external }],
     ['an own Dependency of another repository', { bases: { 'w-299': { ...ready, repositoryId: 4 } } }],
     ['a Base without its own pull request', { bases: { 'w-299': { ...ready, pullRequest: null } } }],
@@ -442,8 +445,16 @@ test('a Work waits for the merge when its Dependencies do not allow stacking', (
     assert.equal(stacking(overrides), null, label);
 });
 
-test('once a Work started on its Base, the Base back to draft or not ready keeps it stacked', () => {
-  const base = { 'w-299': { ...ready, ready: false } };
-  assert.equal(stacking({ bases: base, startedOn: 'factory/299-base' })?.work_id, 'w-299');
-  assert.equal(stacking({ bases: base, startedOn: 'main' }), null, 'a start on another branch does not count');
+test('once a Work started stacked, the Base back to draft or not ready keeps it stacked', () => {
+  assert.equal(stacking({ bases: { 'w-299': { ...ready, ready: false } }, started: true })?.work_id, 'w-299');
+});
+
+test('with several pending Dependencies in the same pile, a Work stacks over the highest one, which must be ready', () => {
+  const result = evaluate(graph([node(7001, { blockedBy: [7298, 7299] }), node(7298), node(7299)]), { 7298: own('w-298'), 7299: own('w-299') });
+  const lower: BaseFacts = { ...ready, pullRequest: { number: 309, branch: 'factory/298-base' }, ready: false };
+  const bases = { 'w-298': lower, 'w-299': { ...ready, below: 'w-298' } };
+  assert.equal(stacking({ result, bases })?.pullRequest, 310, 'over the highest, though the lower one is not ready');
+  assert.equal(stacking({ result, bases: { ...bases, 'w-299': { ...bases['w-299'], ready: false } } }), null, 'the highest not ready: it waits');
+  const between = { ...bases, 'w-299': { ...ready, below: 'w-300' }, 'w-300': { ...ready, below: 'w-298' } };
+  assert.equal(stacking({ result, bases: between })?.work_id, 'w-299', 'a sibling between them in the pile still makes one pile');
 });
