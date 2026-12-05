@@ -29,6 +29,8 @@ The only allowed escaping symlink is the exact `node_modules` usage link to this
 
 `verifyDevelopmentGondolinSdk()` is preparation-free and fails closed. **Any future runtime consumer must call it successfully before effects**; ignoring an unavailable feature by passing opt-in to the installed legacy SDK is forbidden. No such runtime consumer or switch is implemented here. Local ownership/canonical checks are not a defense against a hostile concurrent same-UID writer replacing files between awaits; they do not create a global transaction or ongoing runtime integrity monitor.
 
+The native runner package is an optional dependency that npm installs only where its `os`/`cpu` gate allows (linux/x64 for the pinned `gondolin-krun-runner-linux-x64`). Where npm leaves it out, preparation and verification go on without it, and nothing else may be missing: the lock still pins its version and integrity, the lock entry must be `optional` with a gate that excludes this platform, and every other dependency is required and checked as above. `profile.json` lists what was verified in `dependencies` and, only when something is left out, what is not installed and why in `notInstalled`; a profile with every dependency installed has no such field and is byte-identical to one prepared before. A platform the gate allows refuses the absence of the runner (`GONDOLIN_DEPENDENCY_MISSING`). Running a VM needs that runner, so a host without it cannot run the tests that boot one (see `docs/guides/testing-strategy.md`).
+
 ## Commands and validation
 
 Use Node24.21.0 with NODE_OPTIONS and NODE_COMPILE_CACHE unset and NODE_DISABLE_COMPILE_CACHE=1; each executed command was bounded to60s. Do not use the full app build/test or Pi SDK preparation for this profile.

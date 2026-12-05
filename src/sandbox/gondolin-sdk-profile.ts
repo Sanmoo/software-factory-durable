@@ -47,6 +47,17 @@ interface Correction {
   afterSha256: string;
   afterBytes: number;
 }
+/** A platform as npm names it in a package's `os` and `cpu` gates (process.platform, process.arch). */
+export interface HostPlatform {
+  os: string;
+  cpu: string;
+}
+const processPlatform = (): HostPlatform => ({ os: process.platform, cpu: process.arch });
+/** npm's gate semantics: a list of allowed values, or of `!`-negated excluded ones. */
+function gateExcludes(list: unknown, value: string) {
+  if (!Array.isArray(list) || list.length === 0) return false;
+  return list.some(item => String(item).startsWith('!')) ? list.includes(`!${value}`) : !list.includes(value);
+}
 
 /** Refuse links (including ancestor links), foreign ownership, writable shared paths and hard links. */
 async function checked(path: string, type: 'file' | 'directory') {
@@ -98,7 +109,63 @@ async function inventory(root: string, expected: Entry[]): Promise<Entry[]> {
   for (const entry of entries) if (entry[1] === 'file') entry[2] = sha(await bytes(join(root, entry[0])));
   return entries.sort((a, b) => comparePaths(a[0], b[0]));
 }
-async function context(project: string) {
+type Dependency = Provenance['dependencies'][number];
+interface LockEntry {
+  version?: string;
+  integrity?: string;
+  optional?: boolean;
+  os?: unknown;
+  cpu?: unknown;
+}
+interface NotInstalled {
+  name: string;
+  version: string;
+  reason: 'platform-excluded';
+  os: unknown;
+  cpu: unknown;
+  host: HostPlatform;
+}
+/** The lock entry of a dependency the provenance pins, which must carry the pinned version and integrity. */
+function lockedPin(lock: { packages?: Record<string, LockEntry> }, dep: Dependency) {
+  const pin = lock.packages?.[`node_modules/${dep.name}`];
+  if (!pin || pin.version !== dep.version || pin.integrity !== dep.integrity) deny('DEPENDENCY_PIN');
+  return pin;
+}
+/** Whether the package directory exists; a refusal other than its absence is not an answer. */
+async function isInstalled(dependencies: string, name: string) {
+  try {
+    await directoryChain(dependencies, name);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+/** npm leaves out an optional package whose os or cpu gate excludes the platform. */
+function gatedOut(pin: LockEntry, platform: HostPlatform) {
+  return pin.optional === true && (gateExcludes(pin.os, platform.os) || gateExcludes(pin.cpu, platform.cpu));
+}
+/**
+ * Every dependency the provenance pins is pinned in the lock, and installed with the pinned metadata; the only one that may be
+ * missing is an optional package the platform's gate excludes, which the profile then records as not installed.
+ */
+async function pinnedDependencies(dependencies: string, lock: { packages?: Record<string, LockEntry> }, pinned: Dependency[], platform: HostPlatform) {
+  const installed: Dependency[] = [];
+  const notInstalled: NotInstalled[] = [];
+  for (const dep of pinned) {
+    const pin = lockedPin(lock, dep);
+    if (await isInstalled(dependencies, dep.name)) {
+      const metadata = await bytes(join(dependencies, dep.name, 'package.json'));
+      const pkg = parse(metadata.toString());
+      if (pkg.name !== dep.name || pkg.version !== dep.version || sha(metadata) !== dep.packageSHA256) deny('DEPENDENCY_PIN');
+      installed.push(dep);
+    } else if (gatedOut(pin, platform))
+      notInstalled.push({ name: dep.name, version: dep.version, reason: 'platform-excluded', os: pin.os, cpu: pin.cpu, host: platform });
+    else deny('DEPENDENCY_MISSING');
+  }
+  return { installed, notInstalled };
+}
+async function context(project: string, platform = processPlatform()) {
   const base = resolve(project);
   await checked(base, 'directory');
   const dependencies = join(base, 'node_modules');
@@ -145,26 +212,14 @@ async function context(project: string) {
       deny('CORRECTED_PIN');
     corrected.set(file.path, content);
   }
+  // Pinned before the distribution is inventoried: a few small reads, against hashing every file of the distribution.
+  const { installed, notInstalled } = await pinnedDependencies(dependencies, lock, provenance.dependencies, platform);
   if (
     sha(json(provenance.original)) !== provenance.originalTreeSHA256 ||
     sha(json(provenance.copied)) !== provenance.copiedTreeSHA256 ||
     json(await inventory(source, provenance.original)) !== json(provenance.original)
   )
     deny('SOURCE_TREE');
-  for (const dep of provenance.dependencies) {
-    const pin = lock.packages?.[`node_modules/${dep.name}`];
-    await directoryChain(dependencies, dep.name);
-    const metadata = await bytes(join(dependencies, dep.name, 'package.json'));
-    const pkg = parse(metadata.toString());
-    if (
-      pin?.version !== dep.version ||
-      pin?.integrity !== dep.integrity ||
-      pkg.name !== dep.name ||
-      pkg.version !== dep.version ||
-      sha(metadata) !== dep.packageSHA256
-    )
-      deny('DEPENDENCY_PIN');
-  }
   await checked(join(base, '.scratch'), 'directory');
   const staging = join(base, gondolinSdkProfile.directory);
   const evidence = {
@@ -181,7 +236,8 @@ async function context(project: string) {
     addedFiles: 2,
     license: 'Apache-2.0',
     licenseSHA256: provenance.licenseSHA256,
-    dependencies: provenance.dependencies,
+    dependencies: installed,
+    ...(notInstalled.length ? { notInstalled } : {}),
     dependencyLink: dependencies,
     dependencyUsage: 'Existing canonical node_modules linked for future read-only usage; not a filesystem write barrier or dependency execution audit.',
     scope: 'Private preparation only; NO RUNTIME SWITCH. Future consumer must verify before effects. No guest/lifecycle qualification.',
@@ -217,8 +273,8 @@ async function verifyPrepared(ctx: Awaited<ReturnType<typeof context>>) {
 }
 
 /** Must be called by any future binding before effects; never prepares, repairs or falls back. */
-export async function verifyDevelopmentGondolinSdk(project = process.cwd()) {
-  return verifyPrepared(await context(project));
+export async function verifyDevelopmentGondolinSdk(project = process.cwd(), { platform }: { platform?: HostPlatform } = {}) {
+  return verifyPrepared(await context(project, platform));
 }
 
 /** Fills a fresh private root, `staging`'s sibling, with the copied SDK, its corrections, the dependency link and the profile. */
@@ -242,8 +298,11 @@ async function fill(ctx: Awaited<ReturnType<typeof context>>, root: string, link
  * sibling and published by one rename, so an interrupted preparation never leaves an incomplete root; a concurrent preparation that
  * published first wins, this copy is discarded and the winner's is verified.
  */
-export async function prepareDevelopmentGondolinSdk(project = process.cwd(), { dependencyLink = 'absolute' }: { dependencyLink?: DependencyLink } = {}) {
-  const ctx = await context(project);
+export async function prepareDevelopmentGondolinSdk(
+  project = process.cwd(),
+  { dependencyLink = 'absolute', platform }: { dependencyLink?: DependencyLink; platform?: HostPlatform } = {},
+) {
+  const ctx = await context(project, platform);
   const exists = await lstat(ctx.staging).then(
     () => true,
     (error: NodeJS.ErrnoException) => {
