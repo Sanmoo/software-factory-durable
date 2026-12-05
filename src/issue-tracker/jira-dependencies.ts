@@ -13,8 +13,6 @@ import type {
   LinkDirection,
 } from './jira-types.js';
 
-export type { LinkDirection } from './jira-types.js';
-
 // The Jira side of the Dependency port: which visible links of a Card block it (site catalogue, direction, the operator's indications), the
 // status category of those neighbours, and the pure mapping of both to the neutral observation the Control judges.
 
@@ -114,7 +112,6 @@ async function jiraVisibleBlockers(
   return { links, blockers: { kind: 'observed', source: 'jira-rest', observedAt, root, coverage: 'visible', blockers, limitations: [visibleOnly] } };
 }
 
-const limitation = 'Jira visible blockers: only what the configured account can see; an empty list is not global absence, nor an atomic snapshot.';
 const browse = (root: JiraTicketRef, key: string) => `${new URL(root.url).origin}/browse/${key}`;
 const unread = (code: string, facts: Pick<JiraUnavailable, 'code' | 'waitSeconds' | 'nextStep'>, nextStep: string): DependencyObservationProblem => ({
   code,
@@ -188,7 +185,7 @@ export function jiraDependencyObservation(input: {
     dependencies,
     problems,
     principals: [],
-    limitations: [limitation],
+    limitations: blockers.kind === 'observed' ? blockers.limitations : [visibleOnly],
     root: { label: root.key, url: root.url },
   };
 }
@@ -202,7 +199,7 @@ export function unreadCardObservation(ticket: JiraTicketRef, facts: JiraUnavaila
     dependencies: [],
     problems: [{ ...unread('JIRA_TICKET_UNVERIFIABLE', facts, 'The Card could not be re-read'), url: ticket.url }],
     principals: [],
-    limitations: [limitation],
+    limitations: [visibleOnly],
   };
 }
 

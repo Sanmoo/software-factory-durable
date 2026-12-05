@@ -2,8 +2,8 @@
 // link direction rule behind it (catalogue, direction, the operator's indications). No request.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { blockerDirection, jiraDependencyObservation, unreadCardObservation, type LinkDirection } from '../../src/issue-tracker/jira-dependencies.js';
-import type { JiraBlocker, JiraBlockersObservation, JiraTicketRef } from '../../src/issue-tracker/jira-types.js';
+import { blockerDirection, jiraDependencyObservation, unreadCardObservation } from '../../src/issue-tracker/jira-dependencies.js';
+import type { JiraBlocker, JiraBlockersObservation, JiraTicketRef, LinkDirection } from '../../src/issue-tracker/jira-types.js';
 
 const root: JiraTicketRef = { tracker: 'jira', siteId: 'site A', issueId: '81017', key: 'PAG-42', url: 'https://equipe.atlassian.net/browse/PAG-42' };
 const at = '2026-12-05T00:00:00.000Z';
