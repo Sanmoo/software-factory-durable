@@ -20,7 +20,7 @@ import { untilHolds } from '../runner/budget.js';
 // Ticket 16 flow level (S): real Pi Durable/SQLite commits, the real checks tracker (ticket 15) and readiness desk; GitHub is doubled at the
 // CodeRepository contract. Not evidence of the real GitHub boundary (test/entrypoints/github-readiness*.test.ts and the real-run recipe).
 const dependencies = (session: Session) => ({
-  ownCycles: (ids: number[]) => ownCycles(session, ids),
+  ownCycles: (tickets: string[]) => ownCycles(session, tickets),
   record: (work_id: string, evaluation: Parameters<typeof recordDependencies>[2]) => recordDependencies(session, work_id, evaluation, { published: true }),
 });
 async function world(t: { after(fn: () => Promise<void>): void }, remote: Partial<Remote> = {}) {

@@ -66,6 +66,7 @@ export type { SessionObservation, WorkerSessionRef as SessionRef } from '../work
 import type {
   InputCursor,
   IssueTracker,
+  DependencyReads,
   JiraAccessDiagnostic,
   JiraBlocker,
   JiraBlockerReads,
@@ -110,7 +111,7 @@ export type ConfiguredRepository = GitHubScope & {
 };
 /** `repositories` are executable Ticket origins; `dependencyRepositories` are readable only for native blocked_by and never executable. */
 export type AccessDependencies = {
-  tracker: IssueTracker;
+  tracker: IssueTracker & DependencyReads;
   repository: CodeRepository;
   repositories: ConfiguredRepository[];
   dependencyRepositories?: GitHubScope[];
@@ -1402,8 +1403,8 @@ export type Impediment = {
   questionId?: string;
 };
 /**
- * Durable record of one native dependency evaluation (spec §4.2): origin, token-free principals/scopes, instants, completeness, the
- * reachable graph with classification/satisfaction, cycles/shared nodes and reasons. `attemptId` ties it to the polling round that
+ * Durable record of one Dependency evaluation (spec §4.2): origin, token-free principals/scopes, instants, completeness, the direct
+ * Dependencies with classification/satisfaction and reasons. One recorded earlier may also carry the whole graph, its cycles and shared nodes. `attemptId` ties it to the polling round that
  * produced it: only an evaluation of the current round may release a start/resume/repair.
  */
 export type DependencyEvaluation = {
@@ -1424,8 +1425,6 @@ export type DependencyEvaluation = {
   completeness: 'complete' | 'incomplete';
   conclusion: 'satisfied' | 'pending' | 'inconclusive';
   blockers: BlockerView[];
-  cycles: number[][];
-  shared: number[];
   reasons: DependencyReason[];
   limitations: string[];
   /** The Base this Work may start stacked over (the conclusion stays `pending`). */

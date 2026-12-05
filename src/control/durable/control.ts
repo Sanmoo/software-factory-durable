@@ -500,7 +500,7 @@ export async function openControl(options: {
             if (current?.ticket.tracker === 'jira' && (current.ticket.key !== fresh.key || current.ticket.url !== fresh.url))
               await recordTicketPresentation(state, work_id, fresh);
           },
-          ownCycles: issueIds => ownCycles(state, issueIds),
+          ownCycles: tickets => ownCycles(state, tickets),
           stackBase,
           record: (work_id, evaluation) => recordDependencies(state, work_id, evaluation),
           recordEnvironment: (work_id, observation) => recordEnvironment(state, work_id, observation),
@@ -548,7 +548,7 @@ export async function openControl(options: {
           readWorks: () => readWorks(state),
           installation: () => (dispatchReason === 'RECONCILIATION_REQUIRED' ? 'reconciliation-required' : 'settled'),
           dependencies: {
-            ownCycles: issueIds => ownCycles(state, issueIds),
+            ownCycles: tickets => ownCycles(state, tickets),
             stackBase,
             record: (work_id, evaluation) => recordDependencies(state, work_id, evaluation, { published: true }),
           },
@@ -607,7 +607,7 @@ export async function openControl(options: {
       ports: options.execution,
       currentAttempt: work => poller.currentAttempt(work),
       readWorks: () => readWorks(state),
-      ownCycles: issueIds => ownCycles(state, issueIds),
+      ownCycles: tickets => ownCycles(state, tickets),
       stackBase,
       record: (work_id, evaluation) => recordDependencies(state, work_id, evaluation),
       paused: async () => (await readInstallation(state)).paused,

@@ -62,8 +62,6 @@ function facts(overrides: Partial<ReadinessFacts> = {}): ReadinessFacts {
         completeness: 'complete',
         conclusion: 'satisfied',
         blockers: [],
-        cycles: [],
-        shared: [],
         reasons: [],
         limitations: [],
       },

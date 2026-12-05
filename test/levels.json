@@ -68,6 +68,7 @@
     "test/entrypoints/triage-cli-arguments.test.ts",
     "test/issue-tracker/github-ticket-facts.test.ts",
     "test/issue-tracker/github-dependencies.test.ts",
+    "test/issue-tracker/github-dependency-observation.test.ts",
     "test/dashboard/home.test.ts",
     "test/dashboard/observation.test.ts",
     "test/dashboard/page.test.ts",

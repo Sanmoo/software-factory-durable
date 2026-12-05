@@ -1,6 +1,6 @@
 import type { GitHubTicketRef } from '../../src/issue-tracker/index.js';
 import type { ExecutionView, WorkView } from '../../src/control/index.js';
-import type { IssueTracker } from '../../src/issue-tracker/index.js';
+import type { DependencyReads, IssueTracker } from '../../src/issue-tracker/index.js';
 import { readBounded, sessionCommands, snapshotStorage } from './publication14-qualification.js';
 
 // TEST ONLY. Ticket 21 one-shot real qualification recipe: human commits on the Factory branch are PRESERVED. Import and `--plan` are inert.
@@ -397,7 +397,7 @@ export function verdictOf(result: {
   return { status: reasons.length ? 'held' : 'success', reasons };
 }
 /** Review: the controller's only GitHub write is a Question comment on the pinned issue; anything else is refused (nothing sent). */
-export function guardTracker(tracker: IssueTracker, log: (entry: Record<string, unknown>) => void): IssueTracker {
+export function guardTracker(tracker: IssueTracker & DependencyReads, log: (entry: Record<string, unknown>) => void): IssueTracker & DependencyReads {
   return {
     ...tracker,
     async postComment(ticketRef, comment, effect) {

@@ -78,8 +78,12 @@ test('a failed read concludes nothing; a confirmed merge of the own PR delivers 
   );
   assert.ok(work.history.some(item => item.event === 'delivery-confirmed'));
   // Producer of ticket 08's own-cycle merge confirmation (minimal memory + Work record).
-  assert.deepEqual(await ownCycles(h.session, [7003]), {
-    7003: { source: 'work', applicable: { work_id: h.work_id, cycle: 1, result: 'delivered', mergeConfirmed: true }, previousCycles: [] },
+  assert.deepEqual(await ownCycles(h.session, ['github:repository:3:issue:7003']), {
+    'github:repository:3:issue:7003': {
+      source: 'work',
+      applicable: { work_id: h.work_id, cycle: 1, result: 'delivered', mergeConfirmed: true },
+      previousCycles: [],
+    },
   });
 });
 

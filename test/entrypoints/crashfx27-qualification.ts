@@ -1,5 +1,5 @@
 import type { ExecutionView, ListView, QuestionView, WorkView } from '../../src/control/index.js';
-import type { IssueTracker } from '../../src/issue-tracker/index.js';
+import type { DependencyReads, IssueTracker } from '../../src/issue-tracker/index.js';
 import { pushViolations, resolveOperator } from './humanchanges21-qualification.js';
 import { readBounded, sessionCommands, snapshotStorage } from './publication14-qualification.js';
 
@@ -446,11 +446,12 @@ async function child(step: Step) {
     publishGrants = 0;
   const shown = async () => workOf(await control.inspect({ kind: 'list' }));
   // Every method bound explicitly to the real tracker (never an object spread that could drop prototype methods or `this`).
-  const guardedTracker: IssueTracker = {
+  const guardedTracker: IssueTracker & DependencyReads = {
     checkAccess: scope => tracker.checkAccess(scope),
     listCandidates: scope => tracker.listCandidates(scope),
     readTicket: t => tracker.readTicket(t),
     readDependencyGraph: t => tracker.readDependencyGraph(t),
+    readDependencies: t => tracker.readDependencies(t),
     readInputs: (t, cursor) => tracker.readInputs(t, cursor),
     findQuestion: async (t, id) => {
       const result = await tracker.findQuestion(t, id);

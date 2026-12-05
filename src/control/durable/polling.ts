@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { DependencyGraphObservation, GitHubTicketRef, JiraLinkTypesObservation, JiraTicketRef, TicketRef } from '../../issue-tracker/index.js';
+import type { DependencyObservation, DependencyReads, GitHubTicketRef, JiraLinkTypesObservation, JiraTicketRef, TicketRef } from '../../issue-tracker/index.js';
 import type { EnvironmentDeclarationObservation } from '../../contracts/index.js';
 import type { WorkEnvironment } from '../types.js';
 import type {
@@ -23,59 +23,55 @@ import { admittedJiraEvaluation, evaluateJiraTicket, evaluateJiraWork, jiraStack
 
 const maxTimer = 2 ** 31 - 1;
 
-/** One FRESH native dependency read + evaluation of a GitHub Ticket for the given attempt (polling round or dispatch attempt). GitHub only:
- * another origin's blockers are never judged by the native blocked_by graph. */
+/** One FRESH read of a Ticket's Dependencies through the Dependency port and its evaluation for the given attempt (polling round or dispatch
+ * attempt). An unexpected read failure is an inconclusive observation, never a release. */
 export async function evaluateWorkDependencies(
-  tracker: AccessDependencies['tracker'],
-  ownCycles: (issueIds: number[]) => Promise<Record<number, OwnCycleFacts>>,
+  tracker: DependencyReads,
+  ownCycles: (tickets: string[]) => Promise<Record<string, OwnCycleFacts>>,
   ticket: GitHubTicketRef,
   attemptId: string,
   /** The Base the Work may stack over, given this evaluation (absent: nothing stacks). */
   stackBase?: (result: DependencyConclusion) => Promise<StackBase | null>,
-): Promise<{ evaluation: DependencyEvaluation; graph: DependencyGraphObservation }> {
-  let graph: DependencyGraphObservation;
+): Promise<{ evaluation: DependencyEvaluation; observation: DependencyObservation }> {
+  let observation: DependencyObservation;
   try {
-    graph = await tracker.readDependencyGraph(ticket);
+    observation = await tracker.readDependencies(ticket);
   } catch {
-    graph = {
-      kind: 'observed',
+    observation = {
       source: 'github-rest',
       observedAt: new Date().toISOString(),
-      root: ticket,
       completeness: 'incomplete',
+      dependencies: [],
       principals: [],
-      nodes: [],
       limitations: [],
       problems: [
         {
           code: 'DEPENDENCY_READ_UNAVAILABLE',
-          issueId: ticket.issueId,
-          repository: ticket.repository,
+          cause: 'read',
+          url: ticket.url,
           observedCode: 'POLLING_QUERY_FAILED',
           nextStep: 'Unexpected failure while reading native dependencies; nothing is concluded. Inspect controller logs; polling retries with backoff.',
         },
       ],
     };
   }
-  const own = await ownCycles(graph.nodes.map(node => node.issueId).filter(id => id !== ticket.issueId));
-  const result = evaluateDependencies({ graph: { rootIssueId: ticket.issueId, nodes: graph.nodes, problems: graph.problems }, own });
+  const own = await ownCycles(observation.dependencies.flatMap(item => (item.ticket === null ? [] : [item.ticket])));
+  const result = evaluateDependencies({ observation, own });
   const stackedOn = (await stackBase?.(result)) ?? null;
   return {
-    graph,
+    observation,
     evaluation: {
       evaluationId: randomUUID(),
       attemptId,
-      source: 'github-rest',
-      observedAt: graph.observedAt,
+      source: observation.source,
+      observedAt: observation.observedAt,
       evaluatedAt: new Date().toISOString(),
-      principals: graph.principals,
+      principals: observation.principals,
       completeness: result.completeness,
       conclusion: result.conclusion,
       blockers: result.blockers,
-      cycles: result.cycles,
-      shared: result.shared,
       reasons: result.reasons,
-      limitations: graph.limitations,
+      limitations: observation.limitations,
       ...(stackedOn ? { stackedOn } : {}),
     },
   };
@@ -164,7 +160,7 @@ export function createPoller(deps: {
   noticeImpediments?(source: JiraSource, candidates: JiraCandidateEvaluation[]): Promise<unknown>;
   /** Ticket 44: record a read of the environment declaration on a pending Work not pinned yet. */
   recordEnvironment?(work_id: string, observation: EnvironmentDeclarationObservation): Promise<unknown>;
-  ownCycles(issueIds: number[]): Promise<Record<number, OwnCycleFacts>>;
+  ownCycles(tickets: string[]): Promise<Record<string, OwnCycleFacts>>;
   /** The Base a Work (by id), or a Ticket not admitted yet in its destination, may stack over, given its pending Dependencies. */
   stackBase?(target: StackTarget, result: StackDependencies): Promise<StackBase | null>;
   record(work_id: string, evaluation: DependencyEvaluation): Promise<unknown>;
@@ -438,7 +434,7 @@ export function createPoller(deps: {
       const refreshed = await refreshEnvironment(work, configured, attemptId);
       waitSeconds = widerWait(waitSeconds, refreshed.waitSeconds);
       if (refreshed.failed) failed = true;
-      const { evaluation, graph } = await evaluateWorkDependencies(
+      const { evaluation, observation } = await evaluateWorkDependencies(
         tracker,
         deps.ownCycles,
         ticket,
@@ -446,7 +442,7 @@ export function createPoller(deps: {
         async result => (await deps.stackBase?.(work.work_id, result)) ?? null,
       );
       await deps.record(work.work_id, evaluation);
-      for (const problem of graph.problems) {
+      for (const problem of observation.problems) {
         waitSeconds = widerWait(waitSeconds, problem.waitSeconds);
         if (problem.observedCode && transient.has(problem.observedCode)) failed = true;
       }

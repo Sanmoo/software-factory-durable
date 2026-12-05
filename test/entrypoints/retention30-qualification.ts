@@ -123,6 +123,7 @@ export function localDoubles() {
     listCandidates: refuse('listCandidates'),
     readTicket: refuse('readTicket'),
     readDependencyGraph: refuse('readDependencyGraph'),
+    readDependencies: refuse('readDependencies'),
     readInputs: refuse('readInputs'),
     findQuestion: refuse('findQuestion'),
     postComment: refuse('postComment'),

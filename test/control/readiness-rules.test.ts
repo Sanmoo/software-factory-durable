@@ -45,8 +45,6 @@ function facts(overrides: Partial<ReadinessFacts> = {}): ReadinessFacts {
         completeness: 'complete',
         conclusion: 'satisfied',
         blockers: [],
-        cycles: [],
-        shared: [],
         reasons: [],
         limitations: [],
       },
@@ -637,7 +635,7 @@ test('dependencies are satisfied only by a current evaluation; activity, recover
   assert.deepEqual(evaluate({ facts: { dependencies: { latest: { ...latest, conclusion: 'pending' }, lastComplete: null } } }).reasons, [
     reason('dependencies', 'confirmed', 'DEPENDENCIES_PENDING'),
   ]);
-  const stackedOn = { work_id: 'w-base', issueId: 7002, number: 2, url: 'u', pullRequest: 8, branch: 'factory/2-b' };
+  const stackedOn = { work_id: 'w-base', label: '#2', url: 'u', pullRequest: 8, branch: 'factory/2-b' };
   assert.deepEqual(
     evaluate({ facts: { dependencies: { latest: { ...latest, conclusion: 'pending', stackedOn }, lastComplete: null } } }).reasons,
     [],

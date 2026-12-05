@@ -1,6 +1,8 @@
 // Test doubles for the IssueTracker/CodeRepository contracts and the polling clock.
 // They replace GitHub only; Control, Pi Durable and SQLite stay real in every flow test.
+import { githubDependencyObservation } from '../../src/issue-tracker/index.js';
 import type {
+  DependencyReads,
   IssueTracker,
   GitHubTicketRef as TicketRef,
   CandidateObservation,
@@ -312,7 +314,7 @@ export function githubDoubles(remote: Remote) {
       .map(item => ({ commentId: item.commentId, url: item.url, createdAt: item.createdAt })),
     limitations: ['synthetic'],
   });
-  const tracker: IssueTracker = {
+  const tracker: IssueTracker & DependencyReads = {
     checkAccess() {
       throw new Error('not used by admission');
     },
@@ -533,6 +535,8 @@ export function githubDoubles(remote: Remote) {
         },
         { number: ref.number, comment: posted, effect },
       ),
+    // The real mapping over this double's graph: the flows see the neutral observation the Control judges.
+    readDependencies: async ref => githubDependencyObservation(await tracker.readDependencyGraph(ref)),
   };
   const repository: CodeRepository = {
     checkAccess() {

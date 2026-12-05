@@ -221,21 +221,18 @@ const reasonOf = (root: JiraTicketRef) => (reason: JiraReason) => ({
 export type StackBaseOf = (result: StackDependencies) => Promise<StackBase | null>;
 /**
  * A Card's visible blockers not in Done as the pending Dependencies the stack rule judges, each named by its index key so that its Work of
- * the Factory is found as for any Ticket (external until then). A Card has no issue number: `number` carries its issue ID, `key` names it.
+ * the Factory is found as for any Ticket (external until then), and labelled by its key.
  */
 export const jiraStackDependencies = (root: JiraTicketRef, blockers: readonly JiraBlocker[]): StackDependencies => ({
   conclusion: 'pending',
   blockers: blockers
     .filter(blocker => blocker.statusCategory !== 'done')
     .map(blocker => ({
-      issueId: Number(blocker.issueId),
-      number: Number(blocker.issueId),
-      key: blocker.key,
       ticket: ticketKey({ tracker: 'jira', siteId: root.siteId, issueId: blocker.issueId }),
       url: browse(root, blocker.key),
+      label: blocker.key,
       classification: 'external' as const,
       work_id: null,
-      direct: true,
       satisfied: false,
     })),
 });
@@ -269,8 +266,6 @@ export function admittedJiraEvaluation(
     completeness: 'complete',
     conclusion: stacked ? 'pending' : 'satisfied',
     blockers: [],
-    cycles: [],
-    shared: [],
     reasons: stacked ? stacked.reasons.map(reasonOf(blockers.root)) : [],
     limitations: [visibleLimitation],
     jira: { blockers: structuredClone(blockers.blockers) },
@@ -300,8 +295,6 @@ export async function evaluateJiraWork(input: {
     source: 'jira-rest' as const,
     principals: [],
     blockers: [],
-    cycles: [],
-    shared: [],
     limitations: [visibleLimitation],
   };
   let observation: JiraTicketObservation;
@@ -433,8 +426,6 @@ export async function evaluateJiraWorkOf(
     completeness: 'incomplete',
     conclusion: 'inconclusive',
     blockers: [],
-    cycles: [],
-    shared: [],
     limitations: [visibleLimitation],
     reasons: ticketUnverifiable(observation).reasons.map(reasonOf(ticket)),
   };

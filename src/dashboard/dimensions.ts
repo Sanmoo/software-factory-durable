@@ -25,10 +25,10 @@ function waiting(work: WorkView, phase: Phase): string | null {
   return phase.waitingFor ?? work.pendingRecovery?.reason ?? work.bootDeferral?.code ?? work.dispatch.capacityWait?.code ?? null;
 }
 
-/** The Base the Work started over: a Card by its key, a GitHub Ticket by its number (Control's `stackBaseLabel`, out of the Painel's reach). */
+/** The Base the Work started over, by its label; one recorded before it, by its Card key or issue number (Control's `stackBaseLabel`). */
 function startedOver(work: WorkView): string | null {
-  const base = work.dependencies.latest?.stackedOn;
-  return base ? (base.key ?? `#${base.number}`) : null;
+  const base: { label?: string; key?: string; number?: number } | undefined = work.dependencies.latest?.stackedOn;
+  return base ? (base.label ?? base.key ?? `#${base.number}`) : null;
 }
 
 function dependency(work: WorkView): Dimension {

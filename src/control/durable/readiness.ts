@@ -323,7 +323,7 @@ export type ReadinessDeskOptions = {
   installation(): 'settled' | 'reconciliation-required';
   /** Fresh native dependency evaluation before every recheck (spec §9.3: no dependency impediment, as of NOW). */
   dependencies: {
-    ownCycles(issueIds: number[]): Promise<Record<number, OwnCycleFacts>>;
+    ownCycles(tickets: string[]): Promise<Record<string, OwnCycleFacts>>;
     stackBase?(work_id: string, result: StackDependencies): Promise<StackBase | null>;
     record(work_id: string, evaluation: DependencyEvaluation): Promise<unknown>;
   };

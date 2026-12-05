@@ -86,7 +86,7 @@ test('AC3/AC8: an impeded Work keeps its FIFO position without blocking independ
     works[1]!.impediments.map(item => item.code),
     ['DEPENDENCY_PENDING'],
   );
-  assert.deepEqual(reasons(works[1]!), ['EXTERNAL_BLOCKER_OPEN']);
+  assert.deepEqual(reasons(works[1]!), ['EXTERNAL_BLOCKER_NOT_DONE']);
   assert.deepEqual(works[1]!.dispatch, { state: 'held', reasons: ['DEPENDENCY_PENDING', 'EXECUTION_NOT_ENABLED'] });
   assert.deepEqual(works[2]!.impediments, []);
   assert.deepEqual(works[2]!.dispatch, { state: 'held', reasons: ['EXECUTION_NOT_ENABLED'] });
@@ -95,15 +95,15 @@ test('AC3/AC8: an impeded Work keeps its FIFO position without blocking independ
     { next: works[2]!.work_id, skipped: [{ work_id: works[1]!.work_id, reasons: ['DEPENDENCY_PENDING'] }] },
     'the impeded head is skipped; the independent Work is selected (dispatch itself stays closed)',
   );
-  for (const [state, stateReason, code] of [
-    ['open', 'reopened', 'EXTERNAL_BLOCKER_OPEN'],
-    ['closed', 'not_planned', 'EXTERNAL_BLOCKER_NOT_COMPLETED'],
-    ['closed', 'duplicate', 'EXTERNAL_BLOCKER_NOT_COMPLETED'],
-    ['closed', null, 'EXTERNAL_BLOCKER_NOT_COMPLETED'],
+  for (const [state, stateReason] of [
+    ['open', 'reopened'],
+    ['closed', 'not_planned'],
+    ['closed', 'duplicate'],
+    ['closed', null],
   ] as const) {
     remote.issues[2] = remoteIssue(3, { labels: [], state, stateReason });
     await h.cycle();
-    assert.deepEqual(reasons((await h.byNumber())[1]!), [code], `${state}/${stateReason}`);
+    assert.deepEqual(reasons((await h.byNumber())[1]!), ['EXTERNAL_BLOCKER_NOT_DONE'], `${state}/${stateReason}`);
   }
   remote.issues[2] = remoteIssue(3, { labels: [], state: 'closed', stateReason: 'completed' });
   await h.cycle();
@@ -135,12 +135,12 @@ test('AC4/AC8: an own blocker Done holds its dependent while its cycle is open a
   const latest = works[1]!.dependencies.latest!;
   assert.equal(latest.conclusion, 'pending');
   assert.deepEqual(
-    latest.reasons.map(reason => [reason.code, reason.issueId]),
-    [['OWN_CYCLE_OPEN', 7002]],
+    latest.reasons.map(reason => [reason.code, reason.ticket]),
+    [['OWN_CYCLE_OPEN', 'github:repository:3:issue:7002']],
   );
   assert.deepEqual(
-    latest.blockers.map(item => [item.number, item.classification, item.work_id, item.state, item.stateReason, item.satisfied]),
-    [[2, 'own', works[2]!.work_id, 'closed', 'completed', false]],
+    latest.blockers.map(item => [item.label, item.classification, item.work_id, item.done, item.satisfied]),
+    [['#2', 'own', works[2]!.work_id, true, false]],
   );
   assert.match(works[1]!.impediments[0]!.nextStep, /OWN_CYCLE_OPEN/);
   // The own classification comes from the durable index: it survives a restart and never degrades to "external".
@@ -171,8 +171,9 @@ test('AC2/AC5: inconclusive evaluations (rate limit, cycle, adapter failure) hol
   let work = (await h.byNumber())[1]!;
   assert.deepEqual([work.dependencies.latest!.conclusion, work.dependencies.latest!.completeness], ['inconclusive', 'incomplete']);
   assert.deepEqual(
-    work.impediments.map(item => item.code),
-    ['DEPENDENCY_EVALUATION_INCONCLUSIVE'],
+    work.impediments.map(item => [item.code, item.owner]),
+    [['DEPENDENCY_EVALUATION_INCONCLUSIVE', 'none']],
+    'a failed read passes with another read',
   );
   assert.deepEqual(work.dispatch.reasons, ['DEPENDENCY_EVALUATION_INCONCLUSIVE', 'EXECUTION_NOT_ENABLED']);
   assert.deepEqual(
@@ -187,7 +188,11 @@ test('AC2/AC5: inconclusive evaluations (rate limit, cycle, adapter failure) hol
   await h.cycle();
   work = (await h.byNumber())[1]!;
   assert.deepEqual([work.dependencies.latest!.conclusion, reasons(work)], ['inconclusive', ['DEPENDENCY_CYCLE']]);
-  assert.deepEqual(work.dependencies.latest!.cycles.length, 1);
+  assert.deepEqual(
+    work.impediments.map(item => [item.code, item.owner]),
+    [['DEPENDENCY_EVALUATION_INCONCLUSIVE', 'developer']],
+    'only the developer removes a relation of the cycle',
+  );
 
   remote.issues[1] = remoteIssue(3, { labels: [], state: 'closed', stateReason: 'completed' });
   remote.graphThrows = true;
@@ -377,7 +382,7 @@ test('with stackedPullRequests on, a Work whose only pending Dependency is an ow
   const work = (await h.byNumber())[1]!;
   const latest = work.dependencies.latest!;
   assert.equal(latest.conclusion, 'pending', 'stacking never satisfies the Dependency');
-  assert.deepEqual(latest.stackedOn, { work_id: base, issueId: 7002, number: 2, url: remoteIssue(2).ref.url, pullRequest: 7, branch: 'factory/3-abcdef12' });
+  assert.deepEqual(latest.stackedOn, { work_id: base, label: '#2', url: remoteIssue(2).ref.url, pullRequest: 7, branch: 'factory/3-abcdef12' });
   assert.deepEqual([work.impediments, work.dispatch.reasons], [[], ['EXECUTION_NOT_ENABLED']]);
   assert.equal((await h.list()).selection.next, work.work_id);
   assert.deepEqual(
@@ -488,15 +493,15 @@ test('a stack of three: #3 stacks over #2, itself stacked over #1, and both Depe
     'both lower Works are ready for human review: #2 while its Base is open',
   );
   assert.deepEqual(
-    [works[2]!.dependencies.latest!.conclusion, works[2]!.dependencies.latest!.stackedOn?.number],
-    ['pending', 1],
+    [works[2]!.dependencies.latest!.conclusion, works[2]!.dependencies.latest!.stackedOn?.label],
+    ['pending', '#1'],
     '#2 started over #1 and stays stacked',
   );
   const top = works[3]!;
   assert.equal(top.dependencies.latest!.conclusion, 'pending');
   assert.deepEqual(
-    [top.dependencies.latest!.stackedOn?.number, top.dependencies.latest!.stackedOn?.pullRequest, top.dependencies.latest!.stackedOn?.branch],
-    [2, 8, 'factory/2-b'],
+    [top.dependencies.latest!.stackedOn?.label, top.dependencies.latest!.stackedOn?.pullRequest, top.dependencies.latest!.stackedOn?.branch],
+    ['#2', 8, 'factory/2-b'],
   );
   assert.deepEqual([top.impediments, top.dispatch.reasons], [[], ['EXECUTION_NOT_ENABLED']]);
 });

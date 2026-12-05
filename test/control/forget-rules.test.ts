@@ -168,37 +168,33 @@ test('AC3: the minimal memory keeps identities, order/link, result and the deliv
 });
 
 test('AC5: from the minimal memory alone an own Done blocker is satisfied once its cycle ended, delivered or cancelled; a new open cycle holds it; never external', () => {
-  const node = (issueId: number, blockedBy: number[] | null, state: 'open' | 'closed' = 'open') => ({
-    issueId,
-    nodeId: `N${issueId}`,
-    repository: 'acme/project',
-    repositoryId: 3,
-    number: issueId,
-    url: `u${issueId}`,
-    state,
-    stateReason: state === 'closed' ? 'completed' : null,
-    access: 'read' as const,
-    repositoryRole: 'executable' as const,
-    blockedBy,
-  });
-  const graph = { rootIssueId: 5, nodes: [node(5, [3]), node(3, [], 'closed')], problems: [] };
+  const key = 'github:repository:3:issue:3';
+  const observation = {
+    source: 'github-rest' as const,
+    observedAt: 'now',
+    completeness: 'complete' as const,
+    dependencies: [{ ticket: key, url: 'u3', label: '#3', done: true }],
+    problems: [],
+    principals: [],
+    limitations: [],
+  };
   const delivered = { work_id: 'w-1', cycle: 1, result: 'delivered' as const, mergeConfirmed: true };
   const memoryOnly = ownCycleFor({ indexed: { current: 'w-1', previous: [] }, memory: [delivered], records: {} });
   assert.equal(memoryOnly?.source, 'minimal-memory');
-  assert.equal(evaluateDependencies({ graph, own: { 3: memoryOnly } }).conclusion, 'satisfied');
+  assert.equal(evaluateDependencies({ observation, own: { [key]: memoryOnly } }).conclusion, 'satisfied');
   const cancelled = ownCycleFor({
     indexed: { current: 'w-1', previous: [] },
     memory: [{ ...delivered, result: 'cancelled', mergeConfirmed: false }],
     records: {},
   });
-  const released = evaluateDependencies({ graph, own: { 3: cancelled } });
+  const released = evaluateDependencies({ observation, own: { [key]: cancelled } });
   assert.deepEqual([released.conclusion, released.blockers[0]?.classification], ['satisfied', 'own']);
   const successor = ownCycleFor({
     indexed: { current: 'w-2', previous: ['w-1'] },
     memory: [delivered, { work_id: 'w-2', cycle: 2, result: 'open', mergeConfirmed: false }],
     records: {},
   });
-  assert.deepEqual(evaluateDependencies({ graph, own: { 3: successor } }).reasons[0]?.code, 'OWN_CYCLE_OPEN', 'the new cycle is the evaluated one');
+  assert.deepEqual(evaluateDependencies({ observation, own: { [key]: successor } }).reasons[0]?.code, 'OWN_CYCLE_OPEN', 'the new cycle is the evaluated one');
 });
 
 test('AC6: the plan names what becomes unrecoverable, what stays and what forget never reaches; the forgotten view is never "not found" or "expired"', () => {

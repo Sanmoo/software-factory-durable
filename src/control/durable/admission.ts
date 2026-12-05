@@ -414,21 +414,16 @@ export async function pendingWorks(session: Session, repositoryId: number): Prom
 }
 
 /**
- * Local facts of blockers that are Factory Tickets, by GitHub issue id (globally unique). Sources: the index (current/previous cycles), the
+ * Local facts of Dependencies that are Factory Tickets, by index key. Sources: the index (current/previous cycles), the
  * explicit minimal memory written with each admission (kept even if an index entry or Work record disappears) and the Work records.
  * Classification itself is the pure `ownCycleFor`: indexed or remembered is own, never external; no record and no memory is 'missing'.
  */
-export async function ownCycles(session: Session, issueIds: number[]): Promise<Record<number, OwnCycleFacts>> {
+export async function ownCycles(session: Session, tickets: string[]): Promise<Record<string, OwnCycleFacts>> {
   const index = await session.snapshot(ticketIndex, BACKGROUND_CONTEXT);
-  const issueOf = (key: string) => Number(/^github:repository:\d+:issue:(\d+)$/.exec(key)?.[1]);
-  const indexed = new Map<number, { current: string; previous: string[] }>();
-  for (const [key, entry] of Object.entries(index?.tickets ?? {})) if (Number.isSafeInteger(issueOf(key))) indexed.set(issueOf(key), entry);
-  const memory = new Map<number, OwnCycle[]>();
-  for (const [key, entry] of Object.entries(index?.memory ?? {})) if (Number.isSafeInteger(issueOf(key))) memory.set(issueOf(key), entry.cycles);
-  const result: Record<number, OwnCycleFacts> = {};
-  for (const issueId of new Set(issueIds)) {
-    const entry = indexed.get(issueId),
-      remembered = memory.get(issueId);
+  const result: Record<string, OwnCycleFacts> = {};
+  for (const ticket of new Set(tickets)) {
+    const entry = index?.tickets[ticket],
+      remembered = index?.memory?.[ticket]?.cycles;
     if (!entry && !remembered) continue;
     const records: Record<string, OwnCycle | undefined> = {};
     for (const id of new Set([...(entry ? [entry.current, ...entry.previous] : []), ...(remembered ?? []).map(item => item.work_id)])) {
@@ -443,7 +438,7 @@ export async function ownCycles(session: Session, issueIds: number[]): Promise<R
         };
     }
     const facts = ownCycleFor({ ...(entry ? { indexed: entry } : {}), ...(remembered ? { memory: remembered } : {}), records });
-    if (facts) result[issueId] = facts;
+    if (facts) result[ticket] = facts;
   }
   return result;
 }
@@ -454,7 +449,7 @@ export async function ownCycles(session: Session, issueIds: number[]): Promise<R
  */
 async function baseFacts(session: Session, blockers: StackDependencies['blockers']): Promise<Record<string, BaseFacts>> {
   const bases: Record<string, BaseFacts> = {};
-  const queue = blockers.filter(item => item.direct && !item.satisfied && item.work_id).map(item => item.work_id!);
+  const queue = blockers.filter(item => !item.satisfied && item.work_id).map(item => item.work_id!);
   for (let read = 0; queue.length && read < 64; read++) {
     const work_id = queue.shift()!;
     if (bases[work_id]) continue;
@@ -548,7 +543,9 @@ export async function recordDependencies(
     const previous = work.dependencies ?? { latest: null, lastComplete: null };
     const before = previous.latest?.conclusion ?? null;
     const known = new Map(work.impediments.map(item => [item.code, item.since]));
-    const derived = dependencyImpediments(evaluation, evaluation.evaluatedAt).map(item => impediment({ ...item, since: known.get(item.code) ?? item.since }));
+    const derived = dependencyImpediments(evaluation, evaluation.evaluatedAt).map(({ owner, ...item }) =>
+      impediment({ ...item, since: known.get(item.code) ?? item.since }, owner),
+    );
     work.impediments = [...work.impediments.filter(item => !(dependencyImpedimentCodes as readonly string[]).includes(item.code)), ...derived];
     work.dependencies = {
       latest: evaluation,

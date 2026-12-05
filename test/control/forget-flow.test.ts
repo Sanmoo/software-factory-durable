@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { ticketKey } from '../../src/control/rules/admission.js';
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -362,7 +363,7 @@ test('AC1/AC3/AC4/AC5/AC7: a delivered Work is forgotten after plan + confirmati
     [evaluation.conclusion, evaluation.blockers[0]?.classification, evaluation.blockers[0]?.work_id, evaluation.blockers[0]?.satisfied],
     ['satisfied', 'own', h.work_id, true],
   );
-  assert.equal((await ownCycles(h.session, [ticket(3).issueId]))[ticket(3).issueId]?.source, 'minimal-memory');
+  assert.equal((await ownCycles(h.session, [ticketKey(ticket(3))]))[ticketKey(ticket(3))]?.source, 'minimal-memory');
   // Replays and later commands on the forgotten Work are explicit, never "not found".
   assert.deepEqual(await h.plan('f-2').then(item => (item.kind === 'durable' ? [item.outcome, item.reason] : item)), [
     'already-satisfied',
@@ -390,7 +391,7 @@ test('AC1/AC3/AC4/AC5/AC7: a delivered Work is forgotten after plan + confirmati
     [evaluation.conclusion, evaluation.blockers[0]?.work_id, evaluation.blockers[0]?.satisfied, evaluation.reasons[0]?.code],
     ['pending', created.created, false, 'OWN_CYCLE_OPEN'],
   );
-  const facts = (await ownCycles(h.session, [ticket(3).issueId]))[ticket(3).issueId];
+  const facts = (await ownCycles(h.session, [ticketKey(ticket(3))]))[ticketKey(ticket(3))];
   assert.ok(
     facts && facts.source === 'work' && facts.previousCycles.some(item => item.work_id === h.work_id && item.result === 'delivered' && item.mergeConfirmed),
   );
@@ -451,7 +452,7 @@ test('AC4: restart after forget — the reopened storage still answers `existing
   t.after(() => opened.close());
   assert.equal(await readWork(opened.session, work_id), undefined);
   assert.deepEqual(await admitTicket(opened.session, admission()), { kind: 'existing', work_id });
-  const facts3 = (await ownCycles(opened.session, [ticket(3).issueId]))[ticket(3).issueId];
+  const facts3 = (await ownCycles(opened.session, [ticketKey(ticket(3))]))[ticketKey(ticket(3))];
   assert.deepEqual(facts3, { source: 'minimal-memory', applicable: { work_id, cycle: 1, result: 'delivered', mergeConfirmed: true }, previousCycles: [] });
   assert.deepEqual(
     (await readForgotten(opened.session)).map(item => [item.work_id, item.result]),

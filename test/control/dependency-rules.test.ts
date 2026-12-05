@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  analyseGraph,
   dependencyImpedimentCodes,
   dependencyImpediments,
   dispatchBlockers,
   notPublishableImpediment,
   evaluateDependencies,
+  inconclusiveOwner,
   ownCycleFor,
   selectNext,
   stackBase,
@@ -14,62 +14,78 @@ import {
   startable,
   startBranch,
   type BaseFacts,
-  type GraphFacts,
-  type GraphNodeFacts,
   type OwnCycle,
   type OwnCycleFacts,
 } from '../../src/control/rules/dependencies.js';
 import { jiraStackDependencies } from '../../src/control/durable/jira-evaluation.js';
-import type { JiraBlocker } from '../../src/issue-tracker/index.js';
+import type { DependencyObservation, DependencyObservationProblem, JiraBlocker, ObservedDependency } from '../../src/issue-tracker/index.js';
 
-// Rule level (Q11): deterministic functions over observed facts; proves no storage, process or GitHub boundary.
-const node = (issueId: number, overrides: Partial<GraphNodeFacts> = {}): GraphNodeFacts => ({
-  issueId,
-  nodeId: `I_${issueId}`,
-  repository: 'acme/project',
-  repositoryId: 3,
-  number: issueId - 7000,
-  url: `https://github.com/acme/project/issues/${issueId - 7000}`,
-  state: 'open',
-  stateReason: null,
-  access: 'read',
-  repositoryRole: 'executable',
-  blockedBy: [],
+// Rule level (Q11): the single Dependency rule over the neutral observation of any tracker; no storage, process or tracker boundary.
+const key = (n: number) => `github:repository:3:issue:${7000 + n}`;
+const url = (n: number) => `https://github.com/acme/project/issues/${n}`;
+const dependency = (n: number, done: boolean | null = false, overrides: Partial<ObservedDependency> = {}): ObservedDependency => ({
+  ticket: key(n),
+  url: url(n),
+  label: `#${n}`,
+  done,
   ...overrides,
 });
-const graph = (nodes: GraphNodeFacts[], problems: GraphFacts['problems'] = []): GraphFacts => ({ rootIssueId: nodes[0]!.issueId, nodes, problems });
-const closed = (issueId: number, stateReason: string | null = 'completed', overrides: Partial<GraphNodeFacts> = {}) =>
-  node(issueId, { state: 'closed', stateReason, ...overrides });
-const evaluate = (facts: GraphFacts, own: Record<number, OwnCycleFacts> = {}) => evaluateDependencies({ graph: facts, own });
+const observe = (dependencies: ObservedDependency[], problems: DependencyObservationProblem[] = []): DependencyObservation => ({
+  source: 'github-rest',
+  observedAt: 'now',
+  completeness: problems.some(problem => problem.cause === 'read') ? 'incomplete' : 'complete',
+  dependencies,
+  problems,
+  principals: [],
+  limitations: [],
+});
+const evaluate = (observation: DependencyObservation, own: Record<string, OwnCycleFacts> = {}) => evaluateDependencies({ observation, own });
 const codes = (result: ReturnType<typeof evaluate>) => result.reasons.map(reason => reason.code);
+const doneStep = 'Done on its tracker (on GitHub, closed as completed; on Jira, in the Done category)';
+const problem = (cause: DependencyObservationProblem['cause'], code = `PROBLEM_${cause}`): DependencyObservationProblem => ({
+  code,
+  cause,
+  nextStep: `${code}.`,
+});
 
-test('no native blocker: satisfied and complete', () => {
-  const result = evaluate(graph([node(7001)]));
-  assert.deepEqual([result.conclusion, result.completeness, result.reasons], ['satisfied', 'complete', []]);
+test('no Dependency: satisfied and complete', () => {
+  const result = evaluate(observe([]));
+  assert.deepEqual([result.conclusion, result.completeness, result.reasons, result.blockers], ['satisfied', 'complete', [], []]);
   assert.deepEqual(dependencyImpediments(result, '2026-01-01T00:00:00.000Z'), []);
 });
 
-test('external blocker is satisfied only by closed + completed; open, reopened, not_planned, duplicate and unknown reasons are not', () => {
-  assert.equal(evaluate(graph([node(7001, { blockedBy: [7002] }), closed(7002)])).conclusion, 'satisfied');
-  for (const [blocker, code] of [
-    [node(7002), 'EXTERNAL_BLOCKER_OPEN'],
-    [node(7002, { stateReason: 'reopened' }), 'EXTERNAL_BLOCKER_OPEN'],
-    [closed(7002, 'not_planned'), 'EXTERNAL_BLOCKER_NOT_COMPLETED'],
-    [closed(7002, 'duplicate'), 'EXTERNAL_BLOCKER_NOT_COMPLETED'],
-    [closed(7002, null), 'EXTERNAL_BLOCKER_NOT_COMPLETED'],
-    [closed(7002, 'something_new'), 'EXTERNAL_BLOCKER_NOT_COMPLETED'],
-  ] as const) {
-    const result = evaluate(graph([node(7001, { blockedBy: [7002] }), blocker]));
-    assert.equal(result.conclusion, 'pending', `${blocker.state}/${blocker.stateReason}`);
-    assert.deepEqual(codes(result), [code]);
-    assert.equal(result.blockers.find(item => item.issueId === 7002)!.satisfied, false);
-  }
-  const impediments = dependencyImpediments(evaluate(graph([node(7001, { blockedBy: [7002] }), closed(7002, 'duplicate')])), 'now');
+test('an external Dependency is satisfied only when Done; not Done it is pending with one code, whatever the tracker', () => {
+  const done = evaluate(observe([dependency(2, true)]));
   assert.deepEqual(
-    impediments.map(item => [item.code, item.scope]),
-    [['DEPENDENCY_PENDING', 'work']],
+    [done.conclusion, done.blockers],
+    ['satisfied', [{ ticket: key(2), url: url(2), label: '#2', done: true, classification: 'external', work_id: null, satisfied: true, reason: null }]],
   );
-  assert.match(impediments[0]!.nextStep, /issues\/2/);
+  const card: ObservedDependency = { ticket: 'jira:site:s:issue:70002', url: 'https://acme.atlassian.net/browse/PAG-2', label: 'PAG-2', done: false };
+  for (const item of [dependency(2), card]) {
+    const result = evaluate(observe([item]));
+    assert.deepEqual([result.conclusion, result.completeness], ['pending', 'complete'], item.label);
+    assert.deepEqual(result.reasons, [
+      {
+        code: 'EXTERNAL_BLOCKER_NOT_DONE',
+        ticket: item.ticket,
+        url: item.url,
+        nextStep: `Blocker ${item.label} (${item.url}) must be ${doneStep}; nothing else proves completion.`,
+      },
+    ]);
+    assert.deepEqual(
+      result.blockers.map(blocker => [blocker.classification, blocker.satisfied, blocker.reason]),
+      [['external', false, 'EXTERNAL_BLOCKER_NOT_DONE']],
+    );
+  }
+  const impediments = dependencyImpediments(evaluate(observe([dependency(2)])), 'now');
+  assert.deepEqual(
+    impediments.map(item => [item.code, item.scope, item.owner]),
+    [['DEPENDENCY_PENDING', 'work', 'none']],
+  );
+  assert.match(impediments[0]!.nextStep, /issues\/2 \(EXTERNAL_BLOCKER_NOT_DONE\)/);
+  // A Dependency whose identity was not read is never a Factory Ticket.
+  const unidentified = evaluate(observe([dependency(2, false, { ticket: null })]), { [key(2)]: { source: 'missing', work_id: 'w' } });
+  assert.equal(unidentified.blockers[0]!.classification, 'external');
 });
 
 test('own blocker is satisfied by Done unless its applicable cycle is still open; a merge without Done never satisfies', () => {
@@ -77,8 +93,8 @@ test('own blocker is satisfied by Done unless its applicable cycle is still open
     applicable: Extract<OwnCycleFacts, { applicable: unknown }>['applicable'],
     source: 'work' | 'minimal-memory' = 'work',
     previous: Extract<OwnCycleFacts, { applicable: unknown }>['previousCycles'] = [],
-  ): Record<number, OwnCycleFacts> => ({ 7002: { source, applicable, previousCycles: previous } });
-  const done = graph([node(7001, { blockedBy: [7002] }), closed(7002)]);
+  ): Record<string, OwnCycleFacts> => ({ [key(2)]: { source, applicable, previousCycles: previous } });
+  const done = observe([dependency(2, true)]);
   const cycle = (result: OwnCycle['result'], mergeConfirmed = false): OwnCycle => ({ work_id: 'w', cycle: 1, result, mergeConfirmed });
   for (const applicable of [cycle('cancelled'), cycle('closed-unmerged'), cycle('delivered'), cycle('delivered', true)])
     for (const source of ['work', 'minimal-memory'] as const) {
@@ -95,10 +111,8 @@ test('own blocker is satisfied by Done unless its applicable cycle is still open
     assert.deepEqual(result.reasons, [
       {
         code: 'OWN_CYCLE_OPEN',
-        issueId: 7002,
-        repository: 'acme/project',
-        url: 'https://github.com/acme/project/issues/2',
-        stateReason: 'completed',
+        ticket: key(2),
+        url: url(2),
         nextStep:
           'Own blocker Work w (cycle 1) is still open although its Ticket is Done; the Dependency is satisfied once that cycle ends ' +
           '(merged, closed or cancelled), and meanwhile its dependent may stack on its pull request once it is ready for human review.',
@@ -109,107 +123,132 @@ test('own blocker is satisfied by Done unless its applicable cycle is still open
   const renewed = own({ work_id: 'w3', cycle: 3, result: 'open', mergeConfirmed: false }, 'minimal-memory', [cycle('delivered', true)]);
   assert.deepEqual(codes(evaluate(done, renewed)), ['OWN_CYCLE_OPEN']);
   // Not Done on the tracker: pending whatever the cycle, the confirmed merge included.
-  for (const blocker of [node(7002), node(7002, { stateReason: 'reopened' }), closed(7002, 'not_planned'), closed(7002, 'duplicate'), closed(7002, null)])
-    for (const applicable of [cycle('open'), cycle('cancelled'), cycle('closed-unmerged'), cycle('delivered'), cycle('delivered', true)]) {
-      const result = evaluate(graph([node(7001, { blockedBy: [7002] }), blocker]), own(applicable));
-      assert.deepEqual(
-        [result.conclusion, codes(result)],
-        ['pending', ['OWN_TICKET_NOT_DONE']],
-        `${blocker.state}/${blocker.stateReason} ${applicable.result}`,
-      );
-    }
-  const merged = evaluate(graph([node(7001, { blockedBy: [7002] }), node(7002)]), own(cycle('delivered', true)));
+  for (const applicable of [cycle('open'), cycle('cancelled'), cycle('closed-unmerged'), cycle('delivered'), cycle('delivered', true)]) {
+    const result = evaluate(observe([dependency(2)]), own(applicable));
+    assert.deepEqual([result.conclusion, codes(result)], ['pending', ['OWN_TICKET_NOT_DONE']], applicable.result);
+  }
+  const merged = evaluate(observe([dependency(2)]), own(cycle('delivered', true)));
   assert.equal(
     merged.reasons[0]!.nextStep,
-    'The pull request of own blocker Work w (cycle 1) is merged, but its Ticket https://github.com/acme/project/issues/2 is not Done: ' +
-      'close it as completed on GitHub to release its dependents.',
+    `The pull request of own blocker Work w (cycle 1) is merged, but its Ticket #2 (${url(2)}) is not Done: mark it ${doneStep} to release its dependents.`,
   );
-  const working = evaluate(graph([node(7001, { blockedBy: [7002] }), node(7002)]), own(cycle('open')));
-  assert.equal(
-    working.reasons[0]!.nextStep,
-    'Own blocker Ticket https://github.com/acme/project/issues/2 (Work w, cycle 1) must be Done: closed as completed on GitHub. ' +
-      'Open, reopened, not planned, duplicate or unknown close reasons do not prove completion.',
-  );
-  // Known own Ticket without its record: never reclassified as external, held even when Done.
-  const missing = evaluate(done, { 7002: { source: 'missing', work_id: 'w9' } });
-  assert.deepEqual([missing.conclusion, codes(missing)], ['pending', ['OWN_CYCLE_MEMORY_MISSING']]);
-  assert.equal(missing.blockers[0]!.classification, 'own');
-  assert.equal(
-    missing.reasons[0]!.nextStep,
-    'The blocker is a Factory Ticket but its cycle record/memory is unavailable; it is never reclassified as external. Operator must inspect the controller state.',
-  );
+  const working = evaluate(observe([dependency(2)]), own(cycle('open')));
+  assert.equal(working.reasons[0]!.nextStep, `Own blocker Ticket #2 (${url(2)}, Work w, cycle 1) must be ${doneStep}.`);
+  // Known own Ticket without its record: never reclassified as external, held even when Done or of unknown status.
+  for (const status of [true, false, null]) {
+    const missing = evaluate(observe([dependency(2, status)]), { [key(2)]: { source: 'missing', work_id: 'w9' } });
+    assert.deepEqual([missing.conclusion, codes(missing)], ['pending', ['OWN_CYCLE_MEMORY_MISSING']], String(status));
+    assert.equal(missing.blockers[0]!.classification, 'own');
+    assert.equal(
+      missing.reasons[0]!.nextStep,
+      'The blocker is a Factory Ticket but its cycle record/memory is unavailable; it is never reclassified as external. Operator must inspect the controller state.',
+    );
+  }
 });
 
-test('traversal analysis distinguishes a shared node (diamond) from a cycle on the path, including closed nodes', () => {
-  const diamond = graph([
-    node(7001, { blockedBy: [7002, 7003] }),
-    closed(7002, 'completed', { blockedBy: [7004] }),
-    closed(7003, 'completed', { blockedBy: [7004] }),
-    closed(7004),
-  ]);
-  assert.deepEqual(analyseGraph(diamond), { cycles: [], shared: [7004] });
-  assert.equal(evaluate(diamond).conclusion, 'satisfied');
-  const loop = graph([node(7001, { blockedBy: [7002] }), closed(7002, 'completed', { blockedBy: [7003] }), closed(7003, 'completed', { blockedBy: [7002] })]);
-  assert.deepEqual(analyseGraph(loop).cycles, [[7002, 7003, 7002]]);
-  const result = evaluate(loop);
-  assert.deepEqual([result.conclusion, result.completeness, codes(result)], ['inconclusive', 'complete', ['DEPENDENCY_CYCLE']]);
-  const rootLoop = evaluate(graph([node(7001, { blockedBy: [7002] }), closed(7002, 'completed', { blockedBy: [7001] })]));
-  assert.deepEqual(codes(rootLoop), ['DEPENDENCY_CYCLE']);
-  assert.deepEqual(
-    dependencyImpediments(rootLoop, 'now').map(item => item.code),
-    ['DEPENDENCY_EVALUATION_INCONCLUSIVE'],
-  );
+test('a Dependency of unknown status is never satisfied: the evaluation is inconclusive, with no human owner', () => {
+  const delivered: OwnCycleFacts = { source: 'work', applicable: { work_id: 'w', cycle: 1, result: 'delivered', mergeConfirmed: true }, previousCycles: [] };
+  for (const own of [{}, { [key(2)]: delivered }]) {
+    const result = evaluate(observe([dependency(2, null), dependency(3, true)]), own);
+    assert.deepEqual([result.conclusion, result.completeness], ['inconclusive', 'complete']);
+    assert.deepEqual(result.reasons, [
+      {
+        code: 'DEPENDENCY_STATUS_UNKNOWN',
+        cause: 'read',
+        ticket: key(2),
+        url: url(2),
+        nextStep: `The status of Dependency #2 (${url(2)}) could not be read; nothing is concluded.`,
+      },
+    ]);
+    assert.deepEqual(
+      result.blockers.map(item => [item.label, item.satisfied, item.reason]),
+      [
+        ['#2', false, null],
+        ['#3', true, null],
+      ],
+    );
+    assert.deepEqual(
+      dependencyImpediments(result, 'now').map(item => [item.code, item.owner]),
+      [['DEPENDENCY_EVALUATION_INCONCLUSIVE', 'none']],
+    );
+  }
 });
 
-test('structural problems prevent release even when every direct blocker is satisfied; pending and inconclusive coexist', () => {
-  // Transitive blocker unreadable behind a closed/completed intermediate.
-  const hidden = graph(
-    [
-      node(7001, { blockedBy: [7002] }),
-      closed(7002, 'completed', { blockedBy: [8001] }),
-      closed(8001, 'completed', { repository: 'other/lib', repositoryId: null, access: 'edge-only', repositoryRole: 'not-configured', blockedBy: null }),
-    ],
-    [{ code: 'DEPENDENCY_REPOSITORY_NOT_CONFIGURED', issueId: 8001, repository: 'other/lib', nextStep: 'configure' }],
-  );
-  const result = evaluate(hidden);
-  assert.deepEqual([result.conclusion, result.completeness, codes(result)], ['inconclusive', 'incomplete', ['DEPENDENCY_REPOSITORY_NOT_CONFIGURED']]);
-  // A transitively unsatisfied node is reported but does not by itself hold a satisfied direct blocker.
-  const transitive = evaluate(graph([node(7001, { blockedBy: [7002] }), closed(7002, 'completed', { blockedBy: [7003] }), node(7003)]));
-  assert.equal(transitive.conclusion, 'satisfied');
-  assert.deepEqual(
-    transitive.blockers.map(item => [item.issueId, item.direct, item.satisfied]),
-    [
-      [7002, true, true],
-      [7003, false, false],
-    ],
-  );
-  const both = evaluate(
-    graph(
-      [node(7001, { blockedBy: [7002] }), node(7002)],
-      [{ code: 'DEPENDENCY_READ_UNAVAILABLE', observedCode: 'GITHUB_RATE_LIMITED', waitSeconds: 30, nextStep: 'wait' }],
-    ),
-  );
+test('any problem of the observation prevents release even when every Dependency is Done; pending and inconclusive coexist', () => {
+  const read: DependencyObservationProblem = {
+    code: 'DEPENDENCY_READ_UNAVAILABLE',
+    cause: 'read',
+    observedCode: 'GITHUB_RATE_LIMITED',
+    waitSeconds: 30,
+    nextStep: 'wait',
+  };
+  for (const cause of ['dependency-cycle', 'link-direction', 'link-type', 'read'] as const) {
+    const result = evaluate(observe([dependency(2, true)], [problem(cause)]));
+    assert.deepEqual([result.conclusion, codes(result)], ['inconclusive', [`PROBLEM_${cause}`]], cause);
+  }
+  const incomplete = evaluate(observe([dependency(2, true)], [read]));
+  assert.deepEqual([incomplete.completeness, incomplete.reasons], ['incomplete', [read]], 'the observation says how complete it is');
+  assert.equal(evaluate(observe([], [problem('dependency-cycle')])).completeness, 'complete', 'a cycle is a whole read');
+  const both = evaluate(observe([dependency(2)], [read]));
   assert.equal(both.conclusion, 'inconclusive');
   assert.deepEqual(
     dependencyImpediments(both, 'now').map(item => item.code),
     ['DEPENDENCY_PENDING', 'DEPENDENCY_EVALUATION_INCONCLUSIVE'],
   );
-  // No GitHub count to cross-check: omissions are undetectable, so nothing is released and the operator gets the reason.
-  const unsummarised = evaluate(
-    graph([node(7001, { blockedBy: [7002] }), closed(7002)], [{ code: 'DEPENDENCY_SUMMARY_UNAVAILABLE', issueId: 7001, nextStep: 'operator must verify' }]),
-  );
-  assert.deepEqual([unsummarised.conclusion, unsummarised.completeness], ['inconclusive', 'incomplete']);
-  assert.deepEqual(
-    dependencyImpediments(unsummarised, 'now').map(item => item.code),
-    ['DEPENDENCY_EVALUATION_INCONCLUSIVE'],
-  );
-  assert.match(dependencyImpediments(unsummarised, 'now')[0]!.nextStep, /DEPENDENCY_SUMMARY_UNAVAILABLE.*operator must verify/);
-  // Root never read: nothing is known about its blockers.
-  const unread = evaluate({ rootIssueId: 7001, nodes: [], problems: [{ code: 'DEPENDENCY_READ_UNAVAILABLE', nextStep: 'x' }] });
-  assert.equal(unread.conclusion, 'inconclusive');
-  // An unknown edge target (no node) is never silently ignored.
-  const dangling = evaluate(graph([node(7001, { blockedBy: [7009] })]));
-  assert.deepEqual([dangling.conclusion, codes(dangling)], ['inconclusive', ['DEPENDENCY_TARGET_UNREAD']]);
+  const summary = evaluate(observe([dependency(2, true)], [{ code: 'DEPENDENCY_SUMMARY_UNAVAILABLE', cause: 'read', nextStep: 'operator must verify' }]));
+  assert.match(dependencyImpediments(summary, 'now')[0]!.nextStep, /DEPENDENCY_SUMMARY_UNAVAILABLE.*operator must verify/);
+});
+
+test('the owner of an inconclusive evaluation follows its causes: in doubt between developer and operator, the operator', () => {
+  for (const [causes, owner] of [
+    [['dependency-cycle'], 'developer'],
+    [['link-direction'], 'developer'],
+    [['link-type'], 'operator'],
+    [['read'], 'none'],
+    [[undefined], 'none'],
+    [['dependency-cycle', 'read'], 'developer'],
+    [['link-direction', 'link-type'], 'operator'],
+    [['dependency-cycle', 'link-type', 'read'], 'operator'],
+  ] as const) {
+    assert.equal(inconclusiveOwner(causes), owner, causes.join('+'));
+    // A reason recorded before causes existed has none: it owns like a read.
+    const reasons = causes.map(cause => (cause ? problem(cause) : { code: 'RECORDED_BEFORE_CAUSES', nextStep: 'x' }));
+    assert.deepEqual(
+      dependencyImpediments({ reasons }, 'now').map(item => [item.code, item.owner]),
+      [['DEPENDENCY_EVALUATION_INCONCLUSIVE', owner]],
+      causes.join('+'),
+    );
+  }
+});
+
+test('every unsatisfied blocker code is a pending dependency and anything else is inconclusive, each named in its impediment', () => {
+  assert.deepEqual([...dependencyImpedimentCodes], ['DEPENDENCIES_NOT_EVALUATED', 'DEPENDENCY_PENDING', 'DEPENDENCY_EVALUATION_INCONCLUSIVE']);
+  const pendingCodes = ['EXTERNAL_BLOCKER_NOT_DONE', 'OWN_TICKET_NOT_DONE', 'OWN_CYCLE_OPEN', 'OWN_CYCLE_MEMORY_MISSING', 'JIRA_BLOCKER_NOT_DONE'];
+  const result = {
+    reasons: [
+      ...pendingCodes.map(code => ({ code, url: `u/${code}`, nextStep: 'p' })),
+      { code: 'JIRA_BLOCKER_NOT_DONE', nextStep: 'p' },
+      { code: 'DEPENDENCY_CYCLE', cause: 'dependency-cycle' as const, nextStep: 'one.' },
+      { code: 'DEPENDENCY_CYCLE', cause: 'dependency-cycle' as const, nextStep: 'two.' },
+      { code: 'DEPENDENCY_TARGET_UNREAD', cause: 'read' as const, nextStep: 'three.' },
+    ],
+  };
+  assert.deepEqual(dependencyImpediments(result, 'now'), [
+    {
+      code: 'DEPENDENCY_PENDING',
+      scope: 'work',
+      since: 'now',
+      owner: 'none',
+      nextStep: `Waiting for native blockers: ${pendingCodes.map(code => `u/${code} (${code})`).join(', ')}, blocker (JIRA_BLOCKER_NOT_DONE). Polling re-evaluates; no second approval is needed.`,
+    },
+    {
+      code: 'DEPENDENCY_EVALUATION_INCONCLUSIVE',
+      scope: 'work',
+      since: 'now',
+      owner: 'developer',
+      nextStep: 'Dependency evaluation inconclusive (DEPENDENCY_CYCLE, DEPENDENCY_TARGET_UNREAD); an earlier evaluation never releases. one. two. three.',
+    },
+  ]);
 });
 
 test('dispatch gate: only an evaluation from the current attempt can release; old observations and other impediments hold', () => {
@@ -274,7 +313,7 @@ test('own classification: index, preserved minimal memory and records; a remembe
   // Indexed (or remembered) but neither record nor memory of the applicable cycle: own and unsatisfied, never external.
   const missing = ownCycleFor({ indexed: { current: 'w9', previous: [] }, records: {} });
   assert.deepEqual(missing, { source: 'missing', work_id: 'w9' });
-  const result = evaluate(graph([node(7001, { blockedBy: [7002] }), closed(7002)]), { 7002: missing! });
+  const result = evaluate(observe([dependency(2, true)]), { [key(2)]: missing! });
   assert.deepEqual([result.conclusion, codes(result), result.blockers[0]!.classification], ['pending', ['OWN_CYCLE_MEMORY_MISSING'], 'own']);
   assert.deepEqual(ownCycleFor({ memory: [open1], records: {}, indexed: { current: 'w3', previous: ['w1'] } }), { source: 'missing', work_id: 'w3' });
 });
@@ -293,117 +332,6 @@ test('the applicable remembered cycle is the last one, and previous cycles keep 
   });
 });
 
-test('the walk never enters an unread node, and a cycle path holds only the nodes still on the path', () => {
-  const unreadShared = graph([node(7001, { blockedBy: [7002, 7003] }), node(7002, { blockedBy: [9999] }), node(7003, { blockedBy: [9999] })]);
-  assert.deepEqual(analyseGraph(unreadShared), { cycles: [], shared: [] });
-  const loop = graph([
-    node(7001, { blockedBy: [7002, 7003] }),
-    node(7002),
-    node(7003, { blockedBy: [7004, 7005] }),
-    node(7004),
-    node(7005, { blockedBy: [7003] }),
-  ]);
-  assert.deepEqual(analyseGraph(loop), { cycles: [[7003, 7005, 7003]], shared: [] });
-  const result = evaluate(loop);
-  assert.deepEqual(result.reasons, [
-    {
-      code: 'DEPENDENCY_CYCLE',
-      path: [3, 5, 3],
-      nextStep:
-        'Native blocked_by relations form a cycle (https://github.com/acme/project/issues/3 -> https://github.com/acme/project/issues/5 -> ' +
-        'https://github.com/acme/project/issues/3); remove one relation on GitHub.',
-    },
-    {
-      code: 'EXTERNAL_BLOCKER_OPEN',
-      issueId: 7002,
-      repository: 'acme/project',
-      url: 'https://github.com/acme/project/issues/2',
-      stateReason: null,
-      nextStep:
-        'Blocker https://github.com/acme/project/issues/2 must be closed as completed on GitHub; open, reopened, not planned, duplicate or unknown ' +
-        'close reasons do not prove completion and duplicates are not followed.',
-    },
-    {
-      code: 'EXTERNAL_BLOCKER_OPEN',
-      issueId: 7003,
-      repository: 'acme/project',
-      url: 'https://github.com/acme/project/issues/3',
-      stateReason: null,
-      nextStep:
-        'Blocker https://github.com/acme/project/issues/3 must be closed as completed on GitHub; open, reopened, not planned, duplicate or unknown ' +
-        'close reasons do not prove completion and duplicates are not followed.',
-    },
-  ]);
-});
-
-test('an unread root or an unread edge target makes the evaluation inconclusive and incomplete, with its reason', () => {
-  const rootUnread = { code: 'DEPENDENCY_ROOT_UNREAD', nextStep: 'The Ticket native blockers were not read; nothing is concluded.' };
-  for (const root of [node(7001, { access: 'edge-only' }), node(7001, { blockedBy: null })]) {
-    const result = evaluate(graph([root]));
-    assert.deepEqual([result.conclusion, result.completeness, result.reasons], ['inconclusive', 'incomplete', [rootUnread]]);
-  }
-  const missing = evaluate({ rootIssueId: 7001, nodes: [], problems: [] });
-  assert.deepEqual([missing.conclusion, missing.completeness, missing.reasons], ['inconclusive', 'incomplete', [rootUnread]]);
-  const problem = { code: 'DEPENDENCY_READ_UNAVAILABLE', nextStep: 'x' };
-  assert.deepEqual(evaluate({ rootIssueId: 7001, nodes: [], problems: [problem] }).reasons, [problem], 'a reported problem already explains the unread root');
-  const dangling = evaluate(graph([node(7001, { blockedBy: [7009] })]));
-  assert.deepEqual(
-    [dangling.completeness, dangling.reasons],
-    [
-      'incomplete',
-      [{ code: 'DEPENDENCY_TARGET_UNREAD', issueId: 7009, nextStep: 'A native blocker edge points to an issue that was not read; the graph is incomplete.' }],
-    ],
-  );
-});
-
-test('an open issue is never a satisfied external blocker', () => {
-  const external = evaluate(graph([node(7001, { blockedBy: [7002] }), node(7002, { stateReason: 'completed' })]));
-  assert.deepEqual(
-    external.blockers.map(item => [item.classification, item.satisfied, item.reason]),
-    [['external', false, 'EXTERNAL_BLOCKER_OPEN']],
-  );
-});
-
-test('every unsatisfied blocker code is a pending dependency and anything else is inconclusive, each named in its impediment', () => {
-  assert.deepEqual([...dependencyImpedimentCodes], ['DEPENDENCIES_NOT_EVALUATED', 'DEPENDENCY_PENDING', 'DEPENDENCY_EVALUATION_INCONCLUSIVE']);
-  const pendingCodes = [
-    'EXTERNAL_BLOCKER_OPEN',
-    'EXTERNAL_BLOCKER_NOT_COMPLETED',
-    'OWN_TICKET_NOT_DONE',
-    'OWN_CYCLE_OPEN',
-    'OWN_CYCLE_MEMORY_MISSING',
-    'JIRA_BLOCKER_NOT_DONE',
-  ];
-  const result = {
-    conclusion: 'inconclusive' as const,
-    completeness: 'incomplete' as const,
-    blockers: [],
-    cycles: [],
-    shared: [],
-    reasons: [
-      ...pendingCodes.map(code => ({ code, url: `u/${code}`, nextStep: 'p' })),
-      { code: 'JIRA_BLOCKER_NOT_DONE', nextStep: 'p' },
-      { code: 'DEPENDENCY_CYCLE', nextStep: 'one.' },
-      { code: 'DEPENDENCY_CYCLE', nextStep: 'two.' },
-      { code: 'DEPENDENCY_TARGET_UNREAD', nextStep: 'three.' },
-    ],
-  };
-  assert.deepEqual(dependencyImpediments(result, 'now'), [
-    {
-      code: 'DEPENDENCY_PENDING',
-      scope: 'work',
-      since: 'now',
-      nextStep: `Waiting for native blockers: ${pendingCodes.map(code => `u/${code} (${code})`).join(', ')}, blocker (JIRA_BLOCKER_NOT_DONE). Polling re-evaluates; no second approval is needed.`,
-    },
-    {
-      code: 'DEPENDENCY_EVALUATION_INCONCLUSIVE',
-      scope: 'work',
-      since: 'now',
-      nextStep: 'Dependency evaluation inconclusive (DEPENDENCY_CYCLE, DEPENDENCY_TARGET_UNREAD); an earlier evaluation never releases. one. two. three.',
-    },
-  ]);
-});
-
 const own = (work_id: string): OwnCycleFacts => ({
   source: 'work',
   applicable: { work_id, cycle: 1, result: 'open', mergeConfirmed: false },
@@ -412,7 +340,7 @@ const own = (work_id: string): OwnCycleFacts => ({
 const ready: BaseFacts = { repositoryId: 3, open: true, pullRequest: { number: 310, branch: 'factory/299-base' }, ready: true, below: null };
 const stacking = (overrides: Partial<Parameters<typeof stackBase>[0]> = {}) =>
   stackBase({
-    result: evaluate(graph([node(7001, { blockedBy: [7299] }), node(7299)]), { 7299: own('w-299') }),
+    result: evaluate(observe([dependency(299)]), { [key(299)]: own('w-299') }),
     repositoryId: 3,
     bases: { 'w-299': ready },
     started: false,
@@ -423,13 +351,12 @@ test('a Work stacks on its pending direct Dependency when it is an own Work of t
   const base = stacking();
   assert.deepEqual(base, {
     work_id: 'w-299',
-    issueId: 7299,
-    number: 299,
+    label: '#299',
     url: 'https://github.com/acme/project/issues/299',
     pullRequest: 310,
     branch: 'factory/299-base',
   });
-  const result = { ...evaluate(graph([node(7001, { blockedBy: [7299] }), node(7299)]), { 7299: own('w-299') }), stackedOn: base! };
+  const result = { ...evaluate(observe([dependency(299)]), { [key(299)]: own('w-299') }), stackedOn: base! };
   assert.equal(result.conclusion, 'pending', 'stacking never satisfies the Dependency');
   assert.deepEqual(dependencyImpediments(result, 'now'), [], 'a stacked Work is not held by its pending Dependency');
   assert.equal(startable(result), true);
@@ -443,8 +370,8 @@ test('a Work stacks on its pending direct Dependency when it is an own Work of t
 });
 
 test('a Work waits for the merge when its Dependencies do not allow stacking', () => {
-  const two = evaluate(graph([node(7001, { blockedBy: [7299, 7298] }), node(7299), node(7298)]), { 7299: own('w-299'), 7298: own('w-298') });
-  const external = evaluate(graph([node(7001, { blockedBy: [7299] }), node(7299)]));
+  const two = evaluate(observe([dependency(299), dependency(298)]), { [key(299)]: own('w-299'), [key(298)]: own('w-298') });
+  const external = evaluate(observe([dependency(299)]));
   for (const [label, overrides] of [
     ['two pending Dependencies, each in its own pile', { result: two, bases: { 'w-299': ready, 'w-298': ready } }],
     ['two pending Dependencies, one of them out of the pile', { result: two, bases: { 'w-299': { ...ready, below: 'w-297' }, 'w-298': ready } }],
@@ -454,7 +381,7 @@ test('a Work waits for the merge when its Dependencies do not allow stacking', (
     ['a Base not ready for human review', { bases: { 'w-299': { ...ready, ready: false } } }],
     ['a Base no longer open', { bases: { 'w-299': { ...ready, open: false } } }],
     ['a Base whose record is missing', { bases: {} }],
-    ['a satisfied evaluation', { result: evaluate(graph([node(7001)])) }],
+    ['a satisfied evaluation', { result: evaluate(observe([])) }],
   ] as const)
     assert.equal(stacking(overrides), null, label);
 });
@@ -464,7 +391,7 @@ test('once a Work started stacked, the Base back to draft or not ready keeps it 
 });
 
 test('with several pending Dependencies in the same pile, a Work stacks over the highest one, which must be ready', () => {
-  const result = evaluate(graph([node(7001, { blockedBy: [7298, 7299] }), node(7298), node(7299)]), { 7298: own('w-298'), 7299: own('w-299') });
+  const result = evaluate(observe([dependency(298), dependency(299)]), { [key(298)]: own('w-298'), [key(299)]: own('w-299') });
   const lower: BaseFacts = { ...ready, pullRequest: { number: 309, branch: 'factory/298-base' }, ready: false };
   const bases = { 'w-298': lower, 'w-299': { ...ready, below: 'w-298' } };
   assert.equal(stacking({ result, bases })?.pullRequest, 310, 'over the highest, though the lower one is not ready');
@@ -482,7 +409,7 @@ const jiraStacking = (blockers: JiraBlocker[], own: Record<string, string>, base
     result: {
       conclusion: 'pending',
       blockers: jiraStackDependencies(root, blockers).blockers.map(item => {
-        const work_id = own[String(item.issueId)];
+        const work_id = own[item.ticket!.split(':').at(-1)!];
         return work_id ? { ...item, work_id, classification: 'own' as const } : item;
       }),
     },
@@ -505,15 +432,14 @@ test('a Card stacks on its blocker Card when that Card is an own Work of the sam
   const base = jiraStacking([blocker('70299', 'PAG-299', 'indeterminate')], { '70299': 'w-299' }, { 'w-299': ready });
   assert.deepEqual(base, {
     work_id: 'w-299',
-    issueId: 70299,
-    number: 70299,
-    key: 'PAG-299',
+    label: 'PAG-299',
     url: 'https://equipe.atlassian.net/browse/PAG-299',
     pullRequest: 310,
     branch: 'factory/299-base',
   });
   assert.equal(stackBaseLabel(base!), 'PAG-299', 'a Card is named by its key');
-  assert.equal(stackBaseLabel({ number: 299 }), '#299');
+  assert.equal(stackBaseLabel({ number: 299 } as never), '#299', 'a Base recorded before its label, by its issue number');
+  assert.equal(stackBaseLabel({ key: 'PAG-299', number: 70299 } as never), 'PAG-299', 'or by its Card key');
   const done = blocker('70100', 'PAG-100', 'done');
   assert.equal(
     jiraStacking([done, blocker('70299', 'PAG-299', 'new')], { '70299': 'w-299' }, { 'w-299': ready })?.work_id,
@@ -539,5 +465,5 @@ test('a Card with several blocker Cards in the same pile stacks over the highest
   const blockers = [blocker('70298', 'PAG-298', 'new'), blocker('70299', 'PAG-299', 'new')];
   const lower: BaseFacts = { ...ready, pullRequest: { number: 309, branch: 'factory/298-base' }, ready: false };
   const found = jiraStacking(blockers, { '70298': 'w-298', '70299': 'w-299' }, { 'w-298': lower, 'w-299': { ...ready, below: 'w-298' } });
-  assert.deepEqual([found?.key, found?.pullRequest], ['PAG-299', 310]);
+  assert.deepEqual([found?.label, found?.pullRequest], ['PAG-299', 310]);
 });
