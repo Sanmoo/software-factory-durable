@@ -646,6 +646,9 @@ export type ExecutionView = {
   invocationId: string;
   mode: 'initial' | 'recovery';
   state: 'reserved' | 'started' | 'ended' | 'held' | 'released';
+  /** The Sandbox adapter this Execution runs on (ADR 0011), recorded with its Slot at admission; every Sandbox operation of the Execution
+   * goes to it. Absent on an Execution recorded before storage format 5: never inferred. */
+  adapter?: string;
   slot: { held: boolean; capacity: number; reservedAt: string; releasedAt: string | null };
   admission: {
     attemptId: string;

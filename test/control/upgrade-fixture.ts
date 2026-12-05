@@ -193,7 +193,8 @@ export async function storedDocuments(path: string) {
  * columns, not re-serialized). Read straight from the Pi Durable tables because "byte for byte" is a claim about what is stored, which a
  * parsed value cannot show.
  */
-export function storedBytesExceptInstallation(path: string) {
+/** `except`: other kinds left out too (the Slots record factory-storage-4-to-5 retires). */
+export function storedBytesExceptInstallation(path: string, except: readonly string[] = []) {
   const database = new DatabaseSync(path, { readOnly: true });
   try {
     // Pi Durable stores the kind as a JSON string; the installation is told apart after parsing, never by a hand-written encoding.
@@ -201,7 +202,7 @@ export function storedBytesExceptInstallation(path: string) {
       .prepare('SELECT * FROM documents ORDER BY id')
       .all()
       .map(row => ({ ...row, id: row.id as number, kind: JSON.parse(row.kind as string) as string }))
-      .filter(row => row.kind !== 'factory.installation');
+      .filter(row => row.kind !== 'factory.installation' && !except.includes(row.kind));
     const kept = new Set(rows.map(row => row.id));
     const revisions = database
       .prepare('SELECT * FROM document_revisions ORDER BY document_id, seq')
@@ -214,8 +215,8 @@ export function storedBytesExceptInstallation(path: string) {
   }
 }
 
-/** The installation document as an older format writes it: format 1 keeps only pause/history; formats 2 and 3 add their storage identity and lifecycle. */
-function olderInstallation(value: JsonObject, format: 1 | 2 | 3): JsonObject {
+/** The installation document as an older format writes it: format 1 keeps only pause/history; formats 2 to 4 add their storage identity and lifecycle. */
+function olderInstallation(value: JsonObject, format: 1 | 2 | 3 | 4): JsonObject {
   if (format === 1) return { paused: value.paused, history: value.history } as JsonObject;
   const storage = value.storage as JsonObject | undefined;
   return {
@@ -226,13 +227,38 @@ function olderInstallation(value: JsonObject, format: 1 | 2 | 3): JsonObject {
   } as JsonObject;
 }
 
+/** Before format 5 an Execution names no Sandbox adapter. */
+function withoutAdapter(execution: JsonObject | null | undefined) {
+  if (!execution) return execution;
+  const { adapter: _adapter, ...older } = execution;
+  return older;
+}
+/** A Work as a format before 5 writes it: no Execution names its adapter. */
+const olderWork = (value: JsonObject): JsonObject => {
+  const work = value.work as JsonObject | null;
+  if (!work) return value;
+  const previous = (work.previousExecutions ?? []) as JsonObject[];
+  return {
+    ...value,
+    work: { ...work, execution: withoutAdapter(work.execution as JsonObject | null), previousExecutions: previous.map(withoutAdapter) },
+  } as JsonObject;
+};
+/** Before format 5 the Slots are ONE installation-wide record (v1, no key): the held Slots of every adapter record, together. */
+function olderDocuments(documents: { kind: string; key?: string; value: JsonObject; version: number }[]) {
+  const held = Object.assign({}, ...documents.filter(item => item.kind === 'factory.slots').map(item => item.value.held as JsonObject)) as JsonObject;
+  return [
+    ...documents.filter(item => item.kind !== 'factory.slots').map(item => (item.kind === 'factory.work' ? { ...item, value: olderWork(item.value) } : item)),
+    { kind: 'factory.slots', version: 1, value: { held } as JsonObject },
+  ];
+}
+
 /**
- * Copies `source` (any format) into a NEW storage at `target` as an OLDER format (1, 2 or 3), through the public Pi Durable API with the
+ * Copies `source` (any format) into a NEW storage at `target` as an OLDER format (1 to 4), through the public Pi Durable API with the
  * definitions of that format (every kind except the installation is v1 in formats 1 to 4). `extra` adds documents of the given kind/version
  * (used to build incompatible storages); `patch` rewrites the value of a copied kind (e.g. a forgotten Work in the Ticket index). Test fixture only.
  */
 export async function writeOlderFormat(
-  format: 1 | 2 | 3,
+  format: 1 | 2 | 3 | 4,
   source: string,
   target: string,
   options: {
@@ -242,7 +268,7 @@ export async function writeOlderFormat(
   } = {},
 ) {
   const from = await SqliteStorage.open(await openNodeSqliteDatabase(source));
-  const documents = await documentsOf(from);
+  const documents = olderDocuments(await documentsOf(from));
   await from.close(BACKGROUND_CONTEXT);
   const session = createSession(await SqliteStorage.open(await openNodeSqliteDatabase(target)));
   const all = [
@@ -293,6 +319,9 @@ export const writeFormatTwo = (source: string, target: string, options: Paramete
 /** `source` re-expressed as a format-3 storage (the format of every release that knows the Jira origin and no Triage). */
 export const writeFormatThree = (source: string, target: string, options: Parameters<typeof writeOlderFormat>[3] = {}) =>
   writeOlderFormat(3, source, target, options);
+/** `source` re-expressed as a format-4 storage (the format of every release that knows Triage and a single Sandbox adapter). */
+export const writeFormatFour = (source: string, target: string, options: Parameters<typeof writeOlderFormat>[3] = {}) =>
+  writeOlderFormat(4, source, target, options);
 
 /** Ticket 33 + 26: the owner is stopped while its Builder still runs and the boot stop cannot be confirmed: the run ends `uncertain`. */
 export async function storageStoppedWithLiveActivity(storagePath: string) {

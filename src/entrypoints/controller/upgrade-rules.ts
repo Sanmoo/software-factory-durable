@@ -45,6 +45,23 @@ export function stopEvidence(lifecycle: Lifecycle, activity: { unsettled: readon
 }
 
 /**
+ * Format 5 records the Sandbox adapter of every held Slot, and an older format names none (ADR 0011): a path into format 5 is blocked
+ * while any Slot is held, so no Execution is given an adapter by guess. No check when the required path does not reach format 5.
+ */
+export function slotsCheck(required: string | null, heldSlots: number): Diagnostic[] {
+  if (!required?.split(',').includes('factory-storage-4-to-5')) return [];
+  const diagnostic = check(
+    'upgrade:slots',
+    heldSlots === 0,
+    heldSlots === 0
+      ? 'No Slot is held: the migration to Slots per Sandbox adapter gives no Execution an adapter by guess.'
+      : `${heldSlots} Slot(s) held: the migration to Slots per Sandbox adapter would have to guess the adapter of each one.`,
+    'With the current release: let every Execution end and its Slot be released (a Work waiting on a Question holds none), keep it paused and stop it cleanly; then check again.',
+  );
+  return [diagnostic];
+}
+
+/**
  * The answer to the migration request of a compatible `check` or `apply`; null: apply goes on. Only the exact required path is accepted,
  * and a required migration is never implicit.
  */

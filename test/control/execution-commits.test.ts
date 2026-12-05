@@ -12,7 +12,6 @@ import {
   confirmActivation,
   confirmStart,
   heldSlots,
-  initializeSlots,
   reconcileDurations,
   recordPhase,
   recordTimeout,
@@ -54,7 +53,6 @@ async function store(t: { after(fn: () => Promise<void>): void }) {
     await rm(dir, { recursive: true, force: true });
   });
   await initialize(opened.session);
-  await initializeSlots(opened.session);
   const admit = async (number: number) => {
     const result = await admitTicket(opened.session, {
       ticket: ticket(number),
@@ -75,26 +73,61 @@ test('AC1: the reservation accepts only a satisfied evaluation of ITS OWN attemp
     b = await admit(2);
   await recordDependencies(session, a, evaluation('polling-round'));
   assert.deepEqual(
-    await admitExecution(session, { work_id: a, attemptId: 'dispatch-1', capacity: 1, authorizationObservedAt: 'now', request }),
+    await admitExecution(session, {
+      work_id: a,
+      attemptId: 'dispatch-1',
+      adapters: [{ adapter: 'test', capacity: 1 }],
+      authorizationObservedAt: 'now',
+      request,
+    }),
     { kind: 'refused', reasons: ['DEPENDENCIES_NOT_CURRENT'] },
     'an evaluation of another attempt never releases',
   );
   await recordDependencies(session, a, evaluation('dispatch-2', 'pending'));
   assert.deepEqual(
-    (await admitExecution(session, { work_id: a, attemptId: 'dispatch-2', capacity: 1, authorizationObservedAt: 'now', request })).kind,
+    (
+      await admitExecution(session, {
+        work_id: a,
+        attemptId: 'dispatch-2',
+        adapters: [{ adapter: 'test', capacity: 1 }],
+        authorizationObservedAt: 'now',
+        request,
+      })
+    ).kind,
     'refused',
   );
   await recordDependencies(session, a, evaluation('dispatch-3'));
-  const reserved = await admitExecution(session, { work_id: a, attemptId: 'dispatch-3', capacity: 1, authorizationObservedAt: 'now', request });
-  assert.equal(reserved.kind, 'reserved');
-  assert.equal(await heldSlots(session), 1);
-  await recordDependencies(session, b, evaluation('dispatch-4'));
-  assert.deepEqual(await admitExecution(session, { work_id: b, attemptId: 'dispatch-4', capacity: 1, authorizationObservedAt: 'now', request }), {
-    kind: 'refused',
-    reasons: ['NO_SLOT_AVAILABLE'],
+  const reserved = await admitExecution(session, {
+    work_id: a,
+    attemptId: 'dispatch-3',
+    adapters: [{ adapter: 'test', capacity: 1 }],
+    authorizationObservedAt: 'now',
+    request,
   });
+  assert.equal(reserved.kind, 'reserved');
+  assert.equal(await heldSlots(session, ['test']), 1);
+  await recordDependencies(session, b, evaluation('dispatch-4'));
   assert.deepEqual(
-    await admitExecution(session, { work_id: a, attemptId: 'dispatch-3', capacity: 2, authorizationObservedAt: 'now', request }),
+    await admitExecution(session, {
+      work_id: b,
+      attemptId: 'dispatch-4',
+      adapters: [{ adapter: 'test', capacity: 1 }],
+      authorizationObservedAt: 'now',
+      request,
+    }),
+    {
+      kind: 'refused',
+      reasons: ['NO_SLOT_AVAILABLE'],
+    },
+  );
+  assert.deepEqual(
+    await admitExecution(session, {
+      work_id: a,
+      attemptId: 'dispatch-3',
+      adapters: [{ adapter: 'test', capacity: 2 }],
+      authorizationObservedAt: 'now',
+      request,
+    }),
     { kind: 'refused', reasons: ['EXECUTION_ALREADY_ACTIVE'] },
     'never a second Execution for the same Work',
   );
@@ -104,7 +137,13 @@ test('AC1: start receipt is consumed exactly once, only after the activation int
   const { session, admit } = await store(t);
   const a = await admit(1);
   await recordDependencies(session, a, evaluation('d1'));
-  const reserved = await admitExecution(session, { work_id: a, attemptId: 'd1', capacity: 1, authorizationObservedAt: 'now', request });
+  const reserved = await admitExecution(session, {
+    work_id: a,
+    attemptId: 'd1',
+    adapters: [{ adapter: 'test', capacity: 1 }],
+    authorizationObservedAt: 'now',
+    request,
+  });
   assert.ok(reserved.kind === 'reserved');
   const id = reserved.execution.executionId;
   const receipt = {
@@ -140,7 +179,13 @@ test('review 1: Admitir Execução refuses a recovery basis whose Question belon
   const { recordEnd, releaseAfterCessation } = await import('../../src/control/durable/execution.js');
   const started = async (work_id: string, n: string) => {
     await recordDependencies(session, work_id, evaluation(`d${n}`));
-    const admitted = await admitExecution(session, { work_id, attemptId: `d${n}`, capacity: 2, authorizationObservedAt: 'now', request });
+    const admitted = await admitExecution(session, {
+      work_id,
+      attemptId: `d${n}`,
+      adapters: [{ adapter: 'test', capacity: 2 }],
+      authorizationObservedAt: 'now',
+      request,
+    });
     assert.equal(admitted.kind, 'reserved');
     const execution = (admitted as { execution: { executionId: string; invocationId: string } }).execution;
     await recordPhase(session, work_id, execution.executionId, 'reserved', 'prepared', 'execution-prepared', () => {});
@@ -180,7 +225,7 @@ test('review 1: Admitir Execução refuses a recovery basis whose Question belon
     await admitExecution(session, {
       work_id: a,
       attemptId: 'd3',
-      capacity: 2,
+      adapters: [{ adapter: 'test', capacity: 2 }],
       authorizationObservedAt: 'now',
       request,
       resume: {
@@ -202,7 +247,7 @@ test('AC5/AC6: a durable timeout is the last activity of its origin, and crash r
   const reserved = await admitExecution(session, {
     work_id,
     attemptId: 'd1',
-    capacity: 1,
+    adapters: [{ adapter: 'test', capacity: 1 }],
     authorizationObservedAt: 'now',
     request,
     limits: { timeoutSeconds: 120 },

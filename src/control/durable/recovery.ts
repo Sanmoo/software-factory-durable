@@ -45,10 +45,12 @@ import {
   consumeReservation,
   reofferUnlessCompleted,
   releaseReservation,
+  heldSlotsOf,
   settleCancelled,
-  slots,
+  slotsOf,
   spendRefusedAttempt,
 } from './execution.js';
+import { onAdapter, type AdapterPorts } from './adapters.js';
 import { intactRequest, questions, recordQuestionDocument } from './questions.js';
 import { pendingReviewerReservations, settleReviewerReservations } from './review-recovery.js';
 import { recoverInternalLosses } from './self-recovery.js';
@@ -63,7 +65,7 @@ const questionObservationAttempts = 3;
 type Cessation = RecoveryRecord['cessation'];
 export type RecoveryDeps = {
   session: Session;
-  ports: ExecutionPorts;
+  ports: AdapterPorts;
   controllerRunId: string;
   inventory: Inventory;
   live(executionId: string): boolean;
@@ -297,7 +299,7 @@ export async function settleInterruption(
     });
     const keptReviewer = reviewerSettlement.find(item => item.outcome === 'kept');
     if (keptReviewer) addImpediment(work, recoveryImpediment('RECOVERY_START_UNCERTAIN', `reviewer retry ${keptReviewer.invocationId}`, now));
-    const occupancy = await tx.doc(slots);
+    const occupancy = await slotsOf(tx, execution);
     if (start.kind === 'not-started') {
       // Cessation confirmed and nothing started: Slot and reservation free, the Work keeps its queue position.
       delete occupancy.held[execution.executionId];
@@ -508,7 +510,7 @@ export async function reconcileExecution(
   /** The reason given to the sandbox when the own survivor is stopped (`loss`: its record of the boot then agrees with Control's). */ stopReason = 'controller recovery: own survivor stopped, not adopted',
 ) {
   const execution = work.execution!;
-  const ceased = cessation ?? (await ceaseOwn(deps.ports.sandbox, execution, deps.inventory, work, stopReason));
+  const ceased = cessation ?? (await ceaseOwn(onAdapter(deps.ports, execution.adapter).sandbox, execution, deps.inventory, work, stopReason));
   const observation = ceased.result === 'confirmed' && needsReceipt(execution) ? await observeReceipt(deps.ports, work.work_id, execution) : null;
   // Ticket 28: the start receipt of each reviewer retry still holding a recoveries reservation (only after confirmed cessation).
   const reviewerReceipts: Record<string, StartObservation> = {};
@@ -608,7 +610,7 @@ export async function reconcileBoot(deps: RecoveryDeps): Promise<RecoveryView> {
     if (!work) continue;
     known.set(id, work);
     if (!unsettled(work.execution) || deps.live(work.execution.executionId)) continue;
-    const lost = unconfirmedBoot(deps.ports.sandbox, work, work.execution);
+    const lost = unconfirmedBoot(onAdapter(deps.ports, work.execution.adapter).sandbox, work, work.execution);
     const { cessation, decision } = await reconcileExecution(deps, work, 'boot', undefined, lost ? 'loss' : undefined);
     if (lost && cessation.result === 'confirmed' && decision !== 'stale') await recordUninspectedLoss(deps, work, work.execution, lost).catch(() => {});
     reconciled++;
@@ -644,11 +646,16 @@ export async function reconcileBoot(deps: RecoveryDeps): Promise<RecoveryView> {
   }
   for (const item of listed?.unknown ?? []) global.push(`UNKNOWN_RESOURCE:${item}`);
   for (const item of listed?.cache ?? []) if (item.repositoryId === null && item.state !== 'idle') global.push('UNKNOWN_RESOURCE:cache');
-  const occupancy = await deps.session.snapshot(slots, BACKGROUND_CONTEXT);
-  for (const [executionId, workId] of Object.entries(occupancy?.held ?? {})) {
-    const execution = (await readWork(deps.session, workId))?.execution;
-    if (execution?.executionId !== executionId || !execution.slot.held) global.push(`SLOT_WITHOUT_CURRENT_EXECUTION:${executionId}`);
-  }
+  const occupancy = await heldSlotsOf(
+    deps.session,
+    deps.ports.sandboxes.map(item => item.adapter),
+  );
+  for (const [adapter, held] of Object.entries(occupancy))
+    for (const [executionId, workId] of Object.entries(held)) {
+      const execution = (await readWork(deps.session, workId))?.execution;
+      if (execution?.executionId !== executionId || !execution.slot.held || execution.adapter !== adapter)
+        global.push(`SLOT_WITHOUT_CURRENT_EXECUTION:${executionId}`);
+    }
   return {
     at,
     inventory: typeof deps.inventory === 'object' ? 'listed' : deps.inventory,

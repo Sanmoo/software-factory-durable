@@ -401,16 +401,18 @@ export function jiraInputOrder(a: { createdAt: string; commentId: string }, b: {
 
 // Format 4 (installation v4) marks every storage that may hold Triage requests, so a release that knows no Triage refuses it.
 // The Triage request document kinds are declared in `documents` below (format 4 only); a later Triage ticket adds its kinds next to them.
+// Format 5 (installation v5, ADR 0011): the Slots are one record per Sandbox adapter (`factory.slots` v2) and an Execution names its adapter.
 export const controlStorageCompatibility = Object.freeze({
-  format: 4,
-  migratesFrom: Object.freeze([1, 2, 3]),
-  migrations: Object.freeze(['factory-storage-1-to-2', 'factory-storage-2-to-3', 'factory-storage-3-to-4']),
+  format: 5,
+  migratesFrom: Object.freeze([1, 2, 3, 4]),
+  migrations: Object.freeze(['factory-storage-1-to-2', 'factory-storage-2-to-3', 'factory-storage-3-to-4', 'factory-storage-4-to-5']),
   documents: Object.freeze({
-    'factory.installation': 4,
+    'factory.installation': 5,
     'factory.request': 1,
     'factory.ticket-index': 1,
     'factory.work': 1,
-    'factory.slots': 1,
+    // One record per Sandbox adapter, keyed by the adapter's name (format 5).
+    'factory.slots': 2,
     'factory.question': 1,
     // Jira ticket 05: pre-admission impediments by Jira Ticket and the recoverable Jira comment effects.
     'factory.jira-impediment': 1,

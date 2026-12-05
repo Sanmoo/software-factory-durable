@@ -31,6 +31,8 @@ const formats: FormatTable = {
   1: { 'factory.installation': 1, ...original },
   2: { 'factory.installation': 2, ...original },
   3: { 'factory.installation': 3, ...original, 'factory.jira-impediment': 1, 'factory.jira-comment': 1, 'factory.jira-link': 1 },
+  // Format 5 differs from format 4 only by `factory.installation` v5 and the Slots as one record per Sandbox adapter (`factory.slots` v2).
+  4: { ...controlStorageCompatibility.documents, 'factory.installation': 4, 'factory.slots': 1 },
   // The current format's matrix is declared once, in the contract the release manifest publishes.
   [currentFormat]: { ...controlStorageCompatibility.documents },
 };
@@ -58,6 +60,13 @@ export const supportedMigrations = [
     to: 4,
     changes:
       'factory.installation v3 → v4: the storage format identity becomes 4 (a release that knows no Triage refuses it); pause, history, migration records and lifecycle are kept; every other document is kept byte-for-byte; no Triage request is created and nothing is published.',
+  },
+  {
+    id: 'factory-storage-4-to-5',
+    from: 4,
+    to: 5,
+    changes:
+      'factory.installation v4 → v5: the storage format identity becomes 5; the installation-wide factory.slots v1 record is retired (refused while it holds a Slot) and each Sandbox adapter gets its own factory.slots v2 record at its next start; no Execution is given an adapter; every other document is kept byte-for-byte.',
   },
 ] as const;
 export type SupportedMigration = (typeof supportedMigrations)[number];
@@ -275,7 +284,10 @@ export async function examine(
         problems.push({ code: 'STORAGE_DOCUMENT_VERSION_UNSUPPORTED', detail: `${record.kind} version ${stored.version} is not part of any known format.` });
       const value = stored.value;
       full.update(`${record.kind}:${record.key ?? ''}:${stored.version}:${canonical(value)}\n`);
-      if (record.kind === 'factory.installation') {
+      if (record.kind === 'factory.slots') {
+        // Format 5 keeps one record per adapter and retires format 4's single one: the held Slots, not the records, are what a migration keeps.
+        counts.heldSlots += Object.keys((value.held as JsonObject | undefined) ?? {}).length;
+      } else if (record.kind === 'factory.installation') {
         installationVersion = stored.version;
         const lifecycle = value.lifecycle as { current: unknown; last: unknown } | undefined;
         installation = {
@@ -294,7 +306,6 @@ export async function examine(
       }
       if (record.kind === 'factory.request' && value.receipt) counts.requests++;
       triageFacts.push(...triageRequestFacts(record.kind, value));
-      if (record.kind === 'factory.slots') counts.heldSlots = Object.keys((value.held as JsonObject | undefined) ?? {}).length;
       if (record.kind === 'factory.question') {
         const state = (value.question as JsonObject | null)?.state;
         if (state === 'open') counts.open++;
