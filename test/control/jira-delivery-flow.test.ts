@@ -250,7 +250,7 @@ test('two copies of the notice: ambiguity is shown, nothing is re-sent, the Work
   onlyAllowedWrites(h.jira.methods());
 });
 
-test('closed without merge: no delivery, no notice; only the link title changes', async t => {
+test('closed without merge: no delivery and no delivery notice; the link title changes and the Card is told to reopen the PR', async t => {
   const h = await harness(t);
   await h.start();
   await h.settle(async () => (await h.status()).jiraLinks?.confirmed === 1, 'own PR linked');
@@ -261,7 +261,16 @@ test('closed without merge: no delivery, no notice; only the link title changes'
   );
   await h.cycles(3);
   assert.notEqual((await h.work()).result, 'delivered');
-  assert.deepEqual(h.posts(), [], 'no delivery notice without a confirmed merge');
+  assert.deepEqual(
+    h.posts().filter(post => post.startsWith('[Software Factory · Entrega ')),
+    [],
+    'no delivery notice without a confirmed merge',
+  );
+  assert.deepEqual(
+    h.posts().map(post => post.split('\n')[0]),
+    ['[Software Factory · Aviso A-1]'],
+  );
+  assert.match(h.posts()[0]!, /Reopen pull request #4 to continue\./);
   // Positive control: the same doubles do record a POST when a merge is confirmed (first test).
   onlyAllowedWrites(h.jira.methods());
 });
