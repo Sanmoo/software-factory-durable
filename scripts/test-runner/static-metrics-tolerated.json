@@ -1343,8 +1343,8 @@
     {
       "file": "src/entrypoints/release-build.ts",
       "function": "runtimeClosure > visit",
-      "complexity": 15,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 16."
+      "complexity": 13,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 16. Baixou para 13 com a decisão de quando um opcional pode faltar em `absenceReason`."
     },
     {
       "file": "src/entrypoints/release-build.ts",
