@@ -349,7 +349,15 @@ export function narratedAgents(input: {
      * The Builder hands its proposal at `commit` to review: the capture of a round, with the result of its validation (passed unless
      * `validation` says otherwise). With `request`, the step fails when the factory's call does not carry it.
      */
-    async builderProposes(until: Until, workId?: string, commit = proposalHead, request?: string, validation: 'passed' | 'failed' = 'passed') {
+    async builderProposes(
+      until: Until,
+      {
+        workId,
+        commit = proposalHead,
+        request,
+        validation = 'passed',
+      }: { workId?: string | undefined; commit?: string; request?: string | undefined; validation?: 'passed' | 'failed' } = {},
+    ) {
       const call = await take(until, 'o Builder', workId);
       if (request !== undefined && !JSON.stringify(call.request).includes(request))
         throw new Error(`a chamada da fábrica ao Builder (${call.phaseId}) não traz o pedido "${request}"`);
