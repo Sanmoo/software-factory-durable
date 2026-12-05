@@ -283,7 +283,11 @@ for (const end of ['an abort its owner asked for', 'its failure', 'an abrupt kil
       {
         async onBash(child, directory) {
           during = await claudeCodeProcesses(directory);
-          if (end === 'an abort its owner asked for') child.send({ kind: 'abort' });
+          if (end === 'an abort its owner asked for') {
+            child.send({ kind: 'abort' });
+            // The abort arrives while the tool runs: the tool answers only once it ended the binary.
+            await untilHolds('the abort ended the binary', async () => (await claudeCodeProcesses(directory)).length === 0);
+          }
           if (end === 'an abrupt kill') child.kill('SIGKILL');
         },
       },

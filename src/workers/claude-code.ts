@@ -48,7 +48,8 @@ export function spawnClaudeCode(options: { command: string; args: string[]; cwd?
     signal: options.signal,
     stdio: ['pipe', 'pipe', 'ignore'], // nothing would read a stderr pipe, which would block the binary once full
   });
-  const end = () => child.kill('SIGTERM');
+  // SIGKILL: on SIGTERM the binary cancels the running tool call and may still send its rejection to the model before it exits.
+  const end = () => child.kill('SIGKILL');
   session.addEventListener('abort', end, { once: true });
   child.once('exit', () => session.removeEventListener('abort', end));
   if (session.aborted) end();
