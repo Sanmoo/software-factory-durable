@@ -9,9 +9,9 @@ import type { NewCycleRefusalCode } from './new-cycle.js';
 export const cycleImpediments = {
   cancelled: 'WORK_CANCELLED',
   closedUnmerged: 'PULL_REQUEST_CLOSED_UNMERGED',
-  /** The own PR was reopened: continuing still needs `resume` (reopen never grants resume, scope or budget). */
-  resumeRequired: 'RESUME_REQUIRED',
 } as const;
+/** No longer created: a Work an earlier version suspended after its own PR was reopened keeps it until the next pass lifts it. */
+export const retiredResumeRequired = 'RESUME_REQUIRED';
 
 type Work = Pick<
   WorkView,
@@ -146,17 +146,30 @@ export function settleCancellation(
   return true;
 }
 
-/** `resume`: lifts ONLY the suspension of a reopened PR; never revives cancelled/delivered. */
+/**
+ * What a read of the own pull request decides about the cycle: a cycle closed without merge whose PR is open again, reopened by a person or by
+ * `factory reopen`, resumes with nothing else granted. A Work an earlier version suspended after a reopen resumes on the next pass, read or not.
+ */
+export function reopenResume(
+  work: Pick<Work, 'result' | 'impediments'>,
+  ownPullRequest: MergeDecision['outcome'] | 'unavailable' | null,
+): { kind: 'resume'; remove: string[] } | { kind: 'none' } {
+  const retired = hasImpediment(work, retiredResumeRequired) ? [retiredResumeRequired] : [];
+  if (work.result === 'closed-unmerged' && ownPullRequest === 'open') return { kind: 'resume', remove: [cycleImpediments.closedUnmerged, ...retired] };
+  if (work.result === 'open' && retired.length) return { kind: 'resume', remove: retired };
+  return { kind: 'none' };
+}
+
+/** `resume`: never revives cancelled/delivered; a reopened PR resumes its cycle by itself. */
 export function resumeDecision(
   work: Work | null,
   current: boolean,
-): { kind: 'accept'; remove: string[] } | { kind: 'already'; code: string } | { kind: 'refuse'; code: string } {
+): { kind: 'already'; code: string } | { kind: 'refuse'; code: string } {
   if (!work) return { kind: 'refuse', code: 'WORK_NOT_FOUND' };
   if (!current) return { kind: 'refuse', code: 'WORK_NOT_CURRENT' };
   if (work.result === 'cancelled') return { kind: 'refuse', code: 'WORK_CANCELLED' };
   if (work.result === 'delivered') return { kind: 'refuse', code: 'WORK_DELIVERED' };
   if (work.result === 'closed-unmerged') return { kind: 'refuse', code: 'PULL_REQUEST_CLOSED_REOPEN_REQUIRED' };
-  if (hasImpediment(work, cycleImpediments.resumeRequired)) return { kind: 'accept', remove: [cycleImpediments.resumeRequired] };
   // Spec §11.3: resume during an activity informs it is active, never launches a second Builder.
   if (work.execution && occupying(work.execution)) return { kind: 'already', code: 'EXECUTION_ACTIVE' };
   return { kind: 'refuse', code: 'NOTHING_TO_RESUME' };

@@ -171,7 +171,9 @@ test('no Notice for a closed Work, a wait without owner, the pause, a Question, 
     impediment({ code: 'GLOBAL_PAUSE', scope: 'installation', nextStep: '' }),
     impediment({ code: 'RECOVERY_CESSATION_UNCONFIRMED', scope: 'work', since: at, nextStep: '' }),
     impediment({ code: 'EXECUTION_TIMEOUT', scope: 'work', since: at, nextStep: '' }),
+    // Facts not there yet: the closure of the pull request, or the reasons of the publication block.
     impediment({ code: 'PULL_REQUEST_CLOSED_UNMERGED', scope: 'work', since: at, nextStep: '' }),
+    impediment({ code: 'PUBLICATION_BLOCKED', scope: 'work', since: at, nextStep: '' }),
     // A blocked recovery the developer decides is asked by a Question, never noticed.
     blockedFailureImpediment('w', 'ref', 'BUILDER_FAILED', at, 'repeated'),
     { ...blockedFailureImpediment('w', 'ref', 'ACTIVATE_CREDENTIAL_UNAVAILABLE', at, 'deterministic'), questionId: 'q' },
@@ -214,4 +216,55 @@ test('the label back on an ended cycle that cannot start another is noticed once
   assert.deepEqual(noticesDue({ ...refused(['PREDECESSOR_PUBLICATION_NOT_RECONCILED', 'PREDECESSOR_CESSATION_UNCONFIRMED']), told: [notice!.key] }), []);
   assert.deepEqual(noticesDue(work({ result: 'delivered', newCycleRefusal: null })), []);
   assert.deepEqual(noticesDue({ ...refused(['PREDECESSOR_PULL_REQUEST_OPEN']), result: 'open' }), [], 'an open cycle owns its label');
+});
+
+const closed = impediment({ code: 'PULL_REQUEST_CLOSED_UNMERGED', scope: 'work', since: at, nextStep: 'run `factory reopen`' });
+const closure = { observedAt: at, pullRequest: 7 };
+
+test('a pull request closed without merge is noticed with reopening it as the act; each closure is its own Notice, and nothing else of the closed cycle is told', () => {
+  const facts = work({ result: 'closed-unmerged', impediments: [closed, notDeclared], closure, environment: { state: 'not-declared', commit: 'c', observedAt: at } });
+  const [notice, ...rest] = noticesDue(facts);
+  assert.deepEqual(rest, []);
+  assert.equal(notice!.key, `PULL_REQUEST_CLOSED_UNMERGED:${at}`);
+  assert.equal(
+    notice!.body,
+    [
+      '**Software Factory notice**',
+      '',
+      'Pull request #7 of this Work was closed without being merged; the Work stopped.',
+      '',
+      'Who resolves it: you, on GitHub.',
+      '',
+      'Reopen pull request #7 to continue. The Software Factory reads it again on each pass and resumes the Work.',
+    ].join('\n'),
+  );
+  const later = { ...closure, observedAt: '2026-12-05T10:00:00.000Z' };
+  assert.equal(noticesDue({ ...facts, closure: later, told: [notice!.key] })[0]!.key, `PULL_REQUEST_CLOSED_UNMERGED:${later.observedAt}`);
+});
+
+test('a publication blocked by a pull request or a branch the Factory does not explain is noticed with what to correct on GitHub', () => {
+  const blocked = impediment({ code: 'PUBLICATION_BLOCKED', scope: 'work', since: at, nextStep: '' });
+  const reasons = ['UNKNOWN_PULL_REQUEST:4,5', 'UNEXPECTED_REF_CHANGE:refs/heads/x'];
+  const [notice] = noticesDue(work({ impediments: [blocked], publication: { state: 'blocked', reasons, marker: 'factory-work: w' } }));
+  assert.equal(notice!.key, 'PUBLICATION_BLOCKED:UNKNOWN_PULL_REQUEST:4,5:UNEXPECTED_REF_CHANGE:refs/heads/x');
+  assert.equal(
+    notice!.body,
+    [
+      '**Software Factory notice**',
+      '',
+      'The publication of this Work could not be decided:',
+      '',
+      "- pull request #4, #5 is linked to this issue, but is not this Work's own;",
+      '- `refs/heads/x` changed while it was publishing, and nothing of the Software Factory explains it.',
+      '',
+      'Who resolves it: you, on GitHub.',
+      '',
+      "If pull request #4, #5 is this Work's own, correct the marker line of its body to exactly `factory-work: w`; otherwise close it. " +
+        "Put the changed branches back as they were (delete the ones created), unless they are another Work's of the Software Factory. " +
+        'The Software Factory reads it again on each pass and resumes the Work.',
+    ].join('\n'),
+  );
+  // Any other reason is decided by a Question about the stop.
+  const other = { state: 'blocked', reasons: ['PULL_REQUEST_NOT_DRAFT', ...reasons] };
+  assert.deepEqual(noticesDue(work({ impediments: [blocked], publication: other })), []);
 });

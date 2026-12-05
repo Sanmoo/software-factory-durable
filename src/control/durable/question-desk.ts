@@ -159,11 +159,11 @@ export function createQuestionDesk(deps: {
 
   const missing = (work: WorkRecord) => deps.missingCapabilities?.(work) ?? [];
 
-  /** The intent of each Notice a GitHub Work owes (an open one, or an ended one its label did not restart), recorded before any is published. */
+  /** The intent of each Notice a GitHub Work owes (one in its cycle, or an ended one its label did not restart), recorded before any is published. */
   async function recordOwedNotices() {
     for (const work of await deps.readWorks()) {
       if (deps.stopped()) return;
-      if (githubWork(work) && (work.result === 'open' || work.newCycleRefusal)) await recordNotices(session, work.work_id, missing(work));
+      if (githubWork(work) && (work.result === 'open' || work.result === 'closed-unmerged' || work.newCycleRefusal)) await recordNotices(session, work.work_id, missing(work));
     }
   }
 

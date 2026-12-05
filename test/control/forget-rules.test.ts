@@ -267,7 +267,7 @@ test('each refusal says exactly why and what to do, never changing anything to b
     {
       code: 'CANCEL_REQUIRED',
       detail:
-        'The own pull request was closed without merge and the cycle can still continue (`reopen` + `resume`): `factory cancel <work>` first; forget never cancels implicitly.',
+        'The own pull request was closed without merge and the cycle can still continue (reopening it resumes the Work): `factory cancel <work>` first; forget never cancels implicitly.',
     },
   ]);
   const unconfirmed = [{ code: 'DELIVERY_NOT_CONFIRMED', detail: 'The delivery has no confirmed merge recorded.' }];

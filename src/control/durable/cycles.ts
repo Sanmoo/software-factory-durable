@@ -16,7 +16,9 @@ import {
   newCycleDecision,
   occupying,
   reopenDecision,
+  reopenResume,
   resumeDecision,
+  retiredResumeRequired,
   settleCancellation,
 } from '../rules/cycles.js';
 import { decideMerge, mergeExpectation, ownPullRequestOf } from '../rules/delivery.js';
@@ -255,25 +257,16 @@ export async function acceptResume(
       !(work.execution && occupying(work.execution))
     ) {
       const at = new Date().toISOString();
-      removeImpediments(work, [noProgressCode, ...(decision.kind === 'accept' ? decision.remove : [])]);
+      removeImpediments(work, [noProgressCode]);
       work.bootLedger = [];
       applyRecoveryRequest(work, { executionId: work.execution?.executionId ?? null, code: noProgressCode, at, reason: `operator-resume:${noProgressCode}` });
       await withdrawFactoryQuestion(tx, work, { stop: noProgressCode }, 'local-cli', at);
-      history(
-        work,
-        'resume-accepted',
-        'local-cli',
-        `${input.request_id}:${[noProgressCode, ...(decision.kind === 'accept' ? decision.remove : [])].join(',')}`,
-        at,
-      );
+      history(work, 'resume-accepted', 'local-cli', `${input.request_id}:${noProgressCode}`, at);
       return receiptOf(input, work.work_id, 'accepted', null);
     }
-    if (decision.kind === 'refuse') return receiptOf(input, input.work_id, 'not-applied', decision.code);
-    if (decision.kind === 'already') return receiptOf(input, input.work_id, 'already-satisfied', decision.code);
-    const at = new Date().toISOString();
-    removeImpediments(work!, decision.remove);
-    history(work!, 'resume-accepted', 'local-cli', `${input.request_id}:${decision.remove.join(',')}`, at);
-    return receiptOf(input, work!.work_id, 'accepted', null);
+    return decision.kind === 'refuse'
+      ? receiptOf(input, input.work_id, 'not-applied', decision.code)
+      : receiptOf(input, input.work_id, 'already-satisfied', decision.code);
   });
 }
 
@@ -515,7 +508,7 @@ export async function acceptReopen(session: Session, input: CycleInput & { opera
       settledAt: null,
     };
     work!.closure!.nextStep =
-      'Reopen intended: the own pull request is observed and reopened at most once; confirming it does not resume the Work (`factory resume`).';
+      'Reopen intended: the own pull request is observed and reopened at most once; confirming it resumes the Work, with nothing else granted.';
     history(work!, 'reopen-intended', 'local-cli', `${input.request_id}:${effectId}`, at);
     return receiptOf(input, work!.work_id, 'accepted', null);
   });
@@ -800,7 +793,33 @@ function settleNotApplied(
   history(work, 'reopen-not-applied', 'controller-cycles', `${effectId}:BRANCH_ABSENT`, at);
 }
 
-/** Records the attempt and/or the independent observation of a reopen; `open` confirms it (result open, RESUME_REQUIRED), `closed` settles it not applied. */
+/**
+ * Inside a commit: the cycle a read decided to resume. A cycle closed without merge is open again with nothing granted (its counters, scope
+ * and budget are what they were), and a reopen the operator intended is settled by the same observation.
+ */
+export async function resumeReopened(
+  tx: Parameters<Parameters<Session['commit']>[0]>[0],
+  index: Index,
+  work: WorkRecord,
+  decision: ReturnType<typeof reopenResume>,
+  at: string,
+) {
+  if (decision.kind === 'none') return;
+  removeImpediments(work, decision.remove);
+  if (work.result !== 'closed-unmerged') return;
+  work.result = 'open';
+  const reopen = work.closure!.reopen;
+  if (reopen && (reopen.state === 'intended' || reopen.state === 'attempted'))
+    Object.assign(reopen, { state: 'confirmed', observation: { at, outcome: 'open' }, settledAt: at });
+  work.closure!.cause = null;
+  work.closure!.nextStep = 'The own pull request is open again: the Work resumed.';
+  history(work, 'pull-request-reopened', 'controller-cycles', `#${work.closure!.pullRequest}`, at);
+  rememberResult(index, work);
+  // Jira ticket 08: the own PR is open again: the Work's link on the Card says so (same globalId and URL).
+  if (work.pullRequest) await desireJiraLink(tx, { work, url: work.pullRequest.url, desired: 'open' });
+}
+
+/** Records the attempt and/or the independent observation of a reopen; `open` confirms it and resumes the cycle, `closed` settles it not applied. */
 async function recordReopen(
   session: Session,
   work_id: string,
@@ -820,25 +839,8 @@ async function recordReopen(
       history(work, 'reopen-confirmed', 'controller-cycles', `${effectId}:${work.result}:cycle-not-revived`, at);
     } else if (input.observed === 'open' && work.result === 'closed-unmerged') {
       Object.assign(reopen, { state: 'confirmed', observation: { at, outcome: 'open' }, settledAt: at });
-      work.result = 'open';
-      removeImpediments(work, [cycleImpediments.closedUnmerged]);
-      addImpediment(
-        work,
-        impediment({
-          code: cycleImpediments.resumeRequired,
-          scope: 'work',
-          since: at,
-          nextStep:
-            'The own pull request is open again. Reopening grants no resume, scope or budget: ' +
-            '`factory resume <work>` (current requirements re-read), then the usual commands (repair, update-scope, grant) decide any new activity.',
-        }),
-      );
-      work.closure!.cause = null;
-      work.closure!.nextStep = 'Reopened and confirmed by observation; the Work stays suspended until `factory resume`.';
       history(work, 'reopen-confirmed', 'controller-cycles', effectId, at);
-      rememberResult(index, work);
-      // Jira ticket 08: the own PR is open again: the Work's link on the Card says so (same globalId and URL).
-      if (work.pullRequest) await desireJiraLink(tx, { work, url: work.pullRequest.url, desired: 'open' });
+      await resumeReopened(tx, index, work, reopenResume(work, 'open'), at);
     } else if (input.observed === 'closed-unmerged' && reopen.attempt?.outcome === 'applied') {
       // Review MED (as ticket 16 MED 2): GitHub's applied response is the primary evidence; a contrary read may lag. Uncertain: re-read later.
       reopen.observation = { at, outcome: 'closed-unmerged-contradicting-applied' };
@@ -846,6 +848,15 @@ async function recordReopen(
       settleNotApplied(work, reopen, effectId, input.branchAbsent === true, at);
     }
     return 'recorded' as const;
+  }, BACKGROUND_CONTEXT);
+}
+
+/** A Work an earlier version suspended after its own PR was reopened resumes without a read: that reopen was already confirmed. */
+async function liftRetiredResume(session: Session, work_id: string) {
+  return session.commit(async tx => {
+    const index = await tx.doc(ticketIndex);
+    const work = (await tx.doc(works, work_id, null)).work;
+    if (work) await resumeReopened(tx, index, work, reopenResume(work, null), new Date().toISOString());
   }, BACKGROUND_CONTEXT);
 }
 
@@ -964,6 +975,10 @@ export function createCycleDesk(deps: {
         all = await deps.readWorks();
       } catch {
         return;
+      }
+      for (const work of all.filter(item => item.result === 'open' && hasImpediment(item, retiredResumeRequired))) {
+        if (deps.stopped()) return;
+        await liftRetiredResume(deps.session, work.work_id).catch(() => failed(work.work_id, 'resume'));
       }
       const tracked = all
         .filter(work => inCycle(work) && configured(work.repository.repository))

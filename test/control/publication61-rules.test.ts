@@ -155,19 +155,25 @@ test('ticket 61: only a publication blocked ONLY by unexpected ref changes after
   });
   assert.deepEqual(reevaluationEligibility(blocked({ refsBefore: null })), { ok: false, code: 'REFS_SNAPSHOT_ABSENT' });
   assert.deepEqual(reevaluationEligibility(blocked({ attempts: [] })), { ok: false, code: 'PUBLICATION_NOT_ATTEMPTED' });
-  // A pending re-evaluation turns the settled block into ONE discovery after the attempt; without it the block stays settled.
+  // A block only by a branch or a pull request is read again on every pass; any other block is settled unless a re-evaluation is pending.
   const work = (publication: PublicationView) => ({ result: 'open', execution: execution(), publication });
-  assert.deepEqual(publicationStep(work(blocked())), { kind: 'none' });
+  const discover = { kind: 'discover', trigger: 'after-publication', attempted: true };
+  assert.deepEqual(publicationStep(work(blocked())), discover);
+  const settled = { reasons: ['MULTIPLE_OWN_PULL_REQUESTS:7,8'] };
+  assert.deepEqual(publicationStep(work(blocked(settled))), { kind: 'none' });
   assert.deepEqual(
     publicationStep(
-      work(blocked({ reevaluation: { request_id: 'r1', reason: 'x', requestedAt: 'x', state: 'pending', settledAt: null, outcome: null, reasons: [] } })),
+      work(blocked({ ...settled, reevaluation: { request_id: 'r1', reason: 'x', requestedAt: 'x', state: 'pending', settledAt: null, outcome: null, reasons: [] } })),
     ),
-    { kind: 'discover', trigger: 'after-publication', attempted: true },
+    discover,
   );
   assert.deepEqual(
     publicationStep(
       work(
-        blocked({ reevaluation: { request_id: 'r1', reason: 'x', requestedAt: 'x', state: 'still-blocked', settledAt: 'y', outcome: 'blocked', reasons: [] } }),
+        blocked({
+          ...settled,
+          reevaluation: { request_id: 'r1', reason: 'x', requestedAt: 'x', state: 'still-blocked', settledAt: 'y', outcome: 'blocked', reasons: [] },
+        }),
       ),
     ),
     { kind: 'none' },
@@ -303,11 +309,11 @@ test('A14: a block by an unknown pull request after an attempt is re-evaluable; 
   assert.equal(
     reevaluationGuidance(first.reasons, { workId: a.workId, marker }),
     ` If pull request #${a.pull} is this Work's own publication with a wrong marker, correct the ` +
-      `marker line of its body to exactly \`${marker}\` and re-evaluate with \`factory reevaluate-publication ${a.workId} --reason <text>\`.`,
+      `marker line of its body to exactly \`${marker}\` and re-evaluate with \`factory reevaluate-publication ${a.workId} --reason <text>\`. Corrected on GitHub, the remote is read again on each pass.`,
   );
   assert.equal(
     reevaluationGuidance([`UNEXPECTED_REF_CHANGE:refs/heads/${b.branch}`], { workId: a.workId, marker }),
-    ` If the changed refs are another Work's own publication, re-evaluate with \`factory reevaluate-publication ${a.workId} --reason <text>\`.`,
+    ` If the changed refs are another Work's own publication, re-evaluate with \`factory reevaluate-publication ${a.workId} --reason <text>\`. Corrected on GitHub, the remote is read again on each pass.`,
   );
   assert.equal(reevaluationGuidance(['PULL_REQUEST_NOT_DRAFT', ...first.reasons], { workId: a.workId, marker }), '', 'no command where it does not apply');
 });
@@ -463,7 +469,7 @@ test('only reasons that start with a re-evaluable code are re-evaluable, and the
   assert.equal(
     reevaluationGuidance(['UNKNOWN_PULL_REQUEST:5,6', 'UNKNOWN_PULL_REQUEST:7', 'UNEXPECTED_REF_CHANGE:refs/heads/x'], work),
     ` If pull request #5, #6, #7 is this Work's own publication with a wrong marker, correct the marker line of its body to exactly \`${work.marker}\`; ` +
-      `if the changed refs are another Work's own publication and re-evaluate with \`factory reevaluate-publication ${a.workId} --reason <text>\`.`,
+      `if the changed refs are another Work's own publication and re-evaluate with \`factory reevaluate-publication ${a.workId} --reason <text>\`. Corrected on GitHub, the remote is read again on each pass.`,
   );
   const blocked = { state: 'blocked', refsBefore: main, verified: null, attempts: [], reconciliation: null, branch: a.branch, discoveries: [] };
   assert.deepEqual(reevaluationEligibility({ ...blocked, reasons: [] } as never), { ok: false, code: 'NOT_REEVALUABLE:NO_REASON' });

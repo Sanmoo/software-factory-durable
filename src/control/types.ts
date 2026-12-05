@@ -161,8 +161,8 @@ export type ControlInput =
   /** Ticket 16 (spec §9.3): authorize ONE repeat of a conversion that was not applied (a human draft needs
    * none). Never a readiness certificate: the conversion still needs a complete current evaluation and the pre-conversion recheck. */
   | { request_id: string; operation: 'authorize-readiness'; work_id: string; reason: string; origin: 'local-cli' }
-  /** `cancel` ends the cycle (prohibition first, stop requested, artifacts and GitHub untouched); `resume` lifts ONLY the suspension of a
-   * reopened PR; `reopen` reopens the Work's OWN pull request closed without merge (never budget/scope/resume). */
+  /** `cancel` ends the cycle (prohibition first, stop requested, artifacts and GitHub untouched); `resume` answers the stops it names;
+   * `reopen` reopens the Work's OWN pull request closed without merge, which resumes the cycle (never budget/scope). */
   | { request_id: string; operation: 'cancel' | 'resume' | 'reopen'; work_id: string; origin: 'local-cli' }
   /** Ticket 41: `resume <work> --override-blocked-recovery <reference>` — the operator's explicit decision to continue a Work blocked
    * (`RECOVERY_BLOCKED`) by a lost Builder request whose blocked reference is EXACTLY `override_blocked_recovery`. Revalidated in the commit;
@@ -1818,7 +1818,7 @@ export type WorkView = {
   repository: { repository: string; repositoryId: number; base: string };
   /** `delivered` (ticket 17): a human merged the Work's own pull request and the Factory confirmed it; no new agent action follows.
    * Ticket 25: `cancelled` (operator cancel; a later confirmed merge still delivers), `closed-unmerged` (own PR closed without merge: the cycle
-   * stays current and undelivered with its counters; continuing needs `reopen` + `resume`, abandoning needs `cancel` + `new`). */
+   * stays current and undelivered with its counters; the PR open again resumes it, abandoning needs `cancel` + `new`). */
   result: 'open' | 'cancelled' | 'closed-unmerged' | 'delivered';
   authorization: (
     | {
@@ -2161,6 +2161,7 @@ export type CycleEvent =
   | 'cancellation-ceased'
   | 'resume-accepted'
   | 'pull-request-closed-unmerged'
+  | 'pull-request-reopened'
   | 'reopen-intended'
   | 'reopen-attempted'
   | 'reopen-confirmed'

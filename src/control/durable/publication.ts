@@ -13,6 +13,7 @@ import {
   publicationStep,
   publishableContent,
   liveBasisRecoverable,
+  correctableOnGitHub,
   reevaluableReasons,
   liveBlockUnread,
   reevaluationEligibility,
@@ -497,15 +498,20 @@ export async function recordDiscovery(
       // Ticket 61: a blocked publication is discovered again only for the operator's pending re-evaluation.
       const reevaluation = publication?.state === 'blocked' && publication.reevaluation?.state === 'pending' ? publication.reevaluation : null;
       const reread = !!publication && liveBlockUnread(publication);
+      // A block corrected on GitHub is read again on every pass, with no request.
+      const correcting = !!publication && !reevaluation && correctableOnGitHub(publication);
       if (
         !publication ||
-        (publication.state !== 'awaiting-discovery' && publication.state !== 'base-changed' && !reevaluation && !reread) ||
+        (publication.state !== 'awaiting-discovery' && publication.state !== 'base-changed' && !reevaluation && !reread && !correcting) ||
         publication.basisExecutionId !== input.basisExecutionId ||
         (work.execution?.executionId ?? null) !== input.executionId ||
         (!input.live && publicationStep(work).kind !== 'discover')
       )
         return 'stale' as const;
       const { decision } = input;
+      // A pass that finds the block as it was, or decides nothing, changes nothing.
+      const unchanged = decision.outcome === 'blocked' && JSON.stringify(decision.reasons) === JSON.stringify(publication.reasons);
+      if (correcting && (unchanged || decision.outcome === 'incomplete' || decision.outcome === 'held')) return copy(publication);
       const at = new Date().toISOString();
       const previous = publication.discoveries.at(-1);
       const repeated = sameIncomplete(previous, decision, input.branch);
@@ -528,6 +534,11 @@ export async function recordDiscovery(
       if (reread) {
         liftLiveBlock(work, at, 'discovery');
         return copy(publication);
+      }
+      if (correcting) {
+        // Corrected: the block's impediments lift and the decision applies as a re-evaluation's would; still blocked, they are this read's.
+        work.impediments = work.impediments.filter(item => item.code !== publicationImpediment && item.code !== guestEffectImpediment);
+        if (decision.outcome !== 'blocked') publication.state = 'awaiting-discovery';
       }
       if (reevaluation) {
         // An incomplete read decides nothing: the block and its reasons stay, the re-evaluation stays pending (read again on a later cycle).

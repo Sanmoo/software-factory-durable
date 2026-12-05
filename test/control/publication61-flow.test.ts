@@ -255,7 +255,7 @@ test('ticket 61: two concurrent own publications of the same installation — ne
 
 // Acceptance finding A14 (window 11, Work efc54451 / PR #136): the publish session created the Work's own PR with the marker mistyped by one
 // character. One Work, one implementation and one publication activation; the human corrects the PR body on GitHub afterwards.
-test('A14: a publication blocked by its own PR with a mistyped marker is re-evaluated by the operator once the marker is corrected', async t => {
+test('A14: a publication blocked by its own PR with a mistyped marker is noticed on the Ticket and decided again by itself once the marker is corrected', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'factory-publication-a14-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
@@ -323,35 +323,32 @@ test('A14: a publication blocked by its own PR with a mistyped marker is re-eval
   assert.ok(
     shown.impediments[0]!.nextStep.endsWith(
       ` If pull request #4 is this Work's own publication with a wrong marker, correct the marker line of its body to exactly ` +
-        `\`${marker}\` and re-evaluate with \`factory reevaluate-publication ${shown.work_id} --reason <text>\`.`,
+        `\`${marker}\` and re-evaluate with \`factory reevaluate-publication ${shown.work_id} --reason <text>\`. Corrected on GitHub, the remote is read again on each pass.`,
     ),
     shown.impediments[0]!.nextStep,
   );
-  const request = (request_id: string): ControlInput => ({
-    request_id,
-    operation: 'reevaluate-publication',
-    work_id: shown.work_id,
-    reason: 'PR #4 is the own publication.',
-    origin: 'local-cli',
-  });
-  // Body not corrected yet: the command adopts nothing; the block stays with this read's reasons.
-  assert.equal(((await control.accept(request('a14-1'))) as { outcome: string }).outcome, 'accepted');
-  await settle(async () => (await work()).publication!.reevaluation?.state === 'still-blocked', 're-evaluated: still blocked');
+  await settle(
+    async () => (await work()).notices?.some(item => item.code === 'PUBLICATION_BLOCKED' && item.publication.state === 'published') ?? false,
+    'the block is noticed on the Ticket',
+  );
+  assert.match((remote.comments?.[3] ?? []).at(-1)!.body, /correct the marker line of its body to exactly/);
+  // Body not corrected yet: the passes read the remote again, adopt nothing and change nothing.
+  const discoveries = (await work()).publication!.discoveries.length;
+  for (let pass = 0; pass < 3; pass++) {
+    await time.sleeping();
+    time.advance();
+  }
+  await time.sleeping();
   shown = await work();
   assert.deepEqual([shown.publication!.state, shown.publication!.reasons, shown.pullRequest ?? null], ['blocked', ['UNKNOWN_PULL_REQUEST:4'], null]);
-  assert.deepEqual(
-    shown.impediments.map(item => item.code),
-    ['PUBLICATION_BLOCKED'],
-  );
-  // The human corrects the marker line: the same rule now classifies the PR as own and links it; nothing is published again.
+  assert.equal(shown.publication!.discoveries.length, discoveries, 'a read that finds the block as it was records nothing');
+  // The human corrects the marker line: the next pass classifies the PR as own and links it, with no command; nothing is published again.
   remote.pulls[3]![0]!.body = ownPull(shown.work_id, shown.branch!, 'd'.repeat(40)).body;
-  assert.equal(((await control.accept(request('a14-2'))) as { outcome: string }).outcome, 'accepted');
-  await settle(async () => (await work()).publication!.state === 'published', 're-evaluated: published');
+  await settle(async () => (await work()).publication!.state === 'published', 'decided again: published');
   shown = await work();
-  assert.deepEqual([shown.publication!.reevaluation!.state, shown.publication!.reevaluation!.outcome, shown.publication!.reasons], ['accepted', 'linked', []]);
   assert.deepEqual(
-    [shown.pullRequest, shown.publication!.linkedHeads, shown.impediments],
-    [{ number: 4, url: 'https://github.com/acme/project/pull/4' }, ['d'.repeat(40)], []],
+    [shown.pullRequest, shown.publication!.linkedHeads, shown.publication!.reasons, shown.impediments],
+    [{ number: 4, url: 'https://github.com/acme/project/pull/4' }, ['d'.repeat(40)], [], []],
   );
   assert.equal(execution.calls.filter(call => call.kind === 'activate').length, 2, 'one implementation and one publication activation: never repeated');
 });

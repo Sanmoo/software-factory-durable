@@ -33,7 +33,7 @@ export function forgetRefusals(work: Work, facts: ForgetFacts): ForgetRefusal[] 
   if (work.result === 'closed-unmerged')
     refuse(
       'CANCEL_REQUIRED',
-      'The own pull request was closed without merge and the cycle can still continue (`reopen` + `resume`): `factory cancel <work>` first; forget never cancels implicitly.',
+      'The own pull request was closed without merge and the cycle can still continue (reopening it resumes the Work): `factory cancel <work>` first; forget never cancels implicitly.',
     );
   if (work.result === 'delivered' && (work.delivery?.state !== 'delivered' || !work.delivery.merge))
     refuse('DELIVERY_NOT_CONFIRMED', 'The delivery has no confirmed merge recorded.');
