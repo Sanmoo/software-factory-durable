@@ -190,7 +190,7 @@ export function narratedAgents(input: {
   /** The opinion a Reviewer's call ends with. */
   const review = (call: HeldCall, answer: ReviewAnswer) =>
     call.act(async tools => {
-      const review = call.request.review!;
+      const reviewRequest = call.request.review!;
       // A reviewer reads the proposal with its own read-only binding before it answers.
       await tools.call({ name: 'read', operation: 'capture', path: '/workspace/checkout/docs/FACTORY_SMOKE.md' });
       const context = call.request.context;
@@ -211,14 +211,14 @@ export function narratedAgents(input: {
       const opinion: ReviewOpinion = {
         version: 1,
         role: context.role as 'spec',
-        round: review.round,
-        attempt: review.attempt,
+        round: reviewRequest.round,
+        attempt: reviewRequest.attempt,
         invocationId: context.invocationId,
         reference: { workId: context.workId, id: randomUUID() },
         session: { file: `/run/w-${context.role}/s.jsonl`, mode: 'new', from: null, code: null },
         model: { providerId: 'openai', modelId: 'gpt-6-luna' },
         profile: { id: 'p', modelBudget: 'reviewer-v1' },
-        input: { handoffIndexSha256: review.handoffIndexSha256, required: [...review.required], missing: [...review.missing] },
+        input: { handoffIndexSha256: reviewRequest.handoffIndexSha256, required: [...reviewRequest.required], missing: [...reviewRequest.missing] },
         conclusion: failing ? 'failure' : findings.length ? 'findings' : 'clean',
         code: failing ? failing.code : null,
         coverage: { scope: 'broad', justification: 'all', examined: [] },
