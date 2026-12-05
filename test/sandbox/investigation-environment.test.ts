@@ -1,5 +1,6 @@
 // Layer R: the real mechanisms of the Investigation Environment, one scenario each. Real bubblewrap
-// inside a real transient unit of the user manager. Without bubblewrap or the user manager these tests FAIL; they never skip.
+// inside a real transient unit of the user manager. Without bubblewrap these tests FAIL; they never skip. A host without the user
+// manager does not run them (`requires` in test/tiers.json).
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';

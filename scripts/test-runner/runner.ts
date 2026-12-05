@@ -4,6 +4,7 @@ import {
   formatReport,
   planLanes,
   shuffle,
+  type Capability,
   type FileResult,
   type LaneResult,
   type Manifest,
@@ -54,6 +55,8 @@ export type E2ECheck = (typeof e2eChecks)[number];
 
 export interface Steps {
   cpus: number;
+  /** The capabilities test files may require (test/tiers.json `requires`) that this host does not have. */
+  lacking?: ReadonlySet<Capability>;
   now(): number;
   log(line: string): void;
   loadAverage(): readonly number[];
@@ -300,8 +303,9 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
               ? listed.filter(file => levelOf(file) === 'unit')
               : listed;
         const files = options.filters.length ? selected.filter(file => options.filters.some(filter => file.includes(filter))) : selected;
-        const lanePlan = planLanes(tier, files, manifest, steps.cpus, timings);
+        const lanePlan = planLanes(tier, files, manifest, steps.cpus, timings, steps.lacking);
         summary.quarantined = lanePlan.quarantined;
+        summary.unsupported = lanePlan.unsupported;
         summary.skippedSlow = lanePlan.skippedSlow;
         summary.skippedFull = lanePlan.skippedFull;
         shared = await steps.runDirectory();

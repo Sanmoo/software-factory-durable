@@ -1,8 +1,8 @@
 // Layer R: the one real SIGKILL of a controller during an investigation. A real child controller starts a
 // Triager attempt in the real Investigation Environment (transient unit of the user manager, production agent inside it) and is killed
 // while the session waits for the model. A new Control over the same storage stops that attempt, confirms the stop, counts the attempt as
-// spent and never reattaches to it: the request is investigated again by a new session. Without bubblewrap or the user manager this
-// test FAILS; it never skips. Local process confinement only: no Factory VM.
+// spent and never reattaches to it: the request is investigated again by a new session. Without bubblewrap this test FAILS; it never
+// skips. A host without the user manager does not run it (`requires` in test/tiers.json). Local process confinement only: no Factory VM.
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';

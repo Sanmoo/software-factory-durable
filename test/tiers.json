@@ -107,15 +107,18 @@
     },
     "test/entrypoints/triager-agent.test.ts": {
       "slow": true,
-      "reason": "The production Triager agent in a real transient unit with real bubblewrap, one scenario (a Node start inside the unit, a clone, three model turns against a local HTTP provider). 1.7 s alone (2026-11-25). Fails, never skips, without bwrap or the user manager."
+      "requires": ["systemd-user"],
+      "reason": "The production Triager agent in a real transient unit with real bubblewrap, one scenario (a Node start inside the unit, a clone, three model turns against a local HTTP provider). 1.7 s alone (2026-11-25). Fails, never skips, without bwrap. Requires the systemd user manager (transient units): a host without one, like the Factory's Alpine guest, runs it in no tier and the report lists it."
     },
     "test/entrypoints/triage-crash.test.ts": {
       "slow": true,
-      "reason": "The one real SIGKILL of a controller child during an investigation, with the real Investigation Environment (transient unit of the user manager, production Triager agent inside it), then a new Control on the same storage that stops the unit and investigates again in a second unit. Fails, never skips, without bwrap or the user manager (testing.md: real crashes stay out of fast)."
+      "requires": ["systemd-user"],
+      "reason": "The one real SIGKILL of a controller child during an investigation, with the real Investigation Environment (transient unit of the user manager, production Triager agent inside it), then a new Control on the same storage that stops the unit and investigates again in a second unit. Fails, never skips, without bwrap (testing.md: real crashes stay out of fast). Requires the systemd user manager (transient units): a host without one, like the Factory's Alpine guest, runs it in no tier and the report lists it."
     },
     "test/sandbox/investigation-environment.test.ts": {
       "slow": true,
-      "reason": "The real mechanisms of the Investigation Environment (bubblewrap inside a transient unit of the user manager), one scenario each, including a command killed at an injected 1 s deadline and a real unit stop. Fails, never skips, without bwrap or the user manager."
+      "requires": ["systemd-user"],
+      "reason": "The real mechanisms of the Investigation Environment (bubblewrap inside a transient unit of the user manager), one scenario each, including a command killed at an injected 1 s deadline and a real unit stop. Fails, never skips, without bwrap. Requires the systemd user manager (transient units): a host without one, like the Factory's Alpine guest, runs it in no tier and the report lists it."
     },
     "test/entrypoints/triage-journey-composed.test.ts": {
       "slow": true,

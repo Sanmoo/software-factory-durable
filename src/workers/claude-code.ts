@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { constants } from 'node:fs';
+import { constants, existsSync } from 'node:fs';
 import { lstat, open, readdir, readlink, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { arch, platform } from 'node:os';
@@ -41,7 +41,8 @@ export const claudeCodeEnvironment: Readonly<Record<string, string>> = {
  */
 export function spawnClaudeCode(options: { command: string; args: string[]; cwd?: string; env: NodeJS.ProcessEnv; signal: AbortSignal }, session: AbortSignal) {
   // A boot with no cgroup of its own (the Lambda's), or a worker that dies while its unit lives on, has nothing else to end the binary.
-  const child = spawn('/usr/bin/setpriv', ['--pdeathsig', 'KILL', '--', options.command, ...options.args], {
+  // util-linux installs it in /usr/bin on Debian-like hosts and in /bin on Alpine.
+  const child = spawn(existsSync('/usr/bin/setpriv') ? '/usr/bin/setpriv' : '/bin/setpriv', ['--pdeathsig', 'KILL', '--', options.command, ...options.args], {
     cwd: options.cwd,
     env: options.env,
     signal: options.signal,
