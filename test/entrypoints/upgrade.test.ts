@@ -172,8 +172,8 @@ test('incompatibility is refused before any change: not paused, unclean stop, un
 
 test('a role on the Claude Code Harness, accepted and not yet proven, does not block the upgrade', async t => {
   const onClaudeCode = configuration.replace(
-    'builder: { provider: openai, model: gpt-6-luna }',
-    'builder: { provider: anthropic, model: claude-sonnet-5-5, harness: claude-code, credentialFile: credentials/claude-code.json }',
+    'standards: { provider: openai, model: gpt-6-luna }',
+    'standards: { provider: anthropic, model: claude-sonnet-5-5, harness: claude-code, credentialFile: credentials/claude-code.json }',
   );
   const { context } = await rootWithFormatOne(t, { configuration: onClaudeCode });
   const checked = await upgrade(context, 'check');

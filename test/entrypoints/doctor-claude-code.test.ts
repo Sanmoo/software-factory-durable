@@ -12,7 +12,7 @@ const pi = { provider: productionProfile.model.providerId, model: productionProf
 const day = 86_400_000;
 const token = `sk-ant-oat01-${'a'.repeat(40)}`;
 
-test('a Builder on the Claude Code Harness is accepted with any Anthropic model id, and marked as not yet proven', () => {
+test('a Builder on the Claude Code Harness is accepted with any Anthropic model id, and proven by its real acceptance', () => {
   const checks = productionModelChecks({
     builder: { provider: 'anthropic', model: 'claude-any-id', harness: 'claude-code' },
     standards: pi,
@@ -20,8 +20,8 @@ test('a Builder on the Claude Code Harness is accepted with any Anthropic model 
     triager: pi,
   });
   const builder = checks.find(check => check.id === 'worker-profile:builder');
-  assert.equal(builder?.status, 'unverified');
-  assert.match(builder?.message ?? '', /accepted and not yet proven/);
+  assert.equal(builder?.status, 'ok');
+  assert.match(builder?.message ?? '', /runs the Builder with claude-any-id: proven by a real acceptance; model access not tested offline/);
   assert.deepEqual(
     checks.filter(check => check.id !== 'worker-profile:builder').map(check => check.status),
     ['ok', 'ok', 'ok'],

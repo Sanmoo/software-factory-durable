@@ -136,6 +136,12 @@ Then('o doctor reprova a instalação por falta dos assets de guest', function (
   assert.match(this.last!.output, /^release:assets-required: blocked — RELEASE_GUEST_ASSETS_ABSENT/m);
 });
 
+Then('o doctor dá o Builder no Harness Claude Code como provado', function (this: ReleaseWorld) {
+  const output = this.last!.output;
+  assert.match(output, /^worker-profile:builder: ok — The Claude Code Harness .* proven by a real acceptance/m, output);
+  assert.match(output, /^claude-code-credential:models\.builder: ok — /m, output);
+});
+
 Then('o doctor avisa que o Harness Claude Code é aceito e ainda não foi provado', function (this: ReleaseWorld) {
   const output = this.last!.output;
   for (const role of claudeCodeRoles.get(this)!) {
