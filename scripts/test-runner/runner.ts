@@ -11,7 +11,7 @@ import {
   type StepResult,
   type Tier,
 } from './lib.ts';
-import { judgeCanonicalChanges } from './cost-sentinel.ts';
+import { judgeCanonicalChanges, judgeTestFileCost, type ToleratedFileCost } from './cost-sentinel.ts';
 import type { MachineLock } from './lock.ts';
 import {
   changedScope,
@@ -81,6 +81,8 @@ export interface Steps {
   /** test/levels.json: the level of each test file (unit when declared, integration otherwise). */
   loadLevels(): Promise<(file: string) => Level>;
   loadTimings(): Promise<Record<string, number>>;
+  /** scripts/test-runner/test-file-cost-tolerated.json: the test files tolerated over the per-file limit. */
+  loadFileCostTolerance(): Promise<ToleratedFileCost[]>;
   saveTimings(timings: Record<string, number>): Promise<void>;
   sandboxRoot(): Promise<{ path: string; cleanup(): Promise<void> }>;
   runDirectory(): Promise<{ path: string; cleanup(): Promise<void> }>;
@@ -91,7 +93,7 @@ export interface Steps {
   mutation(signal: AbortSignal): Promise<StepResult>;
   /**
    * A check of the E2E tests quality gate (the scenarios of features/ over the compiled steps): `e2e-tests` in process, `e2e-release` over
-   * the run's release build. Run after the test lanes when the plan selects it, so the release build of the lanes is reused.
+   * the run's release build. `e2e-tests` runs as one unit of the parallel lane; `e2e-release` after the test lanes, reusing their release build.
    */
   e2e(check: E2ECheck, run: FileRun, signal: AbortSignal): Promise<StepResult>;
 }
@@ -107,9 +109,15 @@ interface Progress {
   running: Set<string>;
 }
 
+/** A unit of the lanes that is not a test file (the in-process scenarios): it reports itself, so the lane keeps only files. */
+interface CheckUnit {
+  name: string;
+  run(): Promise<void>;
+}
+
 async function lane(
   name: string,
-  files: readonly string[],
+  files: readonly (string | CheckUnit)[],
   concurrency: number,
   run: FileRun,
   steps: Steps,
@@ -122,6 +130,12 @@ async function lane(
   progress.stage = `lane ${name}`;
   const worker = async () => {
     for (let file = queue.shift(); file !== undefined && !signal.aborted; file = queue.shift()) {
+      if (typeof file !== 'string') {
+        progress.running.add(file.name);
+        await file.run();
+        progress.running.delete(file.name);
+        continue;
+      }
       progress.running.add(file);
       const result = await steps.runFile(file, run, signal);
       progress.running.delete(file);
@@ -296,8 +310,24 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
           sandbox = await steps.sandboxRoot();
           run.sandboxRoot = sandbox.path;
         }
+        // The in-process scenarios are one more unit of the parallel lane, placed by their last time as the costliest files (first without one).
+        const parallel: (string | CheckUnit)[] = [...lanePlan.parallel];
+        if (selects('e2e-tests')) {
+          const cost = timings['e2e-tests'] ?? Infinity;
+          const at = lanePlan.parallel.findIndex(file => (timings[file] ?? -1) < cost);
+          const scenarios: CheckUnit = {
+            name: 'e2e-tests',
+            run: async () => {
+              const step = await steps.e2e('e2e-tests', run, controller.signal);
+              steps.log(`${step.ok ? 'ok  ' : 'FAIL'} ${(step.ms / 1000).toFixed(1).padStart(6)} s e2e-tests (${step.name})`);
+              record(step);
+              timings['e2e-tests'] = step.ms;
+            },
+          };
+          parallel.splice(at === -1 ? parallel.length : at, 0, scenarios);
+        }
         const first = [
-          await lane('parallel', lanePlan.parallel, lanePlan.concurrency, run, steps, controller.signal, progress),
+          await lane('parallel', parallel, lanePlan.concurrency, run, steps, controller.signal, progress),
           await lane('serial', lanePlan.serial, 1, run, steps, controller.signal, progress),
         ];
         summary.lanes.push(...first);
@@ -335,8 +365,12 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
         if (!summary.filtered && !controller.signal.aborted) await steps.saveTimings(timings);
         // Only tonight's first pass: never the times of a validation by change, measured under the day's load.
         const measured = Object.fromEntries(first.flatMap(item => item.files.map(file => [file.file, file.ms])));
+        if (selects('e2e-release')) {
+          progress.stage = 'e2e-release';
+          record(await steps.e2e('e2e-release', run, controller.signal));
+        }
         // The canonical changes are planned as validation by change would plan them, with tonight's graph and times; nothing runs.
-        // Report only: the estimate goes to the report, and a canonical change over the limit never fails the check.
+        // The scenarios' time, measured in tonight's lanes, is one unit of each estimate that selects them; a judged canonical change over its limit fails the check.
         progress.stage = 'after the test lanes';
         if (selects('canonical-change-cost')) {
           const sentinelStarted = steps.now();
@@ -352,20 +386,21 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
             measured,
             staticSteps: summary.static,
             staticMs,
+            scenariosMs: summary.static.find(step => step.check === 'e2e-tests')?.ms ?? 0,
           });
           record({
             name: 'canonical-change-cost',
             ms: steps.now() - sentinelStarted,
-            ok: true,
+            ok: !judged.findings.length,
             check: 'canonical-change-cost',
+            findings: judged.findings,
             section: judged.section,
           });
         }
-        for (const check of e2eChecks)
-          if (selects(check)) {
-            progress.stage = check;
-            record(await steps.e2e(check, run, controller.signal));
-          }
+        if (selects('test-file-cost')) {
+          const judged = judgeTestFileCost({ policy, manifest, measured, tolerated: await steps.loadFileCostTolerance() });
+          record({ name: 'test-file-cost', ms: 0, ok: !judged.findings.length, check: 'test-file-cost', findings: judged.findings, section: judged.section });
+        }
         // Mutation runs over the compiled tree the lanes ran on, after them: its mutants are killed by the unit level only.
         if (selects('mutation')) {
           progress.stage = 'mutation';

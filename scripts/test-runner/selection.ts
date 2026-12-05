@@ -23,14 +23,24 @@ export interface Check {
   /** An affected-tests check bound to one test level (test/levels.json). */
   level?: Level;
   /**
-   * A periodic check over a family of test files, its appliesTo (declared, never inferred). Validation by change runs the family only
-   * when the change touches the import closure of these roots or of the family's own test modules; integral validation records the
-   * family's outcome in the integral pass under this check.
+   * A periodic check over a family of test files or scenarios, its appliesTo (declared, never inferred), that only integral validation
+   * runs (it records the outcome of the family's files in the integral pass under this check). Validation by change never runs it: a
+   * change that touches the import closure of these roots or of the family's own modules is blocked by a failed integral outcome.
    */
   familyRoots?: string[];
-  /** The canonical changes a periodic check estimates validation by change for each night, against `limitSeconds` (cost-sentinel.ts). */
-  canonicalChanges?: { name: string; files: string[] }[];
-  limitSeconds?: number;
+  /**
+   * The canonical changes a periodic check estimates validation by change for each night, each against its own `limitSeconds`
+   * (cost-sentinel.ts); one over its limit fails the check only when `judged`.
+   */
+  canonicalChanges?: { name: string; files: string[]; limitSeconds: number; judged: boolean }[];
+  /** The nightly seconds a test file validation by change can select may cost; one over it fails this periodic check (cost-sentinel.ts). */
+  fileLimitSeconds?: number;
+}
+export interface ConfigurationScope {
+  name: string;
+  files: string[];
+  checks: string[];
+  tests: string[];
 }
 /** The test level of a file: unit when test/levels.json declares it, integration otherwise. */
 export type Level = 'unit' | 'integration';
@@ -40,6 +50,8 @@ export interface Policy {
   base: string;
   core: string[];
   sharedConfiguration: string[];
+  /** Configuration whose reach is declared: a change to it runs these checks over their whole input and selects these tests, without widening. */
+  scopedConfiguration?: ConfigurationScope[];
   documentation: string[];
   /** Scenario files (Gherkin) no module imports: the checks whose appliesTo names them run on their change, without widening it. */
   scenarios?: string[];
@@ -82,6 +94,8 @@ export interface ValidationPlan {
   policyVersion: string;
   widened: string | undefined;
   affected: string[] | undefined;
+  /** Validation by change that does not widen: each configuration scope the change selected, with its changed files. */
+  configuration?: { name: string; files: string[] }[];
   entries: Entry[];
   /** Validation by change with a reduced selection: each composition test and why it was selected or not. */
   composition?: CompositionDecision[];
@@ -89,7 +103,18 @@ export interface ValidationPlan {
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const strings = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === 'string');
-const topKeys = new Set(['$comment', 'version', 'budgetSeconds', 'base', 'core', 'sharedConfiguration', 'documentation', 'scenarios', 'checks']);
+const topKeys = new Set([
+  '$comment',
+  'version',
+  'budgetSeconds',
+  'base',
+  'core',
+  'sharedConfiguration',
+  'scopedConfiguration',
+  'documentation',
+  'scenarios',
+  'checks',
+]);
 const checkKeys = new Set([
   'id',
   'gate',
@@ -106,7 +131,7 @@ const checkKeys = new Set([
   'level',
   'familyRoots',
   'canonicalChanges',
-  'limitSeconds',
+  'fileLimitSeconds',
   '$comment',
 ]);
 
@@ -143,20 +168,52 @@ export function parsePolicy(value: unknown, text: string): Policy {
         at('familyRoots belong to a periodic check and name its roots');
       if ('canonicalChanges' in raw) {
         if (raw.cadence !== 'periodic') at('canonicalChanges belong to a periodic check');
-        if (typeof raw.limitSeconds !== 'number' || raw.limitSeconds <= 0) at('canonicalChanges need a positive limitSeconds');
         if (
           !Array.isArray(raw.canonicalChanges) ||
           !raw.canonicalChanges.length ||
           !raw.canonicalChanges.every(
-            item => isRecord(item) && typeof item.name === 'string' && item.name && strings(item.files) && (item.files as string[]).length,
+            item =>
+              isRecord(item) &&
+              typeof item.name === 'string' &&
+              item.name &&
+              strings(item.files) &&
+              (item.files as string[]).length &&
+              typeof item.limitSeconds === 'number' &&
+              item.limitSeconds > 0 &&
+              typeof item.judged === 'boolean',
           )
         )
-          at('every canonical change needs a name and the files it changes');
+          at('every canonical change needs a name, the files it changes, a positive limitSeconds and whether it is judged');
       }
+      if ('fileLimitSeconds' in raw && (raw.cadence !== 'periodic' || typeof raw.fileLimitSeconds !== 'number' || raw.fileLimitSeconds <= 0))
+        at('fileLimitSeconds belongs to a periodic check and is positive');
       if ('level' in raw && raw.level !== 'unit' && raw.level !== 'integration') at('level must be unit or integration');
       if ('gateByRule' in raw && (!isRecord(raw.gateByRule) || !Object.values(raw.gateByRule).every(item => typeof item === 'string')))
         at('gateByRule maps rule prefixes to gates');
     }
+  const rawChecks = Array.isArray(value.checks) ? (value.checks as unknown[]).filter(isRecord) : [];
+  if (value.scopedConfiguration !== undefined && !Array.isArray(value.scopedConfiguration)) problems.push('scopedConfiguration must be a list');
+  for (const raw of Array.isArray(value.scopedConfiguration) ? (value.scopedConfiguration as unknown[]) : []) {
+    if (
+      !isRecord(raw) ||
+      typeof raw.name !== 'string' ||
+      !raw.name ||
+      !strings(raw.files) ||
+      !(raw.files as string[]).length ||
+      !strings(raw.checks) ||
+      !strings(raw.tests)
+    ) {
+      problems.push('every configuration scope needs a name, its files, and the checks and tests it selects');
+      continue;
+    }
+    for (const id of raw.checks as string[]) {
+      const check = rawChecks.find(item => item.id === id);
+      if (check === undefined) problems.push(`scopedConfiguration ${raw.name}: unknown check "${id}"`);
+      // planValidation runs a scope's checks only when they run by change over their whole input.
+      else if (check.cadence === 'periodic' || check.scope === 'affected-tests')
+        problems.push(`scopedConfiguration ${raw.name}: check "${id}" is periodic or affected-tests; a scope selects tests through its tests`);
+    }
+  }
   if (Array.isArray(value.checks))
     for (const raw of value.checks as Record<string, unknown>[])
       if (
@@ -310,13 +367,24 @@ function compositionDecisions(
 const code = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const inGraphRoots = (file: string) => /^(src|test|scripts)\//.test(file);
 
+/** The first configuration scope that declares `file`'s reach, if any. */
+const scopeOf = (file: string, policy: Policy) => policy.scopedConfiguration?.find(scope => matchesAny(file, scope.files));
+const isScoped = (file: string, policy: Policy) => scopeOf(file, policy) !== undefined;
+/**
+ * Shared configuration that widens to everything. Documentation wins (a .md under scripts/ documents the runner, it does not
+ * configure it), and so does a declared scope (it selects only what it reaches).
+ */
+const widensAll = (file: string, policy: Policy) =>
+  matchesAny(file, policy.sharedConfiguration) && !matchesAny(file, policy.documentation) && !isScoped(file, policy);
+
 /** Why the change's impact cannot be reduced, or undefined when it can. */
 export function wideningReason(change: Change, policy: Policy, graph: Graph | undefined): string | undefined {
   if (change.widened !== undefined) return `impact unknown: ${change.widened}`;
-  // Documentation wins: a .md under scripts/ documents the runner, it does not configure it.
-  const shared = change.files.filter(file => matchesAny(file, policy.sharedConfiguration) && !matchesAny(file, policy.documentation));
+  const shared = change.files.filter(file => widensAll(file, policy));
   if (shared.length) return `shared configuration changed: ${shared.join(', ')}`;
-  const placeable = change.files.filter(file => !matchesAny(file, policy.documentation) && !matchesAny(file, policy.scenarios ?? []));
+  const placeable = change.files.filter(
+    file => !matchesAny(file, policy.documentation) && !matchesAny(file, policy.scenarios ?? []) && !isScoped(file, policy),
+  );
   if (!placeable.length) return undefined;
   if (graph === undefined) return 'impact unknown: the dependency graph could not be built';
   const unresolved = placeable.filter(file => graph.unresolved.includes(file));
@@ -330,11 +398,12 @@ export function wideningReason(change: Change, policy: Policy, graph: Graph | un
 
 /**
  * The files a check of scope `changed` analyzes by change: the changed files that still exist and that it applies to; `whole` when
- * the change widens validation to everything before the graph is read (an unknown change set or shared configuration).
+ * the change widens validation to everything before the graph is read (an unknown change set or shared configuration), or changes
+ * configuration whose declared scope runs the check. A file of a configuration scope is input only to that scope's checks.
  */
 export function changedScope(check: Check, policy: Policy, change: Change): string[] | 'whole' {
-  if (change.widened !== undefined || change.files.some(file => matchesAny(file, policy.sharedConfiguration))) return 'whole';
-  return change.files.filter(file => !change.deleted.includes(file) && matchesAny(file, check.appliesTo)).sort();
+  if (change.widened !== undefined || change.files.some(file => widensAll(file, policy) || scopeOf(file, policy)?.checks.includes(check.id))) return 'whole';
+  return change.files.filter(file => !change.deleted.includes(file) && matchesAny(file, check.appliesTo) && !isScoped(file, policy)).sort();
 }
 
 function lastIntegral(check: Check, integral: IntegralRecord | undefined): LastIntegral {
@@ -355,7 +424,11 @@ export function planValidation(
   sources: ReadonlyMap<string, string> = new Map(),
 ): ValidationPlan {
   const allTests = [...tests].sort();
-  const testsOf = (check: Check) => (check.level ? allTests.filter(file => levelOf(file) === check.level) : allTests);
+  const families = policy.checks.filter(check => check.familyRoots);
+  // Validation by change never runs a family's test files, not even when it widens.
+  const familyTests = new Set(mode === 'change' ? allTests.filter(file => families.some(check => matchesAny(file, check.appliesTo))) : []);
+  const runnable = allTests.filter(file => !familyTests.has(file));
+  const testsOf = (check: Check) => (check.level ? runnable.filter(file => levelOf(file) === check.level) : runnable);
   if (mode === 'integral')
     return {
       mode,
@@ -369,7 +442,18 @@ export function planValidation(
       ),
     };
   const widened = wideningReason(change, policy, graph);
-  const files = change.files ?? [];
+  // A file of a configuration scope selects what its scope declares, never through the graph.
+  const files = (change.files ?? []).filter(file => !isScoped(file, policy));
+  const configuration =
+    widened === undefined
+      ? (policy.scopedConfiguration ?? []).flatMap(scope => {
+          const changed = (change.files ?? []).filter(file => scopeOf(file, policy) === scope).sort();
+          return changed.length ? [{ scope, files: changed }] : [];
+        })
+      : [];
+  const scopedChecks = new Set(configuration.flatMap(item => item.scope.checks));
+  // The tests a configuration scope selects run under the tests check of their level; they are input to no other check.
+  const declaredTests = allTests.filter(test => configuration.some(item => matchesAny(test, item.scope.tests)));
   let affected: string[] | undefined, reached: string[] | undefined, composition: CompositionDecision[] | undefined;
   const reachedFamilies = new Set<string>();
   if (widened === undefined) {
@@ -378,33 +462,26 @@ export function planValidation(
     // The graph cannot see a test that runs an entrypoint as a process: it depends on the closure of that entrypoint.
     const runtime = compositionDecisions(allTests, files, edges, sources);
     for (const test of runtime.selected) set.add(test);
-    // A family runs whole when the change touches its roots' closure or its own test modules, and is left to its periodic check otherwise.
-    const deferred = new Set<string>();
-    for (const check of policy.checks) {
-      if (!check.familyRoots) continue;
-      const family = allTests.filter(test => matchesAny(test, check.appliesTo));
+    // A family is left to integral validation; a change that touches its roots' closure or its own modules reaches it for blocking.
+    for (const check of families) {
       // The family's members are declared by path: test files, or scenarios and the step modules that run them.
-      const triggers = [...closure(check.familyRoots, edges), ...closure(check.appliesTo, edges, file => !file.startsWith('src/'))];
-      const triggered = triggers.some(file => files.includes(file));
-      for (const test of family) (triggered ? set : deferred).add(test);
-      if (triggered) reachedFamilies.add(check.id);
+      const triggers = [...closure(check.familyRoots!, edges), ...closure(check.appliesTo, edges, file => !file.startsWith('src/'))];
+      if (triggers.some(file => files.includes(file))) reachedFamilies.add(check.id);
     }
     reached = [...set].sort();
-    composition = runtime.decisions.filter(decision => !deferred.has(decision.test));
-    affected = reached.filter(file => !deferred.has(file));
+    composition = runtime.decisions.filter(decision => !familyTests.has(decision.test));
+    affected = reached.filter(file => !familyTests.has(file));
   }
   const deleted = change.deleted ?? [];
   // A documentation file is input only to a check that applies to every file or names it (Guide pointers, Secrets, Avoided terms).
   const reads = (check: Check, file: string) =>
     matchesAny(file, policy.documentation) ? check.appliesTo.some(glob => glob === '**' || glob === file) : matchesAny(file, check.appliesTo);
   const entries = policy.checks.map((check): Entry => {
-    // A family of scenarios has no test file to run in the lanes: its own check runs it when the change reaches it, or widens the
-    // validation (which runs every test, a family of test files included).
-    const scenarioFamily = check.familyRoots && !allTests.some(test => matchesAny(test, check.appliesTo));
-    if (scenarioFamily && (widened !== undefined || reachedFamilies.has(check.id))) return { check, decision: 'run', scope: 'whole', files: [] };
+    if (scopedChecks.has(check.id) && check.cadence === 'change' && check.scope !== 'affected-tests')
+      return { check, decision: 'run', scope: 'whole', files: [] };
     if (check.cadence === 'periodic') {
       const last = lastIntegral(check, integral);
-      const inScope = reached === undefined || reached.some(file => reads(check, file));
+      const inScope = reached === undefined || reachedFamilies.has(check.id) || [...reached, ...declaredTests].some(file => reads(check, file));
       return { check, decision: 'periodic', last, blocking: last.outcome === 'failed' && inScope };
     }
     if (check.scope === 'changed') {
@@ -415,15 +492,25 @@ export function planValidation(
         : { check, decision: 'not-applicable', reason: 'no changed file it applies to' };
     }
     if (affected === undefined) return { check, decision: 'run', scope: 'whole', files: check.scope === 'affected-tests' ? testsOf(check) : [] };
-    if (!affected.some(file => reads(check, file))) return { check, decision: 'not-applicable' };
+    const applies = affected.some(file => reads(check, file));
     if (check.scope === 'affected-tests') {
       const own = testsOf(check);
-      const selected = affected.filter(file => own.includes(file) && !deleted.includes(file));
+      const candidates = new Set([...(applies ? affected : []), ...declaredTests]);
+      const selected = [...candidates].filter(file => own.includes(file) && !deleted.includes(file)).sort();
       return selected.length ? { check, decision: 'run', scope: 'affected', files: selected } : { check, decision: 'not-applicable' };
     }
+    if (!applies) return { check, decision: 'not-applicable' };
     return { check, decision: 'run', scope: 'whole', files: [] };
   });
-  return { mode, policyVersion: policy.policyVersion, widened, affected, entries, ...(composition ? { composition } : {}) };
+  return {
+    mode,
+    policyVersion: policy.policyVersion,
+    widened,
+    affected,
+    ...(configuration.length ? { configuration: configuration.map(item => ({ name: item.scope.name, files: item.files })) } : {}),
+    entries,
+    ...(composition ? { composition } : {}),
+  };
 }
 
 /** The quality gate a finding of `rule` reported by `check` belongs to. */

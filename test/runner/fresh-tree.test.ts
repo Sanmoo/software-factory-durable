@@ -10,7 +10,7 @@ import { realSteps } from '../../scripts/test-runner/steps.ts';
 // A throwaway detached worktree of HEAD (no .scratch/factory-development-*, no dist/) with a copy of this
 // checkout's node_modules: the ci static stage must pass on its first run there. Never touches this checkout's
 // shared state (.scratch, dist/); the temp worktree is removed even on failure.
-test('ci static analysis passes on the first run of a fresh tree (depcruise sees the staged SDK)', async () => {
+test('ci static analysis passes on the first run of a fresh tree with a single compilation, the SDK prepared before it', async () => {
   const parent = await mkdtemp(join(tmpdir(), 'sf-fresh-tree-'));
   const root = join(parent, 'tree');
   execFileSync('git', ['worktree', 'add', '--detach', '--quiet', root, 'HEAD'], { stdio: 'pipe' });
@@ -29,6 +29,8 @@ test('ci static analysis passes on the first run of a fresh tree (depcruise sees
       failed.map(step => `${step.name}:\n${step.output ?? ''}`).join('\n'),
     );
     assert.ok(steps.some(step => step.name === 'depcruise'));
+    const compileOrder = steps.map(step => step.name).filter(name => name.startsWith('tsc') || name.startsWith('prepare-'));
+    assert.deepEqual(compileOrder, ['prepare-skill-packs', 'prepare-sdk', 'tsc'], 'no tsc (bootstrap): the SDK is staged before the only compilation');
   } finally {
     execFileSync('git', ['worktree', 'remove', '--force', root], { stdio: 'pipe' });
     await rm(parent, { recursive: true, force: true });

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mock, test } from 'node:test';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { imageMimeFacade, prepareDevelopmentSdk, sdkProfile, sdkStagingDirectory } from '../../src/workers/sdk-profile.js';
@@ -50,4 +52,26 @@ test('private pinned SDK preparation is idempotent and refuses drift without ove
     await rm(root, { recursive: true, force: true });
   }
   assert.deepEqual(await readFile('node_modules/@earendil-works/pi-coding-agent/dist/core/tools/read.js'), shared);
+});
+
+test('an interrupted preparation publishes nothing, so the next one prepares and verifies the SDK', async () => {
+  const root = await privateProject();
+  const original = fs.promises.writeFile;
+  const interrupted = mock.method(fs.promises, 'writeFile', (...args: unknown[]) =>
+    String(args[0]).endsWith('profile.json') ? Promise.reject(new Error('INTERRUPTED')) : Reflect.apply(original, fs.promises, args),
+  );
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(prepareDevelopmentSdk(root), /INTERRUPTED/);
+  } finally {
+    interrupted.mock.restore();
+    syncBuiltinESMExports();
+  }
+  try {
+    await assert.rejects(stat(join(root, sdkStagingDirectory)), { code: 'ENOENT' });
+    assert.deepEqual(await readdir(join(root, '.scratch')), []);
+    assert.equal((await prepareDevelopmentSdk(root)).resultSHA256, sdkProfile.resultSHA256);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

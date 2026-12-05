@@ -237,3 +237,32 @@ test('release form (ticket 32): relative link to the SAME canonical node_modules
     }
   });
 });
+
+test('an interrupted preparation publishes nothing, so the next one prepares and verifies the profile', async () => {
+  await fixture(async (root, staging) => {
+    const original = fs.promises.writeFile;
+    const interrupted = mock.method(fs.promises, 'writeFile', (...args: unknown[]) =>
+      String(args[0]).endsWith('profile.json') ? Promise.reject(new Error('INTERRUPTED')) : Reflect.apply(original, fs.promises, args),
+    );
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(prepareDevelopmentGondolinSdk(root), /INTERRUPTED/);
+    } finally {
+      interrupted.mock.restore();
+      syncBuiltinESMExports();
+    }
+    await assert.rejects(stat(staging), { code: 'ENOENT' });
+    assert.deepEqual(await readdir(join(root, '.scratch')), []);
+    assert.deepEqual(await prepareDevelopmentGondolinSdk(root), await verifyDevelopmentGondolinSdk(root));
+  });
+});
+
+test('two concurrent preparations publish one profile, and both return it verified', async () => {
+  await fixture(async (root, staging) => {
+    const [first, second] = await Promise.all([prepareDevelopmentGondolinSdk(root), prepareDevelopmentGondolinSdk(root)]);
+    assert.deepEqual(first, second);
+    assert.deepEqual(await readdir(join(root, '.scratch')), [gondolinSdkProfile.directory.split('/')[1]]);
+    assert.deepEqual(await verifyDevelopmentGondolinSdk(root), first);
+    assert.ok((await stat(staging)).isDirectory());
+  });
+});

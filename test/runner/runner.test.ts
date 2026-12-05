@@ -68,6 +68,7 @@ function fakeSteps(overrides: Partial<Steps> = {}) {
     listTests: async () => ['test/a.test.ts', 'test/slow.test.ts', 'test/serial.test.ts'],
     readTestSources: async () => new Map(),
     loadTimings: async () => ({}),
+    loadFileCostTolerance: async () => [],
     saveTimings: async () => {
       events.push('timings');
     },
@@ -347,66 +348,63 @@ test('a finished test process leaves nothing behind: leaked processes in its gro
 });
 
 test('static stage: depcruise waits for compile (staged SDK, build output), the other checks run alongside it', async () => {
-  for (const staged of [false, true]) {
-    const events: string[] = [];
-    let finishCompile = () => {};
-    const compiled = new Promise<void>(resolve => {
-      finishCompile = resolve;
-    });
-    const result = composeStatic({
-      staged,
-      compile: async () => {
-        events.push('compile start');
-        await compiled;
-        events.push('compile end');
-        return [{ name: 'tsc', ms: 1, ok: true }];
-      },
-      lint: async () => {
-        events.push('lint');
-        return { name: 'eslint', ms: 1, ok: true };
-      },
-      depcruise: async () => {
-        events.push('depcruise');
-        return [{ name: 'depcruise', ms: 1, ok: true }];
-      },
-      pointers: async () => {
-        events.push('pointers');
-        return { name: 'guide-pointers', ms: 1, ok: true };
-      },
-      avoided: async () => {
-        events.push('avoided');
-        return { name: 'avoided-terms', ms: 1, ok: true };
-      },
-      suppressions: async () => {
-        events.push('suppressions');
-        return { name: 'lint-suppressions', ms: 1, ok: true };
-      },
-      naming: async () => {
-        events.push('naming');
-        return { name: 'test-naming', ms: 1, ok: true };
-      },
-      format: async () => {
-        events.push('format');
-        return { name: 'prettier', ms: 1, ok: true };
-      },
-      secrets: async () => {
-        events.push('secrets');
-        return { name: 'gitleaks', ms: 1, ok: true };
-      },
-      metrics: async () => {
-        events.push('metrics');
-        return { name: 'static-metrics', ms: 1, ok: true };
-      },
-    });
-    await new Promise(resolve => setImmediate(resolve));
-    assert.ok(!events.includes('depcruise') && events.includes('lint') && events.includes('pointers'), `staged=${staged}`);
-    finishCompile();
-    assert.deepEqual(
-      (await result).map(step => step.name),
-      ['tsc', 'eslint', 'depcruise', 'guide-pointers', 'avoided-terms', 'lint-suppressions', 'test-naming', 'prettier', 'gitleaks', 'static-metrics'],
-    );
-    assert.ok(events.indexOf('depcruise') > events.indexOf('compile end'));
-  }
+  const events: string[] = [];
+  let finishCompile = () => {};
+  const compiled = new Promise<void>(resolve => {
+    finishCompile = resolve;
+  });
+  const result = composeStatic({
+    compile: async () => {
+      events.push('compile start');
+      await compiled;
+      events.push('compile end');
+      return [{ name: 'tsc', ms: 1, ok: true }];
+    },
+    lint: async () => {
+      events.push('lint');
+      return { name: 'eslint', ms: 1, ok: true };
+    },
+    depcruise: async () => {
+      events.push('depcruise');
+      return [{ name: 'depcruise', ms: 1, ok: true }];
+    },
+    pointers: async () => {
+      events.push('pointers');
+      return { name: 'guide-pointers', ms: 1, ok: true };
+    },
+    avoided: async () => {
+      events.push('avoided');
+      return { name: 'avoided-terms', ms: 1, ok: true };
+    },
+    suppressions: async () => {
+      events.push('suppressions');
+      return { name: 'lint-suppressions', ms: 1, ok: true };
+    },
+    naming: async () => {
+      events.push('naming');
+      return { name: 'test-naming', ms: 1, ok: true };
+    },
+    format: async () => {
+      events.push('format');
+      return { name: 'prettier', ms: 1, ok: true };
+    },
+    secrets: async () => {
+      events.push('secrets');
+      return { name: 'gitleaks', ms: 1, ok: true };
+    },
+    metrics: async () => {
+      events.push('metrics');
+      return { name: 'static-metrics', ms: 1, ok: true };
+    },
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(!events.includes('depcruise') && events.includes('lint') && events.includes('pointers'));
+  finishCompile();
+  assert.deepEqual(
+    (await result).map(step => step.name),
+    ['tsc', 'eslint', 'depcruise', 'guide-pointers', 'avoided-terms', 'lint-suppressions', 'test-naming', 'prettier', 'gitleaks', 'static-metrics'],
+  );
+  assert.ok(events.indexOf('depcruise') > events.indexOf('compile end'));
 });
 
 const graphOf = (edges: Record<string, string[]>) => ({ edges: new Map(Object.entries(edges)), unresolved: [] });
@@ -433,6 +431,23 @@ test('validation by change runs the affected tests only and says the result cove
     /periodic integral-pass \[Regression suite\]: left to integral validation \(30 3 \* \* \*\); last integral result: not recorded/,
   );
   assert.match(outcome.report, /RESULT: PASS \(validation by change: the 1 affected files only, not the whole application\)/);
+});
+
+test('the report says which configuration scope a change selected, and why a change to shared configuration widened', async () => {
+  const policy = fixturePolicy({
+    sharedConfiguration: ['package.json', 'scripts/**'],
+    scopedConfiguration: [{ name: 'test runner', files: ['scripts/test-runner/*.ts'], checks: ['types'], tests: ['test/a.test.ts'] }],
+  });
+  const report = async (files: string[]) => {
+    const { steps } = fakeSteps({
+      loadPolicy: async () => policy,
+      changedSet: async () => changed(files),
+      staticAnalysis: async () => [{ name: 'depcruise', ms: 1, ok: true, check: 'boundaries', graph: graphOf({ 'test/a.test.ts': [] }) }],
+    });
+    return (await runTier({ tier: 'ci', filters: [] }, steps)).report;
+  };
+  assert.match(await report(['scripts/test-runner/runner.ts']), /configuration scope test runner selected: scripts\/test-runner\/runner.ts/);
+  assert.match(await report(['scripts/tools/x.ts']), /selection widened: shared configuration changed: scripts\/tools\/x.ts/);
 });
 
 test('the report of validation by change says why each composition test was selected or not', async () => {
@@ -626,7 +641,7 @@ const e2eCheck = {
   costSeconds: 15,
 };
 
-test('validation by change runs the E2E scenarios after the tests when it touches a feature; a failing step is reported under E2E tests at its line', async () => {
+test('validation by change runs the E2E scenarios as a unit of the lanes, beside the test files; a failing step is reported under E2E tests at its line', async () => {
   const runs: FileRun[] = [];
   const { steps, events } = fakeSteps({
     loadPolicy: async () => fixturePolicy({ checks: [...fixturePolicy().checks, e2eCheck] }),
@@ -637,22 +652,57 @@ test('validation by change runs the E2E scenarios after the tests when it touche
     e2e: async (_check, run) => {
       runs.push(run);
       events.push('e2e');
+      await new Promise(resolve => setImmediate(resolve));
+      events.push('e2e done');
       return {
         name: 'cucumber (1 scenarios)',
         ms: 1,
         ok: false,
         check: 'e2e-tests',
         findings: [{ rule: 'e2e:failed', location: 'features/entrega.feature:29 a CLI mostra o Trabalho como Entregue' }],
-        section: ['  scenario 0.50 s features/entrega.feature:26 O merge do desenvolvedor entrega o Trabalho'],
+        section: ['  setup 2.00 s', '  scenario 0.50 s features/entrega.feature:26 O merge do desenvolvedor entrega o Trabalho'],
       };
     },
   });
   const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
   assert.equal(outcome.exitCode, 1);
-  assert.ok(events.indexOf('e2e') > events.indexOf('run test/a.test.ts'), 'after the tests');
+  assert.ok(events.indexOf('e2e') < events.indexOf('run test/a.test.ts'), 'without history, first, as the costliest files');
+  assert.ok(events.indexOf('run test/a.test.ts') < events.indexOf('e2e done'), 'in parallel with the test files');
   assert.ok(runs[0]!.deadline !== undefined, "bounded by the run's deadline");
   assert.match(outcome.report, /FAILURE: quality gate E2E tests \(e2e-tests\): e2e:failed at features\/entrega\.feature:29/);
-  assert.match(outcome.report, /scenario 0\.50 s features\/entrega\.feature:26/);
+  assert.match(outcome.report, /\n {2}setup 2\.00 s\n {2}scenario 0\.50 s features\/entrega\.feature:26/);
+});
+
+test('the E2E scenarios unit takes its place among the test files by the last measured time, and its time is saved with theirs', async () => {
+  let saved: Record<string, number> = {};
+  const { steps, events } = fakeSteps({
+    cpus: 1,
+    loadPolicy: async () => fixturePolicy({ checks: [...fixturePolicy().checks, e2eCheck] }),
+    changedSet: async base => ({ files: ['src/b.ts'], deleted: [], base }),
+    staticAnalysis: async () => [
+      {
+        name: 'depcruise',
+        ms: 1,
+        ok: true,
+        check: 'boundaries',
+        graph: graphOf({ 'src/b.ts': [], 'test/a.test.ts': ['src/b.ts'], 'test/slow.test.ts': ['src/b.ts'] }),
+      },
+    ],
+    loadTimings: async () => ({ 'test/a.test.ts': 30_000, 'e2e-tests': 10_000, 'test/slow.test.ts': 5_000 }),
+    saveTimings: async timings => {
+      saved = timings;
+    },
+    e2e: async () => {
+      events.push('e2e');
+      return { name: 'cucumber', ms: 12_000, ok: true, check: 'e2e-tests', findings: [] };
+    },
+  });
+  assert.equal((await runTier({ tier: 'ci', filters: [] }, steps)).exitCode, 0);
+  assert.deepEqual(
+    events.filter(event => event === 'e2e' || event.startsWith('run ')),
+    ['run test/a.test.ts', 'e2e', 'run test/slow.test.ts'],
+  );
+  assert.equal(saved['e2e-tests'], 12_000);
 });
 
 test('validation by change of a feature alone runs the E2E scenarios and no test file: a scenario file does not widen the validation', async () => {
@@ -688,13 +738,11 @@ const sentinelCheck = {
   gate: 'Validation cost',
   appliesTo: ['src/**', 'test/**'],
   costSeconds: 1,
-  limitSeconds: 10,
-  canonicalChanges: [{ name: 'one line in b', files: ['src/b.ts'] }],
+  canonicalChanges: [{ name: 'one line in b', files: ['src/b.ts'], limitSeconds: 20, judged: true }],
 };
-
-test("integral validation reports each canonical change estimated with the ci planner and the night's times, running no test again and failing nothing", async () => {
+const sentinelNight = (canonicalChanges: unknown[]) => {
   const fake = fakeSteps({
-    loadPolicy: async () => fixturePolicy({ checks: [...fixturePolicy().checks, sentinelCheck] }),
+    loadPolicy: async () => fixturePolicy({ checks: [...fixturePolicy().checks, e2eCheck, { ...sentinelCheck, canonicalChanges }] }),
     staticAnalysis: async () => {
       fake.advance(4_000);
       return [
@@ -711,15 +759,65 @@ test("integral validation reports each canonical change estimated with the ci pl
       fake.events.push(`run ${file}`);
       return { file, ms: 7_000, ok: true, counts };
     },
+    e2e: async () => {
+      fake.events.push('e2e');
+      return { name: 'cucumber', ms: 9_000, ok: true, check: 'e2e-tests', findings: [] };
+    },
   });
-  const { steps, events, integrals } = fake;
+  return fake;
+};
+
+test("integral validation reports each canonical change estimated with the ci planner and the night's times, running no test again", async () => {
+  const { steps, events, integrals } = sentinelNight(sentinelCheck.canonicalChanges);
   const outcome = await runTier({ tier: 'full', filters: [], seed: 3 }, steps);
   assert.equal(outcome.exitCode, 0);
   assert.equal(events.filter(event => event.startsWith('run ')).length, 6, 'the sentinel runs no test');
+  assert.equal(events.filter(event => event === 'e2e').length, 1, 'the sentinel runs no scenario');
+  assert.ok(events.indexOf('e2e') < events.indexOf('run test/serial.test.ts'), "tonight's scenarios run in the parallel lane");
   assert.equal(integrals[0]!.checks['canonical-change-cost'], 'passed');
-  // a and slow (7 s each) over the 8 lanes, after the 4 s static stage.
-  assert.match(outcome.report, /\n {2}over one line in b: 11\.0 s \(static 4\.0 s, tests 7\.0 s over 2 files\)\n/);
+  // a and slow (7 s each) and tonight's scenarios (9 s) over the 8 lanes, after the 4 s static stage.
+  assert.match(outcome.report, /\n {2}ok one line in b: 13\.0 s of 20 s \(static 4\.0 s, tests 9\.0 s over 2 files and the in-process scenarios\)\n/);
   assert.doesNotMatch(outcome.report, /FAILURE/);
+});
+
+test('integral validation fails the per-file limit under Validation cost with the tolerance it loads, from the first pass times', async () => {
+  const ceilingCheck = { ...mutationCheck, id: 'test-file-cost', gate: 'Validation cost', costSeconds: 1, fileLimitSeconds: 5 };
+  const fake = fakeSteps({
+    loadPolicy: async () => fixturePolicy({ checks: [...fixturePolicy().checks, ceilingCheck] }),
+    loadFileCostTolerance: async () => [{ file: 'test/slow.test.ts', ticket: '#500' }],
+    runFile: async file => ({ file, ms: file === 'test/serial.test.ts' ? 1_000 : 7_000, ok: true, counts }),
+  });
+  const outcome = await runTier({ tier: 'full', filters: [], seed: 3 }, fake.steps);
+  assert.equal(outcome.exitCode, 1);
+  assert.match(
+    outcome.report,
+    /FAILURE: quality gate Validation cost \(test-file-cost\): file-cost:over-limit at test\/a\.test\.ts: 7\.0 s tonight, over the 5 s limit/,
+  );
+  assert.match(outcome.report, /\n {2}tolerated 7\.0 s test\/slow\.test\.ts \(#500\)\n/);
+  assert.equal(fake.integrals[0]!.checks['test-file-cost'], 'failed');
+});
+
+test('a judged canonical change over its limit fails integral validation under Validation cost; one only reported does not', async () => {
+  const judged = sentinelNight([{ name: 'one line in b', files: ['src/b.ts'], limitSeconds: 12, judged: true }]);
+  const failed = await runTier({ tier: 'full', filters: [], seed: 3 }, judged.steps);
+  assert.equal(failed.exitCode, 1);
+  assert.equal(judged.integrals[0]!.checks['canonical-change-cost'], 'failed');
+  assert.match(
+    failed.report,
+    /quality gate Validation cost \(canonical-change-cost\): canonical-cost:over-limit at one line in b: estimated 13\.0 s, over the 12 s limit/,
+  );
+  const reported = sentinelNight([{ name: 'one line in b', files: ['src/b.ts'], limitSeconds: 12, judged: false }]);
+  const passed = await runTier({ tier: 'full', filters: [], seed: 3 }, reported.steps);
+  assert.equal(passed.exitCode, 0);
+  assert.match(passed.report, /\n {2}over one line in b: 13\.0 s of 12 s, report only /);
+});
+
+test('validation by change never judges its own clock against the canonical limit', async () => {
+  const { steps } = sentinelNight([{ name: 'one line in b', files: ['src/b.ts'], limitSeconds: 1, judged: true }]);
+  steps.changedSet = async base => ({ files: ['src/b.ts'], deleted: [], base });
+  const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
+  assert.equal(outcome.exitCode, 0);
+  assert.doesNotMatch(outcome.report, /canonical-cost/);
 });
 
 test('finding parsers: tsc lines, ESLint JSON with the pure-rules marker, the documentary checker JSON', () => {

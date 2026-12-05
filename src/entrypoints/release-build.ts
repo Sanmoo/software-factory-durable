@@ -408,7 +408,7 @@ export async function buildRelease(input: BuildInput) {
   // Inputs verified BEFORE any output: private SDK profiles (closed verifiers) and the explicit guest asset pin.
   const sdkEvidence = JSON.parse(
     (
-      await run(process.execPath, [join(project, 'dist/src/workers/sdk-profile.js')], {
+      await run(process.execPath, [join(project, 'src/workers/sdk-profile.ts')], {
         cwd: project,
         env: environment,
         timeout: 60000,
