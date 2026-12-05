@@ -84,8 +84,14 @@ export type DependencyConclusion = {
 };
 /** The Base a Stacked Work starts over: its Ticket (`key`: a Jira Card's) and the branch of its open pull request. */
 export type StackBase = { work_id: string; issueId: number; number: number; key?: string; url: string; pullRequest: number; branch: string };
-/** What the stack rule reads of one Dependency: a GitHub blocker, or a Jira Card's visible blocker linked to its Factory Work. */
-export type StackBlocker = Pick<BlockerView, 'issueId' | 'number' | 'url' | 'classification' | 'work_id' | 'direct' | 'satisfied'> & { key?: string };
+/**
+ * What the stack rule reads of one Dependency, whatever its tracker. `ticket`: its index key, when its Work of the Factory is still to be
+ * found in the index (an unfound one stays external).
+ */
+export type StackBlocker = Pick<BlockerView, 'issueId' | 'number' | 'url' | 'classification' | 'work_id' | 'direct' | 'satisfied'> & {
+  key?: string;
+  ticket?: string;
+};
 /** The Dependencies the stack rule judges: an evaluation's conclusion and its blockers. */
 export type StackDependencies = { conclusion: DependencyConclusion['conclusion']; blockers: readonly StackBlocker[] };
 /** How the Painel and the stack name a Base: its Card key, else `#<issue number>`. */

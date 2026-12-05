@@ -18,7 +18,8 @@ import {
   type GraphNodeFacts,
   type OwnCycleFacts,
 } from '../../src/control/rules/dependencies.js';
-import { jiraStackBlockers } from '../../src/control/rules/jira-admission.js';
+import { jiraStackDependencies } from '../../src/control/durable/jira-evaluation.js';
+import type { JiraBlocker } from '../../src/issue-tracker/index.js';
 
 // Rule level (Q11): deterministic functions over observed facts; proves no storage, process or GitHub boundary.
 const node = (issueId: number, overrides: Partial<GraphNodeFacts> = {}): GraphNodeFacts => ({
@@ -461,17 +462,36 @@ test('with several pending Dependencies in the same pile, a Work stacks over the
   assert.equal(stacking({ result, bases: between })?.work_id, 'w-299', 'a sibling between them in the pile still makes one pile');
 });
 
-// A Jira Card's visible blockers not in Done, linked to their Factory Works by issue ID, are Dependencies for the same stack rule.
-const jiraStacking = (blockers: { issueId: string; key: string; statusCategory: string }[], own: Record<string, string>, bases: Record<string, BaseFacts>) =>
+const blocker = (issueId: string, key: string, statusCategory: JiraBlocker['statusCategory']): JiraBlocker => ({ issueId, key, statusCategory });
+const root = { tracker: 'jira' as const, siteId: 'site-A', issueId: '70001', key: 'PAG-1', url: 'https://equipe.atlassian.net/browse/PAG-1' };
+// A Jira Card's visible blockers not in Done are Dependencies for the same stack rule, named by their index key; `own` stands for the index
+// (by issue ID), which links each to its Card's current Work as for any Ticket.
+const jiraStacking = (blockers: JiraBlocker[], own: Record<string, string>, bases: Record<string, BaseFacts>) =>
   stackBase({
-    result: { conclusion: 'pending', blockers: jiraStackBlockers({ blockers, own, url: key => `https://equipe.atlassian.net/browse/${key}` }) },
+    result: {
+      conclusion: 'pending',
+      blockers: jiraStackDependencies(root, blockers).blockers.map(item => {
+        const work_id = own[String(item.issueId)];
+        return work_id ? { ...item, work_id, classification: 'own' as const } : item;
+      }),
+    },
     repositoryId: 3,
     bases,
     started: false,
   });
 
+test("a Card's blockers not in Done are named by their index key, external until the index links them to a Work", () => {
+  const blockers: JiraBlocker[] = [blocker('70299', 'PAG-299', 'new'), blocker('70100', 'PAG-100', 'done')];
+  const [only, ...rest] = jiraStackDependencies(root, blockers).blockers;
+  assert.deepEqual(rest, [], 'a blocker in Done is no pending Dependency');
+  assert.deepEqual(
+    [only?.ticket, only?.work_id, only?.classification, only?.url],
+    ['jira:site:site-A:issue:70299', null, 'external', 'https://equipe.atlassian.net/browse/PAG-299'],
+  );
+});
+
 test('a Card stacks on its blocker Card when that Card is an own Work of the same repository, ready for human review', () => {
-  const base = jiraStacking([{ issueId: '70299', key: 'PAG-299', statusCategory: 'indeterminate' }], { '70299': 'w-299' }, { 'w-299': ready });
+  const base = jiraStacking([blocker('70299', 'PAG-299', 'indeterminate')], { '70299': 'w-299' }, { 'w-299': ready });
   assert.deepEqual(base, {
     work_id: 'w-299',
     issueId: 70299,
@@ -483,32 +503,29 @@ test('a Card stacks on its blocker Card when that Card is an own Work of the sam
   });
   assert.equal(stackBaseLabel(base!), 'PAG-299', 'a Card is named by its key');
   assert.equal(stackBaseLabel({ number: 299 }), '#299');
-  const done = { issueId: '70100', key: 'PAG-100', statusCategory: 'done' };
+  const done = blocker('70100', 'PAG-100', 'done');
   assert.equal(
-    jiraStacking([done, { issueId: '70299', key: 'PAG-299', statusCategory: 'new' }], { '70299': 'w-299' }, { 'w-299': ready })?.work_id,
+    jiraStacking([done, blocker('70299', 'PAG-299', 'new')], { '70299': 'w-299' }, { 'w-299': ready })?.work_id,
     'w-299',
     'a blocker in Done is no pending Dependency',
   );
 });
 
 test('a Card waits when its blocker Cards do not allow stacking', () => {
-  const blocker = { issueId: '70299', key: 'PAG-299', statusCategory: 'new' };
-  const other = { issueId: '70298', key: 'PAG-298', statusCategory: 'new' };
+  const pending = blocker('70299', 'PAG-299', 'new');
+  const other = blocker('70298', 'PAG-298', 'new');
   for (const [label, blockers, own, bases] of [
-    ['a blocker Card without a Work of the Factory', [blocker], {}, {}],
-    ['a blocker Card whose Work is of another repository', [blocker], { '70299': 'w-299' }, { 'w-299': { ...ready, repositoryId: 4 } }],
-    ['a blocker Card not ready for human review', [blocker], { '70299': 'w-299' }, { 'w-299': { ...ready, ready: false } }],
-    ['one own blocker Card and one without a Work', [blocker, other], { '70299': 'w-299' }, { 'w-299': ready }],
-    ['blocker Cards in different piles', [blocker, other], { '70299': 'w-299', '70298': 'w-298' }, { 'w-299': ready, 'w-298': ready }],
+    ['a blocker Card without a Work of the Factory', [pending], {}, {}],
+    ['a blocker Card whose Work is of another repository', [pending], { '70299': 'w-299' }, { 'w-299': { ...ready, repositoryId: 4 } }],
+    ['a blocker Card not ready for human review', [pending], { '70299': 'w-299' }, { 'w-299': { ...ready, ready: false } }],
+    ['one own blocker Card and one without a Work', [pending, other], { '70299': 'w-299' }, { 'w-299': ready }],
+    ['blocker Cards in different piles', [pending, other], { '70299': 'w-299', '70298': 'w-298' }, { 'w-299': ready, 'w-298': ready }],
   ] as const)
     assert.equal(jiraStacking([...blockers], own, bases), null, label);
 });
 
 test('a Card with several blocker Cards in the same pile stacks over the highest one', () => {
-  const blockers = [
-    { issueId: '70298', key: 'PAG-298', statusCategory: 'new' },
-    { issueId: '70299', key: 'PAG-299', statusCategory: 'new' },
-  ];
+  const blockers = [blocker('70298', 'PAG-298', 'new'), blocker('70299', 'PAG-299', 'new')];
   const lower: BaseFacts = { ...ready, pullRequest: { number: 309, branch: 'factory/298-base' }, ready: false };
   const found = jiraStacking(blockers, { '70298': 'w-298', '70299': 'w-299' }, { 'w-298': lower, 'w-299': { ...ready, below: 'w-298' } });
   assert.deepEqual([found?.key, found?.pullRequest], ['PAG-299', 310]);

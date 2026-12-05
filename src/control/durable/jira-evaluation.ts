@@ -9,7 +9,8 @@ import type {
   JiraUnavailable,
 } from '../../issue-tracker/index.js';
 import type { AccessDependencies, DependencyEvaluation, JiraOriginTracker, TicketContent, TicketSource } from '../types.js';
-import type { StackBase } from '../rules/dependencies.js';
+import type { StackBase, StackDependencies } from '../rules/dependencies.js';
+import { ticketKey } from '../rules/admission.js';
 import { jiraAuthorizationFacts } from '../rules/cycles.js';
 import { suspendsAdmission } from '../rules/triage.js';
 import type { WorkRecord } from './admission.js';
@@ -216,12 +217,37 @@ const reasonOf = (root: JiraTicketRef) => (reason: JiraReason) => ({
   ...(reason.waitSeconds !== undefined ? { waitSeconds: reason.waitSeconds } : {}),
 });
 
-/** The Base a Card may start stacked over, from its visible blockers (some not in Done); null when it waits. */
-export type JiraStackBase = (blockers: readonly JiraBlocker[]) => Promise<StackBase | null>;
+/** The Base a Work may start stacked over, given its pending Dependencies; null when it waits. */
+export type StackBaseOf = (result: StackDependencies) => Promise<StackBase | null>;
+/**
+ * A Card's visible blockers not in Done as the pending Dependencies the stack rule judges, each named by its index key so that its Work of
+ * the Factory is found as for any Ticket (external until then). A Card has no issue number: `number` carries its issue ID, `key` names it.
+ */
+export const jiraStackDependencies = (root: JiraTicketRef, blockers: readonly JiraBlocker[]): StackDependencies => ({
+  conclusion: 'pending',
+  blockers: blockers
+    .filter(blocker => blocker.statusCategory !== 'done')
+    .map(blocker => ({
+      issueId: Number(blocker.issueId),
+      number: Number(blocker.issueId),
+      key: blocker.key,
+      ticket: ticketKey({ tracker: 'jira', siteId: root.siteId, issueId: blocker.issueId }),
+      url: browse(root, blocker.key),
+      classification: 'external' as const,
+      work_id: null,
+      direct: true,
+      satisfied: false,
+    })),
+});
 /** Only a pending evaluation over observed blockers may stack. */
-async function stackedOnOf(conclusion: DependencyEvaluation['conclusion'], blockers: JiraBlockersObservation, stackBase: JiraStackBase | undefined) {
+async function stackedOnOf(
+  root: JiraTicketRef,
+  conclusion: DependencyEvaluation['conclusion'],
+  blockers: JiraBlockersObservation,
+  stackBase: StackBaseOf | undefined,
+) {
   if (conclusion !== 'pending' || blockers.kind !== 'observed' || !stackBase) return null;
-  return stackBase(blockers.blockers);
+  return stackBase(jiraStackDependencies(root, blockers.blockers));
 }
 
 /**
@@ -264,8 +290,8 @@ export async function evaluateJiraWork(input: {
   catalogue?: () => Promise<JiraLinkTypesObservation>;
   /** The operator's link type indications of the Card's site (spec §3.2); none = custom/ambiguous types need the operator. */
   linkTypes?: readonly JiraLinkTypeIndication[];
-  /** The Base the Work may stack over, given the Card's visible blockers of a pending evaluation (absent: nothing stacks). */
-  stackBase?: JiraStackBase;
+  /** The Base the Work may stack over, given the Card's pending visible blockers (absent: nothing stacks). */
+  stackBase?: StackBaseOf;
 }): Promise<{ observation: JiraTicketObservation; evaluation: DependencyEvaluation }> {
   const { tracker, ticket, attemptId } = input;
   const base = {
@@ -329,7 +355,7 @@ export async function evaluateJiraWork(input: {
     };
   }
   const result = jiraBlockersConclusion({ links, blockers: blockers.kind === 'observed' ? { kind: 'observed', blockers: blockers.blockers } : blockers });
-  const stackedOn = await stackedOnOf(result.conclusion, blockers, input.stackBase);
+  const stackedOn = await stackedOnOf(fresh, result.conclusion, blockers, input.stackBase);
   return {
     observation,
     evaluation: {
@@ -392,7 +418,7 @@ export async function evaluateJiraWorkOf(
   access: Pick<AccessDependencies, 'trackers' | 'sources'>,
   ticket: JiraTicketRef,
   attemptId: string,
-  stackBase?: JiraStackBase,
+  stackBase?: StackBaseOf,
 ) {
   const tracker = access.trackers?.jira;
   if (tracker) return evaluateJiraWork({ tracker, ticket, attemptId, linkTypes: jiraLinkTypesOf(access, ticket.siteId), ...(stackBase ? { stackBase } : {}) });

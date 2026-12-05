@@ -23,7 +23,6 @@ import {
   type StackBase,
   type StackDependencies,
 } from '../rules/dependencies.js';
-import { jiraStackBlockers } from '../rules/jira-admission.js';
 import { readyForHumanReview } from '../rules/readiness.js';
 import type { Session } from './store.js';
 
@@ -492,7 +491,16 @@ export async function stackBaseFor(session: Session, work_id: string, result: St
   if (!work) return null;
   return stackOver(session, { repositoryId: work.repository.repositoryId, started: startedStacked(work) }, result, supported);
 }
-/** The Base a Card not admitted yet may start stacked over in its destination: {@link stackBaseFor} before any start. */
+/** Dependencies named by their index key are linked to their Ticket's current Work, as own; unfound ones stay external. */
+async function withOwnWorks(session: Session, blockers: StackDependencies['blockers']): Promise<StackDependencies['blockers']> {
+  if (!blockers.some(item => item.ticket && !item.work_id)) return blockers;
+  const index = await session.snapshot(ticketIndex, BACKGROUND_CONTEXT);
+  return blockers.map(item => {
+    const current = item.ticket && !item.work_id ? index?.tickets[item.ticket]?.current : undefined;
+    return current ? { ...item, work_id: current, classification: 'own' as const } : item;
+  });
+}
+/** The Base a Ticket not admitted yet may start stacked over in its destination: {@link stackBaseFor} before any start. */
 export const candidateStackBase = (session: Session, repositoryId: number, result: StackDependencies, supported: () => Promise<boolean>) =>
   stackOver(session, { repositoryId, started: false }, result, supported);
 async function stackOver(
@@ -502,24 +510,9 @@ async function stackOver(
   supported: () => Promise<boolean>,
 ): Promise<StackBase | null> {
   if (result.conclusion !== 'pending') return null;
-  const found = stackBase({ result, ...target, bases: await baseFacts(session, result.blockers) });
+  const blockers = await withOwnWorks(session, result.blockers);
+  const found = stackBase({ result: { ...result, blockers }, ...target, bases: await baseFacts(session, blockers) });
   return found && (target.started || (await supported())) ? found : null;
-}
-
-/** A Card's pending visible blockers as Dependencies for the stack rule, each linked through the index to its Card's current Work. */
-export async function jiraStackDependencies(
-  session: Session,
-  ticket: Pick<JiraTicketRef, 'siteId' | 'url'>,
-  blockers: readonly { issueId: string; key: string; statusCategory: string }[],
-): Promise<StackDependencies> {
-  const index = await session.snapshot(ticketIndex, BACKGROUND_CONTEXT);
-  const own: Record<string, string> = {};
-  for (const { issueId } of blockers) {
-    const current = index?.tickets[ticketKey({ tracker: 'jira', siteId: ticket.siteId, issueId })]?.current;
-    if (current) own[issueId] = current;
-  }
-  const origin = new URL(ticket.url).origin;
-  return { conclusion: 'pending', blockers: jiraStackBlockers({ blockers, own, url: key => `${origin}/browse/${key}` }) };
 }
 
 /** The last complete evaluation after `evaluation`: itself when complete and conclusive, otherwise the previous one. */
