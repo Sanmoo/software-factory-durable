@@ -44,6 +44,8 @@ const ticketOf = (work: PileWork) => (work.ticket.tracker === 'github' ? `#${wor
 /**
  * A Dependency as the Work's evaluation names it: by its index key; a Jira Card's reason by its URL, and a GitHub blocker recorded before
  * the key by its issue.
+ * shortcut: `issueId` and `url` (and the fallback of `names`) only match evaluations recorded before the index key; remove once a storage migration
+ * rewrites them or no Work recorded before the neutral observation remains.
  */
 export type NamedDependency = { ticket?: string | null | undefined; issueId?: number | undefined; url?: string | undefined };
 /**

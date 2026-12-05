@@ -65,7 +65,11 @@ export type StackBase = { work_id: string; label: string; url: string; pullReque
 export type StackBlocker = Pick<BlockerView, 'ticket' | 'url' | 'label' | 'classification' | 'work_id' | 'satisfied'>;
 /** The Dependencies the stack rule judges: an evaluation's conclusion and its blockers. */
 export type StackDependencies = { conclusion: DependencyConclusion['conclusion']; blockers: readonly StackBlocker[] };
-/** How the Painel and the stack name a Base; one recorded before its label is named by its Card key, else `#<issue number>`. */
+/**
+ * How the Painel and the stack name a Base; one recorded before its label is named by its Card key, else `#<issue number>`.
+ * shortcut: `key`/`number` only name a Base recorded before its label; remove once a storage migration
+ * rewrites them or no Work recorded before the neutral observation remains.
+ */
 export const stackBaseLabel = (base: Pick<StackBase, 'label'> & { key?: string; number?: number }) => base.label ?? base.key ?? `#${base.number}`;
 /**
  * What the Factory knows of a Base candidate's Work: its destination, whether it is open, its own pull request, its readiness and the
