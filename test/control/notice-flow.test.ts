@@ -15,7 +15,6 @@ type Refusal = { status: 'failure'; code: string };
 
 async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote, refusals: Refusal[] = []) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-notice-flow-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const github = githubDoubles(remote);
   const doubles = recoveryDoubles(dir, [], { startRefusal: () => refusals.shift() });
   let current!: { control: Control; stop: AbortController; running: Promise<unknown>; time: ReturnType<typeof manualClock> };
@@ -38,9 +37,11 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
     await time.sleeping();
   }
   await open();
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     current.stop.abort();
     await current.running;
+    await rm(dir, { recursive: true, force: true });
   });
   const work = async () => ((await current.control.inspect({ kind: 'list' })) as ListView).works[0] as WorkView;
   const cycle = async () => {
