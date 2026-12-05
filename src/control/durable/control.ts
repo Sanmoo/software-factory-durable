@@ -403,12 +403,15 @@ export async function openControl(input: {
   let stopped = false;
   let recovery: RecoveryView | null = null;
   const calendar = options.execution?.calendar ?? { now: () => Date.now() };
-  // v2 (V2-04): a Work whose pinned declaration requires a capability the installation's sandbox does not declare never starts. Derived at
-  // each read from the pin and the declared capabilities (both fixed for this run), never stored: no fallback, nothing prepared on a guess.
-  const missingOf = (work: WorkRecord) =>
-    work.result === 'open' && work.environment?.state === 'pinned'
-      ? missingCapabilities(work.environment.pin.declaration, options.execution?.sandbox.capabilities)
-      : [];
+  // v2 (V2-04): a Work whose pinned declaration requires a capability no Sandbox adapter of the installation declares never starts; what it
+  // names is what the first adapter of the list lacks. Derived at each read from the pin and the declared capabilities (both fixed for this
+  // run), never stored: nothing prepared on a guess.
+  const missingOf = (work: WorkRecord) => {
+    if (work.result !== 'open' || work.environment?.state !== 'pinned') return [];
+    const declaration = work.environment.pin.declaration;
+    const missing = (options.execution?.sandboxes ?? []).map(item => missingCapabilities(declaration, item.sandbox.capabilities));
+    return missing.some(item => !item.length) ? [] : (missing[0] ?? []);
+  };
   const capabilityGate = (work: WorkRecord): Impediment | null => {
     const missing = missingOf(work);
     return missing.length && work.environment?.state === 'pinned'
@@ -607,8 +610,7 @@ export async function openControl(input: {
       stackBase,
       record: (work_id, evaluation) => recordDependencies(state, work_id, evaluation),
       paused: async () => (await readInstallation(state)).paused,
-      // The Slots of the adapter admission takes: the first of the list (see admitExecution).
-      heldSlots: () => heldSlots(state, adapters.slice(0, 1)),
+      heldSlots: () => heldSlots(state, adapters),
       questionRecorded: () => desk?.kick(),
       controllerRunId: controller_run_id,
       runBlockers: (work, works) => runBlockers(work, quotaHold(works)),

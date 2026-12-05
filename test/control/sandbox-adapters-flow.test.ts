@@ -6,8 +6,9 @@ import { test } from 'node:test';
 import { untilHolds } from '../runner/budget.js';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ListView, WorkView } from '../../src/control/types.js';
-import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import { readHost, recoveryDoubles, updateHost, type RecoveryScript } from './recovery-doubles.js';
+import type { SandboxCapabilities } from '../../src/contracts/index.js';
+import { declaredEnvironmentSha256, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { publishedGate, readHost, recoveryDoubles, updateHost, type RecoveryScript } from './recovery-doubles.js';
 
 // Spec #456, ticket #457 flow level: real Control + Pi Durable/SQLite + Records; doubled: GitHub and the file-backed sandbox of the
 // recovery doubles, handed to Control as an ordered list of Sandbox adapters with one element.
@@ -74,26 +75,56 @@ test('a list of one Sandbox adapter admits, holds a Slot of its capacity, starts
   ]);
 });
 
+type AdapterName = 'first' | 'second';
+/** #462: what a test adapter declares in a run: its Slots (default 1) and its capabilities (default none, the MVP workspace). */
+type AdapterOptions = Partial<Record<AdapterName, { capacity?: number; capabilities?: SandboxCapabilities }>>;
+const declares = (docker: boolean): SandboxCapabilities => ({
+  docker,
+  persistentDisk: true,
+  bootDuration: null,
+  egress: { mediation: 'http', publicTcp: false, udp: false, ipv6: false, privateNetwork: false },
+});
+const withImages = {
+  kind: 'declared' as const,
+  commit: 'a'.repeat(40),
+  sha256: declaredEnvironmentSha256,
+  declaration: { schemaVersion: 1 as const, apk: [], images: [{ reference: `docker.io/testcontainers/ryuk@sha256:${'a'.repeat(64)}` }] },
+};
+
 /**
  * Ticket #459: two file-backed sandbox doubles, each in its own directory (its own host log), handed to Control as an ordered list. The
- * Builder, credentials and Workers are the first double's. `order` is the list order of THIS owner run.
+ * Builder, credentials and Workers are the first double's. `order` is the list order of THIS owner run. `world` is the doubled GitHub,
+ * mutable while the run goes (e.g. a Ticket that appears later).
  */
-async function twoAdapters(t: { after(fn: () => Promise<void>): void }, issues: number[]) {
+async function twoAdapters(t: { after(fn: () => Promise<void>): void }, issues: number[], environment?: Remote['environment']) {
   const root = await mkdtemp(join(tmpdir(), 'factory-two-adapters-flow-'));
   const dirs = { first: join(root, 'first'), second: join(root, 'second') };
   await Promise.all(Object.values(dirs).map(dir => mkdir(dir, { mode: 0o700 })));
-  const github = githubDoubles({ pulls: {}, issues: issues.map(number => remoteIssue(number)) } satisfies Remote);
+  const world: Remote = {
+    pulls: {},
+    issues: issues.map(number => remoteIssue(number)),
+    refs: { main: 'b'.repeat(40) },
+    ...(environment ? { environment } : {}),
+  };
+  const github = githubDoubles(world);
   let current: { control: Control; stop: AbortController; running: Promise<{ kind: string }>; time: ReturnType<typeof manualClock> } | undefined;
   let builder: ReturnType<typeof recoveryDoubles> | undefined;
-  async function start(scripts: RecoveryScript[], order: ('first' | 'second')[]) {
+  async function start(scripts: RecoveryScript[], order: AdapterName[], options: AdapterOptions = {}) {
     builder = recoveryDoubles(dirs.first, scripts);
     const { sandbox: _sandbox, configuration: _configuration, capacity: _capacity, ...common } = builder.ports;
     const sandboxOf = { first: builder.ports.sandbox, second: recoveryDoubles(dirs.second, []).ports.sandbox };
+    const port = (adapter: AdapterName) => {
+      const capabilities = options[adapter]?.capabilities;
+      return capabilities ? { ...sandboxOf[adapter], capabilities, preservationGate: publishedGate(world) } : sandboxOf[adapter];
+    };
     const time = manualClock();
     const control = await openControl({
       storagePath: join(root, 'control.sqlite'),
       runtimeInventory: 'empty',
-      execution: { ...common, sandboxes: order.map(adapter => ({ adapter, capacity: 1, configuration: { adapter }, sandbox: sandboxOf[adapter] })) },
+      execution: {
+        ...common,
+        sandboxes: order.map(adapter => ({ adapter, capacity: options[adapter]?.capacity ?? 1, configuration: { adapter }, sandbox: port(adapter) })),
+      },
       access: {
         tracker: github.tracker,
         repository: github.repository,
@@ -136,25 +167,92 @@ async function twoAdapters(t: { after(fn: () => Promise<void>): void }, issues: 
       await current!.time.sleeping();
     }
   };
-  return { dirs, start, halt, list, work, until, rounds, calls, jumpCalendar: (ms: number) => builder!.jumpCalendar(ms) };
+  const answer = (question_id: string) =>
+    current!.control.accept({ request_id: `answer-${question_id}`, operation: 'answer', question_id, text: 'Yes.', origin: 'local-cli' });
+  return { dirs, world, start, halt, list, work, until, rounds, calls, answer, jumpCalendar: (ms: number) => builder!.jumpCalendar(ms) };
 }
 
-test('#459: the Execution records the adapter it runs on, each adapter counts its own Slots and the sandbox operations reach only that adapter', async t => {
-  const h = await twoAdapters(t, [3, 4]);
-  await h.start([{ kind: 'hang' }, { kind: 'hang' }], ['first', 'second']);
-  await h.until('the first Work is running', async () => (await h.work(3))?.execution?.state === 'started');
+test('#459/#462: a new Work starts on the first adapter of the list with a free Slot, each adapter counts its own Slots, and without a free Slot the Work waits', async t => {
+  const h = await twoAdapters(t, [3, 4, 5]);
+  // The first adapter does not declare Docker: a Work that does not require it still starts there (capabilities never reorder the list).
+  await h.start([{ kind: 'hang' }, { kind: 'hang' }, { kind: 'hang' }], ['first', 'second'], {
+    first: { capabilities: declares(false) },
+    second: { capabilities: declares(true) },
+  });
+  await h.until('two Works are running', async () => (await h.work(3))?.execution?.state === 'started' && (await h.work(4))?.execution?.state === 'started');
 
-  const running = (await h.work(3)).execution!;
-  assert.equal(running.adapter, 'first', 'recorded at admission, with the reserved Slot');
-  // Admission still takes the first adapter of the list: its only Slot is held, and the free Slot of the second adapter is not the first's.
-  await h.rounds(3);
-  assert.deepEqual([(await h.work(4)).dispatch.state, (await h.work(4)).execution], ['eligible', null], 'the second Work waits for a Slot');
-  assert.deepEqual((await h.list()).slots, { capacity: 2, held: 1 });
   assert.deepEqual(
-    [h.calls('first', 'prepare').length, h.calls('first', 'start').length, readHost(h.dirs.second).log],
-    [1, 1, []],
-    'the second adapter is never asked anything',
+    [(await h.work(3)).execution!.adapter, (await h.work(4)).execution!.adapter],
+    ['first', 'second'],
+    'recorded at admission, with the reserved Slot',
   );
+  await h.rounds(3);
+  assert.deepEqual([(await h.work(5)).dispatch.state, (await h.work(5)).execution], ['eligible', null], 'the third Work waits for a Slot');
+  assert.deepEqual((await h.list()).slots, { capacity: 2, held: 2 });
+  assert.deepEqual([h.calls('first', 'start').length, h.calls('second', 'start').length], [1, 1], 'each adapter boots only the Execution admitted on it');
+});
+
+test('#462: a Work that requires Docker starts on the first adapter that declares it, skipping a free adapter that does not', async t => {
+  const h = await twoAdapters(t, [3], withImages);
+  await h.start([{ kind: 'hang' }], ['first', 'second'], { first: { capabilities: declares(false) }, second: { capabilities: declares(true) } });
+  await h.until('running', async () => (await h.work(3))?.execution?.state === 'started');
+
+  const work = await h.work(3);
+  assert.equal(work.execution!.adapter, 'second');
+  assert.equal(
+    work.impediments.some(item => item.code === 'SANDBOX_CAPABILITY_MISSING'),
+    false,
+    JSON.stringify(work.impediments),
+  );
+  assert.deepEqual([h.calls('first', 'prepare'), h.calls('first', 'start')], [[], []], 'the adapter without Docker never prepares or boots it');
+});
+
+test('#462: a Work whose required capability no adapter of the list declares shows the capability impediment and starts nowhere', async t => {
+  const h = await twoAdapters(t, [3], withImages);
+  await h.start([{ kind: 'hang' }], ['first', 'second'], { first: { capabilities: declares(false) }, second: { capabilities: declares(false) } });
+  await h.until('declaration pinned', async () => (await h.work(3))?.environment?.state === 'pinned');
+  await h.rounds(3);
+
+  const work = await h.work(3);
+  assert.ok(
+    work.impediments.some(item => item.code === 'SANDBOX_CAPABILITY_MISSING'),
+    JSON.stringify(work.impediments),
+  );
+  assert.deepEqual([work.dispatch.state, work.execution], ['held', null]);
+  assert.deepEqual([readHost(h.dirs.first).log, readHost(h.dirs.second).log], [[], []]);
+});
+
+test('#462: a resumption after a Question returns to the adapter of the previous Execution, even when another adapter is first in the list', async t => {
+  const h = await twoAdapters(t, [3]);
+  const both = { first: { capabilities: declares(true) }, second: { capabilities: declares(true) } };
+  await h.start([{ kind: 'ask', questionId: 'q-return', question: 'May I?' }], ['first', 'second'], both);
+  await h.until('the Question is asked', async () => (await h.work(3))?.execution?.slot.held === false);
+  assert.equal((await h.work(3)).execution!.adapter, 'first');
+  await h.halt();
+
+  await h.start([{ kind: 'hang' }], ['second', 'first'], both);
+  await h.answer('q-return');
+  await h.until('resumed', async () => (await h.work(3)).execution?.state === 'started');
+  assert.equal((await h.work(3)).execution!.adapter, 'first');
+  assert.deepEqual(readHost(h.dirs.second).log, []);
+});
+
+test('#462: a resumption after a Question migrates to another adapter with a free Slot when the previous adapter has none', async t => {
+  const h = await twoAdapters(t, [3]);
+  await h.start([{ kind: 'ask', questionId: 'q-migrate', question: 'May I?' }, { kind: 'hang' }, { kind: 'hang' }], ['first', 'second'], {
+    first: { capabilities: declares(true) },
+    second: { capabilities: declares(true) },
+  });
+  await h.until('the Question is asked', async () => (await h.work(3))?.execution?.slot.held === false);
+  assert.equal((await h.work(3)).execution!.adapter, 'first');
+  // Another Work takes the only Slot of the first adapter while the Question waits.
+  h.world.issues.push(remoteIssue(4));
+  await h.until('the other Work runs on the first adapter', async () => (await h.work(4))?.execution?.state === 'started');
+  assert.equal((await h.work(4)).execution!.adapter, 'first');
+
+  await h.answer('q-migrate');
+  await h.until('resumed', async () => (await h.work(3)).execution?.state === 'started');
+  assert.equal((await h.work(3)).execution!.adapter, 'second', 'a Migration instead of a wait');
 });
 
 test('#459: the Recovery of an Execution goes to the port of its registered adapter, even when another adapter is first in the list', async t => {
@@ -183,18 +281,15 @@ test('#459: the Recovery of an Execution goes to the port of its registered adap
   );
   assert.deepEqual([h.calls('second', 'stop'), h.calls('second', 'observe')], [[], []], 'the second adapter never sees the boot of the first');
 
-  // The substitute is admitted on the first adapter of THIS run's list, and its own operations go to that adapter. (It finds no reused
-  // environment there and is refused before any Builder: starting from the branch on another adapter is the Migration of later tickets.)
+  // #462: the substitute returns to the adapter of the interrupted Execution, which has a free Slot again, though it is second in THIS run's
+  // list; its own operations go to that adapter.
   h.jumpCalendar(60000);
   await h.until('the substitute released its Slot', async () => {
     const execution = (await h.work(3)).execution;
     return Boolean(execution && execution.executionId !== interrupted.executionId && !execution.slot.held);
   });
   const substitute = (await h.work(3)).execution!;
-  assert.equal(substitute.adapter, 'second');
-  assert.deepEqual(
-    [h.calls('second', 'prepare').length, h.calls('second', 'start').length, h.calls('first', 'prepare').length, h.calls('first', 'start').length],
-    [1, 1, 1, 1],
-  );
-  assert.ok(h.calls('second', 'stop').some(item => (item.detail as { boot: string }).boot === substitute.dispatch.boot));
+  assert.equal(substitute.adapter, 'first');
+  assert.deepEqual([h.calls('first', 'start').length, readHost(h.dirs.second).log], [2, []]);
+  assert.ok(h.calls('first', 'stop').some(item => (item.detail as { boot: string }).boot === substitute.dispatch.boot));
 });
