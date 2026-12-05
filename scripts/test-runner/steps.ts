@@ -2,7 +2,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { availableParallelism, homedir, loadavg, tmpdir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, relative } from 'node:path';
 import { cruiseUnreadable, impureUnits, readCruise } from './architecture.ts';
 import { changedSet, gitIn } from './changes.ts';
 import { avoidedTerms, findAvoided } from './avoided-terms.ts';
@@ -547,19 +547,36 @@ export async function runE2E(
   }
 }
 
-/** The pinned gitleaks: mise.toml's version, as `mise where` installs it (never installed by a run), or FACTORY_GITLEAKS. */
-async function gitleaksBinary(root: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<{ path: string } | { problem: string }> {
+/**
+ * The pinned gitleaks (mise.toml's version); a run never installs it. FACTORY_GITLEAKS names it alone when set. Otherwise the
+ * candidates are, in order, the install `mise where` reports, each gitleaks in an absolute PATH directory and the account's
+ * ~/.local/bin (where a guest without root keeps it): the first that reports the pinned version is used, so another version
+ * earlier on PATH does not hide it.
+ */
+export async function gitleaksBinary(root: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<{ path: string } | { problem: string }> {
   const pinned = /^gitleaks\s*=\s*"([^"]+)"/m.exec(await readFile(join(root, 'mise.toml'), 'utf8'))?.[1];
   if (!pinned) return { problem: 'mise.toml pins no gitleaks version' };
-  let path = env.FACTORY_GITLEAKS;
-  if (!path) {
-    const where = await execute('mise', ['where', `gitleaks@${pinned}`], root, env, signal).catch(() => undefined);
-    if (!where || where.code !== 0) return { problem: `gitleaks ${pinned} is not installed (mise install)` };
-    path = join(where.output.trim(), 'gitleaks');
-  }
-  const version = await execute(path, ['version'], root, env, signal).catch(() => undefined);
-  if (!version || version.code !== 0 || !version.output.includes(pinned)) return { problem: `${path} is not gitleaks ${pinned}` };
-  return { path };
+  const reportsPinned = async (path: string) => {
+    const version = await execute(path, ['version'], root, env, signal).catch(() => undefined);
+    return version?.code === 0 && version.output.includes(pinned);
+  };
+  if (env.FACTORY_GITLEAKS)
+    return (await reportsPinned(env.FACTORY_GITLEAKS)) ? { path: env.FACTORY_GITLEAKS } : { problem: `${env.FACTORY_GITLEAKS} is not gitleaks ${pinned}` };
+  const where = await execute('mise', ['where', `gitleaks@${pinned}`], root, env, signal).catch(() => undefined);
+  const candidates = [
+    ...(where?.code === 0 ? [join(where.output.trim(), 'gitleaks')] : []),
+    ...(env.PATH ?? '')
+      .split(delimiter)
+      .filter(isAbsolute)
+      .map(directory => join(directory, 'gitleaks')),
+    join(env.HOME ?? homedir(), '.local/bin/gitleaks'),
+  ].filter(path => existsSync(path));
+  for (const path of candidates) if (await reportsPinned(path)) return { path };
+  return {
+    problem: candidates.length
+      ? `${candidates[0]} is not gitleaks ${pinned}`
+      : `gitleaks ${pinned} is not installed (looked in FACTORY_GITLEAKS, mise, PATH and ~/.local/bin)`,
+  };
 }
 
 /** The changed and untracked paths that are files to read: not a deleted path, nor the single directory entry git lists for an untracked nested repository. */
