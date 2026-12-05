@@ -637,7 +637,7 @@ export function createPoller(deps: {
   /** A blocked Card: admitted when it may start stacked, otherwise held with its reasons. */
   async function blockedEntry(source: JiraSource, evaluated: JiraCandidateEvaluation, attemptId: string) {
     const stacked = await stackedCandidate(evaluated);
-    if (stacked) return admitJiraCard(source, stacked.evaluated, stacked.configured, stacked.repositoryId, stacked.blockers, attemptId, stacked.stackedOn);
+    if (stacked) return admitJiraCard(source, stacked.evaluated, stacked.configured, stacked.repositoryId, stacked.blockers, attemptId, stacked.stacked);
     const { ticket, observedAt, evaluation } = evaluated;
     return {
       evaluated,
@@ -663,7 +663,7 @@ export function createPoller(deps: {
     if (!stackedOn) return null;
     const eligible = { decision: 'eligible' as const, repository: destination.repository, reasons: [] as [] };
     const stacked = { stackedOn, reasons: evaluated.evaluation.reasons };
-    return { evaluated: { ...evaluated, evaluation: eligible }, configured, repositoryId, blockers: destination.blockers, stackedOn: stacked };
+    return { evaluated: { ...evaluated, evaluation: eligible }, configured, repositoryId, blockers: destination.blockers, stacked };
   }
   /** The single destination and the observed blockers of a Card held only by visible blockers not in Done; null otherwise. */
   function onlyBlockedByCards({ evaluation, route, blockers }: JiraCandidateEvaluation) {
