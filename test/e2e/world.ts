@@ -540,6 +540,15 @@ export class FactoryWorld {
     if (result.code !== 0) throw new Error(`factory answer saiu com ${result.code}: ${result.stderr}`);
   }
 
+  /** `factory cancel`: the operator cancels the Work. */
+  async operatorCancels() {
+    const { cli } = await this.factory();
+    const [work] = await this.works();
+    if (!work) throw new Error('a CLI não lista Trabalho');
+    const result = await cli('cancel', work.work_id);
+    if (result.code !== 0) throw new Error(`factory cancel saiu com ${result.code}: ${result.stdout}${result.stderr}`);
+  }
+
   /**
    * What GitHub derives from the refs: an open PR follows its branch, conflicts with a base that moved with a conflict unless its head
    * incorporated it, and compares with the base tip.
