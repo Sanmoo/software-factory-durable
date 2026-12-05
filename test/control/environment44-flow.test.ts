@@ -7,7 +7,7 @@ import { untilHolds } from '../runner/budget.js';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ControlInput, ListView, WorkView } from '../../src/control/types.js';
 import { declaredEnvironment, declaredEnvironmentSha256, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import { recoveryDoubles } from './recovery-doubles.js';
+import { recoveryDoubles, workerWritesSettled } from './recovery-doubles.js';
 
 // Ticket 44 flow level (S): real Control + Pi Durable/SQLite + Records; doubled: GitHub (the environment declaration read included), the
 // file-backed Sandbox host, Builder and credentials. Not evidence of a preparation VM, a disk, a mirror or a model.
@@ -39,6 +39,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Part
   t.after(async () => {
     stop.abort();
     await running;
+    await workerWritesSettled(dir);
     await rm(dir, { recursive: true, force: true });
   });
   await time.sleeping();

@@ -9,7 +9,7 @@ import { openControl } from '../../src/control/index.js';
 import type { Control, ListView, WorkView } from '../../src/control/types.js';
 import type { Invocation } from '../../src/workers/index.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import { readHost, recoveryDoubles, type RecoveryScript } from './recovery-doubles.js';
+import { readHost, recoveryDoubles, type RecoveryScript, workerWritesSettled } from './recovery-doubles.js';
 
 // v2 ticket 10 flow level (V2-15): real Control + Pi Durable/SQLite + Records; doubled: GitHub, a TEST sandbox that declares capabilities
 // and reports the end of an environment (file-backed host of the recovery doubles), the Builder and credentials. It shows what CONTROL
@@ -61,6 +61,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Rec
   t.after(async () => {
     stop.abort();
     await running;
+    await workerWritesSettled(dir);
     await rm(dir, { recursive: true, force: true });
   });
   await time.sleeping();

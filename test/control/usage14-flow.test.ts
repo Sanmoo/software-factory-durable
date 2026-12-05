@@ -8,7 +8,7 @@ import { openControl } from '../../src/control/index.js';
 import type { BootUsage, BootUsageReport, EnvironmentBuildReport } from '../../src/contracts/index.js';
 import type { Control, ControlInput, ListView, ShowView, UsageView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope } from './doubles.js';
-import { recoveryDoubles } from './recovery-doubles.js';
+import { recoveryDoubles, workerWritesSettled } from './recovery-doubles.js';
 
 // v2 ticket 14 flow level (V2-30 execution side, V2-32): real Control + Pi Durable/SQLite + Records with the file-backed Sandbox host double
 // of ticket 26. The Sandbox refuses a boot for lack of service quota, and reports what the boots of an environment consumed in its own
@@ -49,6 +49,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, refusals: Re
   t.after(async () => {
     stop.abort();
     await running;
+    await workerWritesSettled(dir);
     await rm(dir, { recursive: true, force: true });
   });
   const work = async () => ((await control.inspect({ kind: 'list' })) as ListView).works.find(item => item.ticket.number === 3) as WorkView;

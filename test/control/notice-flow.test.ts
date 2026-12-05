@@ -7,7 +7,7 @@ import { untilHolds } from '../runner/budget.js';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ListView, WorkView } from '../../src/control/types.js';
 import { declaredEnvironment, declaredEnvironmentSha256, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import { recoveryDoubles } from './recovery-doubles.js';
+import { recoveryDoubles, workerWritesSettled } from './recovery-doubles.js';
 
 // Flow level: real Control (poller, question desk, dispatcher, Pi Durable + SQLite) over the GitHub tracker double and the file-backed Sandbox
 // host double. Not evidence of real GitHub comments or of a VM.
@@ -41,6 +41,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
   t.after(async () => {
     current.stop.abort();
     await current.running;
+    await workerWritesSettled(dir);
     await rm(dir, { recursive: true, force: true });
   });
   const work = async () => ((await current.control.inspect({ kind: 'list' })) as ListView).works[0] as WorkView;

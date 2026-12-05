@@ -10,7 +10,7 @@ import type { Control, ControlStatus, ListView, WorkView } from '../../src/contr
 import { confirmStart } from '../../src/control/durable/execution.js';
 import { openStore } from '../../src/control/durable/store.js';
 import { githubDoubles, manualClock, remoteIssue, scope } from './doubles.js';
-import { readHost, recoveryDoubles, type RecoveryScript } from './recovery-doubles.js';
+import { readHost, recoveryDoubles, type RecoveryScript, workerWritesSettled } from './recovery-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // The one real crash of the recovery mechanism: a REAL controller child process (Control + Pi Durable/SQLite + Records) is SIGKILLed with a
@@ -82,7 +82,10 @@ async function reopen(t: { after(fn: () => Promise<void>): void }, dir: string, 
 }
 const scratch = async (t: { after(fn: () => Promise<void>): void }) => {
   const dir = await mkdtemp(join(tmpdir(), 'factory-recovery-crash-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.after(async () => {
+    await workerWritesSettled(dir);
+    await rm(dir, { recursive: true, force: true });
+  });
   return dir;
 };
 

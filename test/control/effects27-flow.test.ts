@@ -8,7 +8,7 @@ import { openControl } from '../../src/control/index.js';
 import type { Control, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import type { QuestionObservation } from '../../src/workers/index.js';
 import { githubDoubles, manualClock, remoteIssue, scope } from './doubles.js';
-import { recoveryDoubles, updateHost, type RecoveryScript } from './recovery-doubles.js';
+import { recoveryDoubles, updateHost, type RecoveryScript, workerWritesSettled } from './recovery-doubles.js';
 
 // Ticket 27 flow level (S): real Control + Pi Durable/SQLite + REAL Records (question facet) with the file-backed host double. The first owner
 // stops with its boot's cessation UNCONFIRMED (stuck unit), so the next boot reconciles the interruption (ticket 26) — or an administrative stop
@@ -62,6 +62,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }) {
   // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     await halt();
+    await workerWritesSettled(dir);
     await rm(dir, { recursive: true, force: true });
   });
   const work = async () => ((await current!.control.inspect({ kind: 'list' })) as ListView).works.find(item => item.ticket.number === 3) as WorkView;

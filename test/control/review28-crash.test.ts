@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ListView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope } from './doubles.js';
-import { readHost, recoveryDoubles, type RecoveryScript, type Review28 } from './recovery-doubles.js';
+import { readHost, recoveryDoubles, type RecoveryScript, type Review28, workerWritesSettled } from './recovery-doubles.js';
 import { until as untilValue } from '../runner/budget.js';
 
 // Ticket 28 crash cuts at the review handoff, composed with ticket 26: a REAL controller child (Control + Pi Durable/SQLite + Records) is
@@ -75,7 +75,10 @@ async function reopen(t: { after(fn: () => Promise<void>): void }, dir: string, 
 }
 const scratch = async (t: { after(fn: () => Promise<void>): void }) => {
   const dir = await mkdtemp(join(tmpdir(), 'factory-review28-crash-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.after(async () => {
+    await workerWritesSettled(dir);
+    await rm(dir, { recursive: true, force: true });
+  });
   return dir;
 };
 
