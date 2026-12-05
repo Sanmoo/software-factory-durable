@@ -1,0 +1,23 @@
+# Environment the Software Factory prepares for this repository (read at the base tip, trusted as declared).
+# The guest template already ships git, bash, curl, python3, docker and gh. Alpine v3.23 keeps only the current build of a package:
+# when an exact version here leaves the mirror, new preparations are refused until it is updated.
+# The guest is arm64 (aarch64). The project pins Node 24.21.0 exactly (.node-version, package.json engines, engine-strict, and the
+# test runner refuses another); Alpine ships 24.22.3, so install the unofficial musl build, which runs on the libstdc++ declared here
+# and bundles the pinned npm 11.19.0:
+#   curl -fsSLo /tmp/node.tar.xz https://unofficial-builds.nodejs.org/download/release/v24.21.0/node-v24.21.0-linux-arm64-musl.tar.xz
+#   echo '4008018adb2b06d3050c3ea19dc747b5d533499a0a38686562d5a22002d33f7a  /tmp/node.tar.xz' | sha256sum -c
+#   mkdir -p "$HOME/.local/node" && tar -xJf /tmp/node.tar.xz -C "$HOME/.local/node" --strip-components=1
+#   export PATH="$HOME/.local/node/bin:$PATH"
+# The secrets gate runs gitleaks 8.30.1 (mise.toml), found through FACTORY_GITLEAKS:
+#   curl -fsSLo /tmp/gitleaks.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_arm64.tar.gz
+#   echo 'e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080  /tmp/gitleaks.tgz' | sha256sum -c
+#   mkdir -p "$HOME/.local/bin" && tar -xzf /tmp/gitleaks.tgz -C "$HOME/.local/bin" gitleaks
+#   export FACTORY_GITLEAKS="$HOME/.local/bin/gitleaks"
+# The runner's machine lock needs XDG_RUNTIME_DIR (a private directory of this user). Run the Entry Points with a short TMPDIR, as
+# CLAUDE.md says. What else npm run test:ci needs on this guest is #380's to find.
+schemaVersion: 1
+apk:
+  - name: libstdc++
+    version: 15.2.0-r2
+  - name: libgcc
+    version: 15.2.0-r2
