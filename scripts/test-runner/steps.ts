@@ -517,7 +517,7 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
       ];
       const exit = await execute(node, args, root, fileEnvironment(childEnv, run), signal);
       const result: FileResult = { file, ms: exit.ms, ok: exit.code === 0 && !signal.aborted, counts: parseTapCounts(exit.output) };
-      if (!result.ok) result.output = signal.aborted ? `${file}: stopped by the tier budget` : exit.output;
+      if (!result.ok) result.output = signal.aborted ? `${file}: stopped by the tier budget or an interruption` : exit.output;
       return result;
     },
   };

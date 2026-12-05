@@ -56,6 +56,9 @@ if [ "$(cat "$installed" 2>/dev/null || true)" != "$lockfile" ]; then
 fi
 echo "nightly full: $tracking at $commit, report $report"
 status=0
+# The unit's ceiling SIGTERMs the whole cgroup: the runner writes its report naming what was in progress, and this script survives
+# (the trap runs once the runner has exited) to write the final report.
+trap 'echo "nightly full: SIGTERM" >&2' TERM
 scripts/test-runner/run full --report "$report.run" >>"$log" 2>&1 || status=$?
 if [ ! -f "$report.run" ]; then
   echo 'RESULT: FAIL (the runner wrote no report; see the log)' >"$report.run"

@@ -246,6 +246,33 @@ test('budget overrun during the run aborts the running files and exits non-zero 
   assert.ok(!fake.events.includes('timings'), 'an aborted run does not overwrite the timing history');
 });
 
+test('an interruption (the nightly unit ceiling SIGTERM) stops the run and still reports it as failed, naming the step and files in progress', async () => {
+  const fake = fakeSteps();
+  const interrupt = new AbortController();
+  let started = 0;
+  const outcome = runTier(
+    { tier: 'full', filters: [], interrupt: interrupt.signal },
+    {
+      ...fake.steps,
+      runFile: (file, _run, signal) =>
+        new Promise(resolve => {
+          signal.addEventListener('abort', () => resolve({ file, ms: 1, ok: false, counts }));
+          if (++started === 2) interrupt.abort('SIGTERM');
+        }),
+    },
+  );
+  const result = await outcome;
+  assert.equal(result.exitCode, 1);
+  assert.match(
+    result.report,
+    /FAILURE: INTERRUPTED: tier full stopped by SIGTERM after \d+\.\d s, during lane parallel \(in progress: test\/a\.test\.ts, test\/slow\.test\.ts\)/,
+  );
+  assert.match(result.report, /RESULT: FAIL/);
+  assert.equal(started, 2, 'no file starts after the interruption');
+  assert.deepEqual(fake.events.slice(-3), ['sandbox cleanup', 'shared cleanup', 'release']);
+  assert.ok(!fake.events.includes('timings'), 'an interrupted run does not overwrite the timing history');
+});
+
 test('budget overrun detected at the end (no abort) still fails the gate', async () => {
   const fake = fakeSteps();
   const outcome = await runTier(
