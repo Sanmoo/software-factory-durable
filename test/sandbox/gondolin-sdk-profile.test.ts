@@ -9,13 +9,25 @@ import { dirname, join } from 'node:path';
 import { gondolinSdkProfile, prepareDevelopmentGondolinSdk, verifyDevelopmentGondolinSdk } from '../../src/sandbox/gondolin-sdk-profile.js';
 import { prepareReleaseGondolinSdk } from '../../src/sandbox/index.js';
 
+const runner = '@earendil-works/gondolin-krun-runner-linux-x64';
+const linuxX64 = { os: 'linux', cpu: 'x64' };
+const linuxArm64 = { os: 'linux', cpu: 'arm64' };
+
 // Distribution and corrected sources are filesystem DATA only. No SDK entry/module evaluation.
 async function fixture(run: (root: string, staging: string) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), 'gdp-'));
   try {
     await mkdir(join(root, 'node_modules/@earendil-works'), { recursive: true });
     await cp('node_modules/@earendil-works/gondolin', join(root, 'node_modules/@earendil-works/gondolin'), { recursive: true });
-    for (const name of ['cbor2', 'ssh2', 'undici', '@earendil-works/gondolin-krun-runner-linux-x64']) {
+    for (const name of ['cbor2', 'ssh2', 'undici', runner]) {
+      // The native runner is installed only where npm installs it (linux/x64 here): the fixture mirrors this host.
+      if (
+        !(await stat(join('node_modules', name)).then(
+          () => true,
+          () => false,
+        ))
+      )
+        continue;
       const target = join(root, 'node_modules', name, 'package.json');
       await mkdir(dirname(target), { recursive: true });
       await cp(join('node_modules', name, 'package.json'), target);
@@ -74,6 +86,46 @@ test('Gondolin private preparation verifies exact copy/license and never rewrite
     await assert.rejects(prepareDevelopmentGondolinSdk(root), /GONDOLIN_/);
     await assert.rejects(verifyDevelopmentGondolinSdk(root), /GONDOLIN_/);
     assert.equal(await readFile(file, 'utf8'), 'owned drift');
+  });
+});
+
+test('the native runner npm leaves out on this platform does not stop the preparation: the profile records that it is not installed', async () => {
+  await fixture(async (root, staging) => {
+    await rm(join(root, 'node_modules', runner), { recursive: true, force: true });
+    const evidence = await prepareDevelopmentGondolinSdk(root, { platform: linuxArm64 });
+    assert.deepEqual(
+      evidence.dependencies.map(dependency => dependency.name),
+      ['cbor2', 'ssh2', 'undici'],
+      'only what is installed is listed as verified',
+    );
+    assert.deepEqual(
+      evidence.notInstalled,
+      [{ name: runner, version: '0.14.0', reason: 'platform-excluded', os: ['linux'], cpu: ['x64'], host: linuxArm64 }],
+      'and the profile says what is not installed, and why',
+    );
+    assert.deepEqual(await verifyDevelopmentGondolinSdk(root, { platform: linuxArm64 }), evidence);
+    assert.deepEqual(await prepareDevelopmentGondolinSdk(root, { platform: linuxArm64 }), evidence);
+    assert.match(await readFile(join(staging, 'profile.json'), 'utf8'), /"notInstalled":\[\{"name":"@earendil-works\/gondolin-krun-runner-linux-x64"/);
+    await assert.rejects(
+      verifyDevelopmentGondolinSdk(root, { platform: linuxX64 }),
+      /GONDOLIN_DEPENDENCY_MISSING/,
+      'the platform that gets the runner needs it',
+    );
+  });
+});
+
+test('the profile of this host lists what npm left out here and nothing when every dependency is installed, so a root prepared before stays valid', async () => {
+  const runnerInstalled = await stat(join('node_modules', runner)).then(
+    () => true,
+    () => false,
+  );
+  await fixture(async root => {
+    const evidence = await prepareDevelopmentGondolinSdk(root);
+    assert.deepEqual(
+      evidence.dependencies.map(dependency => dependency.name),
+      runnerInstalled ? ['cbor2', 'ssh2', 'undici', runner] : ['cbor2', 'ssh2', 'undici'],
+    );
+    assert.equal('notInstalled' in evidence, !runnerInstalled);
   });
 });
 
