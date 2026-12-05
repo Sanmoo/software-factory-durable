@@ -340,8 +340,10 @@ a VM do Gondolin, pode rodá-la. Com o adapter `gondolin` (explícito ou default
 
 O diretório de saída não pode existir (`RELEASE_OUTPUT_EXISTS`); a construção o cria exclusivamente. Toda
 entrada distribuída sob `node_modules` precisa pertencer à closure calculada do lockfile (inclusive as
-dependências aninhadas da cópia privada do SDK); dependências ausentes são recusadas, e só opcionais cujo
-`os`/`cpu` exclui a plataforma ficam de fora (registradas em `metadata.runtime.omittedEdges`).
+dependências aninhadas da cópia privada do SDK); dependências ausentes são recusadas, e só opcionais ficam de
+fora: aqueles cujo `os`/`cpu`/`libc` exclui a plataforma e aqueles construídos por um script de instalação (um
+addon nativo, como o `cpu-features` do `ssh2`), que o npm deixa de instalar, com o que só ele precisa, quando a
+construção falha por falta de compilador (registrados em `metadata.runtime.omittedEdges`, com o motivo).
 
 Ela copia o JavaScript emitido (`dist/src`, sem testes/`.d.ts`/`.map`), a closure runtime do
 `package-lock.json`, o Node privado (`node/bin/node` + licença), os perfis privados de SDK
