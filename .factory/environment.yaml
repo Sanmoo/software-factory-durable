@@ -6,7 +6,7 @@
 # and bundles the pinned npm 11.19.0:
 #   curl -fsSLo /tmp/node.tar.xz https://unofficial-builds.nodejs.org/download/release/v24.21.0/node-v24.21.0-linux-arm64-musl.tar.xz
 #   echo '4008018adb2b06d3050c3ea19dc747b5d533499a0a38686562d5a22002d33f7a  /tmp/node.tar.xz' | sha256sum -c
-#   mkdir -p "$HOME/.local/node" && tar -xJf /tmp/node.tar.xz -C "$HOME/.local/node" --strip-components=1
+#   mkdir -p "$HOME/.local/node" && busybox tar -xJf /tmp/node.tar.xz -C "$HOME/.local/node" --strip-components=1
 #   export PATH="$HOME/.local/node/bin:$PATH"
 # The secrets gate runs gitleaks 8.30.1 (mise.toml), found in ~/.local/bin without mise:
 #   curl -fsSLo /tmp/gitleaks.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_arm64.tar.gz
@@ -14,7 +14,8 @@
 #   mkdir -p "$HOME/.local/bin" && tar -xzf /tmp/gitleaks.tgz -C "$HOME/.local/bin" gitleaks
 # Run the Entry Points with a short TMPDIR, as AGENTS.md says. The tests that start a controller hold it with util-linux flock (BusyBox's
 # has no --no-fork), the Claude Code Harness drops privileges with setpriv, the Investigation Environment confines with bubblewrap, and
-# tests run util-linux script and prlimit (util-linux-misc). The release build needs GNU tar (BusyBox's has no --format or --sort).
+# tests run util-linux script and prlimit (util-linux-misc), GNU patch and strace. The release build needs GNU tar (BusyBox's has no
+# --format or --sort).
 schemaVersion: 1
 apk:
   - name: libstdc++
@@ -31,3 +32,7 @@ apk:
     version: 2.41.6-r1
   - name: tar
     version: 1.35-r4
+  - name: patch
+    version: 2.8-r0
+  - name: strace
+    version: 6.17-r0

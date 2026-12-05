@@ -81,7 +81,8 @@ Lista **apenas exceções** de tempo e paralelismo. Arquivo sem entrada é paral
     "test/x/y.test.ts": { "slow": true, "reason": "por que é lento, medido" },
     "test/x/z.test.ts": { "serial": true, "reason": "qual estado compartilhado impede paralelo" },
     "test/x/v.test.ts": { "full": true, "reason": "por que é caro demais para o gate de integração" },
-    "test/x/w.test.ts": { "quarantine": "ticket NN", "reason": "o flake observado" }
+    "test/x/w.test.ts": { "quarantine": "ticket NN", "reason": "o flake observado" },
+    "test/x/u.test.ts": { "requires": ["systemd-user"], "reason": "qual capacidade do host ele usa" }
   }
 }
 ```
@@ -89,6 +90,13 @@ Lista **apenas exceções** de tempo e paralelismo. Arquivo sem entrada é paral
 - `slow`: fica fora de um `fast` filtrado, roda em `ci`/`full`. `serial`: roda na lane serial, depois da paralela.
 - `full`: só no noturno (fora de `fast` e `ci`; o relatório lista como "full only"). Para arquivo caro demais
   para o gate de integração; a regra que ele prova precisa de um teste barato em `fast`/`ci`.
+- `requires`: capacidades do host sem as quais o arquivo não roda. Hoje só `systemd-user`, o gerenciador de
+  usuário do systemd (o guest Alpine da fábrica não tem systemd). O runner detecta a capacidade
+  (`systemctl --user`), nunca pelo nome ou tipo da máquina; num host sem ela, o arquivo não roda em camada
+  nenhuma e o relatório o lista como **não cobertura** (`excluded, this host lacks …`). Nenhum teste de `ci`
+  precisa de KVM nem do runner nativo do Gondolin: o teste de VM real está pulado e os de disco real só rodam
+  em `full`. Uma falha por outra falta do host se corrige (declarando a peça no `.factory/environment.yaml`
+  ou tornando o teste portável), não se exclui.
 - `quarantine`: o arquivo não roda em camada nenhuma e o relatório o lista como **não cobertura**;
   exige ticket. Não há retry automático.
 - Toda entrada exige `reason`; chave desconhecida, flag `false`, caminho fora de `test/**/*.test.ts`
