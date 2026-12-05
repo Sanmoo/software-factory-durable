@@ -57,6 +57,14 @@ test('closed loader verifies every request before exact-entry substitution; synt
     await mkdir(join(root, 'node_modules/@earendil-works'), { recursive: true });
     await cp(join(project, 'node_modules/@earendil-works/gondolin'), join(root, 'node_modules/@earendil-works/gondolin'), { recursive: true });
     for (const name of ['cbor2', 'ssh2', 'undici', '@earendil-works/gondolin-krun-runner-linux-x64']) {
+      // The native runner is installed only where npm installs it (linux/x64 here): the fixture mirrors this host.
+      if (
+        !(await stat(join(project, 'node_modules', name)).then(
+          () => true,
+          () => false,
+        ))
+      )
+        continue;
       const target = join(root, 'node_modules', name, 'package.json');
       await mkdir(dirname(target), { recursive: true });
       await cp(join(project, 'node_modules', name, 'package.json'), target);
