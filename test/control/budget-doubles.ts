@@ -33,6 +33,8 @@ export function executionClock() {
     clock,
     now: () => now,
     sleepers: () => sleepers.size,
+    /** When the earliest pending wait ends; Infinity when none waits. */
+    nextDue: () => Math.min(...[...sleepers].map(sleeper => sleeper.due)),
     advance(ms: number) {
       now += ms;
       for (const sleeper of [...sleepers]) if (sleeper.due <= now) sleeper.resolve();

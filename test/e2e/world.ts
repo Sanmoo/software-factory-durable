@@ -108,8 +108,8 @@ export class FactoryWorld {
   /** What the scenario's repository changes from the default world's: its correction limit, its Execution timeout. */
   private readonly repository: { correctionLimit?: number; timeoutSeconds?: number } = {};
   /**
-   * The local monotonic clock of the Executions (their timeout and the clock of each boot): it runs only when a step says time passes. It
-   * holds many waits at once, unlike the polling clock.
+   * The local monotonic clock of the Executions (their timeout, the clock of each boot, a Reviewer's retry): it runs when a step says time
+   * passes, and each polling cycle ends the waits due within it. It holds many waits at once, unlike the polling clock.
    */
   readonly executionClock = executionClock();
   /** The scenario's Tickets named by a letter, with their numbers on GitHub. */
@@ -389,17 +389,16 @@ export class FactoryWorld {
    * runs no cycle: `probe` looks once.
    */
   async until<T>(missing: () => string, probe: () => Promise<T | undefined> | T | undefined): Promise<T> {
-    const { time } = await this.factory();
     if (this.stopped) {
       const value = await probe();
       if (value !== undefined) return value;
       throw new Error(`${missing()} (com a fábrica parada)`);
     }
     for (let cycle = 0; cycle < maxCycles; cycle += 1) {
-      await time.sleeping();
+      const ms = await (await this.factory()).time.sleeping();
       const value = await probe();
       if (value !== undefined) return value;
-      time.advance();
+      await this.cycle(ms);
     }
     throw new Error(`${missing()} (depois de ${maxCycles} ciclos de polling)`);
   }
@@ -411,9 +410,20 @@ export class FactoryWorld {
   async fullCycle() {
     if (this.stopped) return;
     const { time } = await this.factory();
+    await this.cycle(await time.sleeping());
     await time.sleeping();
+  }
+
+  /**
+   * The poller's sleep of `ms` passes, then the poller wakes. The Executions' clock moves with it only up to its next wait that ends within
+   * the cycle (a Reviewer's retry), and not at all while none does: cycles also pass while the factory works between them (an agent's
+   * launch), and moving it by whole cycles would run an Execution into its timeout or its boot's end in the middle of a scenario.
+   */
+  private async cycle(ms: number) {
+    const { time } = await this.factory();
+    const next = this.executionClock.nextDue() - this.executionClock.now();
+    if (next <= ms) this.executionClock.advance(next);
     time.advance();
-    await time.sleeping();
   }
 
   /**

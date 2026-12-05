@@ -1,0 +1,41 @@
+# language: pt
+Funcionalidade: Revisões e correção de achados
+  Antes de publicar, a Proposta do Builder passa pelos Revisores de Spec e de Standards.
+  O Builder decide o que fazer com cada Achado: corrige, ou não adota e diz por quê.
+  Uma Proposta com validação falhando não é publicada.
+
+  Cenário: Um Revisor aponta um Achado, o Builder corrige e os Revisores não apontam mais nada
+    Dado um Trabalho em execução
+    Quando o Builder entrega uma proposta
+    E o Revisor de Spec aponta o achado "A página não cita o Ticket"
+    E o Revisor de Standards não aponta achados
+    E o Builder corrige o achado e entrega outra proposta
+    E os Revisores não apontam achados
+    E o Builder publica a proposta num PR rascunho
+    Então a CLI mostra o Trabalho como Pronto para revisão humana
+
+  Cenário: O Builder não adota um Achado e a Proposta é publicada como estava
+    Dado um Trabalho em execução
+    Quando o Builder entrega uma proposta
+    E o Revisor de Spec não aponta achados
+    E o Revisor de Standards aponta o achado "O título da página é longo"
+    E o Builder não adota o achado, com a justificativa "O título repete o do Ticket"
+    E o Builder publica a proposta num PR rascunho
+    Então a CLI mostra o Trabalho como Pronto para revisão humana
+
+  Cenário: Um Revisor falha e só ele é chamado de novo
+    Dado um Trabalho em execução
+    Quando o Builder entrega uma proposta
+    E o Revisor de Standards não aponta achados
+    E o Revisor de Spec falha
+    E o Revisor de Spec não aponta achados
+    E o Builder publica a proposta num PR rascunho
+    Então a CLI mostra o Trabalho como Pronto para revisão humana
+
+  Cenário: Uma validação do Builder falha e a Proposta não é publicada
+    Dado um Trabalho em execução
+    Quando o Builder entrega uma proposta com uma validação que falhou
+    E os Revisores não apontam achados
+    Então o Ticket recebe um comentário com a Pergunta da fábrica sobre a proposta que não pode ser publicada
+    E a CLI mostra o Trabalho aguardando resposta, sem ocupar Slot
+    E o Ticket continua sem PR

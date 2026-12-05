@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { After, Given, Then, When, setDefaultTimeout, setWorldConstructor } from '@cucumber/cucumber';
 import type { QuestionView } from '../../src/control/index.js';
 import { remainingMs } from '../runner/budget.js';
-import { incorporatedHead, repairHead, verdictText, type AgentName, type HarnessFailure } from './agents.js';
+import { incorporatedHead, proposalHead, repairHead, verdictText, type AgentName, type HarnessFailure, type ReviewAnswer, type Treatment } from './agents.js';
 import { FactoryWorld, triageLabels, type ListedWork } from './world.js';
 
 // The steps of the features in features/. A "Quando" acts as the developer, the operator (CLI, Painel or the machine), another person, an
@@ -84,6 +84,7 @@ type OutcomeName = keyof typeof outcomes;
 const stopReasons = {
   'o orçamento de correções': 'its correction budget is exhausted',
   'o tempo limite': 'its Execution reached its time limit',
+  'a proposta que não pode ser publicada': 'nothing was published: the result of its Execution is not verified',
 } as const;
 type StopReason = keyof typeof stopReasons;
 /** The reasons of a Repair as the scenarios name them. */
@@ -307,6 +308,11 @@ async function harnessFails(world: FactoryWorld, failing: HarnessFailure) {
   const until = world.until.bind(world);
   return failing.agent === 'o Builder' ? agents.builderFails(until, failing.code, failing.quotaResetsAt) : agents.reviewerFails(until, failing);
 }
+/** One Reviewer answers on its own, where the two differ. */
+const reviewerAnswers = (agent: AgentName, answer: ReviewAnswer) => async (world: FactoryWorld) =>
+  (await world.factory()).agents.reviewerAnswers(world.until.bind(world), agent, answer);
+const reviewer = '(o Revisor de Spec|o Revisor de Standards)';
+const builderTreats = (treatment: Treatment) => async (world: FactoryWorld) => (await world.factory()).agents.builderTreats(world.until.bind(world), treatment);
 /** The agents whose Harness a scenario of the Harness Claude Code feature makes fail. */
 const harnessAgent = '(o Builder|o Revisor de Standards|o Revisor de Spec)';
 const showsQuotaWait: Step = (world, name) => shown(world, 'aguardando a quota do Harness', terms['aguarda a quota do Harness'], name);
@@ -564,7 +570,7 @@ Then('o Ticket recebe um comentário com a Pergunta', function (this: FactoryWor
   return ticketGetsQuestion(asked.get(this)!)(this);
 });
 Then(
-  /^o Ticket recebe um comentário com a Pergunta da fábrica sobre (o orçamento de correções|o tempo limite)$/,
+  /^o Ticket recebe um comentário com a Pergunta da fábrica sobre (o orçamento de correções|o tempo limite|a proposta que não pode ser publicada)$/,
   function (this: FactoryWorld, reason: StopReason) {
     return ticketGetsFactoryQuestion(reason)(this);
   },
@@ -783,6 +789,30 @@ Then('a CLI mostra o Trabalho com um Bloqueio de credencial do Harness', functio
 });
 Then(/^a CLI mostra `(factory login --harness claude-code)` como próximo passo$/, function (this: FactoryWorld, command: string) {
   return shown(this, `com \`${command}\` como próximo passo`, work => terms['como próximo passo'](work, `\`${command}\``));
+});
+
+When(new RegExp(`^${reviewer} aponta o achado "([^"]+)"$`), function (this: FactoryWorld, agent: AgentName, finding: string) {
+  return reviewerAnswers(agent, { finding })(this);
+});
+When(new RegExp(`^${reviewer} não aponta achados$`), function (this: FactoryWorld, agent: AgentName) {
+  return reviewerAnswers(agent, {})(this);
+});
+// A transient failure, once: the factory waits and calls that Reviewer alone again.
+When('o Revisor de Spec falha', function (this: FactoryWorld) {
+  return reviewerAnswers('o Revisor de Spec', { failure: { code: 'WORKER_PROVIDER_UNAVAILABLE' } })(this);
+});
+When('o Builder corrige o achado e entrega outra proposta', function (this: FactoryWorld) {
+  return builderTreats({ outcome: 'fixed' })(this);
+});
+When('o Builder não adota o achado, com a justificativa {string}', function (this: FactoryWorld, justification: string) {
+  return builderTreats({ outcome: 'not-adopted', justification })(this);
+});
+When('o Builder entrega uma proposta com uma validação que falhou', async function (this: FactoryWorld) {
+  await (await this.factory()).agents.builderProposes(this.until.bind(this), undefined, proposalHead, undefined, 'failed');
+});
+Then('o Ticket continua sem PR', async function (this: FactoryWorld) {
+  await this.fullCycle();
+  assert.deepEqual((await this.github()).pulls, [], 'o GitHub tem um PR');
 });
 
 /**
