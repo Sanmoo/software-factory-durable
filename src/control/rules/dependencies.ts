@@ -1,5 +1,5 @@
-// Pure Dependency rules over the neutral observation of any tracker (spec §4.2). No I/O, clock, storage or tracker types: callers pass data
-// and time.
+// Pure Dependency rules over the neutral observation of any tracker, so one rule judges every origin. No I/O, clock, storage or tracker
+// types: callers pass data and time.
 import type { DependencyObservation, DependencyProblemCause, ObservedDependency } from '../../contracts/index.js';
 
 /** Minimal per-cycle memory (spec §12.4): identity/order, result and confirmed merge; no request content. */

@@ -161,7 +161,7 @@ export const works = defineDocFamily<{ work: WorkRecord | null }, null>({
 
 export type AdmissionEvidence = GitHubAdmissionEvidence | JiraAdmissionEvidence;
 /**
- * Jira ticket 04 (spec §3.5): a Jira Card re-read by ID and decided eligible with the current configuration immediately before the commit.
+ * A Jira Card re-read by ID and decided eligible with the current configuration immediately before the commit, so no stale listing admits it.
  * `repository.repositoryId` is the destination's GitHub identity (observed by the GitHub polling of that repository), never a Jira fact.
  */
 export type JiraAdmissionEvidence = {

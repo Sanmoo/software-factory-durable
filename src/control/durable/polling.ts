@@ -558,9 +558,9 @@ export function createPoller(deps: {
   };
 
   /**
-   * Jira ticket 04, one listed Card: index -> pause -> FRESH re-read by ID with the CURRENT source configuration (label, components ->
+   * One listed Card: index -> pause -> FRESH re-read by ID with the CURRENT source configuration (label, components ->
    * destination) -> admission of an eligible Card to its single revalidated destination, whatever its Dependencies (the round's pending
-   * Works evaluate them next, as GitHub's). Refusals create nothing and write nothing to Jira (impediment notices are ticket 05's); index
+   * Works evaluate them next, as GitHub's). Refusals create nothing and write nothing to Jira (impediment notices come from the source round); index
    * and pause are checked again inside the admission commit.
    */
   async function jiraEntry(source: JiraSource, ref: JiraTicketRef, attemptId: string): Promise<Outcome & { evaluated?: JiraCandidateEvaluation }> {
@@ -614,7 +614,7 @@ export function createPoller(deps: {
     return admitJiraCard(source, evaluated, configured, repositoryId, attemptId);
   }
 
-  /** Jira ticket 04: admission of an eligible Card to its revalidated destination, with the round's environment read. */
+  /** Admission of an eligible Card to its revalidated destination, with the round's environment read, so the Work starts from current facts. */
   async function admitJiraCard(
     source: JiraSource,
     evaluated: JiraCandidateEvaluation,

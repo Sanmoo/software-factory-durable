@@ -121,7 +121,7 @@ export type AccessDependencies = {
   /** Jira ticket 01: adapters of the other origins, selected by the Ticket's persisted `tracker` (`tracker` above stays the GitHub one). */
   trackers?: { jira?: JiraOriginTracker };
 };
-/** Jira ticket 03: the Jira adapter as the Control uses it (common contract, the Dependency port, remote links and the reads behind visible blockers). */
+/** The Jira adapter as the Control uses it: the common contract, the Dependency port, remote links and the reads behind visible blockers. */
 export type JiraOriginTracker = IssueTracker<'jira'> & DependencyReads<'jira'> & JiraRemoteLinks & JiraBlockerReads & JiraContentReads & JiraComments;
 /**
  * Jira ticket 01: one Ticket source. `discover` gates NEW admissions only: Works already admitted keep their origin, destination and
@@ -1402,7 +1402,7 @@ export type Impediment = {
   questionId?: string;
 };
 /**
- * Durable record of one Dependency evaluation (spec §4.2): origin, token-free principals/scopes, instants, completeness, the direct
+ * Durable record of one Dependency evaluation, the evidence of a release: origin, token-free principals/scopes, instants, completeness, the direct
  * Dependencies with classification/satisfaction and reasons. One recorded earlier may also carry the whole graph, its cycles and shared nodes. `attemptId` ties it to the polling round that
  * produced it: only an evaluation of the current round may release a start/resume/repair.
  */

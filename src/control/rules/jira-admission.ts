@@ -1,4 +1,4 @@
-// Jira ticket 03 (spec §3 steps 1-2): pure rules deciding whether a Jira candidate may be admitted. No I/O, clock, storage or Jira types:
+// Pure rules deciding whether a Jira candidate may be admitted. No I/O, clock, storage or Jira types:
 // callers pass the observed facts. A decision here never creates Work, comments or dispatches.
 import type { NewCycleRefusalCode } from './new-cycle.js';
 
@@ -81,7 +81,7 @@ function routeReasons(route: RouteDecision): JiraReason[] {
 }
 
 /**
- * Whether a re-read Jira candidate may be admitted (spec §3 steps 1-2). Label absent = not a candidate. Otherwise only the destination is
+ * Whether a re-read Jira candidate may be admitted. Label absent = not a candidate. Otherwise only the destination is
  * judged: none or divergent = blocked; an unreadable component list = unverifiable; a single destination = eligible. A failure never admits.
  */
 export function evaluateJiraCandidate(input: { labelPresent: boolean; route: RouteDecision }): JiraEvaluation {
