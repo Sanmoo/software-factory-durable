@@ -571,6 +571,7 @@ A cada passada, a fábrica lê a stack de cada Trabalho que já entrou nela (um 
 uma pessoa a desfez, o Trabalho para do mesmo jeito até alguém refazer a stack no GitHub; a fábrica nunca a refaz. O
 join recusado por uma stack arrumada por uma pessoa (topo com PR de pessoa, Base fora da stack, PR em outra stack)
 também para o Trabalho até a stack ser arrumada. Em todas essas paradas, tirar a label de admissão cancela o Trabalho.
+Um Trabalho de Card do Jira para do mesmo jeito: o Aviso sai como comentário no Card, e tirar a label do Card o cancela.
 Sem `--authenticated`, o doctor conserva o comportamento offline acima.
 
 Esse caminho lê a chave protegida e emite concessões somente no controlador;
