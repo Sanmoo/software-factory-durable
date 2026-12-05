@@ -219,13 +219,13 @@ const reasonOf = (root: JiraTicketRef) => (reason: JiraReason) => ({
 /** The Base a Card may start stacked over, from its visible blockers (some not in Done); null when it waits. */
 export type JiraStackBase = (blockers: readonly JiraBlocker[]) => Promise<StackBase | null>;
 /** Only a pending evaluation over observed blockers may stack. */
-async function stackedOnOf(conclusion: string, blockers: JiraBlockersObservation, stackBase: JiraStackBase | undefined) {
+async function stackedOnOf(conclusion: DependencyEvaluation['conclusion'], blockers: JiraBlockersObservation, stackBase: JiraStackBase | undefined) {
   if (conclusion !== 'pending' || blockers.kind !== 'observed' || !stackBase) return null;
   return stackBase(blockers.blockers);
 }
 
 /**
- * Jira ticket 04: the dependency evaluation an eligible admission carries (its blockers were read just before the commit, all in Done). A
+ * The dependency evaluation an eligible admission carries (its blockers were read just before the commit, all in Done). A
  * Card admitted to start stacked (`stacked`) carries its pending blockers instead, with the Base it starts over.
  */
 export function admittedJiraEvaluation(
