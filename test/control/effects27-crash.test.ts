@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ControlReceipt, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import { readHost, recoveryDoubles } from './recovery-doubles.js';
+import { readHost, recoveryDoubles, workerWritesSettled } from './recovery-doubles.js';
 
 // Ticket 27, REAL crash cuts at the controller's external effects (one representative scenario per mechanism; the variations are rule tests
 // in question-rules.test.ts): a real controller child (Control + Pi Durable/SQLite + Records) is SIGKILLed at the cut with its doubled boot
@@ -70,7 +70,10 @@ async function reopen(t: { after(fn: () => Promise<void>): void }, dir: string, 
 }
 const scratch = async (t: { after(fn: () => Promise<void>): void }) => {
   const dir = await mkdtemp(join(tmpdir(), 'factory-effects27-crash-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.after(async () => {
+    await workerWritesSettled(dir);
+    await rm(dir, { recursive: true, force: true });
+  });
   return dir;
 };
 

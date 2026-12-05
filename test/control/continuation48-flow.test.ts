@@ -7,7 +7,7 @@ import { openControl } from '../../src/control/index.js';
 import type { CheckoutFingerprint } from '../../src/contracts/index.js';
 import type { Control, ListView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope } from './doubles.js';
-import { recoveryDoubles, type RecoveryScript } from './recovery-doubles.js';
+import { recoveryDoubles, type RecoveryScript, workerWritesSettled } from './recovery-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow level (Q11), ticket 48: real Control + Pi Durable/SQLite + Records; doubled Sandbox host (with the checkout fingerprint port), Builder,
@@ -70,6 +70,7 @@ async function harness(
   t.after(async () => {
     stop.abort();
     await running;
+    await workerWritesSettled(dir);
     await rm(dir, { recursive: true, force: true });
   });
   const work = async () => ((await control.inspect({ kind: 'list' })) as ListView).works.find(item => item.ticket.number === 3) as WorkView;

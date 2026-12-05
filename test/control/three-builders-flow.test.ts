@@ -7,7 +7,7 @@ import { openControl } from '../../src/control/index.js';
 import type { Control, ControlStatus, ListView } from '../../src/control/types.js';
 import type { Invocation } from '../../src/workers/index.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import { recoveryDoubles, updateHost, type RecoveryScript } from './recovery-doubles.js';
+import { recoveryDoubles, updateHost, type RecoveryScript, workerWritesSettled } from './recovery-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow level (Q11), ticket 24: real Control + Pi Durable/SQLite + Records + the Workers receipt facet; doubled Sandbox host (file-backed boots),
@@ -68,6 +68,7 @@ async function harness(
       current!.stop.abort();
       await current!.running;
     }
+    await workerWritesSettled(dir);
     await rm(dir, { recursive: true, force: true });
   });
   const list = async () => (await current!.control.inspect({ kind: 'list' })) as ListView;

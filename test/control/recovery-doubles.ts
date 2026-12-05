@@ -95,6 +95,15 @@ export function updateHost(dir: string, change: (state: HostState) => void) {
  * (it runs until the boot stops), Spec just runs; `retry` = Spec fails at once (completion observed) and its retry waits; `complete` = both
  * reviewers preserve and notify a clean opinion. The handoff captures a content identity so a recovery capture can match it. */
 export type Review28 = 'lost' | 'retry' | 'complete';
+// A worker's writes outlive the stop of its controller (an interrupted activation is not awaited), by directory across the doubles of
+// every controller opened on it.
+const writes = new Map<string, Set<Promise<unknown>>>();
+/** Resolves once every worker write of the doubles over `dir` ended: only then may a test remove `dir`. */
+export async function workerWritesSettled(dir: string) {
+  await Promise.allSettled([...(writes.get(dir) ?? [])]);
+  writes.delete(dir);
+}
+
 export function recoveryDoubles(
   dir: string,
   scripts: RecoveryScript[],
@@ -138,7 +147,7 @@ export function recoveryDoubles(
     return result;
   };
   /** The reviewer worker's complete protected opinion record (same shape as worker-session), returned as its notification would carry it. */
-  async function writeOpinion(invocation: Invocation): Promise<ReviewOpinion> {
+  async function writeOpinionNow(invocation: Invocation): Promise<ReviewOpinion> {
     const records = await createRecords({ root: dir });
     const { phaseId: _phase, ...context } = invocation.context;
     const review = invocation.review!;
@@ -166,7 +175,7 @@ export function recoveryDoubles(
     return { ...composed, reference };
   }
   /** The worker-session ask_user record (callId `ask-user-<id>`), complete or left partial (an interrupted preservation). */
-  async function preserveQuestion(invocation: Invocation, script: Extract<RecoveryScript, { kind: 'ask-preserved' }>) {
+  async function preserveQuestionNow(invocation: Invocation, script: Extract<RecoveryScript, { kind: 'ask-preserved' }>) {
     const records = await createRecords({ root: dir });
     const { phaseId, ...context } = invocation.context;
     const asked = {
@@ -185,7 +194,7 @@ export function recoveryDoubles(
     const reference = await records.record({ ...context, callId: `ask-user-${script.questionId}` }, event);
     log('question-preserved', { questionId: script.questionId, reference: reference.id });
   }
-  async function writeReceipt(invocation: Invocation) {
+  async function writeReceiptNow(invocation: Invocation) {
     const records = await createRecords({ root: dir });
     const { phaseId: _phase, ...context } = invocation.context;
     return records.record(
@@ -193,6 +202,20 @@ export function recoveryDoubles(
       { version: 1, kind: 'worker-start', suppliedContext: invocation.context, startedAt: new Date().toISOString() },
     );
   }
+  const tracked = <T>(write: Promise<T>) => {
+    const writing = writes.get(dir) ?? new Set<Promise<unknown>>();
+    writes.set(dir, writing);
+    writing.add(write);
+    void write.then(
+      () => writing.delete(write),
+      () => writing.delete(write),
+    );
+    return write;
+  };
+  const writeReceipt = (invocation: Invocation) => tracked(writeReceiptNow(invocation));
+  const writeOpinion = (invocation: Invocation) => tracked(writeOpinionNow(invocation));
+  const preserveQuestion = (invocation: Invocation, script: Extract<RecoveryScript, { kind: 'ask-preserved' }>) =>
+    tracked(preserveQuestionNow(invocation, script));
   const ports: ExecutionPorts = {
     configuration: { schemaVersion: 1 },
     capacity: options.capacity ?? 1,

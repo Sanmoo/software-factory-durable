@@ -8,7 +8,7 @@ import { openControl } from '../../src/control/index.js';
 import type { Control, ListView, WorkView } from '../../src/control/types.js';
 import { declaredEnvironment, declaredEnvironmentSha256, githubDoubles, manualClock, scope, type Remote } from './doubles.js';
 import { card, jiraDoubles, jiraSource, type JiraRemote } from './jira-doubles.js';
-import { recoveryDoubles } from './recovery-doubles.js';
+import { recoveryDoubles, workerWritesSettled } from './recovery-doubles.js';
 
 // Flow level: real Control (poller, Jira comment desk, dispatcher, Pi Durable + SQLite) over the GitHub and Jira doubles and the
 // file-backed Sandbox host double. A Jira Work that waits for a native act or for the operator is told so on its origin Card. Not evidence
@@ -45,6 +45,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
   t.after(async () => {
     current.stop.abort();
     await current.running;
+    await workerWritesSettled(dir);
     await rm(dir, { recursive: true, force: true });
   });
   const work = async () => ((await current.control.inspect({ kind: 'list' })) as ListView).works[0] as WorkView;

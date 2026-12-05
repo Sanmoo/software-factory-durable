@@ -7,7 +7,7 @@ import { untilHolds } from '../runner/budget.js';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ControlInput, HistoryView, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope } from './doubles.js';
-import { recoveryDoubles } from './recovery-doubles.js';
+import { recoveryDoubles, workerWritesSettled } from './recovery-doubles.js';
 
 // Ticket 50 flow level (S): real Control + Pi Durable/SQLite + Records with the file-backed Sandbox host double of ticket 26. The Sandbox
 // REFUSES a boot or a preparation (the codes of pilot 35: memory at boot, preserved disk check, seed conflict) exactly once. Doubled: Sandbox
@@ -58,6 +58,7 @@ async function harness(
   t.after(async () => {
     current.stop.abort();
     await current.running;
+    await workerWritesSettled(dir);
     await rm(dir, { recursive: true, force: true });
   });
   const control = {

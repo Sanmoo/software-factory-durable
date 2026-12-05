@@ -8,7 +8,7 @@ import type { SandboxCapabilities } from '../../src/contracts/index.js';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ListView, WorkView } from '../../src/control/types.js';
 import { declaredEnvironmentSha256, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import { recoveryDoubles } from './recovery-doubles.js';
+import { recoveryDoubles, workerWritesSettled } from './recovery-doubles.js';
 
 // v2 ticket 01 flow level (V2-03/V2-04): real Control + Pi Durable/SQLite + Records; doubled: GitHub (the declaration read included) and a
 // TEST sandbox adapter that only declares capabilities (file-backed host of the recovery doubles), Builder and credentials. Not evidence of
@@ -45,6 +45,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, capabilities
   t.after(async () => {
     stop.abort();
     await running;
+    await workerWritesSettled(dir);
     await rm(dir, { recursive: true, force: true });
   });
   await time.sleeping();

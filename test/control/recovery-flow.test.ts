@@ -7,7 +7,7 @@ import { openControl } from '../../src/control/index.js';
 import type { Control, ControlStatus, ListView, RuntimeInventory, ShowView, WorkView } from '../../src/control/types.js';
 import { requestRecovery } from '../../src/control/durable/control.js';
 import { comment, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import { readHost, recoveryDoubles, updateHost, type RecoveryScript } from './recovery-doubles.js';
+import { readHost, recoveryDoubles, updateHost, type RecoveryScript, workerWritesSettled } from './recovery-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow level (Q11), ticket 26: real Control + Pi Durable/SQLite + Records + the Workers receipt facet; doubled Sandbox host, Builder, credentials
@@ -59,6 +59,7 @@ async function harness(
   // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     await halt();
+    await workerWritesSettled(dir);
     await rm(dir, { recursive: true, force: true });
   });
   const work = async (number = 3) =>
