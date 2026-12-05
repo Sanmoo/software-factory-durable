@@ -9,7 +9,7 @@ import { createJiraHttpTransport } from '../../src/issue-tracker/index.js';
 import { executionClock } from '../control/budget-doubles.js';
 import { checkRun, issue, type World, type WorldIssue, type WorldPull } from '../entrypoints/github-world-fixture.js';
 import { jiraHttpWorld, jiraOrigin, type HttpCard } from '../entrypoints/jira-http-world.js';
-import { effective, lambdaWorld, remoteUrl, runComposedControl, tip } from '../entrypoints/lambda-composed-fixture.js';
+import { effective, lambdaWorld, remoteUrl, runComposedControl, tip, type RepositoryChange } from '../entrypoints/lambda-composed-fixture.js';
 import { inProcessOperator } from '../entrypoints/triage-cli-fixture.js';
 import { createInProcessInvestigationEnvironment } from '../sandbox/investigation-in-process.js';
 import { incorporatedHead, narratedAgents, proposalHead } from './agents.js';
@@ -106,7 +106,7 @@ export class FactoryWorld {
   /** The installation's Reviewers run on the Claude Code Harness instead of the Pi. */
   private claudeCodeReviewers = false;
   /** What the scenario's repository changes from the default world's: its correction limit, its Execution timeout. */
-  private readonly repository: { correctionLimit?: number; timeoutSeconds?: number } = {};
+  private readonly repository: RepositoryChange = {};
   /**
    * The local monotonic clock of the Executions (their timeout, the clock of each boot, a Reviewer's retry): it runs when a step says time
    * passes, and each polling cycle ends the waits due within it. It holds many waits at once, unlike the polling clock.
@@ -163,7 +163,7 @@ export class FactoryWorld {
   }
 
   /** The repository's correction limit and Execution timeout, before the factory starts. */
-  configureRepository(change: { correctionLimit?: number; timeoutSeconds?: number }) {
+  configureRepository(change: RepositoryChange) {
     if (this.started) throw new Error('o repositório muda antes de a fábrica começar');
     Object.assign(this.repository, change);
   }
