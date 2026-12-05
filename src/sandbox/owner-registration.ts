@@ -8,6 +8,8 @@ import { bootRuntimePaths } from './start.js';
 import { currentSchema, metadata, ownedEnvironment, type BootRef } from './lifecycle.js';
 import type { EnvironmentRef } from './prepare.js';
 import { connectReadTools, contextSchema, serveReadToolBindings, type GuestOwner, type ToolContext, type ReadBinding } from './read-tools.js';
+import { observeGondolinPreservation, syncGondolinCheckout, type CheckoutSync } from './gondolin-preservation.js';
+import type { PreservationObservation } from '../contracts/index.js';
 
 const credentialSchema = z.strictObject({
   context: contextSchema,
@@ -17,6 +19,29 @@ const credentialSchema = z.strictObject({
     .max(1024)
     .regex(/^[a-zA-Z0-9._~+/-]+=*$/),
 });
+// #458: what the host gives the boot owner for one fixed guest program of the preservation; the program validates the values again.
+const preservationGateSchema = z.strictObject({ remote: z.string().min(1).max(2048), branch: z.string().min(1).max(200), token: credentialSchema.shape.token });
+const checkoutSyncSchema = preservationGateSchema.extend({ commit: z.string().regex(/^[0-9a-f]{40,64}$/) });
+const count = z.number().int().nonnegative();
+const preservationObservationSchema = z.discriminatedUnion('status', [
+  z.strictObject({
+    status: z.literal('observed'),
+    head: z.string().regex(/^[0-9a-f]{40,64}$/),
+    modified: count,
+    untracked: count,
+    stashes: count,
+    remote: z.discriminatedUnion('state', [
+      z.strictObject({ state: z.literal('present'), sha: z.string().regex(/^[0-9a-f]{40,64}$/) }),
+      z.strictObject({ state: z.literal('absent') }),
+      z.strictObject({ state: z.literal('unavailable') }),
+    ]),
+  }),
+  z.strictObject({ status: z.literal('unavailable'), code: z.string() }),
+]);
+const checkoutSyncResultSchema = z.discriminatedUnion('status', [
+  z.strictObject({ status: z.literal('synced'), head: z.string().regex(/^[0-9a-f]{40,64}$/) }),
+  z.strictObject({ status: z.literal('failure'), code: z.string() }),
+]);
 const questionAckSchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('recorded') }),
   z.strictObject({ status: z.literal('refused'), code: z.string().regex(/^[A-Z_]{1,64}$/) }),
@@ -47,6 +72,7 @@ export async function serveOwnerRegistration(
     add: binding => bindings.add({ ...privateCapabilities, ...binding }),
     close: () => bindings.close(),
     launch: (request, endpoint, signal, secrets, relay, onHandoff) => launchWorker(host, request, endpoint, root, signal, secrets, relay, onHandoff),
+    guest: { preservationGate: request => observeGondolinPreservation(vm, request), syncCheckout: request => syncGondolinCheckout(vm, request) },
   });
 }
 
@@ -69,6 +95,11 @@ export type BootOwnerParts = {
     token: string | undefined,
     /** `holder-closed`: the worker that held the grant ended; Control did not withdraw it. */ reason?: 'holder-closed',
   ): void;
+  /** #458: the preservation programs this owner runs in its guest for the host (an adapter whose host reaches the guest otherwise has none). */
+  guest?: {
+    preservationGate(request: z.infer<typeof preservationGateSchema>): Promise<PreservationObservation>;
+    syncCheckout(request: z.infer<typeof checkoutSyncSchema>): Promise<CheckoutSync>;
+  };
   launch(
     request: Parameters<typeof launchWorker>[1],
     endpoint: string,
@@ -78,6 +109,28 @@ export type BootOwnerParts = {
     onHandoff?: Parameters<typeof launchWorker>[7],
   ): ReturnType<typeof launchWorker>;
 };
+
+/** #458: the boot owner answers the preservation programs the host asks for; every other message goes to `handlers`. */
+function withGuestPrograms<P, H extends { message(request: Envelope, channel: Channel, peer: P): Promise<void> }>(
+  guest: BootOwnerParts['guest'],
+  handlers: H,
+): H {
+  const run = async (request: Envelope): Promise<Envelope['payload']> => {
+    if (request.kind === 'preservation-gate') {
+      const parsed = preservationGateSchema.safeParse(request.payload);
+      return guest && parsed.success ? await guest.preservationGate(parsed.data) : { status: 'unavailable', code: 'GUEST_PROGRAM_REQUEST_INVALID' };
+    }
+    const parsed = checkoutSyncSchema.safeParse(request.payload);
+    return guest && parsed.success ? await guest.syncCheckout(parsed.data) : { status: 'failure', code: 'GUEST_PROGRAM_REQUEST_INVALID' };
+  };
+  return {
+    ...handlers,
+    async message(request, channel, peer) {
+      if (request.kind !== 'preservation-gate' && request.kind !== 'checkout-sync') return handlers.message(request, channel, peer);
+      await channel.send(frame(request.message_id, `${request.kind}-result`, await run(request), request.message_id));
+    },
+  };
+}
 
 /** The boot owner endpoint over an adapter's parts. Only this endpoint accepts registration and worker launches of the boot. */
 export async function serveBootOwner(root: string, identity: { workId: string; environmentRef: string; bootRef: BootRef }, parts: BootOwnerParts) {
@@ -96,7 +149,7 @@ export async function serveBootOwner(root: string, identity: { workId: string; e
   let sequence = 0;
   const server = await listen(
     join(directory, 'owner'),
-    {
+    withGuestPrograms(parts.guest, {
       async message(request, channel, peer) {
         if (request.kind === 'deliver-directive') {
           const worker = launched.get(channel);
@@ -344,7 +397,7 @@ export async function serveBootOwner(root: string, identity: { workId: string; e
             pending.reject(new Error('QUESTION_RELAY_CLOSED'));
           }
       },
-    },
+    }),
     { kind: 'host-boot', binding: Object.freeze({ ...identity }) },
   );
   let closing: Promise<void> | undefined;
@@ -360,6 +413,28 @@ export async function serveBootOwner(root: string, identity: { workId: string; e
       })());
     },
   };
+}
+
+/** #458: one fixed preservation program in the guest of a Gondolin boot, asked of its owner by the host; one request, one answer. */
+export const askPreservationGate = (root: string, environment: EnvironmentRef, boot: BootRef, payload: z.infer<typeof preservationGateSchema>) =>
+  askBootOwner(root, environment, boot, 'preservation-gate', payload, preservationObservationSchema);
+export const askCheckoutSync = (root: string, environment: EnvironmentRef, boot: BootRef, payload: z.infer<typeof checkoutSyncSchema>) =>
+  askBootOwner(root, environment, boot, 'checkout-sync', payload, checkoutSyncResultSchema);
+async function askBootOwner<T>(root: string, environment: EnvironmentRef, boot: BootRef, kind: string, payload: Envelope['payload'], answer: z.ZodType<T>) {
+  const { owner } = await ownedEnvironment(root, environment);
+  const channel = await connect(join(bootRuntimePaths(root, boot).directory, 'owner'), {
+    kind: 'host-boot',
+    binding: { workId: owner.workId, environmentRef: environment, bootRef: boot },
+  });
+  try {
+    const id = randomUUID();
+    await channel.send(frame(id, kind, payload));
+    const response = await channel.messages[Symbol.asyncIterator]().next();
+    if (response.done || response.value.kind !== `${kind}-result` || response.value.reply_to !== id) throw new Error('BOOT_OWNER_UNAVAILABLE');
+    return answer.parse(response.value.payload);
+  } finally {
+    channel.close();
+  }
 }
 
 /** Host half of existing executeTool composition. Context is an explicit trusted

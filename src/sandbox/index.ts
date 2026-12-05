@@ -171,7 +171,7 @@ export { prepareReleaseGondolinSdk, verifyDevelopmentGondolinSdk as verifyGondol
 // Ticket 47 build tool (operator/supervisor only, never at runtime): a NEW guest asset version whose root ext4 has a journal.
 export { deriveJournaledGuestAssets } from './guest-journal.js';
 import { connectReadTools, type ToolCall, type ReadResult, type ToolContext } from './read-tools.js';
-import { registerOwnerTools } from './owner-registration.js';
+import { askCheckoutSync, askPreservationGate, registerOwnerTools } from './owner-registration.js';
 export type { ToolContext, ToolCall, ReadCall, ReadResult, ToolProjection, ReadBinding } from './read-tools.js';
 export type { WriteCall } from './write-tools.js';
 
@@ -306,6 +306,52 @@ export function createSandbox({
     } catch {
       return unavailable;
     }
+  };
+  const remoteOf = (repository: string) => (remoteUrl ?? ((scope: { repository: string }) => `https://github.com/${scope.repository}.git`))({ repository });
+  /** #458: `use` gets the given credential or the host's one-fetch reduced credential (Contents:read), revoked right after (V2-24). */
+  const withFetchCredential = async <T>(
+    repository: string,
+    installationId: number | undefined,
+    use: (token: string) => Promise<T>,
+    given?: { readonly token: string },
+  ): Promise<T | { credential: string }> => {
+    if (given) return use(given.token);
+    if (!repositoryFetch || installationId === undefined) return { credential: 'CHECKOUT_NOT_COMPOSED' };
+    let fetched: { readonly token: string };
+    try {
+      fetched = await repositoryFetch.fetch({ repository, installationId, workflows: false });
+    } catch {
+      return { credential: 'CHECKOUT_CREDENTIAL_UNAVAILABLE' };
+    }
+    try {
+      return await use(fetched.token);
+    } finally {
+      await repositoryFetch.revoke(fetched).catch(() => {});
+    }
+  };
+  /** #458: with a starting commit, a started Gondolin boot whose checkout is not brought to the starting commit is stopped, never handed out. */
+  const startFromBranch = async (
+    environment: EnvironmentRef,
+    started: StartResult,
+    checkout?: { repository: string; commit: string; branch?: string; installationId?: number; credential?: { token: string } },
+  ): Promise<StartResult> => {
+    if (started.status !== 'success' || !checkout) return started;
+    const { repository, commit, branch, installationId, credential } = checkout;
+    const synced =
+      branch === undefined
+        ? { status: 'failure' as const, code: 'CHECKOUT_SYNC_REQUEST_INVALID' }
+        : await withFetchCredential(
+            repository,
+            installationId,
+            token => askCheckoutSync(root, environment, started.boot, { remote: remoteOf(repository), branch, commit, token }),
+            credential,
+          ).catch(() => ({ status: 'failure' as const, code: 'CHECKOUT_SYNC_FAILED' }));
+    const code = 'credential' in synced ? synced.credential : synced.status === 'failure' ? synced.code : null;
+    if (code === null) return started;
+    const stopped = await stopEnvironment(root, environment, started.boot, 'end').catch(() => null);
+    return stopped?.cessationConfirmed
+      ? { status: 'failure', code, boot: started.boot }
+      : { status: 'indeterminate', code: 'CESSATION_NOT_CONFIRMED', boot: started.boot, detail: code };
   };
   return {
     /**
@@ -451,8 +497,8 @@ export function createSandbox({
      * v2 ticket 07 (V2-06): what the preservation gate observes IN the guest of a Lambda boot, by a fixed host-run program: tracked
      * changes, untracked files that are not ignored, stash, HEAD, and the Work branch tip `ls-remote` returns for the repository URL the
      * HOST names. `ls-remote` uses the host's one-fetch reduced credential (Contents:read), delivered as process environment of that
-     * one `git` and revoked right after. Guest-attested: the caller confirms the tip with its own read of `origin`. An environment of
-     * another adapter keeps its disk and has no gate.
+     * one `git` and revoked right after. Guest-attested: the caller confirms the tip with its own read of `origin`. #458: a Gondolin
+     * environment runs the same program in the guest of `boot`, through that boot's owner.
      */
     async preservationGate({
       environment,
@@ -468,8 +514,13 @@ export function createSandbox({
       branch: string;
     }): Promise<PreservationObservation> {
       if (!/^env-[a-f0-9]{64}$/.test(environment)) return { status: 'unavailable', code: 'ENVIRONMENT_REF_INVALID' };
-      if (!(await isLambdaEnvironment(root, environment))) return { status: 'unavailable', code: 'PRESERVATION_GATE_NOT_APPLICABLE' };
       if (!repositoryFetch) return { status: 'unavailable', code: 'CHECKOUT_NOT_COMPOSED' };
+      if (!(await isLambdaEnvironment(root, environment))) {
+        const observed = await withFetchCredential(repository, installationId, token =>
+          askPreservationGate(root, environment, boot, { remote: remoteOf(repository), branch, token }),
+        ).catch(() => ({ status: 'unavailable' as const, code: 'PRESERVATION_OBSERVATION_FAILED' }));
+        return 'credential' in observed ? { status: 'unavailable', code: observed.credential } : observed;
+      }
       let credential: { readonly token: string };
       try {
         credential = await repositoryFetch.fetch({ repository, installationId, workflows: false });
@@ -576,7 +627,8 @@ export function createSandbox({
      * boot still launching, whatever its pass; this boot leaves that set when its start returns. */
     /** `diskRemedy` (ticket 47): the operator's explicit decision for a preserved disk that fails its check, applied by this start only. */
     /** `checkout`/`reason` (v2 ticket 04): under the Lambda adapter the starting commit is cloned from `origin` INSIDE the guest with the
-     * given in-memory credential, and the boot is recorded as a first start or a planned swap. The Gondolin adapter ignores both. */
+     * given in-memory credential, and the boot is recorded as a first start or a planned swap. #458: the Gondolin adapter brings the
+     * checkout its disk keeps to that commit IN the guest (`checkoutSyncProgram`); it ignores `reason`. */
     async start({
       environment,
       configuration,
@@ -652,8 +704,9 @@ export function createSandbox({
       const parsed = validateConfiguration(configuration);
       if (!parsed.valid) return { status: 'failure', code: parsed.errors[0]?.code ?? 'SANDBOX_CONFIGURATION_INVALID' };
       let release: (() => void) | null = null;
+      let started: StartResult;
       try {
-        return await startEnvironment(
+        started = await startEnvironment(
           root,
           guestAssets,
           environment,
@@ -664,6 +717,7 @@ export function createSandbox({
       } finally {
         (release as (() => void) | null)?.();
       }
+      return startFromBranch(environment, started, checkout);
     },
     async observe({ environment, boot }: { environment: EnvironmentRef; boot?: BootRef }): Promise<Observation> {
       // v2 ticket 04 (V2-02 Observar): the condition of a Lambda boot is the service's own answer, read by any process from the boot's record.
