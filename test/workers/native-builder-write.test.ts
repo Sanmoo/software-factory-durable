@@ -184,7 +184,6 @@ test('Factory adapter fixed lexical mode routes owned EACCES path only to guest 
   const { mkdtemp, mkdir, chmod, realpath, writeFile, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
   const { createWriteTool } = await import('#factory-pi');
-  assert.notEqual(process.getuid?.(), 0, 'permission negative requires non-root');
   const root = await mkdtemp(join(tmpdir(), 'w105-'));
   await chmod(root, 0o700);
   const blocked = join(root, 'blocked');

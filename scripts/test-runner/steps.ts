@@ -510,7 +510,7 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
         ...(run.randomSeed === undefined ? [] : ['--test-randomize', `--test-random-seed=${run.randomSeed}`]),
         distFile(file),
       ];
-      const exit = await execute(node, args, root, fileEnvironment(childEnv, run), signal);
+      const exit = await execute(...asAccount(node, args), root, fileEnvironment(childEnv, run), signal);
       const result: FileResult = { file, ms: exit.ms, ok: exit.code === 0 && !signal.aborted, counts: parseTapCounts(exit.output) };
       if (!result.ok) result.output = signal.aborted ? `${file}: stopped by the tier budget or an interruption` : exit.output;
       return result;
@@ -712,4 +712,14 @@ export function hostLacks(env: NodeJS.ProcessEnv): Set<Capability> {
   const lacking = new Set<Capability>();
   if (spawnSync('systemctl', ['--user', 'show-environment'], { env, stdio: 'ignore', timeout: 10_000 }).status !== 0) lacking.add('systemd-user');
   return lacking;
+}
+
+/**
+ * A test file run by root runs without the capabilities that bypass file permissions, as an ordinary account (the guest's builder, a
+ * developer's) runs it: the tests that need a permission refusal get one, and none passes only because root ignores modes.
+ */
+export function asAccount(command: string, args: string[], uid = process.getuid?.()): [string, string[]] {
+  if (uid !== 0) return [command, args];
+  const dropped = '-dac_override,-dac_read_search';
+  return ['setpriv', [`--bounding-set=${dropped}`, `--inh-caps=${dropped}`, '--', command, ...args]];
 }

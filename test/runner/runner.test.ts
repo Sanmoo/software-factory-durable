@@ -1,9 +1,22 @@
 import assert from 'node:assert/strict';
 import { test, mock } from 'node:test';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { parseManifest, parseTapCounts, type FileResult } from '../../scripts/test-runner/lib.ts';
 import { runTier, type FileRun, type Steps } from '../../scripts/test-runner/runner.ts';
-import { childEnvironment, composeStatic, eslintFindings, execute, fileEnvironment, pointerFindings, tscFindings } from '../../scripts/test-runner/steps.ts';
+import {
+  asAccount,
+  childEnvironment,
+  composeStatic,
+  eslintFindings,
+  execute,
+  fileEnvironment,
+  pointerFindings,
+  tscFindings,
+} from '../../scripts/test-runner/steps.ts';
 import type { Change, IntegralRecord } from '../../scripts/test-runner/selection.ts';
 import { fixturePolicy } from './policy-fixture.ts';
 
@@ -973,4 +986,22 @@ test('a family that failed at night blocks a change in its scope, which leaves t
     outOfScope.events.filter(event => event.startsWith('run ')),
     ['run test/a.test.ts'],
   );
+});
+
+test('a test file run by root runs without the capabilities that bypass file permissions; another account runs it as is', async () => {
+  assert.deepEqual(asAccount('node', ['--test', 'a.js'], 1000), ['node', ['--test', 'a.js']]);
+  assert.deepEqual(asAccount('node', ['--test', 'a.js'], 0), [
+    'setpriv',
+    ['--bounding-set=-dac_override,-dac_read_search', '--inh-caps=-dac_override,-dac_read_search', '--', 'node', '--test', 'a.js'],
+  ]);
+  if (process.getuid?.() !== 0) return;
+  // Under root, the command really runs without the bypass: a directory of mode 000 refuses it.
+  const dir = await mkdtemp(join(tmpdir(), 'as-account-'));
+  try {
+    await mkdir(join(dir, 'closed'), { mode: 0 });
+    const [command, args] = asAccount(process.execPath, ['-e', `require('node:fs').readdirSync(${JSON.stringify(join(dir, 'closed'))})`], 0);
+    assert.match(spawnSync(command, args, { encoding: 'utf8' }).stderr, /EACCES/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

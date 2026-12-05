@@ -112,7 +112,7 @@ test('a release serves only its own canonical root; wrong extraction and changed
   // Extraction without preserved permissions under a private umask changes modes: refused, never chmod-repaired.
   const masked = join(work, 'masked');
   await mkdir(masked, { mode: 0o700 });
-  assert.equal(spawnSync('sh', ['-c', `umask 077 && tar -xkf "$1" -C "$2"`, 'sh', join(output, report.archive), masked]).status, 0);
+  assert.equal(spawnSync('sh', ['-c', `umask 077 && tar --no-same-permissions -xkf "$1" -C "$2"`, 'sh', join(output, report.archive), masked]).status, 0);
   const wrong = factory(masked, ['setup', '--json']);
   assert.equal(wrong.status, 0, wrong.stderr);
   const wrongChecks: Check[] = JSON.parse(wrong.stdout).diagnostics.checks;
