@@ -71,8 +71,31 @@ test('joinStack: a Base below the top of its stack, or the pull request in anoth
     const world = await githubWorld(t, { issues: [], pulls: [], stacks: { 'acme/project': structuredClone([...stacks]) as object[] } });
     const joined = await adapter(world.root, world.executable).joinStack!(worldScope, { basePullRequest: 5, pullRequest: 6 });
     assert.deepEqual([joined.kind, joined.kind !== 'joined' && joined.code], ['known-failure', code]);
+    assert.equal(joined.kind !== 'joined' && joined.top, code === 'BASE_NOT_STACK_TOP' ? 7 : undefined, 'the refusal names the top');
     assert.equal((await world.trace()).filter(entry => entry.method === 'POST' && entry.endpoint.includes('/stacks')).length, 0);
   }
+});
+
+test("changePullBase: one PATCH of the own pull request's base, to the branch of the stack's top", async t => {
+  const pull = {
+    id: 9006,
+    node_id: 'PR_6',
+    number: 6,
+    title: 'x',
+    body: null,
+    state: 'open' as const,
+    merged_at: null,
+    head: { ref: 'factory/3-c', repo: { id: 3 } },
+    user: { id: 1, login: 'factory-app[bot]', type: 'Bot' },
+  };
+  const world = await githubWorld(t, { issues: [], pulls: [pull] });
+  const changed = await adapter(world.root, world.executable).changePullBase!(worldScope, { pullRequest: 6, base: 'factory/2-b' });
+  assert.equal(changed.kind, 'changed');
+  const writes = (await world.trace()).filter(entry => entry.endpoint.startsWith('/repos/') && entry.method !== 'GET');
+  assert.deepEqual(
+    writes.map(entry => [entry.method, entry.endpoint, entry.body]),
+    [['PATCH', '/repos/acme/project/pulls/6', '{"base":"factory/2-b"}']],
+  );
 });
 
 test('readBaseMerge: the pull request timeline events and both comparisons, each with where its commits sit and the identity of its patch', async t => {

@@ -150,16 +150,50 @@ async function onWork<T>(session: Session, work_id: string, change: (work: WorkR
   }, BACKGROUND_CONTEXT);
 }
 
-/** The native stack a Stacked Work's own pull request joined, above its Base's: recorded once, while that pull request is still its own. */
+/**
+ * The native stack a Stacked Work's own pull request joined, right above its Base's: recorded once, while that pull request is still its
+ * own and, after a retarget to the stack's top, while that top is still the recorded Base.
+ */
 export async function recordStack(
   session: Session,
   work_id: string,
-  input: { base: string; basePullRequest: number; pullRequest: number; stack: number },
+  input: { base: string; ticket: string; basePullRequest: number; pullRequest: number; stack: number },
 ): Promise<'recorded' | 'stale'> {
   return onWork(session, work_id, work => {
-    if (work.stack || work.publication?.pullRequest?.number !== input.pullRequest) return 'stale' as const;
-    work.stack = { base: input.base, basePullRequest: input.basePullRequest, stack: input.stack, at: new Date().toISOString() };
+    if ((work.stack && (work.stack.stack !== null || work.stack.base !== input.base)) || work.publication?.pullRequest?.number !== input.pullRequest)
+      return 'stale' as const;
+    work.stack = {
+      ...work.stack,
+      base: input.base,
+      ticket: input.ticket,
+      basePullRequest: input.basePullRequest,
+      stack: input.stack,
+      at: new Date().toISOString(),
+    };
     history(work, 'stack-joined', null, `#${input.pullRequest} on #${input.basePullRequest} in stack ${input.stack}`);
+    return 'recorded' as const;
+  });
+}
+
+/**
+ * The own pull request retargeted to the branch of the stack's top, another Work of the Factory, which becomes its Base: it joins the stack
+ * once it contains that top's head (the stack rebase Repair takes it there). Recorded while the pull request is still its own, off any stack.
+ */
+export async function retargetStack(
+  session: Session,
+  work_id: string,
+  input: { base: string; ticket: string; basePullRequest: number; branch: string; pullRequest: number },
+): Promise<'recorded' | 'stale'> {
+  return onWork(session, work_id, work => {
+    const publication = work.publication;
+    const pull = publication?.pullRequest;
+    if (work.stack?.stack != null || !publication || pull?.number !== input.pullRequest) return 'stale' as const;
+    const at = new Date().toISOString();
+    history(work, 'stack-retargeted', null, `#${input.pullRequest}:${publication.base}->${input.branch} (top #${input.basePullRequest})`);
+    publication.base = input.branch;
+    publication.pullRequest = { ...pull, base: input.branch };
+    publication.updatedAt = at;
+    work.stack = { base: input.base, ticket: input.ticket, basePullRequest: input.basePullRequest, stack: null, at };
     return 'recorded' as const;
   });
 }

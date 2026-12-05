@@ -141,7 +141,7 @@ export function round(number: number, input: RoundInput = {}): ReviewRoundView {
     delivery: null,
   };
 }
-export const exempt = (number: number, kind: 'unchanged' | 'identical-commit', reviewedRound: number, input: RoundInput = {}) =>
+export const exempt = (number: number, kind: NonNullable<ReviewRoundView['exemption']>['kind'], reviewedRound: number, input: RoundInput = {}) =>
   round(number, {
     ...input,
     kind: 'exemption',

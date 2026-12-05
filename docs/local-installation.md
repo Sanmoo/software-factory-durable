@@ -541,9 +541,15 @@ bloqueado também retorna exit 3.
 Num repositório com `stackedPullRequests: true`, o diagnóstico consulta a API de stacks do GitHub; se ela
 responde 404 (GitHub Enterprise Server, ou stacks não oferecidas), o resultado do repositório traz em
 `warnings` que nada vai empilhar ali e que os Trabalhos esperam o merge como antes. O aviso não muda o exit.
-Com stacks oferecidas, um Trabalho cuja única Dependência pendente é um Trabalho da fábrica no mesmo repositório,
+Com stacks oferecidas, um Trabalho cuja Dependência pendente é um Trabalho da fábrica no mesmo repositório,
 com PR Pronto para revisão humana, começa sobre a branch desse PR e abre o seu PR com base nela; a fábrica junta
 os dois PRs numa stack nativa (o App usa `pull_requests: write`, que já tem). A Dependência só é satisfeita pelo merge.
+Com várias Dependências pendentes na mesma pilha, ele começa sobre a mais alta, que precisa estar Pronta; em pilhas
+diferentes ou fora de pilha, ele espera. Irmãos sobre a mesma Dependência começam em paralelo e entram na stack pelo
+topo, na ordem de publicação: quando o topo é PR de outro Trabalho da fábrica, ela troca a base do PR para a branch do
+topo (um PATCH do PR), rebaseia o Trabalho sobre o head do topo com o Reparo abaixo e então o junta à stack. A Base
+registrada, e mostrada no Painel, passa a ser esse Trabalho logo abaixo. Um rebase limpo, com o mesmo patch
+(`git patch-id --stable` da captura), não gera nova rodada dos Revisores.
 Depois do merge da Base, o GitHub troca a base do PR empilhado para o tronco e o rebaseia. A fábrica adota esse
 novo head sem nova rodada dos Revisores quando confirma o evento `automatic_base_change_succeeded` antes do push,
 o novo head sobre o commit de merge da Base e o mesmo patch; faltando um sinal, a mudança segue tratada como de uma pessoa.

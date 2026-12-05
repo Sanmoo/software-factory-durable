@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   classifyCapture,
+  classifyRepairCapture,
   concludeRound,
   deliveryPrompt,
   exemptionPrompt,
@@ -10,6 +11,7 @@ import {
   lastReviewed,
   opinionCorrelated,
   planReviews,
+  rebaseBasis,
   sameProposal,
   verifyExecution,
 } from '../../src/control/rules/review.js';
@@ -590,6 +592,53 @@ test('a capture needs a review when the reviewed round has no summary, and is ex
   });
 });
 
+const patchId = 'e'.repeat(40);
+const reviewedPatch = (value: ReviewRoundView): ReviewRoundView => ({
+  ...value,
+  handoff: { ...value.handoff, summary: { ...value.handoff.summary!, patchId } },
+});
+test("a base update Repair's capture of exactly the reviewed patch, rebased onto the Base, needs no reviewer; any other capture does", () => {
+  const reviewed = reviewedPatch(round(1, { findings: { spec: ['S1'] } }));
+  const now = (extra: Partial<ProposalHandoff> = {}, clean = true) =>
+    summary(2, { clean, headMatches: clean }, { head: 'd'.repeat(40), base: '9'.repeat(40), patchId, ...extra });
+  assert.deepEqual(classifyRepairCapture({ summary: now(), identity: identity(), rounds: [], rebased: reviewed }), {
+    kind: 'exemption',
+    exemption: { kind: 'rebased', reviewedRound: 1, head: 'd'.repeat(40), reviewedHead: b40, contentSha256: '7'.repeat(64) },
+  });
+  for (const [label, capture, basis] of [
+    ['another patch', now({ patchId: 'f'.repeat(40) }), reviewed],
+    ['an unknown patch identity', now({ patchId: null }), reviewed],
+    ['a tree that is not clean', now({}, false), reviewed],
+    ['another request version', now({ spec: { ...summary(2).spec!, version: 'v2' } }), reviewed],
+    ['another branch', now({ branch: 'factory/4-y' }), reviewed],
+    ['a reviewed round without an applicable conclusion', now(), { ...reviewed, conclusion: 'incomplete' as const }],
+  ] as const)
+    assert.deepEqual(classifyRepairCapture({ summary: capture, identity: identity(), rounds: [], rebased: basis }), { kind: 'review' }, label);
+  assert.deepEqual(classifyRepairCapture({ summary: now(), identity: identity(), rounds: [], rebased: null }), { kind: 'review' }, 'not a base update Repair');
+});
+
+test('a rebased capture is verified by the reviewed round it stands on, and only through that exemption', () => {
+  const rebased = exempt(2, 'rebased', 1, { head: 'd', declarations: { gates: [gate('docs', 'passed')] }, closing: true, clean: true });
+  const verified = verifyExecution({ at: 'now', workId: 'w', rounds: [rebased], rebased: round(1), question: () => null, source: () => false });
+  assert.deepEqual(
+    [verified.status, verified.reasons, verified.reviewedRound, verified.applicability],
+    ['verified', [], 1, { kind: 'rebased', head: 'd'.repeat(40), reviewedHead: b40 }],
+  );
+  assert.deepEqual(verify([rebased]).reasons, ['NO_REVIEW_ROUND'], 'without the round it stands on');
+});
+
+test('a base update Repair stands on the verified reviewed round of the Execution its pull request carries; no other Execution does', () => {
+  const reviewed = round(3);
+  const basis = { executionId: 'e-1', review: { rounds: [round(2), reviewed], verification: { status: 'verified', reviewedRound: 3 } } };
+  const work = { publication: { basisExecutionId: 'e-1' }, previousExecutions: [basis] as unknown as ExecutionView[] };
+  const repair = (code: string) => ({ request: { repair: { reasons: [{ code }] } } }) as unknown as ExecutionView;
+  assert.equal(rebaseBasis(work, repair('BASE_UPDATE_REQUIRED')), reviewed);
+  assert.equal(rebaseBasis(work, repair('MERGE_CONFLICT')), null, 'a conflict Repair is reviewed');
+  assert.equal(rebaseBasis(work, { request: {} } as unknown as ExecutionView), null);
+  const unverified = { ...work, previousExecutions: [{ ...basis, review: { ...basis.review, verification: { status: 'not-verified', reviewedRound: 3 } } }] };
+  assert.equal(rebaseBasis(unverified as unknown as typeof work, repair('BASE_UPDATE_REQUIRED')), null);
+});
+
 test('the exemption notice names why no new round is needed', () => {
   const tail =
     'The round 1 opinions (conclusion findings) still apply, and your treatments and gates of this capture are recorded. Your tools are available again. ' +
@@ -604,6 +653,11 @@ test('the exemption notice names why no new round is needed', () => {
     exemptionPrompt({ round: 3, conclusion: 'findings', exemption: { kind: 'identical-commit', ...exemption } }),
     `FACTORY REVIEW — capture 3: no new reviewer round is needed: commit ${'d'.repeat(40)} holds exactly the content reviewed in round 1 ` +
       `(clean tree, same content identity ${'7'.repeat(64)}). ${tail}`,
+  );
+  assert.equal(
+    exemptionPrompt({ round: 3, conclusion: 'findings', exemption: { kind: 'rebased', ...exemption } }),
+    `FACTORY REVIEW — capture 3: no new reviewer round is needed: commit ${'d'.repeat(40)} carries exactly the patch reviewed in round 1, ` +
+      `rebased onto the Base's head (clean tree). ${tail}`,
   );
 });
 

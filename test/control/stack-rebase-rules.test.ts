@@ -21,7 +21,14 @@ const stacked = (ancestry: StackAncestry | null = null, change: { head?: string;
     pullRequest: { headSha: change.head ?? head },
   },
 });
-const base = (change: Partial<BaseHead> = {}): BaseHead => ({ work_id: 'w-base', ready: true, branch: 'factory/1-a', head: baseHead, ...change });
+const base = (change: Partial<BaseHead> = {}): BaseHead => ({
+  work_id: 'w-base',
+  settled: true,
+  ready: true,
+  branch: 'factory/1-a',
+  head: baseHead,
+  ...change,
+});
 const notContained = { baseHead, head, contained: false, at };
 
 test('a ready Base whose head is not an ancestor of the Stacked Work head gives the base update reason onto the Base branch and head', () => {
@@ -55,6 +62,12 @@ test('a Base not ready (its Repair under way), another Base, the same head or a 
     ['head not linked', stacked(notContained, { linked: [] }), base()],
   ];
   for (const [label, work, below] of cases) assert.deepEqual(stackRebaseReason(work, below), { kind: 'none' }, label);
+});
+
+test("retargeted to the stack's top, not joined yet, the Work is rebased onto the top's settled head, ready for human review or not", () => {
+  const retargeted = { ...stacked(notContained), stack: { base: 'w-base', stack: null, ancestry: notContained } };
+  assert.equal(stackRebaseReason(retargeted, base({ ready: false })).kind, 'triggers');
+  assert.deepEqual(stackRebaseReason(retargeted, base({ ready: false, settled: false })), { kind: 'none' }, 'a top whose head is about to change');
 });
 
 const reason = (code: 'BASE_UPDATE_REQUIRED' | 'MERGE_CONFLICT') => ({

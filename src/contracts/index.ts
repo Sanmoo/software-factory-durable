@@ -230,6 +230,8 @@ export type ProposalHandoff = {
   patches: Record<'committed' | 'staged' | 'unstaged', { path: string; bytes: number; sha256: string }> & {
     own?: { path: string; bytes: number; sha256: string };
   };
+  /** `git patch-id --stable` of the committed patch (null: no change): equal after a clean rebase. Absent in earlier captures. */
+  patchId?: string | null;
   spec: { version: string; sources: string; sha256: string } | null;
   instructions: { version: string; sources: string; sha256: string } | null;
   /** Guest paths of the present changed files (sorted, at most 20) the reviewers must read in full; the index lists all of them. */

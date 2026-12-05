@@ -104,6 +104,25 @@ test('AC1: the handoff index covers committed, staged, unstaged, new and removed
   assert.match(index.reviewerNote, /read/);
 });
 
+test('the identity of the committed patch is kept by a clean rebase onto a moved base, and changes with the patch', async t => {
+  const f = await fixture(t);
+  const first = JSON.parse(run(f));
+  assert.match(first.patchId, /^[0-9a-f]{40}$/);
+  git(f.checkout, 'stash', '-q', '-u');
+  git(f.checkout, 'checkout', '-q', 'main');
+  await writeFile(join(f.checkout, 'kept.txt'), 'a line above\nkept\n');
+  git(f.checkout, 'commit', '-q', '-am', 'the base moves');
+  const moved = git(f.checkout, 'rev-parse', 'HEAD');
+  git(f.checkout, 'checkout', '-q', 'factory/3-abcdef12');
+  git(f.checkout, 'rebase', '-q', 'main');
+  const rebased = JSON.parse(run({ ...f, base: moved }, '2'));
+  assert.notEqual(rebased.head, first.head);
+  assert.equal(rebased.patchId, first.patchId);
+  await writeFile(join(f.checkout, 'committed.txt'), 'another change\n');
+  git(f.checkout, 'commit', '-q', '-am', 'more work');
+  assert.notEqual(JSON.parse(run({ ...f, base: moved }, '3')).patchId, first.patchId);
+});
+
 test('AC1: a round directory is never overwritten and invalid inputs are refused before any effect', async t => {
   const f = await fixture(t);
   run(f);

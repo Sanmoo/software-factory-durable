@@ -164,8 +164,15 @@ def write(name, data):
     return {"path": view + "/" + name, "bytes": len(data), "sha256": digest(data)}
 diff = ["diff", "--binary", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color"]
 stage = "git-diff-patches"
-patches = {"committed": write("committed.patch", git(*diff, base, "HEAD")), "staged": write("staged.patch", git(*diff, "--cached")),
+committed = git(*diff, base, "HEAD")
+patches = {"committed": write("committed.patch", committed), "staged": write("staged.patch", git(*diff, "--cached")),
            "unstaged": write("unstaged.patch", git(*diff))}
+# The identity of the committed patch, blind to line numbers and blob ids: a clean rebase onto another base keeps it.
+stage = "git-patch-id"
+p = subprocess.run(G + ["patch-id", "--stable"], input=committed, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+if p.returncode != 0:
+    fail("GIT_FAILED")
+patch_id = (text(p.stdout).split() or [None])[0]
 own_changed = None
 if preserved is not None and preserved["ancestor"]:
     # q34-ghadv-v2/v3: the review SUBJECT of a reconciliation is the Builder's own work on top of the authorized remote tip (the human commits
@@ -205,7 +212,7 @@ def latest(kind):
 summary = {"version": 1, "round": int(rnd), "index": view + "/index.json", "head": head, "branch": branch, "base": base, "mergeBase": merge_base,
            "counts": counts, "patches": patches, "spec": latest("spec"), "instructions": latest("instructions"),
            "changed": changed[:20], "changedTruncated": len(changed) > 20, "content": content,
-           "commits": commits[-20:], "commitsTruncated": len(commits) > 20, "commitCount": commit_count}
+           "commits": commits[-20:], "commitsTruncated": len(commits) > 20, "commitCount": commit_count, "patchId": patch_id}
 if preserved is not None:
     summary["preserved"] = preserved
 if own_changed is not None:
@@ -254,6 +261,7 @@ export const handoffSummarySchema = z.strictObject({
   mergeBase: z.string().regex(hex40).nullable(),
   counts: z.strictObject({ entries: count, committed: count, staged: count, unstaged: count, untracked: count, removed: count }),
   patches: z.strictObject({ committed: patch, staged: patch, unstaged: patch, own: patch.optional() }),
+  patchId: z.string().regex(hex40).nullable().optional(),
   spec: version,
   instructions: version,
   changed: z.array(guestPath('/workspace/checkout/')).max(20),

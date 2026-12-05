@@ -63,7 +63,8 @@ const permissions = {
   // Ticket 16 readiness conversion (spec §9.2 step 7/§9.3), a controller effect: ONE draft/ready GraphQL mutation of the own PR, fresh grant
   // per conversion, used for that mutation only and revoked right after. Pull requests W is the narrowest App permission carrying it.
   'readiness-write': { metadata: 'read', pull_requests: 'write' },
-  // A Stacked Work's pull request joins its Base's in a native stack: ONE POST to the stacks API (create, or add on top), nothing else.
+  // A Stacked Work's pull request joins its Base's in a native stack: ONE POST to the stacks API (create, or add on top), or ONE PATCH of its
+  // own pull request's base to the stack's top branch; nothing else.
   'stack-write': { metadata: 'read', pull_requests: 'write' },
   // Ticket 25 `reopen <work>` (spec §11.3), a controller effect: ONE reopenPullRequest GraphQL mutation of the Work's OWN pull request closed
   // without merge, fresh single-use grant revoked right after. Pull requests W only; never merge, review or any other state change.
@@ -181,6 +182,8 @@ export interface GitHubAccess {
     scope: GitHubScope,
     write: { kind: 'create'; pullRequests: number[] } | { kind: 'add'; stack: number; pullRequests: number[] },
   ): Promise<GitHubWrite>;
+  /** A Stacked Work's own pull request retargeted to the branch of the stack's top before it joins: one PATCH of its base, same guarantees as `comment`. */
+  pullBaseWrite(scope: GitHubScope, pullRequest: number, base: string): Promise<GitHubWrite>;
   /** The admission label taken off an issue at the end of a Work's cycle: one relative removal, same guarantees as `comment`. */
   removeAdmissionLabel(scope: GitHubScope, issueNumber: number, label: string): Promise<GitHubWrite>;
   /**
@@ -956,6 +959,17 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
         input: JSON.stringify({ pull_requests: write.pullRequests }),
         status: add ? 200 : 201,
         invalid: 'INVALID_STACK_WRITE',
+        what: 'change',
+      });
+    },
+    pullBaseWrite(scope, pullRequest, base) {
+      return issueWrite(scope, pullRequest, typeof base === 'string' && Boolean(base) && base.length <= 255, {
+        purpose: 'stack-write',
+        endpoint: `/repos/${scope.repository}/pulls/${pullRequest}`,
+        input: JSON.stringify({ base }),
+        method: 'PATCH',
+        status: 200,
+        invalid: 'INVALID_PULL_BASE',
         what: 'change',
       });
     },

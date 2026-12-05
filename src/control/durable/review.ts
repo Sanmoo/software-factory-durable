@@ -3,7 +3,16 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { Harness, ProposalIdentity, ReviewerRole, ReviewOpinion, StartProfile } from '../../contracts/index.js';
 import type { HandoffEvent } from '../../workers/index.js';
 import type { ExecutionView, QuestionView, ReviewRoundView } from '../types.js';
-import { concludeRound, inheritedRounds, lastReviewed, reviewerRoles, verifyExecution, type CaptureClass, type ReviewPlan } from '../rules/review.js';
+import {
+  concludeRound,
+  exemptionBasis,
+  inheritedRounds,
+  rebaseBasis,
+  reviewerRoles,
+  verifyExecution,
+  type CaptureClass,
+  type ReviewPlan,
+} from '../rules/review.js';
 import { notRetriedReasons, reviewProfile, type CarryPlan } from '../rules/review-recovery.js';
 import { works, type WorkRecord } from './admission.js';
 import { budgetHistory } from './execution.js';
@@ -63,7 +72,7 @@ export function recordHandoff(
     const firstRound = execution.review?.firstRound ?? input.firstRound ?? 1;
     if (current || input.event.round !== (rounds.at(-1)?.round ?? firstRound - 1) + 1) return 'refused' as const;
     const exemption = input.classification?.kind === 'exemption' && !input.failure ? input.classification.exemption : null;
-    const reviewed = exemption ? lastReviewed(rounds) : undefined;
+    const reviewed = exemptionBasis(exemption, rounds, rebaseBasis(work, execution));
     if (exemption && reviewed?.round !== exemption.reviewedRound) return 'refused' as const;
     const at = new Date().toISOString();
     const summary = input.event.status === 'captured' ? input.event.summary : null;
@@ -345,6 +354,7 @@ export async function recordVerification(session: Session, work_id: string, exec
       workId: work_id,
       rounds: execution.review.rounds,
       inherited,
+      rebased: rebaseBasis(work, execution),
       question: id => known.get(id) ?? null,
       source: reference => sources.has(reference),
     });

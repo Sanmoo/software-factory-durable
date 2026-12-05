@@ -548,16 +548,33 @@ export function githubDoubles(remote: Remote) {
         },
         repo.repository,
       ),
-    // A new native stack [Base, top], or the top added on the stack whose top is the Base.
+    // A new native stack [Base, top], or the top added on the stack whose top is the Base; a Base below the top is refused, naming the top.
     joinStack: (_repo, input) =>
       track(
         'joinStack',
         () => {
           const stacks = (remote.nativeStacks ??= []);
-          const found = stacks.findIndex(stack => stack.at(-1) === input.basePullRequest);
+          const found = stacks.findIndex(stack => stack.includes(input.basePullRequest));
+          const top = stacks[found]?.at(-1);
+          if (top !== undefined && top !== input.basePullRequest)
+            return { kind: 'known-failure' as const, observedAt: observedAt(), code: 'BASE_NOT_STACK_TOP', nextStep: 'synthetic', top };
           if (found >= 0) stacks[found]!.push(input.pullRequest);
           else stacks.push([input.basePullRequest, input.pullRequest]);
           return { kind: 'joined' as const, observedAt: observedAt(), stack: (found >= 0 ? found : stacks.length - 1) + 1 };
+        },
+        input,
+      ),
+    // The observed pull request targets the new base (its recheck too).
+    changePullBase: (_repo, input) =>
+      track(
+        'changePullBase',
+        () => {
+          const found = remote.pullRequests?.[input.pullRequest];
+          if (found?.kind === 'observed') {
+            found.pullRequest = { ...found.pullRequest, baseRef: input.base };
+            if (found.recheck.state === 'complete') found.recheck.value = { ...found.recheck.value, baseRef: input.base };
+          }
+          return { kind: 'changed' as const, observedAt: observedAt() };
         },
         input,
       ),

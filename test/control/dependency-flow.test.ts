@@ -395,6 +395,10 @@ async function publishedPair(
   t: { after(fn: () => Promise<void>): void },
   options: {
     top?: boolean | 'published';
+    /** #3's only Dependency (default #2): #1 makes it a sibling of #2, published over #1's branch. */
+    over?: 1 | 2;
+    /** #4, another sibling over #1, published with #10 over #1's branch. */
+    fourth?: boolean;
     execution?: (remote: Remote) => ExecutionPorts;
     /** The head of each Work's pull request by Ticket number (default: the fixtures' head for all). */
     heads?: Record<number, string>;
@@ -410,13 +414,21 @@ async function publishedPair(
       pullRequest: { ...observed.pullRequest, pullRequestId: 9000 + number, nodeId: `PR_node${number}`, number, headRef, baseRef },
     };
   };
+  const over = options.over ?? 2;
+  const below = over === 1 ? 'factory/1-a' : 'factory/2-b';
   const remote: Remote = {
     pulls: {},
-    issues: [remoteIssue(1), remoteIssue(2, { blockedBy: [1] }), ...(options.top ? [remoteIssue(3, { blockedBy: [2] })] : [])],
+    issues: [
+      remoteIssue(1),
+      remoteIssue(2, { blockedBy: [1] }),
+      ...(options.top ? [remoteIssue(3, { blockedBy: [over] })] : []),
+      ...(options.fourth ? [remoteIssue(4, { blockedBy: [1] })] : []),
+    ],
     pullRequests: {
       7: pull(7, 'factory/1-a', 'main', options.heads?.[1]),
       8: pull(8, 'factory/2-b', 'factory/1-a', options.heads?.[2]),
-      ...(options.top === 'published' ? { 9: pull(9, 'factory/3-c', 'factory/2-b', options.heads?.[3]) } : {}),
+      ...(options.top === 'published' ? { 9: pull(9, 'factory/3-c', below, options.heads?.[3]) } : {}),
+      ...(options.fourth ? { 10: pull(10, 'factory/4-d', 'factory/1-a', options.heads?.[4]) } : {}),
     },
   };
   const h = await harness(t, remote, { ...scope, stackedPullRequests: true, ...options.configured }, options.execution?.(remote));
@@ -434,12 +446,16 @@ async function publishedPair(
   };
   await seedReady(opened.session, ids[1]!, published(7, 'factory/1-a', 'main'));
   await seedReady(opened.session, ids[2]!, published(8, 'factory/2-b', 'factory/1-a'));
-  if (options.top === 'published') await seedReady(opened.session, ids[3]!, published(9, 'factory/3-c', 'factory/2-b'));
+  if (options.top === 'published') await seedReady(opened.session, ids[3]!, published(9, 'factory/3-c', below));
+  if (options.fourth) await seedReady(opened.session, ids[4]!, published(10, 'factory/4-d', 'factory/1-a'));
   await opened.close();
   await (await h.start()).time.sleeping();
   for (let round = 0; round < 6; round++) {
     const works = await h.byNumber();
-    if ([1, 2, ...(options.top === 'published' ? [3] : [])].every(number => works[number]!.readiness?.flag.observed === 'ready')) break;
+    if (
+      [1, 2, ...(options.top === 'published' ? [3] : []), ...(options.fourth ? [4] : [])].every(number => works[number]!.readiness?.flag.observed === 'ready')
+    )
+      break;
     await h.cycle();
   }
   await h.cycle();
@@ -672,6 +688,142 @@ test('in a stack of three, only the Work right above the changed Base is rebased
   const works = await h.byNumber();
   assert.equal((await correctionOf(h, works[2]!.work_id))?.reasons?.[0]?.code, 'BASE_UPDATE_REQUIRED');
   assert.equal(await correctionOf(h, works[3]!.work_id), null, '#2 has its own Repair under way: #3 is not rebased onto a head about to change');
+});
+
+test('siblings over the same ready Dependency both start stacked over it, in parallel', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(1, { blockedBy: [2] }), remoteIssue(2), remoteIssue(3, { blockedBy: [2] })] };
+  const { h, base } = await withReadyBase(t, remote, { ...scope, stackedPullRequests: true });
+  const works = await h.byNumber();
+  for (const number of [1, 3]) {
+    assert.equal(works[number]!.dependencies.latest!.stackedOn?.work_id, base, `#${number}`);
+    assert.deepEqual([works[number]!.impediments, works[number]!.dispatch.reasons], [[], ['EXECUTION_NOT_ENABLED']], `#${number}`);
+  }
+});
+
+/** #2 and #3 (and #4 with `fourth`) published as siblings over #1's branch, cycled until each of them is retargeted or on the stack. */
+async function siblings(
+  t: { after(fn: () => Promise<void>): void },
+  options: {
+    heads?: Record<number, string>;
+    fourth?: boolean;
+    merges?: boolean;
+    configured?: { correctionLimit?: number };
+    graph?: Remote['graph'];
+  } = {},
+) {
+  let shared: Remote | undefined;
+  const { h, ids } = await publishedPair(t, {
+    top: 'published',
+    over: 1,
+    ...options,
+    execution: remote => {
+      shared = remote;
+      if (options.merges) remote.ownMerges = { mergedAt: {} };
+      if (options.graph) remote.graph = options.graph;
+      return executionDoubles(remote, []).ports;
+    },
+  });
+  await joined(h, options.fourth ? [2, 3, 4] : [2, 3]);
+  return { h, ids, remote: shared! };
+}
+const showOf = async (h: Awaited<ReturnType<typeof publishedPair>>['h'], work_id: string) =>
+  ((await h.control().inspect({ kind: 'show', work_id })) as Extract<ShowView, { kind: 'work' }>).work;
+
+test('the second sibling to publish is retargeted to the first on top of the stack and joins above it: [Dependency, first, second]', async t => {
+  const { h, ids, remote } = await siblings(t);
+  assert.deepEqual(remote.nativeStacks, [[7, 8, 9]]);
+  assert.deepEqual(
+    h.github.calls.filter(call => call.method === 'changePullBase').map(call => call.args),
+    [{ pullRequest: 9, base: 'factory/2-b' }],
+  );
+  const second = (await h.byNumber())[3]!;
+  assert.deepEqual(
+    [second.stack?.base, second.stack?.ticket, second.stack?.basePullRequest, second.stack?.stack],
+    [ids[2], '#2', 8, 1],
+    'its Base is the Work right below it, not its Dependency',
+  );
+  const work = await showOf(h, second.work_id);
+  assert.equal(work.publication?.base, 'factory/2-b');
+  assert.ok(work.history.some(item => item.event === 'stack-retargeted'));
+  assert.equal(work.correction, null, 'it already contained the top head: nothing to rebase');
+});
+
+test("a sibling that does not contain the top's head is rebased onto the top's branch by a free Repair before it joins", async t => {
+  const { h, ids, remote } = await siblings(t, { heads: { 3: divergedHead }, configured: { correctionLimit: 0 } });
+  const correction = await correctionOf(h, ids[3]!);
+  assert.deepEqual(
+    correction?.reasons?.map(item => [item.code, item.subject, item.headSha, item.baseTip]),
+    [['BASE_UPDATE_REQUIRED', 'factory/2-b', divergedHead, 'd'.repeat(40)]],
+  );
+  assert.match(correction?.nextStep ?? '', /not charged to the corrections budget/);
+  assert.equal((await showOf(h, ids[3]!)).budget?.corrections.consumed, 0);
+  assert.deepEqual(remote.nativeStacks, [[7, 8]], 'it joins only once it contains the top');
+});
+
+test('a sibling whose pull request conflicts with the top it was retargeted to gets the conflict Repair of today', async t => {
+  let shared: Remote | undefined;
+  const { h, ids } = await publishedPair(t, {
+    top: 'published',
+    over: 1,
+    heads: { 3: divergedHead },
+    execution: remote => ((shared = remote), executionDoubles(remote, []).ports),
+  });
+  const pull = shared!.pullRequests![9] as Extract<PullRequestObservation, { kind: 'observed' }>;
+  pull.pullRequest = { ...pull.pullRequest, mergeable: false };
+  await joined(h, [2, 3]);
+  const reasons = (await correctionOf(h, ids[3]!))?.reasons?.map(item => [item.code, item.subject]);
+  assert.ok(
+    reasons?.some(([code, subject]) => code === 'MERGE_CONFLICT' && subject === 'factory/2-b'),
+    JSON.stringify(reasons),
+  );
+});
+
+/** The Repair of a Work ended with its pull request at `head`: published, linked, and nothing left under way. */
+async function rebasedTo(h: Awaited<ReturnType<typeof publishedPair>>['h'], remote: Remote, work_id: string, number: number, head: string) {
+  await h.stop();
+  const opened = await openStore(h.storagePath);
+  await opened.session.commit(async tx => {
+    const work = (await tx.doc(works, work_id, null)).work!;
+    work.correction = null;
+    work.queue = { ...work.queue, pending: false };
+    work.impediments = [];
+    work.publication!.pullRequest = { ...work.publication!.pullRequest!, headSha: head };
+    work.publication!.linkedHeads = [...(work.publication!.linkedHeads ?? []), head];
+  }, BACKGROUND_CONTEXT);
+  await opened.close();
+  const pull = remote.pullRequests![number] as Extract<PullRequestObservation, { kind: 'observed' }>;
+  pull.pullRequest = { ...pull.pullRequest, headSha: head };
+  if (pull.recheck.state === 'complete') pull.recheck.value = { ...pull.recheck.value, headSha: head };
+  await (await h.start()).time.sleeping();
+  for (let round = 0; round < 6; round++) await h.cycle();
+}
+
+test('when another sibling took the top during the Repair, the Work is retargeted and rebased onto the new top, and ends on the stack', async t => {
+  const rebased = '6'.repeat(40);
+  const again = '7'.repeat(40);
+  const graph = { [topHead]: ['d'.repeat(40)], [rebased]: ['d'.repeat(40)], [again]: [topHead] };
+  const { h, ids, remote } = await siblings(t, { heads: { 3: divergedHead, 4: topHead }, fourth: true, graph });
+  assert.deepEqual(remote.nativeStacks, [[7, 8, 10]], '#4 contained the top and joined while #3 was being rebased');
+  await rebasedTo(h, remote, ids[3]!, 9, rebased);
+  const correction = await correctionOf(h, ids[3]!);
+  assert.deepEqual(
+    correction?.reasons?.map(item => [item.code, item.subject, item.baseTip]),
+    [['BASE_UPDATE_REQUIRED', 'factory/4-d', topHead]],
+    'refused on #2, retargeted to #4, rebased again',
+  );
+  assert.equal((await h.byNumber())[3]!.stack?.base, ids[4]);
+  await rebasedTo(h, remote, ids[3]!, 9, again);
+  assert.deepEqual(remote.nativeStacks, [[7, 8, 10, 9]]);
+  assert.deepEqual([(await h.byNumber())[3]!.stack?.base, (await h.byNumber())[3]!.stack?.stack], [ids[4], 1]);
+});
+
+test("the merge of the linearized stack's top by merge-async delivers every Work of the stack", async t => {
+  const { h, remote } = await siblings(t, { merges: true });
+  assert.deepEqual(remote.nativeStacks, [[7, 8, 9]]);
+  assert.deepEqual(mergePullRequest(remote, 9, 'merge-async'), { status: 200 });
+  await h.cycle();
+  const works = await h.byNumber();
+  assert.deepEqual([works[1]!.result, works[2]!.result, works[3]!.result], ['delivered', 'delivered', 'delivered']);
 });
 
 test("GitHub's merge of a stacked pull request fails while it does not descend linearly from its Base, and succeeds after its rebase", () => {
