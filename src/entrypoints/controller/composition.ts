@@ -485,8 +485,10 @@ export async function composeProductionExecution(input: ProductionInput): Promis
   };
   const skillPack = await productionSkillPack();
   const pack = skillPacks[skillPack];
+  // #460: the port of the configured adapter; it serves only that adapter's environments.
   const sandbox = createSandbox({
     root: input.root,
+    adapter: adapter.adapter,
     ...(input.guestAssets ? { guestAssets: input.guestAssets } : {}),
     repositoryFetch: createRepositoryFetchCredentials({ github: input.github, repositories: input.effective.repositories }),
     artifactSeeds: [{ name: pack.seedName, directory: pack.directory }],
