@@ -381,92 +381,100 @@ export type RecoveryRecord = {
   question?: string;
 };
 
+/** The public Sandbox lifecycle of one adapter, as Control calls it. */
+export type SandboxPort = {
+  /**
+   * v2 (V2-03): what the installation's single sandbox declares about itself. Control decides from these values only (never from which
+   * sandbox or service is behind them): a repository requiring a capability that is not declared never starts (V2-04), and "stop
+   * preserves the disk/workspace" holds only where `persistentDisk` is declared. Absent = composed without a declaration (before v2):
+   * no capability gate. The production composition always declares it.
+   */
+  capabilities?: SandboxCapabilities;
+  /** `recreateSeeds` (ticket 50): artifact seeds the operator explicitly decided to recreate (divergent copy set aside, never deleted). */
+  /** `environment` (ticket 44): the Work's pinned declaration; a NEW environment is created from the base disk prepared for it (an existing one
+   * keeps the base it was created from). `retryEnvironmentBase`: the operator's retry of a failed/incomplete base preparation. */
+  prepare(input: {
+    workId: string;
+    configuration: unknown;
+    checkout: CheckoutRequest;
+    recreateSeeds?: readonly string[];
+    environment?: PinnedEnvironment & { repository: string; repositoryId: number };
+    retryEnvironmentBase?: boolean;
+  }): Promise<PreparedWork>;
+  /** `pass`: identity of the dispatch pass that reserved this Execution (ticket 24; correlation/evidence only). */
+  /** `diskRemedy` (ticket 47): the operator's repair/replace decision for a preserved disk that fails its check, applied by this boot only. */
+  /** `checkout` (v2 ticket 06): given ONLY when the sandbox declares no persistent disk and `prepare` returned no checkout: the boot clones
+   * this commit of `origin` inside the guest, on the Work branch. Control names the commit from its own read of `origin`. The successful
+   * result then also carries `seeds` (Factory material written into the guest of this boot). */
+  /** `reason` (v2 ticket 09, V2-10): `planned-swap` when this boot replaces another boot of the same Execution; absent = `start`. */
+  start(input: {
+    environment: EnvironmentRef;
+    configuration: unknown;
+    pass?: string;
+    diskRemedy?: 'repair-disk' | 'replace-disk';
+    checkout?: { repository: string; installationId: number; commit: string; branch: string };
+    reason?: 'start' | 'planned-swap';
+  }): Promise<StartResult>;
+  stop(input: { environment: EnvironmentRef; boot: BootRef; reason: string }): Promise<StopResult>;
+  /** Ticket 12: Host identity of a handed-off proposal (confined reads); required when `reviews` is composed. */
+  observeProposal?(input: { environment: EnvironmentRef; round: number }): Promise<ProposalIdentity>;
+  /** Ticket 13: Host confirmation of a preserved-source authorization (confined, no-follow read: the file exists and is listed in the
+   * version's sources.json). Absent = no preserved-source authorization is ever correlated. */
+  verifyPreservedSource?(input: { environment: EnvironmentRef; reference: string }): Promise<{ status: 'verified' | 'invalid'; code: string }>;
+  /** Ticket 26: Sandbox `observe` (host path, works without the old Gondolin owner); without `boot`, the environment's current boot. */
+  observe?(input: { environment: EnvironmentRef; boot?: BootRef }): Promise<{ condition: string; cessationConfirmed: boolean; boot?: BootRef | null }>;
+  /** Ticket 48: Host fingerprint of the Work's checkout (confined reads of Git metadata + a bounded walk of the tree; no host git, no guest
+   * command). Absent = progress after a budget end is never established (it goes to recovery). */
+  observeCheckout?(input: { environment: EnvironmentRef }): Promise<CheckoutFingerprint>;
+  /** v2 ticket 07 (V2-06): the preservation gate's observation, made IN the guest of the environment's current boot by a fixed program
+   * the host runs (workspace state, stash, HEAD and `ls-remote` of the Work branch). Required of a sandbox that declares no persistent
+   * disk; absent there, nothing is ever treated as preserved. */
+  preservationGate?(input: {
+    environment: EnvironmentRef;
+    boot: BootRef;
+    repository: string;
+    installationId: number;
+    branch: string;
+  }): Promise<PreservationObservation>;
+  /** v2 ticket 11 (V2-21): what a dropped tool channel left unconfirmed on one boot. Read only when the sandbox declares
+   * `channelRecovery`, before the Execution's end is recorded and again before its boot is stopped; the result is recorded durably. */
+  channelReport?(input: { environment: EnvironmentRef; boot: BootRef }): Promise<ChannelReport>;
+  /** v2 ticket 14 (V2-32): what the boots of one environment consumed, as the sandbox reports it (seconds, size label, reasons; its own
+   * unit). Read for inspection only; Control sums and shows it and never derives a duration or a price. Absent = the installation's
+   * sandbox has no such report and the usage view is unchanged. */
+  usage?(input: { environment: EnvironmentRef }): Promise<BootUsageReport>;
+  /** v2 ticket 14 (V2-32): builds of the environment base per environment key, for the installation usage view. Absent = not shown. */
+  environmentBuilds?(): Promise<EnvironmentBuildReport>;
+  /**
+   * v2 ticket 10 (V2-15): resolves when the sandbox CONFIRMED that the environment of this boot ended on its own (`null` once `signal`
+   * aborts). Asked only of a sandbox that declares `environmentWatch`, for the boot of a running Execution. How and how often the
+   * sandbox observes is its own business: Control never learns an interval and keeps no watchdog over silent work.
+   */
+  awaitEnvironmentEnd?(input: {
+    environment: EnvironmentRef;
+    boot: BootRef;
+    signal: AbortSignal;
+  }): Promise<{ reason: string | null; terminatedAt: string | null } | null>;
+  /**
+   * v2 ticket 09 (V2-13): half the rotation margin is left and the call of this invocation has not returned: the sandbox interrupts
+   * it (the call then answers as one whose result is not known). Asked only of a sandbox that declares a boot duration. Absent or
+   * `unavailable` = nothing is interrupted, and the boot ends with whatever the gate did not accept (the loss path).
+   */
+  interruptCalls?(input: {
+    environment: EnvironmentRef;
+    boot: BootRef;
+    invocationId: string;
+  }): Promise<{ status: 'interrupted'; calls: number } | { status: 'unavailable'; code: string }>;
+};
+/** One Sandbox adapter of the installation (ADR 0011): its name, its Slots, its configuration (interpreted by Sandbox only) and its port. */
+export type SandboxAdapterPort = { adapter: string; capacity: number; configuration: unknown; sandbox: SandboxPort };
+/** The execution ports with the installation's Sandbox adapters as an ordered list, in the order of preference. */
+export type AdapterExecutionPorts = Omit<ExecutionPorts, 'sandbox' | 'configuration' | 'capacity'> & {
+  sandboxes: readonly SandboxAdapterPort[];
+};
 /** Injected execution boundaries (spec §2.4/Q11): public Sandbox lifecycle, Workers activation and the Builder credential projection. */
 export type ExecutionPorts = {
-  sandbox: {
-    /**
-     * v2 (V2-03): what the installation's single sandbox declares about itself. Control decides from these values only (never from which
-     * sandbox or service is behind them): a repository requiring a capability that is not declared never starts (V2-04), and "stop
-     * preserves the disk/workspace" holds only where `persistentDisk` is declared. Absent = composed without a declaration (before v2):
-     * no capability gate. The production composition always declares it.
-     */
-    capabilities?: SandboxCapabilities;
-    /** `recreateSeeds` (ticket 50): artifact seeds the operator explicitly decided to recreate (divergent copy set aside, never deleted). */
-    /** `environment` (ticket 44): the Work's pinned declaration; a NEW environment is created from the base disk prepared for it (an existing one
-     * keeps the base it was created from). `retryEnvironmentBase`: the operator's retry of a failed/incomplete base preparation. */
-    prepare(input: {
-      workId: string;
-      configuration: unknown;
-      checkout: CheckoutRequest;
-      recreateSeeds?: readonly string[];
-      environment?: PinnedEnvironment & { repository: string; repositoryId: number };
-      retryEnvironmentBase?: boolean;
-    }): Promise<PreparedWork>;
-    /** `pass`: identity of the dispatch pass that reserved this Execution (ticket 24; correlation/evidence only). */
-    /** `diskRemedy` (ticket 47): the operator's repair/replace decision for a preserved disk that fails its check, applied by this boot only. */
-    /** `checkout` (v2 ticket 06): given ONLY when the sandbox declares no persistent disk and `prepare` returned no checkout: the boot clones
-     * this commit of `origin` inside the guest, on the Work branch. Control names the commit from its own read of `origin`. The successful
-     * result then also carries `seeds` (Factory material written into the guest of this boot). */
-    /** `reason` (v2 ticket 09, V2-10): `planned-swap` when this boot replaces another boot of the same Execution; absent = `start`. */
-    start(input: {
-      environment: EnvironmentRef;
-      configuration: unknown;
-      pass?: string;
-      diskRemedy?: 'repair-disk' | 'replace-disk';
-      checkout?: { repository: string; installationId: number; commit: string; branch: string };
-      reason?: 'start' | 'planned-swap';
-    }): Promise<StartResult>;
-    stop(input: { environment: EnvironmentRef; boot: BootRef; reason: string }): Promise<StopResult>;
-    /** Ticket 12: Host identity of a handed-off proposal (confined reads); required when `reviews` is composed. */
-    observeProposal?(input: { environment: EnvironmentRef; round: number }): Promise<ProposalIdentity>;
-    /** Ticket 13: Host confirmation of a preserved-source authorization (confined, no-follow read: the file exists and is listed in the
-     * version's sources.json). Absent = no preserved-source authorization is ever correlated. */
-    verifyPreservedSource?(input: { environment: EnvironmentRef; reference: string }): Promise<{ status: 'verified' | 'invalid'; code: string }>;
-    /** Ticket 26: Sandbox `observe` (host path, works without the old Gondolin owner); without `boot`, the environment's current boot. */
-    observe?(input: { environment: EnvironmentRef; boot?: BootRef }): Promise<{ condition: string; cessationConfirmed: boolean; boot?: BootRef | null }>;
-    /** Ticket 48: Host fingerprint of the Work's checkout (confined reads of Git metadata + a bounded walk of the tree; no host git, no guest
-     * command). Absent = progress after a budget end is never established (it goes to recovery). */
-    observeCheckout?(input: { environment: EnvironmentRef }): Promise<CheckoutFingerprint>;
-    /** v2 ticket 07 (V2-06): the preservation gate's observation, made IN the guest of the environment's current boot by a fixed program
-     * the host runs (workspace state, stash, HEAD and `ls-remote` of the Work branch). Required of a sandbox that declares no persistent
-     * disk; absent there, nothing is ever treated as preserved. */
-    preservationGate?(input: {
-      environment: EnvironmentRef;
-      boot: BootRef;
-      repository: string;
-      installationId: number;
-      branch: string;
-    }): Promise<PreservationObservation>;
-    /** v2 ticket 11 (V2-21): what a dropped tool channel left unconfirmed on one boot. Read only when the sandbox declares
-     * `channelRecovery`, before the Execution's end is recorded and again before its boot is stopped; the result is recorded durably. */
-    channelReport?(input: { environment: EnvironmentRef; boot: BootRef }): Promise<ChannelReport>;
-    /** v2 ticket 14 (V2-32): what the boots of one environment consumed, as the sandbox reports it (seconds, size label, reasons; its own
-     * unit). Read for inspection only; Control sums and shows it and never derives a duration or a price. Absent = the installation's
-     * sandbox has no such report and the usage view is unchanged. */
-    usage?(input: { environment: EnvironmentRef }): Promise<BootUsageReport>;
-    /** v2 ticket 14 (V2-32): builds of the environment base per environment key, for the installation usage view. Absent = not shown. */
-    environmentBuilds?(): Promise<EnvironmentBuildReport>;
-    /**
-     * v2 ticket 10 (V2-15): resolves when the sandbox CONFIRMED that the environment of this boot ended on its own (`null` once `signal`
-     * aborts). Asked only of a sandbox that declares `environmentWatch`, for the boot of a running Execution. How and how often the
-     * sandbox observes is its own business: Control never learns an interval and keeps no watchdog over silent work.
-     */
-    awaitEnvironmentEnd?(input: {
-      environment: EnvironmentRef;
-      boot: BootRef;
-      signal: AbortSignal;
-    }): Promise<{ reason: string | null; terminatedAt: string | null } | null>;
-    /**
-     * v2 ticket 09 (V2-13): half the rotation margin is left and the call of this invocation has not returned: the sandbox interrupts
-     * it (the call then answers as one whose result is not known). Asked only of a sandbox that declares a boot duration. Absent or
-     * `unavailable` = nothing is interrupted, and the boot ends with whatever the gate did not accept (the loss path).
-     */
-    interruptCalls?(input: {
-      environment: EnvironmentRef;
-      boot: BootRef;
-      invocationId: string;
-    }): Promise<{ status: 'interrupted'; calls: number } | { status: 'unavailable'; code: string }>;
-  };
+  sandbox: SandboxPort;
   workers: {
     activate(
       invocation: Invocation,
