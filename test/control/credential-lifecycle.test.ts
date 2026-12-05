@@ -29,7 +29,6 @@ async function harness(
   repositories: (typeof scope)[] = [scope],
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-credential-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const github = githubDoubles(remote);
   // Renewal deadlines run on the calendar: it stands still unless a test jumps it, and a renewal wait ends only when a jump reaches it.
   let at = Date.now();
@@ -93,7 +92,11 @@ async function harness(
       assert.deepEqual(await running, { kind: 'clean' });
     }
   };
-  t.after(halt);
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
+  t.after(async () => {
+    await halt();
+    await rm(dir, { recursive: true, force: true });
+  });
   const work = async (number = 3) =>
     ((await control.inspect({ kind: 'list' })) as ListView).works.find(item => item.ticket.number === number) as WorkView | undefined;
   const until = (predicate: () => Promise<boolean> | boolean) => untilHolds('credential lifecycle condition', predicate, 5);

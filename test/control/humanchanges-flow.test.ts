@@ -21,7 +21,6 @@ const skew = { ms: 0 };
 
 async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote, scripts: Script[]) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-humanchanges-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const github = githubDoubles(remote);
   const execution = executionDoubles(remote, scripts);
   // Calendar of the persisted recovery waits (ticket 26): advanced by the test, never slept.
@@ -48,11 +47,13 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
     time,
   };
   await time.sleeping();
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     if (!current!.stop.signal.aborted) {
       current!.stop.abort();
       await current!.running;
     }
+    await rm(dir, { recursive: true, force: true });
   });
   const work = async () => ((await current!.control.inspect({ kind: 'list' })) as ListView).works[0] as WorkView;
   // Ticket 40: bounded by the runner budget, never an iteration count.

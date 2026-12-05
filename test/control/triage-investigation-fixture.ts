@@ -183,7 +183,6 @@ export async function triageWorld(
   },
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-triage-inv-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const root = join(dir, 'root');
   await mkdir(root, { mode: 0o700 });
   await mkdir(join(dir, 'e'), { mode: 0o700 });
@@ -302,8 +301,10 @@ export async function triageWorld(
     current!.stop.abort();
     assert.deepEqual(await current!.running, { kind: 'clean' });
   }
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     if (current && !current.stop.signal.aborted) await stop();
+    await rm(dir, { recursive: true, force: true });
   });
   const poll = async () => {
     current!.time.advance();

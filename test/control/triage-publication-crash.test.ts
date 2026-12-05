@@ -67,7 +67,6 @@ async function recordedVerdict(dir: string, remote: Remote) {
 
 test('a controller killed between the comment write and the recording of its result; the new Control completes the publication with one comment and no model', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'factory-triage-crash-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const issue = remoteIssue(7, { labels: [{ id: 91, name: 'bug' }] });
   applyLabel(issue, 'needs-triage');
   await writeFile(join(dir, 'github.json'), JSON.stringify({ issues: [issue], pulls: {} } satisfies Remote));
@@ -122,9 +121,11 @@ test('a controller killed between the comment write and the recording of its res
   });
   const stop = new AbortController();
   const running = control.run(stop.signal);
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     stop.abort();
     await running;
+    await rm(dir, { recursive: true, force: true });
   });
   const request = await until('the new Control to conclude the publication', async (): Promise<TriageRequest | undefined> => {
     const [found] = ((await control.inspect({ kind: 'triage-requests' })) as TriageRequestsView).requests;

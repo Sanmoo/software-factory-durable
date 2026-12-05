@@ -18,7 +18,6 @@ async function harness(
   options: { issues?: number[]; capacity?: number; recoveryLimit?: number; repositoryId?: number } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-recovery-flow-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const remote: Remote = { pulls: {}, issues: (options.issues ?? [3]).map(number => remoteIssue(number)) };
   const github = githubDoubles(remote);
   let current:
@@ -57,8 +56,10 @@ async function harness(
     }
     return null;
   }
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     await halt();
+    await rm(dir, { recursive: true, force: true });
   });
   const work = async (number = 3) =>
     ((await current!.control.inspect({ kind: 'list' })) as ListView).works.find(item => item.ticket.number === number) as WorkView;

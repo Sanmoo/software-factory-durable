@@ -121,7 +121,6 @@ const publishGitHub = (number: number) => (remote: Remote, activation: Activatio
 
 async function harness(t: { after(fn: () => Promise<void>): void }, options: { remote: Remote; cards: HttpCard[]; scripts: Script[] }) {
   const root = await mkdtemp(join(tmpdir(), 'factory-jira-coexistence-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
   await chmod(root, 0o700);
   await mkdir(join(root, 'credentials'), { mode: 0o700 });
   const tokenPath = join(root, 'credentials', 'jira-token');
@@ -216,8 +215,10 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: { r
     current!.stop.abort();
     assert.deepEqual(await current!.running, { kind: 'clean' });
   }
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     if (current && !current.stop.signal.aborted) await stop();
+    await rm(root, { recursive: true, force: true });
   });
   const works = async () => ((await current!.control.inspect({ kind: 'list' })) as ListView).works as WorkView[];
   const jiraWork = async () => (await works()).find(item => item.ticket.tracker === 'jira');

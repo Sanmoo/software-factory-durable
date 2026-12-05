@@ -22,7 +22,6 @@ async function harness(
   options: { diskless: boolean },
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-preservation-gate-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const github = githubDoubles(remote);
   const queue: Script[] = [];
   const execution = executionDoubles(remote, queue, options);
@@ -44,11 +43,13 @@ async function harness(
   });
   const stop = new AbortController();
   const running = control.run(stop.signal);
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     if (!stop.signal.aborted) {
       stop.abort();
       await running;
     }
+    await rm(dir, { recursive: true, force: true });
   });
   const work = async () => ((await control.inspect({ kind: 'list' })) as ListView).works[0] as WorkView | undefined;
   const settle = (label: string, predicate: (value: WorkView | undefined) => boolean | undefined) =>

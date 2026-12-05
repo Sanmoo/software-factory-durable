@@ -117,7 +117,6 @@ function ports(calls: Call[], asks: number): ExecutionPorts {
 
 async function harness(t: { after(fn: () => Promise<void>): void }, jira: JiraRemote, options: { asks?: number; recoveryLimit?: number } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-jira-question-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const github = githubDoubles({ issues: [], pulls: {} });
   const doubles = jiraDoubles(jira);
   const calls: Call[] = [];
@@ -147,8 +146,10 @@ async function harness(t: { after(fn: () => Promise<void>): void }, jira: JiraRe
     current!.stop.abort();
     await current!.running;
   }
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     if (current && !current.stop.signal.aborted) await stop();
+    await rm(dir, { recursive: true, force: true });
   });
   const work = async () => ((await current!.control.inspect({ kind: 'list' })) as ListView).works[0] as WorkView;
   const show = async () => (await current!.control.inspect({ kind: 'show', work_id: (await work()).work_id })) as Extract<ShowView, { kind: 'work' }>;

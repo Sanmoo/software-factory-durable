@@ -114,7 +114,6 @@ async function harness(
   options: { asks?: number; seed?: (cards: Cards) => void } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-ticket-comments-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const github = githubDoubles(remote);
   const cards = jira ? jiraDoubles(jira) : null;
   if (cards) options.seed?.(cards);
@@ -135,9 +134,11 @@ async function harness(
   });
   const stop = new AbortController();
   const running = control.run(stop.signal);
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     stop.abort();
     await running;
+    await rm(dir, { recursive: true, force: true });
   });
   await time.sleeping();
   const works = async () => ((await control.inspect({ kind: 'list' })) as ListView).works as WorkView[];

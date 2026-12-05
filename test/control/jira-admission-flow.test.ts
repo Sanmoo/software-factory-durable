@@ -14,7 +14,6 @@ import { blockedBy, card, jiraDoubles, jiraSource, refOf, site, type JiraRemote 
 const other = { ...scope, repository: 'acme/other' };
 async function harness(t: { after(fn: () => Promise<void>): void }, jira: JiraRemote, options: { github?: Remote; sources?: TicketSource[] } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-jira-admission-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const github = githubDoubles(options.github ?? { issues: [], pulls: {} });
   const doubles = jiraDoubles(jira);
   const storagePath = join(dir, 'control.sqlite');
@@ -43,8 +42,10 @@ async function harness(t: { after(fn: () => Promise<void>): void }, jira: JiraRe
     current!.stop.abort();
     assert.deepEqual(await current!.running, { kind: 'clean' });
   }
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     if (current && !current.stop.signal.aborted) await stop();
+    await rm(dir, { recursive: true, force: true });
   });
   const list = async () => (await current!.control.inspect({ kind: 'list' })) as ListView;
   const show = async (work_id: string) => (await current!.control.inspect({ kind: 'show', work_id })) as Extract<ShowView, { kind: 'work' }>;

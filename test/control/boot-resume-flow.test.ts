@@ -20,7 +20,6 @@ const main = 'b'.repeat(40),
 const questionId = '11111111-2222-4333-8444-000000000001';
 async function waiting(t: { after(fn: () => Promise<void>): void }, after: (guest: GuestWorkspace) => Script[] = () => []) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-boot-resume-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
   const github = githubDoubles(remote);
   const queue: Script[] = [];
@@ -49,11 +48,13 @@ async function waiting(t: { after(fn: () => Promise<void>): void }, after: (gues
   });
   const stop = new AbortController();
   const running = control.run(stop.signal);
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     if (!stop.signal.aborted) {
       stop.abort();
       await running;
     }
+    await rm(dir, { recursive: true, force: true });
   });
   const work = async () => ((await control.inspect({ kind: 'list' })) as ListView).works[0] as WorkView | undefined;
   const settle = (label: string, predicate: (value: WorkView | undefined) => boolean | undefined) =>

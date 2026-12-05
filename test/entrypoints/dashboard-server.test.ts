@@ -153,7 +153,7 @@ test('the real controller observed available, then unavailable with its last sta
   await stopFirst();
   text = await observed('Controlador indisponível');
   assert.ok(text.includes('mostrando a última observação') && text.includes('<body class="stale">') && text.includes('Slots <b>0/'), text);
-  await controller();
+  const stopSecond = await controller();
   text = await observed('controlador reiniciado às');
   assert.ok(!text.includes('stale'), text);
   assert.deepEqual(
@@ -161,4 +161,6 @@ test('the real controller observed available, then unavailable with its last sta
     ['available', 'unavailable', 'restarted'],
     JSON.stringify(lines),
   );
+  // The directory hook of `painel` runs first: the controller writing in it stops here, before the test ends.
+  await stopSecond();
 });

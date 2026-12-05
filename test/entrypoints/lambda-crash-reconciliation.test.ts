@@ -38,7 +38,6 @@ test("after a SIGKILL of the controller with a boot in progress, the next owner 
     },
   });
   const dir = await mkdtemp(join(tmpdir(), 'factory-lambda-crash-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const accountFile = join(dir, 'aws-account.json'),
     storagePath = join(dir, 'control.sqlite');
 
@@ -105,11 +104,13 @@ test("after a SIGKILL of the controller with a boot in progress, the next owner 
   assert.deepEqual([before.dispatch, before.dispatchReason], ['closed', 'RECONCILIATION_REQUIRED'], 'nothing is dispatched before the reconciliation');
   const stop = new AbortController();
   const running = control.run(stop.signal);
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     if (!stop.signal.aborted) {
       stop.abort();
       await running;
     }
+    await rm(dir, { recursive: true, force: true });
   });
   const crashedOf = (work: WorkView | undefined) =>
     [...(work?.previousExecutions ?? []), ...(work?.execution ? [work.execution] : [])].find(execution => execution.recovery?.length);

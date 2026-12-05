@@ -26,7 +26,6 @@ async function harness(
   options: { recoveryLimit?: number; /** The sandbox cannot read the channel record of any boot. */ reportUnreadable?: boolean } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-substitute-flow-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
   const github = githubDoubles(remote);
   const queue: Script[] = [];
@@ -119,11 +118,13 @@ async function harness(
   });
   const stop = new AbortController();
   const running = control.run(stop.signal);
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     if (!stop.signal.aborted) {
       stop.abort();
       await running;
     }
+    await rm(dir, { recursive: true, force: true });
   });
   const work = async () => ((await control.inspect({ kind: 'list' })) as ListView).works[0] as WorkView | undefined;
   const settle = (label: string, predicate: (value: WorkView | undefined) => boolean | undefined) =>

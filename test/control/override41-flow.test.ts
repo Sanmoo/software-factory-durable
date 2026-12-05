@@ -22,7 +22,6 @@ const blockedScript: RecoveryScript = { kind: 'ask-preserved', questionId: qid, 
 
 async function harness(t: { after(fn: () => Promise<void>): void }, options: { recoveryLimit?: number } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-override41-flow-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const github = githubDoubles({ pulls: {}, issues: [remoteIssue(3)] });
   let current:
     | {
@@ -60,8 +59,10 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: { r
     }
     return null;
   }
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     await halt();
+    await rm(dir, { recursive: true, force: true });
   });
   const work = async () => ((await current!.control.inspect({ kind: 'list' })) as ListView).works.find(item => item.ticket.number === 3) as WorkView;
   const show = async (work_id: string) => (await current!.control.inspect({ kind: 'show', work_id })) as Extract<ShowView, { kind: 'work' }>;

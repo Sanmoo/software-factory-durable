@@ -10,7 +10,6 @@ import { githubDoubles, manualClock, remoteIssue, foreignPull, ticket, scope, ty
 // Flow level (Q11): real Control + Pi Durable + temporary SQLite; only GitHub (tracker/code repository) and the clock are doubled.
 async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote, polling: Partial<PollingOptions> = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-admission-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const github = githubDoubles(remote);
   const storagePath = join(dir, 'control.sqlite');
   let current: { control: Control; stop: AbortController; running: Promise<{ kind: string }>; time: ReturnType<typeof manualClock> } | undefined;
@@ -36,8 +35,10 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
     current!.stop.abort();
     assert.deepEqual(await current!.running, { kind: 'clean' });
   }
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     if (current && !current.stop.signal.aborted) await stop();
+    await rm(dir, { recursive: true, force: true });
   });
   const list = async () => (await current!.control.inspect({ kind: 'list' })) as ListView;
   const status = async () => (await current!.control.inspect({ kind: 'status' })) as ControlStatus;

@@ -13,7 +13,6 @@ import { untilHolds } from '../runner/budget.js';
 // activated, so the cycle ends by cancellation before any Execution). NOT evidence of a real GitHub or Jira site.
 async function harness(t: { after(fn: () => Promise<void>): void }, github: Remote, jira: JiraRemote) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-label-exit-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const doubles = { github: githubDoubles(github), jira: jiraDoubles(jira) };
   const time = manualClock();
   const control = await openControl({
@@ -30,9 +29,11 @@ async function harness(t: { after(fn: () => Promise<void>): void }, github: Remo
   });
   const stop = new AbortController();
   const running = control.run(stop.signal);
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     stop.abort();
     await running;
+    await rm(dir, { recursive: true, force: true });
   });
   await time.sleeping();
   const works = async () => ((await control.inspect({ kind: 'list' })) as ListView).works as WorkView[];

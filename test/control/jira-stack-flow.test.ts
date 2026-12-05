@@ -22,7 +22,6 @@ async function harness(
   remote: Remote = { issues: [], pulls: {}, pullRequests: { 7: observedPull() } },
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-jira-stack-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const github = githubDoubles(remote);
   const doubles = jiraDoubles(jira);
   const storagePath = join(dir, 'control.sqlite');
@@ -52,8 +51,10 @@ async function harness(
     current!.stop.abort();
     await current!.running;
   }
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     if (current && !current.stop.signal.aborted) await stop();
+    await rm(dir, { recursive: true, force: true });
   });
   const byKey = async () =>
     Object.fromEntries(

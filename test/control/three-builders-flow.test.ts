@@ -33,7 +33,6 @@ async function harness(
   },
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-three-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const remote: Remote = { pulls: {}, issues: options.issues.map(number => remoteIssue(number)) };
   const github = githubDoubles(remote);
   options.wrap?.(github);
@@ -63,11 +62,13 @@ async function harness(
     running: control.run(stop.signal),
     time,
   };
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     if (!current!.stop.signal.aborted) {
       current!.stop.abort();
       await current!.running;
     }
+    await rm(dir, { recursive: true, force: true });
   });
   const list = async () => (await current!.control.inspect({ kind: 'list' })) as ListView;
   const work = async (number: number) => (await list()).works.find(item => item.ticket.number === number)!;
