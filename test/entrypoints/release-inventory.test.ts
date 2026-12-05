@@ -298,6 +298,43 @@ test('runtime closure: optional edges are refused when they would need shipping 
   });
 });
 
+test('runtime closure: an optional package with an install script that npm dropped is recorded as omitted, shipped when installed and refused when required', async () => {
+  await workspace(async root => {
+    const sdk = { 'node_modules/@earendil-works/pi-coding-agent': { version: '1.5.2' } };
+    await packageAt(root, 'node_modules/a', { name: 'a', version: '1.0.0' });
+    await packageAt(root, 'node_modules/@earendil-works/pi-coding-agent', { name: '@earendil-works/pi-coding-agent', version: '1.5.2' });
+    // A native addon is built by its install script, and npm leaves it out (with what only it needs) when the build fails: a host
+    // without a compiler has no such package, and the release is built without it.
+    const addon = { version: '1.0.0', optional: true, hasInstallScript: true, dependencies: { helper: '1.0.0' } };
+    const optional = {
+      'node_modules/a': { version: '1.0.0', optionalDependencies: { addon: '1.0.0' } },
+      'node_modules/addon': addon,
+      'node_modules/helper': { version: '1.0.0', optional: true },
+      ...sdk,
+    };
+    await project(root, optional, { a: '1.0.0' });
+    const dropped = await runtimeClosure(root);
+    assert.deepEqual(dropped.keys, ['node_modules/a']);
+    assert.deepEqual(dropped.omitted, [{ from: 'node_modules/a', dependency: 'addon', reason: 'optional-install-script' }]);
+    // Installed, it is part of the release with what it needs, and nothing is recorded as omitted.
+    await packageAt(root, 'node_modules/addon', { name: 'addon', version: '1.0.0' });
+    await packageAt(root, 'node_modules/helper', { name: 'helper', version: '1.0.0' });
+    const built = await runtimeClosure(root);
+    assert.deepEqual(built.keys, ['node_modules/a', 'node_modules/addon', 'node_modules/helper']);
+    assert.deepEqual(built.omitted, []);
+    // The same package that a release cannot do without is an incomplete closure, as is an optional one with no install script.
+    await rm(join(root, 'node_modules/addon'), { recursive: true });
+    await project(
+      root,
+      { ...optional, 'node_modules/a': { version: '1.0.0', dependencies: { addon: '1.0.0' } }, 'node_modules/addon': { ...addon, optional: undefined } },
+      { a: '1.0.0' },
+    );
+    await assert.rejects(runtimeClosure(root), /RELEASE_DEPENDENCY_MISSING/);
+    await project(root, { ...optional, 'node_modules/addon': { ...addon, hasInstallScript: undefined } }, { a: '1.0.0' });
+    await assert.rejects(runtimeClosure(root), /RELEASE_DEPENDENCY_MISSING/);
+  });
+});
+
 test('shipped packages must be exactly the computed closures: unaccounted, nested or misplaced node_modules entries are refused', async () => {
   const dir = (path: string): TreeEntry => [path, 'd', 0o755];
   const file = (path: string): TreeEntry => [path, 'f', 0o644, 1, 'a'.repeat(64)];

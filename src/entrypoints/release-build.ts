@@ -106,9 +106,19 @@ function platformExcluded(target: LockPackage) {
   return excludedBy(target.os, platform()) || excludedBy(target.cpu, arch()) || excludedBy(target.libc, buildLibc());
 }
 
+/**
+ * Why an optional package may be absent from the install: its os/cpu/libc gate EXCLUDES this build platform, or an install script
+ * builds it (a native addon) and npm leaves it out, with what only it needs, when that build fails (no compiler on the host).
+ */
+function absenceReason(kind: 'required' | 'optional' | 'peer', target: LockPackage): 'platform-excluded' | 'optional-install-script' | undefined {
+  if (kind !== 'optional' && target.optional !== true) return undefined;
+  if (platformExcluded(target)) return 'platform-excluded';
+  return target.hasInstallScript === true ? 'optional-install-script' : undefined;
+}
+
 /** Runtime closure from the lockfile (Node resolution order): production dependencies plus the private SDK profile's dependencies.
  * The SDK package itself is replaced by its verified private copy (which carries its own nested dependencies). */
-export type OmittedEdge = { from: string; dependency: string; reason: 'platform-excluded' | 'optional-peer' };
+export type OmittedEdge = { from: string; dependency: string; reason: 'platform-excluded' | 'optional-install-script' | 'optional-peer' };
 const upstreamSdkName = '@earendil-works/pi-coding-agent';
 export async function runtimeClosure(project: string) {
   const lock = JSON.parse(await readFile(join(project, 'package-lock.json'), 'utf8')) as { lockfileVersion: number; packages: Record<string, LockPackage> };
@@ -166,14 +176,11 @@ export async function runtimeClosure(project: string) {
             omitted.push({ from: key, dependency: name, reason: 'optional-peer' });
             continue;
           }
-          // Only an optional package whose os/cpu gate EXCLUDES this build platform is legitimately absent; every other missing edge
-          // (including an optional package this platform could install) is an incomplete closure.
-          const gated = (kind === 'optional' || target.optional === true) && platformExcluded(target);
-          if (gated) {
-            omitted.push({ from: key, dependency: name, reason: 'platform-excluded' });
-            continue;
-          }
-          fail('RELEASE_DEPENDENCY_MISSING');
+          // Every other missing edge (including an optional package this platform could install) is an incomplete closure.
+          const reason = absenceReason(kind, target);
+          if (!reason) fail('RELEASE_DEPENDENCY_MISSING');
+          omitted.push({ from: key, dependency: name, reason });
+          continue;
         }
         await visit(found);
       }
