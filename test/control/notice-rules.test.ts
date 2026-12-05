@@ -222,7 +222,12 @@ const closed = impediment({ code: 'PULL_REQUEST_CLOSED_UNMERGED', scope: 'work',
 const closure = { observedAt: at, pullRequest: 7 };
 
 test('a pull request closed without merge is noticed with reopening it as the act; each closure is its own Notice, and nothing else of the closed cycle is told', () => {
-  const facts = work({ result: 'closed-unmerged', impediments: [closed, notDeclared], closure, environment: { state: 'not-declared', commit: 'c', observedAt: at } });
+  const facts = work({
+    result: 'closed-unmerged',
+    impediments: [closed, notDeclared],
+    closure,
+    environment: { state: 'not-declared', commit: 'c', observedAt: at },
+  });
   const [notice, ...rest] = noticesDue(facts);
   assert.deepEqual(rest, []);
   assert.equal(notice!.key, `PULL_REQUEST_CLOSED_UNMERGED:${at}`);

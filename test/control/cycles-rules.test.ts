@@ -363,5 +363,9 @@ test('the own pull request open again resumes a cycle closed without merge; a su
   assert.deepEqual(reopenResume(work(), 'open'), { kind: 'none' }, 'an open cycle has nothing to resume');
   for (const result of ['cancelled', 'delivered'] as const)
     assert.deepEqual(reopenResume(work({ result, impediments: suspended }), 'open'), { kind: 'none' }, `a ${result} cycle never resumes`);
-  assert.deepEqual(resumeDecision(work({ impediments: suspended }), true), { kind: 'refuse', code: 'NOTHING_TO_RESUME' }, '`factory resume` has nothing of it to lift');
+  assert.deepEqual(
+    resumeDecision(work({ impediments: suspended }), true),
+    { kind: 'refuse', code: 'NOTHING_TO_RESUME' },
+    '`factory resume` has nothing of it to lift',
+  );
 });

@@ -329,8 +329,8 @@ const reevaluable = (reason: string) => refChange.test(reason) || unknownPull.te
  */
 export const reevaluableReasons = (reasons: readonly string[]) => reasons.length > 0 && reasons.every(reevaluable);
 /** A block only by a branch or a pull request the Factory does not explain: the developer corrects it on GitHub, and every pass reads the remote again. */
-export const correctableOnGitHub = (publication: Pick<PublicationView, 'state' | 'reasons'>) =>
-  publication.state === 'blocked' && reevaluableReasons(publication.reasons);
+export const correctableOnGitHub = (publication: Pick<PublicationView, 'state' | 'reasons'> | null | undefined) =>
+  publication?.state === 'blocked' && reevaluableReasons(publication.reasons);
 /** The commit a live basis verified was NOT published before its boot ends (v2 ticket 06): the first reason of that block. */
 export const unpublishedBeforeStop = 'VERIFIED_COMMIT_NOT_PUBLISHED_BEFORE_STOP';
 /** Reasons of a live-basis block that are NOT an undecided read of the remote: reading again decides nothing about them. */
@@ -481,7 +481,14 @@ export function decideDiscovery(input: {
     candidates,
   });
   if (own.length > 1) return blocked([`MULTIPLE_OWN_PULL_REQUESTS:${own.map(item => item.number).join(',')}`]);
-  const unknownPulls = foreign.length ? [`UNKNOWN_PULL_REQUEST:${foreign.map(item => item.number).sort((a, b) => a - b).join(',')}`] : [];
+  const unknownPulls = foreign.length
+    ? [
+        `UNKNOWN_PULL_REQUEST:${foreign
+          .map(item => item.number)
+          .sort((a, b) => a - b)
+          .join(',')}`,
+      ]
+    : [];
   if (unknownPulls.length && input.attempted) return blocked(unknownPulls, own[0] ?? null);
   // Contents W is repository-wide: after an attempt, any other branch/tag changed since the request's snapshot blocks (explicit refs).
   if (input.attempted && input.refsBefore) {

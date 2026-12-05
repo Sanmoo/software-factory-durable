@@ -62,6 +62,23 @@ function recoverUndecided(work: WorkRecord, reevaluation: { reason: string } | n
   work.impediments = work.impediments.filter(item => item.code !== code);
   applyRecoveryRequest(work, { executionId: work.execution?.executionId ?? null, code, at, reason: `question-continue:${code}` });
 }
+/** A read that decided a block: its impediments are this read's, and anything but another block applies as a discovery after the attempt would. */
+function liftDecidedBlock(work: WorkRecord, publication: Publication, outcome: DiscoveryDecision['outcome']) {
+  work.impediments = work.impediments.filter(item => item.code !== publicationImpediment && item.code !== guestEffectImpediment);
+  if (outcome !== 'blocked') publication.state = 'awaiting-discovery';
+}
+/** A pass over a block corrected on GitHub that finds it as it was, or decides nothing: nothing changes. */
+const blockAsItWas = (decision: DiscoveryDecision, publication: Publication) =>
+  decision.outcome === 'incomplete' ||
+  decision.outcome === 'held' ||
+  (decision.outcome === 'blocked' && JSON.stringify(decision.reasons) === JSON.stringify(publication.reasons));
+/** Who corrects a block and how; where a new read may decide differently (another Work's own publication, a corrected marker) the command is named. */
+const blockedNextStep = (reasons: readonly string[], work: { workId: string; marker: string }) =>
+  `Publication is not repeated or adopted automatically (${reasons.join(', ')})` +
+  (reevaluableReasons(reasons)
+    ? ': the developer corrects it on GitHub.'
+    : '. Operator must inspect the branch and pull requests on GitHub and decide explicitly.') +
+  reevaluationGuidance(reasons, work);
 /** Re-derives, from the current publication, the Impediment of a refused publication without the Work's own PR. */
 function syncNotPublishableImpediment(work: WorkRecord, at: string) {
   work.impediments = work.impediments.filter(item => item.code !== notPublishableImpediment);
@@ -499,7 +516,7 @@ export async function recordDiscovery(
       const reevaluation = publication?.state === 'blocked' && publication.reevaluation?.state === 'pending' ? publication.reevaluation : null;
       const reread = !!publication && liveBlockUnread(publication);
       // A block corrected on GitHub is read again on every pass, with no request.
-      const correcting = !!publication && !reevaluation && correctableOnGitHub(publication);
+      const correcting = !reevaluation && correctableOnGitHub(publication);
       if (
         !publication ||
         (publication.state !== 'awaiting-discovery' && publication.state !== 'base-changed' && !reevaluation && !reread && !correcting) ||
@@ -509,9 +526,7 @@ export async function recordDiscovery(
       )
         return 'stale' as const;
       const { decision } = input;
-      // A pass that finds the block as it was, or decides nothing, changes nothing.
-      const unchanged = decision.outcome === 'blocked' && JSON.stringify(decision.reasons) === JSON.stringify(publication.reasons);
-      if (correcting && (unchanged || decision.outcome === 'incomplete' || decision.outcome === 'held')) return copy(publication);
+      if (correcting && blockAsItWas(decision, publication)) return copy(publication);
       const at = new Date().toISOString();
       const previous = publication.discoveries.at(-1);
       const repeated = sameIncomplete(previous, decision, input.branch);
@@ -535,11 +550,6 @@ export async function recordDiscovery(
         liftLiveBlock(work, at, 'discovery');
         return copy(publication);
       }
-      if (correcting) {
-        // Corrected: the block's impediments lift and the decision applies as a re-evaluation's would; still blocked, they are this read's.
-        work.impediments = work.impediments.filter(item => item.code !== publicationImpediment && item.code !== guestEffectImpediment);
-        if (decision.outcome !== 'blocked') publication.state = 'awaiting-discovery';
-      }
       if (reevaluation) {
         // An incomplete read decides nothing: the block and its reasons stay, the re-evaluation stays pending (read again on a later cycle).
         if (decision.outcome === 'incomplete' || decision.outcome === 'held') {
@@ -559,15 +569,8 @@ export async function recordDiscovery(
           input.executionId,
           `${reevaluation.request_id}:${reevaluation.state}${decision.outcome === 'blocked' ? `:${decision.reasons.join(',')}` : `:${decision.outcome}`}`,
         );
-        if (decision.outcome === 'blocked') {
-          // Still blocked: the block's reasons and impediments are those of THIS read (an out-of-scope effect impediment only while one is shown).
-          work.impediments = work.impediments.filter(item => item.code !== publicationImpediment && item.code !== guestEffectImpediment);
-        } else {
-          // Accepted: the false positive's impediments lift and the decision applies exactly as a discovery after the attempt would have.
-          work.impediments = work.impediments.filter(item => item.code !== publicationImpediment && item.code !== guestEffectImpediment);
-          publication.state = 'awaiting-discovery';
-        }
       }
+      if (reevaluation || correcting) liftDecidedBlock(work, publication, decision.outcome);
       publication.reasons = [...decision.reasons];
       // Ticket 21: the changed base was restored (the linked own PR targets the Work's base again): the block lifts and the decision applies.
       if (publication.state === 'base-changed' && decision.outcome !== 'base-changed' && decision.outcome !== 'incomplete') {
@@ -638,12 +641,7 @@ export async function recordDiscovery(
       } else if (decision.outcome === 'blocked') {
         if (decision.pullRequest) await link(decision.pullRequest);
         publication.state = 'blocked';
-        publication.nextStep =
-          (reevaluableReasons(decision.reasons)
-            ? `Publication is not repeated or adopted automatically (${decision.reasons.join(', ')}): the developer corrects it on GitHub.`
-            : `Publication is not repeated or adopted automatically (${decision.reasons.join(', ')}). Operator must inspect the branch and pull requests on GitHub and decide explicitly.`) +
-          // Ticket 61 / A14: where a new read may decide differently (another Work's own publication, a corrected marker) the command is named.
-          reevaluationGuidance(decision.reasons, { workId: work.work_id, marker: publication.marker });
+        publication.nextStep = blockedNextStep(decision.reasons, { workId: work.work_id, marker: publication.marker });
         if (!work.impediments.some(item => item.code === publicationImpediment))
           work.impediments.push(impediment({ code: publicationImpediment, scope: 'work', since: at, nextStep: publication.nextStep }));
         const outOfScope = publicationAttempted(work) ? guestEffectOutOfScope(decision.reasons) : [];

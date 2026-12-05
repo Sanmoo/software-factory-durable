@@ -163,7 +163,8 @@ export function createQuestionDesk(deps: {
   async function recordOwedNotices() {
     for (const work of await deps.readWorks()) {
       if (deps.stopped()) return;
-      if (githubWork(work) && (work.result === 'open' || work.result === 'closed-unmerged' || work.newCycleRefusal)) await recordNotices(session, work.work_id, missing(work));
+      if (githubWork(work) && (work.result === 'open' || work.result === 'closed-unmerged' || work.newCycleRefusal))
+        await recordNotices(session, work.work_id, missing(work));
     }
   }
 
