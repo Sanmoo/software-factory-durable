@@ -16,8 +16,18 @@ import {
   settleCancellation,
 } from '../../src/control/rules/cycles.js';
 import type { ExecutionView, WorkView } from '../../src/control/types.js';
-import { ticket } from './doubles.js';
 import { impedimentOwner } from '../../src/control/rules/impediment-owner.js';
+
+// A Ticket of the doubles' repository (the doubles themselves reach the adapter module, which performs I/O).
+const ticket = (number: number) => ({
+  tracker: 'github' as const,
+  repository: 'acme/project',
+  repositoryId: 3,
+  issueId: 7000 + number,
+  nodeId: `I_node${number}`,
+  number,
+  url: `https://github.com/acme/project/issues/${number}`,
+});
 
 // Pure cycle rules: the variations of the authorization reads, cancellation, resume, reopen and new cycles (flows cover one per mechanism).
 const at = '2026-11-15T12:00:00.000Z';

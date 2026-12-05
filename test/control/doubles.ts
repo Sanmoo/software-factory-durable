@@ -1,6 +1,6 @@
 // Test doubles for the IssueTracker/CodeRepository contracts and the polling clock.
 // They replace GitHub only; Control, Pi Durable and SQLite stay real in every flow test.
-import { githubDependencyObservation } from '../../src/issue-tracker/github-dependency-observation.js';
+import { githubDependencyObservation } from '../../src/issue-tracker/index.js';
 import type {
   DependencyReads,
   IssueTracker,
