@@ -9,7 +9,8 @@ import type { FakeGuest, lambdaGuestFake } from '../sandbox/lambda-guest-fake.js
 
 // The agents of a scenario are narrated: every call the factory makes to an agent is held until a step says what the agent does.
 // Asking includes the factory's next call, the publication of the workspace before the environment ends for the wait. The only act no
-// step narrates is the Builder ending its turn after reviews without findings (the Host's closing capture). A call the factory interrupts
+// step narrates is the Builder ending its turn after reviews without findings (the Host's closing capture), with the publication of its
+// workspace the factory asks for next when nothing was published. A call the factory interrupts
 // (its Sandbox died, the controller stopped, the operator cancelled the Triage request) is let go: it ends as an interrupted worker's does,
 // and no step acts on it any more.
 
@@ -19,6 +20,8 @@ export const proposalHead = 'd'.repeat(40);
 export const repairHead = '5'.repeat(40);
 /** The commit of the proposal a Repair delivers after incorporating the base: the only one that resolves a conflict with it. */
 export const incorporatedHead = '6'.repeat(40);
+/** The commit of the proposal the Builder delivers after fixing a finding. */
+export const fixedHead = '7'.repeat(40);
 const page = '# Factory smoke\n\nValidation: test -f docs/FACTORY_SMOKE.md\n';
 /** The page a proposal at `commit` holds: each new commit of a Repair changes it. */
 const pageAt = (commit: string) => (commit === proposalHead ? page : page.replace('# Factory smoke', `# Factory smoke (${commit.slice(0, 7)})`));
@@ -29,6 +32,10 @@ export const verdictText = 'Brief: add docs/FACTORY_SMOKE.md with the smoke page
 export type AgentName = 'o Builder' | 'o Revisor de Spec' | 'o Revisor de Standards' | 'o Triador';
 /** A failure the Harness of `agent` reported: the code the worker gives it, and the quota's reset when there is one. */
 export type HarnessFailure = { agent: AgentName; code: string; quotaResetsAt?: string };
+/** What one Reviewer answers: no findings, one finding with its summary, or a failure its Harness reported. */
+export type ReviewAnswer = { finding?: string; failure?: Omit<HarnessFailure, 'agent'> };
+/** What the Builder does with the findings of the last review: fixes them in a new commit, or does not adopt them, saying why. */
+export type Treatment = { outcome: 'fixed' } | { outcome: 'not-adopted'; justification: string };
 type Launch = Parameters<LambdaWorkerLauncher>[0];
 type Result = Awaited<ReturnType<LambdaWorkerLauncher>>;
 type Completion = Awaited<Result['completed']>;
@@ -74,6 +81,8 @@ export function narratedAgents(input: {
   updateRefs: (change: (refs: Record<string, string>) => void) => Promise<void>;
 }) {
   const held: HeldCall[] = [];
+  /** The Works whose Builder ended its turn by itself, after reviews without findings, and was not called since. */
+  const endedAlone = new Set<string>();
   /** An act that failed after its step returned (the Builder's end of turn): the scenario fails at its end. */
   const failures: unknown[] = [];
   const launcher: LambdaWorkerLauncher = async (request, endpoint, signal, _secrets, relay, onHandoff = () => {}) => {
@@ -146,6 +155,10 @@ export function narratedAgents(input: {
       return entry;
     };
     const own = hold();
+    // The Builder's end of turn after reviews without findings includes the factory's next call when it asks to preserve the workspace,
+    // because nothing was published: the environment keeps no disk.
+    if (context.role === 'builder' && endedAlone.delete(context.workId) && context.phaseId === 'builder-preservation')
+      setImmediate(() => preserve(own).catch(error => failures.push(error)));
     const interrupted = () => {
       if (held.includes(own)) held.splice(held.indexOf(own), 1);
       finish({ status: 'failure', code: 'WORKER_INTERRUPTED' });
@@ -174,51 +187,82 @@ export function narratedAgents(input: {
       () => held.find(entry => entry.agent === agent && (workId === undefined || entry.request.context.workId === workId)),
     );
 
+  /** The opinion a Reviewer's call ends with. */
+  const review = (call: HeldCall, answer: ReviewAnswer) =>
+    call.act(async tools => {
+      const review = call.request.review!;
+      // A reviewer reads the proposal with its own read-only binding before it answers.
+      await tools.call({ name: 'read', operation: 'capture', path: '/workspace/checkout/docs/FACTORY_SMOKE.md' });
+      const context = call.request.context;
+      const failing = answer.failure;
+      const spec = context.role === 'spec';
+      // The Spec reviewer judges against the Ticket (a requirement); the Standards reviewer's finding is a judgement call (a heuristic).
+      const findings: ReviewOpinion['findings'] = answer.finding
+        ? [
+            {
+              id: 'F1',
+              basis: spec ? 'requirement' : 'heuristic',
+              reference: spec ? '/artifacts/spec/v1/ticket.json#body' : 'baseline#readability',
+              location: { path: '/workspace/checkout/docs/FACTORY_SMOKE.md', line: 1 },
+              summary: answer.finding,
+            },
+          ]
+        : [];
+      const opinion: ReviewOpinion = {
+        version: 1,
+        role: context.role as 'spec',
+        round: review.round,
+        attempt: review.attempt,
+        invocationId: context.invocationId,
+        reference: { workId: context.workId, id: randomUUID() },
+        session: { file: `/run/w-${context.role}/s.jsonl`, mode: 'new', from: null, code: null },
+        model: { providerId: 'openai', modelId: 'gpt-6-luna' },
+        profile: { id: 'p', modelBudget: 'reviewer-v1' },
+        input: { handoffIndexSha256: review.handoffIndexSha256, required: [...review.required], missing: [...review.missing] },
+        conclusion: failing ? 'failure' : findings.length ? 'findings' : 'clean',
+        code: failing ? failing.code : null,
+        coverage: { scope: 'broad', justification: 'all', examined: [] },
+        findings,
+        limitations: [],
+        hostChecks: { reads: 1, failedReads: [], requiredNotFullyRead: [], downgraded: [] },
+        finalMessageSha256: null,
+        recordedAt: new Date().toISOString(),
+        ...(failing?.quotaResetsAt ? { quotaResetsAt: failing.quotaResetsAt } : {}),
+      };
+      return { status: 'success', receipt: tools.receipt, opinion: opinion as unknown as Record<string, never> };
+    });
   /** Both reviewers answer the round: without findings, except `failing`, whose opinion ends with the failure its Harness reported. */
   const reviewersAnswer = async (until: Until, workId?: string, failing?: HarnessFailure) => {
     const calls = [await take(until, 'o Revisor de Spec', workId), await take(until, 'o Revisor de Standards', workId)];
-    for (const call of calls)
-      await call.act(async tools => {
-        const review = call.request.review!;
-        // A reviewer reads the proposal with its own read-only binding before it answers.
-        await tools.call({ name: 'read', operation: 'capture', path: '/workspace/checkout/docs/FACTORY_SMOKE.md' });
-        const context = call.request.context;
-        const fails = failing?.agent === call.agent;
-        const opinion: ReviewOpinion = {
-          version: 1,
-          role: context.role as 'spec',
-          round: review.round,
-          attempt: 1,
-          invocationId: context.invocationId,
-          reference: { workId: context.workId, id: randomUUID() },
-          session: { file: `/run/w-${context.role}/s.jsonl`, mode: 'new', from: null, code: null },
-          model: { providerId: 'openai', modelId: 'gpt-6-luna' },
-          profile: { id: 'p', modelBudget: 'reviewer-v1' },
-          input: { handoffIndexSha256: review.handoffIndexSha256, required: [...review.required], missing: [...review.missing] },
-          conclusion: fails ? 'failure' : 'clean',
-          code: fails ? failing.code : null,
-          coverage: { scope: 'broad', justification: 'all', examined: [] },
-          findings: [],
-          limitations: [],
-          hostChecks: { reads: 1, failedReads: [], requiredNotFullyRead: [], downgraded: [] },
-          finalMessageSha256: null,
-          recordedAt: new Date().toISOString(),
-          ...(fails && failing.quotaResetsAt ? { quotaResetsAt: failing.quotaResetsAt } : {}),
-        };
-        return { status: 'success', receipt: tools.receipt, opinion: opinion as unknown as Record<string, never> };
-      });
+    for (const call of calls) await review(call, failing?.agent === call.agent ? { failure: failing } : {});
   };
+  /** The round and the finding ids of the last review whose findings a Builder's call waits to treat. */
+  const toTreat = new WeakMap<HeldCall, { round: number; findings: Record<string, string[]> }>();
   /** The Builder's turn after the directive of its last capture: it ends after reviews without findings; after a finding, a step narrates it. */
   const afterReviews = (tools: AgentTools, call: HeldCall, directive: Promise<Record<string, unknown>>, round: number) => {
     const found = (next: Record<string, unknown>) => Object.values((next.findings ?? {}) as Record<string, unknown[]>).some(ids => ids.length > 0);
     directive
       .then(async next => {
-        if (!next.end && found(next)) return void held.push(call);
+        if (!next.end && found(next)) {
+          toTreat.set(call, { round, findings: next.findings as Record<string, string[]> });
+          return void held.push(call);
+        }
         if (!next.end) await tools.capture(round + 1, { closing: true });
+        endedAlone.add(call.request.context.workId);
         await call.act(async () => ({ status: 'success', receipt: tools.receipt }));
       })
       .catch(error => failures.push(error));
   };
+
+  /** The Builder publishes its workspace on the Work branch, with the exact command the factory's call names. */
+  const preserve = (call: HeldCall) =>
+    call.act(async tools => {
+      const command = /^- Then publish with exactly this command, ALONE as its own bash call \(any other push is refused\): (.+)$/m.exec(
+        call.request.prompt,
+      )![1]!;
+      await push(tools, command, guest => guest.repository!.commit);
+      return { status: 'success', receipt: tools.receipt };
+    });
 
   /**
    * `git push` of `sha` to the Work branch, with the token of the Builder's process: it creates the branch, or replaces it only while origin
@@ -302,16 +346,43 @@ export function narratedAgents(input: {
     },
 
     /**
-     * The Builder hands its proposal at `commit` to review: the capture of a round, with its gate passed. With `request`, the step fails
-     * when the factory's call does not carry it.
+     * The Builder hands its proposal at `commit` to review: the capture of a round, with the result of its validation (passed unless
+     * `validation` says otherwise). With `request`, the step fails when the factory's call does not carry it.
      */
-    async builderProposes(until: Until, workId?: string, commit = proposalHead, request?: string) {
+    async builderProposes(until: Until, workId?: string, commit = proposalHead, request?: string, validation: 'passed' | 'failed' = 'passed') {
       const call = await take(until, 'o Builder', workId);
       if (request !== undefined && !JSON.stringify(call.request).includes(request))
         throw new Error(`a chamada da fábrica ao Builder (${call.phaseId}) não traz o pedido "${request}"`);
       await call.act(async tools => {
         const round = call.request.handoff?.rounds?.first ?? 1;
-        afterReviews(tools, call, tools.capture(round, { declarations: { treatments: [], gates: [gate('passed')] } }, commit), round);
+        afterReviews(tools, call, tools.capture(round, { declarations: { treatments: [], gates: [gate(validation)] } }, commit), round);
+        return 'waits';
+      });
+    },
+
+    /**
+     * The Builder treats every finding of the last review and hands its proposal to review again: a fix in a new commit, or the same
+     * content when it does not adopt them. The step fails when the factory did not call the Builder to treat findings.
+     */
+    async builderTreats(until: Until, treatment: Treatment) {
+      const call = await take(until, 'o Builder');
+      const reviewed = toTreat.get(call);
+      if (!reviewed) throw new Error(`o Builder foi chamado para ${call.phaseId}, não para tratar achados`);
+      await call.act(async tools => {
+        const treatments = Object.entries(reviewed.findings).flatMap(([role, ids]) =>
+          ids.map(findingId => ({
+            round: reviewed.round,
+            role,
+            findingId,
+            outcome: treatment.outcome,
+            justification: treatment.outcome === 'fixed' ? 'Fixed in the new proposal.' : treatment.justification,
+            evidence: null,
+            authorization: null,
+          })),
+        );
+        const round = reviewed.round + 1;
+        const commit = treatment.outcome === 'fixed' ? fixedHead : undefined;
+        afterReviews(tools, call, tools.capture(round, { declarations: { treatments, gates: [gate('passed')] } }, commit), round);
         return 'waits';
       });
     },
@@ -340,13 +411,7 @@ export function narratedAgents(input: {
       // branch, with the exact command it names.
       const correction = await take(until, 'o Builder');
       if (correction.phaseId !== 'builder-preservation') throw new Error(`o Builder foi chamado para ${correction.phaseId}, não para preservar o trabalho`);
-      await correction.act(async tools => {
-        const command = /^- Then publish with exactly this command, ALONE as its own bash call \(any other push is refused\): (.+)$/m.exec(
-          correction.request.prompt,
-        )![1]!;
-        await push(tools, command, guest => guest.repository!.commit);
-        return { status: 'success', receipt: tools.receipt };
-      });
+      await preserve(correction);
     },
 
     /** The Builder's call after an answer carries `answer` (a continuation or a new session); the step fails when it does not. */
@@ -389,6 +454,9 @@ export function narratedAgents(input: {
 
     /** Both reviewers answer the round without findings; the step fails when either was not called. */
     reviewersFindNothing: (until: Until, workId?: string) => reviewersAnswer(until, workId),
+
+    /** One Reviewer answers on its own; the step fails when the factory did not call it at this point. */
+    reviewerAnswers: async (until: Until, agent: AgentName, answer: ReviewAnswer) => review(await take(until, agent), answer),
 
     /**
      * The opinion of `agent` ends with a failure its Harness reported (the code, and the quota's reset when there is one) and the other
