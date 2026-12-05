@@ -354,6 +354,18 @@ export class FactoryWorld {
     );
   }
 
+  /**
+   * `minutes` pass on the clock of the Executions, once the CLI shows the Work's Execution started: its own clock runs from then. The
+   * factory sees it at once, without waiting for a polling cycle.
+   */
+  async timePasses(minutes: number) {
+    await this.until(
+      () => 'a CLI não mostra a Execução do Trabalho começada',
+      async () => ((await this.works())[0]?.execution?.start ? true : undefined),
+    );
+    this.executionClock.advance(minutes * 60_000);
+  }
+
   /** The next `hour`:00 UTC on the factory's calendar, as an instant. */
   async nextHour(hour: number): Promise<string> {
     const { session } = await this.factory();

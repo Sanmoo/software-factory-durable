@@ -327,6 +327,9 @@ Given('um Trabalho Pronto para revisão humana', function (this: FactoryWorld) {
 Given('um Trabalho aguardando a resposta da Pergunta da fábrica sobre o orçamento de correções', function (this: FactoryWorld) {
   return replay(this, toBudgetQuestion);
 });
+Given('um repositório com tempo limite de {int} minutos por Execução', function (this: FactoryWorld, minutes: number) {
+  this.configureRepository({ timeoutSeconds: minutes * 60 });
+});
 Given('um repositório com orçamento de uma correção', function (this: FactoryWorld) {
   this.configureRepository({ correctionLimit: 1 });
 });
@@ -408,6 +411,9 @@ When('o operador reinicia a fábrica', function (this: FactoryWorld) {
 When('o Builder retoma o Trabalho e entrega uma proposta', async function (this: FactoryWorld) {
   await (await this.factory()).agents.builderResumes(this.until.bind(this));
   return builderProposes(this);
+});
+When('passam {int} minutos', function (this: FactoryWorld, minutes: number) {
+  return this.timePasses(minutes);
 });
 When('o check {string} começa a rodar', function (this: FactoryWorld, check: string) {
   return this.checkReports(check, { status: 'in_progress', conclusion: null });
