@@ -188,7 +188,7 @@ function stackStopped(work: NoticeFacts): Told | null {
   const refused = refusedJoin(stop);
   return {
     reasons: [stop.cause, stop.since],
-    happened: [`${refused.happened} ${stopped[0]!.toUpperCase()}${stopped.slice(1)}`],
+    happened: [`${refused.happened} This Work stopped: no new Execution starts.`],
     act: `${refused.act} ${reread} and resumes the Work. ${cancelling(work, 'Or remove')}`,
   };
 }
