@@ -319,7 +319,8 @@ async function compatibility(context: UpgradeContext, phase: 'before-migration' 
   // Configuration and worker profile of the target, exactly as its controller would validate them (no partial application).
   const configuration = await readConfiguration(root, target.guestAssets);
   const models = configuration.configuration.valid ? productionModelChecks(configuration.configuration.effective.models) : [];
-  const modelsOk = models.every(item => item.status === 'ok');
+  // An accepted Harness not yet proven (`unverified`) is the doctor's warning, never an upgrade block.
+  const modelsOk = models.every(item => item.status !== 'blocked');
   checks.push(
     check(
       'upgrade:configuration',

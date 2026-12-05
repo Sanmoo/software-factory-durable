@@ -170,6 +170,17 @@ test('incompatibility is refused before any change: not paused, unclean stop, un
   await assert.rejects(stat(join(bad.root, 'data', 'upgrade')), { code: 'ENOENT' });
 });
 
+test('a role on the Claude Code Harness, accepted and not yet proven, does not block the upgrade', async t => {
+  const onClaudeCode = configuration.replace(
+    'builder: { provider: openai, model: gpt-6-luna }',
+    'builder: { provider: anthropic, model: claude-sonnet-5-5, harness: claude-code, credentialFile: credentials/claude-code.json }',
+  );
+  const { context } = await rootWithFormatOne(t, { configuration: onClaudeCode });
+  const checked = await upgrade(context, 'check');
+  const configurationCheck = checked.checks.find(item => item.id === 'upgrade:configuration')!;
+  assert.equal(configurationCheck.status, 'ok', configurationCheck.message);
+});
+
 /**
  * Ticket 37 P5 (approved): the upgrade stopped right after `cut` without a second process. Its observe hook never returns at that step,
  * so the call stays frozen there (as a killed process, it does nothing more) and what is durable is exactly what that step left.
