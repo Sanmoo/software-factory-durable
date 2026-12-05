@@ -1,7 +1,7 @@
 import { environmentDeclarationPath } from '../../contracts/index.js';
 import type { Impediment, ImpedimentOwner, WorkView } from '../types.js';
 import { fenced } from './continuation.js';
-import { newCycleRefusalSteps, type NewCycleRefusalCode } from './new-cycle.js';
+import { newCycleRefusalSteps } from './new-cycle.js';
 
 // Pure rules of the Notice on a GitHub Ticket: which Impediments of a Work wait for a native act of the developer or for the operator, the
 // identity that keeps one Notice per Impediment, and its text. No I/O, clock or storage.
@@ -165,7 +165,7 @@ function noticeOf(impediment: Impediment, work: NoticeFacts): DueNotice | null {
  * cycle starts by itself once the reasons are gone.
  */
 function refusalNotice(work: NoticeFacts): DueNotice[] {
-  const codes = (work.newCycleRefusal?.codes ?? []) as NewCycleRefusalCode[];
+  const codes = work.newCycleRefusal?.codes ?? [];
   const key = ['NEW_CYCLE_REFUSED', ...[...codes].sort()].join(':');
   if (!codes.length || work.told.includes(key)) return [];
   const label = labelOf(work);
@@ -174,7 +174,7 @@ function refusalNotice(work: NoticeFacts): DueNotice[] {
     '',
     `The ${label ? `label ${quoted(label)}` : 'admission label'} is back on this issue, but a new cycle cannot start yet:`,
     '',
-    ...codes.map(code => `- ${newCycleRefusalSteps[code] ?? code}`),
+    ...codes.map(code => `- ${newCycleRefusalSteps[code]}`),
     '',
     `Keep the label on the issue. ${reread} and starts the new cycle once nothing of the previous one is left.`,
   ].join('\n');
