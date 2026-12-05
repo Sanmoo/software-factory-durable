@@ -676,7 +676,7 @@ export function createPoller(deps: {
       const reasons = refusalHolds(admitted.codes);
       return { evaluated: { ...evaluated, evaluation: { decision: 'blocked', reasons } }, view: held(ticket, reasons, observedAt) };
     }
-    // An admitted Card is passed to the notices too: eligible withdraws an unsent impediment notice (ticket 05).
+    // An admitted Card is passed to the notices too: eligible withdraws an unsent impediment notice.
     return { evaluated, view: { ticket, observedAt: new Date().toISOString(), outcome: admitted.kind, work_id: admitted.work_id } };
   }
 

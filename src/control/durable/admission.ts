@@ -260,10 +260,6 @@ function admissionDependencies(jira: JiraAdmissionEvidence | null): WorkRecord['
 }
 
 /**
- * Admit-Work transaction (spec §3.4): absence of a current cycle in the index, the global pause, the Work record, the index entry and the
- * admission sequence are read and written in ONE real Session commit. Concurrent or repeated callers serialise on Pi Durable's commit line.
- */
-/**
  * Inside the admission commit, the Ticket's current cycle: the cycle that answers for the label (`existing`; a forgotten one has no record,
  * and only `factory new` follows it), an ended one whose label back is refused (the reasons recorded on it), or the predecessor of the new cycle.
  */
@@ -278,7 +274,7 @@ async function endedCycle(
   const work_id = entry.current;
   const current = (await tx.doc(works, work_id, null)).work;
   if (!current) return { kind: 'existing', work_id };
-  const decision = relabelCycleDecision(current, ownPullRequestOf(current) !== null);
+  const decision = relabelOf(current);
   if (decision.kind === 'current') return { kind: 'existing', work_id };
   if (decision.kind === 'accept')
     return { kind: 'admit', predecessor: current, predecessorId: work_id, cycle: current.cycle + 1, previous: [...entry.previous, work_id] };
@@ -286,6 +282,8 @@ async function endedCycle(
   return { kind: 'refused', work_id, codes: decision.codes };
 }
 type PollingOrigin = 'github-polling' | 'jira-polling';
+/** What the label on the Ticket asks of its current cycle. */
+const relabelOf = (current: WorkRecord) => relabelCycleDecision(current, ownPullRequestOf(current) !== null);
 /** The first event of an admitted Work: its admission, or the cycle that follows an ended one. */
 function admissionEvent(
   predecessor: WorkRecord | null,
@@ -301,6 +299,10 @@ function succeeded(predecessor: WorkRecord | null, work_id: string, origin: Poll
   predecessor.history.push({ at, event: 'successor-created', origin, detail: `label:${work_id}` });
 }
 
+/**
+ * Admit-Work transaction (spec §3.4): absence of a current cycle in the index, the global pause, the Work record, the index entry and the
+ * admission sequence are read and written in ONE real Session commit. Concurrent or repeated callers serialise on Pi Durable's commit line.
+ */
 export async function admitTicket(
   session: Session,
   evidence: AdmissionEvidence,
@@ -312,7 +314,7 @@ export async function admitTicket(
     const index = await tx.doc(ticketIndex);
     const existing = index.tickets[key];
     const before = await endedCycle(tx, existing);
-    // A refusal tells why whatever the pause: no Work is admitted by it.
+    // Polling holds a paused installation before this commit; a pause committed meanwhile admits nothing, and a refusal admits nothing either.
     if (before.kind !== 'admit') return before;
     if ((await tx.doc(installation)).paused) return { kind: 'paused' as const };
     const { predecessor, cycle, previous } = before;
@@ -606,9 +608,9 @@ export async function pendingJiraWorks(session: Session, source: { siteId: strin
  */
 export async function polledWork(session: Session, ticket: TicketRef): Promise<{ work_id: string; relabeled: boolean } | undefined> {
   const work_id = await indexedWork(session, ticket);
-  const current = work_id ? await readWork(session, work_id) : undefined;
   if (!work_id) return undefined;
-  return { work_id, relabeled: current ? relabelCycleDecision(current, ownPullRequestOf(current) !== null).kind !== 'current' : false };
+  const current = await readWork(session, work_id);
+  return { work_id, relabeled: current ? relabelOf(current).kind !== 'current' : false };
 }
 export async function indexedWork(session: Session, ticket: TicketRef): Promise<string | undefined> {
   return (await session.snapshot(ticketIndex, BACKGROUND_CONTEXT))?.tickets[ticketKey(ticket)]?.current;

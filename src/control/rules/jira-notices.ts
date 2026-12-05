@@ -1,6 +1,7 @@
 // Jira ticket 05 (spec §3 step 4, §4 last paragraph): pure rules of the impediment notice told on a refused Card and of the reconciliation
 // of any automatic Jira comment whose POST outcome is uncertain. No I/O, clock, storage or Jira types.
 import type { JiraEvaluation, JiraReason, JiraReasonCode } from './jira-admission.js';
+import { newCycleRefusalCodes } from './new-cycle.js';
 
 /** Reasons a Card may be told about: known impediments whose `nextStep` never names a neighbour (it may be in a restricted project). */
 const communicable: ReadonlySet<JiraReasonCode> = new Set([
@@ -9,9 +10,7 @@ const communicable: ReadonlySet<JiraReasonCode> = new Set([
   'JIRA_BLOCKER_NOT_DONE',
   'JIRA_LINK_TYPE_CUSTOM',
   'JIRA_LINK_DIRECTION_AMBIGUOUS',
-  'PREDECESSOR_CESSATION_UNCONFIRMED',
-  'PREDECESSOR_PUBLICATION_NOT_RECONCILED',
-  'PREDECESSOR_PULL_REQUEST_OPEN',
+  ...newCycleRefusalCodes,
 ]);
 export type NoticeLocalCode = 'JIRA_NOTICE_NOT_CANDIDATE' | 'JIRA_NOTICE_ELIGIBLE' | 'JIRA_NOTICE_UNVERIFIABLE' | 'JIRA_NOTICE_AUDIENCE_UNCERTAIN';
 export type NoticeDecision =

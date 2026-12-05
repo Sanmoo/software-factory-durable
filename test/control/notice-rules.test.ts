@@ -4,6 +4,7 @@ import { impediment } from '../../src/control/rules/impediment-owner.js';
 import { noticesDue, type NoticeFacts } from '../../src/control/rules/notices.js';
 import { blockedFailureImpediment, blockedStartImpediment } from '../../src/control/rules/recovery.js';
 import type { WorkEnvironment } from '../../src/control/types.js';
+import type { NewCycleRefusalCode } from '../../src/control/rules/new-cycle.js';
 
 const at = '2026-12-04T10:00:00.000Z';
 const work = (facts: Partial<NoticeFacts> = {}): NoticeFacts => ({
@@ -191,7 +192,7 @@ test('two Impediments at once are two Notices; the same one recorded twice is on
 });
 
 test('the label back on an ended cycle that cannot start another is noticed once per set of reasons, all of them together', () => {
-  const refused = (codes: string[]) => work({ result: 'cancelled', newCycleRefusal: { codes, since: at } });
+  const refused = (codes: NewCycleRefusalCode[]) => work({ result: 'cancelled', newCycleRefusal: { codes, since: at } });
   const [notice, ...rest] = noticesDue(refused(['PREDECESSOR_PUBLICATION_NOT_RECONCILED', 'PREDECESSOR_CESSATION_UNCONFIRMED']));
   assert.deepEqual(rest, []);
   assert.deepEqual(notice, {

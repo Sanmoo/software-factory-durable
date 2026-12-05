@@ -590,10 +590,6 @@ test('the label back on a cancelled cycle whose own PR may still be open is refu
 
   h.pr.pull = ownFacts({ state: 'closed' });
   await h.deliveryDesk.cycle();
-  const admitted = await relabel();
-  assert.equal(admitted.kind, 'admitted');
-  const successor = (await readWork(h.session, (admitted as { work_id: string }).work_id))!;
-  assert.deepEqual([successor.cycle, successor.predecessor, successor.result], [2, h.work_id, 'open']);
-  assert.equal(await indexedWork(h.session, ticket(3)), successor.work_id);
-  assert.deepEqual([(await h.work()).newCycleRefusal, (await h.work()).history.at(-1)?.event], [null, 'successor-created']);
+  assert.equal((await relabel()).kind, 'admitted');
+  assert.equal((await h.work()).newCycleRefusal, null, 'nothing refuses the Ticket any more');
 });

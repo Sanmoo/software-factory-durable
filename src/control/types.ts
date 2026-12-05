@@ -47,6 +47,7 @@ import type {
 } from '../sandbox/index.js';
 import type { TriageIntendedEffect, TriageOutcome, VerdictCategory, VerdictError } from './rules/triage-verdict.js';
 import type { TriageActivationText } from './rules/triage-prompt.js';
+import type { NewCycleRefusalCode } from './rules/new-cycle.js';
 import type { PublicationMode, RouteFallback } from './rules/triage-publication.js';
 import type {
   ActivationDelivery,
@@ -1893,7 +1894,7 @@ export type WorkView = {
   /** The admission label taken off the Ticket once the cycle ended (delivery or cancellation). Absent: the cycle has not ended. */
   labelExit?: LabelExitView;
   /** Why the admission label back on the Ticket did not start the next cycle yet (latest reasons, re-read on each pass); absent: none. */
-  newCycleRefusal?: { codes: string[]; since: string } | null;
+  newCycleRefusal?: { codes: NewCycleRefusalCode[]; since: string } | null;
   pendingRecovery: {
     reason: string;
     requestedAt: string;

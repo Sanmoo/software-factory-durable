@@ -7,3 +7,4 @@ export const newCycleRefusalSteps = {
   PREDECESSOR_PULL_REQUEST_OPEN: 'The pull request of the previous cycle may still be open: close it.',
 } as const;
 export type NewCycleRefusalCode = keyof typeof newCycleRefusalSteps;
+export const newCycleRefusalCodes = Object.keys(newCycleRefusalSteps) as NewCycleRefusalCode[];
