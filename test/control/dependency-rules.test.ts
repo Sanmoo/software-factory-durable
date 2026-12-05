@@ -405,7 +405,7 @@ const stacking = (overrides: Partial<Parameters<typeof stackBase>[0]> = {}) =>
     ...overrides,
   });
 
-test('a Work stacks on its only pending direct Dependency when it is an own Work of the same repository with an open pull request ready for human review', () => {
+test('a Work stacks on its pending direct Dependency when it is an own Work of the same repository with an open pull request ready for human review', () => {
   const base = stacking();
   assert.deepEqual(base, {
     work_id: 'w-299',

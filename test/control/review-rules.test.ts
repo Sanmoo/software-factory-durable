@@ -634,6 +634,11 @@ test('a base update Repair stands on the verified reviewed round of the Executio
   const repair = (code: string) => ({ request: { repair: { reasons: [{ code }] } } }) as unknown as ExecutionView;
   assert.equal(rebaseBasis(work, repair('BASE_UPDATE_REQUIRED')), reviewed);
   assert.equal(rebaseBasis(work, repair('MERGE_CONFLICT')), null, 'a conflict Repair is reviewed');
+  const chained = {
+    publication: { basisExecutionId: 'e-2' },
+    previousExecutions: [basis, { executionId: 'e-2', review: { rounds: [exempt(4, 'rebased', 3)], verification: { status: 'verified', reviewedRound: 3 } } }],
+  };
+  assert.equal(rebaseBasis(chained as unknown as typeof work, repair('BASE_UPDATE_REQUIRED')), reviewed, 'a rebase of a rebase stands on the same round');
   assert.equal(rebaseBasis(work, { request: {} } as unknown as ExecutionView), null);
   const unverified = { ...work, previousExecutions: [{ ...basis, review: { ...basis.review, verification: { status: 'not-verified', reviewedRound: 3 } } }] };
   assert.equal(rebaseBasis(unverified as unknown as typeof work, repair('BASE_UPDATE_REQUIRED')), null);

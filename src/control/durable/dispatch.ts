@@ -1829,7 +1829,11 @@ export function createDispatcher(deps: {
     else observe(work.work_id, 'stack-not-joined', [joined.code]);
     return true;
   }
-  /** Retargets the Work's own pull request to the branch of the stack's top, and records that top as its Base. */
+  /**
+   * Retargets the Work's own pull request to the branch of the stack's top, and records that top as its Base. A crash or an unknown outcome
+   * between the PATCH and the record leaves nothing recorded: the next pass, before any discovery or start of this Work, is refused on the
+   * same top and repeats the same PATCH.
+   */
   async function retargetToTop(work: WorkRecord, configured: GitHubScope, pullRequest: number, top: NonNullable<ReturnType<typeof ownTop>>) {
     const changed = deps.access.repository.changePullBase
       ? await deps.access.repository
@@ -1840,7 +1844,7 @@ export function createDispatcher(deps: {
     const recorded = await retargetStack(session, work.work_id, { ...top, pullRequest });
     observe(work.work_id, recorded === 'stale' ? 'stack-stale' : 'stack-retargeted', []);
   }
-  /** The stack's top pull request as another open Work of the Factory in the same repository; null when it is not (a person's, #393). */
+  /** The stack's top pull request as another open Work of the Factory in the same repository; null when it is not (a person's pull request, left as it is). */
   const ownTop = (work: WorkRecord, listing: readonly WorkRecord[], number: number | undefined) => {
     const top = listing.find(
       item =>
