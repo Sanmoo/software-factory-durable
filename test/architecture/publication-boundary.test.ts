@@ -43,10 +43,16 @@ test('AC1/AC5: no controller push/PR-creation path, no Git/gh wrapper or shell p
   // Line breaks, indentation and trailing commas are the formatter's, not what this gate asserts (sourceShape).
   const github = sourceShape(files.find(item => item.path === 'src/platform/github/index.ts')!.text);
   assert.equal((github.match(/JSON\.stringify\(\{ body \}\)/g) ?? []).length, 1, 'the only POST body is the issue comment');
-  assert.doesNotMatch(github, /\/pulls['`]|\/git\/refs|PUT/, 'no PR creation/update or ref write by the controller');
-  // The one PATCH is the `not_planned` closing of a Ticket issue by a Triage publication; never a pull request or a ref.
-  assert.equal((github.match(/method: 'PATCH'/g) ?? []).length, 1, 'a single PATCH');
-  assert.match(github, /input: JSON\.stringify\(\{ state: 'closed', state_reason: 'not_planned' \}\), method: 'PATCH'/, 'which closes an issue');
+  assert.doesNotMatch(github, /\/pulls['`]|\/git\/refs|PUT/, 'no PR creation or ref write by the controller');
+  // Two PATCHes: the `not_planned` closing of a Ticket issue by a Triage publication, and the base of a Stacked Work's own pull request
+  // moved to the branch of the stack's top it joins next (its base only); never any other pull request field or a ref.
+  assert.equal((github.match(/method: 'PATCH'/g) ?? []).length, 2, 'two PATCHes');
+  assert.match(github, /input: JSON\.stringify\(\{ state: 'closed', state_reason: 'not_planned' \}\), method: 'PATCH'/, 'one closes an issue');
+  assert.match(
+    github,
+    /endpoint: `\/repos\/\$\{scope\.repository\}\/pulls\/\$\{pullRequest\}`, input: JSON\.stringify\(\{ base \}\), method: 'PATCH'/,
+    'the other moves the base of a pull request, and nothing else of it',
+  );
   // Labels change by relative operation on one issue, never by replacing the set: ONE POST adds a label; each DELETE removes one label,
   // either for a Triage publication or for the admission label leaving the Ticket when a Work's cycle ends.
   assert.equal((github.match(/JSON\.stringify\(\{ labels:/g) ?? []).length, 1, 'a single label POST');
