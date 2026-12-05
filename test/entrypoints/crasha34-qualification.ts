@@ -1,5 +1,5 @@
 import type { ExecutionView, ListView, QuestionView, WorkView } from '../../src/control/index.js';
-import type { IssueTracker } from '../../src/issue-tracker/index.js';
+import type { DependencyReads, IssueTracker } from '../../src/issue-tracker/index.js';
 import { resolveOperator } from './humanchanges21-qualification.js';
 import { snapshotStorage } from './publication14-qualification.js';
 
@@ -603,7 +603,7 @@ async function child(step: Step) {
     opinionCut = false;
   const shown = async () => workOf(await control.inspect({ kind: 'list' }), line);
   // Every method bound explicitly to the real tracker; each line's owner sees ONLY its own Ticket in the label listing.
-  const guardedTracker: IssueTracker = {
+  const guardedTracker: IssueTracker & DependencyReads = {
     checkAccess: scope => tracker.checkAccess(scope),
     async listCandidates(scope) {
       const result = await tracker.listCandidates(scope);
@@ -611,6 +611,7 @@ async function child(step: Step) {
     },
     readTicket: t => tracker.readTicket(t),
     readDependencyGraph: t => tracker.readDependencyGraph(t),
+    readDependencies: t => tracker.readDependencies(t),
     readInputs: (t, cursor) => tracker.readInputs(t, cursor),
     findQuestion: async (t, id) => {
       const result = await tracker.findQuestion(t, id);

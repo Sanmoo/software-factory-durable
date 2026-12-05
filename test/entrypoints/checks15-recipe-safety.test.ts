@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ghGuardScript, readOnlyTracker } from './checks15-qualification.js';
-import type { IssueTracker } from '../../src/issue-tracker/index.js';
+import type { DependencyReads, IssueTracker } from '../../src/issue-tracker/index.js';
 
 // Recipe safety on temporary fixtures only (never the real root, never a real gh): the GET-only guard and the read-only tracker.
 const run = (file: string, args: string[]) =>
@@ -64,7 +64,7 @@ test('review MED 1: the read-only tracker delegates reads and never forwards a c
         return { kind: 'observed' };
       },
     },
-  ) as IssueTracker;
+  ) as IssueTracker & DependencyReads;
   const events: Record<string, unknown>[] = [];
   const tracker = readOnlyTracker(delegate, entry => events.push(entry));
   await tracker.listCandidates({ repository: 'a/b', installationId: 1, workflows: false, label: 'x' });

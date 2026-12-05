@@ -1,7 +1,7 @@
 import type { GitHubTicketRef } from '../../src/issue-tracker/index.js';
 import type { ExecutionPorts, ListView, ShowView, WorkView } from '../../src/control/index.js';
 import type { CodeRepository } from '../../src/code-repository/index.js';
-import type { IssueTracker } from '../../src/issue-tracker/index.js';
+import type { DependencyReads, IssueTracker } from '../../src/issue-tracker/index.js';
 import { holdStorageLock, needsStop, openStorageCopy } from './question10-qualification.js';
 
 // TEST ONLY. Ticket 25 one-shot real qualification recipe: withdrawal of authorization (label removed, then restored) DURING a real Builder
@@ -297,7 +297,7 @@ async function guardedGh() {
 }
 
 /** Read-only tracker except a refused postComment (no Question comment is expected; any would be a write). */
-function guardTracker(tracker: IssueTracker, events: unknown[]): IssueTracker {
+function guardTracker(tracker: IssueTracker & DependencyReads, events: unknown[]): IssueTracker & DependencyReads {
   return {
     readInputs: (ticket, cursor) => tracker.readInputs(ticket, cursor),
     findQuestion: (ticket, questionId) => tracker.findQuestion(ticket, questionId),
@@ -305,6 +305,7 @@ function guardTracker(tracker: IssueTracker, events: unknown[]): IssueTracker {
     listCandidates: scope => tracker.listCandidates(scope),
     readTicket: ticket => tracker.readTicket(ticket),
     readDependencyGraph: ticket => tracker.readDependencyGraph(ticket),
+    readDependencies: ticket => tracker.readDependencies(ticket),
     async postComment(ticket, comment) {
       events.push({
         at: new Date().toISOString(),

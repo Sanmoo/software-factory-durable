@@ -1,5 +1,12 @@
 // Common tracker contract and GitHub tracker types, re-exported by the module's index (Jira's own types are in jira-types.ts).
-import type { AccessDiagnostic, GitHubScope } from '../contracts/index.js';
+import type { AccessDiagnostic, DependencyObservation, DependencyPrincipal, GitHubScope } from '../contracts/index.js';
+export type {
+  DependencyObservation,
+  DependencyObservationProblem,
+  DependencyPrincipal,
+  DependencyProblemCause,
+  ObservedDependency,
+} from '../contracts/index.js';
 import type { TokenRevocation } from '../platform/github/index.js';
 import type {
   JiraAccessDiagnostic,
@@ -85,15 +92,6 @@ export type DependencyNode = {
   blockedBy: number[] | null;
 };
 export type DependencyProblem = { code: string; issueId?: number; repository?: string; observedCode?: string; waitSeconds?: number; nextStep: string };
-/** Principal/scope of each read used (installation, repository, purpose, permissions); never a token. */
-export type DependencyPrincipal = {
-  installationId: number;
-  repository: string;
-  repositoryId: number | null;
-  role: 'executable' | 'dependency-only';
-  purpose: 'dependency-read';
-  permissions: Readonly<Record<string, 'read'>>;
-};
 /**
  * Reachable native blocked_by graph from one Ticket. Satisfaction (own cycles/merge) is NOT decided here. Any problem makes it incomplete;
  * a complete graph is not an atomic remote snapshot and does not certify the absence of relations GitHub does not show.
@@ -286,6 +284,11 @@ export type TrackerContracts = {
     triageWrite: JiraTriageWrite;
   };
 };
+
+/** The Dependency port: a Ticket's direct Dependencies as the neutral observation the Control judges, whatever the tracker. */
+export interface DependencyReads<P extends TrackerKind = 'github'> {
+  readDependencies(ticket: TrackerContracts[P]['ticket']): Promise<DependencyObservation>;
+}
 
 /**
  * Common contract of a Ticket origin, typed per provider: the Control selects the adapter by the Ticket's persisted `tracker`, never by the

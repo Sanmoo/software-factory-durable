@@ -24,10 +24,11 @@ test('admission records the explicit minimal memory of the cycle; own classifica
   assert.equal(admitted.kind, 'admitted');
   const work_id = admitted.kind === 'admitted' ? admitted.work_id : '';
   const expected = { source: 'work', applicable: { work_id, cycle: 1, result: 'open', mergeConfirmed: false }, previousCycles: [] };
-  assert.deepEqual(await ownCycles(store.session, [7002, 7099]), { 7002: expected }, 'unknown issue stays external');
+  const key = 'github:repository:3:issue:7002';
+  assert.deepEqual(await ownCycles(store.session, [key, 'github:repository:3:issue:7099']), { [key]: expected }, 'unknown issue stays external');
   await store.close();
   store = await openStore(path);
   t.after(() => store.close());
-  assert.deepEqual(await ownCycles(store.session, [7002]), { 7002: expected });
+  assert.deepEqual(await ownCycles(store.session, [key]), { [key]: expected });
   assert.deepEqual(await ownCycles(store.session, []), {});
 });

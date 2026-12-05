@@ -521,7 +521,7 @@ export function createDispatcher(deps: {
   /** Current polling round of the Work's evaluation source (GitHub: destination repository; Jira: origin source). */
   currentAttempt(work: WorkRecord): string | null;
   readWorks(): Promise<WorkRecord[]>;
-  ownCycles(issueIds: number[]): Promise<Record<number, OwnCycleFacts>>;
+  ownCycles(tickets: string[]): Promise<Record<string, OwnCycleFacts>>;
   stackBase?(work_id: string, result: StackDependencies): Promise<StackBase | null>;
   record(work_id: string, evaluation: DependencyEvaluation): Promise<unknown>;
   paused(): Promise<boolean>;

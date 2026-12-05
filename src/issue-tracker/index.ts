@@ -11,6 +11,8 @@ import {
 import { commentFact, commentSchema, commentsAfter, ownMarked, timelineEvents } from './github-ticket-facts.js';
 import { blockedByEdges, dependencyCountProblem, dependencySample, edgeRepository, edgeSchema, nodeIdentityProblem, type Edge } from './github-dependencies.js';
 export * from './tracker-types.js';
+export { githubDependencyObservation } from './github-dependency-observation.js';
+import { githubDependencyObservation } from './github-dependency-observation.js';
 export * from './jira-types.js';
 export { createJiraTracker, jiraInputsOf } from './jira.js';
 import type {
@@ -22,6 +24,7 @@ import type {
   CommentEffect,
   GitHubTrackerScope,
   IssueTracker,
+  DependencyReads,
   QuestionComment,
   QuestionSearch,
   TicketCommentFact,
@@ -66,7 +69,11 @@ const graphLimitations = [
   'Equal counts (issue_dependencies_summary) do not certify the absence of relations GitHub does not show to this installation.',
 ];
 
-export function createIssueTracker(options: { github: GitHubAccess; scopes?: GitHubTrackerScope[]; dependencyScopes?: GitHubScope[] }): IssueTracker {
+export function createIssueTracker(options: {
+  github: GitHubAccess;
+  scopes?: GitHubTrackerScope[];
+  dependencyScopes?: GitHubScope[];
+}): IssueTracker & DependencyReads {
   // The user id of the App's bot, kept once read; while unknown, only `performed_via_github_app` identifies the App.
   let botId: number | null = null;
   const unavailable = (repository: string, read: Extract<GitHubRead<unknown>, { ok: false }>): TrackerUnavailable => ({
@@ -435,6 +442,7 @@ export function createIssueTracker(options: { github: GitHubAccess; scopes?: Git
       };
     },
     readDependencyGraph,
+    readDependencies: async ticket => githubDependencyObservation(await readDependencyGraph(ticket)),
     writeTriage(ticket, write) {
       return issueChange(ticket, scope => options.github.triageWrite(scope, ticket.number, write), write.kind === 'comment');
     },

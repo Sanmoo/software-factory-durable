@@ -1,7 +1,7 @@
 import type { GitHubTicketRef } from '../../src/issue-tracker/index.js';
 import type { ExecutionPorts, ListView, QuestionView, RuntimeInventory, ShowView, WorkView } from '../../src/control/index.js';
 import type { AccessDependencies } from '../../src/control/index.js';
-import type { IssueTracker } from '../../src/issue-tracker/index.js';
+import type { DependencyReads, IssueTracker } from '../../src/issue-tracker/index.js';
 import type { CodeRepository } from '../../src/code-repository/index.js';
 import { createHash } from 'node:crypto';
 
@@ -549,11 +549,12 @@ export function guardAccess(access: AccessDependencies, phase: OwnerPhase, issue
     deletions = 0;
   const tracker = access.tracker,
     repo = access.repository;
-  const guardedTracker: IssueTracker = {
+  const guardedTracker: IssueTracker & DependencyReads = {
     checkAccess: scope => tracker.checkAccess(scope),
     listCandidates: scope => tracker.listCandidates(scope),
     readTicket: ref => tracker.readTicket(ref),
     readDependencyGraph: ref => tracker.readDependencyGraph(ref),
+    readDependencies: ref => tracker.readDependencies(ref),
     readInputs: (ref, cursor) => tracker.readInputs(ref, cursor),
     findQuestion: (ref, id) => tracker.findQuestion(ref, id),
     async postComment(ref, comment, effect) {

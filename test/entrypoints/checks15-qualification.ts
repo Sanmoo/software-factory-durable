@@ -1,5 +1,5 @@
 import type { WorkView } from '../../src/control/index.js';
-import type { IssueTracker } from '../../src/issue-tracker/index.js';
+import type { DependencyReads, IssueTracker } from '../../src/issue-tracker/index.js';
 import { snapshotStorage } from './review12-qualification.js';
 export { snapshotStorage };
 
@@ -99,12 +99,13 @@ export function plan() {
 }
 
 /** The IssueTracker of a tracking-only owner: every read delegates; `postComment` is refused locally (nothing is sent) and recorded. */
-export function readOnlyTracker(tracker: IssueTracker, log: (entry: Record<string, unknown>) => void): IssueTracker {
+export function readOnlyTracker(tracker: IssueTracker & DependencyReads, log: (entry: Record<string, unknown>) => void): IssueTracker & DependencyReads {
   return {
     checkAccess: scope => tracker.checkAccess(scope),
     listCandidates: scope => tracker.listCandidates(scope),
     readTicket: ticket => tracker.readTicket(ticket),
     readDependencyGraph: ticket => tracker.readDependencyGraph(ticket),
+    readDependencies: ticket => tracker.readDependencies(ticket),
     readInputs: (ticket, cursor) => tracker.readInputs(ticket, cursor),
     findQuestion: (ticket, questionId) => tracker.findQuestion(ticket, questionId),
     async postComment(ticket) {

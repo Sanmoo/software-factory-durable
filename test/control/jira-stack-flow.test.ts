@@ -94,9 +94,7 @@ test('with stackedPullRequests on, a Card blocked by a Card whose Work is ready 
   assert.equal(latest.conclusion, 'pending', 'stacking never satisfies the Dependency');
   assert.deepEqual(latest.stackedOn, {
     work_id: base,
-    issueId: 70001,
-    number: 70001,
-    key: 'PAG-1',
+    label: 'PAG-1',
     url: 'https://equipe.atlassian.net/browse/PAG-1',
     pullRequest: 7,
     branch: 'factory/3-abcdef12',
@@ -110,7 +108,7 @@ test('a stacked Card starts its Execution over the branch of its Base', async t 
   const { h } = await withReadyCard(t, { ...scope, stackedPullRequests: true }, true);
   for (let round = 0; round < 3 && !(await h.byKey())['PAG-2']?.execution; round++) await h.cycle();
   const work = (await h.byKey())['PAG-2']!;
-  assert.deepEqual([work.execution?.request.base, work.dependencies.latest?.stackedOn?.key], ['factory/3-abcdef12', 'PAG-1']);
+  assert.deepEqual([work.execution?.request.base, work.dependencies.latest?.stackedOn?.label], ['factory/3-abcdef12', 'PAG-1']);
 });
 
 test('with stackedPullRequests off, a Card blocked by a Card whose Work is ready waits for its blocker, not admitted', async t => {

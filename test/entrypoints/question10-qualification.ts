@@ -1,6 +1,6 @@
 import type { GitHubTicketRef } from '../../src/issue-tracker/index.js';
 import type { ExecutionPorts, ExecutionView, ListView, QuestionView, ShowView } from '../../src/control/index.js';
-import type { IssueTracker } from '../../src/issue-tracker/index.js';
+import type { DependencyReads, IssueTracker } from '../../src/issue-tracker/index.js';
 
 // TEST ONLY. Ticket 10 one-shot real qualification recipe: durable Question, cessation, answer by comment while the controller is DOWN,
 // and resumption through the queue. Import and `--plan` are inert. Every other phase is a REAL effect and requires an explicit operator
@@ -126,7 +126,7 @@ async function io() {
 }
 
 /** One Question comment per phase, only on Ticket #3; every other tracker operation is read-only and passes through. */
-export function guardTracker(tracker: IssueTracker, events: unknown[]): IssueTracker {
+export function guardTracker(tracker: IssueTracker & DependencyReads, events: unknown[]): IssueTracker & DependencyReads {
   let posted = 0;
   return {
     readInputs: (ticket, cursor) => tracker.readInputs(ticket, cursor),
@@ -135,6 +135,7 @@ export function guardTracker(tracker: IssueTracker, events: unknown[]): IssueTra
     listCandidates: scope => tracker.listCandidates(scope),
     readTicket: ticket => tracker.readTicket(ticket),
     readDependencyGraph: ticket => tracker.readDependencyGraph(ticket),
+    readDependencies: ticket => tracker.readDependencies(ticket),
     async postComment(ticket, comment, effect) {
       events.push({
         at: new Date().toISOString(),

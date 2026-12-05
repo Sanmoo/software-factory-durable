@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { ticketKey } from '../../src/control/rules/admission.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -125,7 +126,10 @@ test('AC2/AC3: cancel persists the prohibition first (result, impediment, memory
   assert.deepEqual([work.cancellation?.state, work.cancellation?.executionId], ['stopping', 'e-1'], 'the Slot holder is still active: not ceased');
   assert.ok(work.impediments.some(item => item.code === 'WORK_CANCELLED'));
   assert.equal(work.queue.pending, false);
-  assert.equal(((await ownCycles(h.session, [ticket(3).issueId]))[ticket(3).issueId] as { applicable: { result: string } }).applicable.result, 'cancelled');
+  assert.equal(
+    ((await ownCycles(h.session, [ticketKey(ticket(3))]))[ticketKey(ticket(3))] as { applicable: { result: string } }).applicable.result,
+    'cancelled',
+  );
   // Same identity and content: same receipt; other content: conflict; a second cancel is already satisfied.
   assert.deepEqual(await acceptCancel(h.session, h.cmd('cancel', 'cancel-1')), receipt);
   assert.deepEqual(await acceptCancel(h.session, { ...h.cmd('cancel', 'cancel-1'), work_id: '00000000-0000-4000-8000-000000000000' }), {

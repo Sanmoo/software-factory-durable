@@ -32,8 +32,6 @@ export async function seedReady(session: Session, workId: string, change: (work:
           completeness: 'complete',
           conclusion: 'satisfied',
           blockers: [],
-          cycles: [],
-          shared: [],
           reasons: [],
           limitations: [],
         },

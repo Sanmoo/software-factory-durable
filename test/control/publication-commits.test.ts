@@ -34,8 +34,6 @@ const evaluation = (attemptId: string): DependencyEvaluation => ({
   completeness: 'complete',
   conclusion: 'satisfied',
   blockers: [],
-  cycles: [],
-  shared: [],
   reasons: [],
   limitations: [],
 });

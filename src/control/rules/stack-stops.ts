@@ -1,4 +1,5 @@
 import type { StackStop } from '../types.js';
+import { ticketKey } from './admission.js';
 
 // Pure rules of the stops of a Stacked Work: a Work below it in its pile closed without merge or cancelled stops every Work above it, also
 // one that sits above it only because independent Works line up on one stack. Nothing is discarded or taken off the stack: the Work waits
@@ -14,7 +15,7 @@ export const arrangedByPerson = (code: string): code is JoinRefusal => joinRefus
 export type PileWork = {
   work_id: string;
   result: string;
-  ticket: { tracker: 'github'; issueId: number; number: number } | { tracker: 'jira'; key: string };
+  ticket: { tracker: 'github'; repositoryId: number; issueId: number; number: number } | { tracker: 'jira'; siteId: string; issueId: string; key: string };
   repository: { base: string };
   branch?: string | null | undefined;
   stack?: { base: string } | null | undefined;
@@ -40,8 +41,11 @@ function below(work: PileWork, records: readonly PileWork[]): PileWork | null {
 
 const ticketOf = (work: PileWork) => (work.ticket.tracker === 'github' ? `#${work.ticket.number}` : work.ticket.key);
 
-/** A Dependency as the Work's evaluation names it: a GitHub blocker by its issue, a Jira Card by the URL of a reason. */
-export type NamedDependency = { issueId?: number | undefined; url?: string | undefined };
+/**
+ * A Dependency as the Work's evaluation names it: by its index key; a Jira Card's reason by its URL, and a GitHub blocker recorded before
+ * the key by its issue.
+ */
+export type NamedDependency = { ticket?: string | null | undefined; issueId?: number | undefined; url?: string | undefined };
 /**
  * The stop of a Work by its pile: the first Work below it closed without merge or cancelled, before a delivered one ends the pile.
  * `dependencies`: the Work's Dependencies, to tell whether the stopped Work is one of them.
@@ -62,7 +66,8 @@ const stoppedOf = (work: PileWork) => ({
   pullRequest: work.closure?.pullRequest ?? work.publication?.pullRequest?.number ?? null,
 });
 const names = (dependency: NamedDependency, work: PileWork) =>
-  work.ticket.tracker === 'github' ? dependency.issueId === work.ticket.issueId : Boolean(dependency.url?.endsWith(`/browse/${work.ticket.key}`));
+  dependency.ticket === ticketKey(work.ticket) ||
+  (work.ticket.tracker === 'github' ? dependency.issueId === work.ticket.issueId : Boolean(dependency.url?.endsWith(`/browse/${work.ticket.key}`)));
 
 /** Whether `pullRequest` is right above `basePullRequest` in a stack's pull requests, bottom to top. */
 export const rightAbove = (order: readonly number[], pullRequest: number, basePullRequest: number) => {

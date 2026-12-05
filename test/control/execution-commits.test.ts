@@ -31,9 +31,7 @@ const evaluation = (attemptId: string, conclusion: DependencyEvaluation['conclus
   completeness: 'complete',
   conclusion,
   blockers: [],
-  cycles: [],
-  shared: [],
-  reasons: conclusion === 'satisfied' ? [] : [{ code: 'EXTERNAL_BLOCKER_OPEN', url: 'u', nextStep: 'x' }],
+  reasons: conclusion === 'satisfied' ? [] : [{ code: 'EXTERNAL_BLOCKER_NOT_DONE', url: 'u', nextStep: 'x' }],
   limitations: [],
 });
 const request = { ticket: 'https://github.com/acme/project/issues/1', repository: 'acme/project', base: 'main', branch: 'factory/1-x', policies: {} };
