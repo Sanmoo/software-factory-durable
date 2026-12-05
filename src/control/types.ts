@@ -1816,8 +1816,8 @@ export type WorkView = {
   predecessor: string | null;
   ticket: TicketRef;
   repository: { repository: string; repositoryId: number; base: string };
-  /** `delivered` (ticket 17): a human merged the Work's own pull request and the Factory confirmed it; no new agent action follows.
-   * Ticket 25: `cancelled` (operator cancel; a later confirmed merge still delivers), `closed-unmerged` (own PR closed without merge: the cycle
+  /** `delivered`: a human merged the Work's own pull request and the Factory confirmed it; no new agent action follows.
+   * `cancelled` (operator cancel; a later confirmed merge still delivers), `closed-unmerged` (own PR closed without merge: the cycle
    * stays current and undelivered with its counters; the PR open again resumes it, abandoning needs `cancel` + `new`). */
   result: 'open' | 'cancelled' | 'closed-unmerged' | 'delivered';
   authorization: (

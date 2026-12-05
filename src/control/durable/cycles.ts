@@ -783,7 +783,7 @@ export async function resumeReopened(
 ) {
   if (decision.kind === 'none') return;
   removeImpediments(work, decision.remove);
-  if (work.result !== 'closed-unmerged') return;
+  if (work.result !== 'closed-unmerged') return history(work, 'resume-accepted', 'controller-cycles', decision.remove.join(','), at);
   work.result = 'open';
   const reopen = work.closure!.reopen;
   if (reopen && (reopen.state === 'intended' || reopen.state === 'attempted'))
@@ -792,7 +792,7 @@ export async function resumeReopened(
   work.closure!.nextStep = 'The own pull request is open again: the Work resumed.';
   history(work, 'pull-request-reopened', 'controller-cycles', `#${work.closure!.pullRequest}`, at);
   rememberResult(index, work);
-  // Jira ticket 08: the own PR is open again: the Work's link on the Card says so (same globalId and URL).
+  // The own PR is open again: the Work's link on its Jira Card says so (same globalId and URL).
   if (work.pullRequest) await desireJiraLink(tx, { work, url: work.pullRequest.url, desired: 'open' });
 }
 
@@ -815,7 +815,6 @@ async function recordReopen(
       Object.assign(reopen, { state: 'confirmed', observation: { at, outcome: 'open' }, settledAt: at });
       history(work, 'reopen-confirmed', 'controller-cycles', `${effectId}:${work.result}:cycle-not-revived`, at);
     } else if (input.observed === 'open' && work.result === 'closed-unmerged') {
-      Object.assign(reopen, { state: 'confirmed', observation: { at, outcome: 'open' }, settledAt: at });
       history(work, 'reopen-confirmed', 'controller-cycles', effectId, at);
       await resumeReopened(tx, index, work, reopenResume(work, 'open'), at);
     } else if (input.observed === 'closed-unmerged' && reopen.attempt?.outcome === 'applied') {
@@ -833,7 +832,7 @@ async function liftRetiredResume(session: Session, work_id: string) {
   return session.commit(async tx => {
     const index = await tx.doc(ticketIndex);
     const work = (await tx.doc(works, work_id, null)).work;
-    if (work) await resumeReopened(tx, index, work, reopenResume(work, null), new Date().toISOString());
+    if (work) await resumeReopened(tx, index, work, reopenResume(work, null /* no read */), new Date().toISOString());
   }, BACKGROUND_CONTEXT);
 }
 

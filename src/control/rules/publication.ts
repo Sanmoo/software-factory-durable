@@ -481,7 +481,7 @@ export function decideDiscovery(input: {
     candidates,
   });
   if (own.length > 1) return blocked([`MULTIPLE_OWN_PULL_REQUESTS:${own.map(item => item.number).join(',')}`]);
-  const unknownPulls = foreign.length ? [`UNKNOWN_PULL_REQUEST:${foreign.map(item => item.number).join(',')}`] : [];
+  const unknownPulls = foreign.length ? [`UNKNOWN_PULL_REQUEST:${foreign.map(item => item.number).sort((a, b) => a - b).join(',')}`] : [];
   if (unknownPulls.length && input.attempted) return blocked(unknownPulls, own[0] ?? null);
   // Contents W is repository-wide: after an attempt, any other branch/tag changed since the request's snapshot blocks (explicit refs).
   if (input.attempted && input.refsBefore) {

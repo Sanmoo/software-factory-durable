@@ -112,7 +112,7 @@ export async function recordMergeObservation(
         `#${decision.merge.number}:${decision.merge.mergeCommitSha}${during ? `:during:${during}` : ''}${work.cancellation ? `:cancel-requested:${work.cancellation.request_id}` : ''}`,
       );
     } else if (decision.outcome === 'closed-unmerged' && work.result === 'open') {
-      // Ticket 25 (spec §4.1/§12.3): closed without merge is NOT delivery and proves nothing about a running activity (not interrupted). The
+      // Closed without merge is NOT delivery and proves nothing about a running activity (not interrupted). The
       // cycle stays current with its counters; nothing is reopened or replaced automatically, and the PR open again resumes it.
       work.result = 'closed-unmerged';
       work.closure = {
