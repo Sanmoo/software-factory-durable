@@ -17,7 +17,6 @@ import { untilHolds } from '../runner/budget.js';
 // ports (the Works are admitted and never activated, so the cancellation happens before any first Execution). NOT evidence of a real Jira site.
 async function harness(t: { after(fn: () => Promise<void>): void }, jira: JiraRemote) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-jira-cancel-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const github = githubDoubles({ issues: [remoteIssue(3)], pulls: {} });
   const doubles = jiraDoubles(jira);
   const storagePath = join(dir, 'control.sqlite');
@@ -44,8 +43,10 @@ async function harness(t: { after(fn: () => Promise<void>): void }, jira: JiraRe
     current!.stop.abort();
     await current!.running;
   }
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     if (current && !current.stop.signal.aborted) await stop();
+    await rm(dir, { recursive: true, force: true });
   });
   const works = async () => ((await current!.control.inspect({ kind: 'list' })) as ListView).works as WorkView[];
   const byKey = async (key: string) => (await works()).find(work => work.ticket.tracker === 'jira' && work.ticket.key === key)!;

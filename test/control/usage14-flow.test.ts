@@ -18,7 +18,6 @@ type Reports = { usage?: (environment: string) => BootUsageReport; builds?: () =
 
 async function harness(t: { after(fn: () => Promise<void>): void }, refusals: Refusal[] = [], reports: Reports = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-usage14-flow-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const github = githubDoubles({ pulls: {}, issues: [remoteIssue(3)] });
   const start = [...refusals];
   const doubles = recoveryDoubles(dir, [], { startRefusal: () => start.shift() });
@@ -46,9 +45,11 @@ async function harness(t: { after(fn: () => Promise<void>): void }, refusals: Re
   const stop = new AbortController();
   const running = control.run(stop.signal);
   await time.sleeping();
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     stop.abort();
     await running;
+    await rm(dir, { recursive: true, force: true });
   });
   const work = async () => ((await control.inspect({ kind: 'list' })) as ListView).works.find(item => item.ticket.number === 3) as WorkView;
   const show = async (work_id: string) => (await control.inspect({ kind: 'show', work_id })) as Extract<ShowView, { kind: 'work' }>;

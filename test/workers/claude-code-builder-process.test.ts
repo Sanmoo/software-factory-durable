@@ -162,7 +162,8 @@ test('a tool call past the budget is refused before it runs and closes the sessi
   const result = resultOf(run);
   assert.deepEqual([result.status, result.budgetExhausted], ['interrupted', 'tools'], JSON.stringify(run.messages));
   assert.deepEqual(run.disk.calls, ['bash echo one']);
-  assert.equal(run.api.messages().length, 2);
+  // The close interrupts the refused call in the binary, which may ask the model once more, with that interruption, before it exits.
+  assert.ok([2, 3].includes(run.api.messages().length), String(run.api.messages().length));
 });
 
 test('a tool call whose input passes the tool byte bound is refused before it runs and closes the session', { timeout: remainingMs() }, async t => {
@@ -170,7 +171,8 @@ test('a tool call whose input passes the tool byte bound is refused before it ru
   const result = resultOf(run);
   assert.deepEqual([result.status, result.limitExceeded], ['interrupted', 'tool-bytes'], JSON.stringify(run.messages));
   assert.deepEqual(run.disk.calls, []);
-  assert.equal(run.api.messages().length, 1);
+  // The close interrupts the refused call in the binary, which may ask the model once more, with that interruption, before it exits.
+  assert.ok([1, 2].includes(run.api.messages().length), String(run.api.messages().length));
 });
 
 test(

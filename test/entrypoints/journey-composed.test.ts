@@ -393,7 +393,6 @@ test('composed: one owner run of the production composition carries ONE Ticket f
     cleanup: { ...composed.ports.cleanup!, remove: doubles.remove },
   };
   const dir = await mkdtemp(join(tmpdir(), 'factory-journey-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const time = manualClock();
   const control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
@@ -404,11 +403,13 @@ test('composed: one owner run of the production composition carries ONE Ticket f
   });
   const stop = new AbortController();
   const running = control.run(stop.signal);
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     if (!stop.signal.aborted) {
       stop.abort();
       await running;
     }
+    await rm(dir, { recursive: true, force: true });
   });
   const work = async () => ((await control.inspect({ kind: 'list' })) as ListView).works[0] as WorkView | undefined;
   const describe = async () => {

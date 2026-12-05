@@ -35,7 +35,6 @@ const triageCard = (issueId: string, key: string, overrides: Parameters<typeof c
 
 async function harness(t: { after(fn: () => Promise<void>): void }, options: { github?: Remote; jira?: JiraRemote; sources: TicketSource[] }) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-triage-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const remote = options.github ?? { issues: [], pulls: {} };
   const github = githubDoubles(remote);
   const jira = jiraDoubles(options.jira ?? { cards: [] });
@@ -64,8 +63,10 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: { g
     current!.stop.abort();
     assert.deepEqual(await current!.running, { kind: 'clean' });
   }
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     if (current && !current.stop.signal.aborted) await stop();
+    await rm(dir, { recursive: true, force: true });
   });
   const poll = async () => {
     current!.time.advance();

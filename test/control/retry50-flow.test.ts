@@ -20,7 +20,6 @@ async function harness(
   startReport?: (input: { diskRemedy?: string }) => Record<string, unknown>,
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-retry50-flow-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const github = githubDoubles({ pulls: {}, issues: [remoteIssue(3)] });
   const prepare = [...(refusals.prepare ?? [])],
     start = [...(refusals.start ?? [])];
@@ -55,9 +54,11 @@ async function harness(
     await open();
   }
   await open();
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     current.stop.abort();
     await current.running;
+    await rm(dir, { recursive: true, force: true });
   });
   const control = {
     inspect: (query: Parameters<Control['inspect']>[0]) => current.control.inspect(query),

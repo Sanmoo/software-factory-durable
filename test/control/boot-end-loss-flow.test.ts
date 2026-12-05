@@ -21,7 +21,6 @@ const packageHeader = 'Factory substitute-session package (recovery after a LOSS
 /** `markerAfterLossStop`: the commit a boot's terminate hook pushes to its marker ref once the sandbox stopped it as a loss (none before). */
 async function harness(t: { after(fn: () => Promise<void>): void }, options: { timeoutSeconds?: number; markerAfterLossStop?: string } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-boot-end-loss-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
   const github = githubDoubles(remote);
   const queue: Script[] = [];
@@ -75,7 +74,11 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: { t
       await current.running;
     }
   };
-  t.after(halt);
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
+  t.after(async () => {
+    await halt();
+    await rm(dir, { recursive: true, force: true });
+  });
   await open();
   const work = async () => ((await current!.control.inspect({ kind: 'list' })) as ListView).works[0] as WorkView | undefined;
   const settle = (label: string, predicate: (value: WorkView | undefined) => boolean | undefined) =>

@@ -19,7 +19,6 @@ async function harness(
   options: { reviews?: boolean; repository?: ConfiguredRepository } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-publication-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const github = githubDoubles(remote);
   const storagePath = join(dir, 'control.sqlite');
   const execution = executionDoubles(remote, scripts, options);
@@ -47,8 +46,10 @@ async function harness(
     current!.stop.abort();
     assert.deepEqual(await current!.running, { kind: 'clean' });
   }
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     if (current && !current.stop.signal.aborted) await stop();
+    await rm(dir, { recursive: true, force: true });
   });
   const work = async () => ((await current!.control.inspect({ kind: 'list' })) as ListView).works[0] as WorkView;
   /** Waits WITHOUT advancing the clock (no new cycle/tick happens meanwhile). */

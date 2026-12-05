@@ -37,7 +37,6 @@ async function harness(
   options: { progress: boolean; builderBudget?: { requests?: number; toolCalls?: number; requestTimeoutMinutes?: number } },
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-continuation48-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const github = githubDoubles({ pulls: {}, issues: [remoteIssue(3)] });
   // The "checkout" changes while a Builder runs (a commit per activation) only when `progress` holds; the Host observes it.
   let version = 0;
@@ -67,9 +66,11 @@ async function harness(
   });
   const stop = new AbortController();
   const running = control.run(stop.signal);
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     stop.abort();
     await running;
+    await rm(dir, { recursive: true, force: true });
   });
   const work = async () => ((await control.inspect({ kind: 'list' })) as ListView).works.find(item => item.ticket.number === 3) as WorkView;
   const until = (predicate: () => Promise<boolean> | boolean, label: string) =>

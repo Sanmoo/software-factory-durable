@@ -23,7 +23,6 @@ const stranger = { id: 9, login: 'stranger', type: 'User' };
 
 async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote, scripts: Script[], limits: { correctionLimit?: number } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-feedback-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const github = githubDoubles(remote);
   const execution = executionDoubles(remote, scripts);
   const time = manualClock();
@@ -45,11 +44,13 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
   const stop = new AbortController();
   const running = control.run(stop.signal);
   await time.sleeping();
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     if (!stop.signal.aborted) {
       stop.abort();
       await running;
     }
+    await rm(dir, { recursive: true, force: true });
   });
   const list = async () => (await control.inspect({ kind: 'list' })) as ListView;
   const work = async () => (await list()).works[0] as WorkView;

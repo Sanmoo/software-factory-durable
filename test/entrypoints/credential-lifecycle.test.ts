@@ -46,7 +46,6 @@ test(
 
     // Scripted owner endpoint at the real host-boot path, consuming the real Workers frames.
     const root = await mkdtemp('/tmp/c20-');
-    t.after(() => rm(root, { recursive: true, force: true }));
     const environment = join(root, 'environments', environmentRef);
     await mkdir(environment, { recursive: true, mode: 0o700 });
     await writeFile(join(environment, 'owner.json'), JSON.stringify({ workId: 'unused', environment: environmentRef }), { mode: 0o600 });
@@ -147,11 +146,13 @@ test(
     });
     const stop = new AbortController();
     const running = control.run(stop.signal);
+    // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
     t.after(async () => {
       if (!stop.signal.aborted) {
         stop.abort();
         await running;
       }
+      await rm(root, { recursive: true, force: true });
     });
     const work = async () => ((await control.inspect({ kind: 'list' })) as ListView).works[0] as WorkView | undefined;
     const until = async (predicate: () => Promise<boolean> | boolean, limit = 6000) => {

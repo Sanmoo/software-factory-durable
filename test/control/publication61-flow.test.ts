@@ -26,7 +26,6 @@ const ticketOf = (activation: Activation) => Number(/Ticket #(\d+)/.exec(activat
 
 async function harness(t: { after(fn: () => Promise<void>): void }) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-publication61-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   // Only Ticket 3 at first: Ticket 4 is labelled once Work 3's publication activation runs (so its request snapshot predates both pushes).
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const github = githubDoubles(remote);
@@ -101,8 +100,10 @@ async function harness(t: { after(fn: () => Promise<void>): void }) {
     current!.stop.abort();
     assert.deepEqual(await current!.running, { kind: 'clean' });
   }
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     if (current && !current.stop.signal.aborted) await stop();
+    await rm(dir, { recursive: true, force: true });
   });
   const work = async (ticket: number) =>
     ((await current!.control.inspect({ kind: 'list' })) as ListView).works.find(item => item.ticket.number === ticket) as WorkView;
@@ -257,7 +258,6 @@ test('ticket 61: two concurrent own publications of the same installation — ne
 // character. One Work, one implementation and one publication activation; the human corrects the PR body on GitHub afterwards.
 test('a publication blocked by its own PR with a mistyped marker is noticed on the Ticket and decided again by itself once the marker is corrected', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'factory-publication-a14-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const github = githubDoubles(remote);
   const mistype = (body: string, workId: string) => body.replace(workId, `${workId.slice(0, -1)}${workId.endsWith('0') ? '1' : '0'}`);
@@ -290,9 +290,11 @@ test('a publication blocked by its own PR with a mistyped marker is noticed on t
   });
   const stop = new AbortController();
   const running = control.run(stop.signal);
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     stop.abort();
     await running;
+    await rm(dir, { recursive: true, force: true });
   });
   const work = async () => ((await control.inspect({ kind: 'list' })) as ListView).works[0] as WorkView;
   const settle = (predicate: () => Promise<boolean>, label: string) =>

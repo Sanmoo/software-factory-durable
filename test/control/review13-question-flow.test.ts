@@ -66,7 +66,6 @@ const notAdopted = (round: number) => ({
 
 async function scenario(t: { after(fn: () => Promise<void>): void }, partialRecovery: boolean, treatInherited = false) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-review13q-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const github = githubDoubles(remote);
   const builders: Invocation[] = [];
@@ -260,9 +259,11 @@ async function scenario(t: { after(fn: () => Promise<void>): void }, partialReco
   });
   const stop = new AbortController();
   const running = control.run(stop.signal);
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     stop.abort();
     await running;
+    await rm(dir, { recursive: true, force: true });
   });
   const work = async () => ((await control!.inspect({ kind: 'list' })) as ListView).works.find(item => item.ticket.number === 3) as WorkView | undefined;
   const settle = async (predicate: (value: WorkView | undefined) => boolean) => {

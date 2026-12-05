@@ -125,7 +125,6 @@ function ports(calls: string[]): ExecutionPorts & { cleanup: CleanupPorts } {
 
 test('AC1/AC7 (control flow): merge observed during an activity delivers, interrupts it, admits nothing new, cleans own resources; CLI views explain delivery and cleanup separately', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'factory-delivery-control-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const storagePath = join(dir, 'control.sqlite');
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const github = githubDoubles(remote);
@@ -156,8 +155,10 @@ test('AC1/AC7 (control flow): merge observed during an activity delivers, interr
     current!.stop.abort();
     assert.deepEqual(await current!.running, { kind: 'clean' });
   };
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     if (current && !current.stop.signal.aborted) await stop();
+    await rm(dir, { recursive: true, force: true });
   });
   const work = async () => ((await current!.control.inspect({ kind: 'list' })) as ListView).works[0]!;
   const until = async (predicate: () => Promise<boolean>) => {

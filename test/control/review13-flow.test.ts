@@ -252,7 +252,6 @@ function doubles(control: () => Control, script: { captures: HandoffEvent[]; ver
 
 async function harness(t: { after(fn: () => Promise<void>): void }, script: Parameters<typeof doubles>[1]) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-review13-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const github = githubDoubles(remote);
   const execution = doubles(() => control!, script);
@@ -270,9 +269,11 @@ async function harness(t: { after(fn: () => Promise<void>): void }, script: Para
   });
   const stop = new AbortController();
   const running = control.run(stop.signal);
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
     stop.abort();
     await running;
+    await rm(dir, { recursive: true, force: true });
   });
   const work = async () => ((await control!.inspect({ kind: 'list' })) as ListView).works.find(item => item.ticket.number === 3) as WorkView | undefined;
   const current = await until(
