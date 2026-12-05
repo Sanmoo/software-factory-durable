@@ -10,9 +10,10 @@ import type { TicketSource } from '../../src/control/index.js';
 import type { GitHubAccess } from '../../src/platform/github/index.js';
 import type { JiraHttpExchange, JiraHttpResult } from '../../src/issue-tracker/index.js';
 
-// Jira ticket 03 (spec §3 steps 1-3): the production composition (host HTTPS transport over a recording in-process HTTP double, token
+// Jira ticket 03 (spec §3 steps 1-2): the production composition (host HTTPS transport over a recording in-process HTTP double, token
 // file on disk) evaluates the Jira source's candidates WITHOUT admission: it lists every JQL page, re-reads each candidate by ID and
-// decides eligible / blocked / unverifiable / not-candidate. No Work, no comment, no dispatch: the only requests are reads.
+// decides eligible / blocked / unverifiable / not-candidate by its route; Dependencies are read by the Dependency port, never here. No Work,
+// no comment, no dispatch: the only requests are reads.
 const sentinel = 'synthetic-jira-token-SENTINEL';
 const origin = 'https://equipe.atlassian.net';
 const yaml = `schemaVersion: 4
@@ -140,7 +141,11 @@ test('the Jira source is evaluated over the host transport: every page, a fresh 
     assert.equal(result.kind, 'evaluated');
     if (result.kind !== 'evaluated') return;
     const decisions = Object.fromEntries(result.candidates.map(item => [item.ticket.key, item.evaluation.decision]));
-    assert.deepEqual(decisions, { 'PAG-42': 'eligible', 'PAG-43': 'blocked', 'PAG-44': 'not-candidate', 'PAG-45': 'eligible', 'PAG-46': 'unverifiable' });
+    assert.deepEqual(
+      decisions,
+      { 'PAG-42': 'eligible', 'PAG-43': 'eligible', 'PAG-44': 'not-candidate', 'PAG-45': 'eligible', 'PAG-46': 'eligible' },
+      'a blocker not in Done or unreadable is no criterion of admission',
+    );
     const byKey = (key: string) => result.candidates.find(item => item.ticket.key === key)!;
     assert.deepEqual(byKey('PAG-42').evaluation, { decision: 'eligible', repository: 'equipe/payments-api', reasons: [] });
     assert.deepEqual(
@@ -148,20 +153,6 @@ test('the Jira source is evaluated over the host transport: every page, a fresh 
       { decision: 'eligible', repository: 'equipe/checkout-web', reasons: [] },
       'route of the re-read, not of the listing',
     );
-    const fact = byKey('PAG-42').blockers;
-    assert.equal(fact?.kind, 'observed');
-    if (fact?.kind !== 'observed') return;
-    assert.deepEqual(
-      [fact.source, fact.coverage, fact.root.issueId, fact.blockers],
-      ['jira-rest', 'visible', '81017', [{ issueId: '70202', key: 'N-70202', statusCategory: 'done' }]],
-    );
-    assert.ok(fact.limitations.length > 0 && fact.observedAt.length > 0, 'origin, instant and visible coverage, never global completeness');
-    assert.equal(byKey('PAG-46').blockers?.kind, 'unavailable', 'a 403 neighbour is unverifiable, never an empty list');
-    assert.deepEqual(
-      byKey('PAG-43').evaluation.reasons.map(reason => reason.code),
-      ['JIRA_BLOCKER_NOT_DONE'],
-    );
-
     // Positive control and boundaries: calls were made, only reads, only toward the configured origin, each with basic auth.
     assert.ok(world.exchanges.length > 0);
     assert.deepEqual(world.unexpected, []);
@@ -172,9 +163,7 @@ test('the Jira source is evaluated over the host transport: every page, a fresh 
     }
     const paths = world.exchanges.map(exchange => `${exchange.method} ${new URL(exchange.url).pathname}${new URL(exchange.url).search}`);
     assert.equal(paths.filter(path => path.startsWith('POST /rest/api/3/search/jql')).length, 2, 'both JQL pages');
-    assert.equal(paths.filter(path => path === 'GET /rest/api/3/issueLinkType').length, 1, 'catalogue read once per evaluation');
-    assert.ok(!paths.some(path => path.includes('/issue/70203')), 'the neighbour the Card blocks is never read');
-    assert.ok(!paths.some(path => path.includes('/issue/81019?fields=status')), 'a removed label stops before any blocker read');
+    assert.ok(!paths.some(path => path === 'GET /rest/api/3/issueLinkType' || path.includes('fields=status')), 'no link type or blocker read');
     assert.deepEqual(githubCalls, [], 'no GitHub call: nothing is admitted, published or dispatched');
     assert.doesNotMatch(JSON.stringify(result), /SENTINEL/, 'the token never reaches an observation or a reason');
   } finally {
@@ -211,7 +200,7 @@ test('a listing that cannot reach its last page evaluates nothing and re-reads n
   }
 });
 
-test("a custom link type blocks until the operator indicates it in the source's linkTypes; then its direction decides", async () => {
+test("a custom link type is inconclusive until the operator indicates it in the source's linkTypes; then its direction decides", async () => {
   const depends = { id: '10500', name: 'Depends', inward: 'depends on', outward: 'is depended on by' };
   const world = jiraWorld();
   const send = async (exchange: JiraHttpExchange): Promise<JiraHttpResult> => {
@@ -232,32 +221,31 @@ test("a custom link type blocks until the operator indicates it in the source's 
     }
     return world.send(exchange);
   };
-  const decide = async (config: string) => {
-    const { root, access, source } = await composed(send, config);
+  const read = async (config: string) => {
+    const { root, access } = await composed(send, config);
     try {
-      const result = await evaluateJiraSource({
-        tracker: access.trackers!.jira!,
-        source,
-        authorizedRepositories: access.repositories.map(item => item.repository),
+      return await access.trackers!.jira!.readDependencies({
+        tracker: 'jira',
+        siteId: 'site-A',
+        issueId: '81018',
+        key: 'PAG-43',
+        url: `${origin}/browse/PAG-43`,
       });
-      assert.equal(result.kind, 'evaluated');
-      return result.kind === 'evaluated' ? result.candidates.find(item => item.ticket.key === 'PAG-43')!.evaluation : undefined;
     } finally {
       await rm(root, { recursive: true, force: true });
     }
   };
-  const unindicated = await decide(yaml);
+  const unindicated = await read(yaml);
   assert.deepEqual(
-    unindicated?.reasons.map(reason => reason.code),
-    ['JIRA_LINK_TYPE_CUSTOM'],
+    unindicated.problems.map(problem => [problem.code, problem.cause]),
+    [['JIRA_LINK_TYPE_CUSTOM', 'link-type']],
   );
-  assert.match(unindicated?.reasons[0]?.nextStep ?? '', /linkTypes.*10500/);
-  const inward = await decide(yaml.replace('    routes:\n', "    linkTypes: [{id: '10500', blocks: inward}]\n    routes:\n"));
+  const inward = await read(yaml.replace('    routes:\n', "    linkTypes: [{id: '10500', blocks: inward}]\n    routes:\n"));
   assert.deepEqual(
-    inward?.reasons.map(reason => reason.code),
-    ['JIRA_BLOCKER_NOT_DONE'],
+    inward.dependencies.map(item => [item.label, item.done]),
+    [['N-70301', false]],
     'the indicated neighbour is read and blocks',
   );
-  const none = await decide(yaml.replace('    routes:\n', "    linkTypes: [{id: '10500', blocks: none}]\n    routes:\n"));
-  assert.deepEqual(none?.decision, 'eligible');
+  const none = await read(yaml.replace('    routes:\n', "    linkTypes: [{id: '10500', blocks: none}]\n    routes:\n"));
+  assert.deepEqual([none.dependencies, none.problems], [[], []]);
 });

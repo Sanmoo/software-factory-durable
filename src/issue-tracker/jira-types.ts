@@ -225,19 +225,12 @@ export type LinkDirection =
   | { kind: 'needs-operator'; code: 'JIRA_LINK_TYPE_CUSTOM' | 'JIRA_LINK_DIRECTION_AMBIGUOUS'; linkId: string; typeId: string }
   | { kind: 'unverifiable'; code: 'JIRA_LINK_TYPE_INCONSISTENT'; linkId: string };
 /**
- * Jira-only reads behind the visible-blockers fact (Jira ticket 03): the site's link type catalogue, the status category of a neighbour and,
- * from both, the Card's visible blockers (the adapter decides which links block, with the operator's indications of the site).
+ * Jira-only reads behind the Card's visible blockers (Jira ticket 03): the site's link type catalogue and the status category of a neighbour.
+ * The adapter assembles them into the Dependency port's observation.
  */
 export interface JiraBlockerReads {
   readLinkTypes(siteId: string): Promise<JiraLinkTypesObservation>;
   readIssueStatus(siteId: string, issueId: string): Promise<JiraIssueStatusObservation>;
-  /** The visible blockers of a Card from its links as just read; `catalogue` lets one round read the site's link types once. */
-  readVisibleBlockers(
-    root: JiraTicketRef,
-    links: readonly JiraLink[] | null,
-    readAt: string,
-    catalogue?: () => Promise<JiraLinkTypesObservation>,
-  ): Promise<{ links: LinkDirection[]; blockers: JiraBlockersObservation }>;
 }
 
 /** Jira ticket 05: an automatic comment as plain lines (the first is the reserved header); the adapter writes one ADF paragraph per line. */

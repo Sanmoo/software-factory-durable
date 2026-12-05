@@ -1,20 +1,10 @@
-import { createHash, randomUUID } from 'node:crypto';
-import type {
-  JiraBlocker,
-  JiraBlockersObservation,
-  JiraCandidateObservation,
-  JiraLinkTypesObservation,
-  JiraTicketObservation,
-  JiraTicketRef,
-  JiraUnavailable,
-} from '../../issue-tracker/index.js';
-import type { AccessDependencies, DependencyEvaluation, JiraOriginTracker, TicketContent, TicketSource } from '../types.js';
-import type { StackBase, StackDependencies } from '../rules/dependencies.js';
-import { ticketKey } from '../rules/admission.js';
+import { createHash } from 'node:crypto';
+import type { JiraCandidateObservation, JiraTicketObservation, JiraTicketRef, JiraUnavailable } from '../../issue-tracker/index.js';
+import type { AccessDependencies, JiraOriginTracker, TicketContent, TicketSource } from '../types.js';
 import { jiraAuthorizationFacts } from '../rules/cycles.js';
 import { suspendsAdmission } from '../rules/triage.js';
 import type { WorkRecord } from './admission.js';
-import { evaluateJiraCandidate, routeTicket, ticketUnverifiable, type JiraEvaluation, type JiraReason, type RouteDecision } from '../rules/jira-admission.js';
+import { evaluateJiraCandidate, routeTicket, ticketUnverifiable, type JiraEvaluation, type RouteDecision } from '../rules/jira-admission.js';
 
 type JiraSource = Extract<TicketSource, { tracker: 'jira' }>;
 /** One evaluated candidate: the fresh identity read by ID (key/url may have changed), the decision and the facts behind it. */
@@ -23,8 +13,6 @@ export type JiraCandidateEvaluation = {
   evaluation: JiraEvaluation;
   observedAt: string;
   route: RouteDecision | null;
-  /** The visible-blockers fact (spec §3.3): `null` when not reached (unreadable Ticket or label gone). */
-  blockers: JiraBlockersObservation | null;
   /** Jira ticket 04: the component IDs read (null = not read or not complete), for the admission evidence. */
   components?: string[] | null;
   /** The Card carries `needs-triage` in a source with a `triage` block, so it is no candidate for admission now. */
@@ -47,21 +35,20 @@ export type JiraSourceEvaluation =
 const componentIds = (components: readonly { id: string }[] | null | undefined) => components?.map(item => item.id) ?? null;
 
 /**
- * Whether ONE Jira Ticket may start now (spec §3 steps 1-3), from a fresh read by ID with the CURRENT source configuration: label, project,
- * components -> destination, links -> catalogue -> visible blockers' status category. Read-only: it creates no Work, comments nothing and
- * dispatches nothing. `catalogue` lets one evaluation round read the site's link types once.
+ * Whether ONE Jira Ticket may be admitted now (spec §3 steps 1-2), from a fresh read by ID with the CURRENT source configuration: label,
+ * project, components -> destination. Its Dependencies are no part of it: the admitted Work evaluates them through the Dependency port, as
+ * any Work. Read-only: it creates no Work, comments nothing and dispatches nothing.
  */
 export async function evaluateJiraTicket(input: {
   tracker: JiraOriginTracker;
   source: JiraSource;
   authorizedRepositories: readonly string[];
   ticket: JiraTicketRef;
-  catalogue?: () => Promise<JiraLinkTypesObservation>;
 }): Promise<JiraCandidateEvaluation> {
   const { tracker, source } = input;
   const observation = await tracker.readTicket(input.ticket);
   if (observation.kind === 'unavailable') {
-    return { ticket: input.ticket, evaluation: ticketUnverifiable(observation), observedAt: observation.observedAt, route: null, blockers: null };
+    return { ticket: input.ticket, evaluation: ticketUnverifiable(observation), observedAt: observation.observedAt, route: null };
   }
   const ticket = observation.ticket;
   const candidacy = candidacyOf(source, observation);
@@ -71,7 +58,6 @@ export async function evaluateJiraTicket(input: {
       evaluation: { decision: 'not-candidate' as const, reasons: [] as [] },
       observedAt: observation.observedAt,
       route: null,
-      blockers: null,
     };
     return candidacy === 'suspended' ? { ...base, suspendedByTriage: true } : base;
   }
@@ -80,19 +66,11 @@ export async function evaluateJiraTicket(input: {
     routes: source.routes,
     authorizedRepositories: input.authorizedRepositories,
   });
-  const { links, blockers } = await tracker.readVisibleBlockers(ticket, observation.links, observation.observedAt, input.catalogue);
-  const evaluation = evaluateJiraCandidate({
-    labelPresent: true,
-    route,
-    links,
-    blockers: blockers.kind === 'observed' ? { kind: 'observed', blockers: blockers.blockers } : blockers,
-  });
   return {
     ticket,
-    evaluation,
+    evaluation: evaluateJiraCandidate({ labelPresent: true, route }),
     observedAt: observation.observedAt,
     route,
-    blockers,
     components: componentIds(observation.components),
   };
 }
@@ -119,8 +97,6 @@ export async function evaluateJiraSource(input: {
   const { tracker, source } = input;
   const listing = await tracker.listCandidates({ tracker: 'jira', siteId: source.siteId, url: source.url, projectId: source.projectId, label: source.label });
   if (listing.kind === 'unavailable') return { kind: 'unavailable', siteId: source.siteId, projectId: source.projectId, listing };
-  let types: Promise<JiraLinkTypesObservation> | undefined;
-  const catalogue = () => (types ??= tracker.readLinkTypes(source.siteId));
   const candidates: JiraCandidateEvaluation[] = [];
   const deferred: JiraTicketRef[] = [];
   for (const ticket of listing.candidates) {
@@ -128,7 +104,7 @@ export async function evaluateJiraSource(input: {
       deferred.push(ticket);
       continue;
     }
-    candidates.push(await evaluateJiraTicket({ ...input, ticket, catalogue }));
+    candidates.push(await evaluateJiraTicket({ ...input, ticket }));
   }
   return {
     kind: 'evaluated',
@@ -138,60 +114,6 @@ export async function evaluateJiraSource(input: {
     limitations: listing.limitations,
     candidates,
     deferred,
-  };
-}
-
-const visibleLimitation = 'Jira visible blockers: only what the configured account can see; an empty list is not global absence, nor an atomic snapshot.';
-const browse = (root: JiraTicketRef, key: string) => `${new URL(root.url).origin}/browse/${key}`;
-/** A Jira reason as a dependency reason of the Work (local view: the neighbour is named only in the controller's own records). */
-const reasonOf = (root: JiraTicketRef) => (reason: JiraReason) => ({
-  code: reason.code,
-  nextStep: reason.nextStep,
-  ...(reason.blocker ? { url: browse(root, reason.blocker.key) } : {}),
-  ...(reason.observedCode ? { observedCode: reason.observedCode } : {}),
-  ...(reason.waitSeconds !== undefined ? { waitSeconds: reason.waitSeconds } : {}),
-});
-
-/**
- * A Card's visible blockers not in Done as the pending Dependencies the stack rule judges, each named by its index key so that its Work of
- * the Factory is found as for any Ticket (external until then), and labelled by its key.
- */
-export const jiraStackDependencies = (root: JiraTicketRef, blockers: readonly JiraBlocker[]): StackDependencies => ({
-  conclusion: 'pending',
-  blockers: blockers
-    .filter(blocker => blocker.statusCategory !== 'done')
-    .map(blocker => ({
-      ticket: ticketKey({ tracker: 'jira', siteId: root.siteId, issueId: blocker.issueId }),
-      url: browse(root, blocker.key),
-      label: blocker.key,
-      classification: 'external' as const,
-      work_id: null,
-      satisfied: false,
-    })),
-});
-/**
- * The dependency evaluation an eligible admission carries (its blockers were read just before the commit, all in Done). A
- * Card admitted to start stacked (`stacked`) carries its pending blockers instead, with the Base it starts over.
- */
-export function admittedJiraEvaluation(
-  blockers: Extract<JiraBlockersObservation, { kind: 'observed' }>,
-  attemptId: string,
-  stacked?: { stackedOn: StackBase; reasons: readonly JiraReason[] },
-): DependencyEvaluation {
-  return {
-    evaluationId: randomUUID(),
-    attemptId,
-    source: 'jira-rest',
-    observedAt: blockers.observedAt,
-    evaluatedAt: new Date().toISOString(),
-    principals: [],
-    completeness: 'complete',
-    conclusion: stacked ? 'pending' : 'satisfied',
-    blockers: [],
-    reasons: stacked ? stacked.reasons.map(reasonOf(blockers.root)) : [],
-    limitations: [visibleLimitation],
-    jira: { blockers: structuredClone(blockers.blockers) },
-    ...(stacked ? { stackedOn: stacked.stackedOn } : {}),
   };
 }
 

@@ -17,8 +17,7 @@ import {
   type OwnCycle,
   type OwnCycleFacts,
 } from '../../src/control/rules/dependencies.js';
-import { jiraStackDependencies } from '../../src/control/durable/jira-evaluation.js';
-import type { DependencyObservation, DependencyObservationProblem, JiraBlocker, ObservedDependency } from '../../src/issue-tracker/index.js';
+import type { DependencyObservation, DependencyObservationProblem, ObservedDependency } from '../../src/issue-tracker/index.js';
 
 // Rule level (Q11): the single Dependency rule over the neutral observation of any tracker; no storage, process or tracker boundary.
 const key = (n: number) => `github:repository:3:issue:${7000 + n}`;
@@ -223,11 +222,11 @@ test('the owner of an inconclusive evaluation follows its causes: in doubt betwe
 
 test('every unsatisfied blocker code is a pending dependency and anything else is inconclusive, each named in its impediment', () => {
   assert.deepEqual([...dependencyImpedimentCodes], ['DEPENDENCIES_NOT_EVALUATED', 'DEPENDENCY_PENDING', 'DEPENDENCY_EVALUATION_INCONCLUSIVE']);
-  const pendingCodes = ['EXTERNAL_BLOCKER_NOT_DONE', 'OWN_TICKET_NOT_DONE', 'OWN_CYCLE_OPEN', 'OWN_CYCLE_MEMORY_MISSING', 'JIRA_BLOCKER_NOT_DONE'];
+  const pendingCodes = ['EXTERNAL_BLOCKER_NOT_DONE', 'OWN_TICKET_NOT_DONE', 'OWN_CYCLE_OPEN', 'OWN_CYCLE_MEMORY_MISSING'];
   const result = {
     reasons: [
       ...pendingCodes.map(code => ({ code, url: `u/${code}`, nextStep: 'p' })),
-      { code: 'JIRA_BLOCKER_NOT_DONE', nextStep: 'p' },
+      { code: 'EXTERNAL_BLOCKER_NOT_DONE', nextStep: 'p' },
       { code: 'DEPENDENCY_CYCLE', cause: 'dependency-cycle' as const, nextStep: 'one.' },
       { code: 'DEPENDENCY_CYCLE', cause: 'dependency-cycle' as const, nextStep: 'two.' },
       { code: 'DEPENDENCY_TARGET_UNREAD', cause: 'read' as const, nextStep: 'three.' },
@@ -239,7 +238,7 @@ test('every unsatisfied blocker code is a pending dependency and anything else i
       scope: 'work',
       since: 'now',
       owner: 'none',
-      nextStep: `Waiting for native blockers: ${pendingCodes.map(code => `u/${code} (${code})`).join(', ')}, blocker (JIRA_BLOCKER_NOT_DONE). Polling re-evaluates; no second approval is needed.`,
+      nextStep: `Waiting for native blockers: ${pendingCodes.map(code => `u/${code} (${code})`).join(', ')}, blocker (EXTERNAL_BLOCKER_NOT_DONE). Polling re-evaluates; no second approval is needed.`,
     },
     {
       code: 'DEPENDENCY_EVALUATION_INCONCLUSIVE',
@@ -400,70 +399,8 @@ test('with several pending Dependencies in the same pile, a Work stacks over the
   assert.equal(stacking({ result, bases: between })?.work_id, 'w-299', 'a sibling between them in the pile still makes one pile');
 });
 
-const blocker = (issueId: string, key: string, statusCategory: JiraBlocker['statusCategory']): JiraBlocker => ({ issueId, key, statusCategory });
-const root = { tracker: 'jira' as const, siteId: 'site-A', issueId: '70001', key: 'PAG-1', url: 'https://equipe.atlassian.net/browse/PAG-1' };
-// A Jira Card's visible blockers not in Done are Dependencies for the same stack rule, named by their index key; `own` stands for the index
-// (by issue ID), which links each to its Card's current Work as for any Ticket.
-const jiraStacking = (blockers: JiraBlocker[], own: Record<string, string>, bases: Record<string, BaseFacts>) =>
-  stackBase({
-    result: {
-      conclusion: 'pending',
-      blockers: jiraStackDependencies(root, blockers).blockers.map(item => {
-        const work_id = own[item.ticket!.split(':').at(-1)!];
-        return work_id ? { ...item, work_id, classification: 'own' as const } : item;
-      }),
-    },
-    repositoryId: 3,
-    bases,
-    started: false,
-  });
-
-test("a Card's blockers not in Done are named by their index key, external until the index links them to a Work", () => {
-  const blockers: JiraBlocker[] = [blocker('70299', 'PAG-299', 'new'), blocker('70100', 'PAG-100', 'done')];
-  const [only, ...rest] = jiraStackDependencies(root, blockers).blockers;
-  assert.deepEqual(rest, [], 'a blocker in Done is no pending Dependency');
-  assert.deepEqual(
-    [only?.ticket, only?.work_id, only?.classification, only?.url],
-    ['jira:site:site-A:issue:70299', null, 'external', 'https://equipe.atlassian.net/browse/PAG-299'],
-  );
-});
-
-test('a Card stacks on its blocker Card when that Card is an own Work of the same repository, ready for human review', () => {
-  const base = jiraStacking([blocker('70299', 'PAG-299', 'indeterminate')], { '70299': 'w-299' }, { 'w-299': ready });
-  assert.deepEqual(base, {
-    work_id: 'w-299',
-    label: 'PAG-299',
-    url: 'https://equipe.atlassian.net/browse/PAG-299',
-    pullRequest: 310,
-    branch: 'factory/299-base',
-  });
-  assert.equal(stackBaseLabel(base!), 'PAG-299', 'a Card is named by its key');
-  assert.equal(stackBaseLabel({ number: 299 } as never), '#299', 'a Base recorded before its label, by its issue number');
-  assert.equal(stackBaseLabel({ key: 'PAG-299', number: 70299 } as never), 'PAG-299', 'or by its Card key');
-  const done = blocker('70100', 'PAG-100', 'done');
-  assert.equal(
-    jiraStacking([done, blocker('70299', 'PAG-299', 'new')], { '70299': 'w-299' }, { 'w-299': ready })?.work_id,
-    'w-299',
-    'a blocker in Done is no pending Dependency',
-  );
-});
-
-test('a Card waits when its blocker Cards do not allow stacking', () => {
-  const pending = blocker('70299', 'PAG-299', 'new');
-  const other = blocker('70298', 'PAG-298', 'new');
-  for (const [label, blockers, own, bases] of [
-    ['a blocker Card without a Work of the Factory', [pending], {}, {}],
-    ['a blocker Card whose Work is of another repository', [pending], { '70299': 'w-299' }, { 'w-299': { ...ready, repositoryId: 4 } }],
-    ['a blocker Card not ready for human review', [pending], { '70299': 'w-299' }, { 'w-299': { ...ready, ready: false } }],
-    ['one own blocker Card and one without a Work', [pending, other], { '70299': 'w-299' }, { 'w-299': ready }],
-    ['blocker Cards in different piles', [pending, other], { '70299': 'w-299', '70298': 'w-298' }, { 'w-299': ready, 'w-298': ready }],
-  ] as const)
-    assert.equal(jiraStacking([...blockers], own, bases), null, label);
-});
-
-test('a Card with several blocker Cards in the same pile stacks over the highest one', () => {
-  const blockers = [blocker('70298', 'PAG-298', 'new'), blocker('70299', 'PAG-299', 'new')];
-  const lower: BaseFacts = { ...ready, pullRequest: { number: 309, branch: 'factory/298-base' }, ready: false };
-  const found = jiraStacking(blockers, { '70298': 'w-298', '70299': 'w-299' }, { 'w-298': lower, 'w-299': { ...ready, below: 'w-298' } });
-  assert.deepEqual([found?.label, found?.pullRequest], ['PAG-299', 310]);
+test('a Base is named by its label: a Card by its key; one recorded before its label, by its issue number or Card key', () => {
+  assert.equal(stackBaseLabel({ label: 'PAG-299' }), 'PAG-299');
+  assert.equal(stackBaseLabel({ number: 299 } as never), '#299');
+  assert.equal(stackBaseLabel({ key: 'PAG-299', number: 70299 } as never), 'PAG-299');
 });

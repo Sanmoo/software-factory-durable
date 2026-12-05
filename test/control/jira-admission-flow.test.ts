@@ -74,20 +74,19 @@ test('an eligible Card is admitted once, in ONE commit, to its single revalidate
   assert.deepEqual(work!.ticket, { tracker: 'jira', siteId: 'site-A', issueId: '81017', key: 'PAG-42', url: 'https://equipe.atlassian.net/browse/PAG-42' });
   assert.deepEqual(work!.repository, { repository: 'acme/project', repositoryId: 3, base: 'main' });
   assert.equal(work!.authorization.source, 'jira-rest');
-  assert.deepEqual(work!.authorization.source === 'jira-rest' && { ...work!.authorization.basis, blockers: work!.authorization.basis.blockers.blockers }, {
+  assert.deepEqual(work!.authorization.source === 'jira-rest' && work!.authorization.basis, {
     sourceConfigured: true,
     siteId: 'site-A',
     projectId: '10010',
     label: { name: 'factory-ready' },
     route: { componentIds: ['10022'], repository: 'acme/project' },
-    blockers: [{ issueId: '70202', key: 'OPS-9', statusCategory: 'done' }],
   });
   assert.deepEqual(
     [work!.queue, work!.history[0]?.event, work!.history[0]?.origin],
     [{ category: 'normal', sequence: 1, pending: true }, 'admitted', 'jira-polling'],
   );
-  // Blockers were evaluated just before the commit: no GitHub-style DEPENDENCIES_NOT_EVALUATED (spec 07: never copied to Jira).
-  assert.ok(!work!.impediments.some(item => item.code === 'DEPENDENCIES_NOT_EVALUATED'));
+  // As on GitHub, the round's pending Works evaluate the Dependencies right after the admission, through the Dependency port.
+  assert.deepEqual([work!.dependencies.latest?.conclusion, work!.impediments], ['satisfied', []]);
   assert.deepEqual(holdCodes((await h.jiraCandidates())?.[0]), 'admitted');
   await h.poll();
   await h.stop();
@@ -104,7 +103,7 @@ test('an eligible Card is admitted once, in ONE commit, to its single revalidate
   assert.ok(h.jira.methods().includes('listCandidates') && h.jira.methods().includes('readTicket'));
 });
 
-test('edits between listing and admission: label removed, second destination, partial components, blocker not Done => no Work, no dispatch', async t => {
+test('edits between listing and admission: label removed, second destination, partial components => no Work, no dispatch', async t => {
   // Last column: impediment notices on the Card (ticket 05) — only a known impediment of a Card still marked is told, once; never without intent.
   const cases: [string, (item: ReturnType<typeof card>) => void, string[], number][] = [
     [
@@ -139,14 +138,6 @@ test('edits between listing and admission: label removed, second destination, pa
       ['JIRA_ROUTE_NONE'],
       1,
     ],
-    [
-      'blocker open',
-      item => {
-        item.links = [blockedBy('911', '70202', 'OPS-9')];
-      },
-      ['JIRA_BLOCKER_NOT_DONE'],
-      1,
-    ],
   ];
   for (const [name, edit, codes, notices] of cases) {
     const listed = card('81017', 'PAG-42');
@@ -161,8 +152,6 @@ test('edits between listing and admission: label removed, second destination, pa
     assert.equal(list.works.length, 0, name);
     assert.deepEqual(holdCodes((await h.jiraCandidates())?.[0]), codes, name);
     assert.deepEqual(writes(h.jira.methods()), Array(notices).fill('publishComment'), name);
-    // The notice never names the neighbour (it may be in a restricted project).
-    assert.ok(!JSON.stringify(h.jira.comments).includes('OPS-9'), name);
     await h.stop();
   }
 });

@@ -9,11 +9,6 @@ const divergent = (repositories: string[]): JiraEvaluation => ({
   decision: 'blocked',
   reasons: [{ code: 'JIRA_ROUTE_DIVERGENT', repositories, nextStep: `Different repositories (${repositories.join(', ')}).` }],
 });
-const blockerA: JiraEvaluation = {
-  decision: 'blocked',
-  reasons: [{ code: 'JIRA_BLOCKER_NOT_DONE', blocker: { issueId: '70301', key: 'SEC-10' }, nextStep: 'A visible blocker is not Done.' }],
-};
-
 test('a blocked Card with confirmed intent and audience is told once per impediment; a new reason is told again', () => {
   const first = impedimentNotice({ evaluation: divergent(['equipe/a', 'equipe/b']), cardReread: true, notified: null });
   assert.equal(first.kind, 'notify');
@@ -24,13 +19,6 @@ test('a blocked Card with confirmed intent and audience is told once per impedim
   assert.notEqual(changed.reasonKey, first.reasonKey);
   // Another divergent repository set is another impediment.
   assert.equal(impedimentNotice({ evaluation: divergent(['equipe/a', 'equipe/c']), cardReread: true, notified: first.reasonKey }).kind, 'notify');
-});
-
-test('another restricted blocker is the same Card-visible impediment, and the reason key never carries the neighbour', () => {
-  const first = impedimentNotice({ evaluation: blockerA, cardReread: true, notified: null });
-  const other: JiraEvaluation = { decision: 'blocked', reasons: [{ ...blockerA.reasons[0]!, blocker: { issueId: '70999', key: 'HR-3' } }] };
-  assert.equal(impedimentNotice({ evaluation: other, cardReread: true, notified: first.reasonKey }).kind, 'already-notified');
-  assert.doesNotMatch(first.reasonKey ?? '', /SEC-10|70301/);
 });
 
 test('label removed, unverifiable facts, eligibility or an uncertain audience never post: local diagnosis only', () => {
@@ -47,24 +35,19 @@ test('label removed, unverifiable facts, eligibility or an uncertain audience ne
   assert.equal(uncertain.kind === 'local' && uncertain.code, 'JIRA_NOTICE_AUDIENCE_UNCERTAIN');
 });
 
-test("the audience is confirmed only from observed facts: the Card just re-read by ID and a text that carries no other issue's data", () => {
-  assert.equal(impedimentNotice({ evaluation: blockerA, cardReread: true, notified: null }).kind, 'notify');
-  for (const nextStep of ['Finish SEC-10 first.', 'Neighbour 70301 is open.']) {
-    const leaking: JiraEvaluation = { decision: 'blocked', reasons: [{ ...blockerA.reasons[0]!, nextStep }] };
-    const decision = impedimentNotice({ evaluation: leaking, cardReread: true, notified: null });
-    assert.deepEqual(decision.kind === 'local' && decision.code, 'JIRA_NOTICE_AUDIENCE_UNCERTAIN', nextStep);
-  }
-  assert.deepEqual(
-    impedimentNotice({ evaluation: blockerA, cardReread: false, notified: null }),
-    { kind: 'local', code: 'JIRA_NOTICE_AUDIENCE_UNCERTAIN', reasonKey: 'JIRA_BLOCKER_NOT_DONE' },
-    'not re-read by ID: never posted',
-  );
+test('a Dependency is never told on the Card: its codes are no longer communicable', () => {
+  for (const code of ['JIRA_BLOCKER_NOT_DONE', 'JIRA_LINK_TYPE_CUSTOM', 'JIRA_LINK_DIRECTION_AMBIGUOUS'])
+    assert.deepEqual(
+      impedimentNotice({ evaluation: { decision: 'blocked', reasons: [{ code: code as never, nextStep: 'x' }] }, cardReread: true, notified: null }),
+      { kind: 'local', code: 'JIRA_NOTICE_UNVERIFIABLE', reasonKey: null },
+      code,
+    );
 });
 
 test('a blocked Card with an unverifiable side tells only the known impediments', () => {
   const mixed: JiraEvaluation = {
     decision: 'blocked',
-    reasons: [none.reasons[0]!, { code: 'JIRA_BLOCKERS_UNVERIFIABLE', observedCode: 'JIRA_FORBIDDEN', nextStep: 'Could not verify.' }],
+    reasons: [none.reasons[0]!, { code: 'JIRA_COMPONENTS_UNVERIFIABLE', observedCode: 'JIRA_FORBIDDEN', nextStep: 'Could not verify.' }],
   };
   const decision = impedimentNotice({ evaluation: mixed, cardReread: true, notified: null });
   assert.equal(decision.kind, 'notify');
@@ -73,11 +56,10 @@ test('a blocked Card with an unverifiable side tells only the known impediments'
 });
 
 test('the notice starts with the reserved header and carries only the Card-safe reason and corrective action', () => {
-  const content = impedimentComment({ ref: 'I-1a2b3c4d', steps: ['A visible blocker is not Done.'] });
+  const content = impedimentComment({ ref: 'I-1a2b3c4d', steps: ['No component routes; set one.'] });
   assert.equal(content.header, '[Software Factory · Impedimento I-1a2b3c4d]');
   assert.equal(content.lines[0], content.header);
-  assert.ok(content.lines.includes('- A visible blocker is not Done.'));
-  assert.doesNotMatch(content.lines.join('\n'), /SEC-10|70301/);
+  assert.ok(content.lines.includes('- No component routes; set one.'));
 });
 
 const expected = impedimentComment({ ref: 'I-1a2b3c4d', steps: ['Fix it.'] });
@@ -151,27 +133,19 @@ test('Jira ticket 09: the delivery notice is ONE line led by its reserved header
   );
 });
 
-test('a custom or ambiguous link type is a Card-visible impediment too', () => {
-  for (const code of ['JIRA_LINK_TYPE_CUSTOM', 'JIRA_LINK_DIRECTION_AMBIGUOUS'] as const)
-    assert.deepEqual(
-      impedimentNotice({ evaluation: { decision: 'blocked', reasons: [{ code, linkId: '811', nextStep: 'Declare it.' }] }, cardReread: true, notified: null }),
-      { kind: 'notify', reasonKey: code, steps: ['Declare it.'] },
-    );
-});
-
 test('the reason key lists each communicable code once, in code order, with divergent repositories in name order', () => {
   const evaluation: JiraEvaluation = {
     decision: 'blocked',
     reasons: [
       { code: 'JIRA_ROUTE_DIVERGENT', repositories: ['equipe/b', 'equipe/a'], nextStep: 'Keep one repository.' },
-      { ...blockerA.reasons[0]! },
-      { ...blockerA.reasons[0]!, blocker: { issueId: '70302', key: 'SEC-11' } },
+      { code: 'PREDECESSOR_PULL_REQUEST_OPEN', nextStep: 'Close the pull request.' },
+      { code: 'PREDECESSOR_PULL_REQUEST_OPEN', nextStep: 'Close the pull request.' },
     ],
   };
   assert.deepEqual(impedimentNotice({ evaluation, cardReread: true, notified: null }), {
     kind: 'notify',
-    reasonKey: 'JIRA_BLOCKER_NOT_DONE+JIRA_ROUTE_DIVERGENT(equipe/a,equipe/b)',
-    steps: ['Keep one repository.', 'A visible blocker is not Done.'],
+    reasonKey: 'JIRA_ROUTE_DIVERGENT(equipe/a,equipe/b)+PREDECESSOR_PULL_REQUEST_OPEN',
+    steps: ['Keep one repository.', 'Close the pull request.'],
   });
 });
 
@@ -186,36 +160,6 @@ test('eligible and unverifiable Cards stay local without a reason key, even when
     code: 'JIRA_NOTICE_UNVERIFIABLE',
     reasonKey: null,
   });
-});
-
-test('one step naming a neighbour is enough to make the audience uncertain; a neighbour key is matched literally', () => {
-  const leaking: JiraEvaluation = {
-    decision: 'blocked',
-    reasons: [none.reasons[0]!, { ...blockerA.reasons[0]!, nextStep: 'Finish SEC-10 first.' }],
-  };
-  assert.deepEqual(impedimentNotice({ evaluation: leaking, cardReread: true, notified: null }), {
-    kind: 'local',
-    code: 'JIRA_NOTICE_AUDIENCE_UNCERTAIN',
-    reasonKey: 'JIRA_BLOCKER_NOT_DONE+JIRA_ROUTE_NONE',
-  });
-  const dotted: JiraEvaluation = {
-    decision: 'blocked',
-    reasons: [{ ...blockerA.reasons[0]!, blocker: { issueId: '70301', key: 'SEC.10' }, nextStep: 'Unrelated to SEC10.' }],
-  };
-  assert.equal(impedimentNotice({ evaluation: dotted, cardReread: true, notified: null }).kind, 'notify');
-  // An empty neighbour key matches nothing.
-  const keyless: JiraEvaluation = { decision: 'blocked', reasons: [{ ...blockerA.reasons[0]!, blocker: { issueId: '70301', key: '' } }] };
-  assert.equal(impedimentNotice({ evaluation: keyless, cardReread: true, notified: null }).kind, 'notify');
-});
-
-test('the impediment comment lists every step between its fixed opening and closing lines', () => {
-  assert.deepEqual(impedimentComment({ ref: 'I-1', steps: ['Set a component.', 'Finish the blocker.'] }).lines, [
-    '[Software Factory · Impedimento I-1]',
-    'The Software Factory did not start a Work for this Card:',
-    '- Set a component.',
-    '- Finish the blocker.',
-    'This notice is not repeated while the same impediment persists; the next poll reads the Card again.',
-  ]);
 });
 
 test('reconciliation reads the header past leading blanks and ignores own comments whose body was not observed', () => {
