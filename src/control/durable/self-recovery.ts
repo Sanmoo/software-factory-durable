@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { ticketKey } from '../rules/admission.js';
 import { positiveResolution } from '../rules/recovery.js';
-import { lostQuestionCodes, selfRecovery, type InternalLoss, type SelfRecoveryFacts } from '../rules/self-recovery.js';
+import { internalLossCodes, selfRecovery, type InternalLoss, type SelfRecoveryFacts } from '../rules/self-recovery.js';
 import type { ExecutionView } from '../types.js';
 import { ticketIndex, works, type WorkRecord } from './admission.js';
 import { consumeReservation } from './execution.js';
@@ -89,6 +89,7 @@ const settle: Record<InternalLoss, Settle> = {
   'reviewer-retry-limit': (_tx, _work, execution, { request_id, at }) => {
     execution.reviewRetryLimit = { decision: 'new-review-round', request_id, operator: factory, at };
   },
+  // The lost end left nothing undecided: the recovery its settlement asked for, if any, resumes the Work.
   'overrun-not-excluded': () => {},
   'start-uncertain': (_tx, work, execution, { at }) => spendUncertainStarts(work, execution, at),
   'question-lost': (tx, work, execution, { impediment, at }) => withdrawExecutionQuestions(tx, work, execution, impediment, at),
@@ -117,12 +118,10 @@ async function withdrawExecutionQuestions(tx: Tx, work: WorkRecord, execution: E
   }
 }
 
-const lossCodes = ['RECOVERY_BLOCKED', 'TIMEOUT_OVERRUN_NOT_EXCLUDED', 'RECOVERY_START_UNCERTAIN', ...lostQuestionCodes];
-
 /** After each polling cycle: one commit per open Work blocked by what may be an internal loss, once its activity ceased. */
 export async function settleInternalLosses(session: Session, readWorks: () => Promise<WorkRecord[]>, running: (work_id: string) => boolean) {
   for (const candidate of await readWorks()) {
-    if (candidate.result !== 'open' || running(candidate.work_id) || !candidate.impediments.some(item => lossCodes.includes(item.code))) continue;
+    if (candidate.result !== 'open' || running(candidate.work_id) || !candidate.impediments.some(item => internalLossCodes.includes(item.code))) continue;
     await session.commit(async tx => {
       const work = (await tx.doc(works, candidate.work_id, null)).work;
       if (work) await recoverInternalLosses(tx, work, running(work.work_id), new Date().toISOString());

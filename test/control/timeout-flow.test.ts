@@ -315,7 +315,7 @@ async function reopen(t: { after(fn: () => Promise<void>): void }, storagePath: 
   return { control, time };
 }
 
-test('AC5/AC6: after a real controller crash the duration is a lower bound, never zero or measured, and an overrun that cannot be excluded resumes the Work by itself', async t => {
+test('after a real controller crash the duration is a lower bound, never zero or measured, and an overrun that cannot be excluded resumes the Work by itself', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'factory-timing-crash-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const storagePath = join(dir, 'timeout.sqlite');

@@ -392,7 +392,7 @@ test('AC5: a lost ACK recovers the SAME identity/content from the completion; a 
   await h.until(async () => (remote.comments?.[4] ?? []).length === 1 && (remote.comments?.[3] ?? []).length === 1, 'each Question published once');
 });
 
-test('AC5/AC7: same identity with different content is a conflict that waits for the recorded Question; lost content is never invented and its Builder asks again', async t => {
+test('same identity with different content is a conflict that waits for the recorded Question; lost content is never invented and its Builder asks again', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3), remoteIssue(4)] };
   const h = await harness(t, remote, [
     { kind: 'ask', questionId: qid(6), question: 'Original', completion: 'other-content' },
