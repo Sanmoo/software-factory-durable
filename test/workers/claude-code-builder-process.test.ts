@@ -273,48 +273,37 @@ test('when its worker dies mid-session, the usage of the responses already recei
   );
 });
 
-// How the worker ends does not depend on its launch, so the launch varies only for the abrupt kill, which nothing in the worker can clean up.
-const ends = [
-  { end: 'an abort its owner asked for', unit: false },
-  { end: 'its failure', unit: false },
-  { end: 'an abrupt kill', unit: false },
-  { end: 'an abrupt kill', unit: true },
-] as const;
-for (const { end, unit } of ends)
-  test(
-    `after ${end}, a worker ${unit ? 'in a systemd unit' : 'with no boot cgroup'} leaves no Claude Code process alive`,
-    { timeout: remainingMs() },
-    async t => {
-      let during: number[] = [];
-      const run = await launch(
-        t,
-        [{ toolUse: { name: 'mcp__factory__bash', input: { command: 'sleep 1' } } }, { text: 'done', model: 'claude-other-model' }, { text: 'never' }],
-        {
-          ...(unit ? { unit: true as const } : {}),
-          async onBash(child, directory) {
-            during = await claudeCodeProcesses(directory);
-            if (end === 'an abort its owner asked for') child.send({ kind: 'abort' });
-            if (end === 'an abrupt kill') child.kill('SIGKILL');
-          },
+// How the worker ends does not depend on its launch; the abrupt kill of a worker in a systemd unit is in claude-code-unit-kill.test.ts.
+for (const end of ['an abort its owner asked for', 'its failure', 'an abrupt kill'] as const)
+  test(`after ${end}, a worker with no boot cgroup leaves no Claude Code process alive`, { timeout: remainingMs() }, async t => {
+    let during: number[] = [];
+    const run = await launch(
+      t,
+      [{ toolUse: { name: 'mcp__factory__bash', input: { command: 'sleep 1' } } }, { text: 'done', model: 'claude-other-model' }, { text: 'never' }],
+      {
+        async onBash(child, directory) {
+          during = await claudeCodeProcesses(directory);
+          if (end === 'an abort its owner asked for') child.send({ kind: 'abort' });
+          if (end === 'an abrupt kill') child.kill('SIGKILL');
         },
+      },
+    );
+    assert.equal(during.length, 1, run.output + JSON.stringify(run.messages));
+    const requests = run.api.requests.length;
+    await untilHolds('no Claude Code process alive', async () => (await claudeCodeProcesses(run.directory)).length === 0);
+    // Once no binary is left, no request can come any more.
+    assert.equal(run.api.requests.length, requests, 'no request reached the API after the worker ended');
+    // The worker failed on the response after the tool's; an abort or a kill reached the binary while the tool ran, before any other request.
+    if (end === 'its failure')
+      assert.ok(
+        run.messages.some(message => message.code === 'WORKER_MODEL_MISMATCH'),
+        JSON.stringify(run.messages),
       );
-      assert.equal(during.length, 1, run.output + JSON.stringify(run.messages));
-      const requests = run.api.requests.length;
-      await untilHolds('no Claude Code process alive', async () => (await claudeCodeProcesses(run.directory)).length === 0);
-      // Once no binary is left, no request can come any more.
-      assert.equal(run.api.requests.length, requests, 'no request reached the API after the worker ended');
-      // The worker failed on the response after the tool's; an abort or a kill reached the binary while the tool ran, before any other request.
-      if (end === 'its failure')
-        assert.ok(
-          run.messages.some(message => message.code === 'WORKER_MODEL_MISMATCH'),
-          JSON.stringify(run.messages),
-        );
-      else assert.equal(run.api.messages().length, 1);
-      // The tool call the abort found running was interrupted, and the worker said so.
-      if (end === 'an abort its owner asked for')
-        assert.equal(run.messages.find(message => message.kind === 'worker-result')?.status, 'interrupted', JSON.stringify(run.messages));
-    },
-  );
+    else assert.equal(run.api.messages().length, 1);
+    // The tool call the abort found running was interrupted, and the worker said so.
+    if (end === 'an abort its owner asked for')
+      assert.equal(run.messages.find(message => message.kind === 'worker-result')?.status, 'interrupted', JSON.stringify(run.messages));
+  });
 
 const late = { name: 'mcp__factory__bash', input: { command: 'echo late' } };
 

@@ -151,6 +151,10 @@
     "test/entrypoints/retention30-recipe-storage.test.ts": {
       "slow": true,
       "reason": "Ticket 30 recipe core on the real-data shape (88 Records captures, more than one 50-item removal batch) through two real owner runs; 3.6 s alone (2026-11-15)."
+    },
+    "test/workers/claude-code-unit-kill.test.ts": {
+      "requires": ["systemd-user"],
+      "reason": "Runs a Builder worker in a transient unit of the user manager (systemd-run --scope) and kills it. Requires the systemd user manager: a host without one, like the Factory's Alpine guest, runs it in no tier and the report lists it."
     }
   }
 }

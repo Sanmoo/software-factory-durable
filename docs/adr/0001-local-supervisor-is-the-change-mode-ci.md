@@ -7,3 +7,5 @@ Status: aceita (adoção do engineering harness, 2026-11-22).
 **Decisão.** O modo de validação por mudança do Entry Point completo é a execução local do supervisor, e a validação integral é o timer systemd noturno. O GitHub Actions mantém apenas o job documental.
 
 **Razão.** Mover a suíte para runners hospedados exigiria reproduzir o ambiente local e mudaria o fluxo de integração; o custo não compra proteção nova. A cadência integral é conferida contra o `OnCalendar` do timer versionado, não contra um workflow.
+
+**Revisão (#447).** O guest da fábrica (Lambda MicroVM arm64, Alpine, sem KVM nem systemd) também roda `npm run test:ci`. Nenhum teste de `ci` precisa de KVM; os que precisam do gerenciador de usuário do systemd declaram `requires` em `test/tiers.json`, e o runner os deixa de fora, e os lista como não cobertura, num host sem ele ([estratégia de testes](../guides/testing-strategy.md#manifesto-testtiersjson)). Um verde nesse host não cobre esses arquivos.
