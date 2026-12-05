@@ -25,8 +25,11 @@ _Avoid_: job
 **Execution** (Execução):
 Uma ativação de Builder para implementar, retomar ou reparar um Work.
 
+**Migration** (Migração):
+Execution de um Work em um Sandbox adapter diferente do da Execution anterior, retomando do trabalho preservado na branch.
+
 **Slot**:
-Capacidade para uma Execution ativa de Builder; não inclui esperas externas.
+Capacidade de um Sandbox adapter para uma Execution ativa de Builder; não inclui esperas externas. A capacidade da Installation é a soma dos Slots dos seus adapters.
 _Avoid_: seat
 
 **Triage request** (Pedido de Triagem):
@@ -137,7 +140,7 @@ Ação do Builder cujo resultado a fábrica não chegou a conhecer, porque o San
 Ambiente isolado e descartável em que o Triager lê código durante uma Triage; não é um Sandbox e não pertence a um Work.
 
 **Sandbox adapter** (Adapter de Sandbox):
-Mecanismo que cria e opera os Sandboxes de uma Installation, escolhido na configuração dela: `gondolin` ou `lambda`.
+Mecanismo que cria e opera Sandboxes: `gondolin` ou `lambda`. Uma Installation combina um ou mais, cada um com os seus Slots.
 
 **Guest assets** (Assets de guest):
 Imagens de sistema com que o adapter `gondolin` inicia a máquina virtual de um Sandbox. Uma Release pode distribuí-las ou não.
