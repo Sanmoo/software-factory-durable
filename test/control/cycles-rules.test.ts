@@ -11,6 +11,7 @@ import {
   newCycleDecision,
   relabelCycleDecision,
   reopenDecision,
+  reopenResume,
   resumeDecision,
   settleCancellation,
 } from '../../src/control/rules/cycles.js';
@@ -153,15 +154,6 @@ test('cancel / resume / reopen decisions never revive a cancelled or delivered c
   assert.deepEqual(resumeDecision(work({ result: 'delivered' }), true), { kind: 'refuse', code: 'WORK_DELIVERED' });
   assert.deepEqual(resumeDecision(work(), true), { kind: 'refuse', code: 'NOTHING_TO_RESUME' });
   assert.deepEqual(resumeDecision(work({ execution: execution('started', true) }), true), { kind: 'already', code: 'EXECUTION_ACTIVE' });
-  assert.deepEqual(
-    resumeDecision(
-      work({
-        impediments: [impediment('RESUME_REQUIRED'), impediment('EXECUTION_TIMEOUT')],
-      }),
-      true,
-    ),
-    { kind: 'accept', remove: ['RESUME_REQUIRED'] },
-  );
   assert.deepEqual(reopenDecision(work(), true, true), { kind: 'refuse', code: 'PULL_REQUEST_NOT_CLOSED_UNMERGED' });
   assert.deepEqual(reopenDecision(work({ result: 'closed-unmerged', closure: { observedAt: at, pullRequest: 1, reopen: null, nextStep: '' } }), true, false), {
     kind: 'refuse',
@@ -257,7 +249,6 @@ test('the cycle impediment codes are the ones the operator sees', () => {
   assert.deepEqual(cycleImpediments, {
     cancelled: 'WORK_CANCELLED',
     closedUnmerged: 'PULL_REQUEST_CLOSED_UNMERGED',
-    resumeRequired: 'RESUME_REQUIRED',
   });
   assert.deepEqual(confirmedWithdrawal([]), { kind: 'unknown', code: 'AUTHORIZATION_UNKNOWN' });
 });
@@ -355,4 +346,22 @@ test('the label back on a Ticket whose cycle ended starts another only after its
     kind: 'refuse',
     codes: ['PREDECESSOR_PULL_REQUEST_OPEN'],
   });
+});
+
+test('the own pull request open again resumes a cycle closed without merge; a suspension recorded after an earlier reopen lifts on its own', () => {
+  const closed = work({ result: 'closed-unmerged', impediments: [impediment('PULL_REQUEST_CLOSED_UNMERGED')] });
+  assert.deepEqual(reopenResume(closed, 'open'), { kind: 'resume', remove: ['PULL_REQUEST_CLOSED_UNMERGED'] });
+  for (const outcome of ['closed-unmerged', 'merged', 'merge-unconfirmed', 'identity-mismatch', 'unavailable', null] as const)
+    assert.deepEqual(reopenResume(closed, outcome), { kind: 'none' }, String(outcome));
+  const suspended = [impediment('RESUME_REQUIRED'), impediment('EXECUTION_TIMEOUT')];
+  assert.deepEqual(reopenResume(work({ result: 'closed-unmerged', impediments: [impediment('PULL_REQUEST_CLOSED_UNMERGED'), ...suspended] }), 'open'), {
+    kind: 'resume',
+    remove: ['PULL_REQUEST_CLOSED_UNMERGED', 'RESUME_REQUIRED'],
+  });
+  assert.deepEqual(reopenResume(work({ impediments: suspended }), null), { kind: 'resume', remove: ['RESUME_REQUIRED'] });
+  assert.deepEqual(reopenResume(work({ impediments: suspended }), 'open'), { kind: 'resume', remove: ['RESUME_REQUIRED'] });
+  assert.deepEqual(reopenResume(work(), 'open'), { kind: 'none' }, 'an open cycle has nothing to resume');
+  for (const result of ['cancelled', 'delivered'] as const)
+    assert.deepEqual(reopenResume(work({ result, impediments: suspended }), 'open'), { kind: 'none' }, `a ${result} cycle never resumes`);
+  assert.deepEqual(resumeDecision(work({ impediments: suspended }), true), { kind: 'refuse', code: 'NOTHING_TO_RESUME' }, '`factory resume` has nothing of it to lift');
 });

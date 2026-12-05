@@ -205,7 +205,7 @@ test('AC2/AC7: boot reconciliation of a cancelled Work releases the Slot only wi
   assert.ok(work.history.some(item => item.event === 'cancellation-ceased'));
 });
 
-test('own PR closed without merge stays current/undelivered; resume refused; reopen is one observed effect that grants nothing; resume lifts only its suspension', async t => {
+test('own PR closed without merge stays current/undelivered; resume refused; reopen is one observed effect that resumes the Work and grants nothing; a person reopening it resumes it too', async t => {
   const h = await harness(t);
   const before = await h.work();
   h.pr.pull = ownFacts({ state: 'closed' });
@@ -213,6 +213,8 @@ test('own PR closed without merge stays current/undelivered; resume refused; reo
   let work = await h.work();
   assert.equal(work.result, 'closed-unmerged');
   assert.equal(await indexedWork(h.session, ticket(3)), h.work_id, 'the cycle stays current');
+  assert.equal(await recordNotices(h.session, h.work_id, []), 1);
+  assert.match((await h.work()).notices?.at(-1)?.body ?? '', /Reopen pull request #\d+ to continue/);
   assert.deepEqual(work.budget, before.budget, 'counters kept');
   assert.equal(((await acceptResume(h.session, h.cmd('resume', 'resume-1'))) as { reason: string }).reason, 'PULL_REQUEST_CLOSED_REOPEN_REQUIRED');
   await h.cycles.cycle();
@@ -238,15 +240,27 @@ test('own PR closed without merge stays current/undelivered; resume refused; reo
   work = await h.work();
   assert.equal(h.reopens.calls.length, 2);
   assert.deepEqual([work.result, work.closure?.reopen?.state], ['open', 'confirmed']);
-  assert.deepEqual(
-    work.impediments.map(item => item.code),
-    ['RESUME_REQUIRED'],
-    'reopen grants no resume',
-  );
+  assert.deepEqual(work.impediments, [], 'the Work resumed with no other command');
   assert.deepEqual(work.budget, before.budget, 'no budget granted');
   assert.equal(((await acceptReopen(h.session, h.cmd('reopen', 'reopen-4'))) as { reason: string }).reason, 'PULL_REQUEST_NOT_CLOSED_UNMERGED');
-  // resume lifts ONLY that suspension.
-  assert.equal(((await acceptResume(h.session, h.cmd('resume', 'resume-2'))) as { outcome: string }).outcome, 'accepted');
+  // Closed again, then reopened by a person on GitHub: the read of the own PR resumes the Work, with nothing sent.
+  h.pr.pull = ownFacts({ state: 'closed' });
+  await h.deliveryDesk.cycle();
+  assert.equal((await h.work()).result, 'closed-unmerged');
+  h.pr.pull = ownFacts();
+  await h.deliveryDesk.cycle();
+  work = await h.work();
+  assert.deepEqual([work.result, work.impediments, h.reopens.calls.length], ['open', [], 2]);
+  assert.ok(work.history.some(item => item.event === 'pull-request-reopened'));
+});
+
+test('a Work suspended by an earlier version after its own PR was reopened resumes on the next pass', async t => {
+  const h = await harness(t);
+  await h.session.commit(async tx => {
+    const document = await tx.doc(works, h.work_id, null);
+    document.work!.impediments.push({ code: 'RESUME_REQUIRED', scope: 'work', owner: 'developer', since: new Date().toISOString(), nextStep: '' });
+  }, BACKGROUND_CONTEXT);
+  await h.cycles.cycle();
   assert.deepEqual((await h.work()).impediments, []);
 });
 

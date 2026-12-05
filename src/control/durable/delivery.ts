@@ -10,6 +10,7 @@ import type {
   PlannedCleanupResource,
 } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
+import { reopenResume } from '../rules/cycles.js';
 import {
   cleanupNextStep,
   cleanupState,
@@ -26,7 +27,7 @@ import {
 import { ticketIndex, works, type WorkRecord } from './admission.js';
 import type { Session } from './store.js';
 import { intendLabelExit } from './label-exit.js';
-import { rememberResult } from './cycles.js';
+import { rememberResult, resumeReopened } from './cycles.js';
 import { desireJiraLink } from './jira-links.js';
 import { intendJiraDelivery } from './jira-deliveries.js';
 
@@ -112,14 +113,14 @@ export async function recordMergeObservation(
       );
     } else if (decision.outcome === 'closed-unmerged' && work.result === 'open') {
       // Ticket 25 (spec §4.1/§12.3): closed without merge is NOT delivery and proves nothing about a running activity (not interrupted). The
-      // cycle stays current with its counters; nothing is reopened, replaced or resumed automatically.
+      // cycle stays current with its counters; nothing is reopened or replaced automatically, and the PR open again resumes it.
       work.result = 'closed-unmerged';
       work.closure = {
         observedAt: at,
         pullRequest: input.own.number,
         reopen: null,
         nextStep:
-          'Own pull request closed without merge: not delivered. Continue: `factory reopen <work>` then `factory resume <work>`; abandon: `factory cancel <work>` then `factory new`.',
+          'Own pull request closed without merge: not delivered. Reopening it on GitHub (or `factory reopen <work>`) resumes the Work; abandon: `factory cancel <work>` then `factory new`.',
       };
       if (!work.impediments.some(item => item.code === 'PULL_REQUEST_CLOSED_UNMERGED'))
         work.impediments.push(impediment({ code: 'PULL_REQUEST_CLOSED_UNMERGED', scope: 'work', since: at, nextStep: work.closure.nextStep }));
@@ -132,7 +133,7 @@ export async function recordMergeObservation(
       rememberResult(index, work);
       // Jira ticket 08 (spec §5): the same link of the Work only changes its title; closure is never delivery.
       await desireJiraLink(tx, { work, url: input.own.url, desired: 'closed-unmerged' });
-    }
+    } else await resumeReopened(tx, index, work, reopenResume(work, decision.outcome), at);
     delivery.lastReadAt = at;
     delivery.nextStep = deliveryNextStep(delivery.state, decision.outcome);
     work.delivery = delivery;

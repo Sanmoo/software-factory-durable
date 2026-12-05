@@ -328,6 +328,9 @@ const reevaluable = (reason: string) => refChange.test(reason) || unknownPull.te
  * marker of the Work's own PR; the classification is re-applied in full, nothing is adopted by the request).
  */
 export const reevaluableReasons = (reasons: readonly string[]) => reasons.length > 0 && reasons.every(reevaluable);
+/** A block only by a branch or a pull request the Factory does not explain: the developer corrects it on GitHub, and every pass reads the remote again. */
+export const correctableOnGitHub = (publication: Pick<PublicationView, 'state' | 'reasons'>) =>
+  publication.state === 'blocked' && reevaluableReasons(publication.reasons);
 /** The commit a live basis verified was NOT published before its boot ends (v2 ticket 06): the first reason of that block. */
 export const unpublishedBeforeStop = 'VERIFIED_COMMIT_NOT_PUBLISHED_BEFORE_STOP';
 /** Reasons of a live-basis block that are NOT an undecided read of the remote: reading again decides nothing about them. */
@@ -417,7 +420,7 @@ export function reevaluationGuidance(reasons: readonly string[], work: { workId:
       : []),
     ...(reasons.some(reason => refChange.test(reason)) ? ["the changed refs are another Work's own publication"] : []),
   ];
-  return ` If ${conditions.join('; if ')}${pulls ? ' and ' : ', '}${command}`;
+  return ` If ${conditions.join('; if ')}${pulls ? ' and ' : ', '}${command} Corrected on GitHub, the remote is read again on each pass.`;
 }
 
 /**
@@ -878,12 +881,12 @@ const isNewBasis = (last: ExecutionView, publication: PublicationView | null) =>
   !last.request.publication && last.end?.outcome === 'completed' && publication?.basisExecutionId !== last.executionId;
 
 /**
- * A block is settled, except for ONE discovery an operator or the developer's `continue` explicitly asked for, and a live-basis block
- * never read. A head never attempted is read as before any attempt.
+ * A block is settled, except for ONE discovery an operator or the developer's `continue` explicitly asked for, a live-basis block never
+ * read, and a block corrected on GitHub, read on every pass. A head never attempted is read as before any attempt.
  */
 function blockedStep(work: WorkFacts, publication: PublicationView): PublicationStep {
   if (liveBlockUnread(publication)) return { kind: 'discover', trigger: 'verified', attempted: false };
-  if (publication.reevaluation?.state !== 'pending') return { kind: 'none' };
+  if (publication.reevaluation?.state !== 'pending' && !correctableOnGitHub(publication)) return { kind: 'none' };
   const attempted = publicationAttempted(work);
   return { kind: 'discover', trigger: attempted ? 'after-publication' : 'verified', attempted };
 }

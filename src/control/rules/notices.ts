@@ -2,12 +2,22 @@ import { environmentDeclarationPath } from '../../contracts/index.js';
 import type { Impediment, ImpedimentOwner, WorkView } from '../types.js';
 import { fenced } from './continuation.js';
 import { newCycleRefusalSteps } from './new-cycle.js';
+import { reevaluableReasons } from './publication.js';
 
 // Pure rules of the Notice on a GitHub Ticket: which Impediments of a Work wait for a native act of the developer or for the operator, the
 // identity that keeps one Notice per Impediment, and its text. No I/O, clock or storage.
 
 export type NoticeFacts = Pick<WorkView, 'result' | 'repository' | 'impediments' | 'environment' | 'authorization' | 'newCycleRefusal'> & {
-  publication?: { baseChange?: { from: string; to: string; pullRequest: number } | null | undefined } | null | undefined;
+  closure?: { observedAt: string; pullRequest: number } | null | undefined;
+  publication?:
+    | {
+        state?: string | undefined;
+        reasons?: readonly string[] | undefined;
+        marker?: string | undefined;
+        baseChange?: { from: string; to: string; pullRequest: number } | null | undefined;
+      }
+    | null
+    | undefined;
   /** Where the failure behind a blocked recovery is: a refused start, the blocking failure returned, or the failure that held the Execution. */
   execution: {
     blockedStart?: { code: string } | undefined;
@@ -69,6 +79,41 @@ function baseChanged(work: NoticeFacts): Told | null {
   };
 }
 
+function closedUnmerged(work: NoticeFacts): Told | null {
+  const closure = work.closure;
+  if (!closure) return null;
+  return {
+    reasons: [closure.observedAt],
+    happened: [`Pull request #${closure.pullRequest} of this Work was closed without being merged; the Work stopped.`],
+    act: `Reopen pull request #${closure.pullRequest} to continue. ${reread} and resumes the Work.`,
+  };
+}
+
+/** A publication blocked only by a branch or a pull request the Software Factory does not explain: corrected on GitHub, read again on each pass. */
+function publicationBlocked(work: NoticeFacts): Told | null {
+  const { state, reasons = [], marker } = work.publication ?? {};
+  if (state !== 'blocked' || !reevaluableReasons(reasons)) return null;
+  const listed = (prefix: string) => reasons.filter(reason => reason.startsWith(prefix)).flatMap(reason => reason.slice(prefix.length).split(','));
+  const pulls = listed('UNKNOWN_PULL_REQUEST:').map(number => `#${number}`);
+  const refs = listed('UNEXPECTED_REF_CHANGE:').map(quoted);
+  return {
+    reasons,
+    happened: [
+      'The publication of this Work could not be decided:',
+      '',
+      ...(pulls.length ? [`- pull request ${pulls.join(', ')} is linked to this issue, but is not this Work's own;`] : []),
+      ...(refs.length ? [`- ${refs.join(', ')} changed while it was publishing, and nothing of the Software Factory explains it.`] : []),
+    ],
+    act: [
+      ...(pulls.length
+        ? [`If pull request ${pulls.join(', ')} is this Work's own, correct the marker line of its body to exactly ${quoted(marker ?? '')}; otherwise close it.`]
+        : []),
+      ...(refs.length ? ["Put the changed branches back as they were (delete the ones created), unless they are another Work's of the Software Factory."] : []),
+      `${reread} and resumes the Work.`,
+    ].join(' '),
+  };
+}
+
 /** The failure behind a blocked recovery: a refused start first, then the blocking failure returned, then the one that held the Execution. */
 function blockingFailure(execution: NoticeFacts['execution']): { start: boolean; code: string | undefined } {
   const start = execution?.blockedStart?.code;
@@ -108,6 +153,8 @@ const noticed: Readonly<Record<string, { owner: DueNotice['owner']; told(work: N
   ENVIRONMENT_NOT_DECLARED: { owner: 'developer', told: undeclared },
   ENVIRONMENT_DECLARATION_INVALID: { owner: 'developer', told: invalidDeclaration },
   BASE_TARGET_CHANGED: { owner: 'developer', told: baseChanged },
+  PULL_REQUEST_CLOSED_UNMERGED: { owner: 'developer', told: closedUnmerged },
+  PUBLICATION_BLOCKED: { owner: 'developer', told: publicationBlocked },
   RECOVERY_BLOCKED: { owner: 'operator', told: recoveryBlocked },
   SANDBOX_CAPABILITY_MISSING: { owner: 'operator', told: capabilityMissing },
 };
@@ -139,12 +186,18 @@ function body(work: NoticeFacts, owner: DueNotice['owner'], told: Told) {
  */
 export function noticesDue(work: NoticeFacts): DueNotice[] {
   if (work.result === 'delivered' || work.result === 'cancelled') return refusalNotice(work);
+  // A cycle closed with its pull request waits only for the reopen: nothing else of it is told meanwhile.
+  if (work.result === 'closed-unmerged') return dueOf(work, work.impediments.filter(item => item.code === 'PULL_REQUEST_CLOSED_UNMERGED'));
   if (work.result !== 'open') return [];
   const capability: Impediment[] = work.missingCapabilities.length
     ? [{ code: 'SANDBOX_CAPABILITY_MISSING', scope: 'work', owner: 'operator', nextStep: '' }]
     : [];
+  return dueOf(work, [...work.impediments, ...capability]);
+}
+
+function dueOf(work: NoticeFacts, impediments: readonly Impediment[]): DueNotice[] {
   const due: DueNotice[] = [];
-  for (const impediment of [...work.impediments, ...capability]) {
+  for (const impediment of impediments) {
     const notice = noticeOf(impediment, work);
     if (notice && !work.told.includes(notice.key) && !due.some(item => item.key === notice.key)) due.push(notice);
   }
