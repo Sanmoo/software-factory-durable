@@ -274,6 +274,7 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
       }
       const proceed = !controller.signal.aborted && summary.validation?.inconclusive === undefined && (mode === 'integral' || !summary.failures.length);
       if (proceed) {
+        progress.stage = 'test preparation';
         const timings = await steps.loadTimings();
         // fast: the unit level (a filter, a convenience that is never a gate, may still reach any level); ci: the plan's affected
         // tests of each level; full: every test.
@@ -336,6 +337,7 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
         const measured = Object.fromEntries(first.flatMap(item => item.files.map(file => [file.file, file.ms])));
         // The canonical changes are planned as validation by change would plan them, with tonight's graph and times; nothing runs.
         // Report only: the estimate goes to the report, and a canonical change over the limit never fails the check.
+        progress.stage = 'after the test lanes';
         if (selects('canonical-change-cost')) {
           const sentinelStarted = steps.now();
           const sources = await steps.readTestSources();
