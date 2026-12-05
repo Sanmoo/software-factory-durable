@@ -130,6 +130,9 @@ Lista **apenas exceções** de tempo e paralelismo. Arquivo sem entrada é paral
   `spawnSync` ou `execFile`. Nunca `timeout:` numérico nem laço de espera com contagem fixa
   (`for (let i = 0; i < 400; i++) … setTimeout`): `test/runner/fixed-timers.test.ts` falha neles
   (ticket 40; exceções listadas ali: receitas `*-qualification` e argumentos de ferramenta sob teste).
+- Um arquivo de teste roda como uma conta comum: sob root, o runner o inicia sem as capacidades que ignoram permissões de arquivo
+  (`setpriv`, sem `dac_override` e `dac_read_search`). Um teste que precisa de uma recusa de permissão a provoca e confere, sem
+  checar o uid.
 - Sem caminho ou porta fixos: `mkdtemp` para tudo, porta 0 quando houver servidor; nunca escrever no
   estado compartilhado do checkout (`.scratch/factory-development-*`, `dist/`). Quem precisa mutar uma
   preparação usa uma cópia privada do projeto (padrão de `test/workers/sdk-profile.test.ts` e

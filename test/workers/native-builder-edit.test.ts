@@ -729,7 +729,6 @@ test('fixed lexical native Edit routes host-owned EACCES path to guest double on
   const { mkdtemp, mkdir, chmod, realpath, writeFile, readFile, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
-  assert.notEqual(process.getuid?.(), 0);
   const root = await mkdtemp(join(tmpdir(), 'e110-'));
   const blocked = join(root, 'blocked');
   const sentinel = join(blocked, 'sentinel');
