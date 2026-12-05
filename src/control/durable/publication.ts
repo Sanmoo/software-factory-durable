@@ -93,10 +93,11 @@ function liftDecidedBlock(work: WorkRecord, publication: Publication, outcome: D
   if (outcome !== 'blocked') publication.state = 'awaiting-discovery';
 }
 /** A pass over a block corrected on GitHub that finds it as it was, or decides nothing: nothing changes. */
-const blockAsItWas = (decision: DiscoveryDecision, publication: Publication) =>
-  decision.outcome === 'incomplete' ||
-  decision.outcome === 'held' ||
-  (decision.outcome === 'blocked' && JSON.stringify(decision.reasons) === JSON.stringify(publication.reasons));
+const blockAsItWas = (correcting: boolean, decision: DiscoveryDecision, publication: Publication) =>
+  correcting &&
+  (decision.outcome === 'incomplete' ||
+    decision.outcome === 'held' ||
+    (decision.outcome === 'blocked' && JSON.stringify(decision.reasons) === JSON.stringify(publication.reasons)));
 /** Who corrects a block and how; where a new read may decide differently (another Work's own publication, a corrected marker) the command is named. */
 const blockedNextStep = (reasons: readonly string[], work: { workId: string; marker: string }) =>
   `Publication is not repeated or adopted automatically (${reasons.join(', ')})` +
@@ -551,7 +552,7 @@ export async function recordDiscovery(
       )
         return 'stale' as const;
       const { decision } = input;
-      if (correcting && blockAsItWas(decision, publication)) return copy(publication);
+      if (blockAsItWas(correcting, decision, publication)) return copy(publication);
       const at = new Date().toISOString();
       const previous = publication.discoveries.at(-1);
       const repeated = sameIncomplete(previous, decision, input.branch);
