@@ -103,7 +103,7 @@ test(
     // #1: own blocker #2 (a Factory Work, not Done) plus a satisfied dependency-only blocker acme/deps#5 with equal-looking identity.
     assert.equal(works[1]!.dependencies.latest!.conclusion, 'pending');
     assert.deepEqual(
-      works[1]!.dependencies.latest!.blockers.map(b => [b.url, b.label, b.classification, b.satisfied, b.reason]),
+      works[1]!.dependencies.latest!.blockers.map(b => [b.url, b.label, b.classification, b.satisfied, b.code]),
       [
         ['https://github.com/acme/project/issues/2', '#2', 'own', false, 'OWN_TICKET_NOT_DONE'],
         ['https://github.com/acme/deps/issues/5', '#5', 'external', true, null],

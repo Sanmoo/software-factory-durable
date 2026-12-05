@@ -20,6 +20,7 @@ import type {
   BuilderGrantMetadata,
   GitHubScope,
   HandoffDeclarations,
+  ImpedimentOwner,
   ProposalHandoff,
   ProposalIdentity,
   ReviewerRole,
@@ -1391,8 +1392,7 @@ export type WorkEnvironment =
   | { state: 'not-declared'; commit: string; observedAt: string }
   | { state: 'invalid'; commit: string; sha256: string | null; errors: EnvironmentDeclarationError[]; observedAt: string }
   | { state: 'pinned'; pin: PinnedEnvironment; pinnedAt: string; observedAt: string };
-/** Who resolves an Impediment: the developer (tracker or GitHub), the operator (the installation) or none (it passes by itself). */
-export type ImpedimentOwner = 'developer' | 'operator' | 'none';
+export type { ImpedimentOwner } from '../contracts/index.js';
 export type Impediment = {
   code: string;
   scope: 'work' | 'installation';
