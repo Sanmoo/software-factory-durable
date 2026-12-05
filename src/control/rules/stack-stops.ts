@@ -40,17 +40,19 @@ function below(work: PileWork, records: readonly PileWork[]): PileWork | null {
 
 const ticketOf = (work: PileWork) => (work.ticket.tracker === 'github' ? `#${work.ticket.number}` : work.ticket.key);
 
+/** A Dependency as the Work's evaluation names it: a GitHub blocker by its issue, a Jira Card by the URL of a reason. */
+export type NamedDependency = { issueId?: number | undefined; url?: string | undefined };
 /**
  * The stop of a Work by its pile: the first Work below it closed without merge or cancelled, before a delivered one ends the pile.
- * `dependencies`: the Work's Dependencies, by issue, to tell whether the stopped Work is one of them.
+ * `dependencies`: the Work's Dependencies, to tell whether the stopped Work is one of them.
  */
-export function pileStop(work: PileWork, records: readonly PileWork[], dependencies: readonly { issueId: number }[]): PileStop | null {
+export function pileStop(work: PileWork, records: readonly PileWork[], dependencies: readonly NamedDependency[]): PileStop | null {
   const seen = new Set([work.work_id]);
   for (let at = below(work, records); at && !seen.has(at.work_id); at = below(at, records)) {
     seen.add(at.work_id);
     if (at.result === 'delivered') return null;
     const cause = stops[at.result];
-    if (cause) return { cause, stopped: stoppedOf(at), dependency: dependencies.some(item => isTicket(at, item.issueId)) };
+    if (cause) return { cause, stopped: stoppedOf(at), dependency: dependencies.some(item => names(item, at)) };
   }
   return null;
 }
@@ -59,7 +61,8 @@ const stoppedOf = (work: PileWork) => ({
   ticket: ticketOf(work),
   pullRequest: work.closure?.pullRequest ?? work.publication?.pullRequest?.number ?? null,
 });
-const isTicket = (work: PileWork, issueId: number) => work.ticket.tracker === 'github' && work.ticket.issueId === issueId;
+const names = (dependency: NamedDependency, work: PileWork) =>
+  work.ticket.tracker === 'github' ? dependency.issueId === work.ticket.issueId : Boolean(dependency.url?.endsWith(`/browse/${work.ticket.key}`));
 
 /** Whether `pullRequest` is right above `basePullRequest` in a stack's pull requests, bottom to top. */
 export const rightAbove = (order: readonly number[], pullRequest: number, basePullRequest: number) => {
