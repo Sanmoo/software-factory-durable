@@ -16,6 +16,7 @@ import {
   type BaseFacts,
   type GraphFacts,
   type GraphNodeFacts,
+  type OwnCycle,
   type OwnCycleFacts,
 } from '../../src/control/rules/dependencies.js';
 import { jiraStackDependencies } from '../../src/control/durable/jira-evaluation.js';
@@ -71,35 +72,72 @@ test('external blocker is satisfied only by closed + completed; open, reopened, 
   assert.match(impediments[0]!.nextStep, /issues\/2/);
 });
 
-test('own blocker requires confirmed merge of the applicable cycle; issue closure, cancellation and earlier deliveries never satisfy', () => {
-  const facts = graph([node(7001, { blockedBy: [7002] }), closed(7002)]);
+test('own blocker is satisfied by Done unless its applicable cycle is still open; a merge without Done never satisfies', () => {
   const own = (
     applicable: Extract<OwnCycleFacts, { applicable: unknown }>['applicable'],
     source: 'work' | 'minimal-memory' = 'work',
     previous: Extract<OwnCycleFacts, { applicable: unknown }>['previousCycles'] = [],
   ): Record<number, OwnCycleFacts> => ({ 7002: { source, applicable, previousCycles: previous } });
-  const delivered = { work_id: 'w2', cycle: 2, result: 'delivered' as const, mergeConfirmed: true };
-  assert.equal(evaluate(facts, own(delivered)).conclusion, 'satisfied');
-  assert.equal(evaluate(facts, own(delivered, 'minimal-memory')).conclusion, 'satisfied', 'minimal memory keeps a delivered cycle provable');
-  for (const [applicable, code] of [
-    [{ work_id: 'w', cycle: 1, result: 'open', mergeConfirmed: false }, 'OWN_CYCLE_NOT_DELIVERED'],
-    [{ work_id: 'w', cycle: 1, result: 'cancelled', mergeConfirmed: false }, 'OWN_CYCLE_CANCELLED'],
-    [{ work_id: 'w', cycle: 1, result: 'closed-unmerged', mergeConfirmed: false }, 'OWN_PULL_REQUEST_CLOSED_UNMERGED'],
-    [{ work_id: 'w', cycle: 1, result: 'delivered', mergeConfirmed: false }, 'OWN_DELIVERY_NOT_CONFIRMED'],
-  ] as const) {
+  const done = graph([node(7001, { blockedBy: [7002] }), closed(7002)]);
+  const cycle = (result: OwnCycle['result'], mergeConfirmed = false): OwnCycle => ({ work_id: 'w', cycle: 1, result, mergeConfirmed });
+  for (const applicable of [cycle('cancelled'), cycle('closed-unmerged'), cycle('delivered'), cycle('delivered', true)])
     for (const source of ['work', 'minimal-memory'] as const) {
-      const result = evaluate(facts, own(applicable, source));
-      assert.deepEqual([result.conclusion, codes(result)], ['pending', [code]], `${applicable.result} via ${source} with issue closed/completed`);
+      const result = evaluate(done, own(applicable, source));
+      assert.deepEqual([result.conclusion, codes(result)], ['satisfied', []], `Done with a ${applicable.result} cycle via ${source}`);
+      assert.deepEqual(
+        result.blockers.map(item => [item.classification, item.work_id, item.satisfied, item.reason]),
+        [['own', 'w', true, null]],
+      );
     }
+  // Done while its cycle is still open, with or without a pull request: the dependent must not start without the Base's code.
+  for (const applicable of [cycle('open'), cycle('open', true)]) {
+    const result = evaluate(done, own(applicable));
+    assert.deepEqual(result.reasons, [
+      {
+        code: 'OWN_CYCLE_OPEN',
+        issueId: 7002,
+        repository: 'acme/project',
+        url: 'https://github.com/acme/project/issues/2',
+        stateReason: 'completed',
+        nextStep:
+          'Own blocker Work w (cycle 1) is still open although its Ticket is Done; the Dependency is satisfied once that cycle ends ' +
+          '(merged, closed or cancelled), and meanwhile its dependent may stack on its pull request once it is ready for human review.',
+      },
+    ]);
   }
-  // A new cycle after a delivered one: the earlier merge does not satisfy the new cycle.
-  const renewed = evaluate(facts, own({ work_id: 'w3', cycle: 3, result: 'open', mergeConfirmed: false }, 'work', [delivered]));
-  assert.deepEqual([renewed.conclusion, codes(renewed)], ['pending', ['OWN_CYCLE_NOT_DELIVERED']]);
-  assert.equal(evaluate(facts, own({ work_id: 'w3', cycle: 3, result: 'open', mergeConfirmed: false }, 'minimal-memory', [delivered])).conclusion, 'pending');
-  // Known own Ticket without its record: never reclassified as external.
-  const missing = evaluate(facts, { 7002: { source: 'missing', work_id: 'w9' } });
+  // A new cycle after a delivered one is the applicable one.
+  const renewed = own({ work_id: 'w3', cycle: 3, result: 'open', mergeConfirmed: false }, 'minimal-memory', [cycle('delivered', true)]);
+  assert.deepEqual(codes(evaluate(done, renewed)), ['OWN_CYCLE_OPEN']);
+  // Not Done on the tracker: pending whatever the cycle, the confirmed merge included.
+  for (const blocker of [node(7002), node(7002, { stateReason: 'reopened' }), closed(7002, 'not_planned'), closed(7002, 'duplicate'), closed(7002, null)])
+    for (const applicable of [cycle('open'), cycle('cancelled'), cycle('closed-unmerged'), cycle('delivered'), cycle('delivered', true)]) {
+      const result = evaluate(graph([node(7001, { blockedBy: [7002] }), blocker]), own(applicable));
+      assert.deepEqual(
+        [result.conclusion, codes(result)],
+        ['pending', ['OWN_TICKET_NOT_DONE']],
+        `${blocker.state}/${blocker.stateReason} ${applicable.result}`,
+      );
+    }
+  const merged = evaluate(graph([node(7001, { blockedBy: [7002] }), node(7002)]), own(cycle('delivered', true)));
+  assert.equal(
+    merged.reasons[0]!.nextStep,
+    'The pull request of own blocker Work w (cycle 1) is merged, but its Ticket https://github.com/acme/project/issues/2 is not Done: ' +
+      'close it as completed on GitHub to release its dependents.',
+  );
+  const working = evaluate(graph([node(7001, { blockedBy: [7002] }), node(7002)]), own(cycle('open')));
+  assert.equal(
+    working.reasons[0]!.nextStep,
+    'Own blocker Ticket https://github.com/acme/project/issues/2 (Work w, cycle 1) must be Done: closed as completed on GitHub. ' +
+      'Open, reopened, not planned, duplicate or unknown close reasons do not prove completion.',
+  );
+  // Known own Ticket without its record: never reclassified as external, held even when Done.
+  const missing = evaluate(done, { 7002: { source: 'missing', work_id: 'w9' } });
   assert.deepEqual([missing.conclusion, codes(missing)], ['pending', ['OWN_CYCLE_MEMORY_MISSING']]);
   assert.equal(missing.blockers[0]!.classification, 'own');
+  assert.equal(
+    missing.reasons[0]!.nextStep,
+    'The blocker is a Factory Ticket but its cycle record/memory is unavailable; it is never reclassified as external. Operator must inspect the controller state.',
+  );
 });
 
 test('traversal analysis distinguishes a shared node (diamond) from a cycle on the path, including closed nodes', () => {
@@ -318,36 +356,11 @@ test('an unread root or an unread edge target makes the evaluation inconclusive 
   );
 });
 
-test('an open issue is never a satisfied external blocker, and a merge never satisfies an undelivered own cycle', () => {
+test('an open issue is never a satisfied external blocker', () => {
   const external = evaluate(graph([node(7001, { blockedBy: [7002] }), node(7002, { stateReason: 'completed' })]));
   assert.deepEqual(
     external.blockers.map(item => [item.classification, item.satisfied, item.reason]),
     [['external', false, 'EXTERNAL_BLOCKER_OPEN']],
-  );
-  const facts = graph([node(7001, { blockedBy: [7002] }), closed(7002)]);
-  const merged = { work_id: 'w', cycle: 1, result: 'open' as const, mergeConfirmed: true };
-  const open = evaluate(facts, { 7002: { source: 'work', applicable: merged, previousCycles: [] } });
-  assert.deepEqual(open.reasons, [
-    {
-      code: 'OWN_CYCLE_NOT_DELIVERED',
-      issueId: 7002,
-      repository: 'acme/project',
-      url: 'https://github.com/acme/project/issues/2',
-      stateReason: 'completed',
-      nextStep:
-        'Own blocker Work w (cycle 1) needs a confirmed merge of its own pull request; issue closure, cancellation or the delivery of an earlier ' +
-        'cycle do not satisfy it.',
-    },
-  ]);
-  const delivered = evaluate(facts, { 7002: { source: 'work', applicable: { ...merged, result: 'delivered' }, previousCycles: [] } });
-  assert.deepEqual(
-    delivered.blockers.map(item => [item.classification, item.work_id, item.satisfied, item.reason]),
-    [['own', 'w', true, null]],
-  );
-  const missing = evaluate(facts, { 7002: { source: 'missing', work_id: 'w9' } });
-  assert.equal(
-    missing.reasons[0]!.nextStep,
-    'The blocker is a Factory Ticket but its cycle record/memory is unavailable; it is never reclassified as external. Operator must inspect the controller state.',
   );
 });
 
@@ -356,10 +369,8 @@ test('every unsatisfied blocker code is a pending dependency and anything else i
   const pendingCodes = [
     'EXTERNAL_BLOCKER_OPEN',
     'EXTERNAL_BLOCKER_NOT_COMPLETED',
-    'OWN_CYCLE_NOT_DELIVERED',
-    'OWN_CYCLE_CANCELLED',
-    'OWN_PULL_REQUEST_CLOSED_UNMERGED',
-    'OWN_DELIVERY_NOT_CONFIRMED',
+    'OWN_TICKET_NOT_DONE',
+    'OWN_CYCLE_OPEN',
     'OWN_CYCLE_MEMORY_MISSING',
     'JIRA_BLOCKER_NOT_DONE',
   ];

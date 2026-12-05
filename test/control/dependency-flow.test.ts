@@ -122,32 +122,36 @@ test('AC3/AC8: an impeded Work keeps its FIFO position without blocking independ
   assert.equal(status.selection.next, works[1]!.work_id);
 });
 
-test('AC4/AC8: an own blocker closed as completed with an open pull request does not release its dependent', async t => {
+test('AC4/AC8: an own blocker Done holds its dependent while its cycle is open and releases it once the cycle is cancelled', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(1, { blockedBy: [2] }), remoteIssue(2)] };
   const h = await harness(t, remote);
   const { time } = await h.start();
   await time.sleeping();
-  // The blocker Ticket is now a Factory Work. On GitHub it is closed/completed while a pull request is still open.
+  // The blocker Ticket is now a Factory Work. On GitHub it is closed/completed while its cycle is still open, with a pull request.
   remote.issues[1] = remoteIssue(2, { state: 'closed', stateReason: 'completed' });
   remote.pulls[2] = [foreignPull(42, { state: 'open' })];
   await h.cycle();
-  const works = await h.byNumber();
+  let works = await h.byNumber();
   const latest = works[1]!.dependencies.latest!;
   assert.equal(latest.conclusion, 'pending');
   assert.deepEqual(
     latest.reasons.map(reason => [reason.code, reason.issueId]),
-    [['OWN_CYCLE_NOT_DELIVERED', 7002]],
+    [['OWN_CYCLE_OPEN', 7002]],
   );
   assert.deepEqual(
     latest.blockers.map(item => [item.number, item.classification, item.work_id, item.state, item.stateReason, item.satisfied]),
     [[2, 'own', works[2]!.work_id, 'closed', 'completed', false]],
   );
-  assert.match(works[1]!.impediments[0]!.nextStep, /OWN_CYCLE_NOT_DELIVERED/);
+  assert.match(works[1]!.impediments[0]!.nextStep, /OWN_CYCLE_OPEN/);
   // The own classification comes from the durable index: it survives a restart and never degrades to "external".
   await h.stop();
   await (await h.start()).time.sleeping();
-  const after = (await h.byNumber())[1]!;
-  assert.equal(after.dependencies.latest!.blockers[0]!.classification, 'own');
+  assert.equal((await h.byNumber())[1]!.dependencies.latest!.blockers[0]!.classification, 'own');
+  // Removing the label cancels the blocker's Work: its Ticket being Done, the Dependency is satisfied.
+  removeLabel(remote.issues[1]!, 'ready-for-agent');
+  await h.cycle();
+  works = await h.byNumber();
+  assert.deepEqual([works[2]!.result, works[1]!.dependencies.latest!.conclusion, works[1]!.impediments], ['cancelled', 'satisfied', []]);
 });
 
 test('AC2/AC5: inconclusive evaluations (rate limit, cycle, adapter failure) hold dispatch; an earlier complete evaluation never releases', async t => {
@@ -559,7 +563,8 @@ async function mergedBase(
     };
   }, BACKGROUND_CONTEXT);
   await opened.close();
-  remote.issues[0]!.state = 'closed';
+  // The merge closes the Base's Ticket as completed (Done), as GitHub does for a pull request that closes it.
+  Object.assign(remote.issues[0]!, { state: 'closed', stateReason: 'completed' });
   const observed = remote.pullRequests![8]! as Extract<PullRequestObservation, { kind: 'observed' }>;
   observed.pullRequest = { ...observed.pullRequest, baseRef: 'main', headSha: rebasedHead, ...(rebased.mergeable === false ? { mergeable: false } : {}) };
   if (observed.recheck.state === 'complete') observed.recheck.value = { ...observed.recheck.value, baseRef: 'main', headSha: rebasedHead };

@@ -188,7 +188,11 @@ export function analyseGraph(graph: GraphFacts): { cycles: number[][]; shared: n
 
 const externalStep = (url: string) =>
   `Blocker ${url} must be closed as completed on GitHub; open, reopened, not planned, duplicate or unknown close reasons do not prove completion and duplicates are not followed.`;
-function own(facts: OwnCycleFacts): { satisfied: boolean; code: string | null; work_id: string; nextStep: string } {
+/**
+ * An own blocker is satisfied when its Ticket is Done on the tracker, as an external one; the double check holds it while its applicable cycle
+ * is still open, so the dependent never starts without the Base's code (it may stack on the Base instead). A merge without Done never satisfies.
+ */
+function own(facts: OwnCycleFacts, item: GraphNodeFacts, done: boolean): { satisfied: boolean; code: string | null; work_id: string; nextStep: string } {
   if (facts.source === 'missing')
     return {
       satisfied: false,
@@ -198,23 +202,28 @@ function own(facts: OwnCycleFacts): { satisfied: boolean; code: string | null; w
         'The blocker is a Factory Ticket but its cycle record/memory is unavailable; it is never reclassified as external. Operator must inspect the controller state.',
     };
   const cycle = facts.applicable;
-  if (cycle.result === 'delivered' && cycle.mergeConfirmed) return { satisfied: true, code: null, work_id: cycle.work_id, nextStep: '' };
-  const code =
-    cycle.result === 'delivered'
-      ? 'OWN_DELIVERY_NOT_CONFIRMED'
-      : cycle.result === 'cancelled'
-        ? 'OWN_CYCLE_CANCELLED'
-        : cycle.result === 'closed-unmerged'
-          ? 'OWN_PULL_REQUEST_CLOSED_UNMERGED'
-          : 'OWN_CYCLE_NOT_DELIVERED';
-  return {
-    satisfied: false,
-    code,
-    work_id: cycle.work_id,
-    nextStep:
-      `Own blocker Work ${cycle.work_id} (cycle ${cycle.cycle}) needs a confirmed merge of its own pull request; ` +
-      'issue closure, cancellation or the delivery of an earlier cycle do not satisfy it.',
-  };
+  const work = `Work ${cycle.work_id} (cycle ${cycle.cycle})`;
+  if (!done)
+    return {
+      satisfied: false,
+      code: 'OWN_TICKET_NOT_DONE',
+      work_id: cycle.work_id,
+      nextStep:
+        cycle.result === 'delivered' && cycle.mergeConfirmed
+          ? `The pull request of own blocker ${work} is merged, but its Ticket ${item.url} is not Done: close it as completed on GitHub to release its dependents.`
+          : `Own blocker Ticket ${item.url} (Work ${cycle.work_id}, cycle ${cycle.cycle}) must be Done: closed as completed on GitHub. ` +
+            'Open, reopened, not planned, duplicate or unknown close reasons do not prove completion.',
+    };
+  if (cycle.result === 'open')
+    return {
+      satisfied: false,
+      code: 'OWN_CYCLE_OPEN',
+      work_id: cycle.work_id,
+      nextStep:
+        `Own blocker ${work} is still open although its Ticket is Done; the Dependency is satisfied once that cycle ends ` +
+        '(merged, closed or cancelled), and meanwhile its dependent may stack on its pull request once it is ready for human review.',
+    };
+  return { satisfied: true, code: null, work_id: cycle.work_id, nextStep: '' };
 }
 
 /**
@@ -260,9 +269,10 @@ export function evaluateDependencies(input: { graph: GraphFacts; own: Record<num
       code: string | null,
       step: string,
       work_id: string | null = null;
-    if (facts) ({ satisfied, code, nextStep: step, work_id } = own(facts));
+    const done = item.state === 'closed' && item.stateReason === 'completed';
+    if (facts) ({ satisfied, code, nextStep: step, work_id } = own(facts, item, done));
     else {
-      satisfied = item.state === 'closed' && item.stateReason === 'completed';
+      satisfied = done;
       code = satisfied ? null : item.state === 'open' ? 'EXTERNAL_BLOCKER_OPEN' : 'EXTERNAL_BLOCKER_NOT_COMPLETED';
       step = externalStep(item.url);
     }
@@ -305,10 +315,8 @@ export const dependencyImpedimentCodes = ['DEPENDENCIES_NOT_EVALUATED', 'DEPENDE
 const satisfactionCodes = new Set([
   'EXTERNAL_BLOCKER_OPEN',
   'EXTERNAL_BLOCKER_NOT_COMPLETED',
-  'OWN_CYCLE_NOT_DELIVERED',
-  'OWN_CYCLE_CANCELLED',
-  'OWN_PULL_REQUEST_CLOSED_UNMERGED',
-  'OWN_DELIVERY_NOT_CONFIRMED',
+  'OWN_TICKET_NOT_DONE',
+  'OWN_CYCLE_OPEN',
   'OWN_CYCLE_MEMORY_MISSING',
   /** Jira ticket 04: a visible "is blocked by" neighbour of a Jira Work's Card not in the Done category. */ 'JIRA_BLOCKER_NOT_DONE',
 ]);

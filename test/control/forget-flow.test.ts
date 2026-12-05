@@ -372,7 +372,7 @@ test('AC1/AC3/AC4/AC5/AC7: a delivered Work is forgotten after plan + confirmati
     'already-satisfied',
     'ALREADY_FORGOTTEN',
   ]);
-  // A new cycle depends on an explicit `new` (fresh Ticket read) and becomes the evaluated one; it never inherits the old merge.
+  // A new cycle depends on an explicit `new` (fresh Ticket read) and becomes the evaluated one: while open, it holds the Done blocker.
   const created = await acceptNewCycle(
     h.session,
     { request_id: 'new-1', operation: 'new', ticket: { repository: 'acme/project', number: 3 }, keepPredecessorPullRequest: false, origin: 'local-cli' },
@@ -388,7 +388,7 @@ test('AC1/AC3/AC4/AC5/AC7: a delivered Work is forgotten after plan + confirmati
   evaluation = await evaluate();
   assert.deepEqual(
     [evaluation.conclusion, evaluation.blockers[0]?.work_id, evaluation.blockers[0]?.satisfied, evaluation.reasons[0]?.code],
-    ['pending', created.created, false, 'OWN_CYCLE_NOT_DELIVERED'],
+    ['pending', created.created, false, 'OWN_CYCLE_OPEN'],
   );
   const facts = (await ownCycles(h.session, [ticket(3).issueId]))[ticket(3).issueId];
   assert.ok(
@@ -560,10 +560,10 @@ test('AC2: open, closed-unmerged, protected or resource-holding Works are refuse
     ['cancelled', false, null, 'watching', 42],
   );
   assert.match(eligible.plan!.keeps.join('\n'), /own pull request #42 of this cancelled cycle stays watched/);
-  // The cancelled own blocker never satisfies, even with the issue closed as completed; it is never external.
+  // The cancelled own blocker is satisfied by its issue closed as completed (Done); it is never external.
   const gh = githubDoubles({ issues: [remoteIssue(3, { state: 'closed', stateReason: 'completed' }), remoteIssue(5, { blockedBy: [3] })], pulls: {} });
   const evaluation = (await evaluateWorkDependencies(gh.tracker, ids => ownCycles(h.session, ids), ticket(5), 'attempt')).evaluation;
-  assert.deepEqual([evaluation.conclusion, evaluation.blockers[0]?.classification, evaluation.reasons[0]?.code], ['pending', 'own', 'OWN_CYCLE_CANCELLED']);
+  assert.deepEqual([evaluation.conclusion, evaluation.blockers[0]?.classification, evaluation.reasons[0]?.code], ['satisfied', 'own', undefined]);
   assert.deepEqual(await admitTicket(h.session, admission()), { kind: 'existing', work_id: h.work_id });
   // Review MED (spec §12.3): the closed PR is still watched from the memory; a human reopens and merges it later → the memory becomes a delivery.
   const reads = h.repository.calls.filter(call => call.method === 'readOwnMerge').length;

@@ -100,12 +100,12 @@ test(
     const view = (await cli('list')).json!;
     const works = Object.fromEntries(view.works.map(work => [work.ticket.number, work])) as Record<number, WorkView>;
     assert.deepEqual(Object.keys(works), ['1', '2', '3', '4']);
-    // #1: own blocker #2 (a Factory Work, not delivered) plus a satisfied dependency-only blocker acme/deps#5 with equal-looking identity.
+    // #1: own blocker #2 (a Factory Work, not Done) plus a satisfied dependency-only blocker acme/deps#5 with equal-looking identity.
     assert.equal(works[1]!.dependencies.latest!.conclusion, 'pending');
     assert.deepEqual(
       works[1]!.dependencies.latest!.blockers.map(b => [b.repository, b.number, b.repositoryRole, b.classification, b.satisfied, b.reason]),
       [
-        ['acme/project', 2, 'executable', 'own', false, 'OWN_CYCLE_NOT_DELIVERED'],
+        ['acme/project', 2, 'executable', 'own', false, 'OWN_TICKET_NOT_DONE'],
         ['acme/deps', 5, 'dependency-only', 'external', true, null],
       ],
     );
