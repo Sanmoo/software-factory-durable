@@ -70,6 +70,11 @@ export const terms = {
   'Bloqueio de credencial do Harness': (work: ListedWork) =>
     work.impediments.some(impediment => impediment.code === 'RECOVERY_BLOCKED' && /\b(WORKER|REVIEWER)_CREDENTIAL_REFUSED\b/.test(impediment.nextStep)),
   'como próximo passo': (work: ListedWork, command: string) => work.impediments.some(impediment => impediment.nextStep.includes(command)),
+  // An Impediment of the Work that the operator resolves.
+  'Bloqueio do operador': (work: ListedWork) => work.impediments.some(impediment => impediment.owner === 'operator'),
+  // The factory's Notice on the Ticket (its marker first) that names the operator as who resolves it.
+  'Aviso para o operador': (comment: string) =>
+    /^<!-- software-factory:notice:[0-9a-f-]+ -->\n/.test(comment) && comment.includes('Who resolves it: the operator of the Software Factory installation.'),
 } as const;
 /** The outcomes of a Verdict as the scenarios name them. */
 const outcomes = {
@@ -748,6 +753,10 @@ When(/^chegam as (\d\d):00$/, function (this: FactoryWorld, hour: string) {
   assert.equal(new Date(reset).getUTCHours(), Number(hour), 'o cenário chega à hora do reinício da quota');
   return this.calendarReaches(reset);
 });
+// A login the installation's catalog of failures gives to the operator: the credential of the Builder's model, refused.
+When('o Builder falha porque o login da instalação no modelo expirou', function (this: FactoryWorld) {
+  return harnessFails(this, { agent: 'o Builder', code: 'WORKER_CREDENTIAL_REFUSED' });
+});
 When('o desenvolvedor marca outro Ticket como pronto para agente', async function (this: FactoryWorld) {
   await this.namedTicket('outro');
   await this.developerMarksReady('outro');
@@ -759,6 +768,15 @@ Then(/^a CLI mostra que o Trabalho aguarda a quota do Harness até as (\d\d):00$
 });
 Then('a CLI mostra que o novo Trabalho aguarda a quota do Harness', function (this: FactoryWorld) {
   return showsQuotaWait(this, 'outro');
+});
+Then('o Ticket recebe um Aviso que diz que quem resolve é o operador', function (this: FactoryWorld) {
+  return this.until(
+    () => 'o Ticket não recebeu um Aviso que diz que quem resolve é o operador',
+    async () => ((await this.ticketComments()).some(terms['Aviso para o operador']) ? true : undefined),
+  );
+});
+Then('a CLI mostra o Trabalho com um Bloqueio do operador', function (this: FactoryWorld) {
+  return shown(this, 'com um Bloqueio do operador', terms['Bloqueio do operador']);
 });
 Then('a CLI mostra o Trabalho com um Bloqueio de credencial do Harness', function (this: FactoryWorld) {
   return shown(this, 'com um Bloqueio de credencial do Harness', terms['Bloqueio de credencial do Harness']);
