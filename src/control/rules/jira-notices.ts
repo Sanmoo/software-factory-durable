@@ -81,6 +81,12 @@ export function impedimentComment(input: { ref: string; steps: readonly string[]
   };
 }
 
+/** The Notice of an admitted Work that waits for a native act or for the operator: the reserved header, then the Notice's text. */
+export function workNoticeComment(input: { ref: string; body: string }): FactoryCommentContent {
+  const header = reservedHeader('Aviso', input.ref);
+  return { header, lines: [header, ...input.body.split('\n')] };
+}
+
 /**
  * Jira ticket 09 (spec §5): the delivery notice, one line led by the reserved header, e.g.
  * `[Software Factory · Entrega T-17] O PR foi integrado a main: <URL>`. Its header names the Work, so it is told once per Work.

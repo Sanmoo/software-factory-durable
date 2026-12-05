@@ -1,9 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
+import { workNoticeComment } from '../rules/jira-notices.js';
 import { noticesDue } from '../rules/notices.js';
+import type { WorkNotice } from '../types.js';
 import { works, type WorkRecord } from './admission.js';
 import { commentTransition, type ReplyUpdate } from './feedback.js';
+import { intendJiraComment, type JiraCommentOwner } from './jira-comments.js';
 import type { Session } from './store.js';
+
+type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
 
 /** Notices kept per Work: an Impediment told longer ago than the kept ones may be told again. */
 const kept = 50;
@@ -15,24 +20,82 @@ const due = (
   told = (work.notices ?? []).filter(item => item.publication.state !== 'withdrawn').map(item => item.key),
 ) => noticesDue({ ...work, missingCapabilities, told });
 
+/** A Work that may owe a Notice (one in its cycle, or an ended one its label did not restart); the rule decides which. */
+export const mayOweNotices = (work: WorkRecord) => work.result === 'open' || work.result === 'closed-unmerged' || Boolean(work.newCycleRefusal);
+
 /**
  * Records, in ONE commit and before any effect, the intent of every Notice the Work owes as committed. Returns how many were recorded; a
  * polling cycle or a restart derives the same identities and records nothing new.
  */
-export async function recordNotices(session: Session, work_id: string, missingCapabilities: readonly string[]): Promise<number> {
+export async function recordNotices(
+  session: Session,
+  work_id: string,
+  missingCapabilities: readonly string[],
+  /** In the same commit, what the recorded Notices also intend (a Jira Card's comment). */
+  intend?: (tx: Tx, work: WorkRecord, recorded: readonly WorkNotice[]) => Promise<void>,
+): Promise<number> {
   return session.commit(async tx => {
     const work = (await tx.doc(works, work_id, null)).work;
     if (!work) return 0;
     const at = new Date().toISOString();
-    const recorded = due(work, missingCapabilities).map(notice => ({
+    const recorded: WorkNotice[] = due(work, missingCapabilities).map(notice => ({
       noticeId: randomUUID(),
       ...notice,
       recordedAt: at,
       publication: { effectId: randomUUID(), state: 'intended' as const, failures: 0, comment: null, code: null, updatedAt: at },
     }));
     if (recorded.length) work.notices = [...(work.notices ?? []), ...recorded].slice(-kept);
+    if (recorded.length) await intend?.(tx, work, recorded);
     return recorded.length;
   }, BACKGROUND_CONTEXT);
+}
+
+/**
+ * The Notices of Jira Works, by the same rule as GitHub's: each one owed is recorded on the Work and, in the same commit, intended as a
+ * recoverable comment on its origin Card, published by the Jira comment desk pass that follows.
+ */
+export async function prepareJiraNotices(session: Session, readWorks: () => Promise<WorkRecord[]>, missing: (work: WorkRecord) => readonly string[]) {
+  for (const work of await readWorks()) {
+    if (!mayOweNotices(work) || work.ticket.tracker !== 'jira') continue;
+    await recordNotices(session, work.work_id, missing(work), async (tx, current, recorded) => {
+      if (current.ticket.tracker !== 'jira') return;
+      for (const notice of recorded)
+        await intendJiraComment(tx, {
+          destination: current.ticket,
+          purpose: { kind: 'notice', workId: current.work_id, noticeId: notice.noticeId },
+          refPrefix: 'A',
+          sequenced: true,
+          content: ref => workNoticeComment({ ref, body: notice.body }),
+        });
+    });
+  }
+}
+
+/**
+ * Owner of the Notices on Jira Cards: posted while the Work still owes it (as GitHub's, re-read before the attempt), withdrawn otherwise; its
+ * state is mirrored on the Work's Notice, and a withdrawn one told nothing.
+ */
+export function jiraNoticeOwner(missing: (work: WorkRecord) => readonly string[]): JiraCommentOwner {
+  const noticeOf = async (tx: Tx, effect: Parameters<JiraCommentOwner['wanted']>[1]) => {
+    if (effect.purpose.kind !== 'notice') return { work: null, notice: null };
+    const { noticeId } = effect.purpose;
+    const work = (await tx.doc(works, effect.purpose.workId, null)).work;
+    return { work, notice: work?.notices?.find(item => item.noticeId === noticeId) ?? null };
+  };
+  return {
+    async wanted(tx, effect) {
+      const { work, notice } = await noticeOf(tx, effect);
+      return work && notice && due(work, missing(work), []).some(item => item.key === notice.key) ? 'post' : 'withdraw';
+    },
+    async withdrawn(tx, effect) {
+      const { notice } = await noticeOf(tx, effect);
+      if (notice) Object.assign(notice.publication, { state: 'withdrawn', updatedAt: effect.updatedAt });
+    },
+    async observed(tx, effect) {
+      const { notice } = await noticeOf(tx, effect);
+      if (notice && effect.state === 'published') Object.assign(notice.publication, { state: 'published', code: null, updatedAt: effect.updatedAt });
+    },
+  };
 }
 
 /**

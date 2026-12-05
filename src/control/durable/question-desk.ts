@@ -3,7 +3,7 @@ import { questionCommentBody, questionNeedsDiscovery, questionPublishAllowed } f
 import type { WorkRecord } from './admission.js';
 import { readQuestions, recordInputsCursor, recordPublication } from './questions.js';
 import { ingestComment, recordReplyPublication, type ReplyUpdate } from './feedback.js';
-import { recordNoticePublication, recordNotices } from './notices.js';
+import { mayOweNotices, recordNoticePublication, recordNotices } from './notices.js';
 import type { Session } from './store.js';
 
 const maxKnownFailures = 5;
@@ -163,8 +163,7 @@ export function createQuestionDesk(deps: {
   async function recordOwedNotices() {
     for (const work of await deps.readWorks()) {
       if (deps.stopped()) return;
-      if (githubWork(work) && (work.result === 'open' || work.result === 'closed-unmerged' || work.newCycleRefusal))
-        await recordNotices(session, work.work_id, missing(work));
+      if (githubWork(work) && mayOweNotices(work)) await recordNotices(session, work.work_id, missing(work));
     }
   }
 

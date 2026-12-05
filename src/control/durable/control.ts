@@ -72,6 +72,7 @@ import { jiraConversationOwners, prepareJiraQuestions } from './jira-questions.j
 import { createJiraInputDesk } from './jira-inputs.js';
 import { createJiraLinkDesk, jiraLinkStatus } from './jira-links.js';
 import { jiraDeliveryOwner } from './jira-deliveries.js';
+import { jiraNoticeOwner, prepareJiraNotices } from './notices.js';
 import { acceptAnswer, readQuestion, readQuestions } from './questions.js';
 import { acceptScopeUpdate } from './scope.js';
 import { acceptPublicationReevaluation } from './publication.js';
@@ -472,6 +473,8 @@ export async function openControl(options: {
             if (!tracker) return;
             // Jira ticket 06: Questions of Jira Works get their comment intent first, then ONE desk pass posts/reconciles every purpose.
             await prepareJiraQuestions(state, () => readWorks(state));
+            // The Notices of Jira Works, by the rule of GitHub's, share the same pass.
+            await prepareJiraNotices(state, () => readWorks(state), missingOf);
             await noticeJiraImpediments({
               session: state,
               tracker,
@@ -479,7 +482,7 @@ export async function openControl(options: {
               evaluation: { kind: 'candidates', candidates },
               stopped: () => stopped,
               // Jira ticket 09: delivery notices share the single comment desk pass (posted/reconciled whatever the Work's result or cleanup).
-              owners: { ...jiraConversationOwners, delivery: jiraDeliveryOwner },
+              owners: { ...jiraConversationOwners, delivery: jiraDeliveryOwner, notice: jiraNoticeOwner(missingOf) },
             });
           },
           presentation: async (work_id, fresh) => {

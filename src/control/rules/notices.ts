@@ -4,11 +4,13 @@ import { fenced } from './continuation.js';
 import { newCycleRefusalSteps } from './new-cycle.js';
 import { reevaluableReasons } from './publication.js';
 
-// Pure rules of the Notice on a GitHub Ticket: which Impediments of a Work wait for a native act of the developer or for the operator, the
-// identity that keeps one Notice per Impediment, and its text. No I/O, clock or storage.
+// Pure rules of the Notice on a Ticket (a GitHub issue or a Jira Card): which Impediments of a Work wait for a native act of the developer or
+// for the operator, the identity that keeps one Notice per Impediment, and its text. No I/O, clock or storage.
 
 export type NoticeFacts = Pick<WorkView, 'result' | 'repository' | 'impediments' | 'environment' | 'authorization' | 'newCycleRefusal'> & {
   closure?: { observedAt: string; pullRequest: number } | null | undefined;
+  /** The Ticket's tracker (GitHub when absent): it names where the label is and how the text is laid out. */
+  ticket?: { tracker: string };
   publication?:
     | {
         state?: string | undefined;
@@ -101,7 +103,7 @@ function publicationBlocked(work: NoticeFacts): Told | null {
     happened: [
       'The publication of this Work could not be decided:',
       '',
-      ...(pulls.length ? [`- pull request ${pulls.join(', ')} is linked to this issue, but is not this Work's own;`] : []),
+      ...(pulls.length ? [`- pull request ${pulls.join(', ')} is linked to this ${ticketNoun(work)}, but is not this Work's own;`] : []),
       ...(refs.length ? [`- ${refs.join(', ')} changed while it was publishing, and nothing of the Software Factory explains it.`] : []),
     ],
     act: [
@@ -164,18 +166,24 @@ const noticed: Readonly<Record<string, { owner: DueNotice['owner']; told(work: N
 /** The label whose removal cancels the Work, as its admission read it. */
 const labelOf = (work: NoticeFacts) => ('basis' in work.authorization && 'label' in work.authorization.basis ? work.authorization.basis.label.name : null);
 
+const onJira = (work: NoticeFacts) => work.ticket?.tracker === 'jira';
+const ticketNoun = (work: NoticeFacts) => (onJira(work) ? 'Card' : 'issue');
+
+/** The text of a Notice; on a Jira Card the comment's reserved header stands for the title. */
 function body(work: NoticeFacts, owner: DueNotice['owner'], told: Told) {
   const label = labelOf(work);
   return [
-    '**Software Factory notice**',
-    '',
+    ...(onJira(work) ? [] : ['**Software Factory notice**', '']),
     ...told.happened,
     '',
     `Who resolves it: ${owner === 'developer' ? 'you, on GitHub' : 'the operator of the Software Factory installation'}.`,
     '',
     told.act,
     ...(owner === 'operator'
-      ? ['', `There is nothing to answer here. Removing the ${label ? `label ${quoted(label)}` : 'admission label'} from this issue cancels the Work.`]
+      ? [
+          '',
+          `There is nothing to answer here. Removing the ${label ? `label ${quoted(label)}` : 'admission label'} from this ${ticketNoun(work)} cancels the Work.`,
+        ]
       : []),
   ].join('\n');
 }
@@ -184,10 +192,10 @@ function body(work: NoticeFacts, owner: DueNotice['owner'], told: Told) {
  * The Notices an open Work owes: one per Impediment that waits for a native act of the developer or for the operator, unless a Question
  * already tells it. Its identity is the code and its reasons: the same Impediment, while it persists or comes back with the same reasons, is
  * never told again; other reasons are another Notice. Waits without an owner, the installation's pause and the stops the Factory recovers
- * from by itself are never noticed.
+ * from by itself are never noticed. A Jira Card hears of a refused new cycle through its notices before admission, not here.
  */
 export function noticesDue(work: NoticeFacts): DueNotice[] {
-  if (work.result === 'delivered' || work.result === 'cancelled') return refusalNotice(work);
+  if (work.result === 'delivered' || work.result === 'cancelled') return onJira(work) ? [] : refusalNotice(work);
   // A cycle closed with its pull request waits only for the reopen: nothing else of it is told meanwhile.
   if (work.result === 'closed-unmerged')
     return dueOf(
