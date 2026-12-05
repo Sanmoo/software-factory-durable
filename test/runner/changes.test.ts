@@ -3,9 +3,9 @@ import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { changedSet } from '../../scripts/test-runner/changes.ts';
-import { execute, scanSecrets, uncommittedFiles } from '../../scripts/test-runner/steps.ts';
+import { execute, gitleaksBinary, scanSecrets, uncommittedFiles } from '../../scripts/test-runner/steps.ts';
 
 function repository() {
   const dir = mkdtempSync(join(tmpdir(), 'sf-changes-'));
@@ -92,6 +92,49 @@ test('the uncommitted files of the Secrets scan leave out a nested repository, w
   execFileSync('git', ['init', '-q'], { cwd: join(repo.dir, 'tools/agent-a') });
   writeFileSync(join(repo.dir, 'tools/agent-a/inner.ts'), 'x');
   assert.deepEqual(await uncommittedFiles(repo.dir, process.env, new AbortController().signal), ['a.ts', 'new.ts']);
+});
+
+/** A stand-in for gitleaks that answers `version` the way the scanner does. */
+function standIn(directory: string, version: string) {
+  mkdirSync(directory, { recursive: true });
+  const path = join(directory, 'gitleaks');
+  writeFileSync(path, `#!/bin/sh\necho ${version}\n`, { mode: 0o755 });
+  return path;
+}
+
+test('the pinned gitleaks is found without mise: FACTORY_GITLEAKS alone when set, else PATH, else ~/.local/bin; the pinned version is still checked', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'sf-gitleaks-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, 'mise.toml'), '[tools]\ngitleaks = "9.9.9"\n');
+  const home = join(root, 'home');
+  const pinnedOnPath = standIn(join(root, 'on-path'), '9.9.9');
+  const staleOnPath = standIn(join(root, 'stale'), '1.0.0');
+  const find = (env: NodeJS.ProcessEnv) => gitleaksBinary(root, { HOME: home, ...env }, new AbortController().signal);
+
+  assert.deepEqual(await find({ FACTORY_GITLEAKS: pinnedOnPath, PATH: '' }), { path: pinnedOnPath }, 'the explicit variable');
+  assert.deepEqual(
+    await find({ FACTORY_GITLEAKS: staleOnPath, PATH: dirname(pinnedOnPath) }),
+    { problem: `${staleOnPath} is not gitleaks 9.9.9` },
+    'the explicit variable is the only candidate',
+  );
+  assert.deepEqual(
+    await find({ PATH: `${dirname(staleOnPath)}:${dirname(pinnedOnPath)}` }),
+    { path: pinnedOnPath },
+    'a stale gitleaks earlier on PATH does not hide the pinned one',
+  );
+
+  const local = standIn(join(home, '.local/bin'), '9.9.9');
+  assert.deepEqual(await find({ PATH: dirname(staleOnPath) }), { path: local }, 'the account bin directory, which a guest without root installs into');
+
+  rmSync(local);
+  assert.deepEqual(
+    await find({ PATH: dirname(staleOnPath) }),
+    { problem: `${staleOnPath} is not gitleaks 9.9.9` },
+    'only another version: it says which binary it found',
+  );
+  assert.deepEqual(await find({ PATH: '' }), { problem: 'gitleaks 9.9.9 is not installed (looked in FACTORY_GITLEAKS, mise, PATH and ~/.local/bin)' });
+  writeFileSync(join(root, 'mise.toml'), '[tools]\n');
+  assert.deepEqual(await find({ PATH: '' }), { problem: 'mise.toml pins no gitleaks version' });
 });
 
 /** A repository the Secrets scan can run in: the pinned scanner of this checkout and the given tolerance policy. */
