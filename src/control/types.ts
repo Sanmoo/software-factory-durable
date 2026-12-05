@@ -1892,6 +1892,8 @@ export type WorkView = {
   stack?: { base: string; basePullRequest: number; stack: number; at: string; ancestry?: StackAncestry | null } | null;
   /** The admission label taken off the Ticket once the cycle ended (delivery or cancellation). Absent: the cycle has not ended. */
   labelExit?: LabelExitView;
+  /** Why the admission label back on the Ticket did not start the next cycle yet (latest reasons, re-read on each pass); absent: none. */
+  newCycleRefusal?: { codes: string[]; since: string } | null;
   pendingRecovery: {
     reason: string;
     requestedAt: string;
@@ -2095,6 +2097,9 @@ export type WorkView = {
         origin:
           | 'controller-cycles'
           | 'local-cli'
+          /* the admission label put back on a Ticket whose cycle ended */
+          | 'github-polling'
+          | 'jira-polling'
           | /* the accepted answer of a Question Control asked */ 'controller-dispatch'
             /* Jira ticket 07: `/factory cancel` on the origin Card */
           | 'jira-comment';

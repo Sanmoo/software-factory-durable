@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { ListView, ShowView, WorkView } from '../../src/control/types.js';
-import { githubDoubles, manualClock, remoteIssue, removeLabel, scope, type Remote } from './doubles.js';
+import { applyLabel, githubDoubles, manualClock, remoteIssue, removeLabel, scope, type Remote } from './doubles.js';
 import { card, jiraDoubles, jiraSource, type JiraRemote } from './jira-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
@@ -155,4 +155,41 @@ test('a removal still pending when `factory new` admits the next cycle under the
   assert.deepEqual(labels(github), ['ready-for-agent']);
   assert.equal((await h.show(work_id)).labelExit!.attempts.length, 1);
   assert.equal((await h.show(created.created)).labelExit, undefined);
+});
+
+test('the label the Factory has not taken off yet restarts nothing; taken off by hand and put back, it starts a new cycle', async t => {
+  const github: Remote = { issues: [remoteIssue(3)], pulls: {}, triageWrites: ['failed', 'failed', 'failed', 'failed', 'failed', 'failed'] };
+  const h = await harness(t, github, { cards: [] });
+  const work_id = await githubWork(h);
+  await h.cancel(work_id);
+  await h.settle('two removals refused', async () => (await h.show(work_id)).labelExit!.attempts.length >= 2);
+  assert.deepEqual([(await h.works()).length, labels(github)], [1, ['ready-for-agent']], "the label is still the ended cycle's");
+
+  removeLabel(github.issues[0]!, 'ready-for-agent');
+  await h.settle('the label exit confirmed', async () => (await h.show(work_id)).labelExit?.state === 'confirmed');
+  applyLabel(github.issues[0]!, 'ready-for-agent');
+  await h.settle('the new cycle admitted', async () => (await h.works()).length === 2);
+
+  const successor = (await h.works()).find(work => work.work_id !== work_id)!;
+  assert.deepEqual([successor.cycle, successor.predecessor, successor.result], [2, work_id, 'open']);
+  assert.equal(successor.budget?.corrections.consumed, 0, 'its own budget');
+  assert.equal(successor.labelExit, undefined);
+  const predecessor = await h.show(work_id);
+  assert.deepEqual([predecessor.result, predecessor.history.at(-1)?.event], ['cancelled', 'successor-created']);
+  await h.pass();
+  assert.equal((await h.works()).length, 2, "the label is the new cycle's");
+});
+
+test('a Card whose cycle ended by /factory cancel starts a new cycle when its entry label is put back', async t => {
+  const jira: JiraRemote = { cards: [card('81017', 'PAG-42')] };
+  const h = await harness(t, { issues: [], pulls: {} }, jira);
+  await h.settle('the Card admitted', async () => (await h.works()).some(work => work.ticket.tracker === 'jira'));
+  const work_id = (await h.works()).find(work => work.ticket.tracker === 'jira')!.work_id;
+  h.jira.write('81017', '/factory cancel');
+  await h.settle('the label exit confirmed', async () => (await h.show(work_id)).labelExit?.state === 'confirmed');
+
+  jira.cards[0]!.labels = ['factory-ready'];
+  await h.settle('the new cycle admitted', async () => (await h.works()).length === 2);
+  const successor = (await h.works()).find(work => work.work_id !== work_id)!;
+  assert.deepEqual([successor.ticket.tracker, successor.cycle, successor.predecessor, successor.result], ['jira', 2, work_id, 'open']);
 });
