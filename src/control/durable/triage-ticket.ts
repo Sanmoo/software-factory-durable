@@ -3,7 +3,6 @@ import type { AccessDependencies, ConfiguredRepository, JiraOriginTracker, Ticke
 import { triageRoles, type TriageRoles } from '../rules/triage.js';
 import type { TriagePromptBlockers, TriagePromptComment, TriagePromptTicket } from '../rules/triage-prompt.js';
 import { triageCandidates, type TriageCandidate, type VerdictContext } from '../rules/triage-verdict.js';
-import { jiraLinkTypesOf, visibleBlockers } from './jira-evaluation.js';
 
 // What the Control reads of a Ticket for the first prompt of its Triager. Read-only; every comment is taken,
 // with what the origin says of its author (never the filtered selection a Builder receives). A text that cannot be read completely is
@@ -73,16 +72,16 @@ async function githubSubject(access: AccessDependencies, source: GitHubSource, t
   };
 }
 
-/** The Card's visible blockers that are not done. `links: null` (not read completely) is an unreadable blocker read, never "none". */
-async function jiraBlockers(access: AccessDependencies, tracker: JiraOriginTracker, source: JiraSource, ticket: JiraTicketRef): Promise<TriagePromptBlockers> {
+/** The Card's visible blockers that are not Done, through its Dependency port; one of unknown status or a failed read is an unreadable blocker read. */
+async function jiraBlockers(tracker: JiraOriginTracker, ticket: JiraTicketRef): Promise<TriagePromptBlockers> {
   try {
-    const card = await tracker.readTicket(ticket);
-    if (card.kind !== 'observed') return { kind: 'unavailable', code: card.code };
-    const types = jiraLinkTypesOf(access, ticket.siteId);
-    const { blockers } = await visibleBlockers(tracker, ticket, card.links, card.observedAt, () => tracker.readLinkTypes(ticket.siteId), types);
-    if (blockers.kind !== 'observed') return { kind: 'unavailable', code: blockers.code };
-    const open = blockers.blockers.filter(blocker => blocker.statusCategory !== 'done');
-    return { kind: 'observed', blockers: open.map(blocker => ({ reference: blocker.key, url: `${source.url.replace(/\/$/, '')}/browse/${blocker.key}` })) };
+    const observation = await tracker.readDependencies(ticket);
+    const problem =
+      observation.problems.find(item => item.cause === 'read') ??
+      (observation.dependencies.some(item => item.done === null) ? { code: 'DEPENDENCY_STATUS_UNKNOWN' } : undefined);
+    if (problem) return { kind: 'unavailable', code: problem.code };
+    const open = observation.dependencies.filter(item => item.done === false);
+    return { kind: 'observed', blockers: open.map(item => ({ reference: item.label, url: item.url })) };
   } catch {
     return { kind: 'unavailable', code: 'POLLING_QUERY_FAILED' };
   }
@@ -119,7 +118,7 @@ async function jiraSubject(access: AccessDependencies, source: JiraSource, ticke
       },
       origin: `Jira Card ${ticket.key} (${ticket.url}), project ${source.projectId} of the site ${source.url}`,
       candidates,
-      blockers: await jiraBlockers(access, tracker, source, ticket),
+      blockers: await jiraBlockers(tracker, ticket),
       roles: triageRoles(source.triage, source.label),
       verdictContext: { tracker: 'jira', components: candidates.flatMap(candidate => candidate.components) },
     },

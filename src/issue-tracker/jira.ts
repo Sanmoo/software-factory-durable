@@ -1,7 +1,8 @@
 // Jira Cloud adapter of the issue tracker (spec §1-§5), re-exported by the module's index.
 import { z } from 'zod';
 import { jiraInputOrder } from '../contracts/index.js';
-import type { IssueTracker, TriageWriteResult } from './tracker-types.js';
+import type { DependencyReads, IssueTracker, TriageWriteResult } from './tracker-types.js';
+import { jiraVisibleBlockers, readJiraDependencies } from './jira-dependencies.js';
 import type {
   JiraBlockerReads,
   JiraCapabilityFact,
@@ -299,14 +300,14 @@ function visibleComment(item: z.infer<typeof jiraCommentSchema>): JiraVisibleCom
 /**
  * Jira Cloud adapter of the common tracker contract. Jira ticket 01: composition and the re-read by ID; ticket 03: the JQL listing (all
  * pages, `nextPageToken`/`isLast` of the enhanced search), the re-read with components and links, the link type catalogue and a
- * neighbour's status category. The transport of each configured site is created lazily, on the first request to that site; visible
- * blockers are assembled by the Control (direction is its rule), inputs and comments answer unavailable (tickets 05/06) and the remote link
- * is refused without any call (tickets 08/09). Nothing here admits Work or authorizes commands.
+ * neighbour's status category; the visible blockers and the Dependency port, with the direction of links and the operator's link type
+ * indications of each site (jira-dependencies). The transport of each configured site is created lazily, on the first request to that
+ * site. Nothing here admits Work or authorizes commands.
  */
 export function createJiraTracker(options: {
   scopes: JiraTrackerScope[];
   transport: (scope: JiraTrackerScope) => JiraTransport;
-}): IssueTracker<'jira'> & JiraRemoteLinks & JiraBlockerReads & JiraContentReads & JiraComments {
+}): IssueTracker<'jira'> & DependencyReads<'jira'> & JiraRemoteLinks & JiraBlockerReads & JiraContentReads & JiraComments {
   const transports = new Map<string, JiraTransport>();
   const site = (siteId: string) => options.scopes.find(scope => scope.siteId === siteId);
   const transportOf = (scope: JiraTrackerScope) => {
@@ -327,6 +328,7 @@ export function createJiraTracker(options: {
     ...(waitSeconds !== undefined ? { waitSeconds } : {}),
     nextStep,
   });
+  const linkTypesOf = (siteId: string) => site(siteId)?.linkTypes ?? [];
   const notConfigured = (siteId: string) => unavailable(siteId, 'JIRA_SITE_NOT_CONFIGURED', 'Only explicitly configured Jira sites are read.');
   const notAvailable = (siteId: string) =>
     unavailable(siteId, 'JIRA_CAPABILITY_NOT_AVAILABLE', 'This release does not read it from Jira yet; nothing is concluded.');
@@ -692,6 +694,12 @@ export function createJiraTracker(options: {
     },
     async readDependencyGraph(ticket) {
       return notAvailable(ticket.siteId);
+    },
+    async readVisibleBlockers(root, links, readAt, catalogue) {
+      return jiraVisibleBlockers(tracker, root, links, readAt, catalogue ?? (() => tracker.readLinkTypes(root.siteId)), linkTypesOf(root.siteId));
+    },
+    async readDependencies(ticket) {
+      return readJiraDependencies(tracker, ticket, linkTypesOf(ticket.siteId));
     },
     // Jira ticket 06: the inputs of a Work are the visible comments of its origin Card after the processed cursor (all pages, or nothing).
     async readInputs(ticket, cursor) {

@@ -53,7 +53,7 @@ import type {
   ReviewRoundView,
 } from '../types.js';
 import { evaluateEntry, githubOnly, workBranchName } from '../rules/admission.js';
-import { evaluateJiraWorkOf, observeJiraAuthorization } from './jira-evaluation.js';
+import { observeJiraAuthorization } from './jira-evaluation.js';
 import {
   dispatchBlockers,
   selectNext,
@@ -599,17 +599,13 @@ export function createDispatcher(deps: {
   }
   async function freshEvaluation(work: WorkRecord) {
     const attemptId = randomUUID();
-    // Jira ticket 04: a Jira Work's blockers are its Card's visible "is blocked by" neighbours (never the GitHub native graph).
-    const { evaluation } =
-      work.ticket.tracker === 'jira'
-        ? await evaluateJiraWorkOf(deps.access, work.ticket, attemptId, async result => (await deps.stackBase?.(work.work_id, result)) ?? null)
-        : await evaluateWorkDependencies(
-            deps.access.tracker,
-            deps.ownCycles,
-            work.ticket,
-            attemptId,
-            async result => (await deps.stackBase?.(work.work_id, result)) ?? null,
-          );
+    const { evaluation } = await evaluateWorkDependencies(
+      deps.access,
+      deps.ownCycles,
+      work.ticket,
+      attemptId,
+      async result => (await deps.stackBase?.(work.work_id, result)) ?? null,
+    );
     await deps.record(work.work_id, evaluation);
     return { attemptId, evaluation };
   }

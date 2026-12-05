@@ -122,8 +122,8 @@ export type AccessDependencies = {
   /** Jira ticket 01: adapters of the other origins, selected by the Ticket's persisted `tracker` (`tracker` above stays the GitHub one). */
   trackers?: { jira?: JiraOriginTracker };
 };
-/** Jira ticket 03: the Jira adapter as the Control uses it (common contract, remote links and the reads behind visible blockers). */
-export type JiraOriginTracker = IssueTracker<'jira'> & JiraRemoteLinks & JiraBlockerReads & JiraContentReads & JiraComments;
+/** Jira ticket 03: the Jira adapter as the Control uses it (common contract, the Dependency port, remote links and the reads behind visible blockers). */
+export type JiraOriginTracker = IssueTracker<'jira'> & DependencyReads<'jira'> & JiraRemoteLinks & JiraBlockerReads & JiraContentReads & JiraComments;
 /**
  * Jira ticket 01: one Ticket source. `discover` gates NEW admissions only: Works already admitted keep their origin, destination and
  * conversation. A Jira source routes components (by ID) to executable repositories; no credential is carried here.

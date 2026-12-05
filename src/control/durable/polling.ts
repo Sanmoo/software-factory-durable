@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { DependencyObservation, DependencyReads, GitHubTicketRef, JiraLinkTypesObservation, JiraTicketRef, TicketRef } from '../../issue-tracker/index.js';
+import type { DependencyObservation, GitHubTicketRef, JiraLinkTypesObservation, JiraTicketRef, TicketRef } from '../../issue-tracker/index.js';
 import type { EnvironmentDeclarationObservation } from '../../contracts/index.js';
 import type { WorkEnvironment } from '../types.js';
 import type {
@@ -19,42 +19,45 @@ import { evaluateDependencies, type DependencyConclusion, type OwnCycleFacts, ty
 import { suspendsAdmission } from '../rules/triage.js';
 import type { TriageDiscovery } from './triage-discovery.js';
 import type { AdmissionEvidence, AdmissionResult, WorkRecord } from './admission.js';
-import { admittedJiraEvaluation, evaluateJiraTicket, evaluateJiraWork, jiraStackDependencies, type JiraCandidateEvaluation } from './jira-evaluation.js';
+import { admittedJiraEvaluation, evaluateJiraTicket, jiraStackDependencies, type JiraCandidateEvaluation } from './jira-evaluation.js';
 
 const maxTimer = 2 ** 31 - 1;
 
+/** An observation that read nothing: never a release. */
+const unreadObservation = (ticket: TicketRef, observedCode: string, nextStep: string): DependencyObservation => ({
+  source: ticket.tracker === 'jira' ? 'jira-rest' : 'github-rest',
+  observedAt: new Date().toISOString(),
+  completeness: 'incomplete',
+  dependencies: [],
+  principals: [],
+  limitations: [],
+  problems: [{ code: 'DEPENDENCY_READ_UNAVAILABLE', cause: 'read', url: ticket.url, observedCode, nextStep }],
+});
+/** A Ticket's Dependencies through the Dependency port of its ORIGIN adapter, selected by its persisted `tracker`. */
+async function readDependencies(access: Pick<AccessDependencies, 'tracker' | 'trackers'>, ticket: TicketRef): Promise<DependencyObservation> {
+  if (ticket.tracker === 'github') return access.tracker.readDependencies(ticket);
+  const jira = access.trackers?.jira;
+  if (jira) return jira.readDependencies(ticket);
+  return unreadObservation(ticket, 'JIRA_TRACKER_NOT_COMPOSED', 'This installation has no Jira adapter composed; nothing is read from the Card.');
+}
+
 /** One FRESH read of a Ticket's Dependencies through the Dependency port and its evaluation for the given attempt (polling round or dispatch
- * attempt). An unexpected read failure is an inconclusive observation, never a release. */
+ * attempt), whatever its tracker. An unexpected read failure is an inconclusive observation, never a release. */
 export async function evaluateWorkDependencies(
-  tracker: DependencyReads,
+  access: Pick<AccessDependencies, 'tracker' | 'trackers'>,
   ownCycles: (tickets: string[]) => Promise<Record<string, OwnCycleFacts>>,
-  ticket: GitHubTicketRef,
+  ticket: TicketRef,
   attemptId: string,
   /** The Base the Work may stack over, given this evaluation (absent: nothing stacks). */
   stackBase?: (result: DependencyConclusion) => Promise<StackBase | null>,
 ): Promise<{ evaluation: DependencyEvaluation; observation: DependencyObservation }> {
-  let observation: DependencyObservation;
-  try {
-    observation = await tracker.readDependencies(ticket);
-  } catch {
-    observation = {
-      source: 'github-rest',
-      observedAt: new Date().toISOString(),
-      completeness: 'incomplete',
-      dependencies: [],
-      principals: [],
-      limitations: [],
-      problems: [
-        {
-          code: 'DEPENDENCY_READ_UNAVAILABLE',
-          cause: 'read',
-          url: ticket.url,
-          observedCode: 'POLLING_QUERY_FAILED',
-          nextStep: 'Unexpected failure while reading native dependencies; nothing is concluded. Inspect controller logs; polling retries with backoff.',
-        },
-      ],
-    };
-  }
+  const observation = await readDependencies(access, ticket).catch(() =>
+    unreadObservation(
+      ticket,
+      'POLLING_QUERY_FAILED',
+      'Unexpected failure while reading the Dependencies; nothing is concluded. Inspect controller logs; polling retries with backoff.',
+    ),
+  );
   const own = await ownCycles(observation.dependencies.flatMap(item => (item.ticket === null ? [] : [item.ticket])));
   const result = evaluateDependencies({ observation, own });
   const stackedOn = (await stackBase?.(result)) ?? null;
@@ -435,7 +438,7 @@ export function createPoller(deps: {
       waitSeconds = widerWait(waitSeconds, refreshed.waitSeconds);
       if (refreshed.failed) failed = true;
       const { evaluation, observation } = await evaluateWorkDependencies(
-        tracker,
+        deps.access,
         deps.ownCycles,
         ticket,
         attemptId,
@@ -779,7 +782,7 @@ export function createPoller(deps: {
     }
     // Ticket 05: impediment notices of this round's evaluated Cards, after the admissions (one pass at a time, never overlapping).
     await notices(source, discovered.evaluatedCards);
-    const pending = await jiraPending(source, tracker, attemptId, catalogue, discovered.waitSeconds);
+    const pending = await jiraPending(source, attemptId, discovered.waitSeconds);
     settleJiraRound(entry_, base, {
       ...pending,
       failed: discovered.failed || pending.failed,
@@ -818,12 +821,10 @@ export function createPoller(deps: {
     return { kind: 'observed' as const, observedAt: listing.observedAt, candidates, evaluatedCards, waitSeconds, failed };
   }
 
-  /** Pending Works of a Jira source: a FRESH visible-blockers evaluation of this round (tracking continues while paused or with discovery off). */
+  /** Pending Works of a Jira source: a FRESH Dependency evaluation of this round (tracking continues while paused or with discovery off). */
   async function jiraPending(
     source: JiraSource,
-    tracker: JiraTracker,
     attemptId: string,
-    catalogue: () => Promise<JiraLinkTypesObservation>,
     waitSeconds: number | undefined,
   ): Promise<{ waitSeconds: number | undefined; failed: boolean }> {
     let failed = false;
@@ -834,33 +835,20 @@ export function createPoller(deps: {
       const refreshed = await refreshEnvironment(work, configured, attemptId);
       waitSeconds = widerWait(waitSeconds, refreshed.waitSeconds);
       if (refreshed.failed) failed = true;
-      const evaluation = await reevaluateJiraWork(source, tracker, work.work_id, work.ticket, attemptId, catalogue);
-      waitSeconds = widerWait(waitSeconds, waitOf(evaluation.reasons));
-      if (jiraTransientIn(evaluation.reasons)) failed = true;
+      const { observation, evaluation } = await evaluateWorkDependencies(
+        deps.access,
+        deps.ownCycles,
+        work.ticket,
+        attemptId,
+        async result => (await deps.stackBase?.(work.work_id, result)) ?? null,
+      );
+      // The Card re-read by ID names it as Jira does now.
+      if (observation.root) await deps.presentation?.(work.work_id, { ...work.ticket, key: observation.root.label, url: observation.root.url });
+      await deps.record(work.work_id, evaluation);
+      waitSeconds = widerWait(waitSeconds, waitOf(observation.problems));
+      if (jiraTransientIn(observation.problems)) failed = true;
     }
     return { waitSeconds, failed };
-  }
-
-  /** One pending Jira Work: its fresh evaluation, the presentation update of a Card re-read, and the durable record of the evaluation. */
-  async function reevaluateJiraWork(
-    source: JiraSource,
-    tracker: JiraTracker,
-    work_id: string,
-    ticket: JiraTicketRef,
-    attemptId: string,
-    catalogue: () => Promise<JiraLinkTypesObservation>,
-  ) {
-    const { observation, evaluation } = await evaluateJiraWork({
-      tracker,
-      ticket,
-      attemptId,
-      catalogue,
-      linkTypes: source.linkTypes ?? [],
-      stackBase: async result => (await deps.stackBase?.(work_id, result)) ?? null,
-    });
-    if (observation.kind === 'observed') await deps.presentation?.(work_id, observation.ticket);
-    await deps.record(work_id, evaluation);
-    return evaluation;
   }
 
   /** The observed view of a completed Jira source round and its next due time (backoff on a failed round, a service-indicated wait). */

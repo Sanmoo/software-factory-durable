@@ -261,6 +261,7 @@ export function composeProductionAccess(input: {
             url: source.url,
             projectId: source.projectId,
             label,
+            linkTypes: source.linkTypes.map(item => ({ id: item.id, blocks: item.blocks })),
           })),
         ),
         transport: scope => {

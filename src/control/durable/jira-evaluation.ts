@@ -14,18 +14,7 @@ import { ticketKey } from '../rules/admission.js';
 import { jiraAuthorizationFacts } from '../rules/cycles.js';
 import { suspendsAdmission } from '../rules/triage.js';
 import type { WorkRecord } from './admission.js';
-import {
-  blockerDirection,
-  evaluateJiraCandidate,
-  jiraBlockersConclusion,
-  routeTicket,
-  ticketUnverifiable,
-  type JiraEvaluation,
-  type JiraReason,
-  type LinkDirection,
-  type JiraLinkTypeIndication,
-  type RouteDecision,
-} from '../rules/jira-admission.js';
+import { evaluateJiraCandidate, routeTicket, ticketUnverifiable, type JiraEvaluation, type JiraReason, type RouteDecision } from '../rules/jira-admission.js';
 
 type JiraSource = Extract<TicketSource, { tracker: 'jira' }>;
 /** One evaluated candidate: the fresh identity read by ID (key/url may have changed), the decision and the facts behind it. */
@@ -53,9 +42,6 @@ export type JiraSourceEvaluation =
       deferred: JiraTicketRef[];
     }
   | { kind: 'unavailable'; siteId: string; projectId: string; listing: Extract<JiraCandidateObservation, { kind: 'unavailable' }> };
-
-/** Upper bound of distinct blocker neighbours read for one Card; beyond it the blockers are unverifiable (never a partial list). */
-const maxBlockerReads = 50;
 
 /** The component IDs of a Card (`null`: the list was not read completely). */
 const componentIds = (components: readonly { id: string }[] | null | undefined) => components?.map(item => item.id) ?? null;
@@ -94,14 +80,7 @@ export async function evaluateJiraTicket(input: {
     routes: source.routes,
     authorizedRepositories: input.authorizedRepositories,
   });
-  const { links, blockers } = await visibleBlockers(
-    tracker,
-    ticket,
-    observation.links,
-    observation.observedAt,
-    input.catalogue ?? (() => tracker.readLinkTypes(ticket.siteId)),
-    source.linkTypes ?? [],
-  );
+  const { links, blockers } = await tracker.readVisibleBlockers(ticket, observation.links, observation.observedAt, input.catalogue);
   const evaluation = evaluateJiraCandidate({
     labelPresent: true,
     route,
@@ -125,50 +104,6 @@ export async function evaluateJiraTicket(input: {
 function candidacyOf(source: JiraSource, observation: Extract<JiraTicketObservation, { kind: 'observed' }>) {
   if (observation.projectId !== source.projectId || !observation.labels.includes(source.label)) return 'not-candidate' as const;
   return source.triage && suspendsAdmission(source.triage, observation.labels, true) ? ('suspended' as const) : ('candidate' as const);
-}
-
-export async function visibleBlockers(
-  tracker: JiraOriginTracker,
-  root: JiraTicketRef,
-  observed: Parameters<typeof blockerDirection>[0]['link'][] | null,
-  readAt: string,
-  catalogue: () => Promise<JiraLinkTypesObservation>,
-  linkTypes: readonly JiraLinkTypeIndication[],
-): Promise<{ links: LinkDirection[]; blockers: JiraBlockersObservation }> {
-  const unavailable = (code: string, nextStep: string, observedAt: string, waitSeconds?: number): JiraUnavailable => ({
-    kind: 'unavailable',
-    source: 'jira-rest',
-    observedAt,
-    siteId: root.siteId,
-    completeness: 'incomplete',
-    code,
-    ...(waitSeconds !== undefined ? { waitSeconds } : {}),
-    nextStep,
-  });
-  const limitations = ['Visible to the configured account only: an empty list is not global absence of blockers, nor an atomic snapshot.'];
-  if (observed === null)
-    return {
-      links: [],
-      blockers: unavailable('JIRA_LINKS_UNVERIFIABLE', "The Card's links were not read completely; the next poll reads them again.", readAt),
-    };
-  if (!observed.length)
-    return { links: [], blockers: { kind: 'observed', source: 'jira-rest', observedAt: readAt, root, coverage: 'visible', blockers: [], limitations } };
-  const types = await catalogue();
-  if (types.kind === 'unavailable') return { links: [], blockers: types };
-  const links = observed.map(link => blockerDirection({ catalogue: types.types, link, linkTypes }));
-  const neighbours = [...new Set(links.flatMap(link => (link.kind === 'blocker' ? [link.issueId] : [])))];
-  if (neighbours.length > maxBlockerReads) {
-    return { links, blockers: unavailable('JIRA_BLOCKERS_TOO_MANY', `More than ${maxBlockerReads} visible blockers; nothing is concluded.`, types.observedAt) };
-  }
-  const blockers: JiraBlocker[] = [];
-  let observedAt = types.observedAt > readAt ? types.observedAt : readAt;
-  for (const issueId of neighbours) {
-    const status = await tracker.readIssueStatus(root.siteId, issueId);
-    if (status.kind === 'unavailable') return { links, blockers: status };
-    blockers.push({ issueId, key: status.key, statusCategory: status.statusCategory });
-    if (status.observedAt > observedAt) observedAt = status.observedAt;
-  }
-  return { links, blockers: { kind: 'observed', source: 'jira-rest', observedAt, root, coverage: 'visible', blockers, limitations } };
 }
 
 /**
@@ -217,8 +152,6 @@ const reasonOf = (root: JiraTicketRef) => (reason: JiraReason) => ({
   ...(reason.waitSeconds !== undefined ? { waitSeconds: reason.waitSeconds } : {}),
 });
 
-/** The Base a Work may start stacked over, given its pending Dependencies; null when it waits. */
-export type StackBaseOf = (result: StackDependencies) => Promise<StackBase | null>;
 /**
  * A Card's visible blockers not in Done as the pending Dependencies the stack rule judges, each named by its index key so that its Work of
  * the Factory is found as for any Ticket (external until then), and labelled by its key.
@@ -236,17 +169,6 @@ export const jiraStackDependencies = (root: JiraTicketRef, blockers: readonly Ji
       satisfied: false,
     })),
 });
-/** Only a pending evaluation over observed blockers may stack. */
-async function stackedOnOf(
-  root: JiraTicketRef,
-  conclusion: DependencyEvaluation['conclusion'],
-  blockers: JiraBlockersObservation,
-  stackBase: StackBaseOf | undefined,
-) {
-  if (conclusion !== 'pending' || blockers.kind !== 'observed' || !stackBase) return null;
-  return stackBase(jiraStackDependencies(root, blockers.blockers));
-}
-
 /**
  * The dependency evaluation an eligible admission carries (its blockers were read just before the commit, all in Done). A
  * Card admitted to start stacked (`stacked`) carries its pending blockers instead, with the Base it starts over.
@@ -271,102 +193,6 @@ export function admittedJiraEvaluation(
     jira: { blockers: structuredClone(blockers.blockers) },
     ...(stacked ? { stackedOn: stacked.stackedOn } : {}),
   };
-}
-
-/**
- * Jira ticket 04: ONE fresh read by ID of an admitted Jira Work's Card and the evaluation of its visible blockers for `attemptId` (polling
- * round or dispatch attempt). The destination is never recomputed; the fresh observation also carries the current key (presentation)
- * and the entry label (authorization, judged by the caller). An unreadable Card is inconclusive, never released.
- */
-export async function evaluateJiraWork(input: {
-  tracker: JiraOriginTracker;
-  ticket: JiraTicketRef;
-  attemptId: string;
-  catalogue?: () => Promise<JiraLinkTypesObservation>;
-  /** The operator's link type indications of the Card's site (spec §3.2); none = custom/ambiguous types need the operator. */
-  linkTypes?: readonly JiraLinkTypeIndication[];
-  /** The Base the Work may stack over, given the Card's pending visible blockers (absent: nothing stacks). */
-  stackBase?: StackBaseOf;
-}): Promise<{ observation: JiraTicketObservation; evaluation: DependencyEvaluation }> {
-  const { tracker, ticket, attemptId } = input;
-  const base = {
-    evaluationId: randomUUID(),
-    attemptId,
-    source: 'jira-rest' as const,
-    principals: [],
-    blockers: [],
-    limitations: [visibleLimitation],
-  };
-  let observation: JiraTicketObservation;
-  try {
-    observation = await tracker.readTicket(ticket);
-  } catch {
-    observation = {
-      kind: 'unavailable',
-      source: 'jira-rest',
-      observedAt: new Date().toISOString(),
-      siteId: ticket.siteId,
-      completeness: 'incomplete',
-      code: 'POLLING_QUERY_FAILED',
-      nextStep: 'Unexpected failure while reading the Card; nothing is concluded. Inspect controller logs; polling retries with backoff.',
-    };
-  }
-  if (observation.kind === 'unavailable') {
-    return {
-      observation,
-      evaluation: {
-        ...base,
-        observedAt: observation.observedAt,
-        evaluatedAt: new Date().toISOString(),
-        completeness: 'incomplete',
-        conclusion: 'inconclusive',
-        reasons: ticketUnverifiable(observation).reasons.map(reasonOf(ticket)),
-      },
-    };
-  }
-  const fresh = observation.ticket;
-  let links: LinkDirection[], blockers: JiraBlockersObservation;
-  try {
-    ({ links, blockers } = await visibleBlockers(
-      tracker,
-      fresh,
-      observation.links,
-      observation.observedAt,
-      input.catalogue ?? (() => tracker.readLinkTypes(fresh.siteId)),
-      input.linkTypes ?? [],
-    ));
-  } catch {
-    links = [];
-    blockers = {
-      kind: 'unavailable',
-      source: 'jira-rest',
-      observedAt: new Date().toISOString(),
-      siteId: fresh.siteId,
-      completeness: 'incomplete',
-      code: 'POLLING_QUERY_FAILED',
-      nextStep: 'Unexpected failure while reading the visible blockers; nothing is concluded.',
-    };
-  }
-  const result = jiraBlockersConclusion({ links, blockers: blockers.kind === 'observed' ? { kind: 'observed', blockers: blockers.blockers } : blockers });
-  const stackedOn = await stackedOnOf(fresh, result.conclusion, blockers, input.stackBase);
-  return {
-    observation,
-    evaluation: {
-      ...base,
-      observedAt: blockers.observedAt,
-      evaluatedAt: new Date().toISOString(),
-      completeness: result.completeness,
-      conclusion: result.conclusion,
-      reasons: result.reasons.map(reasonOf(fresh)),
-      ...(blockers.kind === 'observed' ? { jira: { blockers: structuredClone(blockers.blockers) } } : {}),
-      ...(stackedOn ? { stackedOn } : {}),
-    },
-  };
-}
-
-/** The operator's link type indications of a site (validated identical on every source of the site); none when no source names it. */
-export function jiraLinkTypesOf(access: Pick<AccessDependencies, 'sources'>, siteId: string): readonly JiraLinkTypeIndication[] {
-  return access.sources.find((source): source is JiraSource => source.tracker === 'jira' && source.siteId === siteId)?.linkTypes ?? [];
 }
 
 /** Jira ticket 04: the ORIGIN source of a Jira Work (site + project recorded at admission) in the configuration in force; undefined when gone. */
@@ -404,32 +230,6 @@ export async function observeJiraAuthorization(access: Pick<AccessDependencies, 
     : await tracker.readTicket(work.ticket).catch(() => failedRead((work.ticket as JiraTicketRef).siteId));
   const source = jiraSourceOf(access, work);
   return { observation, facts: jiraAuthorizationFacts({ source, observation }) };
-}
-
-/** Jira ticket 04: {@link evaluateJiraWork} through the composed adapter; without one the evaluation is inconclusive (never released). */
-export async function evaluateJiraWorkOf(
-  access: Pick<AccessDependencies, 'trackers' | 'sources'>,
-  ticket: JiraTicketRef,
-  attemptId: string,
-  stackBase?: StackBaseOf,
-) {
-  const tracker = access.trackers?.jira;
-  if (tracker) return evaluateJiraWork({ tracker, ticket, attemptId, linkTypes: jiraLinkTypesOf(access, ticket.siteId), ...(stackBase ? { stackBase } : {}) });
-  const observation = notComposed(ticket.siteId);
-  const evaluation: DependencyEvaluation = {
-    evaluationId: randomUUID(),
-    attemptId,
-    source: 'jira-rest',
-    observedAt: observation.observedAt,
-    evaluatedAt: new Date().toISOString(),
-    principals: [],
-    completeness: 'incomplete',
-    conclusion: 'inconclusive',
-    blockers: [],
-    limitations: [visibleLimitation],
-    reasons: ticketUnverifiable(observation).reasons.map(reasonOf(ticket)),
-  };
-  return { observation, evaluation };
 }
 
 /** Jira ticket 04 (agent context): the Card's text for the Builder, read by the controller with its own adapter. */

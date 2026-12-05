@@ -2,6 +2,9 @@
 // included (a Proxy records any method not modelled and answers unavailable), so a test can assert absence of comments/writes.
 import {
   jiraInputsOf,
+  jiraVisibleBlockers,
+  readJiraDependencies,
+  type JiraLinkTypeIndication,
   type JiraComponentEvent,
   type JiraLabelEvent,
   type JiraLink,
@@ -42,6 +45,8 @@ export type JiraRemote = {
   /** What the listing returns (refs as listed then); absent = the cards carrying the label now. */
   listed?: JiraTicketRef[];
   catalogue?: JiraLinkType[];
+  /** The operator's link type indications of the site (the source's `linkTypes`), as the composition hands them to the adapter. */
+  linkTypes?: JiraLinkTypeIndication[];
   listFailure?: { code: string; waitSeconds?: number };
   /** readLabelHistory answers unavailable with this code while set. */
   labelHistoryFailure?: string;
@@ -346,7 +351,15 @@ export function jiraDoubles(remote: JiraRemote) {
       if (!found) return unavailable('JIRA_NOT_FOUND');
       return { kind: 'observed', source: 'jira-rest', observedAt: observedAt(), siteId, issueId, key: found.key, statusCategory: found.statusCategory };
     },
+    // The adapter's own assembly over these modelled reads: direction and the mapping to the neutral observation are the adapter's.
+    readVisibleBlockers: (root, links, readAt, catalogue) =>
+      jiraVisibleBlockers(reads, root, links, readAt, catalogue ?? (() => reads.readLinkTypes(root.siteId)), remote.linkTypes ?? []),
+    readDependencies: ticket => {
+      calls.push({ method: 'readDependencies', args: ticket.issueId });
+      return readJiraDependencies(reads, ticket, remote.linkTypes ?? []);
+    },
   };
+  const reads = modelled as Required<Pick<JiraOriginTracker, 'readTicket' | 'readLinkTypes' | 'readIssueStatus'>>;
   const tracker = new Proxy(modelled, {
     get(target, name: string) {
       if (name in target) return target[name as keyof typeof target];

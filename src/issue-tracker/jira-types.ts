@@ -1,7 +1,13 @@
 // Jira Cloud contract types of the issue tracker (spec §1-§5), re-exported by the module's index. Types only: the adapter is jira.ts.
 
 /** Origin of Jira Tickets: one project of one configured Jira Cloud site, filtered by its entry label (identities by ID only). */
-export type JiraTrackerScope = { tracker: 'jira'; siteId: string; url: string; projectId: string; label: string };
+/**
+ * The operator's indication of a link type's blocking meaning, by link type ID (source configuration `linkTypes`): `inward` = the
+ * neighbour that comes as `inwardIssue` blocks the root, `outward` = the `outwardIssue` neighbour blocks it, `none` = never blocking.
+ */
+export type JiraLinkTypeIndication = { id: string; blocks: 'inward' | 'outward' | 'none' };
+/** `linkTypes`: the operator's indications of the scope's site (identical on every source of a site); none = custom types need the operator. */
+export type JiraTrackerScope = { tracker: 'jira'; siteId: string; url: string; projectId: string; label: string; linkTypes?: JiraLinkTypeIndication[] };
 /** Stable Jira identity of a Ticket: (siteId, issueId). `key` (e.g. PAG-42) and `url` are presentation only: a key change never makes another Ticket. */
 export type JiraTicketRef = {
   tracker: 'jira';
@@ -71,7 +77,7 @@ export type JiraTicketObservation =
   | JiraUnavailable;
 /** One entry of the site's link type catalogue; the labels are the site administrator's (editable). */
 export type JiraLinkType = { id: string; name: string; inward: string; outward: string };
-/** A link of the read Ticket: `end: 'inward'` = the neighbour came as `inwardIssue` (to be read with `type.inward`). The type's meaning is the Control's rule. */
+/** A link of the read Ticket: `end: 'inward'` = the neighbour came as `inwardIssue` (to be read with `type.inward`). Its meaning is the adapter's direction rule (jira-dependencies). */
 export type JiraLink = { linkId: string; type: JiraLinkType; end: 'inward' | 'outward'; issue: { issueId: string; key: string } };
 export type JiraLinkTypesObservation = { kind: 'observed'; source: 'jira-rest'; observedAt: string; siteId: string; types: JiraLinkType[] } | JiraUnavailable;
 /** Status CATEGORY of one issue of the site read by ID (any project, with or without the label); never its local status name. */
@@ -212,13 +218,26 @@ export type JiraTicketContent =
 export interface JiraContentReads {
   readTicketContent(ticket: JiraTicketRef): Promise<JiraTicketContent>;
 }
+/** What one link of a Card means for it, by the site catalogue, its direction and the operator's indications. */
+export type LinkDirection =
+  | { kind: 'blocker'; issueId: string; key: string }
+  | { kind: 'not-blocker' }
+  | { kind: 'needs-operator'; code: 'JIRA_LINK_TYPE_CUSTOM' | 'JIRA_LINK_DIRECTION_AMBIGUOUS'; linkId: string; typeId: string }
+  | { kind: 'unverifiable'; code: 'JIRA_LINK_TYPE_INCONSISTENT'; linkId: string };
 /**
- * Jira-only reads behind the visible-blockers fact (Jira ticket 03): the site's link type catalogue and the status category of a neighbour.
- * The Control decides which links block (catalogue + direction rule) and reads only those neighbours.
+ * Jira-only reads behind the visible-blockers fact (Jira ticket 03): the site's link type catalogue, the status category of a neighbour and,
+ * from both, the Card's visible blockers (the adapter decides which links block, with the operator's indications of the site).
  */
 export interface JiraBlockerReads {
   readLinkTypes(siteId: string): Promise<JiraLinkTypesObservation>;
   readIssueStatus(siteId: string, issueId: string): Promise<JiraIssueStatusObservation>;
+  /** The visible blockers of a Card from its links as just read; `catalogue` lets one round read the site's link types once. */
+  readVisibleBlockers(
+    root: JiraTicketRef,
+    links: readonly JiraLink[] | null,
+    readAt: string,
+    catalogue?: () => Promise<JiraLinkTypesObservation>,
+  ): Promise<{ links: LinkDirection[]; blockers: JiraBlockersObservation }>;
 }
 
 /** Jira ticket 05: an automatic comment as plain lines (the first is the reserved header); the adapter writes one ADF paragraph per line. */
