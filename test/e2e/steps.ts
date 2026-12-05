@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { After, Given, Then, When, setDefaultTimeout, setWorldConstructor } from '@cucumber/cucumber';
 import type { QuestionView } from '../../src/control/index.js';
 import { remainingMs } from '../runner/budget.js';
-import { incorporatedHead, proposalHead, repairHead, verdictText, type AgentName, type HarnessFailure, type ReviewAnswer, type Treatment } from './agents.js';
+import { incorporatedHead, repairHead, verdictText, type AgentName, type HarnessFailure, type ReviewAnswer, type Treatment } from './agents.js';
 import { FactoryWorld, triageLabels, type ListedWork } from './world.js';
 
 // The steps of the features in features/. A "Quando" acts as the developer, the operator (CLI, Painel or the machine), another person, an
@@ -162,7 +162,8 @@ type Step = (world: FactoryWorld, name?: string) => Promise<unknown>;
 const ticket: Step = (world, name) => (name === undefined ? world.factory() : world.namedTicket(name));
 const developerMarksReady: Step = (world, name) => world.developerMarksReady(name);
 const showsExecuting: Step = (world, name) => shown(world, 'em execução', terms['em execução'], name);
-const builderProposes: Step = async (world, name) => (await world.factory()).agents.builderProposes(world.until.bind(world), await workOf(world, name));
+const builderProposes: Step = async (world, name) =>
+  (await world.factory()).agents.builderProposes(world.until.bind(world), { workId: await workOf(world, name) });
 const reviewersFindNothing: Step = async (world, name) =>
   (await world.factory()).agents.reviewersFindNothing(world.until.bind(world), await workOf(world, name));
 const builderPublishes: Step = async (world, name) => (await world.factory()).agents.builderPublishes(world.until.bind(world), await workOf(world, name));
@@ -189,7 +190,7 @@ const nextRepairHead = (world: FactoryWorld) => {
 };
 /** The Builder of a Repair hands its new proposal to review, in a new commit unless `commit` says which; with `request`, the factory's call must carry it. */
 const builderProposesAgain = (commit?: string, request?: string) => async (world: FactoryWorld) =>
-  (await world.factory()).agents.builderProposes(world.until.bind(world), undefined, commit ?? nextRepairHead(world), request);
+  (await world.factory()).agents.builderProposes(world.until.bind(world), { commit: commit ?? nextRepairHead(world), request });
 /** The Question the Builder asked in the scenario: what the Ticket's comment must carry. */
 const asked = new WeakMap<FactoryWorld, string>();
 const builderAsks =
@@ -810,7 +811,7 @@ When('o Builder não adota o achado, com a justificativa {string}', function (th
   return builderTreats({ outcome: 'not-adopted', justification })(this);
 });
 When('o Builder entrega uma proposta com uma validação que falhou', async function (this: FactoryWorld) {
-  await (await this.factory()).agents.builderProposes(this.until.bind(this), undefined, proposalHead, undefined, 'failed');
+  await (await this.factory()).agents.builderProposes(this.until.bind(this), { validation: 'failed' });
 });
 Then('o Ticket continua sem PR', async function (this: FactoryWorld) {
   await this.fullCycle();
