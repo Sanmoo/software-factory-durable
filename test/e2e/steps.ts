@@ -120,6 +120,23 @@ async function shown(world: FactoryWorld, term: string, holds: (work: ListedWork
   );
 }
 
+/**
+ * The Works of the scenario's only Ticket as the CLI shows them, once `holds` on them with the newest cycle (the Ticket's current Work) last;
+ * the factory works until then.
+ */
+async function cyclesShown(world: FactoryWorld, term: string, holds: (works: ListedWork[]) => boolean) {
+  let last: unknown;
+  return world.until(
+    () => `a CLI não mostra ${term}: ${JSON.stringify(last)}`,
+    async () => {
+      const number = world.ticketNumber();
+      const works = (await world.works()).filter(work => work.ticket.number === number).sort((a, b) => a.cycle - b.cycle);
+      last = works.map(work => ({ cycle: work.cycle, result: work.result, phase: work.phase.code }));
+      return holds(works) ? works : undefined;
+    },
+  );
+}
+
 /** The Works the CLI shows for the Ticket `name`; without a name, every Work. */
 async function worksOf(world: FactoryWorld, name?: string) {
   const works = await world.works();
@@ -293,6 +310,8 @@ const harnessAgent = '(o Builder|o Revisor de Standards|o Revisor de Spec)';
 const showsQuotaWait: Step = (world, name) => shown(world, 'aguardando a quota do Harness', terms['aguarda a quota do Harness'], name);
 // The first scenario of the Entrega feature, up to the CLI showing the Work in execution, with its Builder at work.
 const toExecuting = [ticket, developerMarksReady, showsExecuting, (world: FactoryWorld) => world.executionStarted()];
+// The scenario where the developer removes the label, up to the CLI showing the Work cancelled.
+const toCancelledByLabel = [...toExecuting, developerRemovesLabel, showsCancelledWithoutExecution];
 
 // The first scenario of the Triage feature, up to the CLI showing the request under investigation.
 const toInvestigating = [ticket, developerRequestsTriage, showsInvestigating];
@@ -336,6 +355,9 @@ Given('um Trabalho aguardando a resposta da Pergunta da fábrica sobre o orçame
 });
 Given('um repositório com tempo limite de {int} minutos por Execução', function (this: FactoryWorld, minutes: number) {
   this.configureRepository({ timeoutSeconds: minutes * 60 });
+});
+Given('um Trabalho cancelado porque o desenvolvedor tirou a label do Ticket', function (this: FactoryWorld) {
+  return replay(this, toCancelledByLabel);
 });
 Given('um repositório com orçamento de uma correção', function (this: FactoryWorld) {
   this.configureRepository({ correctionLimit: 1 });
@@ -505,6 +527,12 @@ Then('a CLI mostra o Trabalho como Cancelado', function (this: FactoryWorld) {
 });
 Then('a CLI mostra o Trabalho como Cancelado, sem Execução em curso', function (this: FactoryWorld) {
   return showsCancelledWithoutExecution(this);
+});
+Then('a CLI mostra dois Trabalhos para o Ticket, o novo em execução', function (this: FactoryWorld) {
+  return cyclesShown(this, 'dois Trabalhos para o Ticket, o novo em execução', works => works.length === 2 && terms['em execução'](works[1]!));
+});
+Then('a CLI mostra o novo Trabalho como Pronto para revisão humana', function (this: FactoryWorld) {
+  return cyclesShown(this, 'o novo Trabalho como Pronto para revisão humana', works => works.length > 1 && terms['Pronto para revisão humana'](works.at(-1)!));
 });
 Then('a fábrica tira a label do Ticket', function (this: FactoryWorld) {
   return factoryRemovesLabel(this);
