@@ -1,7 +1,6 @@
 // Pure Dependency rules over the neutral observation of any tracker (spec §4.2). No I/O, clock, storage or tracker types: callers pass data
 // and time.
 import type { DependencyObservation, DependencyProblemCause, ObservedDependency } from '../../contracts/index.js';
-import type { ImpedimentOwner } from '../types.js';
 
 /** Minimal per-cycle memory (spec §12.4): identity/order, result and confirmed merge; no request content. */
 export type OwnCycle = { work_id: string; cycle: number; result: 'open' | 'cancelled' | 'closed-unmerged' | 'delivered'; mergeConfirmed: boolean };
@@ -239,6 +238,8 @@ const satisfactionCodes = new Set([
   /** Jira ticket 04: a visible "is blocked by" neighbour of a Jira Work's Card not in the Done category. */ 'JIRA_BLOCKER_NOT_DONE',
 ]);
 
+/** Who removes an Impediment, as control/types names it; repeated here because control/types imports this module. */
+type ImpedimentOwner = 'developer' | 'operator' | 'none';
 const causeOwners: Record<DependencyProblemCause, ImpedimentOwner> = {
   'dependency-cycle': 'developer',
   'link-direction': 'developer',
