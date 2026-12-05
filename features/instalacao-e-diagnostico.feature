@@ -22,10 +22,10 @@ Funcionalidade: Instalação e diagnóstico
     Quando o operador roda `factory doctor`
     Então o doctor reprova a instalação por falta dos assets de guest
 
-  Cenário: O doctor avisa que o Harness Claude Code ainda não foi provado
+  Cenário: O doctor dá o Builder no Harness Claude Code como provado
     Dado uma instalação configurada com o Builder no Harness Claude Code
     Quando o operador roda `factory doctor`
-    Então o doctor avisa que o Harness Claude Code é aceito e ainda não foi provado
+    Então o doctor dá o Builder no Harness Claude Code como provado
 
   Cenário: O doctor avisa que os Revisores no Claude Code ainda não foram provados
     Dado uma instalação configurada com os Revisores no Harness Claude Code

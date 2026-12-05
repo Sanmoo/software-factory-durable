@@ -636,6 +636,14 @@ export function productionModelChecks(
   const names: Record<keyof typeof configured, string> = { builder: 'Builder', standards: 'Standards Reviewer', spec: 'Spec Reviewer', triager: 'Triager' };
   return Object.entries(configured).map(([role, model]) => {
     // The configuration admits the Claude Code Harness on the Builder and the Reviewers, with the provider anthropic and any model id.
+    // The Builder's real acceptance passed (#291); the Reviewers' is still to come (#362).
+    if (model.harness === 'claude-code' && role === 'builder')
+      return {
+        id: `worker-profile:${role}`,
+        status: 'ok' as const,
+        message: `The Claude Code Harness (${claudeCodeProfileId}) runs the Builder with ${model.model}: proven by a real acceptance; model access not tested offline.`,
+        nextStep: 'None required.',
+      };
     if (model.harness === 'claude-code')
       return {
         id: `worker-profile:${role}`,
