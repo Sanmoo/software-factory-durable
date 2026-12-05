@@ -301,7 +301,7 @@ test('an unreachable remote is refused under its own reason, returned to the Bui
   assert.equal(h.kinds().filter(kind => kind === 'start').length, 1);
 });
 
-test('with a sandbox that declares a persistent disk no gate is asked and a Question ends as in the MVP', async t => {
+test('with a sandbox composed without a capability declaration (before v2) no gate is asked and a Question ends as in the MVP', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
   const h = await harness(t, remote, () => [ask()], { diskless: false });
   h.guest.untracked = 1;

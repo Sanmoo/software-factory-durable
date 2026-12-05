@@ -162,6 +162,7 @@ import {
   gateRefusalLimit,
   gateRefusedCode,
   preservedHeads,
+  preservesOnBranch,
   unpublishedLossReason,
   type GateDecision,
   type GateRefusal,
@@ -1809,7 +1810,7 @@ export function createDispatcher(deps: {
       prOnlyRecovery: prOnlyRecovery(publication),
       known,
       preservedHeads: preserved,
-      wipPushes: sandboxOf(basis).capabilities?.persistentDisk === false,
+      wipPushes: preservesOnBranch(sandboxOf(basis).capabilities),
       refsBefore: publication.refsBefore ?? null,
       observation,
       // Ticket 61: the other Works' own publication expectations (Control state): their own branch at a recorded head is not unexpected.
@@ -2028,13 +2029,13 @@ export function createDispatcher(deps: {
     const ports = onAdapter(deps.ports, execution.adapter);
     const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase())!;
     let phase = 'prepare';
-    // v2 (V2-03): decided from the declared capability only. Absent declaration = the MVP sandbox (persistent disk).
-    const diskless = ports.sandbox.capabilities?.persistentDisk === false;
+    // ADR 0011 (#461): decided from the declaration only, never from the persistent disk (only cache). Absent declaration = the MVP sandbox.
+    const fromBranch = preservesOnBranch(ports.sandbox.capabilities);
     let environment: EnvironmentRef | undefined;
     let boot: BootRef | undefined;
     // v2 ticket 09 (V2-12): the clock of the CURRENT boot, from the declared capability only (absent = the sandbox never rotates). It is
     // not the Execution timeout: that clock keeps running across a swap.
-    const schedule = diskless ? bootSchedule(ports.sandbox.capabilities?.bootDuration) : null;
+    const schedule = bootSchedule(ports.sandbox.capabilities?.bootDuration);
     let bootMono = 0;
     let bootBegin: 'start' | 'planned-swap' = 'start';
     let bootStartTip: OriginObservation = { state: 'unknown', code: 'ORIGIN_NOT_READ' };
@@ -2213,7 +2214,7 @@ export function createDispatcher(deps: {
     let gateLoss: { occasion: PreservationOccasion; refusal: GateRefusal; refusals: number } | null = null;
     // v2 ticket 13 (V2-05 item 3, V2-19): this Execution starts the SUBSTITUTE session of a loss: the gate precedes the end of its activation.
     const substitute =
-      diskless && Boolean(execution.interruption && (work.losses ?? []).some(loss => loss.executionId === execution.interruption!.previousExecutionId));
+      fromBranch && Boolean(execution.interruption && (work.losses ?? []).some(loss => loss.executionId === execution.interruption!.previousExecutionId));
     /** Operator decision 6: set when this Execution failed because its tool channel could not be recovered with the environment alive. */
     let channelLost: { at: string; attempts: number } | null = null;
     /**
@@ -2227,7 +2228,7 @@ export function createDispatcher(deps: {
     /** The boot `boot` names already ceased with its work confirmed on `origin` (a planned swap between its two boots): nothing is left to check or lose. */
     let bootCeased = false;
     const checkBeforeStop = async (why: string) => {
-      if (!diskless || !environment || !boot || !activated || unpublished || gateLoss || channelLost || bootCeased) return;
+      if (!fromBranch || !environment || !boot || !activated || unpublished || gateLoss || channelLost || bootCeased) return;
       const branch = execution.request.branch;
       const { observation, decision } = await checkPreservation(work, { environment, boot, branch, adapter: execution.adapter });
       // A clean workspace at the very commit this boot cloned holds nothing the Builder made: nothing to confirm and nothing to lose.
@@ -2635,7 +2636,7 @@ export function createDispatcher(deps: {
      * reads the Work branch tip on `origin` itself (Control's own read); an ordinary end is never counted, so nothing is read for it.
      */
     const noteBootEnd = async (end: 'loss' | 'end', code: string = environmentEndedCode) => {
-      if (!diskless || !boot) return;
+      if (!fromBranch || !boot) return;
       const endTip: OriginObservation =
         end === 'end'
           ? { state: 'unknown', code: 'ORIGIN_NOT_READ' }
@@ -2686,8 +2687,8 @@ export function createDispatcher(deps: {
         ...(pinned ? { environment: { ...pinned, repository: work.repository.repository, repositoryId: work.repository.repositoryId } } : {}),
         ...(environmentRetry ? { retryEnvironmentBase: true } : {}),
       });
-      // A sandbox WITH a persistent disk prepares the checkout on the host (MVP §7.3); only one that declares none may return without it.
-      if (prepared.status === 'success' && !('checkout' in prepared) && !diskless) {
+      // The MVP sandbox prepares the checkout on the host (MVP §7.3); one that starts from the branch may return without it.
+      if (prepared.status === 'success' && !('checkout' in prepared) && !fromBranch) {
         await hold(
           'PREPARE_CHECKOUT_MISSING',
           'Preparation did not complete; it is never retried automatically. Inspect the environment (ticket 26 recovery).',
@@ -2714,7 +2715,7 @@ export function createDispatcher(deps: {
         | { outcome: 'rewritten'; startCommit: string; confirmed: string; current: string }
         | { outcome: 'restarted'; startCommit: string; confirmed: string }
         | null = null;
-      if ('checkout' in prepared) checkout = prepared.checkout;
+      if (!fromBranch && 'checkout' in prepared) checkout = prepared.checkout;
       else {
         // v2 ticket 08 (V2-11): continuity is a fact of `origin`. With a commit the preservation gate confirmed, the Work branch tip must be
         // that commit or descend from it (whoever pushed on top of it); the boot then starts at the tip.
@@ -2805,7 +2806,7 @@ export function createDispatcher(deps: {
       // Ticket 48: the Host fingerprint of the checkout BEFORE any boot of this Execution (progress at a budget end is measured from it).
       // v2 ticket 06 (decision 2a): a sandbox without a persistent disk has no checkout on the host; progress is measured on `origin`.
       const atStart =
-        !diskless && ports.sandbox.observeCheckout
+        !fromBranch && ports.sandbox.observeCheckout
           ? await ports.sandbox
               .observeCheckout({ environment: prepared.environment })
               .catch(() => ({ status: 'unavailable' as const, code: 'CHECKOUT_OBSERVATION_FAILED' }))
@@ -3141,17 +3142,17 @@ export function createDispatcher(deps: {
         await activity('question-recorded');
         deps.questionRecorded?.();
         // The activity now waits for an external answer: its credentials are withdrawn (no renewal) and revoked, independently of the ACK.
-        // v2 ticket 07: without a persistent disk the grant stays until the preservation gate accepted (a refusal returns to the Builder, which
+        // v2 ticket 07: on a sandbox that starts from the branch the grant stays until the preservation gate accepted (a refusal returns to the Builder, which
         // publishes with it); it is withdrawn when the Execution ends or is held.
-        if (!diskless) void lifecycle!.withdraw('external-wait', { notifyWorker: true }).catch(() => {});
+        if (!fromBranch) void lifecycle!.withdraw('external-wait', { notifyWorker: true }).catch(() => {});
         return { status: 'recorded' as const };
       };
       // The Host policies of the Builder activation that does the work, and of the one that continues it after a planned swap.
-      // Final review, must-fix 2 (V2-07): without a persistent disk the working Builder may publish work in progress at ANY time, with the
-      // one push of ticket 07 (HEAD to the Work branch, no force); the head named here is unused by that policy. With a persistent disk a
-      // working Builder gets no push policy, as in the MVP.
+      // Final review, must-fix 2 (V2-07; ADR 0011): on a sandbox that starts from the branch the working Builder may publish work in progress
+      // at ANY time, with the one push of ticket 07 (HEAD to the Work branch, no force); the head named here is unused by that policy. On
+      // the MVP sandbox a working Builder gets no push policy.
       const wipPolicy =
-        diskless && !execution.request.publication
+        fromBranch && !execution.request.publication
           ? {
               pushPolicy: {
                 branch: execution.request.branch,
@@ -3640,8 +3641,8 @@ export function createDispatcher(deps: {
         }
         // The activity ended: its clock stops (also before an external wait). v2 ticket 06: an Execution that publishes in this boot keeps its
         // clock until the publication activation ended too (stopped by the `finally` below).
-        // v2 ticket 07: so does one that returns control on a sandbox without a persistent disk, until its preservation gate ended.
-        if (completed.status === 'failure' || !(diskless || execution.request.publishInBoot)) timerStop.abort();
+        // v2 ticket 07: so does one that returns control on a sandbox that starts from the branch, until its preservation gate ended.
+        if (completed.status === 'failure' || !(fromBranch || execution.request.publishInBoot)) timerStop.abort();
         // The session that returned control: the preservation gate returns a refusal to it, and the end records it as the gate left it.
         const returned = { session: completed.status === 'failure' ? null : (completed.session ?? null) };
         if (completed.status === 'question') {
@@ -3679,7 +3680,7 @@ export function createDispatcher(deps: {
             await recordContentLost(session, work.work_id, executionId, request.questionId);
           }
           // v2 ticket 07 (V2-05): the Question is recorded; before the boot ends for the wait, the workspace must be on `origin`.
-          if (diskless) {
+          if (fromBranch) {
             const gated = await preservationGate(substitute ? 'substitute-end' : 'question', returned);
             // Decision 7: the Question stays recorded and pending; the unpublished work is lost and the substitute waits for the answer.
             if (gated === 'lost') await endAsLoss(gateRefusedCode);
@@ -3730,7 +3731,7 @@ export function createDispatcher(deps: {
             }
           }
           // v2 ticket 07 (V2-05): a completed Execution returns control to the waits on GitHub (CI, readiness) and its boot ends: gate first.
-          if (diskless && completed.status === 'success') {
+          if (fromBranch && completed.status === 'success') {
             const gated = await preservationGate(substitute ? 'substitute-end' : 'ci-wait', returned);
             if (gated === 'lost') await endAsLoss(gateRefusedCode);
             if (gated !== 'accepted') return;
@@ -3806,7 +3807,7 @@ export function createDispatcher(deps: {
       // Ticket 48: after a budget end whose boot ceased, the Host fingerprints the checkout again; progress decides continuation vs recovery.
       const budgetEnd =
         endCode === budgetExhaustedCode && stop?.cessationConfirmed && environment && !unpublished
-          ? diskless
+          ? fromBranch
             ? {
                 // v2 ticket 06 (decision 2a): the boot left nothing on the host; progress is the Work branch tip on `origin` having advanced.
                 // (A budget end that left unpublished work is a loss: V2-10, one operational recovery and a substitute session.)
@@ -3879,7 +3880,7 @@ export function createDispatcher(deps: {
         // v2 ticket 12 (V2-17): without a persistent disk the death is a LOSS, recorded on the Work before the Slot is released (so before
         // any substitute can start): what Control itself reads on `origin` now (the Work branch tip and whether the terminate hook left a
         // marker ref), never the guest's word. The old session stays where it was recorded, as evidence; nothing continues it.
-        if (diskless && boot && observed && ended.kind === 'advanced')
+        if (fromBranch && boot && observed && ended.kind === 'advanced')
           await recordLossOf(work, execution, { environment: environment ?? null, boot }, observed, elapsed()).catch(() => {});
         if (ended.kind === 'advanced')
           await releaseAfterCessation(session, work.work_id, executionId, stop?.cessationConfirmed ? 'confirmed' : 'unconfirmed').catch(() => {});

@@ -5,9 +5,23 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CheckoutFingerprint, ProposalHandoff, ReviewOpinion } from '../../src/contracts/index.js';
-import type { ExecutionPorts } from '../../src/control/types.js';
+import type { ExecutionPorts, SandboxPort } from '../../src/control/types.js';
 import { createRecords } from '../../src/records/index.js';
 import { createWorkers, type Invocation, type WorkerQuestion, type WorkerSessionRef } from '../../src/workers/index.js';
+import type { Remote } from './doubles.js';
+
+/**
+ * #461 (ADR 0011): the preservation gate a sandbox that declares its capabilities must have, for tests about something else. The scripted
+ * Builder publishes nothing, so the guest is reported clean at the Work branch tip of `world`, created at the base tip when absent (as if
+ * the Builder had pushed a branch without new commits).
+ */
+export const publishedGate =
+  (world: Remote): NonNullable<SandboxPort['preservationGate']> =>
+  async ({ branch }) => {
+    const refs = (world.refs ??= {});
+    const tip = (refs[branch] ??= refs.main!);
+    return { status: 'observed', head: tip, modified: 0, untracked: 0, stashes: 0, remote: { state: 'present', sha: tip } };
+  };
 
 export type HostState = {
   prepared: string[];

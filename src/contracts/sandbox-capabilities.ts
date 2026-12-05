@@ -6,8 +6,8 @@ export type SandboxCapabilities = {
   /** The guest runs its own Docker daemon (declared container images can be pulled and run). */
   docker: boolean;
   /**
-   * The environment's disk and workspace survive a boot. "Stop preserves the disk/workspace" is a consequence of THIS capability, never a
-   * universal contract of `stop`: without it every boot starts from the Git remote and unpublished work dies with the boot.
+   * The environment's disk survives a boot as cache (dependencies, images, build caches). ADR 0011: it never preserves the work; every
+   * boot starts from the Work branch on the Git remote, and work not on it is lost with the boot, with or without this capability.
    */
   persistentDisk: boolean;
   /**

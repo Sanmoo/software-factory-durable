@@ -8,7 +8,7 @@ import type { SandboxCapabilities } from '../../src/contracts/index.js';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ListView, WorkView } from '../../src/control/types.js';
 import { declaredEnvironmentSha256, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import { recoveryDoubles, workerWritesSettled } from './recovery-doubles.js';
+import { publishedGate, recoveryDoubles, workerWritesSettled } from './recovery-doubles.js';
 
 // v2 ticket 01 flow level (V2-03/V2-04): real Control + Pi Durable/SQLite + Records; doubled: GitHub (the declaration read included) and a
 // TEST sandbox adapter that only declares capabilities (file-backed host of the recovery doubles), Builder and credentials. Not evidence of
@@ -24,14 +24,14 @@ const full: SandboxCapabilities = {
 
 async function harness(t: { after(fn: () => Promise<void>): void }, capabilities: SandboxCapabilities, declaration: NonNullable<Remote['environment']>) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-capability-flow-'));
-  const world: Remote = { pulls: {}, issues: [remoteIssue(3)], environment: declaration };
+  const world: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main: 'b'.repeat(40) }, environment: declaration };
   const github = githubDoubles(world);
   const doubles = recoveryDoubles(dir, []);
   const time = manualClock();
   const control: Control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
     runtimeInventory: 'empty',
-    execution: { ...doubles.ports, sandbox: { ...doubles.ports.sandbox, capabilities } },
+    execution: { ...doubles.ports, sandbox: { ...doubles.ports.sandbox, capabilities, preservationGate: publishedGate(world) } },
     access: {
       tracker: github.tracker,
       repository: github.repository,

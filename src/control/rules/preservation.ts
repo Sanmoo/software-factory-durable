@@ -1,9 +1,16 @@
-import type { PreservationObservation } from '../../contracts/index.js';
+import type { PreservationObservation, SandboxCapabilities } from '../../contracts/index.js';
 import type { OriginObservation, PreservationOccasion, PreservationView } from '../types.js';
 
 // Pure rules of v2 ticket 07 (V2-05..V2-08): what the preservation gate accepts, why it refuses, the instruction that returns a refusal to
-// the Builder and the loss after three refusals in a row. No I/O, clock or randomness: callers supply every fact. The gate exists only
-// where the sandbox declares no persistent disk; the caller decides that from the capability.
+// the Builder and the loss after three refusals in a row. No I/O, clock or randomness: callers supply every fact.
+
+/**
+ * ADR 0011 (#461): the Work branch is the source of truth and a persistent disk is only cache. Every sandbox that declares its
+ * capabilities ends each Execution at the preservation gate, lets the Builder push its work in progress and starts each boot from the
+ * branch commit Control names, whether it declares a persistent disk or not. Only a port composed without a declaration (before v2) keeps
+ * the MVP workspace on its disk.
+ */
+export const preservesOnBranch = (capabilities: SandboxCapabilities | undefined) => capabilities !== undefined;
 
 /** V2-07: refusals in a row, in the same return of control, after which the boot is ended as a loss (Operator decision 7 of 2026-11-21). */
 export const gateRefusalLimit = 3;

@@ -152,13 +152,18 @@ export const publishOwn =
     else remote.pulls[3] = [...(remote.pulls[3] ?? []), ownPull(workId, branch, head, overrides)];
   };
 
-/** `diskless` (v2 ticket 06): a sandbox that declares NO persistent disk: prepare returns no host checkout, start clones the commit Control names. */
+/**
+ * `diskless` (v2 ticket 06): a sandbox that declares NO persistent disk: prepare returns no host checkout, start clones the commit Control names.
+ * `persistentDisk` (#461): a sandbox that declares a persistent disk, as Gondolin does: prepare returns the host checkout, the guest
+ * workspace is observed by the preservation gate and start brings it to the commit Control names.
+ */
 export function executionDoubles(
   remote: Remote,
   scripts: Script[],
   options: {
     reviews?: boolean;
     diskless?: boolean;
+    persistentDisk?: boolean;
     /** v2 ticket 09: the monotonic clock of the Executions (boot clock and timeout), when the test controls it. */ clock?: ExecutionPorts['clock'];
   } = {},
 ) {
@@ -174,6 +179,20 @@ export function executionDoubles(
     receipt: { workId: invocation.context.workId, id: '99999999-2222-4333-8444-555555555555' },
     invocation: { executionId: invocation.context.executionId, invocationId: invocation.context.invocationId },
   });
+  async function preservationGate(input: { branch: string }): Promise<PreservationObservation> {
+    calls.push({ kind: 'gate', detail: input });
+    if (!guest.head) return { status: 'unavailable', code: 'PRESERVATION_OBSERVATION_FAILED' };
+    const tip = remote.refs?.[input.branch];
+    return {
+      status: 'observed',
+      head: guest.head,
+      modified: guest.modified,
+      untracked: guest.untracked,
+      stashes: guest.stashes,
+      remote: guest.remoteDown || tip === 'unknown' ? { state: 'unavailable' } : tip ? { state: 'present', sha: tip } : { state: 'absent' },
+    };
+  }
+  const declared = options.diskless || options.persistentDisk;
   const ports: ExecutionPorts = {
     configuration: { schemaVersion: 1 },
     capacity: 1,
@@ -199,21 +218,19 @@ export function executionDoubles(
               yielding?.interrupt();
               return { status: 'interrupted' as const, calls: inFlight };
             },
-            async preservationGate(input): Promise<PreservationObservation> {
-              calls.push({ kind: 'gate', detail: input });
-              if (!guest.head) return { status: 'unavailable', code: 'PRESERVATION_OBSERVATION_FAILED' };
-              const tip = remote.refs?.[input.branch];
-              return {
-                status: 'observed',
-                head: guest.head,
-                modified: guest.modified,
-                untracked: guest.untracked,
-                stashes: guest.stashes,
-                remote: guest.remoteDown || tip === 'unknown' ? { state: 'unavailable' } : tip ? { state: 'present', sha: tip } : { state: 'absent' },
-              };
-            },
+            preservationGate,
           }
-        : {}),
+        : options.persistentDisk
+          ? {
+              capabilities: {
+                docker: true,
+                persistentDisk: true,
+                bootDuration: null,
+                egress: { mediation: 'http' as const, publicTcp: false, udp: false, ipv6: false, privateNetwork: false },
+              },
+              preservationGate,
+            }
+          : {}),
       async prepare(input) {
         calls.push({ kind: 'prepare' });
         if (options.diskless) return { status: 'success', environment: `env-${'c'.repeat(64)}` as never };
@@ -237,7 +254,7 @@ export function executionDoubles(
       async start(input) {
         calls.push({ kind: 'start', detail: input.checkout ?? null });
         calls.push({ kind: 'start-reason', detail: input.reason ?? 'start' });
-        if (options.diskless && !input.checkout) return { status: 'failure', code: 'CHECKOUT_REQUIRED' };
+        if (declared && !input.checkout) return { status: 'failure', code: 'CHECKOUT_REQUIRED' };
         return {
           status: 'success',
           boot: `boot-11111111-2222-4333-8444-${String(calls.length).padStart(12, '5')}` as never,
