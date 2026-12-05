@@ -8,8 +8,9 @@ import type { Control, ExecutionPorts, ListView, WorkView } from '../../src/cont
 import { openStore } from '../../src/control/durable/store.js';
 import { observedPull, seedReady } from './readiness-seed.js';
 import { executionDoubles } from './publication-doubles.js';
-import { githubDoubles, manualClock, scope, type Remote } from './doubles.js';
-import { blockedBy, card, jiraDoubles, jiraSource, type JiraRemote } from './jira-doubles.js';
+import { githubDoubles, manualClock, scope, setPullState, unstack, type Remote } from './doubles.js';
+import { blockedBy, card, jiraDoubles, jiraSource, relabel, type JiraRemote } from './jira-doubles.js';
+import type { WorkRecord } from '../../src/control/durable/admission.js';
 
 // A Card blocked by another Card stacks under the same rules as a GitHub Ticket: its blocker Card linked to its Work of the Factory, in the
 // same destination. Flow level: real Control + Pi Durable + temporary SQLite; GitHub, Jira, the clock and the execution are doubled.
@@ -18,21 +19,22 @@ async function harness(
   jira: JiraRemote,
   configured: typeof scope & { stackedPullRequests?: boolean },
   execution?: (remote: Remote) => ExecutionPorts,
+  remote: Remote = { issues: [], pulls: {}, pullRequests: { 7: observedPull() } },
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-jira-stack-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const remote: Remote = { issues: [], pulls: {}, pullRequests: { 7: observedPull() } };
   const github = githubDoubles(remote);
   const doubles = jiraDoubles(jira);
   const storagePath = join(dir, 'control.sqlite');
   const ports = execution?.(remote);
   let current: { control: Control; stop: AbortController; running: Promise<unknown>; time: ReturnType<typeof manualClock> } | undefined;
-  async function start() {
+  /** `executing: false` holds every Execution, so a Work admitted meanwhile waits to be seeded. */
+  async function start(executing = true) {
     const time = manualClock();
     const control = await openControl({
       storagePath,
       runtimeInventory: 'empty',
-      ...(ports ? { execution: ports } : {}),
+      ...(ports && executing ? { execution: ports } : {}),
       access: {
         tracker: github.tracker,
         repository: github.repository,
@@ -62,7 +64,7 @@ async function harness(
     await current!.time.sleeping();
   };
   const control = () => current!.control;
-  return { github, start, stop, byKey, cycle, storagePath, control };
+  return { github, doubles, start, stop, byKey, cycle, storagePath, control };
 }
 
 /** PAG-1 admitted and published with its own pull request #7, ready for human review; PAG-2 blocked by PAG-1 (not in Done). */
@@ -113,4 +115,152 @@ test('a stacked Card starts its Execution over the branch of its Base', async t 
 test('with stackedPullRequests off, a Card blocked by a Card whose Work is ready waits for its blocker, not admitted', async t => {
   const { h } = await withReadyCard(t, scope);
   assert.deepEqual(Object.keys(await h.byKey()), ['PAG-1']);
+});
+
+/** An own pull request of a Card's Work, `number` from `headRef` into `baseRef`. */
+function ownPull(number: number, headRef: string, baseRef: string) {
+  const observed = observedPull();
+  const recheck = observed.recheck.state === 'complete' ? { ...observed.recheck, value: { ...observed.recheck.value, baseRef } } : observed.recheck;
+  return { ...observed, recheck, pullRequest: { ...observed.pullRequest, pullRequestId: 9000 + number, nodeId: `PR_node${number}`, number, headRef, baseRef } };
+}
+const published = (number: number, branch: string, base: string) => (work: WorkRecord) => {
+  Object.assign(work.publication!, { branch, base });
+  Object.assign(work.publication!.pullRequest!, { pullRequestId: 9000 + number, nodeId: `PR_node${number}`, number, headRef: branch, base });
+  work.branch = branch;
+  work.execution!.request.base = base;
+};
+
+/**
+ * PAG-1, PAG-2 blocked by PAG-1 and PAG-3 blocked by PAG-2, each published as soon as admitted (#7, #8 over PAG-1's branch, #9 over PAG-2's),
+ * cycled until #8 and #9 joined one native stack [7, 8, 9] (unless `nativeStacks` were arranged by a person beforehand). A Card is admitted only once its blocker is ready, so each is seeded in turn.
+ */
+async function stackOfThreeCards(t: { after(fn: () => Promise<void>): void }, nativeStacks?: number[][]) {
+  const jira: JiraRemote = {
+    cards: [
+      card('70001', 'PAG-1'),
+      card('70002', 'PAG-2', { links: [blockedBy('911', '70001', 'PAG-1')] }),
+      card('70003', 'PAG-3', { links: [blockedBy('912', '70002', 'PAG-2')] }),
+    ],
+  };
+  const remote: Remote = {
+    issues: [],
+    pulls: {},
+    ownMerges: { mergedAt: {} },
+    ...(nativeStacks ? { nativeStacks } : {}),
+    pullRequests: { 7: ownPull(7, 'factory/1-a', 'main'), 8: ownPull(8, 'factory/2-b', 'factory/1-a'), 9: ownPull(9, 'factory/3-c', 'factory/2-b') },
+  };
+  const h = await harness(t, jira, { ...scope, stackedPullRequests: true }, shared => executionDoubles(shared, []).ports, remote);
+  const seeds: [string, (work: WorkRecord) => void][] = [
+    ['PAG-1', published(7, 'factory/1-a', 'main')],
+    ['PAG-2', published(8, 'factory/2-b', 'factory/1-a')],
+    ['PAG-3', published(9, 'factory/3-c', 'factory/2-b')],
+  ];
+  await h.start(false);
+  for (const [key, seed] of seeds) {
+    for (let round = 0; round < 5 && !(await h.byKey())[key]; round++) await h.cycle();
+    const work = (await h.byKey())[key];
+    assert.ok(work, `${key} is admitted once its blocker is ready`);
+    await h.stop();
+    const opened = await openStore(h.storagePath);
+    await seedReady(opened.session, work.work_id, seed);
+    await opened.close();
+    await h.start(false);
+    for (let round = 0; round < 6 && (await h.byKey())[key]!.readiness?.flag.observed !== 'ready'; round++) await h.cycle();
+    assert.equal((await h.byKey())[key]!.readiness?.flag.observed, 'ready', `${key} is ready for human review`);
+  }
+  await h.stop();
+  await h.start();
+  if (!nativeStacks) {
+    await until(h, works => Boolean(works['PAG-2']!.stack?.stack && works['PAG-3']!.stack?.stack), 'PAG-2 and PAG-3 joined the stack');
+    assert.deepEqual(remote.nativeStacks, [[7, 8, 9]]);
+  }
+  return { h, remote, jira };
+}
+async function until(
+  h: Awaited<ReturnType<typeof harness>>,
+  predicate: (works: Record<string, WorkView>) => Promise<boolean> | boolean,
+  label: string,
+  rounds = 8,
+) {
+  for (let round = 0; round < rounds && !(await predicate(await h.byKey())); round++) await h.cycle();
+  assert.ok(await predicate(await h.byKey()), label);
+}
+const issueIds: Record<string, string> = { 'PAG-1': '70001', 'PAG-2': '70002', 'PAG-3': '70003' };
+/** The Notices of a stop by the pile or the stack posted on a Card: the reserved header stands for the title. */
+const stopNotices = (h: Awaited<ReturnType<typeof harness>>, key: string) =>
+  (h.doubles.comments[issueIds[key]!] ?? [])
+    .map(item => item.text ?? '')
+    .filter(text => text.startsWith('[Software Factory · Aviso ') && /no new Execution starts/.test(text));
+
+test('a Base closed without merge stops the stacked Card with a Notice on the Card; reopening it resumes the Work', async t => {
+  const { h, remote } = await stackOfThreeCards(t);
+  setPullState(remote, 8, 'closed');
+  await until(h, works => works['PAG-3']!.stackStop?.cause === 'base-closed', 'PAG-3 stops once #8 is closed');
+  const stopped = (await h.byKey())['PAG-3']!;
+  assert.deepEqual(
+    stopped.stackStop &&
+      'stopped' in stopped.stackStop && [stopped.stackStop.stopped.ticket, stopped.stackStop.stopped.pullRequest, stopped.stackStop.dependency],
+    ['PAG-2', 8, true],
+  );
+  assert.ok(stopped.dispatch.reasons.includes('STACK_STOPPED'), 'no new Execution starts');
+  await until(h, () => stopNotices(h, 'PAG-3').length === 1, 'one Notice on the Card PAG-3');
+  const [notice] = stopNotices(h, 'PAG-3');
+  assert.match(notice!, /Pull request #8 of PAG-2, below the pull request of this Work in its stack, was closed without being merged/);
+  assert.match(notice!, /Reopen pull request #8 to continue/);
+  assert.match(notice!, /Or remove the label `factory-ready` from this Card to cancel this Work\./);
+  assert.doesNotMatch(notice!, /not a Dependency|\bfactory (new|resume|cancel)\b/);
+  assert.deepEqual(remote.comments ?? {}, {}, 'nothing is told on GitHub');
+  setPullState(remote, 8, 'open');
+  await until(h, works => works['PAG-2']!.result === 'open' && !works['PAG-3']!.stackStop, 'reopening #8 resumes PAG-3');
+  assert.equal(stopNotices(h, 'PAG-3').length, 1, 'nothing else is told');
+  assert.deepEqual(remote.nativeStacks, [[7, 8, 9]], 'nothing is taken off the stack');
+});
+
+test('a pull request closed without merge stops every Card above it, each with its own Notice on its Card', async t => {
+  const { h, remote } = await stackOfThreeCards(t);
+  setPullState(remote, 7, 'closed');
+  await until(h, works => ['PAG-2', 'PAG-3'].every(key => works[key]!.stackStop?.cause === 'base-closed'), 'both Cards above #7 stop');
+  await until(h, () => ['PAG-2', 'PAG-3'].every(key => stopNotices(h, key).length === 1), 'one Notice per Card');
+  assert.doesNotMatch(stopNotices(h, 'PAG-2')[0]!, /not a Dependency/);
+  assert.match(stopNotices(h, 'PAG-3')[0]!, /Pull request #7 of PAG-1.*\nPAG-1 is not a Dependency of this Work/);
+  setPullState(remote, 7, 'open');
+  await until(h, works => ['PAG-2', 'PAG-3'].every(key => !works[key]!.stackStop), 'reopening #7 resumes the whole pile');
+});
+
+test('a cancelled Base stops the stacked Card; removing the label from its Card cancels it', async t => {
+  const { h, jira } = await stackOfThreeCards(t);
+  relabel(jira.cards[1]!, { remove: ['factory-ready'] });
+  await until(
+    h,
+    works => works['PAG-2']!.result === 'cancelled' && works['PAG-3']!.stackStop?.cause === 'base-cancelled',
+    'PAG-3 stops once PAG-2 is cancelled',
+  );
+  await until(h, () => stopNotices(h, 'PAG-3').length === 1, 'a Notice on the Card PAG-3');
+  assert.match(stopNotices(h, 'PAG-3')[0]!, /The Work of PAG-2, with pull request #8 below the pull request of this Work in its stack, was cancelled/);
+  assert.match(stopNotices(h, 'PAG-3')[0]!, /Remove the label `factory-ready` from this Card to cancel this Work\./);
+  relabel(jira.cards[2]!, { remove: ['factory-ready'] });
+  await until(h, works => works['PAG-3']!.result === 'cancelled', 'removing the label cancels the stopped Work');
+});
+
+test('a stack undone by a person stops the stacked Cards with a Notice on each Card; stacking them again resumes them', async t => {
+  const { h, remote } = await stackOfThreeCards(t);
+  const joins = () => h.github.calls.filter(call => call.method === 'joinStack').length;
+  const before = joins();
+  unstack(remote, 9);
+  await until(h, works => ['PAG-2', 'PAG-3'].every(key => works[key]!.stackStop?.cause === 'unstacked'), 'both stop');
+  await until(h, () => ['PAG-2', 'PAG-3'].every(key => stopNotices(h, key).length === 1), 'a Notice on each Card');
+  assert.match(stopNotices(h, 'PAG-3')[0]!, /Pull request #9 of this Work was taken off its stack on GitHub, where it was right above pull request #8/);
+  assert.equal(joins(), before, 'the Factory never stacks them again');
+  remote.nativeStacks!.push([7, 8, 9]);
+  await until(h, works => ['PAG-2', 'PAG-3'].every(key => !works[key]!.stackStop), 'stacking them again resumes them');
+});
+
+test("a join refused because a person's pull request is the top of the stack stops the stacked Card with a Notice on the Card", async t => {
+  const { h, remote } = await stackOfThreeCards(t, [[7, 99]]);
+  await until(h, works => works['PAG-2']!.stackStop?.cause === 'join-refused', 'the join is refused');
+  await until(h, () => stopNotices(h, 'PAG-2').length === 1, 'a Notice on the Card PAG-2');
+  assert.match(stopNotices(h, 'PAG-2')[0]!, /its top is pull request #99, which is not a Work of the Software Factory/);
+  assert.deepEqual(remote.nativeStacks, [[7, 99]], "nothing is stacked over a person's pull request");
+  remote.nativeStacks![0]!.pop();
+  await until(h, works => !works['PAG-2']!.stackStop && works['PAG-2']!.stack?.stack != null, 'arranging the stack resumes the Work, which joins it');
 });
