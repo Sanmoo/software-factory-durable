@@ -140,7 +140,7 @@ test('without a persistent disk a Work goes from the Ticket to its own draft PR 
   assert.deepEqual(order, ['gate', 'stop']);
 });
 
-test('the same scenario on a sandbox WITH a persistent disk keeps the MVP flow: a second, publish-only Execution on the preserved workspace', async t => {
+test('the same scenario on a sandbox composed without a capability declaration (before v2) keeps the MVP flow: a second, publish-only Execution on the preserved workspace', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
   const h = await harness(
     t,

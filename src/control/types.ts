@@ -385,9 +385,10 @@ export type RecoveryRecord = {
 export type SandboxPort = {
   /**
    * v2 (V2-03): what the installation's single sandbox declares about itself. Control decides from these values only (never from which
-   * sandbox or service is behind them): a repository requiring a capability that is not declared never starts (V2-04), and "stop
-   * preserves the disk/workspace" holds only where `persistentDisk` is declared. Absent = composed without a declaration (before v2):
-   * no capability gate. The production composition always declares it.
+   * sandbox or service is behind them): a repository requiring a capability that is not declared never starts (V2-04). With a declaration
+   * the Work branch is the source of truth (ADR 0011): preservation gate, work-in-progress push and start from the branch commit, with or
+   * without `persistentDisk`. Absent = composed without a declaration (before v2): no capability gate and the MVP workspace on the disk.
+   * The production composition always declares it.
    */
   capabilities?: SandboxCapabilities;
   /** `recreateSeeds` (ticket 50): artifact seeds the operator explicitly decided to recreate (divergent copy set aside, never deleted). */
@@ -403,9 +404,9 @@ export type SandboxPort = {
   }): Promise<PreparedWork>;
   /** `pass`: identity of the dispatch pass that reserved this Execution (ticket 24; correlation/evidence only). */
   /** `diskRemedy` (ticket 47): the operator's repair/replace decision for a preserved disk that fails its check, applied by this boot only. */
-  /** `checkout` (v2 ticket 06): given ONLY when the sandbox declares no persistent disk and `prepare` returned no checkout: the boot clones
-   * this commit of `origin` inside the guest, on the Work branch. Control names the commit from its own read of `origin`. The successful
-   * result then also carries `seeds` (Factory material written into the guest of this boot). */
+  /** `checkout` (v2 ticket 06, ADR 0011): given whenever the sandbox declares its capabilities: the boot brings the guest workspace (new,
+   * or the one its disk kept) to this commit of `origin`, on the Work branch. Control names the commit from its own read of `origin`. A
+   * sandbox whose `prepare` returned no checkout also returns `seeds` (Factory material written into the guest of this boot). */
   /** `reason` (v2 ticket 09, V2-10): `planned-swap` when this boot replaces another boot of the same Execution; absent = `start`. */
   start(input: {
     environment: EnvironmentRef;
@@ -427,8 +428,8 @@ export type SandboxPort = {
    * command). Absent = progress after a budget end is never established (it goes to recovery). */
   observeCheckout?(input: { environment: EnvironmentRef }): Promise<CheckoutFingerprint>;
   /** v2 ticket 07 (V2-06): the preservation gate's observation, made IN the guest of the environment's current boot by a fixed program
-   * the host runs (workspace state, stash, HEAD and `ls-remote` of the Work branch). Required of a sandbox that declares no persistent
-   * disk; absent there, nothing is ever treated as preserved. */
+   * the host runs (workspace state, stash, HEAD and `ls-remote` of the Work branch). Required of every sandbox that declares its
+   * capabilities (ADR 0011); absent there, nothing is ever treated as preserved. */
   preservationGate?(input: {
     environment: EnvironmentRef;
     boot: BootRef;
