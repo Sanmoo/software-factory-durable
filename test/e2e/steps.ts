@@ -149,9 +149,16 @@ const factoryUndrafts: Step = world =>
 const showsReady: Step = (world, name) => shown(world, 'Pronto para revisão humana', terms['Pronto para revisão humana'], name);
 const showsInRepair = (motive: string, reason: Pick<RepairReason, 'code' | 'subject'>) => (world: FactoryWorld) =>
   shown(world, `em Reparo por ${motive}`, work => terms['em Reparo por'](work, reason));
-/** The Builder of a Repair hands its new proposal to review; with `request`, the factory's call must carry it. */
-const builderProposesAgain = (commit: string, request?: string) => async (world: FactoryWorld) =>
-  (await world.factory()).agents.builderProposes(world.until.bind(world), undefined, commit, request);
+/** The Repairs the Builder delivered in the scenario: each one is a new commit, with a new page. */
+const repairs = new WeakMap<FactoryWorld, number>();
+const nextRepairHead = (world: FactoryWorld) => {
+  const count = (repairs.get(world) ?? 0) + 1;
+  repairs.set(world, count);
+  return count === 1 ? repairHead : `${count}${repairHead.slice(1)}`;
+};
+/** The Builder of a Repair hands its new proposal to review, in a new commit unless `commit` says which; with `request`, the factory's call must carry it. */
+const builderProposesAgain = (commit?: string, request?: string) => async (world: FactoryWorld) =>
+  (await world.factory()).agents.builderProposes(world.until.bind(world), undefined, commit ?? nextRepairHead(world), request);
 /** The Question the Builder asked in the scenario: what the Ticket's comment must carry. */
 const asked = new WeakMap<FactoryWorld, string>();
 const builderAsks =
@@ -388,10 +395,10 @@ When('o desenvolvedor faz o merge de outro PR, que entra em conflito com o PR do
   return this.mergesConflictingPullRequest();
 });
 When('o Builder entrega outra proposta', function (this: FactoryWorld) {
-  return builderProposesAgain(repairHead)(this);
+  return builderProposesAgain()(this);
 });
 When('o Builder entrega outra proposta para o pedido {string}', function (this: FactoryWorld, request: string) {
-  return builderProposesAgain(repairHead, request)(this);
+  return builderProposesAgain(undefined, request)(this);
 });
 When('o Builder incorpora a base e entrega outra proposta', function (this: FactoryWorld) {
   return builderProposesAgain(incorporatedHead)(this);

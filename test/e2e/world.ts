@@ -456,11 +456,26 @@ export class FactoryWorld {
     return result.json as Extract<ShowView, { kind: 'work' }>;
   }
 
-  /** The Question of the Work, once the CLI shows it published. */
+  /** The latest Question of the Work, once the CLI shows it published. */
   async publishedQuestion(): Promise<QuestionView> {
     return this.until(
       () => 'a CLI não mostra Pergunta publicada',
-      async () => (await this.show()).questions.find(question => question.publication.state === 'published'),
+      async () => (await this.questions()).findLast(question => question.publication.state === 'published'),
+    );
+  }
+
+  /** The Questions of the Work as the CLI shows them: on `factory show`, or one by one with `factory question` when the view leaves them out. */
+  private async questions(): Promise<QuestionView[]> {
+    const shown = await this.show();
+    if (!shown.omitted?.questions) return shown.questions;
+    const { cli } = await this.factory();
+    const ids = shown.omitted.nextSteps.flatMap(step => /^factory question (\S+)$/.exec(step)?.[1] ?? []);
+    return Promise.all(
+      ids.map(async id => {
+        const result = await cli('question', id);
+        if (result.code !== 0) throw new Error(`factory question saiu com ${result.code}: ${result.stderr}`);
+        return (result.json as { question: QuestionView }).question;
+      }),
     );
   }
 
