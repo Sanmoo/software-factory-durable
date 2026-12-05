@@ -5,7 +5,7 @@ import { noticesDue } from '../rules/notices.js';
 import type { WorkNotice } from '../types.js';
 import { works, type WorkRecord } from './admission.js';
 import { commentTransition, type ReplyUpdate } from './feedback.js';
-import { intendJiraComment, type JiraCommentOwner } from './jira-comments.js';
+import { intendJiraComment, type JiraCommentOwner, type JiraCommentState } from './jira-comments.js';
 import type { Session } from './store.js';
 
 type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
@@ -19,6 +19,9 @@ const due = (
   missingCapabilities: readonly string[],
   told = (work.notices ?? []).filter(item => item.publication.state !== 'withdrawn').map(item => item.key),
 ) => noticesDue({ ...work, missingCapabilities, told });
+/** Whether the Work still owes a recorded Notice now, whatever it already told: one that is not withdraws before being sent. */
+const owed = (work: WorkRecord, notice: WorkNotice, missingCapabilities: readonly string[]) =>
+  due(work, missingCapabilities, []).some(item => item.key === notice.key);
 
 /** A Work that may owe a Notice (one in its cycle, or an ended one its label did not restart); the rule decides which. */
 export const mayOweNotices = (work: WorkRecord) => work.result === 'open' || work.result === 'closed-unmerged' || Boolean(work.newCycleRefusal);
@@ -44,8 +47,10 @@ export async function recordNotices(
       recordedAt: at,
       publication: { effectId: randomUUID(), state: 'intended' as const, failures: 0, comment: null, code: null, updatedAt: at },
     }));
-    if (recorded.length) work.notices = [...(work.notices ?? []), ...recorded].slice(-kept);
-    if (recorded.length) await intend?.(tx, work, recorded);
+    if (recorded.length) {
+      work.notices = [...(work.notices ?? []), ...recorded].slice(-kept);
+      await intend?.(tx, work, recorded);
+    }
     return recorded.length;
   }, BACKGROUND_CONTEXT);
 }
@@ -71,6 +76,17 @@ export async function prepareJiraNotices(session: Session, readWorks: () => Prom
   }
 }
 
+/** The Jira comment's state as the Work's Notice shows it. */
+const mirrored: Record<JiraCommentState, WorkNotice['publication']['state']> = {
+  intended: 'intended',
+  attempting: 'attempting',
+  unknown: 'ambiguous',
+  pending: 'ambiguous',
+  failed: 'failed',
+  published: 'published',
+  withdrawn: 'withdrawn',
+};
+
 /**
  * Owner of the Notices on Jira Cards: posted while the Work still owes it (as GitHub's, re-read before the attempt), withdrawn otherwise; its
  * state is mirrored on the Work's Notice, and a withdrawn one told nothing.
@@ -85,7 +101,7 @@ export function jiraNoticeOwner(missing: (work: WorkRecord) => readonly string[]
   return {
     async wanted(tx, effect) {
       const { work, notice } = await noticeOf(tx, effect);
-      return work && notice && due(work, missing(work), []).some(item => item.key === notice.key) ? 'post' : 'withdraw';
+      return work && notice && owed(work, notice, missing(work)) ? 'post' : 'withdraw';
     },
     async withdrawn(tx, effect) {
       const { notice } = await noticeOf(tx, effect);
@@ -93,7 +109,7 @@ export function jiraNoticeOwner(missing: (work: WorkRecord) => readonly string[]
     },
     async observed(tx, effect) {
       const { notice } = await noticeOf(tx, effect);
-      if (notice && effect.state === 'published') Object.assign(notice.publication, { state: 'published', code: null, updatedAt: effect.updatedAt });
+      if (notice) Object.assign(notice.publication, { state: mirrored[effect.state], code: effect.diagnostic?.code ?? null, updatedAt: effect.updatedAt });
     },
   };
 }
@@ -115,7 +131,7 @@ export async function recordNoticePublication(
     if (!work || !notice) return 'stale';
     const at = new Date().toISOString();
     const sendable = notice.publication.state === 'intended' || notice.publication.state === 'failed';
-    if (update.kind === 'begin' && sendable && !due(work, missingCapabilities, []).some(item => item.key === notice.key)) {
+    if (update.kind === 'begin' && sendable && !owed(work, notice, missingCapabilities)) {
       Object.assign(notice.publication, { state: 'withdrawn', updatedAt: at });
       return 'withdrawn';
     }
