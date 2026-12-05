@@ -226,7 +226,13 @@ test('AC4/AC6: discovery links exactly one own draft PR at the verified head; ab
 });
 
 test('a foreign PR closed without merge that mentions the Ticket never holds the publication; reopened, it does again', () => {
-  const foreign = own({ number: 64, pullRequestId: 9064, headRef: 'fix/elsewhere', body: 'Fixes the gate of #3', author: { id: 10, login: 'human', type: 'User' } });
+  const foreign = own({
+    number: 64,
+    pullRequestId: 9064,
+    headRef: 'fix/elsewhere',
+    body: 'Fixes the gate of #3',
+    author: { id: 10, login: 'human', type: 'User' },
+  });
   const closed = decideDiscovery({ expect, attempted: false, observation: observed([{ ...foreign, state: 'closed' }]) });
   assert.deepEqual([closed.outcome, closed.reasons], ['absent', []]);
   const reopened = decideDiscovery({ expect, attempted: false, observation: observed([foreign]) });
