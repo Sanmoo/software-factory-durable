@@ -22,6 +22,7 @@ export const terms = {
   'em execução': (work: ListedWork) => work.result === 'open' && work.phase.code === 'executing',
   'Pronto para revisão humana': (work: ListedWork) => work.result === 'open' && work.phase.code === 'awaiting-human',
   Entregue: (work: ListedWork) => work.result === 'delivered',
+  Cancelado: (work: ListedWork) => work.result === 'cancelled',
   'limpeza concluída': (work: ListedWork) => work.cleanup?.state === 'complete',
   'esperando a Dependência': (work: ListedWork) => work.result === 'open' && work.queue.pending && work.dependencies.latest?.conclusion === 'pending',
   'esperando um Slot': (work: ListedWork) =>
@@ -146,6 +147,11 @@ const factoryUndrafts: Step = world =>
     () => 'o PR continua rascunho',
     async () => ((await world.pullRequest()).draft === false ? true : undefined),
   );
+const builderPublishesOnSamePullRequest: Step = async world => {
+  await builderPublishes(world);
+  // The world's only PR is still the Work's: a second one fails here.
+  await world.pullRequest();
+};
 const showsReady: Step = (world, name) => shown(world, 'Pronto para revisão humana', terms['Pronto para revisão humana'], name);
 const showsInRepair = (motive: string, reason: Pick<RepairReason, 'code' | 'subject'>) => (world: FactoryWorld) =>
   shown(world, `em Reparo por ${motive}`, work => terms['em Reparo por'](work, reason));
@@ -191,6 +197,33 @@ async function replay(world: FactoryWorld, steps: readonly Step[]) {
 }
 // The scenario where the Builder asks and the developer answers, up to the Work awaiting the answer.
 const toAwaitingAnswer = (question: string) => [ticket, developerMarksReady, builderAsks(question), ticketGetsQuestion(question), showsAwaitingAnswer];
+
+// The scenario where the correction budget runs out, up to the Work awaiting the answer of the factory's Question.
+const developerRequestsChanges = (text: string) => (world: FactoryWorld) => world.requestsChanges(text, 'developer');
+const toBudgetQuestion = [
+  async (world: FactoryWorld) => world.configureRepository({ correctionLimit: 1 }),
+  ...toReady,
+  developerRequestsChanges('Troque o título da página'),
+  builderProposesAgain(undefined, 'Troque o título da página'),
+  reviewersFindNothing,
+  builderPublishesOnSamePullRequest,
+  showsReady,
+  developerRequestsChanges('Troque a cor do botão'),
+  ticketGetsFactoryQuestion('o orçamento de correções'),
+  showsAwaitingAnswer,
+];
+const showsCancelled: Step = world => shown(world, 'Cancelado', terms.Cancelado);
+const factoryRemovesLabel: Step = world => {
+  const label = world.outcomeLabels['ready-for-agent'];
+  let labels: string[] = [];
+  return world.until(
+    () => `a fábrica não tirou a label "${label}" do Ticket: ${JSON.stringify(labels)}`,
+    async () => {
+      labels = await world.ticketLabels();
+      return labels.includes(label) ? undefined : true;
+    },
+  );
+};
 
 /** The Triage request of the Ticket `name` as the CLI shows it, once the term's condition `holds` on it; the factory works until then. */
 function requestShown(world: FactoryWorld, term: string, holds: (request: TriageRequestShown) => boolean, name?: string) {
@@ -290,6 +323,9 @@ Given('um Trabalho com PR rascunho publicado', function (this: FactoryWorld) {
 });
 Given('um Trabalho Pronto para revisão humana', function (this: FactoryWorld) {
   return replay(this, toReady);
+});
+Given('um Trabalho aguardando a resposta da Pergunta da fábrica sobre o orçamento de correções', function (this: FactoryWorld) {
+  return replay(this, toBudgetQuestion);
 });
 Given('um repositório com orçamento de uma correção', function (this: FactoryWorld) {
   this.configureRepository({ correctionLimit: 1 });
@@ -403,10 +439,8 @@ When('o Builder entrega outra proposta para o pedido {string}', function (this: 
 When('o Builder incorpora a base e entrega outra proposta', function (this: FactoryWorld) {
   return builderProposesAgain(incorporatedHead)(this);
 });
-When('o Builder publica a proposta no mesmo PR', async function (this: FactoryWorld) {
-  await builderPublishes(this);
-  // The world's only PR is still the Work's: a second one fails here.
-  await this.pullRequest();
+When('o Builder publica a proposta no mesmo PR', function (this: FactoryWorld) {
+  return builderPublishesOnSamePullRequest(this);
 });
 
 Then('a CLI mostra um Trabalho em execução para o Ticket', function (this: FactoryWorld) {
@@ -449,6 +483,12 @@ Then('a CLI continua mostrando um único Trabalho para o Ticket', async function
 });
 Then('a CLI mostra o Trabalho como Pronto para revisão humana', function (this: FactoryWorld) {
   return showsReady(this);
+});
+Then('a CLI mostra o Trabalho como Cancelado', function (this: FactoryWorld) {
+  return showsCancelled(this);
+});
+Then('a fábrica tira a label do Ticket', function (this: FactoryWorld) {
+  return factoryRemovesLabel(this);
 });
 Then('a CLI mostra o Trabalho como Entregue', function (this: FactoryWorld) {
   return shown(this, 'Entregue', terms.Entregue);
