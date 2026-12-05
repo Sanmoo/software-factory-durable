@@ -1,4 +1,4 @@
-import type { DependencyObservation, DependencyObservationProblem, ObservedDependency } from '../contracts/index.js';
+import { ticketKey, type DependencyObservation, type DependencyObservationProblem, type ObservedDependency } from '../contracts/index.js';
 import type {
   JiraBlocker,
   JiraBlockersObservation,
@@ -116,7 +116,6 @@ async function jiraVisibleBlockers(
 
 const limitation = 'Jira visible blockers: only what the configured account can see; an empty list is not global absence, nor an atomic snapshot.';
 const browse = (root: JiraTicketRef, key: string) => `${new URL(root.url).origin}/browse/${key}`;
-const indexKey = (root: JiraTicketRef, issueId: string) => `jira:site:${encodeURIComponent(root.siteId)}:issue:${encodeURIComponent(issueId)}`;
 const unread = (code: string, facts: Pick<JiraUnavailable, 'code' | 'waitSeconds' | 'nextStep'>, nextStep: string): DependencyObservationProblem => ({
   code,
   cause: 'read',
@@ -170,7 +169,7 @@ export function jiraDependencyObservation(input: {
   const { root, blockers } = input;
   const problems = input.links.flatMap(linkProblem);
   const of = (issueId: string, key: string, done: boolean | null): ObservedDependency => ({
-    ticket: indexKey(root, issueId),
+    ticket: ticketKey({ tracker: 'jira', siteId: root.siteId, issueId }),
     url: browse(root, key),
     label: key,
     done,
