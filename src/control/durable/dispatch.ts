@@ -184,7 +184,7 @@ import {
   settleLivePublication,
 } from './publication.js';
 import { purposeOf } from './execution.js';
-import { onAdapter, type AdapterPorts } from './adapters.js';
+import { installationCapacity, onAdapter, type AdapterPorts } from './adapters.js';
 import type { SessionRef } from '../types.js';
 import {
   bootCapacityWait,
@@ -4130,7 +4130,7 @@ export function createDispatcher(deps: {
           return;
         }
         // The first observation of the pass is kept when a later step merely finds nothing more to do.
-        if ((await deps.heldSlots()) >= ports.capacity) {
+        if ((await deps.heldSlots()) >= installationCapacity(ports)) {
           if (!tried.size) observe(null, 'no-slot-available');
           return;
         }
@@ -4340,14 +4340,15 @@ export function createDispatcher(deps: {
       return true;
     }
     const policies = executionPolicies(publication, builderBudget, configuredScope);
-    // v2 ticket 06 (decision 1A): without a persistent disk the Execution publishes its verified commit in its own boot.
-    const publishInBoot = ports.sandbox.capabilities?.persistentDisk === false && !publication && Boolean(ports.reviews?.rounds);
+    // v2 ticket 06 (decision 1A): without a persistent disk the Execution publishes its verified commit in its own boot; admission keeps
+    // this only when the adapter it takes declares no persistent disk.
+    const publishInBoot = !publication && Boolean(ports.reviews?.rounds);
     const admission = await admitExecution(session, {
       ...(interruption ? { interruption } : {}),
       now: (ports.calendar ?? Date).now(),
       work_id: work.work_id,
       attemptId,
-      adapters: ports.sandboxes,
+      adapters: ports.sandboxes.map(item => ({ adapter: item.adapter, capacity: item.capacity, capabilities: item.sandbox.capabilities })),
       authorizationObservedAt: authorization.observedAt,
       request: {
         ticket: work.ticket.url,

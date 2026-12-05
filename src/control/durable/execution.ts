@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { defineDocFamily } from '@earendil-works/pi-durable';
-import { blockedRequestReference, harnessOf, type BuilderGrantMetadata, type RevocationResult } from '../../contracts/index.js';
+import { blockedRequestReference, harnessOf, type BuilderGrantMetadata, type RevocationResult, type SandboxCapabilities } from '../../contracts/index.js';
+import { missingCapabilities, sandboxCapabilityImpediment } from '../rules/capabilities.js';
 import type { CredentialGrantRecord, CredentialWithdrawal, ExecutionCharge, ExecutionView, HarnessQuota, OriginObservation } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
 import { freeCorrection, observationDriven } from '../rules/repair.js';
@@ -111,13 +112,28 @@ type Transaction = Parameters<Parameters<Session['commit']>[0]>[0];
 export const slotsOf = (tx: Transaction, execution: Pick<ExecutionView, 'adapter'>) =>
   execution.adapter ? tx.doc(slots, execution.adapter, null) : Promise.resolve({ held: {} as Record<string, string> });
 
-/** The Slots of every adapter, read in the admission's one commit, and the adapter the Execution goes to: the first of the list. */
-async function admissionAdapter(tx: Transaction, adapters: readonly { adapter: string; capacity: number }[]) {
-  const occupancies = [];
-  for (const item of adapters) occupancies.push({ ...item, occupancy: await tx.doc(slots, item.adapter, null) });
-  // shortcut: always the first adapter, until admission chooses among the adapters of the list (#462).
-  const [chosen] = occupancies;
-  if (!chosen) throw new Error('SANDBOX_ADAPTERS_EMPTY: no Sandbox adapter to admit on');
+/** An installation's Sandbox adapter as admission sees it: its name, its Slots and the capabilities it declares. */
+export type AdmissionAdapter = { adapter: string; capacity: number; capabilities?: SandboxCapabilities | undefined };
+
+/**
+ * The Slots of every adapter, read in the admission's one commit, and the adapter the Execution goes to (ADR 0011): among the adapters that
+ * declare what the Work's pinned environment requires, the adapter of its previous Execution when it has a free Slot, otherwise the first
+ * of the list with a free Slot (a Migration when that is not the previous one). Without one, the refusal pushed on `reasons` says whether
+ * no adapter is eligible or none eligible has a free Slot.
+ */
+async function admissionAdapter(tx: Transaction, adapters: readonly AdmissionAdapter[], work: WorkRecord, reasons: string[]) {
+  if (!adapters.length) throw new Error('SANDBOX_ADAPTERS_EMPTY: no Sandbox adapter to admit on');
+  const free = [];
+  for (const item of adapters) {
+    const occupancy = await tx.doc(slots, item.adapter, null);
+    if (Object.keys(occupancy.held).length < item.capacity) free.push({ ...item, occupancy });
+  }
+  const pin = work.environment?.state === 'pinned' ? work.environment.pin.declaration : null;
+  const eligible = (item: AdmissionAdapter) => !pin || !missingCapabilities(pin, item.capabilities).length;
+  if (!adapters.some(eligible)) return void reasons.push(sandboxCapabilityImpediment);
+  const previous = [work.execution, ...[...(work.previousExecutions ?? [])].reverse()].find(item => item?.adapter)?.adapter;
+  const chosen = free.filter(eligible).sort((a, b) => Number(b.adapter === previous) - Number(a.adapter === previous))[0];
+  if (!chosen) reasons.push('NO_SLOT_AVAILABLE');
   return chosen;
 }
 
@@ -157,8 +173,8 @@ export async function admitExecution(
   input: {
     work_id: string;
     attemptId: string;
-    /** The installation's Sandbox adapters, in the order of preference, each with its Slots. */
-    adapters: readonly { adapter: string; capacity: number }[];
+    /** The installation's Sandbox adapters, in the order of preference, each with its Slots and declared capabilities. */
+    adapters: readonly AdmissionAdapter[];
     authorizationObservedAt: string;
     request: Omit<
       ExecutionView['request'],
@@ -193,9 +209,7 @@ export async function admitExecution(
     const latest = work.dependencies?.latest ?? null;
     reasons.push(...dispatchBlockers({ impediments: work.impediments, evaluation: latest, currentAttempt: input.attemptId }));
     if (latest && !startable(latest) && !reasons.length) reasons.push('DEPENDENCIES_NOT_SATISFIED');
-    const chosen = await admissionAdapter(tx, input.adapters);
-    const occupancy = chosen.occupancy;
-    if (Object.keys(occupancy.held).length >= chosen.capacity) reasons.push('NO_SLOT_AVAILABLE');
+    const chosen = await admissionAdapter(tx, input.adapters, work, reasons);
     // Ticket 26: the persisted recovery wait is never anticipated, and an interruption basis must still name the Work's current Execution.
     if (backoffRunning(work, input.now ?? Date.now())) reasons.push('RECOVERY_BACKOFF');
     // Ticket 50: the persisted capacity wait after a boot refused for lack of host memory/storage is never anticipated either.
@@ -340,7 +354,7 @@ export async function admitExecution(
     // A publication activation started earlier and its effects are not discovered yet: nothing else runs before the discovery (spec §9.1).
     if (work.publication?.state === 'awaiting-discovery') reasons.push('PUBLICATION_DISCOVERY_PENDING');
     if (input.request.publication && input.resume?.reason !== 'PUBLICATION_REQUESTED') reasons.push('RESUME_BASIS_CHANGED');
-    if (reasons.length) return { kind: 'refused' as const, reasons: [...new Set(reasons)] };
+    if (reasons.length || !chosen) return { kind: 'refused' as const, reasons: [...new Set(reasons)] };
     const now = new Date().toISOString();
     // Budget reservation in THIS commit (spec §3.4): the correction once, each operational recovery once, the initial implementation never.
     work.budget ??= initialBudget(input.limits ?? {}, work.repository.repository, now);
@@ -376,7 +390,7 @@ export async function admitExecution(
       },
       dispatch: { intent: 'prepare-start-activate', phase: 'reserved', environment: null, boot: null, updatedAt: now },
       request: {
-        ...requestOf(input.request),
+        ...requestOf(input.request, chosen.capabilities),
         baseCommit: null,
         checkout: null,
         promptSha256: null,
@@ -415,7 +429,7 @@ export async function admitExecution(
       },
       interruption: input.interruption ?? null,
     };
-    occupancy.held[executionId] = input.work_id;
+    chosen.occupancy.held[executionId] = input.work_id;
     if (work.execution) work.previousExecutions = [...(work.previousExecutions ?? []), work.execution];
     work.execution = execution;
     work.branch = input.request.branch;
@@ -453,11 +467,13 @@ const publicationAttemptedHead = (
     (asked.pullRequest ?? null) === null;
   return !prOnly;
 };
-const requestOf = <T extends { publication?: unknown; reconciliation?: unknown; repair?: unknown }>(
+/** v2 ticket 06 (decision 1A): the publication in the boot asked for is kept only on an adapter without a persistent disk. */
+const requestOf = <T extends { publication?: unknown; reconciliation?: unknown; repair?: unknown; publishInBoot?: true }>(
   request: T,
-): Omit<T, 'publication' | 'reconciliation' | 'repair'> => {
-  const { publication: _publication, reconciliation: _reconciliation, repair: _repair, ...rest } = request;
-  return rest;
+  capabilities: SandboxCapabilities | undefined,
+): Omit<T, 'publication' | 'reconciliation' | 'repair' | 'publishInBoot'> & { publishInBoot?: true } => {
+  const { publication: _publication, reconciliation: _reconciliation, repair: _repair, publishInBoot, ...rest } = request;
+  return { ...rest, ...(publishInBoot && capabilities?.persistentDisk === false ? { publishInBoot } : {}) };
 };
 /** The charge an admitted Execution carries for the budget decision. */
 function chargeOf(decision: Exclude<ReturnType<typeof chargeDecision>, { kind: 'exhausted' }>, now: string): ExecutionCharge {
