@@ -1,12 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type {
-  DependencyGraphObservation,
-  GitHubTicketRef,
-  JiraBlocker,
-  JiraLinkTypesObservation,
-  JiraTicketRef,
-  TicketRef,
-} from '../../issue-tracker/index.js';
+import type { DependencyGraphObservation, GitHubTicketRef, JiraLinkTypesObservation, JiraTicketRef, TicketRef } from '../../issue-tracker/index.js';
 import type { EnvironmentDeclarationObservation } from '../../contracts/index.js';
 import type { WorkEnvironment } from '../types.js';
 import type {
@@ -22,11 +15,11 @@ import type {
 } from '../types.js';
 import { evaluateEntry, evaluatePublication, pollDelaySeconds, type Hold, type PublicationFacts } from '../rules/admission.js';
 import { newCycleRefusalSteps, type NewCycleRefusalCode } from '../rules/new-cycle.js';
-import { evaluateDependencies, type DependencyConclusion, type OwnCycleFacts, type StackBase } from '../rules/dependencies.js';
+import { evaluateDependencies, type DependencyConclusion, type OwnCycleFacts, type StackBase, type StackDependencies } from '../rules/dependencies.js';
 import { suspendsAdmission } from '../rules/triage.js';
 import type { TriageDiscovery } from './triage-discovery.js';
 import type { AdmissionEvidence, AdmissionResult, WorkRecord } from './admission.js';
-import { admittedJiraEvaluation, evaluateJiraTicket, evaluateJiraWork, type JiraCandidateEvaluation } from './jira-evaluation.js';
+import { admittedJiraEvaluation, evaluateJiraTicket, evaluateJiraWork, jiraStackDependencies, type JiraCandidateEvaluation } from './jira-evaluation.js';
 
 const maxTimer = 2 ** 31 - 1;
 
@@ -143,6 +136,8 @@ function unavailableSignals(
     ...(transientCodes.has(facts.code) ? { failed: true as const } : {}),
   };
 }
+/** A Work by its id, or a Ticket not admitted yet in its destination. */
+export type StackTarget = string | { repository: ConfiguredRepository; repositoryId: number };
 type JiraTracker = NonNullable<NonNullable<AccessDependencies['trackers']>['jira']>;
 type ObservedBlockers = Extract<NonNullable<JiraCandidateEvaluation['blockers']>, { kind: 'observed' }>;
 
@@ -170,14 +165,8 @@ export function createPoller(deps: {
   /** Ticket 44: record a read of the environment declaration on a pending Work not pinned yet. */
   recordEnvironment?(work_id: string, observation: EnvironmentDeclarationObservation): Promise<unknown>;
   ownCycles(issueIds: number[]): Promise<Record<number, OwnCycleFacts>>;
-  stackBase?(work_id: string, result: DependencyConclusion): Promise<StackBase | null>;
-  /** The Base a Jira Work may stack over, given its Card's visible blockers. */
-  jiraStackBase?(work_id: string, blockers: readonly JiraBlocker[]): Promise<StackBase | null>;
-  /** The Base a Card blocked only by Cards not in Done may start stacked over in its destination, before its admission. */
-  jiraCandidateStackBase?(
-    candidate: { ticket: JiraTicketRef; repository: ConfiguredRepository; repositoryId: number },
-    blockers: readonly JiraBlocker[],
-  ): Promise<StackBase | null>;
+  /** The Base a Work (by id), or a Ticket not admitted yet in its destination, may stack over, given its pending Dependencies. */
+  stackBase?(target: StackTarget, result: StackDependencies): Promise<StackBase | null>;
   record(work_id: string, evaluation: DependencyEvaluation): Promise<unknown>;
   /** Called after every completed polling iteration (same loop; no scheduler). */
   afterCycle?(): Promise<void>;
@@ -659,7 +648,7 @@ export function createPoller(deps: {
     const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === destination.repository.toLowerCase());
     const repositoryId = configured ? repositoryIds.get(configured.repository.toLowerCase()) : undefined;
     if (!configured || repositoryId === undefined) return null;
-    const stackedOn = await deps.jiraCandidateStackBase?.({ ticket: evaluated.ticket, repository: configured, repositoryId }, destination.blockers.blockers);
+    const stackedOn = await deps.stackBase?.({ repository: configured, repositoryId }, jiraStackDependencies(evaluated.ticket, destination.blockers.blockers));
     if (!stackedOn) return null;
     const eligible = { decision: 'eligible' as const, repository: destination.repository, reasons: [] as [] };
     const stacked = { stackedOn, reasons: evaluated.evaluation.reasons };
@@ -871,7 +860,7 @@ export function createPoller(deps: {
       attemptId,
       catalogue,
       linkTypes: source.linkTypes ?? [],
-      stackBase: async blockers => (await deps.jiraStackBase?.(work_id, blockers)) ?? null,
+      stackBase: async result => (await deps.stackBase?.(work_id, result)) ?? null,
     });
     if (observation.kind === 'observed') await deps.presentation?.(work_id, observation.ticket);
     await deps.record(work_id, evaluation);

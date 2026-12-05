@@ -4,7 +4,7 @@ import type { BuilderGrant, ChannelReport, GitHubScope } from '../../contracts/i
 import type { BootRef, EnvironmentRef } from '../../sandbox/index.js';
 import type { PreservationObservation, ProposalIdentity, ReviewerRole, ReviewOpinion } from '../../contracts/index.js';
 import type { HandoffEvent } from '../../workers/index.js';
-import type { JiraBlocker, TicketRef } from '../../issue-tracker/index.js';
+import type { TicketRef } from '../../issue-tracker/index.js';
 import {
   classifyRepairCapture,
   exemptionBasis,
@@ -60,7 +60,7 @@ import {
   stackBaseLabel,
   startable,
   startBranch,
-  type DependencyConclusion,
+  type StackDependencies,
   type OwnCycleFacts,
   type StackBase,
 } from '../rules/dependencies.js';
@@ -518,9 +518,7 @@ export function createDispatcher(deps: {
   currentAttempt(work: WorkRecord): string | null;
   readWorks(): Promise<WorkRecord[]>;
   ownCycles(issueIds: number[]): Promise<Record<number, OwnCycleFacts>>;
-  stackBase?(work_id: string, result: DependencyConclusion): Promise<StackBase | null>;
-  /** The Base a Jira Work may stack over, given its Card's visible blockers. */
-  jiraStackBase?(work_id: string, blockers: readonly JiraBlocker[]): Promise<StackBase | null>;
+  stackBase?(work_id: string, result: StackDependencies): Promise<StackBase | null>;
   record(work_id: string, evaluation: DependencyEvaluation): Promise<unknown>;
   paused(): Promise<boolean>;
   heldSlots(): Promise<number>;
@@ -600,7 +598,7 @@ export function createDispatcher(deps: {
     // Jira ticket 04: a Jira Work's blockers are its Card's visible "is blocked by" neighbours (never the GitHub native graph).
     const { evaluation } =
       work.ticket.tracker === 'jira'
-        ? await evaluateJiraWorkOf(deps.access, work.ticket, attemptId, async blockers => (await deps.jiraStackBase?.(work.work_id, blockers)) ?? null)
+        ? await evaluateJiraWorkOf(deps.access, work.ticket, attemptId, async result => (await deps.stackBase?.(work.work_id, result)) ?? null)
         : await evaluateWorkDependencies(
             deps.access.tracker,
             deps.ownCycles,

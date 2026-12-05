@@ -7,8 +7,7 @@ import { evaluateReadiness, internalReadiness, isHumanReady, readinessAction, re
 import { checksTarget, recordChecks, type ChecksTarget } from './checks.js';
 import { evaluateWorkDependencies } from './polling.js';
 import { evaluateJiraWorkOf } from './jira-evaluation.js';
-import type { DependencyConclusion, OwnCycleFacts, StackBase } from '../rules/dependencies.js';
-import type { JiraBlocker } from '../../issue-tracker/index.js';
+import type { OwnCycleFacts, StackBase, StackDependencies } from '../rules/dependencies.js';
 import type { DependencyEvaluation } from '../types.js';
 import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './admission.js';
 import { withdrawFactoryQuestion } from './questions.js';
@@ -325,9 +324,7 @@ export type ReadinessDeskOptions = {
   /** Fresh native dependency evaluation before every recheck (spec §9.3: no dependency impediment, as of NOW). */
   dependencies: {
     ownCycles(issueIds: number[]): Promise<Record<number, OwnCycleFacts>>;
-    stackBase?(work_id: string, result: DependencyConclusion): Promise<StackBase | null>;
-    /** The Base a Jira Work may stack over, given its Card's visible blockers. */
-    jiraStackBase?(work_id: string, blockers: readonly JiraBlocker[]): Promise<StackBase | null>;
+    stackBase?(work_id: string, result: StackDependencies): Promise<StackBase | null>;
     record(work_id: string, evaluation: DependencyEvaluation): Promise<unknown>;
   };
   clock?: { monotonic(): number };
@@ -345,7 +342,7 @@ async function freshDependencies(deps: ReadinessDeskOptions, work: WorkRecord, d
           deps.access,
           work.ticket,
           dependencyAttempt,
-          async blockers => (await deps.dependencies.jiraStackBase?.(work.work_id, blockers)) ?? null,
+          async result => (await deps.dependencies.stackBase?.(work.work_id, result)) ?? null,
         )
       : await evaluateWorkDependencies(
           deps.access.tracker,

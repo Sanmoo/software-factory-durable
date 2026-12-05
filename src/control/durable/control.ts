@@ -30,7 +30,6 @@ import { createDispatcher, isLiveCredentialExecution, isLiveExecution } from './
 import { createChecksTracker } from './checks.js';
 import { acceptReadinessAuthorization, createReadinessDesk } from './readiness.js';
 import { openStore, type Session } from './store.js';
-import type { JiraBlocker, JiraTicketRef } from '../../issue-tracker/index.js';
 import { recordRunEnd, recordRunStart } from './migration.js';
 import { currentFormat } from './format.js';
 import {
@@ -39,7 +38,6 @@ import {
   polledWork,
   initialize,
   candidateStackBase,
-  jiraStackDependencies,
   ownCycles,
   stackBaseFor,
   pendingJiraWorks,
@@ -58,7 +56,7 @@ import {
 import { acceptForgetConfirm, acceptForgetPlan } from './forget.js';
 import { ticketKey } from '../rules/admission.js';
 import { forgottenNextStep, forgottenNotRecoverable } from '../rules/forget.js';
-import { createPoller, systemClock } from './polling.js';
+import { createPoller, systemClock, type StackTarget } from './polling.js';
 import { triageCapacity, triageRequestImpediments } from '../rules/triage-operator.js';
 import { createTriageOperator } from './triage-operator.js';
 import { createTriageDiscovery } from './triage-discovery.js';
@@ -426,29 +424,21 @@ export async function openControl(options: {
     ...(quota ? ['HARNESS_QUOTA_WAIT'] : []),
   ];
   const configuredRepository = (repository: string) => options.access?.repositories.find(scope => scope.repository.toLowerCase() === repository.toLowerCase());
-  /** The Base a Work may stack over, under its repository's `stackedPullRequests` and GitHub's native stacks there. */
-  const stackBase = async (work_id: string, result: StackDependencies) => {
-    const work = await readWork(state, work_id);
+  /**
+   * The Base a Work (by id), or a Ticket not admitted yet in its destination, may stack over: under the repository's `stackedPullRequests`
+   * and GitHub's native stacks there, whatever the Ticket's tracker.
+   */
+  const stackBase = async (target: StackTarget, result: StackDependencies) => {
+    if (typeof target !== 'string') {
+      if (!target.repository.stackedPullRequests) return null;
+      return candidateStackBase(state, target.repositoryId, result, stacksSupported(target.repository));
+    }
+    const work = await readWork(state, target);
     const scope = work ? configuredRepository(work.repository.repository) : undefined;
     if (!scope?.stackedPullRequests) return null;
-    return stackBaseFor(state, work_id, result, stacksSupported(scope));
+    return stackBaseFor(state, target, result, stacksSupported(scope));
   };
   const stacksSupported = (scope: ConfiguredRepository) => async () => (await options.access?.repository.readStackSupport?.(scope))?.kind === 'supported';
-  /** A Jira Work's Base: its Card's pending visible blockers linked to their Works, under the same rule. */
-  const jiraStackBase = async (work_id: string, blockers: readonly JiraBlocker[]) => {
-    const work = await readWork(state, work_id);
-    if (work?.ticket.tracker !== 'jira') return null;
-    return stackBase(work_id, await jiraStackDependencies(state, work.ticket, blockers));
-  };
-  /** A Card not admitted yet: the Base it may start stacked over in its destination. */
-  const jiraCandidateStackBase = async (
-    candidate: { ticket: JiraTicketRef; repository: ConfiguredRepository; repositoryId: number },
-    blockers: readonly JiraBlocker[],
-  ) => {
-    if (!candidate.repository.stackedPullRequests) return null;
-    const result = await jiraStackDependencies(state, candidate.ticket, blockers);
-    return candidateStackBase(state, candidate.repositoryId, result, stacksSupported(candidate.repository));
-  };
   // Question publication and answer ingestion need the tracker; they run whatever the dispatch barrier (no spawn involved).
   const jiraTracker = pollingJira(options);
   const jiraLinks = jiraTracker ? createJiraLinkDesk({ session: state, tracker: jiraTracker, stopped: () => stopped }) : undefined;
@@ -512,8 +502,6 @@ export async function openControl(options: {
           },
           ownCycles: issueIds => ownCycles(state, issueIds),
           stackBase,
-          jiraStackBase,
-          jiraCandidateStackBase,
           record: (work_id, evaluation) => recordDependencies(state, work_id, evaluation),
           recordEnvironment: (work_id, observation) => recordEnvironment(state, work_id, observation),
           triage: createTriageDiscovery({ session: state, access: options.access }),
@@ -562,7 +550,6 @@ export async function openControl(options: {
           dependencies: {
             ownCycles: issueIds => ownCycles(state, issueIds),
             stackBase,
-            jiraStackBase,
             record: (work_id, evaluation) => recordDependencies(state, work_id, evaluation, { published: true }),
           },
           clock: options.polling.clock ?? systemClock,
@@ -622,7 +609,6 @@ export async function openControl(options: {
       readWorks: () => readWorks(state),
       ownCycles: issueIds => ownCycles(state, issueIds),
       stackBase,
-      jiraStackBase,
       record: (work_id, evaluation) => recordDependencies(state, work_id, evaluation),
       paused: async () => (await readInstallation(state)).paused,
       heldSlots: () => heldSlots(state),
