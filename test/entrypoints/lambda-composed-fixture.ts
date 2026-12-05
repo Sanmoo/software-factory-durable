@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { until } from '../runner/budget.js';
 import { createGitHubAccess, type GhPort } from '../../src/platform/github/index.js';
-import { openControl, type ListView, type TriagePorts, type WorkView } from '../../src/control/index.js';
+import { openControl, type ListView, type PollingClock, type TriagePorts, type WorkView } from '../../src/control/index.js';
 import { composeProductionAccess, composeProductionExecution, type JiraSiteAccess } from '../../src/entrypoints/controller/composition.js';
 import type { TicketSourceConfiguration } from '../../src/entrypoints/configuration.js';
 import type { JiraTransport } from '../../src/issue-tracker/index.js';
@@ -116,12 +116,17 @@ export async function runComposedControl(
     builder?: { provider: string; model: string; harness?: 'pi' | 'claude-code'; credentialFile?: string };
     /** The `models.standards` and `models.spec` entry; the release's Pi profile by default. */
     reviewers?: { provider: string; model: string; harness?: 'pi' | 'claude-code'; credentialFile?: string };
+    /** What the configured repository changes from the fixture's: its correction limit, its Execution timeout. */
+    repository?: { correctionLimit?: number; timeoutSeconds?: number };
+    /** The local monotonic clock of the Executions (their timeout, the clock of each boot); the real one by default. */
+    executionClock?: PollingClock;
   },
 ) {
   const { world, github, fake, guests, clock, watch } = lambda;
   const configured = {
     ...effective,
     concurrency: input.concurrency ?? effective.concurrency,
+    repositories: [{ ...repository, ...input.repository }],
     ticketSources: input.sources?.ticketSources ?? effective.ticketSources,
     triage: input.triage ? ({ status: 'on' } as const) : effective.triage,
     models: {
@@ -152,7 +157,11 @@ export async function runComposedControl(
   const control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
     runtimeInventory: 'empty',
-    execution: { ...ports, calendar: { now: () => Date.now() + session.calendar } },
+    execution: {
+      ...ports,
+      calendar: { now: () => Date.now() + session.calendar },
+      ...(input.executionClock ? { clock: input.executionClock } : {}),
+    },
     access: composeProductionAccess({ github, effective: configured, ...(input.sources?.jira ? { jira: { transport: input.sources.jira } } : {}) }),
     polling: { intervalSeconds: 60, clock: time.clock },
     ...(input.triage ? { triage: input.triage } : {}),

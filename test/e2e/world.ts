@@ -6,6 +6,7 @@ import type { Control, ListView, QuestionView, ShowView, TriageDetailView, Triag
 import { serveDashboard } from '../../src/dashboard/index.js';
 import { composeProductionTriage } from '../../src/entrypoints/controller/composition.js';
 import { createJiraHttpTransport } from '../../src/issue-tracker/index.js';
+import { executionClock } from '../control/budget-doubles.js';
 import { checkRun, issue, type World, type WorldIssue, type WorldPull } from '../entrypoints/github-world-fixture.js';
 import { jiraHttpWorld, jiraOrigin, type HttpCard } from '../entrypoints/jira-http-world.js';
 import { effective, lambdaWorld, remoteUrl, runComposedControl, tip } from '../entrypoints/lambda-composed-fixture.js';
@@ -14,10 +15,12 @@ import { createInProcessInvestigationEnvironment } from '../sandbox/investigatio
 import { incorporatedHead, narratedAgents, proposalHead } from './agents.js';
 
 // The world of one scenario: the production composition in this process with the `lambda` adapter, over the fake AWS account and guest,
-// the GitHub world answering in memory, the manual polling clock, and the real CLI talking to the controller over its socket.
-// The default world: one configured repository, `main` protected by a PR rule, the App installed, the developer's account recognized by the
-// installation through its association with the repository, no required check, two Slots and a Painel with no credential. Its Ticket
-// source asks for Triage, with the default labels and a Triage capacity of 1. A "Dado" says only what departs from it.
+// the GitHub world answering in memory, the manual polling clock, the manual clock of the Executions, and the real CLI talking to the
+// controller over its socket.
+// The default world: one configured repository (three corrections, three recoveries, no Execution timeout), `main` protected by a PR rule,
+// the App installed, the developer's account recognized by the installation through its association with the repository, no required
+// check, two Slots and a Painel with no credential. Its Ticket source asks for Triage, with the default labels and a Triage capacity of 1.
+// A "Dado" says only what departs from it.
 
 /** Polling cycles the factory may take to fall asleep before a step looks at it: a bound against a factory that never settles. */
 export const maxCycles = 200;
@@ -102,6 +105,13 @@ export class FactoryWorld {
   private claudeCodeBuilder = false;
   /** The installation's Reviewers run on the Claude Code Harness instead of the Pi. */
   private claudeCodeReviewers = false;
+  /** What the scenario's repository changes from the default world's: its correction limit, its Execution timeout. */
+  private readonly repository: { correctionLimit?: number; timeoutSeconds?: number } = {};
+  /**
+   * The local monotonic clock of the Executions (their timeout and the clock of each boot): it runs only when a step says time passes. It
+   * holds many waits at once, unlike the polling clock.
+   */
+  readonly executionClock = executionClock();
   /** The scenario's Tickets named by a letter, with their numbers on GitHub. */
   private readonly tickets = new Map<string, number>();
   private started: Awaited<ReturnType<FactoryWorld['start']>> | undefined;
@@ -150,6 +160,12 @@ export class FactoryWorld {
   reviewersOnClaudeCode() {
     if (this.started) throw new Error('a instalação muda antes de a fábrica começar');
     this.claudeCodeReviewers = true;
+  }
+
+  /** The repository's correction limit and Execution timeout, before the factory starts. */
+  configureRepository(change: { correctionLimit?: number; timeoutSeconds?: number }) {
+    if (this.started) throw new Error('o repositório muda antes de a fábrica começar');
+    Object.assign(this.repository, change);
   }
 
   /** The installation's capacity, before the factory starts. */
@@ -236,6 +252,8 @@ export class FactoryWorld {
         triage,
         ...(this.claudeCodeBuilder ? { builder: claudeCodeBuilder } : {}),
         ...(this.claudeCodeReviewers ? { reviewers: claudeCodeBuilder } : {}),
+        repository: this.repository,
+        executionClock: this.executionClock.clock,
       });
     const run = await compose();
     this.after(() => {
