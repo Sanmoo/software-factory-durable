@@ -470,7 +470,10 @@ export function decideDiscovery(input: {
   // The own PR of another Work of this installation (associated to this Ticket only because someone mentioned it there) is not unknown.
   const sibling = (candidate: CandidateFacts) =>
     (input.others ?? []).some(other => classifyCandidate(candidate, { ...expect, workId: other.workId, branch: other.branch }).own);
-  const foreign = classified.filter(item => !item.own && !sibling(item.candidate)).map(item => item.candidate);
+  // A foreign PR of another branch closed without merge cannot be this Work's publication; its cross-reference never leaves the timeline
+  // (reopened, it counts again).
+  const abandoned = (candidate: CandidateFacts) => candidate.state === 'closed' && !candidate.merged && candidate.headRef !== expect.branch;
+  const foreign = classified.filter(item => !item.own && !sibling(item.candidate) && !abandoned(item.candidate)).map(item => item.candidate);
   const blocked = (reasons: string[], pullRequest: CandidateFacts | null = null): DiscoveryDecision => ({
     outcome: 'blocked',
     reasons,

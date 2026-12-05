@@ -225,6 +225,16 @@ test('AC4/AC6: discovery links exactly one own draft PR at the verified head; ab
   });
 });
 
+test('a foreign PR closed without merge that mentions the Ticket never holds the publication; reopened, it does again', () => {
+  const foreign = own({ number: 64, pullRequestId: 9064, headRef: 'fix/elsewhere', body: 'Fixes the gate of #3', author: { id: 10, login: 'human', type: 'User' } });
+  const closed = decideDiscovery({ expect, attempted: false, observation: observed([{ ...foreign, state: 'closed' }]) });
+  assert.deepEqual([closed.outcome, closed.reasons], ['absent', []]);
+  const reopened = decideDiscovery({ expect, attempted: false, observation: observed([foreign]) });
+  assert.deepEqual([reopened.outcome, reopened.reasons], ['held', ['UNKNOWN_PULL_REQUEST:64']]);
+  const merged = decideDiscovery({ expect, attempted: false, observation: observed([{ ...foreign, state: 'closed', merged: true }]) });
+  assert.deepEqual([merged.outcome, merged.reasons], ['held', ['UNKNOWN_PULL_REQUEST:64']]);
+});
+
 test('AC4/AC6: the expected branch name is not authorship; unknown PRs, several candidates, unknown changes and incomplete reads block repetition', () => {
   const blocked = (input: Parameters<typeof decideDiscovery>[0]) => {
     const value = decideDiscovery(input);
