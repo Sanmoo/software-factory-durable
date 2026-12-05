@@ -34,6 +34,8 @@ export const lostQuestionCodes: readonly string[] = [
   'QUESTION_ID_CONFLICT',
   'QUESTION_RECORDED_EXECUTION_UNCERTAIN',
 ];
+/** Every Impediment an internal loss may leave (a `RECOVERY_BLOCKED` only by a lost request or a reviewer past its retries). */
+export const internalLossCodes: readonly string[] = ['RECOVERY_BLOCKED', 'TIMEOUT_OVERRUN_NOT_EXCLUDED', 'RECOVERY_START_UNCERTAIN', ...lostQuestionCodes];
 export type SelfRecovery = { losses: { loss: InternalLoss; impediment: string }[]; resume: string | null };
 
 /**

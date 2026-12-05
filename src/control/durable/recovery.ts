@@ -242,7 +242,7 @@ export async function settleInterruption(
       // Ticket 25: a cancelled Work is never requeued by its reconciliation; its cancellation ceases once nothing of it can act.
       settleCancelled(work, now);
       // An internal loss this settlement found is lifted in the same commit: the Work resumes without ever waiting on it.
-      await recoverInternalLosses(tx, work, false, now);
+      await recoverInternalLosses(tx, work, /* running: this commit settles the Execution */ false, now);
       return decision;
     };
     const preActivation = ['reserved', 'prepared', 'booted'].includes(execution.dispatch.phase) && !execution.start;

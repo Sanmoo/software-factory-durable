@@ -24,7 +24,6 @@ import { noProgressCode } from '../rules/boot-rotation.js';
 import {
   newReviewRoundDecision,
   overrideBlockedRecoveryDecision,
-  positiveResolution,
   retriesEnvironmentBase,
   retryBlockedStartDecision,
   isReviewerStop,
@@ -38,6 +37,7 @@ import { questions, withdrawFactoryQuestion } from './questions.js';
 import { desireJiraLink } from './jira-links.js';
 import { createLabelExitDesk, intendLabelExit } from './label-exit.js';
 import { applyRecoveryRequest } from './recovery-request.js';
+import { blockedRequestResolved } from './self-recovery.js';
 import { readOriginTip } from './origin-read.js';
 import type { Session } from './store.js';
 
@@ -293,12 +293,6 @@ async function acceptBlockedRecoveryOverride(
     const index = await tx.doc(ticketIndex);
     const work = (await tx.doc(works, input.work_id, null)).work;
     const execution = work?.execution ?? null;
-    const bound: { questionId: string; executionId: string; invocationId: string }[] = [];
-    if (work && execution?.blockedRequest)
-      for (const id of work.questions ?? []) {
-        const question = (await tx.doc(questions, id, null)).question;
-        if (question) bound.push({ questionId: question.questionId, executionId: question.executionId, invocationId: question.invocationId });
-      }
     const blocked = execution?.blockedRequest;
     const decision = overrideBlockedRecoveryDecision({
       work: work ? { result: work.result, current: index.tickets[ticketKey(work.ticket)]?.current === work.work_id, impediments: work.impediments } : null,
@@ -308,7 +302,7 @@ async function acceptBlockedRecoveryOverride(
       cancelling: Boolean(work?.cancellation),
       pendingRecovery: Boolean(work?.pendingRecovery),
       // A returned failure (finding A9) lost no request: there is nothing a later read of Records could resolve.
-      resolved: blockedRequestResolved(execution, bound),
+      resolved: work ? await blockedRequestResolved(tx, work) : false,
     });
     if (decision.kind === 'refuse') return receiptOf(input, input.work_id, 'not-applied', decision.code);
     if (decision.kind === 'already') return receiptOf(input, input.work_id, 'already-satisfied', decision.code);
@@ -342,23 +336,6 @@ async function acceptBlockedRecoveryOverride(
     };
     return receiptOf(input, work!.work_id, 'accepted', null);
   });
-}
-
-/** Whether a later complete read of Records resolved the blocked request of the Execution (positively). */
-function blockedRequestResolved(execution: WorkRecord['execution'] | null, bound: { questionId: string; executionId: string; invocationId: string }[]) {
-  const blocked = execution?.blockedRequest;
-  return Boolean(
-    blocked &&
-    blocked.cause !== 'returned-failure' &&
-    execution &&
-    positiveResolution({
-      blocked,
-      executionId: execution.executionId,
-      invocationId: execution.invocationId,
-      questions: bound,
-      recovery: execution.recovery ?? [],
-    }),
-  );
 }
 
 /**
