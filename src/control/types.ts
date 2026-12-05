@@ -1235,7 +1235,7 @@ export type ReviewRoundView = {
   round: number;
   attempt: number;
   state: 'reviewing' | 'concluded' | 'delivered';
-  /** Ticket 13: `exemption` = no reviewer ran because the content of the last reviewed round is demonstrably unchanged (`unchanged`) or
+  /** `exemption` = no reviewer ran because the content of the last reviewed round is demonstrably unchanged (`unchanged`) or
    * held exactly by a new commit (`identical-commit`), or the same patch rebased onto its Base's head by a base update Repair (`rebased`:
    * the reviewed round is the one of the Execution the published pull request carries); `closing` = the Host's capture after the Builder
    * session ended. Absent = review. */

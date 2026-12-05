@@ -371,7 +371,9 @@ export function rebaseBasis(
   const basis = (work.previousExecutions ?? []).find(item => item.executionId === work.publication?.basisExecutionId);
   const verification = basis?.review?.verification;
   if (verification?.status !== 'verified') return null;
-  return basis!.review!.rounds.find(item => item.round === verification.reviewedRound && (item.kind ?? 'review') === 'review') ?? null;
+  // A basis verified by its own `rebased` exemption stands on a round of an earlier Execution: round numbers continue across Executions.
+  const rounds = (work.previousExecutions ?? []).flatMap(item => item.review?.rounds ?? []);
+  return rounds.find(item => item.round === verification.reviewedRound && (item.kind ?? 'review') === 'review') ?? null;
 }
 
 /** Pure: what the Builder receives when no new round is needed (or, for the closing capture, the ending notice). */
@@ -462,14 +464,14 @@ export function inheritedFindings(rounds: readonly ReviewRoundView[]): { round: 
   }));
 }
 
+/** The round whose opinions apply to the final capture: the published one for a final `rebased` exemption, else the last reviewed one. */
+const verifiedRound = (rounds: readonly ReviewRoundView[], rebased: ReviewRoundView | null | undefined) =>
+  rounds.at(-1)?.exemption?.kind === 'rebased' ? exemptionBasis(rounds.at(-1)!.exemption, rounds, rebased ?? null) : lastReviewed(rounds);
 /**
  * Pure end-of-Execution verification (spec §6.4/§9.3): presence and correlation of the two current opinions, the treatment of every
  * finding, the gates and the waivers, over the FINAL captured content. Control never interprets the documents or certifies the sources;
  * absence of evidence is never success; a human waiver never satisfies a GitHub required check.
  */
-/** The round whose opinions apply to the final capture: the published one for a final `rebased` exemption, else the last reviewed one. */
-const verifiedRound = (rounds: readonly ReviewRoundView[], rebased: ReviewRoundView | null | undefined) =>
-  rounds.at(-1)?.exemption?.kind === 'rebased' ? exemptionBasis(rounds.at(-1)!.exemption, rounds, rebased ?? null) : lastReviewed(rounds);
 export function verifyExecution(input: {
   at: string;
   workId: string;
