@@ -639,7 +639,9 @@ export async function recordDiscovery(
         if (decision.pullRequest) await link(decision.pullRequest);
         publication.state = 'blocked';
         publication.nextStep =
-          `Publication is not repeated or adopted automatically (${decision.reasons.join(', ')}). Operator must inspect the branch and pull requests on GitHub and decide explicitly (ticket 26).` +
+          (reevaluableReasons(decision.reasons)
+            ? `Publication is not repeated or adopted automatically (${decision.reasons.join(', ')}): the developer corrects it on GitHub.`
+            : `Publication is not repeated or adopted automatically (${decision.reasons.join(', ')}). Operator must inspect the branch and pull requests on GitHub and decide explicitly.`) +
           // Ticket 61 / A14: where a new read may decide differently (another Work's own publication, a corrected marker) the command is named.
           reevaluationGuidance(decision.reasons, { workId: work.work_id, marker: publication.marker });
         if (!work.impediments.some(item => item.code === publicationImpediment))

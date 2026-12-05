@@ -255,7 +255,7 @@ test('ticket 61: two concurrent own publications of the same installation — ne
 
 // Acceptance finding A14 (window 11, Work efc54451 / PR #136): the publish session created the Work's own PR with the marker mistyped by one
 // character. One Work, one implementation and one publication activation; the human corrects the PR body on GitHub afterwards.
-test('A14: a publication blocked by its own PR with a mistyped marker is noticed on the Ticket and decided again by itself once the marker is corrected', async t => {
+test('a publication blocked by its own PR with a mistyped marker is noticed on the Ticket and decided again by itself once the marker is corrected', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'factory-publication-a14-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
