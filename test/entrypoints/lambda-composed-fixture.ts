@@ -32,6 +32,8 @@ export const observationIntervalSeconds = 20;
 const pullRequestRule = { type: 'pull_request', ruleset_id: 1, ruleset_source_type: 'Repository', ruleset_source: 'acme/project' };
 const model = { provider: productionProfile.model.providerId, model: productionProfile.model.modelId };
 const repository = { ...worldScope, correctionLimit: 3, recoveryLimit: 3 };
+/** What a scenario changes in the configured repository: its correction limit, its Execution timeout. */
+export type RepositoryChange = { correctionLimit?: number; timeoutSeconds?: number };
 export const effective = {
   models: { builder: model, standards: model, spec: model },
   repositories: [repository],
@@ -117,7 +119,7 @@ export async function runComposedControl(
     /** The `models.standards` and `models.spec` entry; the release's Pi profile by default. */
     reviewers?: { provider: string; model: string; harness?: 'pi' | 'claude-code'; credentialFile?: string };
     /** What the configured repository changes from the fixture's: its correction limit, its Execution timeout. */
-    repository?: { correctionLimit?: number; timeoutSeconds?: number };
+    repository?: RepositoryChange;
     /** The local monotonic clock of the Executions (their timeout, the clock of each boot); the real one by default. */
     executionClock?: PollingClock;
   },
