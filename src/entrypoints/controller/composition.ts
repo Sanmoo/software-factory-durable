@@ -59,7 +59,7 @@ import {
   preserveSessionCopy,
   removeRecordsDetail,
 } from '../../records/index.js';
-import { readConfinedFile, readSessionFile, sessionRefOfInvocation, workerRuntimeDirectory } from '../../platform/host/index.js';
+import { readConfinedFile, readPreservedSession, readSessionFile, sessionRefOfInvocation, workerRuntimeDirectory } from '../../platform/host/index.js';
 import {
   activeMcpSources,
   createTriager,
@@ -74,6 +74,7 @@ import { createBuilderCredentials, createRepositoryFetchCredentials, type GitHub
 import {
   factorySkillPackIds,
   runtimeProfileOf,
+  sessionFormats,
   type GitHubScope,
   type SandboxCapabilities,
   type Harness,
@@ -332,10 +333,11 @@ export function detailPorts(root: string): DetailPorts {
       return read.state === 'read' ? { ref: found.ref, sha256: read.sha256, bytes: read.data.length } : null;
     },
     async preserveSession({ workId, executionId, name, session }) {
-      // The recorded Builder session must keep its header; another agent's session (named copy) is copied as opaque bytes at its hash.
+      // The recorded Builder session is read in its format (a Pi session keeps its header); another agent's session (named copy) is copied
+      // as opaque bytes at its hash.
       const read = name
         ? await readConfinedFile(await realpath(root), session.ref, { allowEmpty: true })
-        : await readSessionFile(await realpath(root), session.ref);
+        : await readPreservedSession(await realpath(root), session.ref, session.format ?? sessionFormats.pi);
       if (read.state === 'lost') return { status: 'lost', code: read.code };
       if (read.state !== 'read') return { status: 'failed', code: read.code };
       if (read.sha256 !== session.sha256) return { status: 'failed', code: 'SESSION_ALTERED' };
