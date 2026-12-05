@@ -225,7 +225,7 @@ export type LinkDirection =
   | { kind: 'needs-operator'; code: 'JIRA_LINK_TYPE_CUSTOM' | 'JIRA_LINK_DIRECTION_AMBIGUOUS'; linkId: string; typeId: string }
   | { kind: 'unverifiable'; code: 'JIRA_LINK_TYPE_INCONSISTENT'; linkId: string };
 /**
- * Jira-only reads behind the Card's visible blockers (Jira ticket 03): the site's link type catalogue and the status category of a neighbour.
+ * Jira-only reads behind the Card's visible blockers: the site's link type catalogue and the status category of a neighbour.
  * The adapter assembles them into the Dependency port's observation.
  */
 export interface JiraBlockerReads {

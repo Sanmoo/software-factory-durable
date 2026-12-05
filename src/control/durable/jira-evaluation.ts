@@ -35,7 +35,7 @@ export type JiraSourceEvaluation =
 const componentIds = (components: readonly { id: string }[] | null | undefined) => components?.map(item => item.id) ?? null;
 
 /**
- * Whether ONE Jira Ticket may be admitted now (spec §3 steps 1-2), from a fresh read by ID with the CURRENT source configuration: label,
+ * Whether ONE Jira Ticket may be admitted now, from a fresh read by ID (a listing may be stale) with the CURRENT source configuration: label,
  * project, components -> destination. Its Dependencies are no part of it: the admitted Work evaluates them through the Dependency port, as
  * any Work. Read-only: it creates no Work, comments nothing and dispatches nothing.
  */

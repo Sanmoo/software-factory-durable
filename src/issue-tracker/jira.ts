@@ -298,9 +298,8 @@ function visibleComment(item: z.infer<typeof jiraCommentSchema>): JiraVisibleCom
 }
 
 /**
- * Jira Cloud adapter of the common tracker contract. Jira ticket 01: composition and the re-read by ID; ticket 03: the JQL listing (all
- * pages, `nextPageToken`/`isLast` of the enhanced search), the re-read with components and links, the link type catalogue and a
- * neighbour's status category; the visible blockers and the Dependency port, with the direction of links and the operator's link type
+ * Jira Cloud adapter of the common tracker contract: composition, the re-read by ID, the JQL listing (all pages, `nextPageToken`/`isLast`
+ * of the enhanced search), the re-read with components and links, the link type catalogue and a neighbour's status category; the visible blockers and the Dependency port, with the direction of links and the operator's link type
  * indications of each site (jira-dependencies). The transport of each configured site is created lazily, on the first request to that
  * site. Nothing here admits Work or authorizes commands.
  */
