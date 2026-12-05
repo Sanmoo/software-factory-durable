@@ -9,6 +9,7 @@ import type {
   JiraUnavailable,
 } from '../../issue-tracker/index.js';
 import type { AccessDependencies, DependencyEvaluation, JiraOriginTracker, TicketContent, TicketSource } from '../types.js';
+import type { StackBase } from '../rules/dependencies.js';
 import { jiraAuthorizationFacts } from '../rules/cycles.js';
 import { suspendsAdmission } from '../rules/triage.js';
 import type { WorkRecord } from './admission.js';
@@ -215,8 +216,23 @@ const reasonOf = (root: JiraTicketRef) => (reason: JiraReason) => ({
   ...(reason.waitSeconds !== undefined ? { waitSeconds: reason.waitSeconds } : {}),
 });
 
-/** Jira ticket 04: the dependency evaluation an eligible admission carries (its blockers were read just before the commit, all in Done). */
-export function admittedJiraEvaluation(blockers: Extract<JiraBlockersObservation, { kind: 'observed' }>, attemptId: string): DependencyEvaluation {
+/** The Base a Card may start stacked over, from its visible blockers (some not in Done); null when it waits. */
+export type JiraStackBase = (blockers: readonly JiraBlocker[]) => Promise<StackBase | null>;
+/** Only a pending evaluation over observed blockers may stack. */
+async function stackedOnOf(conclusion: string, blockers: JiraBlockersObservation, stackBase: JiraStackBase | undefined) {
+  if (conclusion !== 'pending' || blockers.kind !== 'observed' || !stackBase) return null;
+  return stackBase(blockers.blockers);
+}
+
+/**
+ * Jira ticket 04: the dependency evaluation an eligible admission carries (its blockers were read just before the commit, all in Done). A
+ * Card admitted to start stacked (`stacked`) carries its pending blockers instead, with the Base it starts over.
+ */
+export function admittedJiraEvaluation(
+  blockers: Extract<JiraBlockersObservation, { kind: 'observed' }>,
+  attemptId: string,
+  stacked?: { stackedOn: StackBase; reasons: readonly JiraReason[] },
+): DependencyEvaluation {
   return {
     evaluationId: randomUUID(),
     attemptId,
@@ -225,13 +241,14 @@ export function admittedJiraEvaluation(blockers: Extract<JiraBlockersObservation
     evaluatedAt: new Date().toISOString(),
     principals: [],
     completeness: 'complete',
-    conclusion: 'satisfied',
+    conclusion: stacked ? 'pending' : 'satisfied',
     blockers: [],
     cycles: [],
     shared: [],
-    reasons: [],
+    reasons: stacked ? stacked.reasons.map(reasonOf(blockers.root)) : [],
     limitations: [visibleLimitation],
     jira: { blockers: structuredClone(blockers.blockers) },
+    ...(stacked ? { stackedOn: stacked.stackedOn } : {}),
   };
 }
 
@@ -247,6 +264,8 @@ export async function evaluateJiraWork(input: {
   catalogue?: () => Promise<JiraLinkTypesObservation>;
   /** The operator's link type indications of the Card's site (spec §3.2); none = custom/ambiguous types need the operator. */
   linkTypes?: readonly JiraLinkTypeIndication[];
+  /** The Base the Work may stack over, given the Card's visible blockers of a pending evaluation (absent: nothing stacks). */
+  stackBase?: JiraStackBase;
 }): Promise<{ observation: JiraTicketObservation; evaluation: DependencyEvaluation }> {
   const { tracker, ticket, attemptId } = input;
   const base = {
@@ -310,6 +329,7 @@ export async function evaluateJiraWork(input: {
     };
   }
   const result = jiraBlockersConclusion({ links, blockers: blockers.kind === 'observed' ? { kind: 'observed', blockers: blockers.blockers } : blockers });
+  const stackedOn = await stackedOnOf(result.conclusion, blockers, input.stackBase);
   return {
     observation,
     evaluation: {
@@ -320,6 +340,7 @@ export async function evaluateJiraWork(input: {
       conclusion: result.conclusion,
       reasons: result.reasons.map(reasonOf(fresh)),
       ...(blockers.kind === 'observed' ? { jira: { blockers: structuredClone(blockers.blockers) } } : {}),
+      ...(stackedOn ? { stackedOn } : {}),
     },
   };
 }
@@ -367,9 +388,14 @@ export async function observeJiraAuthorization(access: Pick<AccessDependencies, 
 }
 
 /** Jira ticket 04: {@link evaluateJiraWork} through the composed adapter; without one the evaluation is inconclusive (never released). */
-export async function evaluateJiraWorkOf(access: Pick<AccessDependencies, 'trackers' | 'sources'>, ticket: JiraTicketRef, attemptId: string) {
+export async function evaluateJiraWorkOf(
+  access: Pick<AccessDependencies, 'trackers' | 'sources'>,
+  ticket: JiraTicketRef,
+  attemptId: string,
+  stackBase?: JiraStackBase,
+) {
   const tracker = access.trackers?.jira;
-  if (tracker) return evaluateJiraWork({ tracker, ticket, attemptId, linkTypes: jiraLinkTypesOf(access, ticket.siteId) });
+  if (tracker) return evaluateJiraWork({ tracker, ticket, attemptId, linkTypes: jiraLinkTypesOf(access, ticket.siteId), ...(stackBase ? { stackBase } : {}) });
   const observation = notComposed(ticket.siteId);
   const evaluation: DependencyEvaluation = {
     evaluationId: randomUUID(),

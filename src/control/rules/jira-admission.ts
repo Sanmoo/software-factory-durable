@@ -1,6 +1,7 @@
 // Jira ticket 03 (spec §3 steps 1-3): pure rules deciding whether a Jira candidate may start. No I/O, clock, storage or Jira types:
 // callers pass the observed facts. A decision here never creates Work, comments or dispatches.
 import type { NewCycleRefusalCode } from './new-cycle.js';
+import type { StackBlocker } from './dependencies.js';
 
 export type RouteDecision =
   { kind: 'single'; repository: string } | { kind: 'none' } | { kind: 'divergent'; repositories: string[] } | { kind: 'unverifiable' };
@@ -231,6 +232,32 @@ export function ticketUnverifiable(facts: { code: string; waitSeconds?: number; 
       },
     ],
   };
+}
+
+/**
+ * A Card's visible blockers not in Done as Dependencies for the stack rule: each own when its Card has a current Work of the Factory (`own`,
+ * by issue ID), external otherwise. A Card has no issue number: `number` carries its issue ID and `key` names it.
+ */
+export function jiraStackBlockers(input: {
+  blockers: readonly { issueId: string; key: string; statusCategory: string }[];
+  own: Readonly<Record<string, string>>;
+  url: (key: string) => string;
+}): StackBlocker[] {
+  return input.blockers
+    .filter(blocker => blocker.statusCategory !== 'done')
+    .map(blocker => {
+      const work_id = input.own[blocker.issueId] ?? null;
+      return {
+        issueId: Number(blocker.issueId),
+        number: Number(blocker.issueId),
+        key: blocker.key,
+        url: input.url(blocker.key),
+        classification: work_id ? ('own' as const) : ('external' as const),
+        work_id,
+        direct: true,
+        satisfied: false,
+      };
+    });
 }
 
 /**

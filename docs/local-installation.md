@@ -559,6 +559,10 @@ com "Stack needs to be rebased" e não sinaliza isso no PR), a fábrica compara 
 conteúdo) e abre um Reparo que atualiza a branch sobre o head da Base: rebase, ou merge se há commits humanos. Esse Reparo
 não gasta o orçamento de correções. Commits da Base enquanto ela não está Pronta não disparam nada; numa pilha alta o
 rebase sobe um nível de cada vez.
+Cards do Jira seguem as mesmas regras: o Card bloqueador ("is blocked by", fora de Done) conta como Dependência da
+fábrica quando tem um Trabalho dela no mesmo repositório de destino. Um Card bloqueado só por Cards assim, com a Base
+Pronta, é admitido já empilhado; nos demais casos ele espera, sem Trabalho, como antes. O Painel nomeia a Base pela chave
+do Card.
 Sem `--authenticated`, o doctor conserva o comportamento offline acima.
 
 Esse caminho lê a chave protegida e emite concessões somente no controlador;

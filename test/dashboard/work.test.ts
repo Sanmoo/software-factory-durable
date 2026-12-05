@@ -174,6 +174,10 @@ test('a Stacked Work shows the Base it is stacked over in the Dependency dimensi
   const above = { ...stacked, work: { ...stacked.work, stack: { base: 'w-sibling', ticket: '#5', basePullRequest: 12, stack: 1, at: 'now' } } };
   const linearized = await rendered('/works/w-1', { show: above });
   assert.match(linearized.text, /<dt>Dependência<\/dt>\s*<dd><b>empilhado sobre #5<\/b>/, 'the Work right below on the stack, not the Dependency');
+  const card = structuredClone(stacked);
+  Object.assign(card.work.dependencies.latest.stackedOn, { key: 'PAG-6' });
+  const jira = await rendered('/works/w-1', { show: card });
+  assert.match(jira.text, /<dt>Dependência<\/dt>\s*<dd><b>empilhado sobre PAG-6<\/b>/, 'a Card Base is named by its key');
 });
 
 test('a Work held by the Harness quota waits for it until its reset', async () => {

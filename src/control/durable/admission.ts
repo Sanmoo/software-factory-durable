@@ -18,11 +18,12 @@ import {
   stackBase,
   stackedBase,
   type BaseFacts,
-  type DependencyConclusion,
   type OwnCycle,
   type OwnCycleFacts,
   type StackBase,
+  type StackDependencies,
 } from '../rules/dependencies.js';
+import { jiraStackBlockers } from '../rules/jira-admission.js';
 import { readyForHumanReview } from '../rules/readiness.js';
 import type { Session } from './store.js';
 
@@ -452,7 +453,7 @@ export async function ownCycles(session: Session, issueIds: number[]): Promise<R
  * What the Factory knows of each pending own direct Dependency's Work, by work_id, and of every Work below it in its pile: Base candidates.
  * shortcut: a pile deeper than 64 Works is read only that far (it then makes no single pile); raise it if specs grow that long.
  */
-async function baseFacts(session: Session, blockers: DependencyConclusion['blockers']): Promise<Record<string, BaseFacts>> {
+async function baseFacts(session: Session, blockers: StackDependencies['blockers']): Promise<Record<string, BaseFacts>> {
   const bases: Record<string, BaseFacts> = {};
   const queue = blockers.filter(item => item.direct && !item.satisfied && item.work_id).map(item => item.work_id!);
   for (let read = 0; queue.length && read < 64; read++) {
@@ -486,17 +487,39 @@ function startedStacked(work: WorkRecord): boolean {
  * `stackedPullRequests` on. Before the Work's first start stacked, GitHub must offer native stacks in the repository (`supported`, read
  * only then): without them the Work waits for the merge.
  */
-export async function stackBaseFor(
+export async function stackBaseFor(session: Session, work_id: string, result: StackDependencies, supported: () => Promise<boolean>): Promise<StackBase | null> {
+  const work = (await session.snapshot(works, work_id, BACKGROUND_CONTEXT))?.work;
+  if (!work) return null;
+  return stackOver(session, { repositoryId: work.repository.repositoryId, started: startedStacked(work) }, result, supported);
+}
+/** The Base a Card not admitted yet may start stacked over in its destination: {@link stackBaseFor} before any start. */
+export const candidateStackBase = (session: Session, repositoryId: number, result: StackDependencies, supported: () => Promise<boolean>) =>
+  stackOver(session, { repositoryId, started: false }, result, supported);
+async function stackOver(
   session: Session,
-  work_id: string,
-  result: Pick<DependencyConclusion, 'conclusion' | 'blockers'>,
+  target: { repositoryId: number; started: boolean },
+  result: StackDependencies,
   supported: () => Promise<boolean>,
 ): Promise<StackBase | null> {
-  const work = (await session.snapshot(works, work_id, BACKGROUND_CONTEXT))?.work;
-  if (!work || result.conclusion !== 'pending') return null;
-  const started = startedStacked(work);
-  const found = stackBase({ result, repositoryId: work.repository.repositoryId, bases: await baseFacts(session, result.blockers), started });
-  return found && (started || (await supported())) ? found : null;
+  if (result.conclusion !== 'pending') return null;
+  const found = stackBase({ result, ...target, bases: await baseFacts(session, result.blockers) });
+  return found && (target.started || (await supported())) ? found : null;
+}
+
+/** A Card's pending visible blockers as Dependencies for the stack rule, each linked through the index to its Card's current Work. */
+export async function jiraStackDependencies(
+  session: Session,
+  ticket: Pick<JiraTicketRef, 'siteId' | 'url'>,
+  blockers: readonly { issueId: string; key: string; statusCategory: string }[],
+): Promise<StackDependencies> {
+  const index = await session.snapshot(ticketIndex, BACKGROUND_CONTEXT);
+  const own: Record<string, string> = {};
+  for (const { issueId } of blockers) {
+    const current = index?.tickets[ticketKey({ tracker: 'jira', siteId: ticket.siteId, issueId })]?.current;
+    if (current) own[issueId] = current;
+  }
+  const origin = new URL(ticket.url).origin;
+  return { conclusion: 'pending', blockers: jiraStackBlockers({ blockers, own, url: key => `${origin}/browse/${key}` }) };
 }
 
 /** The last complete evaluation after `evaluation`: itself when complete and conclusive, otherwise the previous one. */
