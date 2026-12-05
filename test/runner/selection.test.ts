@@ -159,6 +159,110 @@ test('shared configuration widens every check to its whole input, but a periodic
   assert.equal(plan.entries.find(entry => entry.check.id === 'random-order')?.decision, 'periodic');
 });
 
+// Scoped configuration: a shared file whose reach the policy declares selects that reach instead of widening every check.
+const scopedPolicy = parsePolicy(
+  {
+    ...(policy.raw as Record<string, unknown>),
+    sharedConfiguration: ['package.json', 'tsconfig.json', '.node-version', 'eslint.config.mjs', 'scripts/**'],
+    scopedConfiguration: [
+      { name: 'test runner', files: ['scripts/test-runner/*.ts'], checks: ['types', 'lint'], tests: ['test/runner/**/*.test.ts'] },
+      { name: 'lint configuration', files: ['eslint.config.mjs'], checks: ['lint'], tests: [] },
+    ],
+    checks: [
+      ...(policy.raw as { checks: unknown[] }).checks,
+      { id: 'lint', gate: 'Lint', tier: 'fast', appliesTo: ['{src,test,scripts}/**/*.ts', '*.mjs'], scope: 'changed', cadence: 'change', costSeconds: 5 },
+      { id: 'format', gate: 'Format', tier: 'fast', appliesTo: ['{src,test,scripts}/**/*.ts', '*.mjs'], scope: 'changed', cadence: 'change', costSeconds: 5 },
+    ],
+  },
+  'scoped policy text',
+);
+const scopedGraph = graph({
+  ...Object.fromEntries(g.edges),
+  'scripts/test-runner/runner.ts': [],
+  'scripts/test-runner/lib.ts': [],
+  'scripts/tools/tool.ts': [],
+  'test/runner/runner.test.ts': ['scripts/test-runner/runner.ts'],
+  'test/runner/lib.test.ts': ['scripts/test-runner/lib.ts'],
+});
+const scopedTests = [...tests, 'test/runner/runner.test.ts', 'test/runner/lib.test.ts'];
+const scopedPlan = (files: string[]) => planValidation('change', scopedPolicy, change(files), scopedGraph, scopedTests, undefined);
+const decisions = (plan: ReturnType<typeof planValidation>) =>
+  plan.entries.map(entry => [entry.check.id, entry.decision === 'run' ? `${entry.scope} ${entry.files.join(' ')}`.trim() : entry.decision]);
+
+test('a change only to the test runner selects the runner tests and its declared checks over their whole input, without widening', () => {
+  const plan = scopedPlan(['scripts/test-runner/runner.ts']);
+  assert.equal(plan.widened, undefined);
+  assert.deepEqual(plan.configuration, [{ name: 'test runner', files: ['scripts/test-runner/runner.ts'] }]);
+  assert.deepEqual(decisions(plan), [
+    ['types', 'whole'],
+    ['pointers', 'not-applicable'],
+    ['tests', 'affected test/runner/lib.test.ts test/runner/runner.test.ts'],
+    ['random-order', 'periodic'],
+    ['lint', 'whole'],
+    ['format', 'not-applicable'],
+  ]);
+});
+
+test('a change only to the lint configuration selects the lint over the whole tree and nothing else', () => {
+  const plan = scopedPlan(['eslint.config.mjs']);
+  assert.equal(plan.widened, undefined);
+  assert.deepEqual(plan.configuration, [{ name: 'lint configuration', files: ['eslint.config.mjs'] }]);
+  assert.deepEqual(
+    plan.entries.filter(entry => entry.decision === 'run').map(entry => [entry.check.id, entry.decision === 'run' && entry.scope]),
+    [['lint', 'whole']],
+  );
+});
+
+test('a scoped configuration change adds its reach to the selection of the other changed files', () => {
+  const plan = scopedPlan(['eslint.config.mjs', 'src/control/rules/a.ts']);
+  assert.equal(plan.widened, undefined);
+  assert.deepEqual(decisions(plan), [
+    ['types', 'whole'],
+    ['pointers', 'whole'],
+    ['tests', 'affected test/control/b.test.ts'],
+    ['random-order', 'periodic'],
+    ['lint', 'whole'],
+    ['format', 'changed src/control/rules/a.ts'],
+  ]);
+});
+
+test('the lockfile, the compiler configuration, the Node version and shared configuration without a declared scope still widen', () => {
+  for (const file of ['package.json', 'tsconfig.json', '.node-version', 'scripts/tools/tool.ts']) {
+    const plan = scopedPlan([file, 'scripts/test-runner/runner.ts']);
+    assert.equal(plan.widened, `shared configuration changed: ${file}`, file);
+    assert.equal(plan.configuration, undefined, file);
+    assert.deepEqual(decisions(plan)[2], ['tests', `whole ${[...scopedTests].sort().join(' ')}`], file);
+  }
+});
+
+test('a failed periodic check whose input is a configuration scope file blocks only a widened change, never one that edits that file', () => {
+  const raw = JSON.parse(JSON.stringify(scopedPolicy.raw));
+  raw.scopedConfiguration[0].files.push('scripts/test-runner/*-tolerated.json');
+  raw.checks.push({ ...raw.checks[3], id: 'file-cost', appliesTo: ['scripts/test-runner/file-cost-tolerated.json'] });
+  const withList = parsePolicy(raw, 'x');
+  const integral: IntegralRecord = { policyVersion: 'v', commit: 'c', finishedAt: 't', checks: { 'file-cost': 'failed' } };
+  const blocking = (files: string[]) => {
+    const entry = planValidation('change', withList, change(files), scopedGraph, scopedTests, integral).entries.find(item => item.check.id === 'file-cost');
+    return entry?.decision === 'periodic' && entry.blocking;
+  };
+  assert.equal(blocking(['scripts/test-runner/file-cost-tolerated.json']), false);
+  assert.equal(blocking(['package.json']), true);
+});
+
+test('the policy refuses a configuration scope that names an unknown check', () => {
+  const raw = JSON.parse(JSON.stringify(scopedPolicy.raw));
+  raw.scopedConfiguration[1].checks = ['eslint'];
+  assert.throws(() => parsePolicy(raw, 'x'), /scopedConfiguration lint configuration: unknown check "eslint"/);
+});
+
+test('the policy refuses a configuration scope that names a periodic or affected-tests check, which it could never run', () => {
+  for (const id of ['random-order', 'tests']) {
+    const raw = JSON.parse(JSON.stringify(scopedPolicy.raw));
+    raw.scopedConfiguration[1].checks = [id];
+    assert.throws(() => parsePolicy(raw, 'x'), new RegExp(`scopedConfiguration lint configuration: check "${id}" is periodic or affected-tests`), id);
+  }
+});
+
 test('missing impact information widens: unplaced file, unresolved import, deleted module, unknown base', () => {
   assert.match(planValidation('change', policy, change(['src/sandbox/guest.sh']), g, tests, undefined).widened ?? '', /cannot place src\/sandbox\/guest.sh/);
   assert.match(
@@ -389,8 +493,8 @@ test('a test module a test runs as a process counts as imported by it: the test 
   assert.deepEqual(classifyComposition('test/control/crash.test.ts', sources, roots.edges), { entrypoints: [], unresolved: false, reads: [] });
 });
 
-// A family of test files declared by the policy (familyRoots): validation by change runs it only when the change touches the import
-// closure of those roots or the family's own test modules; otherwise it is left to its periodic check.
+// A family of test files declared by the policy (familyRoots): only integral validation runs it; validation by change reports its last
+// integral outcome, and the closure of its roots decides only whether a failed night blocks the change.
 const familyPolicy = parsePolicy(
   {
     ...(policy.raw as Record<string, unknown>),
@@ -434,13 +538,15 @@ const packagingTests = ['test/entrypoints/release-artifact.test.ts', 'test/contr
 const familyPlan = (files: string[], integral?: IntegralRecord) =>
   planValidation('change', familyPolicy, change(files), packaging, packagingTests, integral, undefined, packagingSources);
 
-test('a declared family runs by change only when the change touches the closure of its roots or its own test modules', () => {
-  assert.deepEqual(filesOf(familyPlan(['src/control/b.ts']), 'tests'), ['test/control/b.test.ts'], 'a composition test of cli.ts, but no packaging change');
-  assert.ok((filesOf(familyPlan(['src/packaging/p.ts']), 'tests') as string[]).includes('test/entrypoints/release-artifact.test.ts'));
-  assert.ok((filesOf(familyPlan(['src/entrypoints/release.ts']), 'tests') as string[]).includes('test/entrypoints/release-artifact.test.ts'));
-  assert.deepEqual(filesOf(familyPlan(['test/entrypoints/release-fixture.ts']), 'tests'), ['test/entrypoints/release-artifact.test.ts']);
+test('validation by change never runs a declared family: not by its roots, its own test modules, nor widening', () => {
+  assert.deepEqual(filesOf(familyPlan(['src/control/b.ts']), 'tests'), ['test/control/b.test.ts'], 'a composition test of cli.ts');
+  assert.equal(filesOf(familyPlan(['src/packaging/p.ts']), 'tests'), 'not-applicable');
+  assert.equal(filesOf(familyPlan(['src/entrypoints/release.ts']), 'tests'), 'not-applicable');
+  assert.equal(filesOf(familyPlan(['test/entrypoints/release-fixture.ts']), 'tests'), 'not-applicable');
+  assert.equal(filesOf(familyPlan(['test/entrypoints/release-artifact.test.ts']), 'tests'), 'not-applicable');
   for (const shared of ['package.json', 'scripts/test-runner/runner.ts'])
-    assert.ok((filesOf(familyPlan([shared]), 'tests') as string[]).includes('test/entrypoints/release-artifact.test.ts'), shared);
+    assert.deepEqual(filesOf(familyPlan([shared]), 'tests'), ['test/control/b.test.ts', 'test/other.test.ts'], shared);
+  for (const files of [['src/packaging/p.ts'], ['package.json']]) assert.equal(filesOf(familyPlan(files), 'release-family'), 'periodic', files[0]);
 });
 
 test('a failed family check blocks a change that affects the family, even when it leaves the family to the night, and no other', () => {
@@ -451,7 +557,8 @@ test('a failed family check blocks a change that affects the family, even when i
   };
   assert.equal(blocking(['src/control/b.ts']), true);
   assert.equal(blocking(['src/packaging/p.ts']), true);
-  assert.equal(blocking(['src/entrypoints/release.ts']), true, 'the change runs the family');
+  assert.equal(blocking(['src/entrypoints/release.ts']), true, 'the change touches the closure of its roots');
+  assert.equal(blocking(['package.json']), true, 'a widened change reaches every family');
   assert.equal(blocking(['test/other.test.ts']), false);
 });
 
@@ -480,15 +587,20 @@ const scenarioEntry = (files: string[], integral?: IntegralRecord) =>
     entry => entry.check.id === 'e2e-release',
   );
 
-test('a family of scenarios runs by change when the change reaches its roots, its feature, its steps or widens the validation', () => {
+test('validation by change never runs a family of scenarios; a failed night blocks a change that reaches its roots, feature or steps', () => {
+  const integral: IntegralRecord = { policyVersion: 'v', commit: 'c', finishedAt: 't', checks: { 'e2e-release': 'failed' } };
   for (const files of [
     ['src/packaging/p.ts'],
     ['features/release.feature'],
     ['test/e2e/release-steps.ts'],
     ['test/entrypoints/release-fixture.ts'],
     ['package.json'],
-  ])
-    assert.equal(scenarioEntry(files)?.decision, 'run', files[0]);
+  ]) {
+    const entry = scenarioEntry(files, integral);
+    assert.equal(entry?.decision === 'periodic' && entry.blocking, true, files[0]);
+  }
+  const free = scenarioEntry(['test/other.test.ts'], integral);
+  assert.equal(free?.decision === 'periodic' && free.blocking, false);
 });
 
 test('a change that reaches no member of a family of scenarios reports its last integral outcome and builds nothing', () => {

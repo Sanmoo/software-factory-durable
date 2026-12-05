@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { cp, lstat, mkdir, readFile, readdir, readlink, realpath, symlink, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdtemp, readFile, readdir, readlink, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 
 // Closed, offline preparation only. No SDK runtime import, loader, VM or Workers dependency.
@@ -221,35 +221,54 @@ export async function verifyDevelopmentGondolinSdk(project = process.cwd()) {
   return verifyPrepared(await context(project));
 }
 
-/** Offline, explicit preparation. Existing/incomplete/drifted roots are never repaired or removed. */
-export async function prepareDevelopmentGondolinSdk(project = process.cwd(), { dependencyLink = 'absolute' }: { dependencyLink?: DependencyLink } = {}) {
-  const ctx = await context(project);
-  try {
-    await mkdir(ctx.staging, { mode: 0o700 });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    return verifyPrepared(ctx);
-  }
-  // Only the newly created owned root is written. Failure intentionally leaves a refused incomplete root.
-  if (((await checked(ctx.staging, 'directory')).mode & 0o777) !== 0o700) deny('ROOT_MODE');
-  await cp(ctx.source, join(ctx.staging, 'sdk'), { recursive: true, force: false, errorOnExist: true });
+/** Fills a fresh private root, `staging`'s sibling, with the copied SDK, its corrections, the dependency link and the profile. */
+async function fill(ctx: Awaited<ReturnType<typeof context>>, root: string, link: string) {
+  if (((await checked(root, 'directory')).mode & 0o777) !== 0o700) deny('ROOT_MODE');
+  await cp(ctx.source, join(root, 'sdk'), { recursive: true, force: false, errorOnExist: true });
   for (const [relative, content] of ctx.corrected) {
-    const target = join(ctx.staging, 'sdk', relative);
+    const target = join(root, 'sdk', relative);
     await checked(dirname(target), 'directory');
     const existed = ctx.provenance.original.some(entry => entry[0] === relative);
     if (existed) await checked(target, 'file');
     await writeFile(target, content, { flag: existed ? 'w' : 'wx', mode: 0o644 });
   }
   if (json(await inventory(ctx.source, ctx.provenance.original)) !== json(ctx.provenance.original)) deny('SOURCE_TREE');
-  const link = dependencyLink === 'relative' ? releaseDependencyLink : ctx.dependencies;
-  await symlink(link, join(ctx.staging, 'node_modules'));
-  await writeFile(join(ctx.staging, 'profile.json'), json({ ...ctx.evidence, dependencyLink: link }), { mode: 0o600, flag: 'wx' });
+  await symlink(link, join(root, 'node_modules'));
+  await writeFile(join(root, 'profile.json'), json({ ...ctx.evidence, dependencyLink: link }), { mode: 0o600, flag: 'wx' });
+}
+
+/**
+ * Offline, explicit preparation. Existing/incomplete/drifted roots are never repaired or removed. The root is filled as a private
+ * sibling and published by one rename, so an interrupted preparation never leaves an incomplete root; a concurrent preparation that
+ * published first wins, this copy is discarded and the winner's is verified.
+ */
+export async function prepareDevelopmentGondolinSdk(project = process.cwd(), { dependencyLink = 'absolute' }: { dependencyLink?: DependencyLink } = {}) {
+  const ctx = await context(project);
+  const exists = await lstat(ctx.staging).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+      return false;
+    },
+  );
+  if (exists) return verifyPrepared(ctx);
+  // shortcut: a killed process leaves its sibling in .scratch, never read again; remove it by hand if they pile up.
+  const temporary = await mkdtemp(`${ctx.staging}.tmp-`);
+  try {
+    await fill(ctx, temporary, dependencyLink === 'relative' ? releaseDependencyLink : ctx.dependencies);
+    await rename(temporary, ctx.staging).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOTEMPTY' && error.code !== 'EEXIST') throw error;
+    });
+  } finally {
+    await rm(temporary, { recursive: true, force: true });
+  }
   return verifyPrepared(ctx);
 }
 /** Release preparation (ticket 32) of the SAME pinned profile inside a release tree being assembled: relative dependency link. */
 export async function prepareReleaseGondolinSdk(release: string) {
   return prepareDevelopmentGondolinSdk(release, { dependencyLink: 'relative' });
 }
-if (process.argv[1] && resolve(process.argv[1]) === resolve('dist/src/sandbox/gondolin-sdk-profile.js')) {
+// Run from the source by Node's type stripping, before tsc: only node: imports and erasable syntax here.
+if (import.meta.main) {
   process.stdout.write(json(await prepareDevelopmentGondolinSdk()));
 }

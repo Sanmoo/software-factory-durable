@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { parseManifest } from '../../scripts/test-runner/lib.ts';
-import { parsePolicy, planValidation } from '../../scripts/test-runner/selection.ts';
+import { parseFileCostTolerance } from '../../scripts/test-runner/cost-sentinel.ts';
+import { matchesAny, parsePolicy, planValidation } from '../../scripts/test-runner/selection.ts';
 
 const text = readFileSync('scripts/test-runner/policy.json', 'utf8');
 const policy = parsePolicy(JSON.parse(text), text);
@@ -66,6 +67,34 @@ test('a GLOSSARY.md-only change runs Avoided terms over the whole tree and no te
   );
 });
 
+test('a change to the runner runs the static checks and the runner tests; one to the lint configuration, only the lint; the lockfile still widens', () => {
+  const tests = ['test/runner/runner.test.ts', 'test/control/x.test.ts'];
+  const run = (file: string) => {
+    const plan = planValidation('change', policy, { files: [file], deleted: [] }, { edges: new Map(), unresolved: [] }, tests, undefined);
+    return {
+      widened: plan.widened,
+      run: plan.entries.flatMap(entry => (entry.decision === 'run' ? [`${entry.check.id} ${entry.files.join(' ')}`.trim()] : [])),
+    };
+  };
+  assert.deepEqual(run('scripts/test-runner/runner.ts'), {
+    widened: undefined,
+    run: [
+      'types',
+      'lint',
+      'boundaries',
+      'guide-pointers',
+      'format',
+      'secrets',
+      'static-metrics',
+      'avoided-terms',
+      'integration-tests test/runner/runner.test.ts',
+    ],
+  });
+  assert.deepEqual(run('eslint.config.mjs'), { widened: undefined, run: ['lint'] });
+  for (const file of ['package-lock.json', 'tsconfig.json', '.node-version', 'scripts/test-runner/policy.json'])
+    assert.match(run(file).widened ?? '', /shared configuration changed/, file);
+});
+
 test('a declared family names, by list, test files and roots that exist: renaming one fails here, not silently', () => {
   const families = policy.checks.filter(check => check.familyRoots);
   assert.deepEqual(
@@ -79,11 +108,32 @@ test('a declared family names, by list, test files and roots that exist: renamin
   for (const check of families) for (const file of check.appliesTo) assert.ok(!manifest.get(file)?.full, `${check.id}: ${file} is full in test/tiers.json`);
 });
 
-test('the canonical change sentinel holds the five canonical changes against 180 s, each naming files that exist', () => {
+test('the canonical change sentinel judges the three code changes against 180 s and only reports the two documentation ones', () => {
   const sentinel = policy.checks.find(check => check.canonicalChanges);
   assert.equal(sentinel?.id, 'canonical-change-cost');
   assert.equal(sentinel.gate, 'Validation cost');
-  assert.equal(sentinel.limitSeconds, 180);
-  assert.equal(sentinel.canonicalChanges!.length, 5);
+  assert.deepEqual(
+    sentinel.canonicalChanges!.map(change => [change.files[0], change.limitSeconds, change.judged]),
+    [
+      ['src/control/rules/admission.ts', 180, true],
+      ['src/workers/gates.ts', 180, true],
+      ['src/entrypoints/cli.ts', 180, true],
+      ['docs/guides/testing-strategy.md', 180, false],
+      ['GLOSSARY.md', 180, false],
+    ],
+  );
   for (const change of sentinel.canonicalChanges!) for (const file of change.files) assert.ok(existsSync(file), `${change.name}: ${file}`);
+});
+
+test('the per-file limit is 30 s under Validation cost, and every tolerated file exists and is one validation by change can select', () => {
+  const ceiling = policy.checks.find(check => check.fileLimitSeconds);
+  assert.equal(ceiling?.id, 'test-file-cost');
+  assert.equal(ceiling.gate, 'Validation cost');
+  assert.equal(ceiling.fileLimitSeconds, 30);
+  const manifest = parseManifest(JSON.parse(readFileSync('test/tiers.json', 'utf8')), existsSync);
+  const families = policy.checks.filter(check => check.familyRoots);
+  for (const { file } of parseFileCostTolerance(JSON.parse(readFileSync('scripts/test-runner/test-file-cost-tolerated.json', 'utf8')))) {
+    assert.ok(existsSync(file), file);
+    assert.ok(!manifest.get(file)?.full && !families.some(family => matchesAny(file, family.appliesTo)), `${file} is never judged`);
+  }
 });

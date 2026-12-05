@@ -9,7 +9,7 @@
   },
   "packageManager": "npm@11.19.0",
   "scripts": {
-    "build": "npm run clean && npm run prepare:skill-packs && tsc -p tsconfig.json && npm run prepare:sdk",
+    "build": "npm run clean && npm run prepare:skill-packs && npm run prepare:sdk && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "watch": "tsc -p tsconfig.json --watch",
     "check:architecture": "depcruise --config .dependency-cruiser.cjs --output-type err-long . && eslint . --max-warnings 0",
@@ -18,8 +18,8 @@
     "test:ci": "scripts/test-runner/run ci",
     "test:full": "scripts/test-runner/run full",
     "clean": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true })\"",
-    "prepare:sdk": "node dist/src/workers/sdk-profile.js && node dist/src/sandbox/gondolin-sdk-profile.js",
-    "prepare:gondolin-sdk": "node dist/src/sandbox/gondolin-sdk-profile.js",
+    "prepare:sdk": "node src/workers/sdk-profile.ts && node src/sandbox/gondolin-sdk-profile.ts",
+    "prepare:gondolin-sdk": "node src/sandbox/gondolin-sdk-profile.ts",
     "prepare:skill-packs": "node scripts/skill-pack/materialize.ts"
   },
   "dependencies": {

@@ -6,6 +6,7 @@ import { dirname, join, relative } from 'node:path';
 import { cruiseUnreadable, impureUnits, readCruise } from './architecture.ts';
 import { changedSet, gitIn } from './changes.ts';
 import { avoidedTerms, findAvoided } from './avoided-terms.ts';
+import { parseFileCostTolerance } from './cost-sentinel.ts';
 import { directivesOf, matchSuppressions, parseTolerance as parseLintTolerance } from './lint-suppressions.ts';
 import { checkInstalledDependencies } from './deps.ts';
 import { e2eResult } from './e2e.ts';
@@ -104,8 +105,6 @@ async function testSources(directory: string, root: string, pattern = /\.test\.t
 }
 
 export interface StaticParts {
-  /** Whether the staged SDK (.scratch/factory-development-sdk-v3) exists when the stage starts. */
-  staged: boolean;
   compile(): Promise<StepResult[]>;
   lint(): Promise<StepResult>;
   depcruise(): Promise<StepResult[]>;
@@ -205,8 +204,8 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
   const timingsPath = join(root, 'node_modules/.cache/software-factory-test-runner/timings.json');
   const tsc = (tier: Tier, signal: AbortSignal) => tool('tsc', tscArguments(tier), signal);
   const prepare = async (signal: AbortSignal): Promise<StepResult> => {
-    const steps = [await tool('prepare-sdk', ['dist/src/workers/sdk-profile.js'], signal)];
-    if (steps[0]!.ok) steps.push(await tool('prepare-sdk', ['dist/src/sandbox/gondolin-sdk-profile.js'], signal));
+    const steps = [await tool('prepare-sdk', ['src/workers/sdk-profile.ts'], signal)];
+    if (steps[0]!.ok) steps.push(await tool('prepare-sdk', ['src/sandbox/gondolin-sdk-profile.ts'], signal));
     return {
       name: 'prepare-sdk',
       ms: steps.reduce((sum, step) => sum + step.ms, 0),
@@ -214,23 +213,17 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
       output: steps.map(step => step.output).join(''),
     };
   };
-  /** Compile once. A fresh tree needs tsc → prepare:sdk → tsc (the #factory-pi types live in the staged SDK). */
+  /** Compile once: the SDK is staged from source first (the #factory-pi types live in the staged SDK), then tsc. */
   const compile = async (tier: Tier, signal: AbortSignal): Promise<StepResult[]> => {
     // The skill packs the Workers and the release build read are built from git before anything else (scripts/skill-pack/materialize.ts).
     const packs = await tool('prepare-skill-packs', ['scripts/skill-pack/materialize.ts'], signal);
     if (!packs.ok) return [packs];
-    return [packs, ...(await compileSources(tier, signal))];
-  };
-  const compileSources = async (tier: Tier, signal: AbortSignal): Promise<StepResult[]> => {
-    if (tier === 'full') await rm(join(root, 'dist'), { recursive: true, force: true });
-    const first = await tsc(tier, signal);
-    if (tier !== 'full') await removeOrphanOutput(root);
-    if (first.ok) return [first, await prepare(signal)];
-    if (existsSync(join(root, '.scratch/factory-development-sdk-v3')) || !existsSync(join(root, 'dist/src/workers/sdk-profile.js'))) return [first];
     const staged = await prepare(signal);
-    if (!staged.ok) return [{ ...first, name: 'tsc (bootstrap)', ok: true, output: '' }, staged];
-    const second = await tsc(tier, signal);
-    return [{ ...first, name: 'tsc (bootstrap)', ok: true, output: '' }, staged, second];
+    if (!staged.ok) return [packs, staged];
+    if (tier === 'full') await rm(join(root, 'dist'), { recursive: true, force: true });
+    const compiled = await tsc(tier, signal);
+    if (tier !== 'full') await removeOrphanOutput(root);
+    return [packs, staged, compiled];
   };
   const changedLintable = async (signal: AbortSignal): Promise<string[] | 'all'> => {
     const git = (args: string[]) => execute('git', args, root, childEnv, signal).then(exit => (exit.code === 0 ? exit.output.split('\n').filter(Boolean) : []));
@@ -391,7 +384,6 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
         return Promise.all(part.filter(id => id in only).map(id => only[id]!()));
       }
       return composeStatic({
-        staged: existsSync(join(root, '.scratch/factory-development-sdk-v3')),
         compile: compiled,
         lint,
         depcruise,
@@ -479,6 +471,8 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
         return {};
       }
     },
+    loadFileCostTolerance: async () =>
+      parseFileCostTolerance(JSON.parse(await readFile(join(root, 'scripts/test-runner/test-file-cost-tolerated.json'), 'utf8'))),
     saveTimings: async timings => {
       await mkdir(dirname(timingsPath), { recursive: true });
       await writeFile(timingsPath, JSON.stringify(timings, null, 1) + '\n');

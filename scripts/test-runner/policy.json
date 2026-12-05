@@ -1,6 +1,6 @@
 {
-  "$comment": "Selection policy of the full Entry Point (scripts/test-runner/run ci = validation by change, full = integral validation). Read by scripts/test-runner/selection.ts. Changing this file widens validation by change to every check. A file that matches documentation is never shared configuration (a .md under scripts/ is documentation). Approved in ADOPTION-PLAN.md. A composition test (one that runs a src/entrypoints/* root as a process) is selected by the import closure of the roots it runs, found by scanning its source: see Composition test in docs/guides/testing-strategy.md.",
-  "version": 10,
+  "$comment": "Selection policy of the full Entry Point (scripts/test-runner/run ci = validation by change, full = integral validation). Read by scripts/test-runner/selection.ts. Changing this file widens validation by change to every check. A file that matches documentation is never shared configuration (a .md under scripts/ is documentation). Shared configuration widens validation by change to every check over its whole input, except a file of a declared configuration scope (scopedConfiguration): that scope wins and runs only its declared checks over their whole input and its declared tests; the file is input to no other check. Only what affects everything widens: the lockfile, the compiler configuration, the Node version and equivalents, and any shared file without a declared scope, so forgetting a scope validates more, never less. Approved in ADOPTION-PLAN.md. A composition test (one that runs a src/entrypoints/* root as a process) is selected by the import closure of the roots it runs, found by scanning its source: see Composition test in docs/guides/testing-strategy.md.",
+  "version": 11,
   "budgetSeconds": 900,
   "base": "main",
   "core": ["src/control/**", "src/workers/**"],
@@ -21,6 +21,21 @@
     ".prettierignore",
     "scripts/**",
     ".github/**"
+  ],
+  "scopedConfiguration": [
+    {
+      "name": "test runner",
+      "files": [
+        "scripts/test-runner/*.ts",
+        "scripts/test-runner/run",
+        "scripts/test-runner/nightly",
+        "scripts/test-runner/*-tolerated.json",
+        "scripts/test-runner/systemd/**"
+      ],
+      "checks": ["types", "lint", "boundaries", "guide-pointers", "format", "secrets", "static-metrics", "avoided-terms"],
+      "tests": ["test/runner/**/*.test.ts"]
+    },
+    { "name": "lint configuration", "files": ["eslint.config.mjs"], "checks": ["lint"], "tests": [] }
   ],
   "documentation": ["**/*.md", "docs/**/*.json", "docs/**/*.jsonl", "docs/**/*.txt", "docs/**/*.log", "docs/**/*.patch", "docs/**/*.yaml", ".scratch/**"],
   "scenarios": ["features/**/*.feature"],
@@ -149,7 +164,7 @@
       "costSeconds": 15
     },
     {
-      "$comment": "The @release scenarios of features/ (today features/instalacao-e-diagnostico.feature), run by the pinned @cucumber/cucumber over the compiled test/e2e/release-steps.ts: the factory of the run's release build (release-fixture, built once per run and shared with release-family), extracted into a root of each scenario's own and run as a process. A family of scenarios: validation by change runs it when the change touches the import closure of release-build or release, the feature or its steps, or widens the validation; otherwise it runs in the integral validation.",
+      "$comment": "The @release scenarios of features/ (today features/instalacao-e-diagnostico.feature), run by the pinned @cucumber/cucumber over the compiled test/e2e/release-steps.ts: the factory of the run's release build (release-fixture, built once per run and shared with release-family), extracted into a root of each scenario's own and run as a process. A family of scenarios that only integral validation runs (docs/adr/0012-validation-by-change-in-180-s-and-release-family-only-integral.md): validation by change reports its last integral outcome, which blocks a change that touches the import closure of release-build or release, the feature or its steps, or widens the validation.",
       "id": "e2e-release",
       "gate": "E2E tests",
       "tier": "full",
@@ -158,8 +173,8 @@
       "scope": "whole",
       "cadence": "periodic",
       "cron": "30 3 * * *",
-      "protectionBetweenRuns": "validation by change runs the @release scenarios when the change touches the import closure of release-build or release, the feature or its steps, package.json, package-lock.json or scripts/**",
-      "residualRisk": "a change in src/ that breaks only what the scenarios observe on the packaged release stays unseen until the next night",
+      "protectionBetweenRuns": "a failed integral outcome blocks validation by change of a change that touches the import closure of release-build or release, the feature or its steps, or widens the validation",
+      "residualRisk": "a change to packaging or dependencies that breaks what the scenarios observe on the packaged release stays unseen until the next night",
       "costSeconds": 130
     },
     {
@@ -175,7 +190,7 @@
       "costSeconds": 900
     },
     {
-      "$comment": "The release family (declared by list, never inferred): it proves packaging and installation, which change rarely. Validation by change runs it only when the change touches the import closure of release-build or release, or of the family's own test modules; package.json, package-lock.json and scripts/** widen the selection to every test. Otherwise it runs in the integral pass, whose outcome for these files is recorded under this check.",
+      "$comment": "The release family (declared by list, never inferred): it proves packaging and installation, which change rarely. Only integral validation runs it, in the integral pass, whose outcome for these files is recorded under this check (docs/adr/0012-validation-by-change-in-180-s-and-release-family-only-integral.md). Validation by change never runs it, even when widened: it reports the last integral outcome, which blocks a change that touches the import closure of release-build or release or of the family's own test modules, or widens the validation.",
       "id": "release-family",
       "gate": "Integration tests",
       "tier": "full",
@@ -184,8 +199,8 @@
       "scope": "whole",
       "cadence": "periodic",
       "cron": "30 3 * * *",
-      "protectionBetweenRuns": "validation by change runs the release family when the change touches the import closure of release-build or release, the family's own test modules, package.json, package-lock.json or scripts/**",
-      "residualRisk": "a change in src/ that breaks only the packaged artifact stays unseen until the next night",
+      "protectionBetweenRuns": "a failed integral outcome blocks validation by change of a change that touches the import closure of release-build or release or of the family's own test modules, or widens the validation",
+      "residualRisk": "a change to packaging or dependencies that breaks the packaged artifact stays unseen until the next night",
       "costSeconds": 114
     },
     {
@@ -214,7 +229,7 @@
       "costSeconds": 410
     },
     {
-      "$comment": "Canonical change sentinel (scripts/test-runner/cost-sentinel.ts), report only: for each canonical change, the planner of validation by change selects what it would run, and its wall clock is estimated from that night's static stage and first-pass times per test file, over the machine's lanes, against limitSeconds. The estimate goes to the nightly report and never fails the check: times measured under the load of the integral validation's own lanes vary too much from one night to the next to judge a change. Runs no test.",
+      "$comment": "Canonical change sentinel (scripts/test-runner/cost-sentinel.ts): for each canonical change, the planner of validation by change selects what it would run, and its wall clock is estimated from that night's static stage, first-pass times per test file and in-process scenarios (one more unit of the lanes when the plan selects them), over the machine's lanes, against the change's limitSeconds. A judged change (the code ones) over its limit fails the check, and the red nightly report becomes a ticket; the documentation ones are only reported. Validation by change never judges its own clock. Runs no test.",
       "id": "canonical-change-cost",
       "gate": "Validation cost",
       "tier": "full",
@@ -223,16 +238,29 @@
       "cadence": "periodic",
       "cron": "30 3 * * *",
       "protectionBetweenRuns": "none: validation by change reports its own estimate but never judges it against the limit",
-      "residualRisk": "a change that pushes a canonical change over the limit blocks nothing: it shows only in the next nightly report",
+      "residualRisk": "a change that pushes a canonical change of code over the limit blocks nothing until the next night, whose report it turns red",
       "costSeconds": 1,
-      "limitSeconds": 180,
       "canonicalChanges": [
-        { "name": "one line in a Control rule", "files": ["src/control/rules/admission.ts"] },
-        { "name": "one line in a Workers file", "files": ["src/workers/gates.ts"] },
-        { "name": "one line in the CLI entrypoint", "files": ["src/entrypoints/cli.ts"] },
-        { "name": "one line in a docs/ guide", "files": ["docs/guides/testing-strategy.md"] },
-        { "name": "one line in GLOSSARY.md", "files": ["GLOSSARY.md"] }
+        { "name": "one line in a Control rule", "files": ["src/control/rules/admission.ts"], "limitSeconds": 180, "judged": true },
+        { "name": "one line in a Workers file", "files": ["src/workers/gates.ts"], "limitSeconds": 180, "judged": true },
+        { "name": "one line in the CLI entrypoint", "files": ["src/entrypoints/cli.ts"], "limitSeconds": 180, "judged": true },
+        { "name": "one line in a docs/ guide", "files": ["docs/guides/testing-strategy.md"], "limitSeconds": 180, "judged": false },
+        { "name": "one line in GLOSSARY.md", "files": ["GLOSSARY.md"], "limitSeconds": 180, "judged": false }
       ]
+    },
+    {
+      "$comment": "Per-file limit (scripts/test-runner/cost-sentinel.ts): each test file validation by change can select (outside the full tier of test/tiers.json and every family of familyRoots) fails the check when tonight's first pass took it over fileLimitSeconds, named with its time and the limit. The files over it at adoption are tolerated one by one in scripts/test-runner/test-file-cost-tolerated.json, each with the ticket that will reduce it; a tolerated file that fits again fails until its entry goes. appliesTo is that list only, a file of the test runner configuration scope, which is input to no periodic check: a red night turns integral validation red and blocks only the validation by change that widens, never one that edits the list nor every change to test/. Runs no test.",
+      "id": "test-file-cost",
+      "gate": "Validation cost",
+      "tier": "full",
+      "appliesTo": ["scripts/test-runner/test-file-cost-tolerated.json"],
+      "scope": "whole",
+      "cadence": "periodic",
+      "cron": "30 3 * * *",
+      "protectionBetweenRuns": "none: validation by change never judges the time of a test file",
+      "residualRisk": "a change that makes a selectable test file cost more than the limit blocks nothing until the next night, whose report it turns red",
+      "costSeconds": 1,
+      "fileLimitSeconds": 30
     }
   ]
 }

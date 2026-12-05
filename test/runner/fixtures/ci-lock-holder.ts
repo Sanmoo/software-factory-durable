@@ -46,6 +46,7 @@ const outcome = await runTier(
     listTests: async () => [],
     readTestSources: async () => new Map(),
     loadTimings: async () => ({}),
+    loadFileCostTolerance: async () => [],
     saveTimings: async () => {},
     sandboxRoot: async () => {
       throw new Error('unused');

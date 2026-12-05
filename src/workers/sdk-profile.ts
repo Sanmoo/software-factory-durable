@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
-import { cp, lstat, mkdir, readFile, readlink, realpath, readdir, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdtemp, readFile, readlink, realpath, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const run = promisify(execFile);
@@ -86,6 +86,32 @@ async function ownedTree(path: string, root = path): Promise<void> {
   if (info.isDirectory()) for (const name of await readdir(path)) await ownedTree(join(path, name), root);
 }
 
+/**
+ * Prepares `staging` once, unless it exists: `build` fills a private sibling, published by one rename, so an interrupted preparation
+ * never leaves a partial staging. A concurrent preparation that published first wins and this copy is discarded; the caller verifies
+ * whichever was published.
+ */
+async function publishOnce(staging: string, build: (temporary: string) => Promise<void>): Promise<void> {
+  const exists = await lstat(staging).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+      return false;
+    },
+  );
+  if (exists) return;
+  // shortcut: a killed process leaves its sibling in .scratch, never read again; remove it by hand if they pile up.
+  const temporary = await mkdtemp(`${staging}.tmp-`);
+  try {
+    await build(temporary);
+    await rename(temporary, staging).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOTEMPTY' && error.code !== 'EEXIST') throw error;
+    });
+  } finally {
+    await rm(temporary, { recursive: true, force: true });
+  }
+}
+
 /** Offline development build only. Never modifies the installed upstream package. `project` defaults to the working directory. */
 export async function prepareDevelopmentSdk(project = process.cwd()) {
   const base = await realpath(project);
@@ -148,10 +174,18 @@ export async function prepareDevelopmentSdk(project = process.cwd()) {
   const scratch = join(base, '.scratch');
   if ((await realpath(scratch)) !== scratch) throw new Error('SDK_STAGING_NOT_PRIVATE');
   const staging = join(base, sdkStagingDirectory);
-  let exists = false;
-  await mkdir(staging, { mode: 0o700 }).catch(error => {
-    if (error.code !== 'EEXIST') throw error;
-    exists = true;
+  if (sha(imageMimeFacade.bytes) !== imageMimeFacade.sha256) throw new Error('SDK_FACADE_DRIFT');
+  await publishOnce(staging, async temporary => {
+    const target = join(temporary, 'sdk');
+    await cp(installed, target, { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true });
+    await writeFile(join(target, 'dist/core/tools/read.js'), patched);
+    await run('git', ['apply', `--directory=${target}`, '--unsafe-paths', asyncPatch], { cwd: base, timeout: 10000 });
+    await run('git', ['apply', `--directory=${target}`, '--unsafe-paths', lexicalPatch], { cwd: base, timeout: 10000 });
+    for (const [file, hashes] of Object.entries(correctedFiles)) {
+      if (sha(await readFile(join(target, file))) !== hashes.after) throw new Error('SDK_PATCH_DRIFT');
+    }
+    await writeFile(join(temporary, imageMimeFacade.file), imageMimeFacade.bytes, { mode: 0o600, flag: 'wx' });
+    await writeFile(join(temporary, 'profile.json'), profileBytes, { mode: 0o600, flag: 'wx' });
   });
   await ownedTree(staging);
   if ((await readdir(staging)).some(name => !['sdk', 'profile.json', imageMimeFacade.file].includes(name))) throw new Error('SDK_STAGING_DRIFT');
@@ -177,33 +211,17 @@ export async function prepareDevelopmentSdk(project = process.cwd()) {
     )
       throw new Error('SDK_STAGING_DRIFT');
   }
-  if (!exists) {
-    await cp(installed, target, { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true });
-    await writeFile(join(target, 'dist/core/tools/read.js'), patched);
-    await run('git', ['apply', `--directory=${target}`, '--unsafe-paths', asyncPatch], { cwd: base, timeout: 10000 });
-    await run('git', ['apply', `--directory=${target}`, '--unsafe-paths', lexicalPatch], { cwd: base, timeout: 10000 });
-    for (const [file, hashes] of Object.entries(correctedFiles)) {
-      if (sha(await readFile(join(target, file))) !== hashes.after) throw new Error('SDK_PATCH_DRIFT');
-    }
-  }
   await ownedTree(target);
   await verify();
-  if (sha(imageMimeFacade.bytes) !== imageMimeFacade.sha256) throw new Error('SDK_FACADE_DRIFT');
-  const facadePath = join(staging, imageMimeFacade.file);
-  const profilePath = join(staging, 'profile.json');
-  if (exists) {
-    for (const [path, bytes, code] of [
-      [facadePath, imageMimeFacade.bytes, 'SDK_FACADE_DRIFT'],
-      [profilePath, profileBytes, 'SDK_STAGING_DRIFT'],
-    ]) {
-      if (!path || bytes === undefined || !code) throw new Error('SDK_STAGING_DRIFT');
-      const info = await lstat(path);
-      if (!info.isFile() || info.nlink !== 1 || info.mode & 0o077 || (await readFile(path, 'utf8')) !== bytes) throw new Error(code);
-    }
-    return evidence;
+  for (const [path, bytes, code] of [
+    [join(staging, imageMimeFacade.file), imageMimeFacade.bytes, 'SDK_FACADE_DRIFT'],
+    [join(staging, 'profile.json'), profileBytes, 'SDK_STAGING_DRIFT'],
+  ]) {
+    if (!path || bytes === undefined || !code) throw new Error('SDK_STAGING_DRIFT');
+    const info = await lstat(path);
+    if (!info.isFile() || info.nlink !== 1 || info.mode & 0o077 || (await readFile(path, 'utf8')) !== bytes) throw new Error(code);
   }
-  await writeFile(facadePath, imageMimeFacade.bytes, { mode: 0o600, flag: 'wx' });
-  await writeFile(profilePath, profileBytes, { mode: 0o600, flag: 'wx' });
   return evidence;
 }
-if (process.argv[1]?.endsWith('/sdk-profile.js')) console.log(JSON.stringify(await prepareDevelopmentSdk()));
+// Run from the source by Node's type stripping, before tsc: only node: imports and erasable syntax here.
+if (import.meta.main) console.log(JSON.stringify(await prepareDevelopmentSdk()));
