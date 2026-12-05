@@ -102,6 +102,9 @@ _Avoid_: fonte necessária
 **Finding** (Achado):
 Problema que um Reviewer aponta numa Proposta, com a sua base e o seu local.
 
+**Validation** (Validação):
+Comando documentado no repositório que o Builder roda sobre a sua Proposta e declara ao entregá-la. A fábrica confere o resultado; uma Validação que falhou impede a publicação.
+
 **Triager** (Triador):
 Agente que avalia sozinho um Ticket ainda não especificado e decide seu estado de triagem.
 
