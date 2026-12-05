@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { AccessDependencies, ChecksEvaluation, ControlInput, ControlReceipt, ReadinessEffect, ReadinessEvaluation, ReadinessView } from '../types.js';
-import { githubOnly, ticketKey } from '../rules/admission.js';
+import { ticketKey } from '../rules/admission.js';
 import { evaluateChecks, type ChecksObservation } from '../rules/checks.js';
 import { evaluateReadiness, internalReadiness, isHumanReady, readinessAction, readinessFingerprint, readinessNextStep, sameBasis } from '../rules/readiness.js';
 import { checksTarget, recordChecks, type ChecksTarget } from './checks.js';
 import { evaluateWorkDependencies } from './polling.js';
-import { evaluateJiraWorkOf } from './jira-evaluation.js';
 import type { OwnCycleFacts, StackBase, StackDependencies } from '../rules/dependencies.js';
 import type { DependencyEvaluation } from '../types.js';
 import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './admission.js';
@@ -334,23 +333,15 @@ export type ReadinessDeskOptions = {
   perPass?: number;
 };
 
-/** The fresh dependency evaluation before a recheck. Jira ticket 08: a Jira Work's dependencies are its Card's visible blockers at its origin (never the GitHub graph). */
+/** The fresh dependency evaluation before a recheck, through the Dependency port of the Work's origin. */
 async function freshDependencies(deps: ReadinessDeskOptions, work: WorkRecord, dependencyAttempt: string) {
-  const { evaluation } =
-    work.ticket.tracker === 'jira'
-      ? await evaluateJiraWorkOf(
-          deps.access,
-          work.ticket,
-          dependencyAttempt,
-          async result => (await deps.dependencies.stackBase?.(work.work_id, result)) ?? null,
-        )
-      : await evaluateWorkDependencies(
-          deps.access.tracker,
-          deps.dependencies.ownCycles,
-          githubOnly(work.ticket),
-          dependencyAttempt,
-          async result => (await deps.dependencies.stackBase?.(work.work_id, result)) ?? null,
-        );
+  const { evaluation } = await evaluateWorkDependencies(
+    deps.access,
+    deps.dependencies.ownCycles,
+    work.ticket,
+    dependencyAttempt,
+    async result => (await deps.dependencies.stackBase?.(work.work_id, result)) ?? null,
+  );
   return evaluation;
 }
 

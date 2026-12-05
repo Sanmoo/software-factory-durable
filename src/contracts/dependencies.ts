@@ -42,4 +42,6 @@ export type DependencyObservation = {
   problems: DependencyObservationProblem[];
   principals: DependencyPrincipal[];
   limitations: string[];
+  /** How the tracker names the observed Ticket now, when this read saw it (a Jira key may change): presentation only. */
+  root?: { label: string; url: string };
 };

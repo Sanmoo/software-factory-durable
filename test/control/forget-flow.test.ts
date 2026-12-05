@@ -357,7 +357,7 @@ test('AC1/AC3/AC4/AC5/AC7: a delivered Work is forgotten after plan + confirmati
   // Own blocker: still own, satisfied by the delivered cycle from the minimal memory (issue #5 is blocked by #3).
   const remote = { issues: [remoteIssue(3, { state: 'closed', stateReason: 'completed' }), remoteIssue(5, { blockedBy: [3] })], pulls: {} };
   const gh = githubDoubles(remote);
-  const evaluate = async () => (await evaluateWorkDependencies(gh.tracker, ids => ownCycles(h.session, ids), ticket(5), 'attempt')).evaluation;
+  const evaluate = async () => (await evaluateWorkDependencies({ tracker: gh.tracker }, ids => ownCycles(h.session, ids), ticket(5), 'attempt')).evaluation;
   let evaluation = await evaluate();
   assert.deepEqual(
     [evaluation.conclusion, evaluation.blockers[0]?.classification, evaluation.blockers[0]?.work_id, evaluation.blockers[0]?.satisfied],
@@ -563,7 +563,7 @@ test('AC2: open, closed-unmerged, protected or resource-holding Works are refuse
   assert.match(eligible.plan!.keeps.join('\n'), /own pull request #42 of this cancelled cycle stays watched/);
   // The cancelled own blocker is satisfied by its issue closed as completed (Done); it is never external.
   const gh = githubDoubles({ issues: [remoteIssue(3, { state: 'closed', stateReason: 'completed' }), remoteIssue(5, { blockedBy: [3] })], pulls: {} });
-  const evaluation = (await evaluateWorkDependencies(gh.tracker, ids => ownCycles(h.session, ids), ticket(5), 'attempt')).evaluation;
+  const evaluation = (await evaluateWorkDependencies({ tracker: gh.tracker }, ids => ownCycles(h.session, ids), ticket(5), 'attempt')).evaluation;
   assert.deepEqual([evaluation.conclusion, evaluation.blockers[0]?.classification, evaluation.reasons[0]?.code], ['satisfied', 'own', undefined]);
   assert.deepEqual(await admitTicket(h.session, admission()), { kind: 'existing', work_id: h.work_id });
   // Review MED (spec §12.3): the closed PR is still watched from the memory; a human reopens and merges it later → the memory becomes a delivery.
@@ -575,7 +575,7 @@ test('AC2: open, closed-unmerged, protected or resource-holding Works are refuse
   await h.delivery.cycle();
   memory = (await readForgotten(h.session))[0]!;
   assert.deepEqual([memory.result, memory.mergeConfirmed, memory.pullRequest?.number, memory.watch?.state], ['delivered', true, 42, 'delivered']);
-  const satisfied = (await evaluateWorkDependencies(gh.tracker, ids => ownCycles(h.session, ids), ticket(5), 'attempt')).evaluation;
+  const satisfied = (await evaluateWorkDependencies({ tracker: gh.tracker }, ids => ownCycles(h.session, ids), ticket(5), 'attempt')).evaluation;
   assert.deepEqual([satisfied.conclusion, satisfied.blockers[0]?.classification], ['satisfied', 'own']);
   await h.delivery.cycle();
   assert.equal(h.repository.calls.filter(call => call.method === 'readOwnMerge').length, reads + 2, 'a delivered memory is no longer read');
