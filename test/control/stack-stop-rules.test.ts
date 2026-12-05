@@ -79,6 +79,18 @@ test('a Work not yet on a stack stops on the Base its last Execution started ove
   assert.equal(pileStop(records[1]!, [...records, next], dependencyOf(1))?.stopped.work_id, 'w1', 'a new cycle of the Base does not take its place');
 });
 
+test('a Jira Card below is a Dependency when a reason of the evaluation names its Card', () => {
+  const card = (n: number): Partial<PileWork> => ({ ticket: { tracker: 'jira', key: `PAG-${n}` } });
+  const records = [work(1, { ...card(1), result: 'cancelled' }), work(2, { ...card(2), over: 1 })];
+  const named = [{ url: 'https://acme.atlassian.net/browse/PAG-1' }];
+  assert.deepEqual(pileStop(records[1]!, records, named), {
+    cause: 'base-cancelled',
+    stopped: { work_id: 'w1', ticket: 'PAG-1', pullRequest: 7 },
+    dependency: true,
+  });
+  assert.equal(pileStop(records[1]!, records, [{ url: 'https://acme.atlassian.net/browse/PAG-10' }])?.dependency, false);
+});
+
 test('a pile that loops on itself ends without a stop', () => {
   const records = [work(1, { joinedOver: 2 }), work(2, { joinedOver: 1 })];
   assert.equal(pileStop(records[0]!, records, []), null);

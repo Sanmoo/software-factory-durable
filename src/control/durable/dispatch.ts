@@ -1833,7 +1833,8 @@ export function createDispatcher(deps: {
    */
   async function superviseStack(work: WorkRecord, listing: readonly WorkRecord[]): Promise<boolean> {
     if (work.result !== 'open') return false;
-    const pile = pileStop(work, listing, work.dependencies?.latest?.blockers ?? []);
+    const latest = work.dependencies?.latest;
+    const pile = pileStop(work, listing, [...(latest?.blockers ?? []), ...(latest?.reasons ?? [])]);
     await settleStackStop(work, pile, ['base-closed', 'base-cancelled']);
     if (pile) return false;
     if (work.stack?.stack != null) {
