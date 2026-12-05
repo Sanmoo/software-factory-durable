@@ -67,8 +67,9 @@ function recoveryBasis(
   // The quota of the Harness ran out: its wait charges nothing, and the Builder resumes the interrupted work when it ends.
   if (!pending)
     return end.outcome === 'failure' && end.code === harnessQuotaCode ? { previousExecutionId, reason: 'OPERATIONAL_RECOVERY', code: end.code } : null;
-  // A timeout is recovered only after the developer's `continue` lifted its block: the substitute has a new clock.
-  if (end.outcome === 'failure' || end.outcome === 'timeout')
+  // A timeout is recovered only after the developer's `continue` lifted its block: the substitute has a new clock. A Question lost at the
+  // end (its code) is recovered too: the Builder asks again.
+  if (end.outcome === 'failure' || end.outcome === 'timeout' || lostQuestionEnd(end))
     return {
       previousExecutionId,
       reason: pending.kind === 'budget-continuation' ? 'BUDGET_CONTINUATION' : 'OPERATIONAL_RECOVERY',
@@ -76,6 +77,9 @@ function recoveryBasis(
     };
   return end.outcome === 'completed' ? completedRecovery(previousExecutionId, pending.reason) : null;
 }
+/** A Question end waits for the answer to the Question recorded by its Execution; one without a recorded Question lost it (its code). */
+export const awaitsAnswer = (end: ExecutionView['end'] | null | undefined) => end?.outcome === 'question' && Boolean(end.questionId);
+const lostQuestionEnd = (end: NonNullable<ExecutionView['end']>) => end.outcome === 'question' && Boolean(end.code) && !end.questionId;
 /**
  * The completed Execution is recovered like an interrupted one: its Builder resumes the preserved work and hands off again. So it is after
  * the operator's new review round and after the developer's `continue` on a publication stop (the stop's code follows the prefix).
@@ -179,7 +183,7 @@ export async function admitExecution(
     // Every pending authorized scope change is bound to THIS Execution (ticket 11), and the resumption basis must name exactly them.
     const scopeUpdateIds = pendingScope(work).map(update => update.scopeUpdateId);
     const sameScope = JSON.stringify(input.resume?.scopeUpdateIds ?? []) === JSON.stringify(scopeUpdateIds);
-    if (previous?.end?.outcome === 'question') {
+    if (previous?.end && awaitsAnswer(previous.end)) {
       const question = input.resume?.questionId ? (await tx.doc(questions, input.resume.questionId, null)).question : null;
       if (
         !input.resume ||

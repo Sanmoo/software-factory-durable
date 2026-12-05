@@ -142,7 +142,8 @@ export function recordQuestionDocument(
 
 /**
  * The worker ended with a question that has no record: its content was not intact (`QUESTION_CONTENT_LOST`) or it could not be recorded
- * (`QUESTION_NOT_RECORDED`, e.g. the Work stopped being current). Block explicitly; never invent or publish a question.
+ * (`QUESTION_NOT_RECORDED`, e.g. the Work stopped being current). Never invent or publish a question: once the Execution ceased, the
+ * Factory sends the Work back to its Builder, which asks again.
  */
 export async function recordContentLost(
   session: Session,
@@ -166,7 +167,7 @@ export async function recordContentLost(
           ...(boundQuestionId ? { questionId: boundQuestionId } : {}),
           nextStep:
             `Execution ${executionId} reported question ${/^[0-9a-f-]{36}$/.test(questionId) ? questionId : '(invalid id)'} but ${reason}; ` +
-            "nothing was published or invented. Inspect the worker's preserved Records evidence and decide explicitly.",
+            'nothing was published or invented. Once the Execution ceased, the Factory sends the Work back to its Builder, which asks again.',
         }),
       );
     return 'recorded' as const;

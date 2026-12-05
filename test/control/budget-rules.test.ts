@@ -235,11 +235,11 @@ test('the timeout impediments name the timeout, the evidence and the next step',
   assert.deepEqual(overrunNotExcludedImpediment(60, at), {
     code: 'TIMEOUT_OVERRUN_NOT_EXCLUDED',
     scope: 'work',
-    owner: 'developer',
+    owner: 'none',
     since: at,
     nextStep:
       'The end of the previous Execution was lost (controller restart); with a configured timeout of 60 s an overrun cannot be ' +
-      'excluded from the evidence, so it is not resumed automatically. Inspect the Execution and decide explicitly (recovery, ticket 26).',
+      'excluded from the evidence. The Factory resumes the Work by itself in one operational recovery once nothing of the Execution can still act.',
   });
 });
 

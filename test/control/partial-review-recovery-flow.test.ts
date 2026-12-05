@@ -659,7 +659,7 @@ test("a failure inside one role's recovery never abandons the sibling: all roles
 const retryLimited = (h: Awaited<ReturnType<typeof harness>>) =>
   h.settle('REVIEWER_RETRY_LIMIT settled', value => value.execution?.state === 'ended' && value.execution.slot.held === false);
 
-test('operator decision 2026-11-15: after 2 failed retries of the same role in the round the Execution stops REVIEWER_RETRY_LIMIT, even with budget left', async t => {
+test('after 2 failed retries of the same role in the round the Execution stops REVIEWER_RETRY_LIMIT, even with budget left, and the Factory opens a new review round by itself', async t => {
   const h = await harness(t, { captures: [capture(1, '1', true)], behaviour: role => (role === 'spec' ? 'fail' : 'clean') }, { recoveryLimit: 10 });
   const work = await retryLimited(h);
   const round = work.execution!.review!.rounds[0]!;
@@ -672,27 +672,24 @@ test('operator decision 2026-11-15: after 2 failed retries of the same role in t
   ]);
   assert.deepEqual([round.reviewers.spec.attempt, round.reviewers.spec.notRetried?.code, work.budget!.recoveries.consumed], [3, 'REVIEWER_RETRY_LIMIT', 0]);
   assert.equal(h.execution.directives.length, 0, 'nothing is delivered: the unverified round never reaches the Builder as results');
-  // It never stays held. The own boot (the suspended Builder) is stopped and the Execution settled at once: Slot released, nothing
-  // retried automatically, and the Work blocked for the operator's decision, which the impediment names.
+  // It never stays held. The own boot (the suspended Builder) is stopped and the Execution settled at once: Slot released.
   assert.deepEqual(
     [work.execution!.held?.code, work.execution!.end?.outcome, work.execution!.end?.code, work.execution!.end?.cessation],
     ['REVIEWER_RETRY_LIMIT', 'failure', 'REVIEWER_RETRY_LIMIT', 'confirmed'],
   );
-  assert.deepEqual(
-    work.execution!.recovery!.map(item => [item.trigger, item.decision, item.code]),
-    [['review-retry-limit', 'blocked', 'REVIEWER_RETRY_LIMIT']],
-  );
   assert.ok(h.execution.kinds.indexOf('stop') > h.execution.kinds.indexOf('end-spec-r1a3'), 'the own boot is stopped after the last reviewer ended');
-  assert.equal(work.pendingRecovery, null, 'no automatic recovery');
-  const blocked = work.impediments.find(item => item.code === 'RECOVERY_BLOCKED')!;
-  assert.ok(
-    blocked.nextStep.includes(`factory resume ${work.work_id} --new-review-round --request-id <id>`) &&
-      blocked.nextStep.includes(`factory cancel ${work.work_id}`),
-    blocked.nextStep,
+  assert.equal(
+    work.impediments.some(item => item.code === 'RECOVERY_BLOCKED'),
+    false,
+    'no block waits for anyone',
+  );
+  assert.deepEqual(
+    [work.execution!.reviewRetryLimit?.decision, work.execution!.reviewRetryLimit?.operator, work.pendingRecovery?.reason, work.pendingRecovery?.waitSeconds],
+    ['new-review-round', { kind: 'factory' }, 'self-recovery:RECOVERY_BLOCKED', 5],
   );
 });
 
-test('the operator decides a NEW REVIEW ROUND: one audited, deduplicated decision; the Work comes back through ONE operational recovery that reviews again', async t => {
+test('the new review round the Factory opened comes back through ONE operational recovery that reviews again; the operator command has nothing to do', async t => {
   const h = await harness(
     t,
     {
@@ -703,38 +700,11 @@ test('the operator decides a NEW REVIEW ROUND: one audited, deduplicated decisio
     { recoveryLimit: 10 },
   );
   const work = await retryLimited(h);
-  const decide = (request_id: string) =>
-    h.control.accept({ request_id, operation: 'resume', work_id: work.work_id, new_review_round: true, origin: 'local-cli' });
-  // A plain resume never lifts it; nothing accepts the unverified round.
-  const plain = await h.control.accept({ request_id: 'r51-plain', operation: 'resume', work_id: work.work_id, origin: 'local-cli' });
-  assert.equal('reason' in plain && plain.reason, 'NOTHING_TO_RESUME');
-  const receipt = await decide('r51-round');
-  assert.deepEqual(receipt, {
-    kind: 'durable',
-    request_id: 'r51-round',
-    operation: 'resume',
-    work_id: work.work_id,
-    outcome: 'accepted',
-    reason: null,
-    created: null,
-  });
-  assert.deepEqual(await decide('r51-round'), receipt, 'replay returns the recorded receipt');
-  const again = await decide('r51-again');
+  const again = await h.control.accept({ request_id: 'r51-again', operation: 'resume', work_id: work.work_id, new_review_round: true, origin: 'local-cli' });
   assert.deepEqual(['outcome' in again && again.outcome, 'reason' in again && again.reason], ['already-satisfied', 'NEW_REVIEW_ROUND_ALREADY_DECIDED']);
-  let after = await h.settle('decision recorded', value => value.pendingRecovery !== null);
-  const decision = after.execution!.reviewRetryLimit!;
-  assert.deepEqual([decision.decision, decision.request_id, decision.operator], ['new-review-round', 'r51-round', { kind: 'local-administrator' }]);
-  assert.deepEqual(
-    after.history.filter(item => item.event === 'review-retry-limit-decided').map(item => ('detail' in item ? item.detail : null)),
-    ['r51-round:new-review-round'],
-  );
-  assert.deepEqual(
-    [after.impediments.some(item => item.code === 'RECOVERY_BLOCKED'), after.pendingRecovery!.reason, after.pendingRecovery!.waitSeconds],
-    [false, 'operator-new-review-round', 5],
-  );
   // The persisted wait (5 s: the reviewer retries consumed no recovery) runs on the calendar; then the recovery Execution hands off and is reviewed again.
   h.execution.jumpCalendar(60000);
-  after = await h.settle(
+  const after = await h.settle(
     'recovery reviewed and completed',
     value => value.execution?.executionId !== work.execution!.executionId && value.execution?.end?.outcome === 'completed',
   );
@@ -748,22 +718,16 @@ test('the operator decides a NEW REVIEW ROUND: one audited, deduplicated decisio
   assert.match(h.execution.directives.at(-1)!.prompt, /Round conclusion: clean/);
 });
 
-test('the operator CANCELS instead: the decision is recorded and the cancellation ceases at once (nothing held, no Slot, no restart)', async t => {
+test('a cancel during the wait of that new review round cancels the Work at once (nothing held, no Slot, no restart)', async t => {
   const h = await harness(t, { captures: [capture(1, '1', true)], behaviour: role => (role === 'spec' ? 'fail' : 'clean') }, { recoveryLimit: 10 });
   const work = await retryLimited(h);
   const receipt = await h.control.accept({ request_id: 'r51-cancel', operation: 'cancel', work_id: work.work_id, origin: 'local-cli' });
   assert.equal('outcome' in receipt && receipt.outcome, 'accepted');
   const after = await h.settle('cancellation ceased', value => value.cancellation?.state === 'ceased');
-  assert.deepEqual(
-    [after.result, after.execution!.reviewRetryLimit?.decision, after.execution!.reviewRetryLimit?.request_id],
-    ['cancelled', 'cancel', 'r51-cancel'],
-  );
-  assert.deepEqual(
-    after.history.filter(item => item.event === 'review-retry-limit-decided').map(item => ('detail' in item ? item.detail : null)),
-    ['r51-cancel:cancel'],
-  );
+  assert.deepEqual([after.result, after.pendingRecovery], ['cancelled', null]);
   const round = await h.control.accept({ request_id: 'r51-late', operation: 'resume', work_id: work.work_id, new_review_round: true, origin: 'local-cli' });
-  assert.equal('reason' in round && round.reason, 'WORK_CANCELLED', 'a cancel decision is final');
+  assert.equal('reason' in round && round.reason, 'WORK_CANCELLED', 'a cancel is final');
+  h.execution.jumpCalendar(60000);
   assert.equal(activations(h.execution.kinds).filter(kind => kind === 'activate-builder').length, 1, 'nothing runs again');
 });
 

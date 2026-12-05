@@ -156,8 +156,8 @@ export function overrunNotExcludedImpediment(timeoutSeconds: number, since: stri
     since,
     nextStep:
       `The end of the previous Execution was lost (controller restart); with a ` +
-      `configured timeout of ${timeoutSeconds} s an overrun cannot be excluded from the evidence, so it is not resumed automatically. Inspect the ` +
-      'Execution and decide explicitly (recovery, ticket 26).',
+      `configured timeout of ${timeoutSeconds} s an overrun cannot be excluded from the evidence. The Factory resumes the Work by itself in one ` +
+      'operational recovery once nothing of the Execution can still act.',
   });
 }
 

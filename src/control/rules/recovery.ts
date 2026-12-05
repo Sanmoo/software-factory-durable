@@ -327,8 +327,8 @@ export function recoveryImpediment(
         'substitute starts. Inspect the environment (`factory show`) and stop what still runs on the host; then restart the controller (`factory run`, ' +
         'or its service): its boot observes the cessation again and releases the Slot.'
       : code === 'RECOVERY_START_UNCERTAIN'
-        ? `It cannot be established whether the interrupted Execution started (${detail}); its budget reservation is kept (never consumed or released ` +
-          'by guess). Inspect the Records evidence of the Execution and decide explicitly.'
+        ? `It cannot be established whether the interrupted Execution started (${detail}); its budget reservation counts as spent, and the Factory ` +
+          'resumes the Work by itself in one operational recovery once nothing of the Execution can still act.'
         : code === 'RECOVERY_BLOCKED' && blockedRecoveryOwner(detail) === 'operator'
           ? `The interrupted Execution ended with ${detail}, a configuration or credential failure of the installation that repeating cannot fix: ` +
             'nothing is retried automatically. Fix it in the installation, then `factory cancel <work>` and `factory new <owner/repo#number>` for a new cycle.'
@@ -379,11 +379,11 @@ export function blockedRequestImpediment(workId: string, reference: string, code
       scope: 'work',
       since,
       nextStep:
-        `The interrupted Builder preserved a request in Records that could not be read intact (${code}); ` +
-        'nothing is retried automatically and the lost request is never reconstructed. Inspect the Execution evidence; to continue WITHOUT it, ' +
-        `\`factory resume ${workId} --override-blocked-recovery ${reference} --request-id <id>\` (one operational recovery unit), or \`factory cancel ${workId}\`.`,
+        `The interrupted Builder preserved a request in Records that could not be read intact (${code}); the lost request is never reconstructed. ` +
+        'The Factory continues WITHOUT it by itself, in one operational recovery unit, once nothing of the Execution can still act; or ' +
+        `\`factory resume ${workId} --override-blocked-recovery ${reference} --request-id <id>\`, or \`factory cancel ${workId}\`.`,
     },
-    blockedRecoveryOwner(null),
+    'none',
   );
 }
 
@@ -640,11 +640,11 @@ export function reviewerRetryLimitImpediment(workId: string, since: string): Imp
       since,
       nextStep:
         'A reviewer failed again after its 2 automatic retries in the review round ' +
-        '(REVIEWER_RETRY_LIMIT); its own boot was stopped and nothing is retried automatically. Inspect the reviewer failures (`factory show`), then decide: ' +
-        `a new review round, \`factory resume ${workId} --new-review-round --request-id <id>\` (one operational recovery unit: the Builder resumes on the ` +
-        `preserved workspace and hands off again for a new round with the current reviewer budget), or \`factory cancel ${workId}\`. The unverified round is never accepted as verified.`,
+        '(REVIEWER_RETRY_LIMIT); its own boot was stopped. The Factory opens a new review round by itself, in one operational recovery unit ' +
+        '(the Builder resumes on the preserved workspace and hands off again for a new round with the current reviewer budget); or ' +
+        `\`factory resume ${workId} --new-review-round --request-id <id>\`, or \`factory cancel ${workId}\`. The unverified round is never accepted as verified.`,
     },
-    blockedRecoveryOwner(null),
+    'none',
   );
 }
 

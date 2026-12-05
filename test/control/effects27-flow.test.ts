@@ -94,7 +94,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }) {
   return { dir, start, halt, work, show, until, interrupted, current: () => current! };
 }
 
-test('review MED 2 (AC5): a preserved request whose content is lost (partial record) maps to RECOVERY_BLOCKED; nothing invented, no recovery, no new activation', async t => {
+test('a preserved request whose content is lost (partial record) is never invented: the Factory continues without it in one operational recovery', async t => {
   const h = await harness(t);
   const work = await h.interrupted(
     { kind: 'ask-preserved', questionId: qid(1), question: 'Which port?', partial: true },
@@ -102,15 +102,17 @@ test('review MED 2 (AC5): a preserved request whose content is lost (partial rec
   );
   const execution = work.execution!;
   assert.deepEqual(
-    [execution.end!.outcome, execution.end!.code, execution.recovery!.at(-1)!.decision, execution.recovery!.at(-1)!.question],
-    ['failure', 'QUESTION_RECORD_INCOMPLETE', 'blocked', 'found:QUESTION_RECORD_INCOMPLETE'],
+    [execution.end!.outcome, execution.end!.code, execution.recovery!.at(-1)!.question],
+    ['failure', 'QUESTION_RECORD_INCOMPLETE', 'found:QUESTION_RECORD_INCOMPLETE'],
   );
-  assert.ok(
+  assert.equal(
     work.impediments.some(item => item.code === 'RECOVERY_BLOCKED'),
-    'blocked for an explicit decision',
+    false,
+    'no block waits for anyone',
   );
-  assert.deepEqual([work.questions.length, work.pendingRecovery], [0, null], 'no Question invented; no operational recovery');
-  assert.equal(h.current().doubles.calls('activate').length, 1, 'only the interrupted activation: nothing started by this boot');
+  assert.equal(work.questions.length, 0, 'no Question invented');
+  assert.equal(work.pendingRecovery?.reason, 'self-recovery:RECOVERY_BLOCKED', 'one operational recovery continues without the lost request');
+  assert.equal(execution.blockedRequest?.override?.operator.kind, 'factory');
 });
 
 test('review MED 1: a TRANSIENT Records failure when nothing was asked keeps the ordinary recovery (bounded retries, noted), never a QUESTION_* block', async t => {
