@@ -163,7 +163,12 @@ test('ticket 61: only a publication blocked ONLY by unexpected ref changes after
   assert.deepEqual(publicationStep(work(blocked(settled))), { kind: 'none' });
   assert.deepEqual(
     publicationStep(
-      work(blocked({ ...settled, reevaluation: { request_id: 'r1', reason: 'x', requestedAt: 'x', state: 'pending', settledAt: null, outcome: null, reasons: [] } })),
+      work(
+        blocked({
+          ...settled,
+          reevaluation: { request_id: 'r1', reason: 'x', requestedAt: 'x', state: 'pending', settledAt: null, outcome: null, reasons: [] },
+        }),
+      ),
     ),
     discover,
   );

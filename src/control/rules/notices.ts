@@ -106,7 +106,9 @@ function publicationBlocked(work: NoticeFacts): Told | null {
     ],
     act: [
       ...(pulls.length
-        ? [`If pull request ${pulls.join(', ')} is this Work's own, correct the marker line of its body to exactly ${quoted(marker ?? '')}; otherwise close it.`]
+        ? [
+            `If pull request ${pulls.join(', ')} is this Work's own, correct the marker line of its body to exactly ${quoted(marker ?? '')}; otherwise close it.`,
+          ]
         : []),
       ...(refs.length ? ["Put the changed branches back as they were (delete the ones created), unless they are another Work's of the Software Factory."] : []),
       `${reread} and resumes the Work.`,
@@ -187,7 +189,11 @@ function body(work: NoticeFacts, owner: DueNotice['owner'], told: Told) {
 export function noticesDue(work: NoticeFacts): DueNotice[] {
   if (work.result === 'delivered' || work.result === 'cancelled') return refusalNotice(work);
   // A cycle closed with its pull request waits only for the reopen: nothing else of it is told meanwhile.
-  if (work.result === 'closed-unmerged') return dueOf(work, work.impediments.filter(item => item.code === 'PULL_REQUEST_CLOSED_UNMERGED'));
+  if (work.result === 'closed-unmerged')
+    return dueOf(
+      work,
+      work.impediments.filter(item => item.code === 'PULL_REQUEST_CLOSED_UNMERGED'),
+    );
   if (work.result !== 'open') return [];
   const capability: Impediment[] = work.missingCapabilities.length
     ? [{ code: 'SANDBOX_CAPABILITY_MISSING', scope: 'work', owner: 'operator', nextStep: '' }]

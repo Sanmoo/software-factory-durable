@@ -161,10 +161,7 @@ export function reopenResume(
 }
 
 /** `resume`: never revives cancelled/delivered; a reopened PR resumes its cycle by itself. */
-export function resumeDecision(
-  work: Work | null,
-  current: boolean,
-): { kind: 'already'; code: string } | { kind: 'refuse'; code: string } {
+export function resumeDecision(work: Work | null, current: boolean): { kind: 'already'; code: string } | { kind: 'refuse'; code: string } {
   if (!work) return { kind: 'refuse', code: 'WORK_NOT_FOUND' };
   if (!current) return { kind: 'refuse', code: 'WORK_NOT_CURRENT' };
   if (work.result === 'cancelled') return { kind: 'refuse', code: 'WORK_CANCELLED' };

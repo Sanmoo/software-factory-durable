@@ -963,6 +963,13 @@ export function createCycleDesk(deps: {
       });
   }
 
+  async function liftRetiredResumes(all: WorkRecord[]) {
+    for (const work of all.filter(item => item.result === 'open' && hasImpediment(item, retiredResumeRequired))) {
+      if (deps.stopped()) return;
+      await liftRetiredResume(deps.session, work.work_id).catch(() => failed(work.work_id, 'resume'));
+    }
+  }
+
   return {
     view: () => ({ failures: [...failures] }),
     /** Never throws: the question desk and the dispatcher run after it in the same owner cycle. */
@@ -975,10 +982,7 @@ export function createCycleDesk(deps: {
       } catch {
         return;
       }
-      for (const work of all.filter(item => item.result === 'open' && hasImpediment(item, retiredResumeRequired))) {
-        if (deps.stopped()) return;
-        await liftRetiredResume(deps.session, work.work_id).catch(() => failed(work.work_id, 'resume'));
-      }
+      await liftRetiredResumes(all);
       const tracked = all
         .filter(work => inCycle(work) && configured(work.repository.repository))
         .sort((a, b) => (a.authorization.lastObservedAt ?? '').localeCompare(b.authorization.lastObservedAt ?? ''));
