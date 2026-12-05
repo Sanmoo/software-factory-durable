@@ -2853,7 +2853,7 @@ export type DetailPorts = {
     workId: string;
     executionId: string;
     name?: string;
-    session: Pick<WorkerSessionRef, 'ref' | 'sha256' | 'bytes'>;
+    session: Pick<WorkerSessionRef, 'ref' | 'sha256' | 'bytes'> & Partial<Pick<WorkerSessionRef, 'format'>>;
   }): Promise<{ status: 'preserved' | 'already'; sha256: string; bytes: number } | { status: 'lost' | 'failed'; code: string }>;
   /** Confined removal of ONE detail of this Work; a session is removed only while its content still has `expectedSha256`. */
   remove(input: { workId: string; item: Pick<DetailItem, 'id' | 'kind' | 'executionId'>; expectedSha256: string | null }): Promise<DetailRemoval>;

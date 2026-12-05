@@ -151,3 +151,28 @@ test('ticket 30: production composition copies a recorded Builder session out of
     code: null,
   });
 });
+
+test('a recorded Builder session on the Claude Code Harness is preserved as its opaque native file, never read as a Pi session', async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'factory-retention-claude-code-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const composed = await composeProductionExecution({ root, effective, guestAssets, github });
+  assert.equal(composed.status, 'composed');
+  if (composed.status !== 'composed') return;
+  const details = composed.ports.cleanup!.details!;
+  const sessions = join(root, 'r', 'seg', 'w-cc', 'profile', 'sessions');
+  await mkdir(sessions, { recursive: true, mode: 0o700 });
+  const sessionId = '4a0a2bcc-5fe5-4374-9096-2f73a841c752';
+  const data = Buffer.from(`${JSON.stringify({ type: 'user', sessionId, message: { role: 'user', content: 'go' } })}\n`);
+  await writeFile(join(sessions, `${sessionId}.jsonl`), data, { mode: 0o600 });
+  const sha256 = createHash('sha256').update(data).digest('hex');
+  const session = {
+    ref: `r/seg/w-cc/profile/sessions/${sessionId}.jsonl`,
+    sessionId,
+    sha256,
+    bytes: data.length,
+    format: 'claude-code-native' as const,
+    profile: { sdkProfile: 'claude-code-2.1.335', providerId: 'anthropic', modelId: 'claude-sonnet-5-5', skillPack: null, tools: [] },
+  };
+  assert.deepEqual(await details.preserveSession({ workId: 'work-cc', executionId: 'e-1', session }), { status: 'preserved', sha256, bytes: data.length });
+  assert.deepEqual(await readFile(join(root, 'work-cc', 'sessions', 'e-1.jsonl')), data);
+});

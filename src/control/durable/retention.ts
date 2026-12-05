@@ -127,13 +127,15 @@ function unreturnedSessionBoot(work: WorkRecord, execution: WorkRecord['previous
   return loss?.boot ?? (unreturnedFailure(execution) ? execution.dispatch.boot : null);
 }
 
+/** A session to preserve; the recorded Builder session carries its format (read as such), a found one is opaque bytes. */
+type SessionSource = Parameters<DetailPorts['preserveSession']>[0]['session'];
 /** The Builder session an Execution left, if any; `failed` when the copy a lost Execution left in its boot could not be read. */
 async function builderSessionOf(
   details: DetailPorts,
   work: WorkRecord,
   execution: WorkRecord['previousExecutions'][number],
-): Promise<{ ref: string; sha256: string; bytes: number } | null | 'failed'> {
-  const recorded: { ref: string; sha256: string; bytes: number } | null = execution.end?.session ?? null;
+): Promise<SessionSource | null | 'failed'> {
+  const recorded: SessionSource | null = execution.end?.session ?? null;
   // An Execution lost or failed without returning its session: the one its invocation left in that boot is its Builder session copy.
   const boot = recorded ? null : unreturnedSessionBoot(work, execution);
   if (!boot || !details.lostSession) return recorded;
@@ -158,12 +160,7 @@ export async function preserveSessions(session: Session, details: DetailPorts, w
   const executions = [...work.previousExecutions, ...(work.execution ? [work.execution] : [])].filter(item => item.dispatch.environment === environment);
   type Result = Awaited<ReturnType<DetailPorts['preserveSession']>>;
   const done = (id: string) => work.retention?.sessions.some(item => item.id === id && (item.state === 'preserved' || item.state === 'lost'));
-  const preserve = async (
-    execution: { executionId: string },
-    role: 'builder' | 'reviewer',
-    name: string,
-    source: { ref: string; sha256: string; bytes: number },
-  ) => {
+  const preserve = async (execution: { executionId: string }, role: 'builder' | 'reviewer', name: string, source: SessionSource) => {
     const id = `session:${name}`;
     if (done(id)) return 'preserved' as const;
     const result: Result = await details
