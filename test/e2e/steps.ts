@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { After, Given, Then, When, setDefaultTimeout, setWorldConstructor } from '@cucumber/cucumber';
 import type { QuestionView } from '../../src/control/index.js';
 import { remainingMs } from '../runner/budget.js';
@@ -183,7 +184,8 @@ const repairs = new WeakMap<FactoryWorld, number>();
 const nextRepairHead = (world: FactoryWorld) => {
   const count = (repairs.get(world) ?? 0) + 1;
   repairs.set(world, count);
-  return count === 1 ? repairHead : `${count}${repairHead.slice(1)}`;
+  // A distinct 40-hex commit, and a distinct page, for every count.
+  return count === 1 ? repairHead : createHash('sha1').update(`repair ${count}`).digest('hex');
 };
 /** The Builder of a Repair hands its new proposal to review, in a new commit unless `commit` says which; with `request`, the factory's call must carry it. */
 const builderProposesAgain = (commit?: string, request?: string) => async (world: FactoryWorld) =>
