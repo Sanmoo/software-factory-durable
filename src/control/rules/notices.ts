@@ -1,5 +1,5 @@
 import { environmentDeclarationPath } from '../../contracts/index.js';
-import type { Impediment, ImpedimentOwner, WorkView } from '../types.js';
+import type { Impediment, ImpedimentOwner, StackStop, WorkView } from '../types.js';
 import { fenced } from './continuation.js';
 import { newCycleRefusalSteps } from './new-cycle.js';
 import { reevaluableReasons } from './publication.js';
@@ -11,6 +11,7 @@ export type NoticeFacts = Pick<WorkView, 'result' | 'repository' | 'impediments'
   closure?: { observedAt: string; pullRequest: number } | null | undefined;
   /** The Ticket's tracker (GitHub when absent): it names where the label is and how the text is laid out. */
   ticket?: Pick<WorkView['ticket'], 'tracker'>;
+  stackStop?: StackStop | null | undefined;
   publication?:
     | {
         state?: string | undefined;
@@ -118,6 +119,80 @@ function publicationBlocked(work: NoticeFacts): Told | null {
   };
 }
 
+/** The removal of the label as the other exit of a stopped Stacked Work. */
+const cancelling = (work: NoticeFacts, prefix: string) => {
+  const label = labelOf(work);
+  return `${prefix} the ${label ? `label ${quoted(label)}` : 'admission label'} from this ${ticketNoun(work)} to cancel this Work.`;
+};
+const arranged = 'the Software Factory does not rewrite a stack a person arranged';
+
+/** What a join refused by a stack a person arranged says, and the act that arranges it. */
+function refusedJoin(stop: Extract<StackStop, { cause: 'join-refused' }>): { happened: string; act: string } {
+  const own = `#${stop.pullRequest}`;
+  const base = `#${stop.basePullRequest}`;
+  if (stop.code === 'BASE_NOT_STACK_TOP')
+    return {
+      happened:
+        `Pull request ${own} of this Work cannot join the stack of pull request ${base}: its top is pull request #${stop.top ?? '?'}, which is not a ` +
+        "Work of the Software Factory; the Software Factory does not stack over a person's pull request.",
+      act: `Take pull request #${stop.top ?? '?'} off the top of that stack, or put ${own} right above ${base} yourself, on GitHub.`,
+    };
+  if (stop.code === 'BASE_NOT_IN_STACK')
+    return {
+      happened: `Pull request ${base}, right below which pull request ${own} of this Work goes, is no longer on a stack on GitHub; ${arranged}.`,
+      act: `Put ${base} back on its stack, or put ${own} right above ${base} yourself, on GitHub.`,
+    };
+  return {
+    happened: `Pull request ${own} of this Work is on another stack on GitHub, not right above ${base}; ${arranged}.`,
+    act: `Take ${own} off that stack, or put it right above ${base}, on GitHub.`,
+  };
+}
+
+/** A Stacked Work stopped by its pile or by its stack on GitHub: what stopped it and the act that resumes it, or the removal of the label. */
+function stackStopped(work: NoticeFacts): Told | null {
+  const stop = work.stackStop;
+  if (!stop) return null;
+  const stopped = 'this Work stopped: no new Execution starts.';
+  if ('stopped' in stop) {
+    const { ticket, pullRequest } = stop.stopped;
+    const pull = pullRequest === null ? '' : ` #${pullRequest}`;
+    const unrelated = stop.dependency
+      ? []
+      : [
+          `${ticket} is not a Dependency of this Work: it is below it only because the Software Factory lines up the Works over the same Dependency on one stack.`,
+        ];
+    if (stop.cause === 'base-cancelled')
+      return {
+        reasons: [stop.cause, stop.since],
+        happened: [`The Work of ${ticket}, with pull request${pull} below the pull request of this Work in its stack, was cancelled; ${stopped}`, ...unrelated],
+        act: `A new cycle of ${ticket} does not resume this Work. ${cancelling(work, 'Remove')}`,
+      };
+    return {
+      reasons: [stop.cause, stop.since],
+      happened: [
+        `Pull request${pull} of ${ticket}, below the pull request of this Work in its stack, was closed without being merged; ${stopped}`,
+        ...unrelated,
+      ],
+      act: `Reopen pull request${pull} to continue. ${reread} and resumes the Work. ${cancelling(work, 'Or remove')}`,
+    };
+  }
+  if (stop.cause === 'unstacked')
+    return {
+      reasons: [stop.cause, stop.since],
+      happened: [
+        `Pull request #${stop.pullRequest} of this Work was taken off its stack on GitHub, where it was right above pull request #${stop.basePullRequest}; ` +
+          'this Work stopped: no new Execution starts, and the Software Factory does not put it back on a stack by itself.',
+      ],
+      act: `Put pull request #${stop.pullRequest} right above #${stop.basePullRequest} on a stack on GitHub to continue. ${reread} and resumes the Work. ${cancelling(work, 'Or remove')}`,
+    };
+  const refused = refusedJoin(stop);
+  return {
+    reasons: [stop.cause, stop.since],
+    happened: [`${refused.happened} ${stopped[0]!.toUpperCase()}${stopped.slice(1)}`],
+    act: `${refused.act} ${reread} and resumes the Work. ${cancelling(work, 'Or remove')}`,
+  };
+}
+
 /** The failure behind a blocked recovery: a refused start first, then the blocking failure returned, then the one that held the Execution. */
 function blockingFailure(execution: NoticeFacts['execution']): { start: boolean; code: string | undefined } {
   const start = execution?.blockedStart?.code;
@@ -159,6 +234,7 @@ const noticed: Readonly<Record<string, { owner: DueNotice['owner']; told(work: N
   BASE_TARGET_CHANGED: { owner: 'developer', told: baseChanged },
   PULL_REQUEST_CLOSED_UNMERGED: { owner: 'developer', told: closedUnmerged },
   PUBLICATION_BLOCKED: { owner: 'developer', told: publicationBlocked },
+  STACK_STOPPED: { owner: 'developer', told: stackStopped },
   RECOVERY_BLOCKED: { owner: 'operator', told: recoveryBlocked },
   SANDBOX_CAPABILITY_MISSING: { owner: 'operator', told: capabilityMissing },
 };

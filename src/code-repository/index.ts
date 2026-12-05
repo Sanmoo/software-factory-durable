@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import type { AccessDiagnostic, EnvironmentDeclarationObservation, GitHubScope } from '../contracts/index.js';
 import { environmentOperations } from './environment.js';
-import { stackOperations, type BaseMergeObservation, type BaseMergeQuery, type PullBaseChange, type StackJoin } from './stacks.js';
-export type { BaseMergeObservation, BaseMergeQuery, PatchRead, PullBaseChange, StackJoin } from './stacks.js';
+import { stackOperations, type BaseMergeObservation, type BaseMergeQuery, type PullBaseChange, type StackJoin, type StackRead } from './stacks.js';
+export type { BaseMergeObservation, BaseMergeQuery, PatchRead, PullBaseChange, StackJoin, StackRead } from './stacks.js';
 import { InvalidGitHubObservation, type GitHubAccess } from '../platform/github/index.js';
 import { createPullRequestReader, type PullRequestObservation, type PullRequestQuery } from './pull-request.js';
 import type { BaseProtection, BranchComparison, BranchRef, IssuePublication, PullRequestCandidate } from './publication-facts.js';
@@ -128,8 +128,13 @@ export interface CodeRepository {
   checkAccess(repo: GitHubScope, base: string): Promise<AccessDiagnostic>;
   /** One GET of the stacks API under `repository-read`; its 404 (GitHub Enterprise Server, stacks not offered) is `unsupported`. */
   readStackSupport?(repo: GitHubScope): Promise<StackSupportObservation>;
-  /** A Stacked Work's `pullRequest` put on the native stack right above its Base's pull request. */
-  joinStack?(repo: GitHubScope, input: { basePullRequest: number; pullRequest: number }): Promise<StackJoin>;
+  /**
+   * A Stacked Work's `pullRequest` put on the native stack right above its Base's pull request; `baseOnStack`: the Base joined a stack itself,
+   * so a Base on none is refused (`BASE_NOT_IN_STACK`) rather than put at the bottom of a new one.
+   */
+  joinStack?(repo: GitHubScope, input: { basePullRequest: number; pullRequest: number; baseOnStack?: boolean }): Promise<StackJoin>;
+  /** The native stack a joined Stacked Work's pull request is on now (none: a person took it off). */
+  readStack?(repo: GitHubScope, pullRequest: number): Promise<StackRead>;
   /** A Stacked Work's own `pullRequest` retargeted to `base`, the branch of the stack's top it joins next (refused: `BASE_NOT_STACK_TOP`). */
   changePullBase?(repo: GitHubScope, input: { pullRequest: number; base: string }): Promise<PullBaseChange>;
   /** What tells GitHub's rebase of a stacked pull request after its Base's merge from a person's push (timeline and two comparisons). */

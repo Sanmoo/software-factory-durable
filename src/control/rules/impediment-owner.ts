@@ -14,6 +14,7 @@ export const impedimentOwners = {
   ENVIRONMENT_DECLARATION_INVALID: 'developer',
   BASE_TARGET_CHANGED: 'developer',
   PUBLICATION_BLOCKED: 'developer',
+  STACK_STOPPED: 'developer',
   PUBLICATION_NOT_PUBLISHABLE: 'developer',
   GUEST_EFFECT_OUT_OF_SCOPE: 'developer',
   CORRECTION_LIMIT_REACHED: 'developer',

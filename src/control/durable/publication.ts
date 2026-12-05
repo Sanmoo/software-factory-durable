@@ -1,7 +1,16 @@
 import { impediment } from '../rules/impediment-owner.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import type { ControlInput, ControlReceipt, DivergenceView, ExecutionView, PublicationDiscovery, PublicationView } from '../types.js';
+import type {
+  ControlInput,
+  ControlReceipt,
+  DivergenceView,
+  ExecutionView,
+  PublicationDiscovery,
+  PublicationView,
+  ObservedStackStop,
+  StackStop,
+} from '../types.js';
 import { ticketKey } from '../rules/admission.js';
 import { authorizationInForce, divergenceQuestion, reconciliationAnswer } from '../rules/divergence.js';
 import {
@@ -28,6 +37,7 @@ import { answerAuthorLabel, validateQuestionRequest } from '../rules/questions.j
 import { retryOrCancelStep } from '../rules/feedback.js';
 import { reviewIncompleteStep, unpublishedIncompleteReview } from '../rules/recovery.js';
 import { notPublishableImpediment } from '../rules/dependencies.js';
+import { sameStop, stackStopImpediment, stackStopStep } from '../rules/stack-stops.js';
 import type { BaseMergeAdoption } from '../rules/base-merge.js';
 import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './admission.js';
 import { questions, questionSha256, withdrawFactoryQuestion } from './questions.js';
@@ -195,6 +205,36 @@ export async function retargetStack(
     publication.updatedAt = at;
     work.stack = { base: input.base, ticket: input.ticket, basePullRequest: input.basePullRequest, stack: null, at };
     return 'recorded' as const;
+  });
+}
+
+/**
+ * The stop of an open Stacked Work, with its `STACK_STOPPED` Impediment, or none: a stop that persists keeps its instant (and so its
+ * Notice); `null` lifts only a stop of one of the `lifts` causes, the ones the caller's read can see gone.
+ */
+export async function recordStackStop(
+  session: Session,
+  work_id: string,
+  stop: ObservedStackStop | null,
+  lifts: readonly StackStop['cause'][],
+): Promise<'stopped' | 'resumed' | 'unchanged' | 'stale'> {
+  return onWork(session, work_id, work => {
+    const at = new Date().toISOString();
+    const current = work.stackStop ?? null;
+    const others = work.impediments.filter(item => item.code !== stackStopImpediment);
+    if (stop) {
+      const next = { ...stop, since: at } as StackStop;
+      if (sameStop(current, next)) return 'unchanged' as const;
+      work.stackStop = next;
+      work.impediments = [...others, impediment({ code: stackStopImpediment, scope: 'work', since: at, nextStep: stackStopStep(next) })];
+      history(work, 'stack-stopped', null, stackStopStep(next));
+      return 'stopped' as const;
+    }
+    if (!current || !lifts.includes(current.cause)) return 'unchanged' as const;
+    work.stackStop = null;
+    work.impediments = others;
+    history(work, 'stack-resumed', null, current.cause);
+    return 'resumed' as const;
   });
 }
 

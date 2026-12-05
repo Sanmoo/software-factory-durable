@@ -58,6 +58,7 @@ import {
   dispatchBlockers,
   selectNext,
   stackBaseLabel,
+  stackedBase,
   startable,
   startBranch,
   type StackDependencies,
@@ -176,6 +177,7 @@ import {
   evaluatePublication,
   recordDiscovery,
   recordStack,
+  recordStackStop,
   retargetStack,
   resolveDivergence,
   settleLivePublication,
@@ -200,6 +202,8 @@ import type { Session } from './store.js';
 import { fingerprint, queueOrder, repairPreserve, repairSection, repairTriggers, observationDriven, updateTarget } from '../rules/repair.js';
 import { baseHeadOf, observeRepair, recordRepairRevalidation } from './repair.js';
 import { retargetedJoin } from '../rules/stack-rebase.js';
+import { pileStop, rightAbove, sameStop } from '../rules/stack-stops.js';
+import type { ObservedStackStop, StackStop } from '../types.js';
 import { observeFeedback } from './feedback.js';
 import { isHumanReason, undeliveredHuman } from '../rules/feedback.js';
 import { checksTarget, recordChecks } from './checks.js';
@@ -1704,7 +1708,7 @@ export function createDispatcher(deps: {
       if (running.has(listed.work_id)) continue;
       // One Work's failure is recorded and never stops the others (review LOW).
       try {
-        if (await joinStack(listed, listing)) reads++;
+        if (await superviseStack(listed, listing)) reads++;
         if (await reconcileOne(listed, listing)) reads++;
       } catch (error) {
         observe(listed.work_id, 'publication-reconcile-failed', [codeOf(error, 'PUBLICATION_RECONCILE_FAILED')]);
@@ -1794,33 +1798,94 @@ export function createDispatcher(deps: {
   }
   /**
    * A Stacked Work's published own pull request not yet on its native stack, and the Base it goes right above: the Base it started over,
-   * or, once retargeted to the stack's top, that top as soon as the Work contains the top's current head.
+   * or, once retargeted to the stack's top, that top as soon as the Work contains the top's current head. A Base that is itself stacked
+   * joins first (`baseOnStack` once it did): until then nothing is put at the bottom of a new stack with it.
    */
   const stackToJoin = (work: WorkRecord, listing: readonly WorkRecord[]) => {
     const publication = work.publication;
     const pull = work.result === 'open' && publication?.state === 'published' ? publication.pullRequest : null;
     if (!pull || work.stack?.stack != null) return null;
-    const base = work.stack ? retargetedJoin(work.stack, baseHeadOf(listing.find(item => item.work_id === work.stack!.base)), pull.headSha) : startedJoin(work);
-    return base ? { base, pullRequest: pull.number } : null;
+    const base = joinTarget(work, listing, pull.headSha);
+    const baseOnStack = base ? joinedBelow(listing, base.work_id) : null;
+    return base && baseOnStack !== null ? { base, pullRequest: pull.number, baseOnStack } : null;
+  };
+  /** The Base the Work goes right above: the top it was retargeted to, once it contains that top's head, else the Base it started over. */
+  const joinTarget = (work: WorkRecord, listing: readonly WorkRecord[], head: string) =>
+    work.stack ? retargetedJoin(work.stack, baseHeadOf(listing.find(item => item.work_id === work.stack!.base)), head) : startedJoin(work);
+  /** Whether the Base joined a stack itself; null while it is stacked and has not joined yet. */
+  const joinedBelow = (listing: readonly WorkRecord[], work_id: string): boolean | null => {
+    const below = listing.find(item => item.work_id === work_id);
+    if (!below || below.stack?.stack != null) return Boolean(below);
+    return stackedBase(below) === null ? false : null;
   };
   /** The Base the Work started over, while its pull request still targets that Base's branch. */
   const startedJoin = (work: WorkRecord) => {
     const base = work.dependencies?.latest?.stackedOn;
     return base && work.publication?.base === base.branch ? { work_id: base.work_id, pullRequest: base.pullRequest, ticket: stackBaseLabel(base) } : null;
   };
+  /** The scope of the Work's repository, as configured. */
+  const configuredScope = (work: WorkRecord) =>
+    deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
+  /**
+   * A Stacked Work on each pass, before anything of its publication: a Work below it closed without merge or cancelled stops it, and nothing
+   * of it joins meanwhile; once on its stack, it stops while a person keeps it off that stack; before, it joins (or is refused by a stack a
+   * person arranged). Nothing is ever taken off a stack. Returns whether GitHub was read for a join.
+   */
+  async function superviseStack(work: WorkRecord, listing: readonly WorkRecord[]): Promise<boolean> {
+    if (work.result !== 'open') return false;
+    const pile = pileStop(work, listing, work.dependencies?.latest?.blockers ?? []);
+    await settleStackStop(work, pile, ['base-closed', 'base-cancelled']);
+    if (pile) return false;
+    if (work.stack?.stack != null) {
+      await checkOnStack(work, listing);
+      return false;
+    }
+    return joinStack(work, listing);
+  }
+  /** Records the Work's stop (a new one, or `null` lifting one of the `lifts` causes), only when it changes. */
+  async function settleStackStop(work: WorkRecord, stop: ObservedStackStop | null, lifts: readonly StackStop['cause'][]) {
+    const current = work.stackStop ?? null;
+    if (stop ? sameStop(current, { ...stop, since: '' } as StackStop) : !current || !lifts.includes(current.cause)) return;
+    const recorded = await recordStackStop(session, work.work_id, stop, lifts);
+    if (recorded === 'stopped' || recorded === 'resumed') observe(work.work_id, `stack-${recorded}`, stop ? [stop.cause] : []);
+    work.stackStop = recorded === 'stopped' ? ({ ...stop, since: '' } as StackStop) : recorded === 'resumed' ? null : current;
+  }
+  /**
+   * Whether the joined Work's pull request is still right above its Base's on a stack: off it (a person's unstack), the Work stops until a
+   * person stacks it there again; the Factory never does. Not read once its Base is Delivered: GitHub moved it onto the trunk.
+   * shortcut: one stacks read per joined Work and pass, outside the discovery reads; space them out if many Works stay stacked for long.
+   */
+  async function checkOnStack(work: WorkRecord, listing: readonly WorkRecord[]) {
+    const target = stackReadTarget(work, listing);
+    if (!target) return;
+    const read = await target.readStack(target.configured, target.pullRequest).catch(() => null);
+    if (read?.kind !== 'observed') return observe(work.work_id, 'stack-not-read', [read?.code ?? 'STACK_READ_FAILED']);
+    const { pullRequest, basePullRequest } = target;
+    const onStack = rightAbove(read.stack?.pullRequests ?? [], pullRequest, basePullRequest);
+    await settleStackStop(work, onStack ? null : { cause: 'unstacked', pullRequest, basePullRequest }, ['unstacked']);
+  }
+  /** What the stack read of a joined Work needs, or null when it is not read (no published pull request, or its Base Delivered). */
+  const stackReadTarget = (work: WorkRecord, listing: readonly WorkRecord[]) => {
+    const stack = work.stack!;
+    const pull = work.publication?.state === 'published' ? work.publication.pullRequest : null;
+    const configured = configuredScope(work);
+    const readStack = deps.access.repository.readStack?.bind(deps.access.repository);
+    const delivered = listing.some(item => item.work_id === stack.base && item.result === 'delivered');
+    if (!pull || !configured || !readStack || delivered) return null;
+    return { readStack, configured, pullRequest: pull.number, basePullRequest: stack.basePullRequest };
+  };
   /**
    * Puts the Stacked Work's pull request on its native stack, right above its Base; returns whether GitHub was read. When the stack's top
    * is another Work of the Factory, the pull request is retargeted to that top's branch, which becomes its Base: the stack rebase Repair
-   * takes it over the top's head, and it joins on a later pass (a new top meanwhile repeats this). A failure is observed and tried again on
-   * a later tick, without holding the Work's publication steps.
-   * shortcut: a join that keeps failing (another stack, a person's pull request on top) is read again every tick, bounded by the discovery reads.
+   * takes it over the top's head, and it joins on a later pass (a new top meanwhile repeats this). A refusal by a stack a person arranged
+   * stops the Work until it is arranged (read again on each pass); any other failure is observed and tried again on a later tick.
    */
   async function joinStack(work: WorkRecord, listing: readonly WorkRecord[]): Promise<boolean> {
     const join = stackToJoin(work, listing);
-    const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
+    const configured = configuredScope(work);
     if (!join || !configured || !deps.access.repository.joinStack) return false;
     const joined = await deps.access.repository
-      .joinStack(configured, { basePullRequest: join.base.pullRequest, pullRequest: join.pullRequest })
+      .joinStack(configured, { basePullRequest: join.base.pullRequest, pullRequest: join.pullRequest, baseOnStack: join.baseOnStack })
       .catch(() => ({ kind: 'unknown' as const, code: 'STACK_JOIN_FAILED', top: undefined }));
     if (joined.kind === 'joined') {
       const recorded = await recordStack(session, work.work_id, {
@@ -1831,12 +1896,30 @@ export function createDispatcher(deps: {
         stack: joined.stack,
       });
       observe(work.work_id, recorded === 'stale' ? 'stack-stale' : 'stack-joined', []);
+      await settleStackStop(work, null, ['join-refused']);
       return true;
     }
-    const top = joined.code === 'BASE_NOT_STACK_TOP' ? ownTop(work, listing, joined.top) : null;
-    if (top) await retargetToTop(work, configured, join.pullRequest, top);
-    else observe(work.work_id, 'stack-not-joined', [joined.code]);
+    await refusedJoin(work, listing, { configured, pullRequest: join.pullRequest, basePullRequest: join.base.pullRequest }, joined);
     return true;
+  }
+  /** Codes of a join refused by a stack a person arranged: the Factory neither stacks over a person's pull request nor rewrites the stack. */
+  const arrangedByPerson: readonly string[] = ['BASE_NOT_STACK_TOP', 'BASE_NOT_IN_STACK', 'PULL_REQUEST_IN_ANOTHER_STACK'];
+  /** A refused join: retargeted to a top of the Factory, stopped by a stack a person arranged, or observed to be tried again. */
+  async function refusedJoin(
+    work: WorkRecord,
+    listing: readonly WorkRecord[],
+    join: { configured: GitHubScope; pullRequest: number; basePullRequest: number },
+    joined: { kind: string; code: string; top?: number | undefined },
+  ) {
+    const top = joined.code === 'BASE_NOT_STACK_TOP' ? ownTop(work, listing, joined.top) : null;
+    if (top) {
+      await retargetToTop(work, join.configured, join.pullRequest, top);
+      return settleStackStop(work, null, ['join-refused']);
+    }
+    if (joined.kind !== 'known-failure' || !arrangedByPerson.includes(joined.code)) return observe(work.work_id, 'stack-not-joined', [joined.code]);
+    const code = joined.code as Extract<StackStop, { cause: 'join-refused' }>['code'];
+    const named = joined.top === undefined ? {} : { top: joined.top };
+    await settleStackStop(work, { cause: 'join-refused', code, pullRequest: join.pullRequest, basePullRequest: join.basePullRequest, ...named }, []);
   }
   /**
    * Retargets the Work's own pull request to the branch of the stack's top, and records that top as its Base. A crash or an unknown outcome

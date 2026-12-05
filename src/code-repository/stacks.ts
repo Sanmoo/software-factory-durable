@@ -7,6 +7,10 @@ import { InvalidGitHubObservation, type GitHubAccess } from '../platform/github/
 export type StackJoin =
   | { kind: 'joined'; observedAt: string; stack: number }
   | { kind: 'known-failure' | 'unknown'; observedAt: string; code: string; waitSeconds?: number; nextStep: string; top?: number };
+/** The native stack a pull request is on, bottom to top (null: on none, as after a person's unstack). */
+export type StackRead =
+  | { kind: 'observed'; observedAt: string; stack: { number: number; pullRequests: number[] } | null }
+  | { kind: 'unavailable'; observedAt: string; code: string; waitSeconds?: number; nextStep: string };
 /** The own pull request's base moved to another branch (the top of the stack it joins next); `unknown` means it may have changed. */
 export type PullBaseChange =
   { kind: 'changed'; observedAt: string } | { kind: 'known-failure' | 'unknown'; observedAt: string; code: string; waitSeconds?: number; nextStep: string };
@@ -30,7 +34,8 @@ const stackSchema = z.object({
   pull_requests: z.array(z.object({ number: z.number().int().positive().safe() })).max(100),
 });
 type Stack = z.infer<typeof stackSchema>;
-type Join = { basePullRequest: number; pullRequest: number };
+/** `baseOnStack`: the Base is itself on a stack (a Stacked Work that joined); off any stack, a person took it off and nothing is written. */
+type Join = { basePullRequest: number; pullRequest: number; baseOnStack?: boolean };
 const failed = (kind: Failure['kind'], from: { observedAt: string; code: string; waitSeconds?: number; nextStep: string }): Failure => ({
   kind,
   observedAt: from.observedAt,
@@ -51,6 +56,7 @@ function stackStep(input: Join, current: { own: Stack | null; base: Stack | null
       ? { kind: 'joined' as const, stack: current.own.number }
       : { kind: 'refused' as const, code: 'PULL_REQUEST_IN_ANOTHER_STACK', stack: current.own.number };
   }
+  if (!current.base && input.baseOnStack) return { kind: 'refused' as const, code: 'BASE_NOT_IN_STACK', stack: null };
   if (!current.base) return { kind: 'write' as const, write: { kind: 'create' as const, pullRequests: [input.basePullRequest, input.pullRequest] } };
   const top = order(current.base).at(-1)!;
   if (top !== input.basePullRequest) return { kind: 'refused' as const, code: 'BASE_NOT_STACK_TOP', stack: current.base.number, top };
@@ -98,6 +104,12 @@ const unavailable = (read: { observedAt: string; code: string; waitSeconds?: num
   kind: 'unavailable',
 });
 const timelineEvents = z.array(z.object({ event: z.string().max(100).optional() }));
+/** The stack a pull request is on (GET of the stacks API filtered by the pull request), or null. */
+async function stackOf(session: { get(path: string): Promise<unknown> }, repo: GitHubScope, number: number): Promise<Stack | null> {
+  const parsed = z.array(stackSchema).safeParse(await session.get(`/repos/${repo.repository}/stacks?pull_request=${number}`));
+  if (!parsed.success) throw new InvalidGitHubObservation();
+  return parsed.data[0] ?? null;
+}
 
 export function stackOperations(options: { github: GitHubAccess }) {
   return {
@@ -120,6 +132,17 @@ export function stackOperations(options: { github: GitHubAccess }) {
       if (!compared.ok) return unavailable(compared);
       return { kind: 'observed', observedAt: compared.observedAt, events: timeline.value.slice(-100), ...compared.value };
     },
+    /** The native stack the pull request is on: ONE GET of the stacks API. */
+    async readStack(repo: GitHubScope, pullRequest: number): Promise<StackRead> {
+      const read = await options.github.read(repo, 'repository-read', session => stackOf(session, repo, pullRequest));
+      if (!read.ok) return { ...failed('known-failure', read), kind: 'unavailable' };
+      const stack = read.value;
+      return {
+        kind: 'observed',
+        observedAt: read.observedAt,
+        stack: stack && { number: stack.number, pullRequests: stack.pull_requests.map(item => item.number) },
+      };
+    },
     /** Retargets the own pull request to `base`, the branch of the stack's top it joins next: ONE PATCH of the pull request. */
     async changePullBase(repo: GitHubScope, input: { pullRequest: number; base: string }): Promise<PullBaseChange> {
       const written = await options.github.pullBaseWrite(repo, input.pullRequest, input.base);
@@ -127,14 +150,10 @@ export function stackOperations(options: { github: GitHubAccess }) {
     },
     /** Puts the pull request on a native stack right above its Base's: two GETs of the stacks API, then at most one POST. */
     async joinStack(repo: GitHubScope, input: Join): Promise<StackJoin> {
-      const read = await options.github.read(repo, 'repository-read', async session => {
-        const of = async (number: number) => {
-          const parsed = z.array(stackSchema).safeParse(await session.get(`/repos/${repo.repository}/stacks?pull_request=${number}`));
-          if (!parsed.success) throw new InvalidGitHubObservation();
-          return parsed.data[0] ?? null;
-        };
-        return { own: await of(input.pullRequest), base: await of(input.basePullRequest) };
-      });
+      const read = await options.github.read(repo, 'repository-read', async session => ({
+        own: await stackOf(session, repo, input.pullRequest),
+        base: await stackOf(session, repo, input.basePullRequest),
+      }));
       if (!read.ok) return failed('known-failure', read);
       const step = stackStep(input, read.value);
       if (step.kind === 'joined') return { kind: 'joined', observedAt: read.observedAt, stack: step.stack };
@@ -143,7 +162,7 @@ export function stackOperations(options: { github: GitHubAccess }) {
           ...failed('known-failure', {
             observedAt: read.observedAt,
             code: step.code,
-            nextStep: `Pull request #${input.pullRequest} cannot go right above #${input.basePullRequest} in stack ${step.stack}; nothing was written.`,
+            nextStep: `Pull request #${input.pullRequest} cannot go right above #${input.basePullRequest}${step.stack === null ? '' : ` in stack ${step.stack}`}; nothing was written.`,
           }),
           ...('top' in step ? { top: step.top } : {}),
         };

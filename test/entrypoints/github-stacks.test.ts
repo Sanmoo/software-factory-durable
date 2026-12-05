@@ -76,6 +76,44 @@ test('joinStack: a Base below the top of its stack, or the pull request in anoth
   }
 });
 
+test('joinStack: a Base expected on a stack but on none writes nothing; a Base at the bottom starts a new stack', async t => {
+  for (const [baseOnStack, expected] of [
+    [true, 'BASE_NOT_IN_STACK'],
+    [false, 'joined'],
+  ] as const) {
+    const world = await githubWorld(t, { issues: [], pulls: [], stacks: { 'acme/project': [] } });
+    const joined = await adapter(world.root, world.executable).joinStack!(worldScope, { basePullRequest: 5, pullRequest: 6, baseOnStack });
+    assert.equal(joined.kind === 'joined' ? 'joined' : joined.code, expected);
+    const posted = (await world.trace()).filter(entry => entry.method === 'POST' && entry.endpoint.includes('/stacks'));
+    assert.equal(posted.length, baseOnStack ? 0 : 1);
+  }
+});
+
+test('readStack: the pull requests of the stack the pull request is on, bottom to top, or none once a person unstacked it', async t => {
+  const stack = { id: 101, number: 1, open: true, base: { ref: 'main' }, pull_requests: [5, 6, 7].map(number => ({ number })) };
+  const world = await githubWorld(t, { issues: [], pulls: [], stacks: { 'acme/project': [stack] } });
+  const read = () => adapter(world.root, world.executable).readStack!(worldScope, 6);
+  assert.deepEqual(await read().then(item => item.kind === 'observed' && item.stack), { number: 1, pullRequests: [5, 6, 7] });
+  // A person's unstack: GitHub drops the stack, and its pull requests stay open with their bases.
+  await world.update(state => {
+    state.stacks = { 'acme/project': [] };
+  });
+  assert.deepEqual(await read().then(item => item.kind === 'observed' && item.stack), null);
+  assert.deepEqual(
+    (await world.trace()).filter(entry => entry.endpoint.includes('/stacks')).map(entry => [entry.method, entry.endpoint]),
+    [
+      ['GET', '/repos/acme/project/stacks?pull_request=6'],
+      ['GET', '/repos/acme/project/stacks?pull_request=6'],
+    ],
+  );
+});
+
+test('readStack: a failed read is unavailable with its code', async t => {
+  const world = await githubWorld(t, { issues: [], pulls: [], faults: { '/stacks': { status: 502 } } });
+  const read = await adapter(world.root, world.executable).readStack!(worldScope, 6);
+  assert.deepEqual([read.kind, read.kind === 'unavailable' && read.code], ['unavailable', 'GITHUB_QUERY_FAILED']);
+});
+
 test("changePullBase: one PATCH of the own pull request's base, to the branch of the stack's top", async t => {
   const pull = {
     id: 9006,

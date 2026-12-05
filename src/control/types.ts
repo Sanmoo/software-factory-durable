@@ -1572,6 +1572,26 @@ export type RepairRequest = {
 };
 /** The recorded comparison of a Stacked Work's Base head with its own head: `contained` when the first is an ancestor of the second. */
 export type StackAncestry = { baseHead: string; head: string; contained: boolean; at: string };
+/**
+ * Why a Stacked Work stopped, waiting for an act of the developer on GitHub (or the removal of its label): a Work below it in its pile closed
+ * without merge or cancelled (`stopped`; `dependency`: whether it is one of the Work's Dependencies), its own pull request taken off its stack
+ * by a person, or its join refused by a stack a person arranged. `since`: when this stop began.
+ */
+type PileStopFacts = { stopped: { work_id: string; ticket: string; pullRequest: number | null }; dependency: boolean; since: string };
+export type StackStop =
+  | ({ cause: 'base-closed' } & PileStopFacts)
+  | ({ cause: 'base-cancelled' } & PileStopFacts)
+  | { cause: 'unstacked'; pullRequest: number; basePullRequest: number; since: string }
+  | {
+      cause: 'join-refused';
+      code: 'BASE_NOT_STACK_TOP' | 'BASE_NOT_IN_STACK' | 'PULL_REQUEST_IN_ANOTHER_STACK';
+      pullRequest: number;
+      basePullRequest: number;
+      top?: number;
+      since: string;
+    };
+/** A stop as observed, before the instant it began is recorded. */
+export type ObservedStackStop = StackStop extends infer Stop ? (Stop extends StackStop ? Omit<Stop, 'since'> : never) : never;
 /** Orthogonal dimensions of one Work (spec §3.3): result, authorization, queue, impediments, execution, publication. */
 /** Semantic state of one current result (spec §9.2 table): check-run and commit-status semantics are distinct. */
 export type CheckClassification = 'satisfied' | 'waiting' | 'failed' | 'operational' | 'uncertain';
@@ -1896,6 +1916,8 @@ export type WorkView = {
    * `ancestry`: the latest comparison of the Base's head with this Work's head (rebase onto the Base when it changes).
    */
   stack?: { base: string; ticket?: string; basePullRequest: number; stack: number | null; at: string; ancestry?: StackAncestry | null } | null;
+  /** The stop of this Stacked Work behind its `STACK_STOPPED` Impediment; absent or null: it is not stopped. */
+  stackStop?: StackStop | null;
   /** The admission label taken off the Ticket once the cycle ended (delivery or cancellation). Absent: the cycle has not ended. */
   labelExit?: LabelExitView;
   /** Why the admission label back on the Ticket did not start the next cycle yet (latest reasons, re-read on each pass); absent: none. */
@@ -2073,6 +2095,8 @@ export type WorkView = {
           | /* acceptance A6 */ 'publication-block-lifted'
           | 'stack-joined'
           | 'stack-retargeted'
+          | 'stack-stopped'
+          | 'stack-resumed'
           | 'publication-base-merge-adopted';
         origin: 'controller-publication';
         executionId: string | null;

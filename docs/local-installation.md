@@ -564,6 +564,13 @@ Cards do Jira seguem as mesmas regras: um Card ligado por "is blocked by" e fora
 Trabalho da fábrica quando tem um Trabalho dela no mesmo repositório de destino. Um Card cujas Dependências pendentes são
 todas assim, com a Base Pronta, é admitido já empilhado; nos demais casos ele espera, sem Trabalho, como antes. O Painel nomeia a Base pela chave
 do Card.
+Um PR da pilha fechado sem merge, ou um Trabalho dela cancelado, para todos os Trabalhos acima dele, inclusive os que só
+estavam acima pela linearização: cada um recebe o Bloqueio `STACK_STOPPED` do desenvolvedor e um Aviso no Ticket, e
+nenhuma Execução nova começa. Reabrir o PR retoma a pilha inteira; um novo ciclo do Trabalho cancelado não a religa.
+A cada passada, a fábrica lê a stack de cada Trabalho que já entrou nela (um GET da API de stacks): fora dela, porque
+uma pessoa a desfez, o Trabalho para do mesmo jeito até alguém refazer a stack no GitHub; a fábrica nunca a refaz. O
+join recusado por uma stack arrumada por uma pessoa (topo com PR de pessoa, Base fora da stack, PR em outra stack)
+também para o Trabalho até a stack ser arrumada. Em todas essas paradas, tirar a label de admissão cancela o Trabalho.
 Sem `--authenticated`, o doctor conserva o comportamento offline acima.
 
 Esse caminho lê a chave protegida e emite concessões somente no controlador;
