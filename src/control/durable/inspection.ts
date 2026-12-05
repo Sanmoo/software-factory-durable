@@ -6,6 +6,7 @@ import type {
   EnvironmentBuildsView,
   EvidenceState,
   ExecutionPorts,
+  ExecutionView,
   UsageObservation,
   HistoryQuery,
   HistoryView,
@@ -38,6 +39,7 @@ import {
 } from '../rules/inspection.js';
 import { counterView, defaultLimits } from '../rules/budget.js';
 import type { WorkRecord } from './admission.js';
+import { onAdapter, type AdapterPorts } from './adapters.js';
 import { ticketLabel } from '../rules/admission.js';
 
 /** Serialized size budget of one view (the local protocol frame is 64 KiB, envelope included). */
@@ -241,7 +243,7 @@ function executionDurations(executions: ReturnType<typeof executionsOf>) {
   return { measuredMs, lowerBoundMs, unknown };
 }
 
-export async function workUsage(work: WorkRecord, ports: ExecutionPorts | undefined): Promise<WorkUsageView> {
+export async function workUsage(work: WorkRecord, ports: AdapterPorts | undefined): Promise<WorkUsageView> {
   const counted = new Set<string>();
   const activities: UsageActivityView[] = [];
   const executions = executionsOf(work);
@@ -279,11 +281,7 @@ export async function workUsage(work: WorkRecord, ports: ExecutionPorts | undefi
   // v2 ticket 14 (V2-32): the sandbox's own report for each environment of the Work, covering the boots of every Execution. A report
   // that cannot be obtained is `null` (unavailable), never an empty list.
   const report = ports?.sandbox.usage;
-  const reports: (BootUsageReport | null)[] = [];
-  if (report)
-    for (const environment of new Set(executions.flatMap(item => (item.dispatch.environment ? [item.dispatch.environment] : [])))) {
-      reports.push(await report({ environment: environment as Parameters<typeof report>[0]['environment'] }).catch(() => null));
-    }
+  const reports = ports && report ? await environmentReports(executions, ports) : [];
   return {
     work_id: work.work_id,
     ticket: ticketLabel(work.ticket),
@@ -309,6 +307,23 @@ export async function workUsage(work: WorkRecord, ports: ExecutionPorts | undefi
   };
 }
 
+/** Each environment of the Executions, read from the adapter its Execution ran on (the same Work's environment may exist on two adapters). */
+async function environmentReports(executions: readonly ExecutionView[], ports: AdapterPorts) {
+  const environments = new Map<string, { environment: string; adapter: string | undefined }>();
+  for (const item of executions)
+    if (item.dispatch.environment)
+      environments.set(`${item.adapter}:${item.dispatch.environment}`, { environment: item.dispatch.environment, adapter: item.adapter });
+  const reports: (BootUsageReport | null)[] = [];
+  for (const { environment, adapter } of environments.values()) {
+    const read = async () =>
+      (await onAdapter(ports, adapter).sandbox.usage?.({
+        environment: environment as Parameters<NonNullable<ExecutionPorts['sandbox']['usage']>>[0]['environment'],
+      })) ?? null;
+    reports.push(await read().catch(() => null));
+  }
+  return reports;
+}
+
 const buildKeysLimit = 50;
 /** v2 ticket 14 (V2-32): environment base builds per key, as the sandbox recorded them (the latest keys when there are many). */
 async function environmentBuilds(ports: ExecutionPorts): Promise<EnvironmentBuildsView> {
@@ -330,7 +345,7 @@ async function environmentBuilds(ports: ExecutionPorts): Promise<EnvironmentBuil
 export async function inspectUsage(
   all: WorkRecord[],
   scope: 'installation' | 'work',
-  ports: ExecutionPorts | undefined,
+  ports: AdapterPorts | undefined,
   slots: { capacity: number; held: number },
   now: number,
   options: { cursor?: number | undefined; limit?: number | undefined } = {},

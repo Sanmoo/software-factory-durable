@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { openStore } from '../../src/control/durable/store.js';
 import { admitTicket, initialize, ownCycles, readWork, readWorks, recordDependencies, works } from '../../src/control/durable/admission.js';
 import type { Session } from '../../src/control/durable/store.js';
-import { heldSlots, initializeSlots } from '../../src/control/durable/execution.js';
+import { heldSlots } from '../../src/control/durable/execution.js';
 import { createChecksTracker, checksTarget } from '../../src/control/durable/checks.js';
 import { acceptReadinessAuthorization, createReadinessDesk } from '../../src/control/durable/readiness.js';
 import { settleFactoryQuestions } from '../../src/control/durable/factory-question.js';
@@ -32,7 +32,6 @@ async function world(t: { after(fn: () => Promise<void>): void }, remote: Partia
   });
   const { session } = opened;
   await initialize(session);
-  await initializeSlots(session);
   const github = githubDoubles({ issues: [remoteIssue(3)], pulls: {}, pullRequests: { 7: observedPull() }, ...remote });
   let now = 0;
   const access = {
@@ -135,7 +134,7 @@ test('AC3/AC6: a complete current evaluation, a fresh recheck, intent BEFORE the
   assert.deepEqual(readiness.stages, { internal: 'ready', flag: 'ready', humanReview: 'human-stage', delivery: 'not-delivered' }, 'distinct stages');
   assert.deepEqual(events(after), ['readiness-evaluated', 'readiness-intended', 'readiness-attempted', 'readiness-confirmed']);
   assert.deepEqual(
-    [after.queue, after.impediments, after.result, await heldSlots(h.session)],
+    [after.queue, after.impediments, after.result, await heldSlots(h.session, ['test'])],
     [before.queue, before.impediments, 'open', 0],
     'no Slot, queue entry or delivery',
   );

@@ -26,12 +26,14 @@ ticketSources: []
 
 /**
  * Storage declarations of releases: `current` = this checkout's; `formatTwo` = every release before the Jira origin (format 2, migrates 1);
- * `formatThree` = every release that knows the Jira origin and no Triage (format 3, migrates 1 and 2).
+ * `formatThree` = every release that knows the Jira origin and no Triage (format 3, migrates 1 and 2); `formatFour` = every release that
+ * knows Triage and a single Sandbox adapter (format 4, migrates 1 to 3).
  */
 export const storageDeclarations = {
   current: { format: controlStorageCompatibility.format, migratesFrom: [...controlStorageCompatibility.migratesFrom] },
   formatTwo: { format: 2, migratesFrom: [1] },
   formatThree: { format: 3, migratesFrom: [1, 2] },
+  formatFour: { format: 4, migratesFrom: [1, 2, 3] },
 };
 export type StorageDeclaration = false | { format: number; migratesFrom: number[] };
 /**

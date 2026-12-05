@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openStore } from '../../src/control/durable/store.js';
 import { admitTicket, initialize, readWork } from '../../src/control/durable/admission.js';
-import { heldSlots, initializeSlots } from '../../src/control/durable/execution.js';
+import { heldSlots } from '../../src/control/durable/execution.js';
 import { checksTarget, createChecksTracker, recordChecks } from '../../src/control/durable/checks.js';
 import { evaluateChecks } from '../../src/control/rules/checks.js';
 import type { PullRequestObservation } from '../../src/code-repository/index.js';
@@ -83,7 +83,6 @@ async function world(t: { after(fn: () => Promise<void>): void }, remote: Partia
   });
   const { session } = opened;
   await initialize(session);
-  await initializeSlots(session);
   const admit = async (number: number) => {
     const result = await admitTicket(session, {
       ticket: ticket(number),
@@ -149,7 +148,7 @@ test('AC4/AC7 storage-real: a waiting explanation is durable, uses no Slot, queu
     'ticket 13 declared checks are correlated, not certified',
   );
   assert.deepEqual(
-    [after.queue, after.impediments, await heldSlots(h.session)],
+    [after.queue, after.impediments, await heldSlots(h.session, ['test'])],
     [before.queue, before.impediments, 0],
     'a CI wait is not a Slot, a queue entry or a defect',
   );

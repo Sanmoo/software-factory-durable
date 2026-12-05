@@ -27,7 +27,7 @@ async function harness(t: { after(fn: () => Promise<void> | void): void }, optio
   const work_id = await seedPublishedWork(session, options);
   if (options.active)
     await session.commit(async tx => {
-      (await tx.doc(slots)).held['e-1'] = work_id;
+      (await tx.doc(slots, 'test', null)).held['e-1'] = work_id;
     }, BACKGROUND_CONTEXT);
   const remote: Remote = { issues: [remoteIssue(3)], pulls: {} };
   const github = githubDoubles(remote);

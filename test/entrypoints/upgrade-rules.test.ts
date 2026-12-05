@@ -8,6 +8,7 @@ import {
   rollbackConfigurationRefusal,
   rollbackPrechecks,
   rollbackStorageRefusal,
+  slotsCheck,
   stopEvidence,
 } from '../../src/entrypoints/controller/upgrade-rules.js';
 
@@ -171,4 +172,13 @@ test('a target without guest assets is accepted while no persistent environment 
   const dependent = environmentsCheck([environment('env-x')], undefined, profile);
   assert.equal(dependent.status, 'blocked');
   assert.match(dependent.message, /env-x/);
+});
+
+test('#459: a migration into format 5 is blocked while a Slot is held, with its diagnostic; any other upgrade is not concerned', () => {
+  const [held] = slotsCheck('factory-storage-3-to-4,factory-storage-4-to-5', 2);
+  assert.deepEqual([held?.id, held?.status], ['upgrade:slots', 'blocked']);
+  assert.match(held!.message, /2 Slot\(s\) held/);
+  assert.equal(slotsCheck('factory-storage-4-to-5', 0)[0]?.status, 'ok');
+  assert.deepEqual(slotsCheck(null, 2), [], 'no migration');
+  assert.deepEqual(slotsCheck('factory-storage-2-to-3,factory-storage-3-to-4', 2), [], 'a path that does not reach format 5');
 });

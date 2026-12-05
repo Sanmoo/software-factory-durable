@@ -26,7 +26,8 @@ import type {
   RuntimeInventory,
   WorkView,
 } from '../types.js';
-import { heldSlots, initializeSlots, reconcileDurations, reconcileLostCredentials } from './execution.js';
+import { adapterNames, adapterPorts, installationCapacity } from './adapters.js';
+import { heldSlots, reconcileDurations, reconcileLostCredentials } from './execution.js';
 import { createDispatcher, isLiveCredentialExecution, isLiveExecution } from './dispatch.js';
 import { createChecksTracker } from './checks.js';
 import { acceptReadinessAuthorization, createReadinessDesk } from './readiness.js';
@@ -370,16 +371,6 @@ const ceasedAndWaiting = (work: WorkRecord) =>
   !work.execution.slot.held &&
   (work.execution.end?.outcome === 'question' || work.queue.pending || work.impediments.length > 0);
 
-/** The ordered list of Sandbox adapters, run on its first adapter; the single `sandbox` form is a list of one. */
-function singleSandbox(execution: ExecutionPorts | AdapterExecutionPorts | undefined): ExecutionPorts | undefined {
-  if (!execution || !('sandboxes' in execution)) return execution;
-  const { sandboxes, ...common } = execution;
-  // shortcut: only the first adapter is used, until admission chooses among the adapters of the list.
-  const [first] = sandboxes;
-  if (!first) throw new Error('SANDBOX_ADAPTERS_EMPTY: the execution ports list no Sandbox adapter');
-  return { ...common, sandbox: first.sandbox, configuration: first.configuration, capacity: first.capacity };
-}
-
 export async function openControl(input: {
   storagePath: string;
   /** Host inventory of own runtime resources taken after the lock (ticket 26). `empty`/`unknown` are the coarse legacy forms. */
@@ -394,7 +385,9 @@ export async function openControl(input: {
    * Absent: the requests are still shown (metadata), no transcript is read and no detail is removed. */
   triageDetails?: TriageDetailPorts;
 }): Promise<Control> {
-  const options = { ...input, execution: singleSandbox(input.execution) };
+  const options = { ...input, execution: adapterPorts(input.execution) };
+  const adapters = adapterNames(options.execution);
+  const slotsView = async () => ({ capacity: installationCapacity(options.execution), held: await heldSlots(state, adapters) });
   // Closed before any storage open; this increment exposes no dispatch, task, or external-effect entrypoint.
   let dispatchReason: DispatchReason | null = 'RECONCILIATION_REQUIRED';
   const controller_run_id = randomUUID();
@@ -402,7 +395,6 @@ export async function openControl(input: {
   const state = store.session;
   try {
     await initialize(state);
-    await initializeSlots(state);
   } catch (error) {
     await store.close().catch(() => {});
     throw error;
@@ -615,7 +607,8 @@ export async function openControl(input: {
       stackBase,
       record: (work_id, evaluation) => recordDependencies(state, work_id, evaluation),
       paused: async () => (await readInstallation(state)).paused,
-      heldSlots: () => heldSlots(state),
+      // The Slots of the adapter admission takes: the first of the list (see admitExecution).
+      heldSlots: () => heldSlots(state, adapters.slice(0, 1)),
       questionRecorded: () => desk?.kick(),
       controllerRunId: controller_run_id,
       runBlockers: (work, works) => runBlockers(work, quotaHold(works)),
@@ -986,17 +979,13 @@ export async function openControl(input: {
         if (query.kind === 'history') return inspectHistory(work, query);
         if (query.kind === 'logs') return inspectLogs(work, query, options.execution);
         if (query.kind === 'log') return inspectLog(work, query, options.execution);
-        return inspectUsage([work], 'work', options.execution, { capacity: options.execution?.capacity ?? 0, held: await heldSlots(state) }, calendar.now());
+        return inspectUsage([work], 'work', options.execution, await slotsView(), calendar.now());
       }
       if (query.kind === 'usage') {
-        const usage = await inspectUsage(
-          await readWorks(state),
-          'installation',
-          options.execution,
-          { capacity: options.execution?.capacity ?? 0, held: await heldSlots(state) },
-          calendar.now(),
-          { cursor: query.cursor, limit: query.limit },
-        );
+        const usage = await inspectUsage(await readWorks(state), 'installation', options.execution, await slotsView(), calendar.now(), {
+          cursor: query.cursor,
+          limit: query.limit,
+        });
         // Ticket 31: forgotten Works keep no usage; the installation total covers only the Works still remembered.
         const forgotten = (await readForgotten(state)).length;
         return forgotten
@@ -1056,7 +1045,7 @@ export async function openControl(input: {
           paused: current.paused,
           dispatch: dispatchReason ? 'closed' : 'open',
           dispatchReason,
-          slots: { capacity: options.execution?.capacity ?? 0, held: await heldSlots(state) },
+          slots: await slotsView(),
           works: [],
           queues: { normal: queued(works, 'normal'), repair: queued(works, 'repair') },
           selection: selection(works),
@@ -1104,7 +1093,7 @@ export async function openControl(input: {
         paused: current.paused,
         dispatch: dispatchReason ? 'closed' : 'open',
         dispatchReason,
-        slots: { capacity: options.execution?.capacity ?? 0, held: await heldSlots(state) },
+        slots: await slotsView(),
         heldExecutions: heldExecutions(works),
         historyLength: current.history.length,
         works: {
@@ -1209,7 +1198,7 @@ export async function openControl(input: {
             orphanSlots: [],
           });
           // Without a reconciliation (inventory unknown, read-only inspection) a Slot still held from an earlier owner keeps dispatch closed.
-          dispatchReason = gate.reason ?? (recovery === null && (await heldSlots(state)) > 0 ? 'RECONCILIATION_REQUIRED' : null);
+          dispatchReason = gate.reason ?? (recovery === null && (await heldSlots(state, adapters)) > 0 ? 'RECONCILIATION_REQUIRED' : null);
           if (recovery && gate.closing.length) recovery = { ...recovery, global: gate.closing };
         };
         // Nothing to reconcile without execution boundaries: the gate is known at once (closed either way).

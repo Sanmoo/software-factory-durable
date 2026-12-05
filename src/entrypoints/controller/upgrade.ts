@@ -40,6 +40,7 @@ import {
   rollbackConfigurationRefusal,
   rollbackPrechecks,
   rollbackStorageRefusal,
+  slotsCheck,
   stopEvidence,
 } from './upgrade-rules.js';
 
@@ -394,6 +395,7 @@ async function compatibility(context: UpgradeContext, phase: 'before-migration' 
       ),
     );
     checks.push(triageCheck(inspection.triage));
+    checks.push(...slotsCheck(required, inspection.activity.heldSlots));
   } else {
     checks.push(check('upgrade:storage', true, 'No Control storage yet: nothing to migrate or preserve.', 'Nothing to do.'));
   }
