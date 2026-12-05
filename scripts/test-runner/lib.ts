@@ -60,18 +60,18 @@ export function parseManifest(value: unknown, exists: (file: string) => boolean)
         for (const flag of ['slow', 'serial', 'full'] as const) if (flag in raw && raw[flag] !== true) at(`${flag} must be true when present`);
         if ('quarantine' in raw && (typeof raw.quarantine !== 'string' || !raw.quarantine.trim())) at('quarantine must name its ticket');
         const requires = raw.requires;
-        const known =
+        const validRequires =
           Array.isArray(requires) &&
           requires.length > 0 &&
           new Set(requires).size === requires.length &&
           requires.every(item => capabilities.includes(item as Capability));
-        if ('requires' in raw && !known) at(`requires must list distinct capabilities among ${capabilities.join(', ')}`);
+        if ('requires' in raw && !validRequires) at(`requires must list distinct capabilities among ${capabilities.join(', ')}`);
         if (raw.slow !== true && raw.serial !== true && raw.full !== true && !('quarantine' in raw) && !('requires' in raw))
           at('needs slow, serial, full, quarantine or requires');
         if (typeof raw.reason !== 'string' || !raw.reason.trim()) at('needs a non-empty reason');
         const entry: ManifestEntry = { slow: raw.slow === true, serial: raw.serial === true, full: raw.full === true, reason: String(raw.reason ?? '') };
         if (typeof raw.quarantine === 'string') entry.quarantine = raw.quarantine;
-        if (known) entry.requires = requires as Capability[];
+        if (validRequires) entry.requires = requires as Capability[];
         entries.set(file, entry);
       }
   }
