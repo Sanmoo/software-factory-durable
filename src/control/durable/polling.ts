@@ -14,6 +14,7 @@ import type {
   TicketSource,
 } from '../types.js';
 import { evaluateEntry, evaluatePublication, pollDelaySeconds, type Hold, type PublicationFacts } from '../rules/admission.js';
+import { newCycleRefusalSteps, type NewCycleRefusalCode } from '../rules/new-cycle.js';
 import { evaluateDependencies, type DependencyConclusion, type OwnCycleFacts, type StackBase } from '../rules/dependencies.js';
 import { suspendsAdmission } from '../rules/triage.js';
 import type { TriageDiscovery } from './triage-discovery.js';
@@ -147,7 +148,8 @@ export function createPoller(deps: {
   intervalSeconds: number;
   clock: PollingClock;
   paused(): Promise<boolean>;
-  indexed(ticket: TicketRef): Promise<string | undefined>;
+  /** The Ticket's current cycle; `relabeled`: it ended and the label on it asks for another, so the Ticket is evaluated as for an admission. */
+  indexed(ticket: TicketRef): Promise<{ work_id: string; relabeled: boolean } | undefined>;
   admit(evidence: AdmissionEvidence): Promise<AdmissionResult>;
   pending(repositoryId: number): Promise<{ work_id: string; ticket: TicketRef; environment?: WorkEnvironment | undefined }[]>;
   /** Jira ticket 04: open pending Works admitted from one Jira source; and the presentation update of a Work whose Card key changed. */
@@ -234,7 +236,14 @@ export function createPoller(deps: {
 
   // Transient/unexpected failures of per-candidate reads count as a failed cycle for backoff, like a failed listing.
   const transient = new Set(['POLLING_QUERY_FAILED', 'GITHUB_TRANSPORT_UNAVAILABLE', 'GITHUB_QUERY_FAILED', 'GITHUB_READ_FAILED']);
-  type Pending = { ref: GitHubTicketRef; configured: ConfiguredRepository; ticket: GitHubTicketRef; observedAt: string; label: { id: number; name: string } };
+  type Pending = {
+    ref: GitHubTicketRef;
+    configured: ConfiguredRepository;
+    ticket: GitHubTicketRef;
+    observedAt: string;
+    label: { id: number; name: string };
+    relabeled: boolean;
+  };
   type Outcome = { view: CandidateView; waitSeconds?: number; failed?: boolean };
   // Only a GitHub source with `discover: true` admits new Tickets; the round
   // still lists and re-evaluates the repository, so Works already admitted keep being tracked.
@@ -250,6 +259,12 @@ export function createPoller(deps: {
       'The Ticket carries needs-triage in a source with Triage: admission by the admission label is suspended and nothing is written to the Ticket. ' +
       'It is admitted on a later poll once needs-triage is gone.',
   };
+
+  /** The Work that answers for a listed Ticket; none when it was never admitted or its label asks for another cycle. */
+  const answeringWork = (indexed: { work_id: string; relabeled: boolean } | undefined) => (indexed?.relabeled === false ? indexed.work_id : undefined);
+  const pausedAtAdmission: Hold = { code: 'GLOBAL_PAUSE', nextStep: 'Pause committed before admission; unpause to admit on the next poll.' };
+  const refusalHolds = (codes: readonly NewCycleRefusalCode[]) => codes.map(code => ({ code, nextStep: newCycleRefusalSteps[code] }));
+  const relabeledLimitation = 'Another cycle of a Ticket the Factory worked on: the pull requests associated with it are not read, as for `new`.';
 
   /** Entry authorization of a re-read GitHub Ticket; `needs-triage` in a source with a `triage` block suspends it whatever else holds. */
   function entryDecision(configured: ConfiguredRepository, ref: GitHubTicketRef, facts: Parameters<typeof evaluateEntry>[0]['facts']) {
@@ -274,7 +289,8 @@ export function createPoller(deps: {
   /** Phase 1: index, pause, configured repository and current Ticket facts. Authorized candidates wait for the shared publication read. */
   async function entry(ref: GitHubTicketRef): Promise<Outcome | { pending: Pending }> {
     const existing = await deps.indexed(ref);
-    if (existing) return { view: { ticket: ref, observedAt: new Date().toISOString(), outcome: 'existing', work_id: existing } };
+    const answering = answeringWork(existing);
+    if (answering) return { view: { ticket: ref, observedAt: new Date().toISOString(), outcome: 'existing', work_id: answering } };
     if (await deps.paused())
       return {
         view: held(ref, [{ code: 'GLOBAL_PAUSE', nextStep: 'Global pause holds new admissions; tracking continues. Unpause to admit on the next poll.' }]),
@@ -297,7 +313,7 @@ export function createPoller(deps: {
     const facts = await guarded(configured.repository, () => tracker.readTicket(ref));
     const decision = entryDecision(configured, ref, facts);
     if (decision.authorized && facts.kind === 'observed')
-      return { pending: { ref, configured, ticket: facts.ticket, observedAt: facts.observedAt, label: decision.label } };
+      return { pending: { ref, configured, ticket: facts.ticket, observedAt: facts.observedAt, label: decision.label, relabeled: existing !== undefined } };
     return { view: held(ref, decision.authorized ? [] : decision.holds, facts.observedAt), ...unavailableSignals(facts, transient) };
   }
 
@@ -333,7 +349,12 @@ export function createPoller(deps: {
   async function publish(pending: Pending[], attemptId: string): Promise<Map<Pending, Outcome>> {
     const outcomes = new Map<Pending, Outcome>();
     const groups = new Map<ConfiguredRepository, Pending[]>();
-    for (const item of pending) groups.set(item.configured, [...(groups.get(item.configured) ?? []), item]);
+    for (const item of pending) {
+      // Another cycle of a Ticket the Factory worked on: the earlier cycles' pull requests are associated with it, and, as for `new`, nothing
+      // of them is adopted or decides the new cycle.
+      if (item.relabeled) outcomes.set(item, await admitGitHub(item, attemptId, { observedAt: item.observedAt, limitations: [relabeledLimitation] }));
+      else groups.set(item.configured, [...(groups.get(item.configured) ?? []), item]);
+    }
     for (const [configured, items] of groups) {
       const publication = await guarded(configured.repository, () =>
         repository.findPublication({ repo: configured, issueNumbers: items.map(item => item.ref.number), knownBranches: [] }),
@@ -362,24 +383,25 @@ export function createPoller(deps: {
           });
           continue;
         }
-        const environment = await readEnvironment(configured, attemptId);
-        const admitted = await deps.admit({
-          ticket: item.ticket,
-          repository: { repository: configured.repository, repositoryId: item.ticket.repositoryId, base: configured.base },
-          observedAt: item.observedAt,
-          label: item.label,
-          publication: { observedAt: publication.observedAt, limitations: publication.limitations },
-          environment,
-        });
-        outcomes.set(
-          item,
-          admitted.kind === 'paused'
-            ? { view: held(item.ref, [{ code: 'GLOBAL_PAUSE', nextStep: 'Pause committed before admission; unpause to admit on the next poll.' }]) }
-            : { view: { ticket: item.ref, observedAt: new Date().toISOString(), outcome: admitted.kind, work_id: admitted.work_id } },
-        );
+        outcomes.set(item, await admitGitHub(item, attemptId, { observedAt: publication.observedAt, limitations: publication.limitations }));
       }
     }
     return outcomes;
+  }
+  async function admitGitHub(item: Pending, attemptId: string, publication: { observedAt: string; limitations: string[] }): Promise<Outcome> {
+    const { configured } = item;
+    const environment = await readEnvironment(configured, attemptId);
+    const admitted = await deps.admit({
+      ticket: item.ticket,
+      repository: { repository: configured.repository, repositoryId: item.ticket.repositoryId, base: configured.base },
+      observedAt: item.observedAt,
+      label: item.label,
+      publication,
+      environment,
+    });
+    if (admitted.kind === 'paused') return { view: held(item.ref, [pausedAtAdmission]) };
+    if (admitted.kind === 'refused') return { view: held(item.ref, refusalHolds(admitted.codes)) };
+    return { view: { ticket: item.ref, observedAt: new Date().toISOString(), outcome: admitted.kind, work_id: admitted.work_id } };
   }
 
   /**
@@ -548,7 +570,7 @@ export function createPoller(deps: {
     catalogue: () => Promise<JiraLinkTypesObservation>,
   ): Promise<Outcome & { evaluated?: JiraCandidateEvaluation }> {
     const tracker = deps.access.trackers!.jira!;
-    const existing = await deps.indexed(ref);
+    const existing = answeringWork(await deps.indexed(ref));
     if (existing) {
       await deps.presentation?.(existing, ref);
       return { view: { ticket: ref, observedAt: new Date().toISOString(), outcome: 'existing', work_id: existing } };
@@ -648,10 +670,14 @@ export function createPoller(deps: {
         },
       },
     });
-    return admitted.kind === 'paused'
-      ? { view: held(ticket, [{ code: 'GLOBAL_PAUSE', nextStep: 'Pause committed before admission; unpause to admit on the next poll.' }]) }
-      : // An admitted Card is passed to the notices too: eligible withdraws an unsent impediment notice (ticket 05).
-        { evaluated, view: { ticket, observedAt: new Date().toISOString(), outcome: admitted.kind, work_id: admitted.work_id } };
+    if (admitted.kind === 'paused') return { view: held(ticket, [pausedAtAdmission]) };
+    // The Card is told why its label did not start another cycle, as any blocked Card is.
+    if (admitted.kind === 'refused') {
+      const reasons = refusalHolds(admitted.codes);
+      return { evaluated: { ...evaluated, evaluation: { decision: 'blocked', reasons } }, view: held(ticket, reasons, observedAt) };
+    }
+    // An admitted Card is passed to the notices too: eligible withdraws an unsent impediment notice (ticket 05).
+    return { evaluated, view: { ticket, observedAt: new Date().toISOString(), outcome: admitted.kind, work_id: admitted.work_id } };
   }
 
   const notices = (source: JiraSource, candidates: JiraCandidateEvaluation[]) => deps.noticeImpediments?.(source, candidates).catch(() => undefined);

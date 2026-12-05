@@ -9,6 +9,7 @@ import {
   cycleImpediments,
   jiraAuthorizationFacts,
   newCycleDecision,
+  relabelCycleDecision,
   reopenDecision,
   resumeDecision,
   settleCancellation,
@@ -277,8 +278,8 @@ test('a cancellation ceases only once, only when no own Execution, current or pr
     state: 'ceased',
     ceasedAt: at,
     nextStep:
-      'Cancelled and every own activity ceased (artifacts, branch and pull request preserved). `factory new <owner/repo#number>` may start ' +
-      'another cycle; a confirmed merge of the own PR would still be recorded as delivery.',
+      'Cancelled and every own activity ceased (artifacts, branch and pull request preserved). The admission label put back on the Ticket, ' +
+      'or `factory new <owner/repo#number>`, may start another cycle; a confirmed merge of the own PR would still be recorded as delivery.',
   });
 });
 
@@ -322,4 +323,36 @@ test('a new cycle waits for a cancellation without its record, a requested publi
       code: 'PREDECESSOR_PULL_REQUEST_OPEN',
     },
   );
+});
+
+test('the label back on a Ticket whose cycle ended starts another only after its exit was confirmed, and is refused with every reason left', () => {
+  const exit = (state: 'pending' | 'confirmed' | 'superseded') => ({ label: 'ready-for-agent', intendedAt: at, state, attempts: [], confirmedAt: null });
+  const ceased = { request_id: 'c', requestedAt: at, state: 'ceased' as const, ceasedAt: at, executionId: null, nextStep: '' };
+  const stopping = { ...ceased, state: 'stopping' as const, ceasedAt: null };
+  const decide = (predecessor: Partial<WorkView>, own = false) => relabelCycleDecision(work(predecessor), own);
+
+  assert.deepEqual(decide({ labelExit: exit('confirmed') }), { kind: 'current' }, 'an open cycle owns the label');
+  assert.deepEqual(decide({ result: 'closed-unmerged', labelExit: exit('confirmed') }), { kind: 'current' });
+  assert.deepEqual(decide({ result: 'delivered' }), { kind: 'current' }, 'an exit never recorded');
+  assert.deepEqual(decide({ result: 'delivered', labelExit: exit('pending') }), { kind: 'current' }, 'the label the Factory has not taken off yet');
+  assert.deepEqual(decide({ result: 'delivered', labelExit: exit('superseded') }), { kind: 'current' });
+  assert.deepEqual(decide({ result: 'delivered', labelExit: exit('confirmed') }, true), { kind: 'accept' }, 'a delivered cycle: its PR is merged');
+  assert.deepEqual(decide({ result: 'cancelled', cancellation: ceased, labelExit: exit('confirmed') }), { kind: 'accept' });
+  assert.deepEqual(
+    decide(
+      {
+        result: 'cancelled',
+        cancellation: stopping,
+        execution: execution('ended', true),
+        publication: { state: 'requested' } as NonNullable<WorkView['publication']>,
+        labelExit: exit('confirmed'),
+      },
+      true,
+    ),
+    { kind: 'refuse', codes: ['PREDECESSOR_CESSATION_UNCONFIRMED', 'PREDECESSOR_PUBLICATION_NOT_RECONCILED', 'PREDECESSOR_PULL_REQUEST_OPEN'] },
+  );
+  assert.deepEqual(decide({ result: 'cancelled', cancellation: ceased, labelExit: exit('confirmed') }, true), {
+    kind: 'refuse',
+    codes: ['PREDECESSOR_PULL_REQUEST_OPEN'],
+  });
 });

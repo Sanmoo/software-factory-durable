@@ -9,6 +9,7 @@ import { acceptCancel, acceptNewCycle, acceptReopen, acceptResume, createCycleDe
 import { createDeliveryDesk } from '../../src/control/durable/delivery-desk.js';
 import { acceptScopeUpdate } from '../../src/control/durable/scope.js';
 import { settleInterruption } from '../../src/control/durable/recovery.js';
+import { recordNotices } from '../../src/control/durable/notices.js';
 import { evaluatePublication, recordDiscovery } from '../../src/control/durable/publication.js';
 import { slots } from '../../src/control/durable/execution.js';
 import type { CodeRepository, PullRequestReopen } from '../../src/code-repository/index.js';
@@ -562,4 +563,37 @@ test('review MED/LOW-MED: a cancelled or closed-unmerged Work only reconciles an
     const work = await h.work();
     assert.deepEqual([work.publication?.state, work.queue.pending], ['not-publishable', false], `${close}: nothing requested`);
   }
+});
+
+test('the label back on a cancelled cycle whose own PR may still be open is refused with a Notice, and starts the new cycle once the PR is closed', async t => {
+  const h = await harness(t);
+  await acceptCancel(h.session, h.cmd('cancel', 'cancel-1'));
+  await h.session.commit(async tx => {
+    (await tx.doc(works, h.work_id, null)).work!.labelExit!.state = 'confirmed';
+  }, BACKGROUND_CONTEXT);
+  const relabel = () =>
+    admitTicket(h.session, {
+      ticket: ticket(3),
+      repository: { repository: 'acme/project', repositoryId: 3, base: 'main' },
+      observedAt: 'now',
+      label: { id: 55, name: 'ready-for-agent' },
+      publication: { observedAt: 'now', limitations: [] },
+    });
+
+  assert.deepEqual(await relabel(), { kind: 'refused', work_id: h.work_id, codes: ['PREDECESSOR_PULL_REQUEST_OPEN'] });
+  assert.deepEqual((await h.work()).newCycleRefusal?.codes, ['PREDECESSOR_PULL_REQUEST_OPEN']);
+  assert.equal(await recordNotices(h.session, h.work_id, []), 1);
+  assert.equal((await h.work()).notices?.at(-1)?.key, 'NEW_CYCLE_REFUSED:PREDECESSOR_PULL_REQUEST_OPEN');
+  await relabel();
+  assert.equal(await recordNotices(h.session, h.work_id, []), 0, 'the same reasons are told once');
+  assert.equal((await readWorks(h.session)).length, 1);
+
+  h.pr.pull = ownFacts({ state: 'closed' });
+  await h.deliveryDesk.cycle();
+  const admitted = await relabel();
+  assert.equal(admitted.kind, 'admitted');
+  const successor = (await readWork(h.session, (admitted as { work_id: string }).work_id))!;
+  assert.deepEqual([successor.cycle, successor.predecessor, successor.result], [2, h.work_id, 'open']);
+  assert.equal(await indexedWork(h.session, ticket(3)), successor.work_id);
+  assert.deepEqual([(await h.work()).newCycleRefusal, (await h.work()).history.at(-1)?.event], [null, 'successor-created']);
 });

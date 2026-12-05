@@ -1,11 +1,12 @@
 import { environmentDeclarationPath } from '../../contracts/index.js';
 import type { Impediment, ImpedimentOwner, WorkView } from '../types.js';
 import { fenced } from './continuation.js';
+import { newCycleRefusalSteps, type NewCycleRefusalCode } from './new-cycle.js';
 
 // Pure rules of the Notice on a GitHub Ticket: which Impediments of a Work wait for a native act of the developer or for the operator, the
 // identity that keeps one Notice per Impediment, and its text. No I/O, clock or storage.
 
-export type NoticeFacts = Pick<WorkView, 'result' | 'repository' | 'impediments' | 'environment' | 'authorization'> & {
+export type NoticeFacts = Pick<WorkView, 'result' | 'repository' | 'impediments' | 'environment' | 'authorization' | 'newCycleRefusal'> & {
   publication?: { baseChange?: { from: string; to: string; pullRequest: number } | null | undefined } | null | undefined;
   /** Where the failure behind a blocked recovery is: a refused start, the blocking failure returned, or the failure that held the Execution. */
   execution: {
@@ -93,7 +94,9 @@ function capabilityMissing(work: NoticeFacts): Told {
     happened: [
       `This Work cannot start: ${quoted(environmentDeclarationPath)} of ${quoted(work.repository.repository)} requires a sandbox capability this installation does not provide (${missing.join(', ')}).`,
     ],
-    act: "The operator changes the installation's sandbox.",
+    act:
+      "The operator changes the installation's sandbox. Or you cancel the Work by removing the admission label, change the declaration and " +
+      'put the label back: a new cycle starts with the declaration as it is then.',
   };
 }
 
@@ -135,6 +138,7 @@ function body(work: NoticeFacts, owner: DueNotice['owner'], told: Told) {
  * from by itself are never noticed.
  */
 export function noticesDue(work: NoticeFacts): DueNotice[] {
+  if (work.result === 'delivered' || work.result === 'cancelled') return refusalNotice(work);
   if (work.result !== 'open') return [];
   const capability: Impediment[] = work.missingCapabilities.length
     ? [{ code: 'SANDBOX_CAPABILITY_MISSING', scope: 'work', owner: 'operator', nextStep: '' }]
@@ -154,4 +158,25 @@ function noticeOf(impediment: Impediment, work: NoticeFacts): DueNotice | null {
   const told = kind.told(work);
   if (!told) return null;
   return { key: [impediment.code, ...told.reasons].join(':'), code: impediment.code, owner: kind.owner, body: body(work, kind.owner, told) };
+}
+
+/**
+ * The Notice of an ended cycle whose label, put back on the Ticket, did not start the next one: one per set of reasons. The label stays; the
+ * cycle starts by itself once the reasons are gone.
+ */
+function refusalNotice(work: NoticeFacts): DueNotice[] {
+  const codes = (work.newCycleRefusal?.codes ?? []) as NewCycleRefusalCode[];
+  const key = ['NEW_CYCLE_REFUSED', ...[...codes].sort()].join(':');
+  if (!codes.length || work.told.includes(key)) return [];
+  const label = labelOf(work);
+  const body = [
+    '**Software Factory notice**',
+    '',
+    `The ${label ? `label ${quoted(label)}` : 'admission label'} is back on this issue, but a new cycle cannot start yet:`,
+    '',
+    ...codes.map(code => `- ${newCycleRefusalSteps[code] ?? code}`),
+    '',
+    `Keep the label on the issue. ${reread} and starts the new cycle once nothing of the previous one is left.`,
+  ].join('\n');
+  return [{ key, code: 'NEW_CYCLE_REFUSED', owner: 'developer', body }];
 }

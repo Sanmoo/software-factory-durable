@@ -137,7 +137,7 @@ test('an installation failure is noticed as the operator’s, with removing the 
   assert.match(unknown!.body, /^This Work stopped: its Execution ended, a failure/m);
 });
 
-test('a missing sandbox capability is noticed as the operator’s, with removing the label as the way to give up', () => {
+test('a missing sandbox capability is noticed as the operator’s, and tells the developer to cancel, change the declaration and put the label back', () => {
   const [notice, ...rest] = noticesDue(work({ missingCapabilities: ['persistent-disk', 'docker'] }));
   assert.deepEqual(rest, []);
   assert.equal(notice!.key, 'SANDBOX_CAPABILITY_MISSING:docker:persistent-disk');
@@ -150,7 +150,8 @@ test('a missing sandbox capability is noticed as the operator’s, with removing
       '',
       'Who resolves it: the operator of the Software Factory installation.',
       '',
-      "The operator changes the installation's sandbox.",
+      "The operator changes the installation's sandbox. Or you cancel the Work by removing the admission label, change the declaration and " +
+        'put the label back: a new cycle starts with the declaration as it is then.',
       '',
       operatorFooter,
     ].join('\n'),
@@ -187,4 +188,29 @@ test('two Impediments at once are two Notices; the same one recorded twice is on
     due.map(item => item.key),
     ['ENVIRONMENT_NOT_DECLARED', 'SANDBOX_CAPABILITY_MISSING:docker'],
   );
+});
+
+test('the label back on an ended cycle that cannot start another is noticed once per set of reasons, all of them together', () => {
+  const refused = (codes: string[]) => work({ result: 'cancelled', newCycleRefusal: { codes, since: at } });
+  const [notice, ...rest] = noticesDue(refused(['PREDECESSOR_PUBLICATION_NOT_RECONCILED', 'PREDECESSOR_CESSATION_UNCONFIRMED']));
+  assert.deepEqual(rest, []);
+  assert.deepEqual(notice, {
+    key: 'NEW_CYCLE_REFUSED:PREDECESSOR_CESSATION_UNCONFIRMED:PREDECESSOR_PUBLICATION_NOT_RECONCILED',
+    code: 'NEW_CYCLE_REFUSED',
+    owner: 'developer',
+    body: [
+      '**Software Factory notice**',
+      '',
+      'The label `ready-for-agent` is back on this issue, but a new cycle cannot start yet:',
+      '',
+      '- The publication of the previous cycle is not reconciled yet.',
+      '- The activity of the previous cycle has not been confirmed stopped yet.',
+      '',
+      'Keep the label on the issue. The Software Factory reads it again on each pass and starts the new cycle once nothing of the previous one is left.',
+    ].join('\n'),
+  });
+  assert.deepEqual(noticesDue({ ...refused(['PREDECESSOR_CESSATION_UNCONFIRMED']), told: [notice!.key] }).length, 1, 'another set is another Notice');
+  assert.deepEqual(noticesDue({ ...refused(['PREDECESSOR_PUBLICATION_NOT_RECONCILED', 'PREDECESSOR_CESSATION_UNCONFIRMED']), told: [notice!.key] }), []);
+  assert.deepEqual(noticesDue(work({ result: 'delivered', newCycleRefusal: null })), []);
+  assert.deepEqual(noticesDue({ ...refused(['PREDECESSOR_PULL_REQUEST_OPEN']), result: 'open' }), [], 'an open cycle owns its label');
 });

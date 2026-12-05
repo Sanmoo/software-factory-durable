@@ -1,5 +1,6 @@
 // Jira ticket 03 (spec §3 steps 1-3): pure rules deciding whether a Jira candidate may start. No I/O, clock, storage or Jira types:
 // callers pass the observed facts. A decision here never creates Work, comments or dispatches.
+import type { NewCycleRefusalCode } from './new-cycle.js';
 
 export type RouteDecision =
   { kind: 'single'; repository: string } | { kind: 'none' } | { kind: 'divergent'; repositories: string[] } | { kind: 'unverifiable' };
@@ -98,7 +99,9 @@ export type JiraReasonCode =
   | 'JIRA_COMPONENTS_UNVERIFIABLE'
   | 'JIRA_BLOCKERS_UNVERIFIABLE'
   | 'JIRA_LINK_TYPE_INCONSISTENT'
-  | 'JIRA_TICKET_UNVERIFIABLE';
+  | 'JIRA_TICKET_UNVERIFIABLE'
+  /** The label back on a Card whose cycle ended: what still keeps it from another cycle. */
+  | NewCycleRefusalCode;
 /**
  * One reason a Jira candidate may not start. `nextStep` is safe to show to whoever marked the Card: it never names a neighbour (which may
  * belong to a restricted project). `blocker`, `linkId` and `observedCode` are local diagnosis only.

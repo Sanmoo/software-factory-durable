@@ -168,8 +168,9 @@ export async function cancelIn(
       nextStep:
         `${who}: no new action, publication or renewal. ` +
         (work!.ticket.tracker === 'jira'
-          ? 'No new cycle of this Card starts from Jira.'
-          : '`factory new <owner/repo#number>` starts another cycle once cessation is confirmed.'),
+          ? 'Putting the entry label back on the Card, once the Software Factory took it off, starts another cycle.'
+          : 'Putting the admission label back on the issue, once the Software Factory took it off, or `factory new <owner/repo#number>` starts ' +
+            'another cycle once cessation is confirmed.'),
     }),
   );
   if (by.kind === 'question')

@@ -237,3 +237,23 @@ test('a divergent route without the repositories it diverges on keys the impedim
     steps: ['Different repositories.'],
   });
 });
+
+test('the entry label back on a Card whose ended cycle keeps it from another is told every reason, once per set of reasons', () => {
+  const refused = (codes: ('PREDECESSOR_CESSATION_UNCONFIRMED' | 'PREDECESSOR_PULL_REQUEST_OPEN')[]): JiraEvaluation => ({
+    decision: 'blocked',
+    reasons: codes.map(code => ({ code, nextStep: `${code} step` })),
+  });
+  const both = impedimentNotice({
+    evaluation: refused(['PREDECESSOR_PULL_REQUEST_OPEN', 'PREDECESSOR_CESSATION_UNCONFIRMED']),
+    cardReread: true,
+    notified: null,
+  });
+  assert.deepEqual(both, {
+    kind: 'notify',
+    reasonKey: 'PREDECESSOR_CESSATION_UNCONFIRMED+PREDECESSOR_PULL_REQUEST_OPEN',
+    steps: ['PREDECESSOR_PULL_REQUEST_OPEN step', 'PREDECESSOR_CESSATION_UNCONFIRMED step'],
+  });
+  const again = refused(['PREDECESSOR_CESSATION_UNCONFIRMED', 'PREDECESSOR_PULL_REQUEST_OPEN']);
+  assert.equal(impedimentNotice({ evaluation: again, cardReread: true, notified: both.reasonKey }).kind, 'already-notified');
+  assert.equal(impedimentNotice({ evaluation: refused(['PREDECESSOR_PULL_REQUEST_OPEN']), cardReread: true, notified: both.reasonKey }).kind, 'notify');
+});

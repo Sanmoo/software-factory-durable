@@ -4,6 +4,7 @@ import type { CancellationView, ExecutionView, WorkView } from '../types.js';
 import type { TicketFacts } from './admission.js';
 import { evaluateEntry } from './admission.js';
 import type { MergeDecision } from './delivery.js';
+import type { NewCycleRefusalCode } from './new-cycle.js';
 
 export const cycleImpediments = {
   cancelled: 'WORK_CANCELLED',
@@ -15,7 +16,8 @@ export const cycleImpediments = {
 type Work = Pick<
   WorkView,
   'result' | 'impediments' | 'execution' | 'previousExecutions' | 'cancellation' | 'closure' | 'delivery' | 'publication' | 'authorization'
->;
+> &
+  Pick<Partial<WorkView>, 'labelExit'>;
 const executions = (work: Pick<Work, 'execution' | 'previousExecutions'>) => [...(work.previousExecutions ?? []), ...(work.execution ? [work.execution] : [])];
 /** An Execution that may still act or still holds capacity: reserved/started/held, or ended with its Slot held (cessation not confirmed). */
 export const occupying = (execution: ExecutionView) => execution.slot.held || execution.state === 'reserved' || execution.state === 'started';
@@ -138,8 +140,8 @@ export function settleCancellation(
     state: 'ceased',
     ceasedAt: at,
     nextStep:
-      'Cancelled and every own activity ceased (artifacts, branch and pull request preserved). ' +
-      '`factory new <owner/repo#number>` may start another cycle; a confirmed merge of the own PR would still be recorded as delivery.',
+      'Cancelled and every own activity ceased (artifacts, branch and pull request preserved). The admission label put back on the Ticket, ' +
+      'or `factory new <owner/repo#number>`, may start another cycle; a confirmed merge of the own PR would still be recorded as delivery.',
   });
   return true;
 }
@@ -196,16 +198,41 @@ export function newCycleDecision(
 ): { kind: 'accept' } | { kind: 'refuse'; code: string } {
   if (!predecessor) return { kind: 'refuse', code: 'TICKET_NOT_KNOWN' };
   if (predecessor.result === 'open' || predecessor.result === 'closed-unmerged') return { kind: 'refuse', code: 'CYCLE_STILL_CURRENT' };
-  if (executions(predecessor).some(occupying)) return { kind: 'refuse', code: 'PREDECESSOR_CESSATION_UNCONFIRMED' };
-  if (predecessor.result === 'cancelled') {
-    if (predecessor.cancellation?.state !== 'ceased') return { kind: 'refuse', code: 'PREDECESSOR_CESSATION_UNCONFIRMED' };
-    const publication = predecessor.publication?.state;
-    if (publication === 'awaiting-discovery' || publication === 'requested') return { kind: 'refuse', code: 'PREDECESSOR_PUBLICATION_NOT_RECONCILED' };
-    const lastOutcome = predecessor.delivery?.observations.at(-1)?.outcome;
-    if (input.ownPullRequest && lastOutcome !== 'closed-unmerged' && !input.keepPredecessorPullRequest)
-      return { kind: 'refuse', code: 'PREDECESSOR_PULL_REQUEST_OPEN' };
-  }
+  const [blocker] = predecessorBlockers(predecessor, input);
+  if (blocker) return { kind: 'refuse', code: blocker };
   if (input.authorization.kind === 'withdrawn') return { kind: 'refuse', code: 'TICKET_NOT_AUTHORIZED' };
   if (input.authorization.kind === 'unknown') return { kind: 'refuse', code: 'AUTHORIZATION_READ_UNAVAILABLE' };
   return { kind: 'accept' };
+}
+
+/** Every reason the ended cycle still keeps the Ticket from another: activity not ceased, publication not reconciled, own PR maybe open. */
+function predecessorBlockers(predecessor: Work, input: { keepPredecessorPullRequest: boolean; ownPullRequest: boolean }): NewCycleRefusalCode[] {
+  const ceased = !executions(predecessor).some(occupying) && (predecessor.result !== 'cancelled' || predecessor.cancellation?.state === 'ceased');
+  return [
+    ...(ceased ? [] : ['PREDECESSOR_CESSATION_UNCONFIRMED' as const]),
+    ...(predecessor.result === 'cancelled' ? cancelledBlockers(predecessor, input) : []),
+  ];
+}
+/** A cancelled cycle may also have left its publication unreconciled or its own PR open. */
+function cancelledBlockers(predecessor: Work, input: { keepPredecessorPullRequest: boolean; ownPullRequest: boolean }): NewCycleRefusalCode[] {
+  const codes: NewCycleRefusalCode[] = [];
+  const publication = predecessor.publication?.state;
+  if (publication === 'awaiting-discovery' || publication === 'requested') codes.push('PREDECESSOR_PUBLICATION_NOT_RECONCILED');
+  const lastOutcome = predecessor.delivery?.observations.at(-1)?.outcome;
+  if (input.ownPullRequest && lastOutcome !== 'closed-unmerged' && !input.keepPredecessorPullRequest) codes.push('PREDECESSOR_PULL_REQUEST_OPEN');
+  return codes;
+}
+
+/**
+ * The admission label on a Ticket whose current cycle ended asks for another cycle, under the conditions of `new` (the PR of the ended
+ * cycle is never kept open this way). It counts only once the Factory confirmed the label left the Ticket at the end of that cycle: until
+ * then it is still that cycle's (`current`). A refusal carries every reason left, so the developer is told them together.
+ */
+export function relabelCycleDecision(
+  current: Work,
+  ownPullRequest: boolean,
+): { kind: 'current' } | { kind: 'accept' } | { kind: 'refuse'; codes: NewCycleRefusalCode[] } {
+  if (current.result === 'open' || current.result === 'closed-unmerged' || current.labelExit?.state !== 'confirmed') return { kind: 'current' };
+  const codes = predecessorBlockers(current, { keepPredecessorPullRequest: false, ownPullRequest });
+  return codes.length ? { kind: 'refuse', codes } : { kind: 'accept' };
 }

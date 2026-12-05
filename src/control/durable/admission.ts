@@ -8,6 +8,9 @@ import { environmentImpedimentCodes, environmentNotEvaluated, environmentOutcome
 import type { ControlInput, ControlReceipt, DependencyEvaluation, ForgottenWork, Impediment, JiraAuthorizationEvidence, WorkView } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
 import { initialBudget } from '../rules/budget.js';
+import { relabelCycleDecision } from '../rules/cycles.js';
+import type { NewCycleRefusalCode } from '../rules/new-cycle.js';
+import { ownPullRequestOf } from '../rules/delivery.js';
 import {
   dependencyImpedimentCodes,
   dependencyImpediments,
@@ -179,7 +182,12 @@ export type GitHubAdmissionEvidence = {
    * Absent only for callers predating ticket 44 (tests); such a Work has no `environment` and is never gated by it. */
   environment?: EnvironmentDeclarationObservation;
 };
-export type AdmissionResult = { kind: 'admitted'; work_id: string; sequence: number } | { kind: 'existing'; work_id: string } | { kind: 'paused' };
+export type AdmissionResult =
+  | { kind: 'admitted'; work_id: string; sequence: number }
+  | { kind: 'existing'; work_id: string }
+  | { kind: 'paused' }
+  /** The label back on a Ticket whose cycle ended did not start the next one: the ended cycle still holds it, for these reasons. */
+  | { kind: 'refused'; work_id: string; codes: NewCycleRefusalCode[] };
 
 export async function initialize(session: Session) {
   await session.commit(async tx => {
@@ -255,6 +263,44 @@ function admissionDependencies(jira: JiraAdmissionEvidence | null): WorkRecord['
  * Admit-Work transaction (spec §3.4): absence of a current cycle in the index, the global pause, the Work record, the index entry and the
  * admission sequence are read and written in ONE real Session commit. Concurrent or repeated callers serialise on Pi Durable's commit line.
  */
+/**
+ * Inside the admission commit, the Ticket's current cycle: the cycle that answers for the label (`existing`; a forgotten one has no record,
+ * and only `factory new` follows it), an ended one whose label back is refused (the reasons recorded on it), or the predecessor of the new cycle.
+ */
+async function endedCycle(
+  tx: Parameters<Parameters<Session['commit']>[0]>[0],
+  entry: { current: string; previous: string[] } | undefined,
+): Promise<
+  | Extract<AdmissionResult, { kind: 'existing' | 'refused' }>
+  | { kind: 'admit'; predecessor: WorkRecord | null; predecessorId: string | null; cycle: number; previous: string[] }
+> {
+  if (!entry) return { kind: 'admit', predecessor: null, predecessorId: null, cycle: 1, previous: [] };
+  const work_id = entry.current;
+  const current = (await tx.doc(works, work_id, null)).work;
+  if (!current) return { kind: 'existing', work_id };
+  const decision = relabelCycleDecision(current, ownPullRequestOf(current) !== null);
+  if (decision.kind === 'current') return { kind: 'existing', work_id };
+  if (decision.kind === 'accept')
+    return { kind: 'admit', predecessor: current, predecessorId: work_id, cycle: current.cycle + 1, previous: [...entry.previous, work_id] };
+  if (current.newCycleRefusal?.codes.join() !== decision.codes.join()) current.newCycleRefusal = { codes: decision.codes, since: new Date().toISOString() };
+  return { kind: 'refused', work_id, codes: decision.codes };
+}
+type PollingOrigin = 'github-polling' | 'jira-polling';
+/** The first event of an admitted Work: its admission, or the cycle that follows an ended one. */
+function admissionEvent(
+  predecessor: WorkRecord | null,
+  at: { at: string; origin: PollingOrigin; sequence: number; cycle: number },
+): WorkRecord['history'][number] {
+  if (!predecessor) return { at: at.at, event: 'admitted', origin: at.origin, sequence: at.sequence };
+  return { at: at.at, event: 'cycle-created', origin: at.origin, detail: `label:predecessor:${predecessor.work_id}:cycle:${at.cycle}` };
+}
+/** The ended cycle once its successor is admitted: nothing refuses the Ticket any more. */
+function succeeded(predecessor: WorkRecord | null, work_id: string, origin: PollingOrigin, at: string) {
+  if (!predecessor) return;
+  predecessor.newCycleRefusal = null;
+  predecessor.history.push({ at, event: 'successor-created', origin, detail: `label:${work_id}` });
+}
+
 export async function admitTicket(
   session: Session,
   evidence: AdmissionEvidence,
@@ -265,8 +311,11 @@ export async function admitTicket(
   return session.commit(async tx => {
     const index = await tx.doc(ticketIndex);
     const existing = index.tickets[key];
-    if (existing) return { kind: 'existing' as const, work_id: existing.current };
+    const before = await endedCycle(tx, existing);
+    // A refusal tells why whatever the pause: no Work is admitted by it.
+    if (before.kind !== 'admit') return before;
     if ((await tx.doc(installation)).paused) return { kind: 'paused' as const };
+    const { predecessor, cycle, previous } = before;
     const work_id = randomUUID();
     const document = await tx.doc(works, work_id, null);
     if (document.work) throw new Error('WORK_IDENTITY_COLLISION');
@@ -283,8 +332,8 @@ export async function admitTicket(
     if (outcome?.impediment) impediments.push(outcome.impediment);
     document.work = {
       work_id,
-      cycle: 1,
-      predecessor: null,
+      cycle,
+      predecessor: before.predecessorId,
       ticket: evidence.ticket,
       repository: evidence.repository,
       result: 'open',
@@ -303,17 +352,18 @@ export async function admitTicket(
       correction: null,
       pendingRecovery: null,
       history: [
-        { at: admittedAt, event: 'admitted', origin, sequence },
+        admissionEvent(predecessor, { at: admittedAt, origin, sequence, cycle }),
         ...(outcome?.event ? [{ at: admittedAt, event: 'environment-evaluated' as const, origin, detail: outcome.event }] : []),
       ],
       ...(outcome ? { environment: outcome.environment } : {}),
     };
     index.admissionSequence = sequence;
-    index.tickets[key] = { current: work_id, previous: [] };
+    index.tickets[key] = { current: work_id, previous };
     index.memory = {
       ...(index.memory ?? {}),
-      [key]: { cycles: [...(index.memory?.[key]?.cycles ?? []), { work_id, cycle: 1, result: 'open', mergeConfirmed: false }] },
+      [key]: { cycles: [...(index.memory?.[key]?.cycles ?? []), { work_id, cycle, result: 'open', mergeConfirmed: false }] },
     };
+    succeeded(predecessor, work_id, origin, admittedAt);
     index.order.push(work_id);
     return { kind: 'admitted' as const, work_id, sequence };
   }, BACKGROUND_CONTEXT);
@@ -550,6 +600,16 @@ export async function pendingJiraWorks(session: Session, source: { siteId: strin
   );
 }
 
+/**
+ * The current cycle of a listed Ticket as polling sees it: `relabeled` when the admission label on it may ask for another cycle (it ended
+ * and the label's exit was confirmed), so the Ticket is read and evaluated as for an admission.
+ */
+export async function polledWork(session: Session, ticket: TicketRef): Promise<{ work_id: string; relabeled: boolean } | undefined> {
+  const work_id = await indexedWork(session, ticket);
+  const current = work_id ? await readWork(session, work_id) : undefined;
+  if (!work_id) return undefined;
+  return { work_id, relabeled: current ? relabelCycleDecision(current, ownPullRequestOf(current) !== null).kind !== 'current' : false };
+}
 export async function indexedWork(session: Session, ticket: TicketRef): Promise<string | undefined> {
   return (await session.snapshot(ticketIndex, BACKGROUND_CONTEXT))?.tickets[ticketKey(ticket)]?.current;
 }
