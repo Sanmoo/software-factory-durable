@@ -354,15 +354,17 @@ export class FactoryWorld {
     );
   }
 
-  /**
-   * `minutes` pass on the clock of the Executions, once the CLI shows the Work's Execution started: its own clock runs from then. The
-   * factory sees it at once, without waiting for a polling cycle.
-   */
-  async timePasses(minutes: number) {
-    await this.until(
+  /** Once the CLI shows the Work's Execution started: its Builder is at work, and the clock of the Execution runs from then. */
+  executionStarted() {
+    return this.until(
       () => 'a CLI não mostra a Execução do Trabalho começada',
       async () => ((await this.works())[0]?.execution?.start ? true : undefined),
     );
+  }
+
+  /** `minutes` pass on the clock of the Executions, once one started; the factory sees it at once, without waiting for a polling cycle. */
+  async timePasses(minutes: number) {
+    await this.executionStarted();
     this.executionClock.advance(minutes * 60_000);
   }
 
@@ -592,6 +594,13 @@ export class FactoryWorld {
     }
     return this.onTicket(name, { event: 'labeled', label: { name: readyForAgent.name } }, ticket => {
       ticket.labels = [...ticket.labels, readyForAgent];
+    });
+  }
+
+  /** The developer removes the admission label from the Ticket. */
+  developerRemovesLabel() {
+    return this.onTicket(undefined, { event: 'unlabeled', label: { name: readyForAgent.name } }, ticket => {
+      ticket.labels = ticket.labels.filter(label => label.name !== readyForAgent.name);
     });
   }
 

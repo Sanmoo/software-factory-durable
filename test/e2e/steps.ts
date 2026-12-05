@@ -23,6 +23,8 @@ export const terms = {
   'Pronto para revisão humana': (work: ListedWork) => work.result === 'open' && work.phase.code === 'awaiting-human',
   Entregue: (work: ListedWork) => work.result === 'delivered',
   Cancelado: (work: ListedWork) => work.result === 'cancelled',
+  // The interrupted Execution has ceased, confirmed, and holds no Slot.
+  'sem Execução em curso': (work: ListedWork) => work.execution?.end?.cessation === 'confirmed' && !work.execution.slot.held,
   'limpeza concluída': (work: ListedWork) => work.cleanup?.state === 'complete',
   'esperando a Dependência': (work: ListedWork) => work.result === 'open' && work.queue.pending && work.dependencies.latest?.conclusion === 'pending',
   'esperando um Slot': (work: ListedWork) =>
@@ -104,6 +106,7 @@ async function shown(world: FactoryWorld, term: string, holds: (work: ListedWork
         ? {
             result: work.result,
             phase: work.phase,
+            execution: work.execution && { state: work.execution.state, end: work.execution.end, slot: work.execution.slot.held },
             readiness: work.readiness,
             cleanup: work.cleanup,
             checks: work.checks?.latest.reasons,
@@ -213,6 +216,9 @@ const toBudgetQuestion = [
   showsAwaitingAnswer,
 ];
 const showsCancelled: Step = world => shown(world, 'Cancelado', terms.Cancelado);
+const showsCancelledWithoutExecution: Step = world =>
+  shown(world, 'Cancelado, sem Execução em curso', work => terms.Cancelado(work) && terms['sem Execução em curso'](work));
+const developerRemovesLabel: Step = world => world.developerRemovesLabel();
 const factoryRemovesLabel: Step = world => {
   const label = world.outcomeLabels['ready-for-agent'];
   let labels: string[] = [];
@@ -285,7 +291,8 @@ async function harnessFails(world: FactoryWorld, failing: HarnessFailure) {
 /** The agents whose Harness a scenario of the Harness Claude Code feature makes fail. */
 const harnessAgent = '(o Builder|o Revisor de Standards|o Revisor de Spec)';
 const showsQuotaWait: Step = (world, name) => shown(world, 'aguardando a quota do Harness', terms['aguarda a quota do Harness'], name);
-const toExecuting = [ticket, developerMarksReady, showsExecuting];
+// The first scenario of the Entrega feature, up to the CLI showing the Work in execution, with its Builder at work.
+const toExecuting = [ticket, developerMarksReady, showsExecuting, (world: FactoryWorld) => world.executionStarted()];
 
 // The first scenario of the Triage feature, up to the CLI showing the request under investigation.
 const toInvestigating = [ticket, developerRequestsTriage, showsInvestigating];
@@ -412,6 +419,9 @@ When('o Builder retoma o Trabalho e entrega uma proposta', async function (this:
   await (await this.factory()).agents.builderResumes(this.until.bind(this));
   return builderProposes(this);
 });
+When('o desenvolvedor tira a label do Ticket', function (this: FactoryWorld) {
+  return developerRemovesLabel(this);
+});
 When('passam {int} minutos', function (this: FactoryWorld, minutes: number) {
   return this.timePasses(minutes);
 });
@@ -492,6 +502,9 @@ Then('a CLI mostra o Trabalho como Pronto para revisão humana', function (this:
 });
 Then('a CLI mostra o Trabalho como Cancelado', function (this: FactoryWorld) {
   return showsCancelled(this);
+});
+Then('a CLI mostra o Trabalho como Cancelado, sem Execução em curso', function (this: FactoryWorld) {
+  return showsCancelledWithoutExecution(this);
 });
 Then('a fábrica tira a label do Ticket', function (this: FactoryWorld) {
   return factoryRemovesLabel(this);
