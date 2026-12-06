@@ -104,7 +104,7 @@ test("cleanup-images shows the plan, refuses an image a Work still holds, and de
   assert.deepEqual(fake.account.images, []);
 });
 
-test('cleanup-images is refused where the installation keeps no MicroVM images, and the CLI validates its arguments before anything runs', async t => {
+test('cleanup-images is refused where the configuration names the Gondolin adapter, and the CLI validates its arguments before anything runs', async t => {
   const root = await installed(t, '{adapter: gondolin, concurrency: 1, schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}');
   const report = await cleanupImages(root, {
     confirm: true,
@@ -112,9 +112,9 @@ test('cleanup-images is refused where the installation keeps no MicroVM images, 
       throw new Error('no account is reached');
     },
   });
-  assert.deepEqual([report.status, report.code, imageCleanupExitCode(report)], ['refused', 'IMAGE_CLEANUP_NOT_APPLICABLE', 2]);
+  assert.deepEqual([report.status, report.code, imageCleanupExitCode(report)], ['refused', 'CONFIGURATION_INVALID', 2]);
   const viaCli = await captured(() => main(['cleanup-images', '--yes', '--json', '--root', root]));
-  assert.deepEqual([viaCli.code, (JSON.parse(viaCli.output) as { code: string }).code], [2, 'IMAGE_CLEANUP_NOT_APPLICABLE']);
+  assert.deepEqual([viaCli.code, (JSON.parse(viaCli.output) as { code: string }).code], [2, 'CONFIGURATION_INVALID']);
   for (const args of [
     ['cleanup-images', 'not-an-image-name'],
     ['cleanup-images', '--yes', '--yes'],

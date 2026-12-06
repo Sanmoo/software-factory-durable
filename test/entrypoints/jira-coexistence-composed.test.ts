@@ -30,7 +30,7 @@ const header = `models:
   triager: {provider: example, model: triager-model}
 githubApp: {appId: 1, privateKeyFile: credentials/app.pem}
 sandboxes:
-  - {adapter: gondolin, concurrency: 1, schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
+  - {adapter: lambda, concurrency: 1, schemaVersion: 1, awsProfile: factory-test-no-such-profile, installation: acme}
 repositories:
   - {repository: acme/project, base: main, installationId: 2, workflows: false, label: ready-for-agent}
 `;

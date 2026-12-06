@@ -44,7 +44,13 @@ const effective = {
   dependencyRepositories: [],
   ticketSources: [{ tracker: 'github' as const, repository: repository.repository, discover: true }],
   triage: { status: 'off' as const },
-  sandboxes: [{ adapter: 'gondolin', concurrency: 1, configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' } }],
+  sandboxes: [
+    {
+      adapter: 'lambda',
+      concurrency: 1,
+      configuration: { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory-test-no-such-profile', installation: 'acme' },
+    },
+  ],
 };
 
 /** Scripted Builder (three activations) and reviewers; Sandbox lifecycle and own-environment removal. Never a VM, worker process or model. */

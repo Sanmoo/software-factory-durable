@@ -16,7 +16,7 @@ models:
   triager: {provider: example, model: triager-model}
 githubApp: {appId: 123, privateKeyFile: credentials/app.pem}
 sandboxes:
-  - {adapter: gondolin, concurrency: 1, schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
+  - {adapter: lambda, concurrency: 1, schemaVersion: 1, awsProfile: factory-test-no-such-profile, installation: acme}
 repositories:
   - {repository: equipe/checkout-web, base: main, installationId: 456, workflows: false}
 ticketSources:
