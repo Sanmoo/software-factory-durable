@@ -1,5 +1,5 @@
 import { checkpointCommitSubject, factoryCommitIdentity, type CheckpointOutcome, type CheckpointRefusalCode } from '../../contracts/index.js';
-import { guestRepositoryDirectory } from './guest-programs.js';
+import { branchPattern, gitCredentialHelper, guestRepositoryDirectory, quote } from './guest-programs.js';
 import type { GuestExecRequest, LambdaChannel } from './transport.js';
 
 /**
@@ -18,8 +18,6 @@ import type { GuestExecRequest, LambdaChannel } from './transport.js';
  * credential helper on that command line), as in every other fixed program; it is written to no file, remote URL or script.
  * Not run in a real guest yet: exercised with the local bash and git against a temporary clone.
  */
-const quote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
-const branchPattern = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,200}(?<![./])$/;
 const commitPattern = /^[0-9a-f]{40}$/;
 /** The push must end inside the bound the host puts on the whole program. */
 const pushSeconds = 60;
@@ -55,7 +53,6 @@ export type CheckpointRequest = {
   directory?: string;
 };
 
-const helper = '!f() { test "$1" = get && printf "username=x-access-token\\npassword=%s\\n" "$FACTORY_GIT_TOKEN"; }; f';
 const body =
   'Made by the Factory, not by the Builder: the Builder session ended while its environment was still alive. The work in this commit may be incomplete.';
 
@@ -134,7 +131,7 @@ export function checkpointProgram({ remote, branch, lease, token, directory = gu
       '  [ "$made" = 1 ] || refuse STASH_CONFLICT "$what"',
       'fi',
       'head=$(g rev-parse --verify --quiet HEAD) || refuse COMMIT_FAILED "the workspace has no HEAD"',
-      `helper=${quote(helper)}`,
+      `helper=${quote(gitCredentialHelper)}`,
       `timeout ${pushSeconds} git -c credential.helper= -c "credential.helper=$helper" -c core.hooksPath=/dev/null push --quiet ${leased}-- ${quote(remote)} "HEAD:${ref}" > /dev/null 2>&1 || refuse PUSH_REJECTED "the Work branch did not take the checkpoint"`,
       // What did not apply goes only once the checkpoint is on the Work branch, so that the workspace ends without stash.
       '[ "$skipped" -eq 0 ] || g stash clear',

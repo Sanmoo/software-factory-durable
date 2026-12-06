@@ -1,5 +1,5 @@
 import { lostMarkerPattern } from '../../contracts/index.js';
-import { guestRepositoryDirectory } from './guest-programs.js';
+import { gitCredentialHelper, guestRepositoryDirectory, quote } from './guest-programs.js';
 import type { GuestExecRequest, LambdaChannel } from './transport.js';
 
 /**
@@ -19,7 +19,6 @@ import type { GuestExecRequest, LambdaChannel } from './transport.js';
  * never counts as preservation: only Control's own read of the Work BRANCH on `origin` does (ticket 07).
  * Not run in a real guest yet: exercised with the local bash, git and python3.
  */
-const quote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
 /** The guest paths the start script creates: the trigger (root writes, anyone reads) and the `builder` user's state directory. */
 export const lossMarkerPaths = Object.freeze({ fifo: '/run/factory/terminate', state: '/run/factory/marker' });
 export type LossMarkerPaths = { fifo: string; state: string };
@@ -58,7 +57,6 @@ export function armLossMarkerProgram({
   paths = lossMarkerPaths,
 }: LossMarkerRequest): GuestExecRequest | null {
   if (!lostMarkerPattern.test(ref) || /[\u0000-\u001f\u007f]/.test(remote + directory + paths.fifo + paths.state) || remote.startsWith('-')) return null;
-  const helper = '!f() { test "$1" = get && printf "username=x-access-token\\npassword=%s\\n" "$FACTORY_GIT_TOKEN"; }; f';
   return {
     program: 'loss-marker-arm',
     environment: { FACTORY_GIT_TOKEN: token, GIT_TERMINAL_PROMPT: '0' },
@@ -69,7 +67,7 @@ export function armLossMarkerProgram({
       // One holder per boot: a renewed grant replaces the holder of the previous one.
       ...endHolder,
       'rm -f "$state/done"',
-      `export FACTORY_MARKER_STATE="$state" FACTORY_MARKER_FIFO="$fifo" FACTORY_MARKER_DIRECTORY=${quote(directory)} FACTORY_MARKER_REMOTE=${quote(remote)} FACTORY_MARKER_REF=${quote(ref)} FACTORY_MARKER_HELPER=${quote(helper)}`,
+      `export FACTORY_MARKER_STATE="$state" FACTORY_MARKER_FIFO="$fifo" FACTORY_MARKER_DIRECTORY=${quote(directory)} FACTORY_MARKER_REMOTE=${quote(remote)} FACTORY_MARKER_REF=${quote(ref)} FACTORY_MARKER_HELPER=${quote(gitCredentialHelper)}`,
       // Its own session: it outlives this connection and nothing of it is attached to the channel.
       `setsid sh -c ${quote(holder)} < /dev/null > /dev/null 2>&1 &`,
       'for attempt in $(seq 1 50); do [ -e "$state/ready" ] && break; sleep 0.1; done',

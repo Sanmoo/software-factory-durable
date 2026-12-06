@@ -274,6 +274,8 @@ export function createSandbox({
   lambdaWorkerLauncher?: LambdaWorkerLauncher;
 }) {
   const checkouts = repositoryFetch ? createCheckouts({ root, fetch: repositoryFetch, ...(remoteUrl ? { remoteUrl } : {}) }) : undefined;
+  /** Where the guest programs reach a repository: the tests' local upstream when one is composed, GitHub otherwise. */
+  const remoteOf = remoteUrl ?? ((scope: { repository: string }) => `https://github.com/${scope.repository}.git`);
   const projections = new Map<string, Promise<Awaited<ReturnType<typeof connectReadTools>>>>();
   const bindings = new Map<string, string>();
   const bootLedger = createBootLedger(async () => (await inspectMemory())?.availableBytes);
@@ -483,7 +485,7 @@ export function createSandbox({
         if (opened.status !== 'open') return { status: 'unavailable', code: 'PRESERVATION_CHANNEL_UNAVAILABLE' };
         try {
           return await observeLambdaPreservation(opened.channel, {
-            remote: (remoteUrl ?? ((scope: { repository: string }) => `https://github.com/${scope.repository}.git`))({ repository }),
+            remote: remoteOf({ repository }),
             branch,
             token: credential.token,
           });
@@ -524,7 +526,7 @@ export function createSandbox({
         if (opened.status !== 'open') return { status: 'unavailable', code: 'CHECKPOINT_CHANNEL_UNAVAILABLE' };
         try {
           return await runLambdaCheckpoint(opened.channel, {
-            remote: (remoteUrl ?? ((scope: { repository: string }) => `https://github.com/${scope.repository}.git`))({ repository }),
+            remote: remoteOf({ repository }),
             branch,
             lease,
             token: credential.token,
@@ -665,7 +667,7 @@ export function createSandbox({
                 }
               : {}),
             ...(reason ? { reason } : {}),
-            remoteUrl: remoteUrl ?? (scope => `https://github.com/${scope.repository}.git`),
+            remoteUrl: remoteOf,
           });
         } catch {
           return { status: 'indeterminate', code: 'START_UNAVAILABLE' };
@@ -678,7 +680,7 @@ export function createSandbox({
           {
             ...lambdaBoots(),
             ...(lambdaWorkerLauncher ? { launcher: lambdaWorkerLauncher } : {}),
-            remoteUrl: remoteUrl ?? (scope => `https://github.com/${scope.repository}.git`),
+            remoteUrl: remoteOf,
           },
           { environment, boot: started.boot },
         ).catch(() => ({ status: 'unavailable' as const, code: 'BOOT_OWNER_UNAVAILABLE' }));

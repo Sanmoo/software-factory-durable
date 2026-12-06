@@ -34,11 +34,11 @@ export function failureCodeAfter(code: string, report: ChannelReport | null): st
 }
 
 /**
- * Operator decision 6: a channel that could not be recovered leaves no impediment. The Execution's failure is transient: its boot is ended
- * and the Work retries on a new boot through one operational recovery. Where the sandbox has no persistent disk, ending a boot that was
- * alive and unreachable loses what it held and `origin` does not: this is the reason recorded on that loss. `workspace` is what the
- * Factory's own check of the environment found before it ended the boot (the checkpoint it made, or why it saved nothing), which the
- * loss no longer assumes: the tool channel is not the only way the Factory has to reach a live environment.
+ * A channel that could not be recovered leaves no impediment: the Execution's failure is transient, its boot is ended and the Work
+ * retries on a new boot through one operational recovery. Where the sandbox has no persistent disk, ending a boot that was alive and
+ * unreachable loses what it held and `origin` does not: this is the reason recorded on that loss. `workspace` is what the Factory's own
+ * check of the environment found before it ended the boot (the checkpoint it made, or why it saved nothing), which the loss no longer
+ * assumes: the tool channel is not the only way the Factory has to reach a live environment.
  */
 export function channelLossReason(unrecoverable: NonNullable<ChannelReport['unrecoverable']>, workspace: string | null = null): string {
   const reason = `${channelUnrecoverableCode}: the tool channel could not be re-established in ${unrecoverable.attempts} attempts with the environment alive; Control ended the boot`;

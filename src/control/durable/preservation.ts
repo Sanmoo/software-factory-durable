@@ -88,12 +88,9 @@ export async function recordGateCheck(
 /** The Builder activation the last refusal was returned to: its invocation BEFORE the launch, then how it ended. */
 export async function recordGateCorrection(session: Session, work_id: string, executionId: string, correction: Correction) {
   return session.commit(async tx => {
-    const document = await tx.doc(works, work_id, null);
-    const execution = document.work?.execution ?? null;
-    const gate = execution?.executionId === executionId ? execution.preservationGate : undefined;
-    const last = gate?.attempts.at(-1);
-    if (!execution || !gate || !last || last.outcome !== 'refused' || (last.correction && last.correction.invocationId !== correction.invocationId))
-      return 'stale' as const;
+    const found = lastRefusal((await tx.doc(works, work_id, null)).work, executionId);
+    if (!found || (found.last.correction && found.last.correction.invocationId !== correction.invocationId)) return 'stale' as const;
+    const { execution, gate, last } = found;
     execution.preservationGate = {
       occasion: gate.occasion,
       attempts: [...gate.attempts.slice(0, -1), { ...last, correction: { ...last.correction, ...correction } }],
