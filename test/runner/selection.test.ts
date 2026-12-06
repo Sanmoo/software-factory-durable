@@ -512,11 +512,52 @@ test('a test that only reads an entrypoint as data is selected when that file ch
 });
 
 test('a test that runs no entrypoint, even under test/entrypoints/, is selected only by the import graph', () => {
-  assert.equal(
-    selected(['src/other.ts']).toString(),
-    ['test/control/crash.test.ts', 'test/workers/dynamic.test.ts', 'test/workers/via-fixture.test.ts'].toString(),
-  );
+  assert.equal(selected(['src/other.ts']).toString(), ['test/control/crash.test.ts', 'test/workers/dynamic.test.ts'].toString());
   assert.equal(selected(['src/workers/w.ts']).includes('test/entrypoints/imports.test.ts'), false);
+});
+
+test('a composition test is not selected by its own imports: what it reaches only through them is left to integral validation', () => {
+  assert.ok(!selected(['src/other.ts']).includes('test/workers/via-fixture.test.ts'), 'reached only through its fixture');
+  const plan = planValidation('change', policy, change(['src/other.ts']), roots, rootTests, undefined, undefined, sources);
+  assert.deepEqual(
+    plan.composition?.find(item => item.test === 'test/workers/via-fixture.test.ts'),
+    { test: 'test/workers/via-fixture.test.ts', entrypoints: ['src/entrypoints/cli.ts'], deferred: { entrypoint: 'imports', file: 'src/other.ts' } },
+  );
+});
+
+test('a change to a composition test or to a test module it imports or runs selects it', () => {
+  assert.ok(selected(['test/workers/cli-fixture.ts']).includes('test/workers/via-fixture.test.ts'));
+  assert.ok(selected(['test/workers/cli.test.ts']).includes('test/workers/cli.test.ts'));
+  const plan = planValidation('change', policy, change(['test/workers/cli-fixture.ts']), roots, rootTests, undefined, undefined, sources);
+  assert.deepEqual(
+    plan.composition?.find(item => item.test === 'test/workers/via-fixture.test.ts')?.trigger,
+    { entrypoint: 'test', file: 'test/workers/cli-fixture.ts' },
+  );
+});
+
+test('a failed night blocks a change that reaches a composition test only through its imports', () => {
+  const nightly = parsePolicy(
+    {
+      ...(policy.raw as Record<string, unknown>),
+      checks: [
+        ...(policy.raw as { checks: Record<string, unknown>[] }).checks.filter(check => check.id !== 'random-order'),
+        {
+          ...(policy.raw as { checks: Record<string, unknown>[] }).checks.find(check => check.id === 'random-order'),
+          appliesTo: ['test/workers/via-fixture.test.ts'],
+        },
+      ],
+    },
+    'composition night text',
+  );
+  const integral: IntegralRecord = { policyVersion: 'v', commit: 'c', finishedAt: 't', checks: { 'random-order': 'failed' } };
+  const blocking = (files: string[]) => {
+    const entry = planValidation('change', nightly, change(files), roots, rootTests, integral, undefined, sources).entries.find(
+      item => item.check.id === 'random-order',
+    );
+    return entry?.decision === 'periodic' && entry.blocking;
+  };
+  assert.equal(blocking(['src/other.ts']), true);
+  assert.equal(blocking(['src/workers/w.ts']), false);
 });
 
 test('the plan says, per composition test, which change under src/entrypoints/ selected it, or which change it was left to integral validation for', () => {

@@ -297,9 +297,13 @@ function validationLines(validation: ValidationSummary): string[] {
   for (const item of plan.composition ?? []) {
     const runs = item.entrypoints === 'unresolved' ? 'an entrypoint it cannot resolve (any source)' : item.entrypoints.join(', ');
     const why = item.trigger
-      ? `selected: runs ${runs}; ${item.trigger.file} changed ${item.entrypoints === 'unresolved' ? 'under src/' : `under src/entrypoints/ in the closure of ${item.trigger.entrypoint}`}`
+      ? `selected: runs ${runs}; ${item.trigger.file}${
+          item.trigger.entrypoint === 'test'
+            ? ', its own test code, changed'
+            : ` changed ${item.entrypoints === 'unresolved' ? 'under src/' : `under src/entrypoints/ in the closure of ${item.trigger.entrypoint}`}`
+        }`
       : item.deferred
-        ? `not selected: runs ${runs}; ${item.deferred.file} changed in its closure outside src/entrypoints/, left to integral validation`
+        ? `not selected: runs ${runs}; ${item.deferred.file} changed in its ${item.deferred.entrypoint === 'imports' ? 'own import closure' : 'closure outside src/entrypoints/'}, left to integral validation`
         : `not selected: runs ${runs}; no changed file in its closure`;
     lines.push(`  composition test ${item.test} ${why}`);
   }

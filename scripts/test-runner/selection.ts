@@ -85,7 +85,8 @@ export type Entry =
   | { check: Check; decision: 'covered'; by: string };
 /**
  * Why a composition test was selected: the entrypoint whose closure holds a changed file under src/entrypoints/ (`unresolved`: any
- * source); or, when not selected, the changed file in an entrypoint's closure it was left to integral validation for.
+ * source; `test`: the test or a test module it imports or runs changed); or, when not selected, the changed file in an entrypoint's
+ * closure (`imports`: in the test's own import closure) it was left to integral validation for.
  */
 export interface CompositionDecision {
   test: string;
@@ -337,7 +338,11 @@ export function classifyComposition(test: string, sources: ReadonlyMap<string, s
   return { entrypoints: [...new Set(found.entrypoints)].sort(), unresolved: found.unresolved, reads: [...new Set(found.reads)].sort() };
 }
 
-/** The composition tests among `tests` the change selects, each with why it was selected or not. */
+/**
+ * The composition tests among `tests` the change selects, each with why it was selected or not. A composition test is selected only
+ * by its roots, the entrypoint sources it reads, or its own test code; what it reaches through its imports alone is left to integral
+ * validation.
+ */
 function compositionDecisions(
   tests: readonly string[],
   files: readonly string[],
@@ -358,11 +363,15 @@ function compositionDecisions(
             .map(file => ({ entrypoint, file })),
         );
     const decision: CompositionDecision = { test, entrypoints: found.unresolved ? 'unresolved' : found.entrypoints };
-    const trigger = changes.find(change => found.unresolved || change.file.startsWith('src/entrypoints/'));
+    const own = closure([test], edges, target => sources.has(target)).find(file => files.includes(file));
+    const imported = closure([test], edges).find(file => files.includes(file));
+    const trigger =
+      changes.find(change => found.unresolved || change.file.startsWith('src/entrypoints/')) ?? (own ? { entrypoint: 'test', file: own } : undefined);
     if (trigger) {
       decision.trigger = trigger;
       selected.push(test);
     } else if (changes[0]) decision.deferred = changes[0];
+    else if (imported) decision.deferred = { entrypoint: 'imports', file: imported };
     decisions.push(decision);
   }
   return { selected, decisions };
@@ -465,8 +474,9 @@ export function planValidation(
   if (widened === undefined) {
     const edges = withExecutedModules(graph?.edges ?? new Map(), sources);
     const set = new Set([...files, ...dependents(files, edges)]);
-    // The graph cannot see a test that runs an entrypoint as a process: a change under src/entrypoints/ in that entrypoint's closure selects it.
+    // A composition test is selected by the root it runs, never by its own import closure: the graph cannot see the process boundary.
     const runtime = compositionDecisions(allTests, files, edges, sources);
+    for (const decision of runtime.decisions) set.delete(decision.test);
     for (const test of runtime.selected) set.add(test);
     deferred = runtime.decisions.filter(decision => decision.deferred).map(decision => decision.test);
     // A family is left to integral validation; a change that touches its roots' closure or its own modules reaches it for blocking.
