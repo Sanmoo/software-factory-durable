@@ -15,7 +15,7 @@ const text = async (path: string) => flat(await readFile(join(directory, path), 
 const assertRules = (body: string, rules: readonly string[]) => {
   for (const rule of rules) assert.ok(body.includes(rule), rule);
 };
-const builderSkills = ['alpine-diagnostics', 'code-review', 'codebase-design', 'implement', 'pr', 'tdd'];
+const builderSkills = ['code-review', 'codebase-design', 'environment-diagnostics', 'implement', 'pr', 'tdd'];
 const triagerFiles = ['prompts/triage.md', 'skills/triage/AGENT-BRIEF.md', 'skills/triage/SKILL.md'];
 
 test('the manifest writes the role of every skill and prompt, starts implement and triage only explicitly, and credits every adapted file', async () => {
@@ -223,9 +223,9 @@ test('the Builder publishes only inside a Factory-requested activation, one draf
   assert.match(await text('prompts/pr.md'), /Loading this prompt or the skill publishes nothing/);
 });
 
-test('the Builder keeps the declared environment, gives builds generous timeouts and edits large files with bash', async () => {
+test('the Builder keeps the declared environment whatever its distro, gives builds generous timeouts and edits large files with bash', async () => {
   const implement = await text('skills/implement/SKILL.md');
-  const diagnostics = await text('skills/alpine-diagnostics/SKILL.md');
+  const diagnostics = await text('skills/environment-diagnostics/SKILL.md');
   for (const body of [implement, diagnostics])
     assertRules(body, [
       'generous',
@@ -241,21 +241,23 @@ test('the Builder keeps the declared environment, gives builds generous timeouts
   assertRules(implement, [
     'A refusal of either is an ordinary tool error',
     '**The declared environment is ready.**',
-    '`.factory/environment.yaml`',
-    'the Factory installed exactly that into this guest before you started',
+    'under `.factory/`',
+    'ready in this Sandbox before you started',
     'do not reinstall, upgrade, downgrade or replace a declared package, version, runtime or image',
-    'do not switch to another stack',
-    'you may install it as an extra',
+    'never switch the declared stack or its versions for another one',
+    "with the package manager of the environment's base",
     'record it in your final message (package, exact version and why)',
     'stop and report it as a blocker instead of changing it',
+    "A gate is the project's command alone",
   ]);
   assertRules(diagnostics, [
-    "**The repository's declared environment is already installed.**",
+    "**The repository's declared environment is ready when you start.**",
     'nothing in it needs installing',
-    'never swap the declared stack for another one',
-    "Install an EXTRA with `apk add <pkg>` only when the Ticket's build needs something the declaration does not provide",
-    'and record it (package, exact version from `apk info -v`, and why)',
+    'never swap the declared stack or its versions for another one',
+    "with the package manager of the environment's base",
+    'record it (package, exact version, and why)',
   ]);
+  for (const body of [implement, diagnostics]) assert.doesNotMatch(body, /\bapk\b|alpine-diagnostics|environment\.yaml/i);
 });
 
 test('the Triager investigates by reading, ties the defect to the report, and takes the Builder reach from the activation alone', async () => {
