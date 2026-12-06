@@ -99,7 +99,7 @@ function scenario(name: string, body: (expect: (condition: boolean, what: string
 }
 {
   const copy = repository('budget', fixture =>
-    fixture.edit('scripts/test-runner/policy.json', text => text.replace('"budgetSeconds": 300', '"budgetSeconds": 120')),
+    fixture.edit('scripts/test-runner/policy.json', text => text.replace('"budgetSeconds": 480', '"budgetSeconds": 120')),
   );
   copy.edit('src/control/rules/budget.ts', weakenTimeout);
   scenario(
