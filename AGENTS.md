@@ -48,8 +48,7 @@ As regras para quem escreve teste estão em [docs/guides/testing-strategy.md](do
 Se um Entry Point falhar com `Disk quota exceeded` (o `/tmp` desta máquina tem limite de uso por usuário, e os testes da
 família da Release chegam a ocupar cerca de 4 GB lá, com os três arquivos em paralelo: um build de ~650 MB e as cópias
 extraídas dele), a falha é do ambiente, não da mudança: repetir com outro diretório temporário de caminho
-curto, `TMPDIR=/var/tmp`. Um diretório dentro de `/home` não serve: o caminho fica longo e os testes do Sandbox recusam
-com `SANDBOX_RUNTIME_PATH_TOO_LONG`.
+curto, `TMPDIR=/var/tmp`.
 
 ## Integração e push
 
