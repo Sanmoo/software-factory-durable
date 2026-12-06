@@ -492,6 +492,9 @@ function observedSessionPolicies(policies: ExecutionView['request']['policies'])
     ...(policies.editSourceMaxBytes === undefined ? {} : { editSourceMaxBytes: policies.editSourceMaxBytes }),
   };
 }
+/** The environment `previous` worked on ended, or the Work recorded its loss: its session describes a workspace that is gone. */
+const environmentLostOf = (previous: ExecutionView, work: WorkRecord | null | undefined) =>
+  Boolean(previous.environmentEnd) || Boolean(work?.losses?.some(loss => loss.executionId === previous.executionId));
 /** v2 ticket 13 (Operator decision 8): a branch that no longer continues what the recorded session knew. */
 const originChangeOf = (continuity: string | undefined) =>
   continuity === 'rewritten' ? 'ORIGIN_HISTORY_REWRITTEN' : continuity === 'restarted' ? 'ORIGIN_BRANCH_ABSENT' : null;
@@ -1218,7 +1221,7 @@ export function createDispatcher(deps: {
       session: recorded,
       skillPack: previous.request.skillPack,
       policies: previous.request.policies,
-      environmentLost: Boolean(previous.environmentEnd) || Boolean(current?.losses?.some(loss => loss.executionId === previous.executionId)),
+      environmentLost: environmentLostOf(previous, current),
       originChanged: originChangeOf(prepared.recreated?.continuity),
     };
     const observation =
