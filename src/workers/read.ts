@@ -21,6 +21,16 @@ export const builderPathDeniedMessage =
   'READ_PATH_DENIED: the Builder read tool reads only your skill pack files and the copies of your own Bash output and MCP results. ' +
   'To read a file in /workspace/checkout or /artifacts (for example the instructions or the request you preserved), use bash (cat, sed -n, head). ' +
   'This is not a missing source and not a blocker.';
+/**
+ * The SDK counts the empty line after a final newline as one more line. For a file that ends with a newline, a window that reached the
+ * last line with text has reached the end, so the reviewer and the Host observer see the end in the same window, without the notice.
+ */
+function withoutFinalEmptyLine<T extends { content: { type: string; text?: string }[] }>(result: T): T {
+  const [block] = result.content;
+  const text = result.content.length === 1 && block?.type === 'text' ? (block.text ?? '') : '';
+  const trimmed = text.replace(/\n\n\[1 more lines in file\. Use offset=\d+ to continue\.\]$/, '');
+  return trimmed === text ? result : { ...result, content: [{ ...block, text: trimmed }] };
+}
 export function reviewerRead(context: ToolContext, sandbox: ToolProjection, criticalFailure = () => {}) {
   const definition = createReadTool('/workspace');
   // Fixed host composition: the shared channel admits one tool at a time.
@@ -40,6 +50,7 @@ export function reviewerRead(context: ToolContext, sandbox: ToolProjection, crit
         throw new Error(code);
       }
       let capture: Extract<ReadResult, { status: 'success' }> | undefined;
+      let lastByte: number | undefined;
       async function page(offset: number) {
         if (!capture) return failed('READ_CAPTURE_UNAVAILABLE');
         const result = await sandbox.executeTool(context, {
@@ -67,6 +78,7 @@ export function reviewerRead(context: ToolContext, sandbox: ToolProjection, crit
           (offset < capture.bytes && data.length === 0)
         )
           return failed('READ_CAPTURE_UNAVAILABLE');
+        lastByte = data[data.length - 1];
         return { data, nextOffset: result.nextOffset };
       }
       const operations: ReadOperations = {
@@ -123,7 +135,7 @@ export function reviewerRead(context: ToolContext, sandbox: ToolProjection, crit
         const result = await createReadTool('/workspace', { operations }).execute(...args);
         // Native omission/non-vision notes are not successful image delivery.
         if (capture?.format === 'raw' && !result.content.some(block => block.type === 'image')) return failed('READ_IMAGE_UNAVAILABLE');
-        return result;
+        return context.role === 'builder' || lastByte !== 0x0a ? result : withoutFinalEmptyLine(result);
       } catch (error) {
         if (capture?.format === 'raw') criticalFailure();
         throw error;

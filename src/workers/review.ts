@@ -97,7 +97,7 @@ export const opinionMaxBytes = 20 * 1024;
 
 /**
  * Host observation of the reviewer's native reads (what was actually read, failures and truncation not overcome). A path is fully read
- * when reads starting at line 1 follow each truncation's continuation until one ends without truncation and without a user limit.
+ * when the union of its read windows, arrived in any order, covers it from line 1 to a window that ended with the file.
  * Ticket 51 (pilot 35): a window asked past the end of a file the reviewer read to its last line (the SDK's "Offset N is beyond end of file")
  * is not a failed source read, whatever the order of the two reads; every failed read that remains names its path and offset.
  */
@@ -106,7 +106,19 @@ export type FailedRead = { path: string; code: string; offset?: number };
 // The native SDK read refusal for a window starting after the last line (pi-coding-agent core/tools/read.js).
 const pastEndMessage = /^Offset \d+ is beyond end of file \(\d+ lines? total\)$/;
 export function createReadObserver(options: { bash?: boolean } = {}) {
-  const reads = new Map<string, { covered: number; full: boolean }>();
+  // Per path, the disjoint line ranges [from, to) read so far, sorted; `to` is Infinity for a window that reached the end of the file.
+  const reads = new Map<string, [number, number][]>();
+  const full = (path: string) => reads.get(path)?.[0]?.[0] === 1 && reads.get(path)?.[0]?.[1] === Infinity;
+  const cover = (path: string, from: number, to: number) => {
+    if (to <= from) return;
+    const merged: [number, number][] = [];
+    for (const range of [...(reads.get(path) ?? []), [from, to] as [number, number]].sort((a, b) => a[0] - b[0])) {
+      const last = merged.at(-1);
+      if (last && range[0] <= last[1]) last[1] = Math.max(last[1], range[1]);
+      else merged.push([...range]);
+    }
+    reads.set(path, merged);
+  };
   const failures: FailedRead[] = [];
   const pastEnd: FailedRead[] = [];
   let count = 0;
@@ -143,29 +155,24 @@ export function createReadObserver(options: { bash?: boolean } = {}) {
           });
         return;
       }
-      const state = reads.get(path) ?? { covered: 1, full: false };
       const offset = typeof input.offset === 'number' && input.offset > 0 ? input.offset : 1;
       const truncation = (outcome.details as { truncation?: { truncated?: boolean; outputLines?: number } } | undefined)?.truncation;
-      if (offset <= state.covered) {
-        if (truncation?.truncated === true) state.covered = Math.max(state.covered, offset + (truncation.outputLines ?? 0));
-        else if (input.limit === undefined) state.full = true;
-        else {
-          // Real run q21-human-v8: a limited read is full when the file ENDED inside the window — the SDK then returns it without
-          // truncation and without its "[N more lines in file. Use offset=X to continue.]" notice; with the notice, coverage moves to X.
-          const text = ('content' in outcome ? (outcome.content ?? []) : []).map(block => block.text ?? '').join('');
-          const more = /\n\[\d+ more lines in file\. Use offset=(\d+) to continue\.\]$/.exec(text);
-          if (more) state.covered = Math.max(state.covered, Number(more[1]));
-          else state.full = true;
-        }
+      if (truncation?.truncated === true) cover(path, offset, offset + (truncation.outputLines ?? 0));
+      else if (input.limit === undefined) cover(path, offset, Infinity);
+      else {
+        // Real run q21-human-v8: a limited read reached the end when the file ENDED inside the window — the SDK then returns it without
+        // truncation and without its "[N more lines in file. Use offset=X to continue.]" notice; with the notice, the window covers up to X.
+        const text = ('content' in outcome ? (outcome.content ?? []) : []).map(block => block.text ?? '').join('');
+        const more = /\n\[\d+ more lines in file\. Use offset=(\d+) to continue\.\]$/.exec(text);
+        cover(path, offset, more ? Number(more[1]) : Infinity);
       }
-      reads.set(path, state);
     },
     summary(required: readonly string[]) {
-      const unread = pastEnd.filter(item => !reads.get(item.path)?.full);
+      const unread = pastEnd.filter(item => !full(item.path));
       return {
         reads: count,
         failedReads: [...failures, ...unread].slice(0, 50),
-        requiredNotFullyRead: required.filter(path => !reads.get(path)?.full),
+        requiredNotFullyRead: required.filter(path => !full(path)),
         ...(options.bash === true ? { bashCalls: bashCount } : {}),
       };
     },
