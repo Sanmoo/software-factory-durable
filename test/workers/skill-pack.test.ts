@@ -192,7 +192,10 @@ test('a Triager session gets only `triage`, its support document and its prompt;
 
 test('packs published before the roles belong to the Builder alone, with the Read authority they always had, and have no Triager prompt', async () => {
   const v12 = await loadSkillPack(skillPacks['factory-skills-v12'].directory, 'factory-skills-v12');
-  assert.deepEqual([names(skillPackForRole(v12, 'builder').skills), names(skillPackForRole(v12, 'builder').prompts)], [alpineBuilderSkills, ['implement', 'pr']]);
+  assert.deepEqual(
+    [names(skillPackForRole(v12, 'builder').skills), names(skillPackForRole(v12, 'builder').prompts)],
+    [alpineBuilderSkills, ['implement', 'pr']],
+  );
   assert.deepEqual(Object.values(skillPackForRole(v12, 'triager')), [[], [], []]);
   assert.deepEqual(
     await skillPackGuestFiles('factory-skills-v12', 'builder'),
