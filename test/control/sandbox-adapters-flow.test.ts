@@ -421,6 +421,36 @@ test('#464: an adapter whose inventory is unknown admits nothing this run; the o
   assert.equal(h.calls('first', 'start').length, 1, 'the unavailable adapter boots nothing in this run');
 });
 
+test('an unavailable adapter, the only one that declares what a Work requires, closes its Slots: the Work waits, with no capability impediment', async t => {
+  const h = await twoAdapters(t, [3], withImages);
+  const inventory: RuntimeInventory = {
+    kind: 'listed',
+    observedAt: new Date().toISOString(),
+    environments: [],
+    cache: [],
+    unknown: [],
+    unavailable: ['first'],
+  };
+  await h.start([{ kind: 'hang' }], ['first', 'second'], { first: { capabilities: declares(true) }, second: { capabilities: declares(false) } }, inventory);
+  await h.until('declaration pinned', async () => (await h.work(3))?.environment?.state === 'pinned');
+  await h.rounds(3);
+
+  const work = await h.work(3);
+  assert.equal(
+    work.impediments.some(item => item.code === 'SANDBOX_CAPABILITY_MISSING'),
+    false,
+    JSON.stringify(work.impediments),
+  );
+  assert.equal(work.execution, null);
+  assert.deepEqual([readHost(h.dirs.first).log, readHost(h.dirs.second).log], [[], []]);
+  await h.halt();
+
+  // Once the adapter is available again, the Work that waited for its Slots starts there.
+  await h.start([{ kind: 'hang' }], ['first', 'second'], { first: { capabilities: declares(true) }, second: { capabilities: declares(false) } });
+  await h.until('running', async () => (await h.work(3))?.execution?.state === 'started');
+  assert.equal((await h.work(3)).execution!.adapter, 'first');
+});
+
 test('#464: an adapter retired from the list while an Execution registered on it is still in progress refuses the start, naming both', async t => {
   const h = await twoAdapters(t, [3]);
   await h.start([{ kind: 'hang' }], ['first', 'second']);
