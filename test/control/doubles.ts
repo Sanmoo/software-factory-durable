@@ -847,12 +847,15 @@ export function githubDoubles(remote: Remote) {
 export function manualClock() {
   let now = 0;
   let pending: { ms: number; resolve: () => void } | undefined;
-  let waiter: ((ms: number) => void) | undefined;
+  let waiter: { resolve: (ms: number) => void; reject: (error: Error) => void } | undefined;
+  let watched: Promise<unknown> | undefined;
+  let ended: Error | undefined;
   const clock: PollingClock = {
     monotonic: () => now,
     sleep(ms, signal) {
       return new Promise<void>(resolve => {
         if (pending) throw new Error('OVERLAPPING_SLEEP');
+        ended = undefined;
         const done = () => {
           if (pending?.resolve === finish) pending = undefined;
           resolve();
@@ -862,8 +865,17 @@ export function manualClock() {
           done();
         };
         pending = { ms, resolve: finish };
-        signal.addEventListener('abort', done, { once: true });
-        waiter?.(ms);
+        // The controller aborts this signal when it stops, failures included: a poller stopped mid-cycle never sleeps again.
+        signal.addEventListener(
+          'abort',
+          () => {
+            done();
+            waiter?.reject(new Error('POLLER_STOPPED: the controller stopped, so the poller will never sleep again'));
+            waiter = undefined;
+          },
+          { once: true },
+        );
+        waiter?.resolve(ms);
         waiter = undefined;
       });
     },
@@ -871,19 +883,44 @@ export function manualClock() {
   return {
     clock,
     /**
-     * Resolves with the requested delay once the poller has finished a cycle and is sleeping. A poller that never sleeps again (a
-     * controller stopped by a storage failure) fails the wait at the end of the budget, never hangs it.
+     * Resolves with the requested delay once the poller has finished a cycle and is sleeping. A poller stopped by its controller (a
+     * storage failure, say) fails the wait at once; any other poller that never sleeps again fails it at the end of the budget.
      */
     sleeping(): Promise<number> {
       if (pending) return Promise.resolve(pending.ms);
+      if (ended) return Promise.reject(ended);
       return new Promise((resolve, reject) => {
         // Unref'd: a wait nobody ends (a controller stopped while a test waited) never keeps the test process alive.
         const timer = setTimeout(() => reject(new Error('TEST_BUDGET_EXCEEDED waiting for the poller to sleep')), remainingMs()).unref();
-        waiter = ms => {
-          clearTimeout(timer);
-          resolve(ms);
+        waiter = {
+          resolve: ms => {
+            clearTimeout(timer);
+            resolve(ms);
+          },
+          reject: error => {
+            clearTimeout(timer);
+            reject(error);
+          },
         };
       });
+    },
+    /**
+     * Returns the controller's run as is; once it ends, a wait for sleeping() fails at once with its outcome. It covers a controller that
+     * stops before its poller ever slept, whose stop no sleep signal reports. A later watch (a restarted controller) replaces it.
+     */
+    watch<T>(running: Promise<T>): Promise<T> {
+      watched = running;
+      ended = undefined;
+      const end = (outcome: unknown) => {
+        if (watched !== running) return;
+        ended = new Error(
+          `POLLER_STOPPED: the controller run ended (${outcome instanceof Error ? outcome.message : JSON.stringify(outcome)}), so the poller will never sleep again`,
+        );
+        waiter?.reject(ended);
+        waiter = undefined;
+      };
+      running.then(end, end);
+      return running;
     },
     isSleeping: () => pending !== undefined,
     advance() {
