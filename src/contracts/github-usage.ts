@@ -4,8 +4,7 @@
  * the delivery and its cleanup, the Questions, the Notices, the Triage publications, the agents' grants (only their revocation is sent by
  * the controller; what the Builder and the Reviewers read in the Sandbox is not counted here) and the access diagnostics.
  */
-export type GitHubOrigin =
-  'polling' | 'publication' | 'readiness' | 'feedback' | 'delivery' | 'questions' | 'notices' | 'triage' | 'agents' | 'diagnostics';
+export type GitHubOrigin = 'polling' | 'publication' | 'readiness' | 'feedback' | 'delivery' | 'questions' | 'notices' | 'triage' | 'agents' | 'diagnostics';
 
 /** Requests the controller sent: `notModified` of them were answered 304 to a conditional request and did not count against the limit. */
 export type GitHubRequestCount = { requests: number; notModified: number };
@@ -34,3 +33,15 @@ export type GitHubUsage = {
   byOrigin: Partial<Record<GitHubOrigin, GitHubRequestCount>>;
   quotas: GitHubQuotaView[];
 };
+
+/** The core rate limit of an installation while the window GitHub reported is open. */
+export type GitHubQuota = { limit: number; remaining: number; resetInSeconds: number };
+
+/** What the controller knows of its own GitHub consumption, and the attribution of a pass's requests to its origin. */
+export interface GitHubConsumption {
+  usage(): GitHubUsage;
+  /** Undefined while no answer reported the installation's core limit, or once its window ended. */
+  quota(installationId: number): GitHubQuota | undefined;
+  /** Runs `run` with every GitHub request it sends counted under `origin` (an inner attribution keeps the outer origin). */
+  attribute<T>(origin: GitHubOrigin, run: () => Promise<T>): Promise<T>;
+}

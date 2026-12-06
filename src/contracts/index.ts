@@ -526,4 +526,4 @@ export { factoryCommitIdentity } from './commit-identity.js';
 export type { BootUsage, BootUsageReport, EnvironmentBuildReport, EnvironmentBuilds } from './boot-usage.js';
 export type { DependencyObservation, DependencyObservationProblem, DependencyPrincipal, DependencyProblemCause, ObservedDependency } from './dependencies.js';
 export { ticketKey } from './ticket-key.js';
-export type { GitHubOrigin, GitHubQuotaView, GitHubRequestCount, GitHubUsage } from './github-usage.js';
+export type { GitHubConsumption, GitHubOrigin, GitHubQuota, GitHubQuotaView, GitHubRequestCount, GitHubUsage } from './github-usage.js';

@@ -1,11 +1,20 @@
 import https from 'node:https';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
 import { lstat, open, mkdtemp, rm } from 'node:fs/promises';
 import { join, isAbsolute } from 'node:path';
 import { sign } from 'node:crypto';
 import { z } from 'zod';
-import type { AccessDiagnostic, BuilderCredentials, GitHubScope, RepositoryFetchCredentials, RevocationResult } from '../../contracts/index.js';
+import type {
+  AccessDiagnostic,
+  BuilderCredentials,
+  GitHubConsumption,
+  GitHubOrigin,
+  GitHubScope,
+  RepositoryFetchCredentials,
+  RevocationResult,
+} from '../../contracts/index.js';
 import { githubScratchPrefix, lostMarkerPattern } from '../../contracts/index.js';
 import {
   AccessFailure,
@@ -24,6 +33,7 @@ import {
   version,
   type Grant,
 } from './responses.js';
+import { createUsageLedger } from './usage.js';
 export { InvalidGitHubObservation };
 
 const permissions = {
@@ -92,6 +102,35 @@ export const draftMutations = {
     'mutation($id: ID!, $cid: String) { reopenPullRequest(input: {pullRequestId: $id, clientMutationId: $cid}) { clientMutationId pullRequest { id number isDraft headRefOid state } } }',
 } as const;
 type Purpose = keyof typeof permissions;
+/** The origin a request is counted under when no pass attributed it: the one its grant purpose serves. */
+const origins: Record<Purpose, GitHubOrigin> = {
+  tracker: 'diagnostics',
+  repository: 'diagnostics',
+  dependency: 'diagnostics',
+  'tracker-read': 'polling',
+  'repository-read': 'polling',
+  'association-read': 'polling',
+  'dependency-read': 'polling',
+  'environment-read': 'polling',
+  'builder-start': 'agents',
+  'builder-publish': 'agents',
+  'repository-fetch': 'agents',
+  'publication-read': 'publication',
+  'stack-write': 'publication',
+  'pull-request-reopen': 'publication',
+  'checks-read': 'readiness',
+  'readiness-write': 'readiness',
+  'feedback-read': 'feedback',
+  'delivery-read': 'delivery',
+  'branch-cleanup': 'delivery',
+  'admission-label-remove': 'delivery',
+  'question-publish': 'questions',
+  'notice-publish': 'notices',
+  'triage-publish': 'triage',
+};
+/** Payloads kept for conditional requests; the oldest goes first. */
+const conditionalEntries = 500;
+const validEtag = (etag: string | undefined): etag is string => etag !== undefined && /^(W\/)?"[\x21\x23-\x7e]{0,200}"$/.test(etag);
 type DiagnosticPurpose = 'tracker' | 'repository' | 'dependency';
 export type ReadPurpose =
   | 'tracker-read'
@@ -148,7 +187,7 @@ export interface GitHubSession {
 /** Read outcome for controller polling: an observation or a typed failure, never a fabricated empty result. */
 export type GitHubRead<T> =
   { ok: true; observedAt: string; repositoryId: number; value: T } | { ok: false; observedAt: string; code: string; waitSeconds?: number; nextStep: string };
-export interface GitHubAccess {
+export interface GitHubAccess extends GitHubConsumption {
   diagnose(scope: GitHubScope, purpose: DiagnosticPurpose, inspect: (session: GitHubSession) => Promise<void | string[]>): Promise<AccessDiagnostic>;
   /** GET-only reads under a reduced in-memory grant reused until near expiry; honours rate-limit windows without sending requests. */
   read<T>(scope: GitHubScope, purpose: ReadPurpose, inspect: (session: GitHubSession) => Promise<T>): Promise<GitHubRead<T>>;
@@ -291,6 +330,16 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
     const until = Date.now() + waitSeconds * 1000;
     rateWindows.set(scope.installationId, Math.max(rateWindows.get(scope.installationId) ?? 0, until));
   };
+  // Every request through gh is counted under the origin of the operation that sent it (the App's own JWT requests have a limit of their
+  // own and are not counted). `installationId` is the installation the operation's scope names.
+  const ledger = createUsageLedger(() => Date.now());
+  const attribution = new AsyncLocalStorage<{ origin: GitHubOrigin; installationId?: number }>();
+  const within = <T>(scope: GitHubScope | undefined, purpose: Purpose, run: () => Promise<T>): Promise<T> =>
+    attribution.run({ origin: attribution.getStore()?.origin ?? origins[purpose], ...(scope ? { installationId: scope.installationId } : {}) }, run);
+  // The last payload of each GET by installation and endpoint, with its ETag: the next read sends If-None-Match, and a 304 (not counted
+  // against the limit) gives the same payload back.
+  type Conditional = { etag: string; result: { body: unknown; status: number; next?: string } };
+  const conditional = new Map<string, Conditional>();
 
   function validate(scope: GitHubScope) {
     if (
@@ -337,17 +386,85 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
     method?: 'DELETE' | 'PATCH',
   ): Promise<{ body: unknown; status: number; next?: string }> {
     if (!endpoint.startsWith('/') || endpoint.startsWith('//') || /[\r\n#\\]/.test(endpoint)) throw new AccessFailure('INVALID_ENDPOINT');
-    return parseResponse(scope, await ghExec(directory, token, method ?? (input === undefined ? 'GET' : 'POST'), endpoint, input), endpoint, repositoryId);
+    const read = method === undefined && input === undefined;
+    const key = `${scope.installationId}\n${endpoint}`;
+    const kept = keptFor(read, key);
+    const output = await ghExec(directory, token, method ?? (input === undefined ? 'GET' : 'POST'), endpoint, input, kept?.etag);
+    return settle(scope, output, { endpoint, key, read, kept }, repositoryId);
+  }
+  /** The payload kept for a GET of this endpoint; none for any other request. */
+  const keptFor = (read: boolean, key: string) => (read ? conditional.get(key) : undefined);
+  /** The answer to a request: the kept payload when a conditional read was answered 304, otherwise the new one (kept for the next read). */
+  function settle(
+    scope: GitHubScope,
+    output: { stdout: string; failed: boolean },
+    request: { endpoint: string; key: string; read: boolean; kept: Conditional | undefined },
+    repositoryId?: number,
+  ) {
+    const { endpoint, key, read, kept } = request;
+    if (kept && /^HTTP\/[\d.]+ 304 /.test(output.stdout)) return unchanged(scope, output, key, kept, repositoryId);
+    const result = parseResponse(scope, output, endpoint, repositoryId);
+    const etag = read && result.status === 200 ? httpResponse(output.stdout).headers.get('etag') : undefined;
+    if (validEtag(etag)) keep(key, { etag, result: structuredClone(result) });
+    else conditional.delete(key);
+    return result;
+  }
+  /** The payload kept for a conditional read GitHub answered 304, after the rate limit that answer reports. */
+  function unchanged(scope: GitHubScope, output: { stdout: string; failed: boolean }, key: string, kept: Conditional, repositoryId?: number) {
+    const deferral = responseDeferral(httpResponse(output.stdout), output.failed, false, Date.now(), true);
+    if (deferral !== undefined && repositoryId !== undefined) rateLimit(scope, deferral);
+    keep(key, kept);
+    return structuredClone(kept.result);
+  }
+  /** Keeps a payload for the next conditional read of its endpoint, as the most recent one. */
+  function keep(key: string, entry: Conditional) {
+    conditional.delete(key);
+    conditional.set(key, entry);
+    for (const oldest of conditional.keys()) {
+      if (conditional.size <= conditionalEntries) break;
+      conditional.delete(oldest);
+    }
   }
 
-  /** gh api under one installation token in an isolated config directory; the token is in the explicit environment only, never argv.
-   * `input` (POST only): JSON body on stdin. */
-  function ghExec(
+  /** One gh request, counted under the origin and installation of the operation that sends it (an answer that is not a readable HTTP
+   * response, or none, is still a request). */
+  async function ghExec(
     directory: string,
     token: string,
     method: 'GET' | 'DELETE' | 'POST' | 'PATCH',
     endpoint: string,
     input?: string,
+    etag?: string,
+  ): Promise<{ stdout: string; failed: boolean }> {
+    const context = attribution.getStore();
+    const record = (stdout: string | undefined) => {
+      let response;
+      try {
+        response = stdout === undefined ? undefined : httpResponse(stdout);
+      } catch {
+        response = undefined;
+      }
+      ledger.record(context?.installationId, context?.origin ?? 'diagnostics', response);
+    };
+    try {
+      const output = await ghSend(directory, token, method, endpoint, input, etag);
+      record(output.stdout);
+      return output;
+    } catch (error) {
+      record(undefined);
+      throw error;
+    }
+  }
+
+  /** gh api under one installation token in an isolated config directory; the token is in the explicit environment only, never argv.
+   * `input` (POST only): JSON body on stdin. */
+  function ghSend(
+    directory: string,
+    token: string,
+    method: 'GET' | 'DELETE' | 'POST' | 'PATCH',
+    endpoint: string,
+    input?: string,
+    etag?: string,
   ): Promise<{ stdout: string; failed: boolean }> {
     const argv = [
       'api',
@@ -360,6 +477,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
       'Accept: application/vnd.github+json',
       '-H',
       `X-GitHub-Api-Version: ${version}`,
+      ...(validEtag(etag) ? ['-H', `If-None-Match: ${etag}`] : []),
       ...(input === undefined ? [] : ['--input', '-']),
       '--',
       endpoint,
@@ -905,9 +1023,15 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
     }
   }
 
-  return {
+  const access: GitHubAccess = {
     revoke: revokeToken,
     appId: options.appId,
+    usage: () => ledger.usage(),
+    quota: installationId => ledger.quota(installationId),
+    attribute: (origin, run) => {
+      const outer = attribution.getStore();
+      return attribution.run({ ...outer, origin: outer?.origin ?? origin }, run);
+    },
     async appIdentity(scope, purpose = 'publication-read') {
       const read = await this.read(scope, purpose, async session => {
         if (!appSlug) throw new InvalidGitHubObservation();
@@ -1228,6 +1352,25 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
         if (directory) await rm(directory, { recursive: true, force: true });
       }
     },
+  };
+  // Each operation counts its requests under its installation and the origin its purpose serves, unless a pass attributed them.
+  return {
+    ...access,
+    // A self-revocation names no installation: the token alone authenticates it.
+    revoke: token => within(undefined, 'builder-start', () => access.revoke(token)),
+    appIdentity: (scope, purpose = 'publication-read') => within(scope, purpose, () => access.appIdentity(scope, purpose)),
+    comment: (scope, issueNumber, body, purpose = 'question-publish') => within(scope, purpose, () => access.comment(scope, issueNumber, body, purpose)),
+    triageWrite: (scope, issueNumber, write) => within(scope, 'triage-publish', () => access.triageWrite(scope, issueNumber, write)),
+    stackWrite: (scope, write) => within(scope, 'stack-write', () => access.stackWrite(scope, write)),
+    pullBaseWrite: (scope, pullRequest, base) => within(scope, 'stack-write', () => access.pullBaseWrite(scope, pullRequest, base)),
+    removeAdmissionLabel: (scope, issueNumber, label) => within(scope, 'admission-label-remove', () => access.removeAdmissionLabel(scope, issueNumber, label)),
+    setDraft: (scope, pullRequest, draft, clientMutationId) =>
+      within(scope, 'readiness-write', () => access.setDraft(scope, pullRequest, draft, clientMutationId)),
+    reopen: (scope, pullRequest, clientMutationId) => within(scope, 'pull-request-reopen', () => access.reopen(scope, pullRequest, clientMutationId)),
+    cleanup: (scope, operate) => within(scope, 'branch-cleanup', () => access.cleanup(scope, operate)),
+    transient: (scope, purpose) => within(scope, purpose, () => access.transient(scope, purpose)),
+    diagnose: (scope, purpose, inspect) => within(scope, purpose, () => access.diagnose(scope, purpose, inspect)),
+    read: (scope, purpose, inspect) => within(scope, purpose, () => access.read(scope, purpose, inspect)),
   };
 }
 
