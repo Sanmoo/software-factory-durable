@@ -106,9 +106,9 @@ test('the base update repair rebases onto the branch it names, also another than
   assert.deepEqual(updateTarget([reason('MERGE_CONFLICT'), reason('BASE_UPDATE_REQUIRED')], '8'.repeat(40)), {
     tip: baseHead,
     branch: 'factory/9-z',
-    recorded: [baseHead],
+    ancestors: [baseHead],
   });
-  assert.deepEqual(updateTarget([reason('MERGE_CONFLICT')]), { tip: '7'.repeat(40), branch: null, recorded: ['7'.repeat(40)] });
+  assert.deepEqual(updateTarget([reason('MERGE_CONFLICT')]), { tip: '7'.repeat(40), branch: null, ancestors: ['7'.repeat(40)] });
   assert.equal(updateStrategy([reason('BASE_UPDATE_REQUIRED')]), 'rebase');
   assert.equal(updateStrategy([reason('BASE_UPDATE_REQUIRED')], 'merge'), 'rebase');
   const section = repairSection({
