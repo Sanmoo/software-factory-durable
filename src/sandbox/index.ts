@@ -310,6 +310,7 @@ export function createSandbox({
   lambdaObservationTimer,
   lambdaBootOwner = false,
   lambdaWorkerLauncher,
+  gondolinBoot = { start: startEnvironment, stop: stopEnvironment },
 }: {
   root: string;
   /** #460: the adapter whose environments this port serves; every operation on an environment goes to it, never to the other's storage. */
@@ -334,6 +335,8 @@ export function createSandbox({
   lambdaBootOwner?: boolean;
   /** v2 ticket 06: how a worker process is launched under a Lambda boot owner (the fixed worker executable by default; tests script it). */
   lambdaWorkerLauncher?: LambdaWorkerLauncher;
+  /** The systemd-supervised boot of a Gondolin environment and its VM (the real unit by default; tests double this boundary). */
+  gondolinBoot?: { start: typeof startEnvironment; stop: typeof stopEnvironment };
 }) {
   const lambda = adapter === 'lambda';
   const checkouts = repositoryFetch ? createCheckouts({ root, fetch: repositoryFetch, ...(remoteUrl ? { remoteUrl } : {}) }) : undefined;
@@ -413,7 +416,7 @@ export function createSandbox({
           ).catch(() => ({ status: 'failure' as const, code: 'CHECKOUT_SYNC_FAILED' }));
     const code = 'credential' in synced ? synced.credential : synced.status === 'failure' ? synced.code : null;
     if (code === null) return started;
-    const stopped = await stopEnvironment(root, environment, started.boot, 'end').catch(() => null);
+    const stopped = await gondolinBoot.stop(root, environment, started.boot, 'end').catch(() => null);
     return stopped?.cessationConfirmed
       ? { status: 'failure', code, boot: started.boot }
       : { status: 'indeterminate', code: 'CESSATION_NOT_CONFIRMED', boot: started.boot, detail: code };
@@ -687,7 +690,7 @@ export function createSandbox({
           return { status: 'indeterminate', code: 'STOP_UNAVAILABLE', cessationConfirmed: false };
         }
       }
-      return stopEnvironment(root, environment, boot, reason);
+      return gondolinBoot.stop(root, environment, boot, reason);
     },
     /** `pass`: the dispatch pass that reserved this boot (ticket 24; correlation only). The memory precondition counts every other own
      * boot still launching, whatever its pass; this boot leaves that set when its start returns. */
@@ -772,7 +775,7 @@ export function createSandbox({
       let release: (() => void) | null = null;
       let started: StartResult;
       try {
-        started = await startEnvironment(
+        started = await gondolinBoot.start(
           root,
           guestAssets,
           environment,
