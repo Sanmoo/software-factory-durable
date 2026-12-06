@@ -128,7 +128,9 @@ async function own(root: string): Promise<number> {
   } catch (error) {
     if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
   }
-  // Loaded once the start is allowed: the composition reaches Workers, seconds of module loading a refused start would pay.
+  // Only a Pi session loads the pi SDK; a missing one refuses the start here, before the storage opens, not in the first Work.
+  await (await import('../../workers/index.js')).resolvePiSdk();
+  // Loaded once the start is allowed: the composition reaches Workers, module loading a refused start would pay.
   const composition = await import('./composition.js');
   const { composeProductionAccess, composeRuntimeInventory, composeTriageDetails } = composition;
   const { createGitHubAccess } = await import('../../platform/github/index.js');

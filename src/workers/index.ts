@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { access, constants } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { present } from './optional-field.js';
 import { createRecords } from '../records/index.js';
 import { z } from 'zod';
@@ -808,6 +810,13 @@ export function createWorkers(configuration?: Configuration) {
 export async function runWorkerProcess(bootstrap: unknown, signal: AbortSignal, ipc?: WorkerIpc) {
   const { run } = await import('./worker-process.js');
   return run(bootstrap, signal, ipc);
+}
+
+/** The pi SDK, which only a Pi session loads, resolved without loading it: a start that needs it fails early when its main file is absent. */
+export async function resolvePiSdk(): Promise<void> {
+  await access(fileURLToPath(import.meta.resolve('#factory-pi')), constants.R_OK).catch(() => {
+    throw new Error('PI_SDK_UNRESOLVED');
+  });
 }
 
 // Narrow standalone installation prerequisite; no arbitrary auth routing/CRUD.
