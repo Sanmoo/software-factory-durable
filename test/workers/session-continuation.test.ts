@@ -139,7 +139,7 @@ test(
       differences: ['harness'],
     });
     // A session recorded on the patched Pi SDK of a release before ADR 0017 goes on in a substitute session: no equivalence between the ids.
-    assert.deepEqual(await observeSession({ ...ref, profile: { ...ref.profile, sdkProfile: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3' } }), {
+    assert.deepEqual(await observeSession({ ...ref, profile: { ...ref.profile, sdkProfile: 'factory-development-pi-1.8.0-read-async-bash-lexical-v3' } }), {
       state: 'incompatible',
       code: 'SESSION_PROFILE_CHANGED',
       differences: ['sdkProfile'],

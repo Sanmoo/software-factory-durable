@@ -27,7 +27,7 @@ const guestAssets = {
   manifestSha256: '8efa506aed5f8fcbd9a233c7e30aa5d4418f83d47456a5a430d4666d07ade807',
 } as const;
 const runDeadlineMs = 50 * 60 * 1000;
-const sdkProfileId = 'pi-1.5.2' as const;
+const sdkProfileId = 'pi-1.8.0' as const;
 const model = { auth: 'factory-oauth' as const, providerId: 'openai' as const, modelId: 'gpt-6-luna' as const, api: 'openai-responses' as const };
 const prompts = {
   builder:

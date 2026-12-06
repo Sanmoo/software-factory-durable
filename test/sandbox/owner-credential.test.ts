@@ -26,7 +26,7 @@ const environmentRef = `env-${'a'.repeat(64)}`;
 const workId = 'work-09';
 const token = 'ghs_syntheticOwnerToken9876543210';
 const profile = {
-  id: 'pi-1.5.2' as const,
+  id: 'pi-1.8.0' as const,
   systemPrompt: 'p',
   providerId: 'fixture',
   modelId: 'm',

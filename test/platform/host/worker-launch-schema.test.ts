@@ -12,7 +12,7 @@ const context = {
   phaseId: 'review',
 };
 const oauth = {
-  id: 'pi-1.5.2',
+  id: 'pi-1.8.0',
   systemPrompt: 'Read only the synthetic source.',
   auth: 'factory-oauth',
   providerId: 'openai',
@@ -20,7 +20,7 @@ const oauth = {
   api: 'openai-responses',
 };
 const legacy = {
-  id: 'pi-1.5.2',
+  id: 'pi-1.8.0',
   systemPrompt: 'Private Edit fixture.',
   providerId: 'offline-fixture',
   modelId: 'reader',

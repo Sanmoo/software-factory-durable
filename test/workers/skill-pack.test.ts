@@ -19,7 +19,7 @@ import { piProfileId } from '../../src/contracts/index.js';
 import { createRecords } from '../../src/records/index.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 
-// Real SDK session (Pi 1.5.2 v3 staging) with an offline provider fetch double; no network, no model, no VM.
+// Real SDK session (installed Pi package) with an offline provider fetch double; no network, no model, no VM.
 const current = factorySkillPackIds.at(-1)!;
 const context: ToolContext = {
   workId: 'work-09',

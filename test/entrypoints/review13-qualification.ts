@@ -34,7 +34,7 @@ const runDeadlineMs = 60 * 60 * 1000;
 const rounds = { max: 4 } as const;
 /** Equal to the captures: a correct run can never trip the guard (each capture is at most one reviewer round). */
 const maxReviewerRounds = rounds.max;
-const sdkProfileId = 'pi-1.5.2' as const;
+const sdkProfileId = 'pi-1.8.0' as const;
 const model = { auth: 'factory-oauth' as const, providerId: 'openai' as const, modelId: 'gpt-6-luna' as const, api: 'openai-responses' as const };
 /**
  * The Builder system prompt carries ONE deliberate qualification provocation (declared in the evidence, not hidden): the first proposal

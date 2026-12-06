@@ -23,7 +23,7 @@ const guestAssets = {
 };
 const syntheticSource = 'Qualification synthetic source only.\n';
 // Fixed identity the start receipt carries: the runtime id of the Pi package, not an SDK import.
-const expectedSdkProfile = Object.freeze({ id: 'pi-1.5.2' });
+const expectedSdkProfile = Object.freeze({ id: 'pi-1.8.0' });
 function matchesSdkProfile(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const profile = value as Record<string, unknown>;

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { test, type TestContext } from 'node:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { builderBash } from '../../src/workers/bash.js';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { builderBash, reviewerBash } from '../../src/workers/bash.js';
 import { probeContent } from '../../src/workers/builder-handoff.js';
 import type { BashObservation } from '../../src/workers/gates.js';
 import { createBashTool } from '#factory-pi';
@@ -267,6 +268,42 @@ for (const policy of [undefined, false])
     );
     assert.equal(copies, 0);
     assert.ok(!(result.details as { fullOutputPath: string }).fullOutputPath.startsWith('/artifacts/'));
+  });
+
+for (const role of ['builder', 'standards'] as const)
+  test(`${role}: a truncated output whose full output could not be saved copies nothing and tells the model it was not saved`, async t => {
+    await privateTemporary(t);
+    // The temporary directory is a file: the native tool cannot open its output file.
+    const blocked = join(process.env.TMPDIR!, 'file');
+    await writeFile(blocked, '');
+    process.env.TMPDIR = blocked;
+    let copies = 0;
+    const sandbox: ToolProjection = {
+      async executeTool(_context, call, onData) {
+        if ('operation' in call) {
+          copies++;
+          return metadata();
+        }
+        await onData!(Buffer.from('x\n'.repeat(30000)));
+        return {
+          status: 'success',
+          format: 'text',
+          reference: { workId: context.workId, id: randomUUID() },
+          bytes: 60000,
+          nextOffset: 0,
+          encoding: 'base64',
+          data: '',
+          exitCode: 0,
+        };
+      },
+    };
+    const tool = role === 'builder' ? builderBash(context, sandbox, undefined, true) : reviewerBash({ ...context, role }, sandbox);
+    const result = await tool.execute('unsaved', { command: 'data' }, undefined, undefined, {} as never);
+    assert.equal(copies, 0);
+    assert.equal(result.isError, undefined);
+    const text = result.content.map(c => (c.type === 'text' ? c.text : '')).join('');
+    assert.match(text, /\. The full output was not saved: repeat the command with a smaller selection \(head, a narrower search, one file\)\]$/);
+    assert.equal(text.includes(blocked), false, 'no host path reaches the model');
   });
 
 test('direct concurrent native executes retain their own completion references and fresh callback UUIDs', async t => {

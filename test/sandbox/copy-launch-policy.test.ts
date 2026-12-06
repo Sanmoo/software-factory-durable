@@ -12,7 +12,7 @@ import type { BootRef } from '../../src/sandbox/lifecycle.js';
 const boot = 'boot-66666666-2222-4333-8444-555555555555' as BootRef;
 const context = { workId: 'work', executionId: 'exec', invocationId: 'inv', role: 'builder' as const, environmentRef: 'env', bootRef: boot, phaseId: 'phase' };
 const profile: WorkerLaunch['profile'] = {
-  id: 'pi-1.5.2',
+  id: 'pi-1.8.0',
   systemPrompt: 'test',
   providerId: 'offline',
   modelId: 'test',

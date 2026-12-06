@@ -12,7 +12,7 @@ export async function normalBuilder(root: string, context: { workId: string; env
     root,
     knownSecrets: ['synthetic-secret'],
     profile: {
-      id: 'pi-1.5.2',
+      id: 'pi-1.8.0',
       systemPrompt: 'Regular-file Builder write fixture.',
       providerId: 'offline-fixture',
       modelId: 'reader',

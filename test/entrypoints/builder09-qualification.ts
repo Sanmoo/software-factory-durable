@@ -202,7 +202,7 @@ export async function runPhase(phase: Phase) {
         root,
         knownSecrets: [],
         profile: {
-          id: 'pi-1.5.2',
+          id: 'pi-1.8.0',
           systemPrompt,
           auth: 'factory-oauth',
           providerId: 'openai',
