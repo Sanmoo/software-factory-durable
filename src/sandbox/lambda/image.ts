@@ -165,6 +165,7 @@ function unmetItems(items: Verification['items']): string {
 const verificationWaits = Object.freeze({ maximumDurationSeconds: 600, reportSeconds: 300, intervalSeconds: 5 });
 
 const causeLimit = 400;
+const buildFailedCode = { file: 'ENVIRONMENT_BASE_PREPARATION_FAILED', directory: 'ENVIRONMENT_BUILD_FAILED' } as const;
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 
 /**
@@ -300,22 +301,26 @@ export async function prepareLambdaImage({
   const environmentRef = `env-${createHash('sha256').update(workId).digest('hex')}` as EnvironmentRef;
   const success = (record: WorkImage, reused: boolean): PrepareResult => ({ status: 'success', environment: environmentRef, base: identityOf(record, reused) });
 
-  let recorded: WorkImage | null;
-  try {
-    recorded = await readWorkImage(root, environmentRef);
-  } catch {
-    return { status: 'failure', code: 'ENVIRONMENT_CONFIGURATION_MISMATCH', detail: 'the image record of this Work is unreadable' };
-  }
-  if (recorded && recorded.workId !== workId)
-    return { status: 'failure', code: 'ENVIRONMENT_CONFIGURATION_MISMATCH', detail: 'the image record does not belong to this Work' };
-  if (recorded) {
+  /** The image this Work already started with, whatever its declaration or the release pin are now; `null` when it has none yet. */
+  const started = async (): Promise<PrepareResult | null> => {
+    let recorded: WorkImage | null;
+    try {
+      recorded = await readWorkImage(root, environmentRef);
+    } catch {
+      return { status: 'failure', code: 'ENVIRONMENT_CONFIGURATION_MISMATCH', detail: 'the image record of this Work is unreadable' };
+    }
+    if (!recorded) return null;
+    if (recorded.workId !== workId)
+      return { status: 'failure', code: 'ENVIRONMENT_CONFIGURATION_MISMATCH', detail: 'the image record does not belong to this Work' };
     const current = await service.image(recorded.imageArn);
     if (current.ok && current.value.state === 'CREATED') return success(recorded, true);
     if (!current.ok && current.failure.kind !== 'not-found') return unreachable('reading the image of this Work', current.failure);
     return failed(
       `The MicroVM image this Work started with (${recorded.imageName}) ${current.ok ? `is ${current.value.state}` : 'no longer exists'}; a Work is never moved to another image.`,
     );
-  }
+  };
+  const earlier = await started();
+  if (earlier) return earlier;
 
   const rendered = await buildContext(agentSource, profile.architecture, checked);
   if (!rendered)
@@ -343,16 +348,7 @@ export async function prepareLambdaImage({
     declarationSha256: environment.sha256,
     pinSha256,
     artifactSha256: createHash('sha256').update(artifact).digest('hex'),
-    ...(checked.kind === 'file'
-      ? {
-          packages: Object.fromEntries(checked.declaration.apk.map(entry => [entry.name, entry.version])),
-          images: checked.declaration.images.map(image => ({ reference: image.reference, digest: imageReferenceParts(image.reference)?.digest ?? '' })),
-        }
-      : {
-          packages: Object.fromEntries((verification?.items ?? []).flatMap(item => (item.found ? [[item.id, item.found]] : []))),
-          images: verification?.bases ?? [],
-          imageDigest: verification?.imageDigest ?? null,
-        }),
+    ...contents(checked, verification),
   });
 
   // The ledger is consumption evidence, not a step of Prepare: a line that cannot be written never fails or repeats a build.
@@ -409,6 +405,26 @@ export async function prepareLambdaImage({
     return verification;
   };
 
+  /** A CREATED image: verified when built from `.factory/`, then recorded for this Work. */
+  const created = async (image: LambdaImage, builtHere: boolean): Promise<PrepareResult> => {
+    await ledger('created');
+    const verification = checked.kind === 'directory' ? await verified(image) : null;
+    if (verification && 'status' in verification) return verification;
+    if (verification?.contract === 'unmet')
+      return failed(`The image does not meet the Environment contract: ${unmetItems(verification.items)}`, 'ENVIRONMENT_CONTRACT_UNMET');
+    const own = record(image, verification);
+    try {
+      await recordWorkImage(root, own);
+    } catch {
+      return {
+        status: 'indeterminate',
+        code: 'ENVIRONMENT_PREPARATION_INCOMPLETE',
+        detail: 'the image is ready but its record for this Work could not be written',
+      };
+    }
+    return success(own, !builtHere);
+  };
+
   let builtHere = false;
   let retried = false;
   let current = await service.image(imageArn);
@@ -436,36 +452,21 @@ export async function prepareLambdaImage({
     }
     const retrying = retry && !builtHere && !retried;
     if (image.state === 'CREATED') {
-      await ledger('created');
-      const verification = checked.kind === 'directory' ? await verified(image) : null;
-      if (verification && 'status' in verification) return verification;
-      if (verification?.contract === 'unmet') {
-        if (!retrying) return failed(`The image does not meet the Environment contract: ${unmetItems(verification.items)}`, 'ENVIRONMENT_CONTRACT_UNMET');
-      } else {
-        const own = record(image, verification);
-        try {
-          await recordWorkImage(root, own);
-        } catch {
-          return {
-            status: 'indeterminate',
-            code: 'ENVIRONMENT_PREPARATION_INCOMPLETE',
-            detail: 'the image is ready but its record for this Work could not be written',
-          };
-        }
-        return success(own, !builtHere);
-      }
+      const settled = await created(image, builtHere);
+      // Only an image the doctor refused is built again, and only by the Operator's retry.
+      if (!retrying || settled.status !== 'failure' || settled.code !== 'ENVIRONMENT_CONTRACT_UNMET') return settled;
     } else if (image.state === 'CREATE_FAILED') {
       await ledger('failed');
-      if (!retrying) return failed(await failureCause(service, image), checked.kind === 'directory' ? 'ENVIRONMENT_BUILD_FAILED' : undefined);
+      if (!retrying) return failed(await failureCause(service, image), buildFailedCode[checked.kind]);
     } else return incomplete(`The image ${name} is ${image.state}; Prepare again once the service settles it.`);
     // The Operator's explicit retry: the refused image is replaced under the same key (the service keeps one image per name).
     retried = true;
     // Acceptance finding A18: the failed version is the image's last one, which the service only removes with the whole image.
     const removed = await service.deleteImage(imageArn);
-    if (!removed.ok && removed.failure.kind !== 'not-found') return unreachable('removing the refused image', removed.failure);
+    if (!removed.ok && removed.failure.kind !== 'not-found') return unreachable('removing the failed image', removed.failure);
     const gone = await leaves('DELETING', await service.image(imageArn));
     if (!gone || (gone.ok && gone.value.state === image.state))
-      return incomplete(`The refused image ${name} is still being removed; retry again once it is gone.`);
+      return incomplete(`The failed image ${name} is still being removed; retry again once it is gone.`);
     current = gone;
   }
 }
@@ -489,60 +490,82 @@ async function verifyContract({
   imageArn: string;
   tags: Readonly<Record<string, string>>;
 }): Promise<Pick<Verification, 'contract' | 'items'> | PrepareResult> {
-  const incomplete = (detail: string): PrepareResult => ({
-    status: 'failure',
-    code: 'ENVIRONMENT_BASE_PREPARATION_INCOMPLETE',
-    detail: `Verifying the Environment contract: ${detail}`.slice(0, causeLimit),
-  });
   const run = await service.runMicrovm({
     imageArn,
     maximumDurationSeconds: verificationWaits.maximumDurationSeconds,
     runHookPayload: JSON.stringify({ doctor: true }),
     tags,
   });
-  if (!run.ok) return incomplete(`the verification MicroVM did not start (${describe(run.failure)})`);
+  if (!run.ok) return verificationIncomplete(`the verification MicroVM did not start (${describe(run.failure)})`);
   const { microvmId, endpoint } = run.value;
   try {
     const deadline = clock.now() + verificationWaits.reportSeconds * 1000;
-    let last = 'nothing answered';
     for (;;) {
-      const microvm = await service.microvm(microvmId);
-      // An image whose command is not a working agent never runs: the run hook fails and the MicroVM ends at once.
-      if (microvm.ok && (microvm.value.state === 'TERMINATING' || microvm.value.state === 'TERMINATED'))
-        return {
-          status: 'failure',
-          code: 'ENVIRONMENT_CONTRACT_UNMET',
-          detail: `The image did not run the Factory agent: the verification MicroVM ended (${microvm.value.stateReason ?? microvm.value.state}).`.slice(
-            0,
-            causeLimit,
-          ),
-        };
-      if (microvm.ok && microvm.value.state === 'RUNNING') {
-        const token = await service.createAuthToken({ microvmId, port: guestSshPort, expirationMinutes: 15 });
-        if (!token.ok) return incomplete(`no ingress token (${describe(token.failure)})`);
-        const read = await transport.readDoctor({ endpoint, port: guestSshPort, token: token.value.token });
-        if (read.status === 'read') {
-          let parsed: z.infer<typeof doctorReportSchema> | null = null;
-          try {
-            parsed = doctorReportSchema.parse(JSON.parse(read.report));
-          } catch {
-            /* Refused below. */
-          }
-          if (!parsed) return incomplete('the report of the doctor is unreadable');
-          return {
-            contract: parsed.contract,
-            items: parsed.items.map(({ id, status, found, minimum }) => ({ id, status, ...(found ? { found } : {}), ...(minimum ? { minimum } : {}) })),
-          };
-        }
-        if (read.status === 'refused' && read.code === 'TOKEN_REFUSED') return incomplete(`the ingress refused the token (${read.detail ?? ''})`);
-        last = read.status === 'pending' ? 'the doctor is still running' : ('detail' in read && read.detail) || read.status;
-      } else last = microvm.ok ? `the MicroVM is ${microvm.value.state}` : describe(microvm.failure);
-      if (clock.now() >= deadline) return incomplete(`no report after ${verificationWaits.reportSeconds} s (${last})`);
+      const attempt = await readReport(service, transport, microvmId, endpoint);
+      if (!('waiting' in attempt)) return attempt;
+      if (clock.now() >= deadline) return verificationIncomplete(`no report after ${verificationWaits.reportSeconds} s (${attempt.waiting})`);
       await clock.sleep(verificationWaits.intervalSeconds * 1000);
     }
   } finally {
     await terminateAndConfirm(service, microvmId, clock).catch(() => {});
   }
+}
+
+const verificationIncomplete = (detail: string): PrepareResult => ({
+  status: 'failure',
+  code: 'ENVIRONMENT_BASE_PREPARATION_INCOMPLETE',
+  detail: `Verifying the Environment contract: ${detail}`.slice(0, causeLimit),
+});
+
+/** One look at the verification MicroVM: its report, a refusal, or why there is nothing yet (`waiting`). */
+async function readReport(
+  service: LambdaService,
+  transport: GuestTransport,
+  microvmId: string,
+  endpoint: string,
+): Promise<Pick<Verification, 'contract' | 'items'> | PrepareResult | { waiting: string }> {
+  const microvm = await service.microvm(microvmId);
+  if (!microvm.ok) return { waiting: describe(microvm.failure) };
+  // An image whose command is not a working agent never runs: the run hook fails and the MicroVM ends at once.
+  if (microvm.value.state === 'TERMINATING' || microvm.value.state === 'TERMINATED')
+    return {
+      status: 'failure',
+      code: 'ENVIRONMENT_CONTRACT_UNMET',
+      detail: `The image did not run the Factory agent: the verification MicroVM ended (${microvm.value.stateReason ?? microvm.value.state}).`.slice(
+        0,
+        causeLimit,
+      ),
+    };
+  if (microvm.value.state !== 'RUNNING') return { waiting: `the MicroVM is ${microvm.value.state}` };
+  return askDoctor(service, transport, microvmId, endpoint);
+}
+
+/** The agent's answer at the ingress port of a running verification MicroVM. */
+async function askDoctor(
+  service: LambdaService,
+  transport: GuestTransport,
+  microvmId: string,
+  endpoint: string,
+): Promise<Pick<Verification, 'contract' | 'items'> | PrepareResult | { waiting: string }> {
+  const token = await service.createAuthToken({ microvmId, port: guestSshPort, expirationMinutes: 15 });
+  if (!token.ok) return verificationIncomplete(`no ingress token (${describe(token.failure)})`);
+  const read = await transport.readDoctor({ endpoint, port: guestSshPort, token: token.value.token });
+  if (read.status === 'read') return parseReport(read.report) ?? verificationIncomplete('the report of the doctor is unreadable');
+  if (read.status === 'refused' && read.code === 'TOKEN_REFUSED') return verificationIncomplete(`the ingress refused the token (${read.detail ?? ''})`);
+  return { waiting: read.status === 'pending' ? 'the doctor is still running' : ('detail' in read && read.detail) || read.status };
+}
+
+function parseReport(text: string): Pick<Verification, 'contract' | 'items'> | null {
+  let parsed: z.infer<typeof doctorReportSchema>;
+  try {
+    parsed = doctorReportSchema.parse(JSON.parse(text));
+  } catch {
+    return null;
+  }
+  return {
+    contract: parsed.contract,
+    items: parsed.items.map(({ id, status, found, minimum }) => ({ id, status, ...(found ? { found } : {}), ...(minimum ? { minimum } : {}) })),
+  };
 }
 
 async function failureCause(service: LambdaService, image: LambdaImage): Promise<string> {
@@ -554,6 +577,20 @@ async function failureCause(service: LambdaService, image: LambdaImage): Promise
     return `MicroVM image build failed: ${reason} The build log ${logGroup} could not be read (${describe(log.failure)}), so the cause is not known here.`;
   const cause = buildFailureCause(log.value);
   return cause ? `MicroVM image build failed: ${cause}` : `MicroVM image build failed: ${reason} The build log ${logGroup} names no failing step.`;
+}
+
+/** What an image was made of: the declared packages and images of the file declaration; for `.factory/`, what its build and doctor said. */
+function contents(checked: CheckedDeclaration, verification: Verification | null): Pick<WorkImage, 'packages' | 'images' | 'imageDigest'> {
+  if (checked.kind === 'file')
+    return {
+      packages: Object.fromEntries(checked.declaration.apk.map(entry => [entry.name, entry.version])),
+      images: checked.declaration.images.map(image => ({ reference: image.reference, digest: imageReferenceParts(image.reference)?.digest ?? '' })),
+    };
+  return {
+    packages: Object.fromEntries((verification?.items ?? []).flatMap(item => (item.found ? [[item.id, item.found]] : []))),
+    images: verification?.bases ?? [],
+    imageDigest: verification?.imageDigest ?? null,
+  };
 }
 
 const identityOf = (record: WorkImage, reused: boolean): EnvironmentBaseIdentity => ({
