@@ -48,6 +48,10 @@ func Check(root string, c contract.Contract) Report {
 		switch item.Kind {
 		case "version":
 			result = checkVersion(root, c.SearchPath, env, item)
+		case "executable":
+			result = checkExecutable(root, item)
+		case "commands":
+			result = checkCommands(root, c.SearchPath, item)
 		case "posix-shell":
 			result = checkShell(root, env, item)
 		case "ca-bundle":
@@ -67,9 +71,15 @@ func Check(root string, c contract.Contract) Report {
 }
 
 func checkVersion(root string, search, env []string, item contract.Item) Result {
-	found := lookPath(root, search, item.Command)
+	// A tool the Factory runs by its absolute path must be at that path; anywhere else on the PATH does not serve.
+	found := item.Path
 	if found == "" {
-		return Result{Status: "missing", Minimum: item.Minimum, Detail: item.Command + " not found on " + strings.Join(search, ":")}
+		found = lookPath(root, search, item.Command)
+		if found == "" {
+			return Result{Status: "missing", Minimum: item.Minimum, Detail: item.Command + " not found on " + strings.Join(search, ":")}
+		}
+	} else if !executable(root, found) {
+		return Result{Status: "missing", Minimum: item.Minimum, Detail: found + " not found"}
 	}
 	// A tool may print its version with a non-zero exit (sshd before -V existed): the answer is judged, not the exit code.
 	output, _ := run(root, env, 10*time.Second, found, item.Args...)
@@ -82,6 +92,26 @@ func checkVersion(root string, search, env []string, item contract.Item) Result 
 		result.Status = "outdated"
 	}
 	return result
+}
+
+func checkExecutable(root string, item contract.Item) Result {
+	if !executable(root, item.Path) {
+		return Result{Status: "missing", Detail: item.Path + " not found"}
+	}
+	return Result{Status: "ok", Path: item.Path}
+}
+
+func checkCommands(root string, search []string, item contract.Item) Result {
+	var missing []string
+	for _, name := range item.Commands {
+		if lookPath(root, search, name) == "" {
+			missing = append(missing, name)
+		}
+	}
+	if missing != nil {
+		return Result{Status: "missing", Detail: "not found: " + strings.Join(missing, ", ")}
+	}
+	return Result{Status: "ok"}
 }
 
 func checkShell(root string, env []string, item contract.Item) Result {
@@ -230,14 +260,21 @@ func run(root string, env []string, timeout time.Duration, name string, args ...
 // lookPath finds command in the search path of root, as a path inside root.
 func lookPath(root string, search []string, command string) string {
 	for _, directory := range search {
-		candidate := path.Join(directory, command)
-		if host := resolve(root, candidate); host != "" {
-			if info, err := os.Stat(host); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
-				return candidate
-			}
+		if candidate := path.Join(directory, command); executable(root, candidate) {
+			return candidate
 		}
 	}
 	return ""
+}
+
+// executable tells whether name, a path inside root, is an executable regular file there.
+func executable(root, name string) bool {
+	host := resolve(root, name)
+	if host == "" {
+		return false
+	}
+	info, err := os.Stat(host)
+	return err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0
 }
 
 // resolve maps name, a path inside root, to the host path of what it names, following links as the root would see them (an absolute

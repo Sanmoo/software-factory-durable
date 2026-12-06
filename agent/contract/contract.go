@@ -21,6 +21,7 @@ type Item struct {
 	Minimum        string   `json:"minimum,omitempty"`
 	Path           string   `json:"path,omitempty"`
 	Paths          []string `json:"paths,omitempty"`
+	Commands       []string `json:"commands,omitempty"`
 	TimeoutSeconds int      `json:"timeoutSeconds,omitempty"`
 	Why            string   `json:"why"`
 }
@@ -53,7 +54,14 @@ func (c Contract) Markdown() string {
 func requirement(item Item) string {
 	switch item.Kind {
 	case "version":
+		if item.Path != "" {
+			return fmt.Sprintf("`%s`, version %s or later", item.Path, item.Minimum)
+		}
 		return fmt.Sprintf("`%s` on the PATH, version %s or later", item.Command, item.Minimum)
+	case "executable":
+		return fmt.Sprintf("`%s` is executable", item.Path)
+	case "commands":
+		return "on the PATH: `" + strings.Join(item.Commands, "`, `") + "`"
 	case "posix-shell":
 		return fmt.Sprintf("`%s` runs POSIX shell", item.Path)
 	case "ca-bundle":

@@ -7,28 +7,31 @@
       "id": "git",
       "kind": "version",
       "command": "git",
+      "path": "/usr/bin/git",
       "args": ["--version"],
       "pattern": "git version ([0-9]+(?:\\.[0-9]+)+)",
       "minimum": "2.31.0",
-      "why": "The Builder's commands get the GitHub credential helper through GIT_CONFIG_COUNT, read since git 2.31."
+      "why": "The Builder's commands get the GitHub credential helper through GIT_CONFIG_COUNT, read since git 2.31. The handoff capture runs /usr/bin/git by its path."
     },
     {
       "id": "gh",
       "kind": "version",
       "command": "gh",
+      "path": "/usr/bin/gh",
       "args": ["--version"],
       "pattern": "gh version ([0-9]+(?:\\.[0-9]+)+)",
       "minimum": "2.0.0",
-      "why": "The Builder runs gh auth git-credential, gh pr list --json, gh pr create --draft --body-file and gh pr edit --body-file."
+      "why": "The Builder runs gh auth git-credential, gh pr list --json, gh pr create --draft --body-file and gh pr edit --body-file; git reaches the credential helper as /usr/bin/gh."
     },
     {
       "id": "docker",
       "kind": "version",
       "command": "docker",
+      "path": "/usr/bin/docker",
       "args": ["--version"],
       "pattern": "Docker version ([0-9]+(?:\\.[0-9]+)+)",
       "minimum": "20.10.0",
-      "why": "The Docker CLI of the Builder, from the same line as the daemon."
+      "why": "The Docker CLI of the Builder, from the same line as the daemon. The clean stop of a gondolin guest stops the containers only through /usr/bin/docker."
     },
     {
       "id": "dockerd",
@@ -49,10 +52,42 @@
       "why": "The Factory's sshd_config uses KbdInteractiveAuthentication (OpenSSH 8.7) and DisableForwarding (7.4)."
     },
     {
+      "id": "python3",
+      "kind": "version",
+      "command": "python3",
+      "path": "/usr/bin/python3",
+      "args": ["--version"],
+      "pattern": "Python ([0-9]+(?:\\.[0-9]+)+)",
+      "minimum": "3.6",
+      "why": "The Factory's read, write and edit tools, the reviewer's user switch, the handoff capture and the artifact programs run /usr/bin/python3 -I -S; json.loads of bytes needs Python 3.6."
+    },
+    {
+      "id": "bash",
+      "kind": "version",
+      "command": "bash",
+      "path": "/bin/bash",
+      "args": ["--version"],
+      "pattern": "GNU bash, version ([0-9]+(?:\\.[0-9]+)+)",
+      "minimum": "2.04",
+      "why": "Every command of the Builder and the reviewer runs under /bin/bash -c (bash on the PATH over the lambda channel), whose prelude reads its environment with read -d, since bash 2.04."
+    },
+    {
+      "id": "env",
+      "kind": "executable",
+      "path": "/usr/bin/env",
+      "why": "The Factory starts the Builder's commands and its guest programs with /usr/bin/env -i, an empty environment."
+    },
+    {
       "id": "sh",
       "kind": "posix-shell",
       "path": "/bin/sh",
       "why": "A POSIX sh at /bin/sh runs the Factory's commands and the scripts of the repository."
+    },
+    {
+      "id": "utilities",
+      "kind": "commands",
+      "commands": ["awk", "cat", "grep", "head", "ln", "mkdir", "mount", "mv", "readlink", "rm", "rmdir", "seq", "setsid", "sleep", "sync", "tail", "timeout", "wc"],
+      "why": "The Factory's own guest scripts run these by name: boot wait, clone, preservation gate, Loss marker, end of a call, evidence, storage check and clean stop (sleep takes fractions of a second)."
     },
     {
       "id": "ca-certificates",
