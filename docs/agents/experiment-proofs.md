@@ -18,8 +18,10 @@ ensaio; não altera specs/aceites anteriores nem implementa interfaces da fábri
 4. **Retenção:** definir fontes, coleta sanitizada e remoção separadamente. Confirmar que falha de
    avaliação ainda deixa evidência recuperável. Cessação vem antes de admitir substituto; apagar
    fontes diagnósticas vem depois de preservar/verificar os registros.
-5. **Integração:** definir de início quais registros vão para main e qual branch conserva o código
-   descartável. Validar o diff documental, sem incorporar o protótipo como implementação de produção.
+5. **Integração:** os registros da prova (plano, rubrica, aprovação, resultado e evidência sanitizada)
+   vão para comentários na issue da prova, não para o repositório; `main` recebe só o que vira produto
+   (código, Guides, exemplos de documentação). Definir de início qual branch local conserva o código
+   descartável, sem incorporá-lo como implementação de produção.
 
 Cada passo termina com uma evidência ou recusa explícita. Hash de rubrica e texto `approvedBy` são
 registros de revisão, **não autenticação humana nem autorização de gastar quota**. Um orçamento
@@ -38,7 +40,8 @@ node scripts/agent-checks/check.mjs --docs-only \
   --rubric caminho/da/rubrica.json --approval caminho/da/aprovacao.json
 ```
 
-Os caminhos são relativos ao repositório, sem traversal ou symlinks externos. O arquivo de aprovação
+Os caminhos são relativos ao repositório, sem traversal ou symlinks externos: durante o ensaio, a
+rubrica e a aprovação ficam na worktree da tarefa, sem commit, e ao fim vão para a issue com o sha256. O arquivo de aprovação
 usa `{ "rubricSha256": "<64 hex>", "approvedBy": "<registro da revisão>" }`.
 
 Alteração de interpretação produz nova versão/rubrica e revisão explícita. Resultados antigos
@@ -88,7 +91,7 @@ copiada automaticamente para a evidência. Se a coleta falha, as fontes ficam re
 precisa reportar o resíduo; se nem o diretório puder ser criado, o retorno em memória informa a falha.
 `stop` deve retirar capacidade preservando essas fontes; `remove` nunca deve apagar o diretório de
 evidências nem recursos de outras frentes. Callbacks são código confiável e não são confinados pelo
-helper. Evidência sanitizada relevante deve ser arquivada/revisionada antes de descartar a worktree.
+helper. Evidência sanitizada relevante deve ser arquivada na issue da prova antes de descartar a worktree.
 
 ## Ensaio estrutural sem modelo
 
