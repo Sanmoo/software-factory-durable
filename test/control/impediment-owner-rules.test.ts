@@ -70,6 +70,11 @@ test('the catalog of failures that repeating cannot fix declares the owner of ea
   assert.equal(catalogedFailure('WORKER_EXECUTION_UNCERTAIN'), null);
 });
 
+test('an environment code is cataloged only as a whole code, after its dispatch phase at most', () => {
+  for (const code of ['WORKER_ENVIRONMENT_DECLARATION_INVALID', 'ENVIRONMENT_NOT_DECLARED_YET', 'WORKER_ENVIRONMENT_NOT_PINNED'])
+    assert.equal(catalogedFailure(code), null, code);
+});
+
 test('a blocked recovery belongs to whoever the catalog names for its failure, else to the developer', () => {
   assert.equal(blockedRecoveryOwner('GITHUB_CREDENTIALS_MISSING'), 'operator');
   assert.equal(blockedRecoveryOwner('START_UNLISTED_REFUSAL'), 'operator');
