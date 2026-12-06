@@ -239,9 +239,16 @@ exclusivo e antes de abrir o armazenamento, o controlador inventaria a conta:
   lida e tudo o que ele poderia ter deixado foi confirmado como encerrado.
 - Cada inventário que achou algo da instalação fica em `<raiz>/lambda/reconciliations/`.
 
-Se a conta não puder ser listada, o inventário é **desconhecido**: nada é encerrado, o despacho
-fica fechado e o controlador escreve `RUNTIME_INVENTORY_UNKNOWN` com a causa. Restaure o acesso
-(`factory doctor`) e reinicie. Uma MicroVM cujo fim o serviço não confirmou, ou cuja imagem não
+Se a conta não puder ser listada, o inventário do adapter Lambda é **desconhecido**: nada é
+encerrado, os Slots do Lambda ficam fechados e o controlador escreve `RUNTIME_INVENTORY_UNKNOWN` com
+a causa. Os outros adapters de `sandboxes` continuam admitindo; com só o Lambda na lista, o despacho
+fica fechado. Restaure o acesso (`factory doctor`) e reinicie.
+
+Retirar o Lambda de `sandboxes` com um boot dele ainda registrado como não encerrado faz o
+controlador recusar a subida com `SANDBOX_ADAPTER_RETIRED_ACTIVE`; o mesmo vale para uma Execution
+ainda em andamento nele (`SANDBOX_ADAPTER_RETIRED_IN_USE`). Volte o adapter para a lista até a
+reconciliação encerrar o boot. Ambientes parados de um adapter retirado ficam como órfãos e são
+removidos pela Limpeza do Trabalho. Uma MicroVM cujo fim o serviço não confirmou, ou cuja imagem não
 pôde ser lida, aparece como recurso desconhecido e também mantém o despacho fechado.
 
 O `RunMicrovm` não aceita tags (observado em conta real em 2026-11-21: o comando é recusado inteiro com
