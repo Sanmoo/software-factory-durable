@@ -24,10 +24,11 @@ import type {
   QuestionQueryView,
   RecoveryView,
   RuntimeInventory,
+  SlotsView,
   WorkView,
 } from '../types.js';
 import { adapterNames, adapterPorts, installationCapacity } from './adapters.js';
-import { heldSlots, reconcileDurations, reconcileLostCredentials } from './execution.js';
+import { heldSlots, heldSlotsOf, reconcileDurations, reconcileLostCredentials } from './execution.js';
 import { createDispatcher, isLiveCredentialExecution, isLiveExecution } from './dispatch.js';
 import { createChecksTracker } from './checks.js';
 import { acceptReadinessAuthorization, createReadinessDesk } from './readiness.js';
@@ -387,7 +388,15 @@ export async function openControl(input: {
 }): Promise<Control> {
   const options = { ...input, execution: adapterPorts(input.execution) };
   const adapters = adapterNames(options.execution);
-  const slotsView = async () => ({ capacity: installationCapacity(options.execution), held: await heldSlots(state, adapters) });
+  const slotsView = async (): Promise<SlotsView> => {
+    const held = await heldSlotsOf(state, adapters);
+    const each = (options.execution?.sandboxes ?? []).map(item => ({
+      adapter: item.adapter,
+      capacity: item.capacity,
+      held: Object.keys(held[item.adapter]!).length,
+    }));
+    return { capacity: installationCapacity(options.execution), held: each.reduce((sum, item) => sum + item.held, 0), adapters: each };
+  };
   // Closed before any storage open; this increment exposes no dispatch, task, or external-effect entrypoint.
   let dispatchReason: DispatchReason | null = 'RECONCILIATION_REQUIRED';
   const controller_run_id = randomUUID();

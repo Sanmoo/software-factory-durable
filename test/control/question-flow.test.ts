@@ -612,7 +612,7 @@ test('AC3: cessation not confirmed keeps the Slot and the Work out of the queue;
   await h.until(async () => (await h.byNumber())[3]?.execution?.end?.cessation === 'unconfirmed');
   const work = (await h.byNumber())[3]!;
   assert.deepEqual([work.execution!.slot.held, work.queue.pending], [true, false]);
-  assert.deepEqual((await h.list()).slots, { capacity: 1, held: 1 });
+  assert.deepEqual((await h.list()).slots, { capacity: 1, held: 1, adapters: [{ adapter: 'sandbox', capacity: 1, held: 1 }] });
   await h.until(async () => (await h.show(work.work_id)).questions[0]!.publication.state === 'published', 'publication independent of cessation');
   await answer(h.control(), 'cli-stuck', qid(15), 'yes');
   await h.cycle();

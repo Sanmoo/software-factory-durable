@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { untilHolds } from '../runner/budget.js';
 import { openControl } from '../../src/control/index.js';
-import type { Control, ListView, WorkView } from '../../src/control/types.js';
-import type { SandboxCapabilities } from '../../src/contracts/index.js';
+import type { Control, ControlStatus, ListView, ShowView, UsageView, WorkView } from '../../src/control/types.js';
+import type { BootUsage, BootUsageReport, EnvironmentBuildReport, SandboxCapabilities } from '../../src/contracts/index.js';
 import { declaredEnvironmentSha256, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { publishedGate, readHost, recoveryDoubles, updateHost, type RecoveryScript } from './recovery-doubles.js';
 
@@ -68,7 +68,7 @@ test('a list of one Sandbox adapter admits, holds a Slot of its capacity, starts
 
   const execution = (await work())!.execution!;
   assert.deepEqual([execution.slot.capacity, execution.slot.held], [2, false], 'admitted on a Slot of the adapter capacity, released at the end');
-  assert.deepEqual((await list()).slots, { capacity: 2, held: 0 });
+  assert.deepEqual((await list()).slots, { capacity: 2, held: 0, adapters: [{ adapter: 'test-adapter', capacity: 2, held: 0 }] });
   assert.deepEqual(received, [
     { call: 'prepare', configuration },
     { call: 'start', configuration },
@@ -76,8 +76,16 @@ test('a list of one Sandbox adapter admits, holds a Slot of its capacity, starts
 });
 
 type AdapterName = 'first' | 'second';
-/** #462: what a test adapter declares in a run: its Slots (default 1) and its capabilities (default none, the MVP workspace). */
-type AdapterOptions = Partial<Record<AdapterName, { capacity?: number; capabilities?: SandboxCapabilities }>>;
+/**
+ * #462: what a test adapter declares in a run: its Slots (default 1) and its capabilities (default none, the MVP workspace). #465: what it
+ * reports of the boots of an environment and of its environment builds (default: it reports neither).
+ */
+type AdapterOptions = Partial<
+  Record<
+    AdapterName,
+    { capacity?: number; capabilities?: SandboxCapabilities; usage?: (environment: string) => BootUsageReport; builds?: () => EnvironmentBuildReport }
+  >
+>;
 const declares = (docker: boolean): SandboxCapabilities => ({
   docker,
   persistentDisk: true,
@@ -114,8 +122,13 @@ async function twoAdapters(t: { after(fn: () => Promise<void>): void }, issues: 
     const { sandbox: _sandbox, configuration: _configuration, capacity: _capacity, ...common } = builder.ports;
     const sandboxOf = { first: builder.ports.sandbox, second: recoveryDoubles(dirs.second, []).ports.sandbox };
     const port = (adapter: AdapterName) => {
-      const capabilities = options[adapter]?.capabilities;
-      return capabilities ? { ...sandboxOf[adapter], capabilities, preservationGate: publishedGate(world) } : sandboxOf[adapter];
+      const { capabilities, usage, builds } = options[adapter] ?? {};
+      return {
+        ...sandboxOf[adapter],
+        ...(capabilities ? { capabilities, preservationGate: publishedGate(world) } : {}),
+        ...(usage ? { usage: async (input: { environment: string }) => usage(input.environment) } : {}),
+        ...(builds ? { environmentBuilds: async () => builds() } : {}),
+      };
     };
     const time = manualClock();
     const control = await openControl({
@@ -147,6 +160,8 @@ async function twoAdapters(t: { after(fn: () => Promise<void>): void }, issues: 
     await rm(root, { recursive: true, force: true });
   });
   const list = async () => (await current!.control.inspect({ kind: 'list' })) as ListView;
+  const inspect = (query: Parameters<Control['inspect']>[0]) => current!.control.inspect(query);
+  const status = async () => (await current!.control.inspect({ kind: 'status' })) as ControlStatus;
   const work = async (number: number) => (await list()).works.find(item => item.ticket.number === number) as WorkView;
   const until = (label: string, predicate: () => Promise<boolean>) =>
     untilHolds(
@@ -169,7 +184,7 @@ async function twoAdapters(t: { after(fn: () => Promise<void>): void }, issues: 
   };
   const answer = (question_id: string) =>
     current!.control.accept({ request_id: `answer-${question_id}`, operation: 'answer', question_id, text: 'Yes.', origin: 'local-cli' });
-  return { dirs, world, start, halt, list, work, until, rounds, calls, answer, jumpCalendar: (ms: number) => builder!.jumpCalendar(ms) };
+  return { dirs, world, start, halt, list, inspect, status, work, until, rounds, calls, answer, jumpCalendar: (ms: number) => builder!.jumpCalendar(ms) };
 }
 
 test('#459/#462: a new Work starts on the first adapter of the list with a free Slot, each adapter counts its own Slots, and without a free Slot the Work waits', async t => {
@@ -188,7 +203,17 @@ test('#459/#462: a new Work starts on the first adapter of the list with a free 
   );
   await h.rounds(3);
   assert.deepEqual([(await h.work(5)).dispatch.state, (await h.work(5)).execution], ['eligible', null], 'the third Work waits for a Slot');
-  assert.deepEqual((await h.list()).slots, { capacity: 2, held: 2 });
+  const slots = {
+    capacity: 2,
+    held: 2,
+    adapters: [
+      { adapter: 'first', capacity: 1, held: 1 },
+      { adapter: 'second', capacity: 1, held: 1 },
+    ],
+  };
+  assert.deepEqual((await h.list()).slots, slots, '#465: the Slots of each adapter, in list order, and their sum');
+  assert.deepEqual((await h.status()).slots, slots);
+  assert.deepEqual(((await h.inspect({ kind: 'usage' })) as UsageView).slots, slots);
   assert.deepEqual([h.calls('first', 'start').length, h.calls('second', 'start').length], [1, 1], 'each adapter boots only the Execution admitted on it');
 });
 
@@ -253,6 +278,82 @@ test('#462: a resumption after a Question migrates to another adapter with a fre
   await h.answer('q-migrate');
   await h.until('resumed', async () => (await h.work(3)).execution?.state === 'started');
   assert.equal((await h.work(3)).execution!.adapter, 'second', 'a Migration instead of a wait');
+});
+
+const measuredBoot = (boot: string, seconds: number): BootUsage => ({
+  boot,
+  begin: 'start',
+  end: 'end',
+  size: 'small',
+  startedAt: '2026-11-21T10:00:00.000Z',
+  endedAt: '2026-11-21T10:10:00.000Z',
+  seconds,
+  state: 'measured',
+});
+
+test('#465: the inspection views show the adapter of each Execution, and the consumption and builds of every adapter that reports them, per adapter', async t => {
+  const h = await twoAdapters(t, [3]);
+  const asked: Record<AdapterName, string[]> = { first: [], second: [] };
+  const keys = [
+    {
+      key: 'a'.repeat(64),
+      name: 'factory-acme-aaaa',
+      builds: 2,
+      works: 1,
+      last: { requestedAt: '2026-11-21T09:00:00.000Z', settledAt: '2026-11-21T09:02:10.000Z', outcome: 'created' as const },
+    },
+  ];
+  // The first adapter reports boots in its own unit and no builds; the second reports both, in another unit.
+  await h.start([{ kind: 'ask', questionId: 'q-usage', question: 'May I?' }, { kind: 'hang' }, { kind: 'hang' }], ['first', 'second'], {
+    first: {
+      capabilities: declares(true),
+      usage: environment => (
+        asked.first.push(environment),
+        { status: 'reported', name: 'Disk sandbox', unit: 'disk-seconds', boots: [measuredBoot('d1', 60)] }
+      ),
+    },
+    second: {
+      capabilities: declares(true),
+      usage: environment => (
+        asked.second.push(environment),
+        { status: 'reported', name: 'MicroVMs', unit: 'microvm-seconds', boots: [measuredBoot('m1', 30)] }
+      ),
+      builds: () => ({ status: 'reported', keys }),
+    },
+  });
+  await h.until('the Question is asked', async () => (await h.work(3))?.execution?.slot.held === false);
+  h.world.issues.push(remoteIssue(4));
+  await h.until('the other Work runs on the first adapter', async () => (await h.work(4))?.execution?.state === 'started');
+  await h.answer('q-usage');
+  await h.until('migrated', async () => (await h.work(3)).execution?.state === 'started');
+  const work = await h.work(3);
+  const migrated = work.execution!;
+  const [asking] = work.previousExecutions;
+  assert.deepEqual([asking!.adapter, migrated.adapter], ['first', 'second']);
+
+  const show = (await h.inspect({ kind: 'show', work_id: work.work_id })) as Extract<ShowView, { kind: 'work' }>;
+  assert.deepEqual(
+    Object.fromEntries(show.chain.executions.map(item => [item.executionId, item.adapter])),
+    { [asking!.executionId]: 'first', [migrated.executionId]: 'second' },
+    'the chain names the adapter each Execution ran on: the Migration shows',
+  );
+
+  const usage = ((await h.inspect({ kind: 'usage', work_id: work.work_id })) as UsageView).works[0]!;
+  assert.deepEqual(
+    usage.boots?.map(item => [item.adapter, item.sandboxes, item.unit, item.seconds, item.items.map(boot => boot.boot)]),
+    [
+      ['first', ['Disk sandbox'], 'disk-seconds', 60, ['d1']],
+      ['second', ['MicroVMs'], 'microvm-seconds', 30, ['m1']],
+    ],
+    'one consumption per adapter, never summed across units',
+  );
+  assert.deepEqual([asked.first.length > 0, asked.second.length > 0], [true, true]);
+  const installation = (await h.inspect({ kind: 'usage' })) as UsageView;
+  assert.deepEqual(
+    installation.environmentBuilds,
+    [{ adapter: 'second', status: 'reported', builds: 2, omitted: 0, keys }],
+    'the builds of the second adapter',
+  );
 });
 
 test('#459: the Recovery of an Execution goes to the port of its registered adapter, even when another adapter is first in the list', async t => {

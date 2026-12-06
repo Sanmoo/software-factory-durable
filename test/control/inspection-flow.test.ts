@@ -102,7 +102,10 @@ test('AC6/AC7 usage per role/Execution/Work/installation from real sessions: con
   assert.deepEqual([work.budget.corrections?.consumed, work.budget.corrections?.limit], [0, 3]);
   assert.equal(view.resources.state, 'unavailable', 'adapter RAM/CPU/disk are not tokens and are not observed');
   const installation = (await control.inspect({ kind: 'usage' })) as UsageView;
-  assert.deepEqual([installation.scope, installation.total.tokens?.total, installation.slots], ['installation', 185, { capacity: 2, held: 0 }]);
+  assert.deepEqual(
+    [installation.scope, installation.total.tokens?.total, installation.slots],
+    ['installation', 185, { capacity: 2, held: 0, adapters: [{ adapter: 'sandbox', capacity: 2, held: 0 }] }],
+  );
   assert.deepEqual([installation.page.returned, installation.page.nextCursor], [1, null], 'installation usage is a bounded page of Works');
   assert.deepEqual(
     ((await control.inspect({ kind: 'usage', cursor: 1, limit: 1 })) as UsageView).works,
