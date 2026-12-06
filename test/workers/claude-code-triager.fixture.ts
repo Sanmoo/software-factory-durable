@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TestContext } from 'node:test';
 import type { InvestigationAgent, InvestigationShell } from '../../src/sandbox/index.js';
-import { createTriager, triagerAttemptDirectory, type TriagerHost } from '../../src/workers/index.js';
+import { createTriager, triagerAttemptDirectory, type McpRegistration, type TriagerHost } from '../../src/workers/index.js';
 import { modelId } from './claude-code-guest.fixture.js';
 
 // One Triager attempt on the Claude Code Harness, as its Host runs it: the real Triager facade (bootstrap, channel, completion), a Host that
@@ -79,6 +79,8 @@ export type TriagerAttemptOptions = {
   credential: { type: 'api-key' | 'subscription-token'; value: string };
   /** The Ticket as the activation shows it. */
   ticket?: string;
+  /** The registered MCP servers and Profiles and the active ones; a server's token file is relative to the root. */
+  mcp?: McpRegistration;
 };
 
 /** A new attempt of a Triager on Claude Code, activated: its bootstrap is written and its Host listens. */
@@ -124,6 +126,7 @@ export async function triagerAttempt(t: TestContext, options: TriagerAttemptOpti
       credentialFile,
       baseUrl: options.baseUrl ?? 'http://127.0.0.1:9',
     },
+    ...(options.mcp && { mcp: options.mcp }),
     agent: agentStart(temporary),
   });
   const attempt = `t${randomBytes(4).toString('hex')}-1`;
