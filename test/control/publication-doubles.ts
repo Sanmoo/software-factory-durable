@@ -1,6 +1,6 @@
 // Shared doubles of the ticket 14 flow/composition tests: a scripted Builder emitting ticket 13 captures (round 1 with a gate, then the
 // Host's closing capture), clean scripted reviewers, Sandbox lifecycle/identity and Builder credentials. Never a real VM/worker/model.
-import type { ExecutionPorts } from '../../src/control/types.js';
+import type { AdapterExecutionPorts } from '../../src/control/types.js';
 import type { GateEvidence, ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
 import type { PullRequestCandidate } from '../../src/code-repository/index.js';
 import { createHash } from 'node:crypto';
@@ -164,7 +164,7 @@ export function executionDoubles(
     reviews?: boolean;
     diskless?: boolean;
     persistentDisk?: boolean;
-    /** v2 ticket 09: the monotonic clock of the Executions (boot clock and timeout), when the test controls it. */ clock?: ExecutionPorts['clock'];
+    /** v2 ticket 09: the monotonic clock of the Executions (boot clock and timeout), when the test controls it. */ clock?: AdapterExecutionPorts['clock'];
   } = {},
 ) {
   const calls: { kind: string; detail?: unknown }[] = [];
@@ -193,93 +193,98 @@ export function executionDoubles(
     };
   }
   const declared = options.diskless || options.persistentDisk;
-  const ports: ExecutionPorts = {
-    configuration: { schemaVersion: 1 },
-    capacity: 1,
+  const ports: AdapterExecutionPorts = {
     ...(options.clock ? { clock: options.clock } : {}),
     builder: { skillPack: 'factory-skills-v6', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
     ...(options.reviews === false ? {} : { reviews: { reviewer: { modelBudget: 'reviewer-v1' as const, imageSourceMaxBytes: 5242880 }, rounds: { max: 4 } } }),
-    sandbox: {
-      ...(options.diskless
-        ? {
-            capabilities: {
-              docker: true,
-              persistentDisk: false,
-              bootDuration: { maxSeconds: 3600, rotationMarginSeconds: 600 },
-              egress: { mediation: 'none' as const, publicTcp: true, udp: false, ipv6: false, privateNetwork: false },
-            },
-            async observeCheckout() {
-              calls.push({ kind: 'observe-checkout' });
-              return { status: 'unavailable' as const, code: 'CHECKOUT_NOT_ON_HOST' };
-            },
-            async interruptCalls(input) {
-              calls.push({ kind: 'interrupt-calls', detail: input });
-              const inFlight = yielding ? 1 : 0;
-              yielding?.interrupt();
-              return { status: 'interrupted' as const, calls: inFlight };
-            },
-            preservationGate,
-          }
-        : options.persistentDisk
-          ? {
-              capabilities: {
-                docker: true,
-                persistentDisk: true,
-                bootDuration: null,
-                egress: { mediation: 'http' as const, publicTcp: false, udp: false, ipv6: false, privateNetwork: false },
+    sandboxes: [
+      {
+        adapter: 'sandbox',
+        capacity: 1,
+        configuration: { schemaVersion: 1 },
+        sandbox: {
+          ...(options.diskless
+            ? {
+                capabilities: {
+                  docker: true,
+                  persistentDisk: false,
+                  bootDuration: { maxSeconds: 3600, rotationMarginSeconds: 600 },
+                  egress: { mediation: 'none' as const, publicTcp: true, udp: false, ipv6: false, privateNetwork: false },
+                },
+                async observeCheckout() {
+                  calls.push({ kind: 'observe-checkout' });
+                  return { status: 'unavailable' as const, code: 'CHECKOUT_NOT_ON_HOST' };
+                },
+                async interruptCalls(input) {
+                  calls.push({ kind: 'interrupt-calls', detail: input });
+                  const inFlight = yielding ? 1 : 0;
+                  yielding?.interrupt();
+                  return { status: 'interrupted' as const, calls: inFlight };
+                },
+                preservationGate,
+              }
+            : options.persistentDisk
+              ? {
+                  capabilities: {
+                    docker: true,
+                    persistentDisk: true,
+                    bootDuration: null,
+                    egress: { mediation: 'http' as const, publicTcp: false, udp: false, ipv6: false, privateNetwork: false },
+                  },
+                  preservationGate,
+                }
+              : {}),
+          async prepare(input) {
+            calls.push({ kind: 'prepare' });
+            if (options.diskless) return { status: 'success', environment: `env-${'c'.repeat(64)}` as never };
+            return {
+              status: 'success',
+              environment: `env-${'c'.repeat(64)}` as never,
+              seeds: [{ name: 'factory/skill-pack/factory-skills-v6', manifestSha256: 'f'.repeat(64), reused: false }],
+              checkout: {
+                path: '/workspace/checkout',
+                repository: input.checkout.repository,
+                repositoryId: input.checkout.repositoryId,
+                base: 'main',
+                branch: input.checkout.branch,
+                baseCommit: 'a'.repeat(40),
+                origin: 'https://github.com/acme/project.git',
+                reused: calls.filter(call => call.kind === 'prepare').length > 1,
+                preparedAt: new Date().toISOString(),
               },
-              preservationGate,
-            }
-          : {}),
-      async prepare(input) {
-        calls.push({ kind: 'prepare' });
-        if (options.diskless) return { status: 'success', environment: `env-${'c'.repeat(64)}` as never };
-        return {
-          status: 'success',
-          environment: `env-${'c'.repeat(64)}` as never,
-          seeds: [{ name: 'factory/skill-pack/factory-skills-v6', manifestSha256: 'f'.repeat(64), reused: false }],
-          checkout: {
-            path: '/workspace/checkout',
-            repository: input.checkout.repository,
-            repositoryId: input.checkout.repositoryId,
-            base: 'main',
-            branch: input.checkout.branch,
-            baseCommit: 'a'.repeat(40),
-            origin: 'https://github.com/acme/project.git',
-            reused: calls.filter(call => call.kind === 'prepare').length > 1,
-            preparedAt: new Date().toISOString(),
+            };
           },
-        };
+          async start(input) {
+            calls.push({ kind: 'start', detail: input.checkout ?? null });
+            calls.push({ kind: 'start-reason', detail: input.reason ?? 'start' });
+            if (declared && !input.checkout) return { status: 'failure', code: 'CHECKOUT_REQUIRED' };
+            return {
+              status: 'success',
+              boot: `boot-11111111-2222-4333-8444-${String(calls.length).padStart(12, '5')}` as never,
+              ...(options.diskless ? { seeds: [{ name: 'factory/skill-pack/factory-skills-v6', manifestSha256: 'f'.repeat(64), reused: false }] } : {}),
+              ...(options.diskless && guest.restored && calls.filter(call => call.kind === 'start').length > 1
+                ? { artifacts: structuredClone(guest.restored) as never }
+                : {}),
+            };
+          },
+          async stop(input) {
+            calls.push({ kind: 'stop', detail: input.reason });
+            return { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
+          },
+          async observeProposal(input): Promise<ProposalIdentity> {
+            const event = captures.get(input.round);
+            return {
+              status: 'observed',
+              sha256: event?.status === 'captured' ? event.summary.content!.sha256 : 'x',
+              indexSha256: event?.status === 'captured' ? event.summary.indexSha256 : '',
+              entries: 1,
+              consistent: true,
+              observedAt: new Date().toISOString(),
+            };
+          },
+        },
       },
-      async start(input) {
-        calls.push({ kind: 'start', detail: input.checkout ?? null });
-        calls.push({ kind: 'start-reason', detail: input.reason ?? 'start' });
-        if (declared && !input.checkout) return { status: 'failure', code: 'CHECKOUT_REQUIRED' };
-        return {
-          status: 'success',
-          boot: `boot-11111111-2222-4333-8444-${String(calls.length).padStart(12, '5')}` as never,
-          ...(options.diskless ? { seeds: [{ name: 'factory/skill-pack/factory-skills-v6', manifestSha256: 'f'.repeat(64), reused: false }] } : {}),
-          ...(options.diskless && guest.restored && calls.filter(call => call.kind === 'start').length > 1
-            ? { artifacts: structuredClone(guest.restored) as never }
-            : {}),
-        };
-      },
-      async stop(input) {
-        calls.push({ kind: 'stop', detail: input.reason });
-        return { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
-      },
-      async observeProposal(input): Promise<ProposalIdentity> {
-        const event = captures.get(input.round);
-        return {
-          status: 'observed',
-          sha256: event?.status === 'captured' ? event.summary.content!.sha256 : 'x',
-          indexSha256: event?.status === 'captured' ? event.summary.indexSha256 : '',
-          entries: 1,
-          consistent: true,
-          observedAt: new Date().toISOString(),
-        };
-      },
-    },
+    ],
     credentials: {
       async issue(input) {
         const purpose = input.purpose ?? 'builder-start';
@@ -585,7 +590,7 @@ export function executionDoubles(
       },
     },
   };
-  return { ports, calls, guest };
+  return { ports, sandbox: ports.sandboxes[0]!.sandbox, calls, guest };
 }
 
 /**

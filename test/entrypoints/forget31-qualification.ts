@@ -1,4 +1,4 @@
-import type { ControlInput, ControlReceipt, ExecutionPorts, ListView, PollingClock, ShowView, WorkView } from '../../src/control/index.js';
+import type { ControlInput, ControlReceipt, AdapterExecutionPorts, ListView, PollingClock, ShowView, WorkView } from '../../src/control/index.js';
 import { prepareAuthority } from './delivery17-qualification.js';
 import { copyRecords, localDoubles } from './retention30-qualification.js';
 
@@ -259,7 +259,7 @@ export async function forgetOwnerRun(input: {
   };
   const environment = environmentPort(input.environmentRoot);
   const base = doubles.ports(counted, input.now);
-  const ports: ExecutionPorts = { ...base, cleanup: { ...base.cleanup!, remove: environment.remove as never, preserve: environment.preserve as never } };
+  const ports: AdapterExecutionPorts = { ...base, cleanup: { ...base.cleanup!, remove: environment.remove as never, preserve: environment.preserve as never } };
   const repository = { repository: input.repositoryName ?? repositoryName, base: 'main', installationId: 177599217, workflows: false, label: input.label.name };
   const control = await openControl({
     storagePath: input.storagePath,

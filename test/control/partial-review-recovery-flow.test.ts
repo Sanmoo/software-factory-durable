@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
-import type { Control, ExecutionPorts, ExecutionView, ListView, ReviewerView, WorkView } from '../../src/control/types.js';
+import type { Control, AdapterExecutionPorts, ExecutionView, ListView, ReviewerView, WorkView } from '../../src/control/types.js';
 import { pendingReviewerReservations, settleReviewerReservations } from '../../src/control/durable/review-recovery.js';
 import type { WorkRecord } from '../../src/control/durable/admission.js';
 import type { ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
@@ -87,7 +87,7 @@ function doubles(script: {
   clock?: { hang?: number; reject?: number };
   /** The reset a reviewer's Harness gives with a `quota` behaviour. */
   quotaResetsAt?: string;
-  credentials?: Pick<ExecutionPorts, 'builderCredential' | 'reviewerCredentials'>;
+  credentials?: Pick<AdapterExecutionPorts, 'builderCredential' | 'reviewerCredentials'>;
 }) {
   const directives: BuilderDirective[] = [];
   const invocations: Invocation[] = [];
@@ -119,10 +119,8 @@ function doubles(script: {
   // Calendar of the persisted recovery waits, jumped by the test (never slept).
   let calendarOffsetMs = 0;
   const prepared = new Set<string>();
-  const ports: ExecutionPorts = {
+  const ports: AdapterExecutionPorts = {
     calendar: { now: () => Date.now() + calendarOffsetMs },
-    configuration: { schemaVersion: 1 },
-    capacity: 1,
     builder: { skillPack: 'factory-skills-v3', modelBudget: 'builder-v1', copyOutput: true },
     reviews: { reviewer: { modelBudget: 'reviewer-v1', imageSourceMaxBytes: 5242880 }, rounds: { max: 4 }, partialRecovery: true },
     ...script.credentials,
@@ -156,40 +154,47 @@ function doubles(script: {
         return Promise.resolve();
       },
     },
-    sandbox: {
-      async prepare(input) {
-        // A later Execution of the same Work reuses its preserved environment (required by a recovery's continuation context).
-        const reused = prepared.has(input.workId);
-        prepared.add(input.workId);
-        return {
-          status: 'success',
-          environment: `env-${'c'.repeat(64)}` as never,
-          seeds: [{ name: 'factory/skill-pack/factory-skills-v3', manifestSha256: 'f'.repeat(64), reused }],
-          checkout: {
-            path: '/workspace/checkout',
-            repository: input.checkout.repository,
-            repositoryId: input.checkout.repositoryId,
-            base: 'main',
-            branch: input.checkout.branch,
-            baseCommit: 'a'.repeat(40),
-            origin: 'https://github.com/acme/project.git',
-            reused,
-            preparedAt: new Date().toISOString(),
+    sandboxes: [
+      {
+        adapter: 'sandbox',
+        capacity: 1,
+        configuration: { schemaVersion: 1 },
+        sandbox: {
+          async prepare(input) {
+            // A later Execution of the same Work reuses its preserved environment (required by a recovery's continuation context).
+            const reused = prepared.has(input.workId);
+            prepared.add(input.workId);
+            return {
+              status: 'success',
+              environment: `env-${'c'.repeat(64)}` as never,
+              seeds: [{ name: 'factory/skill-pack/factory-skills-v3', manifestSha256: 'f'.repeat(64), reused }],
+              checkout: {
+                path: '/workspace/checkout',
+                repository: input.checkout.repository,
+                repositoryId: input.checkout.repositoryId,
+                base: 'main',
+                branch: input.checkout.branch,
+                baseCommit: 'a'.repeat(40),
+                origin: 'https://github.com/acme/project.git',
+                reused,
+                preparedAt: new Date().toISOString(),
+              },
+            };
           },
-        };
+          async start() {
+            return { status: 'success', boot: 'boot-11111111-2222-4333-8444-555555555555' as never };
+          },
+          async stop() {
+            kinds.push('stop');
+            return { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
+          },
+          async observeProposal(input) {
+            kinds.push(`observe-r${input.round}`);
+            return identity(input.round);
+          },
+        },
       },
-      async start() {
-        return { status: 'success', boot: 'boot-11111111-2222-4333-8444-555555555555' as never };
-      },
-      async stop() {
-        kinds.push('stop');
-        return { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
-      },
-      async observeProposal(input) {
-        kinds.push(`observe-r${input.round}`);
-        return identity(input.round);
-      },
-    },
+    ],
     credentials: {
       async issue() {
         return {

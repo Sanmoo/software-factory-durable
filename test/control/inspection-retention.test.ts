@@ -8,24 +8,22 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { openControl } from '../../src/control/index.js';
-import type { ExecutionPorts, LogPageView, UsageView, WorkView } from '../../src/control/types.js';
+import type { AdapterExecutionPorts, LogPageView, UsageView, WorkView } from '../../src/control/types.js';
 import { ticketIndex, works } from '../../src/control/durable/admission.js';
 import { openStore } from '../../src/control/durable/store.js';
 import { createRecords } from '../../src/records/index.js';
 import { createWorkers } from '../../src/workers/index.js';
 import { boot, seedInspectedWork } from './inspection-fixture.js';
 
-function ports(root: string): ExecutionPorts {
+function ports(root: string): AdapterExecutionPorts {
   const fail = async () => {
     throw new Error('not used by inspection');
   };
   const workers = createWorkers({ root, knownSecrets: [], profile: { id: 'p' } as never });
   return {
-    sandbox: { prepare: fail, start: fail, stop: fail },
+    sandboxes: [{ adapter: 'sandbox', capacity: 1, configuration: {}, sandbox: { prepare: fail, start: fail, stop: fail } }],
     workers: { activate: fail, deliver: fail, observeUsage: input => workers.observeUsage(input) },
     credentials: {} as never,
-    configuration: {},
-    capacity: 1,
     builder: {},
     records: {
       async find(selection) {

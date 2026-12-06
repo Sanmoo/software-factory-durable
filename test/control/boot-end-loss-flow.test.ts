@@ -29,10 +29,10 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: { t
   /** What the sandbox answers to the next stops (default: cessation confirmed). */
   const stops: 'unconfirmed'[] = [];
   const lostBoots: string[] = [];
-  const sandbox: typeof execution.ports.sandbox = {
-    ...execution.ports.sandbox,
+  const sandbox: typeof execution.sandbox = {
+    ...execution.sandbox,
     async stop(input) {
-      const confirmed = await execution.ports.sandbox.stop(input);
+      const confirmed = await execution.sandbox.stop(input);
       if (input.reason === 'loss') lostBoots.push(input.boot);
       return stops.shift() === 'unconfirmed' ? { status: 'indeterminate', cessationConfirmed: false, code: 'CESSATION_NOT_CONFIRMED' } : confirmed;
     },
@@ -46,7 +46,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: { t
     const control = await openControl({
       storagePath: join(dir, 'control.sqlite'),
       runtimeInventory: 'empty',
-      execution: { ...execution.ports, sandbox, calendar: { now: () => Date.now() + calendar } },
+      execution: { ...execution.ports, sandboxes: [{ ...execution.ports.sandboxes[0]!, sandbox: sandbox }], calendar: { now: () => Date.now() + calendar } },
       access: {
         tracker: github.tracker,
         repository: {

@@ -4,7 +4,6 @@ import type {
   AdapterExecutionPorts,
   ConfiguredRepository,
   DetailPorts,
-  ExecutionPorts,
   SandboxAdapterPort,
   RuntimeInventory,
   TicketSource,
@@ -90,7 +89,7 @@ import { latestContinuationPack, productionBuilderPrompt, productionProfile } fr
 export { latestContinuationPack };
 
 /** Ticket 29: the read-only Records facets inspection uses, over the installation's protected Records root (no secret is registered: read only). */
-export function inspectionRecords(root: string): NonNullable<ExecutionPorts['records']> {
+export function inspectionRecords(root: string): NonNullable<AdapterExecutionPorts['records']> {
   let opened: ReturnType<typeof createRecords> | undefined;
   const records = async () => {
     opened ??= createRecords({ root });

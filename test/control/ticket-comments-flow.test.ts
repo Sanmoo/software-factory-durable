@@ -5,7 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
-import type { Control, ExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
+import type { Control, AdapterExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
 import type { WorkerQuestion } from '../../src/workers/index.js';
 import { comment, factoryAppId, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { card, jiraDoubles, jiraSource, type JiraRemote } from './jira-doubles.js';
@@ -20,40 +20,45 @@ const qid = '0b9c6a52-3d3e-4c8f-9a51-000000000074';
 type Call = { kind: string; prompt?: string };
 
 /** Each activation is a NEW session (no session observation): `asks` first activations end with a Question, the others complete. */
-function ports(calls: Call[], asks: number): ExecutionPorts {
+function ports(calls: Call[], asks: number): AdapterExecutionPorts {
   let remaining = asks;
   return {
-    configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
-    capacity: 1,
     builder: { skillPack: 'factory-skills-v13', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
-    sandbox: {
-      async prepare(input) {
-        calls.push({ kind: 'prepare' });
-        return {
-          status: 'success',
-          environment: `env-${'c'.repeat(64)}` as never,
-          seeds: [{ name: 'factory/skill-pack/factory-skills-v13', manifestSha256: 'f'.repeat(64), reused: false }],
-          checkout: {
-            path: '/workspace/checkout',
-            repository: input.checkout.repository,
-            repositoryId: input.checkout.repositoryId,
-            base: 'main',
-            branch: input.checkout.branch,
-            baseCommit: 'a'.repeat(40),
-            origin: 'https://github.com/acme/project.git',
-            reused: calls.filter(call => call.kind === 'prepare').length > 1,
-            preparedAt: new Date().toISOString(),
+    sandboxes: [
+      {
+        adapter: 'sandbox',
+        capacity: 1,
+        configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
+        sandbox: {
+          async prepare(input) {
+            calls.push({ kind: 'prepare' });
+            return {
+              status: 'success',
+              environment: `env-${'c'.repeat(64)}` as never,
+              seeds: [{ name: 'factory/skill-pack/factory-skills-v13', manifestSha256: 'f'.repeat(64), reused: false }],
+              checkout: {
+                path: '/workspace/checkout',
+                repository: input.checkout.repository,
+                repositoryId: input.checkout.repositoryId,
+                base: 'main',
+                branch: input.checkout.branch,
+                baseCommit: 'a'.repeat(40),
+                origin: 'https://github.com/acme/project.git',
+                reused: calls.filter(call => call.kind === 'prepare').length > 1,
+                preparedAt: new Date().toISOString(),
+              },
+            };
           },
-        };
+          async start() {
+            calls.push({ kind: 'start' });
+            return { status: 'success', boot: `boot-11111111-2222-4333-8444-${String(calls.length).padStart(12, '5')}` as never };
+          },
+          async stop() {
+            return { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
+          },
+        },
       },
-      async start() {
-        calls.push({ kind: 'start' });
-        return { status: 'success', boot: `boot-11111111-2222-4333-8444-${String(calls.length).padStart(12, '5')}` as never };
-      },
-      async stop() {
-        return { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
-      },
-    },
+    ],
     credentials: {
       async issue() {
         return {

@@ -1,4 +1,4 @@
-import type { ControlInput, ControlReceipt, ExecutionPorts, ListView, ShowView, WorkView } from '../../src/control/index.js';
+import type { ControlInput, ControlReceipt, AdapterExecutionPorts, ListView, ShowView, WorkView } from '../../src/control/index.js';
 import { ghGuardScript } from './cancel25-qualification.js';
 import { memoryViolations } from './forget31-qualification.js';
 import { secretScan } from './ghchecks34-qualification.js';
@@ -594,7 +594,7 @@ async function ports(
   recordsRoot: string,
   cleanup: 'refused' | 'real',
   removals: Record<string, unknown>[],
-): Promise<{ execution: ExecutionPorts; calls: Record<string, number> }> {
+): Promise<{ execution: AdapterExecutionPorts; calls: Record<string, number> }> {
   const { localDoubles } = await import('./retention30-qualification.js');
   const { detailPorts } = await import('../../src/entrypoints/controller/composition.js');
   const doubles = localDoubles();
@@ -668,7 +668,7 @@ async function ports(
 type Accept = (command: Record<string, unknown>) => Promise<ControlReceipt | { kind: 'refused'; code: string }>;
 /** One owner on the authority copy; `body` drives it through the public Control (the CLI's own path); it stops cleanly afterwards. */
 async function owner<T>(
-  input: { access: Record<string, unknown>; execution: ExecutionPorts; minutes: number },
+  input: { access: Record<string, unknown>; execution: AdapterExecutionPorts; minutes: number },
   body: (tools: {
     accept: Accept;
     show: (workId: string) => Promise<ShowView>;

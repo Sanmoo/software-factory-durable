@@ -6,18 +6,9 @@ import type { AdapterExecutionPorts, ExecutionPorts, SandboxAdapterPort } from '
  */
 export type AdapterPorts = ExecutionPorts & { sandboxes: readonly SandboxAdapterPort[] };
 
-/** The name the single `sandbox` form (before the list) runs under: it names no adapter. */
-// shortcut: the single form has no adapter name, until the production composition hands the list with its names (#462, #466).
-export const singleFormAdapter = 'sandbox';
-
-/** The ordered list of Sandbox adapters; the single `sandbox` form is a list of one. */
-export function adapterPorts(execution: ExecutionPorts | AdapterExecutionPorts | undefined): AdapterPorts | undefined {
+/** The ordered list of Sandbox adapters, with the single-port fields bound to the first one. */
+export function adapterPorts(execution: AdapterExecutionPorts | undefined): AdapterPorts | undefined {
   if (!execution) return undefined;
-  if (!('sandboxes' in execution))
-    return {
-      ...execution,
-      sandboxes: [{ adapter: singleFormAdapter, capacity: execution.capacity, configuration: execution.configuration, sandbox: execution.sandbox }],
-    };
   const [first] = execution.sandboxes;
   if (!first) throw new Error('SANDBOX_ADAPTERS_EMPTY: the execution ports list no Sandbox adapter');
   return bound(execution, first);

@@ -7,7 +7,7 @@
 import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
 import { resolve } from 'node:path';
-import type { ExecutionPorts, ListView } from '../../src/control/index.js';
+import type { AdapterExecutionPorts, ListView } from '../../src/control/index.js';
 import { prepareAuthority } from './delivery17-qualification.js';
 
 const root = '/home/sanmoo/software-factory-test/y5';
@@ -186,11 +186,9 @@ export async function inspectCopy(input: { root: string; source: string; copy: s
   const refuse = async () => {
     throw new Error('INSPECTION_ONLY');
   };
-  const ports: ExecutionPorts = {
-    sandbox: { prepare: refuse, start: refuse, stop: refuse },
+  const ports: AdapterExecutionPorts = {
+    sandboxes: [{ adapter: 'sandbox', capacity: 0, configuration: {}, sandbox: { prepare: refuse, start: refuse, stop: refuse } }],
     credentials: {} as never,
-    configuration: {},
-    capacity: 0,
     builder: {},
     workers: {
       activate: refuse,

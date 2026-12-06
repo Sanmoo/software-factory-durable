@@ -577,29 +577,34 @@ export async function runPhase(phase: Phase) {
           polling: { intervalSeconds: 60 },
           // credentialRenewal ABSENT: the production policy (600 s before expiry). No timeout: the repository has none.
           execution: {
-            configuration,
-            capacity: 1,
             credentials,
             builder: {},
-            sandbox: {
-              async prepare(input) {
-                log({ call: 'prepare', workId: input.workId });
-                if (++prepared !== 1 || !(await allowed(input.workId))) return { status: 'failure', code: 'RECIPE_ONE_SHOT_GUARD' };
-                const result = await sandbox.prepare(input);
-                log({ call: 'prepare-result', result });
-                return result;
+            sandboxes: [
+              {
+                adapter: 'sandbox',
+                capacity: 1,
+                configuration: configuration,
+                sandbox: {
+                  async prepare(input) {
+                    log({ call: 'prepare', workId: input.workId });
+                    if (++prepared !== 1 || !(await allowed(input.workId))) return { status: 'failure', code: 'RECIPE_ONE_SHOT_GUARD' };
+                    const result = await sandbox.prepare(input);
+                    log({ call: 'prepare-result', result });
+                    return result;
+                  },
+                  async start(input) {
+                    const result = await sandbox.start(input);
+                    log({ call: 'start', result });
+                    return result;
+                  },
+                  async stop(input) {
+                    const result = await sandbox.stop(input);
+                    log({ call: 'stop', input, result });
+                    return result;
+                  },
+                },
               },
-              async start(input) {
-                const result = await sandbox.start(input);
-                log({ call: 'start', result });
-                return result;
-              },
-              async stop(input) {
-                const result = await sandbox.stop(input);
-                log({ call: 'stop', input, result });
-                return result;
-              },
-            },
+            ],
             workers: {
               async activate(invocation, delivery) {
                 log({ call: 'activate', context: invocation.context, credentialDelivered: delivery?.credential !== undefined });

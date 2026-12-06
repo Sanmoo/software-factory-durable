@@ -64,7 +64,8 @@ test('without a held Slot factory-storage-4-to-5 retires the single Slots record
   // The current Control with two adapters: the answer resumes the Work, admitted on the first adapter of the list.
   const root = await directory(t);
   const builder = recoveryDoubles(root, [{ kind: 'complete' }]);
-  const { sandbox, configuration: _configuration, capacity: _capacity, ...common } = builder.ports;
+  const { sandboxes: _sandboxes, ...common } = builder.ports;
+  const sandbox = builder.sandbox;
   const github = githubDoubles(remote);
   const time = manualClock();
   const control = await openControl({
@@ -74,7 +75,7 @@ test('without a held Slot factory-storage-4-to-5 retires the single Slots record
       ...common,
       sandboxes: [
         { adapter: 'first', capacity: 1, configuration: {}, sandbox },
-        { adapter: 'second', capacity: 1, configuration: {}, sandbox: recoveryDoubles(await directory(t), []).ports.sandbox },
+        { adapter: 'second', capacity: 1, configuration: {}, sandbox: recoveryDoubles(await directory(t), []).sandbox },
       ],
     },
     access: {

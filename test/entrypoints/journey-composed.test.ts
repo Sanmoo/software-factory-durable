@@ -6,7 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createGitHubAccess } from '../../src/platform/github/index.js';
-import { openControl, type AdapterExecutionPorts, type ExecutionPorts, type ListView, type ShowView, type WorkView } from '../../src/control/index.js';
+import { openControl, type AdapterExecutionPorts, type SandboxPort, type ListView, type ShowView, type WorkView } from '../../src/control/index.js';
 import { composeProductionAccess, composeProductionExecution } from '../../src/entrypoints/controller/composition.js';
 import { productionBuilderPrompt, productionProfile } from '../../src/entrypoints/release.js';
 import type { ReviewOpinion } from '../../src/contracts/index.js';
@@ -58,7 +58,7 @@ function journeyDoubles(executable: string) {
     receipt: { workId: invocation.context.workId, id: '99999999-2222-4333-8444-555555555555' },
     invocation: { executionId: invocation.context.executionId, invocationId: invocation.context.invocationId },
   });
-  const sandbox: ExecutionPorts['sandbox'] = {
+  const sandbox: SandboxPort = {
     async prepare(input) {
       calls.push({ kind: 'prepare' });
       return {
@@ -140,7 +140,7 @@ function journeyDoubles(executable: string) {
       recordedAt: new Date().toISOString(),
     };
   };
-  const workers: ExecutionPorts['workers'] = {
+  const workers: AdapterExecutionPorts['workers'] = {
     async activate(invocation, delivery, events) {
       const role = invocation.context.role;
       if (role !== 'builder') {
@@ -280,7 +280,7 @@ function journeyDoubles(executable: string) {
       return { session: { state: 'compatible' as const, session: input.session }, limitations: [] };
     },
   };
-  const remove: NonNullable<ExecutionPorts['cleanup']>['remove'] = async input => {
+  const remove: NonNullable<AdapterExecutionPorts['cleanup']>['remove'] = async input => {
     calls.push({ kind: 'remove', detail: input.environment });
     return {
       status: 'success',

@@ -589,8 +589,6 @@ async function runControl(phase: ControlPhase, save: Save, _operator: { login: s
     },
     polling: { intervalSeconds: pollingSeconds },
     execution: {
-      configuration,
-      capacity: 1,
       builder: { skillPack, modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
       reviews: { reviewer, rounds },
       credentials: {
@@ -614,43 +612,50 @@ async function runControl(phase: ControlPhase, save: Save, _operator: { login: s
           return result;
         },
       },
-      sandbox: {
-        async prepare(input) {
-          log({ call: 'prepare', workId: input.workId });
-          const work = workIn(await listView());
-          if (!work || work.work_id !== input.workId || ++prepares > spec.builders) return { status: 'failure', code: 'RECIPE_ONE_SHOT_GUARD' };
-          const result = await sandbox.prepare(input);
-          log({ call: 'prepare-result', result });
-          return result;
+      sandboxes: [
+        {
+          adapter: 'sandbox',
+          capacity: 1,
+          configuration: configuration,
+          sandbox: {
+            async prepare(input) {
+              log({ call: 'prepare', workId: input.workId });
+              const work = workIn(await listView());
+              if (!work || work.work_id !== input.workId || ++prepares > spec.builders) return { status: 'failure', code: 'RECIPE_ONE_SHOT_GUARD' };
+              const result = await sandbox.prepare(input);
+              log({ call: 'prepare-result', result });
+              return result;
+            },
+            async start(input) {
+              let result;
+              try {
+                result = await sandbox.start(input);
+              } catch (error) {
+                boots.push({ environment: String(input.environment), boot: null, start: 'uncertain' });
+                throw error;
+              }
+              boots.push(
+                result.status === 'success'
+                  ? { environment: String(input.environment), boot: String(result.boot), start: 'confirmed' }
+                  : { environment: String(input.environment), boot: null, start: 'uncertain' },
+              );
+              log({ call: 'start', result });
+              return result;
+            },
+            async stop(input) {
+              const result = await sandbox.stop(input);
+              log({ call: 'stop', input, result });
+              return result;
+            },
+            observe: input => sandbox.observe(input),
+            async observeProposal(input) {
+              const result = await sandbox.observeProposal(input);
+              log({ call: 'observe-proposal', round: input.round, result });
+              return result;
+            },
+          },
         },
-        async start(input) {
-          let result;
-          try {
-            result = await sandbox.start(input);
-          } catch (error) {
-            boots.push({ environment: String(input.environment), boot: null, start: 'uncertain' });
-            throw error;
-          }
-          boots.push(
-            result.status === 'success'
-              ? { environment: String(input.environment), boot: String(result.boot), start: 'confirmed' }
-              : { environment: String(input.environment), boot: null, start: 'uncertain' },
-          );
-          log({ call: 'start', result });
-          return result;
-        },
-        async stop(input) {
-          const result = await sandbox.stop(input);
-          log({ call: 'stop', input, result });
-          return result;
-        },
-        observe: input => sandbox.observe(input),
-        async observeProposal(input) {
-          const result = await sandbox.observeProposal(input);
-          log({ call: 'observe-proposal', round: input.round, result });
-          return result;
-        },
-      },
+      ],
       workers: {
         async deliver(worker, directive) {
           const result = await workers.deliver(worker, directive);

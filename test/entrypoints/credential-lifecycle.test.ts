@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
-import type { ExecutionPorts, ListView, WorkView } from '../../src/control/index.js';
+import type { AdapterExecutionPorts, ListView, WorkView } from '../../src/control/index.js';
 import type { BuilderGrant } from '../../src/contracts/index.js';
 import { createBuilderCredentials, createGitHubAccess } from '../../src/platform/github/index.js';
 import { workerRuntimeDirectory } from '../../src/platform/host/index.js';
@@ -35,7 +35,7 @@ test(
     const github = createGitHubAccess({ root: world.root, executable: world.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
     const real = createBuilderCredentials({ github, repositories: [{ repository: 'acme/project', installationId: 2, workflows: false }] });
     const grants: BuilderGrant[] = [];
-    const credentials: ExecutionPorts['credentials'] = {
+    const credentials: AdapterExecutionPorts['credentials'] = {
       async issue(context) {
         const grant = await real.issue(context);
         grants.push(grant);
@@ -106,42 +106,47 @@ test(
       },
       polling: { intervalSeconds: 60, clock: time.clock },
       execution: {
-        configuration: {},
-        capacity: 1,
         builder: { skillPack: 'factory-skills-v1', modelBudget: 'builder-v1' },
         credentials,
         credentialRenewal: { beforeExpirySeconds: 30.5 },
         workers: createWorkers({ root, profile, knownSecrets: [] }),
-        sandbox: {
-          async prepare(input) {
-            workId = input.workId;
-            await writeFile(join(environment, 'owner.json'), JSON.stringify({ workId, environment: environmentRef }), { mode: 0o600 });
-            await writeFile(join(environment, 'current.json'), JSON.stringify({ environment: environmentRef, boot }), { mode: 0o600 });
-            await startOwner();
-            return {
-              status: 'success',
-              environment: environmentRef as never,
-              seeds: [],
-              checkout: {
-                path: '/workspace/checkout',
-                repository: 'acme/project',
-                repositoryId: 3,
-                base: 'main',
-                branch: input.checkout.branch,
-                baseCommit: 'a'.repeat(40),
-                origin: 'https://github.com/acme/project.git',
-                reused: false,
-                preparedAt: new Date().toISOString(),
+        sandboxes: [
+          {
+            adapter: 'sandbox',
+            capacity: 1,
+            configuration: {},
+            sandbox: {
+              async prepare(input) {
+                workId = input.workId;
+                await writeFile(join(environment, 'owner.json'), JSON.stringify({ workId, environment: environmentRef }), { mode: 0o600 });
+                await writeFile(join(environment, 'current.json'), JSON.stringify({ environment: environmentRef, boot }), { mode: 0o600 });
+                await startOwner();
+                return {
+                  status: 'success',
+                  environment: environmentRef as never,
+                  seeds: [],
+                  checkout: {
+                    path: '/workspace/checkout',
+                    repository: 'acme/project',
+                    repositoryId: 3,
+                    base: 'main',
+                    branch: input.checkout.branch,
+                    baseCommit: 'a'.repeat(40),
+                    origin: 'https://github.com/acme/project.git',
+                    reused: false,
+                    preparedAt: new Date().toISOString(),
+                  },
+                };
               },
-            };
+              async start() {
+                return { status: 'success', boot: boot as never };
+              },
+              async stop() {
+                return { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
+              },
+            },
           },
-          async start() {
-            return { status: 'success', boot: boot as never };
-          },
-          async stop() {
-            return { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
-          },
-        },
+        ],
       },
     });
     const stop = new AbortController();

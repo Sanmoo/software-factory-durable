@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { ExecutionPorts, ExecutionView, WorkView } from '../../src/control/index.js';
+import type { AdapterExecutionPorts, ExecutionView, WorkView } from '../../src/control/index.js';
 import { readBounded, sessionCommands, snapshotStorage } from './publication14-qualification.js';
 import { keySource, requireKeySource } from './humanchanges21-qualification.js';
 import { containerWindows, sampleBoot, sampleHost, summarize, type BootSample, type HostSample } from './three24-measure.js';
@@ -578,9 +578,7 @@ async function runControl(save: (name: string, data: unknown) => Promise<void>) 
     const shown = await control.inspect({ kind: 'show', work_id: workId });
     return 'work' in shown && numbers().includes(shown.work.ticket.number ?? -1) && shown.work.ticket.repositoryId === repositoryId;
   };
-  const ports: ExecutionPorts = {
-    configuration,
-    capacity,
+  const ports: AdapterExecutionPorts = {
     builder: { skillPack, modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
     reviews: { reviewer, rounds },
     credentials: {
@@ -598,37 +596,44 @@ async function runControl(save: (name: string, data: unknown) => Promise<void>) 
         return result;
       },
     },
-    sandbox: {
-      async prepare(input) {
-        log({ call: 'prepare', workId: input.workId, checkout: input.checkout });
-        if (prepared.has(input.workId) || prepared.size >= capacity || !(await pinnedWork(input.workId)))
-          return { status: 'failure', code: 'RECIPE_ONE_SHOT_GUARD' };
-        prepared.add(input.workId);
-        const result = await sandbox.prepare(input);
-        log({ call: 'prepare-result', workId: input.workId, result });
-        return result;
+    sandboxes: [
+      {
+        adapter: 'sandbox',
+        capacity: capacity,
+        configuration: configuration,
+        sandbox: {
+          async prepare(input) {
+            log({ call: 'prepare', workId: input.workId, checkout: input.checkout });
+            if (prepared.has(input.workId) || prepared.size >= capacity || !(await pinnedWork(input.workId)))
+              return { status: 'failure', code: 'RECIPE_ONE_SHOT_GUARD' };
+            prepared.add(input.workId);
+            const result = await sandbox.prepare(input);
+            log({ call: 'prepare-result', workId: input.workId, result });
+            return result;
+          },
+          // The dispatch pass identity is LOGGED per environment: the verdict observes one pass instead of inferring it from timestamps.
+          async start(input) {
+            log({ call: 'start-requested', environment: input.environment, pass: input.pass ?? null });
+            const result = await sandbox.start(input);
+            log({ call: 'start', environment: input.environment, pass: input.pass ?? null, result });
+            return result;
+          },
+          async stop(input) {
+            const result = await sandbox.stop(input);
+            log({ call: 'stop', input, result });
+            return result;
+          },
+          async observeProposal(input) {
+            const result = await sandbox.observeProposal(input);
+            log({ call: 'observe-proposal', round: input.round, result });
+            return result;
+          },
+          async verifyPreservedSource(input) {
+            return sandbox.verifyPreservedSource(input);
+          },
+        },
       },
-      // The dispatch pass identity is LOGGED per environment: the verdict observes one pass instead of inferring it from timestamps.
-      async start(input) {
-        log({ call: 'start-requested', environment: input.environment, pass: input.pass ?? null });
-        const result = await sandbox.start(input);
-        log({ call: 'start', environment: input.environment, pass: input.pass ?? null, result });
-        return result;
-      },
-      async stop(input) {
-        const result = await sandbox.stop(input);
-        log({ call: 'stop', input, result });
-        return result;
-      },
-      async observeProposal(input) {
-        const result = await sandbox.observeProposal(input);
-        log({ call: 'observe-proposal', round: input.round, result });
-        return result;
-      },
-      async verifyPreservedSource(input) {
-        return sandbox.verifyPreservedSource(input);
-      },
-    },
+    ],
     workers: {
       async deliver(worker, directive) {
         const result = await workers.deliver(worker, directive);

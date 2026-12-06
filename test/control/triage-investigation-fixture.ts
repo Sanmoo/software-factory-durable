@@ -12,7 +12,6 @@ import type {
   AccessDependencies,
   Control,
   AdapterExecutionPorts,
-  ExecutionPorts,
   TicketSource,
   TriageClock,
   TriagePorts,
@@ -167,7 +166,7 @@ export async function triageWorld(
     script: ModelTurn[];
     ports?: Partial<TriagePorts>;
     /** Execution ports of the Control (Works and Slots beside the Triage). */
-    execution?: ExecutionPorts | AdapterExecutionPorts;
+    execution?: AdapterExecutionPorts;
     /** The executable repositories, as the configuration resolves them (default: `acme/project`, `acme/other` and `acme/third`). */
     repositories?: AccessDependencies['repositories'];
     /** The registered MCP servers and Profiles, and the active ones. */

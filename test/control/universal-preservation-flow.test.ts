@@ -26,10 +26,10 @@ async function harness(t: { after(fn: () => Promise<void>): void }) {
   const execution = executionDoubles(remote, queue, { persistentDisk: true });
   /** What the sandbox answers to the next stops (default: its own answer, cessation confirmed). */
   const stops: 'unconfirmed'[] = [];
-  const sandbox: typeof execution.ports.sandbox = {
-    ...execution.ports.sandbox,
+  const sandbox: typeof execution.sandbox = {
+    ...execution.sandbox,
     async stop(input) {
-      const confirmed = await execution.ports.sandbox.stop(input);
+      const confirmed = await execution.sandbox.stop(input);
       return stops.shift() === 'unconfirmed' ? { status: 'indeterminate', cessationConfirmed: false, code: 'CESSATION_NOT_CONFIRMED' } : confirmed;
     },
   };
@@ -41,7 +41,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }) {
     const control = await openControl({
       storagePath: join(dir, 'control.sqlite'),
       runtimeInventory: 'empty',
-      execution: { ...execution.ports, sandbox, calendar: { now: () => Date.now() + calendar } },
+      execution: { ...execution.ports, sandboxes: [{ ...execution.ports.sandboxes[0]!, sandbox: sandbox }], calendar: { now: () => Date.now() + calendar } },
       access: {
         tracker: github.tracker,
         repository: github.repository,

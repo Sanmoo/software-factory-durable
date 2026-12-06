@@ -204,7 +204,7 @@ test('GitHub: a needs-triage issue is investigated, its Verdict published, and a
   // Substituted in the execution: the Sandbox lifecycle and the agents. Credentials, policies and capacity stay the production composition's.
   const execution: AdapterExecutionPorts = {
     ...composed.ports,
-    sandboxes: composed.ports.sandboxes.map(item => ({ ...item, sandbox: builders.ports.sandbox })),
+    sandboxes: composed.ports.sandboxes.map(item => ({ ...item, sandbox: builders.sandbox })),
     workers: builders.ports.workers,
   };
   const w = await triageWorld(t, {

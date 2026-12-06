@@ -8,7 +8,7 @@ import { SqliteStorage } from '@earendil-works/pi-durable/storage/sqlite';
 import { openControl } from '../../src/control/index.js';
 import { openStore } from '../../src/control/durable/store.js';
 import { recordRunStart } from '../../src/control/durable/migration.js';
-import type { Control, ControlReceipt, ExecutionPorts, ListView, ShowView } from '../../src/control/types.js';
+import type { Control, ControlReceipt, AdapterExecutionPorts, ListView, ShowView } from '../../src/control/types.js';
 import type { WorkerQuestion } from '../../src/workers/index.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
@@ -20,40 +20,45 @@ import { untilHolds } from '../runner/budget.js';
 export const questionId = '0b9c6a52-3d3e-4c8f-9a51-000000000033';
 const sha = (question: string, context: string) => createHash('sha256').update(JSON.stringify({ question, context })).digest('hex');
 
-function ports(cessation: boolean, live = false): ExecutionPorts {
+function ports(cessation: boolean, live = false): AdapterExecutionPorts {
   let asked = false;
   return {
-    configuration: { schemaVersion: 1 },
-    capacity: 1,
     builder: { skillPack: 'factory-skills-v2', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
-    sandbox: {
-      async prepare(input) {
-        return {
-          status: 'success',
-          environment: `env-${'c'.repeat(64)}` as never,
-          seeds: [{ name: 'factory/skill-pack/factory-skills-v2', manifestSha256: 'f'.repeat(64), reused: false }],
-          checkout: {
-            path: '/workspace/checkout',
-            repository: input.checkout.repository,
-            repositoryId: input.checkout.repositoryId,
-            base: 'main',
-            branch: input.checkout.branch,
-            baseCommit: 'a'.repeat(40),
-            origin: 'https://github.com/acme/project.git',
-            reused: false,
-            preparedAt: new Date().toISOString(),
+    sandboxes: [
+      {
+        adapter: 'sandbox',
+        capacity: 1,
+        configuration: { schemaVersion: 1 },
+        sandbox: {
+          async prepare(input) {
+            return {
+              status: 'success',
+              environment: `env-${'c'.repeat(64)}` as never,
+              seeds: [{ name: 'factory/skill-pack/factory-skills-v2', manifestSha256: 'f'.repeat(64), reused: false }],
+              checkout: {
+                path: '/workspace/checkout',
+                repository: input.checkout.repository,
+                repositoryId: input.checkout.repositoryId,
+                base: 'main',
+                branch: input.checkout.branch,
+                baseCommit: 'a'.repeat(40),
+                origin: 'https://github.com/acme/project.git',
+                reused: false,
+                preparedAt: new Date().toISOString(),
+              },
+            };
           },
-        };
+          async start() {
+            return { status: 'success', boot: 'boot-11111111-2222-4333-8444-555555555555' as never };
+          },
+          async stop() {
+            return cessation
+              ? { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' }
+              : { status: 'indeterminate', code: 'STOP_UNCONFIRMED', cessationConfirmed: false };
+          },
+        },
       },
-      async start() {
-        return { status: 'success', boot: 'boot-11111111-2222-4333-8444-555555555555' as never };
-      },
-      async stop() {
-        return cessation
-          ? { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' }
-          : { status: 'indeterminate', code: 'STOP_UNCONFIRMED', cessationConfirmed: false };
-      },
-    },
+    ],
     credentials: {
       async issue() {
         return {

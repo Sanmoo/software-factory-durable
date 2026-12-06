@@ -31,7 +31,10 @@ async function harness(t: { after(fn: () => Promise<void>): void }, capabilities
   const control: Control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
     runtimeInventory: 'empty',
-    execution: { ...doubles.ports, sandbox: { ...doubles.ports.sandbox, capabilities, preservationGate: publishedGate(world) } },
+    execution: {
+      ...doubles.ports,
+      sandboxes: [{ ...doubles.ports.sandboxes[0]!, sandbox: { ...doubles.sandbox, capabilities, preservationGate: publishedGate(world) } }],
+    },
     access: {
       tracker: github.tracker,
       repository: github.repository,

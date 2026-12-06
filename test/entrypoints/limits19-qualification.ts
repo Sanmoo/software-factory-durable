@@ -1,4 +1,4 @@
-import type { ExecutionPorts, ExecutionView, ListView, ShowView, WorkView } from '../../src/control/index.js';
+import type { AdapterExecutionPorts, ExecutionView, ListView, ShowView, WorkView } from '../../src/control/index.js';
 
 // TEST ONLY. Ticket 19 one-shot real limits/timeout qualification recipe. Import and `--plan` are inert. Every other phase is a REAL effect
 // requiring an explicit operator grant: real GitHub App installation tokens (read-only grants, issuance and self-revocation), one real
@@ -277,30 +277,35 @@ export async function runPhase(phase: Phase) {
         const shown = await control.inspect({ kind: 'show', work_id: workId });
         return 'work' in shown && shown.work.ticket.number === expectedTicket.number && shown.work.ticket.repositoryId === expectedTicket.repositoryId;
       };
-      const ports: ExecutionPorts = {
-        configuration,
-        capacity: 1,
+      const ports: AdapterExecutionPorts = {
         credentials,
         builder: {},
-        sandbox: {
-          async prepare(input) {
-            log({ call: 'prepare', workId: input.workId, checkout: input.checkout });
-            if (++prepared !== 1 || !(await allowed(input.workId))) return { status: 'failure', code: 'RECIPE_ONE_SHOT_GUARD' };
-            const result = await sandbox.prepare(input);
-            log({ call: 'prepare-result', result });
-            return result;
+        sandboxes: [
+          {
+            adapter: 'sandbox',
+            capacity: 1,
+            configuration: configuration,
+            sandbox: {
+              async prepare(input) {
+                log({ call: 'prepare', workId: input.workId, checkout: input.checkout });
+                if (++prepared !== 1 || !(await allowed(input.workId))) return { status: 'failure', code: 'RECIPE_ONE_SHOT_GUARD' };
+                const result = await sandbox.prepare(input);
+                log({ call: 'prepare-result', result });
+                return result;
+              },
+              async start(input) {
+                const result = await sandbox.start(input);
+                log({ call: 'start', result });
+                return result;
+              },
+              async stop(input) {
+                const result = await sandbox.stop(input);
+                log({ call: 'stop', input, result });
+                return result;
+              },
+            },
           },
-          async start(input) {
-            const result = await sandbox.start(input);
-            log({ call: 'start', result });
-            return result;
-          },
-          async stop(input) {
-            const result = await sandbox.stop(input);
-            log({ call: 'stop', input, result });
-            return result;
-          },
-        },
+        ],
         workers: {
           async activate(invocation, delivery, handlers) {
             log({ call: 'activate', context: invocation.context, credentialDelivered: delivery?.credential !== undefined });

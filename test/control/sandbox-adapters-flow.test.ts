@@ -16,7 +16,8 @@ test('a list of one Sandbox adapter admits, holds a Slot of its capacity, starts
   const dir = await mkdtemp(join(tmpdir(), 'factory-adapter-list-flow-'));
   const github = githubDoubles({ pulls: {}, issues: [remoteIssue(3)] } satisfies Remote);
   const doubles = recoveryDoubles(dir, []);
-  const { sandbox, configuration: _configuration, capacity: _capacity, ...common } = doubles.ports;
+  const { sandboxes: _sandboxes, ...common } = doubles.ports;
+  const sandbox = doubles.sandbox;
   const configuration = { schemaVersion: 1, adapter: 'only' };
   const received: { call: string; configuration: unknown }[] = [];
   const time = manualClock();
@@ -119,8 +120,8 @@ async function twoAdapters(t: { after(fn: () => Promise<void>): void }, issues: 
   let builder: ReturnType<typeof recoveryDoubles> | undefined;
   async function start(scripts: RecoveryScript[], order: AdapterName[], options: AdapterOptions = {}, runtimeInventory: RuntimeInventory | 'empty' = 'empty') {
     builder = recoveryDoubles(dirs.first, scripts);
-    const { sandbox: _sandbox, configuration: _configuration, capacity: _capacity, ...common } = builder.ports;
-    const sandboxOf = { first: builder.ports.sandbox, second: recoveryDoubles(dirs.second, []).ports.sandbox };
+    const { sandboxes: _sandboxes, ...common } = builder.ports;
+    const sandboxOf = { first: builder.sandbox, second: recoveryDoubles(dirs.second, []).sandbox };
     const port = (adapter: AdapterName) => {
       const { capabilities, usage, builds } = options[adapter] ?? {};
       return {

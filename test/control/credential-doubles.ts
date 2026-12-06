@@ -1,7 +1,7 @@
 // Execution boundary doubles for the active credential lifecycle (ticket 20). Control, Pi Durable and SQLite stay real; Sandbox lifecycle,
 // Workers activation/delivery and the Builder credential projection are doubled. Synthetic secrets only; not evidence of GitHub/VM/worker.
 import type { BuilderGrant, RevocationResult } from '../../src/contracts/index.js';
-import type { ExecutionPorts } from '../../src/control/types.js';
+import type { AdapterExecutionPorts } from '../../src/control/types.js';
 
 export type LifecycleCall = {
   kind: 'prepare' | 'start' | 'issue' | 'activate' | 'deliver' | 'revoke' | 'close' | 'stop';
@@ -49,43 +49,48 @@ export function lifecycleDoubles(options: LifecycleOptions = {}) {
   const record = (call: Omit<LifecycleCall, 'at'>) => {
     calls.push({ ...call, at: calls.length });
   };
-  const ports: ExecutionPorts = {
-    configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
-    capacity: 1,
+  const ports: AdapterExecutionPorts = {
     builder: { skillPack: 'factory-skills-v1', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
     ...(options.beforeExpirySeconds === undefined ? {} : { credentialRenewal: { beforeExpirySeconds: options.beforeExpirySeconds } }),
     ...(options.calendar ? { calendar: options.calendar } : {}),
-    sandbox: {
-      async prepare(input) {
-        record({ kind: 'prepare', detail: input });
-        return {
-          status: 'success',
-          environment: `env-${'c'.repeat(64)}` as never,
-          seeds: [],
-          checkout: {
-            path: '/workspace/checkout',
-            repository: input.checkout.repository,
-            repositoryId: input.checkout.repositoryId,
-            base: 'main',
-            branch: input.checkout.branch,
-            baseCommit: 'a'.repeat(40),
-            origin: 'https://github.com/acme/project.git',
-            reused: false,
-            preparedAt: new Date().toISOString(),
+    sandboxes: [
+      {
+        adapter: 'sandbox',
+        capacity: 1,
+        configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
+        sandbox: {
+          async prepare(input) {
+            record({ kind: 'prepare', detail: input });
+            return {
+              status: 'success',
+              environment: `env-${'c'.repeat(64)}` as never,
+              seeds: [],
+              checkout: {
+                path: '/workspace/checkout',
+                repository: input.checkout.repository,
+                repositoryId: input.checkout.repositoryId,
+                base: 'main',
+                branch: input.checkout.branch,
+                baseCommit: 'a'.repeat(40),
+                origin: 'https://github.com/acme/project.git',
+                reused: false,
+                preparedAt: new Date().toISOString(),
+              },
+            };
           },
-        };
+          async start() {
+            record({ kind: 'start' });
+            return { status: 'success', boot: 'boot-11111111-2222-4333-8444-555555555555' as never };
+          },
+          async stop() {
+            record({ kind: 'stop' });
+            return options.stopCessation === false
+              ? { status: 'indeterminate', code: 'X', cessationConfirmed: false }
+              : { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
+          },
+        },
       },
-      async start() {
-        record({ kind: 'start' });
-        return { status: 'success', boot: 'boot-11111111-2222-4333-8444-555555555555' as never };
-      },
-      async stop() {
-        record({ kind: 'stop' });
-        return options.stopCessation === false
-          ? { status: 'indeterminate', code: 'X', cessationConfirmed: false }
-          : { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
-      },
-    },
+    ],
     credentials: {
       async issue(context): Promise<BuilderGrant> {
         const sequence = ++issued;

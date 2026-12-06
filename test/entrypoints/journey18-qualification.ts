@@ -1,5 +1,5 @@
 import type { GitHubTicketRef } from '../../src/issue-tracker/index.js';
-import type { AdapterExecutionPorts, ExecutionPorts, ListView, QuestionView, RuntimeInventory, ShowView, WorkView } from '../../src/control/index.js';
+import type { AdapterExecutionPorts, ListView, QuestionView, RuntimeInventory, ShowView, WorkView } from '../../src/control/index.js';
 import type { AccessDependencies } from '../../src/control/index.js';
 import type { DependencyReads, IssueTracker } from '../../src/issue-tracker/index.js';
 import type { CodeRepository } from '../../src/code-repository/index.js';
@@ -428,17 +428,12 @@ type OwnerPhase = 'run' | 'resume' | 'ready' | 'deliver';
  * Bounds of the production ports for one phase (observation + refusal only; allowed calls are delegated unchanged). `run`/`resume` allow the
  * journey's activities for the pinned Ticket's Work; `ready`/`deliver` allow no prepare/activation/Builder grant; cleanup only in `deliver`.
  */
-/** The recipe guards one Sandbox port: the configuration's only adapter, in the single form. */
-function singleAdapter({ sandboxes: [adapter], ...ports }: AdapterExecutionPorts): ExecutionPorts {
-  if (!adapter) throw new Error('SANDBOX_ADAPTERS_EMPTY');
-  return { ...ports, sandbox: adapter.sandbox, configuration: adapter.configuration, capacity: adapter.capacity };
-}
 export function guardPorts(
-  ports: ExecutionPorts,
+  ports: AdapterExecutionPorts,
   phase: OwnerPhase,
   owns: (workId: string) => Promise<boolean>,
   log: (entry: Record<string, unknown>) => void,
-): ExecutionPorts {
+): AdapterExecutionPorts {
   const count = { prepares: 0, builders: 0, reviewers: 0, builderStart: 0, builderPublish: 0 };
   const agents = phase === 'run' || phase === 'resume';
   const refusal = (code: string) => {
@@ -448,26 +443,29 @@ export function guardPorts(
   const cleanup = ports.cleanup;
   return {
     ...ports,
-    sandbox: {
-      ...ports.sandbox,
-      async prepare(input) {
-        log({ call: 'prepare', workId: input.workId, checkout: input.checkout });
-        if (!agents || ++count.prepares > bounds.prepares || !(await owns(input.workId))) return { status: 'failure', code: refusal('RECIPE_PREPARE_GUARD') };
-        const result = await ports.sandbox.prepare(input);
-        log({ call: 'prepare-result', result });
-        return result;
+    sandboxes: ports.sandboxes.map(({ sandbox, ...adapter }) => ({
+      ...adapter,
+      sandbox: {
+        ...sandbox,
+        async prepare(input) {
+          log({ call: 'prepare', workId: input.workId, checkout: input.checkout });
+          if (!agents || ++count.prepares > bounds.prepares || !(await owns(input.workId))) return { status: 'failure', code: refusal('RECIPE_PREPARE_GUARD') };
+          const result = await sandbox.prepare(input);
+          log({ call: 'prepare-result', result });
+          return result;
+        },
+        async start(input) {
+          const result = await sandbox.start(input);
+          log({ call: 'start', result });
+          return result;
+        },
+        async stop(input) {
+          const result = await sandbox.stop(input);
+          log({ call: 'stop', input, result });
+          return result;
+        },
       },
-      async start(input) {
-        const result = await ports.sandbox.start(input);
-        log({ call: 'start', result });
-        return result;
-      },
-      async stop(input) {
-        const result = await ports.sandbox.stop(input);
-        log({ call: 'stop', input, result });
-        return result;
-      },
-    },
+    })),
     workers: {
       ...ports.workers,
       async activate(invocation, delivery, events) {
@@ -794,7 +792,7 @@ async function runOwner(phase: OwnerPhase, issue: number, settled: (work: WorkVi
   const control = (holder.control = await openControl({
     storagePath: `${observations}/control.sqlite`,
     runtimeInventory: inventory,
-    execution: guardPorts(singleAdapter(composed.ports), phase, owns, log),
+    execution: guardPorts(composed.ports, phase, owns, log),
     access: guardAccess(access, phase, issue, log),
     polling: { intervalSeconds: effective.pollingSeconds },
   }));
