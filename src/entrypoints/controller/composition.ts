@@ -47,6 +47,7 @@ import {
   type GuestTransport,
   type LambdaBootClock,
   type LambdaImageWait,
+  type GuestAgentSource,
   type LambdaServiceFactory,
   type LambdaObservationTimer,
   type LambdaWorkerLauncher,
@@ -148,6 +149,7 @@ export type ProductionInput = {
     clock?: LambdaBootClock;
     imageWait?: LambdaImageWait;
     workerLauncher?: LambdaWorkerLauncher;
+    /** The Factory agent new MicroVM images are built with (the release's by default). */ agent?: GuestAgentSource;
     /** v2 ticket 10: how the watch of a boot's environment waits between observations (tests move it by hand). */ observationTimer?: LambdaObservationTimer;
   };
 };
@@ -461,8 +463,9 @@ type CompositionRefusal =
   | { status: 'refused'; code: 'RELEASE_GUEST_ASSETS_ABSENT'; roles: [] };
 
 /** What stands under the Lambda adapter, as the Sandbox takes it (production passes none). */
-function lambdaOptions({ service, transport, clock, imageWait, workerLauncher, observationTimer }: NonNullable<ProductionInput['lambda']> = {}) {
+function lambdaOptions({ service, transport, clock, imageWait, workerLauncher, observationTimer, agent }: NonNullable<ProductionInput['lambda']> = {}) {
   return {
+    ...(agent ? { lambdaAgent: agent } : {}),
     ...(service ? { lambdaService: service } : {}),
     ...(transport ? { lambdaTransport: transport } : {}),
     ...(clock ? { lambdaBootClock: clock } : {}),

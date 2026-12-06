@@ -14,7 +14,7 @@ import {
 } from '../../src/sandbox/index.js';
 import { connect, protocolVersion } from '../../src/protocol/index.js';
 import { accountClock, lambdaAccountFake } from './lambda-service-fake.js';
-import { lambdaGuestFake } from './lambda-guest-fake.js';
+import { lambdaGuestFake, testGuestAgentSource } from './lambda-guest-fake.js';
 
 // v2 ticket 04 (V2-02 Iniciar/Observar/Parar, V2-09, V2-10, V2-20, V2-22, V2-24, V2-25, V2-28, V2-34): a whole boot under the Lambda adapter,
 // without an agent, over the in-memory account and the in-process guest. No AWS call, no ssh, no socket; time is the account's fake clock.
@@ -50,6 +50,7 @@ async function installation(t: TestContext, profile: Record<string, unknown> = {
       root,
       adapter: 'lambda',
       lambdaService: fake.service,
+      lambdaAgent: testGuestAgentSource,
       lambdaTransport: guest.transport,
       lambdaBootClock: clock,
       lambdaImageWait: { intervalSeconds: 10, maxSeconds: 900, sleep: clock.sleep },
@@ -508,6 +509,7 @@ test('a boot stopped as a loss keeps the loss marker holder armed for the termin
   const sandbox = createSandbox({
     root,
     adapter: 'lambda',
+    lambdaAgent: testGuestAgentSource,
     lambdaService: profile => {
       const real = fake.service(profile);
       return {

@@ -8,7 +8,7 @@ import type { GuestExecRequest, GuestExecResult, GuestRefusal, GuestTarget, Gues
  * v2 ticket 04 (V2-20): the production transport, made of ready-made components only. The host's OpenSSH client runs one program per
  * connection; its `ProxyCommand` is `websocat`, which opens the WebSocket to the MicroVM's `HTTP_INGRESS` endpoint with the service
  * token of the port in the `X-aws-proxy-auth` header (proven shape: prototype `bin/proxy`, websocat 1.14). The guest side is `sshd` on
- * loopback behind `websocat` on 8022 (`guest-files.ts`). `ssh` and `websocat` are host prerequisites, like `aws`.
+ * loopback behind the Factory agent's WebSocket bridge on 8022 (`factory-agent hooks`). `ssh` and `websocat` are host prerequisites, like `aws`.
  *
  * NOT PROVEN, isolated in this file:
  * - `remoteCommand`: environment delivered on the program's stdin (the proofs passed no environment at all);

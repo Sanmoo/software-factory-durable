@@ -13,7 +13,7 @@ const commitPattern = /^[0-9a-f]{40,64}$/;
 const branchPattern = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,200}(?<![./])$/;
 
 /**
- * Waits for the start script (launched by the run hook) to finish: `dockerd` up and the declared Docker images pulled by digest. Prints
+ * Waits for the boot the agent starts at the run hook to finish: `dockerd` up and the declared Docker images pulled by digest. Prints
  * the marker line `boot-done pull=<0|1>`; exit 3 when the marker never appeared.
  */
 export const bootReadyProgram = (waitSeconds = 180): GuestExecRequest => ({
@@ -97,7 +97,6 @@ export const evidenceFiles = [
   '/var/log/factory-pull.log',
   '/var/log/factory-dockerd.log',
   '/var/log/factory-sshd.log',
-  '/var/log/factory-websocat.log',
 ] as const;
 export const evidenceProgram = (): GuestExecRequest => ({
   program: 'evidence',

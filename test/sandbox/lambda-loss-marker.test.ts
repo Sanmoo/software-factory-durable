@@ -1,18 +1,19 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { mkdir, mkdtemp, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { armLossMarker, disarmLossMarker, lossMarkerPaths } from '../../src/sandbox/lambda/loss-marker.js';
-import { guestFiles } from '../../src/sandbox/lambda/guest-files.js';
 import { lostMarkerRef } from '../../src/contracts/index.js';
 import type { LambdaChannel } from '../../src/sandbox/index.js';
 import { remainingMs } from '../runner/budget.js';
 
-// v2 ticket 12 (V2-16, proof G4): the loss marker, with the LOCAL bash, git and python3. A temporary clone stands for the guest's checkout,
-// a bare repository for `origin`, a temporary directory for `/run/factory`; the REAL holder program and the REAL terminate handler of the
-// hook agent run as local processes. No guest, no channel, no network, no port: the agent's HTTP server is never started.
+// The loss marker's holder, with the LOCAL bash and git. A temporary clone stands for the guest's checkout, a bare repository for `origin`,
+// a temporary directory for `/run/factory`; the REAL holder program runs as a local process. The trigger is pulled the way the agent's
+// terminate hook pulls it (its own tests fix that): one `terminate` line written to the FIFO without blocking, then a bounded wait for
+// `done`. No guest, no channel, no network, no port.
 const environment = {
   GIT_CONFIG_GLOBAL: '/dev/null',
   GIT_CONFIG_SYSTEM: '/dev/null',
@@ -43,7 +44,7 @@ async function guest(t: TestContext) {
     assert.equal(run.status, 0, `git ${args.join(' ')}: ${run.stderr}`);
     return run.stdout.trim();
   };
-  // What the start script does in the guest: the trigger only root writes, and the state directory of the `builder` user.
+  // What the agent's boot does in the guest: the trigger only root writes, and the state directory of the `builder` user.
   await mkdir(paths.state, { recursive: true });
   assert.equal(spawnSync('mkfifo', ['-m', '0644', paths.fifo]).status, 0);
   git(root, 'init', '--quiet', '--bare', '--initial-branch=main', origin);
@@ -59,21 +60,22 @@ async function guest(t: TestContext) {
     await disarmLossMarker(channel, paths);
     await rm(root, { recursive: true, force: true });
   });
-  /** The hook agent's own terminate handler (the file's text up to the HTTP server), with the guest paths replaced by the temporary ones. */
-  const terminate = (waitSeconds = 20) => {
-    const source = guestFiles['hook-agent.py'].split('\nclass Hooks')[0]!;
-    const run = spawnSync(
-      'python3',
-      [
-        '-I',
-        '-S',
-        '-c',
-        `${source}\nTERMINATE_FIFO = ${JSON.stringify(paths.fifo)}\nMARKER_DONE = ${JSON.stringify(join(paths.state, 'done'))}\nMARKER_READY = ${JSON.stringify(join(paths.state, 'ready'))}\nprint(on_terminate(${waitSeconds}))`,
-      ],
-      { encoding: 'utf8', timeout: remainingMs() },
-    );
-    assert.equal(run.status, 0, run.stderr);
-    return run.stdout.trim();
+  const present = async (name: string) => (await stat(join(paths.state, name)).catch(() => null)) !== null;
+  /** Pulls the trigger as the terminate hook does: no reader means no armed holder (one that said `ready` gets two seconds to start
+   * reading); otherwise waits for the holder's push. */
+  const terminate = async (waitSeconds = 20) => {
+    let trigger;
+    for (let attempt = 0; !trigger; attempt++) {
+      trigger = await open(paths.fifo, constants.O_WRONLY | constants.O_NONBLOCK).catch(() => undefined);
+      if (!trigger && (attempt === 10 || !(await present('ready')) || (await present('done')))) return 'unarmed';
+      if (!trigger) await new Promise(resolve => setTimeout(resolve, 200));
+    }
+    await trigger.write('terminate\n');
+    await trigger.close();
+    for (const deadline = Date.now() + waitSeconds * 1000; Date.now() < deadline; await new Promise(resolve => setTimeout(resolve, 100))) {
+      if (await present('done')) return 'done';
+    }
+    return 'timeout';
   };
   const marker = () => spawnSync('git', ['rev-parse', '--verify', '--quiet', ref], { cwd: origin, encoding: 'utf8', env: environment }).stdout.trim() || null;
   return {
@@ -105,7 +107,7 @@ test('the terminate hook pushes the committed HEAD to the marker ref and leaves 
   // Limit (V2-16): what was not committed is not in the marker.
   await writeFile(join(g.checkout, 'uncommitted.txt'), 'lost\n');
   assert.deepEqual(await g.arm(), { status: 'armed' });
-  assert.equal(g.terminate(), 'done');
+  assert.equal(await g.terminate(), 'done');
   assert.equal(g.marker(), g.head());
   assert.notEqual(g.marker(), published);
   assert.equal(g.branch(), published);
@@ -115,10 +117,10 @@ test('the terminate hook pushes the committed HEAD to the marker ref and leaves 
 
 test('the terminate hook takes nothing from its caller: without an armed holder it does nothing, and an unreachable remote is not an error', async t => {
   const g = await guest(t);
-  assert.equal(g.terminate(), 'unarmed');
+  assert.equal(await g.terminate(), 'unarmed');
   assert.equal(g.marker(), null);
   assert.deepEqual(await g.arm(join(g.root, 'no-such-remote.git')), { status: 'armed' });
-  assert.equal(g.terminate(), 'done');
+  assert.equal(await g.terminate(), 'done');
   assert.equal(g.marker(), null);
   assert.match(await readFile(join(g.paths.state, 'done'), 'utf8'), /^push=[1-9]/);
 });
@@ -127,11 +129,11 @@ test('a disarmed holder pushes nothing, and arming again replaces the holder ins
   const g = await guest(t);
   assert.deepEqual(await g.arm(), { status: 'armed' });
   assert.deepEqual(await disarmLossMarker(g.channel, g.paths), { status: 'disarmed' });
-  assert.equal(g.terminate(), 'unarmed');
+  assert.equal(await g.terminate(), 'unarmed');
   assert.equal(g.marker(), null);
   assert.deepEqual(await g.arm(join(g.root, 'no-such-remote.git')), { status: 'armed' });
   assert.deepEqual(await g.arm(), { status: 'armed' });
-  assert.equal(g.terminate(), 'done');
+  assert.equal(await g.terminate(), 'done');
   // Only the latest holder answered: the earlier one (unreachable remote) was ended, so the push that ran is the good one.
   assert.equal(g.marker(), g.head());
 });

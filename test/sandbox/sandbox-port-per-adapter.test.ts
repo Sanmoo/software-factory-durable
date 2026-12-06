@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSandbox, type BootRef, type EnvironmentRef } from '../../src/sandbox/index.js';
 import { accountClock, lambdaAccountFake } from './lambda-service-fake.js';
-import { lambdaGuestFake } from './lambda-guest-fake.js';
+import { lambdaGuestFake, testGuestAgentSource } from './lambda-guest-fake.js';
 
 // One Sandbox port per adapter. The environment ref is derived from the Work, so a Work that ran in both adapters has the same
 // ref in each adapter's storage; each port answers only for its own adapter, never by finding the other adapter's directory.
@@ -34,6 +34,7 @@ test('a Work with an environment in both adapters is served by the port named, e
     root,
     adapter: 'lambda',
     lambdaService: fake.service,
+    lambdaAgent: testGuestAgentSource,
     lambdaTransport: guest.transport,
     lambdaBootClock: clock,
     lambdaImageWait: { intervalSeconds: 10, maxSeconds: 900, sleep: clock.sleep },

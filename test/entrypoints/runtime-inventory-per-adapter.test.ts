@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test';
 import { composeRuntimeInventory } from '../../src/entrypoints/controller/composition.js';
 import { createSandbox, type BootRef, type EnvironmentRef } from '../../src/sandbox/index.js';
 import { accountClock, lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
-import { lambdaGuestFake } from '../sandbox/lambda-guest-fake.js';
+import { lambdaGuestFake, testGuestAgentSource } from '../sandbox/lambda-guest-fake.js';
 
 // ADR 0011: the controller start's runtime inventory, taken for each configured Sandbox adapter, over the in-memory Lambda account
 // and a synthetic Gondolin environment tree. No AWS call, no VM.
@@ -31,6 +31,7 @@ async function installation(t: TestContext) {
       root,
       adapter: 'lambda',
       lambdaService: fake.service,
+      lambdaAgent: testGuestAgentSource,
       lambdaTransport: guest.transport,
       lambdaBootClock: clock,
       lambdaImageWait: { intervalSeconds: 10, maxSeconds: 900, sleep: clock.sleep },

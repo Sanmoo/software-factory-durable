@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { createRecords } from '../../src/records/index.js';
 import { createSandbox, type BootRef, type EnvironmentRef, type ReadResult, type ToolCall, type ToolContext } from '../../src/sandbox/index.js';
 import { accountClock, lambdaAccountFake } from './lambda-service-fake.js';
-import { lambdaGuestFake } from './lambda-guest-fake.js';
+import { lambdaGuestFake, testGuestAgent, testGuestAgentSource } from './lambda-guest-fake.js';
 import { renderGuestImage } from '../../src/sandbox/lambda/guest-image.js';
 import { readLambdaChannelLog } from '../../src/sandbox/lambda/boot.js';
 import { channelPrelude, commitIdentityEnv, guestPath } from '../../src/sandbox/bash-tools.js';
@@ -52,6 +52,7 @@ async function activeBoot(t: TestContext) {
     root,
     adapter: 'lambda',
     lambdaService: fake.service,
+    lambdaAgent: testGuestAgentSource,
     lambdaTransport: guests.transport,
     lambdaBootClock: clock,
     lambdaImageWait: { intervalSeconds: 10, maxSeconds: 900, sleep: clock.sleep },
@@ -415,14 +416,13 @@ test('second layer: inside the guest, the reviewer user can neither write in the
   assert.deepEqual(guest.users, { builder: { login: true, docker: true }, reviewer: { login: true, docker: false } });
   assert.equal(guest.owner, 'builder');
 
-  // What the image itself states about that account (the part of the second layer the adapter owns).
-  const image = renderGuestImage({ schemaVersion: 1, apk: [], images: [] });
+  // The image hands that account to the agent: its command is the agent, and nothing of the image writes a user (the agent's own tests fix
+  // what it writes: the reviewer in no group, without forwarding or terminal).
+  const image = renderGuestImage({ schemaVersion: 1, apk: [], images: [] }, testGuestAgent);
   assert.equal(image.ok, true);
-  const text = (name: string) => (image.ok ? image.files.find(file => file.name === name)!.content : '');
-  assert.match(text('Dockerfile'), /^RUN adduser -D -s \/bin\/bash reviewer && sed -i 's\/\^reviewer:!\/reviewer:\*\/' \/etc\/shadow$/m);
-  assert.doesNotMatch(text('Dockerfile'), /addgroup reviewer|chown[^\n]*reviewer|reviewer[^\n]*(wheel|sudo|docker)/);
-  assert.match(text('sshd_config'), /\nMatch User reviewer\n {4}DisableForwarding yes\n {4}PermitTTY no\n$/);
-  assert.match(text('sshd_config'), /^PermitRootLogin no$/m);
+  const dockerfile = image.ok ? String(image.files.find(file => file.name === 'Dockerfile')!.content) : '';
+  assert.match(dockerfile, /^CMD \["\/opt\/factory\/factory-agent", "hooks"\]$/m);
+  assert.doesNotMatch(dockerfile, /adduser|addgroup|chown|^USER /m);
 });
 
 test('a call whose connection ends because the environment died is never reported as a result: it answers "environment ended" and the boot serves nothing more', async t => {

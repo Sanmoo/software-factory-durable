@@ -2,10 +2,19 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { imageReferenceParts, type EnvironmentBaseIdentity } from '../../contracts/index.js';
+import { imageReferenceParts, validateEnvironmentDeclaration, type EnvironmentBaseIdentity } from '../../contracts/index.js';
 import type { EnvironmentRequest } from '../environment-base.js';
 import type { EnvironmentRef, PrepareResult } from '../prepare.js';
-import { guestPinSha256, lambdaGuestPin, lambdaImageKey, lambdaImageName, managedBaseImageArn, renderGuestImage } from './guest-image.js';
+import {
+  guestPinSha256,
+  lambdaGuestPin,
+  lambdaImageKey,
+  lambdaImageName,
+  managedBaseImageArn,
+  releaseGuestAgent,
+  renderGuestImage,
+  type GuestAgentSource,
+} from './guest-image.js';
 import { installationResources, installationTagKey, workTagKey } from './installation.js';
 import type { LambdaProfile } from './profile.js';
 import type { LambdaImage, LambdaService, LambdaServiceFailure } from './service.js';
@@ -124,6 +133,7 @@ export async function prepareLambdaImage({
   retry = false,
   wait = defaultLambdaImageWait,
   now = Date.now,
+  agent: agentSource = releaseGuestAgent,
 }: {
   root: string;
   workId: string;
@@ -133,6 +143,7 @@ export async function prepareLambdaImage({
   retry?: boolean | undefined;
   wait?: LambdaImageWait | undefined;
   /** v2 ticket 14: the instant written in the build ledger (tests give the fake clock). */ now?: (() => number) | undefined;
+  /** The Factory agent copied into a new image (the release's by default). */ agent?: GuestAgentSource | undefined;
 }): Promise<PrepareResult> {
   if (typeof workId !== 'string' || !workId || workId.length > 256) return { status: 'failure', code: 'WORK_ID_INVALID' };
   if (!environment)
@@ -141,14 +152,14 @@ export async function prepareLambdaImage({
       code: 'ENVIRONMENT_NOT_PINNED',
       detail: 'The Lambda adapter builds the MicroVM image from the pinned .factory/environment.yaml; this Work has none.',
     };
-  const rendered = renderGuestImage(environment.declaration);
-  if (!rendered.ok || !/^[a-f0-9]{64}$/.test(environment.sha256) || !Number.isSafeInteger(environment.repositoryId)) {
+  const checked = validateEnvironmentDeclaration(environment.declaration);
+  if (!checked.valid || !/^[a-f0-9]{64}$/.test(environment.sha256) || !Number.isSafeInteger(environment.repositoryId)) {
     return {
       status: 'failure',
       code: 'ENVIRONMENT_DECLARATION_INVALID',
-      detail: rendered.ok
+      detail: checked.valid
         ? 'declaration identity invalid'
-        : rendered.errors
+        : checked.errors
             .map(error => `${error.path}: ${error.message}`)
             .join('; ')
             .slice(0, causeLimit),
@@ -182,10 +193,13 @@ export async function prepareLambdaImage({
     );
   }
 
+  const agent = await agentSource(profile.architecture);
+  const rendered = agent ? renderGuestImage(checked.declaration, agent) : null;
+  if (!agent || !rendered?.ok) return failed(`The Factory agent for ${profile.architecture} is not part of this release; no image is built without it.`);
   const identity = await service.callerIdentity();
   if (!identity.ok) return unreachable('reading the account identity', identity.failure);
   const resources = installationResources(profile, identity.value.account);
-  const pinSha256 = guestPinSha256();
+  const pinSha256 = guestPinSha256(agent.sha256);
   const key = lambdaImageKey({ repositoryId: environment.repositoryId, declarationSha256: environment.sha256, profile, pinSha256 });
   const name = lambdaImageName(profile.installation, key);
   const imageArn = `arn:aws:lambda:${profile.region}:${identity.value.account}:microvm-image:${name}`;
