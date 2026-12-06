@@ -2,7 +2,6 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { upgrade } from '../../src/entrypoints/controller/upgrade.js';
 import { parseReleaseManifest } from '../../src/entrypoints/release.js';
-import { assetsSha256 } from './upgrade-fixture.js';
 
 // TEST ONLY child (ticket 33): runs `upgrade apply` as the target release of a fixture root and SIGKILLs ITSELF right after the named
 // durable step (journal written, migration committed, selection switched): a real process death, no cleanup handler runs.
@@ -17,7 +16,6 @@ const result = await upgrade(
       manifest: parsed.manifest,
       manifestSha256: parsed.manifestSha256,
       checks: [],
-      guestAssets: { directory: join(root, 'assets', 'guest', assetsSha256), manifestSha256: assetsSha256 },
     },
     observe: step => {
       if (step === cut) process.kill(process.pid, 'SIGKILL');

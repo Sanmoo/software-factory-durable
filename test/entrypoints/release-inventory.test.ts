@@ -1,13 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { arch, platform, tmpdir, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import {
   buildRelease,
   copyTree,
-  distributeGuestAssets,
-  guestAssetsArguments,
   inventoryTree,
   verifySkillPackRegistry,
   runtimeClosure,
@@ -296,33 +294,10 @@ test('build refuses an existing output directory explicitly and never adopts it'
     const output = join(root, 'existing');
     await mkdir(output);
     await writeFile(join(output, 'keep'), 'preserved');
-    await assert.rejects(
-      buildRelease({ release: 'x', output, guestAssets: { directory: join(root, 'missing'), manifestSha256: 'a'.repeat(64) } }),
-      /RELEASE_OUTPUT_EXISTS/,
-    );
+    await assert.rejects(buildRelease({ release: 'x', output }), /RELEASE_OUTPUT_EXISTS/);
     assert.equal(await readFile(join(output, 'keep'), 'utf8'), 'preserved');
     assert.deepEqual((await (await import('node:fs/promises')).readdir(output)).sort(), ['keep']);
     assert.equal(resolve(output), output);
-  });
-});
-
-test('build arguments take the guest asset pin whole (absolute directory and manifest SHA-256) or not at all', () => {
-  assert.deepEqual(guestAssetsArguments(undefined, undefined), {});
-  assert.deepEqual(guestAssetsArguments('/assets', 'a'.repeat(64)), { guestAssets: { directory: '/assets', manifestSha256: 'a'.repeat(64) } });
-  for (const [directory, manifestSha256] of [
-    ['/assets', undefined],
-    [undefined, 'a'.repeat(64)],
-    ['assets', 'a'.repeat(64)],
-    ['', 'a'.repeat(64)],
-    ['/assets', ''],
-  ])
-    assert.throws(() => guestAssetsArguments(directory, manifestSha256), /^Error: INVALID_ARGUMENTS$/, `${directory} ${manifestSha256}`);
-});
-
-test('a build without a guest asset pin distributes none: no assets in the payload, manifest entry, metadata or report pin', async () => {
-  await workspace(async root => {
-    assert.deepEqual(await distributeGuestAssets(root, root, undefined), { manifest: {}, metadata: null, pin: null });
-    assert.deepEqual(await readdir(root), []);
   });
 });
 

@@ -11,7 +11,7 @@ import { remainingMs, until } from '../runner/budget.js';
 import { configuration, fakeRelease } from './upgrade-fixture.js';
 
 // I-local: the REAL release builder output (emitted JS, manifest declaring storage format 5) extracted NEXT TO a
-// pre-33 release selected by its pinned launcher (a synthetic tree with a real manifest; it carries no code) with SYNTHETIC guest assets.
+// pre-33 release selected by its pinned launcher (a synthetic tree with a real manifest that still pins guest assets; it carries no code).
 // The host Node runs the new release's `upgrade check/apply` (CLI → flock → upgrade owner), then the switched launcher starts the real
 // controller (paused, no repository configured: no GitHub/network call), the local CLI reads/answers the pending Question over the real
 // protocol and Ctrl+C stops it cleanly. The pending Question comes from the public Control with doubled execution (upgrade-fixture).
@@ -31,8 +31,8 @@ async function installationRoot(t: { after(fn: () => Promise<void>): void }, nam
   const root = join(work, name);
   await mkdir(root, { mode: 0o700 });
   t.after(() => rm(root, { recursive: true, force: true }));
-  for (const directory of ['releases', 'assets', 'credentials', 'data', 'environments', 'run']) await mkdir(join(root, directory), { mode: 0o700 });
-  const extracted = spawnSync('tar', ['-xpf', archive, '-C', root, '--skip-old-files', 'releases', 'assets'], { encoding: 'utf8' });
+  for (const directory of ['releases', 'credentials', 'data', 'environments', 'run']) await mkdir(join(root, directory), { mode: 0o700 });
+  const extracted = spawnSync('tar', ['-xpf', archive, '-C', root, '--skip-old-files', 'releases'], { encoding: 'utf8' });
   assert.equal(extracted.status, 0, extracted.stderr);
   return root;
 }

@@ -10,7 +10,7 @@ import { claudeCodeEnvironment, claudeCodeExecutable, firstFactoryOAuthLogin, sa
 // The CLI reaches Workers only through setup: the pi SDK check of setup and doctor.
 export { resolvePiSdk } from '../workers/index.js';
 
-const directories = ['releases', 'assets', 'credentials', 'data', 'environments', 'run'];
+const directories = ['releases', 'credentials', 'data', 'environments', 'run'];
 const initialConfiguration = `# Complete explicit models and GitHub App references before operation.
 # No repositories or Ticket sources are authorized by setup. Never put secret values in this file.
 schemaVersion: 4

@@ -9,25 +9,18 @@ import { buildRelease } from '../../src/entrypoints/release-build.js';
 import { remainingMs } from '../runner/budget.js';
 
 // I-local fixture (ticket 32): the REAL release builder over this development checkout (emitted JS, lockfile closure, private
-// SDK profiles, skill packs) with SYNTHETIC guest assets (non-bootable bytes, pinned by hash), and real host tar extraction into a clean
-// canonical root. The host Node of the PATH runs its setup/doctor/run. No VM, network, GitHub, model or credential.
-export const manifestSha256 = '9bf9e4c0a3af47bc92a350509f4ddfe7de3d319b5b63ca42a2939ad73b6ef80f';
+// SDK profile, skill packs), and real host tar extraction into a clean canonical root. The host Node of the PATH runs its
+// setup/doctor/run. No VM, network, GitHub, model or credential.
 export const id = 'r32-test';
 export const sha = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 export type Check = { id: string; status: string; message: string };
 export const check = (checks: Check[], name: string) => checks.find(item => item.id === name);
 
-type Built = { assets: string; output: string; report: Awaited<ReturnType<typeof buildRelease>> };
+type Built = { output: string; report: Awaited<ReturnType<typeof buildRelease>> };
 
 async function build(directory: string, release: string): Promise<Built> {
   const output = join(directory, 'build');
-  const assets = join(directory, 'synthetic-assets');
-  await mkdir(assets);
-  await writeFile(join(assets, 'manifest.json'), await readFile('test/sandbox/asset-manifest.fixture.json'));
-  await writeFile(join(assets, 'vmlinuz-virt'), 'kernel fixture\n');
-  await writeFile(join(assets, 'initramfs.cpio.lz4'), 'initramfs fixture\n');
-  await writeFile(join(assets, 'rootfs.ext4'), 'rootfs fixture\n');
-  return { assets, output, report: await buildRelease({ release, output, guestAssets: { directory: assets, manifestSha256 } }) };
+  return { output, report: await buildRelease({ release, output }) };
 }
 
 /** Resolves once `path` exists: an fs.watch event on its directory, checked again after the watch is armed (no polling). */
@@ -105,7 +98,7 @@ export async function releaseBuild(release = id) {
 }
 
 export async function builtRelease(release = id) {
-  const { work, assets, output, report } = await releaseBuild(release);
+  const { work, output, report } = await releaseBuild(release);
   const root = join(work, 'installation');
   await mkdir(root, { mode: 0o700 });
   const extracted = spawnSync('tar', ['-xpkf', join(output, report.archive), '-C', root], { encoding: 'utf8' });
@@ -113,7 +106,7 @@ export async function builtRelease(release = id) {
   assert.equal(extracted.status, 0, extracted.stderr);
   const factory = (installation: string, args: string[], env: NodeJS.ProcessEnv = {}) =>
     spawnSync(join(installation, 'factory'), args, { cwd: work, encoding: 'utf8', timeout: remainingMs(), env: { ...process.env, ...env } });
-  return { work, assets, output, report, root, factory };
+  return { work, output, report, root, factory };
 }
 
 /** PATH whose installer/escalation commands only leave a canary: setup/doctor must never invoke any of them. Its `node` is the test's. */

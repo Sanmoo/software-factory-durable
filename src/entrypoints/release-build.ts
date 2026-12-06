@@ -3,12 +3,11 @@ import { constants, createReadStream } from 'node:fs';
 import { chmod, copyFile, lstat, mkdir, readdir, readFile, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
-import { basename, dirname, isAbsolute, join, posix, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, posix, resolve, sep } from 'node:path';
 import { arch, homedir, platform, release as kernelRelease } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { protocolVersion } from '../protocol/index.js';
 import { controlStorageCompatibility, factorySkillPackIds } from '../contracts/index.js';
-import { createSandbox, prepareReleaseGondolinSdk, verifyGondolinSdk, gondolinSdkProfile } from '../sandbox/index.js';
 import { configurationSchemaVersion } from './configuration.js';
 import {
   applicationRoot,
@@ -23,12 +22,10 @@ import {
 
 /**
  * DEVELOPMENT BUILD TOOL, never run on the operator host. Assembles a self-contained release from an already built and
- * prepared development checkout (`tsc` output and the verified private Gondolin SDK profile): emitted JavaScript only, the runtime dependency
- * closure of the lockfile (with the Pi package as installed and the `pi-sdk` link to it), the private Gondolin SDK profile, the Factory skill
- * packs, the Factory's static binary (compiled with the
- * go pinned in mise.toml) and the pinned guest assets, plus a manifest
- * of its identity and pins. No bundler, TypeScript runner, `npm install` or download: everything is copied or compiled from pinned, verified
- * local inputs.
+ * prepared development checkout (`tsc` output): emitted JavaScript only, the runtime dependency closure of the lockfile (with the Pi
+ * package as installed and the `pi-sdk` link to it), the Factory skill packs, the Factory's static binary (compiled with the go pinned in
+ * mise.toml), plus a manifest of its identity and pins. No bundler, TypeScript runner, `npm install` or download: everything is copied
+ * or compiled from pinned, verified local inputs.
  * The archive is produced by the host `tar` (POSIX format, sorted, normalized owner/mtime). Output is an exclusive new directory.
  */
 const run = promisify(execFile);
@@ -390,88 +387,7 @@ const launcher = releaseLauncher;
 
 /** The relative link through which the `#factory-pi-*` imports reach the modules of the installed Pi package that it does not export. */
 const piLink = 'pi-sdk';
-/** #62: `guestAssets` absent builds a release that distributes none (only the Lambda adapter can run it). */
-export type BuildInput = { release: string; output: string; guestAssets?: GuestAssetPin };
-type GuestAssetPin = { directory: string; manifestSha256: string };
-
-/** The explicit guest asset pin, verified BEFORE any output (#62: none to verify when the release distributes no guest assets). */
-async function verifiedGuestAssets(project: string, pin: GuestAssetPin | undefined): Promise<GuestAssetPin | undefined> {
-  if (!pin) return undefined;
-  const source = { directory: await realpath(pin.directory), manifestSha256: pin.manifestSha256 };
-  if (!(await guestAssetsValid(project, source))) fail('RELEASE_GUEST_ASSETS_INVALID');
-  return source;
-}
-
-async function guestAssetsValid(project: string, pin: GuestAssetPin) {
-  const checks = (await createSandbox({ root: project, guestAssets: pin }).validate(undefined)).checks.filter(check => check.id.startsWith('guest-assets'));
-  return checks.length === 4 && checks.every(check => check.status === 'ok');
-}
-
-type GuestAssetManifest = {
-  buildId?: string;
-  buildTime?: string;
-  config?: {
-    arch?: string;
-    distro?: string;
-    alpine?: unknown;
-    sandboxdPath?: string;
-    sandboxfsPath?: string;
-    sandboxsshPath?: string;
-    sandboxingressPath?: string;
-  };
-  assets?: Record<string, string>;
-  checksums?: Record<string, string>;
-};
-
-/**
- * Guest assets: every regular file of the pinned directory, copied to `assets/guest/<pin>` and re-verified at the copy. Returns the release
- * manifest's `guestAssets` field, its provenance metadata and the pin. #62: without a pin, nothing is distributed and none of them exist.
- */
-export async function distributeGuestAssets(project: string, payload: string, source: GuestAssetPin | undefined) {
-  if (!source) return { manifest: {}, metadata: null, pin: null };
-  const directory = join(payload, 'assets', 'guest', source.manifestSha256);
-  await mkdir(join(payload, 'assets', 'guest'), { mode: 0o700 });
-  await mkdir(directory, { mode: 0o700 });
-  for (const name of (await readdir(source.directory)).sort(compare)) {
-    const info = await lstat(join(source.directory, name));
-    if (!info.isFile() || info.nlink !== 1) fail('RELEASE_GUEST_ASSET_ENTRY_UNSUPPORTED');
-    await copyTree(join(source.directory, name), join(directory, name));
-  }
-  if (!(await guestAssetsValid(project, { directory, manifestSha256: source.manifestSha256 }))) fail('RELEASE_GUEST_ASSETS_COPY_INVALID');
-  const assetManifest = JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8')) as GuestAssetManifest;
-  return {
-    manifest: { guestAssets: { path: `assets/guest/${source.manifestSha256}`, manifestSha256: source.manifestSha256 } },
-    metadata: guestAssetsMetadata(assetManifest),
-    pin: source.manifestSha256,
-  };
-}
-
-/** The guest helper binaries the asset build recorded, by file name only. */
-function guestHelpers(config: GuestAssetManifest['config']) {
-  const recorded = config as Record<string, unknown> | undefined;
-  return Object.fromEntries(
-    ['sandboxdPath', 'sandboxfsPath', 'sandboxsshPath', 'sandboxingressPath'].map(key => [
-      key,
-      recorded?.[key] === undefined ? null : basename(String(recorded[key])),
-    ]),
-  );
-}
-
-function guestAssetsMetadata(assetManifest: GuestAssetManifest) {
-  const config = assetManifest.config ?? {};
-  return {
-    buildId: assetManifest.buildId ?? null,
-    buildTime: assetManifest.buildTime ?? null,
-    arch: config.arch ?? null,
-    distro: config.distro ?? null,
-    alpine: config.alpine ?? null,
-    assets: assetManifest.assets ?? null,
-    checksums: assetManifest.checksums ?? null,
-    helpers: guestHelpers(config),
-    hostRequirements:
-      'QEMU/KVM, qemu-img, e2fsck/resize2fs and systemd user supervision are host prerequisites diagnosed by doctor; the release ships none of them.',
-  };
-}
+export type BuildInput = { release: string; output: string };
 
 export async function buildRelease(input: BuildInput) {
   const id = releaseIdSchema.parse(input.release);
@@ -491,10 +407,6 @@ export async function buildRelease(input: BuildInput) {
     imports: Record<string, unknown>;
   };
   if (process.versions.node !== packageJson.engines.node) fail('RELEASE_NODE_NOT_PINNED');
-  // Inputs verified BEFORE any output: the private Gondolin SDK profile (closed verifier) and the explicit guest asset pin.
-  const gondolinDevelopment = await verifyGondolinSdk(project);
-  if (gondolinDevelopment.id !== productionProfile.gondolinSdkProfileId) fail('RELEASE_GONDOLIN_PROFILE_MISMATCH');
-  const assetsSource = await verifiedGuestAssets(project, input.guestAssets);
   const go = await pinnedGo(project, process.env);
   const git = async (...args: string[]) =>
     (await run('git', args, { cwd: project, env: environment, timeout: 10000, maxBuffer: 4 * 1024 * 1024 })).stdout.trim();
@@ -514,7 +426,7 @@ export async function buildRelease(input: BuildInput) {
   if ((await realpath(output)) !== output) fail('RELEASE_OUTPUT_NOT_CANONICAL');
   const payload = join(output, 'payload');
   const releaseDirectory = join(payload, 'releases', id);
-  for (const directory of [payload, join(payload, 'releases'), join(payload, 'assets')]) await mkdir(directory, { mode: 0o700 });
+  for (const directory of [payload, join(payload, 'releases')]) await mkdir(directory, { mode: 0o700 });
   await mkdir(releaseDirectory, { mode: 0o700 });
   await mkdir(join(releaseDirectory, 'dist'), { mode: 0o755 });
   // Emitted JavaScript only: no TypeScript sources, declarations, maps or compiled tests.
@@ -539,11 +451,9 @@ export async function buildRelease(input: BuildInput) {
   const builderSkillPack = await latestContinuationPack(factorySkillPackIds, async id => (await packManifest(id)).capabilities?.continuation === true);
   await mkdir(join(releaseDirectory, '.scratch'), { mode: 0o755 });
   await copyTree(join(project, piLink), join(releaseDirectory, piLink));
-  for (const directory of ['docs', 'docs/evidence', 'provenance']) await mkdir(join(releaseDirectory, directory), { mode: 0o755 });
-  await copyTree(join(project, 'docs/evidence/gondolin-sdk-v1'), join(releaseDirectory, 'docs/evidence/gondolin-sdk-v1'));
+  await mkdir(join(releaseDirectory, 'docs'), { mode: 0o755 });
   for (const file of ['local-installation.md', 'first-human-login.md', 'lambda-installation.md'])
     await copyTree(join(project, 'docs', file), join(releaseDirectory, 'docs', file));
-  await copyTree(join(project, 'src/sandbox/guest-profile'), join(releaseDirectory, 'provenance/guest-profile'));
   await mkdir(join(releaseDirectory, 'node_modules'), { mode: 0o755 });
   const runtimePackages = [];
   for (const key of closure.keys) {
@@ -589,23 +499,12 @@ export async function buildRelease(input: BuildInput) {
     imports: packageJson.imports,
   };
   await writeFile(join(releaseDirectory, 'package.json'), JSON.stringify(releasePackage, null, 2) + '\n', { mode: 0o644, flag: 'wx' });
-  // The SAME pinned Gondolin profile, prepared by its closed preparation inside the release (relative dependency link).
-  const gondolinRelease = await prepareReleaseGondolinSdk(releaseDirectory);
 
   // The Factory's static binary, one per Sandbox architecture; its hashes are pinned by the manifest.
   const agent = await buildAgent(go, project, releaseDirectory);
-  const guest = await distributeGuestAssets(project, payload, assetsSource);
   const launcherBytes = launcher(id);
   await writeFile(join(payload, 'factory'), launcherBytes, { mode: 0o755, flag: 'wx' });
 
-  const guestProfileDirectory = join(project, 'src/sandbox/guest-profile');
-  const guestProfile = await Promise.all(
-    (await readdir(guestProfileDirectory)).sort(compare).map(async name => ({ path: name, sha256: await hashFile(join(guestProfileDirectory, name)) })),
-  );
-  const apkPackages = (await readFile(join(guestProfileDirectory, 'apk-packages.txt'), 'utf8'))
-    .split('\n')
-    .map(line => line.trim())
-    .filter(line => line && !line.startsWith('#'));
   const versionOf = async (key: string) => {
     const entry = closure.packages[key];
     return entry ? { version: entry.version ?? null, integrity: entry.integrity ?? null } : null;
@@ -618,7 +517,7 @@ export async function buildRelease(input: BuildInput) {
   const licenses: Record<string, number> = {};
   for (const item of runtimePackages) licenses[item.license ?? 'UNKNOWN'] = (licenses[item.license ?? 'UNKNOWN'] ?? 0) + 1;
   const files = await inventoryTree(releaseDirectory);
-  verifyShippedPackages(files, [{ root: '', keys: closure.keys }], [`${gondolinSdkProfile.directory}/node_modules`]);
+  verifyShippedPackages(files, [{ root: '', keys: closure.keys }]);
   const manifest = {
     schemaVersion: 1,
     kind: 'software-factory-release',
@@ -628,7 +527,6 @@ export async function buildRelease(input: BuildInput) {
     node: { version: process.versions.node, major: Number(process.versions.node.split('.')[0]), minimum: process.versions.node },
     launcher: { path: 'factory', sha256: sha(launcherBytes) },
     agent,
-    ...guest.manifest,
     production: {
       ...productionProfile,
       builder: { ...productionProfile.builder, skillPack: builderSkillPack },
@@ -671,9 +569,6 @@ export async function buildRelease(input: BuildInput) {
         durable: await versionOf('node_modules/@earendil-works/pi-durable'),
         chord: await versionOf('node_modules/@earendil-works/chord'),
       },
-      gondolin: { ...(await versionOf('node_modules/@earendil-works/gondolin')), profile: gondolinRelease, profileId: gondolinSdkProfile.id },
-      guestAssets: guest.metadata,
-      guestProfile: { files: guestProfile, apkPackages, location: 'provenance/guest-profile' },
       skillPacks: await Promise.all(
         factorySkillPackIds.map(async name => {
           const bytes = await readFile(join(project, 'assets/skill-pack', name, 'manifest.json'));
@@ -693,7 +588,6 @@ export async function buildRelease(input: BuildInput) {
         releaseManifest: 1,
         configuration: [configurationSchemaVersion],
         sandboxConfiguration: 1,
-        sandboxProfile: productionProfile.sandboxProfile,
         controlStorage: 'Pi Durable SqliteStorage on node:sqlite (FULL synchronous)',
         workerSessions: 'Pi coding-agent SessionManager JSONL v3 (context only)',
       },
@@ -713,15 +607,12 @@ export async function buildRelease(input: BuildInput) {
       buildHost: {
         kernel: kernelRelease(),
         os: await osRelease(),
-        qemu: hostVersion('qemu-system-x86_64'),
-        qemuImg: hostVersion('qemu-img'),
         systemd: hostVersion('systemctl'),
         tar: hostVersion('tar'),
         note: 'Build host observation; the qualification host is recorded by the qualification evidence.',
       },
       credits:
-        'Third-party packages keep their own license files inside node_modules; Gondolin license and provenance at ' +
-        'docs/evidence/gondolin-sdk-v1; skill pack credits/licenses in each assets/skill-pack/<id>/manifest.json.',
+        'Third-party packages keep their own license files inside node_modules; skill pack credits/licenses in each ' + 'assets/skill-pack/<id>/manifest.json.',
     },
   };
   const manifestBytes = JSON.stringify(manifest) + '\n';
@@ -747,7 +638,6 @@ export async function buildRelease(input: BuildInput) {
       '--pax-option=exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime',
       'factory',
       'releases',
-      'assets',
     ],
     { env: environment, timeout: 10 * 60 * 1000, maxBuffer: 1024 * 1024 },
   );
@@ -761,7 +651,6 @@ export async function buildRelease(input: BuildInput) {
     archiveSha256,
     manifestSha256: verified.manifestSha256,
     entries: files.length,
-    guestAssets: guest.pin,
     source,
     extract: `tar -xpkf ${archiveName} -C <new canonical installation root>`,
   };
@@ -770,27 +659,18 @@ export async function buildRelease(input: BuildInput) {
   return report;
 }
 
-/** #62: the guest asset pin is given whole (absolute directory and manifest SHA-256) or not at all. */
-export function guestAssetsArguments(directory: string | undefined, manifestSha256: string | undefined): { guestAssets?: GuestAssetPin } {
-  if (directory === undefined && manifestSha256 === undefined) return {};
-  if (!directory || !manifestSha256 || !isAbsolute(directory)) fail('INVALID_ARGUMENTS');
-  return { guestAssets: { directory, manifestSha256 } };
-}
-
 async function main(args: string[]) {
   const options = new Map<string, string>();
   for (let index = 0; index < args.length; index += 2) {
     const key = args[index],
       value = args[index + 1];
-    if (!key || !value || !['--release', '--output', '--guest-assets', '--guest-manifest-sha256'].includes(key) || options.has(key)) fail('INVALID_ARGUMENTS');
+    if (!key || !value || !['--release', '--output'].includes(key) || options.has(key)) fail('INVALID_ARGUMENTS');
     options.set(key, value);
   }
   const release = options.get('--release'),
-    output = options.get('--output'),
-    directory = options.get('--guest-assets'),
-    manifestSha256 = options.get('--guest-manifest-sha256');
+    output = options.get('--output');
   if (!release || !output || !isAbsolute(output)) fail('INVALID_ARGUMENTS');
-  return buildRelease({ release, output, ...guestAssetsArguments(directory, manifestSha256) });
+  return buildRelease({ release, output });
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {

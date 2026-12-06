@@ -88,39 +88,6 @@ export function migrationRequestDecision(
 }
 
 /**
- * Environments: disks/bases are never migrated; a disk prepared with other guest assets or another profile cannot be booted by the target.
- * A target without guest assets boots no persistent environment, so every one that exists is incompatible with it. Asset directories
- * arrive resolved (real paths).
- */
-export function environmentsCheck(
-  environments: readonly { environment: string; guestAssets: { directory: string; manifestSha256: string } | null; profile: string | null }[],
-  targetAssets: { directory: string; manifestSha256: string } | undefined,
-  sandboxProfile: string,
-): Diagnostic {
-  const incompatible = environments
-    .filter(
-      item =>
-        !targetAssets ||
-        !item.guestAssets ||
-        item.guestAssets.directory !== targetAssets.directory ||
-        item.guestAssets.manifestSha256 !== targetAssets.manifestSha256 ||
-        item.profile !== sandboxProfile,
-    )
-    .map(item => item.environment);
-  const unchanged = targetAssets
-    ? `${environments.length} persistent environment(s) depend on guest assets ${targetAssets.manifestSha256}, which the target uses unchanged.`
-    : 'The target distributes no guest assets and no persistent environment depends on them.';
-  return check(
-    'upgrade:environments',
-    incompatible.length === 0,
-    incompatible.length === 0
-      ? unchanged
-      : `Environment(s) ${incompatible.join(', ')} depend on other guest assets/profile or are unreadable; disks are never migrated.`,
-    'Keep the previous release, or finish and explicitly clean up the dependent Works first; assets are never removed while disks depend on them.',
-  );
-}
-
-/**
  * The config.yaml schema versions a release validates, from its manifest `metadata.formats.configuration`: a list since the
  * Jira origin (`[1, 2]`), a single number before it (`1`). null: not declared or not readable, so no configuration can be verified for it.
  */

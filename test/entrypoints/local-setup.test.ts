@@ -14,7 +14,7 @@ test('setup is repeatable, starts with no repositories, and preserves existing p
     assert.equal(first.status, 0, first.stderr);
     assert.deepEqual(
       (JSON.parse(first.stdout) as { created: string[] }).created.sort(),
-      ['assets', 'config.yaml', 'credentials', 'data', 'environments', 'releases', 'run'].sort(),
+      ['config.yaml', 'credentials', 'data', 'environments', 'releases', 'run'].sort(),
     );
     assert.match(await readFile(join(root, 'config.yaml'), 'utf8'), /repositories: \[\]/);
     for (const name of ['credentials', 'data', 'run']) {

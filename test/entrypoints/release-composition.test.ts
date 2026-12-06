@@ -33,7 +33,6 @@ const effective = {
   repositories: [repository],
   sandboxes: [lambda],
 };
-const guestAssets = { directory: '/installation/assets/guest/' + 'a'.repeat(64), manifestSha256: 'a'.repeat(64) };
 const github = createGitHubAccess({ root: '/installation', appId: 123, privateKeyFile: 'credentials/github-app.pem' });
 
 test('production skill pack is DERIVED: the latest registered pack whose manifest declares continuation (no hardcoded version)', async () => {
@@ -60,9 +59,9 @@ test('production skill pack is DERIVED: the latest registered pack whose manifes
   assert.equal(latest, factorySkillPackIds.at(-1), 'the newest registered pack is the production pack');
 });
 
-test('production composition: the release profile for all three roles, the derived continuation pack with reviews and session observation, configured capacity/sandbox and the release asset pin', async () => {
+test('production composition: the release profile for all three roles, the derived continuation pack with reviews and session observation, and configured capacity/sandbox', async () => {
   const pack = await productionSkillPack();
-  const composed = await composeProductionExecution({ root: '/installation', effective, guestAssets, github });
+  const composed = await composeProductionExecution({ root: '/installation', effective, github });
   assert.equal(composed.status, 'composed');
   if (composed.status !== 'composed') return;
   const { ports: composedPorts, summary } = composed;
@@ -96,7 +95,6 @@ test('production composition: the release profile for all three roles, the deriv
   // Ticket 28: a reviewer's complete opinion record is located through the Workers opinion facet (never by rerunning it).
   assert.equal(typeof ports.workers.observeOpinion, 'function');
   assert.equal(typeof ports.credentials.issue, 'function');
-  assert.deepEqual(summary.guestAssets, guestAssets);
   assert.deepEqual(summary.artifactSeeds, [`factory/skill-pack/${pack}`]);
   for (const role of ['builder', 'standards', 'spec'] as const) {
     assert.deepEqual(
@@ -125,7 +123,7 @@ test('production composition: the release profile for all three roles, the deriv
 
 test('#48: a role runs at its configured reasoning level; the roles without one keep the maximum', async () => {
   const models = { ...effective.models, standards: { ...effective.models.standards, thinkingLevel: 'high' as const } };
-  const composed = await composeProductionExecution({ root: '/installation', effective: { ...effective, models }, guestAssets, github });
+  const composed = await composeProductionExecution({ root: '/installation', effective: { ...effective, models }, github });
   assert.equal(composed.status, 'composed');
   if (composed.status !== 'composed') return;
   assert.deepEqual(
@@ -145,7 +143,6 @@ test('a Builder on the Claude Code Harness runs its configured model with the in
   const composed = await composeProductionExecution({
     root: '/installation',
     effective: { ...effective, models: { ...effective.models, builder } },
-    guestAssets,
     github,
   });
   assert.equal(composed.status, 'composed');
@@ -167,7 +164,7 @@ test('a Builder on the Claude Code Harness runs its configured model with the in
   assert.equal(composed.summary.profiles.spec.harness, 'pi');
   // A quota wait of the Harness holds every Builder of this credential.
   assert.equal(composed.ports.builderCredential, 'credentials/claude-code.json');
-  const pi = await composeProductionExecution({ root: '/installation', effective, guestAssets, github });
+  const pi = await composeProductionExecution({ root: '/installation', effective, github });
   assert.equal(pi.status === 'composed' && 'builderCredential' in pi.ports, false);
 });
 
@@ -181,7 +178,6 @@ test("each Reviewer on the Claude Code Harness runs its own configured model and
   const composed = await composeProductionExecution({
     root: '/installation',
     effective: { ...effective, models: { ...effective.models, standards: claudeCode('claude-standards'), spec: claudeCode('claude-spec') } },
-    guestAssets,
     github,
   });
   assert.equal(composed.status, 'composed');
@@ -200,7 +196,7 @@ test("each Reviewer on the Claude Code Harness runs its own configured model and
   // A quota wait of the Harness holds every Reviewer of its credential; the Builder on the Pi names none.
   assert.deepEqual(composed.ports.reviewerCredentials, { standards: 'credentials/claude-code.json', spec: 'credentials/claude-code.json' });
   assert.equal('builderCredential' in composed.ports, false);
-  const pi = await composeProductionExecution({ root: '/installation', effective, guestAssets, github });
+  const pi = await composeProductionExecution({ root: '/installation', effective, github });
   assert.equal(pi.status === 'composed' && 'reviewerCredentials' in pi.ports, false);
 });
 
@@ -266,7 +262,7 @@ test("a Triager on the Claude Code Harness runs its configured model with its en
 test('production composition refuses any role whose configured provider/model is not the release profile; no fallback, no partial ports', async () => {
   for (const role of ['builder', 'standards', 'spec'] as const) {
     const models = { ...effective.models, [role]: { provider: 'openai', model: 'other-model' } };
-    const refused = await composeProductionExecution({ root: '/installation', effective: { ...effective, models }, guestAssets, github });
+    const refused = await composeProductionExecution({ root: '/installation', effective: { ...effective, models }, github });
     assert.deepEqual(refused.status === 'refused' ? { status: refused.status, code: refused.code, roles: refused.roles } : refused, {
       status: 'refused',
       code: 'WORKER_PROFILE_UNSUPPORTED',
@@ -277,7 +273,7 @@ test('production composition refuses any role whose configured provider/model is
 });
 
 test('v2 ticket 06: the Lambda adapter is composed with its boot duration and its profile never reaches Control; an invalid profile refuses the whole composition', async () => {
-  const composed = await composeProductionExecution({ root: '/installation', effective, guestAssets, github });
+  const composed = await composeProductionExecution({ root: '/installation', effective, github });
   assert.equal(composed.status, 'composed');
   if (composed.status !== 'composed') return;
   const [port] = composed.ports.sandboxes;
@@ -292,13 +288,7 @@ test('v2 ticket 06: the Lambda adapter is composed with its boot duration and it
     [lambda, gondolin],
     [],
   ]) {
-    const refused = await composeProductionExecution({ root: '/installation', effective: { ...effective, sandboxes }, guestAssets, github });
+    const refused = await composeProductionExecution({ root: '/installation', effective: { ...effective, sandboxes }, github });
     assert.deepEqual(refused, { status: 'refused', code: 'SANDBOX_CONFIGURATION_INVALID', roles: [] }, JSON.stringify(sandboxes));
   }
-});
-
-test('#62: a release without guest assets composes the Lambda adapter', async () => {
-  const composed = await composeProductionExecution({ root: '/installation', effective, github });
-  assert.equal(composed.status, 'composed');
-  if (composed.status === 'composed') assert.equal(composed.summary.guestAssets, null);
 });

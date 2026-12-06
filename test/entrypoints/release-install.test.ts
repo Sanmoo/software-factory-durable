@@ -13,6 +13,14 @@ import { remainingMs } from '../runner/budget.js';
 let work: string, root: string, output: string, report: Awaited<ReturnType<typeof buildRelease>>, factory: Awaited<ReturnType<typeof builtRelease>>['factory'];
 before(async () => ({ work, root, output, report, factory } = await builtRelease()));
 
+/** The config.yaml setup writes, completed with the release's worker profile and a Lambda account that cannot exist (never reached). */
+const completed = (text: string) =>
+  text
+    .replaceAll('{ provider: null, model: null }', '{ provider: openai, model: gpt-6-luna }')
+    .replace('appId: null', 'appId: 123')
+    .replace('awsProfile: null', 'awsProfile: factory-test-no-such-profile')
+    .replace('installation: null', 'installation: acme');
+
 /** A second installation of its own, extracted from the same archive, set up and configured (tests never share installation state). */
 async function configuredInstallation(name: string): Promise<string> {
   const installation = join(work, name);
@@ -21,12 +29,7 @@ async function configuredInstallation(name: string): Promise<string> {
   assert.equal(extracted.status, 0, extracted.stderr);
   const setup = factory(installation, ['setup', '--json'], { XDG_CONFIG_HOME: join(work, `${name}-xdg`) });
   assert.equal(setup.status, 0, setup.stderr);
-  await writeFile(
-    join(installation, 'config.yaml'),
-    (await readFile(join(installation, 'config.yaml'), 'utf8'))
-      .replaceAll('{ provider: null, model: null }', '{ provider: openai, model: gpt-6-luna }')
-      .replace('appId: null', 'appId: 123'),
-  );
+  await writeFile(join(installation, 'config.yaml'), completed(await readFile(join(installation, 'config.yaml'), 'utf8')));
   await writeFile(join(installation, 'credentials', 'github-app.pem'), 'synthetic-never-read', { mode: 0o600 });
   return installation;
 }
@@ -37,35 +40,25 @@ after(async () => {
 test('extracted release: repeated setup and offline doctor recognize the release on the host Node, preserve everything and never install or escalate', async () => {
   const canaries = join(work, 'canaries');
   const PATH = await canaryPath(canaries);
-  const before = JSON.stringify(await inventoryTree(join(root, 'releases'))) + JSON.stringify(await inventoryTree(join(root, 'assets')));
+  const before = JSON.stringify(await inventoryTree(join(root, 'releases')));
   const first = factory(root, ['setup', '--json'], { PATH, NODE_OPTIONS: '--require /nonexistent-personal-hook.cjs' });
   assert.equal(first.status, 0, first.stderr);
   const prepared = JSON.parse(first.stdout);
   assert.equal(prepared.root, root);
   const checks: Check[] = prepared.diagnostics.checks;
-  for (const name of [
-    'release:manifest',
-    'release:location',
-    'release:selected',
-    'release:node',
-    'release:assets',
-    'permissions:releases',
-    'permissions:assets',
-    'guest-assets:manifest',
-    'guest-assets:kernel',
-    'guest-assets:initramfs',
-    'guest-assets:rootfs',
-  ])
+  for (const name of ['release:manifest', 'release:location', 'release:selected', 'release:node', 'permissions:releases'])
     assert.equal(check(checks, name)?.status, 'ok', name);
   assert.equal(check(checks, 'release:qualification')?.status, 'unverified');
-  assert.equal(check(checks, 'kvm-functional')?.status, 'unverified');
+  assert.deepEqual(
+    checks.filter(item => /assets/.test(item.id)),
+    [],
+    'the release distributes no guest assets and nothing expects them',
+  );
   assert.equal(prepared.diagnostics.release.release, id);
   assert.equal(prepared.diagnostics.release.manifestSha256, report.manifestSha256);
   assert.equal(prepared.diagnostics.versions.node, process.versions.node);
   // Complete configuration with the release's single supported worker profile, then setup again: nothing created or overwritten.
-  const configuration = (await readFile(join(root, 'config.yaml'), 'utf8'))
-    .replaceAll('{ provider: null, model: null }', '{ provider: openai, model: gpt-6-luna }')
-    .replace('appId: null', 'appId: 123');
+  const configuration = completed(await readFile(join(root, 'config.yaml'), 'utf8'));
   await writeFile(join(root, 'config.yaml'), configuration);
   await writeFile(join(root, 'credentials', 'github-app.pem'), 'synthetic-never-read', { mode: 0o600 });
   await writeFile(join(root, 'data', 'unknown'), 'preserved');
@@ -83,7 +76,7 @@ test('extracted release: repeated setup and offline doctor recognize the release
   assert.deepEqual(await readdir(join(root, 'run')), []);
   assert.doesNotMatch(first.stdout + second.stdout + first.stderr + second.stderr, /synthetic-never-read/);
   await assert.rejects(stat(join(canaries, 'canary')), { code: 'ENOENT' }, 'no installer, package manager or escalation was invoked');
-  assert.equal(JSON.stringify(await inventoryTree(join(root, 'releases'))) + JSON.stringify(await inventoryTree(join(root, 'assets'))), before);
+  assert.equal(JSON.stringify(await inventoryTree(join(root, 'releases'))), before);
 });
 
 test('the installed release loads, from its own tree, the installed Pi package that only a session loads on demand: the main file and the modules it does not export', async () => {

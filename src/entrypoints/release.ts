@@ -21,9 +21,8 @@ import {
 
 /**
  * Release: the release tree `releases/<id>/` of a canonical installation root carries `release-manifest.json` with its identity, the
- * Node range it runs on (the host's `node`) and the pins of its runtime dependencies, SDK profiles, skill packs
- * and the guest assets kept under `assets/guest/<manifest-sha256>/`. The Factory does not check the content of an installed release
- * after extraction: the operator checks the archive's `.sha256` before extracting it. The manifest's own SHA-256 is reported so the
+ * Node range it runs on (the host's `node`) and the pins of its runtime dependencies, SDK profile and skill packs. The Factory does not
+ * check the content of an installed release after extraction: the operator checks the archive's `.sha256` before extracting it. The manifest's own SHA-256 is reported so the
  * operator can compare it with the published build report; it is neither authenticity nor functional qualification.
  */
 export const releaseManifestName = 'release-manifest.json';
@@ -37,9 +36,7 @@ const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
  */
 export const productionProfile = Object.freeze({
   id: 'factory-production-v1',
-  sandboxProfile: 'gondolin-qemu-alpine-dev-v1',
   sdkProfileId: piProfileId,
-  gondolinSdkProfileId: 'factory-development-gondolin-0.14.0-stdin-capacity-v1',
   model: Object.freeze({
     auth: 'factory-oauth',
     providerId: 'openai',
@@ -200,39 +197,32 @@ export async function releaseNodeRefusal(): Promise<{ code: 'RELEASE_NODE_UNSUPP
 
 /** The entry lists that older releases still carry: accepted and ignored, so an upgrade still recognizes the selected release. */
 const ignoredList = z.unknown().optional();
-const manifestSchema = z
-  .strictObject({
-    schemaVersion: z.literal(1),
-    kind: z.literal('software-factory-release'),
-    release: releaseIdSchema,
-    builtAt: z.iso.datetime(),
-    /** The Node the release was built with and the range it runs on: `major`, from `minimum` up. */
-    node: z
-      .strictObject({ version: nodeVersion, major: z.number().int().positive(), minimum: nodeVersion })
-      .refine(value => Number(value.minimum.split('.')[0]) === value.major),
-    launcher: z.strictObject({ path: z.literal('factory'), sha256 }),
-    /** The Factory's static binary per Sandbox architecture; absent in a release built before it existed. */
-    agent: z
-      .strictObject({
-        'linux-amd64': z.strictObject({ path: z.literal('agent/linux-amd64/factory-agent'), sha256 }),
-        'linux-arm64': z.strictObject({ path: z.literal('agent/linux-arm64/factory-agent'), sha256 }),
-      })
-      .optional(),
-    /** #62: absent in a release built without guest assets; only the Lambda adapter, which never boots them, can run it. */
-    guestAssets: z
-      .strictObject({
-        path: z.string().regex(/^assets\/guest\/[0-9a-f]{64}$/),
-        manifestSha256: sha256,
-        files: ignoredList,
-      })
-      .optional(),
-    production: z.strictObject({ id: z.literal(productionProfile.id) }).passthrough(),
-    qualification: z.strictObject({ status: z.literal('unqualified'), statement: z.string().min(1).max(4096) }),
-    /** Informational pins (source, build tooling, runtime packages/licenses, SDK profiles, assets provenance, build host). */
-    metadata: z.record(z.string(), z.unknown()),
-    files: ignoredList,
-  })
-  .refine(value => !value.guestAssets || value.guestAssets.path === `assets/guest/${value.guestAssets.manifestSha256}`);
+const manifestSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  kind: z.literal('software-factory-release'),
+  release: releaseIdSchema,
+  builtAt: z.iso.datetime(),
+  /** The Node the release was built with and the range it runs on: `major`, from `minimum` up. */
+  node: z
+    .strictObject({ version: nodeVersion, major: z.number().int().positive(), minimum: nodeVersion })
+    .refine(value => Number(value.minimum.split('.')[0]) === value.major),
+  launcher: z.strictObject({ path: z.literal('factory'), sha256 }),
+  /** The Factory's static binary per Sandbox architecture; absent in a release built before it existed. */
+  agent: z
+    .strictObject({
+      'linux-amd64': z.strictObject({ path: z.literal('agent/linux-amd64/factory-agent'), sha256 }),
+      'linux-arm64': z.strictObject({ path: z.literal('agent/linux-arm64/factory-agent'), sha256 }),
+    })
+    .optional(),
+  // shortcut: the guest asset pin of a release built before ADR 0017 is accepted and ignored, so upgrade and rollback still recognize
+  // that release; drop it once no installation keeps one.
+  guestAssets: ignoredList,
+  production: z.strictObject({ id: z.literal(productionProfile.id) }).passthrough(),
+  qualification: z.strictObject({ status: z.literal('unqualified'), statement: z.string().min(1).max(4096) }),
+  /** Informational pins (source, build tooling, runtime packages/licenses, SDK profiles, skill packs, build host). */
+  metadata: z.record(z.string(), z.unknown()),
+  files: ignoredList,
+});
 export type ReleaseManifest = z.infer<typeof manifestSchema>;
 
 /**
@@ -338,8 +328,6 @@ export type ReleaseView = {
   manifestSha256: string;
   node: string;
   production: string;
-  /** #62: null when the release distributes no guest assets. */
-  guestAssets: { path: string; manifestSha256: string } | null;
   qualification: ReleaseManifest['qualification'];
   metadata: ReleaseManifest['metadata'];
 };
@@ -355,15 +343,14 @@ async function privateDirectory(path: string) {
 
 /**
  * Release facts of the running application for one installation root (doctor and controller bootstrap), before storage is opened: its
- * manifest, location, selection, Node range, private directories and guest asset pin; never its content. Development checkouts carry
- * no release: no pinned assets, no execution composition. `applicationDirectory` is the application to verify: `applicationRoot()` in the product.
+ * manifest, location, selection, Node range and private releases directory; never its content. Development checkouts carry
+ * no release: no execution composition. `applicationDirectory` is the application to verify: `applicationRoot()` in the product.
  */
 export async function inspectRelease(
   installationRoot: string,
   applicationDirectory: string,
 ): Promise<{
   release: ReleaseView | null;
-  guestAssets?: { directory: string; manifestSha256: string };
   checks: Diagnostic[];
   /** The verified manifest (ticket 33: upgrade decisions use its launcher pin and storage declaration). */
   manifest?: ReleaseManifest;
@@ -377,7 +364,7 @@ export async function inspectRelease(
         {
           id: 'release',
           status: 'unverified',
-          message: 'Development checkout: not a distributed release (no release manifest or pinned guest assets); execution is not composed.',
+          message: 'Development checkout: not a distributed release (no release manifest); execution is not composed.',
           nextStep: 'Build, extract and verify a release; a development checkout is not an operator installation.',
         },
       ],
@@ -440,17 +427,13 @@ export async function inspectRelease(
     nextStep:
       'Install a Node in the required range on the PATH of the operator and of the service (`factory setup --service` records it); nothing is downloaded.',
   });
-  for (const name of ['releases', 'assets']) {
-    const safe = await privateDirectory(join(root, name));
-    checks.push({
-      id: `permissions:${name}`,
-      status: safe ? 'ok' : 'blocked',
-      message: safe ? 'Account-owned private directory.' : 'Missing, non-private, non-owned or symlinked directory.',
-      nextStep: 'Administrator must inspect the named installation directory; no recursive chmod or automatic repair.',
-    });
-  }
-  const assets = releaseAssets(root, manifest);
-  checks.push(assets.check);
+  const safe = await privateDirectory(join(root, 'releases'));
+  checks.push({
+    id: 'permissions:releases',
+    status: safe ? 'ok' : 'blocked',
+    message: safe ? 'Account-owned private directory.' : 'Missing, non-private, non-owned or symlinked directory.',
+    nextStep: 'Administrator must inspect the named installation directory; no recursive chmod or automatic repair.',
+  });
   checks.push({
     id: 'release:qualification',
     status: 'unverified',
@@ -463,64 +446,12 @@ export async function inspectRelease(
       manifestSha256,
       node: manifest.node.version,
       production: manifest.production.id,
-      guestAssets: assets.view,
       qualification: manifest.qualification,
       metadata: manifest.metadata,
     },
-    ...(assets.pin ? { guestAssets: assets.pin } : {}),
     checks,
     manifest,
   };
-}
-
-const assetsNextStep = 'Assets are preserved while dependent disks exist; never rebuild, download or replace them in place.';
-
-/**
- * Whether a release distributes guest assets and their pin; the Sandbox checks them against the pin (`guest-assets:*`, every VM start).
- * A release built without them pins none, and only the Lambda adapter can run it (`guestAssetsRequirement`).
- */
-function releaseAssets(
-  root: string,
-  manifest: ReleaseManifest,
-): { check: Diagnostic; view: ReleaseView['guestAssets']; pin?: { directory: string; manifestSha256: string } } {
-  const declared = manifest.guestAssets;
-  if (!declared)
-    return {
-      check: {
-        id: 'release:assets',
-        status: 'ok',
-        message: 'This release distributes no guest assets: only the lambda sandbox adapter can run it.',
-        nextStep: 'A Gondolin installation needs a release built with its pinned guest assets.',
-      },
-      view: null,
-    };
-  const directory = join(root, declared.path);
-  return {
-    check: {
-      id: 'release:assets',
-      status: 'ok',
-      message: `This release distributes guest assets ${declared.path} (manifest ${declared.manifestSha256}).`,
-      nextStep: assetsNextStep,
-    },
-    view: { path: declared.path, manifestSha256: declared.manifestSha256 },
-    pin: { directory, manifestSha256: declared.manifestSha256 },
-  };
-}
-
-/**
- * #62: the Gondolin adapter boots the release's guest assets, so a release without them cannot run it. A development checkout (no release)
- * and any other adapter require nothing here.
- */
-export function guestAssetsRequirement(release: { release: ReleaseView | null }, gondolin: boolean): Diagnostic[] {
-  if (!release.release || release.release.guestAssets || !gondolin) return [];
-  return [
-    {
-      id: 'release:assets-required',
-      status: 'blocked',
-      message: `RELEASE_GUEST_ASSETS_ABSENT: release ${release.release.release} distributes no guest assets, and the gondolin sandbox adapter boots them.`,
-      nextStep: 'Select the lambda adapter, or install a release built with the pinned guest assets; nothing is downloaded or rebuilt.',
-    },
-  ];
 }
 
 /**

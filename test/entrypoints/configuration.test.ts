@@ -85,7 +85,7 @@ test('the config.yaml written by `factory setup` is a valid schema 4 once its bl
         .replace('awsProfile: null', 'awsProfile: factory')
         .replace('installation: null', 'installation: acme'),
     );
-    const { configuration } = await readConfiguration(root, undefined, lambdaOffline);
+    const { configuration } = await readConfiguration(root, lambdaOffline);
     assert.equal(configuration.valid, true, JSON.stringify(configuration));
     if (!configuration.valid) return;
     assert.equal(configuration.effective.schemaVersion, 4);
