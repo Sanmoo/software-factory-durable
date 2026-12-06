@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { selfRecovery, type SelfRecoveryFacts } from '../../src/control/rules/self-recovery.js';
+import { internalLossCodes, selfRecovery, type SelfRecoveryFacts } from '../../src/control/rules/self-recovery.js';
 
 // The stops that are internal losses of the Factory recover by themselves, once nothing of the previous Execution can still act. Facts are
 // supplied; each case changes one of them from a Work whose lost Builder request blocked its recovery.
@@ -152,4 +152,28 @@ test('no automatic recovery starts while the previous Execution may still be act
     ['cancelled', facts({ result: 'cancelled' })],
   ];
   for (const [label, value] of refused) assert.equal(selfRecovery(value), null, label);
+});
+
+test('every Impediment an internal loss lifts is one of the internal loss codes', () => {
+  const failed = { blockedRequest: null, end: { outcome: 'failure', code: 'WORKER_EXITED', cessation: 'confirmed' } } as const;
+  const cases = [
+    facts(),
+    facts({ impediments: impediments('TIMEOUT_OVERRUN_NOT_EXCLUDED') }, failed),
+    facts({ impediments: impediments('RECOVERY_START_UNCERTAIN') }, failed),
+    facts({ impediments: impediments('QUESTION_RECORDED_EXECUTION_UNCERTAIN') }, failed),
+  ];
+  const lifted = cases.flatMap(value => selfRecovery(value)?.losses.map(item => item.impediment) ?? []);
+  assert.deepEqual(lifted, ['RECOVERY_BLOCKED', 'TIMEOUT_OVERRUN_NOT_EXCLUDED', 'RECOVERY_START_UNCERTAIN', 'QUESTION_RECORDED_EXECUTION_UNCERTAIN']);
+  for (const code of lifted) assert.ok(internalLossCodes.includes(code), code);
+});
+
+test('a recovery block on an Execution released before any end is no internal loss', () => {
+  assert.equal(selfRecovery(facts({}, { state: 'released', end: null })), null);
+});
+
+test('the reservation of the Execution counts as spent only when its start is among the losses lifted', () => {
+  const failed = { blockedRequest: null, end: { outcome: 'failure', code: 'WORKER_EXITED', cessation: 'confirmed' }, reservedRecovery: true } as const;
+  const pending = (...codes: string[]) => facts({ impediments: impediments(...codes), pendingRecovery: true }, failed);
+  assert.equal(selfRecovery(pending('TIMEOUT_OVERRUN_NOT_EXCLUDED'))?.resume, null);
+  assert.equal(selfRecovery(pending('TIMEOUT_OVERRUN_NOT_EXCLUDED', 'RECOVERY_START_UNCERTAIN'))?.resume, 'WORKER_EXITED');
 });

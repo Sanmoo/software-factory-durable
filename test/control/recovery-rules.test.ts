@@ -24,11 +24,12 @@ import {
   refusedWithoutActivity,
   retriesEnvironmentBase,
   returnedFailureRecovery,
+  reviewerCredentialImpediment,
   reviewerRetryLimitImpediment,
   startDecision,
   withoutCessationBlock,
 } from '../../src/control/rules/recovery.js';
-import { heldRoundStop, quotaLimitedReview, quotaWaitOf, retryDecision, roundStopOf } from '../../src/control/rules/review-recovery.js';
+import { heldRoundStop, quotaLimitedReview, quotaWaitOf, retryDecision, reviewerCredential, roundStopOf } from '../../src/control/rules/review-recovery.js';
 
 // Rules level (Q11), ticket 26: deterministic functions over canonical inputs; every instant is supplied by the test (no clock, no I/O).
 const t0 = Date.parse('2026-11-14T10:00:00.000Z');
@@ -800,4 +801,95 @@ test('a review round does not launch a reviewer whose credential waits for its H
   assert.match(stop![1], /credentials\/spec\.json ran out.*redone by itself after 2026-12-04T19:00:00\.000Z, charging nothing/);
   assert.equal(quotaWaitOf(works, ['credentials/standards.json'], now), null, 'another credential launches');
   assert.equal(quotaWaitOf(works, ['credentials/spec.json'], '2026-12-04T19:00:00.000Z'), null, 'the reset came');
+});
+
+test("a returned failure blocked for repeating, or in a publication, is the developer's even when its code is the operator's", () => {
+  const since = '2026-11-16T10:00:00.000Z';
+  const owner = (why: 'deterministic' | 'repeated' | 'publication' | 'reconciled') =>
+    blockedFailureImpediment('w-1', 'request:b-1:CODE', 'GITHUB_CREDENTIALS_MISSING', since, why).owner;
+  assert.deepEqual((['deterministic', 'repeated', 'publication', 'reconciled'] as const).map(owner), ['operator', 'developer', 'developer', 'operator']);
+});
+
+test('a reviewer credential refused without a named role points at the reviewer entries of the configuration', () => {
+  const { scope, nextStep } = reviewerCredentialImpediment('w-1', [], '2026-12-04T10:00:00.000Z');
+  assert.equal(scope, 'work');
+  assert.match(
+    nextStep,
+    /^The Harness refused the Claude Code credential of a reviewer \(the `credentialFile` of its entry in `models`\) \(REVIEWER_CREDENTIAL_REFUSED\)/,
+  );
+});
+
+test('without a reset from the Harness the quota waits the fixed interval, whatever the instant it was met', () => {
+  const atMs = Date.parse('1969-12-31T23:00:00.000Z');
+  assert.deepEqual(harnessQuotaWait(null, atMs), { notBeforeMs: 0, waitSeconds: 3600 });
+});
+
+test('the quota hold of a credential is its latest reset in any order, and the first wait met among equal resets', () => {
+  const now = '2026-12-03T12:00:00.000Z';
+  const wait = (credential: string, notBefore: string) => ({
+    bootDeferral: { code: 'WORKER_HARNESS_QUOTA_LIMIT', executionId: 'e', requestedAt: now, notBefore, waitSeconds: 1, attempt: 0, credential },
+  });
+  const credentials = ['credentials/a.json', 'credentials/b.json'];
+  const later = wait('credentials/a.json', '2026-12-03T14:00:00.000Z');
+  const earlier = wait('credentials/b.json', '2026-12-03T13:00:00.000Z');
+  assert.equal(harnessQuotaHold([later, earlier], credentials, now)?.credential, 'credentials/a.json');
+  assert.equal(harnessQuotaHold([earlier, later], credentials, now)?.credential, 'credentials/a.json');
+  const tied = wait('credentials/b.json', '2026-12-03T14:00:00.000Z');
+  assert.equal(harnessQuotaHold([later, tied], credentials, now)?.credential, 'credentials/a.json');
+  assert.equal(harnessQuotaHold([tied, later], credentials, now)?.credential, 'credentials/b.json');
+});
+
+test('a reviewer role without a credential of its own uses the unnamed one', () => {
+  assert.equal(reviewerCredential({ spec: 'credentials/spec.json' }, 'spec'), 'credentials/spec.json');
+  assert.equal(reviewerCredential({ spec: 'credentials/spec.json' }, 'standards'), null);
+  assert.equal(reviewerCredential(undefined, 'spec'), null);
+});
+
+test('a stopped review round tells the operator why and what to run next', () => {
+  const failed = (code: string) => ({ state: 'failed', opinion: null, failure: { code } });
+  const clean = { state: 'ended', opinion: { conclusion: 'clean', code: null } };
+  const round = (standards: object, spec: object) => ({ reviewers: { standards, spec } }) as never;
+  const decide = '`factory resume <work> --new-review-round --request-id <id>` or `factory cancel <work>`.';
+  assert.deepEqual(
+    roundStopOf([round(failed('WORKER_CREDENTIAL_REFUSED'), clean)], false, () => null),
+    [
+      'REVIEWER_CREDENTIAL_REFUSED',
+      'The Harness refused the Claude Code credential of a reviewer; nothing is retried. The own boot is stopped now; renew the credential with ' +
+        `\`factory login --harness claude-code\`, then decide: ${decide}`,
+    ],
+  );
+  assert.deepEqual(
+    roundStopOf([round(clean, clean)], true, () => null),
+    [
+      'REVIEWER_RETRY_LIMIT',
+      'A reviewer failed again after its 2 automatic retries in this round; nothing more is retried. The own boot is stopped now (ticket 51); then decide: ' +
+        decide,
+    ],
+  );
+  // A quota stop recorded as a failure carries no opinion, so no reset: the round waits the fixed interval on the unnamed credential.
+  assert.deepEqual(quotaLimitedReview([round(clean, failed('WORKER_HARNESS_QUOTA_LIMIT'))]), { role: 'spec', resetsAt: null });
+  assert.deepEqual(
+    roundStopOf([round(clean, failed('WORKER_HARNESS_QUOTA_LIMIT'))], false, () => null),
+    [
+      'WORKER_HARNESS_QUOTA_LIMIT',
+      'The Harness quota of a reviewer credential ran out; the own boot is stopped and the review round is redone by itself after the fixed wait, charging nothing.',
+      { resetsAt: null, credential: null },
+    ],
+  );
+});
+
+test('a review round is held only by its own held Execution, and says why it waits', () => {
+  const execution = (state: string, code: string) => ({ execution: { executionId: 'e', state, held: { code } } }) as never;
+  assert.deepEqual(heldRoundStop(execution('held', 'WORKER_HARNESS_QUOTA_LIMIT'), 'e'), {
+    code: 'WORKER_HARNESS_QUOTA_LIMIT',
+    why: 'the Harness quota of a reviewer ran out',
+    waiting: 'the quota reset',
+  });
+  assert.deepEqual(heldRoundStop(execution('held', 'REVIEWER_CREDENTIAL_REFUSED'), 'e'), {
+    code: 'REVIEWER_CREDENTIAL_REFUSED',
+    why: 'a reviewer stopped the review round and the Operator must decide',
+    waiting: 'the operator decision',
+  });
+  for (const work of [execution('running', 'WORKER_HARNESS_QUOTA_LIMIT'), execution('running', 'REVIEWER_RETRY_LIMIT'), { execution: null }, null, undefined])
+    assert.equal(heldRoundStop(work, 'e'), null);
 });

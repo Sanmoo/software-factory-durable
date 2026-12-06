@@ -654,3 +654,9 @@ test('a preserved review state that fits the bound exactly keeps its form', () =
   assert.ok(ids.includes('"findings":["H1"]'));
   assert.equal(preservedReviewContext([reviewed], size(ids)), ids);
 });
+
+test('a reviewer policy that does not set bash is the same profile as one that turns it off', () => {
+  const profile = (reviewer: { reviewerBash?: boolean }) => ({ skillPack: null, reviewer });
+  assert.equal(sameReviewProfile(profile({}), profile({ reviewerBash: false })), true);
+  assert.equal(sameReviewProfile(profile({}), profile({ reviewerBash: true })), false);
+});

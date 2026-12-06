@@ -329,7 +329,7 @@ export function recoveryImpediment(
       : code === 'RECOVERY_START_UNCERTAIN'
         ? `It cannot be established whether the interrupted Execution started (${detail}); its budget reservation counts as spent, and the Factory ` +
           'resumes the Work by itself in one operational recovery once nothing of the Execution can still act.'
-        : code === 'RECOVERY_BLOCKED' && blockedRecoveryOwner(detail) === 'operator'
+        : blockedRecoveryOwner(detail) === 'operator'
           ? `The interrupted Execution ended with ${detail}, a configuration or credential failure of the installation that repeating cannot fix: ` +
             'nothing is retried automatically. Fix it in the installation, then `factory cancel <work>` and `factory new <owner/repo#number>` for a new cycle.'
           : `The interrupted Execution ended with ${detail}, which is not a transient operational failure: nothing is retried automatically. Inspect ` +
