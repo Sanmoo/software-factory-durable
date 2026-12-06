@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { arch, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildAgent, pinnedGo } from '../../src/entrypoints/release-agent.js';
+import { buildAgent, pinnedGo } from '../../src/entrypoints/release-build.js';
 
 // The release build compiles the Factory's static binary (agent/) for each Sandbox architecture with the go pinned in mise.toml.
 async function scratch(run: (directory: string) => Promise<void>) {
