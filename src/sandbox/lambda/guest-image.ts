@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import { validateEnvironmentDeclaration, type EnvironmentDeclarationError, type EnvironmentFileDeclaration } from '../../contracts/index.js';
+import {
+  factoryDirectoryLimits,
+  factoryDirectoryReservedName,
+  validateEnvironmentDeclaration,
+  type EnvironmentDeclarationError,
+  type EnvironmentFileDeclaration,
+} from '../../contracts/index.js';
 import type { LambdaProfile } from './profile.js';
 
 /**
@@ -59,6 +65,15 @@ export function guestPinSha256(agentSha256: string, pin: LambdaGuestPin = lambda
   return createHash('sha256').update(JSON.stringify({ pin, agentSha256 })).digest('hex');
 }
 
+/**
+ * The release pin of an image built from the repository's `.factory/Dockerfile`: the managed base, the hooks, the guest users and directory,
+ * and the agent's hash. The Alpine image and the template packages are not part of it: the repository's Dockerfile chooses its base.
+ */
+export function directoryPinSha256(agentSha256: string, pin: LambdaGuestPin = lambdaGuestPin): string {
+  const { baseImage, hooks, user, reviewer, directory } = pin;
+  return createHash('sha256').update(JSON.stringify({ baseImage, hooks, user, reviewer, directory, agentSha256 })).digest('hex');
+}
+
 /** ARN of the managed base image of the pin in `region`. */
 export const managedBaseImageArn = (region: string, pin: LambdaGuestPin = lambdaGuestPin) => `arn:aws:lambda:${region}:aws:microvm-image:${pin.baseImage.name}`;
 
@@ -96,6 +111,67 @@ export function renderGuestImage(declaration: unknown, agent: GuestAgent, pin: L
       { name: 'factory-agent', content: agent.bytes, mode: 0o755 },
     ],
   };
+}
+
+const sha256Of = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
+/** A path relative to `.factory/`: plain segments only, so it names the same file in the zip and in the build context. */
+const contextPathPattern = /^(?!.*(?:^|\/)\.{1,2}(?:\/|$))[A-Za-z0-9._+@-]+(?:\/[A-Za-z0-9._+@-]+)*$/;
+
+type DirectoryFile = { path: string; sha256: string; bytes: Buffer };
+export type FactoryDirectoryContext = { ok: true; dockerfile: Buffer; files: DirectoryFile[] } | { ok: false; errors: EnvironmentDeclarationError[] };
+
+/**
+ * The pinned `.factory/` directory, re-checked before anything is built from it: plain relative paths outside the reserved name, each
+ * file's bytes matching its hash, the manifest hash matching the pin, the bounds, and a `Dockerfile`. The Dockerfile is not interpreted.
+ */
+export function readFactoryDirectory(pinned: { sha256: string; declaration: unknown }): FactoryDirectoryContext {
+  const files = (pinned.declaration as { files?: unknown } | null)?.files;
+  const error = (path: string, message: string) => ({ ok: false as const, errors: [{ path, message }] });
+  if (!Array.isArray(files) || files.length > factoryDirectoryLimits.files) return error('.factory', `at most ${factoryDirectoryLimits.files} files`);
+  const decoded: DirectoryFile[] = [];
+  for (const file of files as ({ path?: unknown; sha256?: unknown; content?: unknown } | null)[]) {
+    const { path, sha256, content } = file ?? {};
+    if (typeof path !== 'string' || !contextPathPattern.test(path) || path.split('/')[0] === factoryDirectoryReservedName)
+      return error(`.factory/${String(path)}`, 'not a plain relative path outside the reserved name');
+    const bytes = typeof content === 'string' ? Buffer.from(content, 'base64') : null;
+    if (!bytes || typeof sha256 !== 'string' || sha256Of(bytes) !== sha256) return error(`.factory/${path}`, 'its content does not match its hash');
+    decoded.push({ path, sha256, bytes });
+  }
+  if (decoded.reduce((total, file) => total + file.bytes.byteLength, 0) > factoryDirectoryLimits.bytes)
+    return error('.factory', `at most ${factoryDirectoryLimits.bytes} bytes in total`);
+  const sorted = decoded.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
+  if (sorted.some((file, index) => index > 0 && file.path === sorted[index - 1]!.path)) return error('.factory', 'a path is listed twice');
+  if (sha256Of(sorted.map(file => `${file.sha256}  ${file.path}\n`).join('')) !== pinned.sha256)
+    return error('.factory', 'the files do not match the pinned hash');
+  const dockerfile = sorted.find(file => file.path === 'Dockerfile');
+  if (!dockerfile) return error('.factory/Dockerfile', 'required');
+  return { ok: true, dockerfile: dockerfile.bytes, files: sorted.filter(file => file !== dockerfile) };
+}
+
+/**
+ * The build context of an image from the checked `.factory/` directory: its files byte for byte at their paths, and the release's agent
+ * under the reserved directory; nothing else of the repository. The Dockerfile sent is the repository's followed by the Factory's fixed
+ * tail, which runs nothing: it copies the agent (executable whatever the archive's modes become) and makes it the command, as root, whatever
+ * `USER`, `ENTRYPOINT`, `CMD`, `WORKDIR` or `SHELL` the repository set.
+ */
+export function renderFactoryDirectoryImage(
+  context: Extract<FactoryDirectoryContext, { ok: true }>,
+  agent: GuestAgent,
+  pin: LambdaGuestPin = lambdaGuestPin,
+): GuestImageFile[] {
+  const agentPath = `${factoryDirectoryReservedName}/factory-agent`;
+  const tail = [
+    `COPY --chmod=0755 ${agentPath} ${pin.directory}/factory-agent`,
+    'USER root',
+    'ENTRYPOINT []',
+    `CMD ["${pin.directory}/factory-agent", "hooks"]`,
+    '',
+  ].join('\n');
+  return [
+    { name: 'Dockerfile', content: Buffer.concat([context.dockerfile, Buffer.from(`\n${tail}`)]) },
+    ...context.files.map(file => ({ name: file.path, content: file.bytes })),
+    { name: agentPath, content: agent.bytes, mode: 0o755 },
+  ];
 }
 
 /** What of the adapter profile is a property of the IMAGE (not of a boot): a change of any of it needs another image. */

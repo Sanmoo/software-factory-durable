@@ -225,6 +225,17 @@ export function lambdaGuestFake(fake: ReturnType<typeof lambdaAccountFake>) {
     >,
     /** Seconds after the MicroVM runs until its `sshd` answers (observed: about 7 s). */
     sshReadySeconds: 7,
+    /** What the Factory agent's doctor reports in a verification boot, and how many seconds after the MicroVM runs it is written. */
+    doctor: {
+      contract: 'met',
+      root: '/',
+      items: [
+        { id: 'git', status: 'ok', found: '2.47.3', minimum: '2.31.0' },
+        { id: 'sshd', status: 'ok', found: '9.2', minimum: '8.7' },
+        { id: 'dockerd-starts', status: 'ok' },
+      ],
+    } as { contract: string; root: string; items: { id: string; status: string; found?: string; minimum?: string; detail?: string }[] },
+    doctorSeconds: 5,
     /** Image references whose pull by digest fails at boot. */
     pullFailures: [] as string[],
     /** Ticket 11: while set, no NEW connection reaches a guest although its MicroVM runs (a network failure between host and service). */
@@ -380,6 +391,14 @@ export function lambdaGuestFake(fake: ReturnType<typeof lambdaAccountFake>) {
   const kills = new Map<FakeGuest['processes'][number], () => void>();
   const drops = new Set<() => void>();
 
+  /** The build artifact of the image a MicroVM runs. */
+  const artifactOf = (imageArn: string | undefined) => {
+    const image = fake.account.images.find(candidate => candidate.imageArn === imageArn);
+    const [, bucket, key] = /^s3:\/\/([^/]+)\/(.+)$/.exec(image?.request?.artifactUri ?? '') ?? [];
+    return bucket && key ? fake.account.objects[bucket]?.[key]?.body : undefined;
+  };
+  const agentIsCommand = (artifact: Uint8Array | undefined) => /^CMD \["\/opt\/factory\/factory-agent", "hooks"\]$/m.test(artifactFile(artifact, 'Dockerfile'));
+
   /** The guest of a running MicroVM, born on first contact from what the service handed to its run hook. */
   const guestOf = (endpoint: string): FakeGuest | null => {
     const microvm = fake.account.microvms.find(candidate => candidate.endpoint === endpoint);
@@ -387,12 +406,10 @@ export function lambdaGuestFake(fake: ReturnType<typeof lambdaAccountFake>) {
     const existing = guests.get(microvm.microvmId);
     if (existing) return existing;
     const payload = JSON.parse(microvm.request.runHookPayload) as { builder?: string };
-    const image = fake.account.images.find(candidate => candidate.imageArn === microvm.imageArn);
-    const [, bucket, key] = /^s3:\/\/([^/]+)\/(.+)$/.exec(image?.request?.artifactUri ?? '') ?? [];
-    const artifact = bucket && key ? fake.account.objects[bucket]?.[key]?.body : undefined;
+    const artifact = artifactOf(microvm.imageArn);
     const declared = artifactFile(artifact, 'declared-images').split('\n').filter(Boolean);
     // The users are the agent's: written at the run hook, admitted by its sshd configuration, authorized with the session key.
-    const agent = /^CMD \["\/opt\/factory\/factory-agent", "hooks"\]$/m.test(artifactFile(artifact, 'Dockerfile'));
+    const agent = agentIsCommand(artifact);
     const users: FakeGuest['users'] = agent ? { builder: { login: true, docker: true }, reviewer: { login: true, docker: false } } : {};
     const owner = agent ? 'builder' : 'root';
     const dockerImages = declared.filter(reference => !world.pullFailures.includes(reference));
@@ -450,6 +467,17 @@ export function lambdaGuestFake(fake: ReturnType<typeof lambdaAccountFake>) {
   };
 
   const transport: GuestTransport = {
+    // The agent answers /doctor itself, without sshd: only in a verification boot of an image whose command it is.
+    async readDoctor(target) {
+      const admitted = fake.admits(target);
+      if (admitted === 'gone' || world.channelDown) return { status: 'refused', code: 'UNREACHABLE' };
+      if (admitted === 'forbidden') return { status: 'refused', code: 'TOKEN_REFUSED', detail: 'HTTP 403' };
+      const microvm = fake.account.microvms.find(candidate => candidate.endpoint === target.endpoint)!;
+      const payload = JSON.parse(microvm.request.runHookPayload) as { doctor?: boolean };
+      if (!payload.doctor || !agentIsCommand(artifactOf(microvm.imageArn))) return { status: 'refused', code: 'UNREACHABLE', detail: 'HTTP 404' };
+      if (fake.account.clock.now < microvm.runningAt + world.doctorSeconds * 1000) return { status: 'pending' };
+      return { status: 'read', report: JSON.stringify(world.doctor) };
+    },
     async readHostKey(target) {
       const admitted = admit(target);
       return 'guest' in admitted ? { status: 'read', hostKey: admitted.guest.hostKey } : admitted;

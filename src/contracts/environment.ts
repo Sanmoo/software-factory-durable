@@ -162,4 +162,7 @@ export type EnvironmentBaseIdentity = {
   reused: boolean;
   packages: Record<string, string>;
   images: { reference: string; digest: string }[];
+  /** Built from `.factory/Dockerfile`: the digest of the resulting image, when the build named it (`packages` are then the versions the
+   * doctor found, and `images` the bases the build resolved). */
+  imageDigest?: string | null;
 };

@@ -48,6 +48,8 @@ export type FakeLambdaAccount = {
   failedBuildSeconds: number;
   /** When set, every build STARTED from now on fails and this is its build log (BuildKit lines). */
   buildFailure: string[] | null;
+  /** When set, the build log of every build that succeeds from now on (BuildKit lines). */
+  buildOutput: string[] | null;
   /** S3 objects per bucket and key. */
   objects: Record<string, Record<string, { body: Uint8Array; tags: Record<string, string> }>>;
   /** CloudWatch log groups written by the build role: lines per group. */
@@ -146,6 +148,7 @@ export function lambdaAccountFake({
     buildSeconds: 130,
     failedBuildSeconds: 53,
     buildFailure: null,
+    buildOutput: null,
     objects: {},
     logs: {},
     microvms: [],
@@ -178,7 +181,8 @@ export function lambdaAccountFake({
         state: failed ? 'FAILED' : 'SUCCESSFUL',
         ...(failed ? { stateReason: genericFailure } : {}),
       }));
-      world.logs[`/aws/lambda-microvms/${image.name}`] = image.failure ?? ['#1 [internal] load build definition from Dockerfile\n', '#1 DONE 0.0s\n'];
+      world.logs[`/aws/lambda-microvms/${image.name}`] = image.failure ??
+        world.buildOutput ?? ['#1 [internal] load build definition from Dockerfile\n', '#1 DONE 0.0s\n'];
     }
     for (const microvm of world.microvms) {
       if (microvm.state === 'TERMINATED') continue;

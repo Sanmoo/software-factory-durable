@@ -847,6 +847,8 @@ export function createSandbox({
             wait: lambdaImageWait,
             now: lambdaBootClock.now,
             agent: lambdaAgent,
+            transport: lambdaBoots().transport,
+            clock: lambdaBootClock,
           });
         } catch {
           return { status: 'indeterminate', code: 'ENVIRONMENT_PREPARATION_UNAVAILABLE' };

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { imageReferenceParts, validateEnvironmentDeclaration } from '../../src/contracts/index.js';
 import { environmentNotEvaluated, environmentOutcome } from '../../src/control/rules/environment.js';
-import { blockedStartImpediment, refusedWithoutActivity, retriesEnvironmentBase } from '../../src/control/rules/recovery.js';
+import { automaticStartRemedy, blockedStartImpediment, refusedWithoutActivity, retriesEnvironmentBase } from '../../src/control/rules/recovery.js';
 
 const digest = `sha256:${'a'.repeat(64)}`;
 
@@ -129,4 +129,16 @@ test('ticket 44: environment base refusals settle at once and only their operato
   assert.match(impediment.nextStep, /apk: unable to select packages/);
   assert.match(impediment.nextStep, /no other version or image/);
   assert.match(impediment.nextStep, /factory resume w --retry-blocked-start PREPARE_ENVIRONMENT_BASE_PREPARATION_FAILED --request-id <id>/);
+});
+
+test('a refused build or an unmet Environment contract settles at once, is never retried by the Factory, and only the operator retry builds again', () => {
+  for (const code of ['ENVIRONMENT_BUILD_FAILED', 'ENVIRONMENT_CONTRACT_UNMET']) {
+    assert.equal(refusedWithoutActivity({ phase: 'prepare', status: 'failure', code }), true, code);
+    assert.equal(automaticStartRemedy(`PREPARE_${code}`, null), null, code);
+    assert.equal(retriesEnvironmentBase(`PREPARE_${code}`), true, code);
+  }
+  const impediment = blockedStartImpediment('w', 'PREPARE_ENVIRONMENT_CONTRACT_UNMET', 'missing: git, sshd', '2026-11-19T10:00:00.000Z');
+  assert.match(impediment.nextStep, /missing: git, sshd/);
+  assert.match(impediment.nextStep, /\.factory\/Dockerfile/);
+  assert.match(impediment.nextStep, /factory resume w --retry-blocked-start PREPARE_ENVIRONMENT_CONTRACT_UNMET --request-id <id>/);
 });
