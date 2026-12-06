@@ -76,6 +76,7 @@ import {
 } from '../../workers/index.js';
 import { createBuilderCredentials, createRepositoryFetchCredentials, type GitHubAccess } from '../../platform/github/index.js';
 import {
+  factoryDirectoryDeclarationSwitch,
   factorySkillPackIds,
   runtimeProfileOf,
   sessionFormats,
@@ -324,7 +325,7 @@ export function composeProductionAccess(input: {
     : undefined;
   return {
     tracker: createIssueTracker({ github, scopes: repositories, dependencyScopes }),
-    repository: createCodeRepository({ github }),
+    repository: createCodeRepository({ github, factoryDirectory: factoryDirectoryDeclarationSwitch }),
     repositories,
     dependencyRepositories: dependencyScopes,
     sources,
