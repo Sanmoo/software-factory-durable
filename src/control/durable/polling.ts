@@ -241,7 +241,7 @@ export function createPoller(deps: {
   };
 
   // Transient/unexpected failures of per-candidate reads count as a failed cycle for backoff, like a failed listing.
-  const transient = new Set(['POLLING_QUERY_FAILED', 'GITHUB_TRANSPORT_UNAVAILABLE', 'GITHUB_QUERY_FAILED', 'GITHUB_READ_FAILED']);
+  const transient = new Set(['POLLING_QUERY_FAILED', 'GITHUB_TRANSPORT_UNAVAILABLE', 'GITHUB_QUERY_FAILED', 'GITHUB_READ_FAILED', 'ENVIRONMENT_READ_FAILED']);
   type Pending = {
     ref: GitHubTicketRef;
     configured: ConfiguredRepository;

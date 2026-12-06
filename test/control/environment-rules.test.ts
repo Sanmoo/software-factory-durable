@@ -72,7 +72,7 @@ test('ticket 44: the declaration schema is closed: exact apk versions, images by
   assert.deepEqual(imageReferenceParts(`ghcr.io:443/acme/tool@${digest}`), { registry: 'ghcr.io:443', path: 'acme/tool', digest });
 });
 
-test('ticket 44: environmentOutcome pins a declared file once; missing/invalid/unread keep the Work from starting with the impediment that says why', () => {
+test('a declared file pins the declaration by commit and hash; missing/invalid/unread keep the Work from starting with the impediment that says why', () => {
   const at = '2026-11-19T10:00:00.000Z';
   const context = { workId: 'w', repository: 'acme/project', base: 'main', at };
   const initial = environmentNotEvaluated(at);
