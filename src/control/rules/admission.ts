@@ -123,11 +123,25 @@ export function evaluateEntry(input: {
   return holds.length || !label ? { authorized: false, holds } : { authorized: true, label: { id: label.id, name: label.name } };
 }
 
-/** A pull request associated with the Ticket and not recognised as own (known own branch in the same repository) blocks admission/adoption. */
+/** A pull request claims the Ticket when GitHub reads it as closing it (a closing keyword) or as developing it (a Development link); a mention claims nothing. */
+const claims = (association: readonly string[]) => association.includes('closing-reference') || association.includes('development-link');
+/** Closed without merge: given up on. It never leaves the Ticket's timeline, and a reopened one counts again. */
+const abandoned = (candidate: { state: 'open' | 'closed'; merged: boolean }) => candidate.state === 'closed' && !candidate.merged;
+
+/**
+ * A pull request that is not the Factory's own (a known own branch of the same repository) holds admission when it claims the Ticket and is
+ * not abandoned. One that only mentions the Ticket never holds it, in any state: a mention stays on the timeline for good. A merged claim holds:
+ * the Ticket should have closed with it, and what that means is a person's decision.
+ */
 export function evaluatePublication(input: { facts: PublicationFacts; ownBranches: string[] }): { clear: true } | { clear: false; holds: Hold[] } {
   const facts = input.facts;
   if (facts.kind === 'unavailable') return { clear: false, holds: [unavailable('PUBLICATION_UNKNOWN', facts, 'Associated pull requests')] };
-  const foreign = facts.candidates.filter(candidate => !(input.ownBranches.includes(candidate.headRef) && candidate.headRepositoryId === facts.repositoryId));
+  const foreign = facts.candidates.filter(
+    candidate =>
+      !(input.ownBranches.includes(candidate.headRef) && candidate.headRepositoryId === facts.repositoryId) &&
+      claims(candidate.association) &&
+      !abandoned(candidate),
+  );
   if (!foreign.length) return { clear: true };
   return {
     clear: false,
@@ -136,10 +150,10 @@ export function evaluatePublication(input: { facts: PublicationFacts; ownBranche
         code: 'FOREIGN_PULL_REQUEST',
         pullRequests: foreign.map(({ pullRequestId, number, url, state, merged, association }) => ({ pullRequestId, number, url, state, merged, association })),
         nextStep:
-          "A pull request associated with this Ticket is not recognised as the Factory's own; it is neither adopted nor admitted automatically. " +
-          'Open, closed or merged associated pull requests all keep blocking: closing one does not remove the association. Operator must decide on GitHub ' +
-          '(handle the Ticket manually, or remove the association: edit the closing keyword/reference out of the pull request, or unlink it from Development); ' +
-          'polling then re-evaluates the Ticket. A native timeline cross-reference cannot be deleted, so such a Ticket stays an operator decision.',
+          "A pull request that is not the Factory's own claims this Ticket (a closing keyword in its title or body, or a link in Development), so the Ticket is not admitted. " +
+          'Close the claiming pull request without merging it, or take its claim away on GitHub: edit the closing keyword out of its title or body, or unlink it from Development. ' +
+          'A merged claiming pull request is a decision for a person: close the Ticket if that pull request resolved it, or take the claim away. ' +
+          'Polling then admits the Ticket; a pull request that only mentions it never holds it.',
       },
     ],
   };

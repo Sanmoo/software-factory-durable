@@ -93,6 +93,53 @@ test('associated pull requests are foreign unless they are on a known own branch
   assert.equal(!unknown.clear && unknown.holds[0]!.code, 'PUBLICATION_UNKNOWN');
 });
 
+const foreignPull = (overrides: object = {}) => ({
+  pullRequestId: 1,
+  number: 9,
+  url: 'https://github.com/acme/project/pull/9',
+  state: 'open' as const,
+  merged: false,
+  headRef: 'feature',
+  headRepositoryId: 3,
+  association: ['closing-reference'],
+  ...overrides,
+});
+/** The numbers of the pull requests that hold admission, in the order the hold lists them. */
+function holding(...candidates: ReturnType<typeof foreignPull>[]) {
+  const result = evaluatePublication({ facts: { kind: 'observed', repositoryId: 3, candidates }, ownBranches: [] });
+  return result.clear ? [] : result.holds.flatMap(hold => hold.pullRequests?.map(pull => pull.number) ?? []);
+}
+
+test('a pull request that only mentions the Ticket never holds admission, whatever its state', () => {
+  for (const state of [{ state: 'open' }, { state: 'closed' }, { state: 'closed', merged: true }])
+    assert.deepEqual(holding(foreignPull({ ...state, association: ['cross-reference'] })), [], JSON.stringify(state));
+});
+
+test('a pull request that claims the Ticket by a closing keyword or a Development link holds admission, open or merged', () => {
+  for (const association of [['closing-reference'], ['development-link'], ['cross-reference', 'closing-reference'], ['cross-reference', 'development-link']])
+    for (const state of [{ state: 'open' }, { state: 'closed', merged: true }])
+      assert.deepEqual(holding(foreignPull({ ...state, association })), [9], `${association} ${JSON.stringify(state)}`);
+});
+
+test('a claiming pull request closed without merge stops holding admission, and holds again once it is reopened', () => {
+  for (const association of [['closing-reference'], ['development-link']]) {
+    assert.deepEqual(holding(foreignPull({ association, state: 'closed' })), [], `${association} closed`);
+    assert.deepEqual(holding(foreignPull({ association, state: 'open' })), [9], `${association} reopened`);
+  }
+});
+
+test('the hold lists only the pull requests that claim the Ticket and are not abandoned', () => {
+  assert.deepEqual(
+    holding(
+      foreignPull({ number: 1, association: ['cross-reference'] }),
+      foreignPull({ number: 2, association: ['closing-reference'] }),
+      foreignPull({ number: 3, association: ['development-link'], state: 'closed' }),
+      foreignPull({ number: 4, association: ['cross-reference', 'development-link'], state: 'closed', merged: true }),
+    ),
+    [2, 4],
+  );
+});
+
 test('poll delay: interval on success, service wait prevails, bounded exponential backoff on failure', () => {
   assert.equal(pollDelaySeconds({ intervalSeconds: 60, outcome: 'observed', consecutiveFailures: 0 }), 60);
   assert.equal(pollDelaySeconds({ intervalSeconds: 60, outcome: 'observed', waitSeconds: 600, consecutiveFailures: 0 }), 600);
@@ -189,10 +236,10 @@ test('a foreign pull request hold lists each foreign pull request and says exact
         code: 'FOREIGN_PULL_REQUEST',
         pullRequests: [{ pullRequestId: 1, number: 9, url: 'u', state: 'closed', merged: true, association: ['closing-reference'] }],
         nextStep:
-          "A pull request associated with this Ticket is not recognised as the Factory's own; it is neither adopted nor admitted automatically. " +
-          'Open, closed or merged associated pull requests all keep blocking: closing one does not remove the association. Operator must decide on GitHub ' +
-          '(handle the Ticket manually, or remove the association: edit the closing keyword/reference out of the pull request, or unlink it from Development); ' +
-          'polling then re-evaluates the Ticket. A native timeline cross-reference cannot be deleted, so such a Ticket stays an operator decision.',
+          "A pull request that is not the Factory's own claims this Ticket (a closing keyword in its title or body, or a link in Development), so the Ticket is not admitted. " +
+          'Close the claiming pull request without merging it, or take its claim away on GitHub: edit the closing keyword out of its title or body, or unlink it from Development. ' +
+          'A merged claiming pull request is a decision for a person: close the Ticket if that pull request resolved it, or take the claim away. ' +
+          'Polling then admits the Ticket; a pull request that only mentions it never holds it.',
       },
     ],
   });
