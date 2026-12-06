@@ -125,6 +125,12 @@ func (r rootfs) complete(t *testing.T) {
 	r.tool(t, "usr/bin/docker", "Docker version 29.5.2, build 1234567\n")
 	r.tool(t, "usr/bin/dockerd", "Docker version 29.5.2, build 1234567\n")
 	r.tool(t, "usr/sbin/sshd", "unknown option -- V\nOpenSSH_9.2p1 Debian-2+deb12u7, OpenSSL 3.0.17 1 Jul 2025\nusage: sshd [-46DdeGiqTtV]\n")
+	r.tool(t, "usr/bin/python3", "Python 3.11.2\n")
+	r.tool(t, "usr/bin/bash", "GNU bash, version 5.2.15(1)-release (x86_64-pc-linux-gnu)\n")
+	r.tool(t, "usr/bin/env", "")
+	for _, name := range guestUtilities {
+		r.tool(t, "usr/bin/"+name, "")
+	}
 	r.tool(t, "usr/bin/dash", "ok")
 	r.link(t, "usr/bin/sh", "/usr/bin/dash")
 	r.caBundle(t, "etc/ssl/certs/ca-certificates.crt")
@@ -166,7 +172,10 @@ func statuses(result report) map[string]string {
 	return found
 }
 
-var contractItems = []string{"git", "gh", "docker", "dockerd", "sshd", "sh", "ca-certificates", "dockerd-starts"}
+var contractItems = []string{"git", "gh", "docker", "dockerd", "sshd", "python3", "bash", "env", "sh", "utilities", "ca-certificates", "dockerd-starts"}
+
+// The programs the Factory's own guest scripts run by name.
+var guestUtilities = []string{"awk", "cat", "grep", "head", "ln", "mkdir", "mount", "mv", "readlink", "rm", "rmdir", "seq", "setsid", "sleep", "sync", "tail", "timeout", "wc"}
 
 func TestAnEmptyRootfsFailsTheContractListingEveryItemAtOnce(t *testing.T) {
 	result, code := runDoctor(t, newRootfs(t))
@@ -182,7 +191,7 @@ func TestAnEmptyRootfsFailsTheContractListingEveryItemAtOnce(t *testing.T) {
 	if len(result.Items) != len(contractItems) {
 		t.Errorf("%d items reported, want %d: %v", len(result.Items), len(contractItems), got)
 	}
-	for _, id := range []string{"git", "gh", "docker", "dockerd", "sshd", "sh", "ca-certificates"} {
+	for _, id := range []string{"git", "gh", "docker", "dockerd", "sshd", "python3", "bash", "env", "sh", "utilities", "ca-certificates"} {
 		if got[id] != "missing" {
 			t.Errorf("%s: status %q, want missing", id, got[id])
 		}
@@ -197,7 +206,7 @@ func TestARootfsWithEveryToolAtItsMinimumOrLaterMeetsTheContract(t *testing.T) {
 		t.Fatalf("exit %d, contract %q: want 0 and met; %+v", code, result.Contract, result.Items)
 	}
 	items := byID(result)
-	for id, want := range map[string]string{"git": "2.47.3", "gh": "2.83.0", "docker": "29.5.2", "dockerd": "29.5.2", "sshd": "9.2"} {
+	for id, want := range map[string]string{"git": "2.47.3", "gh": "2.83.0", "docker": "29.5.2", "dockerd": "29.5.2", "sshd": "9.2", "python3": "3.11.2", "bash": "5.2.15"} {
 		if items[id].Found != want {
 			t.Errorf("%s: found %q, want %q", id, items[id].Found, want)
 		}
@@ -225,6 +234,55 @@ func TestAToolBelowItsMinimumIsOutdatedWithTheVersionFoundAndTheMinimum(t *testi
 	}
 	if got := statuses(result); got["gh"] != "ok" || got["dockerd-starts"] != "ok" {
 		t.Errorf("the other items are still reported on their own: %v", got)
+	}
+}
+
+func TestAToolTheFactoryRunsByAbsolutePathIsMissingWhenItLivesElsewhereOnThePath(t *testing.T) {
+	root := newRootfs(t)
+	root.complete(t)
+	for _, name := range []string{"git", "gh", "docker", "python3", "bash", "env"} {
+		os.Remove(root.path("usr/bin/" + name))
+		os.Remove(root.path("usr/bin/" + name + ".out"))
+	}
+	root.tool(t, "usr/local/bin/git", "git version 2.47.3\n")
+	root.tool(t, "usr/local/bin/gh", "gh version 2.83.0 (2025-11-04)\n")
+	root.tool(t, "usr/local/bin/docker", "Docker version 29.5.2, build 1234567\n")
+	root.tool(t, "usr/local/bin/python3", "Python 3.12.1\n")
+	root.tool(t, "usr/local/bin/bash", "GNU bash, version 5.2.15(1)-release\n")
+	root.tool(t, "usr/local/bin/env", "")
+	result, code := runDoctor(t, root)
+	if code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	items := byID(result)
+	for id, path := range map[string]string{"git": "/usr/bin/git", "gh": "/usr/bin/gh", "docker": "/usr/bin/docker", "python3": "/usr/bin/python3", "bash": "/bin/bash", "env": "/usr/bin/env"} {
+		if got := items[id]; got.Status != "missing" || !bytes.Contains([]byte(got.Detail), []byte(path)) {
+			t.Errorf("%s: %+v, want missing at %s", id, got, path)
+		}
+	}
+}
+
+func TestAPythonOlderThanTheFactorysGuestProgramsNeedIsOutdated(t *testing.T) {
+	root := newRootfs(t)
+	root.complete(t)
+	root.tool(t, "usr/bin/python3", "Python 3.5.10\n")
+	result, _ := runDoctor(t, root)
+	if got := byID(result)["python3"]; got.Status != "outdated" || got.Found != "3.5.10" || got.Minimum != "3.6" || got.Path != "/usr/bin/python3" {
+		t.Errorf("python3: %+v", got)
+	}
+}
+
+func TestAMissingUtilityIsNamedAndTheOthersAreNot(t *testing.T) {
+	root := newRootfs(t)
+	root.complete(t)
+	os.Remove(root.path("usr/bin/timeout"))
+	os.Remove(root.path("usr/bin/setsid"))
+	result, code := runDoctor(t, root)
+	if code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	if got := byID(result)["utilities"]; got.Status != "missing" || got.Detail != "not found: setsid, timeout" {
+		t.Errorf("utilities: %+v", got)
 	}
 }
 

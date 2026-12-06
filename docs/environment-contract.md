@@ -8,18 +8,23 @@ do binário recusa uma tabela diferente). Para mudar um item, edite o JSON e col
 <!-- contract:start -->
 | Item | Requirement | Why |
 | --- | --- | --- |
-| `git` | `git` on the PATH, version 2.31.0 or later | The Builder's commands get the GitHub credential helper through GIT_CONFIG_COUNT, read since git 2.31. |
-| `gh` | `gh` on the PATH, version 2.0.0 or later | The Builder runs gh auth git-credential, gh pr list --json, gh pr create --draft --body-file and gh pr edit --body-file. |
-| `docker` | `docker` on the PATH, version 20.10.0 or later | The Docker CLI of the Builder, from the same line as the daemon. |
+| `git` | `/usr/bin/git`, version 2.31.0 or later | The Builder's commands get the GitHub credential helper through GIT_CONFIG_COUNT, read since git 2.31. The handoff capture runs /usr/bin/git by its path. |
+| `gh` | `/usr/bin/gh`, version 2.0.0 or later | The Builder runs gh auth git-credential, gh pr list --json, gh pr create --draft --body-file and gh pr edit --body-file; git reaches the credential helper as /usr/bin/gh. |
+| `docker` | `/usr/bin/docker`, version 20.10.0 or later | The Docker CLI of the Builder, from the same line as the daemon. The clean stop of a gondolin guest stops the containers only through /usr/bin/docker. |
 | `dockerd` | `dockerd` on the PATH, version 20.10.0 or later | The Sandbox runs dockerd under cgroup v2, supported since Docker 20.10. |
 | `sshd` | `sshd` on the PATH, version 8.7 or later | The Factory's sshd_config uses KbdInteractiveAuthentication (OpenSSH 8.7) and DisableForwarding (7.4). |
+| `python3` | `/usr/bin/python3`, version 3.6 or later | The Factory's read, write and edit tools, the reviewer's user switch, the handoff capture and the artifact programs run /usr/bin/python3 -I -S; json.loads of bytes needs Python 3.6. |
+| `bash` | `/bin/bash`, version 2.04 or later | Every command of the Builder and the reviewer runs under /bin/bash -c (bash on the PATH over the lambda channel), whose prelude reads its environment with read -d, since bash 2.04. |
+| `env` | `/usr/bin/env` is executable | The Factory starts the Builder's commands and its guest programs with /usr/bin/env -i, an empty environment. |
 | `sh` | `/bin/sh` runs POSIX shell | A POSIX sh at /bin/sh runs the Factory's commands and the scripts of the repository. |
+| `utilities` | on the PATH: `awk`, `cat`, `grep`, `head`, `ln`, `mkdir`, `mount`, `mv`, `readlink`, `rm`, `rmdir`, `seq`, `setsid`, `sleep`, `sync`, `tail`, `timeout`, `wc` | The Factory's own guest scripts run these by name: boot wait, clone, preservation gate, Loss marker, end of a call, evidence, storage check and clean stop (sleep takes fractions of a second). |
 | `ca-certificates` | a CA bundle at `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/cert.pem` | git, gh and docker verify TLS against the system CA bundle. |
 | `dockerd-starts` | `dockerd` starts within 60 s | The Builder's containers need a running daemon: dockerd must start and answer /_ping. |
 <!-- contract:end -->
 
 Cada ferramenta é procurada em `/usr/local/sbin`, `/usr/local/bin`, `/usr/sbin`, `/usr/bin`, `/sbin` e `/bin` da
-imagem. A própria imagem traz essas ferramentas, pelo gerenciador de pacotes da base que ela escolher.
+imagem; a que a fábrica roda por caminho absoluto (`/usr/bin/git`, `/usr/bin/python3`, `/bin/bash`...) precisa
+estar exatamente nele, e em outro diretório conta como ausente. A própria imagem traz essas ferramentas, pelo gerenciador de pacotes da base que ela escolher.
 
 ## O doctor
 
