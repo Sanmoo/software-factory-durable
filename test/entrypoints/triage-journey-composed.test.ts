@@ -7,7 +7,7 @@ import { readConfiguration } from '../../src/entrypoints/configuration.js';
 import { composeProductionAccess, composeProductionExecution, composeProductionTriage } from '../../src/entrypoints/controller/composition.js';
 import { productionProfile } from '../../src/entrypoints/release.js';
 import { createGitHubAccess, type GitHubAccess } from '../../src/platform/github/index.js';
-import type { AccessDependencies, ExecutionPorts, ListView, ShowView, TriagePorts, TriageRequest, WorkView } from '../../src/control/index.js';
+import type { AccessDependencies, AdapterExecutionPorts, ListView, ShowView, TriagePorts, TriageRequest, WorkView } from '../../src/control/index.js';
 import { githubDoubles, type Remote } from '../control/doubles.js';
 import { app, executionDoubles, facts, ownPull, type Activation, type Script } from '../control/publication-doubles.js';
 import { call, firstPrompt, toolResults, triageWorld, type ModelTurn } from '../control/triage-investigation-fixture.js';
@@ -35,7 +35,8 @@ models:
   spec: ${model}
   triager: ${model}
 githubApp: {appId: 1, privateKeyFile: credentials/app.pem}
-sandbox: {schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
+sandboxes:
+  - {adapter: gondolin, concurrency: 1, schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
 repositories:
   - {repository: acme/project, base: main, installationId: 2, workflows: false, label: ready-for-agent}
 `;
@@ -201,7 +202,11 @@ test('GitHub: a needs-triage issue is investigated, its Verdict published, and a
   ];
   const builders = executionDoubles({ issues: [], pulls: {} }, scripts);
   // Substituted in the execution: the Sandbox lifecycle and the agents. Credentials, policies and capacity stay the production composition's.
-  const execution: ExecutionPorts = { ...composed.ports, sandbox: builders.ports.sandbox, workers: builders.ports.workers };
+  const execution: AdapterExecutionPorts = {
+    ...composed.ports,
+    sandboxes: composed.ports.sandboxes.map(item => ({ ...item, sandbox: builders.ports.sandbox })),
+    workers: builders.ports.workers,
+  };
   const w = await triageWorld(t, {
     sources: [],
     script: investigation({ outcome: 'ready-for-agent', category: 'bug', text: verdictText }),

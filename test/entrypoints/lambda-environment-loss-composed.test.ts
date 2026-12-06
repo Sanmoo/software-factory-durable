@@ -217,8 +217,9 @@ test('the environment dies under a running Builder: nothing of the agent happens
     }),
   });
   // Control learns that the sandbox watches its environment, and nothing of how: no profile, no interval.
-  assert.deepEqual([ports.sandbox.capabilities?.environmentWatch, ports.configuration], [true, null]);
-  assert.equal(JSON.stringify(ports.sandbox.capabilities).includes(String(observationIntervalSeconds)), false);
+  const [port] = ports.sandboxes;
+  assert.deepEqual([port?.sandbox.capabilities?.environmentWatch, port?.configuration], [true, null]);
+  assert.equal(JSON.stringify(port?.sandbox.capabilities).includes(String(observationIntervalSeconds)), false);
   const executionOf = (value: WorkView | undefined, id: string) => executionsOf(value).find(item => item.executionId === id);
 
   // 1. The Builder runs and is inside a long command; the environment is alive.

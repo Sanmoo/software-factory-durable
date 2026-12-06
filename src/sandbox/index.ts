@@ -8,7 +8,14 @@ import { createBootLedger } from './capacity.js';
 import { inspectGuestAssets, type GuestAssetPin } from './guest-assets.js';
 import { selectSandboxAdapter, validateConfiguration, type SandboxAdapter } from './configuration.js';
 // v2 ticket 01: the installation's single adapter selection and the capabilities it declares (pure; composition and diagnostics).
-export { selectSandboxAdapter, sandboxAdapters, type SandboxAdapter, type SandboxAdapterSelection } from './configuration.js';
+export {
+  selectSandboxAdapter,
+  selectSandboxAdapters,
+  sandboxAdapters,
+  type SandboxAdapter,
+  type SandboxAdapterSelection,
+  type SelectedSandboxAdapter,
+} from './configuration.js';
 // v2 ticket 02: the Lambda adapter's profile, the installation's account resources and the narrow port to the AWS account (CLI-backed in
 // production; tests compose the in-memory account of `test/sandbox/lambda-service-fake.ts` through `lambdaService`).
 import type { BootUsageReport, ChannelReport, EnvironmentBuildReport } from '../contracts/index.js';

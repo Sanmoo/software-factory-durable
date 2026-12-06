@@ -286,13 +286,16 @@ const schema = z
       appId: positive,
       privateKeyFile: credentialFile,
     }),
-    sandbox: z.unknown(),
+    // ADR 0011: the Sandbox adapters are read by the Sandbox (`selectSandboxAdapters`), which also refuses the former `sandbox` block and
+    // top-level `concurrency`, naming the list; here they are only let through to it.
+    sandboxes: z.unknown().optional(),
+    sandbox: z.unknown().optional(),
+    concurrency: z.unknown().optional(),
     repositories: z.array(repository).refine(values => new Set(values.map(value => value.repository.toLowerCase())).size === values.length),
     dependencyRepositories: z
       .array(dependencyRepository)
       .default([])
       .refine(values => new Set(values.map(value => value.repository.toLowerCase())).size === values.length),
-    concurrency: positive.default(1),
     pollingSeconds: positive.default(60),
     retentionDays: positive.default(30),
     dashboard: dashboardSchema,
@@ -342,14 +345,15 @@ const schema = z
       });
     activated(value.triager.mcpProfiles, ['triager', 'mcpProfiles']);
     value.repositories.forEach((repository, index) => activated(repository.mcpProfiles, ['repositories', index, 'mcpProfiles']));
-  });
+  })
+  .transform(({ sandbox: _sandbox, concurrency: _concurrency, ...settings }) => settings);
 export type TicketSourceConfiguration = z.infer<typeof githubSource> | z.infer<typeof jiraSource>;
 export type TriagerConfiguration = z.infer<typeof triager>;
 export type McpServerConfiguration = z.infer<typeof mcpServer>;
 export type McpProfileConfiguration = z.infer<typeof mcpProfile>;
 
 /** A top-level field of the parsed YAML, before any schema (undefined when the document is not an object or lacks it). */
-export const fieldOf = (input: unknown, key: string): unknown =>
+const fieldOf = (input: unknown, key: string): unknown =>
   input && typeof input === 'object' && key in input ? (input as Record<string, unknown>)[key] : undefined;
 
 /** Why a document is refused: any schema version but the one read is refused as such, in place of the document's other schema issues. */
@@ -386,7 +390,7 @@ export function configurationDocument(text: string): unknown {
   return document.toJS({ maxAliasCount: 0 });
 }
 
-/** The document against the schema: the effective settings, with the `sandbox` block still unvalidated, or every error, never both. */
+/** The document against the schema: the effective settings, with the `sandboxes` list still unvalidated, or every error, never both. */
 export function parseConfiguration(input: unknown) {
   const parsed = schema.safeParse(input);
   return parsed.success ? { valid: true as const, effective: parsed.data } : { valid: false as const, errors: configurationErrors(input, parsed.error) };
