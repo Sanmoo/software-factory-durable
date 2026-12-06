@@ -99,8 +99,8 @@ Subagentes paralelos de Standards e Spec, sem escrita na worktree do Builder. T�
 Conteúdo que o Builder entrega para revisão numa Execution; um conteúdo diferente é outra Proposta.
 
 **Required source** (Fonte obrigatória):
-Documento que o Builder precisa ler por inteiro para implementar um Work: o Ticket e o que ele cita explicitamente.
-_Avoid_: fonte necessária
+Documento que um agente precisa ler por inteiro: para o Builder, o Ticket e o que ele cita explicitamente; para um Revisor, o que a rodada de review lista como obrigatório.
+_Avoid_: fonte necessária, entrada obrigatória, insumo obrigatório
 
 **Finding** (Achado):
 Problema que um Reviewer aponta numa Proposta, com a sua base e o seu local.

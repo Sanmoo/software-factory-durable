@@ -103,3 +103,46 @@ test('ticket 51: the pilot case concludes clean; a genuinely failed read still d
     ['incomplete', ['SOURCE_UNREADABLE'], [{ path: '/workspace/checkout/src/Lock.java', code: 'GUEST_READ_FAILED', offset: 401 }]],
   );
 });
+
+const window = (from: number, total: number, next?: number) =>
+  text(`line ${from}${next === undefined ? '' : `\n\n[${total - next + 1} more lines in file. Use offset=${next} to continue.]`}`);
+
+test('windows that together cover the file are a full read in any arrival order, and a read past the end that came first is not a failed read', () => {
+  const observer = createReadObserver();
+  const path = '/workspace/checkout/docs/lambda-installation.md';
+  // Parallel calls arrive in any order: the probe past the end and the last window come before the first window.
+  observer.observe({ path, offset: 459 }, beyond(459, 430));
+  observer.observe({ path, offset: 330, limit: 130 }, window(330, 430));
+  observer.observe({ path, offset: 1, limit: 329 }, window(1, 430, 330));
+  const truncated = '/workspace/checkout/src/contracts/index.ts';
+  observer.observe({ path: truncated, offset: 280 }, window(280, 464));
+  observer.observe({ path: truncated }, { details: { truncation: { truncated: true, outputLines: 279 } }, content: [{ type: 'text', text: 'x' }] });
+  const summary = observer.summary([path, truncated]);
+  assert.deepEqual([summary.failedReads, summary.requiredNotFullyRead], [[], []]);
+});
+
+test('windows with a gap between them are never a full read, in any order, and a read past the end stays a failed read', () => {
+  for (const order of [
+    [0, 1],
+    [1, 0],
+  ]) {
+    const observer = createReadObserver();
+    const path = '/workspace/checkout/docs/gap.md';
+    const reads = [
+      () => observer.observe({ path, offset: 1, limit: 100 }, window(1, 300, 101)),
+      () => observer.observe({ path, offset: 200, limit: 200 }, window(200, 300)),
+    ];
+    for (const index of order) reads[index]!();
+    observer.observe({ path, offset: 400 }, beyond(400, 300));
+    const summary = observer.summary([path]);
+    assert.deepEqual([summary.requiredNotFullyRead, summary.failedReads], [[path], [{ path, code: 'READ_BEYOND_END', offset: 400 }]]);
+  }
+});
+
+test('what bash shows never covers a required input', () => {
+  const observer = createReadObserver({ bash: true });
+  observer.observeBash();
+  observer.observe({ path: '/workspace/checkout/docs/A.md', offset: 1, limit: 10 }, window(1, 30, 11));
+  const summary = observer.summary(['/workspace/checkout/docs/A.md']);
+  assert.deepEqual([summary.bashCalls, summary.requiredNotFullyRead], [1, ['/workspace/checkout/docs/A.md']]);
+});

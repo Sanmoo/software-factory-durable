@@ -229,3 +229,25 @@ test('a critical owner capture failure aborts the real SDK instead of requesting
   assert.equal(requests, 1);
   assert.doesNotMatch(await readFile(result.sessionFile!, 'utf8'), /synthetic-secret|synthetic-key/);
 });
+
+test('a reviewer read that reaches the last line with text ends without a continuation notice when only the empty line after the final newline remains', async t => {
+  let file = '';
+  const f = await nativeOwner(context, {
+    exec() {
+      return {
+        async *output() {
+          yield { stream: 'stdout' as const, data: Buffer.from(file) };
+        },
+        result: Promise.resolve({ exitCode: 0 }),
+      };
+    },
+  });
+  t.after(() => f.close());
+  const native = reviewerRead(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }));
+  const read = async (offset: number, limit: number) => (await native.execute('read', { path: 'source.txt', offset, limit })).content;
+  file = 'one\ntwo\nthree\n';
+  assert.deepEqual(await read(2, 2), [{ type: 'text', text: 'two\nthree' }]);
+  assert.deepEqual(await read(1, 1), [{ type: 'text', text: 'one\n\n[3 more lines in file. Use offset=2 to continue.]' }]);
+  file = 'one\ntwo\nthree';
+  assert.deepEqual(await read(1, 2), [{ type: 'text', text: 'one\ntwo\n\n[1 more lines in file. Use offset=3 to continue.]' }]);
+});
