@@ -191,7 +191,7 @@ export function refusalNotice(input: { holds: readonly Hold[]; label: string }):
   };
 }
 
-/** Why a round did not read what holds a Ticket, which says nothing of the refusal it was held by before. */
+/** The holds of a round that did not read what holds the Ticket: they say nothing of the refusal it was held by before. */
 const unread: readonly HoldCode[] = [
   'GLOBAL_PAUSE',
   'SOURCE_DISCOVERY_DISABLED',

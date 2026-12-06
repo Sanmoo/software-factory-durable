@@ -347,7 +347,7 @@ test('a refusal ends with its Ticket leaving the label, and a refusal kept by th
   assert.deepEqual(
     (await refusalsOf(h))?.tickets.map(item => item.ticket.number),
     [2],
-    'Ticket 1 left the listing; Ticket 2 was not evaluated while paused, so its refusal stands',
+    'the first Ticket left the listing; the second was not evaluated while paused, so its refusal stands',
   );
   await control.accept({ request_id: 'unpause-refusals', operation: 'unpause', origin: 'local-cli' });
   time.advance();

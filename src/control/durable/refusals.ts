@@ -11,7 +11,8 @@ import type { Session } from './store.js';
 // person lifts on GitHub is told on the Ticket by a Notice, once per reason, and listed by `status` while the refusal stands. The Notice is the
 // Work's own: intent recorded before the effect, discovery after doubt, never sent once its reason is gone.
 
-type Claim = NonNullable<Hold['pullRequests']>[number];
+/** A pull request that claims the Ticket, as much of it as `status` lists. */
+type Claim = Pick<NonNullable<Hold['pullRequests']>[number], 'number' | 'url' | 'state' | 'merged'>;
 export type RefusalRecord = {
   ticketKey: string;
   ticket: GitHubTicketRef;
@@ -56,14 +57,7 @@ function refuse(
     code: hold.code,
     reasonKey: notice.key,
     nextStep: hold.nextStep,
-    pullRequests: (hold.pullRequests ?? []).map(({ pullRequestId, number, url, state, merged, association }) => ({
-      pullRequestId,
-      number,
-      url,
-      state,
-      merged,
-      association,
-    })),
+    pullRequests: (hold.pullRequests ?? []).map(({ number, url, state, merged }) => ({ number, url, state, merged })),
     since: next.current?.reasonKey === notice.key ? next.current.since : at,
     observedAt: view.observedAt,
   };
@@ -167,7 +161,7 @@ function viewOf(record: RefusalRecord & { current: NonNullable<RefusalRecord['cu
     ticket: { number: record.ticket.number, url: record.ticket.url },
     code: current.code,
     nextStep: current.nextStep,
-    pullRequests: current.pullRequests.slice(0, listedPullRequests).map(({ number, url, state, merged }) => ({ number, url, state, merged })),
+    pullRequests: current.pullRequests.slice(0, listedPullRequests),
     morePullRequests: Math.max(0, current.pullRequests.length - listedPullRequests),
     since: current.since,
     observedAt: current.observedAt,
