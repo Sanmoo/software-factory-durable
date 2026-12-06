@@ -187,16 +187,6 @@ test(
     assert.equal(opinion.coverage!.scope, 'broad');
     assert.deepEqual(opinion.hostChecks, { reads: 3, failedReads: [], requiredNotFullyRead: [], downgraded: [] });
     assert.equal(opinion.session.file, result.sessionFile);
-    const { sessionToolCalls } = await import('../entrypoints/review12-qualification.js');
-    assert.deepEqual(
-      sessionToolCalls(await readFile(result.sessionFile!, 'utf8')),
-      [
-        { name: 'read', path: index },
-        { name: 'read', path: '/artifacts/spec/v1/sources.json' },
-        { name: 'read', path: 'checkout/src/a.ts' },
-      ],
-      'the recipe inspection parses the native session format',
-    );
     // Durable BEFORE the result reached any notifier: the protected record exists and is complete.
     const evidence = join(f.root, 'records', 'work-12', 'evidence', opinion.reference.id);
     await readFile(join(evidence, 'complete.json'));

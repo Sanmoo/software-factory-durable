@@ -6,7 +6,6 @@ import { test } from 'node:test';
 import { openControl } from '../../src/control/index.js';
 import type { ListView } from '../../src/control/index.js';
 import { githubDoubles, manualClock, remoteIssue, scope } from '../control/doubles.js';
-import { readStoredControl } from './review28-qualification.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Ticket 28 recipe `inspect` held with "Session is closed" on the real q28-partial-v2 storage: it read `show` AFTER `run(aborted)`, which
@@ -44,13 +43,4 @@ test('diagnosis: after run(aborted) the stored Control session is closed, so a l
   stopped.abort();
   await stored.run(stopped.signal);
   await assert.rejects(stored.inspect({ kind: 'show', work_id: list.works[0]!.work_id }), /Session is closed/);
-});
-
-test('readStoredControl reads list AND show of the recipe Work before closing the storage session', async t => {
-  const path = await storage(t);
-  const read = await readStoredControl(path, works => works.find(item => item.ticket.number === 6));
-  assert.equal(read.work?.ticket.number, 6);
-  assert.ok(read.shown && 'work' in read.shown && read.shown.work.work_id === read.work!.work_id, 'show of the same Work');
-  const none = await readStoredControl(path, () => undefined);
-  assert.deepEqual([none.work, none.shown], [undefined, null]);
 });

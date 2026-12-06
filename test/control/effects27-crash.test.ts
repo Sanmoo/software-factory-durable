@@ -15,7 +15,7 @@ import { readHost, recoveryDoubles, workerWritesSettled } from './recovery-doubl
 // in question-rules.test.ts): a real controller child (Control + Pi Durable/SQLite + Records) is SIGKILLed at the cut with its doubled boot
 // left active; a NEW Control boots on the same storage/Records (ticket 26 reconciliation) and the effect is RECOVERED, never repeated.
 // Doubled: Sandbox host (file-backed), Builder (scripted), credentials, GitHub (its comment store survives the kill through a file).
-// Not evidence of a VM, worker process, model or real GitHub (the real-boundary recipe is test/entrypoints/crashfx27-qualification.ts).
+// Not evidence of a VM, worker process, model or real GitHub.
 
 async function crash(dir: string, mode: string) {
   const child = spawn(process.execPath, [fileURLToPath(new URL('./effects27-crash-child.js', import.meta.url)), dir, mode], {
