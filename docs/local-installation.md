@@ -213,6 +213,24 @@ permissões mínimas), suspensão com `discover: false` e recuperação de acess
 [Jira Cloud como origem de Tickets](jira-installation.md). Sem fonte Jira, nenhuma credencial Jira é
 aberta.
 
+### O texto do Ticket: referência no prompt e `read_ticket`
+
+O prompt do Builder e o dos Revisores levam do Ticket só a referência (o repositório e o número, ou a chave do Card, com a URL)
+e um resumo de até 1500 bytes, o título e o começo do corpo, citado como dado. O texto inteiro, comentários inclusive, vem pela
+ferramenta `read_ticket`, que a fábrica dá ao Builder e aos dois Revisores, nos dois Harnesses e nos dois trackers. Ela só lê e
+responde pelo Host, com o texto que o controlador leu na primeira Execução do Trabalho (a versão v1 do Ticket), a mesma em toda
+Execução do Trabalho: uma edição ou um comentário posterior não entra. Um Ticket longo vem em páginas de 24 000 bytes, e cada página
+diz de onde começa a seguinte. Nenhuma credencial de tracker entra no guest, e o `bash` do Revisor continua sem token do GitHub
+([ADR 0013](adr/0013-prompts-carry-the-ticket-reference-and-read-ticket-reads-it.md)).
+
+- O Builder de um Ticket do GitHub também pode ler a issue com o `gh`, pela credencial `builder-start` (`issues: read`), num
+  repositório privado inclusive. Só vale como Ticket o que a ferramenta entrega: os comentários da fábrica e de quem tem permissão
+  de escrita no repositório.
+- O controlador guarda até 32 000 caracteres do corpo (ou da descrição do Card) e 32 000 bytes de comentários; o que passa disso é
+  cortado, e a leitura diz que cortou.
+- O tamanho do Ticket não leva a `PROMPT_TOO_LARGE`. O impedimento continua para o que a própria fábrica põe no prompt: as
+  respostas às Perguntas, as mudanças de escopo autorizadas e o contexto do Trabalho até ali.
+
 ## Triagem
 
 A Triagem é ligada por fonte, com o bloco `triage`. O upgrade nunca edita o `config.yaml`.

@@ -338,6 +338,10 @@ Given('um Ticket no Jira', function (this: FactoryWorld) {
 Given('um Trabalho aguardando a resposta da Pergunta {string}', function (this: FactoryWorld, question: string) {
   return replay(this, toAwaitingAnswer(question));
 });
+Given('um Ticket no GitHub com a spec de {int} KB num comentário do desenvolvedor', async function (this: FactoryWorld, kilobytes: number) {
+  await ticket(this);
+  await this.developerWritesSpecification(kilobytes);
+});
 Given('um Ticket {string} no GitHub', function (this: FactoryWorld, name: string) {
   return ticket(this, name);
 });
@@ -433,6 +437,13 @@ When('o Builder do Ticket {string} publica a proposta num PR rascunho', function
 When('o Builder começa o comando {string}', async function (this: FactoryWorld, command: string) {
   await (await this.factory()).agents.builderStarts(this.until.bind(this), command);
 });
+/** The Builder reads the whole Ticket with the factory tool, whose prompt carried only a reference and a summary of it. */
+const builderReadsTicket = async (world: FactoryWorld) =>
+  (await world.factory()).agents.builderReadsTicket(world.until.bind(world), world.specificationEnd);
+When('o Builder lê o Ticket inteiro e começa o comando {string}', async function (this: FactoryWorld, command: string) {
+  await builderReadsTicket(this);
+  await (await this.factory()).agents.builderStarts(this.until.bind(this), command);
+});
 /** The Execution whose Sandbox died in the scenario: the one whose Loss the CLI must show. */
 const lost = new WeakMap<FactoryWorld, string>();
 When('o Sandbox do Builder morre', async function (this: FactoryWorld) {
@@ -443,6 +454,15 @@ When(
   async function (this: FactoryWorld, command: string) {
     await this.recoveryWaitPasses();
     await (await this.factory()).agents.builderSubstitutes(this.until.bind(this), command);
+    return builderProposes(this);
+  },
+);
+When(
+  'o Builder retoma numa sessão substituta, que sabe que {string} ficou incerto, lê o Ticket inteiro e entrega uma proposta',
+  async function (this: FactoryWorld, command: string) {
+    await this.recoveryWaitPasses();
+    await (await this.factory()).agents.builderSubstitutes(this.until.bind(this), command);
+    await builderReadsTicket(this);
     return builderProposes(this);
   },
 );

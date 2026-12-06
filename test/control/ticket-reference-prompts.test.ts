@@ -20,7 +20,7 @@ const comments = (text: string) => ({
 });
 const githubIssue: TicketText = {
   tracker: 'github',
-  url: 'https://github.com/equipe/payments-api/issues/450',
+  url: 'https://github.com/equipe/payments-api/issues/17',
   comments: comments(spec),
   issue: { observedAt: '2026-12-05T10:00:00.000Z', title: 'Preserve the v1 API', body, truncated: false, sha256: 'c'.repeat(64) },
 };
@@ -73,7 +73,7 @@ const promptsOf = (ticketContent: TicketText): [string, string][] => {
 
 test('a prompt that starts a session names a GitHub issue by repository, number and URL and carries only the beginning of its title and body', () => {
   for (const [label, prompt] of promptsOf(githubIssue)) {
-    assert.ok(prompt.includes('Ticket: GitHub issue equipe/payments-api#450 https://github.com/equipe/payments-api/issues/450'), label);
+    assert.ok(prompt.includes('Ticket: GitHub issue equipe/payments-api#17 https://github.com/equipe/payments-api/issues/17'), label);
     assert.ok(prompt.includes('Preserve the v1 API') && prompt.includes('The body starts here.'), label);
     assert.ok(!prompt.includes('END-OF-THE-BODY') && !prompt.includes('SPEC-IN-A-COMMENT'), `${label}: the text of the Ticket is not in the prompt`);
     assert.ok(bytes(prompt) < promptBudgetBytes / 2, label);
@@ -95,7 +95,7 @@ test('a prompt tells the Builder that the summary is not the Ticket and to read 
     assert.match(prompt, /read the complete Ticket, comments included[^.]*`read_ticket`/i, label);
   }
   const [, github] = promptsOf(githubIssue)[0]!;
-  assert.match(github, /gh issue view https:\/\/github\.com\/equipe\/payments-api\/issues\/450/);
+  assert.match(github, /gh issue view https:\/\/github\.com\/equipe\/payments-api\/issues\/17/);
   assert.doesNotMatch(promptsOf(jiraCard)[0]![1], /gh issue view/);
 });
 
@@ -122,7 +122,7 @@ test('the summary is cut between characters at its bound and says that the text 
 test('a GitHub issue whose title and body were not delivered with its first Execution is still named, and the Builder is told to read it', () => {
   const older: TicketText = { tracker: 'github', url: githubIssue.url, comments: comments('only a comment') };
   const section = ticketContentSection(older).join('\n');
-  assert.ok(section.includes('Ticket: GitHub issue equipe/payments-api#450 https://github.com/equipe/payments-api/issues/450'));
+  assert.ok(section.includes('Ticket: GitHub issue equipe/payments-api#17 https://github.com/equipe/payments-api/issues/17'));
   assert.doesNotMatch(section, /only a comment|Summary of the Ticket/);
   assert.match(section, /read the complete Ticket, comments included/i);
 });

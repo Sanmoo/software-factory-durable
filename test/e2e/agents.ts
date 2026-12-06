@@ -47,6 +47,8 @@ export interface HeldCall {
   agent: AgentName;
   phaseId: string;
   request: Launch;
+  /** What the agent can do while its call is held: a step that only looks (reads the Ticket) leaves the call for the next one. */
+  readonly tools: AgentTools;
   /** What the agent does, then how its call ends. */
   act(work: (tools: AgentTools) => Promise<Completion | 'waits'>): Promise<void>;
   /** Ends the call without an act, when the scenario is over. */
@@ -144,6 +146,7 @@ export function narratedAgents(input: {
         agent: agentOf(context.role),
         phaseId: context.phaseId,
         request,
+        tools,
         async act(work) {
           if (held.includes(entry)) held.splice(held.indexOf(entry), 1);
           const outcome = await work(tools);
@@ -426,6 +429,25 @@ export function narratedAgents(input: {
     async builderReceives(until: Until, answer: string) {
       const call = await take(until, 'o Builder');
       if (!JSON.stringify(call.request).includes(answer)) throw new Error(`a chamada da fábrica ao Builder (${call.phaseId}) não traz a resposta "${answer}"`);
+    },
+
+    /**
+     * The Builder's call names the Ticket and only summarizes it, and the Builder reads the whole Ticket with the factory tool: what it reads
+     * ends with `end`. The call stays held. The step fails when the prompt carries the whole text or the reading falls short.
+     */
+    async builderReadsTicket(until: Until, end: string, workId?: string) {
+      const call = await take(until, 'o Builder', workId);
+      const { prompt } = call.request;
+      if (prompt.includes(end)) throw new Error(`a chamada da fábrica ao Builder (${call.phaseId}) traz a spec inteira; ela deve levar só a referência e um resumo do Ticket`);
+      if (!/^Ticket: /m.test(prompt)) throw new Error(`a chamada da fábrica ao Builder (${call.phaseId}) não traz a referência do Ticket`);
+      let reading = '';
+      for (let offset: number | null = 0; offset !== null; ) {
+        const page = await call.tools.relay!.ticket(offset);
+        if (page.status !== 'page') throw new Error(`a fábrica recusou a leitura do Ticket: ${page.code}`);
+        reading += page.text;
+        offset = page.next;
+      }
+      if (!reading.includes(end)) throw new Error('o Builder não leu o Ticket até o fim');
     },
 
     /** The Builder starts `command` in its Sandbox, and the step returns with it running: it ends only when the Sandbox does, so its result never arrives. */

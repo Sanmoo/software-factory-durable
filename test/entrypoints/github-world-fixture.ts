@@ -110,8 +110,8 @@ export type World = {
   faults?: Record<string, { status: number; headers?: Record<string, string>; /** Raw (possibly non-JSON) body. */ body?: string }>;
   /** Make every successful operational response report an exhausted rate limit until reset. */
   exhaustRateLimit?: boolean;
-  /** Repositories and their App installations (default: acme/project id 3, installation 2). Owner = installation account. */
-  repositories?: { name: string; id: number; installation: number }[];
+  /** Repositories and their App installations (default: acme/project id 3, installation 2). Owner = installation account. A `private` one serves its issues only to a token with Issues: read. */
+  repositories?: { name: string; id: number; installation: number; private?: boolean }[];
   /** Synthetic clock offset (seconds) of the fake GitHub, so tests that mock the controller Date see consistent token expiries. */
   clockOffsetSeconds?: number;
   /** Lifetime (seconds) of issued installation tokens (default 3600, like GitHub). */
@@ -323,6 +323,12 @@ exit "\${response%%"
   if (!app && repo && token.split('-').at(-1) !== 'r' + repo.id) { // installation tokens are scoped to one repository
   process.stdout.write('HTTP/2.0 404 Test\\r\\nx-github-api-version-selected: 2026-03-10\\r\\n\\r\\n{"message":"Not Found"}');
   appendFileSync(${JSON.stringify(traceFile)}, JSON.stringify({ ...trace, status: 404 }) + '\\n');
+  process.exit(1);
+  }
+  // A private repository serves its issues only to a token that carries Issues: read (a public one serves them to any token), as GitHub does.
+  if (!app && repo?.private && method === 'GET' && /^\\/issues(\\/|$)/.test(rest) && !['read', 'write'].includes(known?.permissions?.issues)) {
+  process.stdout.write('HTTP/2.0 403 Test\\r\\nx-github-api-version-selected: 2026-03-10\\r\\n\\r\\n{"message":"Resource not accessible by integration"}');
+  appendFileSync(${JSON.stringify(traceFile)}, JSON.stringify({ ...trace, status: 403 }) + '\\n');
   process.exit(1);
   }
   // The writes of a Triage publication (a label added or removed by relative operation, the closing of an issue).

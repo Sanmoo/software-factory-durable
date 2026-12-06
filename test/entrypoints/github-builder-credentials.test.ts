@@ -13,8 +13,9 @@ const project = { repository: 'acme/project', installationId: 2, workflows: fals
 const branch = 'factory/3-0b9c6a52';
 const head = 'd'.repeat(40);
 
-/** What the Builder's own `gh api` call does in the guest, with ITS delivered token (never the controller's). */
-function builderGh(executable: string, token: string, endpoint: string, body: object): Promise<{ status: number; body: unknown }> {
+/** What the Builder's own `gh api` call does in the guest, with ITS delivered token (never the controller's): a read without a body, a write with one. */
+function builderGh(executable: string, token: string, endpoint: string, body?: object): Promise<{ status: number; body: unknown }> {
+  const request = body === undefined ? ['--method', 'GET'] : ['--method', 'POST', '--input', '-'];
   return new Promise(resolve => {
     const child = execFile(
       executable,
@@ -22,15 +23,12 @@ function builderGh(executable: string, token: string, endpoint: string, body: ob
         'api',
         '--hostname',
         'github.com',
-        '--method',
-        'POST',
+        ...request,
         '--include',
         '-H',
         'Accept: application/vnd.github+json',
         '-H',
         'X-GitHub-Api-Version: 2026-03-10',
-        '--input',
-        '-',
         '--',
         endpoint,
       ],
@@ -40,7 +38,7 @@ function builderGh(executable: string, token: string, endpoint: string, body: ob
         resolve({ status: Number(match?.[1] ?? 0), body: match ? JSON.parse(match[2]!) : null });
       },
     );
-    child.stdin?.end(JSON.stringify(body));
+    child.stdin?.end(body === undefined ? undefined : JSON.stringify(body));
   });
 }
 
@@ -161,4 +159,49 @@ test('an uncertain token POST throws GITHUB_TOKEN_ISSUANCE_UNKNOWN without a sec
     (error: Error & { outcome?: string }) => error.message === 'GITHUB_TOKEN_ISSUANCE_UNKNOWN' && error.outcome === 'unknown',
   );
   assert.equal(world.native.tokenPosts, 1);
+});
+
+test('the Builder start grant lets gh read an issue and its comments in a private repository, and nothing of another repository', async t => {
+  const secret = { name: 'acme/secret', id: 4, installation: 2, private: true };
+  const author = { id: 11, login: 'dona', type: 'User' };
+  const specification = `Specification, line by line.\n${'The upload retries three times before it fails.\n'.repeat(260)}END-OF-SPECIFICATION`;
+  const world = await githubWorld(t, {
+    repositories: [{ name: 'acme/project', id: 3, installation: 2 }, secret],
+    issues: [
+      {
+        id: 7001,
+        node_id: 'I_7001',
+        number: 7,
+        repository: 'acme/secret',
+        title: 'Retry the upload',
+        body: 'See the first comment.',
+        state: 'open',
+        state_reason: null,
+        labels: [],
+        user: author,
+      },
+    ],
+    comments: [{ id: 8001, issue: 7, repository: 'acme/secret', body: specification, user: author, author_association: 'OWNER' }],
+    pulls: [],
+  });
+  const github = createGitHubAccess({ root: world.root, executable: world.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const project = { repository: 'acme/secret', installationId: 2, workflows: false };
+  const grant = await createBuilderCredentials({ github, repositories: [project] }).issue({ workId: 'w', executionId: 'e', repository: project });
+  assert.equal(grant.metadata.permissions.issues, 'read');
+
+  const issue = await builderGh(world.executable, grant.delivery.token, '/repos/acme/secret/issues/7');
+  assert.equal(issue.status, 200);
+  assert.deepEqual([(issue.body as { title: string }).title, (issue.body as { body: string }).body], ['Retry the upload', 'See the first comment.']);
+  const comments = await builderGh(world.executable, grant.delivery.token, '/repos/acme/secret/issues/7/comments?per_page=100&page=1');
+  assert.equal(comments.status, 200);
+  const [first] = comments.body as { body: string; author_association: string }[];
+  assert.deepEqual([first!.body, first!.author_association], [specification, 'OWNER'], 'the whole comment, with the association of its author');
+  assert.ok(first!.body.length > 10000);
+
+  // The grant is of that one repository: the same issue number of another one is not reachable with it.
+  assert.equal((await builderGh(world.executable, grant.delivery.token, '/repos/acme/project/issues/7')).status, 404);
+  // A token without Issues: read (the Contents-only fetch credential of the host) is refused by the private repository.
+  const fetch = await createRepositoryFetchCredentials({ github, repositories: [project] }).fetch(project);
+  assert.equal((await builderGh(world.executable, fetch.token, '/repos/acme/secret/issues/7')).status, 403);
+  assert.equal((await builderGh(world.executable, fetch.token, '/repos/acme/secret/issues/7/comments?per_page=100&page=1')).status, 403);
 });

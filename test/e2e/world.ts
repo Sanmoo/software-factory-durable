@@ -34,6 +34,8 @@ const jiraDeveloper = 'acc-developer';
 /** The tip of `main` after the developer merges another PR. */
 const movedBase = '4'.repeat(40);
 const body = 'Add docs/FACTORY_SMOKE.md. Validation: test -f docs/FACTORY_SMOKE.md';
+/** One line of the long specification a developer writes in a comment: the Ticket's body is short and the spec is in the comment. */
+const specificationLine = 'O comportamento esperado da página de smoke está descrito aqui, linha a linha.\n';
 /** The `triage` block of every Ticket source of the world: the default label names. */
 export const triageLabels = { needsTriage: 'needs-triage', needsInfo: 'needs-info', readyForHuman: 'ready-for-human', wontfix: 'wontfix' };
 /** The installation's `triager` block: the defaults of the configuration. */
@@ -183,6 +185,31 @@ export class FactoryWorld {
     const number = this.tickets.get(name);
     if (number === undefined) throw new Error(`o cenário não tem o Ticket "${name}"`);
     return number;
+  }
+
+  /** The last line of the specification the developer wrote in a comment of the Ticket: what a reading that stops short never reaches. */
+  readonly specificationEnd = 'FIM DA SPEC';
+
+  /** The developer writes the specification of the Ticket in a comment of about `kilobytes` KB, before the Ticket is ready for agent. */
+  async developerWritesSpecification(kilobytes: number) {
+    const { world } = await this.factory();
+    const lines = Math.ceil((kilobytes * 1024) / specificationLine.length);
+    const at = new Date().toISOString();
+    const id = (this.lastCommentId += 1);
+    await world.update(state => {
+      state.comments = [
+        ...(state.comments ?? []),
+        {
+          id,
+          issue: firstTicket,
+          body: `${specificationLine.repeat(lines)}${this.specificationEnd}`,
+          user: developer,
+          author_association: associationOf.developer,
+          created_at: at,
+          updated_at: at,
+        },
+      ];
+    });
   }
 
   /** A named Ticket on GitHub, not ready for agent, blocked by the Ticket `dependency` when given; it starts the factory if needed. */

@@ -16,7 +16,7 @@ const delivered = (body: string, extra: Partial<{ omitted: number; selected: num
 });
 const github = (overrides: Partial<GitHubTicketText> = {}): GitHubTicketText => ({
   tracker: 'github',
-  url: 'https://github.com/equipe/payments-api/issues/450',
+  url: 'https://github.com/equipe/payments-api/issues/17',
   comments: delivered('The spec: keep /v1 answering, with ```three``` attempts.'),
   issue: { observedAt: '2026-12-05T10:00:00.000Z', title: 'Preserve the v1 API', body: 'Body with ``` fence.', truncated: false, sha256: 'c'.repeat(64) },
   ...overrides,
@@ -37,13 +37,13 @@ test('a GitHub issue is read whole: its title and body and the comments selected
   const text = ticketReading(github());
   assert.match(
     text,
-    /^Ticket content: GitHub issue equipe\/payments-api#450 https:\/\/github\.com\/equipe\/payments-api\/issues\/450, read by the Factory controller/,
+    /^Ticket content: GitHub issue equipe\/payments-api#17 https:\/\/github\.com\/equipe\/payments-api\/issues\/17, read by the Factory controller/,
   );
   assert.ok(text.includes('Title:\n```\nPreserve the v1 API\n```'));
   assert.ok(text.includes('Body:\n````\nBody with ``` fence.\n````'), 'a fence longer than any run in the text');
   assert.match(
     text,
-    /Ticket comments: GitHub issue https:\/\/github\.com\/equipe\/payments-api\/issues\/450, read by the Factory controller at 2026-12-05T10:00:01\.000Z/,
+    /Ticket comments: GitHub issue https:\/\/github\.com\/equipe\/payments-api\/issues\/17, read by the Factory controller at 2026-12-05T10:00:01\.000Z/,
   );
   assert.ok(
     text.includes("only the Factory's own comments and those of authors with write access to the repository (OWNER, MEMBER, COLLABORATOR) are delivered"),
@@ -138,7 +138,7 @@ test('a page never splits a character written with two UTF-16 units', () => {
 });
 
 test('a Work whose first Execution delivered no text of the Ticket says so and names where the Ticket lives', () => {
-  const text = ticketNotDelivered('https://github.com/equipe/payments-api/issues/450');
+  const text = ticketNotDelivered('https://github.com/equipe/payments-api/issues/17');
   assert.match(text, /delivered no text of this Ticket for this Work/);
-  assert.match(text, /https:\/\/github\.com\/equipe\/payments-api\/issues\/450/);
+  assert.match(text, /https:\/\/github\.com\/equipe\/payments-api\/issues\/17/);
 });
