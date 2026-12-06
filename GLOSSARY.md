@@ -146,10 +146,7 @@ Ação do Builder cujo resultado a fábrica não chegou a conhecer, porque o San
 Ambiente isolado e descartável em que o Triager lê código durante uma Triage; não é um Sandbox e não pertence a um Work.
 
 **Sandbox adapter** (Adapter de Sandbox):
-Mecanismo que cria e opera Sandboxes: `gondolin` ou `lambda`. Uma Installation combina um ou mais, cada um com os seus Slots.
-
-**Guest assets** (Assets de guest):
-Imagens de sistema com que o adapter `gondolin` inicia a máquina virtual de um Sandbox. Uma Release pode distribuí-las ou não.
+Mecanismo que cria e opera Sandboxes: hoje só `lambda`. Uma Installation lista os seus, cada um com os seus Slots.
 
 **Environment declaration** (Declaração de ambiente):
 O diretório `.factory/` de um repositório, que descreve o ambiente em que os Trabalhos dele rodam.
