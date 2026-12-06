@@ -280,14 +280,14 @@ export function createWorkers(configuration?: Configuration) {
   };
   /**
    * Records the whole Ticket of one activation, when it has one (an abort or a Records failure refuses the launch before anything
-   * started).
+   * started). `document` is the caller's text, copied before the launch's first await.
    */
-  const ticketCaptureOf = async (root: string, invocation: Invocation) => {
-    if (invocation.ticketDocument === undefined) return undefined;
+  const ticketCaptureOf = async (root: string, invocation: Pick<Invocation, 'context' | 'signal'>, document: string | undefined) => {
+    if (document === undefined) return undefined;
     if (invocation.signal.aborted) throw new Error('WORKER_LAUNCH_INVALID');
     const records = await protectedRecords(root);
     if (!records) throw new Error('WORKER_LAUNCH_INVALID');
-    return recordTicketDocument(records, invocation.context, invocation.ticketDocument).catch(() => {
+    return recordTicketDocument(records, invocation.context, document).catch(() => {
       throw new Error('WORKER_LAUNCH_INVALID');
     });
   };
@@ -516,12 +516,10 @@ export function createWorkers(configuration?: Configuration) {
               }),
             }
           : baseProfile;
-      // The whole Ticket goes to Records first: only its capture travels in the launch, so its size never weighs on the launch frame.
-      const ticket = await ticketCaptureOf(configuration.root, invocation);
+      const ticketDocument = invocation.ticketDocument;
       const request = workerLaunchSchema.safeParse({
         context: invocation.context,
         prompt: invocation.prompt,
-        ...present('ticket', ticket),
         ...(invocation.copyOutput === undefined ? {} : { copyOutput: invocation.copyOutput }),
         ...present('reviewerBash', invocation.reviewerBash),
         ...(invocation.selectedOutputCopies === undefined ? {} : { selectedOutputCopies: invocation.selectedOutputCopies }),
@@ -554,6 +552,9 @@ export function createWorkers(configuration?: Configuration) {
             }),
         profile,
         knownSecrets: configuration.knownSecrets,
+        // Last, once every policy of the caller is copied: the whole Ticket goes to Records and only its capture travels in the launch,
+        // so its size never weighs on the launch frame.
+        ...present('ticket', await ticketCaptureOf(configuration.root, invocation, ticketDocument)),
       });
       if (!request.success || invocation.signal.aborted) throw new Error('WORKER_LAUNCH_INVALID');
       const startProfile = await startProfileOf(request.data.profile);

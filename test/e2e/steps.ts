@@ -292,8 +292,10 @@ const labelSwapped = (world: FactoryWorld) => {
     },
   );
 };
+/** The Builder reads the published Verdict in the whole Ticket that read_ticket serves, then proposes. */
 const builderReceivesVerdict: Step = async world => {
-  await (await world.factory()).agents.builderReceives(world.until.bind(world), verdictText);
+  const read = await (await world.factory()).agents.builderReadsTicket(world.until.bind(world));
+  assert.ok(read.ticket.includes(verdictText), 'o Ticket que o Builder lê não traz o Parecer');
   return builderProposes(world);
 };
 // The Harness Claude Code feature: the reset of the quota an agent ran into, as an instant of the factory's calendar.
