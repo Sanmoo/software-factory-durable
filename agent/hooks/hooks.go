@@ -1,5 +1,6 @@
 // Package hooks is the lifecycle hook agent of a Lambda MicroVM: it answers ready, honours run once (the boot of the guest) and makes
-// terminate the trigger of the loss marker. It reads no request but run's, serves no diagnostics and executes nothing it is sent.
+// terminate the trigger of the loss marker. It reads no request but run's, serves no diagnostics but the contract report of a verification
+// run, and executes nothing it is sent.
 package hooks
 
 import (
@@ -15,6 +16,9 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"softwarefactory/agent/contract"
+	"softwarefactory/agent/doctor"
 )
 
 // Agent serves the hooks of one guest. Root is the guest's filesystem root ("/" in the guest; a test directory in tests): every guest
@@ -24,6 +28,12 @@ type Agent struct {
 	Log     io.Writer
 	once    sync.Once
 	logLock sync.Mutex
+	// The contract report of a verification run: requested at run, written once the doctor ends.
+	verification struct {
+		sync.Mutex
+		requested bool
+		report    []byte
+	}
 }
 
 // Guest paths, shared with the host's programs (the loss marker holder and the boot wait read the same ones).
@@ -56,7 +66,8 @@ func (a *Agent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte("{}"))
 }
 
-// run boots the guest the first time it is called: users, the session key, then (in the background) sshd and dockerd.
+// run boots the guest the first time it is called: users, the session key, then (in the background) sshd and dockerd. A verification
+// run (payload {"doctor":true}) boots nothing: it checks the Environment contract inside the guest and serves the report.
 func (a *Agent) run(body io.Reader, entry map[string]any) {
 	started := false
 	a.once.Do(func() { started = true })
@@ -64,7 +75,16 @@ func (a *Agent) run(body io.Reader, entry map[string]any) {
 		entry["ignored"] = "run already handled"
 		return
 	}
-	key := sessionKey(body)
+	request := runPayload(body)
+	if request.Doctor {
+		entry["verification"] = "contract"
+		a.verification.Lock()
+		a.verification.requested = true
+		a.verification.Unlock()
+		go a.verify()
+		return
+	}
+	key := sessionKey(request.Builder)
 	accounts, err := writeAccounts(a.Root)
 	if err != nil {
 		entry["error"] = "accounts: " + err.Error()
@@ -78,18 +98,49 @@ func (a *Agent) run(body io.Reader, entry map[string]any) {
 	go a.boot(accounts)
 }
 
-// sessionKey is the builder's session public key from the run payload, or "" when it is not one ed25519 key line.
-func sessionKey(body io.Reader) string {
+// verify runs the doctor over the guest's root and keeps its report for the host.
+func (a *Agent) verify() {
+	report, _ := json.Marshal(doctor.Check(a.Root, contract.Load()))
+	a.verification.Lock()
+	a.verification.report = report
+	a.verification.Unlock()
+}
+
+// serveVerification answers a plain GET of /doctor: the report (200), 202 while the doctor runs, 404 outside a verification run.
+func (a *Agent) serveVerification(w http.ResponseWriter) {
+	a.verification.Lock()
+	requested, report := a.verification.requested, a.verification.report
+	a.verification.Unlock()
+	switch {
+	case !requested:
+		http.Error(w, "", http.StatusNotFound)
+	case report == nil:
+		w.WriteHeader(http.StatusAccepted)
+	default:
+		w.Header().Set("content-type", "application/json")
+		w.Write(report)
+	}
+}
+
+type payload struct {
+	Builder string `json:"builder"`
+	Doctor  bool   `json:"doctor"`
+}
+
+// runPayload is the run hook's payload; empty when the request does not carry one.
+func runPayload(body io.Reader) payload {
 	var request struct {
 		RunHookPayload string `json:"runHookPayload"`
 	}
-	var payload struct {
-		Builder string `json:"builder"`
+	var result payload
+	if json.NewDecoder(io.LimitReader(body, 64<<10)).Decode(&request) != nil || json.Unmarshal([]byte(request.RunHookPayload), &result) != nil {
+		return payload{}
 	}
-	if json.NewDecoder(io.LimitReader(body, 64<<10)).Decode(&request) != nil || json.Unmarshal([]byte(request.RunHookPayload), &payload) != nil {
-		return ""
-	}
-	key := payload.Builder
+	return result
+}
+
+// sessionKey is the builder's session public key, or "" when it is not one ed25519 key line.
+func sessionKey(key string) string {
 	if !strings.HasPrefix(key, "ssh-ed25519 ") || strings.ContainsAny(key, "\r\n") || len(key) >= 1024 {
 		return ""
 	}
@@ -190,10 +241,20 @@ func (a *Agent) print(entry map[string]any) {
 	fmt.Fprintln(a.Log, string(line))
 }
 
-// Serve answers the hooks on hooksListener and carries SSH-over-WebSocket connections from sshListener to sshd until either fails.
+// Serve answers the hooks on hooksListener and carries SSH-over-WebSocket connections from sshListener to sshd until either fails; a
+// plain GET of /doctor on sshListener is the contract report of a verification run.
 func (a *Agent) Serve(hooksListener, sshListener net.Listener, sshd string) error {
 	failed := make(chan error, 2)
 	go func() { failed <- http.Serve(hooksListener, a) }()
-	go func() { failed <- http.Serve(sshListener, Bridge(sshd)) }()
+	bridge := Bridge(sshd)
+	go func() {
+		failed <- http.Serve(sshListener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet && r.URL.Path == "/doctor" && r.Header.Get("Upgrade") == "" {
+				a.serveVerification(w)
+				return
+			}
+			bridge.ServeHTTP(w, r)
+		}))
+	}()
 	return <-failed
 }
