@@ -9,6 +9,8 @@ import type { Control, ControlStatus, ListView, ShowView, UsageView, RuntimeInve
 import type { BootUsage, BootUsageReport, EnvironmentBuildReport, SandboxCapabilities } from '../../src/contracts/index.js';
 import { declaredEnvironmentSha256, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { publishedGate, readHost, recoveryDoubles, updateHost, type RecoveryScript } from './recovery-doubles.js';
+import { app, executionDoubles, leasedPublish, type Script } from './publication-doubles.js';
+import { observedPull } from './readiness-seed.js';
 
 // Spec #456, ticket #457 flow level: real Control + Pi Durable/SQLite + Records; doubled: GitHub and the file-backed sandbox of the
 // recovery doubles, handed to Control as an ordered list of Sandbox adapters with one element.
@@ -396,6 +398,56 @@ test('#459: the Recovery of an Execution goes to the port of its registered adap
   assert.ok(h.calls('first', 'stop').some(item => (item.detail as { boot: string }).boot === substitute.dispatch.boot));
 });
 
+for (const previous of ['full', 'unavailable'] as const)
+  test(`the Recovery of an Execution migrates to another adapter with a free Slot when its previous adapter is ${previous}`, async t => {
+    const h = await twoAdapters(t, [3]);
+    await h.start([{ kind: 'hang' }], ['first', 'second']);
+    await h.until('started', async () => (await h.work(3))?.execution?.state === 'started');
+    const interrupted = (await h.work(3)).execution!;
+    assert.equal(interrupted.adapter, 'first');
+    // The boot does not confirm its stop: the Execution stays unsettled across the restart, and is reconciled by the next run.
+    updateHost(h.dirs.first, state => {
+      state.stuck.push(interrupted.dispatch.boot!);
+    });
+    assert.deepEqual(await h.halt(), { kind: 'uncertain' });
+    updateHost(h.dirs.first, state => {
+      state.stuck = [];
+    });
+
+    const inventory: RuntimeInventory = {
+      kind: 'listed',
+      observedAt: new Date().toISOString(),
+      environments: [],
+      cache: [],
+      unknown: [],
+      unavailable: ['first'],
+    };
+    await h.start([{ kind: 'hang' }, { kind: 'hang' }], ['first', 'second'], {}, previous === 'unavailable' ? inventory : 'empty');
+    await h.until('the interrupted Execution is reconciled', async () => {
+      const work = await h.work(3);
+      return [work.execution!, ...work.previousExecutions].find(item => item.executionId === interrupted.executionId)!.slot.held === false;
+    });
+    if (previous === 'full') {
+      // Another Work takes the only Slot of the first adapter while the substitute waits for its recovery backoff.
+      h.world.issues.push(remoteIssue(4));
+      await h.until('the other Work runs on the first adapter', async () => (await h.work(4))?.execution?.state === 'started');
+      assert.equal((await h.work(4)).execution!.adapter, 'first');
+    }
+
+    h.jumpCalendar(60000);
+    await h.until('the substitute released its Slot', async () => {
+      const execution = (await h.work(3)).execution;
+      return Boolean(execution && execution.executionId !== interrupted.executionId && !execution.slot.held);
+    });
+    const substitute = (await h.work(3)).execution!;
+    assert.equal(substitute.adapter, 'second', 'a Migration instead of a wait');
+    assert.deepEqual(
+      h.calls('second', 'start').map(item => (item.detail as { boot: string }).boot),
+      [substitute.dispatch.boot],
+      'the substitute boots on the second adapter',
+    );
+  });
+
 test('#464: an adapter whose inventory is unknown admits nothing this run; the other adapter admits, and a Work that preferred it migrates', async t => {
   const h = await twoAdapters(t, [3]);
   const both = { first: { capabilities: declares(true) }, second: { capabilities: declares(true) } };
@@ -496,3 +548,149 @@ test('#464: a survivor the inventory lists in an adapter is stopped through that
   assert.ok(h.calls('second', 'stop').some(item => (item.detail as { boot: string }).boot === ended.dispatch.boot));
   assert.deepEqual([h.calls('first', 'observe'), h.calls('first', 'stop')], [[], []], 'the first adapter never sees the survivor of the second');
 });
+
+const published = 'd'.repeat(40);
+const repaired = 'e'.repeat(40);
+const advanced = '9'.repeat(40);
+/** GitHub's observation of the own PR #4 at `sha`, as the checks and readiness reads see it. */
+function observePull(remote: Remote, sha: string, extra: Parameters<typeof observedPull>[0]) {
+  const branch = Object.keys(remote.refs ?? {}).find(name => name.startsWith('factory/'))!;
+  const observed = observedPull({ headSha: sha, recheckHead: sha, ...extra });
+  observed.pullRequest = {
+    ...observed.pullRequest,
+    pullRequestId: 9004,
+    nodeId: 'PR_node4',
+    number: 4,
+    url: 'https://github.com/acme/project/pull/4',
+    headRef: branch,
+  };
+  observed.final = { baseTip: observed.baseTip, classic: observed.classic, rules: observed.rules };
+  (remote.pullRequests ??= {})[4] = observed;
+}
+
+/**
+ * A Work with a published PR, in the publication doubles' world, whose sandbox is handed to Control as two adapters of one Slot each;
+ * `starts` records the adapter of every boot. Each run gets its own scripted Builder over the same GitHub world and storage.
+ */
+async function publishedOnTwoAdapters(t: { after(fn: () => Promise<void>): void }) {
+  const dir = await mkdtemp(join(tmpdir(), 'factory-two-adapters-repair-'));
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const github = githubDoubles(remote);
+  const starts: AdapterName[] = [];
+  let current: { control: Control; stop: AbortController; running: Promise<unknown>; time: ReturnType<typeof manualClock> } | undefined;
+  async function start(scripts: Script[], order: readonly AdapterName[], runtimeInventory: RuntimeInventory | 'empty' = 'empty') {
+    const execution = executionDoubles(remote, scripts);
+    const { sandbox } = execution.ports.sandboxes[0]!;
+    const time = manualClock();
+    const control = await openControl({
+      storagePath: join(dir, 'control.sqlite'),
+      runtimeInventory,
+      execution: {
+        ...execution.ports,
+        sandboxes: order.map(adapter => ({
+          adapter,
+          capacity: 1,
+          configuration: { adapter },
+          sandbox: { ...sandbox, start: input => (starts.push(adapter), sandbox.start(input)) },
+        })),
+      },
+      access: {
+        tracker: github.tracker,
+        repository: github.repository,
+        repositories: [scope],
+        sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+        factoryApp: async () => app,
+      },
+      polling: { intervalSeconds: 60, clock: time.clock },
+    });
+    const stop = new AbortController();
+    current = { control, stop, running: control.run(stop.signal), time };
+    await time.sleeping();
+  }
+  async function halt() {
+    if (!current || current.stop.signal.aborted) return;
+    current.stop.abort();
+    await current.running;
+  }
+  t.after(async () => {
+    await halt();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const work = async (number: number) =>
+    ((await current!.control.inspect({ kind: 'list' })) as ListView).works.find(item => item.ticket.number === number) as WorkView;
+  const until = (label: string, predicate: () => Promise<boolean>) =>
+    untilHolds(
+      label,
+      async () => {
+        if (await predicate()) return true;
+        if (current!.time.isSleeping()) current!.time.advance();
+        return false;
+      },
+      5,
+    );
+  return { remote, starts, start, halt, work, until };
+}
+
+const unavailableFirst = (): RuntimeInventory => ({
+  kind: 'listed',
+  observedAt: new Date().toISOString(),
+  environments: [],
+  cache: [],
+  unknown: [],
+  unavailable: ['first'],
+});
+for (const { label, previous, order, expected } of [
+  {
+    label: 'returns to the adapter of the previous Execution, even when another adapter is first in the list',
+    previous: 'free',
+    order: ['second', 'first'],
+    expected: 'first',
+  },
+  {
+    label: 'migrates to another adapter with a free Slot when the previous adapter has none',
+    previous: 'full',
+    order: ['first', 'second'],
+    expected: 'second',
+  },
+  {
+    label: 'migrates to an available adapter when the previous adapter is unavailable',
+    previous: 'unavailable',
+    order: ['first', 'second'],
+    expected: 'second',
+  },
+] as const)
+  test(`a Repair ${label}`, async t => {
+    const h = await publishedOnTwoAdapters(t);
+    await h.start(
+      [
+        { kind: 'implement', head: published },
+        { kind: 'publish', publish: leasedPublish, end: 'success' },
+      ],
+      ['first', 'second'],
+    );
+    await h.until('published', async () => (await h.work(3))?.publication?.state === 'published');
+    assert.deepEqual([(await h.work(3)).execution!.adapter, h.starts], ['first', ['first', 'first']]);
+    await h.halt();
+
+    const full = previous === 'full';
+    const repair: Script[] = [
+      { kind: 'implement', head: repaired },
+      { kind: 'publish', publish: leasedPublish, end: 'success' },
+    ];
+    await h.start(full ? [{ kind: 'hang', head: 'f'.repeat(40) }, ...repair] : repair, order, previous === 'unavailable' ? unavailableFirst() : 'empty');
+    if (full) {
+      // Another Work takes the only Slot of the first adapter before the Repair is requested.
+      h.remote.issues.push(remoteIssue(4));
+      await h.until('the other Work runs on the first adapter', async () => (await h.work(4))?.execution?.state === 'started');
+      assert.equal((await h.work(4)).execution!.adapter, 'first');
+    }
+    // The base advances with a conflicting change: GitHub confirms the conflict on the Factory's own head.
+    h.remote.main = advanced;
+    observePull(h.remote, published, { mergeable: false, baseTip: advanced });
+    const repairOf = (work: WorkView) =>
+      [...work.previousExecutions, ...(work.execution ? [work.execution] : [])].find(item => item.request.resume?.reason === 'REPAIR_REQUESTED');
+    await h.until('the Repair is admitted', async () => repairOf(await h.work(3))?.dispatch.boot != null);
+
+    assert.equal(repairOf(await h.work(3))!.adapter, expected);
+    assert.equal(h.starts[full ? 3 : 2], expected, 'the Repair boots on the adapter it was admitted on');
+  });
