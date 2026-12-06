@@ -58,7 +58,7 @@ export async function fakeRelease(
     kind: 'software-factory-release',
     release: id,
     builtAt: '2026-11-14T00:00:00.000Z',
-    node: { version: '24.21.0', path: 'node/bin/node', sha256: 'a'.repeat(64), license: 'node/LICENSE' },
+    node: { version: process.versions.node, major: Number(process.versions.node.split('.')[0]), minimum: process.versions.node },
     launcher: { path: 'factory', sha256: sha(launcher) },
     guestAssets: { path: `assets/guest/${assetsSha256}`, manifestSha256: assetsSha256, ...(options.legacyFiles ? { files: await inventoryTree(assets) } : {}) },
     production: { id: productionProfile.id, sdkProfileId: productionProfile.sdkProfileId, builder: { skillPack: options.skillPack ?? 'factory-skills-v5' } },

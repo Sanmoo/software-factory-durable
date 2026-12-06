@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { arch, platform, tmpdir, userInfo } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import {
   buildRelease,
   copyTree,
@@ -445,6 +445,9 @@ test('service unit: the Painel gets its own unit with the controller hash, resta
       assert.match(text, new RegExp(`^${line}$`, 'm'));
     assert.match(text, /^\[Unit\][^[]*^StartLimitIntervalSec=0$/m);
     assert.doesNotMatch(text, /^(Requires|After|Wants|BindsTo)=/m);
+    // Both services find the Node that ran the setup first, then the system PATH.
+    for (const path of [created.path, created.dashboard.path])
+      assert.match(await readFile(path, 'utf8'), new RegExp(`^Environment=PATH=${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin$`, 'm'));
     assert.equal((await setupService('/srv/factory', units)).dashboard.state, 'preserved');
     await writeFile(created.dashboard.path, '# operator edited\n');
     await assert.rejects(setupService('/srv/factory', units), /SERVICE_UNIT_CONFLICT/);

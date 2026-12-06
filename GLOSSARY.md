@@ -174,7 +174,7 @@ Interface web só de leitura do estado da fábrica e dos seus Trabalhos, servida
 Dono da composição de produção, dos comandos `factory` e do empacotamento da fábrica.
 
 **Release**:
-Artefato autocontido a partir do qual a Factory é instalada e roda.
+Artefato verificável a partir do qual a Factory é instalada e roda, sobre o Node do host.
 
 **Installation** (Instalação):
 Uma Factory instalada num host a partir de uma Release. Reúne, sob um diretório raiz, a Release selecionada, a configuração, as credenciais e os dados.

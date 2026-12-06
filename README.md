@@ -21,8 +21,8 @@ Os 26 tickets do mapa estão resolvidos; a migração preserva esse estado, não
 ## Estado do projeto
 
 O primeiro incremento implementa setup/doctor offline e o gate local de desenvolvimento.
-O ticket 32 acrescenta a release autocontida (manifesto/integridades, Node privado, skill packs,
-assets fixados), a instalação repetida/verificada e a composição de produção de execução/reviews/
+O ticket 32 acrescenta a release (manifesto/integridades, skill packs, assets fixados), que roda
+sobre o Node do host na faixa que declara ([ADR 0015](docs/adr/0015-release-runs-on-the-host-node.md)), a instalação repetida/verificada e a composição de produção de execução/reviews/
 credenciais. A release com os assets reais ainda não foi construída nem homologada: boot, Docker/TLS,
 GitHub/modelos reais, jornada e piloto continuam provas futuras da spec e do plano de aceite.
 

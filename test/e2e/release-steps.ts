@@ -16,7 +16,7 @@ setDefaultTimeout(remainingMs());
 class ReleaseWorld {
   work: string | undefined;
   root = '';
-  /** The process's environment: a PATH with only what the launcher needs, and a disposable HOME and XDG_CONFIG_HOME. */
+  /** The process's environment: a PATH with only what the launcher needs (`dirname`, `node`), and a disposable HOME and XDG_CONFIG_HOME. */
   env: NodeJS.ProcessEnv = {};
   last: { status: number | null; output: string } | undefined;
 
@@ -45,7 +45,7 @@ Given('uma release da Factory sem assets de guest, extraída numa raiz de instal
   await writeFile(manifestPath, JSON.stringify({ ...manifest, metadata: { ...manifest.metadata, guestAssets: null } }));
   await rm(join(this.root, 'assets', 'guest'), { recursive: true });
 
-  // The launcher resolves its root with `dirname`; nothing else of the host is on the PATH.
+  // The launcher resolves its root with `dirname` and runs the host `node`: the run's own. Nothing else of the host is on the PATH.
   const bin = join(work, 'bin');
   await mkdir(bin);
   const dirname = (process.env.PATH ?? '/usr/bin:/bin')
@@ -54,6 +54,7 @@ Given('uma release da Factory sem assets de guest, extraída numa raiz de instal
     .find(path => existsSync(path));
   assert.ok(dirname, 'dirname on the PATH');
   await symlink(dirname, join(bin, 'dirname'));
+  await symlink(process.execPath, join(bin, 'node'));
   this.env = { PATH: bin, HOME: join(work, 'home'), XDG_CONFIG_HOME: join(work, 'xdg-config'), LANG: 'C.UTF-8' };
   for (const directory of [this.env.HOME!, this.env.XDG_CONFIG_HOME!]) await mkdir(directory);
 });
@@ -149,4 +150,11 @@ Then('o doctor avisa que o Harness Claude Code é aceito e ainda não foi provad
     // Each role's credential is read on its own, offline.
     assert.match(output, new RegExp(`^claude-code-credential:models\\.${role}: ok — `, 'm'), output);
   }
+});
+
+// #250: the step the feature of #238 gains once a scenario uses it.
+Then('o doctor confirma que o Node em execução atende à faixa declarada pela Release', function (this: ReleaseWorld) {
+  const output = this.last!.output;
+  assert.match(output, new RegExp(`^Node: ${process.versions.node}$`, 'm'), output);
+  assert.match(output, new RegExp(`^release:node: ok — Node ${process.versions.node} is running; the release requires Node >= `, 'm'), output);
 });

@@ -10,9 +10,9 @@ import { id, releaseBuild } from './release-fixture.js';
 import { remainingMs, until } from '../runner/budget.js';
 import { configuration, fakeRelease } from './upgrade-fixture.js';
 
-// I-local: the REAL release builder output (private Node, emitted JS, manifest declaring storage format 5) extracted NEXT TO a
+// I-local: the REAL release builder output (emitted JS, manifest declaring storage format 5) extracted NEXT TO a
 // pre-33 release selected by its pinned launcher (a synthetic tree with a real manifest; it carries no code) with SYNTHETIC guest assets.
-// The new release's own private Node runs `upgrade check/apply` (CLI → flock → upgrade owner), then the switched launcher starts the real
+// The host Node runs the new release's `upgrade check/apply` (CLI → flock → upgrade owner), then the switched launcher starts the real
 // controller (paused, no repository configured: no GitHub/network call), the local CLI reads/answers the pending Question over the real
 // protocol and Ctrl+C stops it cleanly. The pending Question comes from the public Control with doubled execution (upgrade-fixture).
 const sha = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
@@ -36,7 +36,7 @@ async function installationRoot(t: { after(fn: () => Promise<void>): void }, nam
   assert.equal(extracted.status, 0, extracted.stderr);
   return root;
 }
-/** The built release's own private Node running its CLI (the upgrade is always run by the NEW release). */
+/** The host `node` running the built release's CLI (the upgrade is always run by the NEW release), as the usage text says. */
 const builtCli = (root: string) => (args: string[]) =>
   spawnSync(
     '/usr/bin/env',
@@ -48,7 +48,7 @@ const builtCli = (root: string) => (args: string[]) =>
       '-u',
       'NODE_COMPILE_CACHE',
       'NODE_DISABLE_COMPILE_CACHE=1',
-      join(root, 'releases', id, 'node/bin/node'),
+      'node',
       join(root, 'releases', id, 'dist/src/entrypoints/cli.js'),
       ...args,
     ],

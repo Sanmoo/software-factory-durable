@@ -9,7 +9,7 @@ Ticket elegível (`factory list`, `factory show <work>`); ver
 avaliação/seleção em `list`/`show`/`status`; ver [evidência 08](evidence/08-native-dependency-gating.md).
 Não iniciam workers/VMs nem registram serviços.
 Despacho permanece fechado, inclusive após `unpause`; não existe scheduler paralelo.
-Não é uma release autocontida homologada; a construção/instalação verificada da release e a composição
+Não é uma release homologada; a construção/instalação verificada da release e a composição
 de produção do ticket 32 estão em [evidência 32](evidence/32-self-contained-release.md). Evidências e
 limites do controlador:
 [controller-evidence.md](controller-evidence.md). Autoridade: [spec](../.scratch/software-factory/spec.md),
@@ -31,7 +31,8 @@ e [do adapter](../.scratch/software-factory/issues/19-gondolin-adapter-contract.
   **8.72.1** para carregamento opaco e relógios/I/O ambientes nas regras puras.
 - Versões/integridades transitivas: `package-lock.json`. Isto não fixa nem prova
   combinação de release Pi/Durable/Gondolin/QEMU/assets. `factory` é um launcher
-  **de desenvolvimento**, usando o Node selecionado; a release futura fornece Node privado.
+  **de desenvolvimento**, usando o Node selecionado; a release também roda sobre o Node do host, na faixa
+  que declara ([ADR 0015](adr/0015-release-runs-on-the-host-node.md)).
 
 ```sh
 node --version                    # v24.21.0

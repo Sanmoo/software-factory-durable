@@ -8,7 +8,7 @@ import { connect, protocolVersion, type Envelope } from '../protocol/index.js';
 import { pathToFileURL } from 'node:url';
 import { triageUsage } from './triage-cli-arguments.js';
 import { isTriageCommand, triageCommand } from './triage-cli.js';
-import { releaseInstallationRoot } from './release.js';
+import { releaseInstallationRoot, releaseNodeRefusal } from './release.js';
 import { commandPayload, confirmationExitCode, exitCode, isMutable, parseCommand, shouldConfirm, type ParsedCommand } from './cli-arguments.js';
 
 const usage =
@@ -17,7 +17,7 @@ const usage =
   '|upgrade <check|apply|status|resume|rollback> [--migrate <id>]> [--root <installation>] [--json] [--request-id <id>] [doctor --authenticated] [setup --service [--service-directory <absolute dir>]] [history|logs: --execution <id> --role <builder|standards|spec> --limit <n>; history: --cursor <n>]; factory login [--harness claude-code] --root <canonical-absolute-installation> [--api-key (claude-code only)]';
 const upgradeUsage =
   'factory upgrade <check|apply|status|resume|rollback> [--root <installation>] [--migrate <migration id>[,<next id>...]] — run with the NEW release: ' +
-  '<root>/releases/<id>/node/bin/node <root>/releases/<id>/dist/src/entrypoints/cli.js upgrade ...';
+  'node <root>/releases/<id>/dist/src/entrypoints/cli.js upgrade ... (the host `node`, in the range the new release declares)';
 
 async function exchange(root: string, kind: 'inspect' | 'accept', payload: Envelope['payload'], id: string, runId: string | null) {
   const endpoint = resolve(await realpath(root), 'run', 'control.sock');
@@ -139,6 +139,12 @@ async function login(args: string[], installation: string | undefined): Promise<
 }
 
 export async function main(args: string[]): Promise<number> {
+  // ADR 0015: a release runs only on a Node in its declared range; `doctor` is exempt, so it can show `release:node` blocked.
+  const refusal = args[0] === 'doctor' ? undefined : await releaseNodeRefusal();
+  if (refusal) {
+    console.error(JSON.stringify(refusal));
+    return 3;
+  }
   if (args.length === 1 && args[0] === '--help') {
     console.log(usage);
     return 0;

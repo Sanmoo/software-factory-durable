@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { watch } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { buildRelease } from '../../src/entrypoints/release-build.js';
 import { remainingMs } from '../runner/budget.js';
 
-// I-local fixture (ticket 32): the REAL release builder over this development checkout (emitted JS, lockfile closure, private Node, private
+// I-local fixture (ticket 32): the REAL release builder over this development checkout (emitted JS, lockfile closure, private
 // SDK profiles, skill packs) with SYNTHETIC guest assets (non-bootable bytes, pinned by hash), and real host tar extraction into a clean
-// canonical root. The extracted release's own private Node runs setup/doctor/run. No VM, network, GitHub, model or credential.
+// canonical root. The host Node of the PATH runs its setup/doctor/run. No VM, network, GitHub, model or credential.
 export const manifestSha256 = '9bf9e4c0a3af47bc92a350509f4ddfe7de3d319b5b63ca42a2939ad73b6ef80f';
 export const id = 'r32-test';
 export const sha = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
@@ -116,7 +116,7 @@ export async function builtRelease(release = id) {
   return { work, assets, output, report, root, factory };
 }
 
-/** PATH whose installer/escalation commands only leave a canary: setup/doctor must never invoke any of them. */
+/** PATH whose installer/escalation commands only leave a canary: setup/doctor must never invoke any of them. Its `node` is the test's. */
 export async function canaryPath(directory: string) {
   await mkdir(join(directory, 'bin'), { recursive: true });
   for (const name of [
@@ -129,7 +129,6 @@ export async function canaryPath(directory: string) {
     'pnpm',
     'yarn',
     'corepack',
-    'node',
     'apk',
     'pacman',
     'apt-get',
@@ -141,5 +140,6 @@ export async function canaryPath(directory: string) {
   ]) {
     await writeFile(join(directory, 'bin', name), `#!/bin/sh\necho ${name} >> ${join(directory, 'canary')}\nexit 1\n`, { mode: 0o755 });
   }
+  await symlink(process.execPath, join(directory, 'bin', 'node'));
   return `${join(directory, 'bin')}:${process.env.PATH ?? '/usr/bin:/bin'}`;
 }

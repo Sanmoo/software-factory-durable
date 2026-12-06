@@ -19,8 +19,8 @@ import {
 } from '../contracts/index.js';
 
 /**
- * Self-contained release: the release tree `releases/<id>/` of a canonical installation root carries
- * `release-manifest.json` with its identity and the pins of its private Node, runtime dependencies, private SDK profiles, skill packs
+ * Release: the release tree `releases/<id>/` of a canonical installation root carries `release-manifest.json` with its identity, the
+ * Node range it runs on (the host's `node`, ADR 0015) and the pins of its runtime dependencies, private SDK profiles, skill packs
  * and the guest assets kept under `assets/guest/<manifest-sha256>/`. The Factory does not check the content of an installed release
  * after extraction: the operator checks the archive's `.sha256` before extracting it. The manifest's own SHA-256 is reported so the
  * operator can compare it with the published build report; it is neither authenticity nor functional qualification.
@@ -167,6 +167,36 @@ export async function latestContinuationPack<T extends string>(ids: readonly T[]
   throw new Error('PRODUCTION_SKILL_PACK_UNAVAILABLE');
 }
 
+const nodeVersion = z.string().regex(/^[0-9]+\.[0-9]+\.[0-9]+$/);
+
+/** The range a release declares, as the operator reads it. */
+export const nodeRange = (node: { major: number; minimum: string }) => `>= ${node.minimum} < ${node.major + 1}`;
+
+/** ADR 0015: a Node runs a release when it has the declared major (native addon ABI) and is at least the declared minimum (SQLite fixes). */
+export function nodeSupported(version: string, node: { major: number; minimum: string }): boolean {
+  const [major, ...rest] = version.split('.').map(Number);
+  const minimum = node.minimum.split('.').map(Number);
+  if (major !== node.major) return false;
+  for (const [index, part] of rest.entries()) if (part !== minimum[index + 1]) return part! > minimum[index + 1]!;
+  return true;
+}
+
+/**
+ * The refusal at the CLI entry (every command but `doctor`): a release whose range the running Node is outside of does not run. A
+ * development checkout or a release without a valid manifest is left to the checks that already refuse it.
+ */
+export async function releaseNodeRefusal(): Promise<{ code: 'RELEASE_NODE_UNSUPPORTED'; found: string; required: string; message: string } | undefined> {
+  const verification = await verifyReleaseTree(applicationRoot());
+  if (verification.kind !== 'release' || nodeSupported(process.versions.node, verification.manifest.node)) return undefined;
+  const required = nodeRange(verification.manifest.node);
+  return {
+    code: 'RELEASE_NODE_UNSUPPORTED',
+    found: process.versions.node,
+    required,
+    message: `Node ${process.versions.node} is running; release ${verification.manifest.release} requires Node ${required}. Install a Node in that range on the PATH; \`factory doctor\` still runs.`,
+  };
+}
+
 /** The entry lists that older releases still carry: accepted and ignored, so an upgrade still recognizes the selected release. */
 const ignoredList = z.unknown().optional();
 const manifestSchema = z
@@ -175,12 +205,10 @@ const manifestSchema = z
     kind: z.literal('software-factory-release'),
     release: releaseIdSchema,
     builtAt: z.iso.datetime(),
-    node: z.strictObject({
-      version: z.string().regex(/^[0-9]+\.[0-9]+\.[0-9]+$/),
-      path: z.literal('node/bin/node'),
-      sha256,
-      license: z.literal('node/LICENSE'),
-    }),
+    /** The Node the release was built with and the range it runs on: `major`, from `minimum` up (ADR 0015). */
+    node: z
+      .strictObject({ version: nodeVersion, major: z.number().int().positive(), minimum: nodeVersion })
+      .refine(value => Number(value.minimum.split('.')[0]) === value.major),
     launcher: z.strictObject({ path: z.literal('factory'), sha256 }),
     /** #62: absent in a release built without guest assets; only the Lambda adapter, which never boots them, can run it. */
     guestAssets: z
@@ -205,11 +233,12 @@ export type ReleaseManifest = z.infer<typeof manifestSchema>;
  */
 export const releaseLauncher = (id: string) => `#!/bin/sh
 # Software Factory installation launcher. It explicitly selects release ${id} of this installation root;
-# it never discovers, downloads or switches releases and never uses the host Node or personal Node options.
+# it never discovers, downloads or switches releases. It runs the host \`node\` of the PATH without personal Node options;
+# the Factory itself refuses a Node outside the range the release declares.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 exec /usr/bin/env -u NODE_OPTIONS -u NODE_PATH -u NODE_COMPILE_CACHE NODE_DISABLE_COMPILE_CACHE=1 \\
-  "$root/releases/${id}/node/bin/node" "$root/releases/${id}/dist/src/entrypoints/cli.js" "$@"
+  node "$root/releases/${id}/dist/src/entrypoints/cli.js" "$@"
 `;
 
 /** Ticket 33: storage formats a release operates/migrates, from its manifest; a manifest without the declaration predates ticket 33 (format 1 only). */
@@ -318,7 +347,7 @@ async function privateDirectory(path: string) {
 
 /**
  * Release facts of the running application for one installation root (doctor and controller bootstrap), before storage is opened: its
- * manifest, location, selection, private Node, private directories and guest asset pin; never its content. Development checkouts carry
+ * manifest, location, selection, Node range, private directories and guest asset pin; never its content. Development checkouts carry
  * no release: no pinned assets, no execution composition. `applicationDirectory` is the application to verify: `applicationRoot()` in the product.
  */
 export async function inspectRelease(
@@ -340,8 +369,8 @@ export async function inspectRelease(
         {
           id: 'release',
           status: 'unverified',
-          message: 'Development checkout: not a distributed release (no release manifest, private Node or pinned guest assets); execution is not composed.',
-          nextStep: 'Build, extract and verify a self-contained release; a development checkout is not an operator installation.',
+          message: 'Development checkout: not a distributed release (no release manifest or pinned guest assets); execution is not composed.',
+          nextStep: 'Build, extract and verify a release; a development checkout is not an operator installation.',
         },
       ],
     };
@@ -395,12 +424,13 @@ export async function inspectRelease(
     message: selected ? `<root>/factory explicitly selects release ${manifest.release}.` : `<root>/factory does not select release ${manifest.release}.`,
     nextStep: 'Selection is explicit: only the launcher shipped with a release selects it; no discovery or implicit switch.',
   });
-  const node = process.execPath === join(application, manifest.node.path) && process.versions.node === manifest.node.version;
+  const node = nodeSupported(process.versions.node, manifest.node);
   checks.push({
     id: 'release:node',
     status: node ? 'ok' : 'blocked',
-    message: node ? `Private Node ${manifest.node.version} of the release is running.` : 'The running Node is not the private Node of this release.',
-    nextStep: 'Use the installation launcher; the host Node or a personal version manager is never used by a release.',
+    message: `${node ? '' : 'RELEASE_NODE_UNSUPPORTED: '}Node ${process.versions.node} is running; the release requires Node ${nodeRange(manifest.node)}.`,
+    nextStep:
+      'Install a Node in the required range on the PATH of the operator and of the service (`factory setup --service` records it); nothing is downloaded.',
   });
   for (const name of ['releases', 'assets']) {
     const safe = await privateDirectory(join(root, name));

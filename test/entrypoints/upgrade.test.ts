@@ -367,3 +367,16 @@ test('#459: a migration into format 5 with a Slot held is refused by `check` and
   assert.deepEqual([applied.code, blocked(applied).includes('upgrade:slots')], ['UPGRADE_INCOMPATIBLE', true]);
   assert.deepEqual(await snapshot(root, context.storagePath), before, 'nothing changed');
 });
+
+test('an installation whose launcher runs a release with its own Node is not upgraded: the check says to install anew in a new root', async t => {
+  const { root, context } = await rootWithFormatOne(t);
+  // The launcher a release that carried its own Node wrote: its release's manifest is not one this release reads.
+  await writeFile(
+    join(root, 'factory'),
+    '#!/bin/sh\nset -eu\nroot=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)\nexec "$root/releases/mvp-32.1/node/bin/node" "$root/releases/mvp-32.1/dist/src/entrypoints/cli.js" "$@"\n',
+  );
+  const previous = (await upgrade(context, 'check')).checks.find(item => item.id === 'upgrade:previous')!;
+  assert.equal(previous.status, 'blocked');
+  assert.match(previous.message, /carries its own Node: it predates releases that run on the host Node/);
+  assert.match(previous.nextStep, /Install this release anew in a new installation root/);
+});

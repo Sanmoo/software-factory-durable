@@ -339,7 +339,12 @@ após perda de energia. Não se faz boot/TCG fallback, teste Docker/TLS, montage
 criação de units, alteração de permissões ou reparo. Esses checks permanecem
 explicitamente `unverified` e exigem integração real autorizada antes da operação.
 
-## Release autocontida (incremento 32)
+## Release (incremento 32)
+
+Pré-requisito do host: Node **>= 24.21.0 e < 25** no `PATH` (a faixa que o campo `node` do manifesto declara). A release
+não traz Node ([ADR 0015](adr/0015-release-runs-on-the-host-node.md)): o launcher executa o `node` do `PATH`, sem
+`NODE_OPTIONS`, `NODE_PATH` e `NODE_COMPILE_CACHE`. Fora da faixa, todo comando termina com `RELEASE_NODE_UNSUPPORTED`
+(exit 3), a versão encontrada e a faixa exigida; só o `doctor` roda e mostra `release:node: blocked`.
 
 A release é construída **fora** do host operador por
 `dist/src/entrypoints/release-build.js` (ferramenta de desenvolvimento; nunca roda em produção):
@@ -364,11 +369,11 @@ addon nativo, como o `cpu-features` do `ssh2`), que o npm deixa de instalar, com
 construção falha por falta de compilador (registrados em `metadata.runtime.omittedEdges`, com o motivo).
 
 Ela copia o JavaScript emitido (`dist/src`, sem testes/`.d.ts`/`.map`), a closure runtime do
-`package-lock.json`, o Node privado (`node/bin/node` + licença), os perfis privados de SDK
+`package-lock.json`, os perfis privados de SDK
 (`.scratch/factory-development-sdk-v3` e a forma de release do Gondolin, com link relativo
 `../../node_modules`), os skill packs (`assets/skill-pack`) e os assets guest fixados, e grava
-`release-manifest.json` com a identidade da release, os pins de
-Node/SQLite/Pi/Durable/Gondolin/assets/perfil/limites e os créditos/licenças, sem a lista dos arquivos. O resultado é um
+`release-manifest.json` com a identidade da release, a faixa de Node (major e piso, do Node que roda o build), os pins de
+Pi/Durable/Gondolin/assets/perfil/limites e os créditos/licenças, sem a lista dos arquivos. O resultado é um
 `software-factory-<id>.tar` determinístico, seu `.sha256` e `build-report.json`. Não há bundler, `npm`
 nem download na construção.
 
@@ -380,15 +385,20 @@ sha256sum -c software-factory-<id>.tar.sha256   # no diretório do archive; só 
 tar -xpkf software-factory-<id>.tar -C <raiz>
 <raiz>/factory setup --json            # repetível; cria só os paths próprios
 <raiz>/factory setup --service --json  # opcional e explícito: grava a unit de usuário, NÃO inicia/habilita
+# A unit grava Environment=PATH= com o diretório do Node que rodou o setup; trocar o Node de lugar pede o setup de novo.
 # A unit vai para ~/.config/systemd/user da conta (home do passwd; HOME/XDG_CONFIG_HOME são ignorados),
 # ou para um diretório absoluto canônico explícito: setup --service --service-directory <dir>
 <raiz>/factory doctor --json
 <raiz>/factory run                     # mesmo controlador/lock do serviço
 ```
 
+O upgrade é rodado pela release nova com o `node` do host:
+`node <raiz>/releases/<id novo>/dist/src/entrypoints/cli.js upgrade check`. Uma Installation feita com uma release que
+trazia Node não é atualizada: `upgrade check` bloqueia em `upgrade:previous`, e o caminho é instalar de novo numa raiz nova.
+
 `doctor` mostra o id da release e o SHA-256 do manifesto dela (`release:manifest`), para comparar com o
 `manifestSha256` do `build-report.json`, e confere a localização (`releases/<id>` desta raiz), a seleção explícita
-pelo `factory` desta raiz (sha do launcher), o Node privado efetivamente em execução e os diretórios privados
+pelo `factory` desta raiz (sha do launcher), se o Node em execução atende à faixa da release (`release:node`) e os diretórios privados
 `releases/` e `assets/`. `release:assets` diz se a release distribui assets guest e qual é o pin; os bytes de
 kernel/initramfs/rootfs são conferidos contra esse pin pelo Sandbox (`guest-assets:*`, e de novo antes de cada
 início de VM). `release:qualification` permanece `unverified`. Nenhuma linha afirma que os arquivos da release

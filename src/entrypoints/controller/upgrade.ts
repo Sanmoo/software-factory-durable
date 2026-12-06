@@ -181,7 +181,7 @@ async function selectedRelease(
   root: string,
 ): Promise<
   | { id: string; directory: string; manifest: ReleaseManifest; manifestSha256: string; launcherSha256: string; bytes: Buffer }
-  | { id: null; launcherSha256: string | null }
+  | { id: null; launcherSha256: string | null; bundledNode?: boolean }
 > {
   let launcherSha256: string | null = null;
   let bytes: Buffer | undefined;
@@ -203,7 +203,8 @@ async function selectedRelease(
     if (parsed && parsed.manifest.release === id && parsed.manifest.launcher.sha256 === launcherSha256)
       matches.push({ id, directory: join(root, 'releases', id), ...parsed, launcherSha256, bytes: bytes! });
   }
-  return matches.length === 1 ? matches[0]! : { id: null, launcherSha256 };
+  // ADR 0015: a launcher of a release that carried its own Node selects a release whose manifest this one does not read.
+  return matches.length === 1 ? matches[0]! : { id: null, launcherSha256, bundledNode: bytes!.includes('/node/bin/node"') };
 }
 
 function summary(inspection: StorageInspection): StorageSummary {
@@ -277,7 +278,7 @@ async function compatibility(context: UpgradeContext, phase: 'before-migration' 
   const { root, target } = context;
   const checks: Diagnostic[] = [];
   const support = releaseStorageSupport(target.manifest);
-  // Target release: manifest, location, private Node and its guest asset pin (selection is what the upgrade changes).
+  // Target release: manifest, location, Node range and its guest asset pin (selection is what the upgrade changes).
   const targetBlocked = target.checks.filter(item => item.status === 'blocked' && item.id !== 'release:selected');
   checks.push(
     check(
@@ -296,8 +297,12 @@ async function compatibility(context: UpgradeContext, phase: 'before-migration' 
       check(
         'upgrade:previous',
         false,
-        '<root>/factory selects no installed release (missing, edited or ambiguous launcher).',
-        'Inspect the installation; the explicit selection is never guessed or repaired by the upgrade.',
+        selected.bundledNode
+          ? 'The selected release carries its own Node: it predates releases that run on the host Node, and no upgrade crosses that change.'
+          : '<root>/factory selects no installed release (missing, edited or ambiguous launcher).',
+        selected.bundledNode
+          ? 'Install this release anew in a new installation root; this installation stays unchanged.'
+          : 'Inspect the installation; the explicit selection is never guessed or repaired by the upgrade.',
       ),
     );
   } else {
