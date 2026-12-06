@@ -10,8 +10,8 @@ import type { CandidateView } from '../../src/control/types.js';
 import { ticket } from './doubles.js';
 
 /** The view of a round that held the Ticket because these pull requests claim it. */
-const refused = (number: number, pulls: number[]): CandidateView => ({
-  ticket: ticket(number),
+const refused = (number: number, pulls: number[], repository = 'acme/project'): CandidateView => ({
+  ticket: ticket(number, repository === 'acme/project' ? {} : { repository, repositoryId: 4 }),
   observedAt: '2026-11-14T00:00:00.000Z',
   outcome: 'held',
   holds: [
@@ -29,7 +29,7 @@ const refused = (number: number, pulls: number[]): CandidateView => ({
     },
   ],
 });
-const round = (views: CandidateView[]) => ({ repository: 'acme/project', label: 'ready-for-agent', views });
+const round = (views: CandidateView[], repository = 'acme/project') => ({ repository, label: 'ready-for-agent', views });
 
 async function withStore(t: { after(fn: () => Promise<void>): void }, use: (session: Awaited<ReturnType<typeof openStore>>['session']) => Promise<void>) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-refusals-'));
@@ -68,5 +68,20 @@ test('the refusals kept stay bounded: the last five Notices of a Ticket, and a h
     assert.equal((await readRefusals(session)).length, 106);
     await recordRefusals(session, round([]));
     assert.equal((await readRefusals(session)).length, 100);
+  });
+});
+
+test('a round that listed one repository ends only the refusals of that repository', async t => {
+  await withStore(t, async session => {
+    const standing = async () =>
+      (await readRefusals(session))
+        .filter(record => record.current)
+        .map(record => record.ticket.repository)
+        .sort();
+    await recordRefusals(session, round([refused(1, [41])]));
+    await recordRefusals(session, round([refused(1, [42], 'acme/other')], 'acme/other'));
+    assert.deepEqual(await standing(), ['acme/other', 'acme/project'], 'a round of one repository leaves the refusals of the other');
+    await recordRefusals(session, round([]));
+    assert.deepEqual(await standing(), ['acme/other'], 'a round that lists no Ticket ends the refusals of its own repository');
   });
 });
