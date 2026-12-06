@@ -28,8 +28,11 @@ for (const range of [{}, { offset: 1, limit: 2 }, { offset: 2, limit: 1 }, { off
       exec() {
         return {
           async *output() {
-            // One-byte chunks fragment BOM, UTF-8, CRLF and every secret byte.
-            for (let i = 0; i < bytes.length; i++) yield { stream: 'stdout' as const, data: bytes.subarray(i, i + 1) };
+            // One-byte chunks fragment BOM, UTF-8, CRLF and every secret byte; the ASCII padding between them goes in one chunk.
+            for (let i = 0, end = 1; i < bytes.length; i = end, end = i + 1) {
+              while (bytes[i] === 0x78 && bytes[end] === 0x78) end++;
+              yield { stream: 'stdout' as const, data: bytes.subarray(i, end) };
+            }
           },
           result: Promise.resolve({ exitCode: 0 }),
         };
