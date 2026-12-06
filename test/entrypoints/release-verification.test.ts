@@ -21,7 +21,7 @@ const privateNode = 'not a node\n';
 
 /**
  * `<root>/releases/<id>` with a manifest, the launcher selecting it and, unless `assetless`, pinned guest assets. `legacy` writes the entry
- * lists of a release built before ADR 0014.
+ * lists an older release still carries.
  */
 async function installation(root: string, { assetless = false, legacy = false } = {}) {
   const application = join(root, 'releases', id);
@@ -118,7 +118,7 @@ test('a changed distributed file or guest asset blocks nothing; a missing or inv
   });
 });
 
-test('a manifest of a release built before ADR 0014, with its entry lists, is recognized and the lists are ignored', async () => {
+test('a manifest of an older release, with its entry lists, is recognized and the lists are ignored', async () => {
   await workspace(async root => {
     const { application } = await installation(root, { legacy: true });
     await writeFile(join(application, 'dist', 'cli.js'), 'export {}; \n');

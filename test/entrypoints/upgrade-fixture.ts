@@ -41,7 +41,7 @@ export type StorageDeclaration = false | { format: number; migratesFrom: number[
 /**
  * A release tree `releases/<id>` with a valid manifest; `storage` false omits the storage declaration (a release operating format 1 only), by
  * default this checkout's. `configurationSchema` null omits the configuration declaration; by default this checkout's. `legacyFiles` writes the
- * entry lists a release built before ADR 0014 carries.
+ * entry lists an older release still carries.
  */
 export async function fakeRelease(
   root: string,
@@ -101,7 +101,7 @@ export async function installation(
   const previous = await fakeRelease(root, 'mvp-32.1', {
     storage,
     skillPack: 'factory-skills-v4',
-    // The selected release of an existing installation was built before ADR 0014.
+    // The selected release of an existing installation is older: its manifest still lists its entries.
     legacyFiles: true,
     ...(options.previousConfigurationSchema === undefined ? {} : { configurationSchema: options.previousConfigurationSchema }),
   });

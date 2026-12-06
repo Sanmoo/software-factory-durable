@@ -9,7 +9,7 @@ import { factorySkillPackIds } from '../../src/contracts/index.js';
 import { claudeCodeExecutable } from '../../src/workers/index.js';
 import { builtRelease, check, id, manifestSha256, sha, type Check } from './release-fixture.js';
 
-// I-local (ticket 32): artifact layout/manifest pins, a changed or mis-extracted release that still runs, and a foreign-root or manifestless one that fails.
+// I-local: artifact layout/manifest pins, a changed or mis-extracted release that still runs, and a foreign-root or manifestless one that fails.
 let work: string,
   assets: string,
   output: string,
@@ -63,7 +63,7 @@ test('build: one exclusive archive with checksum and manifest pinning Node/SDKs/
   const manifest = JSON.parse(await readFile(join(root, 'releases', id, 'release-manifest.json'), 'utf8'));
   assert.equal(await readFile(join(output, 'release-manifest.json'), 'utf8'), await readFile(join(root, 'releases', id, 'release-manifest.json'), 'utf8'));
   assert.equal(sha(await readFile(join(output, 'release-manifest.json'))), report.manifestSha256);
-  // ADR 0014: identity and pins only, without the entry lists of the release or of its guest assets.
+  // Identity and pins only, without the entry lists of the release or of its guest assets.
   assert.deepEqual([manifest.files, manifest.guestAssets.files, manifest.guestAssets.manifestSha256], [undefined, undefined, manifestSha256]);
   assert.equal(manifest.node.version, '24.21.0');
   assert.equal(manifest.node.sha256, sha(await readFile(process.execPath)));
@@ -111,7 +111,7 @@ test('a release serves only its own canonical root; an extraction without -p and
   assert.equal(elsewhere.status, 2);
   assert.match(elsewhere.stderr, /RELEASE_ROOT_MISMATCH/);
   await assert.rejects(stat(other), { code: 'ENOENT' });
-  // The content of an installed release is not checked (ADR 0014): modes changed by an extraction without -p are not refused.
+  // The content of an installed release is not checked: modes changed by an extraction without -p are not refused.
   const masked = join(work, 'masked');
   await mkdir(masked, { mode: 0o700 });
   assert.equal(spawnSync('sh', ['-c', `umask 077 && tar --no-same-permissions -xkf "$1" -C "$2"`, 'sh', join(output, report.archive), masked]).status, 0);

@@ -22,7 +22,7 @@ import {
 } from './release.js';
 
 /**
- * DEVELOPMENT BUILD TOOL (ticket 32), never run on the operator host. Assembles a self-contained release from an already built and
+ * DEVELOPMENT BUILD TOOL, never run on the operator host. Assembles a self-contained release from an already built and
  * prepared development checkout (`tsc` output and verified private SDK profiles): emitted JavaScript only, the runtime dependency
  * closure of the lockfile, the private Node, the private SDK profiles, the Factory skill packs and the pinned guest assets, plus a manifest
  * of its identity and pins. No bundler, TypeScript runner, `npm install` or download: everything is copied from pinned, verified local inputs.
