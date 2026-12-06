@@ -53,6 +53,7 @@
   "imports": {
     "#factory-pi": "@earendil-works/pi-coding-agent",
     "#factory-pi-auth-storage": "./pi-sdk/dist/core/auth-storage.js",
+    "#factory-pi-mime": "./pi-sdk/dist/utils/mime.js",
     "#factory-pi-model-runtime": "./pi-sdk/dist/core/model-runtime.js",
     "#factory-pi-prompt-templates": "./pi-sdk/dist/core/prompt-templates.js",
     "#factory-pi-core/*": "./pi-sdk/dist/core/*"
