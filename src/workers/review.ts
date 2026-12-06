@@ -98,7 +98,7 @@ export const opinionMaxBytes = 20 * 1024;
 /**
  * Host observation of the reviewer's native reads (what was actually read, failures and truncation not overcome). A path is fully read
  * when the union of its read windows, arrived in any order, covers it from line 1 to a window that ended with the file.
- * Ticket 51 (pilot 35): a window asked past the end of a file the reviewer read to its last line (the SDK's "Offset N is beyond end of file")
+ * A window asked past the end of a file the reviewer read to its last line (the SDK's "Offset N is beyond end of file")
  * is not a failed source read, whatever the order of the two reads; every failed read that remains names its path and offset.
  */
 /** A failed read the Host observed: the path (as read) and, when the reviewer asked for one, the 1-based line offset. */
@@ -160,7 +160,7 @@ export function createReadObserver(options: { bash?: boolean } = {}) {
       if (truncation?.truncated === true) cover(path, offset, offset + (truncation.outputLines ?? 0));
       else if (input.limit === undefined) cover(path, offset, Infinity);
       else {
-        // Real run q21-human-v8: a limited read reached the end when the file ENDED inside the window — the SDK then returns it without
+        // A limited read reached the end when the file ENDED inside the window — the SDK then returns it without
         // truncation and without its "[N more lines in file. Use offset=X to continue.]" notice; with the notice, the window covers up to X.
         const text = ('content' in outcome ? (outcome.content ?? []) : []).map(block => block.text ?? '').join('');
         const more = /\n\[\d+ more lines in file\. Use offset=(\d+) to continue\.\]$/.exec(text);

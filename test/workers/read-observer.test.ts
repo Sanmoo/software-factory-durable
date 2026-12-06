@@ -139,7 +139,7 @@ test('windows with a gap between them are never a full read, in any order, and a
   }
 });
 
-test('what bash shows never covers a required input', () => {
+test('what bash shows never covers a required source', () => {
   const observer = createReadObserver({ bash: true });
   observer.observeBash();
   observer.observe({ path: '/workspace/checkout/docs/A.md', offset: 1, limit: 10 }, window(1, 30, 11));
