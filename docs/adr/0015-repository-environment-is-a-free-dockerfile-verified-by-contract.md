@@ -1,6 +1,6 @@
 # 0015. O ambiente do repositório é um Dockerfile livre, construído isolado e verificado por contrato
 
-Status: aceita (spec #452, 2026-12-06).
+Status: aceita (spec #452, 2026-12-06). Emendada pela [ADR 0017](0017-gondolin-removed-lambda-only-adapter.md) (#549, 2026-12-06): o Gondolin saiu, e a imagem é construída só pelo build da AWS do `lambda`.
 
 **Contexto.** Cada repositório declarava o ambiente dos seus Trabalhos em `.factory/environment.yaml`, um esquema fechado: pacotes `apk` em versão Alpine exata e imagens pré-baixadas por digest, sem scripts nem comandos livres (a regra do ticket 44, spec §7.4). O esquema prendia o Developer ao Alpine e ao musl, não tinha passo de setup, e o pin apodrecia: o mirror Alpine guarda só o build atual de cada pacote, e uma versão declarada some quando sai um `-rN` novo.
 

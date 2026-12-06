@@ -1,6 +1,6 @@
 # 0011. Uma instalação combina adapters de Sandbox, e a branch é a fonte da verdade do trabalho em andamento
 
-Status: aceita (grilling sobre #254, 2026-12-05). Substitui a decisão V2-01 da spec v2 (`.scratch/software-factory-v2/spec.md`) e aplica V2-04 por adapter.
+Status: aceita (grilling sobre #254, 2026-12-05). Substitui a decisão V2-01 da spec v2 (`.scratch/software-factory-v2/spec.md`) e aplica V2-04 por adapter. Emendada pela [ADR 0017](0017-gondolin-removed-lambda-only-adapter.md) (#549, 2026-12-06): o Gondolin saiu e o `lambda` é o único adapter, o filtro por capacidade e o impedimento de V2-04 saíram, e a combinação de adapters espera o Daytona.
 
 **Contexto.** V2-01 fixou um único adapter de Sandbox por instalação, sem Slots por adapter nem política híbrida. Isso impede somar capacidades de providers diferentes, por exemplo 2 Slots no Gondolin e 2 no Lambda.
 
