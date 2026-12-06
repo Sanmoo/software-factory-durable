@@ -185,7 +185,13 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: { r
     const configuration = (await readConfiguration(root)).configuration;
     assert.equal(configuration.valid, true, JSON.stringify(configuration));
     if (!configuration.valid) throw new Error('unreachable');
-    const composed = composeProductionAccess({ root, github: githubBoundary.github, effective: configuration.effective, jira: { transport } });
+    // The GitHub consumption is the boundary's too: it is never measured here.
+    const { github: _consumption, ...composed } = composeProductionAccess({
+      root,
+      github: githubBoundary.github,
+      effective: configuration.effective,
+      jira: { transport },
+    });
     // The GitHub double lists every issue as acme/project's: here each repository lists its own, under its own id.
     const listCandidates: typeof github.tracker.listCandidates = async scope => {
       const listing = await github.tracker.listCandidates(scope);

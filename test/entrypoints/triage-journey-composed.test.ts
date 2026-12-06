@@ -301,6 +301,9 @@ test('GitHub: a needs-triage issue is investigated, its Verdict published, and a
   assertNoTriageTrace('the Work', [final[0], await shown(w, final[0]!)], request, comment);
 });
 
+/** The composed access without its GitHub consumption, which belongs to the boundary that is never reached. */
+const withoutConsumption = ({ github: _consumption, ...access }: AccessDependencies): AccessDependencies => access;
+
 /** The GitHub boundary of the Jira case: never reached (the GitHub contracts of the destination are doubled), every call recorded. */
 function unreachableGitHub() {
   const calls: string[] = [];
@@ -377,7 +380,8 @@ async function cardJourney(t: Parameters<typeof triageWorld>[0]) {
     ports: await productionTriageNumbers({ root, release: 'release-under-test', effective, github: boundary.github }),
     execution: builders.ports,
     access: (): AccessDependencies => ({
-      ...composeProductionAccess({ root, github: boundary.github, effective, jira: { send: server.send } }),
+      // The GitHub consumption is the boundary's too: it is never measured here.
+      ...withoutConsumption(composeProductionAccess({ root, github: boundary.github, effective, jira: { send: server.send } })),
       tracker: { ...destination.tracker, checkAccess: async () => ({ status: 'ok' }) as never },
       repository: { ...destination.repository, checkAccess: async () => ({ status: 'ok' }) as never },
       factoryApp: async () => app,
