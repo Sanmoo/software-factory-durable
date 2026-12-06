@@ -31,7 +31,7 @@
       "args": ["--version"],
       "pattern": "Docker version ([0-9]+(?:\\.[0-9]+)+)",
       "minimum": "20.10.0",
-      "why": "The Docker CLI of the Builder, from the same line as the daemon. The clean stop of a gondolin guest stops the containers only through /usr/bin/docker."
+      "why": "The Docker CLI of the Builder, from the same line as the daemon."
     },
     {
       "id": "dockerd",
