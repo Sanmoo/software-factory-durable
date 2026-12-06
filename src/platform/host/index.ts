@@ -6,7 +6,7 @@ export {
   createSecretPublisher,
   createOwnerSecretReceiver,
   deliverSchema,
-  interruptionCauseSchema,
+  interruptionCauseField,
   mcpCallsSchema,
   overageSchema,
   secretChannelFailures,

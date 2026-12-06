@@ -15,8 +15,9 @@ import { context, guestDisk, modelId, pack } from './claude-code-worker.fixture.
 // transport and Records. The binary's own behaviour (its inventory, resume, retries, process lifetime) is proved against the binary itself
 // in the process tests; the double runs no hook and resumes no session.
 
-/** A scripted response, or a request the binary retries with this error class until the session ends (ten attempts at most). */
-export type HarnessTurn = ScriptedTurn | { retry: string };
+/** A scripted response, a request the binary retries with this error class until the session ends (ten attempts at most), or a request that
+ * takes this long before answering. */
+export type HarnessTurn = ScriptedTurn | { retry: string } | { waitMs: number };
 type SdkTool = { name: string; handler(args: unknown, extra: unknown): Promise<{ content: unknown[]; isError?: boolean }> };
 
 /** What the doubled Harness saw: the session options, each request to the model, and each tool call with its result. */
@@ -50,6 +51,11 @@ function doubledQuery(turns: HarnessTurn[], log: HarnessLog) {
             yield message({ type: 'system', subtype: 'api_retry', error: turn.retry, attempt });
           }
           return;
+        }
+        if ('waitMs' in turn) {
+          log.requests++;
+          await new Promise(resolve => setTimeout(resolve, turn.waitMs));
+          continue;
         }
         log.requests++;
         const id = `msg_${log.requests}`;
@@ -123,16 +129,36 @@ export async function reviewInProcess(t: TestContext, turns: HarnessTurn[], owne
   return { ...run, result: run.result as typeof run.result & { opinion: Record<string, unknown> } };
 }
 
+/** The Host policies of a Builder session on the doubled Harness that the tests vary. */
+export type SessionPolicies = {
+  /** The owner's abort signal of the invocation; absent, one that never aborts. */
+  signal?: AbortSignal;
+  /** The invocation's explicit Host deadline. */
+  deadlineMs?: number;
+  /** Aborts when the boot is due to be swapped: the Builder yields at its next tool boundary. */
+  bootSwap?: AbortSignal;
+  /** Runs while each Bash call runs in the guest. */
+  onBash?: (command: string) => Promise<void>;
+};
+
 /** A Builder's session on the doubled Harness, by import, with the pack and an edit bound as the process fixture's `launch` starts it. */
-export async function buildInProcess(t: TestContext, turns: HarnessTurn[]) {
+export async function buildInProcess(t: TestContext, turns: HarnessTurn[], policies: SessionPolicies = {}) {
   const invocation: Started = {
     context,
     prompt: `/implement https://example.invalid/issues/1 phase=${context.phaseId}`,
     modelBudget: 'builder-v1',
     skillPack: pack,
     editSourceMaxBytes: 8192,
+    ...(policies.deadlineMs === undefined ? {} : { deadlineMs: policies.deadlineMs }),
   };
-  return inProcess(t, turns, {}, invocation, { skillPackFiles: await skillPackGuestFiles(pack), editSourceMaxBytes: 8192 });
+  return inProcess(
+    t,
+    turns,
+    policies.onBash === undefined ? {} : { onBash: policies.onBash },
+    invocation,
+    { skillPackFiles: await skillPackGuestFiles(pack), editSourceMaxBytes: 8192 },
+    policies,
+  );
 }
 
 type Started = Omit<Parameters<typeof startWorker>[2], 'signal'>;
@@ -143,6 +169,7 @@ async function inProcess(
   owner: Pick<Reviewer, 'files' | 'lostBash' | 'onBash' | 'directory'>,
   started: Started,
   binding: Parameters<typeof nativeOwner>[2],
+  policies: Omit<SessionPolicies, 'deadlineMs' | 'onBash'> = {},
 ) {
   Object.assign(log, { options: [], requests: 0, calls: [] });
   script.splice(0, script.length, ...turns);
@@ -164,10 +191,17 @@ async function inProcess(
     modelId,
     credentialFile,
   };
-  const invocation = { ...started, signal: new AbortController().signal };
+  const invocation = { ...started, signal: policies.signal ?? new AbortController().signal };
   const receipt = await startWorker(profile, f.records, invocation);
   const oauth = { acknowledgeSecrets: async () => {}, registerSecret: (value: string) => f.records.registerSecret(value), publicInputIsSafe: () => true };
   const sandbox = createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint });
-  const result = (await executeSession({ profile, records: f.records, sandbox, oauth }, invocation, receipt)) as Record<string, unknown>;
+  const sessionOptions = {
+    profile,
+    records: f.records,
+    sandbox,
+    oauth,
+    ...(policies.bootSwap === undefined ? {} : { bootSwap: policies.bootSwap }),
+  };
+  const result = (await executeSession(sessionOptions, invocation, receipt)) as Record<string, unknown>;
   return { result, disk, harness: { ...log } };
 }

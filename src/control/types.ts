@@ -2777,6 +2777,8 @@ export type ChainExecutionView = {
   purpose: 'implementation' | 'publication' | 'repair' | 'reconciliation' | 'resumption' | 'recovery';
   outcome: string | null;
   code: string | null;
+  /** The interruption cause its worker knew (the code is unchanged); null = unknown, never invented. */
+  cause: InterruptionCause | null;
   /** The Sandbox adapter the Execution runs on; null when it was recorded before storage format 5. */
   adapter: string | null;
   environment: string | null;

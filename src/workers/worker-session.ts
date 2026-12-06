@@ -342,11 +342,12 @@ export async function executeSession(options: Options, invocation: Invocation, r
         yielded = true;
         setImmediate(() => abortSession());
       };
-      // The first cause a tool knew. Its command leaves this worker only through the Records secret filter, bounded.
+      // The first cause a tool knew. Only a command timeout is recorded on this Harness; its command leaves this worker only through the
+      // Records secret filter, bounded.
       let interruptionCause: InterruptionCause | undefined;
       const critical = (cause?: InterruptionCause) => {
         interrupted = true;
-        if (cause && !interruptionCause) {
+        if (cause?.kind === 'command-timeout' && !interruptionCause) {
           let command = effectTextWithheld;
           try {
             command = options.records.filterText(cause.command).slice(0, effectDescriptionLimit);

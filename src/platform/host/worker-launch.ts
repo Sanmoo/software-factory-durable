@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { builderBudgetV1, harnessOf, qualificationRequestsV1, reviewerBudgetV1, sessionFormats, type InterruptionCause } from '../../contracts/index.js';
 import {
   createOwnerSecretReceiver,
-  interruptionCauseSchema,
+  interruptionCauseField,
   mcpCallsSchema,
   overageSchema,
   secretSyncLimit,
@@ -261,7 +261,7 @@ const completedSchema = z.discriminatedUnion('status', [
   z.strictObject({
     status: z.literal('failure'),
     code: z.string(),
-    cause: interruptionCauseSchema.optional(),
+    cause: interruptionCauseField,
     session: z.record(z.string(), z.json()).optional(),
     sessionAbsent: z.literal(true).optional(),
     quotaResetsAt: z.iso.datetime().optional(),
@@ -525,7 +525,7 @@ function superviseWorker(
             harnessFailure: z.enum(['credential-refused', 'model-not-found', 'quota-limit']).optional(),
             quotaResetsAt: z.iso.datetime().optional(),
             limitExceeded: z.enum(['tool-bytes', 'context', 'provider-bytes']).optional(),
-            cause: interruptionCauseSchema.optional(),
+            cause: interruptionCauseField,
             mcpCalls: mcpCallsSchema.optional(),
             overage: overageSchema,
           }),

@@ -3,7 +3,7 @@ import { present } from './optional-field.js';
 import { createRecords } from '../records/index.js';
 import { z } from 'zod';
 import {
-  interruptionCauseSchema,
+  interruptionCauseField,
   mcpCallsSchema,
   overageSchema,
   readPreservedSession,
@@ -193,7 +193,7 @@ const completionSchema = z.discriminatedUnion('status', [
   z.strictObject({
     status: z.literal('failure'),
     code: z.string(),
-    cause: interruptionCauseSchema.optional(),
+    cause: interruptionCauseField,
     session: sessionRefSchema.optional(),
     sessionAbsent: z.literal(true).optional(),
     quotaResetsAt: z.iso.datetime().optional(),
