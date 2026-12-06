@@ -2027,7 +2027,7 @@
     {
       "file": "src/workers/bash.ts",
       "function": "builderBash > native > exec",
-      "complexity": 17,
+      "complexity": 16,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 17."
     },
     {
