@@ -10,7 +10,7 @@ globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => 
   assert.equal(headers.get('authorization'), 'Bearer synthetic-key');
   const body = input instanceof Request ? await input.text() : String(init?.body);
   assert.doesNotMatch(body, /synthetic-secret|synthetic-key/);
-  assert.doesNotMatch(body, /\"name\":\"(?:bash|write|edit)\"/);
+  assert.doesNotMatch(body, /\"name\":\"(?:write|edit)\"/);
   requests++;
   assert.ok(requests <= 2);
   if (requests === 2) assert.match(body, /█/);

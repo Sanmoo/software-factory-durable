@@ -294,7 +294,7 @@ for (const [name, source, mime, role] of [
           assert.equal(headers.get('authorization'), 'Bearer synthetic-key');
           const body = input instanceof Request ? await input.text() : String(init?.body);
           assert.doesNotMatch(body, /synthetic-secret|synthetic-key|segredo|ação/);
-          assert.doesNotMatch(body, /"name":"(?:bash|write|edit)"/, 'a reviewer is offered no mutating tool');
+          assert.doesNotMatch(body, /"name":"(?:write|edit)"/, 'a reviewer is offered no mutating tool');
           requests++;
           assert.ok(requests <= (contaminated ? 1 : 2), 'no next model turn after failed protection');
           if (requests === 2) {

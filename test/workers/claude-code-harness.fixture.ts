@@ -116,7 +116,6 @@ export type Reviewer = {
   role?: 'standards' | 'spec';
   files?: Record<string, string>;
   review: Record<string, unknown>;
-  reviewerBash?: true;
   lostBash?: string[];
   onBash?: (command: string) => Promise<void>;
   /** The worker's profile directory, with its sessions directory; absent, one of this run. */
@@ -131,9 +130,8 @@ export async function reviewInProcess(t: TestContext, turns: HarnessTurn[], owne
     prompt: 'Review round 1.',
     modelBudget: 'reviewer-v1' as const,
     review: owner.review as never,
-    ...(owner.reviewerBash && { reviewerBash: true }),
   };
-  const run = await inProcess(t, turns, owner, invocation, { reviewerBash: owner.reviewerBash === true });
+  const run = await inProcess(t, turns, owner, invocation, { reviewerBash: true });
   return { ...run, result: run.result as typeof run.result & { opinion: Record<string, unknown> } };
 }
 

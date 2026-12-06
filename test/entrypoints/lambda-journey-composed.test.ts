@@ -25,7 +25,7 @@ const sha = (text: string) => createHash('sha256').update(text).digest('hex');
  * The guest's shell commands are handlers on the fake guest, registered by exact text.
  */
 function scriptedWorkers(input: { root: string; gh: GhPort; guests: ReturnType<typeof lambdaGuestFake> }) {
-  const launched: { role: string; phaseId: string; prompt: string; pushPolicy: unknown; handoff: boolean; boot: string; reviewerBash: boolean | null }[] = [];
+  const launched: { role: string; phaseId: string; prompt: string; pushPolicy: unknown; handoff: boolean; boot: string }[] = [];
   const effects: { kind: string; detail?: unknown }[] = [];
   const commands = input.guests.world.commands;
   const launcher: LambdaWorkerLauncher = async (request, endpoint, signal, _secrets, _relay, onHandoff = () => {}) => {
@@ -37,7 +37,6 @@ function scriptedWorkers(input: { root: string; gh: GhPort; guests: ReturnType<t
       pushPolicy: request.pushPolicy ?? null,
       handoff: request.handoff !== undefined,
       boot: context.bootRef,
-      reviewerBash: request.reviewerBash ?? null,
     });
     const receipt = { workId: context.workId, id: randomUUID() };
     const tools = createSandbox({ root: input.root, toolEndpoint: endpoint });
@@ -306,11 +305,6 @@ test('with the Lambda adapter, a Work without external waits goes from the Ticke
   const programs = guest.executions.map(item => item.program);
   assert.equal(programs.filter(name => name === 'proposal-identity').length >= 4, true, programs.join(','));
   assert.deepEqual([...new Set(guest.executions.filter(item => item.program === 'proposal-identity').map(item => item.user))], ['builder']);
-  // The installation's adapter declares the reviewers' Bash, so every reviewer was launched with it and no Builder was.
-  assert.deepEqual([...new Set(workers.launched.map(item => `${item.role === 'builder' ? 'builder' : 'reviewer'}:${item.reviewerBash}`))].sort(), [
-    'builder:null',
-    'reviewer:true',
-  ]);
   // The reviewers ran as the read-only user, with `read` and `bash`.
   assert.deepEqual(
     workers.effects.filter(effect => effect.kind.startsWith('reviewer-bash')).map(effect => effect.detail),

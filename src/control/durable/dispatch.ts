@@ -765,7 +765,6 @@ export function createDispatcher(deps: {
         ? planReviews({
             executionId,
             round,
-            reviewerBash: reviews.reviewer.reviewerBash === true,
             attempt: 1,
             handoff: event.summary,
             authorizedChanges: await authorizedChangesOf(work.work_id, execution),
@@ -983,7 +982,6 @@ export function createDispatcher(deps: {
       const next = planReviews({
         executionId,
         round,
-        reviewerBash: reviews.reviewer.reviewerBash === true,
         attempt: decision.attempt,
         handoff: event.summary,
         authorizedChanges: await authorizedChangesOf(work.work_id, execution),

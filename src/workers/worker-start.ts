@@ -66,8 +66,6 @@ export type Invocation = {
   imageSourceMaxBytes?: number;
   editSourceMaxBytes?: number;
   copyOutput?: boolean;
-  /** Standards/Spec only: the adapter offers the reviewers its read-only `bash`, so the session has `read` and `bash`. */
-  reviewerBash?: boolean;
   selectedOutputCopies?: readonly string[];
   /** Builder only: the Factory's own versioned skill pack (resource loader skills + /implement, /pr templates). */
   skillPack?: SkillPackId;

@@ -77,12 +77,8 @@ test('AC2/AC6: plans keep Spec on the preserved request and Standards on the pre
   }
 });
 
-test('the reviewer prompt tells what the reviewer has: only read, or read and bash with its limits when the adapter offers it', () => {
+test('the reviewer prompt tells what the reviewer has: read, and bash with its limits', () => {
   for (const plan of planReviews({ executionId: 'x', round: 1, attempt: 1, handoff })) {
-    assert.match(plan.prompt, /You have ONLY the read tool/);
-    assert.match(plan.prompt, /cannot run commands, list directories, search/);
-  }
-  for (const plan of planReviews({ executionId: 'x', round: 1, attempt: 1, handoff, reviewerBash: true })) {
     assert.match(plan.prompt, /You have the read and bash tools/);
     assert.match(plan.prompt, /bash runs as a user that only reads and serves search, directory listing and git/);
     assert.match(plan.prompt, /cannot write to the checkout or the artifacts, use Docker or reach any credential/);

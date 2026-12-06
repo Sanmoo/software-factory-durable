@@ -11,7 +11,7 @@ globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => 
   assert.equal(headers.get('authorization'), 'Bearer synthetic-key');
   const body = input instanceof Request ? await input.text() : String(init?.body);
   assert.doesNotMatch(body, /synthetic-secret|synthetic-key|segredo|ação/);
-  assert.doesNotMatch(body, /\"name\":\"(?:bash|write|edit)\"/);
+  assert.doesNotMatch(body, /\"name\":\"(?:write|edit)\"/);
   const blocked = body.includes('blocked-image');
   const user = JSON.parse(body).messages.find((message: { role: string }) => message.role === 'user');
   const description = JSON.stringify(user);

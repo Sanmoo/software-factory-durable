@@ -463,8 +463,6 @@ function lambdaOptions({ service, transport, clock, imageWait, workerLauncher, o
   };
 }
 
-/** The reviewers' Host policy: the release's, with the Bash the sandbox runs as a guest user that only reads. */
-const reviewerPolicy = { ...productionProfile.reviewer, reviewerBash: true };
 
 type SelectedAdapter = Extract<ReturnType<typeof selectSandboxAdapter>, { status: 'selected' }>;
 /** What refuses the whole composition before anything is composed, or the installation's selected adapters in their order. */
@@ -623,7 +621,7 @@ export async function composeProductionExecution(input: ProductionInput): Promis
     // Ticket 13: multi-round reviews (treatments, Host-evidenced gates, end-of-Execution verification) with the release's bound.
     // Ticket 28: partial review recovery (only the failed reviewer re-obtained on the unchanged proposal; lost notifications from Records).
     reviews: {
-      reviewer: reviewerPolicy,
+      reviewer: { ...productionProfile.reviewer },
       rounds: { ...productionProfile.reviewRounds },
       partialRecovery: true,
     },

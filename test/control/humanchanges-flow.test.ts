@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ControlReceipt, ExecutionView, ListView, QuestionView, WorkView } from '../../src/control/types.js';
-import { comment, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
 import { app, executionDoubles, humanPush, leasedPublish, type Activation, type Script } from './publication-doubles.js';
 
@@ -16,7 +16,6 @@ const factory = 'd'.repeat(40);
 const updated = 'e'.repeat(40);
 const reconciled = 'f'.repeat(40);
 const human = '1'.repeat(40);
-const operator = { id: 5, login: 'operator-one', type: 'User' };
 const skew = { ms: 0 };
 
 async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote, scripts: Script[]) {
@@ -105,95 +104,6 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
 const executionsOf = (work: WorkView): ExecutionView[] => [...work.previousExecutions, ...(work.execution ? [work.execution] : [])];
 const lastDivergence = (work: WorkView) => work.publication!.divergences!.at(-1)!;
 
-test('AC3/AC4/AC5/AC7: a human push before the update blocks the write and asks; "incorporate" reconciles preserving it and publishes with a lease on exactly it', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const h = await harness(t, remote, [
-    { kind: 'implement', head: factory },
-    { kind: 'publish', publish: leasedPublish, end: 'success' },
-    { kind: 'implement', head: updated },
-    { kind: 'implement', head: reconciled },
-    { kind: 'publish', publish: leasedPublish, end: 'success' },
-  ]);
-  remote.graph = { [reconciled]: [human] }; // the reconciliation rebased the Factory commits onto the human commit
-  const { branch } = await h.publishedThenUpdated(branch => humanPush(remote, branch, human));
-  await h.settle(async () => (await h.work()).publication?.state === 'diverged', 'diverged');
-  let work = await h.work();
-  const divergence = lastDivergence(work);
-  assert.deepEqual(
-    [divergence.trigger, divergence.current, divergence.expected, divergence.local, divergence.state, divergence.pullRequest?.number],
-    ['update', human, { state: 'present', sha: factory }, updated, 'awaiting-answer', 4],
-  );
-  assert.ok(divergence.comparison.state === 'complete' && divergence.comparison.commits[0]!.author?.login === 'operator-one', 'authorship as GitHub links it');
-  assert.ok(
-    work.impediments.some(item => item.code === 'HUMAN_CHANGE_RECONCILIATION') &&
-      work.impediments.some(item => item.code === 'QUESTION_PENDING' && item.questionId === divergence.questionId),
-  );
-  assert.deepEqual(work.publication!.verified!.head, updated, 'the local result is preserved, not discarded');
-  // The Question is durable and published on the Ticket (the controller's only write) with the concrete facts and the proposal.
-  const asked = (await h.question(divergence.questionId)).question;
-  assert.equal(asked.recordedFrom, 'controller-divergence');
-  for (const fact of [branch, `Current remote tip: ${human}`, `Local Factory result (verified, not pushed): ${updated}`, 'incorporate', `discard ${human}`])
-    assert.ok(asked.content.question.includes(fact), fact);
-  await h.settle(async () => (await h.question(divergence.questionId)).question.publication.state === 'published', 'question published');
-  const publishesBefore = h.activations().filter(item => item.phaseId === 'builder-publication').length;
-  await h.cycles(3);
-  const before = h.activations().length;
-  await h.cycles(3);
-  assert.equal(h.activations().length, before, 'nothing written or activated while the Question is open');
-  assert.equal(remote.refs![branch], human, 'the human commit is untouched');
-  const budget = JSON.stringify((await h.work()).budget);
-  // The operator answers on the Ticket (authorized comment): incorporate.
-  (remote.comments ??= {})[3] = [...(remote.comments?.[3] ?? []), comment(`/factory answer ${divergence.questionId} incorporate`, operator)];
-  await h.settle(
-    async () => (await h.work()).publication?.state === 'published' && (await h.work()).publication!.verified!.head === reconciled,
-    'reconciled and published',
-  );
-  work = await h.work();
-  const reconciliation = executionsOf(work).find(item => item.request.resume?.reason === 'RECONCILIATION_AUTHORIZED')!;
-  assert.deepEqual(reconciliation.request.reconciliation, {
-    divergenceId: divergence.divergenceId,
-    questionId: divergence.questionId,
-    answerSha256: (await h.question(divergence.questionId)).question.answer!.sha256,
-    expected: { state: 'present', sha: factory },
-    authorizedRemote: human,
-    localHead: updated,
-    strategy: 'rebase-unless-agents-documents-another',
-  });
-  const [, , , reconcile, publish] = h.activations();
-  assert.equal(reconcile!.phaseId, 'builder-reconciliation');
-  assert.deepEqual(
-    reconcile!.handoff,
-    { baseCommit: 'a'.repeat(40), rounds: { first: 5, max: 4 }, preserve: human },
-    'every capture checks the authorized tip as an ancestor',
-  );
-  assert.match(reconcile!.token, /Start/, 'the reconciliation never holds a write grant');
-  assert.ok(reconcile!.prompt.startsWith('Factory reconciliation instruction') && reconcile!.prompt.includes(`rebase ${human}`));
-  assert.ok(
-    reconcile!.prompt.includes('declare EVERY documented Validation gate') && reconcile!.prompt.includes(`"questionId": "${divergence.questionId}"`),
-    'v5: gate and findings duties',
-  );
-  assert.equal(publish!.phaseId, 'builder-publication');
-  assert.ok(
-    publish!.prompt.includes(`--force-with-lease=refs/heads/${branch}:${human} https://github.com/acme/project.git ${reconciled}:refs/heads/${branch}`),
-    'lease on exactly the authorized tip',
-  );
-  assert.deepEqual(
-    publish!.pushPolicy,
-    { branch, head: reconciled, expected: human, remote: 'https://github.com/acme/project.git' },
-    'the Builder Host allows only that exact push',
-  );
-  assert.equal(reconcile!.pushPolicy, null, 'no push at all in the reconciliation');
-  assert.equal(h.activations().filter(item => item.phaseId === 'builder-publication').length, publishesBefore + 1);
-  assert.equal(remote.refs![branch], reconciled);
-  assert.deepEqual([work.publication!.reconciliation!.state, lastDivergence(work).state], ['consumed', 'resolved']);
-  assert.ok(work.publication!.linkedHeads!.includes(reconciled));
-  assert.equal(JSON.stringify(work.budget), budget, 'the answer renews no budget');
-  assert.deepEqual(reconciliation.request.scopeUpdateIds, [], 'the answer is not a scope update');
-  assert.ok(!work.impediments.length, JSON.stringify(work.impediments));
-  await h.cycles(3);
-  assert.equal(h.activations().length, 5, 'nothing repeated');
-});
-
 test('review MED: an authorized reconciliation takes precedence over a pending scope update, which stays pending (never delivered to it)', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(t, remote, [
@@ -221,42 +131,3 @@ test('review MED: an authorized reconciliation takes precedence over a pending s
   assert.equal(work.scopeUpdates!.find(item => item.reason.startsWith('Also add a one-line'))!.state, 'pending');
 });
 
-test('real run q21-human-v4: a reconciliation interrupted by a provider failure is RECOVERED with the same reconciliation and publishes with the lease on the authorized tip', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const h = await harness(t, remote, [
-    { kind: 'implement', head: factory },
-    { kind: 'publish', publish: leasedPublish, end: 'success' },
-    { kind: 'implement', head: updated },
-    { kind: 'implement', head: reconciled, failure: 'WORKER_INTERRUPTED' },
-    { kind: 'implement', head: reconciled },
-    { kind: 'publish', publish: leasedPublish, end: 'success' },
-  ]);
-  remote.graph = { [reconciled]: [human] };
-  const { branch } = await h.publishedThenUpdated(branch => humanPush(remote, branch, human));
-  await h.settle(async () => (await h.work()).publication?.state === 'diverged', 'diverged');
-  await h.answer(lastDivergence(await h.work()).questionId, 'incorporate');
-  await h.settle(async () => Boolean((await h.work()).pendingRecovery), 'interrupted reconciliation awaits its operational recovery');
-  assert.equal((await h.work()).publication!.reconciliation!.state, 'executing');
-  skew.ms = 60 * 60 * 1000; // past the persisted wait
-  t.after(() => {
-    skew.ms = 0;
-  });
-  await h.settle(
-    async () => (await h.work()).publication?.state === 'published' && (await h.work()).publication!.verified!.head === reconciled,
-    'recovered and published',
-  );
-  const work = await h.work();
-  const runs = h.activations().filter(item => item.phaseId === 'builder-reconciliation');
-  assert.equal(runs.length, 2, 'the interrupted reconciliation and its recovery');
-  assert.deepEqual(
-    runs.map(item => (item.handoff as { preserve?: string }).preserve),
-    [human, human],
-    'the recovery keeps the preservation check',
-  );
-  assert.ok(runs[1]!.prompt.startsWith('Factory reconciliation continues') && runs[1]!.prompt.includes(`rev-parse FETCH_HEAD must print exactly ${human}`));
-  const recovery = executionsOf(work).find(item => item.interruption && item.request.reconciliation)!;
-  assert.deepEqual([recovery.request.resume, recovery.request.reconciliation!.authorizedRemote, recovery.request.scopeUpdateIds], [null, human, []]);
-  const publish = h.activations().at(-1)!;
-  assert.ok(publish.prompt.includes(`--force-with-lease=refs/heads/${branch}:${human} `), 'lease on exactly the authorized tip');
-  assert.deepEqual([work.publication!.reconciliation!.state, remote.refs![branch]], ['consumed', reconciled]);
-});

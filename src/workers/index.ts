@@ -504,7 +504,6 @@ export function createWorkers(configuration?: Configuration) {
         context: invocation.context,
         prompt: invocation.prompt,
         ...(invocation.copyOutput === undefined ? {} : { copyOutput: invocation.copyOutput }),
-        ...present('reviewerBash', invocation.reviewerBash),
         ...(invocation.selectedOutputCopies === undefined ? {} : { selectedOutputCopies: invocation.selectedOutputCopies }),
         ...(invocation.skillPack === undefined ? {} : { skillPack: invocation.skillPack }),
         // The Host (not the worker or model) derives the exact readable pack paths from the verified manifest of THIS version.
@@ -545,7 +544,6 @@ export function createWorkers(configuration?: Configuration) {
         imageSourceMaxBytes,
         editSourceMaxBytes,
         copyOutput,
-        reviewerBash,
         selectedOutputCopies,
         skillPack,
         skillPackFiles,
@@ -602,7 +600,6 @@ export function createWorkers(configuration?: Configuration) {
         ...(secretAckTimeoutMs === undefined ? {} : { secretAckTimeoutMs }),
         ...(selectedOutputCopies === undefined ? {} : { selectedOutputCopies: [...selectedOutputCopies] }),
         ...(copyOutput === undefined ? {} : { copyOutput }),
-        ...present('reviewerBash', reviewerBash),
         ...(imageSourceMaxBytes === undefined ? {} : { imageSourceMaxBytes }),
         ...(editSourceMaxBytes === undefined ? {} : { editSourceMaxBytes }),
         ...(continueSession === undefined ? {} : { continueSession: { ...continueSession } }),

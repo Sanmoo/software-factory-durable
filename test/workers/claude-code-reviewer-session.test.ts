@@ -35,7 +35,7 @@ test(
     const run = await reviewInProcess(t, [read(index), { text: verdict('clean') }], { files, review: review([index, sources]) });
     const { opinion } = run.result;
     assert.deepEqual([opinion.conclusion, opinion.code], ['incomplete', null]);
-    assert.deepEqual(opinion.hostChecks, { reads: 1, failedReads: [], requiredNotFullyRead: [sources], downgraded: ['REQUIRED_INPUT_NOT_FULLY_READ'] });
+    assert.deepEqual(opinion.hostChecks, { reads: 1, failedReads: [], requiredNotFullyRead: [sources], downgraded: ['REQUIRED_INPUT_NOT_FULLY_READ'], bashCalls: 0 });
   },
 );
 
@@ -53,7 +53,7 @@ test(
     assert.match(JSON.stringify(run.harness.calls[0]!.result.content), /Use offset=2001 to continue/);
     assert.deepEqual(
       [run.result.opinion.conclusion, run.result.opinion.hostChecks],
-      ['clean', { reads: 2, failedReads: [], requiredNotFullyRead: [], downgraded: [] }],
+      ['clean', { reads: 2, failedReads: [], requiredNotFullyRead: [], downgraded: [], bashCalls: 0 }],
     );
   },
 );
@@ -128,7 +128,7 @@ test(
 const bash = (command: string, timeout?: number) => ({ name: 'mcp__factory__bash', input: { command, ...(timeout ? { timeout } : {}) } });
 
 test(
-  "with the adapter's bash, a Reviewer on Claude Code has exactly read and bash, counts its bash calls, and a failed bash is only that call's error",
+  "a Reviewer on Claude Code has exactly read and the sandbox's bash, counts its bash calls, and a failed bash is only that call's error",
   { timeout: remainingMs() },
   async t => {
     const run = await reviewInProcess(
@@ -137,7 +137,6 @@ test(
       {
         files,
         review: review([index]),
-        reviewerBash: true,
         lostBash: ['sleep 600'],
         // Only the command with a timeout outlasts it.
         onBash: async command => {
@@ -165,7 +164,7 @@ test(
 );
 
 test('a required input a Reviewer on Claude Code saw only through bash is not read: the opinion is incomplete', { timeout: remainingMs() }, async t => {
-  const run = await reviewInProcess(t, [{ toolUse: bash(`cat ${index}`) }, { text: verdict('clean') }], { files, review: review([index]), reviewerBash: true });
+  const run = await reviewInProcess(t, [{ toolUse: bash(`cat ${index}`) }, { text: verdict('clean') }], { files, review: review([index]) });
   const { opinion } = run.result;
   assert.deepEqual([opinion.conclusion, opinion.code], ['incomplete', null]);
   assert.deepEqual(opinion.hostChecks, {

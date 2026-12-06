@@ -97,7 +97,6 @@ const budgetOverride = (release: { requests: number; toolCalls: number; requestT
 const bootstrap = z.strictObject({
   version: z.literal(1),
   copyOutput: z.boolean().optional(),
-  reviewerBash: z.boolean().optional(),
   // Host-selected Builder start policies (ticket 09): the Factory skill pack and the bounded Builder model budget.
   skillPack: z.enum(factorySkillPackIds).optional(),
   modelBudget: z.enum(['builder-v1', 'reviewer-v1']).optional(),
@@ -232,7 +231,6 @@ const bootstrap = z.strictObject({
 function rolePolicies(input: {
   context: { role: string };
   copyOutput?: boolean | undefined;
-  reviewerBash?: boolean | undefined;
   selectedOutputCopies?: readonly string[] | undefined;
   skillPackFiles?: readonly string[] | undefined;
   skillPack?: string | undefined;
@@ -274,12 +272,8 @@ const mcpPolicy = (input: { context: { role: string }; mcp?: unknown; pushPolicy
 /** The Reviewers' budget adjustment is a Standards/Spec policy of `reviewer-v1` only. */
 const reviewerBudgetPolicy = (input: { context: { role: string }; modelBudget?: string | undefined; reviewerBudget?: unknown }) =>
   input.reviewerBudget === undefined || (['standards', 'spec'].includes(input.context.role) && input.modelBudget === 'reviewer-v1');
-/** The reviewers' Bash is a Standards/Spec policy, never a Builder's. */
-const reviewerBashPolicy = (input: { context: { role: string }; reviewerBash?: boolean | undefined }) =>
-  input.reviewerBash === undefined || input.context.role !== 'builder';
 export const workerBootstrapSchema = bootstrap
   .refine(rolePolicies, 'WORKER_POLICY_ROLE_DENIED')
-  .refine(reviewerBashPolicy, 'WORKER_POLICY_ROLE_DENIED')
   .refine(reviewerBudgetPolicy, 'WORKER_POLICY_ROLE_DENIED')
   .refine(mcpPolicy, 'WORKER_POLICY_ROLE_DENIED');
 export const workerLaunchSchema = bootstrap
@@ -290,7 +284,6 @@ export const workerLaunchSchema = bootstrap
     imageSourceMaxBytes: true,
     editSourceMaxBytes: true,
     copyOutput: true,
-    reviewerBash: true,
     selectedOutputCopies: true,
     skillPack: true,
     skillPackFiles: true,
@@ -308,7 +301,6 @@ export const workerLaunchSchema = bootstrap
   .extend({ profile: launchProfile })
   .strict()
   .refine(rolePolicies, 'WORKER_POLICY_ROLE_DENIED')
-  .refine(reviewerBashPolicy, 'WORKER_POLICY_ROLE_DENIED')
   .refine(mcpPolicy, 'WORKER_POLICY_ROLE_DENIED')
   // The continued session is resolved by the owner launcher from `continueFrom`, never supplied by the launch request.
   .refine(input => input.review?.session === undefined, 'WORKER_POLICY_ROLE_DENIED');
