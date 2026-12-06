@@ -160,7 +160,8 @@ test("concurrent own publications of the same installation and a person's push t
     );
     assert.ok(!item.history.some(entry => entry.event === 'publication-blocked'), `Work ${item.ticket.number} was never blocked`);
   }
-  assert.equal(h.activations().length, 4, 'one implementation and one publication activation per Work');
+  // The guest double is shared by both Works, so the preservation gate may ask a correction of one; it publishes nothing.
+  assert.equal(h.activations().filter(item => item.phaseId !== 'builder-preservation').length, 4, 'one implementation and one publication activation per Work');
   assert.equal(h.remote.refs!['feature/people'], '7'.repeat(40), "the person's push landed inside both windows");
 
   // The pilot record, as the earlier rule left it: Work 3 blocked by Work 4's own branch, own PR linked but not published.
@@ -237,7 +238,7 @@ test("concurrent own publications of the same installation and a person's push t
   );
   assert.deepEqual(shown.publication!.linkedHeads, ['d'.repeat(40)]);
   assert.deepEqual(shown.impediments, [], 'both impediments of the false positive are lifted');
-  assert.equal(h.activations().length, 4, 'the publication is never repeated');
+  assert.equal(h.activations().filter(item => item.phaseId !== 'builder-preservation').length, 4, 'the publication is never repeated');
   const events = shown.history
     .filter(entry => entry.event.startsWith('publication-reevaluat'))
     .map(entry => [entry.event, (entry as { detail?: string }).detail]);

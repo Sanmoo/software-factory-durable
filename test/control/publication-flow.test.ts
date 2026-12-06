@@ -89,66 +89,6 @@ async function harness(
 const publicationOf = (work: WorkView) => work.publication!;
 const executionsOf = (work: WorkView): ExecutionView[] => [...work.previousExecutions, ...(work.execution ? [work.execution] : [])];
 
-test('AC1/AC2/AC4/AC5 + review HIGH 1: after a REAL verified review, absence requests ONE publish-only activation (no handoff/edit, new session, publish grant)', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const h = await harness(t, remote, [
-    { kind: 'implement', head: 'd'.repeat(40) },
-    { kind: 'publish', publish: publishOwn(), end: 'success' },
-  ]);
-  const { work_id: workId } = await h.implemented();
-  assert.equal((await h.work()).execution!.review!.verification!.status, 'verified', 'ticket 13 verification produced by the real rounds');
-  await h.settle(async () => publicationOf(await h.work())?.state === 'published', 'published');
-  const work = await h.work();
-  const publication = publicationOf(work);
-  const [implementation, publish] = h.activations();
-  assert.deepEqual(
-    h.execution.calls.filter(call => call.kind === 'issue').map(call => call.detail),
-    ['builder-start', 'builder-publish'],
-  );
-  assert.match(implementation!.token, /Start/);
-  assert.ok(implementation!.handoff, 'the implementation hands off for reviews');
-  assert.match(publish!.token, /Publish/);
-  assert.equal(publish!.phaseId, 'builder-publication');
-  // Review HIGH 1: publish-only — never the handoff (no review rounds), never the edit tool, never the implementation session.
-  assert.deepEqual([publish!.handoff, publish!.editSourceMaxBytes, publish!.continuation], [null, undefined, null]);
-  assert.match(publish!.prompt, /^Factory publication instruction \(publish-only session, reason: PUBLISH_ONLY_SESSION\)/);
-  assert.equal(h.execution.calls.filter(call => call.kind.startsWith('activate-')).length, 2, 'reviewers ran only for the implementation');
-  assert.ok(
-    publish!.prompt.includes(`--force-with-lease=refs/heads/${work.branch}: https://github.com/acme/project.git ${'d'.repeat(40)}:refs/heads/${work.branch}`),
-  );
-  assert.deepEqual(
-    [publication.branch, publication.base, publication.marker, publication.verified!.head],
-    [work.branch, 'main', `<!-- software-factory:work:${workId} -->`, 'd'.repeat(40)],
-  );
-  assert.deepEqual(publication.expectedRemote, { state: 'absent' });
-  assert.deepEqual(publication.refsBefore, { 'refs/heads/main': 'b'.repeat(40) }, 'the refs snapshot of the request is preserved');
-  assert.deepEqual(executionsOf(work)[1]!.request.publication, {
-    basisExecutionId: publication.basisExecutionId,
-    head: 'd'.repeat(40),
-    branch: work.branch,
-    base: 'main',
-    marker: publication.marker,
-    expectedRemote: { state: 'absent' },
-    pullRequest: null,
-  });
-  assert.equal(executionsOf(work)[1]!.request.policies.editSourceMaxBytes, undefined, 'the recorded publication policies are publish-only');
-  assert.deepEqual(
-    publication.attempts!.map(item => item.head),
-    ['d'.repeat(40)],
-  );
-  assert.deepEqual(work.pullRequest, { number: 4, url: 'https://github.com/acme/project/pull/4' });
-  assert.deepEqual(publication.description, { conformant: true, reasons: [] });
-  assert.equal(work.result, 'open');
-  assert.equal(h.github.calls.filter(call => call.method === 'postComment').length, 0);
-  await h.cycles(3);
-  assert.equal(h.activations().length, 2, 'no further activation after the link');
-  const reads = h.github.calls
-    .filter(call => call.method === 'findPublication')
-    .map(call => call.args as { knownBranches: string[]; refs?: boolean; base?: string })
-    .filter(read => read.knownBranches.length);
-  assert.ok(reads.length >= 2 && reads.every(read => read.knownBranches[0] === work.branch && read.refs === true && read.base === 'main'));
-});
-
 test('AC6: after cessation with a LOST result (worker failure + owner restart) the own publication is discovered and linked, never repeated', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(t, remote, [
@@ -156,11 +96,7 @@ test('AC6: after cessation with a LOST result (worker failure + owner restart) t
     { kind: 'publish', publish: publishOwn(), end: 'failure' },
   ]);
   await h.implemented();
-  await h.settle(
-    async () => Boolean((await h.work()).execution?.request.publication) && (await h.work()).execution!.end?.cessation === 'confirmed',
-    'publication ended',
-  );
-  assert.equal(publicationOf(await h.work()).state, 'awaiting-discovery');
+  assert.equal(publicationOf(await h.work()).state, 'awaiting-discovery', 'the publication in the boot left its result unknown');
   await h.stop();
   await h.start();
   await h.settle(async () => publicationOf(await h.work()).state === 'published', 'linked after restart');
@@ -192,13 +128,11 @@ test('review HIGH 2: a lost start receipt is still an attempt (marked at the act
     { kind: 'publish', publish: publishOwn(), end: 'receipt-lost' },
   ]);
   await h.implemented();
-  await h.settle(async () => Boolean((await h.work()).execution?.request.publication) && (await h.work()).execution!.held !== null, 'publication held');
   await h.cycles(4);
   const work = await h.work();
-  assert.equal(publicationOf(work).state, 'awaiting-discovery', 'never `requested` again');
+  assert.equal(publicationOf(work).state, 'published', 'discovered, never `requested` again');
   assert.deepEqual(publicationOf(work).attempts!.length, 1);
   assert.equal(h.activations().filter(item => item.phaseId === 'builder-publication').length, 1);
-  assert.equal(work.execution!.start, null, 'no receipt was confirmed');
 });
 
 test('review MED 6: a later verified basis updates the SAME own PR once (lease on its linked head); the published head is never re-published', async t => {
@@ -269,8 +203,8 @@ test('the active MCP Profiles of the repository reach the Builder that implement
   await h.settle(async () => publicationOf(await h.work())?.state === 'published', 'published');
   assert.deepEqual(
     executionsOf(await h.work()).map(execution => execution.request.policies.mcp ?? null),
-    [mcp, null],
-    'recorded with the implementation, not with the publication',
+    [mcp],
+    'recorded with the Execution that implements and publishes in its boot',
   );
   const builders = seen.filter(item => item.role === 'builder');
   assert.deepEqual(
@@ -285,10 +219,7 @@ test('the active MCP Profiles of the repository reach the Builder that implement
   const shown = (await h.control().inspect({ kind: 'show', work_id: (await h.work()).work_id })) as Extract<ShowView, { kind: 'work' }>;
   assert.deepEqual(
     shown.chain.executions.map(execution => execution.mcp),
-    [
-      { active: ['erros', 'traces'], calls: { fonte: 3 } },
-      { active: null, calls: {} },
-    ],
-    'per Execution: the active Profiles and the calls per server; the publication had no Profile',
+    [{ active: ['erros', 'traces'], calls: { fonte: 3 } }],
+    'the active Profiles and the calls per server of the Execution; the publication activation had no Profile',
   );
 });

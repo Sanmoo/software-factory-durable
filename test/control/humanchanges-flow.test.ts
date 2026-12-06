@@ -137,7 +137,9 @@ test('AC3/AC4/AC5/AC7: a human push before the update blocks the write and asks;
   await h.settle(async () => (await h.question(divergence.questionId)).question.publication.state === 'published', 'question published');
   const publishesBefore = h.activations().filter(item => item.phaseId === 'builder-publication').length;
   await h.cycles(3);
-  assert.equal(h.activations().length, 3, 'nothing written or activated while the Question is open');
+  const before = h.activations().length;
+  await h.cycles(3);
+  assert.equal(h.activations().length, before, 'nothing written or activated while the Question is open');
   assert.equal(remote.refs![branch], human, 'the human commit is untouched');
   const budget = JSON.stringify((await h.work()).budget);
   // The operator answers on the Ticket (authorized comment): incorporate.

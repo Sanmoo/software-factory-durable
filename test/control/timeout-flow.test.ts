@@ -88,7 +88,8 @@ test('a configured per-repo timeout is measured on the local monotonic clock (ca
   const h = await harness(t, [{ kind: 'hang' }, { kind: 'complete' }], { timeoutSeconds: 120 });
   await h.start();
   await h.running();
-  await h.until(async () => h.monotonic.sleepers() === 1, 'timer armed');
+  // Two clocks wait on the monotonic clock: the Execution timeout and the boot's rotation.
+  await h.until(async () => h.monotonic.sleepers() === 2, 'timer armed');
   // Calendar adjustments (forward 3 h, then backward) never move the Execution clock.
   mock.timers.setTime(Date.parse('2026-11-14T13:00:00.000Z'));
   h.monotonic.advance(119000);
@@ -205,7 +206,7 @@ test('AC4: an external wait ends the activity and its clock; the next Execution 
         questionId: qid(1),
         question: 'Which file?',
         beforeAsk: async () => {
-          await h.until(async () => h.monotonic.sleepers() === 1, 'timer armed');
+          await h.until(async () => h.monotonic.sleepers() === 2, 'timer armed');
           h.monotonic.advance(100000);
         },
       },
@@ -257,7 +258,7 @@ test('AC4/AC6: a question whose activity had already reached the timeout keeps E
         questionId: qid(2),
         question: 'Late?',
         beforeAsk: async () => {
-          await h.until(async () => h.monotonic.sleepers() === 1, 'timer armed');
+          await h.until(async () => h.monotonic.sleepers() === 2, 'timer armed');
           h.monotonic.jump(130000);
         },
       },

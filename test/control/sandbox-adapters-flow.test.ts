@@ -381,9 +381,9 @@ for (const previous of ['full', 'unavailable'] as const)
     }
 
     h.jumpCalendar(60000);
-    await h.until('the substitute released its Slot', async () => {
+    await h.until('the substitute booted', async () => {
       const execution = (await h.work(3)).execution;
-      return Boolean(execution && execution.executionId !== interrupted.executionId && !execution.slot.held);
+      return Boolean(execution && execution.executionId !== interrupted.executionId && execution.dispatch.boot);
     });
     const substitute = (await h.work(3)).execution!;
     assert.equal(substitute.adapter, 'second', 'a Migration instead of a wait');
@@ -586,7 +586,7 @@ for (const { label, previous, order, expected } of [
       ['first', 'second'],
     );
     await h.until('published', async () => (await h.work(3))?.publication?.state === 'published');
-    assert.deepEqual([(await h.work(3)).execution!.adapter, h.starts], ['first', ['first', 'first']]);
+    assert.deepEqual([(await h.work(3)).execution!.adapter, h.starts], ['first', ['first']], 'implemented and published in one boot');
     await h.halt();
 
     const full = previous === 'full';
@@ -609,5 +609,5 @@ for (const { label, previous, order, expected } of [
     await h.until('the Repair is admitted', async () => repairOf(await h.work(3))?.dispatch.boot != null);
 
     assert.equal(repairOf(await h.work(3))!.adapter, expected);
-    assert.equal(h.starts[full ? 3 : 2], expected, 'the Repair boots on the adapter it was admitted on');
+    assert.equal(h.starts[full ? 2 : 1], expected, 'the Repair boots on the adapter it was admitted on');
   });

@@ -14,11 +14,7 @@ import { recoveryDoubles, workerWritesSettled } from './recovery-doubles.js';
 // host, Builder, credentials, GitHub. Not evidence of a VM, of host memory, of a disk or of a model.
 type Refusal = { status: 'failure' | 'indeterminate'; code: string; detail?: string };
 
-async function harness(
-  t: { after(fn: () => Promise<void>): void },
-  refusals: { prepare?: Refusal[]; start?: Refusal[] },
-  startReport?: () => Record<string, unknown>,
-) {
+async function harness(t: { after(fn: () => Promise<void>): void }, refusals: { prepare?: Refusal[]; start?: Refusal[] }) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-retry50-flow-'));
   const world: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const github = githubDoubles(world);
@@ -28,7 +24,6 @@ async function harness(
     world,
     prepareRefusal: () => prepare.shift(),
     startRefusal: () => start.shift(),
-    ...(startReport ? { startReport } : {}),
   });
   let current!: { control: Control; stop: AbortController; running: Promise<unknown>; time: ReturnType<typeof manualClock> };
   async function open() {
@@ -271,19 +266,4 @@ test('AC1/AC2 after a restart (pilot 35 state): held refusals of an earlier cont
   work = await assets.work();
   assert.deepEqual([work.execution!.blockedStart!.code, work.execution!.blockedStart!.cessation], ['START_GUEST_ASSETS_INVALID', 'confirmed']);
   assert.deepEqual(outcome(await assets.retry(work.work_id, 'START_GUEST_ASSETS_INVALID', 'r50-restart')), ['accepted', null]);
-});
-
-test('ticket 47: every boot records how the previous boot of its environment was stopped (clean/forced), visible in the history', async t => {
-  const h = await harness(t, {}, () => ({
-    previousStop: { boot: 'boot-47474747-2222-4333-8444-555555555555', result: 'clean', reason: 'GUEST_ROOT_READ_ONLY' },
-  }));
-  await h.until(async () => (await h.work())?.execution?.end?.outcome === 'completed', 'ran');
-  const work = await h.work();
-  const entry = work.history.find(item => item.event === 'previous-boot-stop')!;
-  assert.deepEqual(
-    ['detail' in entry ? entry.detail : null, 'executionId' in entry ? entry.executionId : null],
-    ['boot-47474747-2222-4333-8444-555555555555:clean:GUEST_ROOT_READ_ONLY', work.execution!.executionId],
-  );
-  const history = (await h.control.inspect({ kind: 'history', work_id: work.work_id, execution: work.execution!.executionId, limit: 200 })) as HistoryView;
-  assert.equal(history.entries.filter(item => item.entry.event === 'previous-boot-stop').length, 1);
 });

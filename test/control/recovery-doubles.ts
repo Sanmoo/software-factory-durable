@@ -124,8 +124,6 @@ export function recoveryDoubles(
     /** Ticket 50: a Sandbox refusal returned by `prepare`/`start` instead of success (undefined = the ordinary success). */
     prepareRefusal?: () => { status: 'failure' | 'indeterminate'; code: string; detail?: string } | undefined;
     startRefusal?: () => { status: 'failure' | 'indeterminate'; code: string; detail?: string } | undefined;
-    /** Ticket 47: what a successful start reports besides its boot (previous stop result). */
-    startReport?: () => Record<string, unknown>;
     /** Ticket 24: the Builder script chosen by the activation itself (e.g. per Work); `undefined` falls back to the ordered `scripts`. */
     script?: (invocation: Invocation) => RecoveryScript | undefined;
   },
@@ -327,7 +325,7 @@ export function recoveryDoubles(
               state.current[input.environment] = boot;
               state.log.push({ kind: 'start', detail: { boot, pass: (input as { pass?: string }).pass ?? null } });
             });
-            return { status: 'success', boot: boot as never, ...options.startReport?.() };
+            return { status: 'success', boot: boot as never };
           },
           async stop(input) {
             const stuck = readHost(dir).stuck.includes(input.boot);

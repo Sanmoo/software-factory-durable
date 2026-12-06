@@ -3014,30 +3014,10 @@ export function createDispatcher(deps: {
       if (!pack && bootPack) pack = bootPack;
       if (
         (
-          await recordPhase(
-            session,
-            work.work_id,
-            executionId,
-            'prepared',
-            'booted',
-            'execution-booted',
-            current => {
-              current.dispatch.boot = started.boot;
-              if (bootPack) current.request.skillPack = { name: bootPack.name, manifestSha256: bootPack.manifestSha256 };
-            },
-            current => {
-              const at = new Date().toISOString();
-              // Ticket 47: how the previous boot of this environment was stopped (clean = its root left read-only; forced otherwise), on the record.
-              if (started.previousStop)
-                current.history.push({
-                  at,
-                  event: 'previous-boot-stop',
-                  origin: 'controller-recovery',
-                  executionId,
-                  detail: `${started.previousStop.boot}:${started.previousStop.result}:${started.previousStop.reason}`,
-                });
-            },
-          )
+          await recordPhase(session, work.work_id, executionId, 'prepared', 'booted', 'execution-booted', current => {
+            current.dispatch.boot = started.boot;
+            if (bootPack) current.request.skillPack = { name: bootPack.name, manifestSha256: bootPack.manifestSha256 };
+          })
         ).kind !== 'advanced'
       ) {
         observe(work.work_id, 'stale');

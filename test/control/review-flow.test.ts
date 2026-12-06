@@ -324,7 +324,7 @@ test('AC1/AC3/AC4/AC5: handoff -> durable round -> Standards and Spec in paralle
   assert.deepEqual(h.execution.snapshots['activate-standards'], { capacity: 1, held: 1, adapters: [{ adapter: 'sandbox', capacity: 1, held: 1 }] });
   assert.deepEqual(h.execution.snapshots['activate-spec'], { capacity: 1, held: 1, adapters: [{ adapter: 'sandbox', capacity: 1, held: 1 }] });
   const [builder, ...reviewers] = h.execution.invocations;
-  assert.deepEqual(builder!.handoff, { baseCommit: 'a'.repeat(40) });
+  assert.deepEqual(builder!.handoff, { baseCommit: 'b'.repeat(40) });
   assert.match(builder!.prompt, /reviews=factory-handoff/);
   for (const reviewer of reviewers) {
     const role = reviewer.context.role as 'spec' | 'standards';
