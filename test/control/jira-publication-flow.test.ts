@@ -182,11 +182,8 @@ test('lost publication answer + restart: the own PR is recovered from a complete
     { linkOutcomes: ['lost'] },
   );
   await h.start();
-  await h.settle(
-    async () => Boolean((await h.work())?.execution?.request.publication) && (await h.work()).execution!.end?.cessation === 'confirmed',
-    'publication ended',
-  );
-  assert.equal((await h.work()).publication!.state, 'awaiting-discovery');
+  // The publication in the boot left its result unknown; the Execution ends with it.
+  await h.settle(async () => (await h.work())?.execution?.end?.cessation === 'confirmed', 'Execution ended');
   await h.stop();
   await h.start();
   await h.settle(async () => (await h.work()).publication!.state === 'published', 'linked after restart');
@@ -226,7 +223,7 @@ test('a human PR on the own branch naming the Card is never adopted, nothing is 
   const work = await h.work();
   assert.ok(work.publication!.reasons.includes('UNKNOWN_PULL_REQUEST:7'), JSON.stringify(work.publication!.reasons));
   assert.equal(work.pullRequest, null);
-  assert.equal(h.activations().length, 2);
+  assert.equal(h.activations().filter(item => item.phaseId === 'builder-publication').length, 1, 'nothing is opened again');
   assert.deepEqual(h.upserts(), []);
   assert.equal((await h.status()).jiraLinks, undefined);
 });

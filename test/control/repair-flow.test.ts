@@ -175,7 +175,7 @@ test('AC1/AC2/AC3/AC5/AC6/AC7: a confirmed conflict opens ONE correction charged
   const work = await h.work();
   const closed = work.corrections![0]!;
   assert.deepEqual([closed.outcome, closed.charged, closed.head, closed.sequence], ['published', true, repaired, 1]);
-  // One charge for the correction (not per event, push, review or publication); the publication activation preserved it.
+  // One charge for the correction (not per event, push, review or publication).
   assert.deepEqual([work.budget!.corrections.consumed, work.budget!.corrections.reserved], [1, null]);
   const repair = executionsOf(work).find(item => item.request.resume?.reason === 'REPAIR_REQUESTED')!;
   assert.deepEqual([repair.charge!.kind, repair.charge!.state, repair.charge!.correctionId], ['correction', 'consumed', closed.correctionId]);
@@ -184,15 +184,11 @@ test('AC1/AC2/AC3/AC5/AC6/AC7: a confirmed conflict opens ONE correction charged
     ['MERGE_CONFLICT'],
   );
   assert.equal(repair.request.resume!.previousExecutionId, executionsOf(work)[0]!.executionId, 'resumes the session of the published verified basis');
-  const publication = executionsOf(work).at(-1)!;
-  assert.deepEqual(
-    [publication.request.publication?.head, publication.charge!.state, publication.charge!.correctionId],
-    [repaired, 'preserved', closed.correctionId],
-  );
+  assert.equal(executionsOf(work).at(-1)!.executionId, repair.executionId, 'the repair publishes in its own boot');
   const [, , builder, publish] = h.activations();
   assert.equal(builder!.phaseId, 'builder-continuation', 'continue of the compatible session');
   assert.ok(
-    builder!.prompt.startsWith('continue') &&
+    /^continue\n/m.test(builder!.prompt) &&
       builder!.prompt.includes(`Factory repair (correction ${closed.correctionId})`) &&
       builder!.prompt.includes('MERGE_CONFLICT (main)'),
   );
@@ -200,8 +196,6 @@ test('AC1/AC2/AC3/AC5/AC6/AC7: a confirmed conflict opens ONE correction charged
   assert.ok(builder!.prompt.includes(`rebase every commit of your branch onto ${advanced}`) && !builder!.prompt.includes('merge --no-ff'), 'rebase by default');
   assert.equal((builder!.handoff as { preserve?: string }).preserve, undefined);
   assert.equal((builder!.handoff as { baseCommit: string }).baseCommit, advanced, 'reviewed against the current base tip it is updated onto');
-  assert.match(builder!.token, /Start/, 'the repair never holds a write grant');
-  assert.equal(builder!.pushPolicy, null, 'ticket 21 push policy: no push at all in the repair activation');
   assert.equal(
     (publish!.pushPolicy as { expected?: string } | null)?.expected,
     first,

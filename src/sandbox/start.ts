@@ -1,17 +1,9 @@
 import type { BootRef } from './lifecycle.js';
 
-// shortcut: no adapter reports `previousStop`, `remedy` nor a stop's `guestShutdown` any more, but Control still reads them; they leave
-// with Control's reads of them.
-/** How the guest root filesystem was left by the stop of a boot (`clean`: left read-only by the guest; `forced` otherwise). */
-export type GuestStop = { result: 'clean' | 'forced'; reason: string };
-export type StartRemedyOutcome = { remedy: 'repair-disk' | 'replace-disk'; outcome: 'applied' | 'not-needed'; detail: string };
-
 export type StartResult =
   | {
       status: 'success';
       boot: BootRef;
-      previousStop?: GuestStop & { boot: BootRef };
-      remedy?: StartRemedyOutcome;
       /** v2 ticket 06: Factory material the adapter wrote into the guest of THIS boot (an adapter without a persistent disk seeds every boot). */
       seeds?: { name: string; manifestSha256: string; reused: boolean }[];
       /**

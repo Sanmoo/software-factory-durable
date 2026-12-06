@@ -147,8 +147,9 @@ test('a crash with a tool call in flight: the barrier is closed at boot; the sur
   assert.equal(readHost(dir).boots[survivor], 'stopped', 'the survivor ceased before the substitute started');
   const prompt = h.doubles.prompts.at(-1)!;
   assert.equal(prompt.phaseId, 'builder-recovery');
-  assert.match(prompt.prompt, /never repeat a tool call blindly/);
-  assert.match(prompt.prompt, new RegExp(`previous-execution=${crashedExecution.executionId}`));
+  // The boot ended uninspected: a loss, recovered by a substitute session (ADR 0011).
+  assert.match(prompt.prompt, /NEVER repeat an effect of uncertain result/);
+  assert.match(prompt.prompt, new RegExp(`lost-execution=${crashedExecution.executionId}`));
   assert.ok(
     h.doubles.calls('prepare').at(-1)!.detail && (h.doubles.calls('prepare').at(-1)!.detail as { reused: boolean }).reused,
     'the preserved environment/checkout is reused',
