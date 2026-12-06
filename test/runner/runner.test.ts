@@ -14,6 +14,7 @@ import {
   eslintFindings,
   execute,
   fileEnvironment,
+  goTestFindings,
   pointerFindings,
   tscFindings,
 } from '../../scripts/test-runner/steps.ts';
@@ -73,6 +74,10 @@ function fakeSteps(overrides: Partial<Steps> = {}) {
     mutation: async () => {
       events.push('mutation');
       return { name: 'stryker', ms: 1, ok: true, check: 'mutation', findings: [] };
+    },
+    goTests: async () => {
+      events.push('go-tests');
+      return { name: 'go test', ms: 1, ok: true, check: 'go-tests', findings: [] };
     },
     e2e: async () => {
       events.push('e2e');
@@ -1132,4 +1137,62 @@ test('a test file run by root runs without the capabilities that bypass file per
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+const goCheck = {
+  id: 'go-tests',
+  gate: 'Integration tests',
+  tier: 'full',
+  appliesTo: ['agent/**'],
+  scope: 'whole',
+  cadence: 'change',
+  costSeconds: 10,
+};
+const agentScope = [{ name: 'factory agent', files: ['agent/**'], checks: ['go-tests'], tests: [] }];
+
+test('validation by change runs only the Go tests when a change reaches agent/, and their failure fails under the Integration tests quality gate', async () => {
+  const failing = { rule: 'go-test:failed', location: 'softwarefactory/agent TestAToolBelowItsMinimumIsOutdated' };
+  const { steps, events } = fakeSteps({
+    loadPolicy: async () => fixturePolicy({ checks: [...fixturePolicy().checks, goCheck], scopedConfiguration: agentScope }),
+    changedSet: async base => ({ files: ['agent/doctor/doctor.go'], deleted: [], base }),
+    staticAnalysis: async () => [{ name: 'depcruise', ms: 1, ok: true, check: 'boundaries', graph: graphOf({}) }],
+    goTests: async () => {
+      events.push('go-tests');
+      return { name: 'go test', ms: 1, ok: false, check: 'go-tests', findings: [failing] };
+    },
+  });
+  const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
+  assert.equal(outcome.exitCode, 1);
+  assert.ok(events.includes('go-tests'));
+  assert.ok(!events.some(event => event.startsWith('run ')), 'no TypeScript test file');
+  assert.match(
+    outcome.report,
+    /FAILURE: quality gate Integration tests \(go-tests\): go-test:failed at softwarefactory\/agent TestAToolBelowItsMinimumIsOutdated/,
+  );
+});
+
+test('validation by change leaves the Go tests out when no change reaches agent/', async () => {
+  const { steps, events } = fakeSteps({
+    loadPolicy: async () => fixturePolicy({ checks: [...fixturePolicy().checks, goCheck] }),
+    changedSet: async base => ({ files: ['src/a.ts'], deleted: [], base }),
+    staticAnalysis: async () => [{ name: 'depcruise', ms: 1, ok: true, check: 'boundaries', graph: graphOf({ 'src/a.ts': [] }) }],
+  });
+  const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
+  assert.equal(outcome.exitCode, 0, outcome.report);
+  assert.ok(!events.includes('go-tests'));
+});
+
+test('the Go tests report each failed test, and a package that failed without a failed test (a build error) as the package', () => {
+  const events = [
+    { Action: 'run', Package: 'softwarefactory/agent', Test: 'TestA' },
+    { Action: 'fail', Package: 'softwarefactory/agent', Test: 'TestA' },
+    { Action: 'fail', Package: 'softwarefactory/agent' },
+    { Action: 'pass', Package: 'softwarefactory/agent/contract' },
+    { Action: 'fail', Package: 'softwarefactory/agent/doctor' },
+  ];
+  const output = ['# softwarefactory/agent/doctor', ...events.map(event => JSON.stringify(event))].join('\n');
+  assert.deepEqual(goTestFindings(output), [
+    { rule: 'go-test:failed', location: 'softwarefactory/agent TestA' },
+    { rule: 'go-test:failed', location: 'softwarefactory/agent/doctor' },
+  ]);
 });

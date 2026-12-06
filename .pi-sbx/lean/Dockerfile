@@ -15,6 +15,15 @@ RUN arch=$(dpkg --print-architecture | sed 's/amd64/x64/') \
     | tar -xz -C /usr/local/bin gitleaks \
  && gitleaks version
 ENV FACTORY_GITLEAKS=/usr/local/bin/gitleaks
+# Go fixado como em mise.toml (binário factory-agent: check go-tests e build da Release); o test-runner o acha por FACTORY_GO.
+ARG GO_VERSION=1.27.4
+RUN arch=$(dpkg --print-architecture) \
+ && case "$arch" in amd64) sum=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840 ;; arm64) sum=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92 ;; *) echo "go: unsupported arch $arch" >&2; exit 1 ;; esac \
+ && curl -fsSL -o /tmp/go.tar.gz "https://go.dev/dl/go${GO_VERSION}.linux-${arch}.tar.gz" \
+ && echo "$sum  /tmp/go.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/go.tar.gz -C /usr/local && rm /tmp/go.tar.gz \
+ && /usr/local/go/bin/go version
+ENV FACTORY_GO=/usr/local/go/bin/go PATH=/usr/local/go/bin:$PATH
 RUN case "$(uname -m)" in \
       x86_64) t=x86_64-unknown-linux-musl ;; \
       aarch64) t=aarch64-unknown-linux-gnu ;; \

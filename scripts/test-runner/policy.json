@@ -1,6 +1,6 @@
 {
   "$comment": "Selection policy of the full Entry Point (scripts/test-runner/run ci = validation by change, full = integral validation). Validation by change has a 300 s budget (budgetSeconds): a plan estimated over it is INCONCLUSIVE before any test starts, and a run still going at 300 s is aborted as BUDGET_EXCEEDED. Read by scripts/test-runner/selection.ts. Changing this file widens validation by change to every check. A file that matches documentation is never shared configuration (a .md under scripts/ is documentation). Shared configuration widens validation by change to every check over its whole input, except a file of a declared configuration scope (scopedConfiguration): that scope wins and runs only its declared checks over their whole input and its declared tests; the file is input to no other check. Only what affects everything widens: the lockfile, the compiler configuration, the Node version and equivalents, and any shared file without a declared scope, so forgetting a scope validates more, never less. Approved in ADOPTION-PLAN.md. A composition test (one that runs a src/entrypoints/* root as a process, found by scanning its source) is selected only by its roots: a changed file under src/entrypoints/ in the import closure of the roots it runs, or its own test code (the test and the test/ modules it imports or runs); a change elsewhere in that closure, or in its own import closure and its fixtures', leaves it to integral validation, whose failure still blocks the change that reaches it (docs/adr/0013-composition-tests-selected-by-the-root.md). A change to its own test code points out, as a warning that never fails, its cases that run no root. A test that runs an entrypoint the scan cannot resolve is selected by any change under src/. See Composition test in docs/guides/testing-strategy.md.",
-  "version": 14,
+  "version": 15,
   "budgetSeconds": 300,
   "base": "main",
   "core": ["src/control/**", "src/workers/**"],
@@ -35,7 +35,8 @@
       "checks": ["types", "lint", "boundaries", "guide-pointers", "format", "secrets", "static-metrics", "avoided-terms"],
       "tests": ["test/runner/**/*.test.ts"]
     },
-    { "name": "lint configuration", "files": ["eslint.config.mjs"], "checks": ["lint"], "tests": [] }
+    { "name": "lint configuration", "files": ["eslint.config.mjs"], "checks": ["lint"], "tests": [] },
+    { "name": "factory agent", "files": ["agent/**"], "checks": ["go-tests", "secrets", "guide-pointers"], "tests": [] }
   ],
   "documentation": ["**/*.md", "docs/**/*.json", "docs/**/*.jsonl", "docs/**/*.txt", "docs/**/*.log", "docs/**/*.patch", "docs/**/*.yaml", ".scratch/**"],
   "scenarios": ["features/**/*.feature"],
@@ -152,6 +153,16 @@
       "cadence": "change",
       "costSeconds": 280,
       "coveredBy": "integral-pass"
+    },
+    {
+      "$comment": "The Go tests of the Factory's static binary (agent/: the doctor against rootfs trees built in a temporary directory, as a process), integration level, run with the go pinned in mise.toml (found like gitleaks: FACTORY_GO, mise, PATH, ~/.local/bin; GOTOOLCHAIN=local, so never a downloaded toolchain), after the test lanes. docs/environment-contract.md carries the contract table one of them checks.",
+      "id": "go-tests",
+      "gate": "Integration tests",
+      "tier": "full",
+      "appliesTo": ["agent/**", "docs/environment-contract.md"],
+      "scope": "whole",
+      "cadence": "change",
+      "costSeconds": 15
     },
     {
       "$comment": "The scenarios of features/ (Gherkin in Portuguese), run by the pinned @cucumber/cucumber over the compiled steps of test/e2e/steps.ts, leaving out the @release scenarios (check e2e-release), one Cucumber run per feature file as a unit of the parallel lanes: the production composition in process, with doubles for third-party systems only (docs/adr/0006-e2e-tests-local-with-third-party-doubles.md). A change to the fixtures the steps import from elsewhere in test/ does not select it; the integral validation does.",

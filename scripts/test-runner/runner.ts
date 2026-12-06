@@ -94,6 +94,8 @@ export interface Steps {
   audit(signal: AbortSignal): Promise<StepResult>;
   /** The Mutation check (Stryker over the compiled rules, killed by the unit level), run when integral validation selects it. */
   mutation(signal: AbortSignal): Promise<StepResult>;
+  /** The Go tests of the Factory's static binary (agent/, with the toolchain pinned in mise.toml), run when the plan selects them. */
+  goTests(signal: AbortSignal): Promise<StepResult>;
   /** The feature files of features/ with in-process scenarios (a file tagged @release as a whole is left out): one unit of the lanes each. */
   listFeatures(): Promise<string[]>;
   /**
@@ -398,6 +400,10 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
         if (selects('e2e-release')) {
           progress.stage = 'e2e-release';
           record(await steps.e2e('e2e-release', run, controller.signal));
+        }
+        if (selects('go-tests')) {
+          progress.stage = 'go-tests';
+          record(await steps.goTests(controller.signal));
         }
         // The canonical changes are planned as validation by change would plan them, with tonight's graph and times; nothing runs.
         // Each feature's time, measured in tonight's lanes, is one unit of each estimate that selects the scenarios; a judged canonical change over its limit fails the check.

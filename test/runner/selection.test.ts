@@ -351,6 +351,14 @@ test('estimated cost: each scenario feature is one more unit of the lanes, and D
   assert.equal(estimatedSeconds(wide, tests, { ...lanes(ones), features: ['features/a.feature'] }), 11 + 100 + 2);
 });
 
+test('estimated cost: the Go tests run alone after the lanes, at their declared cost', () => {
+  const raw = JSON.parse(JSON.stringify(policy.raw));
+  raw.checks.push({ id: 'go-tests', gate: 'Integration tests', tier: 'full', appliesTo: ['agent/**'], scope: 'whole', cadence: 'change', costSeconds: 15 });
+  raw.scopedConfiguration = [{ name: 'factory agent', files: ['agent/**'], checks: ['go-tests'], tests: [] }];
+  const withGo = parsePolicy(raw, 'x');
+  const plan = planValidation('change', withGo, change(['agent/doctor/doctor.go']), g, tests, undefined);
+  assert.equal(estimatedSeconds(plan, tests, lanes({})), 11 + 15);
+});
 test('equivalent changes under the same policy give the same plan; the plan records the policy version', () => {
   const a = planValidation('change', policy, change(['src/control/rules/a.ts', 'docs/x.md']), g, tests, undefined);
   const b = planValidation('change', policy, change(['docs/x.md', 'src/control/rules/a.ts']), g, tests, undefined);
