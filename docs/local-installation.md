@@ -12,7 +12,7 @@ Construir com a [baseline de desenvolvimento](development.md). Usar raiz explíc
 ```
 
 Use uma raiz curta e privada, preferencialmente conta dedicada. Setup cria somente
-`releases/`, `assets/`, `credentials/`, `data/`, `environments/`, `run/` (0700) e
+`releases/`, `credentials/`, `data/`, `environments/`, `run/` (0700) e
 `config.yaml` (0600). Não cria banco operacional, lock/socket ou ambiente. Recursos
 preexistentes nunca são sobrescritos nem recebem chmod recursivo; symlinks/tipos
 incompatíveis nos paths conhecidos são recusados antes de criar filhos. A raiz é
@@ -51,10 +51,11 @@ githubApp:
   appId: 123
   privateKeyFile: credentials/github-app.pem
 sandboxes: # ordem de preferência para Trabalhos novos
-  - adapter: gondolin
+  - adapter: lambda
     concurrency: 1 # Slots deste adapter, obrigatório
     schemaVersion: 1
-    profile: gondolin-qemu-alpine-dev-v1
+    awsProfile: factory # nome do perfil AWS; ver lambda-installation.md
+    installation: acme
 repositories:
   - repository: owner/repo
     base: main
@@ -74,38 +75,19 @@ redução silenciosa.
 existente continua válida sem edição. `claude-code` é aceito em qualquer papel: ver
 [Claude Code no Builder, nos Revisores e no Triager](#claude-code-no-builder-nos-revisores-e-no-triager).
 
-`gondolin-qemu-alpine-dev-v1` é identidade fixa **de desenvolvimento**, sem assets
-ou release homologados. A factory pública `createSandbox({root}).validate(configuration)`
-possui a validação/probes do adapter; bootstrap delega os campos de sandbox, não
-mantém flags QEMU/modelo paralelo. Não existem prepare/start stubs neste incremento.
-
-`sandboxes` (ADR 0011) lista os adapters da instalação, em ordem de preferência para Trabalhos novos. Cada
-entrada tem `adapter` (`gondolin` ou `lambda`), `concurrency` (inteiro positivo, obrigatório: os Slots daquele
-adapter) e o perfil do adapter. A capacidade da instalação é a soma dos Slots. O `lambda` tem perfil próprio e
-conta AWS preparada pelo Operador: ver [instalação Lambda](lambda-installation.md). `adapter` e `concurrency`
-não fazem parte do perfil, então os ambientes que o Gondolin já preparou continuam utilizáveis. São recusados,
+`sandboxes` (ADR 0011) lista os adapters da instalação, em ordem de preferência para Trabalhos novos. Hoje o único
+adapter é o `lambda` ([ADR 0017](adr/0017-gondolin-removed-lambda-only-adapter.md)): cada entrada tem `adapter: lambda`,
+`concurrency` (inteiro positivo, obrigatório: os Slots do adapter) e o perfil do adapter, com conta AWS preparada pelo
+Operador: ver [instalação Lambda](lambda-installation.md). A capacidade da instalação é a soma dos Slots. São recusados,
 com o caminho da entrada: lista vazia ou ausente (`SANDBOXES_EMPTY`), o mesmo tipo de adapter repetido
-(`SANDBOX_ADAPTER_REPEATED`), `concurrency` ausente ou inválido e perfil inválido (`SANDBOX_CONFIGURATION_INVALID`).
+(`SANDBOX_ADAPTER_REPEATED`), `concurrency` ausente ou inválido, adapter ausente ou diferente de `lambda` e perfil
+inválido (`SANDBOX_CONFIGURATION_INVALID`).
 A forma anterior, o bloco `sandbox` e `concurrency` no topo, é recusada com
 `SANDBOX_CONFIGURATION_FORM_REPLACED` e uma mensagem que nomeia `sandboxes`, sem conversão: mova o perfil para
-uma entrada da lista, com `adapter` e `concurrency`. Não há escolha por repositório ou por Trabalho. Cada adapter declara suas
-capacidades (Docker, disco que sobrevive ao boot, duração máxima do boot, saída de rede); um
-repositório cuja declaração de ambiente exige capacidade não declarada (por exemplo `images`
-sem Docker) não inicia e mostra o impedimento `SANDBOX_CAPABILITY_MISSING`. Os Revisores
-têm `read` e `bash` nos dois adapters, que declaram que oferecem o `bash` do Revisor. O `bash` do Revisor
-roda como um usuário do guest que só lê, com um ambiente fixo, sem token do GitHub nem identidade de
-commit, e serve para busca, listagem e git. No `lambda` é o usuário `reviewer` do guest (ver
-[instalação Lambda](lambda-installation.md)). No `gondolin`, onde todos os programas rodam como o usuário
-do Builder, um prelúdio fixo do Host troca para o usuário `nobody` do guest antes do comando: sem grupos,
-fora do grupo do Docker, com HOME próprio em `/tmp/factory-reviewer-home`; o modelo não escolhe o
-usuário. Para o `nobody` ler, o checkout, `/workspace`, `/artifacts` e o que o Builder cria neles são
-legíveis por outros usuários e graváveis só pelo dono, sem setuid; o HOME do Builder (`/workspace/home`)
-continua só dele. No host, o diretório do ambiente continua privado. Um ambiente preparado antes desta versão tem
-os diretórios `workspace` e `artifacts` ajustados no próximo preparo, mas os arquivos que já existiam
-mantêm o modo só do dono, e o `bash` do Revisor não os lê. Risco residual no `gondolin`: o Revisor
-alcança as portas locais do guest, a rede mediada do Sandbox e qualquer arquivo legível por outros
-usuários, as cópias de saída do Builder e o que os comandos dele deixam em `/tmp` inclusive. Só o
-`read` conta como leitura de uma entrada obrigatória.
+uma entrada da lista, com `adapter` e `concurrency`. Não há escolha por repositório ou por Trabalho. Os Revisores
+têm sempre `read` e `bash`. O `bash` do Revisor roda como o usuário `reviewer` do guest, que só lê, com um ambiente
+fixo, sem token do GitHub nem identidade de commit, e serve para busca, listagem e git (ver
+[instalação Lambda](lambda-installation.md)). Só o `read` conta como leitura de uma entrada obrigatória.
 
 Defaults aprovados, visíveis em `doctor --json` (`configuration.effective`):
 
@@ -122,8 +104,8 @@ Defaults aprovados, visíveis em `doctor --json` (`configuration.effective`):
 | `repositories[].builderBudget`                                    | release: 150 / 300 / 60 min; até 8x             |
 | `repositories[].reviewerBudget`                                   | release: 48 / 160 / 30 min; até 8x              |
 | `recoveryBackoffSeconds`                                          | saída fixa `[5,15,45]`, não override arbitrário |
-| `sandboxes[]` Gondolin: `memoryMiB`, `vcpus`, `diskGiB`           | 2048 MiB, 2, 40 GiB                             |
-| `sandboxes[]` Gondolin: `shutdownGraceSeconds`, `minFreeSpaceGiB` | 30 s, 4 GiB                                     |
+
+Os defaults do perfil `lambda` estão na [instalação Lambda](lambda-installation.md#3-configyaml).
 
 `builderBudget` ajusta o orçamento do Builder e `reviewerBudget` o dos dois
 Revisores (padrões e spec), com os campos opcionais `requests`, `toolCalls` e
@@ -143,11 +125,8 @@ gravado no pedido de Reparo quando ele começa. A atualização de um Trabalho e
 sempre por rebase. Uma release anterior a este campo recusa uma configuração que o declare: antes de um `upgrade
 rollback` para ela, remova `repairUpdate`.
 
-Recursos/prazos da sandbox são inteiros positivos, sem coerção; MiB/GiB são
-binários. Capacidade virtual não é reserva física, vCPUs não são núcleos exclusivos,
-e o piso livre não é garantia contra disco cheio. Sem argumentos QEMU, init/mounts
-livres ou fallback TCG/krun/Docker. Model/provider por papel, operadores (inclusive
-lista vazia explícita), repo/base, App/installation e Workflows não têm fallback.
+Model/provider por papel, operadores (inclusive lista vazia explícita), repo/base, App/installation e Workflows
+não têm fallback.
 
 YAML com chave duplicada/alias, schema desconhecido, campo/override desconhecido,
 valor/tipo inválido ou segredo inline é recusado. Arquivos de credencial são
@@ -181,9 +160,8 @@ models:
   spec: { provider: openai, model: gpt-6-luna } # este Revisor fica no Pi
 ```
 
-Um Revisor no Claude Code tem as mesmas ferramentas que teria no Pi (`read`, e `bash` de leitura onde o
-adapter de Sandbox o oferece), o prompt da fábrica para o seu papel, o orçamento `reviewer-v1` e o
-mesmo formato de parecer. O Triager no Claude Code tem as mesmas ferramentas que no Pi (`bash`, `read`,
+Um Revisor no Claude Code tem as mesmas ferramentas que teria no Pi (`read` e `bash` de leitura), o prompt da
+fábrica para o seu papel, o orçamento `reviewer-v1` e o mesmo formato de parecer. O Triager no Claude Code tem as mesmas ferramentas que no Pi (`bash`, `read`,
 `request_clone`, `concluir_triagem` e as ferramentas selecionadas dos Perfis MCP ativos), o orçamento
 `triager-v1` e o mesmo Veredito.
 
@@ -338,12 +316,11 @@ repositories:
 
 ## O que doctor prova (e o que não prova)
 
-Read-only, sem banco operacional: informa Node e versões QEMU/qemu-img/systemctl,
-paths canônicos, permissões/ownership/tipos de diretórios e arquivos referenciados,
-acesso à KVM, presença de systemd, espaço/tipo de filesystem e limite de socket
-Linux (107 bytes UTF-8, excluindo NUL). Probes de executáveis usam somente
-`--version`, ambiente limitado a PATH/locale, timeout de 2 s e saída limitada.
-Não usa `gh auth`, perfis pessoais, credenciais remotas ou Docker host.
+Read-only, sem banco operacional: informa a versão do Node, a release, paths canônicos,
+permissões/ownership/tipos de diretórios e arquivos referenciados, limite de socket Linux
+(107 bytes UTF-8, excluindo NUL), os pré-requisitos da Triagem e os checks do adapter `lambda`
+([instalação Lambda](lambda-installation.md#4-factory-doctor)). Não usa `gh auth`, perfis pessoais
+nem Docker do host.
 
 Cada check tem `id`, `status` (`ok`, `blocked`, `unverified`), motivo e `nextStep`.
 Diagnósticos não imprimem valores rejeitados nem mensagens cruas do parser YAML.
@@ -357,11 +334,9 @@ Config incompleta, pré-requisito ausente e runtime não qualificado são distin
 | `RUNTIME_UNQUALIFIED`                   | 0    | Diagnóstico executado sem bloqueio estático; checks não comprovados permanecem `unverified`. **Não significa runtime pronto.** |
 | `INVALID_ARGUMENTS` / `LOCAL_IO_FAILED` | 2    | Uso inválido ou falha local; sem reparo automático.                                                                            |
 
-Acesso RW a `/dev/kvm` não prova KVM funcional/nested; presença/versão de systemd não
-prova supervisão/permissões. Statfs/free-space não prova locks, fsync ou recuperação
-após perda de energia. Não se faz boot/TCG fallback, teste Docker/TLS, montagem FUSE,
-criação de units, alteração de permissões ou reparo. Esses checks permanecem
-explicitamente `unverified` e exigem integração real autorizada antes da operação.
+Não se faz boot de MicroVM, teste Docker/TLS, criação de units, alteração de permissões ou reparo.
+O que só uma execução real prova permanece explicitamente `unverified` e exige integração real
+autorizada antes da operação.
 
 ## Release (incremento 32)
 
@@ -374,8 +349,7 @@ A release é construída **fora** do host operador por
 `dist/src/entrypoints/release-build.js` (ferramenta de desenvolvimento; nunca roda em produção):
 
 ```sh
-node dist/src/entrypoints/release-build.js --release <id> --output <diretório-exclusivo-novo> \
-  --guest-assets <diretório-assets-fixado> --guest-manifest-sha256 <sha do manifesto>
+node dist/src/entrypoints/release-build.js --release <id> --output <diretório-exclusivo-novo>
 ```
 
 A construção compila o binário estático da fábrica, `factory-agent` ([agent/](../agent), o doctor do
@@ -384,25 +358,18 @@ A construção compila o binário estático da fábrica, `factory-agent` ([agent
 `go` fixado em [mise.toml](../mise.toml) (`FACTORY_GO`, ou o `go` do `PATH`); outra versão é `RELEASE_GO_NOT_PINNED`, e o
 toolchain nunca é baixado (`GOTOOLCHAIN=local`, `GOPROXY=off`).
 
-`--guest-assets` e `--guest-manifest-sha256` vão juntos ou não vão (um sem o outro é `INVALID_ARGUMENTS`). Sem eles (#62),
-a release não distribui `assets/guest/` e o manifesto não tem o bloco `guestAssets`: só o adapter `lambda`, que nunca inicia
-a VM do Gondolin, pode rodá-la. Com o adapter `gondolin` (explícito ou default), o `doctor` bloqueia com
-`release:assets-required` (`RELEASE_GUEST_ASSETS_ABSENT`) e o controlador recusa compor com `CONFIGURATION_UNSUPPORTED`
-(motivo `RELEASE_GUEST_ASSETS_ABSENT`), sem abrir o storage. Um `upgrade` para uma release sem assets é bloqueado em
-`upgrade:environments` enquanto existir ambiente persistente.
-
 O diretório de saída não pode existir (`RELEASE_OUTPUT_EXISTS`); a construção o cria exclusivamente. Toda
 entrada distribuída sob `node_modules` precisa pertencer à closure calculada do lockfile (inclusive o pacote do pi, que os
 Workers carregam como é publicado); dependências ausentes são recusadas, e só opcionais ficam de
 fora: aqueles cujo `os`/`cpu`/`libc` exclui a plataforma e aqueles construídos por um script de instalação (um
-addon nativo, como o `cpu-features` do `ssh2`), que o npm deixa de instalar, com o que só ele precisa, quando a
+addon nativo), que o npm deixa de instalar, com o que só ele precisa, quando a
 construção falha por falta de compilador (registrados em `metadata.runtime.omittedEdges`, com o motivo).
 
 Ela copia o JavaScript emitido (`dist/src`, sem testes/`.d.ts`/`.map`), a closure runtime do
-`package-lock.json`, o link relativo `pi-sdk` para o pacote do pi instalado, o perfil privado do SDK do Gondolin
-(na forma de release, com link relativo `../../node_modules`), os skill packs (`assets/skill-pack`) e os assets guest fixados, e grava
+`package-lock.json`, o link relativo `pi-sdk` para o pacote do pi instalado, os skill packs (`assets/skill-pack`) e o
+template da conta Lambda (`assets/lambda`), e grava
 `release-manifest.json` com a identidade da release, a faixa de Node (major e piso, do Node que roda o build), os pins de
-Pi/Durable/Gondolin/assets/perfil/limites e os créditos/licenças, sem a lista dos arquivos. O resultado é um
+Pi/Durable/perfil/limites e os créditos/licenças, sem a lista dos arquivos. O resultado é um
 `software-factory-<id>.tar` determinístico, seu `.sha256` e `build-report.json`. Não há bundler, `npm`
 nem download na construção.
 
@@ -427,10 +394,8 @@ trazia Node não é atualizada: `upgrade check` bloqueia em `upgrade:previous`, 
 
 `doctor` mostra o id da release e o SHA-256 do manifesto dela (`release:manifest`), para comparar com o
 `manifestSha256` do `build-report.json`, e confere a localização (`releases/<id>` desta raiz), a seleção explícita
-pelo `factory` desta raiz (sha do launcher), se o Node em execução atende à faixa da release (`release:node`) e os diretórios privados
-`releases/` e `assets/`. `release:assets` diz se a release distribui assets guest e qual é o pin; os bytes de
-kernel/initramfs/rootfs são conferidos contra esse pin pelo Sandbox (`guest-assets:*`, e de novo antes de cada
-início de VM). `release:qualification` permanece `unverified`. Nenhuma linha afirma que os arquivos da release
+pelo `factory` desta raiz (sha do launcher), se o Node em execução atende à faixa da release (`release:node`) e o diretório privado
+`releases/`. `release:qualification` permanece `unverified`. Nenhuma linha afirma que os arquivos da release
 foram conferidos: um arquivo alterado depois da extração não bloqueia nada. Release bloqueada é o código de topo `RELEASE_INVALID` (exit 3); uma release sem
 manifesto legível é `RELEASE_MANIFEST_MISSING` e nunca é tratada como checkout de desenvolvimento (só o
 marcador versionado `development-checkout.json`, fora de `releases/<id>`, identifica um checkout). O
@@ -440,7 +405,7 @@ cópia. Configuração com provider/modelo diferente do perfil único distribuí
 (`CONFIGURATION_UNSUPPORTED`, antes de abrir o storage), sem fallback.
 
 O checksum do archive prova que ele é o que o build produziu, **não autenticidade** (não há assinatura) e **não**
-qualificação funcional: boot de VM, Docker/TLS, GitHub/modelos reais, jornada e piloto continuam provas
+qualificação funcional: boot de MicroVM, Docker/TLS, GitHub/modelos reais, jornada e piloto continuam provas
 separadas. Host operador não precisa de TypeScript, ESLint, dependency-cruiser nem `npm`. A receita
 one-shot real e seus limites estão em
 [evidence/32-self-contained-release.md](evidence/32-self-contained-release.md). O restante da atualização
