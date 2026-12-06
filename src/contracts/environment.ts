@@ -32,8 +32,7 @@ export type FactoryDirectoryDeclaration = { files: FactoryDirectoryFile[] };
 
 /** The declaration of `.factory/environment.yaml` (before the cutover) or of the `.factory/` directory. */
 export type EnvironmentDeclaration = EnvironmentFileDeclaration | FactoryDirectoryDeclaration;
-export const isFactoryDirectoryDeclaration = (declaration: EnvironmentDeclaration): declaration is FactoryDirectoryDeclaration =>
-  'files' in declaration;
+export const isFactoryDirectoryDeclaration = (declaration: EnvironmentDeclaration): declaration is FactoryDirectoryDeclaration => 'files' in declaration;
 
 export type EnvironmentFileDeclaration = {
   schemaVersion: 1;
