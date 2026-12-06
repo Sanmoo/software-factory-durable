@@ -70,8 +70,12 @@ export const announcedToolName = (name: string) => `mcp__${server}__${name}`;
 
 /** One Pi tool definition behind MCP: the same schema and execution. A thrown error is the tool's error result, the text the Pi shows. */
 export function mcpTool(definition: ToolDefinition, signal: AbortSignal) {
-  const schema = z.fromJSONSchema(JSON.parse(JSON.stringify(definition.parameters))) as z.ZodObject;
-  return tool(definition.name, definition.description, schema.shape, async args => {
+  const parameters: Record<string, unknown> = JSON.parse(JSON.stringify(definition.parameters));
+  const schema = z.fromJSONSchema(parameters) as z.ZodObject;
+  // An open schema (an MCP source that did not answer at the start) keeps the model's arguments: its shape alone would drop them all. The
+  // Agent SDK takes a whole object schema at run time, though its type names only a shape.
+  const input = parameters.additionalProperties === true ? (schema as unknown as z.ZodRawShape) : schema.shape;
+  return tool(definition.name, definition.description, input, async args => {
     try {
       const result = await definition.execute(randomUUID(), args, signal, undefined, undefined as never);
       return {

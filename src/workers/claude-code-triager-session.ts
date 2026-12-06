@@ -12,6 +12,7 @@ import {
   type HarnessFailure,
 } from './claude-code-session.js';
 import { readClaudeCodeCredential } from './claude-code.js';
+import { openMcpTools } from './mcp-client.js';
 import { budgetFor } from './oauth-qualification.js';
 import { triagerTools } from './triager-tools.js';
 import type { TriagerSessionOptions, TriagerSessionResult } from './triager-session.js';
@@ -39,17 +40,23 @@ async function registeredCredential(options: Options, secrets: string[]) {
   return credential;
 }
 
-/** The Triager's tools, the Pi's definitions over the attempt's shell and Host; no result carrying a registered secret reaches the model. */
-function sessionTools(options: Options, secrets: readonly string[], state: SessionState): ToolDefinition[] {
-  return triagerTools({
-    shell: options.shell,
-    host: options.host,
-    withheld: text => secrets.some(secret => text.includes(secret)),
-    concluded: () => state.concluded,
-    // The hook that ends the turn after this call stops the session: the binary makes no further request.
-    onConcluded: () => void (state.concluded = true),
-    onCall: tool => void (state.toolCalls[tool] = (state.toolCalls[tool] ?? 0) + 1),
-  });
+/**
+ * The Triager's tools, the Pi's definitions over the attempt's shell and Host, and the selected tools of the active MCP Profiles from the
+ * client in this process (the binary never gets a server's address or token); no result carrying a registered secret reaches the model.
+ */
+function sessionTools(options: Options, secrets: readonly string[], state: SessionState, mcp: ToolDefinition[]): ToolDefinition[] {
+  return triagerTools(
+    {
+      shell: options.shell,
+      host: options.host,
+      withheld: text => secrets.some(secret => text.includes(secret)),
+      concluded: () => state.concluded,
+      // The hook that ends the turn after this call stops the session: the binary makes no further request.
+      onConcluded: () => void (state.concluded = true),
+      onCall: tool => void (state.toolCalls[tool] = (state.toolCalls[tool] ?? 0) + 1),
+    },
+    mcp,
+  );
 }
 
 /** How the session ended, from Host facts only: an accepted Verdict completes it whatever ended the binary afterwards. */
@@ -104,7 +111,9 @@ export async function runClaudeCodeTriagerSession(options: Options): Promise<Tri
   const end = () => abort.abort();
   options.signal.addEventListener('abort', end, { once: true });
   const state: SessionState = { concluded: false, toolCalls: {} };
-  const tools = sessionTools(options, secrets, state);
+  const mcp = await openMcpTools(options.mcp, abort.signal, text => secrets.some(secret => text.includes(secret)));
+  secrets.push(...mcp.secrets);
+  const tools = sessionTools(options, secrets, state, mcp.tools);
   const budget = sessionBudget(limits, end);
   const usage = usageRecord(profile.directory);
   const exits: Promise<unknown>[] = [];
@@ -143,6 +152,7 @@ export async function runClaudeCodeTriagerSession(options: Options): Promise<Tri
     input.close();
     session.close();
     usage.close();
+    await mcp.close();
   }
   await Promise.all(exits);
   return {

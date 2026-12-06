@@ -53,6 +53,10 @@
       "slow": true,
       "reason": "Launches the real Claude Code binary under a Triager agent process in each of its 3 tests, one per Harness failure the scripted API produces: 2.3 s alone (2026-12-06). Out of fast as the other Triager process test."
     },
+    "test/workers/claude-code-triager-mcp.test.ts": {
+      "slow": true,
+      "reason": "Launches the real Claude Code binary under a Triager agent process, with local MCP server doubles, in each of its 3 tests: 3.3 s alone (2026-12-06). The ticket asks for the agent process boundary: only it proves the binary never gets a server's address or token."
+    },
     "test/workers/sdk-profile.test.ts": {
       "full": true,
       "reason": "Copies the 40 MB pinned SDK into two private projects and prepares them six times (92 s for four) in the ci lane (2026-12-01). Every ci run prepares and verifies the real profile in the prepare-sdk step. Nightly only: the SDK_STAGING_DRIFT and SDK_FACADE_DRIFT refusals, which need the pinned SDK copy."
