@@ -1433,14 +1433,8 @@
     {
       "file": "src/platform/host/worker-launch.ts",
       "function": "launchWorker",
-      "complexity": 16,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 16."
-    },
-    {
-      "file": "src/platform/host/worker-launch.ts",
-      "function": "planWorkerLaunch",
       "complexity": 13,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 13."
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 16."
     },
     {
       "file": "src/platform/host/worker-launch.ts",
@@ -1581,64 +1575,10 @@
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 30."
     },
     {
-      "file": "src/sandbox/adapter.ts",
-      "function": "runSandboxAdapter",
-      "complexity": 15,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 15."
-    },
-    {
-      "file": "src/sandbox/adapter.ts",
-      "function": "runSandboxAdapter > arrow#2",
-      "complexity": 17,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 17."
-    },
-    {
-      "file": "src/sandbox/artifact-seeds.ts",
-      "function": "seedArtifacts",
-      "complexity": 22,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 22."
-    },
-    {
       "file": "src/sandbox/bash-tools.ts",
       "function": "boundBashTools > arrow#1",
       "complexity": 40,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 48. Baixou para 40 com a captura da saída do comando em `drainOutput`."
-    },
-    {
-      "file": "src/sandbox/boot-markers.ts",
-      "function": "createBootMarkers > observe",
-      "complexity": 11,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 11."
-    },
-    {
-      "file": "src/sandbox/capacity.ts",
-      "function": "capacityDiagnostic",
-      "complexity": 15,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 15."
-    },
-    {
-      "file": "src/sandbox/checkout-fingerprint.ts",
-      "function": "fingerprintCheckout",
-      "complexity": 21,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 21."
-    },
-    {
-      "file": "src/sandbox/checkout-fingerprint.ts",
-      "function": "fingerprintCheckout > walk",
-      "complexity": 14,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 14."
-    },
-    {
-      "file": "src/sandbox/checkout-inspection.ts",
-      "function": "inspectCheckout",
-      "complexity": 24,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 24."
-    },
-    {
-      "file": "src/sandbox/checkout.ts",
-      "function": "createCheckouts > prepare",
-      "complexity": 16,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 21."
     },
     {
       "file": "src/sandbox/checkout.ts",
@@ -1647,117 +1587,15 @@
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 14."
     },
     {
-      "file": "src/sandbox/cleanup-publication.ts",
-      "function": "publishCleanupRecord",
-      "complexity": 11,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 11."
-    },
-    {
-      "file": "src/sandbox/cleanup-publication.ts",
-      "function": "recoverLinkedPublication",
-      "complexity": 21,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 21."
-    },
-    {
-      "file": "src/sandbox/confined.ts",
-      "function": "components",
-      "complexity": 11,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 11."
-    },
-    {
-      "file": "src/sandbox/environment-base.ts",
-      "function": "parseResolvedManifest",
-      "complexity": 21,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 21."
-    },
-    {
-      "file": "src/sandbox/environment-base.ts",
-      "function": "prepareBase",
-      "complexity": 36,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 36."
-    },
-    {
-      "file": "src/sandbox/evidence-export.ts",
-      "function": "exportEvidence",
-      "complexity": 14,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 14."
-    },
-    {
-      "file": "src/sandbox/filesystem.ts",
-      "function": "checkDiskFilesystem",
-      "complexity": 20,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 20."
-    },
-    {
-      "file": "src/sandbox/filesystem.ts",
-      "function": "copyBaseDisk",
-      "complexity": 16,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 16."
-    },
-    {
-      "file": "src/sandbox/filesystem.ts",
-      "function": "ownDisk",
-      "complexity": 14,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 14."
-    },
-    {
-      "file": "src/sandbox/filesystem.ts",
-      "function": "replacePreservedDisk",
-      "complexity": 16,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 16."
-    },
-    {
-      "file": "src/sandbox/gondolin-sdk-profile.ts",
-      "function": "context",
-      "complexity": 29,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 36. Baixou para 29 com a verificação das dependências fixadas em funções próprias."
-    },
-    {
-      "file": "src/sandbox/gondolin-sdk-profile.ts",
-      "function": "verifyPrepared",
-      "complexity": 13,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 13."
-    },
-    {
-      "file": "src/sandbox/guest-assets.ts",
-      "function": "inspectGuestAssets",
-      "complexity": 16,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 16."
-    },
-    {
-      "file": "src/sandbox/guest-assets.ts",
-      "function": "readAsset",
-      "complexity": 22,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 22."
-    },
-    {
-      "file": "src/sandbox/guest-journal.ts",
-      "function": "deriveJournaledGuestAssets",
-      "complexity": 20,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 20."
-    },
-    {
-      "file": "src/sandbox/index.ts",
-      "function": "createSandbox > prepare",
-      "complexity": 16,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 16."
-    },
-    {
       "file": "src/sandbox/index.ts",
       "function": "createSandbox > start",
-      "complexity": 32,
+      "complexity": 25,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 32."
-    },
-    {
-      "file": "src/sandbox/index.ts",
-      "function": "createSandbox > validate",
-      "complexity": 22,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 22."
     },
     {
       "file": "src/sandbox/inventory.ts",
       "function": "inventoryRuntime",
-      "complexity": 18,
+      "complexity": 13,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 22."
     },
     {
@@ -1881,58 +1719,10 @@
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 36."
     },
     {
-      "file": "src/sandbox/lifecycle.ts",
-      "function": "metadata",
-      "complexity": 26,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 26."
-    },
-    {
-      "file": "src/sandbox/lifecycle.ts",
-      "function": "observeBootEnvironment",
-      "complexity": 35,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 35."
-    },
-    {
-      "file": "src/sandbox/lifecycle.ts",
-      "function": "observeEnvironment",
-      "complexity": 23,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 23."
-    },
-    {
       "file": "src/sandbox/owner-registration.ts",
       "function": "serveBootOwner > message",
       "complexity": 75,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 75."
-    },
-    {
-      "file": "src/sandbox/preparation-vm.ts",
-      "function": "createPreparationVm > run",
-      "complexity": 13,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 13."
-    },
-    {
-      "file": "src/sandbox/preparation-vm.ts",
-      "function": "runEnvironmentPreparation",
-      "complexity": 23,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 23."
-    },
-    {
-      "file": "src/sandbox/prepare.ts",
-      "function": "prepareEnvironment",
-      "complexity": 30,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 30."
-    },
-    {
-      "file": "src/sandbox/prepare.ts",
-      "function": "prepareEnvironment > existing",
-      "complexity": 22,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 22."
-    },
-    {
-      "file": "src/sandbox/proposal-identity.ts",
-      "function": "observeProposal",
-      "complexity": 33,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 33."
     },
     {
       "file": "src/sandbox/read-tools.ts",
@@ -1957,42 +1747,6 @@
       "function": "serveReadTools > executeBoundTool > routePrefix",
       "complexity": 11,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 11."
-    },
-    {
-      "file": "src/sandbox/remove.ts",
-      "function": "deleteResource",
-      "complexity": 18,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 18."
-    },
-    {
-      "file": "src/sandbox/remove.ts",
-      "function": "removeEnvironment",
-      "complexity": 18,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 18."
-    },
-    {
-      "file": "src/sandbox/start.ts",
-      "function": "startEnvironment",
-      "complexity": 58,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 58."
-    },
-    {
-      "file": "src/sandbox/stop.ts",
-      "function": "stopEnvironment",
-      "complexity": 30,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 30."
-    },
-    {
-      "file": "src/sandbox/storage-observation.ts",
-      "function": "diskUsage",
-      "complexity": 16,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 16."
-    },
-    {
-      "file": "src/sandbox/storage-observation.ts",
-      "function": "treeUsage > walk",
-      "complexity": 19,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 19."
     },
     {
       "file": "src/sandbox/write-tools.ts",
