@@ -89,22 +89,14 @@ test('doctor blocks a Lambda installation whose host lacks a tool of the channel
   assert.deepEqual(fake.mutations, []);
 });
 
-test('doctor validates each adapter of a combined installation: the Gondolin host with its own Slots, and the Lambda account', async t => {
-  const { report, check, fake } = await diagnose(
-    t,
-    configuration('{adapter: gondolin, concurrency: 2, schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}', lambda(2)),
-  );
-  assert.equal(report.configuration.valid, true, JSON.stringify(report.configuration));
-  if (!report.configuration.valid) return;
-  assert.deepEqual(
-    report.configuration.effective.sandboxes.map(item => [item.adapter, item.concurrency]),
-    [
-      ['gondolin', 2],
-      ['lambda', 2],
-    ],
-  );
-  for (const id of ['lambda-identity', 'lambda-quota']) assert.equal(check(id)?.status, 'ok', id);
-  for (const id of ['kvm-access', 'qemu-system-x86_64', 'capacity']) assert.ok(check(id), id);
-  assert.match(check('capacity')?.message ?? '', /concurrency 2 Slot/, 'the Gondolin capacity is judged with its own Slots');
-  assert.deepEqual(fake.mutations, []);
+test('ADR 0017: doctor refuses an entry naming the Gondolin adapter at its adapter and runs no host check of it', async t => {
+  const gondolin = '{adapter: gondolin, concurrency: 2, schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}';
+  for (const sandboxes of [[gondolin], [lambda(2), gondolin]]) {
+    const { report, check, fake } = await diagnose(t, configuration(...sandboxes));
+    const at = `sandboxes.${sandboxes.length - 1}.adapter`;
+    assert.deepEqual(report.configuration, { valid: false, errors: [{ code: 'SANDBOX_CONFIGURATION_INVALID', path: at }] }, at);
+    for (const id of ['kvm-access', 'qemu-system-x86_64', 'sandbox-release', 'capacity', 'environment-identity', 'release:assets-required'])
+      assert.equal(check(id), undefined, id);
+    assert.deepEqual(fake.mutations, []);
+  }
 });

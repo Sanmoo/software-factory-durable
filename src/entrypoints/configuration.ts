@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import {
   createInvestigationHostProbe,
   createSandbox,
+  sandboxAdapters,
   selectSandboxAdapters,
   type HostToolProbe,
   type InvestigationHostProbe,
@@ -79,7 +80,7 @@ function listedAdapters(input: unknown): { configuration: unknown; concurrency?:
   const list = isRecord(input) && Array.isArray(input['sandboxes']) ? input['sandboxes'] : [];
   const named = new Set<unknown>();
   return list.flatMap(entry => {
-    if (!isRecord(entry) || !['gondolin', 'lambda'].includes(entry['adapter'] as string) || named.has(entry['adapter'])) return [];
+    if (!isRecord(entry) || !(sandboxAdapters as readonly unknown[]).includes(entry['adapter']) || named.has(entry['adapter'])) return [];
     named.add(entry['adapter']);
     const { concurrency, ...configuration } = entry;
     return [{ configuration, ...(typeof concurrency === 'number' ? { concurrency } : {}) }];
@@ -114,12 +115,11 @@ export async function readConfiguration(
     if (!info.isFile() || info.isSymbolicLink()) throw new Error('Configuration must be a regular file');
     input = configurationDocument(await readFile(configPath, 'utf8'));
   } catch {
-    // Parser diagnostics can contain the offending scalar (including a secret).
-    const sandbox = await composeSandbox().validate(undefined);
+    // Parser diagnostics can contain the offending scalar (including a secret). No adapter is named, so no adapter's checks run.
     return {
       configuration: { valid: false as const, errors: [{ code: 'CONFIGURATION_UNREADABLE', path: 'config.yaml' }] },
-      checks: sandbox.checks,
-      versions: sandbox.versions,
+      checks: [] as Diagnostic[],
+      versions: {} as Record<string, string | null>,
     };
   }
   const parsed = parseConfiguration(input);

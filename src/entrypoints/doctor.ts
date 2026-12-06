@@ -3,16 +3,8 @@ import { join, resolve } from 'node:path';
 import { claudeCodeCredentialOf, type Diagnostic } from '../contracts/index.js';
 import { readConfiguration } from './configuration.js';
 import { dashboardDiagnostics } from './dashboard-configuration.js';
-import { applicationRoot, guestAssetsRequirement, inspectRelease, productionModelChecks, productionProfile } from './release.js';
-import {
-  capacityDiagnostic,
-  environmentIdentityDiagnostic,
-  observeHostCapacity,
-  selectSandboxAdapter,
-  type HostToolProbe,
-  type InvestigationHostProbe,
-  type LambdaServiceFactory,
-} from '../sandbox/index.js';
+import { applicationRoot, inspectRelease, productionModelChecks, productionProfile } from './release.js';
+import type { HostToolProbe, InvestigationHostProbe, LambdaServiceFactory } from '../sandbox/index.js';
 
 // A subscription token from `claude setup-token` lasts one year; the doctor warns a month before.
 const subscriptionWarningDays = 335;
@@ -66,15 +58,6 @@ async function effectiveDiagnostics(root: string, released: boolean, configurati
     ...(await dashboardDiagnostics(root, configuration.effective.dashboard)),
   ];
 }
-/** ADR 0011: the Gondolin entry of a valid configuration's list, with its Slots and effective profile (none when it lists no Gondolin). */
-function gondolinOf(configuration: Awaited<ReturnType<typeof readConfiguration>>['configuration']) {
-  if (!configuration.valid) return undefined;
-  const entry = configuration.effective.sandboxes.find(item => item.adapter === 'gondolin');
-  const selected = selectSandboxAdapter(entry?.configuration);
-  return entry && selected.status === 'selected' && selected.adapter === 'gondolin'
-    ? { concurrency: entry.concurrency, configuration: selected.configuration }
-    : undefined;
-}
 /** `lambdaService` (v2 ticket 02): composition input for a Lambda installation's account diagnosis (the `aws` CLI by default).
  * `lambdaHostTool`: composition input for its host tool diagnosis (`ssh`, `websocat`; the real PATH by default). */
 export async function doctor(
@@ -87,26 +70,6 @@ export async function doctor(
   const { configuration, checks: configurationChecks, versions } = await readConfiguration(canonicalRoot, release.guestAssets, options);
   const checks: Diagnostic[] = [...release.checks, ...configurationChecks];
   checks.push(...(await effectiveDiagnostics(canonicalRoot, release.release !== null, configuration)));
-  // Configured Slots x guest limits against what the host shows NOW (virtual limits are not reservations or proven capacity).
-  // Host memory and prepared environments are the Gondolin adapter's; a Lambda adapter's capacity is its account quota,
-  // diagnosed by its own validate above. ADR 0011: the Gondolin entry of the list, with its own Slots.
-  const gondolin = gondolinOf(configuration);
-  // A release without guest assets cannot run the Gondolin adapter (the requirement follows the configured adapters).
-  checks.push(...guestAssetsRequirement(release, gondolin !== undefined));
-  if (gondolin)
-    checks.push(
-      capacityDiagnostic({ concurrency: gondolin.concurrency, configuration: gondolin.configuration, host: await observeHostCapacity(canonicalRoot) }),
-    );
-  // Ticket 50: before a restart, which retained prepared environments this configuration would invalidate (memory/vCPU never do).
-  if (gondolin)
-    checks.push(
-      await environmentIdentityDiagnostic(canonicalRoot, gondolin.configuration, release.guestAssets).catch(() => ({
-        id: 'environment-identity',
-        status: 'unverified' as const,
-        message: 'Prepared environments could not be listed; their identity was not evaluated.',
-        nextStep: 'Inspect `<root>/environments` permissions; doctor never repairs them.',
-      })),
-    );
   const paths = {
     root: canonicalRoot,
     config: join(canonicalRoot, 'config.yaml'),
