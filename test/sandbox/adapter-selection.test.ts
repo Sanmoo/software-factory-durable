@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSandbox, selectSandboxAdapter } from '../../src/sandbox/index.js';
 
-// v2 ticket 01 (V2-01, V2-03): the installation configuration selects ONE sandbox adapter and each adapter declares its capabilities.
+// v2 ticket 01 (V2-01, V2-03): the installation configuration selects ONE sandbox adapter with its own profile.
 // ADR 0017: `lambda` is the only adapter. Pure selection and the public `validate`; no VM, no AWS, no manager.
 const gondolin = { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' };
 const adapterInvalid = { status: 'refused', adapter: null, errors: [{ code: 'SANDBOX_CONFIGURATION_INVALID', path: 'sandbox.adapter' }] };

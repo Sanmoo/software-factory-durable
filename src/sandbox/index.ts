@@ -390,7 +390,7 @@ export function createSandbox({
     /**
      * v2 ticket 11 (V2-21): what a dropped tool channel left unconfirmed on one boot, read from the boot's host record by any process:
      * the calls that started and whose result never arrived, and whether reconnection reached its limit. Empty for a boot without such
-     * a record (every boot of an adapter that does not declare `channelRecovery`).
+     * a record.
      */
     async channelReport({ environment, boot }: { environment: EnvironmentRef; boot: BootRef }): Promise<ChannelReport> {
       return readLambdaChannelReport(root, environment, boot);

@@ -12,7 +12,7 @@ import {
 } from '../../src/control/rules/boot-rotation.js';
 
 // v2 ticket 09 (V2-10, V2-12, V2-13, V2-14): pure rules of the planned boot swap and of the limit against loops. The boot clock comes
-// from the declared capability only; "published" is the Work branch tip as Control itself read it on `origin`.
+// from the sandbox's boot duration only; "published" is the Work branch tip as Control itself read it on `origin`.
 const a = 'a'.repeat(40),
   b = 'b'.repeat(40),
   c = 'c'.repeat(40);
