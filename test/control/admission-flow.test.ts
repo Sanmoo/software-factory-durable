@@ -368,6 +368,35 @@ test('the store holds the refusal document only once a Ticket was refused, and a
   assert.deepEqual(await refusalDocument(h.storagePath), { document: { count: 1, versions: { '1': 1 } }, problems: [], format: 4 });
 });
 
+/** The posts of Notices the Control sent to the Ticket, and what the refusal says of its Notice. */
+const toldState = async (h: { status(): Promise<ControlStatus> }) => (await refusalsOf(h))?.tickets[0]?.notice?.state;
+const posts = (h: { github: { calls: { method: string }[] } }) => h.github.calls.filter(call => call.method === 'postComment').length;
+
+test('a refusal Notice whose outcome was unknown is found on the Ticket by its marker and never sent twice', async t => {
+  const remote: Remote = { issues: [remoteIssue(1)], pulls: { 1: [foreignPull(41)] }, postOutcomes: ['unknown-created'] };
+  const h = await harness(t, remote);
+  const { time } = await h.start();
+  await time.sleeping();
+  assert.deepEqual([await toldState(h), notices(remote, 1).length, posts(h)], ['ambiguous', 1, 1]);
+  time.advance();
+  await time.sleeping();
+  assert.deepEqual([await toldState(h), notices(remote, 1).length, posts(h)], ['published', 1, 1]);
+});
+
+test('a refusal Notice that the search proves was never created is sent again, once', async t => {
+  const remote: Remote = { issues: [remoteIssue(1)], pulls: { 1: [foreignPull(41)] }, postOutcomes: ['unknown-not-created'] };
+  const h = await harness(t, remote);
+  const { time } = await h.start();
+  await time.sleeping();
+  assert.deepEqual([await toldState(h), notices(remote, 1).length, posts(h)], ['ambiguous', 0, 1]);
+  time.advance();
+  await time.sleeping();
+  assert.deepEqual([await toldState(h), notices(remote, 1).length, posts(h)], ['published', 1, 2]);
+  time.advance();
+  await time.sleeping();
+  assert.deepEqual([notices(remote, 1).length, posts(h)], [1, 2], 'what was sent is not sent again');
+});
+
 test('an association that could not be read admits nothing and is not told as a refusal', async t => {
   const remote: Remote = { issues: [remoteIssue(1)], pulls: {}, incompleteAssociation: { 1: { code: 'ASSOCIATION_UNIDENTIFIED' } } };
   const h = await harness(t, remote);
