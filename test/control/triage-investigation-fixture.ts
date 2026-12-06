@@ -294,7 +294,7 @@ export async function triageWorld(
       ...(options.execution ? { execution: options.execution } : {}),
     });
     const stop = new AbortController();
-    current = { control, stop, running: control.run(stop.signal), time };
+    current = { control, stop, running: time.watch(control.run(stop.signal)), time };
     await time.sleeping();
   }
   async function stop() {

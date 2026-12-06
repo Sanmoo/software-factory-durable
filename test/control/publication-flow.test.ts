@@ -39,7 +39,7 @@ async function harness(
       polling: { intervalSeconds: 60, clock: time.clock },
     });
     const stop = new AbortController();
-    current = { control, stop, running: control.run(stop.signal), time };
+    current = { control, stop, running: time.watch(control.run(stop.signal)), time };
     await time.sleeping();
   }
   async function stop() {
