@@ -160,8 +160,12 @@ type Configuration = {
 };
 export { builderToolNames, compareSessionProfile } from './session-ref.js';
 export { readTicketTool } from './read-ticket.js';
-/** Adds the Records capture of the Ticket to a launch already parsed, under the same schema and policies; a refusal refuses the launch. */
-function launchWithTicket(request: { data: WorkerLaunch }, ticket: TicketCapture) {
+/**
+ * Adds the Records capture of the Ticket, when there is one, to a launch already parsed, under the same schema and policies; a refusal
+ * refuses the launch.
+ */
+function launchWithTicket(request: { data: WorkerLaunch }, ticket: TicketCapture | undefined) {
+  if (ticket === undefined) return;
   const parsed = workerLaunchSchema.safeParse({ ...request.data, ticket });
   if (!parsed.success) throw new Error('WORKER_LAUNCH_INVALID');
   request.data = parsed.data;
@@ -562,8 +566,7 @@ export function createWorkers(configuration?: Configuration) {
       if (!request.success || invocation.signal.aborted) throw new Error('WORKER_LAUNCH_INVALID');
       // Once the parse copied every policy of the caller: the whole Ticket goes to Records and only its capture travels in the launch,
       // so its size never weighs on the launch frame.
-      const ticket = await ticketCaptureOf(configuration.root, invocation, ticketDocument);
-      if (ticket !== undefined) launchWithTicket(request, ticket);
+      launchWithTicket(request, await ticketCaptureOf(configuration.root, invocation, ticketDocument));
       const startProfile = await startProfileOf(request.data.profile);
       if (delivery?.credential !== undefined && (request.data.context.role !== 'builder' || typeof delivery.credential.token !== 'string'))
         throw new Error('WORKER_LAUNCH_INVALID');
