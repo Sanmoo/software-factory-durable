@@ -363,6 +363,12 @@ node dist/src/entrypoints/release-build.js --release <id> --output <diretório-e
   --guest-assets <diretório-assets-fixado> --guest-manifest-sha256 <sha do manifesto>
 ```
 
+A construção compila o binário estático da fábrica, `factory-agent` ([agent/](../agent), o doctor do
+[Contrato de ambiente](environment-contract.md)), para `linux-amd64` e `linux-arm64`, em
+`releases/<id>/agent/<plataforma>/factory-agent`, e fixa o SHA-256 de cada um no campo `agent` do manifesto. Ela exige o
+`go` fixado em [mise.toml](../mise.toml) (`FACTORY_GO`, ou o `go` do `PATH`); outra versão é `RELEASE_GO_NOT_PINNED`, e o
+toolchain nunca é baixado (`GOTOOLCHAIN=local`, `GOPROXY=off`).
+
 `--guest-assets` e `--guest-manifest-sha256` vão juntos ou não vão (um sem o outro é `INVALID_ARGUMENTS`). Sem eles (#62),
 a release não distribui `assets/guest/` e o manifesto não tem o bloco `guestAssets`: só o adapter `lambda`, que nunca inicia
 a VM do Gondolin, pode rodá-la. Com o adapter `gondolin` (explícito ou default), o `doctor` bloqueia com
