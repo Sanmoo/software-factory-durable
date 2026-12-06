@@ -1,5 +1,5 @@
 // Disposable copies of the project for the rehearsal and the Gate Proofs: a git repository with the project's tracked and
-// untracked files and a private node_modules (prepare-sdk refuses a shared one; a reflink copy where the filesystem allows).
+// untracked files and a private node_modules (a reflink copy where the filesystem allows).
 // Its history is the project's history of HEAD (objects borrowed through alternates, never copied), so a check that reads
 // history, like the Secrets quality gate, sees each finding at its real commit; the base commit on top carries the
 // project's uncommitted changes and an optional fixture.
@@ -52,10 +52,9 @@ export function disposableCopy(project: string, name: string, fixture: (copy: Co
   return copy;
 }
 
-/** Builds `copy` once (the private Gondolin SDK staging, then tsc), so clones of it start from a warm tree like a working checkout. */
+/** Builds `copy` once (tsc), so clones of it start from a warm tree like a working checkout. */
 export function warm(copy: Copy): Copy {
   const node = process.execPath;
-  execFileSync(node, ['src/sandbox/gondolin-sdk-profile.ts'], { cwd: copy.dir, stdio: 'ignore' });
   execFileSync(node, ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.json', '--incremental'], { cwd: copy.dir, stdio: 'ignore' });
   return copy;
 }

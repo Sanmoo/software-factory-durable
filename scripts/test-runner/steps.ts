@@ -210,20 +210,15 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
     execute(node, args, root, childEnv, signal).then(exit => ({ name, ms: exit.ms, ok: exit.code === 0, output: exit.output }));
   const timingsPath = join(root, 'node_modules/.cache/software-factory-test-runner/timings.json');
   const tsc = (tier: Tier, signal: AbortSignal) => tool('tsc', tscArguments(tier), signal);
-  const prepare = async (signal: AbortSignal): Promise<StepResult> => {
-    return tool('prepare-sdk', ['src/sandbox/gondolin-sdk-profile.ts'], signal);
-  };
-  /** Compile once: the Gondolin SDK is staged from source first, then tsc. */
+  /** Compile once: the skill packs first, then tsc. */
   const compile = async (tier: Tier, signal: AbortSignal): Promise<StepResult[]> => {
     // The skill packs the Workers and the release build read are built from git before anything else (scripts/skill-pack/materialize.ts).
     const packs = await tool('prepare-skill-packs', ['scripts/skill-pack/materialize.ts'], signal);
     if (!packs.ok) return [packs];
-    const staged = await prepare(signal);
-    if (!staged.ok) return [packs, staged];
     if (tier === 'full') await rm(join(root, 'dist'), { recursive: true, force: true });
     const compiled = await tsc(tier, signal);
     if (tier !== 'full') await removeOrphanOutput(root);
-    return [packs, staged, compiled];
+    return [packs, compiled];
   };
   const changedLintable = async (signal: AbortSignal): Promise<string[] | 'all'> => {
     const git = (args: string[]) => execute('git', args, root, childEnv, signal).then(exit => (exit.code === 0 ? exit.output.split('\n').filter(Boolean) : []));

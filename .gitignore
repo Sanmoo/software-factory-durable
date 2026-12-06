@@ -7,8 +7,7 @@
 /.scratch/factory-development-sdk/
 /.scratch/factory-development-sdk-v2/
 
-/.scratch/factory-development-gondolin-v1/
-# A preparation of either profile in progress, or one killed before it was published.
+# A preparation of the profile in progress, or one killed before it was published.
 /.scratch/factory-development-*.tmp-*/
 
 # Built from assets/skill-pack-source and the trees of assets/skill-pack-versions.json (scripts/skill-pack/materialize.ts).

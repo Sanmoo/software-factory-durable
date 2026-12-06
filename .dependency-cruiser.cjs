@@ -87,12 +87,11 @@ module.exports = {
     { name: 'worker-sandbox-types-only', severity: 'error', from: { path: '^src/workers/' }, to: { path: '^src/sandbox/', dependencyTypesNot: ['type-only'] } },
     { name: 'classified-source', severity: 'error', from: { pathNot: classified, orphan: true }, to: {} },
     { name: 'classified-source-origin', severity: 'error', from: { pathNot: classified }, to: {} },
-    // The private Gondolin SDK prepare-sdk stages under .scratch/factory-development-* is third-party code reached through its own imports.
     {
       name: 'classified-source-target',
       severity: 'error',
       from: {},
-      to: { path: '^(?!node_modules/).+\\.(?:[cm]?[jt]s|[jt]sx)$', pathNot: `${classified}|^\\.scratch/factory-development-[^/]+/` },
+      to: { path: '^(?!node_modules/).+\\.(?:[cm]?[jt]s|[jt]sx)$', pathNot: classified },
     },
     ...[
       ['sqlite', '^src/control/durable/', '(^|/)(node:sqlite|sqlite3|better-sqlite3)(/|$)'],
