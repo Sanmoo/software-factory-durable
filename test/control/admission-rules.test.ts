@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { evaluateEntry, evaluatePublication, githubOnly, pollDelaySeconds, ticketKey, ticketLabel, workBranchName } from '../../src/control/rules/admission.js';
+import {
+  evaluateEntry,
+  evaluatePublication,
+  githubOnly,
+  pollDelaySeconds,
+  refusalNotice,
+  ticketKey,
+  ticketLabel,
+  workBranchName,
+  type Hold,
+} from '../../src/control/rules/admission.js';
 
 const listed = { repository: 'acme/project', repositoryId: 3, issueId: 7001, nodeId: 'I_node1', number: 1 };
 const observed = (overrides: object = {}) => ({
@@ -93,32 +103,49 @@ test('associated pull requests are foreign unless they are on a known own branch
   assert.equal(!unknown.clear && unknown.holds[0]!.code, 'PUBLICATION_UNKNOWN');
 });
 
-const foreignPull = (overrides: object = {}) => ({
-  pullRequestId: 1,
-  number: 9,
-  url: 'https://github.com/acme/project/pull/9',
-  state: 'open' as const,
-  merged: false,
-  headRef: 'feature',
-  headRepositoryId: 3,
-  association: ['closing-reference'],
-  ...overrides,
-});
+type Pull = {
+  pullRequestId: number;
+  number: number;
+  url: string;
+  state: 'open' | 'closed';
+  merged: boolean;
+  headRef: string;
+  headRepositoryId: number | null;
+  association: string[];
+};
+const foreignPull = (overrides: Partial<Pull> = {}): Pull => {
+  const number = overrides.number ?? 9;
+  return {
+    pullRequestId: number,
+    number,
+    url: `https://github.com/acme/project/pull/${number}`,
+    state: 'open',
+    merged: false,
+    headRef: 'feature',
+    headRepositoryId: 3,
+    association: ['closing-reference'],
+    ...overrides,
+  };
+};
 /** The numbers of the pull requests that hold admission, in the order the hold lists them. */
-function holding(...candidates: ReturnType<typeof foreignPull>[]) {
+function holding(...candidates: Pull[]) {
   const result = evaluatePublication({ facts: { kind: 'observed', repositoryId: 3, candidates }, ownBranches: [] });
   return result.clear ? [] : result.holds.flatMap(hold => hold.pullRequests?.map(pull => pull.number) ?? []);
 }
 
+const states = {
+  open: { state: 'open', merged: false },
+  'closed without merge': { state: 'closed', merged: false },
+  merged: { state: 'closed', merged: true },
+} as const;
+
 test('a pull request that only mentions the Ticket never holds admission, whatever its state', () => {
-  for (const state of [{ state: 'open' }, { state: 'closed' }, { state: 'closed', merged: true }])
-    assert.deepEqual(holding(foreignPull({ ...state, association: ['cross-reference'] })), [], JSON.stringify(state));
+  for (const [name, state] of Object.entries(states)) assert.deepEqual(holding(foreignPull({ ...state, association: ['cross-reference'] })), [], name);
 });
 
 test('a pull request that claims the Ticket by a closing keyword or a Development link holds admission, open or merged', () => {
   for (const association of [['closing-reference'], ['development-link'], ['cross-reference', 'closing-reference'], ['cross-reference', 'development-link']])
-    for (const state of [{ state: 'open' }, { state: 'closed', merged: true }])
-      assert.deepEqual(holding(foreignPull({ ...state, association })), [9], `${association} ${JSON.stringify(state)}`);
+    for (const name of ['open', 'merged'] as const) assert.deepEqual(holding(foreignPull({ ...states[name], association })), [9], `${association} ${name}`);
 });
 
 test('a claiming pull request closed without merge stops holding admission, and holds again once it is reopened', () => {
@@ -254,6 +281,59 @@ test('a foreign pull request hold lists each foreign pull request and says exact
       },
     ],
   });
+});
+
+const claimHold = (...pulls: ReturnType<typeof foreignPull>[]): Hold => {
+  const result = evaluatePublication({ facts: { kind: 'observed', repositoryId: 3, candidates: pulls }, ownBranches: [] });
+  if (result.clear) throw new Error('no hold');
+  return result.holds[0]!;
+};
+
+test('a refused admission tells the reason, each claiming pull request with its link, and the act that lifts it', () => {
+  const hold = claimHold(foreignPull({ number: 43, state: 'closed', merged: true }), foreignPull({ number: 41 }));
+  const notice = refusalNotice({ holds: [hold], label: 'ready-for-agent' });
+  assert.deepEqual(notice, {
+    key: 'FOREIGN_PULL_REQUEST:41,43',
+    body: [
+      '**Software Factory notice**',
+      '',
+      'The label `ready-for-agent` is on this issue, but the Software Factory did not admit it:',
+      '',
+      '- pull request #41 (open): https://github.com/acme/project/pull/41',
+      '- pull request #43 (merged): https://github.com/acme/project/pull/43',
+      '',
+      'Who resolves it: you, on GitHub.',
+      '',
+      hold.nextStep,
+      '',
+      'Keep the label on the issue. The Software Factory reads it again on each pass and admits the issue once no pull request claims it.',
+    ].join('\n'),
+  });
+});
+
+test('a refusal is the same reason while the same pull requests hold it, and another one when they change', () => {
+  const key = (...numbers: number[]) => refusalNotice({ holds: [claimHold(...numbers.map(number => foreignPull({ number })))], label: 'x' })!.key;
+  assert.equal(key(7, 3), key(3, 7), 'the order the pull requests are read in is not a reason');
+  assert.notEqual(key(3), key(3, 7));
+  assert.notEqual(key(3), key(7));
+});
+
+test('only a refusal a person lifts on GitHub is told: an unreadable association, the pause and the configuration are not', () => {
+  const unreadable = evaluatePublication({ facts: { kind: 'unavailable', code: 'INCOMPLETE_GITHUB_QUERY', nextStep: 'x' }, ownBranches: [] });
+  assert.equal(unreadable.clear, false);
+  const holds: Hold[] = [
+    ...(unreadable.clear ? [] : unreadable.holds),
+    { code: 'GLOBAL_PAUSE', nextStep: 'p' },
+    { code: 'SOURCE_DISCOVERY_DISABLED', nextStep: 's' },
+    { code: 'ADMISSION_SUSPENDED_BY_TRIAGE', nextStep: 't' },
+  ];
+  for (const hold of holds) assert.equal(refusalNotice({ holds: [hold], label: 'x' }), null, hold.code);
+  assert.equal(refusalNotice({ holds: [], label: 'x' }), null);
+  assert.equal(
+    refusalNotice({ holds: [...holds, claimHold(foreignPull())], label: 'x' })?.key,
+    'FOREIGN_PULL_REQUEST:9',
+    'a told refusal beside the others is still told',
+  );
 });
 
 test('a successful poll waits the interval whatever failures came before it', () => {

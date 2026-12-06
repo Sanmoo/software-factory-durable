@@ -150,7 +150,7 @@ test('AC2: restart over the same storage preserves the index, Work identity and 
   assert.equal((await h.status()).works.total, 2);
 });
 
-test('a pull request that is not the Factory\'s own and claims the Ticket holds admission, reported with its reason and next step', async t => {
+test("a pull request that is not the Factory's own and claims the Ticket holds admission, reported with its reason and next step", async t => {
   const remote: Remote = { issues: [remoteIssue(1), remoteIssue(2)], pulls: { 1: [foreignPull(41, { state: 'closed', merged: true })] } };
   const h = await harness(t, remote);
   const { time } = await h.start();

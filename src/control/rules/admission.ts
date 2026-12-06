@@ -159,6 +159,36 @@ export function evaluatePublication(input: { facts: PublicationFacts; ownBranche
   };
 }
 
+const pullState = (pull: { state: 'open' | 'closed'; merged: boolean }) => (pull.merged ? 'merged' : pull.state);
+
+/**
+ * What a refused admission owes the Ticket it refuses, as a Notice: why, each claiming pull request with its link and the act that lifts the
+ * refusal. Only a refusal a person lifts on GitHub is told: an association that could not be read proves nothing, and the pause, the Triage and
+ * the configuration belong to the installation. The key is the Notice's identity: the same pull requests hold the Ticket for one reason,
+ * however they are read.
+ */
+export function refusalNotice(input: { holds: readonly Hold[]; label: string }): { key: string; body: string } | null {
+  const hold = input.holds.find(item => item.code === 'FOREIGN_PULL_REQUEST' && item.pullRequests?.length);
+  if (!hold?.pullRequests) return null;
+  const pulls = [...hold.pullRequests].sort((a, b) => a.number - b.number);
+  return {
+    key: `FOREIGN_PULL_REQUEST:${pulls.map(pull => pull.number).join(',')}`,
+    body: [
+      '**Software Factory notice**',
+      '',
+      `The label \`${input.label.replaceAll('`', "'")}\` is on this issue, but the Software Factory did not admit it:`,
+      '',
+      ...pulls.map(pull => `- pull request #${pull.number} (${pullState(pull)}): ${pull.url}`),
+      '',
+      'Who resolves it: you, on GitHub.',
+      '',
+      hold.nextStep,
+      '',
+      'Keep the label on the issue. The Software Factory reads it again on each pass and admits the issue once no pull request claims it.',
+    ].join('\n'),
+  };
+}
+
 /** Next poll delay for one repository: interval on success; service-indicated wait prevails; bounded exponential backoff on failures. */
 export function pollDelaySeconds(input: {
   intervalSeconds: number;
