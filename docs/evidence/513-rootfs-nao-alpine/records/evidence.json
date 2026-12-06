@@ -1,0 +1,410 @@
+{
+  "schemaVersion": 1,
+  "observations": {
+    "gondolin": [
+      {
+        "variant": "alpine",
+        "prep": {
+          "base": "alpine",
+          "modules": true,
+          "tcp": "dl-cdn.alpinelinux.org:443",
+          "bootSeconds": 2.458,
+          "exitCode": 0,
+          "seconds": 58.986,
+          "stdout": "19768190aacfb861ce51d2 3.85MB / 3.85MB 0.4s done\n#4 extracting sha256:74c614fb2c68574f50c582dcc9c18c46618bd6ff2019768190aacfb861ce51d2 0.1s\n#4 extracting sha256:74c614fb2c68574f50c582dcc9c18c46618bd6ff2019768190aacfb861ce51d2 0.1s done\n#4 DONE 0.6s\n\n#5 [2/2] RUN apk add --no-cache       bash ca-certificates docker-cli docker-engine git github-cli openssh-server python3\n#5 0.803 ( 1/47) Installing ncurses-terminfo-base (6.5_p20251123-r0)\n#5 0.819 ( 2/47) Installing libncursesw (6.5_p20251123-r0)\n#5 0.838 ( 3/47) Installing readline (8.3.1-r0)\n#5 0.859 ( 4/47) Installing bash (5.3.3-r1)\n#5 0.895   Executing bash-5.3.3-r1.post-install\n#5 0.897 ( 5/47) Installing ca-certificates (20261020-r0)\n#5 0.922 ( 6/47) Installing docker-cli (29.5.2-r0)\n#5 1.303 ( 7/47) Installing libseccomp (2.6.1-r0)\n#5 1.318 ( 8/47) Installing runc (1.4.4-r0)\n#5 1.460 ( 9/47) Installing containerd (2.2.0-r8)\n#5 2.169 (10/47) Installing libmnl (1.0.5-r2)\n#5 2.184 (11/47) Installing libnftnl (1.3.0-r0)\n#5 2.199 (12/47) Installing libxtables (1.8.11-r1)\n#5 2.214 (13/47) Installing iptables (1.8.11-r1)\n#5 2.258 (14/47) Installing tini-static (0.19.0-r3)\n#5 2.273 (15/47) Installing gmp (6.3.0-r4)\n#5 2.299 (16/47) Installing jansson (2.14.1-r0)\n#5 2.319 (17/47) Installing nftables (1.1.5-r2)\n#5 2.348 (18/47) Installing docker-engine (29.5.2-r0)\n#5 2.367   Executing docker-engine-29.5.2-r0.pre-install\n#5 3.712 (19/47) Installing brotli-libs (1.2.1-r0)\n#5 3.741 (20/47) Installing c-ares (1.34.9-r0)\n#5 3.758 (21/47) Installing libunistring (1.4.1-r0)\n#5 3.801 (22/47) Installing libidn2 (2.3.8-r0)\n#5 3.820 (23/47) Installing nghttp2-libs (1.69.0-r0)\n#5 3.837 (24/47) Installing libpsl (0.21.5-r3)\n#5 3.851 (25/47) Installing zstd-libs (1.6.0-r1)\n#5 3.874 (26/47) Installing libcurl (8.23.0-r0)\n#5 3.900 (27/47) Installing libexpat (2.11.0-r0)\n#5 3.916 (28/47) Installing pcre2 (10.49-r0)\n#5 3.941 (29/47) Installing git (2.52.1-r0)\n#5 4.077 (30/47) Installing git-init-template (2.52.1-r0)\n#5 4.096 (31/47) Installing github-cli (2.83.0-r6)\n#5 4.842 (32/47) Installing openssh-keygen (10.2_p1-r1)\n#5 4.863 (33/47) Installing openssh-server-common (10.2_p1-r1)\n#5 4.876 (34/47) Installing openssh-server (10.2_p1-r1)\n#5 4.919 (35/47) Installing libbz2 (1.0.8-r6)\n#5 4.932 (36/47) Installing libffi (3.8.2-r0)\n#5 4.948 (37/47) Installing gdbm (1.26-r0)\n#5 4.972 (38/47) Installing xz-libs (5.8.5-r0)\n#5 4.997 (39/47) Installing libgcc (15.2.0-r2)\n#5 5.014 (40/47) Installing libstdc++ (15.2.0-r2)\n#5 5.057 (41/47) Installing mpdecimal (4.0.1-r0)\n#5 5.074 (42/47) Installing libpanelw (6.5_p20251123-r0)\n#5 5.088 (43/47) Installing sqlite-libs (3.53.4-r0)\n#5 5.130 (44/47) Installing python3 (3.12.16-r0)\n#5 5.454 (45/47) Installing python3-pycache-pyc0 (3.12.16-r0)\n#5 5.643 (46/47) Installing pyc (3.12.16-r0)\n#5 5.643 (47/47) Installing python3-pyc (3.12.16-r0)\n#5 5.644 Executing busybox-1.37.0-r30.trigger\n#5 5.648 Executing ca-certificates-20261020-r0.trigger\n#5 5.682 OK: 309.2 MiB in 63 packages\n#5 DONE 5.9s\n\n#6 exporting to image\n#6 exporting layers\n#6 exporting layers 1.7s done\n#6 writing image sha256:44087d71d497d14d85fab8debae3cf4ec193e70c620f1abd74de3a82e6192001 done\n#6 naming to docker.io/library/env done\n#6 DONE 1.8s\nimage sha256:44087d71d497d14d85fab8debae3cf4ec193e70c620f1abd74de3a82e6192001\nFROM docker.io/library/alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2\nresolve docker.io/library/alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2\n== export\nexport rc=0\n== inject\nmodules copied\n== mkfs\nused=348M size=1546M\ne2fsck 1.47.3 (8-Jul-2025)\nPass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\ngondolin-root: 4068/99008 files (0.1% non-contiguous), 104315/395776 blocks\ne2fsck rc=0\n931076e17980e21062a80bdd737ec3c20eedb94724c9613d77738b864c5359cb  /disk.raw\n== copy\ncopy rc=0\n",
+          "stderr": ""
+        },
+        "boot": {
+          "base": "alpine",
+          "booted": true,
+          "firstExecSeconds": 2.962,
+          "exitCode": 0,
+          "seconds": 5.25,
+          "stdout": "tening\":{\"hooks\":\"127.0.0.1:9000\",\"ssh\":\"127.0.0.1:8022\"}}\n{\"hook\":\"ready\"}\n{\"hook\":\"run\"}\n== start-log\nhost-key: ok\nsshd-config: ok\nmarker: ok\nmkdir /run/sshd: ok\nmkdir /var/empty: ok\nmkdir /run/docker: ok\nmkdir /var/lib/docker: ok\nsshd: ok\ncgroup: ok\ndockerd: ok\ndocker-info rc=0\ndone: ok\nboot-done pull=0\n== users\nuid=1000(builder) gid=1000(builder) groups=1000(builder),101(docker)\nuid=1001(reviewer) gid=1001(reviewer) groups=1001(reviewer)\nbuilder:x:1000:1000::/home/builder:/bin/sh\nreviewer:x:1001:1001::/home/reviewer:/bin/sh\ndocker:x:101:builder\n== sshd\nsshd: /usr/sbin/sshd -f /etc/ssh/factory_sshd_config -E /var/log/factory-sshd.log [listener] 0 of 10-100 startups \n== docker\n29.5.2 overlayfs\ndocker info rc=0\ntime=\"2026-12-06T18:10:50.596864871Z\" level=info msg=\"CDI directory does not exist, skipping\" dir=/etc/cdi\ntime=\"2026-12-06T18:10:50.596885213Z\" level=info msg=\"CDI directory does not exist, skipping\" dir=/var/run/cdi\ntime=\"2026-12-06T18:10:50.620772005Z\" level=info msg=\"Creating a containerd client\" address=/var/run/docker/containerd/containerd.sock timeout=1m0s\ntime=\"2026-12-06T18:10:50.644420313Z\" level=info msg=\"Loading containers: start.\"\ntime=\"2026-12-06T18:10:50.644483778Z\" level=info msg=\"NRI is disabled\"\ntime=\"2026-12-06T18:10:50.644513205Z\" level=info msg=\"Starting daemon with containerd snapshotter integration enabled\"\ntime=\"2026-12-06T18:10:50.662048658Z\" level=info msg=\"Restoring containers: start.\"\ntime=\"2026-12-06T18:10:50.705407834Z\" level=info msg=\"Deleting nftables IPv4 rules\" error=\"exit status 1\" output=\"Error: Could not process rule: No such file or directory\\ndelete table ip docker-bridges\"\ntime=\"2026-12-06T18:10:50.714448803Z\" level=info msg=\"Deleting nftables IPv6 rules\" error=\"exit status 1\" output=\"Error: Could not process rule: No such file or directory\\ndelete table ip6 docker-bridges\"\ntime=\"2026-12-06T18:10:50.944604953Z\" level=info msg=\"Loading containers: done.\"\ntime=\"2026-12-06T18:10:50.951903369Z\" level=info msg=\"Docker daemon\" commit=568f755ebeb1ac9c6a8febbda6cd371ea0a9630b containerd-snapshotter=true storage-driver=overlayfs version=29.5.2\ntime=\"2026-12-06T18:10:50.951991001Z\" level=info msg=\"Initializing buildkit\"\ntime=\"2026-12-06T18:10:50.990236937Z\" level=info msg=\"Completed buildkit initialization\"\ntime=\"2026-12-06T18:10:50.997419900Z\" level=info msg=\"Daemon has completed initialization\"\ntime=\"2026-12-06T18:10:50.997590976Z\" level=info msg=\"API listen on /var/run/docker.sock\"\n== doctor\ndoctor rc=0\n{\n  \"contract\": \"met\",\n  \"root\": \"/\",\n  \"items\": [\n    {\n      \"id\": \"git\",\n      \"status\": \"ok\",\n      \"found\": \"2.52.1\",\n      \"minimum\": \"2.31.0\",\n      \"path\": \"/usr/bin/git\"\n    },\n    {\n      \"id\": \"gh\",\n      \"status\": \"ok\",\n      \"found\": \"2.83.0\",\n      \"minimum\": \"2.0.0\",\n      \"path\": \"/usr/bin/gh\"\n    },\n    {\n      \"id\": \"docker\",\n      \"status\": \"ok\",\n      \"found\": \"29.5.2\",\n      \"minimum\": \"20.10.0\",\n      \"path\": \"/usr/bin/docker\"\n    },\n    {\n      \"id\": \"dockerd\",\n      \"status\": \"ok\",\n      \"found\": \"29.5.2\",\n      \"minimum\": \"20.10.0\",\n      \"path\": \"/usr/bin/dockerd\"\n    },\n    {\n      \"id\": \"sshd\",\n      \"status\": \"ok\",\n      \"found\": \"10.2\",\n      \"minimum\": \"8.7\",\n      \"path\": \"/usr/sbin/sshd\"\n    },\n    {\n      \"id\": \"python3\",\n      \"status\": \"ok\",\n      \"found\": \"3.12.16\",\n      \"minimum\": \"3.6\",\n      \"path\": \"/usr/bin/python3\"\n    },\n    {\n      \"id\": \"bash\",\n      \"status\": \"ok\",\n      \"found\": \"5.3.3\",\n      \"minimum\": \"2.04\",\n      \"path\": \"/bin/bash\"\n    },\n    {\n      \"id\": \"env\",\n      \"status\": \"ok\",\n      \"path\": \"/usr/bin/env\"\n    },\n    {\n      \"id\": \"sh\",\n      \"status\": \"ok\",\n      \"path\": \"/bin/sh\"\n    },\n    {\n      \"id\": \"utilities\",\n      \"status\": \"ok\"\n    },\n    {\n      \"id\": \"ca-certificates\",\n      \"status\": \"ok\",\n      \"found\": \"119 certificates\",\n      \"path\": \"/etc/ssl/certs/ca-certificates.crt\"\n    },\n    {\n      \"id\": \"dockerd-starts\",\n      \"status\": \"ok\",\n      \"path\": \"/usr/bin/dockerd\"\n    }\n  ]\n}\n== terminate\nterminate 200 {}\n",
+          "stderr": ""
+        }
+      },
+      {
+        "variant": "alpine-mitm",
+        "prep": {
+          "base": "alpine",
+          "modules": false,
+          "tcp": null,
+          "bootSeconds": 2.567,
+          "exitCode": 21,
+          "seconds": 10.981,
+          "stdout": "== apk\napk rc=0\nExecuting busybox-1.37.0-r30.trigger\nExecuting ca-certificates-20261020-r0.trigger\nOK: 270.8 MiB in 34 packages\n== cgroup\n== dockerd\ndocker 29.5.2\n== build\nbuild rc=1\n#0 building with \"default\" instance using docker driver\n\n#1 [internal] load build definition from Dockerfile\n#1 transferring dockerfile: 287B done\n#1 DONE 0.1s\n\n#2 [internal] load metadata for docker.io/library/alpine:3.23\n#2 DONE 2.2s\n\n#3 [internal] load .dockerignore\n#3 transferring context: 2B done\n#3 DONE 0.0s\n\n#4 [1/2] FROM docker.io/library/alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2\n#4 resolve docker.io/library/alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 0.0s done\n#4 sha256:74c614fb2c68574f50c582dcc9c18c46618bd6ff2019768190aacfb861ce51d2 0B / 3.85MB 0.1s\n#4 sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 9.22kB / 9.22kB done\n#4 sha256:644c1ad8fc45cc581ab1b5ea7ec1bebc9b037fd4801ad697ca124deb3f9c9332 1.02kB / 1.02kB done\n#4 sha256:164b5c6a230f645862b6123e07cf0a67f2f03371696aa82a12ccf3589e87c016 611B / 611B done\n#4 sha256:74c614fb2c68574f50c582dcc9c18c46618bd6ff2019768190aacfb861ce51d2 2.10MB / 3.85MB 0.3s\n#4 extracting sha256:74c614fb2c68574f50c582dcc9c18c46618bd6ff2019768190aacfb861ce51d2\n#4 sha256:74c614fb2c68574f50c582dcc9c18c46618bd6ff2019768190aacfb861ce51d2 3.85MB / 3.85MB 0.3s done\n#4 extracting sha256:74c614fb2c68574f50c582dcc9c18c46618bd6ff2019768190aacfb861ce51d2 0.2s done\n#4 DONE 0.7s\n\n#5 [2/2] RUN apk add --no-cache       bash ca-certificates docker-cli docker-engine git github-cli openssh-server python3\n#5 0.329 WARNING: fetching https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/APKINDEX.tar.gz: TLS: server certificate not trusted\n#5 0.349 WARNING: fetching https://dl-cdn.alpinelinux.org/alpine/v3.23/community/x86_64/APKINDEX.tar.gz: TLS: server certificate not trusted\n#5 0.349 ERROR: unable to select packages:\n#5 0.349   bash (no such package):\n#5 0.349     required by: world[bash]\n#5 0.349   ca-certificates (no such package):\n#5 0.349     required by: world[ca-certificates]\n#5 0.349   docker-cli (no such package):\n#5 0.349     required by: world[docker-cli]\n#5 0.349   docker-engine (no such package):\n#5 0.349     required by: world[docker-engine]\n#5 0.349   git (no such package):\n#5 0.349     required by: world[git]\n#5 0.349   github-cli (no such package):\n#5 0.349     required by: world[github-cli]\n#5 0.349   openssh-server (no such package):\n#5 0.349     required by: world[openssh-server]\n#5 0.349   python3 (no such package):\n#5 0.349     required by: world[python3]\n#5 ERROR: process \"/bin/sh -c apk add --no-cache       bash ca-certificates docker-cli docker-engine git github-cli openssh-server python3\" did not complete successfully: exit code: 8\n------\n > [2/2] RUN apk add --no-cache       bash ca-certificates docker-cli docker-engine git github-cli openssh-server python3:\n0.349   docker-engine (no such package):\n0.349     required by: world[docker-engine]\n0.349   git (no such package):\n0.349     required by: world[git]\n0.349   github-cli (no such package):\n0.349     required by: world[github-cli]\n0.349   openssh-server (no such package):\n0.349     required by: world[openssh-server]\n0.349   python3 (no such package):\n0.349     required by: world[python3]\n------\nDockerfile:3\n--------------------\n   2 |     FROM alpine:3.23\n   3 | >>> RUN apk add --no-cache \\\n   4 | >>>       bash ca-certificates docker-cli docker-engine git github-cli openssh-server python3\n   5 |     \n--------------------\nERROR: failed to build: failed to solve: process \"/bin/sh -c apk add --no-cache       bash ca-certificates docker-cli docker-engine git github-cli openssh-server python3\" did not complete successfully: exit code: 8\n",
+          "stderr": ""
+        },
+        "boot": null
+      },
+      {
+        "variant": "alpine-nomod",
+        "prep": {
+          "base": "alpine",
+          "modules": false,
+          "tcp": "dl-cdn.alpinelinux.org:443",
+          "bootSeconds": 3.027,
+          "exitCode": 0,
+          "seconds": 57.898,
+          "stdout": "2dcc9c18c46618bd6ff2019768190aacfb861ce51d2\n#4 sha256:74c614fb2c68574f50c582dcc9c18c46618bd6ff2019768190aacfb861ce51d2 3.85MB / 3.85MB 0.3s done\n#4 extracting sha256:74c614fb2c68574f50c582dcc9c18c46618bd6ff2019768190aacfb861ce51d2 0.1s done\n#4 DONE 0.5s\n\n#5 [2/2] RUN apk add --no-cache       bash ca-certificates docker-cli docker-engine git github-cli openssh-server python3\n#5 1.192 ( 1/47) Installing ncurses-terminfo-base (6.5_p20251123-r0)\n#5 1.211 ( 2/47) Installing libncursesw (6.5_p20251123-r0)\n#5 1.230 ( 3/47) Installing readline (8.3.1-r0)\n#5 1.255 ( 4/47) Installing bash (5.3.3-r1)\n#5 1.289   Executing bash-5.3.3-r1.post-install\n#5 1.292 ( 5/47) Installing ca-certificates (20261020-r0)\n#5 1.317 ( 6/47) Installing docker-cli (29.5.2-r0)\n#5 1.672 ( 7/47) Installing libseccomp (2.6.1-r0)\n#5 1.690 ( 8/47) Installing runc (1.4.4-r0)\n#5 1.825 ( 9/47) Installing containerd (2.2.0-r8)\n#5 2.668 (10/47) Installing libmnl (1.0.5-r2)\n#5 2.698 (11/47) Installing libnftnl (1.3.0-r0)\n#5 2.730 (12/47) Installing libxtables (1.8.11-r1)\n#5 2.746 (13/47) Installing iptables (1.8.11-r1)\n#5 2.807 (14/47) Installing tini-static (0.19.0-r3)\n#5 2.822 (15/47) Installing gmp (6.3.0-r4)\n#5 2.843 (16/47) Installing jansson (2.14.1-r0)\n#5 2.860 (17/47) Installing nftables (1.1.5-r2)\n#5 2.886 (18/47) Installing docker-engine (29.5.2-r0)\n#5 2.907   Executing docker-engine-29.5.2-r0.pre-install\n#5 4.017 (19/47) Installing brotli-libs (1.2.1-r0)\n#5 4.043 (20/47) Installing c-ares (1.34.9-r0)\n#5 4.061 (21/47) Installing libunistring (1.4.1-r0)\n#5 4.100 (22/47) Installing libidn2 (2.3.8-r0)\n#5 4.117 (23/47) Installing nghttp2-libs (1.69.0-r0)\n#5 4.131 (24/47) Installing libpsl (0.21.5-r3)\n#5 4.151 (25/47) Installing zstd-libs (1.6.0-r1)\n#5 4.186 (26/47) Installing libcurl (8.23.0-r0)\n#5 4.211 (27/47) Installing libexpat (2.11.0-r0)\n#5 4.227 (28/47) Installing pcre2 (10.49-r0)\n#5 4.253 (29/47) Installing git (2.52.1-r0)\n#5 4.403 (30/47) Installing git-init-template (2.52.1-r0)\n#5 4.420 (31/47) Installing github-cli (2.83.0-r6)\n#5 5.213 (32/47) Installing openssh-keygen (10.2_p1-r1)\n#5 5.234 (33/47) Installing openssh-server-common (10.2_p1-r1)\n#5 5.249 (34/47) Installing openssh-server (10.2_p1-r1)\n#5 5.294 (35/47) Installing libbz2 (1.0.8-r6)\n#5 5.315 (36/47) Installing libffi (3.8.2-r0)\n#5 5.332 (37/47) Installing gdbm (1.26-r0)\n#5 5.354 (38/47) Installing xz-libs (5.8.5-r0)\n#5 5.373 (39/47) Installing libgcc (15.2.0-r2)\n#5 5.392 (40/47) Installing libstdc++ (15.2.0-r2)\n#5 5.436 (41/47) Installing mpdecimal (4.0.1-r0)\n#5 5.463 (42/47) Installing libpanelw (6.5_p20251123-r0)\n#5 5.478 (43/47) Installing sqlite-libs (3.53.4-r0)\n#5 5.519 (44/47) Installing python3 (3.12.16-r0)\n#5 5.831 (45/47) Installing python3-pycache-pyc0 (3.12.16-r0)\n#5 6.039 (46/47) Installing pyc (3.12.16-r0)\n#5 6.039 (47/47) Installing python3-pyc (3.12.16-r0)\n#5 6.040 Executing busybox-1.37.0-r30.trigger\n#5 6.044 Executing ca-certificates-20261020-r0.trigger\n#5 6.090 OK: 309.2 MiB in 63 packages\n#5 DONE 6.8s\n\n#6 exporting to image\n#6 exporting layers\n#6 exporting layers 1.8s done\n#6 writing image sha256:34e8c0e088bd4be8b4da568b0c25b343ca8e3c6154ff43801ee639631de48b54 done\n#6 naming to docker.io/library/env done\n#6 DONE 1.8s\nimage sha256:34e8c0e088bd4be8b4da568b0c25b343ca8e3c6154ff43801ee639631de48b54\nFROM docker.io/library/alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2\nresolve docker.io/library/alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2\n== export\nexport rc=0\n== inject\nno modules\n== mkfs\nused=316M size=1498M\ne2fsck 1.47.3 (8-Jul-2025)\nPass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\ngondolin-root: 2915/96000 files (0.2% non-contiguous), 96052/383488 blocks\ne2fsck rc=0\n965f988b2fd466f448a4044b084bf9b66589af3d9d715b3bbcc2e9c244b5c001  /disk.raw\n== copy\ncopy rc=0\n",
+          "stderr": ""
+        },
+        "boot": {
+          "base": "alpine",
+          "booted": false,
+          "error": "Error: error vfs_error: sandboxfs mount not ready"
+        }
+      },
+      {
+        "variant": "debian",
+        "prep": {
+          "base": "debian",
+          "modules": true,
+          "modulesPlain": true,
+          "derive": "apt-get update && apt-get install -y --no-install-recommends kmod",
+          "tcp": null,
+          "bootSeconds": 2.459,
+          "exitCode": 0,
+          "seconds": 116.747,
+          "stdout": "unlevel\r\n#5 28.14 invoke-rc.d: policy-rc.d denied execution of start.\r\n#5 28.25 Created symlink '/etc/systemd/system/sshd.service' → '/usr/lib/systemd/system/ssh.service'.\r\n#5 28.25 Created symlink '/etc/systemd/system/multi-user.target.wants/ssh.service' → '/usr/lib/systemd/system/ssh.service'.\r\n#5 28.43 Created symlink '/etc/systemd/system/ssh.service.wants/sshd-keygen.service' → '/usr/lib/systemd/system/sshd-keygen.service'.\r\n#5 28.43 Created symlink '/etc/systemd/system/sshd.service.wants/sshd-keygen.service' → '/usr/lib/systemd/system/sshd-keygen.service'.\r\n#5 28.43 Created symlink '/etc/systemd/system/sshd@.service.wants/sshd-keygen.service' → '/usr/lib/systemd/system/sshd-keygen.service'.\r\n#5 28.43 Created symlink '/etc/systemd/system/ssh.socket.wants/sshd-keygen.service' → '/usr/lib/systemd/system/sshd-keygen.service'.\r\n#5 28.45 Setting up libcurl3t64-gnutls:amd64 (8.14.1-2+deb13u7) ...\r\n#5 28.47 Setting up git (1:2.47.3-0+deb13u1) ...\r\n#5 28.50 Processing triggers for libc-bin (2.41-12+deb13u5) ...\r\n#5 28.52 Processing triggers for ca-certificates (20250419+deb13u1) ...\r\n#5 28.52 Updating certificates in /etc/ssl/certs...\r\n#5 28.85 0 added, 0 removed; done.\r\n#5 28.85 Running hooks in /etc/ca-certificates/update.d...\r\n#5 28.85 done.\r\n#5 DONE 28.9s\n\n#6 exporting to image\n#6 exporting layers\n#6 exporting layers 2.3s done\n#6 writing image sha256:5def4ec7624f412837d7ba3133c44bb17f8d21975246df21c1e41a16c03ad6b1 done\n#6 naming to docker.io/library/env done\n#6 DONE 2.3s\nimage sha256:5def4ec7624f412837d7ba3133c44bb17f8d21975246df21c1e41a16c03ad6b1\n== derive\nderive rc=0\nf: (This frontend requires a controlling tty.)\n#5 4.371 debconf: falling back to frontend: Noninteractive\n#5 5.007 Fetched 159 kB in 0s (2845 kB/s)\n#5 5.027 Selecting previously unselected package libkmod2:amd64.\r\n#5 5.027 (Reading database ... \r(Reading database ... 5%\r(Reading database ... 10%\r(Reading database ... 15%\r(Reading database ... 20%\r(Reading database ... 25%\r(Reading database ... 30%\r(Reading database ... 35%\r(Reading database ... 40%\r(Reading database ... 45%\r(Reading database ... 50%\r(Reading database ... 55%\r(Reading database ... 60%\r(Reading database ... 65%\r(Reading database ... 70%\r(Reading database ... 75%\r(Reading database ... 80%\r(Reading database ... 85%\r(Reading database ... 90%\r(Reading database ... 95%\r(Reading database ... 100%\r(Reading database ... 12079 files and directories currently installed.)\r\n#5 5.031 Preparing to unpack .../libkmod2_34.2-2_amd64.deb ...\r\n#5 5.041 Unpacking libkmod2:amd64 (34.2-2) ...\r\n#5 5.080 Selecting previously unselected package kmod.\r\n#5 5.082 Preparing to unpack .../archives/kmod_34.2-2_amd64.deb ...\r\n#5 5.090 Unpacking kmod (34.2-2) ...\r\n#5 5.126 Setting up libkmod2:amd64 (34.2-2) ...\r\n#5 5.138 Setting up kmod (34.2-2) ...\r\n#5 5.157 Processing triggers for libc-bin (2.41-12+deb13u5) ...\r\n#5 DONE 5.2s\n\n#6 exporting to image\n#6 exporting layers\n#6 exporting layers 0.9s done\n#6 writing image sha256:8691786905426658f80adaabb3285e68ebc5cf80d82c4c9a57136389cf250d54 done\n#6 naming to docker.io/library/env done\n#6 DONE 1.0s\nderived sha256:8691786905426658f80adaabb3285e68ebc5cf80d82c4c9a57136389cf250d54\nFROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0\nresolve docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0\n== export\nexport rc=0\n== inject\nmodules copied\ndepmod: ERROR: fstatat(3, vmlinuz): No such file or directory\nmodules decompressed, depmod rc=0\n/sbin/depmod\n== mkfs\nused=671M size=2030M\ne2fsck 1.47.3 (8-Jul-2025)\nPass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\ngondolin-root: 10522/130048 files (0.2% non-contiguous), 188698/519680 blocks\ne2fsck rc=0\n0a66dd6664f1f6e8ebfbd147c6c6c6f5c5a6a5bc708c609f81c7e9b155e557e8  /disk.raw\n== copy\ncopy rc=0\n",
+          "stderr": ""
+        },
+        "boot": {
+          "base": "debian",
+          "booted": true,
+          "firstExecSeconds": 3.33,
+          "exitCode": 0,
+          "seconds": 7.611,
+          "stdout": "k\nmkdir /run/docker: ok\nmkdir /var/lib/docker: ok\nsshd: ok\ncgroup: ok\ndockerd: ok\ndocker-info rc=0\ndone: ok\nboot-done pull=0\n== users\nuid=1000(builder) gid=1000(builder) groups=1000(builder),102(docker)\nuid=1001(reviewer) gid=1001(reviewer) groups=1001(reviewer)\nbuilder:x:1000:1000::/home/builder:/bin/sh\nreviewer:x:1001:1001::/home/reviewer:/bin/sh\ndocker:x:102:builder\n== sshd\nsshd: /usr/sbin/sshd -f /etc/ssh/factory_sshd_config -E /var/log/factory-sshd.log [listener] 0 of 10-100 startups \n== docker\n26.1.5+dfsg1 overlay2\ndocker info rc=0\ntime=\"2026-12-06T18:24:42.097416726Z\" level=info msg=\"skip loading plugin \\\"io.containerd.tracing.processor.v1.otlp\\\"...\" error=\"skip plugin: tracing endpoint not configured\" type=io.containerd.tracing.processor.v1\ntime=\"2026-12-06T18:24:42.097429021Z\" level=info msg=\"loading plugin \\\"io.containerd.internal.v1.tracing\\\"...\" type=io.containerd.internal.v1\ntime=\"2026-12-06T18:24:42.097445017Z\" level=info msg=\"skip loading plugin \\\"io.containerd.internal.v1.tracing\\\"...\" error=\"skip plugin: tracing endpoint not configured\" type=io.containerd.internal.v1\ntime=\"2026-12-06T18:24:42.097457449Z\" level=info msg=\"loading plugin \\\"io.containerd.grpc.v1.healthcheck\\\"...\" type=io.containerd.grpc.v1\ntime=\"2026-12-06T18:24:42.097492359Z\" level=info msg=\"loading plugin \\\"io.containerd.nri.v1.nri\\\"...\" type=io.containerd.nri.v1\ntime=\"2026-12-06T18:24:42.097513798Z\" level=info msg=\"NRI interface is disabled by configuration.\"\ntime=\"2026-12-06T18:24:42.097751832Z\" level=info msg=serving... address=/var/run/docker/containerd/containerd-debug.sock\ntime=\"2026-12-06T18:24:42.097817614Z\" level=info msg=serving... address=/var/run/docker/containerd/containerd.sock.ttrpc\ntime=\"2026-12-06T18:24:42.097871231Z\" level=info msg=serving... address=/var/run/docker/containerd/containerd.sock\ntime=\"2026-12-06T18:24:42.097905636Z\" level=info msg=\"containerd successfully booted in 0.104003s\"\ntime=\"2026-12-06T18:24:43.132605910Z\" level=info msg=\"Loading containers: start.\"\ntime=\"2026-12-06T18:24:43.438094448Z\" level=info msg=\"Loading containers: done.\"\ntime=\"2026-12-06T18:24:43.448292504Z\" level=info msg=\"Docker daemon\" commit=411e817 containerd-snapshotter=false storage-driver=overlay2 version=26.1.5+dfsg1\ntime=\"2026-12-06T18:24:43.448398461Z\" level=info msg=\"Daemon has completed initialization\"\ntime=\"2026-12-06T18:24:43.579149641Z\" level=info msg=\"API listen on /var/run/docker.sock\"\n== doctor\ndoctor rc=0\n{\n  \"contract\": \"met\",\n  \"root\": \"/\",\n  \"items\": [\n    {\n      \"id\": \"git\",\n      \"status\": \"ok\",\n      \"found\": \"2.47.3\",\n      \"minimum\": \"2.31.0\",\n      \"path\": \"/usr/bin/git\"\n    },\n    {\n      \"id\": \"gh\",\n      \"status\": \"ok\",\n      \"found\": \"2.46.0\",\n      \"minimum\": \"2.0.0\",\n      \"path\": \"/usr/bin/gh\"\n    },\n    {\n      \"id\": \"docker\",\n      \"status\": \"ok\",\n      \"found\": \"26.1.5\",\n      \"minimum\": \"20.10.0\",\n      \"path\": \"/usr/bin/docker\"\n    },\n    {\n      \"id\": \"dockerd\",\n      \"status\": \"ok\",\n      \"found\": \"26.1.5\",\n      \"minimum\": \"20.10.0\",\n      \"path\": \"/usr/sbin/dockerd\"\n    },\n    {\n      \"id\": \"sshd\",\n      \"status\": \"ok\",\n      \"found\": \"10.0\",\n      \"minimum\": \"8.7\",\n      \"path\": \"/usr/sbin/sshd\"\n    },\n    {\n      \"id\": \"python3\",\n      \"status\": \"ok\",\n      \"found\": \"3.13.5\",\n      \"minimum\": \"3.6\",\n      \"path\": \"/usr/bin/python3\"\n    },\n    {\n      \"id\": \"bash\",\n      \"status\": \"ok\",\n      \"found\": \"5.2.37\",\n      \"minimum\": \"2.04\",\n      \"path\": \"/bin/bash\"\n    },\n    {\n      \"id\": \"env\",\n      \"status\": \"ok\",\n      \"path\": \"/usr/bin/env\"\n    },\n    {\n      \"id\": \"sh\",\n      \"status\": \"ok\",\n      \"path\": \"/bin/sh\"\n    },\n    {\n      \"id\": \"utilities\",\n      \"status\": \"ok\"\n    },\n    {\n      \"id\": \"ca-certificates\",\n      \"status\": \"ok\",\n      \"found\": \"149 certificates\",\n      \"path\": \"/etc/ssl/certs/ca-certificates.crt\"\n    },\n    {\n      \"id\": \"dockerd-starts\",\n      \"status\": \"ok\",\n      \"path\": \"/usr/sbin/dockerd\"\n    }\n  ]\n}\n== terminate\nterminate 200 {}\n{\"hook\":\"terminate\",\"marker\":\"unarmed\"}\n",
+          "stderr": ""
+        }
+      },
+      {
+        "variant": "debian-kmod-gz",
+        "prep": {
+          "base": "debian",
+          "modules": true,
+          "derive": "apt-get update && apt-get install -y --no-install-recommends kmod",
+          "tcp": null,
+          "bootSeconds": 2.599,
+          "exitCode": 0,
+          "seconds": 103.338,
+          "stdout": "\n#5 27.69 runit: ssh: start action denied by policy-rc.d\r\n#5 27.70 invoke-rc.d: could not determine current runlevel\r\n#5 27.70 invoke-rc.d: policy-rc.d denied execution of start.\r\n#5 27.82 Created symlink '/etc/systemd/system/sshd.service' → '/usr/lib/systemd/system/ssh.service'.\r\n#5 27.82 Created symlink '/etc/systemd/system/multi-user.target.wants/ssh.service' → '/usr/lib/systemd/system/ssh.service'.\r\n#5 28.02 Created symlink '/etc/systemd/system/ssh.service.wants/sshd-keygen.service' → '/usr/lib/systemd/system/sshd-keygen.service'.\r\n#5 28.02 Created symlink '/etc/systemd/system/sshd.service.wants/sshd-keygen.service' → '/usr/lib/systemd/system/sshd-keygen.service'.\r\n#5 28.02 Created symlink '/etc/systemd/system/sshd@.service.wants/sshd-keygen.service' → '/usr/lib/systemd/system/sshd-keygen.service'.\r\n#5 28.02 Created symlink '/etc/systemd/system/ssh.socket.wants/sshd-keygen.service' → '/usr/lib/systemd/system/sshd-keygen.service'.\r\n#5 28.04 Setting up libcurl3t64-gnutls:amd64 (8.14.1-2+deb13u7) ...\r\n#5 28.06 Setting up git (1:2.47.3-0+deb13u1) ...\r\n#5 28.09 Processing triggers for libc-bin (2.41-12+deb13u5) ...\r\n#5 28.11 Processing triggers for ca-certificates (20250419+deb13u1) ...\r\n#5 28.12 Updating certificates in /etc/ssl/certs...\r\n#5 28.45 0 added, 0 removed; done.\r\n#5 28.45 Running hooks in /etc/ca-certificates/update.d...\r\n#5 28.45 done.\r\n#5 DONE 28.5s\n\n#6 exporting to image\n#6 exporting layers\n#6 exporting layers 2.8s done\n#6 writing image sha256:bd224b7fa005d750a10d29df0c630aacc80fb8cc4fa8282ef33444cc687131f3 done\n#6 naming to docker.io/library/env done\n#6 DONE 2.8s\nimage sha256:bd224b7fa005d750a10d29df0c630aacc80fb8cc4fa8282ef33444cc687131f3\n== derive\nderive rc=0\n: Noninteractive\n#5 5.640 Fetched 159 kB in 0s (2163 kB/s)\n#5 5.661 Selecting previously unselected package libkmod2:amd64.\r\n#5 5.661 (Reading database ... \r(Reading database ... 5%\r(Reading database ... 10%\r(Reading database ... 15%\r(Reading database ... 20%\r(Reading database ... 25%\r(Reading database ... 30%\r(Reading database ... 35%\r(Reading database ... 40%\r(Reading database ... 45%\r(Reading database ... 50%\r(Reading database ... 55%\r(Reading database ... 60%\r(Reading database ... 65%\r(Reading database ... 70%\r(Reading database ... 75%\r(Reading database ... 80%\r(Reading database ... 85%\r(Reading database ... 90%\r(Reading database ... 95%\r(Reading database ... 100%\r(Reading database ... 12079 files and directories currently installed.)\r\n#5 5.666 Preparing to unpack .../libkmod2_34.2-2_amd64.deb ...\r\n#5 5.677 Unpacking libkmod2:amd64 (34.2-2) ...\r\n#5 5.722 Selecting previously unselected package kmod.\r\n#5 5.724 Preparing to unpack .../archives/kmod_34.2-2_amd64.deb ...\r\n#5 5.732 Unpacking kmod (34.2-2) ...\r\n#5 5.770 Setting up libkmod2:amd64 (34.2-2) ...\r\n#5 5.785 Setting up kmod (34.2-2) ...\r\n#5 5.804 Processing triggers for libc-bin (2.41-12+deb13u5) ...\r\n#5 DONE 5.8s\n\n#6 exporting to image\n#6 exporting layers\n#6 exporting layers 0.3s done\n#6 writing image sha256:166e589a6b0aeeb222a11b7add5dde6b7eba39392c727753ce6e6cb50f3cca9b\n#6 writing image sha256:166e589a6b0aeeb222a11b7add5dde6b7eba39392c727753ce6e6cb50f3cca9b done\n#6 naming to docker.io/library/env done\n#6 DONE 0.3s\nderived sha256:166e589a6b0aeeb222a11b7add5dde6b7eba39392c727753ce6e6cb50f3cca9b\nFROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0\nresolve docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0\n== export\nexport rc=0\n== inject\nmodules copied\n== mkfs\nused=589M size=1907M\ne2fsck 1.47.3 (8-Jul-2025)\nPass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\ngondolin-root: 10522/122160 files (0.1% non-contiguous), 167765/488192 blocks\ne2fsck rc=0\nc515bcc50752e7f59c8b70c8f725bbbe9c32ad48b096c47a784fe013ce9afb39  /disk.raw\n== copy\ncopy rc=0\n",
+          "stderr": ""
+        },
+        "boot": {
+          "base": "debian",
+          "booted": false,
+          "error": "Error: error vfs_error: sandboxfs mount not ready"
+        }
+      },
+      {
+        "variant": "debian-nokmod",
+        "prep": {
+          "base": "debian",
+          "modules": true,
+          "tcp": null,
+          "bootSeconds": 2.256,
+          "exitCode": 0,
+          "seconds": 102.753,
+          "stdout": "30 Created symlink '/etc/systemd/system/sockets.target.wants/docker.socket' → '/usr/lib/systemd/system/docker.socket'.\r\n#5 30.30 Setting up liberror-perl (0.17030-1) ...\r\n#5 30.32 Setting up librtmp1:amd64 (2.4+20151223.gitfa8646d.1-2+b5) ...\r\n#5 30.33 Setting up libngtcp2-crypto-gnutls8:amd64 (1.11.0-1+deb13u1) ...\r\n#5 30.35 Setting up openssh-sftp-server (1:10.0p1-7+deb13u4) ...\r\n#5 30.36 Setting up openssh-server (1:10.0p1-7+deb13u4) ...\r\n#5 30.47 debconf: unable to initialize frontend: Dialog\r\n#5 30.47 debconf: (TERM is not set, so the dialog frontend is not usable.)\r\n#5 30.47 debconf: falling back to frontend: Readline\r\n#5 30.48 debconf: unable to initialize frontend: Readline\r\n#5 30.48 debconf: (This frontend requires a controlling tty.)\r\n#5 30.48 debconf: falling back to frontend: Teletype\r\n#5 30.48 debconf: unable to initialize frontend: Teletype\r\n#5 30.48 debconf: (This frontend requires a controlling tty.)\r\n#5 30.48 debconf: falling back to frontend: Noninteractive\r\n#5 30.52 Creating config file /etc/ssh/sshd_config with new version\r\n#5 30.54 Creating SSH2 RSA key; this may take some time ...\r\n#5 30.80 3072 SHA256:iiyPVjFZSDyL8GM12aK2JRSFFtbKtD7iTvJ04wpZbrc root@buildkitsandbox (RSA)\r\n#5 30.80 Creating SSH2 ECDSA key; this may take some time ...\r\n#5 30.81 256 SHA256:jq+6MdGauMXeQE9P5d1tAsvQaxgoW3ds/R+M1ifM3w4 root@buildkitsandbox (ECDSA)\r\n#5 30.81 Creating SSH2 ED25519 key; this may take some time ...\r\n#5 30.82 256 SHA256:x2SZoLXtUPF9Cu5SneSGUd07SvVOGEoBcVyZX3bag94 root@buildkitsandbox (ED25519)\r\n#5 30.82 Creating user 'sshd' (sshd user) with UID 997 and GID 65534.\r\n#5 30.84 runit: ssh: start action denied by policy-rc.d\r\n#5 30.85 invoke-rc.d: could not determine current runlevel\r\n#5 30.85 invoke-rc.d: policy-rc.d denied execution of start.\r\n#5 30.97 Created symlink '/etc/systemd/system/sshd.service' → '/usr/lib/systemd/system/ssh.service'.\r\n#5 30.97 Created symlink '/etc/systemd/system/multi-user.target.wants/ssh.service' → '/usr/lib/systemd/system/ssh.service'.\r\n#5 31.17 Created symlink '/etc/systemd/system/ssh.service.wants/sshd-keygen.service' → '/usr/lib/systemd/system/sshd-keygen.service'.\r\n#5 31.17 Created symlink '/etc/systemd/system/sshd.service.wants/sshd-keygen.service' → '/usr/lib/systemd/system/sshd-keygen.service'.\r\n#5 31.17 Created symlink '/etc/systemd/system/sshd@.service.wants/sshd-keygen.service' → '/usr/lib/systemd/system/sshd-keygen.service'.\r\n#5 31.17 Created symlink '/etc/systemd/system/ssh.socket.wants/sshd-keygen.service' → '/usr/lib/systemd/system/sshd-keygen.service'.\r\n#5 31.19 Setting up libcurl3t64-gnutls:amd64 (8.14.1-2+deb13u7) ...\r\n#5 31.21 Setting up git (1:2.47.3-0+deb13u1) ...\r\n#5 31.24 Processing triggers for libc-bin (2.41-12+deb13u5) ...\r\n#5 31.25 Processing triggers for ca-certificates (20250419+deb13u1) ...\r\n#5 31.26 Updating certificates in /etc/ssl/certs...\r\n#5 31.61 0 added, 0 removed; done.\r\n#5 31.61 Running hooks in /etc/ca-certificates/update.d...\r\n#5 31.61 done.\r\n#5 DONE 31.7s\n\n#6 exporting to image\n#6 exporting layers\n#6 exporting layers 2.4s done\n#6 writing image sha256:dbaaf6af6cc5972d2b15809586fc2967cb4adf1a0e958ff9bdb072592d742ac6 done\n#6 naming to docker.io/library/env done\n#6 DONE 2.5s\nimage sha256:dbaaf6af6cc5972d2b15809586fc2967cb4adf1a0e958ff9bdb072592d742ac6\nFROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0\nresolve docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0\n== export\nexport rc=0\n== inject\nmodules copied\n== mkfs\nused=568M size=1876M\ne2fsck 1.47.3 (8-Jul-2025)\nPass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\ngondolin-root: 10468/120240 files (0.1% non-contiguous), 162216/480256 blocks\ne2fsck rc=0\n1f26f96aea27afb4b77478ad54de8b4fe8c3e02f29f3e755c24b1f8a9fdd78e3  /disk.raw\n== copy\ncopy rc=0\n",
+          "stderr": ""
+        },
+        "boot": {
+          "base": "debian",
+          "booted": false,
+          "error": "Error: error vfs_error: sandboxfs mount not ready"
+        }
+      },
+      {
+        "variant": "fedora",
+        "prep": {
+          "base": "fedora",
+          "modules": true,
+          "modulesPlain": true,
+          "derive": "dnf -y install kmod",
+          "tcp": "mirrors.fedoraproject.org:443",
+          "bootSeconds": 2.691,
+          "exitCode": 0,
+          "seconds": 194.04,
+          "stdout": "B |  00m00s\n#5 66.71 >>> Running sysusers scriptlet: openssh-server-0:10.0p1-14.fc43.x86_64          \n#5 66.71 >>> Finished sysusers scriptlet: openssh-server-0:10.0p1-14.fc43.x86_64         \n#5 66.71 >>> Scriptlet output:                                                           \n#5 66.71 >>> Creating group 'sshd' with GID 74.                                          \n#5 66.71 >>> Creating user 'sshd' (Privilege-separated SSH) with UID 74 and GID 74.      \n#5 66.71 >>>                                                                             \n#5 66.74 [119/120] Installing openssh-server-0:1 100% |  44.0 MiB/s |   1.9 MiB |  00m00s\n#5 66.74 >>> Running %post scriptlet: openssh-server-0:10.0p1-14.fc43.x86_64             \n#5 66.74 >>> Finished %post scriptlet: openssh-server-0:10.0p1-14.fc43.x86_64            \n#5 66.74 >>> Scriptlet output:                                                           \n#5 66.74 >>> Created symlink '/etc/systemd/system/multi-user.target.wants/sshd.service' \n#5 66.74 >>>                                                                             \n#5 74.63 [120/120] Installing rpm-plugin-selinux 100% |   1.6 KiB/s |  12.9 KiB |  00m08s\n#5 74.63 Complete!\n#5 74.69 Removed 14 files, 9 directories (total of 108 MiB). 0 errors occurred.\n#5 DONE 74.7s\n\n#6 exporting to image\n#6 exporting layers\n#6 exporting layers 2.7s done\n#6 writing image sha256:f328736f0c149498c675c5d587da5ed4031a6c14eb9ec3de5962f95e2c099336 done\n#6 naming to docker.io/library/env done\n#6 DONE 2.7s\nimage sha256:f328736f0c149498c675c5d587da5ed4031a6c14eb9ec3de5962f95e2c099336\n== derive\nderive rc=0\n     100% | 138.6 KiB/s | 132.7 KiB |  00m01s\n#5 20.06 >>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https\n#5 20.06 >>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https\n#5 20.06 >>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https\n#5 20.08 [5/5] libpkgconf-0:2.3.0-3.fc43.x86_64  100% | 149.8 KiB/s |  37.9 KiB |  00m00s\n#5 20.08 --------------------------------------------------------------------------------\n#5 20.08 [5/5] Total                             100% | 243.5 KiB/s | 238.7 KiB |  00m01s\n#5 20.08 Running transaction\n#5 20.17 [1/7] Verify package files              100% |   2.4 KiB/s |   5.0   B |  00m00s\n#5 20.18 [2/7] Prepare transaction               100% | 131.0   B/s |   5.0   B |  00m00s\n#5 20.19 [3/7] Installing libpkgconf-0:2.3.0-3.f 100% |  11.1 MiB/s |  79.2 KiB |  00m00s\n#5 20.20 [4/7] Installing pkgconf-0:2.3.0-3.fc43 100% |   5.6 MiB/s |  91.0 KiB |  00m00s\n#5 20.21 [5/7] Installing pkgconf-m4-0:2.3.0-3.f 100% |   3.6 MiB/s |  14.8 KiB |  00m00s\n#5 20.22 [6/7] Installing pkgconf-pkg-config-0:2 100% | 126.7 KiB/s |   1.8 KiB |  00m00s\n#5 20.39 [7/7] Installing kmod-0:34.2-2.fc43.x86 100% |   1.5 MiB/s | 253.1 KiB |  00m00s\n#5 20.39 Complete!\n#5 DONE 20.4s\n\n#6 exporting to image\n#6 exporting layers\n#6 exporting layers 17.2s done\n#6 writing image sha256:83d7345504ee835d26bb285c6759a8d2c39a854f9690e5b207cf702add7977e6 done\n#6 naming to docker.io/library/env done\n#6 DONE 17.3s\nderived sha256:83d7345504ee835d26bb285c6759a8d2c39a854f9690e5b207cf702add7977e6\nFROM docker.io/library/fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5\nresolve docker.io/library/fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5\n== export\nexport rc=0\n== inject\nmodules copied\ndepmod: ERROR: fstatat(3, vmlinuz): No such file or directory\nmodules decompressed, depmod rc=0\n/sbin/depmod\n== mkfs\nused=862M size=2317M\ne2fsck 1.47.3 (8-Jul-2025)\nPass 1: Checking inodes, blocks, and sizes\nPass 2: Checking directory structure\nPass 3: Checking directory connectivity\nPass 4: Checking reference counts\nPass 5: Checking group summary information\ngondolin-root: 18082/148352 files (0.2% non-contiguous), 247117/593152 blocks\ne2fsck rc=0\nc5cd2d544bdbee7ff434e55d8197d210a6e90985c305be7d7e1b3ec6a296669a  /disk.raw\n== copy\ncopy rc=0\n",
+          "stderr": ""
+        },
+        "boot": {
+          "base": "fedora",
+          "booted": true,
+          "firstExecSeconds": 2.751,
+          "exitCode": 0,
+          "seconds": 5.526,
+          "stdout": "=0\ndone: ok\nboot-done pull=0\n== users\nuid=1000(builder) gid=1000(builder) groups=1000(builder),998(docker)\nuid=1001(reviewer) gid=1001(reviewer) groups=1001(reviewer)\nbuilder:x:1000:1000::/home/builder:/bin/sh\nreviewer:x:1001:1001::/home/reviewer:/bin/sh\ndocker:x:998:builder\n== sshd\nsshd: /usr/sbin/sshd -f /etc/ssh/factory_sshd_config -E /var/log/factory-sshd.log [listener] 0 of 10-100 startups \n== docker\n29.9.3 overlayfs\ndocker info rc=0\ntime=\"2026-12-06T18:28:57.408434780Z\" level=info msg=\"loaded extension\" extension=org.mobyproject.daemon.config.v0 origin=builtin providers=\"[org.mobyproject.extension.daemon.config.v0]\"\ntime=\"2026-12-06T18:28:57.409097568Z\" level=info msg=\"Creating a containerd client\" address=/var/run/docker/containerd/containerd.sock timeout=1m0s\ntime=\"2026-12-06T18:28:57.409809268Z\" level=warning msg=\"failed check for fsverity support\" error=\"enable fsverity failed: operation not supported\" path=/var/lib/docker/plugins/storage\ntime=\"2026-12-06T18:28:57.434104033Z\" level=info msg=\"Loading containers: start.\"\ntime=\"2026-12-06T18:28:57.434149963Z\" level=info msg=\"NRI is disabled\"\ntime=\"2026-12-06T18:28:57.434162935Z\" level=info msg=\"Starting daemon with containerd snapshotter integration enabled\"\ntime=\"2026-12-06T18:28:57.449977498Z\" level=info msg=\"Restoring containers: start.\"\ntime=\"2026-12-06T18:28:57.480123200Z\" level=info msg=\"Deleting nftables IPv4 rules\" error=\"running nft: /dev/stdin:1:17-30: Error: Could not process rule: No such file or directory\\ndelete table ip docker-bridges\\n                ^^^^^^^^^^^^^^\\n exit status 1\"\ntime=\"2026-12-06T18:28:57.494825333Z\" level=info msg=\"Deleting nftables IPv6 rules\" error=\"running nft: /dev/stdin:1:18-31: Error: Could not process rule: No such file or directory\\ndelete table ip6 docker-bridges\\n                 ^^^^^^^^^^^^^^\\n exit status 1\"\ntime=\"2026-12-06T18:28:57.688596533Z\" level=info msg=\"Loading containers: done.\"\ntime=\"2026-12-06T18:28:57.695737419Z\" level=info msg=\"Docker daemon\" commit=1.fc43 containerd-snapshotter=true storage-driver=overlayfs version=29.9.3\ntime=\"2026-12-06T18:28:57.695861023Z\" level=info msg=\"Initializing buildkit\"\ntime=\"2026-12-06T18:28:58.155419044Z\" level=info msg=\"Completed buildkit initialization\"\ntime=\"2026-12-06T18:28:58.168515330Z\" level=info msg=\"Daemon has completed initialization\"\ntime=\"2026-12-06T18:28:58.168589292Z\" level=info msg=\"API listen on /var/run/docker.sock\"\n== doctor\ndoctor rc=0\n{\n  \"contract\": \"met\",\n  \"root\": \"/\",\n  \"items\": [\n    {\n      \"id\": \"git\",\n      \"status\": \"ok\",\n      \"found\": \"2.56.1\",\n      \"minimum\": \"2.31.0\",\n      \"path\": \"/usr/bin/git\"\n    },\n    {\n      \"id\": \"gh\",\n      \"status\": \"ok\",\n      \"found\": \"2.87.3\",\n      \"minimum\": \"2.0.0\",\n      \"path\": \"/usr/bin/gh\"\n    },\n    {\n      \"id\": \"docker\",\n      \"status\": \"ok\",\n      \"found\": \"29.9.3\",\n      \"minimum\": \"20.10.0\",\n      \"path\": \"/usr/bin/docker\"\n    },\n    {\n      \"id\": \"dockerd\",\n      \"status\": \"ok\",\n      \"found\": \"29.9.3\",\n      \"minimum\": \"20.10.0\",\n      \"path\": \"/usr/sbin/dockerd\"\n    },\n    {\n      \"id\": \"sshd\",\n      \"status\": \"ok\",\n      \"found\": \"10.0\",\n      \"minimum\": \"8.7\",\n      \"path\": \"/usr/sbin/sshd\"\n    },\n    {\n      \"id\": \"python3\",\n      \"status\": \"ok\",\n      \"found\": \"3.14.10\",\n      \"minimum\": \"3.6\",\n      \"path\": \"/usr/bin/python3\"\n    },\n    {\n      \"id\": \"bash\",\n      \"status\": \"ok\",\n      \"found\": \"5.3.0\",\n      \"minimum\": \"2.04\",\n      \"path\": \"/bin/bash\"\n    },\n    {\n      \"id\": \"env\",\n      \"status\": \"ok\",\n      \"path\": \"/usr/bin/env\"\n    },\n    {\n      \"id\": \"sh\",\n      \"status\": \"ok\",\n      \"path\": \"/bin/sh\"\n    },\n    {\n      \"id\": \"utilities\",\n      \"status\": \"ok\"\n    },\n    {\n      \"id\": \"ca-certificates\",\n      \"status\": \"ok\",\n      \"found\": \"118 certificates\",\n      \"path\": \"/etc/ssl/certs/ca-certificates.crt\"\n    },\n    {\n      \"id\": \"dockerd-starts\",\n      \"status\": \"ok\",\n      \"path\": \"/usr/sbin/dockerd\"\n    }\n  ]\n}\n== terminate\nterminate 200 {}\n{\"hook\":\"terminate\",\"marker\":\"unarmed\"}\n",
+          "stderr": ""
+        }
+      },
+      {
+        "variant": "fedora-mitm",
+        "prep": {
+          "base": "fedora",
+          "modules": true,
+          "modulesPlain": true,
+          "derive": "dnf -y install kmod",
+          "tcp": null,
+          "bootSeconds": 2.827,
+          "exitCode": 21,
+          "seconds": 17.162,
+          "stdout": ">>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https\n#5 1.367 >>> Cannot prepare internal mirrorlist: Curl error (60): SSL peer certificate or\n#5 1.368  Fedora 43 - x86_64 - Updates           ???% |   0.0   B/s |   0.0   B |  00m00s\n#5 1.368 >>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https\n#5 1.368 >>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https\n#5 1.368 >>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https\n#5 1.368 >>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https\n#5 1.368 >>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https\n#5 1.368 >>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https\n#5 1.368 >>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https\n#5 1.368 >>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https\n#5 1.368 >>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https\n#5 1.368 >>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https\n#5 1.368 >>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https\n#5 1.368 >>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https\n#5 1.368 >>> Cannot prepare internal mirrorlist: Curl error (60): SSL peer certificate or\n#5 1.368 Failed to download metadata (metalink: \"https://mirrors.fedoraproject.org/metalink?repo=fedora-43&arch=x86_64\") for repository \"fedora\": Cannot prepare internal mirrorlist: Curl error (60): SSL peer certificate or SSH remote key was not OK for https://mirrors.fedoraproject.org/metalink?repo=fedora-43&arch=x86_64 [SSL certificate problem: self-signed certificate in certificate chain]\n#5 ERROR: process \"/bin/sh -c dnf -y install --setopt=install_weak_deps=False       bash ca-certificates gawk gh git iptables-nft moby-engine openssh-server python3 util-linux  && dnf clean all\" did not complete successfully: exit code: 1\n------\n > [2/2] RUN dnf -y install --setopt=install_weak_deps=False       bash ca-certificates gawk gh git iptables-nft moby-engine openssh-server python3 util-linux  && dnf clean all:\n1.368 >>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https\n1.368 >>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https\n1.368 >>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https\n1.368 >>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https\n1.368 >>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https\n1.368 >>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https\n1.368 >>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https\n1.368 >>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https\n1.368 >>> Cannot prepare internal mirrorlist: Curl error (60): SSL peer certificate or\n1.368 Failed to download metadata (metalink: \"https://mirrors.fedoraproject.org/metalink?repo=fedora-43&arch=x86_64\") for repository \"fedora\": Cannot prepare internal mirrorlist: Curl error (60): SSL peer certificate or SSH remote key was not OK for https://mirrors.fedoraproject.org/metalink?repo=fedora-43&arch=x86_64 [SSL certificate problem: self-signed certificate in certificate chain]\n------\nDockerfile:3\n--------------------\n   2 |     FROM fedora:43\n   3 | >>> RUN dnf -y install --setopt=install_weak_deps=False \\\n   4 | >>>       bash ca-certificates gawk gh git iptables-nft moby-engine openssh-server python3 util-linux \\\n   5 | >>>  && dnf clean all\n   6 |     \n--------------------\nERROR: failed to build: failed to solve: process \"/bin/sh -c dnf -y install --setopt=install_weak_deps=False       bash ca-certificates gawk gh git iptables-nft moby-engine openssh-server python3 util-linux  && dnf clean all\" did not complete successfully: exit code: 1\n",
+          "stderr": ""
+        },
+        "boot": null
+      }
+    ],
+    "lambda": [
+      {
+        "base": "alpine",
+        "dockerfileSent": "# Ambiente de desenvolvimento da fábrica (não é um Dockerfile de produção): Alpine com o Contrato de ambiente.\nFROM alpine:3.23\nRUN apk add --no-cache \\\n      bash ca-certificates docker-cli docker-engine git github-cli openssh-server python3\n\nCOPY --chmod=0755 .factory-agent/factory-agent /opt/factory/factory-agent\nUSER root\nENTRYPOINT []\nCMD [\"/opt/factory/factory-agent\", \"hooks\"]\n",
+        "prepare": {
+          "seconds": 153.086,
+          "prepared": {
+            "status": "success",
+            "environment": "env-c01e83b1d33712b122d332644947d0d84ae36880f57ca32dfc2a447c3c8fc17b",
+            "base": {
+              "base": "034575a4e40d0b323330a9021ceee37c71e4f93a74a414dfd12372351a8da8a7",
+              "declarationSha256": "f17e0a6b0af2be4dad9f9075d2df27f964c8c77de1b7276190e71511b74c661b",
+              "manifestSha256": "29bb1201c7ca716d3442e312ff726f800a870e0c2659e8e2476e19b14bbc0a9b",
+              "reused": false,
+              "packages": {
+                "git": "2.52.1",
+                "gh": "2.83.0",
+                "docker": "29.5.2",
+                "dockerd": "29.5.2",
+                "sshd": "10.2",
+                "python3": "3.12.16",
+                "bash": "5.3.3",
+                "ca-certificates": "118 certificates"
+              },
+              "images": [
+                {
+                  "reference": "docker.io/library/alpine:3.23",
+                  "digest": "sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2"
+                }
+              ],
+              "imageDigest": "sha256:a80a2d418d060d76c9f14ac85b3e5005a931cf55dcdff4aac0315376f6f87a32"
+            }
+          }
+        },
+        "boot": {
+          "startedAt": "2026-12-06T18:42:38.845Z",
+          "microvmId": "microvm-9b17249c-ace5-3ac1-8bb1-3ae12a33eb5e",
+          "lastState": "RUNNING",
+          "runningAfterSeconds": 4.956,
+          "exec": {
+            "status": "exited",
+            "exitCode": 0,
+            "stdout": "== done\nboot-done pull=0\n== os\nID=alpine VERSION_ID=3.23.8\n6.1.166-24.303.amzn2023.aarch64 aarch64\n== users\nuid=1000(builder) gid=1000(builder) groups=1000(builder),101(docker)\nuid=1001(reviewer) gid=1001(reviewer) groups=1001(reviewer)\nuid=1000(builder) gid=1000(builder) groups=101(docker),1000(builder)\n== start-log\nhost-key: ok\nsshd-config: ok\nmarker: ok\nmkdir /run/sshd: ok\nmkdir /var/empty: ok\nmkdir /run/docker: ok\nmkdir /var/lib/docker: ok\nsshd: ok\ncgroup: ok\ndockerd: ok\ndocker-info rc=0\ndone: ok\n== docker\n29.5.2 overlayfs\ndocker info rc=0\n",
+            "stderr": ""
+          },
+          "cessation": {
+            "confirmed": true,
+            "state": "TERMINATED",
+            "stateReason": "Success."
+          }
+        }
+      },
+      {
+        "base": "debian",
+        "dockerfileSent": "# Ambiente de desenvolvimento da fábrica (não é um Dockerfile de produção): Debian com o Contrato de ambiente.\nFROM debian:trixie-slim\nRUN apt-get update \\\n && apt-get install -y --no-install-recommends \\\n      bash ca-certificates docker-cli docker.io gh git openssh-server python3 \\\n && rm -rf /var/lib/apt/lists/*\n\nCOPY --chmod=0755 .factory-agent/factory-agent /opt/factory/factory-agent\nUSER root\nENTRYPOINT []\nCMD [\"/opt/factory/factory-agent\", \"hooks\"]\n",
+        "prepare": {
+          "seconds": 218.012,
+          "prepared": {
+            "status": "success",
+            "environment": "env-75e6d779b1c39c3afdcfca79cf04baa2bec32249691b16286faabdc840f15afd",
+            "base": {
+              "base": "c7bf3eb43cccd7b1c262f137d36f1d1910415102722f3158f3286243eb540a85",
+              "declarationSha256": "84f4dd63900cb987ed6ed727229c8dade45c34169b4ec02063e6748409d7405b",
+              "manifestSha256": "b83da5a9e742f5d573760d5ca2a9d207a660092d5bc27ea12080a40cf04d31eb",
+              "reused": false,
+              "packages": {
+                "git": "2.47.3",
+                "gh": "2.46.0",
+                "docker": "26.1.5",
+                "dockerd": "26.1.5",
+                "sshd": "10.0",
+                "python3": "3.13.5",
+                "bash": "5.2.37",
+                "ca-certificates": "148 certificates"
+              },
+              "images": [
+                {
+                  "reference": "docker.io/library/debian:trixie-slim",
+                  "digest": "sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
+                }
+              ],
+              "imageDigest": "sha256:d649a5887550a5e93c5f3da0e17130ed33212f67889ed694ea09f76c07a63c8a"
+            }
+          }
+        },
+        "boot": {
+          "startedAt": "2026-12-06T18:46:40.632Z",
+          "microvmId": "microvm-dd2db756-9e4a-3ba1-814b-2d3208ed3971",
+          "lastState": "RUNNING",
+          "runningAfterSeconds": 2.133,
+          "exec": {
+            "status": "exited",
+            "exitCode": 0,
+            "stdout": "== done\nboot-done pull=0\n== os\nID=debian VERSION_ID=13\n6.1.166-24.303.amzn2023.aarch64 aarch64\n== users\nuid=1000(builder) gid=1000(builder) groups=1000(builder),102(docker)\nuid=1001(reviewer) gid=1001(reviewer) groups=1001(reviewer)\nuid=1000(builder) gid=1000(builder) groups=1000(builder),102(docker)\n== start-log\nhost-key: ok\nsshd-config: ok\nmarker: ok\nmkdir /run/sshd: ok\nmkdir /var/empty: ok\nmkdir /run/docker: ok\nmkdir /var/lib/docker: ok\nsshd: ok\ncgroup: ok\ndockerd: ok\ndocker-info rc=0\ndone: ok\n== docker\n26.1.5+dfsg1 overlay2\ndocker info rc=0\n",
+            "stderr": ""
+          },
+          "cessation": {
+            "confirmed": true,
+            "state": "TERMINATED",
+            "stateReason": "Success."
+          }
+        }
+      },
+      {
+        "base": "fedora",
+        "dockerfileSent": "# Ambiente de desenvolvimento da fábrica (não é um Dockerfile de produção): Fedora com o Contrato de ambiente.\nFROM fedora:43\nRUN dnf -y install --setopt=install_weak_deps=False \\\n      bash ca-certificates gawk gh git iptables-nft moby-engine openssh-server python3 util-linux \\\n && dnf clean all\n\nCOPY --chmod=0755 .factory-agent/factory-agent /opt/factory/factory-agent\nUSER root\nENTRYPOINT []\nCMD [\"/opt/factory/factory-agent\", \"hooks\"]\n",
+        "prepare": {
+          "seconds": 191.962,
+          "prepared": {
+            "status": "success",
+            "environment": "env-d213c4801bcc9c89f57554adc500dadf9316d2183119a4693fd49bc6fe9fedda",
+            "base": {
+              "base": "e3fdb6fe931d880e0ae16c340c20613710d7cdd19b75cca5c536dec106b34354",
+              "declarationSha256": "1799927027d696a55d8e135a0eb981c78698616553f33456c6024f2962807fe1",
+              "manifestSha256": "50c4b93a98d97d9eb0fd7e02d8633ea96f75aa921ca33988f9c85f8e357dde1c",
+              "reused": false,
+              "packages": {
+                "git": "2.56.1",
+                "gh": "2.87.3",
+                "docker": "29.9.3",
+                "dockerd": "29.9.3",
+                "sshd": "10.0",
+                "python3": "3.14.10",
+                "bash": "5.3.0",
+                "ca-certificates": "118 certificates"
+              },
+              "images": [
+                {
+                  "reference": "docker.io/library/fedora:43",
+                  "digest": "sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5"
+                }
+              ],
+              "imageDigest": "sha256:70067f26fb4d2efa31620b9fa6d31b15a3113ab08ca64507d41418738c7e0a87"
+            }
+          }
+        },
+        "boot": {
+          "startedAt": "2026-12-06T18:46:14.584Z",
+          "microvmId": "microvm-d9fb8de6-65a4-3df6-ad8b-cd28143117fe",
+          "lastState": "RUNNING",
+          "runningAfterSeconds": 6.511,
+          "exec": {
+            "status": "exited",
+            "exitCode": 0,
+            "stdout": "== done\nboot-done pull=0\n== os\nID=fedora VERSION_ID=43\n6.1.166-24.303.amzn2023.aarch64 aarch64\n== users\nuid=1000(builder) gid=1000(builder) groups=1000(builder),998(docker)\nuid=1001(reviewer) gid=1001(reviewer) groups=1001(reviewer)\nuid=1000(builder) gid=1000(builder) groups=1000(builder),998(docker)\n== start-log\nhost-key: ok\nsshd-config: ok\nmarker: ok\nmkdir /run/sshd: ok\nmkdir /var/empty: ok\nmkdir /run/docker: ok\nmkdir /var/lib/docker: ok\nsshd: ok\ncgroup: ok\ndockerd: ok\ndocker-info rc=0\ndone: ok\n== docker\n29.9.3 overlayfs\ndocker info rc=0\n",
+            "stderr": ""
+          },
+          "cessation": {
+            "confirmed": true,
+            "state": "TERMINATED",
+            "stateReason": "Success."
+          }
+        }
+      }
+    ],
+    "hookLog": [
+      {
+        "stream": "factory-p513-034575a4e40d0b323330a9021ceee37c-76e2d2d0-037e-40ae-8c05-c723e7cbdb4b.txt",
+        "hookLines": []
+      },
+      {
+        "stream": "factory-p513-034575a4e40d0b323330a9021ceee37c-8532908a-7466-4d5c-a603-303087110ed5.txt",
+        "hookLines": [
+          "{\"listening\":{\"hooks\":\"[::]:9000\",\"ssh\":\"[::]:8022\"}}",
+          "{\"hook\":\"ready\"}"
+        ]
+      },
+      {
+        "stream": "factory-p513-034575a4e40d0b323330a9021ceee37c-b86a210a-5dc5-4dc3-9b66-a6f5fbc79fcc.txt",
+        "hookLines": [
+          "{\"listening\":{\"hooks\":\"[::]:9000\",\"ssh\":\"[::]:8022\"}}",
+          "{\"hook\":\"ready\"}"
+        ]
+      },
+      {
+        "stream": "factory-p513-c7bf3eb43cccd7b1c262f137d36f1d19-2cfe1a11-72f4-4138-b75f-043bd7d24fb8.txt",
+        "hookLines": []
+      },
+      {
+        "stream": "factory-p513-c7bf3eb43cccd7b1c262f137d36f1d19-718a6e3a-9041-424b-94e3-282e45afce5f.txt",
+        "hookLines": [
+          "{\"listening\":{\"hooks\":\"[::]:9000\",\"ssh\":\"[::]:8022\"}}",
+          "{\"hook\":\"ready\"}"
+        ]
+      },
+      {
+        "stream": "factory-p513-c7bf3eb43cccd7b1c262f137d36f1d19-aa8bcfc1-cba2-4a27-9efb-459b66547df3.txt",
+        "hookLines": [
+          "{\"listening\":{\"hooks\":\"[::]:9000\",\"ssh\":\"[::]:8022\"}}",
+          "{\"hook\":\"ready\"}"
+        ]
+      },
+      {
+        "stream": "factory-p513-e3fdb6fe931d880e0ae16c340c206137-3db8daae-6d9b-481c-8f89-021b52fe1893.txt",
+        "hookLines": [
+          "{\"listening\":{\"hooks\":\"[::]:9000\",\"ssh\":\"[::]:8022\"}}",
+          "{\"hook\":\"ready\"}"
+        ]
+      },
+      {
+        "stream": "factory-p513-e3fdb6fe931d880e0ae16c340c206137-6c120da3-a346-4e5b-9061-367b8591390c.txt",
+        "hookLines": []
+      },
+      {
+        "stream": "factory-p513-e3fdb6fe931d880e0ae16c340c206137-c66ff707-70b5-4042-acd2-63236a0e2288.txt",
+        "hookLines": [
+          "{\"listening\":{\"hooks\":\"[::]:9000\",\"ssh\":\"[::]:8022\"}}",
+          "{\"hook\":\"ready\"}"
+        ]
+      }
+    ],
+    "microvms": [
+      {
+        "state": "TERMINATED",
+        "startedAt": "2026-12-06T15:46:14.814000-03:00",
+        "image": "factory-p513-c7bf3eb43cccd7b1c262f137d36f1d19"
+      },
+      {
+        "state": "TERMINATED",
+        "startedAt": "2026-12-06T15:45:42.594000-03:00",
+        "image": "factory-p513-e3fdb6fe931d880e0ae16c340c206137"
+      },
+      {
+        "state": "TERMINATED",
+        "startedAt": "2026-12-06T15:42:09.534000-03:00",
+        "image": "factory-p513-034575a4e40d0b323330a9021ceee37c"
+      },
+      {
+        "state": "TERMINATED",
+        "startedAt": "2026-12-06T15:42:39.742000-03:00",
+        "image": "factory-p513-034575a4e40d0b323330a9021ceee37c"
+      },
+      {
+        "state": "TERMINATED",
+        "startedAt": "2026-12-06T15:46:15.779000-03:00",
+        "image": "factory-p513-e3fdb6fe931d880e0ae16c340c206137"
+      },
+      {
+        "state": "TERMINATED",
+        "startedAt": "2026-12-06T15:46:41.565000-03:00",
+        "image": "factory-p513-c7bf3eb43cccd7b1c262f137d36f1d19"
+      }
+    ],
+    "dockerfiles": {
+      "debian": "d458d9d49a2ca60bb21005fc2cd9a95edc127524314df0c5c22d76d0149b7eba",
+      "alpine": "87ba1b07ae4faa92dde8da6cbb3c1dd0435b786ad50c124a8bed2e82d77c4843",
+      "fedora": "613ffc8cabb35dafcb9c2f890268c9f54e764eb28845cb9d6bc072264379959c"
+    }
+  }
+}

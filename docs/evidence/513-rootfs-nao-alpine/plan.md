@@ -32,7 +32,7 @@ ensaio registra o digest resolvido de cada base.
 | Node | 24.21.0 (`.node-version`) |
 | Lambda | perfil de aceite: us-east-1, arm64, 1 GB de baseline, na conta de aceite; o perfil nomeado e a identidade (`sts get-caller-identity`, sem extrair credenciais) são registrados no início da execução |
 
-Fica pendente: autorização separada para recursos, consumo e cleanup (ver "Consumo proposto").
+Autorização de recursos, consumo e cleanup: dada pelo Operador em 2026-12-06, com o teto de "Consumo proposto".
 
 ## Preflight local (feito, sem consumo)
 

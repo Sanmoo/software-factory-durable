@@ -1,0 +1,12 @@
+{
+  "status": "completed",
+  "criteria": {
+    "prep-build-export": "rejected",
+    "gondolin-boot": "rejected",
+    "gondolin-users-dockerd": "approved",
+    "lambda-hooks": "approved",
+    "initramfs-requirements": "approved",
+    "dockerfiles-recorded": "approved",
+    "cleanup": "inconclusive"
+  }
+}
