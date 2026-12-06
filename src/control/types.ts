@@ -4,6 +4,7 @@ import type {
   Harness,
   BootUsage,
   BootUsageReport,
+  CheckpointOutcome,
   PreservationObservation,
   ChannelReport,
   EnvironmentBuildReport,
@@ -445,6 +446,22 @@ export type SandboxPort = {
     installationId: number;
     branch: string;
   }): Promise<PreservationObservation>;
+  /**
+   * The Factory's own checkpoint of an environment that is still alive: a fixed program run IN the guest of `boot` that commits what the
+   * Builder left uncommitted (tracked changes, untracked files Git does not ignore, stash entries) under the Factory's identity and
+   * pushes that commit to the Work branch, leased on `lease` as the correction push is (null: without force). `credential` is the
+   * Builder's grant in force; the adapter delivers it to that one command through the process environment and keeps it nowhere. A
+   * secret in the content refuses the checkpoint before anything is committed; a stash entry that does not apply on top of it is left
+   * out of it and named in the outcome (`unkept`). Absent = nothing is ever checkpointed.
+   */
+  checkpoint?(input: {
+    environment: EnvironmentRef;
+    boot: BootRef;
+    repository: string;
+    branch: string;
+    lease: string | null;
+    credential: { readonly token: string };
+  }): Promise<CheckpointOutcome>;
   /** What a dropped tool channel left unconfirmed on one boot. Read only when the sandbox declares
    * `channelRecovery`, before the Execution's end is recorded and again before its boot is stopped; the result is recorded durably. */
   channelReport?(input: { environment: EnvironmentRef; boot: BootRef }): Promise<ChannelReport>;
@@ -842,6 +859,12 @@ export type ExecutionView = {
       discarded?: string[];
       /** The Builder activation (own invocation, same boot) the refusal was returned to, and how it ended. */
       correction?: { invocationId: string; status?: 'completed' | 'failure' | 'question' | 'not-started'; code?: string | null };
+      /**
+       * Where no Builder session was left to be asked, the Factory's own checkpoint of the uncommitted workspace this refusal found: the
+       * commit it published (with the `detail` of what it left out, if anything), or why it did not (`code`, and the `detail` a refusal
+       * gives, which never carries the secret).
+       */
+      checkpoint?: { status: 'pushed' | 'refused' | 'unavailable'; commit?: string; code?: string; detail?: string };
     }[];
   };
   /**
@@ -901,6 +924,8 @@ export type PreservationView = {
   boot: string;
   occasion: PreservationOccasion;
   heads: string[];
+  /** The confirmed commit is the Factory's own automatic checkpoint of work the Builder left uncommitted: possibly incomplete. */
+  checkpoint?: true;
 };
 export type OriginObservation = BranchObservation | { state: 'unknown'; code: string };
 /**
@@ -2050,6 +2075,7 @@ export type WorkView = {
           | 'preservation-accepted'
           | 'preservation-refused'
           | 'preservation-discarded'
+          | 'preservation-checkpoint'
           /* v2 ticket 09 */
           | 'boot-swap-due'
           | 'boot-swap-notice'

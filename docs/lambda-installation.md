@@ -378,24 +378,53 @@ em `factory show` diz se ela foi retomada (`continue`) ou substituída (`replace
 
 O mesmo registro é feito quando o canal de ferramentas cai com a MicroVM viva e não volta dentro do
 limite de reconexão (5 tentativas): a Execução termina como `SANDBOX_CHANNEL_UNRECOVERABLE`, a
-Factory encerra o boot inalcançável e o Trabalho volta sozinho pela fila num boot novo, com sessão
-substituta, consumindo uma retomada operacional. Não há impedimento. Como o ambiente estava vivo mas
-inalcançável, o que ele tinha e não estava no `origin` é perdido quando o boot é encerrado: a perda
-traz esse motivo e `terminatedAt` nulo (foi a Factory que encerrou, não o serviço). O limite contra
-repetição é o orçamento de retomadas operacionais do Trabalho.
+Factory encerra o boot e o Trabalho volta sozinho pela fila num boot novo, com sessão substituta,
+consumindo uma retomada operacional. Não há impedimento. O canal de ferramentas não é o único caminho
+da Factory até um ambiente vivo: antes de encerrar o boot ela tenta, por um canal próprio, a mesma
+conferência e o mesmo checkpoint de qualquer outro fim de boot (abaixo). A perda continua registrada,
+uma só, porque a sessão não é continuada e as chamadas em curso têm efeito incerto, e o motivo dela
+diz o que a Factory achou: o commit do checkpoint que salvou o workspace, ou por que não salvou nada
+(workspace inobservável, segredo, `HEAD` que ninguém publicou). Quando a Factory não alcança o
+ambiente, o que ele tinha e não estava no `origin` é perdido quando o boot é encerrado. A perda traz
+`terminatedAt` nulo (foi a Factory que encerrou, não o serviço). O limite contra repetição é o
+orçamento de retomadas operacionais do Trabalho.
 
 A Factory também registra a perda quando é **ela mesma** que encerra um boot com trabalho não
 publicado: falha do Builder, fim do orçamento do Builder, timeout da Execução, limite de novas
 tentativas de um revisor e parada do controlador (`factory stop` ou sinal). Antes de encerrar, com o
 ambiente ainda vivo, ela confere uma única vez, sem pedir correção a ninguém: workspace limpo e
 `HEAD` na ponta da branch no `origin` **não é perda** (o commit fica confirmado e o próximo boot
-continua dele); um workspace limpo no próprio commit que o boot clonou também não é. Qualquer outra
-coisa é perda, com `cause: ended-unpublished` e o motivo do encerramento. Um boot que ficou para trás
-com o controlador fora do ar (crash) não pode ser inspecionado: na reconciliação ele é encerrado e
-registrado como perda com `cause: not-inspected`, a partir do que a Factory lê no `origin`. Em todos
-os casos o boot entra no histórico de boots do Trabalho e a próxima sessão recebe o pacote da sessão
-substituta. A parada limpa do controlador não consome retomada operacional; as demais seguem a regra
-do motivo que encerrou a Execução (o timeout continua bloqueando, como no MVP).
+continua dele); um workspace limpo no próprio commit que o boot clonou também não é. Trabalho sem
+commit (arquivo alterado, arquivo novo que o git não ignora ou stash) a própria Factory salva num
+**checkpoint**, descrito abaixo. Qualquer outra coisa é perda, com `cause: ended-unpublished` e o
+motivo do encerramento. Um boot que ficou para trás com o controlador fora do ar (crash) não pode
+ser inspecionado: na reconciliação ele é encerrado e registrado como perda com
+`cause: not-inspected`, a partir do que a Factory lê no `origin`. Em todos os casos o boot entra no
+histórico de boots do Trabalho e a próxima sessão recebe o pacote da sessão substituta. A parada
+limpa do controlador não consome retomada operacional; as demais seguem a regra do motivo que
+encerrou a Execução (o timeout continua bloqueando, como no MVP).
+
+**Checkpoint.** Quando essa conferência acha trabalho sem commit e não há sessão do Builder para
+receber a correção (worker interrompido, sessão encerrada, canal de ferramentas fechado com o
+ambiente ainda ao alcance da Factory, parada do controlador), a Factory não registra a perda: ela
+mesma faz o commit. Um programa fixo, executado no guest pelo canal do boot, junta tudo o que está
+rastreado e alterado e os arquivos novos que o git não ignora num único commit com a identidade fixa
+da Factory e a mensagem `WIP: automatic Factory checkpoint`, aplica os stashes sobre ele e envia o
+commit à branch do Trabalho com o mesmo lease da correção do gate, com a credencial do Builder que a
+Factory ainda guarda. O gate roda de novo e, aceito, o checkpoint passa a ser o commit confirmado
+(`preservation.checkpoint` no `factory show`), sem perda. O cuidado da correção vale aqui também:
+antes de commitar, o programa procura nas linhas adicionadas segredos conhecidos (tokens de
+provedores, blocos de chave privada) e a própria credencial do envio; se acha, o checkpoint é
+recusado, nada é versionado nem chega ao `origin`, e a perda registra esse motivo. Um commit ou um
+envio recusados também terminam em perda, com o motivo. Um stash que não se aplica sobre o
+checkpoint fica de fora dele, nunca versionado pela metade: o resto é enviado e aceito, e só o que
+ficou de fora é a perda (`STASH_PRESENT`, com o stash e o motivo); o stash que ficou é apagado do
+guest depois do envio, porque o gate não aceita um workspace com stash. Só quando nada do workspace
+chegou a ser commitado não há checkpoint, e o stash que não se aplica o recusa. O próximo boot
+recebe o aviso de que o último commit da branch é um checkpoint **automático e possivelmente
+incompleto**, para o Builder conferi-lo antes de seguir. Com uma sessão do Builder viva nada muda: a
+correção continua sendo pedida a ela. Um ambiente que o próprio serviço já encerrou, ou que a
+Factory não alcança por nenhum canal, continua sendo perda: não há o que salvar.
 
 **Sem progresso entre boots.** Dois boots seguidos do mesmo Trabalho encerrados por troca planejada
 ou perda sem nenhum commit novo no `origin` bloqueiam o Trabalho com `NO_PROGRESS_BETWEEN_BOOTS`
@@ -415,10 +444,11 @@ para o hook ainda empurrar o marcador.
   uma branch (nenhum PR a usa). Ela existe para a sessão substituta aproveitar em vez de refazer.
 - Se ela existe é decidido pela leitura do `origin` feita pela Factory (`marker.state`: `present`
   com o commit, `absent` ou `unknown` quando a leitura falhou), nunca pelo que o guest disse.
-- **Limites, não erros:** arquivos sem commit não entram; um push que não termina em 40 s é
-  abandonado; remoto indisponível, token vencido ou revogado e morte que o serviço não anuncia pelo
-  hook não deixam marcador; um boot sem credencial entregue (Execução retida, por exemplo) não tem
-  processo armado. Em todos esses casos a perda é registrada do mesmo jeito, com `absent`.
+- **Limites, não erros:** arquivos sem commit não entram (só o checkpoint os salva, com o ambiente
+  vivo); um push que não termina em 40 s é abandonado; remoto indisponível, token vencido ou
+  revogado e morte que o serviço não anuncia pelo hook não deixam marcador; um boot sem credencial
+  entregue (Execução retida, por exemplo) não tem processo armado. Em todos esses casos a perda é
+  registrada do mesmo jeito, com `absent`.
 - **Remover** (limpeza do Trabalho entregue, ou `factory cleanup <trabalho> --select environment` de
   um cancelado) apaga as refs `refs/factory/lost/<trabalho>/*` por exclusão condicional atômica e
   registra o resultado no recurso `lost-markers`; não toca a branch nem o PR.

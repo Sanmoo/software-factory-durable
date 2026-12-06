@@ -50,6 +50,8 @@ export const terms = {
     /^<!-- software-factory:reply:[0-9a-f-]+ -->\n\*\*Software Factory\*\* — repair request /.test(comment) && /: accepted\b/.test(comment),
   // The Loss the Work recorded for the Execution whose Sandbox died.
   'perda do Sandbox': (work: ListedWork, executionId: string) => work.losses?.some(loss => loss.executionId === executionId) === true,
+  // The factory itself saved what the Builder left uncommitted in its living Sandbox, as a commit it marks as its automatic checkpoint.
+  'preservado por um checkpoint da fábrica': (work: ListedWork) => work.preservation?.checkpoint === true && !work.losses?.length,
   // The Work's counter of Recoveries.
   'uma recuperação gasta': (work: ListedWork) => work.limits.recoveries?.consumed === 1,
   'sem recuperação gasta': (work: ListedWork) => work.limits.recoveries?.consumed === 0,
@@ -462,6 +464,22 @@ const lost = new WeakMap<FactoryWorld, string>();
 When('o Sandbox do Builder morre', async function (this: FactoryWorld) {
   lost.set(this, await this.sandboxDies());
 });
+When('o Builder é interrompido com trabalho não confirmado no repositório e o Sandbox continua vivo', async function (this: FactoryWorld) {
+  await (await this.factory()).agents.builderInterruptedWithUncommittedWork(this.until.bind(this));
+});
+When(
+  'o Builder retoma a partir do checkpoint, que a fábrica avisa ser automático e possivelmente incompleto, e entrega uma proposta',
+  async function (this: FactoryWorld) {
+    await this.recoveryWaitPasses();
+    await (await this.factory()).agents.builderResumesFromCheckpoint(this.until.bind(this));
+    assert.equal(
+      await this.builderCheckout(),
+      (await this.works())[0]?.preservation?.commit,
+      'o checkout do Builder não começa do trabalho que a CLI mostra como preservado',
+    );
+    return builderProposes(this);
+  },
+);
 When(
   'o Builder retoma numa sessão substituta, que sabe que {string} ficou incerto, e entrega uma proposta',
   async function (this: FactoryWorld, command: string) {
@@ -625,6 +643,9 @@ Then('a CLI mostra que o Trabalho espera o check {string}', function (this: Fact
 });
 Then('a CLI mostra a perda do Sandbox do Trabalho', function (this: FactoryWorld) {
   return shown(this, 'com a perda do Sandbox', work => terms['perda do Sandbox'](work, lost.get(this)!));
+});
+Then('a CLI mostra o trabalho preservado por um checkpoint da fábrica, sem perda do Sandbox', function (this: FactoryWorld) {
+  return shown(this, 'preservado por um checkpoint da fábrica, sem perda do Sandbox', terms['preservado por um checkpoint da fábrica']);
 });
 Then('a CLI mostra uma recuperação gasta', function (this: FactoryWorld) {
   return shown(this, 'com uma recuperação gasta', terms['uma recuperação gasta']);

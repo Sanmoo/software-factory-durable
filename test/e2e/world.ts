@@ -224,7 +224,12 @@ export class FactoryWorld {
       },
     });
     // `origin` accepts the reduced installation token the host mints for each clone.
-    lambda.guests.world.origins[remoteUrl] = { commits: [tip], token: token => token.startsWith('synthetic-installation-secret-'), tip: lambda.branchTip };
+    lambda.guests.world.origins[remoteUrl] = {
+      commits: [tip],
+      token: token => token.startsWith('synthetic-installation-secret-'),
+      tip: lambda.branchTip,
+      advance: lambda.advance,
+    };
     const jiraCard = structuredClone(card);
     if (this.cardWithoutComponent) jiraCard.components = [];
     const jira = jiraHttpWorld([jiraCard]);
@@ -337,6 +342,13 @@ export class FactoryWorld {
     fake.kill(microvm.microvmId);
     await watch.expire();
     return executionId;
+  }
+
+  /** The commit the checkout of the Builder's live Sandbox holds: the one its boot started from, until the Builder commits. */
+  async builderCheckout(): Promise<string | null> {
+    const { fake, guests } = await this.factory();
+    const microvm = fake.account.microvms.find(item => item.state !== 'TERMINATED');
+    return (microvm && guests.guestOf(microvm.microvmId)?.repository?.commit) ?? null;
   }
 
   /**

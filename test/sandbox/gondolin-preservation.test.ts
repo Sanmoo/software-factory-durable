@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { workerRuntimeDirectory, type WorkerBootHost } from '../../src/platform/host/index.js';
+import { checkpointCommitSubject, factoryCommitIdentity } from '../../src/contracts/index.js';
 import { createCheckouts } from '../../src/sandbox/checkout.js';
 import { validateConfiguration } from '../../src/sandbox/configuration.js';
 import { createSandbox } from '../../src/sandbox/index.js';
@@ -125,7 +126,22 @@ async function world(t: TestContext) {
   };
   const start = (commit: string) => sandbox.start({ environment, configuration, checkout: { repository: 'acme/project', installationId: 2, commit, branch } });
   const gate = () => sandbox.preservationGate({ environment, boot, repository: 'acme/project', installationId: 2, branch });
-  return { remote, checkout, credentials, programs, publishElsewhere, start, gate, startWithout: () => sandbox.start({ environment, configuration }) };
+  /** The Factory's own checkpoint, published with the Builder grant Control hands over (never the host's fetch credential). */
+  const checkpoint = () =>
+    sandbox.checkpoint({ environment, boot, repository: 'acme/project', branch, lease: null, credential: { token: 'ghs_syntheticBuilderGrant458' } });
+  const tip = () => git(upstream, 'rev-parse', `refs/heads/${branch}`);
+  return {
+    remote,
+    checkout,
+    credentials,
+    programs,
+    publishElsewhere,
+    start,
+    gate,
+    checkpoint,
+    tip,
+    startWithout: () => sandbox.start({ environment, configuration }),
+  };
 }
 
 test('#458: the Gondolin adapter observes the preservation gate in the guest of the boot: a clean, published workspace is told apart from unpreserved work', async t => {
@@ -208,4 +224,42 @@ test('#458: a Gondolin start without a branch commit is unchanged: the disk chec
   assert.equal(await readFile(join(w.checkout, 'leftover.txt'), 'utf8'), 'kept\n');
   assert.deepEqual(w.programs, []);
   assert.deepEqual(w.credentials, { fetched: 0, revoked: 0 });
+});
+
+test('the Factory checkpoints the uncommitted work of a live Gondolin guest through its boot owner: committed as the Factory, published, and then accepted by the gate', async t => {
+  const w = await world(t);
+  await writeFile(join(w.checkout, 'a.txt'), 'not committed\n');
+  await writeFile(join(w.checkout, 'new.txt'), 'untracked\n');
+  await mkdir(join(w.checkout, 'node_modules'));
+  await writeFile(join(w.checkout, 'node_modules', 'cache.js'), 'ignored\n');
+
+  const outcome = await w.checkpoint();
+  const head = git(w.checkout, 'rev-parse', 'HEAD');
+  assert.deepEqual(outcome, { status: 'pushed', commit: head });
+  assert.equal(w.tip(), head);
+  assert.equal(
+    git(w.checkout, 'log', '-1', '--format=%an <%ae>|%cn <%ce>|%s'),
+    [
+      `${factoryCommitIdentity.name} <${factoryCommitIdentity.email}>`,
+      `${factoryCommitIdentity.name} <${factoryCommitIdentity.email}>`,
+      checkpointCommitSubject,
+    ].join('|'),
+  );
+  assert.deepEqual(git(w.checkout, 'show', '--name-only', '--format=', 'HEAD').split('\n').sort(), ['a.txt', 'new.txt']);
+  assert.deepEqual(await w.gate(), { status: 'observed', head, modified: 0, untracked: 0, stashes: 0, remote: { state: 'present', sha: head } });
+  // The grant reaches the guest program only on its stdin, never on its command line.
+  assert.ok(w.programs.every(argv => !argv.join(' ').includes('ghs_syntheticBuilderGrant458')));
+});
+
+test('a secret in the workspace of a live Gondolin guest refuses its checkpoint: nothing is committed and nothing reaches origin', async t => {
+  const w = await world(t);
+  const before = git(w.checkout, 'rev-parse', 'HEAD');
+  await writeFile(join(w.checkout, 'config.txt'), `token=${['gh' + 'p', 'B'.repeat(36)].join('_')}\n`);
+
+  const outcome = await w.checkpoint();
+  assert.equal(outcome.status, 'refused');
+  assert.equal(outcome.status === 'refused' && outcome.code, 'SECRET_FOUND');
+  assert.equal(git(w.checkout, 'rev-parse', 'HEAD'), before);
+  assert.equal(git(w.checkout, 'status', '--porcelain'), '?? config.txt');
+  assert.throws(() => w.tip(), 'the Work branch was never published');
 });

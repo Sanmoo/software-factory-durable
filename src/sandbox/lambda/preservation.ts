@@ -1,5 +1,5 @@
 import type { PreservationObservation } from '../../contracts/index.js';
-import { guestRepositoryDirectory } from './guest-programs.js';
+import { branchPattern, gitCredentialHelper, guestRepositoryDirectory, quote } from './guest-programs.js';
 import type { GuestExecRequest, LambdaChannel } from './transport.js';
 
 /**
@@ -12,14 +12,11 @@ import type { GuestExecRequest, LambdaChannel } from './transport.js';
  * `git ls-remote` through the process environment only (`FACTORY_GIT_TOKEN`, an in-memory helper on that one command line; V2-24).
  * Not run in a real guest yet: exercised with the local bash and git against a temporary clone.
  */
-const quote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
-const branchPattern = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,200}(?<![./])$/;
 export type PreservationRequest = { remote: string; branch: string; token: string; directory?: string };
 
 /** `null`: a value is not one the host places in a script. */
 export function preservationGateProgram({ remote, branch, token, directory = guestRepositoryDirectory }: PreservationRequest): GuestExecRequest | null {
   if (!branchPattern.test(branch) || /[\u0000-\u001f\u007f]/.test(remote + directory) || remote.startsWith('-')) return null;
-  const helper = '!f() { test "$1" = get && printf "username=x-access-token\\npassword=%s\\n" "$FACTORY_GIT_TOKEN"; }; f';
   const ref = `refs/heads/${branch}`;
   return {
     program: 'preservation-gate',
@@ -33,7 +30,7 @@ export function preservationGateProgram({ remote, branch, token, directory = gue
       "modified=$(printf '%s\\n' \"$status\" | grep -c -v -e '^??' -e '^$')",
       "untracked=$(printf '%s\\n' \"$status\" | grep -c '^??')",
       'stashes=$(git stash list | grep -c .)',
-      `if listed=$(git -c credential.helper= -c credential.helper=${quote(helper)} ls-remote -- ${quote(remote)} ${quote(ref)} 2>/dev/null); then`,
+      `if listed=$(git -c credential.helper= -c credential.helper=${quote(gitCredentialHelper)} ls-remote -- ${quote(remote)} ${quote(ref)} 2>/dev/null); then`,
       `  tip=$(printf '%s\\n' "$listed" | awk -v ref=${quote(ref)} '$2 == ref { print $1; exit }')`,
       '  remote=${tip:-absent}',
       'else remote=unavailable; fi',

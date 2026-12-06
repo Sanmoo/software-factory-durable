@@ -71,6 +71,8 @@ import { lambdaOwnerEndpoint, removeLambdaEnvironment, serveLambdaOwner, type La
 import { observeLambdaProposal, verifyLambdaPreservedSource } from './lambda/artifacts.js';
 // v2 ticket 07: the preservation gate's observation (workspace, stash, HEAD, `ls-remote`), one fixed program over the boot's channel.
 import { observeLambdaPreservation } from './lambda/preservation.js';
+// The Factory's own checkpoint of an environment that is still alive: one fixed program over the boot's channel.
+import { runLambdaCheckpoint } from './lambda/checkpoint.js';
 import { workerOwnerEndpoint, type WorkerLaunch } from '../platform/host/index.js';
 export type { LambdaWorkerLauncher } from './lambda/owner.js';
 export type { BootOwnerParts } from './owner-registration.js';
@@ -111,7 +113,7 @@ export { environmentIdentityDiagnostic } from './environment-identity.js';
 export { reconcileInterruptedCaches, type CacheReconciliation } from './checkout.js';
 import { observeProposal } from './proposal-identity.js';
 import { fingerprintCheckout } from './checkout-fingerprint.js';
-import type { CheckoutFingerprint, PreservationObservation, ProposalIdentity } from '../contracts/index.js';
+import type { CheckoutFingerprint, CheckpointOutcome, PreservationObservation, ProposalIdentity } from '../contracts/index.js';
 export type PreparedWork =
   | PrepareResult
   | {
@@ -182,7 +184,7 @@ export { prepareReleaseGondolinSdk, verifyDevelopmentGondolinSdk as verifyGondol
 // Ticket 47 build tool (operator/supervisor only, never at runtime): a NEW guest asset version whose root ext4 has a journal.
 export { deriveJournaledGuestAssets } from './guest-journal.js';
 import { connectReadTools, type ToolCall, type ReadResult, type ToolContext } from './read-tools.js';
-import { askCheckoutSync, askPreservationGate, registerOwnerTools } from './owner-registration.js';
+import { askCheckoutSync, askCheckpoint, askPreservationGate, registerOwnerTools } from './owner-registration.js';
 export type { ToolContext, ToolCall, ReadCall, ReadResult, ToolProjection, ReadBinding } from './read-tools.js';
 export type { WriteCall } from './write-tools.js';
 
@@ -614,6 +616,42 @@ export function createSandbox({
         return { status: 'unavailable', code: 'PRESERVATION_OBSERVATION_FAILED' };
       } finally {
         await repositoryFetch.revoke(credential).catch(() => {});
+      }
+    },
+    /**
+     * The Factory's own checkpoint IN the guest of `boot`, by a fixed host-run program: what the Builder left uncommitted is committed
+     * under the Factory's identity and published to the Work branch, unless it holds a secret. The credential is the Builder's grant that
+     * Control hands over; it reaches that one command through the process environment and is kept nowhere. A Gondolin environment runs the
+     * same program in its guest through that boot's owner.
+     */
+    async checkpoint({
+      environment,
+      boot,
+      repository,
+      branch,
+      lease,
+      credential,
+    }: {
+      environment: EnvironmentRef;
+      boot: BootRef;
+      repository: string;
+      branch: string;
+      lease: string | null;
+      credential: { readonly token: string };
+    }): Promise<CheckpointOutcome> {
+      if (!/^env-[a-f0-9]{64}$/.test(environment)) return { status: 'unavailable', code: 'ENVIRONMENT_REF_INVALID' };
+      const request = { remote: remoteOf(repository), branch, lease, token: credential.token };
+      try {
+        if (!lambda) return await askCheckpoint(root, environment, boot, request);
+        const opened = await openLambdaBootChannel(lambdaBoots(), { environment, boot });
+        if (opened.status !== 'open') return { status: 'unavailable', code: 'CHECKPOINT_CHANNEL_UNAVAILABLE' };
+        try {
+          return await runLambdaCheckpoint(opened.channel, request);
+        } finally {
+          opened.channel.close();
+        }
+      } catch {
+        return { status: 'unavailable', code: 'CHECKPOINT_FAILED' };
       }
     },
     /** Ticket 48: Host fingerprint of the Work's checkout (confined Git metadata reads + bounded no-follow tree walk; no host git, no guest command). */

@@ -1,4 +1,4 @@
-import type { PreservationObservation, SandboxCapabilities } from '../../contracts/index.js';
+import type { CheckpointOutcome, PreservationObservation, SandboxCapabilities } from '../../contracts/index.js';
 import type { OriginObservation, PreservationOccasion, PreservationView } from '../types.js';
 
 // Pure rules of the preservation gate: what it accepts, why it refuses, the instruction that returns a refusal to
@@ -77,6 +77,42 @@ export function gateNext(attempt: number, observation: PreservationObservation, 
 /** The HEAD a refusal saw outside origin (local commits, or a branch not yet on origin), if any. */
 export const unpublishedHeads = (observation: PreservationObservation): string[] =>
   observation.status === 'observed' && !(observation.remote.state === 'present' && observation.remote.sha === observation.head) ? [observation.head] : [];
+/** The refusals of a workspace that holds work nobody committed or stashed: the ones the Factory's own checkpoint can save. */
+const uncommittedRefusals: readonly GateRefusalCode[] = ['WORKSPACE_MODIFIED', 'WORKSPACE_UNTRACKED', 'STASH_PRESENT'];
+/**
+ * Whether the Factory itself should commit and publish the workspace: its work is uncommitted and no Builder session is left to be
+ * asked (the callers are the ones that end a boot without a return of control). Every other refusal is no workspace to save.
+ */
+export const checkpointable = (decision: GateDecision): boolean => decision.outcome === 'refused' && uncommittedRefusals.includes(decision.code);
+/**
+ * The origin tip the checkpoint is published over, like the correction push: only a HEAD that origin does not have is leased, on the tip
+ * Control read; a published HEAD, a branch that does not exist yet or a read that failed push without force.
+ */
+export const checkpointLease = (observation: PreservationObservation, origin: OriginObservation | null): string | null =>
+  unpublishedHeads(observation).length > 0 && origin?.state === 'present' ? origin.sha : null;
+/** The refusal the loss records when the checkpoint did not save the work: the refusal of the gate, then why the Factory could not commit it. */
+export function checkpointRefusal(refusal: GateRefusal, outcome: Exclude<CheckpointOutcome, { status: 'pushed' }>): GateRefusal {
+  const cause = outcome.status === 'refused' ? `refused (${outcome.code}): ${outcome.detail}` : `not made (${outcome.code})`;
+  return { code: refusal.code, detail: `${refusal.detail.slice(0, 120)}; the Factory's checkpoint of it was ${cause}`.slice(0, 400) };
+}
+
+/**
+ * What a published checkpoint could not keep, as the refusal the loss records: the checkpoint is on the Work branch and the gate accepts it,
+ * but the stash entries that did not apply on top of it are gone with the environment, and `unkept` (the guest's own account) says which.
+ */
+export const checkpointUnkept = (unkept: string): GateRefusal => ({ code: 'STASH_PRESENT', detail: unkept.slice(0, 400) });
+
+/**
+ * What the Factory's check of an environment whose tool channel was lost says of its workspace, for the loss of that channel: the commit
+ * its checkpoint published, why it could save nothing, or both when the checkpoint could not keep all of it. Null when the workspace was
+ * already on origin and there is nothing to say.
+ */
+export function channelWorkspaceNote({ saved, refusal }: { saved: string | null; refusal: GateRefusal | null }): string | null {
+  const left = refusal ? `${refusal.code}: ${refusal.detail}` : null;
+  if (saved) return `the Factory's checkpoint saved the workspace as ${saved}${left ? `, but not all of it (${left})` : ''}`;
+  return left ? `the Factory could not save the workspace (${left})` : null;
+}
+
 /** One check as the Execution records it; a refusal names the lease its correction carries, an acceptance the refused HEADs it discarded. */
 export function gateAttempt(at: string, decision: GateDecision, facts: { lease?: string | null; discarded?: string[] }) {
   if (decision.outcome === 'accepted')

@@ -8,8 +8,8 @@ import { bootRuntimePaths } from './start.js';
 import { currentSchema, metadata, ownedEnvironment, type BootRef } from './lifecycle.js';
 import type { EnvironmentRef } from './prepare.js';
 import { connectReadTools, contextSchema, serveReadToolBindings, type GuestOwner, type ToolContext, type ReadBinding } from './read-tools.js';
-import { observeGondolinPreservation, syncGondolinCheckout, type CheckoutSync } from './gondolin-preservation.js';
-import type { PreservationObservation } from '../contracts/index.js';
+import { observeGondolinPreservation, runGondolinCheckpoint, syncGondolinCheckout, type CheckoutSync } from './gondolin-preservation.js';
+import type { CheckpointOutcome, PreservationObservation } from '../contracts/index.js';
 
 const credentialSchema = z.strictObject({
   context: contextSchema,
@@ -22,6 +22,12 @@ const credentialSchema = z.strictObject({
 // What the host gives the boot owner for one fixed guest program of the preservation; the program validates the values again.
 const preservationGateSchema = z.strictObject({ remote: z.string().min(1).max(2048), branch: z.string().min(1).max(200), token: credentialSchema.shape.token });
 const checkoutSyncSchema = preservationGateSchema.extend({ commit: z.string().regex(/^[0-9a-f]{40,64}$/) });
+const checkpointSchema = preservationGateSchema.extend({
+  lease: z
+    .string()
+    .regex(/^[0-9a-f]{40}$/)
+    .nullable(),
+});
 const count = z.number().int().nonnegative();
 const preservationObservationSchema = z.discriminatedUnion('status', [
   z.strictObject({
@@ -35,6 +41,17 @@ const preservationObservationSchema = z.discriminatedUnion('status', [
       z.strictObject({ state: z.literal('absent') }),
       z.strictObject({ state: z.literal('unavailable') }),
     ]),
+  }),
+  z.strictObject({ status: z.literal('unavailable'), code: z.string() }),
+]);
+const checkpointOutcomeSchema = z.discriminatedUnion('status', [
+  z
+    .strictObject({ status: z.literal('pushed'), commit: z.string().regex(/^[0-9a-f]{40,64}$/), unkept: z.string().max(512).optional() })
+    .transform(({ unkept, ...pushed }) => (unkept === undefined ? pushed : { ...pushed, unkept })),
+  z.strictObject({
+    status: z.literal('refused'),
+    code: z.enum(['SECRET_FOUND', 'STASH_CONFLICT', 'COMMIT_FAILED', 'PUSH_REJECTED']),
+    detail: z.string().max(512),
   }),
   z.strictObject({ status: z.literal('unavailable'), code: z.string() }),
 ]);
@@ -72,7 +89,11 @@ export async function serveOwnerRegistration(
     add: binding => bindings.add({ ...privateCapabilities, ...binding }),
     close: () => bindings.close(),
     launch: (request, endpoint, signal, secrets, relay, onHandoff) => launchWorker(host, request, endpoint, root, signal, secrets, relay, onHandoff),
-    guest: { preservationGate: request => observeGondolinPreservation(vm, request), syncCheckout: request => syncGondolinCheckout(vm, request) },
+    guest: {
+      preservationGate: request => observeGondolinPreservation(vm, request),
+      syncCheckout: request => syncGondolinCheckout(vm, request),
+      checkpoint: request => runGondolinCheckpoint(vm, request),
+    },
   });
 }
 
@@ -99,6 +120,8 @@ export type BootOwnerParts = {
   guest?: {
     preservationGate(request: z.infer<typeof preservationGateSchema>): Promise<PreservationObservation>;
     syncCheckout(request: z.infer<typeof checkoutSyncSchema>): Promise<CheckoutSync>;
+    /** The Factory's own checkpoint of the guest workspace (`lambda/checkpoint.ts`); absent = this owner makes none. */
+    checkpoint?(request: z.infer<typeof checkpointSchema>): Promise<CheckpointOutcome>;
   };
   launch(
     request: Parameters<typeof launchWorker>[1],
@@ -110,6 +133,7 @@ export type BootOwnerParts = {
   ): ReturnType<typeof launchWorker>;
 };
 
+const guestProgramKinds: readonly string[] = ['preservation-gate', 'checkout-sync', 'checkpoint'];
 /** The boot owner answers the preservation programs the host asks for; every other message goes to `handlers`. */
 function withGuestPrograms<P, H extends { message(request: Envelope, channel: Channel, peer: P): Promise<void> }>(
   guest: BootOwnerParts['guest'],
@@ -120,13 +144,17 @@ function withGuestPrograms<P, H extends { message(request: Envelope, channel: Ch
       const parsed = preservationGateSchema.safeParse(request.payload);
       return guest && parsed.success ? await guest.preservationGate(parsed.data) : { status: 'unavailable', code: 'GUEST_PROGRAM_REQUEST_INVALID' };
     }
+    if (request.kind === 'checkpoint') {
+      const parsed = checkpointSchema.safeParse(request.payload);
+      return guest?.checkpoint && parsed.success ? await guest.checkpoint(parsed.data) : { status: 'unavailable', code: 'GUEST_PROGRAM_REQUEST_INVALID' };
+    }
     const parsed = checkoutSyncSchema.safeParse(request.payload);
     return guest && parsed.success ? await guest.syncCheckout(parsed.data) : { status: 'failure', code: 'GUEST_PROGRAM_REQUEST_INVALID' };
   };
   return {
     ...handlers,
     async message(request, channel, peer) {
-      if (request.kind !== 'preservation-gate' && request.kind !== 'checkout-sync') return handlers.message(request, channel, peer);
+      if (!guestProgramKinds.includes(request.kind)) return handlers.message(request, channel, peer);
       await channel.send(frame(request.message_id, `${request.kind}-result`, await run(request), request.message_id));
     },
   };
@@ -420,6 +448,9 @@ export const askPreservationGate = (root: string, environment: EnvironmentRef, b
   askBootOwner(root, environment, boot, 'preservation-gate', payload, preservationObservationSchema);
 export const askCheckoutSync = (root: string, environment: EnvironmentRef, boot: BootRef, payload: z.infer<typeof checkoutSyncSchema>) =>
   askBootOwner(root, environment, boot, 'checkout-sync', payload, checkoutSyncResultSchema);
+/** The Factory's own checkpoint in the guest of a Gondolin boot, asked of its owner by the host; one request, one answer. */
+export const askCheckpoint = (root: string, environment: EnvironmentRef, boot: BootRef, payload: z.infer<typeof checkpointSchema>) =>
+  askBootOwner(root, environment, boot, 'checkpoint', payload, checkpointOutcomeSchema);
 async function askBootOwner<T>(root: string, environment: EnvironmentRef, boot: BootRef, kind: string, payload: Envelope['payload'], answer: z.ZodType<T>) {
   const { owner } = await ownedEnvironment(root, environment);
   const channel = await connect(join(bootRuntimePaths(root, boot).directory, 'owner'), {
