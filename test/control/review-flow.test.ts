@@ -360,7 +360,6 @@ test('AC1/AC3/AC4/AC5: handoff -> durable round -> Standards and Spec in paralle
         '/artifacts/review/r1/committed.patch',
         '/artifacts/review/r1/staged.patch',
         '/artifacts/review/r1/unstaged.patch',
-        '/workspace/checkout/a.ts',
       ],
     });
     assert.match(reviewer.prompt, role === 'spec' ? /preserved request/ : /"heuristic", never presented as a violation/);

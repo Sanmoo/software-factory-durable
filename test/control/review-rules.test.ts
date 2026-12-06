@@ -92,7 +92,7 @@ test('the reviewer prompt tells what the reviewer has: only read, or read and ba
   }
 });
 
-test('AC6 review fix 1: non-empty patches and the changed files (bounded) are required inputs, so an unresolved truncation prevents a clean conclusion', () => {
+test('only the index, the preserved sources and the non-empty patches are required inputs; the changed files are context listed apart', () => {
   const changed = Array.from({ length: 20 }, (_, i) => `/workspace/checkout/f${i}.ts`);
   const withContent = {
     ...handoff,
@@ -105,10 +105,9 @@ test('AC6 review fix 1: non-empty patches and the changed files (bounded) are re
     '/artifacts/review/r1/index.json',
     '/artifacts/instructions/v2/sources.json',
     '/artifacts/review/r1/committed.patch',
-    ...changed,
   ]);
-  assert.ok(standards!.review.required.length <= 32);
   assert.match(standards!.prompt, /read every required input completely/);
+  assert.ok(standards!.prompt.includes(`Changed files (context, not required inputs): ${changed.join(', ')} (more changed files are listed in the index).`));
 });
 
 test('both reviewers see the commits of the branch, oldest first, and a declared truncation', () => {
@@ -271,7 +270,7 @@ const tools =
   'You have ONLY the read tool (paths under /workspace and /artifacts; use offset/limit to continue a truncated read; images are supported). You cannot run ' +
   'commands, list directories, search, write or reach the network: the proposal index lists every changed path. Never ask for more tools.';
 const reading =
-  'Read the index first, then the patches, then every changed file in full and whatever context beyond the hunks you need. Declare your coverage scope ' +
+  'Read the index first, then the patches, then whatever context beyond the hunks your judgement needs, from the changed files or elsewhere. Declare your coverage scope ' +
   '(incremental or broad) with a justification and the paths you examined. If a needed source is missing or unreadable, a read stays truncated, or the ' +
   'context is insufficient, list it under limitations and conclude "incomplete".';
 const notFound =
@@ -287,9 +286,9 @@ const standardsAxis =
   'referencing the preserved instruction (path#section). A smell from the baseline (Mysterious Name, Duplicated Code, Feature Envy, Data Clumps, ' +
   'Primitive Obsession, Repeated Switches, Shotgun Surgery, Divergent Change, Speculative Generality, Message Chains, Middle Man, Refused Bequest) ' +
   'is a judgement call: basis "heuristic", never presented as a violation. A documented repository standard overrides the baseline. Skip what tooling enforces.';
-const requiredLine = (paths: string[], truncated: boolean) =>
+const requiredLine = (paths: string[], changed: string[], truncated: boolean) =>
   'Required inputs (read every required input completely with the read tool, from its first line, following each "Use offset=N to continue" ' +
-  `notice with offset=N until a read ends without one): ${paths.join(', ')}` +
+  `notice with offset=N until a read ends without one): ${paths.join(', ')}. Changed files (context, not required inputs): ${changed.join(', ')}` +
   `${truncated ? ' (more changed files are listed in the index)' : ''}.`;
 const indexLine = (branch: string) =>
   `Proposal index: /artifacts/review/r2/index.json (sha256 ${'2'.repeat(64)}). Patches: committed /artifacts/review/r2/committed.patch, ` +
@@ -298,12 +297,7 @@ const indexLine = (branch: string) =>
 test('a plain round gives each reviewer its exact prompt, identity and required inputs; a missing preserved version is named for its role', () => {
   const handoff = summary(2, {}, { spec: null, branch: null, changedTruncated: true });
   const [standards, spec] = planReviews({ executionId: 'e7', round: 2, attempt: 3, handoff });
-  const standardsRequired = [
-    '/artifacts/review/r2/index.json',
-    '/artifacts/instructions/v1/sources.json',
-    '/artifacts/review/r2/unstaged.patch',
-    '/workspace/checkout/docs/a.md',
-  ];
+  const standardsRequired = ['/artifacts/review/r2/index.json', '/artifacts/instructions/v1/sources.json', '/artifacts/review/r2/unstaged.patch'];
   assert.deepEqual(standards, {
     role: 'standards',
     invocationId: 'standards-e7-r2a3',
@@ -314,14 +308,14 @@ test('a plain round gives each reviewer its exact prompt, identity and required 
       indexLine('(detached)'),
       `Preserved sources for your axis: /artifacts/instructions/v1/sources.json (version v1, sha256 ${'2'.repeat(64)}) and the preserved copies it lists in the same directory.`,
       standardsAxis,
-      requiredLine(standardsRequired, true),
+      requiredLine(standardsRequired, ['/workspace/checkout/docs/a.md'], true),
       reading,
       notFound,
       reviewVerdictFormat('standards'),
     ].join('\n\n'),
     review: { round: 2, attempt: 3, handoffIndexSha256: '2'.repeat(64), required: standardsRequired, missing: [] },
   });
-  const specRequired = ['/artifacts/review/r2/index.json', '/artifacts/review/r2/unstaged.patch', '/workspace/checkout/docs/a.md'];
+  const specRequired = ['/artifacts/review/r2/index.json', '/artifacts/review/r2/unstaged.patch'];
   assert.deepEqual(spec, {
     role: 'spec',
     invocationId: 'spec-e7-r2a3',
@@ -332,7 +326,7 @@ test('a plain round gives each reviewer its exact prompt, identity and required 
       indexLine('(detached)'),
       'Preserved sources for your axis: NONE: no complete preserved request (spec/vN) version was found; this context is insufficient.',
       specAxis,
-      requiredLine(specRequired, true),
+      requiredLine(specRequired, ['/workspace/checkout/docs/a.md'], true),
       reading,
       notFound,
       reviewVerdictFormat('spec'),
@@ -356,17 +350,16 @@ test('a plain round gives each reviewer its exact prompt, identity and required 
     `Preserved sources for your axis: /artifacts/spec/v1/sources.json (version v1, sha256 ${'1'.repeat(64)}) and the preserved copies it lists in the same directory.`,
   );
   assert.equal(withSpec!.prompt.split('\n\n')[2], indexLine('factory/3-x'));
-  assert.equal(withSpec!.prompt.split('\n\n')[5], requiredLine(withSpec!.review.required, false), 'no truncation, no note');
+  assert.equal(withSpec!.prompt.split('\n\n')[5], requiredLine(withSpec!.review.required, ['/workspace/checkout/docs/a.md'], false), 'no truncation, no note');
 });
 
-test('at most 32 required inputs are listed, the index first', () => {
+test('however many files changed, the required inputs stay the index, the sources and the patches, the index first', () => {
   const changed = Array.from({ length: 40 }, (_, i) => `/workspace/checkout/f${i}.ts`);
   const [standards] = planReviews({ executionId: 'e', round: 2, attempt: 1, handoff: summary(2, {}, { changed }) });
   assert.deepEqual(standards!.review.required, [
     '/artifacts/review/r2/index.json',
     '/artifacts/instructions/v1/sources.json',
     '/artifacts/review/r2/unstaged.patch',
-    ...changed.slice(0, 29),
   ]);
 });
 
@@ -444,7 +437,6 @@ test("a reconciliation reviews the Builder's own patch and own changed files onl
     '/artifacts/instructions/v1/sources.json',
     '/artifacts/review/r2/own.patch',
     '/artifacts/review/r2/unstaged.patch',
-    '/workspace/checkout/src/own.ts',
   ];
   assert.deepEqual(standards!.review.required, required);
   const paragraphs = standards!.prompt.split('\n\n');
@@ -454,15 +446,14 @@ test("a reconciliation reviews the Builder's own patch and own changed files onl
       'patches and the own changed files listed below. /artifacts/review/r2/committed.patch is base-relative and CONTEXT ONLY: it also contains the ' +
       'operator-authorized remote commits, which you do not judge; a file that appears only there is not a change to review.',
   );
-  assert.equal(paragraphs[6], requiredLine(required, true), "the own changed files' truncation counts");
+  assert.equal(paragraphs[6], requiredLine(required, ['/workspace/checkout/src/own.ts'], true), "the own changed files' truncation counts");
   const untruncated = planReviews({ executionId: 'e', round: 2, attempt: 1, handoff: reconciliation({ changedTruncated: true }) })[0]!;
-  assert.equal(untruncated.prompt.split('\n\n')[6], requiredLine(required, false), 'the base-relative truncation does not');
+  assert.equal(untruncated.prompt.split('\n\n')[6], requiredLine(required, ['/workspace/checkout/src/own.ts'], false), 'the base-relative truncation does not');
   const plain = [
     '/artifacts/review/r2/index.json',
     '/artifacts/instructions/v1/sources.json',
     '/artifacts/review/r2/committed.patch',
     '/artifacts/review/r2/unstaged.patch',
-    '/workspace/checkout/docs/a.md',
   ];
   const { own: _own, ...withoutOwn } = reconciliation({}).patches;
   const { ownChanged: _changed, ...withoutChanged } = reconciliation({});

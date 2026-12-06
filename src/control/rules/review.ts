@@ -58,6 +58,12 @@ const requiredNote = (bash: boolean) =>
   'Required inputs (read every required input completely with the read tool, from its first line, following each "Use offset=N to continue" ' +
   `notice with offset=N until a read ends without one${bash ? '; lines seen through bash (sed -n, cat, head) never count' : ''}): `;
 
+/** The changed files, listed apart from the required inputs: context the reviewer reads as its judgement needs. */
+const changedNote = (changed: string[], truncated: boolean) =>
+  changed.length || truncated
+    ? ` Changed files (context, not required inputs): ${changed.join(', ')}${truncated ? ' (more changed files are listed in the index)' : ''}.`
+    : '';
+
 /** The branch's commits, so a reviewer can judge the history without git; free text stays quoted. */
 function commitsNote(handoff: ProposalHandoff): string[] {
   if (!handoff.commits?.length) return [];
@@ -134,7 +140,8 @@ export function planReviews(input: {
   return reviewerRoles.map(role => {
     const preserved = role === 'spec' ? handoff.spec : handoff.instructions;
     const missing = preserved ? [] : [role === 'spec' ? ('spec-version' as const) : ('instructions-version' as const)];
-    // Required = must be read COMPLETELY (truncation continued) for a clean conclusion: index, preserved sources, non-empty patches, changed files.
+    // Required = must be read COMPLETELY (truncation continued) for a clean conclusion: index, preserved sources, non-empty patches. The patches
+    // already show every changed line, so the changed files are context the reviewer reads as its judgement needs.
     // q34-ghadv-v2/v3: a reconciliation review judges the Builder's OWN patch (authorized remote tip..HEAD) and own changed files; the
     // base-relative patch and the operator-authorized human files are context only, never required changes to judge.
     const own = reconciliationSubject(handoff);
@@ -143,7 +150,8 @@ export function planReviews(input: {
     )
       .filter(patch => patch.bytes > 0)
       .map(patch => patch.path);
-    const required = [handoff.index, ...(preserved ? [preserved.sources] : []), ...patches, ...(own ? own.changed : handoff.changed)].slice(0, 32);
+    const required = [handoff.index, ...(preserved ? [preserved.sources] : []), ...patches];
+    const changed = own ? own.changed : handoff.changed;
     const sources = preserved
       ? `${preserved.sources} (version ${preserved.version}, sha256 ${preserved.sha256}) and the preserved copies it lists in the same directory`
       : `NONE: no complete preserved ${role === 'spec' ? 'request (spec/vN)' : 'instructions (instructions/vN)'} version was found; this context is insufficient`;
@@ -172,9 +180,8 @@ export function planReviews(input: {
       ...reviewContextLines(role, input),
       `Preserved sources for your axis: ${sources}.`,
       axis,
-      `${requiredNote(input.reviewerBash === true)}${required.join(', ')}` +
-        `${(own ? own.truncated : handoff.changedTruncated) ? ' (more changed files are listed in the index)' : ''}.`,
-      'Read the index first, then the patches, then every changed file in full and whatever context beyond the hunks you need. Declare your coverage scope ' +
+      `${requiredNote(input.reviewerBash === true)}${required.join(', ')}.` + changedNote(changed, own ? own.truncated : handoff.changedTruncated),
+      'Read the index first, then the patches, then whatever context beyond the hunks your judgement needs, from the changed files or elsewhere. Declare your coverage scope ' +
         '(incremental or broad) with a justification and the paths you examined. If a needed source is missing or unreadable, a read stays truncated, or the ' +
         'context is insufficient, list it under limitations and conclude "incomplete".',
       // Ticket 14 real run v7: instructions may name context (a glossary, an ADR directory) the repository does not have.
