@@ -270,9 +270,13 @@ test('AC3: a conversion that was not applied is never repeated implicitly for th
     observation: { at, draft: true, headSha: head, code: null },
     settledAt: at,
   };
-  assert.deepEqual(readinessAction({ evaluation: ready, view: view({ effects: [failed] }), observed: 'draft' }).blocked, [
-    'CONVERSION_NOT_APPLIED_AUTHORIZATION_REQUIRED',
-  ]);
+  assert.deepEqual(readinessAction({ evaluation: ready, view: view({ effects: [failed] }), observed: 'draft' }), {
+    action: 'none',
+    blocked: ['CONVERSION_NOT_APPLIED_AUTHORIZATION_REQUIRED'],
+    notes: [],
+    authorization: null,
+    awaiting: { effectId: 'e1', action: 'mark-ready' },
+  });
   const repeat = view({
     effects: [failed],
     authorization: { request_id: 'op-2', at, reason: 'retry', purpose: 'repeat-conversion', binding: { kind: 'not-applied', effectId: 'e1' } },

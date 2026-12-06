@@ -11,6 +11,7 @@ import {
   selectNext,
   stackBase,
   stackBaseLabel,
+  stackedBase,
   startable,
   startBranch,
   type BaseFacts,
@@ -83,7 +84,11 @@ test('an external Dependency is satisfied only when Done; not Done it is pending
   );
   assert.match(impediments[0]!.nextStep, /issues\/2 \(EXTERNAL_BLOCKER_NOT_DONE\)/);
   // A Dependency whose identity was not read is never a Factory Ticket.
-  const unidentified = evaluate(observe([dependency(2, false, { ticket: null })]), { [key(2)]: { source: 'missing', work_id: 'w' } });
+  // Not even facts filed under the text 'null' make a Dependency without a Ticket own.
+  const unidentified = evaluate(observe([dependency(2, false, { ticket: null })]), {
+    [key(2)]: { source: 'missing', work_id: 'w' },
+    null: { source: 'missing', work_id: 'w' },
+  });
   assert.equal(unidentified.blockers[0]!.classification, 'external');
 });
 
@@ -117,6 +122,10 @@ test('own blocker is satisfied by Done unless its applicable cycle is still open
           '(merged, closed or cancelled), and meanwhile its dependent may stack on its pull request once it is ready for human review.',
       },
     ]);
+    assert.deepEqual(
+      result.blockers.map(item => [item.work_id, item.satisfied]),
+      [['w', false]],
+    );
   }
   // A new cycle after a delivered one is the applicable one.
   const renewed = own({ work_id: 'w3', cycle: 3, result: 'open', mergeConfirmed: false }, 'minimal-memory', [cycle('delivered', true)]);
@@ -131,13 +140,23 @@ test('own blocker is satisfied by Done unless its applicable cycle is still open
     merged.reasons[0]!.nextStep,
     `The pull request of own blocker Work w (cycle 1) is merged, but its Ticket #2 (${url(2)}) is not Done: mark it ${doneStep} to release its dependents.`,
   );
-  const working = evaluate(observe([dependency(2)]), own(cycle('open')));
-  assert.equal(working.reasons[0]!.nextStep, `Own blocker Ticket #2 (${url(2)}, Work w, cycle 1) must be ${doneStep}.`);
+  // Only a delivered cycle with its merge confirmed is a merged pull request; any other cycle just asks for Done.
+  for (const applicable of [cycle('open'), cycle('open', true), cycle('delivered')]) {
+    const working = evaluate(observe([dependency(2)]), own(applicable));
+    assert.equal(working.reasons[0]!.nextStep, `Own blocker Ticket #2 (${url(2)}, Work w, cycle 1) must be ${doneStep}.`, applicable.result);
+    assert.deepEqual(
+      working.blockers.map(item => [item.work_id, item.satisfied]),
+      [['w', false]],
+    );
+  }
   // Known own Ticket without its record: never reclassified as external, held even when Done or of unknown status.
   for (const status of [true, false, null]) {
     const missing = evaluate(observe([dependency(2, status)]), { [key(2)]: { source: 'missing', work_id: 'w9' } });
     assert.deepEqual([missing.conclusion, codes(missing)], ['pending', ['OWN_CYCLE_MEMORY_MISSING']], String(status));
-    assert.equal(missing.blockers[0]!.classification, 'own');
+    assert.deepEqual(
+      missing.blockers.map(item => [item.classification, item.work_id, item.satisfied]),
+      [['own', 'w9', false]],
+    );
     assert.equal(
       missing.reasons[0]!.nextStep,
       'The blocker is a Factory Ticket but its cycle record/memory is unavailable; it is never reclassified as external. Operator must inspect the controller state.',
@@ -381,8 +400,49 @@ test('a Work waits for the merge when its Dependencies do not allow stacking', (
     ['a Base no longer open', { bases: { 'w-299': { ...ready, open: false } } }],
     ['a Base whose record is missing', { bases: {} }],
     ['a satisfied evaluation', { result: evaluate(observe([])) }],
+    ['an inconclusive evaluation', { result: evaluate(observe([dependency(299)], [problem('read')]), { [key(299)]: own('w-299') }) }],
+    [
+      'an own Dependency over an external one of the same pile, even an external one that names a Work',
+      {
+        result: {
+          conclusion: 'pending',
+          blockers: [
+            { ticket: key(299), url: url(299), label: '#299', classification: 'own', work_id: 'w-299', satisfied: false },
+            { ticket: key(298), url: url(298), label: '#298', classification: 'external', work_id: 'w-298', satisfied: false },
+          ],
+        },
+        bases: { 'w-299': { ...ready, below: 'w-298' }, 'w-298': ready },
+      },
+    ],
   ] as const)
     assert.equal(stacking(overrides), null, label);
+});
+
+test('a satisfied Dependency does not keep a Work from stacking on its pending one, whatever its tracker', () => {
+  const result = evaluate(observe([dependency(5, true), dependency(299)]), { [key(299)]: own('w-299') });
+  assert.equal(stacking({ result })?.work_id, 'w-299');
+});
+
+test('a pile whose records loop back is walked once: the Work still stacks over a Base of that pile', () => {
+  const result = evaluate(observe([dependency(298), dependency(299)]), { [key(298)]: own('w-298'), [key(299)]: own('w-299') });
+  const bases = { 'w-298': { ...ready, below: 'w-299' }, 'w-299': { ...ready, below: 'w-298' } };
+  assert.equal(stacking({ result, bases })?.work_id, 'w-298');
+});
+
+test('the Work below in the pile is the recorded Base once on a stack, else the Base it started over, else none', () => {
+  const latest = { stackedOn: { work_id: 'w-299', label: '#299', url: url(299), pullRequest: 310, branch: 'factory/299-base' } };
+  assert.equal(stackedBase({ stack: { base: 'w-300' }, dependencies: { latest } }), 'w-300');
+  assert.equal(stackedBase({ dependencies: { latest } }), 'w-299');
+  for (const work of [{}, { stack: null, dependencies: null }, { dependencies: { latest: null } }, { dependencies: { latest: {} } }])
+    assert.equal(stackedBase(work), null, JSON.stringify(work));
+});
+
+test('an Execution starts over the branch its pull request targets only once on a stack, else over its Base, else the trunk', () => {
+  const repository = { base: 'main' };
+  const latest = { stackedOn: { work_id: 'w-299', label: '#299', url: url(299), pullRequest: 310, branch: 'factory/299-base' } };
+  assert.equal(startBranch({ repository, publication: { base: 'factory/300-top' }, dependencies: { latest } }), 'factory/299-base', 'not on a stack');
+  assert.equal(startBranch({ repository, stack: { base: 'w-300' }, publication: null }), 'main', 'on a stack, before its pull request');
+  for (const dependencies of [undefined, null, { latest: null }]) assert.equal(startBranch({ repository, dependencies }), 'main', String(dependencies));
 });
 
 test('once a Work started stacked, the Base back to draft or not ready keeps it stacked', () => {
