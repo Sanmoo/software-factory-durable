@@ -37,9 +37,10 @@ Issues: #257 (Revisores, primeiro passo) e #40 (acessos do Builder).
 
 ## 4. Sandboxes combinados
 
-**Hoje:** uma instalação usa um único adapter de Sandbox, com um único total de Slots.
+**Hoje:** a configuração já lista adapters em `sandboxes`, cada um com seus Slots ([ADR 0011](adr/0011-installation-combines-sandbox-adapters.md)),
+mas o `lambda` é o único adapter ([ADR 0017](adr/0017-gondolin-removed-lambda-only-adapter.md)): a combinação espera o Daytona.
 
-**Desejado:** uma instalação combina adapters, cada um com seus Slots (por exemplo, 2 no Gondolin e 2 no Lambda). Um Trabalho
+**Desejado:** uma instalação combina adapters, cada um com seus Slots (por exemplo, 2 no Lambda e 2 no Daytona). Um Trabalho
 prefere o adapter onde já rodou e migra para outro com Slot livre em vez de esperar; a migração custa um cold start.
 
 Issue: #254.
@@ -56,9 +57,9 @@ Issue: #258.
 
 ## 6. Novos adapters de Sandbox
 
-**Hoje:** só há microVMs (Gondolin e Lambda).
+**Hoje:** só há o adapter `lambda` (Lambda MicroVMs na conta AWS do Operador). O próximo é o Daytona.
 
-**Desejado:** um adapter Docker local em duas modalidades, com socket do host montado (mais arriscada) ou isolada (menos
+**Desejado:** o Daytona; depois, um adapter Docker local em duas modalidades, com socket do host montado (mais arriscada) ou isolada (menos
 arriscada), e outros providers em nuvem quando servirem, a começar pela investigação do lizard.build.
 
 Issues: #255 (Docker local) e #256 (lizard.build).
