@@ -110,6 +110,11 @@ test('the schema errors and the Sandbox errors are reported together, with no ef
     false,
     'the adapter is composed; an invalid profile is a configuration error only',
   );
+  assert.equal(
+    lambda.checks.some(item => item.id === 'sandbox-release'),
+    false,
+    'a refused list is never diagnosed by the host checks of an adapter it does not list',
+  );
 });
 
 test('the former `sandbox` block and top-level `concurrency` are refused, naming the `sandboxes` list', async () => {
