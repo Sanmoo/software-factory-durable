@@ -877,7 +877,8 @@ export function manualClock() {
     sleeping(): Promise<number> {
       if (pending) return Promise.resolve(pending.ms);
       return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('TEST_BUDGET_EXCEEDED waiting for the poller to sleep')), remainingMs());
+        // Unref'd: a wait nobody ends (a controller stopped while a test waited) never keeps the test process alive.
+        const timer = setTimeout(() => reject(new Error('TEST_BUDGET_EXCEEDED waiting for the poller to sleep')), remainingMs()).unref();
         waiter = ms => {
           clearTimeout(timer);
           resolve(ms);
