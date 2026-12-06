@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { untilHolds } from '../runner/budget.js';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ControlInput, HistoryView, ListView, ShowView, WorkView } from '../../src/control/types.js';
-import { githubDoubles, manualClock, remoteIssue, scope } from './doubles.js';
+import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { recoveryDoubles, workerWritesSettled } from './recovery-doubles.js';
 
 // Ticket 50 flow level (S): real Control + Pi Durable/SQLite + Records with the file-backed Sandbox host double of ticket 26. The Sandbox
@@ -20,10 +20,12 @@ async function harness(
   startReport?: () => Record<string, unknown>,
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-retry50-flow-'));
-  const github = githubDoubles({ pulls: {}, issues: [remoteIssue(3)] });
+  const world: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const github = githubDoubles(world);
   const prepare = [...(refusals.prepare ?? [])],
     start = [...(refusals.start ?? [])];
   const doubles = recoveryDoubles(dir, [], {
+    world,
     prepareRefusal: () => prepare.shift(),
     startRefusal: () => start.shift(),
     ...(startReport ? { startReport } : {}),

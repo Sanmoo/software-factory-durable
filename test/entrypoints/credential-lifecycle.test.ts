@@ -9,7 +9,7 @@ import { createBuilderCredentials, createGitHubAccess } from '../../src/platform
 import { workerRuntimeDirectory } from '../../src/platform/host/index.js';
 import { listen, protocolVersion, type Envelope } from '../../src/protocol/index.js';
 import { createWorkers } from '../../src/workers/index.js';
-import { githubDoubles, manualClock, remoteIssue, scope } from '../control/doubles.js';
+import { bootDuration, githubDoubles, manualClock, remoteIssue, scope } from '../control/doubles.js';
 import { githubWorld } from './github-world-fixture.js';
 import { remainingMs } from '../runner/budget.js';
 
@@ -116,6 +116,7 @@ test(
             capacity: 1,
             configuration: {},
             sandbox: {
+              bootDuration,
               async prepare(input) {
                 workId = input.workId;
                 await writeFile(join(environment, 'owner.json'), JSON.stringify({ workId, environment: environmentRef }), { mode: 0o600 });

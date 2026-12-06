@@ -7,7 +7,7 @@ import { untilHolds } from '../runner/budget.js';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import type { QuestionObservation } from '../../src/workers/index.js';
-import { githubDoubles, manualClock, remoteIssue, scope } from './doubles.js';
+import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { recoveryDoubles, updateHost, type RecoveryScript, workerWritesSettled } from './recovery-doubles.js';
 
 // Ticket 27 flow level (S): real Control + Pi Durable/SQLite + REAL Records (question facet) with the file-backed host double. The first owner
@@ -18,7 +18,8 @@ const qid = (n: number) => `0b9c6a52-3d3e-4c8f-9a51-${String(n).padStart(12, '0'
 
 async function harness(t: { after(fn: () => Promise<void>): void }) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-effects27-flow-'));
-  const github = githubDoubles({ pulls: {}, issues: [remoteIssue(3)] });
+  const world: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const github = githubDoubles(world);
   let current:
     | {
         control: Control;
@@ -32,7 +33,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }) {
     scripts: RecoveryScript[],
     observeQuestion?: (input: { workId: string; executionId: string; invocationId: string }) => Promise<QuestionObservation>,
   ) {
-    const doubles = recoveryDoubles(dir, scripts);
+    const doubles = recoveryDoubles(dir, scripts, { world });
     if (observeQuestion) doubles.ports.workers.observeQuestion = observeQuestion;
     const time = manualClock();
     const control = await openControl({

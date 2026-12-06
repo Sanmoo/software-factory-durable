@@ -20,7 +20,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Part
   const world: Remote = { pulls: {}, issues: [remoteIssue(3)], ...remote };
   const github = { ...githubDoubles(world), remote: world };
   const prepare = [...refusals];
-  const doubles = recoveryDoubles(dir, [], { prepareRefusal: () => prepare.shift() });
+  const doubles = recoveryDoubles(dir, [], { world, prepareRefusal: () => prepare.shift() });
   const time = manualClock();
   // The persisted recovery wait runs on the calendar: jumped, never slept.
   let calendar = 0;
@@ -212,7 +212,7 @@ async function onBranch(t: { after(fn: () => Promise<void>): void }, remote: Rem
   const dir = await mkdtemp(join(tmpdir(), 'factory-environment-on-branch-'));
   const github = githubDoubles(remote);
   const queue: Script[] = [];
-  const execution = executionDoubles(remote, queue, { diskless: true });
+  const execution = executionDoubles(remote, queue);
   queue.push(...scripts(execution.guest));
   const time = manualClock();
   let calendar = 0;

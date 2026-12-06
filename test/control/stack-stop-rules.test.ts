@@ -228,7 +228,6 @@ const facts = (stackStop: StackStop): NoticeFacts => ({
     tracking: 'labels',
   },
   execution: null,
-  missingCapabilities: [],
   told: [],
   stackStop,
 });

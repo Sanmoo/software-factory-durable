@@ -27,8 +27,6 @@ export type NoticeFacts = Pick<WorkView, 'result' | 'repository' | 'impediments'
     blockedRequest?: { code: string } | undefined;
     held?: { code: string } | null | undefined;
   } | null;
-  /** The sandbox capabilities the Work's pinned declaration requires and the installation lacks (derived at each read, never stored). */
-  missingCapabilities: readonly string[];
   /** Identities of the Notices already recorded for the Work. */
   told: readonly string[];
 };
@@ -217,19 +215,6 @@ function recoveryBlocked(work: NoticeFacts): Told {
   };
 }
 
-function capabilityMissing(work: NoticeFacts): Told {
-  const missing = [...work.missingCapabilities].sort();
-  return {
-    reasons: missing,
-    happened: [
-      `This Work cannot start: ${quoted(environmentDeclarationPath)} of ${quoted(work.repository.repository)} requires a sandbox capability this installation does not provide (${missing.join(', ')}).`,
-    ],
-    act:
-      "The operator changes the installation's sandbox. Or you cancel the Work by removing the admission label, change the declaration and " +
-      'put the label back: a new cycle starts with the declaration as it is then.',
-  };
-}
-
 /**
  * The Impediments told by a Notice, with who resolves them and what it says (null while the facts behind it are missing); any other one is
  * told by a Question, passes by itself or is the operator's alone.
@@ -242,7 +227,6 @@ const noticed: Readonly<Record<string, { owner: DueNotice['owner']; told(work: N
   PUBLICATION_BLOCKED: { owner: 'developer', told: publicationBlocked },
   STACK_STOPPED: { owner: 'developer', told: stackStopped },
   RECOVERY_BLOCKED: { owner: 'operator', told: recoveryBlocked },
-  SANDBOX_CAPABILITY_MISSING: { owner: 'operator', told: capabilityMissing },
 };
 
 /** The label whose removal cancels the Work, as its admission read it. */
@@ -284,10 +268,7 @@ export function noticesDue(work: NoticeFacts): DueNotice[] {
       work,
       work.impediments.filter(item => item.code === 'PULL_REQUEST_CLOSED_UNMERGED'),
     );
-  const capability: Impediment[] = work.missingCapabilities.length
-    ? [{ code: 'SANDBOX_CAPABILITY_MISSING', scope: 'work', owner: 'operator', nextStep: '' }]
-    : [];
-  return dueOf(work, [...work.impediments, ...capability]);
+  return dueOf(work, work.impediments);
 }
 
 function dueOf(work: NoticeFacts, impediments: readonly Impediment[]): DueNotice[] {

@@ -75,14 +75,7 @@ function inputsCursorOf(work: WorkRecord) {
  * candidates are never chosen and a complete empty search after a possible send is `unconfirmed`, never a repost. Ingestion: complete comment listings of Works with open Questions; strict `/factory` prefix,
  * developers' human accounts and this Work's own Ticket only. Replies and Notices follow the same discipline. No path launches anything.
  */
-export function createQuestionDesk(deps: {
-  session: Session;
-  tracker: IssueTracker;
-  readWorks(): Promise<WorkRecord[]>;
-  stopped(): boolean;
-  /** The sandbox capabilities the Work's pinned declaration requires and this installation lacks. */
-  missingCapabilities?(work: WorkRecord): readonly string[];
-}) {
+export function createQuestionDesk(deps: { session: Session; tracker: IssueTracker; readWorks(): Promise<WorkRecord[]>; stopped(): boolean }) {
   const { session, tracker } = deps;
   let chain: Promise<void> = Promise.resolve();
   const unexpected = () => undefined;
@@ -158,13 +151,11 @@ export function createQuestionDesk(deps: {
     }
   }
 
-  const missing = (work: WorkRecord) => deps.missingCapabilities?.(work) ?? [];
-
   /** The intent of each Notice a GitHub Work owes (one in its cycle, or an ended one its label did not restart), recorded before any is published. */
   async function recordOwedNotices() {
     for (const work of await deps.readWorks()) {
       if (deps.stopped()) return;
-      if (githubWork(work) && mayOweNotices(work)) await recordNotices(session, work.work_id, missing(work));
+      if (githubWork(work) && mayOweNotices(work)) await recordNotices(session, work.work_id);
     }
   }
 
@@ -177,7 +168,7 @@ export function createQuestionDesk(deps: {
         if (deps.stopped()) return;
         await publishOwn({
           publication,
-          record: update => recordNoticePublication(session, work.work_id, id, update, missing(work)),
+          record: update => recordNoticePublication(session, work.work_id, id, update),
           ...(tracker.findNotice ? { find: () => tracker.findNotice!(work.ticket, id) } : {}),
           post: () => tracker.postComment(work.ticket, { kind: 'notice', noticeId: id, body }, { effectId: publication.effectId, noticeId: id }),
         });

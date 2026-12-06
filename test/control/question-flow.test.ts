@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ControlReceipt, ControlStatus, AdapterExecutionPorts, ListView, QuestionView, ShowView, WorkView } from '../../src/control/types.js';
 import type { QuestionAck, WorkerQuestion } from '../../src/workers/index.js';
-import { comment, factoryAppId, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { lambdaSandbox, comment, factoryAppId, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow level (Q11): real Control + Pi Durable + temporary SQLite. Doubled: GitHub tracker/repository, clock and the execution boundaries
@@ -27,7 +27,7 @@ type Script =
     };
 const qid = (n: number) => `0b9c6a52-3d3e-4c8f-9a51-${String(n).padStart(12, '0')}`;
 
-function executionDoubles(control: () => Control, scripts: Script[], options: { cessation?: boolean } = {}) {
+function executionDoubles(world: Remote, control: () => Control, scripts: Script[], options: { cessation?: boolean } = {}) {
   const calls: { kind: string; detail?: unknown }[] = [];
   const acks: { ack: QuestionAck; show: Extract<ShowView, { kind: 'work' }> }[] = [];
   const calendar = { offsetMs: 0 };
@@ -40,6 +40,7 @@ function executionDoubles(control: () => Control, scripts: Script[], options: { 
         capacity: 1,
         configuration: { schemaVersion: 1 },
         sandbox: {
+          ...lambdaSandbox(world),
           async prepare(input) {
             calls.push({ kind: 'prepare', detail: input });
             return {
@@ -152,7 +153,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
   const github = githubDoubles(remote);
   const storagePath = join(dir, 'control.sqlite');
   let current: { control: Control; stop: AbortController; running: Promise<{ kind: string }>; time: ReturnType<typeof manualClock> } | undefined;
-  const execution = executionDoubles(() => current!.control, scripts, options);
+  const execution = executionDoubles(remote, () => current!.control, scripts, options);
   async function start(inventory: 'empty' | 'unknown' = 'empty') {
     const time = manualClock();
     const control = await openControl({
@@ -244,13 +245,9 @@ test('AC1/AC2/AC3/AC6: ask -> Question+impediment+intent committed before the AC
   assert.deepEqual(waiting.dispatch, { state: 'held', reasons: ['QUESTION_PENDING'] });
   const kinds = h.execution.calls.map(call => call.kind);
   assert.ok(kinds.indexOf('stop') < kinds.lastIndexOf('activate'), 'the first boot ceased before the second activation');
-  // Ticket 20 composition: the recorded Question puts the activity in an external wait, which withdraws and revokes its credentials.
-  assert.deepEqual([waiting.execution!.credentialLifecycle.state, waiting.execution!.credentialLifecycle.reason], ['withdrawn', 'external-wait']);
-  assert.ok(
-    kinds.indexOf('deliver-withdraw-credential') >= 0 && kinds.indexOf('deliver-withdraw-credential') < kinds.indexOf('stop'),
-    'the live Builder lost the credential before its boot stopped',
-  );
-  assert.ok(kinds.indexOf('revoke') >= 0 && kinds.indexOf('revoke') < kinds.indexOf('stop'), 'known grant revocation attempted at the external wait');
+  // ADR 0011: the grant stays until the preservation gate accepted the work on the branch; the end of the Execution withdraws it.
+  assert.deepEqual([waiting.execution!.credentialLifecycle.state, waiting.execution!.credentialLifecycle.reason], ['withdrawn', 'ended']);
+  assert.ok(kinds.indexOf('revoke') >= 0 && kinds.indexOf('revoke') < kinds.indexOf('stop'), 'known grant revocation attempted before the boot stopped');
   // Published on the Ticket issue with the stable marker and the explicit reply instruction.
   await h.until(async () => (await h.show(waiting.work_id)).questions[0]!.publication.state === 'published', 'published');
   const posted = (remote.comments![3] ?? []).filter(item => item.viaApp === 1);
@@ -272,7 +269,7 @@ test('AC1/AC2/AC3/AC6: ask -> Question+impediment+intent committed before the AC
   // #4 still holds the only Slot: #3 waits in its position; when #4 ends, #3 resumes through the queue with an explicit recovery instruction.
   await h.settle(async () => h.activations().length === 3, 'recovery activation');
   const recovery = h.activations()[2]!.detail as { prompt: string; context: { executionId: string } };
-  assert.match(recovery.prompt, /^Factory recovery instruction for Ticket https:\/\/github\.com\/acme\/project\/issues\/3\./);
+  assert.match(recovery.prompt, /^Factory recovery instruction for Ticket https:\/\/github\.com\/acme\/project\/issues\/3\./m);
   assert.ok(recovery.prompt.includes('Use docs/factory-smoke.md') && recovery.prompt.includes('Which file name should the doc use?'));
   assert.ok(recovery.prompt.includes('/artifacts/factory/skill-pack/factory-skills-v2/skills/implement/SKILL.md'), 'the pack of THIS Execution');
   await h.settle(async () => (await h.byNumber())[3]!.execution!.state === 'ended');

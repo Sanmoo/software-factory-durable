@@ -161,7 +161,6 @@ function noticeFacts(outcome: NonNullable<ReturnType<typeof environmentOutcome>>
       tracking: 'labels',
     },
     execution: null,
-    missingCapabilities: [],
     told: [],
   };
 }

@@ -23,7 +23,7 @@ async function waiting(t: { after(fn: () => Promise<void>): void }, after: (gues
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
   const github = githubDoubles(remote);
   const queue: Script[] = [];
-  const execution = executionDoubles(remote, queue, { diskless: true });
+  const execution = executionDoubles(remote, queue);
   queue.push(
     { kind: 'ask', head: main, question: 'Which storage should the note use?', questionId },
     { kind: 'publish', publish: pushWip(execution.guest, wip), end: 'success' },

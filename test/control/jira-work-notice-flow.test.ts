@@ -19,7 +19,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
   const dir = await mkdtemp(join(tmpdir(), 'factory-jira-notice-'));
   const github = githubDoubles(remote);
   const doubles = jiraDoubles(jira);
-  const execution = recoveryDoubles(dir, [], { startRefusal: () => refusals.shift() });
+  const execution = recoveryDoubles(dir, [], { world: remote, startRefusal: () => refusals.shift() });
   let current!: { control: Control; stop: AbortController; running: Promise<unknown>; time: ReturnType<typeof manualClock> };
   async function open() {
     const time = manualClock();

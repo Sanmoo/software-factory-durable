@@ -7,7 +7,7 @@ import { openControl } from '../../src/control/index.js';
 import type { Control, AdapterExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
 import type { ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
 import type { HandoffEvent, Invocation } from '../../src/workers/index.js';
-import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { lambdaSandbox, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow level (S): real Control + Pi Durable + temporary SQLite. Doubled: GitHub, clock, Sandbox lifecycle/identity, Workers (Builder and
@@ -88,7 +88,7 @@ type Options = {
   onBuilder?: () => void;
 };
 
-function doubles(control: () => Control, options: Options = {}) {
+function doubles(world: Remote, control: () => Control, options: Options = {}) {
   const calls: Call[] = [];
   const snapshots: Record<string, unknown> = {};
   const invocations: Invocation[] = [];
@@ -109,6 +109,7 @@ function doubles(control: () => Control, options: Options = {}) {
         capacity: 1,
         configuration: { schemaVersion: 1 },
         sandbox: {
+          ...lambdaSandbox(world),
           async prepare(input) {
             calls.push({ kind: 'prepare', at: calls.length });
             return {
@@ -244,7 +245,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: Opt
   const dir = await mkdtemp(join(tmpdir(), 'factory-review-'));
   const remote: Remote = options.remote ?? { pulls: {}, issues: [remoteIssue(3)] };
   const github = githubDoubles(remote);
-  const execution = doubles(() => control!, options);
+  const execution = doubles(remote, () => control!, options);
   const time = manualClock();
   const control = await openControl({
     storagePath: join(dir, 'control.sqlite'),

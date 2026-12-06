@@ -20,7 +20,6 @@ const work = (facts: Partial<NoticeFacts> = {}): NoticeFacts => ({
     tracking: 'labels',
   },
   execution: null,
-  missingCapabilities: [],
   told: [],
   ...facts,
 });
@@ -166,29 +165,6 @@ test('on a Jira Card the same Impediments are noticed with the same identity, wi
   assert.deepEqual(noticesDue(onCard({ result: 'cancelled', newCycleRefusal: { codes: ['PREDECESSOR_PULL_REQUEST_OPEN'], since: at } })), []);
 });
 
-test('a missing sandbox capability is noticed as the operator’s, and tells the developer to cancel, change the declaration and put the label back', () => {
-  const [notice, ...rest] = noticesDue(work({ missingCapabilities: ['persistent-disk', 'docker'] }));
-  assert.deepEqual(rest, []);
-  assert.equal(notice!.key, 'SANDBOX_CAPABILITY_MISSING:docker:persistent-disk');
-  assert.equal(
-    notice!.body,
-    [
-      '**Software Factory notice**',
-      '',
-      'This Work cannot start: `.factory/environment.yaml` of `acme/project` requires a sandbox capability this installation does not provide (docker, persistent-disk).',
-      '',
-      'Who resolves it: the operator of the Software Factory installation.',
-      '',
-      "The operator changes the installation's sandbox. Or you cancel the Work by removing the admission label, change the declaration and " +
-        'put the label back: a new cycle starts with the declaration as it is then.',
-      '',
-      operatorFooter,
-    ].join('\n'),
-  );
-  const jira = work({ missingCapabilities: ['docker'], authorization: { ...work().authorization, basis: { project: 'P' } } as never });
-  assert.match(noticesDue(jira)[0]!.body, /Removing the admission label from this issue cancels the Work\.$/);
-});
-
 test('no Notice for a closed Work, a wait without owner, the pause, a Question, a stop of the developer’s or what the Factory recovers from', () => {
   const declared = { impediments: [notDeclared], environment: { state: 'not-declared' as const, commit: 'c', observedAt: at } };
   assert.deepEqual(noticesDue(work({ ...declared, result: 'cancelled' })), []);
@@ -213,11 +189,15 @@ test('no Notice for a closed Work, a wait without owner, the pause, a Question, 
 
 test('two Impediments at once are two Notices; the same one recorded twice is one', () => {
   const due = noticesDue(
-    work({ impediments: [notDeclared, notDeclared], environment: { state: 'not-declared', commit: 'c', observedAt: at }, missingCapabilities: ['docker'] }),
+    work({
+      impediments: [notDeclared, notDeclared, blockedStartImpediment('w', 'START_ENVIRONMENT_CONFIGURATION_MISMATCH', null, at)],
+      environment: { state: 'not-declared', commit: 'c', observedAt: at },
+      execution: { blockedStart: { code: 'START_ENVIRONMENT_CONFIGURATION_MISMATCH' } },
+    }),
   );
   assert.deepEqual(
     due.map(item => item.key),
-    ['ENVIRONMENT_NOT_DECLARED', 'SANDBOX_CAPABILITY_MISSING:docker'],
+    ['ENVIRONMENT_NOT_DECLARED', 'RECOVERY_BLOCKED:START_ENVIRONMENT_CONFIGURATION_MISMATCH'],
   );
 });
 

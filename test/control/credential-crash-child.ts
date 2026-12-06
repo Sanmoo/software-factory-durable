@@ -2,14 +2,15 @@
 // ACTIVE once the Builder Execution has started with its in-memory grant, then waits to be SIGKILLed (no revocation can run).
 import { openControl } from '../../src/control/index.js';
 import type { ListView } from '../../src/control/types.js';
-import { githubDoubles, manualClock, remoteIssue, scope } from './doubles.js';
+import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { lifecycleDoubles } from './credential-doubles.js';
 
 const storagePath = process.argv[2]!;
 // 'active': crash while the Builder runs. 'revoking': crash while the end-of-activity revocation request is in flight.
 const mode = process.argv[3] ?? 'active';
-const github = githubDoubles({ pulls: {}, issues: [remoteIssue(3)] });
-const doubles = lifecycleDoubles(mode === 'revoking' ? { revokeHangs: true, onRevoke: () => process.stdout.write('REVOKING\n') } : {});
+const world: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+const github = githubDoubles(world);
+const doubles = lifecycleDoubles(world, mode === 'revoking' ? { revokeHangs: true, onRevoke: () => process.stdout.write('REVOKING\n') } : {});
 const time = manualClock();
 const control = await openControl({
   storagePath,

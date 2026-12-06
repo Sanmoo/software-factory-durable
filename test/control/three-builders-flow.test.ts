@@ -37,6 +37,7 @@ async function harness(
   const github = githubDoubles(remote);
   options.wrap?.(github);
   const doubles = recoveryDoubles(dir, [], {
+    world: remote,
     capacity: options.capacity,
     ...(options.reviews ? { reviews: true } : {}),
     script: invocation => options.script?.(ticketOf(invocation), invocation),

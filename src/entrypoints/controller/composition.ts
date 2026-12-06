@@ -81,7 +81,6 @@ import {
   runtimeProfileOf,
   sessionFormats,
   type GitHubScope,
-  type SandboxCapabilities,
   type Harness,
   type WorkerThinkingLevel,
 } from '../../contracts/index.js';
@@ -469,11 +468,8 @@ function lambdaOptions({ service, transport, clock, imageWait, workerLauncher, o
   };
 }
 
-/** The reviewers' Host policy: the release's, plus the Bash when every adapter of the installation declares it. */
-const reviewerPolicy = (capabilities: readonly SandboxCapabilities[]) => ({
-  ...productionProfile.reviewer,
-  ...(capabilities.every(item => item.reviewerBash === true) ? { reviewerBash: true } : {}),
-});
+/** The reviewers' Host policy: the release's, with the Bash the sandbox runs as a guest user that only reads. */
+const reviewerPolicy = { ...productionProfile.reviewer, reviewerBash: true };
 
 type SelectedAdapter = Extract<ReturnType<typeof selectSandboxAdapter>, { status: 'selected' }>;
 /** What refuses the whole composition before anything is composed, or the installation's selected adapters in their order. */
@@ -487,8 +483,8 @@ function compositionRefusal(
       (input.effective.models[role].provider !== productionProfile.model.providerId || input.effective.models[role].model !== productionProfile.model.modelId),
   );
   if (unsupported.length > 0) return { status: 'refused', code: 'WORKER_PROFILE_UNSUPPORTED', roles: unsupported };
-  // ADR 0011: every adapter of the list, each selected from its own effective profile with the capabilities it declares. Control
-  // receives the capabilities only; each lifecycle below is its adapter's. An entry that is not the adapter it names refuses the whole.
+  // ADR 0011: every adapter of the list, each selected from its own effective profile. Control receives its boot duration only; each
+  // lifecycle below is its adapter's. An entry that is not the adapter it names refuses the whole.
   const adapters = input.effective.sandboxes.map(entry => ({ entry, selection: selectSandboxAdapter(entry.configuration) }));
   const invalid = adapters.find(({ entry, selection }) => selection.status !== 'selected' || selection.adapter !== entry.adapter);
   if (adapters.length === 0 || invalid) return { status: 'refused', code: 'SANDBOX_CONFIGURATION_INVALID', roles: [] };
@@ -540,7 +536,7 @@ export async function composeProductionExecution(input: ProductionInput): Promis
   // ADR 0011: one Sandbox port per adapter of the list; each serves only its own adapter's environments.
   const sandboxes = adapters.map(({ entry, selected }) => {
     // The Lambda adapter is composed with its own lifecycle. Its profile stays inside the composition: Control receives the
-    // declared capabilities and an opaque `configuration` that is null for it (the profile is given to the Sandbox here, never through Control).
+    // boot duration and an opaque `configuration` that is null for it (the profile is given to the Sandbox here, never through Control).
     const service = createSandbox({
       root: input.root,
       adapter: selected.adapter,
@@ -558,13 +554,11 @@ export async function composeProductionExecution(input: ProductionInput): Promis
       capacity: entry.concurrency,
       configuration: null,
       sandbox: {
-        capabilities: selected.capabilities,
+        bootDuration: selected.bootDuration,
         prepare: request => service.prepare(configured(request)),
         start: request => service.start(configured(request)),
         stop: input => service.stop(input),
         observeProposal: input => service.observeProposal(input),
-        // Host fingerprint of the checkout (start of the Execution / after a budget end): progress decides continuation vs recovery.
-        observeCheckout: input => service.observeCheckout(input),
         // Confined Host confirmation of preserved-source authorizations (absent = none would ever correlate).
         verifyPreservedSource: input => service.verifyPreservedSource(input),
         // Host observation for boot reconciliation of survivors.
@@ -573,11 +567,11 @@ export async function composeProductionExecution(input: ProductionInput): Promis
         preservationGate: input => service.preservationGate(input),
         // The Factory's own checkpoint of the work a Builder left uncommitted when no session is left to commit it; the adapter runs the fixed program.
         checkpoint: input => service.checkpoint(input),
-        // Asked only of a sandbox that declares channel recovery; the boot's own host record answers.
+        // The boot's own host record answers.
         channelReport: input => service.channelReport(input),
         // The boot owner of this process watches the environment; Control only waits for its confirmed end.
         awaitEnvironmentEnd: input => service.awaitEnvironmentEnd(input),
-        // Asked only of a sandbox that declares a boot duration, with half its rotation margin left.
+        // Asked with half the rotation margin left.
         interruptCalls: input => service.interruptCalls(input),
         // Boot seconds and environment builds, reported by the sandbox whose boots are measured by its service.
         usage: input => service.usage(input),
@@ -636,7 +630,7 @@ export async function composeProductionExecution(input: ProductionInput): Promis
     // Ticket 13: multi-round reviews (treatments, Host-evidenced gates, end-of-Execution verification) with the release's bound.
     // Ticket 28: partial review recovery (only the failed reviewer re-obtained on the unchanged proposal; lost notifications from Records).
     reviews: {
-      reviewer: reviewerPolicy(adapters.map(item => item.selected.capabilities)),
+      reviewer: reviewerPolicy,
       rounds: { ...productionProfile.reviewRounds },
       partialRecovery: true,
     },

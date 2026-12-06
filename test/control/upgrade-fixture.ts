@@ -10,7 +10,7 @@ import { openStore } from '../../src/control/durable/store.js';
 import { recordRunStart } from '../../src/control/durable/migration.js';
 import type { Control, ControlReceipt, AdapterExecutionPorts, ListView, ShowView } from '../../src/control/types.js';
 import type { WorkerQuestion } from '../../src/workers/index.js';
-import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { githubDoubles, lambdaSandbox, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow-level fixture (ticket 33): a REAL Control + Pi Durable + SQLite storage holding a Work whose Builder asked a Question (open, published),
@@ -20,7 +20,7 @@ import { untilHolds } from '../runner/budget.js';
 export const questionId = '0b9c6a52-3d3e-4c8f-9a51-000000000033';
 const sha = (question: string, context: string) => createHash('sha256').update(JSON.stringify({ question, context })).digest('hex');
 
-function ports(cessation: boolean, live = false): AdapterExecutionPorts {
+function ports(world: Remote, cessation: boolean, live = false): AdapterExecutionPorts {
   let asked = false;
   return {
     builder: { skillPack: 'factory-skills-v2', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
@@ -30,6 +30,7 @@ function ports(cessation: boolean, live = false): AdapterExecutionPorts {
         capacity: 1,
         configuration: { schemaVersion: 1 },
         sandbox: {
+          ...lambdaSandbox(world),
           async prepare(input) {
             return {
               status: 'success',
@@ -131,7 +132,7 @@ export async function storageWithPendingQuestion(storagePath: string, options: {
   const control: Control = await openControl({
     storagePath,
     runtimeInventory: 'empty',
-    execution: ports(cessation),
+    execution: ports(remote, cessation),
     access: {
       tracker: github.tracker,
       repository: github.repository,
@@ -336,7 +337,7 @@ export async function storageStoppedWithLiveActivity(storagePath: string) {
   const control: Control = await openControl({
     storagePath,
     runtimeInventory: 'empty',
-    execution: ports(false, true),
+    execution: ports(remote, false, true),
     access: {
       tracker: github.tracker,
       repository: github.repository,
@@ -369,7 +370,7 @@ export async function reconcilingRun(storagePath: string) {
   const control: Control = await openControl({
     storagePath,
     runtimeInventory: 'empty',
-    execution: ports(true),
+    execution: ports(remote, true),
     access: {
       tracker: github.tracker,
       repository: github.repository,

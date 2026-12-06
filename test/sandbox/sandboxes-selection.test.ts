@@ -17,7 +17,7 @@ test('the list selects its Lambda adapter with its Slots, declared capabilities 
     [['lambda', 3]],
   );
   const [first] = selection.adapters;
-  assert.equal(first?.capabilities.persistentDisk, false);
+  assert.deepEqual(first?.bootDuration, { maxSeconds: 3600, rotationMarginSeconds: 600 });
   // `concurrency` never enters a profile; the Lambda profile keeps its own `adapter`, as with the single form.
   assert.equal(first?.configuration.region, 'us-east-1');
   assert.equal(first && 'concurrency' in first.configuration, false);

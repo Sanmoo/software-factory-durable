@@ -12,7 +12,6 @@ import type {
   AdapterExecutionPorts,
 } from '../types.js';
 import { recordLossFrom } from './loss.js';
-import { preservesOnBranch } from '../rules/preservation.js';
 import { readOriginTip } from './origin-read.js';
 import { recordBootEnd } from './boot-swap.js';
 import type { QuestionObservation } from '../../workers/index.js';
@@ -52,7 +51,7 @@ import {
   slotsOf,
   spendRefusedAttempt,
 } from './execution.js';
-import { onAdapter, recordedCapabilities, recordedSandbox } from './adapters.js';
+import { onAdapter, recordedSandbox } from './adapters.js';
 import { intactRequest, questions, recordQuestionDocument } from './questions.js';
 import { pendingReviewerReservations, settleReviewerReservations } from './review-recovery.js';
 import { recoverInternalLosses } from './self-recovery.js';
@@ -76,19 +75,18 @@ export type RecoveryDeps = {
 };
 
 /**
- * The boot of an interrupted Execution on a sandbox that starts from the branch (ADR 0011: also one with a
- * persistent disk, which is only cache), when a Builder may have worked in it and no preservation gate confirmed that boot. The
- * reconciliation ends such a boot without being able to inspect it, so whatever it held beyond `origin` is a loss. Null otherwise (the MVP
- * sandbox without a declaration; no activation was requested; the gate accepted there).
+ * The boot of an interrupted Execution (ADR 0011: every boot starts from the branch), when a Builder may have worked in it and no
+ * preservation gate confirmed that boot. The reconciliation ends such a boot without being able to inspect it, so whatever it held beyond
+ * `origin` is a loss. Null otherwise (the Execution names no adapter; no activation was requested; the gate accepted there).
  */
 export function unconfirmedBoot(
-  /** What the Execution's adapter declares; nothing when it names none, and what its boot held is never claimed lost. */
-  capabilities: ExecutionPorts['sandbox']['capabilities'],
+  /** Whether the Execution names its adapter; when it names none, what its boot held is never claimed lost. */
+  recorded: boolean,
   work: Pick<WorkRecord, 'preservation' | 'losses'>,
   execution: ExecutionView,
 ): { boot: string; environment: string | null; /** What the live check before the stop had found, when one was made. */ checked: string | null } | null {
   const boot = execution.dispatch.boot;
-  if (!preservesOnBranch(capabilities) || !boot || (['reserved', 'prepared', 'booted'].includes(execution.dispatch.phase) && !execution.start)) return null;
+  if (!recorded || !boot || (['reserved', 'prepared', 'booted'].includes(execution.dispatch.phase) && !execution.start)) return null;
   const preserved =
     work.preservation?.boot === boot &&
     work.preservation.executionId === execution.executionId &&
@@ -622,7 +620,7 @@ export async function reconcileBoot(deps: RecoveryDeps): Promise<RecoveryView> {
     if (!work) continue;
     known.set(id, work);
     if (!unsettled(work.execution) || deps.live(work.execution.executionId)) continue;
-    const lost = unconfirmedBoot(recordedCapabilities(deps.ports, work.execution), work, work.execution);
+    const lost = unconfirmedBoot(recordedSandbox(deps.ports, work.execution) !== null, work, work.execution);
     const { cessation, decision } = await reconcileExecution(deps, work, 'boot', undefined, lost ? 'loss' : undefined);
     if (lost && cessation.result === 'confirmed' && decision !== 'stale') await recordUninspectedLoss(deps, work, work.execution, lost).catch(() => {});
     reconciled++;

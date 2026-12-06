@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { exhaustionCodes } from '../../src/control/rules/budget.js';
 import { noProgressCode } from '../../src/control/rules/boot-rotation.js';
-import { sandboxCapabilityImpediment } from '../../src/control/rules/capabilities.js';
 import { cycleImpediments } from '../../src/control/rules/cycles.js';
 import { dependencyImpedimentCodes, notPublishableImpediment } from '../../src/control/rules/dependencies.js';
 import { environmentImpedimentCodes } from '../../src/control/rules/environment.js';
@@ -26,7 +25,6 @@ test('every Impediment code the Control creates has an owner', () => {
     ...environmentImpedimentCodes,
     ...Object.values(repairCodes),
     noProgressCode,
-    sandboxCapabilityImpediment,
     notPublishableImpediment,
   ];
   for (const code of produced) assert.ok(Object.hasOwn(impedimentOwners, code), `${code} has no owner`);
@@ -38,7 +36,6 @@ test("the owner follows the exit: a decision about the Work is the developer's, 
   assert.equal(impedimentOwner('PULL_REQUEST_CLOSED_UNMERGED'), 'developer');
   assert.equal(impedimentOwner('ENVIRONMENT_DECLARATION_INVALID'), 'developer');
   assert.equal(impedimentOwner('CORRECTION_LIMIT_REACHED'), 'developer');
-  assert.equal(impedimentOwner('SANDBOX_CAPABILITY_MISSING'), 'operator');
   assert.equal(impedimentOwner('GLOBAL_PAUSE'), 'operator');
   assert.equal(impedimentOwner('DEPENDENCY_PENDING'), 'none');
   assert.equal(impedimentOwner('ENVIRONMENT_NOT_EVALUATED'), 'none');

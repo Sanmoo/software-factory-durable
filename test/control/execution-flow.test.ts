@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ControlStatus, AdapterExecutionPorts, ListView, ShowView, WorkView } from '../../src/control/types.js';
-import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { githubDoubles, lambdaSandbox, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow level (Q11): real Control + Pi Durable + temporary SQLite. Doubled: GitHub tracker/repository, clock, and the execution boundaries
@@ -15,6 +15,7 @@ type Call = { kind: string; at: number; detail?: unknown };
 
 function executionDoubles(
   control: () => Control,
+  world: Remote,
   options: {
     prepare?: 'fail';
     hangStart?: boolean;
@@ -42,6 +43,7 @@ function executionDoubles(
         capacity: 1,
         configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
         sandbox: {
+          ...lambdaSandbox(world),
           async prepare(input) {
             calls.push({ kind: 'prepare', at: calls.length, detail: input });
             snapshots.prepare = await firstWork();
@@ -137,14 +139,14 @@ function executionDoubles(
 async function harness(
   t: { after(fn: () => Promise<void>): void },
   remote: Remote,
-  ports: (control: () => Control) => ReturnType<typeof executionDoubles>,
+  ports: (control: () => Control, world: Remote) => ReturnType<typeof executionDoubles>,
   runtimeInventory: 'empty' | 'unknown' = 'empty',
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-execution-'));
   const github = githubDoubles(remote);
   const storagePath = join(dir, 'control.sqlite');
   let current: { control: Control; stop: AbortController; running: Promise<{ kind: string }>; time: ReturnType<typeof manualClock> } | undefined;
-  const execution = ports(() => current!.control);
+  const execution = ports(() => current!.control, remote);
   async function start(inventory = runtimeInventory) {
     const time = manualClock();
     const control = await openControl({
@@ -186,7 +188,7 @@ async function harness(
 
 test('AC1/AC5/AC6: revalidated, durably reserved Execution/Slot/intent precede prepare and activate; the start receipt is consumed once; Slot after cessation', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const h = await harness(t, remote, control => executionDoubles(control));
+  const h = await harness(t, remote, (control, world) => executionDoubles(control, world));
   const { time } = await h.start();
   await time.sleeping();
   await h.until(async () => (await h.byNumber())[3]?.execution?.slot.held === false);
@@ -216,7 +218,17 @@ test('AC1/AC5/AC6: revalidated, durably reserved Execution/Slot/intent precede p
   assert.equal(execution.completion.automatic, false);
   assert.deepEqual(
     work.history.filter(item => item.origin === 'controller-dispatch').map(item => item.event),
-    ['execution-reserved', 'execution-prepared', 'execution-booted', 'activation-requested', 'execution-started', 'execution-ended', 'slot-released'],
+    [
+      'execution-reserved',
+      'execution-prepared',
+      'execution-booted',
+      'activation-requested',
+      'execution-started',
+      'preservation-accepted',
+      'execution-ended',
+      'boot-ended',
+      'slot-released',
+    ],
   );
   // Unambiguous Ticket/repository/base/branch for the Builder; the prompt starts with /implement <ticket link>.
   const prepare = h.execution.calls.find(call => call.kind === 'prepare')!.detail as { workId: string; checkout: Record<string, unknown> };
@@ -228,7 +240,7 @@ test('AC1/AC5/AC6: revalidated, durably reserved Execution/Slot/intent precede p
   };
   assert.match(
     activation.invocation.prompt,
-    /^\/implement https:\/\/github\.com\/acme\/project\/issues\/3 repository=acme\/project base=main base-commit=a{40} branch=factory\/3-/,
+    /^\/implement https:\/\/github\.com\/acme\/project\/issues\/3 repository=acme\/project base=main base-commit=b{40} branch=factory\/3-/,
   );
   assert.deepEqual(
     [activation.invocation.context.executionId, activation.invocation.context.invocationId, activation.invocation.context.role],
@@ -253,7 +265,7 @@ test('AC1/AC5/AC6: revalidated, durably reserved Execution/Slot/intent precede p
 
 test('AC1: one Slot -> a second eligible Ticket is not reserved while the first holds it; durable start confirmation happens exactly once', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(1), remoteIssue(2)] };
-  const h = await harness(t, remote, control => executionDoubles(control, { hangStart: true }));
+  const h = await harness(t, remote, (control, world) => executionDoubles(control, world, { hangStart: true }));
   const { time } = await h.start();
   await time.sleeping();
   await h.until(async () => h.execution.calls.some(call => call.kind === 'activate'));
@@ -271,8 +283,8 @@ test('AC1: one Slot -> a second eligible Ticket is not reserved while the first 
 
 test('AC1: a blocker appearing between reservation and activation releases the reserved Slot after the own boot ceased; nothing is activated', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3), remoteIssue(9, { labels: [] })] };
-  const h = await harness(t, remote, control =>
-    executionDoubles(control, {
+  const h = await harness(t, remote, (control, world) =>
+    executionDoubles(control, world, {
       onBoot: () => {
         remote.issues[0] = remoteIssue(3, { blockedBy: [9] });
       },
@@ -295,7 +307,7 @@ test('AC1: a blocker appearing between reservation and activation releases the r
 
 test('AC1: authorization withdrawn (label removed) before dispatch -> no reservation, no effect', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const h = await harness(t, remote, control => executionDoubles(control));
+  const h = await harness(t, remote, (control, world) => executionDoubles(control, world));
   const github = h.github;
   const read = github.tracker.readTicket;
   let reads = 0;
@@ -312,7 +324,7 @@ test('AC1: authorization withdrawn (label removed) before dispatch -> no reserva
 
 test('failures hold explicitly with the Slot and are never retried; a held Slot keeps dispatch closed after restart', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3), remoteIssue(4)] };
-  const h = await harness(t, remote, control => executionDoubles(control, { prepare: 'fail' }));
+  const h = await harness(t, remote, (control, world) => executionDoubles(control, world, { prepare: 'fail' }));
   const { time } = await h.start();
   await time.sleeping();
   await h.until(async () => (await h.byNumber())[3]?.execution?.state === 'held');
@@ -332,7 +344,7 @@ test('failures hold explicitly with the Slot and are never retried; a held Slot 
 
 test('AC5: a failed credential issuance holds before any activation (never widened, never retried)', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const h = await harness(t, remote, control => executionDoubles(control, { issue: 'throw' }));
+  const h = await harness(t, remote, (control, world) => executionDoubles(control, world, { issue: 'throw' }));
   const { time } = await h.start();
   await time.sleeping();
   await h.until(async () => (await h.byNumber())[3]?.execution?.state === 'held');
@@ -387,9 +399,9 @@ test('without execution boundaries dispatch stays closed exactly as before (EXEC
 test('review 4/5: a pause committed after issuance refuses activation in the commit; the live grant is recorded with its revocation outcome', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   let control!: () => Control;
-  const h = await harness(t, remote, c => {
+  const h = await harness(t, remote, (c, world) => {
     control = c;
-    return executionDoubles(c, {
+    return executionDoubles(c, world, {
       onIssue: async () => {
         await control().accept({ request_id: 'pause-during-issue', operation: 'pause', origin: 'local-cli' });
       },
@@ -420,7 +432,7 @@ test('review 3: owner stop during preparation performs no further effect; during
   const gate = new Promise<void>(resolve => {
     open = resolve;
   });
-  const h = await harness(t, remote, c => executionDoubles(c, { prepareGate: gate }));
+  const h = await harness(t, remote, (c, world) => executionDoubles(c, world, { prepareGate: gate }));
   const { time } = await h.start();
   await time.sleeping();
   await h.until(async () => h.execution.calls.some(call => call.kind === 'prepare'));
@@ -433,7 +445,7 @@ test('review 3: owner stop during preparation performs no further effect; during
     'no start/issue/activate after the owner stopped',
   );
 
-  const second = await harness(t, { pulls: {}, issues: [remoteIssue(3)] }, c => executionDoubles(c, { hangStart: true }));
+  const second = await harness(t, { pulls: {}, issues: [remoteIssue(3)] }, (c, world) => executionDoubles(c, world, { hangStart: true }));
   const run = await second.start();
   await run.time.sleeping();
   await second.until(async () => second.execution.calls.some(call => call.kind === 'activate'));

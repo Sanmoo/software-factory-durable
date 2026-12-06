@@ -28,7 +28,6 @@ import type {
   ReviewerRole,
   ReviewOpinion,
   RevocationResult,
-  SandboxCapabilities,
   StartProfile,
   StartRetryRemedy,
 } from '../contracts/index.js';
@@ -390,16 +389,16 @@ export type RecoveryRecord = {
   question?: string;
 };
 
-/** The public Sandbox lifecycle of one adapter, as Control calls it. */
+/** Maximum duration of one boot and the margin before it at which the boot is rotated, in seconds (a parameter of the sandbox's profile). */
+export type BootDuration = { maxSeconds: number; rotationMarginSeconds: number };
+
+/**
+ * The public Sandbox lifecycle of one adapter, as Control calls it. The Work branch is the source of truth (ADR 0011): every Execution
+ * ends at the preservation gate, the Builder pushes its work in progress and each boot starts from the branch commit Control names.
+ */
 export type SandboxPort = {
-  /**
-   * What a Sandbox adapter of the installation declares about itself. Control decides from these values only (never from which
-   * sandbox or service is behind them): a repository requiring a capability that is not declared never starts. With a declaration
-   * the Work branch is the source of truth (ADR 0011): preservation gate, work-in-progress push and start from the branch commit, with or
-   * without `persistentDisk`. Absent = composed without a declaration (before v2): no capability gate and the MVP workspace on the disk.
-   * The production composition always declares it.
-   */
-  capabilities?: SandboxCapabilities;
+  /** Every boot is rotated before this duration ends; Control never learns which sandbox or service is behind it. */
+  bootDuration: BootDuration;
   /** `recreateSeeds`: artifact seeds the operator explicitly decided to recreate (divergent copy set aside, never deleted). */
   /** `environment`: the Work's pinned declaration; a NEW environment is created from the base disk prepared for it (an existing one
    * keeps the base it was created from). `retryEnvironmentBase`: the operator's retry of a failed/incomplete base preparation. */
@@ -412,9 +411,9 @@ export type SandboxPort = {
     retryEnvironmentBase?: boolean;
   }): Promise<PreparedWork>;
   /** `pass`: identity of the dispatch pass that reserved this Execution (correlation/evidence only). */
-  /** `checkout` (ADR 0011): given whenever the sandbox declares its capabilities: the boot brings the guest workspace (new,
-   * or the one its disk kept) to this commit of `origin`, on the Work branch. Control names the commit from its own read of `origin`. A
-   * sandbox whose `prepare` returned no checkout also returns `seeds` (Factory material written into the guest of this boot). */
+  /** `checkout` (ADR 0011): the boot brings the guest workspace to this commit of `origin`, on the Work branch. Control names the
+   * commit from its own read of `origin`. A sandbox whose `prepare` returned no checkout also returns `seeds` (Factory material written
+   * into the guest of this boot). */
   /** `reason`: `planned-swap` when this boot replaces another boot of the same Execution; absent = `start`. */
   start(input: {
     environment: EnvironmentRef;
@@ -431,12 +430,9 @@ export type SandboxPort = {
   verifyPreservedSource?(input: { environment: EnvironmentRef; reference: string }): Promise<{ status: 'verified' | 'invalid'; code: string }>;
   /** Sandbox `observe` (host path, works without the old Gondolin owner); without `boot`, the environment's current boot. */
   observe?(input: { environment: EnvironmentRef; boot?: BootRef }): Promise<{ condition: string; cessationConfirmed: boolean; boot?: BootRef | null }>;
-  /** Host fingerprint of the Work's checkout (confined reads of Git metadata + a bounded walk of the tree; no host git, no guest
-   * command). Absent = progress after a budget end is never established (it goes to recovery). */
-  observeCheckout?(input: { environment: EnvironmentRef }): Promise<CheckoutFingerprint>;
   /** The preservation gate's observation, made IN the guest of the environment's current boot by a fixed program
-   * the host runs (workspace state, stash, HEAD and `ls-remote` of the Work branch). Required of every sandbox that declares its
-   * capabilities (ADR 0011); absent there, nothing is ever treated as preserved. */
+   * the host runs (workspace state, stash, HEAD and `ls-remote` of the Work branch). Absent: nothing is ever treated as
+   * preserved (ADR 0011). */
   preservationGate?(input: {
     environment: EnvironmentRef;
     boot: BootRef;
@@ -462,8 +458,8 @@ export type SandboxPort = {
     published: string | null;
     credential: { readonly token: string };
   }): Promise<CheckpointOutcome>;
-  /** What a dropped tool channel left unconfirmed on one boot. Read only when the sandbox declares
-   * `channelRecovery`, before the Execution's end is recorded and again before its boot is stopped; the result is recorded durably. */
+  /** What a dropped tool channel left unconfirmed on one boot. Read before the Execution's end is recorded and again before its boot
+   * is stopped; the result is recorded durably. Absent: there is no report to read. */
   channelReport?(input: { environment: EnvironmentRef; boot: BootRef }): Promise<ChannelReport>;
   /** What the boots of one environment consumed, as the sandbox reports it (seconds, size label, reasons; its own
    * unit). Read for inspection only; Control sums and shows it and never derives a duration or a price. Absent = the installation's
@@ -473,7 +469,7 @@ export type SandboxPort = {
   environmentBuilds?(): Promise<EnvironmentBuildReport>;
   /**
    * Resolves when the sandbox CONFIRMED that the environment of this boot ended on its own (`null` once `signal`
-   * aborts). Asked only of a sandbox that declares `environmentWatch`, for the boot of a running Execution. How and how often the
+   * aborts). Asked for the boot of a running Execution; absent = nobody watches the environment. How and how often the
    * sandbox observes is its own business: Control never learns an interval and keeps no watchdog over silent work.
    */
   awaitEnvironmentEnd?(input: {
@@ -483,7 +479,7 @@ export type SandboxPort = {
   }): Promise<{ reason: string | null; terminatedAt: string | null } | null>;
   /**
    * Half the rotation margin is left and the call of this invocation has not returned: the sandbox interrupts
-   * it (the call then answers as one whose result is not known). Asked only of a sandbox that declares a boot duration. Absent or
+   * it (the call then answers as one whose result is not known). Absent or
    * `unavailable` = nothing is interrupted, and the boot ends with whatever the gate did not accept (the loss path).
    */
   interruptCalls?(input: {

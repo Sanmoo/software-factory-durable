@@ -4,29 +4,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { untilHolds } from '../runner/budget.js';
-import type { SandboxCapabilities } from '../../src/contracts/index.js';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ListView, WorkView } from '../../src/control/types.js';
 import type { Invocation } from '../../src/workers/index.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import { publishedGate, readHost, recoveryDoubles, type RecoveryScript, workerWritesSettled } from './recovery-doubles.js';
+import { readHost, recoveryDoubles, type RecoveryScript, workerWritesSettled } from './recovery-doubles.js';
 
-// v2 ticket 10 flow level (V2-15): real Control + Pi Durable/SQLite + Records; doubled: GitHub, a TEST sandbox that declares capabilities
+// v2 ticket 10 flow level (V2-15): real Control + Pi Durable/SQLite + Records; doubled: GitHub, a TEST sandbox that watches its environments
 // and reports the end of an environment (file-backed host of the recovery doubles), the Builder and credentials. It shows what CONTROL
 // does when the sandbox confirms the cessation; it is not evidence of any real sandbox, worker process or model.
-const base: SandboxCapabilities = {
-  docker: true,
-  persistentDisk: true,
-  bootDuration: null,
-  egress: { mediation: 'none', publicTcp: true, udp: false, ipv6: false, privateNetwork: false },
-};
-
-async function harness(t: { after(fn: () => Promise<void>): void }, scripts: RecoveryScript[], capabilities: SandboxCapabilities) {
+async function harness(t: { after(fn: () => Promise<void>): void }, scripts: RecoveryScript[]) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-environment-death-flow-'));
   const world: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main: 'b'.repeat(40) } };
   const github = githubDoubles(world);
   const activations: Invocation[] = [];
   const doubles = recoveryDoubles(dir, scripts, {
+    world,
     onActivate: invocation => {
       activations.push(invocation);
     },
@@ -43,8 +36,6 @@ async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Rec
           ...doubles.ports.sandboxes[0]!,
           sandbox: {
             ...doubles.sandbox,
-            capabilities,
-            preservationGate: publishedGate(world),
             awaitEnvironmentEnd: input =>
               new Promise(resolve => {
                 watched.push({ ...input, end: reason => resolve({ reason, terminatedAt: null }) });
@@ -86,7 +77,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Rec
 }
 
 test('V2-15: when the sandbox confirms that the environment ended, Control ends the activation: the worker is interrupted, the Execution ends as a loss and the Slot is released', async t => {
-  const h = await harness(t, [{ kind: 'hang' }], { ...base, environmentWatch: true });
+  const h = await harness(t, [{ kind: 'hang' }]);
   await h.until(async () => (await h.work())?.execution?.state === 'started' && h.watched.length === 1, 'the Builder started and Control waits on the sandbox');
   const started = (await h.work()).execution!;
   assert.deepEqual(
@@ -121,8 +112,8 @@ test('V2-15: when the sandbox confirms that the environment ended, Control ends 
   assert.equal(h.watched[0]!.signal.aborted, true);
 });
 
-test('V2-15: Control has no watchdog of its own: a silent Builder with a living environment is never ended by the watch, and a sandbox that does not declare it is never asked', async t => {
-  const watching = await harness(t, [{ kind: 'hang' }], { ...base, environmentWatch: true });
+test('V2-15: Control has no watchdog of its own: a silent Builder with a living environment is never ended by the watch', async t => {
+  const watching = await harness(t, [{ kind: 'hang' }]);
   await watching.until(async () => (await watching.work())?.execution?.state === 'started' && watching.watched.length === 1, 'started');
   for (let round = 0; round < 5; round += 1) {
     watching.time.advance();
@@ -130,14 +121,10 @@ test('V2-15: Control has no watchdog of its own: a silent Builder with a living 
   }
   const silent = (await watching.work()).execution!;
   assert.deepEqual([silent.state, silent.end ?? null, watching.activations[0]!.signal.aborted], ['started', null, false]);
-
-  const plain = await harness(t, [{ kind: 'complete' }], base);
-  await plain.until(async () => (await plain.work())?.execution?.dispatch.phase === 'stopped', 'execution ended and its boot stopped');
-  assert.deepEqual(plain.watched, []);
 });
 
 test('V2-15: an Execution that ended normally stops watching its boot', async t => {
-  const h = await harness(t, [{ kind: 'complete' }], { ...base, environmentWatch: true });
+  const h = await harness(t, [{ kind: 'complete' }]);
   await h.until(async () => (await h.work())?.execution?.dispatch.phase === 'stopped', 'execution ended and its boot stopped');
   assert.deepEqual([h.watched.length, h.watched[0]!.signal.aborted], [1, true]);
   assert.deepEqual([(await h.work()).execution!.end?.outcome, (await h.work()).execution!.end?.code], ['completed', null]);
@@ -145,7 +132,7 @@ test('V2-15: an Execution that ended normally stops watching its boot', async t 
 
 test("V2-15: an environment that ends before the Builder's start was confirmed ends nothing by guess: the Execution is held with its Slot under ENVIRONMENT_ENDED_START_UNCONFIRMED and the next controller start reconciles it", async t => {
   // The worker was asked to start and never wrote its receipt: whether it started is unknown when the environment ends.
-  const h = await harness(t, [{ kind: 'no-receipt' }], { ...base, environmentWatch: true });
+  const h = await harness(t, [{ kind: 'no-receipt' }]);
   await h.until(async () => h.watched.length === 1 && h.activations.length === 1, 'the activation was requested and Control waits on the sandbox');
   const requested = (await h.work()).execution!;
   assert.deepEqual([requested.dispatch.phase, requested.start ?? null], ['activation-requested', null]);

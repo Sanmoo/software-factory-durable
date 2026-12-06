@@ -16,7 +16,7 @@ type Refusal = { status: 'failure'; code: string };
 async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote, refusals: Refusal[] = []) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-notice-flow-'));
   const github = githubDoubles(remote);
-  const doubles = recoveryDoubles(dir, [], { startRefusal: () => refusals.shift() });
+  const doubles = recoveryDoubles(dir, [], { world: remote, startRefusal: () => refusals.shift() });
   let current!: { control: Control; stop: AbortController; running: Promise<unknown>; time: ReturnType<typeof manualClock> };
   async function open() {
     const time = manualClock();

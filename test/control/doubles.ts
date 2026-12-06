@@ -31,11 +31,27 @@ import type {
   ReviewCommentFact,
   ReviewFact,
 } from '../../src/code-repository/index.js';
-import type { PollingClock } from '../../src/control/types.js';
+import type { PollingClock, SandboxPort } from '../../src/control/types.js';
 import { remainingMs } from '../runner/budget.js';
 import type { EnvironmentDeclarationRead } from '../../src/contracts/index.js';
 
 /** Ticket 44: the declaration every double repository reports by default (JDK 25 at the base tip 'b'*40). */
+/** The boot duration of the Sandbox doubles: the Lambda adapter's default profile (one hour, rotated ten minutes before its end). */
+export const bootDuration = { maxSeconds: 3600, rotationMarginSeconds: 600 };
+/**
+ * ADR 0011: the preservation gate of a Sandbox double, for tests about something else. The scripted Builder publishes nothing, so the guest
+ * is reported clean at the Work branch tip of `world`, created at the base tip when absent (as if the Builder had pushed a branch without
+ * new commits).
+ */
+export const publishedGate =
+  (world: Remote): NonNullable<SandboxPort['preservationGate']> =>
+  async ({ branch }) => {
+    const refs = (world.refs ??= {});
+    const tip = (refs[branch] ??= refs.main ?? world.main ?? 'b'.repeat(40));
+    return { status: 'observed', head: tip, modified: 0, untracked: 0, stashes: 0, remote: { state: 'present', sha: tip } };
+  };
+/** What every Sandbox double shares with the Lambda adapter, the only one (ADR 0017): its boot duration and a preservation gate. */
+export const lambdaSandbox = (world: Remote) => ({ bootDuration, preservationGate: publishedGate(world) });
 export const declaredEnvironment = { schemaVersion: 1 as const, apk: [{ name: 'openjdk25-jdk', version: '25.0.5.1_p2-r0' }], images: [] };
 export const declaredEnvironmentSha256 = 'e'.repeat(64);
 
@@ -699,14 +715,18 @@ export function githubDoubles(remote: Remote) {
                       ),
                     }),
                 branches: Object.fromEntries(
-                  correlation.knownBranches.map(branch => [
-                    branch,
-                    remote.refs?.[branch] === 'unknown'
-                      ? { state: 'unknown' as const, code: 'GITHUB_QUERY_FAILED', nextStep: 'synthetic' }
-                      : remote.refs?.[branch]
-                        ? { state: 'present' as const, sha: remote.refs[branch]! }
-                        : { state: 'absent' as const },
-                  ]),
+                  correlation.knownBranches.map(branch => {
+                    // The base branch is always there, as in the repository-wide listing.
+                    const tip = remote.refs?.[branch] ?? (branch === 'main' ? (remote.main ?? 'b'.repeat(40)) : undefined);
+                    return [
+                      branch,
+                      tip === 'unknown'
+                        ? { state: 'unknown' as const, code: 'GITHUB_QUERY_FAILED', nextStep: 'synthetic' }
+                        : tip
+                          ? { state: 'present' as const, sha: tip }
+                          : { state: 'absent' as const },
+                    ];
+                  }),
                 ),
                 ...(correlation.refs
                   ? {

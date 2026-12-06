@@ -3,15 +3,16 @@
 // SIGKILLed: its monotonic origin dies with it, so the end of the Execution is never observed.
 import { openControl } from '../../src/control/index.js';
 import type { ListView } from '../../src/control/types.js';
-import { githubDoubles, manualClock, remoteIssue, scope } from './doubles.js';
+import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { budgetDoubles, executionClock } from './budget-doubles.js';
 
 const storagePath = process.argv[2]!;
-const github = githubDoubles({ pulls: {}, issues: [remoteIssue(3)] });
+const world: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+const github = githubDoubles(world);
 const time = manualClock();
 const monotonic = executionClock();
 // A timeout of 120 s; the controller is killed right after the start.
-const doubles = budgetDoubles([{ kind: 'hang' }], { clock: monotonic.clock });
+const doubles = budgetDoubles([{ kind: 'hang' }], { world, clock: monotonic.clock });
 const control = await openControl({
   storagePath,
   runtimeInventory: 'empty',

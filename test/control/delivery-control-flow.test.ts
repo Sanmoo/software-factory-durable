@@ -8,14 +8,14 @@ import { openControl } from '../../src/control/index.js';
 import type { CleanupPorts, Control, ControlStatus, AdapterExecutionPorts, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import { openStore } from '../../src/control/durable/store.js';
 import { works } from '../../src/control/durable/admission.js';
-import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { lambdaSandbox, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { deliveryRepository, headSha, merged, ownFacts, ownPublication } from './delivery-fixture.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow level: real Control (dispatcher, delivery desk, Pi Durable + SQLite). Doubled: GitHub, clock, Sandbox lifecycle/cleanup, Workers and
 // credentials. The own PR link is seeded in ticket 14's typed PublicationView shape (its discovery is exercised by ticket 14's own tests). Not evidence of real GitHub/VM.
 const environment = `env-${'c'.repeat(64)}`;
-function ports(calls: string[]): AdapterExecutionPorts & { cleanup: CleanupPorts } {
+function ports(world: Remote, calls: string[]): AdapterExecutionPorts & { cleanup: CleanupPorts } {
   let activations = 0;
   return {
     builder: { skillPack: 'factory-skills-v1', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
@@ -25,6 +25,7 @@ function ports(calls: string[]): AdapterExecutionPorts & { cleanup: CleanupPorts
         capacity: 1,
         configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
         sandbox: {
+          ...lambdaSandbox(world),
           async prepare(input) {
             calls.push('prepare');
             return {
@@ -136,7 +137,7 @@ test('AC1/AC7 (control flow): merge observed during an activity delivers, interr
   const pr = { pull: ownFacts() as ReturnType<typeof ownFacts> | 'unavailable', branch: {} as Record<string, string> };
   const delivery = deliveryRepository(pr);
   const calls: string[] = [];
-  const execution = ports(calls);
+  const execution = ports(remote, calls);
   let current: { control: Control; stop: AbortController; running: Promise<{ kind: string }>; time: ReturnType<typeof manualClock> } | undefined;
   const start = async () => {
     const time = manualClock();

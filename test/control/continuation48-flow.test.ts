@@ -4,14 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { openControl } from '../../src/control/index.js';
-import type { CheckoutFingerprint } from '../../src/contracts/index.js';
 import type { Control, ListView, WorkView } from '../../src/control/types.js';
-import { githubDoubles, manualClock, remoteIssue, scope } from './doubles.js';
+import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { recoveryDoubles, type RecoveryScript, workerWritesSettled } from './recovery-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
-// Flow level (Q11), ticket 48: real Control + Pi Durable/SQLite + Records; doubled Sandbox host (with the checkout fingerprint port), Builder,
-// credentials and GitHub. A Builder budget end WITH Host-observed progress continues on the Work's own counter; without it, it recovers.
+// Flow level (Q11), ticket 48: real Control + Pi Durable/SQLite + Records; doubled Sandbox host, Builder, credentials and GitHub. A Builder
+// budget end WITH progress on the Work branch of `origin` continues on the Work's own counter; without it, it recovers.
 
 const budgetSession = {
   ref: 'r/boot-1/w-1/profile/sessions/s.jsonl',
@@ -22,32 +21,23 @@ const budgetSession = {
   profile: { sdkProfile: 'p', providerId: 'prov', modelId: 'm', skillPack: null, tools: ['bash'] },
 };
 const budgetEnd: RecoveryScript = { kind: 'fail', code: 'WORKER_BUDGET_EXHAUSTED', session: budgetSession };
-const fingerprint = (version: number): CheckoutFingerprint => ({
-  status: 'observed',
-  head: 'ref: refs/heads/factory/3-x',
-  ref: String(version).padStart(40, '0'),
-  git: `git-${version}`,
-  tree: `tree-${version}`,
-  entries: 10,
-  observedAt: new Date().toISOString(),
-});
-
 async function harness(
   t: { after(fn: () => Promise<void>): void },
   options: { progress: boolean; builderBudget?: { requests?: number; toolCalls?: number; requestTimeoutMinutes?: number }; observeSession?: boolean },
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-continuation48-'));
-  const github = githubDoubles({ pulls: {}, issues: [remoteIssue(3)] });
-  // The "checkout" changes while a Builder runs (a commit per activation) only when `progress` holds; the Host observes it.
+  const world: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const github = githubDoubles(world);
+  // The Builder pushes a commit to the Work branch per activation only when `progress` holds; Control reads it on `origin`.
   let version = 0;
   const invocations: { builderBudget?: unknown }[] = [];
   const scripts: RecoveryScript[] = [];
   const doubles = recoveryDoubles(dir, [], {
-    observeCheckout: () => fingerprint(version),
-    guestShutdown: { result: 'clean', reason: 'GUEST_ROOT_READ_ONLY' },
+    world,
     onActivate: invocation => {
       invocations.push({ ...(invocation.builderBudget ? { builderBudget: invocation.builderBudget } : {}) });
-      if (options.progress) version++;
+      const branch = /branch=(\S+)/.exec(invocation.prompt)?.[1];
+      if (options.progress && branch) (world.refs ??= {})[branch] = String(++version).padStart(40, '0');
     },
     script: () => scripts.shift() ?? { kind: 'complete' },
     ...(options.observeSession ? { observeSession: true } : {}),
@@ -97,7 +87,7 @@ async function harness(
   return { control, doubles, scripts, work, until, idle, rounds, invocations };
 }
 
-test('ticket 48: a budget end WITH progress is a continuation on its own counter (no wait, recoveries untouched), stopped cleanly; the new session gets the summary', async t => {
+test('ticket 48: a budget end WITH progress on origin is a continuation on its own counter (no wait, recoveries untouched); the new session gets the summary', async t => {
   const h = await harness(t, { progress: true, builderBudget: { requests: 300, requestTimeoutMinutes: 90 } });
   h.scripts.push(budgetEnd, { kind: 'complete' });
   await h.idle(1);
@@ -109,16 +99,10 @@ test('ticket 48: a budget end WITH progress is a continuation on its own counter
   assert.deepEqual(h.invocations[0], { builderBudget: expected });
   assert.deepEqual(
     [first.end!.code, first.checkout!.progress, first.checkout!.guestStop],
-    ['WORKER_BUDGET_EXHAUSTED', { kind: 'progress', commits: true, checkout: true }, 'clean:GUEST_ROOT_READ_ONLY'],
+    ['WORKER_BUDGET_EXHAUSTED', { kind: 'progress', commits: true, checkout: false }, null],
   );
   assert.deepEqual(first.end!.session, budgetSession, 'the session the Builder left is recorded, so its usage is measured');
-  assert.ok(
-    work.history.some(item => item.event === 'budget-end-observed' && /progress:commits\+checkout; guest-stop clean:GUEST_ROOT_READ_ONLY/.test(item.detail)),
-  );
-  assert.ok(
-    h.doubles.calls('stop').some(item => (item.detail as { reason: string }).reason === 'builder execution ended'),
-    'the clean stop of ticket 47',
-  );
+  assert.ok(work.history.some(item => item.event === 'budget-end-observed' && /^progress:commits;/.test(item.detail)));
   await h.idle(2);
   work = await h.work();
   assert.deepEqual(
@@ -139,7 +123,7 @@ test('ticket 48: a budget end WITH progress is a continuation on its own counter
   const prompt = h.doubles.prompts.at(-1)!.prompt;
   assert.match(prompt, /CONTINUATION of the same work, not a failure recovery/);
   assert.match(prompt, /Factory state summary/);
-  assert.match(prompt, /progress observed by the host: new commits and changed checkout/);
+  assert.match(prompt, /progress observed by the host: new commits;/);
   assert.match(prompt, /last-phase: implementation \(no review handoff recorded by the host\)/);
   assert.match(prompt, /answered-questions: none/);
   assert.match(prompt, /BUDGET_CONTINUATION:WORKER_BUDGET_EXHAUSTED/);
@@ -158,7 +142,7 @@ test('a budget end WITH progress resumes the recorded session when the Host find
   );
   assert.deepEqual([work.execution!.request.session?.mode, work.execution!.request.session?.previous], ['continue', budgetSession]);
   const prompt = h.doubles.prompts.at(-1)!.prompt;
-  assert.match(prompt, /^continue\nFactory resumption of the SAME session/);
+  assert.match(prompt, /^continue\nFactory resumption of the SAME session/m);
   assert.match(prompt, /Builder budget \(WORKER_BUDGET_EXHAUSTED\)/);
   assert.doesNotMatch(prompt, /Factory state summary/);
 });
@@ -198,7 +182,7 @@ async function answerBoth(h: Awaited<ReturnType<typeof harness>>) {
   await h.idle(3);
 }
 function assertSeamAnswers(prompt: string) {
-  assert.match(prompt, /^Factory recovery instruction for Ticket /, 'a NEW session (not `continue`)');
+  assert.match(prompt, /^Factory recovery instruction for Ticket /m, 'a NEW session (not `continue`)');
   assert.match(prompt, /answered-questions \(already answered: do NOT ask them again; use these answers\)/);
   for (const item of seamQuestions) {
     const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -242,7 +226,7 @@ test('ticket 53: a resume after an answer in a REPLACEMENT session carries every
   const work = await h.work();
   assert.equal(work.execution!.request.resume!.reason, 'QUESTION_ANSWERED');
   const prompt = h.doubles.prompts.at(-1)!.prompt;
-  assert.match(prompt, /its session is not continued \(reason: SESSION_/, 'a replacement session, not `continue`');
+  assert.match(prompt, /its session is not continued \(reason: SESSION_/i, 'a replacement session, not `continue`');
   assert.match(prompt, new RegExp(`Accepted answer \\(by`), 'the current answer stays');
   assertSeamAnswers(prompt);
 });

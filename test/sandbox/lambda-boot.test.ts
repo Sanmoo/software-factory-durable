@@ -445,12 +445,6 @@ test('every boot is recorded with identity, reasons, size, start and end', async
   assert.deepEqual(record.checkout, { repository: 'acme/shop', commit: startingCommit, branch: 'factory/work-1' });
 });
 
-test('the adapter declares its egress: any public IPv4 destination by TCP without mediation, no UDP, no IPv6, no private network', () => {
-  const selection = selectSandboxAdapter(baseConfiguration);
-  assert.ok(selection.status === 'selected');
-  assert.deepEqual(selection.capabilities.egress, { mediation: 'none', publicTcp: true, udp: false, ipv6: false, privateNetwork: false });
-});
-
 // v2 ticket 08 (Operator decision 3D): `/artifacts` across boots.
 test('a new boot receives only the spec and instructions collected before the previous stop; a boot that died before its collection is declared lost and the host sends what it still holds', async t => {
   const { fake, guest, sandbox, environment, start, microvm } = await installation(t);

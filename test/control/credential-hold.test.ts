@@ -24,8 +24,9 @@ const { lifecycleDoubles, tokenOf } = await import('./credential-doubles.js');
 test('review 3: even when the hold commit fails, the held Execution still withdraws its credentials and attempts revocation', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'factory-credential-hold-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const github = githubDoubles({ pulls: {}, issues: [remoteIssue(3)] });
-  const doubles = lifecycleDoubles({ startConflict: true });
+  const world = { pulls: {}, issues: [remoteIssue(3)] };
+  const github = githubDoubles(world);
+  const doubles = lifecycleDoubles(world, { startConflict: true });
   const time = manualClock();
   const control = await openControl({
     storagePath: join(dir, 'control.sqlite'),

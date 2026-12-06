@@ -30,7 +30,7 @@ async function harness(
       }
     | undefined;
   async function start(scripts: RecoveryScript[], inventory: 'empty' | RuntimeInventory = 'empty', extra: { observeStart?: boolean } = {}) {
-    const doubles = recoveryDoubles(dir, scripts, { capacity: options.capacity ?? 1, ...extra });
+    const doubles = recoveryDoubles(dir, scripts, { world: remote, capacity: options.capacity ?? 1, ...extra });
     const time = manualClock();
     const control = await openControl({
       storagePath: join(dir, 'control.sqlite'),

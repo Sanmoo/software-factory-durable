@@ -25,7 +25,6 @@ export const impedimentOwners = {
   PROMPT_TOO_LARGE: 'developer',
   RECOVERY_CONTEXT_INSUFFICIENT: 'developer',
   REPAIR_EVENT_ALREADY_TREATED: 'developer',
-  SANDBOX_CAPABILITY_MISSING: 'operator',
   GLOBAL_PAUSE: 'operator',
   RECOVERY_CESSATION_UNCONFIRMED: 'operator',
   RECOVERY_BLOCKED: 'operator',

@@ -70,7 +70,7 @@ test('without a held Slot factory-storage-4-to-5 retires the single Slots record
   assert.equal((asked.value.work as WorkView).execution!.adapter, undefined, 'no adapter is inferred for the Execution of format 4');
 
   // The current Control with two adapters: the answer resumes the Work, admitted on the first adapter of the list.
-  const builder = recoveryDoubles(root, [{ kind: 'complete' }]);
+  const builder = recoveryDoubles(root, [{ kind: 'complete' }], { world: remote });
   const { sandboxes: _sandboxes, ...common } = builder.ports;
   const sandbox = builder.sandbox;
   const github = githubDoubles(remote);
@@ -87,7 +87,7 @@ test('without a held Slot factory-storage-4-to-5 retires the single Slots record
           configuration: {},
           sandbox: { ...sandbox, usage: async () => ({ status: 'reported' as const, name: 'Disk sandbox', unit: 'disk-seconds', boots: [] }) },
         },
-        { adapter: 'second', capacity: 1, configuration: {}, sandbox: recoveryDoubles(second, []).sandbox },
+        { adapter: 'second', capacity: 1, configuration: {}, sandbox: recoveryDoubles(second, [], { world: remote }).sandbox },
       ],
     },
     access: {

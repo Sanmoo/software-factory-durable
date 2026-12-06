@@ -29,8 +29,5 @@ export function onAdapter(ports: AdapterExecutionPorts, adapter: string | undefi
  */
 export const recordedSandbox = (ports: AdapterExecutionPorts, execution: { adapter?: string | undefined } | undefined): SandboxPort | null =>
   execution?.adapter === undefined ? null : onAdapter(ports, execution.adapter).sandbox;
-/** What the adapter an Execution ran on declares; nothing for one that names no adapter. */
-export const recordedCapabilities = (ports: AdapterExecutionPorts, execution: { adapter?: string | undefined } | undefined) =>
-  recordedSandbox(ports, execution)?.capabilities;
 /** The consumption of an environment whose Execution names no adapter: unavailable, never read from another adapter. */
 export const unrecordedUsage: BootUsageReport = { status: 'unavailable', code: 'SANDBOX_ADAPTER_NOT_RECORDED' };

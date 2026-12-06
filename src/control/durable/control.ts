@@ -88,7 +88,6 @@ import { dispatchGate, harnessQuotaHold } from '../rules/recovery.js';
 import { reviewerRoles } from '../rules/review.js';
 import { reviewerCredential } from '../rules/review-recovery.js';
 import { impediment, ownedImpediment } from '../rules/impediment-owner.js';
-import { capabilityImpediment, missingCapabilities, sandboxCapabilityImpediment } from '../rules/capabilities.js';
 import { blockedReferencePattern, blockedStartCodePattern, startRetryRemedies } from '../../contracts/index.js';
 import { backoffRunning, bootDeferralRunning } from './recovery-request.js';
 import { createDeliveryDesk } from './delivery-desk.js';
@@ -434,21 +433,6 @@ export async function openControl(input: {
   let stopped = false;
   let recovery: RecoveryView | null = null;
   const calendar = options.execution?.calendar ?? { now: () => Date.now() };
-  // A Work whose pinned declaration requires a capability no Sandbox adapter of the installation declares never starts; what it
-  // names is what the first adapter of the list lacks. Derived at each read from the pin and the declared capabilities (both fixed for this
-  // run), never stored: nothing prepared on a guess.
-  const missingOf = (work: WorkRecord) => {
-    if (work.result !== 'open' || work.environment?.state !== 'pinned') return [];
-    const declaration = work.environment.pin.declaration;
-    const missing = (options.execution?.sandboxes ?? []).map(item => missingCapabilities(declaration, item.sandbox.capabilities));
-    return missing.some(item => !item.length) ? [] : (missing[0] ?? []);
-  };
-  const capabilityGate = (work: WorkRecord): Impediment | null => {
-    const missing = missingOf(work);
-    return missing.length && work.environment?.state === 'pinned'
-      ? { ...capabilityImpediment(missing, { repository: work.repository.repository }), since: work.environment.pinnedAt }
-      : null;
-  };
   // Boot facts of THIS run (ticket 26): a repository whose host Git cache was being prepared stays blocked (a fetch/clone may still run).
   // The Harness quota wait of a credential the Execution uses (its Builder's or a Reviewer's), which holds every Work's start until its reset.
   const credentials = executionCredentials(options.execution);
@@ -457,7 +441,6 @@ export async function openControl(input: {
     ...(recovery?.cachePreparing.includes(work.repository.repositoryId) ? ['CACHE_RECONCILIATION_REQUIRED'] : []),
     ...(backoffRunning(work, calendar.now()) ? ['RECOVERY_BACKOFF'] : []),
     ...(bootDeferralRunning(work, calendar.now()) ? ['BOOT_CAPACITY_WAIT'] : []),
-    ...(capabilityGate(work) ? [sandboxCapabilityImpediment] : []),
     ...(quota ? ['HARNESS_QUOTA_WAIT'] : []),
   ];
   const configuredRepository = (repository: string) => options.access?.repositories.find(scope => scope.repository.toLowerCase() === repository.toLowerCase());
@@ -479,7 +462,6 @@ export async function openControl(input: {
           tracker: options.access.tracker,
           readWorks: () => readWorks(state),
           stopped: () => stopped,
-          missingCapabilities: missingOf,
         })
       : undefined;
   // Jira ticket 06: answers (and guidance) read from the origin Card of each Jira Work; publication goes through the Jira source round below.
@@ -514,7 +496,7 @@ export async function openControl(input: {
             // Jira ticket 06: Questions of Jira Works get their comment intent first, then ONE desk pass posts/reconciles every purpose.
             await prepareJiraQuestions(state, () => readWorks(state));
             // The Notices of Jira Works, by the rule of GitHub's, share the same pass.
-            await prepareJiraNotices(state, () => readWorks(state), missingOf);
+            await prepareJiraNotices(state, () => readWorks(state));
             await noticeJiraImpediments({
               session: state,
               tracker,
@@ -522,7 +504,7 @@ export async function openControl(input: {
               evaluation: { kind: 'candidates', candidates },
               stopped: () => stopped,
               // Jira ticket 09: delivery notices share the single comment desk pass (posted/reconciled whatever the Work's result or cleanup).
-              owners: { ...jiraConversationOwners, delivery: jiraDeliveryOwner, notice: jiraNoticeOwner(missingOf) },
+              owners: { ...jiraConversationOwners, delivery: jiraDeliveryOwner, notice: jiraNoticeOwner() },
             });
           },
           presentation: async (work_id, fresh) => {
@@ -730,10 +712,8 @@ export async function openControl(input: {
     ...runBlockers(work, quota),
   ];
   const present = (work: WorkRecord, paused: boolean, quota: QuotaHold): WorkView => {
-    const capability = capabilityGate(work);
     const impediments: Impediment[] = [
       ...work.impediments.map(ownedImpediment),
-      ...(capability ? [capability] : []),
       ...(paused
         ? [
             impediment({

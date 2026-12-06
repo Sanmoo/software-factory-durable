@@ -1,6 +1,5 @@
 import { z } from 'zod';
-import type { SandboxCapabilities } from '../contracts/index.js';
-import { lambdaCapabilities, lambdaProfileSchema, type LambdaProfile } from './lambda/profile.js';
+import { lambdaBootDuration, lambdaProfileSchema, type LambdaProfile } from './lambda/profile.js';
 
 // Development profile identity only: no distributed assets or qualified release yet.
 export const configurationSchema = z.strictObject({
@@ -25,7 +24,7 @@ export type SandboxAdapter = (typeof sandboxAdapters)[number];
 
 export type SandboxAdapterSelection =
   /** v2 ticket 02: the effective Lambda profile keeps `adapter: 'lambda'`. */
-  | { status: 'selected'; adapter: 'lambda'; capabilities: SandboxCapabilities; configuration: LambdaProfile }
+  | { status: 'selected'; adapter: 'lambda'; bootDuration: ReturnType<typeof lambdaBootDuration>; configuration: LambdaProfile }
   | {
       status: 'refused';
       /** The adapter the configuration names (`null`: it names none that exists). */ adapter: SandboxAdapter | null;
@@ -35,7 +34,7 @@ export type SandboxAdapterSelection =
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
 /**
- * Pure: the adapter ONE profile selects, with its declared capabilities and its own effective profile. A profile must name its adapter;
+ * Pure: the adapter ONE profile selects, with its boot duration and its own effective profile. A profile must name its adapter;
  * any adapter but `lambda` (ADR 0017), or none, is refused at `${path}.adapter`. `path` prefixes the refused paths. The installation's
  * list is `selectSandboxAdapters`. There is never a fallback from one adapter to another.
  */
@@ -44,7 +43,7 @@ export function selectSandboxAdapter(configuration: unknown, path = 'sandbox'): 
     return { status: 'refused', adapter: null, errors: [{ code: 'SANDBOX_CONFIGURATION_INVALID', path: `${path}.adapter` }] };
   const parsed = lambdaProfileSchema.safeParse(configuration);
   if (!parsed.success) return { status: 'refused', adapter: 'lambda', errors: invalid(path, parsed.error.issues) };
-  return { status: 'selected', adapter: 'lambda', capabilities: lambdaCapabilities(parsed.data), configuration: parsed.data };
+  return { status: 'selected', adapter: 'lambda', bootDuration: lambdaBootDuration(parsed.data), configuration: parsed.data };
 }
 function invalid(path: string, issues: readonly { path: PropertyKey[] }[]) {
   return issues.map(issue => ({ code: 'SANDBOX_CONFIGURATION_INVALID' as const, path: [path, ...issue.path.map(String)].join('.') }));

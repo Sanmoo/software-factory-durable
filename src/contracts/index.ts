@@ -513,8 +513,6 @@ export {
   type FactoryDirectoryListing,
   type PinnedEnvironment,
 } from './environment.js';
-// v2 ticket 01 (V2-03/V2-04): the capabilities a sandbox adapter declares; Control reads these, never the adapter or its service.
-export { declaresCapability, sandboxCapabilityNames, type SandboxCapabilities, type SandboxCapabilityName } from './sandbox-capabilities.js';
 export { effectDescriptionLimit, effectTextWithheld, type ChannelDropOutcome, type ChannelReport, type IndeterminateEffect } from './channel-report.js';
 export { lostMarkerPattern, lostMarkerPrefix, lostMarkerRef } from './loss-marker.js';
 export { claudeCodeCredentialFile, claudeCodeCredentialFormats, claudeCodeCredentialOf, type ClaudeCodeCredentialType } from './claude-code-credential.js';

@@ -23,7 +23,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Scr
   const github = githubDoubles(remote);
   const storagePath = join(dir, 'control.sqlite');
   const monotonic = executionClock();
-  const execution = budgetDoubles(scripts, { clock: monotonic.clock, ...(options.reviews ? { reviews: true } : {}) });
+  const execution = budgetDoubles(scripts, { world: remote, clock: monotonic.clock, ...(options.reviews ? { reviews: true } : {}) });
   let current: { control: Control; stop: AbortController; running: Promise<{ kind: string }>; time: ReturnType<typeof manualClock> } | undefined;
   async function start() {
     const time = manualClock();
@@ -300,11 +300,12 @@ async function crashed(storagePath: string) {
 }
 async function reopen(t: { after(fn: () => Promise<void>): void }, storagePath: string, timeoutSeconds?: number) {
   const time = manualClock();
-  const github = githubDoubles({ pulls: {}, issues: [remoteIssue(3)] });
+  const world: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const github = githubDoubles(world);
   const control = await openControl({
     storagePath,
     runtimeInventory: 'empty',
-    execution: budgetDoubles([]).ports,
+    execution: budgetDoubles([], { world }).ports,
     access: {
       tracker: github.tracker,
       repository: github.repository,

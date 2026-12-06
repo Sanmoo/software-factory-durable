@@ -11,7 +11,7 @@ import { composeProductionAccess, composeProductionExecution } from '../../src/e
 import { productionBuilderPrompt, productionProfile } from '../../src/entrypoints/release.js';
 import type { ReviewOpinion } from '../../src/contracts/index.js';
 import { builderToolNames, type BuilderDirective, type HandoffEvent, type Invocation, type WorkerQuestion } from '../../src/workers/index.js';
-import { manualClock } from '../control/doubles.js';
+import { bootDuration, manualClock } from '../control/doubles.js';
 import { gate, sessionRef, summary } from '../control/publication-doubles.js';
 import { builderGh, checkRun, commitStatus, githubWorld, issue, worldScope } from './github-world-fixture.js';
 
@@ -65,6 +65,7 @@ function journeyDoubles(executable: string) {
     invocation: { executionId: invocation.context.executionId, invocationId: invocation.context.invocationId },
   });
   const sandbox: SandboxPort = {
+    bootDuration,
     async prepare(input) {
       calls.push({ kind: 'prepare' });
       return {

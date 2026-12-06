@@ -7,7 +7,7 @@ import { canAccess, inspectMemory, inspectStorage, versionOf } from '../platform
 import { createBootLedger } from './capacity.js';
 import { inspectGuestAssets, type GuestAssetPin } from './guest-assets.js';
 import { selectSandboxAdapter, validateConfiguration, type SandboxAdapter } from './configuration.js';
-// v2 ticket 01: the installation's single adapter selection and the capabilities it declares (pure; composition and diagnostics).
+// v2 ticket 01: the installation's single adapter selection and its boot duration (pure; composition and diagnostics).
 export {
   selectSandboxAdapter,
   selectSandboxAdapters,

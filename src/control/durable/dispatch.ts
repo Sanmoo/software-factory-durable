@@ -165,7 +165,6 @@ import {
   gateRefusalLimit,
   gateRefusedCode,
   preservedHeads,
-  preservesOnBranch,
   unpublishedLossReason,
   type GateDecision,
   type GateRefusal,
@@ -187,7 +186,7 @@ import {
   settleLivePublication,
 } from './publication.js';
 import { purposeOf } from './execution.js';
-import { installationCapacity, onAdapter, recordedCapabilities, recordedSandbox, unrecordedUsage } from './adapters.js';
+import { installationCapacity, onAdapter, recordedSandbox, unrecordedUsage } from './adapters.js';
 import type { SessionRef } from '../types.js';
 import {
   bootCapacityWait,
@@ -200,7 +199,7 @@ import {
 import { recordEnvironmentEnd } from './environment-end.js';
 import { readEnvironmentAt } from './environment-read.js';
 import { environmentCommit, startedBase } from '../rules/environment.js';
-import { asksChannelReport, channelLossRecorded, channelLossReason, channelUnrecoverableCode, failureCodeAfter } from '../rules/channel-report.js';
+import { channelLossReason, channelUnrecoverableCode, failureCodeAfter } from '../rules/channel-report.js';
 import { recordChannelReport, recordChannelReportUnread } from './channel-report.js';
 import {
   budgetExhaustedCode,
@@ -306,7 +305,7 @@ async function channelReportOf(
   boot: BootRef,
 ): Promise<{ report: ChannelReport | null; unread: string | null } | null> {
   if (!sandbox) return { report: null, unread: 'SANDBOX_ADAPTER_NOT_RECORDED' };
-  if (!asksChannelReport(sandbox.capabilities) || !sandbox.channelReport) return null;
+  if (!sandbox.channelReport) return null;
   return sandbox.channelReport({ environment, boot }).then(
     report => ({ report, unread: null }),
     () => ({ report: null, unread: 'CHANNEL_REPORT_UNREADABLE' }),
@@ -1893,7 +1892,7 @@ export function createDispatcher(deps: {
       prOnlyRecovery: prOnlyRecovery(publication),
       known,
       preservedHeads: preserved,
-      wipPushes: preservesOnBranch(recordedCapabilities(ports, basis)),
+      wipPushes: recordedSandbox(ports, basis) !== null,
       refsBefore: publication.refsBefore ?? null,
       observation,
       // Ticket 61: the other Works' own publication expectations (Control state): their own branch at a recorded head is not unexpected.
@@ -2134,13 +2133,11 @@ export function createDispatcher(deps: {
     const ports = onAdapter(deps.ports, execution.adapter);
     const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase())!;
     let phase = 'prepare';
-    // ADR 0011: decided from the declaration only, never from the persistent disk (only cache). Absent declaration = the MVP sandbox.
-    const fromBranch = preservesOnBranch(ports.sandbox.capabilities);
     let environment: EnvironmentRef | undefined;
     let boot: BootRef | undefined;
-    // v2 ticket 09 (V2-12): the clock of the CURRENT boot, from the declared capability only (absent = the sandbox never rotates). It is
-    // not the Execution timeout: that clock keeps running across a swap.
-    const schedule = bootSchedule(ports.sandbox.capabilities?.bootDuration);
+    // v2 ticket 09 (V2-12): the clock of the CURRENT boot, from the sandbox's boot duration. It is not the Execution timeout: that clock
+    // keeps running across a swap.
+    const schedule = bootSchedule(ports.sandbox.bootDuration);
     let bootMono = 0;
     let bootBegin: 'start' | 'planned-swap' = 'start';
     let bootStartTip: OriginObservation = { state: 'unknown', code: 'ORIGIN_NOT_READ' };
@@ -2318,8 +2315,7 @@ export function createDispatcher(deps: {
     // Operator decision 7: the refusals that end this Execution's boot as a loss, with the diagnostic of the last one.
     let gateLoss: { occasion: PreservationOccasion; refusal: GateRefusal; refusals: number } | null = null;
     // v2 ticket 13 (V2-05 item 3, V2-19): this Execution starts the SUBSTITUTE session of a loss: the gate precedes the end of its activation.
-    const substitute =
-      fromBranch && Boolean(execution.interruption && (work.losses ?? []).some(loss => loss.executionId === execution.interruption!.previousExecutionId));
+    const substitute = Boolean(execution.interruption && (work.losses ?? []).some(loss => loss.executionId === execution.interruption!.previousExecutionId));
     /**
      * Set when this Execution failed because its tool channel could not be recovered with the environment alive. The environment is not
      * assumed unreachable for that: the check before the stop still tries it, over a channel of the Factory's own.
@@ -2392,7 +2388,7 @@ export function createDispatcher(deps: {
       return rechecked ?? (outcome.unkept ? checkpointUnkept(outcome.unkept) : null);
     };
     const checkBeforeStop = async (why: string) => {
-      if (!fromBranch || !environment || !boot || !activated || unpublished || gateLoss || bootCeased) return;
+      if (!environment || !boot || !activated || unpublished || gateLoss || bootCeased) return;
       const branch = execution.request.branch;
       const checked = await checkPreservation(work, { environment, boot, branch, adapter: execution.adapter });
       const { observation, decision } = checked;
@@ -2753,7 +2749,6 @@ export function createDispatcher(deps: {
       bootClock.abort();
       bootClock = new AbortController();
       Object.assign(rotation, { due: false, requested: false, interrupted: false });
-      if (!schedule) return;
       const signal = AbortSignal.any([bootClock.signal, stopping.signal, interrupt.signal]);
       const origin = bootMono;
       const until = async (offset: number) => {
@@ -2788,7 +2783,7 @@ export function createDispatcher(deps: {
     const watchEnvironment = () => {
       environmentWatch.abort();
       const watch = (environmentWatch = new AbortController());
-      if (!environment || !boot || !ports.sandbox.capabilities?.environmentWatch || !ports.sandbox.awaitEnvironmentEnd) return;
+      if (!environment || !boot || !ports.sandbox.awaitEnvironmentEnd) return;
       void ports.sandbox.awaitEnvironmentEnd({ environment, boot, signal: AbortSignal.any([watch.signal, stopping.signal]) }).then(
         observed => {
           if (!observed || watch.signal.aborted || interrupt.signal.aborted) return;
@@ -2804,7 +2799,7 @@ export function createDispatcher(deps: {
      * reads the Work branch tip on `origin` itself (Control's own read); an ordinary end is never counted, so nothing is read for it.
      */
     const noteBootEnd = async (end: 'loss' | 'end', code: string = environmentEndedCode) => {
-      if (!fromBranch || !boot) return;
+      if (!boot) return;
       const endTip: OriginObservation =
         end === 'end'
           ? { state: 'unknown', code: 'ORIGIN_NOT_READ' }
@@ -2850,15 +2845,6 @@ export function createDispatcher(deps: {
         ...(pinned ? { environment: { ...pinned, repository: work.repository.repository, repositoryId: work.repository.repositoryId } } : {}),
         ...(environmentRetry ? { retryEnvironmentBase: true } : {}),
       });
-      // The MVP sandbox prepares the checkout on the host (MVP §7.3); one that starts from the branch may return without it.
-      if (prepared.status === 'success' && !('checkout' in prepared) && !fromBranch) {
-        await hold(
-          'PREPARE_CHECKOUT_MISSING',
-          'Preparation did not complete; it is never retried automatically. Inspect the environment (ticket 26 recovery).',
-          true,
-        );
-        return;
-      }
       if (prepared.status !== 'success') {
         await refused('prepare', prepared);
         return;
@@ -2869,8 +2855,8 @@ export function createDispatcher(deps: {
       // v2 ticket 06 (V2-02/V2-08): without a host checkout the clone happens in the guest, from `origin`. Control names the commit from its
       // OWN read of `origin`: the Work branch tip when the branch exists, else the tip of the base. An unread origin starts nothing.
       let checkout: { baseCommit: string; branch: string; path: string; reused: boolean };
-      let clone: { repository: string; installationId: number; commit: string; branch: string } | null = null;
-      let originAtStart: OriginObservation | null = null;
+      let clone: { repository: string; installationId: number; commit: string; branch: string };
+      let originAtStart: OriginObservation;
       // v2 ticket 13 (Operator decision 8): `rewritten` = the history changed and the remote is followed; `restarted` = the branch was gone and
       // the accepted answer restarts the Work from the base.
       let continuity:
@@ -2878,97 +2864,86 @@ export function createDispatcher(deps: {
         | { outcome: 'rewritten'; startCommit: string; confirmed: string; current: string }
         | { outcome: 'restarted'; startCommit: string; confirmed: string }
         | null = null;
-      if (!fromBranch && 'checkout' in prepared) checkout = prepared.checkout;
-      else {
-        // v2 ticket 08 (V2-11): continuity is a fact of `origin`. With a commit the preservation gate confirmed, the Work branch tip must be
-        // that commit or descend from it (whoever pushed on top of it); the boot then starts at the tip.
-        const confirmed = work.preservation ?? null;
-        const origin = await readOrigin(
-          work,
-          execution.request.branch,
-          confirmed?.branch === execution.request.branch ? confirmed.commit : undefined,
-          execution.request.base,
-        );
-        if (origin.kind !== 'observed') {
-          await releaseBeforeStart(session, work.work_id, executionId, [origin.code]);
-          observe(work.work_id, 'released-before-start', [origin.code]);
-          return;
-        }
-        // A checkout that starts from the base starts at the commit its declaration was read at.
-        const startBase = pinned?.commit ?? origin.base;
-        const read = originContinuity({ preserved: confirmed, branch: execution.request.branch, origin: origin.branch, comparison: origin.comparison });
-        // An ancestry that could not be read decides nothing: nothing starts and the Work returns to the queue (a safe read is repeated).
-        if (read.outcome === 'unknown') {
-          await releaseBeforeStart(session, work.work_id, executionId, [read.code]);
-          observe(work.work_id, 'released-before-start', [read.code]);
-          return;
-        }
-        // Operator decision 8 of 2026-11-21 (amends V2-11 on this profile; a sandbox with a persistent disk keeps MVP §10.1). Rewritten
-        // history: the Factory follows the remote with a SUBSTITUTE session on one operational recovery, without a Question. Branch absent:
-        // an ordinary Question (restart from the base, or end the Work) whose answer decides. Either is settled BEFORE any boot.
-        if (read.outcome === 'divergent' && read.code === 'ORIGIN_HISTORY_REWRITTEN' && read.current) {
-          const followed = await followRewrittenHistory(session, work.work_id, executionId, {
-            branch: execution.request.branch,
-            confirmed: read.confirmed,
-            current: read.current,
-          });
-          if (followed !== 'followed') {
-            observe(work.work_id, followed === 'requeued' ? 'origin-rewrite-requeued' : 'stale', [read.code]);
-            return;
-          }
-          continuity = { outcome: 'rewritten', startCommit: read.current, confirmed: read.confirmed, current: read.current };
-        } else if (read.outcome === 'divergent' && read.code === 'ORIGIN_BRANCH_ABSENT') {
-          const settled = await settleBranchAbsent(session, work.work_id, executionId, {
-            branch: execution.request.branch,
-            confirmed: read.confirmed,
-            base: execution.request.base,
-          });
-          if (settled.kind === 'asked') deps.questionRecorded?.();
-          // "End the Work": the ordinary cancellation, by the answer (nothing of this Execution ever started).
-          if (settled.kind === 'end')
-            await acceptCancel(
-              session,
-              { request_id: `origin-branch-absent-${settled.questionId}`, operation: 'cancel', work_id: work.work_id, origin: 'local-cli' },
-              { questionId: settled.questionId },
-            ).catch(error => observe(work.work_id, 'origin-branch-absent-end-not-recorded', [codeOf(error, 'CANCEL_NOT_RECORDED')]));
-          if (settled.kind !== 'restart') {
-            observe(work.work_id, `origin-branch-absent-${settled.kind}`, [read.code]);
-            return;
-          }
-          continuity = { outcome: 'restarted', startCommit: startBase, confirmed: read.confirmed };
-        } else if (read.outcome === 'divergent') {
-          // A confirmation of another branch name is nothing the Operator decided about: explicit block, as before.
-          const nextStep =
-            `The resumption context is insufficient (${read.code}): the Work branch ${execution.request.branch} on origin ` +
-            `${read.current ? `is at ${read.current}, which does not continue` : 'does not continue'} ${read.confirmed}, the commit the Factory ` +
-            'confirmed before the previous boot ended. No environment was started and no Builder was activated; nothing was written. The Factory asks on the ' +
-            'Ticket whether to try again (`continue`) or end the Work (`end`).';
-          await blockBeforeStart(session, work.work_id, executionId, 'RECOVERY_CONTEXT_INSUFFICIENT', nextStep);
-          observe(work.work_id, 'recovery-context-insufficient', [read.code]);
-          return;
-        } else continuity = read;
-        // The review base stays the commit the Work started from; a later Execution starts at whatever the Work branch holds on `origin`.
-        // (`work` is the record read before this Execution was admitted: its `execution` is the previous one.) A Work restarted from the base
-        // (decision 8) is reviewed against the base it restarted from, from then on.
-        const before = [...(work.previousExecutions ?? []), ...(work.execution && work.execution.executionId !== executionId ? [work.execution] : [])];
-        const firstBase = continuity.outcome === 'restarted' ? startBase : startedBase(before);
-        checkout = { baseCommit: firstBase ?? startBase, branch: execution.request.branch, path: guestCheckoutPath, reused: false };
-        clone = {
-          repository: work.repository.repository,
-          installationId: configured.installationId,
-          commit: continuity.startCommit ?? startBase,
-          branch: execution.request.branch,
-        };
-        originAtStart = origin.branch;
+      // v2 ticket 08 (V2-11): continuity is a fact of `origin`. With a commit the preservation gate confirmed, the Work branch tip must be
+      // that commit or descend from it (whoever pushed on top of it); the boot then starts at the tip.
+      const preserved = work.preservation ?? null;
+      const origin = await readOrigin(
+        work,
+        execution.request.branch,
+        preserved?.branch === execution.request.branch ? preserved.commit : undefined,
+        execution.request.base,
+      );
+      if (origin.kind !== 'observed') {
+        await releaseBeforeStart(session, work.work_id, executionId, [origin.code]);
+        observe(work.work_id, 'released-before-start', [origin.code]);
+        return;
       }
-      // Ticket 48: the Host fingerprint of the checkout BEFORE any boot of this Execution (progress at a budget end is measured from it).
-      // v2 ticket 06 (decision 2a): a sandbox without a persistent disk has no checkout on the host; progress is measured on `origin`.
-      const atStart =
-        !fromBranch && ports.sandbox.observeCheckout
-          ? await ports.sandbox
-              .observeCheckout({ environment: prepared.environment })
-              .catch(() => ({ status: 'unavailable' as const, code: 'CHECKOUT_OBSERVATION_FAILED' }))
-          : null;
+      // A checkout that starts from the base starts at the commit its declaration was read at.
+      const startBase = pinned?.commit ?? origin.base;
+      const read = originContinuity({ preserved, branch: execution.request.branch, origin: origin.branch, comparison: origin.comparison });
+      // An ancestry that could not be read decides nothing: nothing starts and the Work returns to the queue (a safe read is repeated).
+      if (read.outcome === 'unknown') {
+        await releaseBeforeStart(session, work.work_id, executionId, [read.code]);
+        observe(work.work_id, 'released-before-start', [read.code]);
+        return;
+      }
+      // Operator decision 8 of 2026-11-21 (amends V2-11 on this profile; a sandbox with a persistent disk keeps MVP §10.1). Rewritten
+      // history: the Factory follows the remote with a SUBSTITUTE session on one operational recovery, without a Question. Branch absent:
+      // an ordinary Question (restart from the base, or end the Work) whose answer decides. Either is settled BEFORE any boot.
+      if (read.outcome === 'divergent' && read.code === 'ORIGIN_HISTORY_REWRITTEN' && read.current) {
+        const followed = await followRewrittenHistory(session, work.work_id, executionId, {
+          branch: execution.request.branch,
+          confirmed: read.confirmed,
+          current: read.current,
+        });
+        if (followed !== 'followed') {
+          observe(work.work_id, followed === 'requeued' ? 'origin-rewrite-requeued' : 'stale', [read.code]);
+          return;
+        }
+        continuity = { outcome: 'rewritten', startCommit: read.current, confirmed: read.confirmed, current: read.current };
+      } else if (read.outcome === 'divergent' && read.code === 'ORIGIN_BRANCH_ABSENT') {
+        const settled = await settleBranchAbsent(session, work.work_id, executionId, {
+          branch: execution.request.branch,
+          confirmed: read.confirmed,
+          base: execution.request.base,
+        });
+        if (settled.kind === 'asked') deps.questionRecorded?.();
+        // "End the Work": the ordinary cancellation, by the answer (nothing of this Execution ever started).
+        if (settled.kind === 'end')
+          await acceptCancel(
+            session,
+            { request_id: `origin-branch-absent-${settled.questionId}`, operation: 'cancel', work_id: work.work_id, origin: 'local-cli' },
+            { questionId: settled.questionId },
+          ).catch(error => observe(work.work_id, 'origin-branch-absent-end-not-recorded', [codeOf(error, 'CANCEL_NOT_RECORDED')]));
+        if (settled.kind !== 'restart') {
+          observe(work.work_id, `origin-branch-absent-${settled.kind}`, [read.code]);
+          return;
+        }
+        continuity = { outcome: 'restarted', startCommit: startBase, confirmed: read.confirmed };
+      } else if (read.outcome === 'divergent') {
+        // A confirmation of another branch name is nothing the Operator decided about: explicit block, as before.
+        const nextStep =
+          `The resumption context is insufficient (${read.code}): the Work branch ${execution.request.branch} on origin ` +
+          `${read.current ? `is at ${read.current}, which does not continue` : 'does not continue'} ${read.confirmed}, the commit the Factory ` +
+          'confirmed before the previous boot ended. No environment was started and no Builder was activated; nothing was written. The Factory asks on the ' +
+          'Ticket whether to try again (`continue`) or end the Work (`end`).';
+        await blockBeforeStart(session, work.work_id, executionId, 'RECOVERY_CONTEXT_INSUFFICIENT', nextStep);
+        observe(work.work_id, 'recovery-context-insufficient', [read.code]);
+        return;
+      } else continuity = read;
+      // The review base stays the commit the Work started from; a later Execution starts at whatever the Work branch holds on `origin`.
+      // (`work` is the record read before this Execution was admitted: its `execution` is the previous one.) A Work restarted from the base
+      // (decision 8) is reviewed against the base it restarted from, from then on.
+      const before = [...(work.previousExecutions ?? []), ...(work.execution && work.execution.executionId !== executionId ? [work.execution] : [])];
+      const firstBase = continuity.outcome === 'restarted' ? startBase : startedBase(before);
+      checkout = { baseCommit: firstBase ?? startBase, branch: execution.request.branch, path: guestCheckoutPath, reused: false };
+      clone = {
+        repository: work.repository.repository,
+        installationId: configured.installationId,
+        commit: continuity.startCommit ?? startBase,
+        branch: execution.request.branch,
+      };
+      originAtStart = origin.branch;
       if (
         (
           await recordPhase(
@@ -2980,8 +2955,7 @@ export function createDispatcher(deps: {
             'execution-prepared',
             current => {
               current.dispatch.environment = prepared.environment;
-              if (clone && originAtStart) current.origin = { atStart: originAtStart, startCommit: clone.commit };
-              else current.checkout = { atStart };
+              current.origin = { atStart: originAtStart, startCommit: clone.commit };
               current.request.baseCommit = checkout.baseCommit;
               current.request.checkout = checkout.path;
               current.request.skillPack = pack ? { name: pack.name, manifestSha256: pack.manifestSha256 } : null;
@@ -3019,13 +2993,13 @@ export function createDispatcher(deps: {
       startRequested = true;
       const pass = passes.get(work.work_id);
       bootMono = clock.monotonic();
-      if (originAtStart) bootStartTip = originAtStart;
-      bootStartCommit = clone?.commit ?? null;
+      bootStartTip = originAtStart;
+      bootStartCommit = clone.commit;
       const started = await ports.sandbox.start({
         environment,
         configuration: ports.configuration,
         ...(pass ? { pass } : {}),
-        ...(clone ? { checkout: clone } : {}),
+        checkout: clone,
       });
       if (started.status !== 'success') {
         await refused('start', started);
@@ -3287,25 +3261,23 @@ export function createDispatcher(deps: {
         // The activity now waits for an external answer: its credentials are withdrawn (no renewal) and revoked, independently of the ACK.
         // On a sandbox that starts from the branch the grant stays until the preservation gate accepted (a refusal returns to the Builder, which
         // publishes with it); it is withdrawn when the Execution ends or is held.
-        if (!fromBranch) void lifecycle!.withdraw('external-wait', { notifyWorker: true }).catch(() => {});
         return { status: 'recorded' as const };
       };
       // The Host policies of the Builder activation that does the work, and of the one that continues it after a planned swap.
       // ADR 0011: on a sandbox that starts from the branch the working Builder may publish work in progress
       // at ANY time, with its one push (HEAD to the Work branch, no force); the head named here is unused by that policy. On
       // the MVP sandbox a working Builder gets no push policy.
-      const wipPolicy =
-        fromBranch && !execution.request.publication
-          ? {
-              pushPolicy: {
-                branch: execution.request.branch,
-                head: checkout.baseCommit,
-                expected: null,
-                remote: publicationRemote(work.repository.repository),
-                wip: true as const,
-              },
-            }
-          : {};
+      const wipPolicy = !execution.request.publication
+        ? {
+            pushPolicy: {
+              branch: execution.request.branch,
+              head: checkout.baseCommit,
+              expected: null,
+              remote: publicationRemote(work.repository.repository),
+              wip: true as const,
+            },
+          }
+        : {};
       const builderPolicies = {
         ...(execution.request.publication ? publishOnly(ports.builder) : ports.builder),
         ...wipPolicy,
@@ -3416,7 +3388,7 @@ export function createDispatcher(deps: {
           const prompt = swapNoticePrompt({
             branch,
             push: gateCorrectionPush(branch, remote),
-            secondsLeft: Math.max(0, (schedule!.endAtMs - (clock.monotonic() - bootMono)) / 1000),
+            secondsLeft: Math.max(0, (schedule.endAtMs - (clock.monotonic() - bootMono)) / 1000),
             interrupted: callInterrupted,
             pullRequest: Boolean(fresh?.pullRequest || fresh?.publication?.pullRequest || fresh?.execution?.inBootPublication),
           });
@@ -3778,11 +3750,6 @@ export function createDispatcher(deps: {
             completed = outcome;
             break;
           }
-          // A sandbox that declares no boot duration never asked for a swap.
-          if (!schedule) {
-            completed = { status: 'failure', code: 'BOOT_SWAP_NOT_REQUESTED' };
-            break;
-          }
           phase = 'swap';
           const swapped = await plannedSwap(outcome);
           if (swapped.kind === 'return') return;
@@ -3793,7 +3760,7 @@ export function createDispatcher(deps: {
         // The activity ended: its clock stops (also before an external wait). An Execution that publishes in this boot keeps its
         // clock until the publication activation ended too (stopped by the `finally` below).
         // So does one that returns control on a sandbox that starts from the branch, until its preservation gate ended.
-        if (completed.status === 'failure' || !(fromBranch || execution.request.publishInBoot)) timerStop.abort();
+        if (completed.status === 'failure') timerStop.abort();
         // The session that returned control: the preservation gate returns a refusal to it, and the end records it as the gate left it.
         const returned = { session: completed.status === 'failure' ? null : (completed.session ?? null) };
         if (completed.status === 'question') {
@@ -3831,12 +3798,10 @@ export function createDispatcher(deps: {
             await recordContentLost(session, work.work_id, executionId, request.questionId);
           }
           // v2 ticket 07 (V2-05): the Question is recorded; before the boot ends for the wait, the workspace must be on `origin`.
-          if (fromBranch) {
-            const gated = await preservationGate(substitute ? 'substitute-end' : 'question', returned);
-            // Decision 7: the Question stays recorded and pending; the unpublished work is lost and the substitute waits for the answer.
-            if (gated === 'lost') await endAsLoss(gateRefusedCode);
-            if (gated !== 'accepted') return;
-          }
+          const gated = await preservationGate(substitute ? 'substitute-end' : 'question', returned);
+          // Decision 7: the Question stays recorded and pending; the unpublished work is lost and the substitute waits for the answer.
+          if (gated === 'lost') await endAsLoss(gateRefusedCode);
+          if (gated !== 'accepted') return;
           timerStop.abort();
           const bound = own(await readQuestion(session, request.questionId));
           await recordEnd(session, work.work_id, executionId, 'question', code, bound ? request.questionId : null, elapsed(), returned.session, {
@@ -3882,7 +3847,7 @@ export function createDispatcher(deps: {
             }
           }
           // v2 ticket 07 (V2-05): a completed Execution returns control to the waits on GitHub (CI, readiness) and its boot ends: gate first.
-          if (fromBranch && completed.status === 'success') {
+          if (completed.status === 'success') {
             const gated = await preservationGate(substitute ? 'substitute-end' : 'ci-wait', returned);
             if (gated === 'lost') await endAsLoss(gateRefusedCode);
             if (gated !== 'accepted') return;
@@ -3942,11 +3907,11 @@ export function createDispatcher(deps: {
       // Ticket 47: the budget end stops through the same clean stop as every end (guest shutdown, root read-only, then the VMM).
       const stop = await stopOwnBoot(stopReasonOf('builder execution ended'));
       if (lossStop) await lifecycle.withdraw('ended', { notifyWorker: false });
-      // The environment was alive and its tool channel gone, so without a persistent disk ending its boot loses what it held and `origin`
-      // does not, unless the check made before the stop (the Factory's own channel, and its checkpoint) found it on `origin`: the reason
-      // says which. One loss either way: the session is not continued and its calls in flight have an uncertain effect. Recorded before
-      // the Slot is released, so before the substitute can start.
-      if (boot && channelLost && channelLossRecorded(ports.sandbox.capabilities, channelLost))
+      // The environment was alive and its tool channel gone, so ending its boot loses what it held and `origin` does not, unless the
+      // check made before the stop (the Factory's own channel, and its checkpoint) found it on `origin`: the reason says which. One loss
+      // either way: the session is not continued and its calls in flight have an uncertain effect. Recorded before the Slot is released,
+      // so before the substitute can start.
+      if (boot && channelLost)
         await recordLossOf(
           work,
           execution,
@@ -3962,22 +3927,15 @@ export function createDispatcher(deps: {
       // Ticket 48: after a budget end whose boot ceased, the Host fingerprints the checkout again; progress decides continuation vs recovery.
       const budgetEnd =
         endCode === budgetExhaustedCode && stop?.cessationConfirmed && environment && !unpublished
-          ? fromBranch
-            ? {
-                // v2 ticket 06 (decision 2a): the boot left nothing on the host; progress is the Work branch tip on `origin` having advanced.
-                // (A budget end that left unpublished work is a loss: V2-10, one operational recovery and a substitute session.)
-                atEnd: null,
-                guestStop: null,
-                origin: await readOrigin(work, execution.request.branch, undefined, execution.request.base).then(read =>
-                  read.kind === 'observed' ? read.branch : { state: 'unknown' as const, code: read.code },
-                ),
-              }
-            : {
-                atEnd: ports.sandbox.observeCheckout
-                  ? await ports.sandbox.observeCheckout({ environment }).catch(() => ({ status: 'unavailable' as const, code: 'CHECKOUT_OBSERVATION_FAILED' }))
-                  : null,
-                guestStop: 'guestShutdown' in stop && stop.guestShutdown ? `${stop.guestShutdown.result}:${stop.guestShutdown.reason}` : null,
-              }
+          ? {
+              // v2 ticket 06 (decision 2a): the boot left nothing on the host; progress is the Work branch tip on `origin` having advanced.
+              // (A budget end that left unpublished work is a loss: V2-10, one operational recovery and a substitute session.)
+              atEnd: null,
+              guestStop: null,
+              origin: await readOrigin(work, execution.request.branch, undefined, execution.request.base).then(read =>
+                read.kind === 'observed' ? read.branch : { state: 'unknown' as const, code: read.code },
+              ),
+            }
           : undefined;
       await releaseAfterCessation(session, work.work_id, executionId, stop?.cessationConfirmed ? 'confirmed' : 'unconfirmed', budgetEnd);
       observe(work.work_id, stop?.cessationConfirmed ? 'ended-slot-released' : 'ended-cessation-unconfirmed');
@@ -4035,7 +3993,7 @@ export function createDispatcher(deps: {
         // v2 ticket 12 (V2-17): without a persistent disk the death is a LOSS, recorded on the Work before the Slot is released (so before
         // any substitute can start): what Control itself reads on `origin` now (the Work branch tip and whether the terminate hook left a
         // marker ref), never the guest's word. The old session stays where it was recorded, as evidence; nothing continues it.
-        if (fromBranch && boot && observed && ended.kind === 'advanced')
+        if (boot && observed && ended.kind === 'advanced')
           await recordLossOf(work, execution, { environment: environment ?? null, boot }, observed, elapsed()).catch(() => {});
         if (ended.kind === 'advanced')
           await releaseAfterCessation(session, work.work_id, executionId, stop?.cessationConfirmed ? 'confirmed' : 'unconfirmed').catch(() => {});
@@ -4510,11 +4468,10 @@ export function createDispatcher(deps: {
       now: (ports.calendar ?? Date).now(),
       work_id: work.work_id,
       attemptId,
-      // An unavailable adapter stays eligible by what it declares, with its Slots closed: a Work only it can run waits for them.
+      // An unavailable adapter stays eligible, with its Slots closed: a Work only it can run waits for them.
       adapters: ports.sandboxes.map(item => ({
         adapter: item.adapter,
         capacity: deps.unavailableAdapters?.includes(item.adapter) ? 0 : item.capacity,
-        capabilities: item.sandbox.capabilities,
       })),
       authorizationObservedAt: authorization.observedAt,
       request: {
