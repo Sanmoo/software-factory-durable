@@ -47,7 +47,8 @@ test('build: one exclusive archive with checksum and manifest declaring the Node
     /^test\//,
     /^\.scratch\/factory-development-sdk/,
     /^docs\/evidence\/05-sdk-/,
-    // Nothing of Gondolin: its SDK profile, its evidence and the guest profile its assets were built from.
+    // Nothing of Gondolin: its package, its SDK profile, its evidence and the guest profile its assets were built from.
+    /^node_modules\/@earendil-works\/gondolin/,
     /^\.scratch\/factory-development-gondolin/,
     /^docs\/evidence\/gondolin-sdk-v1\//,
     /^provenance\//,

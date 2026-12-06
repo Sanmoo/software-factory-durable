@@ -23,7 +23,7 @@ export function fileDeadlineMs(recordedMs: number | undefined, remainingMs: numb
 
 /**
  * What a test may need from the host and some supported hosts lack: the systemd user manager (the Factory's Lambda guest, Alpine, has
- * none). No ci test needs KVM or the Gondolin native runner: the real-VM tests are skipped or run only in full.
+ * none).
  */
 export const capabilities = ['systemd-user'] as const;
 export type Capability = (typeof capabilities)[number];

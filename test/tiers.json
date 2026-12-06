@@ -138,7 +138,7 @@
     },
     "test/runner/fresh-tree.test.ts": {
       "full": true,
-      "reason": "Nightly only: 143 s in the ci lane is too expensive for the per-integration gate (supervisor, 2026-11-15); the ordering rule is covered in fast by runner.test.ts. Detached temp worktree of HEAD plus a 273 MB node_modules copy, then the whole ci static stage (prepare-sdk, tsc once, ESLint, dependency-cruiser) in it. ~40 s alone, 143 s in the ci lane at load ~15 (2026-11-15)."
+      "reason": "Nightly only: 143 s in the ci lane is too expensive for the per-integration gate (supervisor, 2026-11-15); the ordering rule is covered in fast by runner.test.ts. Detached temp worktree of HEAD plus a 273 MB node_modules copy, then the whole ci static stage (tsc once, ESLint, dependency-cruiser) in it. ~40 s alone, 143 s in the ci lane at load ~15 (2026-11-15)."
     }
   }
 }
