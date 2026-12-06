@@ -626,6 +626,24 @@ export const confirmActivation = (
     return [];
   });
 
+/**
+ * The Workers refused the preserved session a recovery asked to resume: the activation falls back to a new session with the recovery
+ * instruction, recorded as a replacement under the refusal code with the prompt actually sent.
+ */
+export const recordResumptionRefused = (
+  session: Session,
+  work_id: string,
+  executionId: string,
+  decision: NonNullable<ExecutionView['request']['session']>,
+  promptSha256: string,
+) =>
+  advance(session, work_id, executionId, { state: 'reserved', phases: ['activation-requested'] }, (execution, work) => {
+    execution.request.session = decision;
+    execution.request.promptSha256 = promptSha256;
+    history(work, 'session-resumption-refused', executionId, decision.reason);
+    return [];
+  });
+
 /** The fixed grant purpose of an activity (spec §8): publication activations publish; every other Builder activation only reads. */
 /** v2 ticket 06 (decision 1A): an Execution that publishes in its own boot holds the write grant from its start (the Builder Host refuses every push but the one leased push). */
 export const purposeOf = (execution: Pick<ExecutionView, 'request'>) =>

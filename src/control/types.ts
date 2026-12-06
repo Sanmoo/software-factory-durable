@@ -2009,6 +2009,7 @@ export type WorkView = {
           | 'execution-prepared'
           | 'execution-booted'
           | 'activation-requested'
+          | 'session-resumption-refused'
           | 'execution-started'
           | 'execution-ended'
           | 'execution-held'
@@ -2799,6 +2800,8 @@ export type ChainExecutionView = {
   recoveries: number;
   /** As in a Triage attempt: `active`, the Profiles of the Execution (null: none); `calls`, per MCP server (a Profile with no call was not used). */
   mcp: { active: string[] | null; calls: Record<string, number> };
+  /** A resumed Builder: `continue`, the earlier session was resumed; `replace`, a new session started, for `reason`. */
+  session?: { mode: 'continue' | 'replace'; reason: string };
   /** Ticket 41: the lost Builder request that blocked this Execution's recovery and the operator's explicit decision, if any. */
   blockedRequest?: {
     reference: string;

@@ -148,6 +148,9 @@ const mcpOf = (execution: ExecutionView): ChainExecutionView['mcp'] => ({
 const adapterView = (execution: ExecutionView) => execution.adapter ?? null;
 /** The interruption cause its worker knew (the code is unchanged); null = unknown, never invented. */
 const interruptionCauseOf = (execution: ExecutionView) => execution.end?.cause ?? null;
+/** Whether a resumed Builder continued the earlier session or started a new one, and why; absent for an Execution that decided nothing. */
+const sessionOf = (execution: ExecutionView): Pick<ChainExecutionView, 'session'> =>
+  execution.request.session ? { session: { mode: execution.request.session.mode, reason: execution.request.session.reason } } : {};
 function chainExecution(execution: ExecutionView): ChainExecutionView {
   return {
     executionId: execution.executionId,
@@ -170,6 +173,7 @@ function chainExecution(execution: ExecutionView): ChainExecutionView {
     verification: execution.review?.verification?.status ?? null,
     recoveries: execution.recovery?.length ?? 0,
     mcp: mcpOf(execution),
+    ...sessionOf(execution),
     blockedRequest: execution.blockedRequest
       ? {
           reference: execution.blockedRequest.reference,

@@ -15,7 +15,7 @@ import { untilHolds } from '../runner/budget.js';
 // Workers activate/observe/deliver, credentials). NOT evidence of a real session reopened by the SDK (see the I-local worker tests).
 const sha = (question: string, context: string) => createHash('sha256').update(JSON.stringify({ question, context })).digest('hex');
 const qid = (n: number) => `0b9c6a52-3d3e-4c8f-9a51-${String(n).padStart(12, '0')}`;
-type Script = { kind: 'complete'; hold?: Promise<void> } | { kind: 'ask'; questionId: string; question: string };
+type Script = { kind: 'complete'; hold?: Promise<void> } | { kind: 'ask'; questionId: string; question: string } | { kind: 'fail'; code: string };
 const sessionRef = (n: number, profile: Partial<WorkerSessionRef['profile']> = {}): WorkerSessionRef => ({
   ref: `r/boot${n}/w-abc/profile/sessions/s${n}.jsonl`,
   sessionId: `5e55a0b0-0000-4000-8000-${String(n).padStart(12, '0')}`,
@@ -43,11 +43,15 @@ function executionDoubles(
     builder?: AdapterExecutionPorts['builder'];
     /** Whether the next `stop` confirms the own boot's cessation (default always). */
     cessation?: () => boolean;
+    /** The Workers refuse to continue a session with this code (the copy they verify before launching). */
+    refuseContinuation?: string;
   } = {},
 ) {
   const calls: { kind: string; detail?: unknown }[] = [];
   let sessions = 0;
+  let calendarOffsetMs = 0;
   const ports: AdapterExecutionPorts = {
+    calendar: { now: () => Date.now() + calendarOffsetMs },
     builder: options.builder ?? { skillPack: 'factory-skills-v4', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
     sandboxes: [
       {
@@ -111,6 +115,10 @@ function executionDoubles(
     },
     workers: {
       async activate(invocation, _delivery, events) {
+        if (invocation.continuation && options.refuseContinuation) {
+          calls.push({ kind: 'activate-refused', detail: { continuation: invocation.continuation } });
+          throw new Error(options.refuseContinuation);
+        }
         const script = scripts.shift() ?? { kind: 'complete' };
         calls.push({
           kind: 'activate',
@@ -141,6 +149,7 @@ function executionDoubles(
             await script.hold;
             return { status: 'success' as const, receipt, session };
           }
+          if (script.kind === 'fail') return { status: 'failure' as const, code: script.code, session };
           const question: WorkerQuestion = {
             questionId: script.questionId,
             question: script.question,
@@ -174,7 +183,13 @@ function executionDoubles(
           }),
     },
   };
-  return { ports, calls };
+  return {
+    ports,
+    calls,
+    jumpCalendar: (ms: number) => {
+      calendarOffsetMs += ms;
+    },
+  };
 }
 
 async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote, scripts: Script[], options: Parameters<typeof executionDoubles>[1] = {}) {
@@ -785,5 +800,78 @@ test('ticket 19 x 11: PROMPT_TOO_LARGE is a proven non-start: the reserved corre
     [blocked.execution!.charge!.kind, blocked.execution!.charge!.state, blocked.budget!.corrections.reserved, blocked.budget!.corrections.consumed],
     ['correction', 'released', null, 0],
   );
+  await h.stop();
+});
+
+/** The Work of Ticket 3 after its first Execution ended with `code` and the recovery that follows it ended too (2 activations). */
+async function interruptedThenRecovered(h: Awaited<ReturnType<typeof harness>>, attempted = 2) {
+  await h.start();
+  await h.settle(async () => (await h.byNumber())[3]?.execution?.end?.outcome === 'failure' && !(await h.byNumber())[3]!.execution!.slot.held, 'interrupted');
+  const interrupted = (await h.byNumber())[3]!;
+  h.execution.jumpCalendar(60000);
+  await h.settle(
+    async () => h.activations().length === attempted && (await h.byNumber())[3]!.execution!.executionId !== interrupted.execution!.executionId,
+    'recovery activation',
+  );
+  await h.settle(async () => (await h.byNumber())[3]!.execution!.state === 'ended', 'recovery ended');
+  return { interrupted, recovered: (await h.byNumber())[3]! };
+}
+
+test('a recovery after an interruption with the environment preserved resumes the recorded session with `continue` and the resumption message', async t => {
+  const h = await harness(t, { pulls: {}, issues: [remoteIssue(3)] }, [{ kind: 'fail', code: 'WORKER_INTERRUPTED' }, { kind: 'complete' }]);
+  const { interrupted, recovered } = await interruptedThenRecovered(h);
+  assert.deepEqual(interrupted.execution!.end!.session, sessionRef(1));
+  const second = h.activations()[1]!;
+  assert.deepEqual(second.continuation, { session: sessionRef(1) });
+  assert.equal(second.context.phaseId, 'builder-continuation');
+  assert.match(second.prompt, /^continue\nFactory resumption of the SAME session/);
+  assert.match(second.prompt, /interrupted \(WORKER_INTERRUPTED\)/);
+  assert.match(second.prompt, /never repeat a tool call blindly/);
+  assert.doesNotMatch(second.prompt, /Factory recovery instruction|\/implement /);
+  assert.deepEqual(
+    [recovered.execution!.interruption!.reason, recovered.execution!.charge!.kind, recovered.budget!.recoveries.consumed],
+    ['OPERATIONAL_RECOVERY', 'recovery', 1],
+    'the recovery is charged as before',
+  );
+  assert.deepEqual(
+    { ...recovered.execution!.request.session!, decidedAt: undefined },
+    { mode: 'continue', reason: 'SESSION_COMPATIBLE', previousExecutionId: interrupted.execution!.executionId, previous: sessionRef(1), decidedAt: undefined },
+  );
+  const chain = (await h.show(recovered.work_id)).chain.executions;
+  assert.deepEqual(chain.find(item => item.executionId === recovered.execution!.executionId)!.session, { mode: 'continue', reason: 'SESSION_COMPATIBLE' });
+  assert.equal(chain.find(item => item.executionId === interrupted.execution!.executionId)!.session, undefined);
+  await h.stop();
+});
+
+test('a recovery whose recorded session the Host no longer finds starts a new session with the recovery instruction, and says why', async t => {
+  const h = await harness(t, { pulls: {}, issues: [remoteIssue(3)] }, [{ kind: 'fail', code: 'WORKER_INTERRUPTED' }, { kind: 'complete' }], {
+    observe: () => ({ state: 'lost', code: 'SESSION_FILE_MISSING', differences: [] }),
+  });
+  const { recovered } = await interruptedThenRecovered(h);
+  const second = h.activations()[1]!;
+  assert.equal(second.continuation, null);
+  assert.equal(second.context.phaseId, 'builder-recovery');
+  assert.match(second.prompt, /^Factory recovery instruction for Ticket /);
+  assert.deepEqual([recovered.execution!.request.session!.mode, recovered.execution!.request.session!.reason], ['replace', 'SESSION_LOST']);
+  const chain = (await h.show(recovered.work_id)).chain.executions;
+  assert.deepEqual(chain.find(item => item.executionId === recovered.execution!.executionId)!.session, { mode: 'replace', reason: 'SESSION_LOST' });
+  await h.stop();
+});
+
+test('a recovery whose preserved session the Workers refuse falls back to a new session with the recovery instruction and records the refusal', async t => {
+  const h = await harness(t, { pulls: {}, issues: [remoteIssue(3)] }, [{ kind: 'fail', code: 'WORKER_INTERRUPTED' }, { kind: 'complete' }], {
+    refuseContinuation: 'WORKER_SESSION_UNAVAILABLE',
+  });
+  const { recovered } = await interruptedThenRecovered(h);
+  assert.equal(h.execution.calls.filter(call => call.kind === 'activate-refused').length, 1, 'the resumption was asked once');
+  const second = h.activations()[1]!;
+  assert.equal(second.continuation, null);
+  assert.equal(second.context.phaseId, 'builder-recovery');
+  assert.match(second.prompt, /^Factory recovery instruction for Ticket /);
+  const execution = recovered.execution!;
+  assert.deepEqual([execution.request.session!.mode, execution.request.session!.reason], ['replace', 'WORKER_SESSION_UNAVAILABLE']);
+  assert.equal(execution.request.promptSha256, createHash('sha256').update(second.prompt).digest('hex'), 'the prompt actually sent is recorded');
+  assert.deepEqual([execution.end!.outcome, recovered.budget!.recoveries.consumed], ['completed', 1]);
+  assert.ok(recovered.history.some(item => item.event === 'session-resumption-refused' && item.detail === 'WORKER_SESSION_UNAVAILABLE'));
   await h.stop();
 });

@@ -126,6 +126,8 @@ export function recoveryDoubles(
     capacity?: number;
     observe?: boolean;
     observeStart?: boolean;
+    /** The Workers observe every recorded Builder session as intact and compatible (absent: no session observation is composed). */
+    observeSession?: boolean;
     reviews?: boolean;
     review28?: Review28;
     onPrepare?: () => Promise<void>;
@@ -553,6 +555,9 @@ export function recoveryDoubles(
         log(`deliver-${directive.kind}`);
         return { status: directive.kind === 'withdraw-credential' ? ('withdrawn' as const) : ('delivered' as const) };
       },
+      ...(options.observeSession
+        ? { observe: async (input: { session: WorkerSessionRef }) => ({ session: { state: 'compatible' as const, session: input.session }, limitations: [] }) }
+        : {}),
       ...(options.observeStart === false
         ? {}
         : { observeStart: (input: { workId: string; executionId: string; invocationId: string }) => workers.observeStart(input) }),
