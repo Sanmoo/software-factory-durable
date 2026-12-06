@@ -80,3 +80,7 @@ export function readTicketTool(records: Pick<Records, 'read'>, ticket: TicketCap
     },
   };
 }
+
+/** The tools that serve the Ticket of an activation: `read_ticket` when the Host serves one, none otherwise. */
+export const ticketTools = (records: Pick<Records, 'read'>, ticket: TicketCapture | undefined): ToolDefinition[] =>
+  ticket ? [readTicketTool(records, ticket)] : [];

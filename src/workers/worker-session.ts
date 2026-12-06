@@ -37,7 +37,7 @@ import {
   type HandoffEvent,
 } from './builder-handoff.js';
 import { createToolLedger } from './gates.js';
-import { readTicketTool } from './read-ticket.js';
+import { ticketTools } from './read-ticket.js';
 import { composeOpinion, createReadObserver, type SessionMode, observedRead, recordOpinion, reviewerBashOffered } from './review.js';
 import { reviewerTools } from './reviewer-tools.js';
 import {
@@ -390,10 +390,9 @@ export async function executeSession(options: Options, invocation: Invocation, r
         tools.push('edit');
       }
       // The whole Ticket, for the Builder and the Reviewers alike, when the Host serves it.
-      if (invocation.ticket) {
-        customTools.push(readTicketTool(options.records, invocation.ticket));
-        tools.push('read_ticket');
-      }
+      const ticket = ticketTools(options.records, invocation.ticket);
+      customTools.push(...ticket);
+      tools.push(...ticket.map(tool => tool.name));
       mcp = await builderMcp(options, invocation, signal);
       customTools.push(...mcp.tools);
       // Reviewer with a review input: the SAME native read, observed by the Host (reads, failures, truncation) for the opinion checks.

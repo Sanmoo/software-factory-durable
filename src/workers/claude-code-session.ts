@@ -46,7 +46,7 @@ import { invocationBudget, size, type QualificationLimit, type QualificationLimi
 import { reviewerRead } from './read.js';
 import { composeOpinion, createReadObserver, type SessionMode, observedRead, recordOpinion, reviewerBashOffered } from './review.js';
 import { reviewerTools } from './reviewer-tools.js';
-import { readTicketTool } from './read-ticket.js';
+import { readTicketTool, ticketTools } from './read-ticket.js';
 import { builderToolNames } from './session-ref.js';
 import type { ClaudeCodeUsageLine } from './session-usage.js';
 import { loadSkillPack, skillPackForRole, skillPacks } from './skill-pack.js';
@@ -377,7 +377,7 @@ function reviewerSessionTools(options: Options, invocation: Invocation, observer
   if (!invocation.review) throw new Error('WORKER_POLICY_ROLE_DENIED');
   const [read, ...bash] = reviewerTools(invocation.context, options.sandbox, critical, observer, reviewerBashOffered(invocation));
   return {
-    tools: [observedRead(read!, observer), ...bash, ...(invocation.ticket ? [readTicketTool(options.records, invocation.ticket)] : [])],
+    tools: [observedRead(read!, observer), ...bash, ...ticketTools(options.records, invocation.ticket)],
     gate: undefined,
     ledger: undefined,
     asked: () => undefined,

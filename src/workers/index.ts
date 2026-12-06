@@ -278,11 +278,16 @@ export function createWorkers(configuration?: Configuration) {
       return null;
     }
   };
-  /** Records the whole Ticket of one activation (a Records failure refuses the launch before anything started). */
+  /**
+   * Records the whole Ticket of one activation, when it has one (an abort or a Records failure refuses the launch before anything
+   * started).
+   */
   const ticketCaptureOf = async (root: string, invocation: Invocation) => {
+    if (invocation.ticketDocument === undefined) return undefined;
+    if (invocation.signal.aborted) throw new Error('WORKER_LAUNCH_INVALID');
     const records = await protectedRecords(root);
     if (!records) throw new Error('WORKER_LAUNCH_INVALID');
-    return recordTicketDocument(records, invocation.context, invocation.ticketDocument!).catch(() => {
+    return recordTicketDocument(records, invocation.context, invocation.ticketDocument).catch(() => {
       throw new Error('WORKER_LAUNCH_INVALID');
     });
   };
@@ -511,9 +516,8 @@ export function createWorkers(configuration?: Configuration) {
               }),
             }
           : baseProfile;
-      if (invocation.signal.aborted) throw new Error('WORKER_LAUNCH_INVALID');
       // The whole Ticket goes to Records first: only its capture travels in the launch, so its size never weighs on the launch frame.
-      const ticket = invocation.ticketDocument === undefined ? undefined : await ticketCaptureOf(configuration.root, invocation);
+      const ticket = await ticketCaptureOf(configuration.root, invocation);
       const request = workerLaunchSchema.safeParse({
         context: invocation.context,
         prompt: invocation.prompt,
