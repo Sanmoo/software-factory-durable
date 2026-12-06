@@ -14,7 +14,7 @@ import { blockedRecoveryOwner, catalogedFailure, failurePhases, impediment } fro
 import { preservationClaim, recreatedClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import { gateRefusedCode } from './preservation.js';
 import { notPublishableImpediment } from './dependencies.js';
-import { ticketContentSection, type TicketText } from './continuation.js';
+import { ticketBriefSection, type TicketBrief } from './continuation.js';
 
 /** Persisted waits of the operational recoveries of one Work (spec §4.4): 5/15/45 s, the last one repeated for explicitly granted extra units. */
 export const recoveryWaitsSeconds = [5, 15, 45] as const;
@@ -846,8 +846,8 @@ export function interruptionRecoveryPrompt(input: {
   summary?: string | null;
   /** v2 ticket 08 (V2-11): the environment was recreated (no persistent disk); the prompt starts with the fixed notice and claims no preservation. */
   recreated?: RecreatedContext | null;
-  /** A Jira Work: the Card's text persisted with the request. */
-  ticketContent?: TicketText | null;
+  /** The Ticket's reference and summary (the Builder reads the whole Ticket with `read_ticket`). */
+  ticket?: TicketBrief | null;
   /** The cause the previous Builder's Host recorded at its end; absent when unknown (nothing is invented). */
   cause?: InterruptionCause | undefined;
 }): string {
@@ -873,7 +873,7 @@ export function interruptionRecoveryPrompt(input: {
       'no process of it survives. The output of its last tool call may be lost: inspect the current state (files, git status/log, /artifacts) before ' +
       'repeating anything, and never repeat a tool call blindly.',
     `Read ${input.skillDirectory}/skills/implement/SKILL.md with the read tool and follow its instructions, resuming from the preserved state.`,
-    ...ticketContentSection(input.ticketContent),
+    ...ticketBriefSection(input.ticket),
     ...(input.summary ? ['', input.summary] : []),
     '',
     'Reason recorded by the Factory:',

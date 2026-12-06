@@ -208,6 +208,7 @@ export async function run(input: unknown, parentSignal: AbortSignal, ipc?: Worke
     ...(bootstrap.builderBudget === undefined ? {} : { builderBudget: bootstrap.builderBudget }),
     ...present('reviewerBudget', bootstrap.reviewerBudget),
     mcp: bootstrap.mcp,
+    ...present('ticket', bootstrap.ticket),
     ...(bootstrap.deadlineMs === undefined ? {} : { deadlineMs: bootstrap.deadlineMs }),
     ...(bootstrap.editSourceMaxBytes === undefined ? {} : { editSourceMaxBytes: bootstrap.editSourceMaxBytes }),
     ...(bootstrap.handoff === undefined ? {} : { handoff: bootstrap.handoff }),

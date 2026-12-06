@@ -10,6 +10,7 @@ import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import type { ScriptedTurn } from './anthropic-api.fixture.js';
 import { context, guestDisk, modelId, pack } from './claude-code-guest.fixture.js';
 import { attemptShell, triagerAttempt, type TriagerAttemptOptions } from './claude-code-triager.fixture.js';
+import { recordTicketDocument } from '../../src/workers/read-ticket.js';
 
 // The Claude Code Harness doubled in this process: the Agent SDK's `query` streams the messages the pinned binary streams for each scripted
 // response, and runs the Factory's MCP tools in this process. The Factory's session code runs as is, by import, against the real owner
@@ -121,6 +122,8 @@ export type Reviewer = {
   onBash?: (command: string) => Promise<void>;
   /** The worker's profile directory, with its sessions directory; absent, one of this run. */
   directory?: string;
+  /** The whole Ticket the Host serves with read_ticket; absent, none. */
+  ticket?: string;
 };
 
 /** A Reviewer's session on the doubled Harness, by import: its result, the guest disk's calls and what the Harness saw. */
@@ -133,7 +136,14 @@ export async function reviewInProcess(t: TestContext, turns: HarnessTurn[], owne
     review: owner.review as never,
     ...(owner.reviewerBash && { reviewerBash: true }),
   };
-  const run = await inProcess(t, turns, owner, invocation, { reviewerBash: owner.reviewerBash === true });
+  const run = await inProcess(
+    t,
+    turns,
+    owner,
+    invocation,
+    { reviewerBash: owner.reviewerBash === true },
+    owner.ticket === undefined ? {} : { ticket: owner.ticket },
+  );
   return { ...run, result: run.result as typeof run.result & { opinion: Record<string, unknown> } };
 }
 
@@ -147,6 +157,8 @@ export type SessionPolicies = {
   bootSwap?: AbortSignal;
   /** Runs while each Bash call runs in the guest. */
   onBash?: (command: string) => Promise<void>;
+  /** The whole Ticket the Host serves with read_ticket; absent, none. */
+  ticket?: string;
 };
 
 /** A Builder's session on the doubled Harness, by import, with the pack and an edit bound as the process fixture's `launch` starts it. */
@@ -212,7 +224,9 @@ async function inProcess(
     modelId,
     credentialFile,
   };
-  const invocation = { ...started, signal: policies.signal ?? new AbortController().signal };
+  // The Workers facade records the Ticket in the protected Records before the launch; the session serves it from there.
+  const ticket = policies.ticket === undefined ? undefined : await recordTicketDocument(f.records, started.context, policies.ticket);
+  const invocation = { ...started, ...(ticket && { ticket }), signal: policies.signal ?? new AbortController().signal };
   const receipt = await startWorker(profile, f.records, invocation);
   const oauth = { acknowledgeSecrets: async () => {}, registerSecret: (value: string) => f.records.registerSecret(value), publicInputIsSafe: () => true };
   const sandbox = createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint });

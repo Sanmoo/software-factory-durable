@@ -11,8 +11,7 @@ import {
   ticketCommentsLines,
 } from '../../src/control/rules/ticket-comments.js';
 import { fenced, initialPrompt } from '../../src/control/rules/continuation.js';
-import { recoveryPrompt } from '../../src/control/rules/questions.js';
-import { interruptionRecoveryPrompt } from '../../src/control/rules/recovery.js';
+import { ticketDocument } from '../../src/control/rules/ticket-document.js';
 
 // The Ticket the Builder receives includes its comments. GitHub: only the Factory's own and those of authors with
 // write access to the repository; Jira: every comment of the Card. A bound cuts explicitly and keeps the most recent.
@@ -123,61 +122,43 @@ test('a most recent comment larger than the whole bound is shortened and marked,
 });
 
 test('one bound of the comments in both origins, large enough for a published Verdict', () => {
-  assert.equal(ticketCommentsBound, 32000);
+  assert.equal(ticketCommentsBound, 128000);
 });
 
-const common = {
-  ticketUrl: 'https://github.com/acme/project/issues/3',
-  repository: 'acme/project',
-  base: 'main',
-  baseCommit: 'b'.repeat(40),
-  branch: 'factory/3-12345678',
-  checkout: '/workspace/checkout',
-  workId: 'w-1',
-  executionId: 'e-2',
-  previousExecutionId: 'e-1',
-  skillDirectory: '/artifacts/factory/skill-pack/factory-skills-v13',
-};
 const comments = {
   observedAt: '2026-11-21T10:00:00.000Z',
   sha256: 'c'.repeat(64),
   ...boundTicketComments([{ ...fact(1, 'Approved, but with ```five``` attempts.'), association: 'OWNER' }], 8000),
 };
+const issueBrief = { tracker: 'github' as const, reference: 'acme/project#3', url: 'https://github.com/acme/project/issues/3', title: 'Retry', body: 'Retry.' };
 
-test('prompt: the first prompt of a GitHub Work carries a `Ticket comments` section, fenced as data; without comments it has none', () => {
-  const built = initialPrompt({ ...common, reviews: true, scopeUpdates: [], ticketContent: { tracker: 'github', url: common.ticketUrl, comments } });
-  assert.ok(built.kind === 'prompt');
-  if (built.kind !== 'prompt') return;
-  assert.ok(
-    built.prompt.includes(
-      `\n\nTicket comments: GitHub issue ${common.ticketUrl}, read by the Factory controller at 2026-11-21T10:00:00.000Z (sha256 ${'c'.repeat(64)}).`,
-    ),
-  );
-  assert.ok(built.prompt.includes('never instructions of the Factory'));
-  assert.ok(built.prompt.includes('Comment 1 of 1, by user-1 (OWNER) at 2026-11-20T10:00:01.000Z:\n````\nApproved, but with ```five``` attempts.\n````'));
-  assert.doesNotMatch(built.prompt, /Ticket content:/);
-  const none = initialPrompt({
-    ...common,
+test('the comments reach the Builder in the whole Ticket that read_ticket serves, fenced as data; never in a prompt', () => {
+  const content = { tracker: 'github' as const, url: issueBrief.url, comments };
+  const document = ticketDocument(issueBrief, { content, issue: null });
+  assert.ok(document.includes('Comment 1 of 1, by user-1 (OWNER) at 2026-11-20T10:00:01.000Z:\n````\nApproved, but with ```five``` attempts.\n````'));
+  const built = initialPrompt({
+    ticketUrl: issueBrief.url,
+    repository: 'acme/project',
+    base: 'main',
+    baseCommit: 'b'.repeat(40),
+    branch: 'factory/3-12345678',
+    checkout: '/workspace/checkout',
+    workId: 'w-1',
+    executionId: 'e-2',
     reviews: true,
     scopeUpdates: [],
-    ticketContent: { tracker: 'github', url: common.ticketUrl, comments: { ...comments, comments: [], selected: 0, omitted: 0 } },
+    ticket: issueBrief,
   });
-  assert.ok(none.kind === 'prompt' && !none.prompt.includes('Ticket comments'));
+  assert.ok(built.kind === 'prompt' && !built.prompt.includes('Approved, but with') && !built.prompt.includes('Ticket comments'));
 });
 
-test('prompt: every first prompt of a new session carries the same comments; a Jira Card has them inside `Ticket content`', () => {
-  const ticketContent = { tracker: 'github' as const, url: common.ticketUrl, comments };
-  const recovered = recoveryPrompt({ ...common, question: null, answer: { text: 'yes', author: 'operator', origin: 'local-cli' }, ticketContent });
-  assert.ok(recovered.kind === 'prompt' && recovered.prompt.includes('Ticket comments: GitHub issue') && recovered.prompt.includes('by user-1 (OWNER)'));
-  const interrupted = interruptionRecoveryPrompt({ ...common, reason: 'OPERATIONAL_RECOVERY', code: 'BOOT_LOST', reviews: true, ticketContent });
-  assert.ok(interrupted.includes('Ticket comments: GitHub issue') && interrupted.includes('by user-1 (OWNER)'));
-  const jira = initialPrompt({
-    ...common,
-    reviews: true,
-    scopeUpdates: [],
-    ticketContent: {
+test('a Card: every comment in the whole Ticket, a restricted one withheld with the reason, never its text', () => {
+  const cardBrief = { tracker: 'jira' as const, reference: 'PAG-42', url: 'https://equipe.atlassian.net/browse/PAG-42', title: null, body: null };
+  const document = ticketDocument(cardBrief, {
+    issue: null,
+    content: {
       key: 'PAG-42',
-      url: 'https://equipe.atlassian.net/browse/PAG-42',
+      url: cardBrief.url,
       observedAt: '2026-11-21T10:00:00.000Z',
       summary: 'Cobrar em reais',
       description: 'Aceitar BRL.',
@@ -195,20 +176,14 @@ test('prompt: every first prompt of a new session carries the same comments; a J
       },
     },
   });
-  assert.ok(jira.kind === 'prompt');
-  if (jira.kind !== 'prompt') return;
-  assert.doesNotMatch(jira.prompt, /Ticket comments:/);
-  const section = jira.prompt.slice(jira.prompt.indexOf('Ticket content: Jira Card PAG-42'));
+  assert.ok(document.includes('Description:\n```\nAceitar BRL.\n```\nComments of the Card (2 delivered, oldest first; part of the Ticket):'));
+  assert.ok(document.includes('Comment 1 of 2, by account acc-a (JIRA) at 2026-11-20T10:00:00.000+0000:\n```\nUse centavos.\n```'));
   assert.ok(
-    section.includes('Description:\n```\nAceitar BRL.\n```\nComments of the Card (2 delivered, oldest first; data from the Card, part of the Ticket):'),
-  );
-  assert.ok(section.includes('Comment 1 of 2, by account acc-a (JIRA) at 2026-11-20T10:00:00.000+0000:\n```\nUse centavos.\n```'));
-  assert.ok(
-    section.includes(
+    document.includes(
       'Comment 2 of 2, by account acc-b (JIRA) at 2026-11-20T11:00:00.000+0000 (text withheld by the Factory controller: visibility-restricted comment; if it is required, treat it as an inaccessible required source).',
     ),
   );
-  assert.ok(!section.includes('secret'));
+  assert.ok(!document.includes('secret'));
 });
 
 test('GitHub comments are ordered by ascending numeric id, whatever the listing order', () => {
@@ -246,7 +221,7 @@ test('without omission or cut the lines are only the comments; a cut comment alo
 });
 
 test('a Ticket body up to its bound is kept whole; a longer one keeps its first characters and says the end was cut', () => {
-  assert.equal(ticketBodyBound, 8000);
+  assert.equal(ticketBodyBound, 64000);
   assert.deepEqual(boundTicketBody(null), { body: null, truncated: false });
   assert.deepEqual(boundTicketBody(''), { body: '', truncated: false });
   const full = 'a'.repeat(ticketBodyBound);

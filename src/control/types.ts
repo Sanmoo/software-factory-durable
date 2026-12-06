@@ -514,7 +514,7 @@ export type ExecutionPorts = {
       executionId: string;
       invocationId: string;
       session: WorkerSessionRef;
-      next: Pick<Invocation, 'skillPack' | 'copyOutput' | 'editSourceMaxBytes'> & { handoff: boolean };
+      next: Pick<Invocation, 'skillPack' | 'copyOutput' | 'editSourceMaxBytes'> & { handoff: boolean; ticket?: boolean };
     }): Promise<{ session: SessionObservation; limitations: string[] }>;
     /** Ticket 26 (Q6 `observe`, receipt facet): the protected start receipt of an invocation, without notification and without rerunning. */
     observeStart?(input: { workId: string; executionId: string; invocationId: string }): Promise<StartObservation>;

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createWorkers } from '../../src/workers/index.js';
+import { createRecords } from '../../src/records/index.js';
 import { listen, protocolVersion, type Envelope } from '../../src/protocol/index.js';
 import { workerRuntimeDirectory } from '../../src/platform/host/index.js';
 
@@ -293,4 +294,31 @@ test('ticket 18: the Builder system prompt is chosen per session from its phase 
     /BUILDER_SESSION_MODE_UNSUPPORTED/,
   );
   assert.equal(o.received.filter(message => message.kind === 'launch-worker').length, launches, 'nothing launched');
+});
+
+test('the whole Ticket of an activation goes to the protected Records; the launch carries only its capture, whatever its size', async t => {
+  const o = await owner(t, () => ({ status: 'success', receipt }));
+  const facade = createWorkers({ root: o.root, profile: oauth, knownSecrets: [] });
+  const document = `Ticket: GitHub issue acme/project#3.\n${'Uma spec longa, comentada no Ticket. '.repeat(6000)}\n`;
+  const handle = await facade.activate({
+    context: context('builder', 'builder-ticket'),
+    prompt: '/implement x',
+    signal: new AbortController().signal,
+    modelBudget: 'builder-v1',
+    ticketDocument: document,
+  });
+  t.after(() => handle.close());
+  await handle.started;
+  const launch = o.received.find(message => message.kind === 'launch-worker')!;
+  const ticket = launch.payload.ticket as { reference: { workId: string; id: string }; bytes: number };
+  assert.deepEqual([ticket.reference.workId, ticket.bytes], [workId, Buffer.byteLength(document)]);
+  assert.ok(!JSON.stringify(launch.payload).includes('Uma spec longa'), 'the text never travels in the launch');
+  const records = await createRecords({ root: o.root });
+  const parts: Buffer[] = [];
+  for (let offset = 0; offset < ticket.bytes;) {
+    const page = await records.read({ reference: ticket.reference as never, offset, limit: 65536 });
+    parts.push(page.data);
+    offset = page.nextOffset;
+  }
+  assert.equal(Buffer.concat(parts).toString('utf8'), document);
 });

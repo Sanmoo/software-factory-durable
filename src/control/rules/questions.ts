@@ -1,6 +1,6 @@
 import { questionMarkerPrefix } from '../../contracts/index.js';
 import type { QuestionView, WorkView } from '../types.js';
-import { fenced, scopeSection, ticketContentSection, type ScopeText, type TicketText } from './continuation.js';
+import { fenced, scopeSection, ticketBriefSection, type ScopeText, type TicketBrief } from './continuation.js';
 import { preservationClaim, recreatedClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import { isDeveloperAssociation } from './ticket-comments.js';
 
@@ -269,8 +269,8 @@ export function recoveryPrompt(input: {
   summary?: string | null;
   /** v2 ticket 08 (V2-11): the environment was recreated (no persistent disk); the prompt starts with the fixed notice and claims no preservation. */
   recreated?: RecreatedContext | null;
-  /** A Jira Work: the Card's text persisted with the request (never dropped under the size bound). */
-  ticketContent?: TicketText | null;
+  /** The Ticket's reference and summary (the Builder reads the whole Ticket with `read_ticket`). */
+  ticket?: TicketBrief | null;
 }): { kind: 'prompt'; prompt: string } | { kind: 'too-large'; bytes: number } {
   const known = input.known;
   // Identities the Factory observed are quoted only in their exact canonical form (otherwise omitted, never interpreted).
@@ -297,7 +297,7 @@ export function recoveryPrompt(input: {
         (input.replacement ? ` (reason: ${input.replacement.reason})` : '') +
         '.',
       `Read ${input.skillDirectory}/skills/implement/SKILL.md with the read tool and follow its instructions for resuming this Work in a new session.`,
-      ...ticketContentSection(input.ticketContent),
+      ...ticketBriefSection(input.ticket),
       ...(known
         ? [
             '',

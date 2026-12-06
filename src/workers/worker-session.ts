@@ -37,6 +37,7 @@ import {
   type HandoffEvent,
 } from './builder-handoff.js';
 import { createToolLedger } from './gates.js';
+import { readTicketTool } from './read-ticket.js';
 import { composeOpinion, createReadObserver, type SessionMode, observedRead, recordOpinion, reviewerBashOffered } from './review.js';
 import { reviewerTools } from './reviewer-tools.js';
 import {
@@ -387,6 +388,11 @@ export async function executeSession(options: Options, invocation: Invocation, r
       if (editEnabled) {
         customTools.push(builderEdit(invocation.context, options.sandbox, critical, invocation.editSourceMaxBytes));
         tools.push('edit');
+      }
+      // The whole Ticket, for the Builder and the Reviewers alike, when the Host serves it.
+      if (invocation.ticket) {
+        customTools.push(readTicketTool(options.records, invocation.ticket));
+        tools.push('read_ticket');
       }
       mcp = await builderMcp(options, invocation, signal);
       customTools.push(...mcp.tools);

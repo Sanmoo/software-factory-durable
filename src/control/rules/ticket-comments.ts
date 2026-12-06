@@ -64,12 +64,12 @@ const bytes = (text: string) => new TextEncoder().encode(text).length;
 /** Bytes a comment costs besides its text (header line and fence). */
 const commentOverheadBytes = 200;
 /**
- * Bound of the comments of one Ticket, in UTF-8 bytes, in both origins (it was raised from 8,000, and from the 2,000 to
- * 8,000 a Card had). It has to hold the largest Verdict comment a Triage publishes (a 24,000-byte Verdict text under its heading) whole,
- * with room for later comments of people: the Verdict is the only thing the Builder gets from the Triage, so it is never the part that
- * is cut. The Card's own text travels beside it under its own bound.
+ * Bound of the comments of one Ticket, in UTF-8 bytes, in both origins. It holds the largest Verdict comment a Triage publishes (a
+ * 24,000-byte Verdict text under its heading) whole, with room for long specs people comment: the comments reach the Builder and the
+ * Reviewers through `read_ticket`, never in a prompt, so their size never blocks an activation. The Card's own text travels beside them
+ * under its own bound.
  */
-export const ticketCommentsBound = 32000;
+export const ticketCommentsBound = 128000;
 /** The longest beginning of `text` within `maxBytes`, cut between characters. */
 function beginning(text: string, maxBytes: number): string {
   let kept = '';
@@ -128,7 +128,7 @@ export function ticketCommentsLines(bounded: BoundedComments, fenced: (text: str
 }
 
 /** Bound of the body of a GitHub issue, in characters: the same as the description of a Jira Card (`maxDescriptionChars` of the Jira adapter). */
-export const ticketBodyBound = 8000;
+export const ticketBodyBound = 64000;
 /** The body within the bound; `truncated` says the end was cut. */
 export function boundTicketBody(body: string | null): { body: string | null; truncated: boolean } {
   if (body === null || body.length <= ticketBodyBound) return { body, truncated: false };

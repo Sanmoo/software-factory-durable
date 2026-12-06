@@ -16,6 +16,7 @@ import {
   type WorkerLaunch,
 } from '../platform/host/index.js';
 import { builderToolNames, compareSessionProfile } from './session-ref.js';
+import { recordTicketDocument } from './read-ticket.js';
 import { connect, protocolVersion, type Channel, type Envelope } from '../protocol/index.js';
 import type { Invocation } from './worker-start.js';
 import type { WorkerIpc } from './worker-process.js';
@@ -276,6 +277,14 @@ export function createWorkers(configuration?: Configuration) {
       return null;
     }
   };
+  /** Records the whole Ticket of one activation (a Records failure refuses the launch before anything started). */
+  const ticketCaptureOf = async (root: string, invocation: Invocation) => {
+    const records = await protectedRecords(root);
+    if (!records) throw new Error('WORKER_LAUNCH_INVALID');
+    return recordTicketDocument(records, invocation.context, invocation.ticketDocument!).catch(() => {
+      throw new Error('WORKER_LAUNCH_INVALID');
+    });
+  };
   return {
     /**
      * Ticket 26 — Q6 `observe`, receipt facet: the complete synchronized start receipt the worker host wrote in the protected Records BEFORE any
@@ -381,7 +390,7 @@ export function createWorkers(configuration?: Configuration) {
       executionId: string;
       invocationId: string;
       session: WorkerSessionRef;
-      next: Pick<Invocation, 'skillPack' | 'copyOutput' | 'editSourceMaxBytes'> & { handoff: boolean };
+      next: Pick<Invocation, 'skillPack' | 'copyOutput' | 'editSourceMaxBytes'> & { handoff: boolean; ticket?: boolean };
     }): Promise<{ session: SessionObservation; limitations: string[] }> {
       const limitations = [
         'Session availability and compatibility only; the SDK may still refuse it, and delivery of a continuation is not proof of consumption.',
@@ -496,13 +505,18 @@ export function createWorkers(configuration?: Configuration) {
                   copyOutput: invocation.copyOutput,
                   editSourceMaxBytes: invocation.editSourceMaxBytes,
                   handoff: invocation.handoff !== undefined,
+                  ticket: invocation.ticketDocument !== undefined,
                 }),
               }),
             }
           : baseProfile;
+      if (invocation.signal.aborted) throw new Error('WORKER_LAUNCH_INVALID');
+      // The whole Ticket goes to Records first: only its capture travels in the launch, so its size never weighs on the launch frame.
+      const ticket = invocation.ticketDocument === undefined ? undefined : await ticketCaptureOf(configuration.root, invocation);
       const request = workerLaunchSchema.safeParse({
         context: invocation.context,
         prompt: invocation.prompt,
+        ...present('ticket', ticket),
         ...(invocation.copyOutput === undefined ? {} : { copyOutput: invocation.copyOutput }),
         ...present('reviewerBash', invocation.reviewerBash),
         ...(invocation.selectedOutputCopies === undefined ? {} : { selectedOutputCopies: invocation.selectedOutputCopies }),

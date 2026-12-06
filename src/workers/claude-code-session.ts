@@ -46,6 +46,7 @@ import { invocationBudget, size, type QualificationLimit, type QualificationLimi
 import { reviewerRead } from './read.js';
 import { composeOpinion, createReadObserver, type SessionMode, observedRead, recordOpinion, reviewerBashOffered } from './review.js';
 import { reviewerTools } from './reviewer-tools.js';
+import { readTicketTool } from './read-ticket.js';
 import { builderToolNames } from './session-ref.js';
 import type { ClaudeCodeUsageLine } from './session-usage.js';
 import { loadSkillPack, skillPackForRole, skillPacks } from './skill-pack.js';
@@ -355,27 +356,28 @@ function builderTools(options: Options, invocation: Invocation, signal: AbortSig
       ),
     read: () => reviewerRead(context, sandbox, critical),
     edit: () => builderEdit(context, sandbox, critical, invocation.editSourceMaxBytes),
+    ...(invocation.ticket && { read_ticket: () => readTicketTool(options.records, invocation.ticket!) }),
     ...(options.questions && { ask_user: () => recordedAskUser(context, options.records, options.questions!, question => (asked = question), critical) }),
   };
   const gate = handoff && builderHandoff(handoff.rounds, ledger, handoff.rounds && (path => readGateSource(context, sandbox, path, signal)));
   // The binary runs a batch's calls in order and every call after an accepted handoff is refused, so the capture sees exactly the effects
   // before it: here the handoff need not be alone in its batch.
   gate?.batch(1);
-  const names = builderToolNames({ ...invocation, handoff: false }).filter(name => name in definitions);
+  const names = builderToolNames({ ...invocation, handoff: false, ticket: invocation.ticket !== undefined }).filter(name => name in definitions);
   const tools = names.map(name => afterQuestion(definitions[name]!(), () => asked, ledger, swap));
   return { tools: gate ? [...tools.map(tool => suspendable(tool, gate)), gate.tool] : tools, gate, ledger, asked: () => asked, swap, yielded: () => yielded };
 }
 
 /**
- * A Reviewer's tools: the Factory `read`, executed in the Sandbox and observed by the Host for the opinion, and the adapter's read-only
- * `bash` when the Host launched it with one, as on the Pi. A Reviewer asks no Question, hands off nothing and is not swapped, so its
+ * A Reviewer's tools: the Factory `read`, executed in the Sandbox and observed by the Host for the opinion, the adapter's read-only
+ * `bash` when the Host launched it with one, and `read_ticket` when the Host serves the Ticket, as on the Pi. A Reviewer asks no Question, hands off nothing and is not swapped, so its
  * session is never halted.
  */
 function reviewerSessionTools(options: Options, invocation: Invocation, observer: ReturnType<typeof createReadObserver>, critical: () => void) {
   if (!invocation.review) throw new Error('WORKER_POLICY_ROLE_DENIED');
   const [read, ...bash] = reviewerTools(invocation.context, options.sandbox, critical, observer, reviewerBashOffered(invocation));
   return {
-    tools: [observedRead(read!, observer), ...bash],
+    tools: [observedRead(read!, observer), ...bash, ...(invocation.ticket ? [readTicketTool(options.records, invocation.ticket)] : [])],
     gate: undefined,
     ledger: undefined,
     asked: () => undefined,

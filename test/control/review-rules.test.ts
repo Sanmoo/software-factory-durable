@@ -262,6 +262,19 @@ test('a retry after a verdict refused for a field over its limit names the field
   assert.match(spec!.prompt, /verdict was refused \(REVIEW_VERDICT_INVALID\)\. .* Fields over their limit: findings\[0\]\.summary: 1302 > 800 characters\./);
 });
 
+test('with the Ticket of the Work, the reviewer prompt names read_ticket among its tools, with read only or with bash', () => {
+  const ticket = { tracker: 'github' as const, reference: 'acme/project#3', url: 'https://github.com/acme/project/issues/3', title: 'Retry', body: 'Retry.' };
+  const said = ' read_ticket returns the whole Ticket, by pages, and nothing else. Never ask for more tools.';
+  for (const plan of planReviews({ executionId: 'x', round: 1, attempt: 1, handoff, ticket })) {
+    assert.ok(plan.prompt.includes('You have ONLY the read and read_ticket tools (paths under /workspace'));
+    assert.ok(plan.prompt.includes(`the proposal index lists every changed path.${said}`));
+  }
+  for (const plan of planReviews({ executionId: 'x', round: 1, attempt: 1, handoff, ticket, reviewerBash: true })) {
+    assert.ok(plan.prompt.includes('You have the read, bash and read_ticket tools. read (paths under /workspace'));
+    assert.ok(plan.prompt.includes(`does not count as a required input read.${said}`));
+  }
+});
+
 // The exact texts the review rules hand out and the edges of every decision they take.
 
 const b40 = 'b'.repeat(40);

@@ -1,4 +1,5 @@
 import { lstat, readFile } from 'node:fs/promises';
+import type { TicketCapture } from './read-ticket.js';
 import { basename, dirname, join } from 'node:path';
 import type { ToolContext } from '../sandbox/index.js';
 import type { createRecords } from '../records/index.js';
@@ -78,6 +79,11 @@ export type Invocation = {
   builderBudget?: BuilderBudgetOverride;
   /** Standards/Spec only: the repository's adjustment of `reviewer-v1`, in the same form (at most 8x). */
   reviewerBudget?: ReviewerBudgetOverride;
+  /** Builder and Standards/Spec: the whole Ticket the controller read with the Work's first Execution, served by `read_ticket` (data). The
+   * Workers facade records it in the protected Records before the launch; only its capture travels. */
+  ticketDocument?: string;
+  /** Worker side of `ticketDocument`: its Records capture, which the session serves by pages. */
+  ticket?: TicketCapture;
   /** Builder only: the sources of the repository's active MCP Profiles. Their client runs in this process; each token stays in its file. */
   mcp?: McpSources | undefined;
   /** Explicit invocational clock bound (ticket 19): only a Host policy may set it. Absent means NO implicit cut (spec §4.4);

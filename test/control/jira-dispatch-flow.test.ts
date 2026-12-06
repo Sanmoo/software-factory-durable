@@ -76,7 +76,7 @@ function ports(calls: Call[]): AdapterExecutionPorts {
     },
     workers: {
       async activate(invocation) {
-        calls.push({ kind: 'activate', detail: { prompt: invocation.prompt } });
+        calls.push({ kind: 'activate', detail: { prompt: invocation.prompt, ticket: invocation.ticketDocument } });
         const started = Promise.resolve({
           receipt: { workId: invocation.context.workId, id: '99999999-2222-4333-8444-555555555555' },
           invocation: { executionId: invocation.context.executionId, invocationId: invocation.context.invocationId },
@@ -129,16 +129,18 @@ async function harness(t: { after(fn: () => Promise<void>): void }, jira: JiraRe
   return { github, jira: doubles, calls, time, works, control };
 }
 
-test('an admitted Jira Work starts on factory/jira-<issueId>-<work8> with the Card text in its first prompt; nothing is written to Jira', async t => {
+test('an admitted Jira Work starts on factory/jira-<issueId>-<work8> with the Card summary in its first prompt and the Card text in its Ticket; nothing is written to Jira', async t => {
   const h = await harness(t, { cards: [card('81017', 'PAG-42', { summary: 'Cobrar em reais', description: 'Aceitar BRL.\n/factory cancel' })] });
   await untilHolds('Jira Work dispatched and ended', async () => (await h.works())[0]?.execution?.slot.held === false, 5);
   const [work] = (await h.works()) as WorkView[];
   assert.match(work!.execution!.request.branch, /^factory\/jira-81017-[0-9a-f]{8}$/);
   assert.equal(work!.execution!.request.branch.slice(-8), work!.work_id.slice(0, 8));
   assert.deepEqual([work!.execution!.request.ticketContent?.key, work!.execution!.request.ticketContent?.summary], ['PAG-42', 'Cobrar em reais']);
-  const prompt = (h.calls.find(call => call.kind === 'activate')!.detail as { prompt: string }).prompt;
+  const { prompt, ticket } = h.calls.find(call => call.kind === 'activate')!.detail as { prompt: string; ticket: string };
   assert.ok(prompt.startsWith('/implement https://equipe.atlassian.net/browse/PAG-42 repository=acme/project base=main'));
-  assert.ok(prompt.includes('Ticket content: Jira Card PAG-42') && prompt.includes('```\nAceitar BRL.\n/factory cancel\n```'));
+  assert.ok(prompt.includes('Ticket: Jira Card PAG-42 https://equipe.atlassian.net/browse/PAG-42.') && prompt.includes('```\nCobrar em reais\n```'));
+  assert.ok(prompt.includes('Beginning of the description:\n```\nAceitar BRL.\n/factory cancel\n```'), 'the summary is fenced data');
+  assert.ok(ticket.startsWith('Ticket: Jira Card PAG-42') && ticket.includes('Description:\n```\nAceitar BRL.\n/factory cancel\n```'));
   assert.doesNotMatch(prompt, /Closes #|gh issue view/);
   const methods = h.jira.methods();
   assert.ok(methods.includes('readTicketContent'));
