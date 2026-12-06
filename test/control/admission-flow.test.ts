@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openControl } from '../../src/control/index.js';
+import { inspectStorage, openControl, type StorageInspection } from '../../src/control/index.js';
 import { viewBudgetBytes } from '../../src/control/durable/inspection.js';
 import type { Control, ListView, ShowView, ControlStatus, PollingOptions } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, foreignPull, ticket, scope, type Remote } from './doubles.js';
@@ -343,6 +343,29 @@ test('status lists refused Tickets within a bounded view: every one counted, the
   assert.deepEqual([...new Set(refusals.tickets.map(item => [item.pullRequests.length, item.morePullRequests].join('+')))], ['3+1']);
   assert.ok(Buffer.byteLength(JSON.stringify(status)) < viewBudgetBytes, 'the view stays inside the budget of one frame');
   assert.equal(notices(remote, 22).length, 1, 'a refusal that is counted but not listed is told all the same');
+});
+
+/** What the store at `path` holds of the refusals, and whether this release finds it compatible. */
+async function refusalDocument(path: string) {
+  const inspected = await inspectStorage(path);
+  assert.equal(inspected.kind, 'storage');
+  const { documents, problems, format } = inspected as Extract<StorageInspection, { kind: 'storage' }>;
+  return { document: documents['factory.admission-refusal'], problems, format };
+}
+
+test('the store holds the refusal document only once a Ticket was refused, and a store that holds it passes the format check', async t => {
+  const remote: Remote = { issues: [remoteIssue(1)], pulls: {} };
+  const h = await harness(t, remote);
+  let { time } = await h.start();
+  await time.sleeping();
+  await h.stop();
+  assert.deepEqual(await refusalDocument(h.storagePath), { document: undefined, problems: [], format: 4 });
+  remote.issues = [remoteIssue(1), remoteIssue(2)];
+  remote.pulls = { 2: [foreignPull(41)] };
+  ({ time } = await h.start());
+  await time.sleeping();
+  await h.stop();
+  assert.deepEqual(await refusalDocument(h.storagePath), { document: { count: 1, versions: { '1': 1 } }, problems: [], format: 4 });
 });
 
 test('an association that could not be read admits nothing and is not told as a refusal', async t => {
