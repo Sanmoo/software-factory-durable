@@ -383,21 +383,23 @@ limpa do controlador não consome retomada operacional; as demais seguem a regra
 encerrou a Execução (o timeout continua bloqueando, como no MVP).
 
 **Checkpoint.** Quando essa conferência acha trabalho sem commit e não há sessão do Builder para
-receber a correção (worker interrompido, sessão encerrada, canal de ferramentas perdido), a Factory
-não registra a perda: ela mesma faz o commit. Um programa fixo, executado no guest pelo canal do
-boot, junta tudo o que está rastreado e alterado e os arquivos novos que o git não ignora num único
-commit com a identidade fixa da Factory e a mensagem `WIP: automatic Factory checkpoint`, aplica os
-stashes sobre ele e envia o commit à branch do Trabalho com o mesmo lease da correção do gate, com a
-credencial do Builder que a Factory ainda guarda. O gate roda de novo e, aceito, o checkpoint passa
-a ser o commit confirmado (`preservation.checkpoint` no `factory show`), sem perda. O cuidado da
-correção vale aqui também: antes de commitar, o programa procura nas linhas adicionadas segredos
-conhecidos (tokens de provedores, blocos de chave privada) e a própria credencial do envio; se acha,
-o checkpoint é recusado, nada é versionado nem chega ao `origin`, e a perda registra esse motivo. Um
-stash que não se aplica sobre o checkpoint, um commit ou um envio recusados também terminam em
-perda, com o motivo. O próximo boot recebe o aviso de que o último commit da branch é um checkpoint
-**automático e possivelmente incompleto**, para o Builder conferi-lo antes de seguir. Com uma sessão
-do Builder viva nada muda: a correção continua sendo pedida a ela. Um ambiente que o próprio serviço
-já encerrou continua sendo perda: não há o que salvar.
+receber a correção (worker interrompido, sessão encerrada, canal de ferramentas fechado com o
+ambiente ainda ao alcance da Factory, parada do controlador), a Factory não registra a perda: ela
+mesma faz o commit. Um programa fixo, executado no guest pelo canal do boot, junta tudo o que está
+rastreado e alterado e os arquivos novos que o git não ignora num único commit com a identidade fixa
+da Factory e a mensagem `WIP: automatic Factory checkpoint`, aplica os stashes sobre ele e envia o
+commit à branch do Trabalho com o mesmo lease da correção do gate, com a credencial do Builder que a
+Factory ainda guarda. O gate roda de novo e, aceito, o checkpoint passa a ser o commit confirmado
+(`preservation.checkpoint` no `factory show`), sem perda. O cuidado da correção vale aqui também:
+antes de commitar, o programa procura nas linhas adicionadas segredos conhecidos (tokens de
+provedores, blocos de chave privada) e a própria credencial do envio; se acha, o checkpoint é
+recusado, nada é versionado nem chega ao `origin`, e a perda registra esse motivo. Um stash que não
+se aplica sobre o checkpoint, um commit ou um envio recusados também terminam em perda, com o
+motivo. O próximo boot recebe o aviso de que o último commit da branch é um checkpoint **automático
+e possivelmente incompleto**, para o Builder conferi-lo antes de seguir. Com uma sessão do Builder
+viva nada muda: a correção continua sendo pedida a ela. Um ambiente que o próprio serviço já
+encerrou, ou que a Factory não alcança mais (o canal de ferramentas irrecuperável acima), continua
+sendo perda: não há o que salvar.
 
 **Sem progresso entre boots.** Dois boots seguidos do mesmo Trabalho encerrados por troca planejada
 ou perda sem nenhum commit novo no `origin` bloqueiam o Trabalho com `NO_PROGRESS_BETWEEN_BOOTS`

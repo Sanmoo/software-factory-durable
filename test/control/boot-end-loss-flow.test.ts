@@ -346,6 +346,17 @@ test('uncommitted new files, and a stash alone, are saved by a checkpoint too, e
   }
 });
 
+test('a tool channel that closed under the Builder, with its environment still reachable, is saved by a checkpoint like an interrupted worker', async t => {
+  const h = await harness(t);
+  h.queue.push(failsLeaving(h, { modified: 2 }, 'WORKER_CHANNEL_CLOSED'), { kind: 'hang', head: checkpointCommit });
+  await firstEnded(h);
+  const work = (await h.work())!;
+  assert.deepEqual(
+    [h.executions(work)[0]!.end?.code, work.losses ?? [], work.preservation?.commit, work.preservation?.checkpoint, h.checkpoints().length],
+    ['WORKER_CHANNEL_CLOSED', [], checkpointCommit, true, 1],
+  );
+});
+
 test('a workspace dirty on top of a commit origin does not have is published leased on the origin tip the Factory read', async t => {
   const h = await harness(t);
   h.queue.push(
