@@ -230,9 +230,9 @@ const publishOnly = (policies: ExecutionPorts['builder']): ExecutionPorts['build
   const { editSourceMaxBytes: _edit, ...rest } = policies;
   return rest;
 };
-/** The MCP sources of an Execution's Builder: only for the one that does the work, never for the activation that publishes. */
 /** The Reviewer budget adjustment reserved with an Execution, for each of its Reviewer attempts (absent: the release's). */
 const recordedReviewerBudget = (request: ExecutionView['request']) => (request.reviewerBudget ? { reviewerBudget: { ...request.reviewerBudget } } : {});
+/** The MCP sources of an Execution's Builder: only for the one that does the work, never for the activation that publishes. */
 const workingMcp = (request: { policies: { mcp?: ExecutionView['request']['policies']['mcp'] | undefined }; publication?: unknown }) =>
   request.policies.mcp && !request.publication ? { mcp: request.policies.mcp } : {};
 /** The ids of the Profiles whose sources an Execution's Builder gets, recorded for the operator's audit (none for a publication). */
@@ -4365,7 +4365,7 @@ export function createDispatcher(deps: {
       return true;
     }
     const configuredScope = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
-    // Ticket 48: the repository's Builder budget adjustment (validated by the configuration: at most 8x) travels with the Execution's policies,
+    // The repository's Builder budget adjustment (validated by the configuration: at most 8x) travels with the Execution's policies,
     // and its Reviewer budget adjustment with the Execution, under `reviewer-v1` only: a later configuration change never alters them.
     let budgets: ReturnType<typeof budgetsOf>;
     try {

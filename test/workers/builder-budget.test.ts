@@ -4,8 +4,8 @@ import type { ModelRuntime, ToolDefinition } from '#factory-pi';
 import { budgetFor, builderBudget, builderBudgetOverrideValid, qualifyOAuth } from '../../src/workers/oauth-qualification.js';
 import { workerBootstrapSchema } from '../../src/platform/host/index.js';
 
-// Ticket 48 (pilot 35): every Builder of a Java code Ticket exhausted `builder-v1` (60 requests) in 10-30 minutes. Operator decision
-// 2026-11-19: 150 requests, 300 tool calls and 60 minutes (the per-request timeout), adjustable per repository up to 8x.
+// Every Builder of a Java code Ticket exhausted the old `builder-v1` (60 requests) in 10-30 minutes; it is now 150 requests, 300 tool calls
+// and 60 minutes (the per-request timeout), adjustable per repository up to 8x.
 
 const model = { provider: 'openai', id: 'gpt-6-luna', api: 'openai-responses' };
 const runtime = () => ({ streamSimple: () => ({ push() {}, end() {} }) }) as unknown as ModelRuntime;
@@ -17,7 +17,7 @@ test('ticket 48: builder-v1 is 150 requests, 300 tool calls and a 60-minute requ
   assert.ok(Object.isFrozen(builderBudget));
 });
 
-test('ticket 48: a repository override replaces only requests/tools/request timeout, never above 8x; anything else refuses', () => {
+test('a repository override replaces only requests/tools/request timeout, never above 8x; anything else refuses', () => {
   const limits = budgetFor('builder', 'builder-v1', { requests: 1200, tools: 2400, deadlineMs: 480 * 60 * 1000 });
   assert.deepEqual([limits.requests, limits.tools, limits.deadlineMs, limits.contextBytes], [1200, 2400, 480 * 60 * 1000, builderBudget.contextBytes]);
   assert.equal(builderBudgetOverrideValid({ requests: 1, tools: 1, deadlineMs: 60_000 }), true, 'lowering is allowed');
@@ -34,7 +34,7 @@ test('ticket 48: a repository override replaces only requests/tools/request time
   assert.throws(() => budgetFor('builder', undefined, { requests: 10, tools: 10, deadlineMs: 60_000 }), /WORKER_BUDGET_INVALID/, 'builder-v1 only');
 });
 
-test('ticket 48: the bootstrap carries the override only for a builder-v1 Builder and never above 8x', () => {
+test('the bootstrap carries the override only for a builder-v1 Builder and never above 8x', () => {
   const base = {
     version: 1,
     context: { workId: 'w', executionId: 'e', invocationId: 'i', role: 'builder', environmentRef: 'env', bootRef: 'boot', phaseId: 'builder-initial' },

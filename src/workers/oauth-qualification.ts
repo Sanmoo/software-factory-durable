@@ -49,6 +49,8 @@ export const builderBudget = Object.freeze({
 export { builderBudgetMaximumFactor };
 /** Ticket 48: the per-repository Builder budget override (requests, tool calls, per-request timeout), as the Host passes it to the worker. */
 export type BuilderBudgetOverride = { requests: number; tools: number; deadlineMs: number };
+/** The per-repository override of `reviewer-v1`, in the same form. */
+export type ReviewerBudgetOverride = BuilderBudgetOverride;
 /** Whether an override stays inside [1, factor] of the release limits (whole numbers; the timeout in whole minutes). */
 function overrideValid(value: BuilderBudgetOverride, release: QualificationLimits, factor: number): boolean {
   const within = (n: number, max: number) => Number.isSafeInteger(n) && n >= 1 && n <= max;
@@ -120,7 +122,7 @@ export function invocationBudget(invocation: {
   context: { role: string };
   modelBudget?: string | undefined;
   builderBudget?: BuilderBudgetOverride | undefined;
-  reviewerBudget?: BuilderBudgetOverride | undefined;
+  reviewerBudget?: ReviewerBudgetOverride | undefined;
 }): QualificationLimits {
   const builder = invocation.context.role === 'builder';
   if ((builder ? invocation.reviewerBudget : invocation.builderBudget) !== undefined) throw new Error('WORKER_BUDGET_INVALID');

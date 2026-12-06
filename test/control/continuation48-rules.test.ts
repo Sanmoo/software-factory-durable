@@ -168,7 +168,7 @@ test('ticket 48: the continuation instruction is not a failure recovery and carr
   );
 });
 
-test('ticket 48: the repository Builder budget in worker terms (absent values keep the release ones); above 8x never sent clamped', () => {
+test('the repository Builder budget in worker terms (absent values keep the release ones); above 8x never sent clamped', () => {
   assert.equal(builderBudgetPolicy(undefined), null);
   assert.equal(builderBudgetPolicy({}), null);
   assert.deepEqual(builderBudgetPolicy({ toolCalls: 600 }), { requests: 150, tools: 600, deadlineMs: 3_600_000 });

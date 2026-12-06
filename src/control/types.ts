@@ -101,7 +101,7 @@ export type ConfiguredRepository = GitHubScope & {
   correctionLimit?: number | undefined;
   recoveryLimit?: number | undefined;
   timeoutSeconds?: number | undefined;
-  /** Ticket 48: the repository's Builder budget adjustment (validated by the configuration: at most 8x the release values). */
+  /** The repository's Builder budget adjustment (validated by the configuration: at most 8x the release values). */
   builderBudget?: BuilderBudgetConfiguration | undefined;
   /** The repository's adjustment of both Reviewers' budget (validated by the configuration: at most 8x the release values). */
   reviewerBudget?: ReviewerBudgetConfiguration | undefined;

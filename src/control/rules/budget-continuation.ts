@@ -7,6 +7,7 @@ import {
   type BuilderBudgetConfiguration,
   reviewerBudgetMaximumFactor,
   reviewerBudgetV1,
+  type ReviewerBudgetConfiguration,
   type CheckoutFingerprint,
   type GateEvidence,
 } from '../../contracts/index.js';
@@ -68,11 +69,11 @@ function budgetPolicy(
   if (!within('requests') || !within('toolCalls') || !within('requestTimeoutMinutes')) throw new Error(refusal);
   return { requests: chosen.requests, tools: chosen.toolCalls, deadlineMs: chosen.requestTimeoutMinutes * 60_000 };
 }
-/** Ticket 48: the Builder budget override a repository configured (throws BUILDER_BUDGET_ABOVE_MAXIMUM above 8x). */
+/** The Builder budget override a repository configured (throws BUILDER_BUDGET_ABOVE_MAXIMUM above 8x). */
 export const builderBudgetPolicy = (configured: BuilderBudgetConfiguration | null | undefined) =>
   budgetPolicy(configured, builderBudgetV1, builderBudgetMaximumFactor, 'BUILDER_BUDGET_ABOVE_MAXIMUM');
 /** The Reviewers' budget override a repository configured (throws REVIEWER_BUDGET_ABOVE_MAXIMUM above 8x). */
-export const reviewerBudgetPolicy = (configured: BuilderBudgetConfiguration | null | undefined) =>
+export const reviewerBudgetPolicy = (configured: ReviewerBudgetConfiguration | null | undefined) =>
   budgetPolicy(configured, reviewerBudgetV1, reviewerBudgetMaximumFactor, 'REVIEWER_BUDGET_ABOVE_MAXIMUM');
 
 /** Bounds of the summary in UTF-8 bytes: it must always fit next to the recovery instruction inside the prompt budget. Gates get at most
