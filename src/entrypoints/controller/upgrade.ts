@@ -203,7 +203,7 @@ async function selectedRelease(
     if (parsed && parsed.manifest.release === id && parsed.manifest.launcher.sha256 === launcherSha256)
       matches.push({ id, directory: join(root, 'releases', id), ...parsed, launcherSha256, bytes: bytes! });
   }
-  // ADR 0015: a launcher of a release that carried its own Node selects a release whose manifest this one does not read.
+  // The launcher of a release that carried its own Node runs `$root/releases/<id>/node/bin/node`; this release does not read its manifest.
   return matches.length === 1 ? matches[0]! : { id: null, launcherSha256, bundledNode: bytes!.includes('/node/bin/node"') };
 }
 
@@ -273,6 +273,23 @@ function triageCheck(triage: TriageSettlement): Diagnostic {
   );
 }
 
+/** `upgrade:previous` when the launcher selects no release this one reads. */
+function unselected(bundledNode: boolean): Diagnostic {
+  return bundledNode
+    ? check(
+        'upgrade:previous',
+        false,
+        'The selected release carries its own Node: it predates releases that run on the host Node, and no upgrade crosses that change.',
+        'Install this release anew in a new installation root; this installation stays unchanged.',
+      )
+    : check(
+        'upgrade:previous',
+        false,
+        '<root>/factory selects no installed release (missing, edited or ambiguous launcher).',
+        'Inspect the installation; the explicit selection is never guessed or repaired by the upgrade.',
+      );
+}
+
 /** Every compatibility verification of spec §11.4 step 3, read-only, BEFORE anything is changed. */
 async function compatibility(context: UpgradeContext, phase: 'before-migration' | 'after-migration') {
   const { root, target } = context;
@@ -293,18 +310,7 @@ async function compatibility(context: UpgradeContext, phase: 'before-migration' 
   const selected = await selectedRelease(root);
   let previous: Awaited<ReturnType<typeof selectedRelease>> = selected;
   if (selected.id === null) {
-    checks.push(
-      check(
-        'upgrade:previous',
-        false,
-        selected.bundledNode
-          ? 'The selected release carries its own Node: it predates releases that run on the host Node, and no upgrade crosses that change.'
-          : '<root>/factory selects no installed release (missing, edited or ambiguous launcher).',
-        selected.bundledNode
-          ? 'Install this release anew in a new installation root; this installation stays unchanged.'
-          : 'Inspect the installation; the explicit selection is never guessed or repaired by the upgrade.',
-      ),
-    );
+    checks.push(unselected(selected.bundledNode === true));
   } else {
     const recognized = await verifyReleaseTree(selected.directory);
     const differs = selected.id !== target.manifest.release;

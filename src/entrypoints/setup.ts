@@ -99,7 +99,7 @@ WantedBy=default.target
 const safePath = (path: string) => /^\/[A-Za-z0-9._/-]+$/.test(path) && !path.includes('//') && !path.split('/').some(part => part === '.' || part === '..');
 
 /**
- * ADR 0015: the service finds the Node that ran `setup --service` (a version manager's included), then the system PATH. Moving that Node
+ * The service finds the Node that ran `setup --service` (a version manager's included), then the system PATH. Moving that Node
  * means running the setup again. A root or Node directory a unit file cannot carry unquoted is refused.
  */
 function servicePath(root: string, node = dirname(process.execPath)) {
