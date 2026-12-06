@@ -45,6 +45,10 @@
       "full": true,
       "reason": "Launches the real Claude Code binary and a worker process in each of its 3 tests: 34 s alone and 46 s in the integral validation of 2026-12-06, over the 30 s per-file limit. Every ci run covers the Reviewer's policies on the doubled Harness in claude-code-reviewer-session.test.ts. Nightly only: what needs the binary or the worker process."
     },
+    "test/workers/claude-code-triager-process.test.ts": {
+      "slow": true,
+      "reason": "Launches the real Claude Code binary under a Triager agent process in each of its 2 tests, one of them a real SIGKILL of the agent (testing.md: real crashes stay out of fast). 1.8 s alone (2026-12-06). The Triager's policies run in fast on the doubled Harness in claude-code-triager-session.test.ts."
+    },
     "test/workers/sdk-profile.test.ts": {
       "full": true,
       "reason": "Copies the 40 MB pinned SDK into two private projects and prepares them six times (92 s for four) in the ci lane (2026-12-01). Every ci run prepares and verifies the real profile in the prepare-sdk step. Nightly only: the SDK_STAGING_DRIFT and SDK_FACADE_DRIFT refusals, which need the pinned SDK copy."

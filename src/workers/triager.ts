@@ -9,7 +9,7 @@ import { loadSkillPack, skillPacks, triagerActivationPrompt, type SkillPackId, t
 import { mcpSourcesSchema } from '../platform/host/index.js';
 import { activeMcpSources, type McpRegistration } from './mcp-selection.js';
 import type { TriagerHost } from './triager-tools.js';
-import type { ReviewerProfile } from './worker-start.js';
+import type { ClaudeCodeProfile, ReviewerProfile } from './worker-start.js';
 
 export type { McpRegistration } from './mcp-selection.js';
 export type { TriagerHost } from './triager-tools.js';
@@ -19,7 +19,7 @@ export { triagerToolNames } from './triager-tools.js';
 // Investigation Environment unit, outside the command confinement; it is started by the environment, never forked by the Control, so its
 // bootstrap is a private file and its tool calls travel over a private socket of the attempt. Nothing secret is on a command line.
 
-type Profile = ReviewerProfile extends infer P ? (P extends unknown ? Omit<P, 'directory'> : never) : never;
+type Profile = ReviewerProfile | ClaudeCodeProfile extends infer P ? (P extends unknown ? Omit<P, 'directory'> : never) : never;
 const bootstrapSchema = z.object({
   version: z.literal(1),
   attempt: z.string().regex(triageAttemptPattern).max(64),
@@ -184,16 +184,14 @@ export async function runTriagerAgent(
   try {
     let completion: z.infer<typeof completionSchema>;
     try {
-      const { runTriagerSession } = await import('./triager-session.js');
-      completion = await runTriagerSession({
-        profile: bootstrap.profile as unknown as ReviewerProfile,
-        prompt: bootstrap.prompt,
-        shell: await options.shell(bootstrap.attempt, bootstrap.factoryRoot),
-        host: hostOf(ask),
-        signal,
-        factoryRoot: bootstrap.factoryRoot,
-        mcp: bootstrap.mcp,
-      });
+      const profile = bootstrap.profile as unknown as ReviewerProfile | ClaudeCodeProfile;
+      const shell = await options.shell(bootstrap.attempt, bootstrap.factoryRoot);
+      const session = { prompt: bootstrap.prompt, shell, host: hostOf(ask), signal, mcp: bootstrap.mcp };
+      // The session of the profile's Harness; the Claude Code one never loads the Pi SDK.
+      completion =
+        profile.harness === 'claude-code'
+          ? await (await import('./claude-code-triager-session.js')).runClaudeCodeTriagerSession({ ...session, profile })
+          : await (await import('./triager-session.js')).runTriagerSession({ ...session, profile, factoryRoot: bootstrap.factoryRoot });
     } catch (error) {
       // Allowlisted codes only: never an exception text, provider output or a path.
       // A refusal thrown as a bare `{ code }` (the credential store's) names itself too, instead of ending as the generic failure.

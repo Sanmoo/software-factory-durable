@@ -119,7 +119,7 @@ async function factoryPrompts(invocation: Invocation, systemPrompt: string) {
 }
 
 /** The role's own, new and empty Claude Code configuration and working directories, inside the worker's private profile directory. */
-async function privateDirectories(profileDirectory: string) {
+export async function privateDirectories(profileDirectory: string) {
   const config = join(profileDirectory, 'claude-code-config');
   const work = join(profileDirectory, 'claude-code-work');
   for (const path of [config, work]) await mkdir(path, { mode: 0o700 });
@@ -171,7 +171,7 @@ async function sessionToResume(profile: ClaudeCodeProfile, invocation: Invocatio
  * The session the worker leaves to its owner, in its sessions directory and named by its id: the continued copy, or a copy of the new
  * native session (never read). None when the binary wrote none, or continued another session than the copy.
  */
-async function preservedSession(
+export async function preservedSession(
   profileDirectory: string,
   config: string,
   sessionId: string | undefined,
@@ -415,14 +415,14 @@ function afterQuestion(
   };
 }
 
-type BudgetClosure = { budgetExhausted: 'requests' | 'tools' } | { limitExceeded: QualificationLimit };
+export type BudgetClosure = { budgetExhausted: 'requests' | 'tools' } | { limitExceeded: QualificationLimit };
 /**
  * The session budget on this Harness, a Builder's or a Reviewer's, with the Pi's limits (`builder-v1`, `reviewer-v1`). A tool call and its
  * bytes are counted and refused before the tool runs. A request to the model is counted once its response is observed: the limit closes the
  * session then, so it passes the limit by at most one request. The context and provider stream bytes, and the binary's own retries, are not
  * measured here, for either role. A Reviewer it closes cancels its opinion with the Pi's code.
  */
-function sessionBudget(limits: QualificationLimits, close: () => void) {
+export function sessionBudget(limits: QualificationLimits, close: () => void) {
   let requests = 0;
   let tools = 0;
   let closure: BudgetClosure | undefined;
@@ -458,7 +458,7 @@ function sessionBudget(limits: QualificationLimits, close: () => void) {
  * each ended turn with the Harness's cost estimate of it. Each line is written as it happens, so it outlives the worker. The first result
  * runs no inference (the prompt is appended without it) and carries what a continued session cost before: only later turns are priced.
  */
-function usageRecord(profileDirectory: string) {
+export function usageRecord(profileDirectory: string) {
   const file = join(profileDirectory, claudeCodeUsageFile);
   mkdirSync(dirname(file), { mode: 0o700 });
   const fd = openSync(file, 'ax', 0o600);
@@ -512,8 +512,8 @@ function responseUsage(write: (line: ClaudeCodeUsageLine) => void) {
   };
 }
 
-/** Ends the Builder's turn after the call that asked a Question or handed off: the binary makes no further request in it. */
-const turnEnd = (stop: () => boolean): HookCallbackMatcher => ({ hooks: [async () => (stop() ? { continue: false } : {})] });
+/** Ends the turn after the call that stops the session (a Builder's Question or handoff, a Triager's Verdict): the binary makes no further request in it. */
+export const turnEnd = (stop: () => boolean): HookCallbackMatcher => ({ hooks: [async () => (stop() ? { continue: false } : {})] });
 
 /** The environment of the subprocess, whole: nothing of the operator's is inherited, and exactly one credential, of the declared type. */
 function subprocessEnvironment(profile: ClaudeCodeProfile, credential: ClaudeCodeCredential, config: string) {
@@ -535,7 +535,7 @@ function subprocessEnvironment(profile: ClaudeCodeProfile, credential: ClaudeCod
  * The session's input, open until closed. The prompt is first appended without inference: the binary announces its inventory before any
  * request to the model. Each later message asks for a turn: the start of the Builder's, then the results of each review round.
  */
-function sessionInput(prompt: string) {
+export function sessionInput(prompt: string) {
   const queue = [userMessage(prompt, false)];
   let closed = false;
   let wake: (() => void) | undefined;
@@ -568,7 +568,7 @@ function sessionInput(prompt: string) {
  * Reads the session turn by turn, to each result (none once the session ended), refusing the first message the session must stop at.
  * A new response from the model while the Builder is halted (suspended for review, or after its Question) calls `halt`.
  */
-function sessionTurns(
+export function sessionTurns(
   session: AsyncIterable<SDKMessage>,
   announced: readonly string[],
   modelId: string,
@@ -649,6 +649,57 @@ async function builderTurns(
 }
 
 /**
+ * One session of a role on this Harness, run by the Agent SDK with the pinned binary as a subprocess: `tools` (Pi definitions) served by the
+ * in-process MCP server and announced as its own, none of the binary's tools, no other MCP server and none of the operator's configuration.
+ * Any other tool call is denied, and the turn ends after a call once `stop` says so. `exits` receives the end of each binary started.
+ */
+export function harnessQuery(session: {
+  input: AsyncIterable<SDKUserMessage>;
+  profile: ClaudeCodeProfile;
+  credential: ClaudeCodeCredential;
+  directories: { config: string; work: string };
+  abort: AbortController;
+  /** Bounds each request to the model, as the budget's request timeout does on the Pi. */
+  deadlineMs: number;
+  systemPrompt: string;
+  tools: readonly ToolDefinition[];
+  stop: () => boolean;
+  exits: Promise<unknown>[];
+  resume?: { file: string };
+}) {
+  const { profile, abort } = session;
+  const announced = session.tools.map(definition => announcedToolName(definition.name));
+  return query({
+    prompt: session.input,
+    options: {
+      pathToClaudeCodeExecutable: claudeCodeExecutable(),
+      spawnClaudeCodeProcess: spawned => {
+        const child = spawnClaudeCode(spawned, abort.signal);
+        session.exits.push(new Promise(resolve => child.once('exit', resolve).once('error', resolve)));
+        return child;
+      },
+      abortController: abort,
+      cwd: session.directories.work,
+      env: { ...subprocessEnvironment(profile, session.credential, session.directories.config), API_TIMEOUT_MS: String(session.deadlineMs) },
+      includePartialMessages: true,
+      tools: [],
+      mcpServers: {
+        [server]: createSdkMcpServer({ name: server, version: '1.0.0', tools: session.tools.map(definition => mcpTool(definition, abort.signal)) }),
+      },
+      strictMcpConfig: true,
+      settingSources: [],
+      systemPrompt: session.systemPrompt,
+      model: profile.modelId,
+      effort: profile.thinkingLevel ?? defaultWorkerThinkingLevel,
+      permissionMode: 'dontAsk',
+      allowedTools: announced,
+      hooks: { PreToolUse: [toolGuard(announced)], PostToolUse: [turnEnd(session.stop)] },
+      ...(session.resume && { resume: session.resume.file }),
+    },
+  });
+}
+
+/**
  * A Builder's or a Reviewer's session on the Claude Code Harness, run by the Agent SDK with the pinned binary as a subprocess: the
  * Factory's prompt and tools (the Pi's definitions, served by MCP in this process, executed in the Sandbox), none of the binary's own
  * tools, and none of the operator's own Claude Code configuration. A Reviewer's opinion is composed and preserved as on the Pi, its verdict
@@ -678,34 +729,18 @@ export async function executeSession(options: Options, invocation: Invocation, r
   // The session, resuming `resume` when given; opened again, new, when the binary could not resume a Reviewer's copy.
   const open = (resume: { file: string } | undefined) => {
     const input = sessionInput(prompt);
-    const session = query({
-      prompt: input.input,
-      options: {
-        pathToClaudeCodeExecutable: claudeCodeExecutable(),
-        spawnClaudeCodeProcess: spawned => {
-          const child = spawnClaudeCode(spawned, signal);
-          exits.push(new Promise(resolve => child.once('exit', resolve).once('error', resolve)));
-          return child;
-        },
-        abortController: ending.abort,
-        cwd: directories.work,
-        // The budget's request timeout bounds each request to the model, as on the Pi.
-        env: { ...subprocessEnvironment(profile, credential, directories.config), API_TIMEOUT_MS: String(limits.deadlineMs) },
-        includePartialMessages: true,
-        tools: [],
-        mcpServers: {
-          [server]: createSdkMcpServer({ name: server, version: '1.0.0', tools: roleTools.tools.map(definition => mcpTool(budget.tool(definition), signal)) }),
-        },
-        strictMcpConfig: true,
-        settingSources: [],
-        systemPrompt,
-        model: profile.modelId,
-        effort: profile.thinkingLevel ?? defaultWorkerThinkingLevel,
-        permissionMode: 'dontAsk',
-        allowedTools: announced,
-        hooks: { PreToolUse: [toolGuard(announced)], PostToolUse: [turnEnd(stop)] },
-        ...(resume && { resume: resume.file }),
-      },
+    const session = harnessQuery({
+      input: input.input,
+      profile,
+      credential,
+      directories,
+      abort: ending.abort,
+      deadlineMs: limits.deadlineMs,
+      systemPrompt,
+      tools: roleTools.tools.map(definition => budget.tool(definition)),
+      stop,
+      exits,
+      ...(resume && { resume }),
     });
     const turns = sessionTurns(
       session,
