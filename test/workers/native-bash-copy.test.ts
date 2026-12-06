@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { test, type TestContext } from 'node:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { builderBash, reviewerBash } from '../../src/workers/bash.js';
+import { bashOutputCapBytes, builderBash, reviewerBash, withUnsavedNotice } from '../../src/workers/bash.js';
 import { probeContent } from '../../src/workers/builder-handoff.js';
 import type { BashObservation } from '../../src/workers/gates.js';
 import { createBashTool } from '#factory-pi';
@@ -305,6 +305,25 @@ for (const role of ['builder', 'standards'] as const)
     assert.match(text, /\. The full output was not saved: repeat the command with a smaller selection \(head, a narrower search, one file\)\]$/);
     assert.equal(text.includes(blocked), false, 'no host path reaches the model');
   });
+
+test('a full output that could not be saved, under a native footer other than the expected one, is refused without its host error', () => {
+  const error = "ENOTDIR: not a directory, open '/tmp/host-secret/pi-bash-1.log'";
+  const unsaved = (footer: string) => ({
+    content: [{ type: 'text' as const, text: `x\n\n[Showing lines 1-2 of 3. ${footer}]` }],
+    details: { truncation: { truncated: true }, fullOutputError: error } as never,
+  });
+  for (const footer of [`Full output could not be saved: ${error}`, `Could not save the full output (${error})`, 'Could not save the full output'])
+    assert.throws(
+      () => withUnsavedNotice(unsaved(footer)),
+      (thrown: Error) => thrown.message === 'BASH_NATIVE_FOOTER_UNAVAILABLE' && !thrown.message.includes(error),
+    );
+  const told = withUnsavedNotice(unsaved(`Could not save the full output: ${error}`)).content[0];
+  assert.ok(
+    told?.type === 'text' &&
+      !told.text.includes(error) &&
+      told.text.endsWith('The full output was not saved: repeat the command with a smaller selection (head, a narrower search, one file)]'),
+  );
+});
 
 test('direct concurrent native executes retain their own completion references and fresh callback UUIDs', async t => {
   await privateTemporary(t);
@@ -608,4 +627,54 @@ test('output past the cap ends the command normally, says so to the model, and t
   assert.equal(copied.length, source.length);
   assert.ok(copied.equals(source), 'the guest copy is the Records output, not the cut one');
   assert.ok(text.includes(`Full output: ${(result.details as { fullOutputPath: string }).fullOutputPath}]`));
+});
+
+test('reviewer output past the cap is cut in the result, while the Sandbox Records keep the WHOLE output', async t => {
+  await privateTemporary(t);
+  const reviewer = { ...context, role: 'standards' as const };
+  const line = 'x'.repeat(1023) + '\n';
+  const source = Buffer.from(line.repeat(bashOutputCapBytes / 1024 + 1024) + 'PAST-THE-CAP\n');
+  const f = await nativeOwner(
+    reviewer,
+    {
+      exec() {
+        // The command exits after its last byte: an earlier exit would leave the tail to the Sandbox's grace after exit.
+        let exited!: () => void;
+        const result = new Promise<{ exitCode: number }>(resolve => (exited = () => resolve({ exitCode: 0 })));
+        return {
+          async *output() {
+            for (let i = 0; i < source.length; i += 1 << 20) yield { stream: 'stdout' as const, data: source.subarray(i, i + (1 << 20)) };
+            exited();
+          },
+          result,
+        };
+      },
+    },
+    { reviewerBash: true },
+  );
+  t.after(() => f.close());
+  const owner = createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint });
+  let reference: Extract<ReadResult, { status: 'success' }>['reference'] | undefined;
+  const sandbox: ToolProjection = {
+    async executeTool(...args) {
+      const reply = await owner.executeTool(...args);
+      if (reply.status === 'success') reference = reply.reference;
+      return reply;
+    },
+  };
+  const result = await reviewerBash(reviewer, sandbox).execute('cap', { command: 'data' }, undefined, undefined, {} as never);
+  const text = result.content.map(c => (c.type === 'text' ? c.text : '')).join('');
+  assert.ok(text.endsWith('[Output cut at 64MB: only the first 64MB of this command reached this result; the command ran to its end.]'), text.slice(-400));
+  assert.equal(text.includes('PAST-THE-CAP'), false);
+  const recorded = createHash('sha256');
+  let offset = 0;
+  for (;;) {
+    const page = await f.records.read({ reference: reference!, offset, limit: 65536 });
+    assert.equal(page.state, 'complete');
+    recorded.update(page.data);
+    offset = page.nextOffset;
+    if (offset >= page.bytes) break;
+  }
+  assert.equal(offset, source.length);
+  assert.equal(recorded.digest('hex'), createHash('sha256').update(source).digest('hex'), 'the Records keep the whole output, not the cut one');
 });
