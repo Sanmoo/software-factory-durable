@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { validateEnvironmentDeclaration, type EnvironmentDeclaration, type EnvironmentDeclarationError } from '../../contracts/index.js';
+import { validateEnvironmentDeclaration, type EnvironmentDeclarationError, type EnvironmentFileDeclaration } from '../../contracts/index.js';
 import { guestFiles } from './guest-files.js';
 import type { LambdaProfile } from './profile.js';
 
@@ -61,7 +61,7 @@ export function guestPinSha256(pin: LambdaGuestPin = lambdaGuestPin, files: Read
 export const managedBaseImageArn = (region: string, pin: LambdaGuestPin = lambdaGuestPin) => `arn:aws:lambda:${region}:aws:microvm-image:${pin.baseImage.name}`;
 
 export type GuestImageFiles =
-  { ok: true; declaration: EnvironmentDeclaration; files: { name: string; content: string }[] } | { ok: false; errors: EnvironmentDeclarationError[] };
+  { ok: true; declaration: EnvironmentFileDeclaration; files: { name: string; content: string }[] } | { ok: false; errors: EnvironmentDeclarationError[] };
 
 /**
  * The build context of a MicroVM image, mounted by the host ONLY from validated values. The declaration is re-validated here with the
