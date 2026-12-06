@@ -4,6 +4,7 @@ import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
+import { viewBudgetBytes } from '../../src/control/durable/inspection.js';
 import type { Control, ListView, ShowView, ControlStatus, PollingOptions } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, foreignPull, ticket, scope, type Remote } from './doubles.js';
 
@@ -320,6 +321,28 @@ test('another set of claiming pull requests is another reason, told on its own',
   time.advance();
   await time.sleeping();
   assert.equal(notices(remote, 1).length, 2, 'the same pull requests are not told again');
+});
+
+test('status lists refused Tickets within a bounded view: every one counted, the first twenty listed, three pull requests each', async t => {
+  const numbers = Array.from({ length: 22 }, (_, index) => index + 1);
+  const remote: Remote = {
+    issues: numbers.map(number => remoteIssue(number)),
+    pulls: Object.fromEntries(numbers.map(number => [number, [100, 200, 300, 400].map(base => foreignPull(base + number))])),
+  };
+  const h = await harness(t, remote);
+  const { time } = await h.start();
+  await time.sleeping();
+  const status = await h.status();
+  const refusals = status.polling.repositories[0]!.refusals!;
+  assert.equal(refusals.total, 22);
+  assert.deepEqual(
+    refusals.tickets.map(item => item.ticket.number),
+    numbers.slice(0, 20),
+    'the refusals that came first are listed first',
+  );
+  assert.deepEqual([...new Set(refusals.tickets.map(item => [item.pullRequests.length, item.morePullRequests].join('+')))], ['3+1']);
+  assert.ok(Buffer.byteLength(JSON.stringify(status)) < viewBudgetBytes, 'the view stays inside the budget of one frame');
+  assert.equal(notices(remote, 22).length, 1, 'a refusal that is counted but not listed is told all the same');
 });
 
 test('an association that could not be read admits nothing and is not told as a refusal', async t => {
