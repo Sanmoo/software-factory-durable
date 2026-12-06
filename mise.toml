@@ -1,3 +1,5 @@
-# Standalone binaries the quality gates shell out to, pinned exactly. Node stays pinned by .node-version and package.json engines.
+# Standalone binaries the quality gates and the release build shell out to, pinned exactly. Node stays pinned by .node-version and package.json engines.
 [tools]
 gitleaks = "8.30.1"
+# The toolchain of the Factory's static binary (agent/): its tests (check go-tests) and the release build.
+go = "1.27.4"
