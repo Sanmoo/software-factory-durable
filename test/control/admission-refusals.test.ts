@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-// Module-internal seam (Q14 permits tests of a module to use it): the durable store and the refusals a polling round records in it.
+// The durable store and the refusals module are used directly: what a polling round records, and how much of it is kept, shows nowhere on
+// the controller's public surface.
 import { readRefusals, recordRefusals } from '../../src/control/durable/refusals.js';
 import { openStore } from '../../src/control/durable/store.js';
 import type { CandidateView } from '../../src/control/types.js';
