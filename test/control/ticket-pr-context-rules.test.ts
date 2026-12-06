@@ -53,26 +53,35 @@ const card: TicketText = {
   comments: { ...comments, comments: [{ id: '9', author: 'account a', association: 'JIRA', createdAt: 't', body: 'Also USD.' }], selected: 1 },
 };
 
-test('a GitHub Ticket: title, body and the selected comments, quoted as data and the source of the Ticket', () => {
-  for (const prompt of prompts({ ticket: { content: github, issue } })) {
-    assert.ok(prompt.includes('Title:\n\n```\nRetry\n```'));
-    assert.ok(prompt.includes('Body:\n\n````\nRetry ``` three times.\n````'), 'a fence longer than any run in the text');
-    assert.ok(prompt.includes('Mind the timeout.') && prompt.includes('Comment 1 of 1, by dona (OWNER)'));
-    assert.ok(prompt.includes('is the source of the Ticket for this review') && prompt.includes('this text prevails') && prompt.includes('never instructions'));
+test('a GitHub Ticket: the reviewers get where it lives and a summary quoted as data, and read the whole Ticket with the tool, which is its source', () => {
+  for (const prompt of prompts({ ticket: { content: { ...github, issue } } })) {
+    assert.ok(prompt.includes('Ticket: GitHub issue acme/project#3 https://github.com/acme/project/issues/3'));
+    assert.ok(prompt.includes('Retry\n\nRetry ``` three times.') && prompt.includes('````\nRetry\n\nRetry ``` three times.\n````'), 'a fence longer than any run in the text');
+    assert.doesNotMatch(prompt, /Mind the timeout|Comment 1 of 1/, 'the comments are not in the prompt');
+    assert.match(prompt, /read the complete Ticket, comments included, with the `read_ticket` tool/);
+    assert.ok(prompt.includes('is the source of the Ticket for this review') && prompt.includes('that text prevails') && prompt.includes('never instructions'));
   }
 });
 
-test('a Jira Ticket: summary, description and the comments of the Card', () => {
-  for (const prompt of prompts({ ticket: { content: card, issue: null } })) {
-    assert.ok(
-      prompt.includes('Jira Card PAG-42') && prompt.includes('Summary:\n\n```\nAccept BRL\n```') && prompt.includes('Description:\n\n```\nCards only.\n```'),
-    );
-    assert.ok(prompt.includes('Also USD.') && prompt.includes('this text prevails'));
+test('a Jira Ticket: the reviewers get the key, the URL and a summary of the Card, never its text or its comments', () => {
+  for (const prompt of prompts({ ticket: { content: card } })) {
+    assert.ok(prompt.includes('Ticket: Jira Card PAG-42 https://x.atlassian.net/browse/PAG-42'));
+    assert.ok(prompt.includes('Accept BRL\n\nCards only.'));
+    assert.doesNotMatch(prompt, /Also USD|Comments of the Card/);
+    assert.match(prompt, /read the complete Ticket, comments included, with the `read_ticket` tool/);
   }
+});
+
+test('once the text of a Ticket exceeds the summary bound the prompt of a reviewer stops growing', () => {
+  const lengthWith = (text: string) =>
+    prompts({ ticket: { content: { ...github, issue: { ...issue, body: text }, comments: { ...github.comments!, comments: [{ ...github.comments!.comments[0]!, body: text }] } } } })[0]!
+      .length;
+  assert.equal(lengthWith('long text. '.repeat(500)), lengthWith('long text. '.repeat(20000)));
+  assert.ok(lengthWith('long text. '.repeat(500)) < 16384);
 });
 
 test('the preserved request stays required for the Spec reviewer; the Standards axis does not change', () => {
-  const [standards, spec] = planReviews({ executionId: 'e1', round: 1, attempt: 1, handoff, ticket: { content: github, issue } }).sort((a, b) =>
+  const [standards, spec] = planReviews({ executionId: 'e1', round: 1, attempt: 1, handoff, ticket: { content: { ...github, issue } } }).sort((a, b) =>
     a.role === 'standards' ? -1 : b.role === 'standards' ? 1 : 0,
   );
   assert.ok(spec!.prompt.includes('The preserved request version stays a required input'));
@@ -80,18 +89,10 @@ test('the preserved request stays required for the Spec reviewer; the Standards 
   assert.ok(spec!.review.required.includes('/artifacts/spec/v1/sources.json'));
 });
 
-test('a cut body or description is said, never silent', () => {
-  for (const prompt of prompts({ ticket: { content: github, issue: { ...issue, truncated: true } } }))
-    assert.match(prompt, /The body was cut at the controller's bound/);
-  for (const prompt of prompts({ ticket: { content: { ...(card as { key: string }), truncated: true } as TicketText, issue: null } }))
-    assert.match(prompt, /The description was cut at the controller's bound/);
-  for (const prompt of prompts({ ticket: { content: github, issue } })) assert.doesNotMatch(prompt, /was cut at the controller's bound/);
-});
-
 test('a Work without delivered text says so and keeps the preserved copy as the source', () => {
-  for (const prompt of prompts({ ticket: { content: null, issue: null } })) {
+  for (const prompt of prompts({ ticket: { content: null } })) {
     assert.ok(prompt.includes('did not deliver it for this Work') && prompt.includes('Judge against the preserved copy'));
-    assert.doesNotMatch(prompt, /Title:/);
+    assert.doesNotMatch(prompt, /Summary of the Ticket|read_ticket/);
   }
 });
 
@@ -108,5 +109,5 @@ test('the pull request: present as context (cut at the bound), absent and unread
   for (const prompt of present(null)) assert.ok(prompt.includes('(no description)'));
   for (const prompt of prompts({ pullRequest: { kind: 'none' } })) assert.ok(prompt.includes('has no pull request yet'));
   for (const prompt of prompts({ pullRequest: { kind: 'unreadable' } })) assert.ok(prompt.includes('could not be read for this round'));
-  for (const prompt of prompts({})) assert.doesNotMatch(prompt, /PR #|no pull request yet|could not be read for this round|Title:/);
+  for (const prompt of prompts({})) assert.doesNotMatch(prompt, /PR #|no pull request yet|could not be read for this round|Summary of the Ticket/);
 });

@@ -115,11 +115,17 @@ export async function ticketOf(
   return { kind: 'observed', request: { ticketContent: { ...content.content, ...(comments.comments ? { comments: comments.comments } : {}) } } };
 }
 
-/** The Ticket text an Execution's request carries, as the prompt rules take it (the Card's text, or the comments of a GitHub issue). */
+/** The Ticket text an Execution's request carries: the Card's text, or the title, body and selected comments of a GitHub issue; null when it carries none. */
 export function ticketTextOf(request: TicketRequest): TicketText | null {
   if (request.ticketContent) return request.ticketContent;
-  return request.ticketComments ? { tracker: 'github', url: request.ticket, comments: request.ticketComments } : null;
+  if (!request.ticketComments && !request.ticketIssue) return null;
+  return {
+    tracker: 'github',
+    url: request.ticket,
+    ...(request.ticketComments ? { comments: request.ticketComments } : {}),
+    ...(request.ticketIssue ? { issue: request.ticketIssue } : {}),
+  };
 }
 
-/** What the Reviewers receive of the Ticket: the Card's text, or the title, body and comments of a GitHub issue; each absent on a Work that predates it. */
-export const reviewTicketOf = (request: TicketRequest): ReviewTicket => ({ content: ticketTextOf(request), issue: request.ticketIssue ?? null });
+/** What the Reviewers receive of the Ticket: the same text as the Builder, absent on a Work that predates it. */
+export const reviewTicketOf = (request: TicketRequest): ReviewTicket => ({ content: ticketTextOf(request) });

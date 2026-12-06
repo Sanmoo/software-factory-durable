@@ -71,7 +71,7 @@ const commentOverheadBytes = 200;
  */
 export const ticketCommentsBound = 32000;
 /** The longest beginning of `text` within `maxBytes`, cut between characters. */
-function beginning(text: string, maxBytes: number): string {
+export function beginning(text: string, maxBytes: number): string {
   let kept = '';
   let used = 0;
   for (const character of text) {
