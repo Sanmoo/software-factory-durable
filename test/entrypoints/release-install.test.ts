@@ -89,7 +89,8 @@ test('extracted release: repeated setup and offline doctor recognize the release
 test('the installed release loads, from its own tree, the installed Pi package that only a session loads on demand: the main file and the modules it does not export', async () => {
   const release = await realpath(join(root, 'releases', id));
   // What a Pi session and a worker on Claude Code import by dynamic or static alias, resolved and loaded by the host Node.
-  const script = "for (const s of ['#factory-pi', '#factory-pi-core/tools/read.js']) { await import(s); console.log(import.meta.resolve(s)); }";
+  const script =
+    "for (const s of ['#factory-pi', '#factory-pi-core/tools/read.js', '#factory-pi-auth-storage']) { await import(s); console.log(import.meta.resolve(s)); }";
   const loaded = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
     cwd: release,
     encoding: 'utf8',

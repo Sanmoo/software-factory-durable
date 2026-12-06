@@ -31,8 +31,8 @@ export async function scanMutation(root: string, env: NodeJS.ProcessEnv): Promis
       coverageAnalysis: 'perTest',
       mutate: [compiled(`${scope}/**/*.ts`)],
       tap: { testFiles: unit.map(compiled), nodeArgs: ['--experimental-test-module-mocks', '--test-reporter=tap'], forceBail: true },
-      // The sandbox holds only what the unit level loads: the build and the link to the installed Pi the #factory-pi imports resolve through.
-      ignorePatterns: ['/*', '!/dist', '!/package.json', '!/pi-sdk'],
+      // The sandbox holds only what the unit level loads: the build (no unit test loads the Pi package: the boundaries cruise refuses it).
+      ignorePatterns: ['/*', '!/dist', '!/package.json'],
       incremental: true,
       incrementalFile: mutationIncrementalPath(env),
       tempDirName: join(temporary, 'stryker'),
