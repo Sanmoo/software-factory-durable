@@ -473,7 +473,9 @@ export function narratedAgents(input: {
     async builderResumesFromCheckpoint(until: Until) {
       const call = await take(until, 'o Builder');
       if (!/AUTOMATIC checkpoint[^]*possibly incomplete/.test(call.request.prompt))
-        throw new Error(`a chamada da fábrica ao Builder (${call.phaseId}) não avisa que o último commit é um checkpoint automático, possivelmente incompleto`);
+        throw new Error(
+          `a chamada da fábrica ao Builder (${call.phaseId}) não avisa que o trabalho de partida é um checkpoint automático, possivelmente incompleto`,
+        );
     },
 
     /** The Builder's call continues the Work; the step fails when it is the Work's initial call, as if nothing had been done. */

@@ -440,7 +440,7 @@ const lost = new WeakMap<FactoryWorld, string>();
 When('o Sandbox do Builder morre', async function (this: FactoryWorld) {
   lost.set(this, await this.sandboxDies());
 });
-When('o Builder é interrompido com arquivos sem commit e o Sandbox continua vivo', async function (this: FactoryWorld) {
+When('o Builder é interrompido com trabalho não confirmado no repositório e o Sandbox continua vivo', async function (this: FactoryWorld) {
   await (await this.factory()).agents.builderInterruptedWithUncommittedWork(this.until.bind(this));
 });
 When(
@@ -451,7 +451,7 @@ When(
     assert.equal(
       await this.builderCheckout(),
       (await this.works())[0]?.preservation?.commit,
-      'o checkout do Builder não começa do commit que a CLI mostra como preservado',
+      'o checkout do Builder não começa do trabalho que a CLI mostra como preservado',
     );
     return builderProposes(this);
   },

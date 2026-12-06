@@ -2,8 +2,8 @@
 Funcionalidade: Perda do Sandbox e sessão substituta
   Se o Sandbox morre no meio do trabalho, a fábrica registra a Perda e continua o Trabalho numa
   sessão substituta, gastando uma Recuperação. Se o Builder é interrompido com o Sandbox ainda vivo e
-  trabalho sem commit, a própria fábrica o preserva num checkpoint e a Recuperação parte dele. Se o
-  operador reinicia a fábrica, o Trabalho continua sem gastar Recuperação.
+  trabalho ainda não confirmado no repositório, a própria fábrica o preserva num checkpoint e a
+  Recuperação parte dele. Se o operador reinicia a fábrica, o Trabalho continua sem gastar Recuperação.
 
   Cenário: O Sandbox morre com o Builder trabalhando e uma sessão substituta continua o Trabalho
     Dado um Ticket no GitHub
@@ -18,10 +18,10 @@ Funcionalidade: Perda do Sandbox e sessão substituta
     Então a fábrica tira o PR de rascunho
     E a CLI mostra o Trabalho como Pronto para revisão humana
 
-  Cenário: O Builder é interrompido com o Sandbox vivo e arquivos sem commit, e a Recuperação parte do checkpoint da fábrica
+  Cenário: O Builder é interrompido com o Sandbox vivo e trabalho não confirmado no repositório, e a Recuperação parte do checkpoint da fábrica
     Dado um Ticket no GitHub
     Quando o desenvolvedor marca o Ticket como pronto para agente
-    E o Builder é interrompido com arquivos sem commit e o Sandbox continua vivo
+    E o Builder é interrompido com trabalho não confirmado no repositório e o Sandbox continua vivo
     Então a CLI mostra o trabalho preservado por um checkpoint da fábrica, sem perda do Sandbox
     Quando o Builder retoma a partir do checkpoint, que a fábrica avisa ser automático e possivelmente incompleto, e entrega uma proposta
     Então a CLI mostra uma recuperação gasta
