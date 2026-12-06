@@ -34,6 +34,7 @@ import type {
 import type { PollingClock, SandboxPort } from '../../src/control/types.js';
 import { remainingMs } from '../runner/budget.js';
 import type { ChannelReport, EnvironmentDeclarationRead } from '../../src/contracts/index.js';
+import type { GitHubConsumption, GitHubOrigin, GitHubQuota, GitHubUsage } from '../../src/contracts/index.js';
 
 /** Ticket 44: the declaration every double repository reports by default (JDK 25 at the base tip 'b'*40). */
 /** The boot duration of the Sandbox doubles: the Lambda adapter's default profile (one hour, rotated ten minutes before its end). */
@@ -1140,4 +1141,23 @@ export function mergePullRequest(remote: Remote, number: number, endpoint: 'merg
     (remote.ownMerges ??= { mergedAt: {} }).mergedAt[each] = new Date().toISOString();
   }
   return { status: 200 };
+}
+
+/** The controller's GitHub consumption as the GitHub access reports it: a quota the test sets, a fixed usage and the passes attributed. */
+export function githubConsumption(quota?: GitHubQuota) {
+  const usage: GitHubUsage = {
+    since: '2026-12-06T22:00:00.000Z',
+    byOrigin: { polling: { requests: 40, notModified: 12 }, publication: { requests: 7, notModified: 0 } },
+    quotas: [],
+  };
+  const state = { quota, origins: [] as GitHubOrigin[] };
+  const port: GitHubConsumption = {
+    usage: () => usage,
+    quota: () => state.quota,
+    attribute: (origin, run) => {
+      state.origins.push(origin);
+      return run();
+    },
+  };
+  return { port, usage, state };
 }

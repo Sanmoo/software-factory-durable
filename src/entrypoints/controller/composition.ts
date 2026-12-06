@@ -323,6 +323,7 @@ export function composeProductionAccess(input: {
     sources,
     ...(jira ? { trackers: { jira } } : {}),
     factoryApp: async () => (repositories[0] ? github.appIdentity(repositories[0]) : null),
+    github,
   };
 }
 
