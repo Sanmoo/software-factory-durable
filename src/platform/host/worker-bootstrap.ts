@@ -100,7 +100,7 @@ const bootstrap = z.strictObject({
   // Host-selected Builder start policies (ticket 09): the Factory skill pack and the bounded Builder model budget.
   skillPack: z.enum(factorySkillPackIds).optional(),
   modelBudget: z.enum(['builder-v1', 'reviewer-v1']).optional(),
-  // Ticket 48: the repository's Builder budget adjustment of builder-v1 (never above 8x of 150 requests / 300 tools / 60 min per request).
+  // The repository's Builder budget adjustment of builder-v1 (never above 8x of 150 requests / 300 tools / 60 min per request).
   builderBudget: budgetOverride(builderBudgetV1, builderBudgetMaximumFactor),
   // The repository's adjustment of reviewer-v1, for Standards/Spec (never above 8x of 48 requests / 160 tools / 30 min per request).
   reviewerBudget: budgetOverride(reviewerBudgetV1, reviewerBudgetMaximumFactor),

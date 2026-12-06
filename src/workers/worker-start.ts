@@ -8,7 +8,7 @@ import { loadSkillPack, skillPacks, type SkillPackId } from './skill-pack.js';
 import type { ReviewInput } from './review.js';
 import type { WorkerSessionRef } from './session-ref.js';
 import type { McpSources } from './mcp-selection.js';
-import type { BuilderBudgetOverride } from './oauth-qualification.js';
+import type { BuilderBudgetOverride, ReviewerBudgetOverride } from './oauth-qualification.js';
 import { present } from './optional-field.js';
 import { defaultWorkerThinkingLevel, harnessOf, type WorkerThinkingLevel } from '../contracts/index.js';
 
@@ -74,10 +74,10 @@ export type Invocation = {
   skillPack?: SkillPackId;
   /** Bounded OAuth budget instead of the 05 qualification envelope: `builder-v1` for the Builder, `reviewer-v1` for Standards/Spec. */
   modelBudget?: 'builder-v1' | 'reviewer-v1';
-  /** Ticket 48, Builder only: the repository's adjustment of `builder-v1` (requests, tool calls, per-request timeout; at most 8x). */
+  /** Builder only: the repository's adjustment of `builder-v1` (requests, tool calls, per-request timeout; at most 8x). */
   builderBudget?: BuilderBudgetOverride;
   /** Standards/Spec only: the repository's adjustment of `reviewer-v1`, in the same form (at most 8x). */
-  reviewerBudget?: BuilderBudgetOverride;
+  reviewerBudget?: ReviewerBudgetOverride;
   /** Builder only: the sources of the repository's active MCP Profiles. Their client runs in this process; each token stays in its file. */
   mcp?: McpSources | undefined;
   /** Explicit invocational clock bound (ticket 19): only a Host policy may set it. Absent means NO implicit cut (spec §4.4);

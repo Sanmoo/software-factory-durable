@@ -84,9 +84,9 @@ export const productionProfile = Object.freeze({
     socketPathBytes: 107,
     writeMaxBytes: 8192,
     editSourceMaxBytes: 8192,
-    // `modelBudget` governs request/tool/byte limits only. Ticket 51: reviewer-v1 (per reviewer attempt of a round) is 48 requests, 160 tool
+    // `modelBudget` governs request/tool/byte limits only. reviewer-v1 (per reviewer attempt of a round) is 48 requests, 160 tool
     // calls and 30 minutes, which bound each model request (the SDK request timeout); it is not a worker clock cut (spec §4.4, below).
-    // Ticket 48: builder-v1 (per Builder Execution) is 150 requests, 300 tool calls and 60 minutes (same per-request meaning); a repository
+    // builder-v1 (per Builder Execution) is 150 requests, 300 tool calls and 60 minutes (same per-request meaning); a repository
     // may adjust it up to `repositoryMaximum` (8x; above it the configuration is refused). A budget end WITH Host-observed progress continues
     // in a new Execution charged to the Work's own `continuationsPerWork` counter, not to recoveries. A repository may adjust reviewer-v1 the
     // same way, up to its own `repositoryMaximum` (8x).
