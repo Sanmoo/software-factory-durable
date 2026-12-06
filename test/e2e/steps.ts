@@ -292,8 +292,9 @@ const labelSwapped = (world: FactoryWorld) => {
     },
   );
 };
-const builderReceivesVerdict: Step = async world => {
-  await (await world.factory()).agents.builderReceives(world.until.bind(world), verdictText);
+// The Verdict is a comment of the Ticket: the Builder's call does not carry it, the Builder reads it with the factory tool.
+const builderReadsVerdict: Step = async world => {
+  await (await world.factory()).agents.builderReadsTicket(world.until.bind(world), verdictText);
   return builderProposes(world);
 };
 // The Harness Claude Code feature: the reset of the quota an agent ran into, as an instant of the factory's calendar.
@@ -685,8 +686,8 @@ When('o Triador do Ticket {string} registra um Parecer com o desfecho {string}',
 When('o Triador registra um Parecer com o desfecho {string} e o componente do repositório', function (this: FactoryWorld, outcome: OutcomeName) {
   return triagerConcludes(this, outcome, undefined, this.routedComponent);
 });
-When('o Builder recebe o Parecer e entrega uma proposta', function (this: FactoryWorld) {
-  return builderReceivesVerdict(this);
+When('o Builder lê o Parecer no Ticket e entrega uma proposta', function (this: FactoryWorld) {
+  return builderReadsVerdict(this);
 });
 When('o operador cancela o Pedido de Triagem pela CLI', function (this: FactoryWorld) {
   return this.operatorCancelsTriage();

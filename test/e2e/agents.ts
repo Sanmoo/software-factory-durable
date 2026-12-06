@@ -433,13 +433,14 @@ export function narratedAgents(input: {
 
     /**
      * The Builder's call names the Ticket and only summarizes it, and the Builder reads the whole Ticket with the factory tool: what it reads
-     * ends with `end`. The call stays held. The step fails when the prompt carries the whole text or the reading falls short.
+     * holds `text`, a part of the Ticket the summary leaves out (the end of its body, or a comment). The call stays held. The step fails when
+     * the prompt carries that text or the reading falls short of it.
      */
-    async builderReadsTicket(until: Until, end: string, workId?: string) {
+    async builderReadsTicket(until: Until, text: string, workId?: string) {
       const call = await take(until, 'o Builder', workId);
       const { prompt } = call.request;
-      if (prompt.includes(end))
-        throw new Error(`a chamada da fábrica ao Builder (${call.phaseId}) traz a spec inteira; ela deve levar só a referência e um resumo do Ticket`);
+      if (prompt.includes(text))
+        throw new Error(`a chamada da fábrica ao Builder (${call.phaseId}) traz o texto "${text}" do Ticket; ela deve levar só a referência e um resumo dele`);
       if (!/^Ticket: /m.test(prompt)) throw new Error(`a chamada da fábrica ao Builder (${call.phaseId}) não traz a referência do Ticket`);
       let reading = '';
       for (let offset: number | null = 0; offset !== null;) {
@@ -448,7 +449,7 @@ export function narratedAgents(input: {
         reading += page.text;
         offset = page.next;
       }
-      if (!reading.includes(end)) throw new Error('o Builder não leu o Ticket até o fim');
+      if (!reading.includes(text)) throw new Error(`o Builder não encontrou "${text}" ao ler o Ticket`);
     },
 
     /** The Builder starts `command` in its Sandbox, and the step returns with it running: it ends only when the Sandbox does, so its result never arrives. */

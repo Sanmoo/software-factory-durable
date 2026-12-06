@@ -14,7 +14,7 @@ Funcionalidade: Triagem
     E a fábrica troca a label de triagem do Ticket pela label de admissão
     E a CLI mostra o Pedido de Triagem como concluído, com o Parecer publicado
     E a CLI mostra um Trabalho em execução para o Ticket
-    Quando o Builder recebe o Parecer e entrega uma proposta
+    Quando o Builder lê o Parecer no Ticket e entrega uma proposta
     E os Revisores não apontam achados
     E o Builder publica a proposta num PR rascunho
     Então a CLI mostra o Trabalho como Pronto para revisão humana
@@ -74,7 +74,7 @@ Funcionalidade: Triagem
     E a fábrica troca a label de triagem do card pela label de admissão
     E a fábrica põe no card o componente do repositório
     E a CLI mostra um Trabalho em execução para o card
-    Quando o Builder recebe o Parecer e entrega uma proposta
+    Quando o Builder lê o Parecer no Ticket e entrega uma proposta
     E os Revisores não apontam achados
     E o Builder publica a proposta num PR rascunho
     Então a CLI mostra o Trabalho como Pronto para revisão humana

@@ -16,6 +16,7 @@ import {
 import type { PreservationObservation } from '../../src/contracts/index.js';
 import type { Remote } from './doubles.js';
 import { summary } from './readiness-fixtures.js';
+import { readWholeTicket } from './ticket-pages.js';
 export { summary };
 
 export const app = { login: 'factory-app[bot]', id: 41898282 };
@@ -60,6 +61,8 @@ export type Activation = {
   editSourceMaxBytes: unknown;
   token: string;
   pushPolicy?: unknown;
+  /** The Ticket as this Builder reads it with `read_ticket`, every page of it (what its prompt only names and summarizes). */
+  ticket?: string;
 };
 /** One Builder activation: an implementation with one review round + the closing capture (ticket 13), or a direct publication. */
 export type Script =
@@ -293,7 +296,11 @@ export function executionDoubles(
       async activate(invocation, delivery, events) {
         const role = invocation.context.role;
         if (role !== 'builder') {
-          calls.push({ kind: `activate-${role}`, detail: { prompt: invocation.prompt, round: invocation.review?.round ?? null } });
+          const reading = events?.ticket ? await readWholeTicket(events.ticket) : undefined;
+          calls.push({
+            kind: `activate-${role}`,
+            detail: { prompt: invocation.prompt, round: invocation.review?.round ?? null, ...(reading ? { ticket: reading.text } : {}) },
+          });
           const review = invocation.review!;
           const opinion: ReviewOpinion = {
             version: 1,
@@ -323,7 +330,9 @@ export function executionDoubles(
           };
         }
         const script = scripts.shift() ?? { kind: 'implement', head: 'd'.repeat(40) };
+        const reading = events?.ticket ? await readWholeTicket(events.ticket) : undefined;
         const activation: Activation = {
+          ...(reading ? { ticket: reading.text } : {}),
           prompt: invocation.prompt,
           phaseId: invocation.context.phaseId,
           executionId: invocation.context.executionId,
