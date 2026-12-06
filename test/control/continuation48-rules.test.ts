@@ -175,6 +175,8 @@ test('the repository Builder budget in worker terms (absent values keep the rele
   assert.deepEqual(builderBudgetPolicy({ requests: 10, toolCalls: 20, requestTimeoutMinutes: 5 }), { requests: 10, tools: 20, deadlineMs: 300_000 });
   assert.deepEqual(builderBudgetPolicy({ requests: 1200 }), { requests: 1200, tools: 300, deadlineMs: 3_600_000 });
   assert.throws(() => builderBudgetPolicy({ requests: 1201 }), /BUILDER_BUDGET_ABOVE_MAXIMUM/);
+  assert.equal(builderBudgetPolicy({ requests: undefined }), null, 'a key without a value is absent');
+  assert.deepEqual(builderBudgetPolicy({ requests: 10, toolCalls: undefined }), { requests: 10, tools: 300, deadlineMs: 3_600_000 });
 });
 
 test('the repository Reviewer budget in worker terms (absent values keep reviewer-v1); above 8x never sent clamped', () => {

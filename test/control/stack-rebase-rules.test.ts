@@ -116,6 +116,10 @@ test('the base update repair rebases onto the branch it names, also another than
   }).join('\n');
   assert.match(section, /git -C \/w fetch origin factory\/9-z and check that FETCH_HEAD is exactly 2{40}/);
   assert.match(section, /rebase every commit of your branch onto it/);
+  assert.match(
+    section,
+    /1\. BASE_UPDATE_REQUIRED \(factory\/9-z\): the Base below your pull request in the stack is ready for human review at a head that is not an ancestor of yours; head /,
+  );
 });
 
 test('a correction of base updates only is free: it reserves no corrections budget, even exhausted, and says so', () => {

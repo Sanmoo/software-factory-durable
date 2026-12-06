@@ -111,6 +111,11 @@ test('two complete reads in a row without authorization cancel the Work; a read 
     cancel: false,
   });
   assert.deepEqual(authorizationChange(work(), { kind: 'authorized' }, at), { remove: [], events: [], withdrawal: null, state: 'authorized', cancel: false });
+  assert.deepEqual(
+    authorizationChange(work(), { kind: 'withdrawn', codes: ['LABEL_NOT_PRESENT', 'TICKET_NOT_OPEN'] }, at).events,
+    [{ event: 'authorization-withdrawn', detail: 'LABEL_NOT_PRESENT,TICKET_NOT_OPEN:read 1' }],
+    'every code of the read, comma-separated',
+  );
 });
 
 test('a Work recorded as suspended before the label decided it: an authorized read lifts the suspension, an unauthorized one counts from one', () => {

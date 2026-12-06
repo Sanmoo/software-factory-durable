@@ -46,3 +46,26 @@ test('the Question says what stopped and why and carries the exact comment to co
     assert.ok(validateQuestionRequest({ questionId, ...text }).valid);
   }
 });
+
+test('the Question names one unit in the singular and several in the plural, for every counter', () => {
+  const grants = (name: 'corrections' | 'recoveries' | 'continuations', limit: number) =>
+    budgetQuestion({ questionId, workId: 'w1', counter: name, budget: counter(limit) }).question.split('\n')[3];
+  assert.deepEqual(
+    [
+      grants('corrections', 1),
+      grants('corrections', 3),
+      grants('recoveries', 1),
+      grants('recoveries', 3),
+      grants('continuations', 1),
+      grants('continuations', 3),
+    ],
+    [
+      '  grants 1 more correction and the Work continues.',
+      '  grants 3 more corrections and the Work continues.',
+      '  grants 1 more operational recovery and the Work continues.',
+      '  grants 3 more operational recoveries and the Work continues.',
+      '  grants 1 more continuation and the Work continues.',
+      '  grants 3 more continuations and the Work continues.',
+    ],
+  );
+});

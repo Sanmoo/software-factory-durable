@@ -1,10 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  boundTicketBody,
   boundTicketComments,
   githubTicketComments,
   isDeveloperAssociation,
   jiraTicketComments,
+  ticketBodyBound,
   ticketCommentsBound,
   ticketCommentsLines,
 } from '../../src/control/rules/ticket-comments.js';
@@ -241,4 +243,13 @@ test('without omission or cut the lines are only the comments; a cut comment alo
   ]);
   const cutAmongWhole = { comments: [fact(1, 'a'), { ...fact(2, 'b'), cut: true as const }], selected: 2, omitted: 0 };
   assert.match(ticketCommentsLines(cutAmongWhole, fenced)[0]!, /^Comments were cut at the controller's bound: the 0 oldest of 2 are omitted/);
+});
+
+test('a Ticket body up to its bound is kept whole; a longer one keeps its first characters and says the end was cut', () => {
+  assert.equal(ticketBodyBound, 8000);
+  assert.deepEqual(boundTicketBody(null), { body: null, truncated: false });
+  assert.deepEqual(boundTicketBody(''), { body: '', truncated: false });
+  const full = 'a'.repeat(ticketBodyBound);
+  assert.deepEqual(boundTicketBody(full), { body: full, truncated: false });
+  assert.deepEqual(boundTicketBody(`${full}bc`), { body: full, truncated: true });
 });
