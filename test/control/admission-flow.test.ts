@@ -150,7 +150,7 @@ test('AC2: restart over the same storage preserves the index, Work identity and 
   assert.equal((await h.status()).works.total, 2);
 });
 
-test('AC3: an associated pull request not recognised as own blocks admission and is reported with reason and next step', async t => {
+test('a pull request that is not the Factory\'s own and claims the Ticket holds admission, reported with its reason and next step', async t => {
   const remote: Remote = { issues: [remoteIssue(1), remoteIssue(2)], pulls: { 1: [foreignPull(41, { state: 'closed', merged: true })] } };
   const h = await harness(t, remote);
   const { time } = await h.start();
@@ -167,9 +167,8 @@ test('AC3: an associated pull request not recognised as own blocks admission and
   assert.deepEqual(held.holds[0]!.pullRequests, [
     { pullRequestId: 9041, number: 41, url: 'https://github.com/acme/project/pull/41', state: 'closed', merged: true, association: ['closing-reference'] },
   ]);
-  assert.match(held.holds[0]!.nextStep, /neither adopted nor admitted/);
-  assert.doesNotMatch(held.holds[0]!.nextStep, /close it/, 'a closed/merged foreign PR keeps blocking; closing is not a remedy');
-  assert.match(held.holds[0]!.nextStep, /closed or merged/);
+  assert.match(held.holds[0]!.nextStep, /claims this Ticket/);
+  assert.match(held.holds[0]!.nextStep, /merged claiming pull request is a decision for a person/);
   // Unknown publication state is not absence either.
   remote.pulls = {};
   remote.publicationFailure = { code: 'GITHUB_QUERY_FAILED' };
@@ -185,6 +184,44 @@ test('AC3: an associated pull request not recognised as own blocks admission and
     (await h.list()).works.map(w => w.ticket.number),
     [2, 1],
     'operator resolution on GitHub lets the next poll admit',
+  );
+});
+
+test('a Ticket that pull requests only mention is admitted, whatever the state of the mentions', async t => {
+  const mention = { association: ['cross-reference' as const] };
+  const remote: Remote = {
+    issues: [remoteIssue(1), remoteIssue(2)],
+    pulls: {
+      1: [foreignPull(41, mention), foreignPull(42, { ...mention, state: 'closed' }), foreignPull(43, { ...mention, state: 'closed', merged: true })],
+      2: [foreignPull(44, { association: ['cross-reference', 'closing-reference'], state: 'closed', merged: true })],
+    },
+  };
+  const h = await harness(t, remote);
+  const { time } = await h.start();
+  await time.sleeping();
+  assert.deepEqual(
+    (await h.list()).works.map(work => work.ticket.number),
+    [1],
+    'only the Ticket whose pull request claims it stays refused',
+  );
+});
+
+test('a claiming pull request closed without merge no longer holds admission, and one linked in Development holds like a closing keyword', async t => {
+  const remote: Remote = {
+    issues: [remoteIssue(1), remoteIssue(2)],
+    pulls: { 1: [foreignPull(41, { association: ['closing-reference'] })], 2: [foreignPull(42, { association: ['development-link'] })] },
+  };
+  const h = await harness(t, remote);
+  const { time } = await h.start();
+  await time.sleeping();
+  assert.deepEqual((await h.list()).works, [], 'a closing keyword and a Development link both hold');
+  remote.pulls[1] = [foreignPull(41, { association: ['closing-reference'], state: 'closed' })];
+  time.advance();
+  await time.sleeping();
+  assert.deepEqual(
+    (await h.list()).works.map(work => work.ticket.number),
+    [1],
+    'the abandoned claim lets the next poll admit; the other one still holds',
   );
 });
 
