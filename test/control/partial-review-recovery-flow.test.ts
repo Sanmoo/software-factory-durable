@@ -292,7 +292,13 @@ function doubles(script: {
             return {
               status: 'success' as const,
               receipt: receipt(invocation).receipt,
-              opinion: opinionOf(invocation, [], 'failure', behaviour === 'invalid' ? 'REVIEW_VERDICT_INVALID' : 'WORKER_CREDENTIAL_REFUSED'),
+              opinion:
+                behaviour === 'invalid'
+                  ? {
+                      ...opinionOf(invocation, [], 'failure', 'REVIEW_VERDICT_INVALID'),
+                      overLimit: [{ path: 'findings[0].summary', limit: 800, size: 1302, unit: 'characters' as const }],
+                    }
+                  : opinionOf(invocation, [], 'failure', 'WORKER_CREDENTIAL_REFUSED'),
             };
           // The worker preserved the complete opinion before notifying; the notification arrives without it (or the record is unreadable).
           if (behaviour === 'lost') {
@@ -543,6 +549,7 @@ test("retries draw on the round's own limit, never on the Work recoveries; non-t
     specPrompts.map(prompt => /previous attempt's verdict was refused \(REVIEW_VERDICT_INVALID\)/.test(prompt)),
     [false, true, true],
   );
+  assert.ok(specPrompts.slice(1).every(prompt => prompt.includes('Fields over their limit: findings[0].summary: 1302 > 800 characters.')));
   assert.ok(h.execution.invocations.every(item => item.context.role === 'spec' || !/verdict was refused/.test(item.prompt)));
   assert.equal(
     h.shown!.history.some(item => item.event.startsWith('budget-')),

@@ -25,7 +25,7 @@ import {
   carrySource,
   identityChange,
   preservedReviewContext,
-  reviewerFailure,
+  refusedFailure,
   incorporable,
   heldRoundStop,
   quotaWaitOf,
@@ -979,7 +979,7 @@ export function createDispatcher(deps: {
         authorizedChanges: await authorizedChangesOf(work.work_id, execution),
         developerRequests: await developerRequestsOf(work.work_id),
         ...(await reviewContextOf(work.work_id, execution)),
-        previousFailures: { [plan.role]: reviewerFailure(reviewer) },
+        previousFailures: { [plan.role]: refusedFailure(reviewer) },
         ...continuedSession(plan, decision),
       }).find(item => item.role === plan.role)!;
       const retried = await recordReviewerRetry(session, work.work_id, executionId, round, plan.role, {

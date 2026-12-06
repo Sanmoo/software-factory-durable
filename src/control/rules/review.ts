@@ -53,6 +53,11 @@ function toolsNote(bash: boolean): string {
         'every changed path. Never ask for more tools.';
 }
 
+/** How a required input counts as read: with `read`, from line 1, following every continuation; never through bash. */
+const requiredNote = (bash: boolean) =>
+  'Required inputs (read every required input completely with the read tool, from its first line, following each "Use offset=N to continue" ' +
+  `notice with offset=N until a read ends without one${bash ? '; lines seen through bash (sed -n, cat, head) never count' : ''}): `;
+
 /** The branch's commits, so a reviewer can judge the history without git; free text stays quoted. */
 function commitsNote(handoff: ProposalHandoff): string[] {
   if (!handoff.commits?.length) return [];
@@ -82,7 +87,14 @@ function reconciliationSubject(handoff: ProposalHandoff) {
   return { patch, tip: handoff.preserved.commit, changed: handoff.ownChanged, truncated: handoff.ownChangedTruncated === true };
 }
 
-type ReviewFailures = Partial<Record<ReviewerRole, { code: string } | null>>;
+/** The fields a refused verdict had over their limit, with the size received: what the next attempt must shorten. */
+function overLimitNote(overLimit: ReviewOpinion['overLimit']) {
+  if (!overLimit?.length) return '';
+  const fields = overLimit.map(field => `${field.path}: ${field.size} > ${field.limit} ${field.unit}`).join('; ');
+  return ` Fields over their limit: ${fields}. Shorten them; the limits are listed below.`;
+}
+
+type ReviewFailures = Partial<Record<ReviewerRole, { code: string; overLimit?: ReviewOpinion['overLimit'] } | null>>;
 /**
  * The fixed correction for a verdict the worker refused by format. Only the code and this text reach the next attempt's prompt,
  * never the refused verdict's own text. Any other failure (provider, channel, interruption, budget) gets no note.
@@ -97,7 +109,7 @@ function refusedVerdictNote(role: ReviewerRole, failures: ReviewFailures | undef
     REVIEW_VERDICT_TOO_LARGE: 'The verdict was too large: keep summaries and justifications short and report only the findings that matter.',
   };
   const fix = fixes[code ?? ''];
-  return fix ? [`The previous attempt's verdict was refused (${code}). ${fix}`] : [];
+  return fix ? [`The previous attempt's verdict was refused (${code}). ${fix}${overLimitNote(failures?.[role]?.overLimit)}`] : [];
 }
 
 export function planReviews(input: {
@@ -160,7 +172,7 @@ export function planReviews(input: {
       ...reviewContextLines(role, input),
       `Preserved sources for your axis: ${sources}.`,
       axis,
-      `Required inputs (read every required input completely, following each truncation's offset until the end): ${required.join(', ')}` +
+      `${requiredNote(input.reviewerBash === true)}${required.join(', ')}` +
         `${(own ? own.truncated : handoff.changedTruncated) ? ' (more changed files are listed in the index)' : ''}.`,
       'Read the index first, then the patches, then every changed file in full and whatever context beyond the hunks you need. Declare your coverage scope ' +
         '(incremental or broad) with a justification and the paths you examined. If a needed source is missing or unreadable, a read stays truncated, or the ' +

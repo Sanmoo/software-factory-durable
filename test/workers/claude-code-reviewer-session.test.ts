@@ -39,6 +39,25 @@ test(
   },
 );
 
+test(
+  'a required input a Reviewer on Claude Code reads with read, following the continuation to the end, counts as fully read',
+  { timeout: remainingMs() },
+  async t => {
+    const large = '/workspace/checkout/src/large.ts';
+    const body = Array.from({ length: 2500 }, (_, line) => `line ${line}`).join('\n') + '\n';
+    const run = await reviewInProcess(
+      t,
+      [read(large), { toolUse: { name: 'mcp__factory__read', input: { path: large, offset: 2001 } } }, { text: verdict('clean') }],
+      { files: { ...files, [large]: body }, review: review([large]) },
+    );
+    assert.match(JSON.stringify(run.harness.calls[0]!.result.content), /Use offset=2001 to continue/);
+    assert.deepEqual(
+      [run.result.opinion.conclusion, run.result.opinion.hostChecks],
+      ['clean', { reads: 2, failedReads: [], requiredNotFullyRead: [], downgraded: [] }],
+    );
+  },
+);
+
 for (const [what, text] of [
   ['wraps in prose', `Here is my verdict:\n${verdict('clean')}`],
   ['leaves out', ''],
