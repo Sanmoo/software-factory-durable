@@ -86,7 +86,7 @@ test('extracted release: repeated setup and offline doctor recognize the release
   assert.equal(JSON.stringify(await inventoryTree(join(root, 'releases'))) + JSON.stringify(await inventoryTree(join(root, 'assets'))), before);
 });
 
-test('the installed release loads, from its own tree, the pi SDK that only a session loads on demand: the main file and the tool subpaths', async () => {
+test('the installed release loads, from its own tree, the installed Pi package that only a session loads on demand: the main file and the modules it does not export', async () => {
   const release = await realpath(join(root, 'releases', id));
   // What a Pi session and a worker on Claude Code import by dynamic or static alias, resolved and loaded by the host Node.
   const script = "for (const s of ['#factory-pi', '#factory-pi-core/tools/read.js']) { await import(s); console.log(import.meta.resolve(s)); }";
@@ -98,8 +98,8 @@ test('the installed release loads, from its own tree, the pi SDK that only a ses
   });
   assert.equal(loaded.status, 0, loaded.stderr);
   const urls = loaded.stdout.trim().split('\n');
-  assert.equal(urls.length, 2);
-  for (const url of urls) assert.ok(url.startsWith(`file://${release}/.scratch/factory-development-sdk-v3/sdk/dist/`), url);
+  assert.equal(urls.length, 3);
+  for (const url of urls) assert.ok(url.startsWith(`file://${release}/node_modules/@earendil-works/pi-coding-agent/dist/`), url);
 });
 
 test('foreground run and the explicitly requested user service use the same stable lock; setup registers nothing unless asked', async () => {

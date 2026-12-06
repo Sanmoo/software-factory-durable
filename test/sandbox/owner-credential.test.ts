@@ -26,7 +26,7 @@ const environmentRef = `env-${'a'.repeat(64)}`;
 const workId = 'work-09';
 const token = 'ghs_syntheticOwnerToken9876543210';
 const profile = {
-  id: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3' as const,
+  id: 'pi-1.5.2' as const,
   systemPrompt: 'p',
   providerId: 'fixture',
   modelId: 'm',

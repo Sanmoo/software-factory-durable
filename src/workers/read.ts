@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ReadOperations, ToolDefinition } from '#factory-pi';
 import { createReadTool } from '#factory-pi-core/tools/read.js';
-import { detectSupportedImageMimeType } from '#factory-image-mime';
+import { imageMimeType } from './image-mime.js';
 import type { ToolContext, ToolProjection, ReadResult } from '../sandbox/index.js';
 
 /** Shared confined native Read adapter (historical reviewerRead name). Owner,
@@ -100,12 +100,9 @@ export function reviewerRead(context: ToolContext, sandbox: ToolProjection, crit
         },
         async detectImageMimeType() {
           if (capture?.format !== 'raw') return null;
-          // Only a bounded prefix of the same completed, literal-byte-filtered
-          // capture reaches the existing native classifier. No host path probes.
-          const prefix = (await page(0)).data.subarray(0, 4100);
-          const mime = detectSupportedImageMimeType(prefix);
-          if (mime !== 'image/png' && mime !== 'image/jpeg' && mime !== 'image/gif' && mime !== 'image/webp') return failed('READ_IMAGE_UNAVAILABLE');
-          return mime;
+          // Only a bounded prefix of the same completed, literal-byte-filtered capture is classified. No host path probes.
+          const mime = imageMimeType((await page(0)).data.subarray(0, 4100));
+          return mime ?? failed('READ_IMAGE_UNAVAILABLE');
         },
         async *createReadStream(_path, { signal }) {
           if (capture?.format === 'raw') return failed('READ_IMAGE_UNAVAILABLE');

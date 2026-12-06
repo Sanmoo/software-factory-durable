@@ -4,7 +4,7 @@ import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { reviewerRead } from '../../src/workers/read.js';
 import { createWorkerSession } from '../../src/workers/worker-session.js';
-import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import { piProfileId } from '../../src/contracts/index.js';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { SessionManager } from '#factory-pi';
@@ -115,7 +115,7 @@ test(
     });
     const workers = createWorkerSession({
       profile: {
-        id: sdkProfile.id,
+        id: piProfileId,
         directory,
         systemPrompt: 'Read-only Factory fixture. No personal resources.',
         providerId: 'offline-fixture',
@@ -199,7 +199,7 @@ test('a critical owner capture failure aborts the real SDK instead of requesting
   });
   const workers = createWorkerSession({
     profile: {
-      id: sdkProfile.id,
+      id: piProfileId,
       directory,
       systemPrompt: 'Read-only Factory fixture.',
       providerId: 'offline-fixture',

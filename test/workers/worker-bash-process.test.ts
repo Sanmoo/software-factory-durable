@@ -1,19 +1,20 @@
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, rmdir, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { SessionManager } from '#factory-pi';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
-import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import { piProfileId } from '../../src/contracts/index.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 import { remainingMs } from '../runner/budget.js';
 
 // The process boundary only: the spill lands under the inherited TMPDIR, and a session directory failure is an uncaught fault that ends
-// the process with the refusal code alone. Every capture failure that interrupts the session runs by import in builder-bash-session.test.ts.
-for (const mode of ['complete', 'session-failure'] as const) {
+// the process with the refusal code alone. So is a spill that cannot be opened: the Pi 1.5.2 output accumulator emits its error on a stream
+// nobody listens to (ADR 0017). Every capture failure that interrupts the session runs by import in builder-bash-session.test.ts.
+for (const mode of ['complete', 'session-failure', 'temp-failure'] as const) {
   test(`new Node24 native Bash/session/host spill: ${mode}`, { timeout: remainingMs() }, async t => {
     const blocked = mode !== 'complete';
     const context: ToolContext = {
@@ -58,6 +59,10 @@ for (const mode of ['complete', 'session-failure'] as const) {
               await rename(sessions, sessions + '-held');
               await writeFile(sessions, 'not a directory', { mode: 0o600 });
             }
+            if (mode === 'temp-failure') {
+              await rmdir(join(f.root, 't'));
+              await writeFile(join(f.root, 't'), 'not a directory', { mode: 0o600 });
+            }
             for (let offset = 0; offset < source.length; offset += 8191)
               yield {
                 stream: offset % 2 ? ('stderr' as const) : ('stdout' as const),
@@ -82,7 +87,7 @@ for (const mode of ['complete', 'session-failure'] as const) {
       knownSecrets: ['synthetic-secret', 'synthetic-key', secret],
       prompt: blocked ? 'blocked-bash output.' : 'Run Bash output.',
       profile: {
-        id: sdkProfile.id,
+        id: piProfileId,
         directory,
         systemPrompt: 'Private UTF-8 Bash Builder fixture.',
         providerId: 'offline-fixture',
@@ -132,9 +137,7 @@ for (const mode of ['complete', 'session-failure'] as const) {
     assert.equal(output, '');
     assert.equal(guestCalls, 1);
     assert.equal(messages.filter(message => message.kind === 'provider-request').length, blocked ? 1 : 2);
-    // The adopted drain-aware native SDK catches spill open errors: capture
-    // failure interrupts the session rather than becoming an uncaught worker fault.
-    if (mode === 'session-failure') {
+    if (blocked) {
       assert.equal(code, 1);
       assert.deepEqual(
         messages.filter(message => message.kind === 'worker-error'),

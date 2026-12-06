@@ -6,7 +6,7 @@ import { copyPreservedSession } from '../../src/platform/host/index.js';
 import { createRecords } from '../../src/records/index.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 import { createSandbox } from '../../src/sandbox/index.js';
-import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import { piProfileId } from '../../src/contracts/index.js';
 import { createWorkerSession } from '../../src/workers/worker-session.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { offlineProvider } from './offline-session.fixture.js';
@@ -92,7 +92,7 @@ export async function runSession(
   const records = await createRecords({ root: join(paths.directory, 'records') });
   for (const secret of ['synthetic-secret', 'synthetic-key']) records.registerSecret(secret);
   const session = createWorkerSession({
-    profile: { id: sdkProfile.id, directory: paths.profile, systemPrompt: 'Builder swap fixture.', ...provider },
+    profile: { id: piProfileId, directory: paths.profile, systemPrompt: 'Builder swap fixture.', ...provider },
     records,
     sandbox: createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }),
     questions: { send: async () => ({ status: 'recorded' }), containsSecret: () => false },

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { createWorkerSession } from '../../src/workers/worker-session.js';
-import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import { piProfileId } from '../../src/contracts/index.js';
 import { prepareReviewerContinuation, workerLaunchSchema } from '../../src/platform/host/index.js';
 import { remainingMs } from '../runner/budget.js';
 
@@ -23,7 +23,7 @@ const reviewer = (round: number): ToolContext => ({
 });
 const files: Record<string, string> = { '/artifacts/review/r1/index.json': '{"entries":[]}', '/artifacts/review/r2/index.json': '{"entries":[]}' };
 const profile = (directory: string) => ({
-  id: sdkProfile.id,
+  id: piProfileId,
   directory,
   systemPrompt: 'Factory reviewer fixture.',
   providerId: 'offline-fixture',
@@ -184,7 +184,7 @@ test(
       prompt: 'x',
       knownSecrets: [],
       modelBudget: 'reviewer-v1',
-      profile: { id: sdkProfile.id, systemPrompt: 's', auth: 'factory-oauth', providerId: 'openai', modelId: 'gpt-6-luna', api: 'openai-responses' },
+      profile: { id: piProfileId, systemPrompt: 's', auth: 'factory-oauth', providerId: 'openai', modelId: 'gpt-6-luna', api: 'openai-responses' },
     };
     assert.equal(workerLaunchSchema.safeParse({ ...launch, review: review(2, { continueFrom: join(old, 'sessions', 's.jsonl') }) }).success, true);
     assert.equal(workerLaunchSchema.safeParse({ ...launch, review: review(2, { session: { mode: 'continued', from: '/x', file: '/y' } }) }).success, false);

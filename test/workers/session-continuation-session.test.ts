@@ -3,7 +3,7 @@ import { chmod, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
-import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import { piProfileId } from '../../src/contracts/index.js';
 import { createWorkers } from '../../src/workers/index.js';
 import { copyPreservedSession, launchToolNames, observePreservedSession, readSessionFile } from '../../src/platform/host/index.js';
 import { remainingMs } from '../runner/budget.js';
@@ -23,11 +23,11 @@ test(
     const asked = await askBuilder(t, first, context(1));
     const launch = {
       context: { role: 'builder' },
-      profile: { id: sdkProfile.id, providerId: 'offline-fixture', modelId: 'reader' },
+      profile: { id: piProfileId, providerId: 'offline-fixture', modelId: 'reader' },
       skillPack: 'factory-skills-v4',
     };
     const ref = (await observePreservedSession(root, first.sessions, asked.result.sessionFile, asked.result.sessionTools, launch))!;
-    const workers = createWorkers({ root, knownSecrets: [], profile: { id: sdkProfile.id, systemPrompt: 's', ...provider } });
+    const workers = createWorkers({ root, knownSecrets: [], profile: { id: piProfileId, systemPrompt: 's', ...provider } });
     const observe = (session: typeof ref) =>
       workers
         .observe({ workId: 'w', executionId: 'e', invocationId: 'i', session, next: { skillPack: 'factory-skills-v4', handoff: false } })
@@ -67,7 +67,7 @@ test(
     const tampered = offlineProvider(t, () => assert.fail('a tampered session reached the provider'));
     const records = await createRecords({ root: join(second.directory, 'records') });
     const continuing = createWorkerSession({
-      profile: { id: sdkProfile.id, directory: second.profile, systemPrompt: 'Builder continuation fixture.', ...provider },
+      profile: { id: piProfileId, directory: second.profile, systemPrompt: 'Builder continuation fixture.', ...provider },
       records,
       sandbox: createSandbox({ root: refusing.root, toolEndpoint: refusing.owner.endpoint }),
     });

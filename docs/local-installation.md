@@ -392,16 +392,15 @@ a VM do Gondolin, pode rodá-la. Com o adapter `gondolin` (explícito ou default
 `upgrade:environments` enquanto existir ambiente persistente.
 
 O diretório de saída não pode existir (`RELEASE_OUTPUT_EXISTS`); a construção o cria exclusivamente. Toda
-entrada distribuída sob `node_modules` precisa pertencer à closure calculada do lockfile (inclusive as
-dependências aninhadas da cópia privada do SDK); dependências ausentes são recusadas, e só opcionais ficam de
+entrada distribuída sob `node_modules` precisa pertencer à closure calculada do lockfile (inclusive o pacote do pi, que os
+Workers carregam como é publicado); dependências ausentes são recusadas, e só opcionais ficam de
 fora: aqueles cujo `os`/`cpu`/`libc` exclui a plataforma e aqueles construídos por um script de instalação (um
 addon nativo, como o `cpu-features` do `ssh2`), que o npm deixa de instalar, com o que só ele precisa, quando a
 construção falha por falta de compilador (registrados em `metadata.runtime.omittedEdges`, com o motivo).
 
 Ela copia o JavaScript emitido (`dist/src`, sem testes/`.d.ts`/`.map`), a closure runtime do
-`package-lock.json`, os perfis privados de SDK
-(`.scratch/factory-development-sdk-v3` e a forma de release do Gondolin, com link relativo
-`../../node_modules`), os skill packs (`assets/skill-pack`) e os assets guest fixados, e grava
+`package-lock.json`, o link relativo `pi-sdk` para o pacote do pi instalado, o perfil privado do SDK do Gondolin
+(na forma de release, com link relativo `../../node_modules`), os skill packs (`assets/skill-pack`) e os assets guest fixados, e grava
 `release-manifest.json` com a identidade da release, a faixa de Node (major e piso, do Node que roda o build), os pins de
 Pi/Durable/Gondolin/assets/perfil/limites e os créditos/licenças, sem a lista dos arquivos. O resultado é um
 `software-factory-<id>.tar` determinístico, seu `.sha256` e `build-report.json`. Não há bundler, `npm`

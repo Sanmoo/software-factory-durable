@@ -2,7 +2,6 @@ import { lstat, readFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type { ToolContext } from '../sandbox/index.js';
 import type { createRecords } from '../records/index.js';
-import { sdkProfile } from './sdk-profile.js';
 import { createHash } from 'node:crypto';
 import { loadSkillPack, skillPacks, type SkillPackId } from './skill-pack.js';
 import type { ReviewInput } from './review.js';
@@ -10,7 +9,7 @@ import type { WorkerSessionRef } from './session-ref.js';
 import type { McpSources } from './mcp-selection.js';
 import type { BuilderBudgetOverride, ReviewerBudgetOverride } from './oauth-qualification.js';
 import { present } from './optional-field.js';
-import { defaultWorkerThinkingLevel, harnessOf, type WorkerThinkingLevel } from '../contracts/index.js';
+import { defaultWorkerThinkingLevel, harnessOf, piProfileId, type WorkerThinkingLevel } from '../contracts/index.js';
 
 type ReviewerModel = {
   id: string;
@@ -24,7 +23,7 @@ type ReviewerModel = {
 type LegacyProfile = {
   /** The profile's Harness (absent: the Pi, the only one this release runs). */
   harness?: 'pi';
-  id: typeof sdkProfile.id;
+  id: typeof piProfileId;
   directory: string;
   systemPrompt: string;
   providerId: string;
@@ -36,7 +35,7 @@ export type ReviewerProfile =
   | LegacyProfile
   | {
       harness?: 'pi';
-      id: typeof sdkProfile.id;
+      id: typeof piProfileId;
       directory: string;
       systemPrompt: string;
       auth: 'factory-oauth';
@@ -134,15 +133,15 @@ const oauthValid = (profile: Exclude<ReviewerProfile, LegacyProfile>) =>
 /** The profile names a model of its Harness and provider, with what that Harness needs to reach it. */
 function profileValid(profile: ReviewerProfile | ClaudeCodeProfile): boolean {
   if (profile.harness === 'claude-code') return claudeCodeValid(profile);
-  if (profile.id !== sdkProfile.id || !profile.providerId || !profile.modelId || !profile.systemPrompt) return false;
+  if (profile.id !== piProfileId || !profile.providerId || !profile.modelId || !profile.systemPrompt) return false;
   return 'apiKey' in profile ? legacyValid(profile) : oauthValid(profile);
 }
 
-/** What the start receipt says of the Harness: the Claude Code session runs the binary the release pins, not the Pi's SDK profile. */
+/** What the start receipt says of the Harness: the Claude Code session runs the binary the release pins, not the Pi package. */
 const harnessReceipt = (profile: ReviewerProfile | ClaudeCodeProfile) =>
   profile.harness === 'claude-code'
     ? { harness: 'claude-code' as const, profile: null, thinkingLevel: profile.thinkingLevel ?? defaultWorkerThinkingLevel, format: 'claude-code-native' }
-    : { harness: harnessOf(profile.harness), profile: sdkProfile, format: 'pi-session-jsonl-v3' };
+    : { harness: harnessOf(profile.harness), profile: { id: piProfileId }, format: 'pi-session-jsonl-v3' };
 
 /** Critical protected evidence, never admission or proof of group/FD isolation. */
 export async function startWorker(profile: ReviewerProfile | ClaudeCodeProfile, records: Awaited<ReturnType<typeof createRecords>>, invocation: Invocation) {

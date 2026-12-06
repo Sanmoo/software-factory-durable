@@ -7,7 +7,7 @@ import { oauthDeadlineMs } from '../sandbox/fixtures/oauth-deadline.js';
 /** `invocationId` differs per activation when several modes share one boot (ticket 37); the mode is the one the adapter selected. */
 export async function normalOAuth(root: string, identity: { workId: string; environmentRef: string; bootRef: string }, invocationId = 'oauth-review') {
   const profile = {
-    id: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3' as const,
+    id: 'pi-1.5.2' as const,
     systemPrompt: 'Read only the synthetic source.',
     auth: 'factory-oauth' as const,
     providerId: 'openai' as const,

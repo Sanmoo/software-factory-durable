@@ -69,7 +69,7 @@ const rounds = { max: 4 } as const;
 const pollingSeconds = 60;
 /** c-publish: own-branch read-only polls while the publication activation runs (each one `publication-read` grant). */
 const pushPollSeconds = 10;
-const sdkProfileId = 'factory-development-pi-1.5.2-read-async-bash-lexical-v3' as const;
+const sdkProfileId = 'pi-1.5.2' as const;
 const model = { auth: 'factory-oauth' as const, providerId: 'openai' as const, modelId: 'gpt-6-luna' as const, api: 'openai-responses' as const };
 const skillPack = 'factory-skills-v6' as const;
 const reviewer = { modelBudget: 'reviewer-v1' as const, imageSourceMaxBytes: 5 * 1024 * 1024 };

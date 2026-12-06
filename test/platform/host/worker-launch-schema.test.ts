@@ -12,7 +12,7 @@ const context = {
   phaseId: 'review',
 };
 const oauth = {
-  id: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3',
+  id: 'pi-1.5.2',
   systemPrompt: 'Read only the synthetic source.',
   auth: 'factory-oauth',
   providerId: 'openai',
@@ -20,7 +20,7 @@ const oauth = {
   api: 'openai-responses',
 };
 const legacy = {
-  id: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3',
+  id: 'pi-1.5.2',
   systemPrompt: 'Private Edit fixture.',
   providerId: 'offline-fixture',
   modelId: 'reader',

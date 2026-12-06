@@ -124,7 +124,7 @@ test(
       root: factoryRoot,
       skillPack: 'factory-skills-v13',
       profile: {
-        id: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3',
+        id: 'pi-1.5.2',
         systemPrompt: 'Factory Triager policy.',
         providerId: 'fixture',
         modelId: 'm',

@@ -23,8 +23,9 @@ import {
 
 /**
  * DEVELOPMENT BUILD TOOL, never run on the operator host. Assembles a self-contained release from an already built and
- * prepared development checkout (`tsc` output and verified private SDK profiles): emitted JavaScript only, the runtime dependency
- * closure of the lockfile, the private SDK profiles, the Factory skill packs, the Factory's static binary (compiled with the
+ * prepared development checkout (`tsc` output and the verified private Gondolin SDK profile): emitted JavaScript only, the runtime dependency
+ * closure of the lockfile (with the Pi package as installed and the `pi-sdk` link to it), the private Gondolin SDK profile, the Factory skill
+ * packs, the Factory's static binary (compiled with the
  * go pinned in mise.toml) and the pinned guest assets, plus a manifest
  * of its identity and pins. No bundler, TypeScript runner, `npm install` or download: everything is copied or compiled from pinned, verified
  * local inputs.
@@ -233,10 +234,9 @@ function absenceReason(kind: 'required' | 'optional' | 'peer', target: LockPacka
   return target.hasInstallScript === true ? 'optional-install-script' : undefined;
 }
 
-/** Runtime closure from the lockfile (Node resolution order): production dependencies plus the private SDK profile's dependencies.
- * The SDK package itself is replaced by its verified private copy (which carries its own nested dependencies). */
+/** Runtime closure from the lockfile (Node resolution order): production dependencies plus the Pi package (a development dependency the
+ * Workers load) and its own dependencies, shipped as installed (ADR 0017). */
 export type OmittedEdge = { from: string; dependency: string; reason: 'platform-excluded' | 'optional-install-script' | 'optional-peer' };
-const upstreamSdkName = '@earendil-works/pi-coding-agent';
 export async function runtimeClosure(project: string) {
   const lock = JSON.parse(await readFile(join(project, 'package-lock.json'), 'utf8')) as { lockfileVersion: number; packages: Record<string, LockPackage> };
   if (lock.lockfileVersion !== 3) fail('RELEASE_LOCKFILE_UNSUPPORTED');
@@ -253,22 +253,11 @@ export async function runtimeClosure(project: string) {
       if (!base) return undefined;
     }
   };
-  // The upstream SDK identity, wherever it appears: a renamed/nested copy would load unpatched code.
-  const identity = async (key: string) => {
-    try {
-      const manifest = JSON.parse(await readFile(join(project, key, 'package.json'), 'utf8')) as { name?: unknown };
-      if (manifest.name === upstreamSdkName && key !== sdkPackage) fail('RELEASE_SDK_UPSTREAM_REQUIRED');
-    } catch (error) {
-      if (error instanceof Error && error.message === 'RELEASE_SDK_UPSTREAM_REQUIRED') throw error;
-      fail('RELEASE_DEPENDENCY_MANIFEST_INVALID');
-    }
-  };
   const seen = new Set<string>();
   const omitted: OmittedEdge[] = [];
   const visit = async (key: string): Promise<void> => {
     if (seen.has(key)) return;
     seen.add(key);
-    await identity(key);
     const entry = packages[key]!;
     for (const [names, kind] of [
       [entry.dependencies, 'required'],
@@ -304,19 +293,12 @@ export async function runtimeClosure(project: string) {
     }
   };
   for (const name of Object.keys(packages['']?.dependencies ?? {})) await visit(locate('', name) ?? fail('RELEASE_DEPENDENCY_MISSING'));
-  // The private SDK profile is prepared before the build; its package must be present for the closure to be complete.
+  // The Pi package is a development dependency of the lockfile: it must be installed for the closure to be complete.
   if (!(await present(sdkPackage))) fail('RELEASE_DEPENDENCY_MISSING');
   await visit(sdkPackage);
-  const keys = [...seen].filter(key => key !== sdkPackage && !key.startsWith(`${sdkPackage}/`)).sort(compare);
-  // The private SDK copy ships the upstream package's own nested dependencies; they are accounted relative to that copy.
-  const sdkKeys = [...seen]
-    .filter(key => key.startsWith(`${sdkPackage}/`))
-    .map(key => key.slice(sdkPackage.length + 1))
-    .sort(compare);
   return {
     lockfileSha256: sha(await readFile(join(project, 'package-lock.json'))),
-    keys,
-    sdkKeys,
+    keys: [...seen].sort(compare),
     packages,
     omitted: omitted.sort((a, b) => compare(`${a.from}/${a.dependency}`, `${b.from}/${b.dependency}`)),
     sdk: packages[sdkPackage]!,
@@ -378,28 +360,10 @@ export function unaccountedShippedPaths(entries: readonly TreeEntry[], closures:
   return unaccounted.sort(compare).slice(0, 32);
 }
 
-/**
- * Every shipped entry under a `node_modules` path belongs to a package of the computed closure, and no shipped package declares the upstream
- * SDK identity (`name` in any package.json below node_modules): the upstream SDK is only ever loaded as its verified private copy.
- */
-export async function verifyShippedPackages(
-  release: string,
-  entries: readonly TreeEntry[],
-  closures: readonly ShippedClosure[],
-  links: readonly string[] = [],
-) {
+/** Every shipped entry under a `node_modules` path belongs to a package of the computed closure. */
+export function verifyShippedPackages(entries: readonly TreeEntry[], closures: readonly ShippedClosure[], links: readonly string[] = []) {
   const unaccounted = unaccountedShippedPaths(entries, closures, links);
   if (unaccounted.length > 0) fail(`RELEASE_UNACCOUNTED_PACKAGE ${unaccounted[0]}`);
-  for (const entry of entries) {
-    if (entry[1] !== 'f' || basename(entry[0]) !== 'package.json' || !entry[0].split('/').includes('node_modules')) continue;
-    let name: unknown;
-    try {
-      name = (JSON.parse(await readFile(join(release, entry[0]), 'utf8')) as { name?: unknown }).name;
-    } catch {
-      continue;
-    } // Not a manifest.
-    if (name === upstreamSdkName) fail('RELEASE_SDK_UPSTREAM_REQUIRED');
-  }
 }
 
 async function licenseFiles(directory: string) {
@@ -424,8 +388,8 @@ async function osRelease() {
 
 const launcher = releaseLauncher;
 
-const privateSdk = '.scratch/factory-development-sdk-v3',
-  privateSdkSdk = `${privateSdk}/sdk`;
+/** The relative link through which the `#factory-pi-*` imports reach the modules of the installed Pi package that it does not export. */
+const piLink = 'pi-sdk';
 /** #62: `guestAssets` absent builds a release that distributes none (only the Lambda adapter can run it). */
 export type BuildInput = { release: string; output: string; guestAssets?: GuestAssetPin };
 type GuestAssetPin = { directory: string; manifestSha256: string };
@@ -527,18 +491,7 @@ export async function buildRelease(input: BuildInput) {
     imports: Record<string, unknown>;
   };
   if (process.versions.node !== packageJson.engines.node) fail('RELEASE_NODE_NOT_PINNED');
-  // Inputs verified BEFORE any output: private SDK profiles (closed verifiers) and the explicit guest asset pin.
-  const sdkEvidence = JSON.parse(
-    (
-      await run(process.execPath, [join(project, 'src/workers/sdk-profile.ts')], {
-        cwd: project,
-        env: environment,
-        timeout: 60000,
-        maxBuffer: 1024 * 1024,
-      })
-    ).stdout,
-  ) as Record<string, unknown>;
-  if (sdkEvidence.id !== productionProfile.sdkProfileId) fail('RELEASE_SDK_PROFILE_MISMATCH');
+  // Inputs verified BEFORE any output: the private Gondolin SDK profile (closed verifier) and the explicit guest asset pin.
   const gondolinDevelopment = await verifyGondolinSdk(project);
   if (gondolinDevelopment.id !== productionProfile.gondolinSdkProfileId) fail('RELEASE_GONDOLIN_PROFILE_MISMATCH');
   const assetsSource = await verifiedGuestAssets(project, input.guestAssets);
@@ -585,12 +538,9 @@ export async function buildRelease(input: BuildInput) {
   await copyTree(join(project, 'assets/lambda'), join(releaseDirectory, 'assets/lambda'));
   const builderSkillPack = await latestContinuationPack(factorySkillPackIds, async id => (await packManifest(id)).capabilities?.continuation === true);
   await mkdir(join(releaseDirectory, '.scratch'), { mode: 0o755 });
-  await copyTree(join(project, privateSdk), join(releaseDirectory, privateSdk));
+  await copyTree(join(project, piLink), join(releaseDirectory, piLink));
   for (const directory of ['docs', 'docs/evidence', 'provenance']) await mkdir(join(releaseDirectory, directory), { mode: 0o755 });
   await copyTree(join(project, 'docs/evidence/gondolin-sdk-v1'), join(releaseDirectory, 'docs/evidence/gondolin-sdk-v1'));
-  for (const file of ['05-sdk-read-operations-candidate.patch', '05-sdk-async-bash-v2.patch', '05-sdk-lexical-queue-v3.patch']) {
-    await copyTree(join(project, 'docs/evidence', file), join(releaseDirectory, 'docs/evidence', file));
-  }
   for (const file of ['local-installation.md', 'first-human-login.md', 'lambda-installation.md'])
     await copyTree(join(project, 'docs', file), join(releaseDirectory, 'docs', file));
   await copyTree(join(project, 'src/sandbox/guest-profile'), join(releaseDirectory, 'provenance/guest-profile'));
@@ -641,8 +591,6 @@ export async function buildRelease(input: BuildInput) {
   await writeFile(join(releaseDirectory, 'package.json'), JSON.stringify(releasePackage, null, 2) + '\n', { mode: 0o644, flag: 'wx' });
   // The SAME pinned Gondolin profile, prepared by its closed preparation inside the release (relative dependency link).
   const gondolinRelease = await prepareReleaseGondolinSdk(releaseDirectory);
-  const sdkProfileBytes = await readFile(join(releaseDirectory, privateSdk, 'profile.json'));
-  if (JSON.stringify(JSON.parse(sdkProfileBytes.toString())) !== JSON.stringify(sdkEvidence)) fail('RELEASE_SDK_PROFILE_DRIFT');
 
   // The Factory's static binary, one per Sandbox architecture; its hashes are pinned by the manifest.
   const agent = await buildAgent(go, project, releaseDirectory);
@@ -670,15 +618,7 @@ export async function buildRelease(input: BuildInput) {
   const licenses: Record<string, number> = {};
   for (const item of runtimePackages) licenses[item.license ?? 'UNKNOWN'] = (licenses[item.license ?? 'UNKNOWN'] ?? 0) + 1;
   const files = await inventoryTree(releaseDirectory);
-  await verifyShippedPackages(
-    releaseDirectory,
-    files,
-    [
-      { root: '', keys: closure.keys },
-      { root: privateSdkSdk, keys: closure.sdkKeys },
-    ],
-    [`${gondolinSdkProfile.directory}/node_modules`],
-  );
+  verifyShippedPackages(files, [{ root: '', keys: closure.keys }], [`${gondolinSdkProfile.directory}/node_modules`]);
   const manifest = {
     schemaVersion: 1,
     kind: 'software-factory-release',
@@ -720,15 +660,13 @@ export async function buildRelease(input: BuildInput) {
         omittedEdges: closure.omitted,
         licenses,
         installScriptsAlreadyRun: runtimePackages.filter(item => item.hasInstallScript).map(item => item.name),
-        excluded: 'Development dependencies (TypeScript, ESLint, dependency-cruiser, @types) and the upstream SDK package (replaced by its private profile).',
+        excluded: 'Development dependencies (TypeScript, ESLint, dependency-cruiser, @types), except the Pi package the Workers load.',
       },
       pi: {
         codingAgent: {
           version: closure.sdk.version ?? null,
           integrity: closure.sdk.integrity ?? null,
           license: closure.sdk.license ?? null,
-          profile: sdkEvidence,
-          profileSha256: sha(sdkProfileBytes),
         },
         durable: await versionOf('node_modules/@earendil-works/pi-durable'),
         chord: await versionOf('node_modules/@earendil-works/chord'),

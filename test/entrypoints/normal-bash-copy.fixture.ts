@@ -12,7 +12,7 @@ export async function normalBashCopy(root: string, context: { workId: string; en
     root,
     knownSecrets: ['synthetic-secret', 'segredo-🔒-ação'],
     profile: {
-      id: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3',
+      id: 'pi-1.5.2',
       systemPrompt: 'Task145 private Bash fixture.',
       providerId: 'offline-fixture',
       modelId: 'reader',

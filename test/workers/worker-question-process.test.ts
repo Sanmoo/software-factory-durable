@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { SessionManager } from '#factory-pi';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
-import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import { piProfileId } from '../../src/contracts/index.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 import type { WorkerQuestion } from '../../src/workers/index.js';
 import { remainingMs } from '../runner/budget.js';
@@ -49,7 +49,7 @@ test('Builder ask_user preserves, notifies over the inherited IPC and ends the a
     knownSecrets: ['synthetic-secret'],
     prompt: 'Implement the Ticket.',
     profile: {
-      id: sdkProfile.id,
+      id: piProfileId,
       directory,
       systemPrompt: 'Builder ask fixture.',
       providerId: 'offline-fixture',

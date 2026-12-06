@@ -507,7 +507,7 @@ export async function runPhase(phase: Phase) {
         root: factoryRoot,
         knownSecrets: [],
         profile: {
-          id: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3',
+          id: 'pi-1.5.2',
           systemPrompt: 'Ticket 34 R-LONG qualification. Follow the scripted tool schedule.',
           providerId: 'q34l-qualification-fixture',
           modelId: 'q34l-model',

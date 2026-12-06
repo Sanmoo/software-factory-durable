@@ -50,7 +50,7 @@ const activationsMax = { standards: rounds.max, spec: rounds.max + 1 } as const;
 const provokedDeadlineMs = 20_000;
 /** Guard refusals tolerated before the run stops activating (each one is a known never-started refusal, never retried). */
 const maxGuardRefusals = 2;
-const sdkProfileId = 'factory-development-pi-1.5.2-read-async-bash-lexical-v3' as const;
+const sdkProfileId = 'pi-1.5.2' as const;
 const model = { auth: 'factory-oauth' as const, providerId: 'openai' as const, modelId: 'gpt-6-luna' as const, api: 'openai-responses' as const };
 const prompts = {
   builder:

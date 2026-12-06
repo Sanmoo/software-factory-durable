@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { createWorkerSession } from '../../src/workers/worker-session.js';
-import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import { piProfileId } from '../../src/contracts/index.js';
 import type { ProposalHandoff } from '../../src/contracts/index.js';
 import type { BuilderDirective, HandoffEvent } from '../../src/workers/index.js';
 import { remainingMs } from '../runner/budget.js';
@@ -45,7 +45,7 @@ const summary = (round: number, content = '1'): ProposalHandoff => ({
   content: { sha256: content.repeat(64), clean: false, headMatches: false },
 });
 const profile = (directory: string) => ({
-  id: sdkProfile.id,
+  id: piProfileId,
   directory,
   systemPrompt: 'Factory builder fixture. No personal resources.',
   providerId: 'offline-fixture',

@@ -41,12 +41,14 @@ export type StorageDeclaration = false | { format: number; migratesFrom: number[
 /**
  * A release tree `releases/<id>` with a valid manifest; `storage` false omits the storage declaration (a release operating format 1 only), by
  * default this checkout's. `configurationSchema` null omits the configuration declaration; by default this checkout's. `legacyFiles` writes the
- * entry lists an older release still carries.
+ * entry lists an older release still carries; `legacyPi`, the patched Pi SDK profile it ran (before ADR 0017) and its fields in the manifest.
  */
+/** The patched Pi SDK profile a release before ADR 0017 ran and recorded in its manifest. */
+const legacyPiProfile = { id: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3', version: '1.5.2', resultSHA256: 'b'.repeat(64) };
 export async function fakeRelease(
   root: string,
   id: string,
-  options: { storage?: StorageDeclaration; skillPack?: string; configurationSchema?: number | number[] | null; legacyFiles?: boolean } = {},
+  options: { storage?: StorageDeclaration; skillPack?: string; configurationSchema?: number | number[] | null; legacyFiles?: boolean; legacyPi?: boolean } = {},
 ) {
   const directory = join(root, 'releases', id);
   await mkdir(join(directory, 'dist'), { recursive: true, mode: 0o700 });
@@ -61,12 +63,17 @@ export async function fakeRelease(
     node: { version: process.versions.node, major: Number(process.versions.node.split('.')[0]), minimum: process.versions.node },
     launcher: { path: 'factory', sha256: sha(launcher) },
     guestAssets: { path: `assets/guest/${assetsSha256}`, manifestSha256: assetsSha256, ...(options.legacyFiles ? { files: await inventoryTree(assets) } : {}) },
-    production: { id: productionProfile.id, sdkProfileId: productionProfile.sdkProfileId, builder: { skillPack: options.skillPack ?? 'factory-skills-v5' } },
+    production: {
+      id: productionProfile.id,
+      sdkProfileId: options.legacyPi ? legacyPiProfile.id : productionProfile.sdkProfileId,
+      builder: { skillPack: options.skillPack ?? 'factory-skills-v5' },
+    },
     qualification: { status: 'unqualified', statement: 'synthetic' },
     metadata: {
       protocol: { version: 1 },
       ...(options.configurationSchema === null ? {} : { formats: { configuration: options.configurationSchema ?? [configurationSchemaVersion] } }),
       ...(options.storage === false ? {} : { storage: options.storage ?? storageDeclarations.current }),
+      ...(options.legacyPi ? { pi: { codingAgent: { version: '1.5.2', profile: legacyPiProfile, profileSha256: 'a'.repeat(64) } } } : {}),
     },
     ...(options.legacyFiles ? { files: await inventoryTree(directory) } : {}),
   };
@@ -101,8 +108,9 @@ export async function installation(
   const previous = await fakeRelease(root, 'mvp-32.1', {
     storage,
     skillPack: 'factory-skills-v4',
-    // The selected release of an existing installation is older: its manifest still lists its entries.
+    // The selected release of an existing installation is older: its manifest still lists its entries and the patched Pi SDK it ran.
     legacyFiles: true,
+    legacyPi: true,
     ...(options.previousConfigurationSchema === undefined ? {} : { configurationSchema: options.previousConfigurationSchema }),
   });
   await writeFile(join(root, 'factory'), previous.launcher, { mode: 0o755 });

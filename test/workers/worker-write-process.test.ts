@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { SessionManager } from '#factory-pi';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
-import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import { piProfileId } from '../../src/contracts/index.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 import { remainingMs } from '../runner/budget.js';
 
@@ -73,7 +73,7 @@ test('new Node24 native Builder write/session: complete', { timeout: remainingMs
     knownSecrets: ['synthetic-secret', 'synthetic-key'],
     prompt: 'Create or overwrite file.',
     profile: {
-      id: sdkProfile.id,
+      id: piProfileId,
       directory,
       systemPrompt: 'Private regular-file Builder write fixture.',
       providerId: 'offline-fixture',

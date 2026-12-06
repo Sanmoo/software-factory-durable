@@ -21,7 +21,7 @@ export { summary };
 export const app = { login: 'factory-app[bot]', id: 41898282 };
 /** The Builder policies of the doubles' `ports.builder` that decide a session's tool set. */
 const builderPolicies = { skillPack: 'factory-skills-v6', copyOutput: true, editSourceMaxBytes: 8192 };
-const sessionProfile = { sdkProfile: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3', providerId: 'openai', modelId: 'gpt-6-luna' };
+const sessionProfile = { sdkProfile: 'pi-1.5.2', providerId: 'openai', modelId: 'gpt-6-luna' };
 /**
  * The session ref the Workers double returns for its n-th Builder activation. As the real Workers do (`observePreservedSession`), the
  * profile's tool set is DERIVED from the activation's policies with the real `builderToolNames`: `handoff` is there only for an activation

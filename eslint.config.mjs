@@ -12,7 +12,7 @@ const loadingRestrictions = [
 
 const privateSdkAlias = {
   selector: ':matches(ImportDeclaration,ExportNamedDeclaration,ExportAllDeclaration,ImportExpression)[source.value=/^#factory-pi(-|$)/]',
-  message: 'The private SDK alias is confined to Workers, like the upstream SDK.',
+  message: 'The Pi package alias is confined to Workers, like the package itself.',
 };
 // The Painel's escape guarantee: only the `html` template of src/dashboard/html.ts builds `Html`, never a cast or a constructor.
 const htmlByTemplateOnly = [
@@ -28,7 +28,8 @@ const capabilitiesOnly = [`Identifier[name=${sandboxNames}]`, `Literal[value=${s
 }));
 
 export default [
-  { ignores: ['node_modules/**', 'dist/**', '.git/**', '.worktrees/**', '.claude/**', '.scratch/**'] },
+  // pi-sdk is the link to the installed Pi package (ADR 0017): third-party code, like node_modules.
+  { ignores: ['node_modules/**', 'dist/**', '.git/**', '.worktrees/**', '.claude/**', '.scratch/**', 'pi-sdk/**'] },
   // A suppression that no longer suppresses anything fails: its entry in scripts/test-runner/lint-tolerated.json is void.
   { linterOptions: { reportUnusedDisableDirectives: 'error' } },
   // The ecosystem's rule set (adopted in S2 of ADOPTION-PLAN.md); the architecture rules below stay as they were.

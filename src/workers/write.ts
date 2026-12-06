@@ -4,12 +4,6 @@ import { createWriteTool } from '#factory-pi-core/tools/write.js';
 import type { ToolContext, ToolProjection } from '../sandbox/index.js';
 import { indeterminateResultText, isIndeterminateResult } from './indeterminate.js';
 
-// Sound optional extension over upstream declarations; only host construction
-// supplies it. No model/context/env mode or SDK-version fallback exists.
-type LexicalWriteOptions = NonNullable<Parameters<typeof createWriteTool>[1]> & {
-  mutationQueueMode: 'lexical';
-};
-
 /** Narrow Builder vertical: native schema/path normalization/queue/results, BOTH
  * local callbacks replaced. New or existing regular files; all symlinks denied.
  * Callback cwd/env never grants authority; the owner independently binds context.
@@ -36,14 +30,12 @@ export function builderWrite(context: ToolContext, sandbox: ToolProjection, onCr
         throw new Error(result.code);
       }
     };
-    const options: LexicalWriteOptions = {
-      mutationQueueMode: 'lexical',
+    return createWriteTool(cwd, {
       operations: {
         mkdir: path => operation({ name: 'write', operation: 'mkdir', path, callId: randomUUID() }),
         writeFile: (path, content) => operation({ name: 'write', operation: 'create', path, content, callId: randomUUID() }),
       },
-    };
-    return createWriteTool(cwd, options);
+    });
   };
   // Fixed host composition: the shared channel admits one tool at a time.
   return {

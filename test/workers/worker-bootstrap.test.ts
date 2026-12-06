@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
-import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import { piProfileId } from '../../src/contracts/index.js';
 import { run } from '../../src/workers/worker-process.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 
@@ -51,7 +51,7 @@ async function world(t: TestContext) {
     knownSecrets: ['synthetic-secret', 'synthetic-key'],
     prompt: 'Read source.txt at offset 5001, limit 2.',
     profile: {
-      id: sdkProfile.id,
+      id: piProfileId,
       directory,
       systemPrompt: 'Private read-only fixture. No personal resources.',
       providerId: 'offline-fixture',

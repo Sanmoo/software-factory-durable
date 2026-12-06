@@ -38,7 +38,7 @@ const boot = 'boot-66666666-2222-4333-8444-555555555555' as const;
 const environmentRef = `env-${'a'.repeat(64)}`;
 const workId = 'work-12';
 const profile = {
-  id: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3' as const,
+  id: 'pi-1.5.2' as const,
   systemPrompt: 'p',
   providerId: 'fixture',
   modelId: 'm',

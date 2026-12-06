@@ -11,7 +11,7 @@ const environmentRef = `env-${'c'.repeat(64)}`;
 const workId = 'copy-work';
 const receipt = { workId, id: '99999999-2222-4333-8444-555555555556' };
 const profile = {
-  id: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3' as const,
+  id: 'pi-1.5.2' as const,
   systemPrompt: 'p',
   providerId: 'offline-fixture',
   modelId: 'reader',

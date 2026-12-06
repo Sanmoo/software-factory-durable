@@ -15,7 +15,7 @@ import {
   triagerActivationPrompt,
 } from '../../src/workers/skill-pack.js';
 import { createWorkerSession } from '../../src/workers/worker-session.js';
-import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import { piProfileId } from '../../src/contracts/index.js';
 import { createRecords } from '../../src/records/index.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 
@@ -85,7 +85,7 @@ test('AC4/AC6: the Builder starts with /implement resolved by the SDK from the F
   });
   const records = await createRecords({ root: join(dir, 'records') });
   const profile = {
-    id: sdkProfile.id,
+    id: piProfileId,
     directory: profileDirectory,
     systemPrompt: 'Factory Builder policy.',
     providerId: 'fixture',

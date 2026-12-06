@@ -78,7 +78,9 @@ test('build: one exclusive archive with checksum and manifest declaring the Node
   assert.deepEqual([metadata.sqlite, metadata.node.versions.sqlite], [undefined, undefined]);
   assert.equal(metadata.pi.durable.version, '1.5.0');
   assert.equal(metadata.pi.codingAgent.version, '1.5.2');
-  assert.equal(metadata.pi.codingAgent.profile.id, 'factory-development-pi-1.5.2-read-async-bash-lexical-v3');
+  // The Pi ships as installed: the runtime id of its version, no patched SDK profile (ADR 0017).
+  assert.equal(manifest.production.sdkProfileId, 'pi-1.5.2');
+  assert.deepEqual(Object.keys(metadata.pi.codingAgent).sort(), ['integrity', 'license', 'version']);
   assert.equal(metadata.gondolin.version, '0.14.0');
   assert.equal(metadata.gondolin.profile.dependencyLink, '../../node_modules');
   assert.deepEqual(

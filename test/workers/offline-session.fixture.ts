@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { createRecords } from '../../src/records/index.js';
 import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
-import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import { piProfileId } from '../../src/contracts/index.js';
 import type { Invocation } from '../../src/workers/worker-start.js';
 import { createWorkerSession } from '../../src/workers/worker-session.js';
 import type { nativeOwner } from '../sandbox/native-owner.fixture.js';
@@ -74,7 +74,7 @@ export async function offlineSession(
   const records = await createRecords({ root: recordsRoot });
   for (const secret of [...knownSecrets, 'synthetic-key']) records.registerSecret(secret);
   const profile = {
-    id: sdkProfile.id,
+    id: piProfileId,
     directory,
     systemPrompt: 'Private offline worker fixture.',
     providerId: 'offline-fixture',

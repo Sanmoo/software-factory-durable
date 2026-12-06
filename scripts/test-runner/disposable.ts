@@ -52,10 +52,9 @@ export function disposableCopy(project: string, name: string, fixture: (copy: Co
   return copy;
 }
 
-/** Builds `copy` once (the private SDK staging, then tsc), so clones of it start from a warm tree like a working checkout. */
+/** Builds `copy` once (the private Gondolin SDK staging, then tsc), so clones of it start from a warm tree like a working checkout. */
 export function warm(copy: Copy): Copy {
   const node = process.execPath;
-  execFileSync(node, ['src/workers/sdk-profile.ts'], { cwd: copy.dir, stdio: 'ignore' });
   execFileSync(node, ['src/sandbox/gondolin-sdk-profile.ts'], { cwd: copy.dir, stdio: 'ignore' });
   execFileSync(node, ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.json', '--incremental'], { cwd: copy.dir, stdio: 'ignore' });
   return copy;

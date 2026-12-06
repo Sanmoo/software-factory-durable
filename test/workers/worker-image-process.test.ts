@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { SessionManager } from '#factory-pi';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
-import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import { piProfileId } from '../../src/contracts/index.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 import { png, webp, withMetadata } from './fixtures/images.js';
 import { remainingMs } from '../runner/budget.js';
@@ -71,7 +71,7 @@ for (const [name, source, mime, role, blocked] of [
         knownSecrets: [secret, 'synthetic-secret', 'synthetic-key'],
         prompt: `${name} ${blocked ? 'blocked-image' : 'clean-image'}: Read renamed.txt.`,
         profile: {
-          id: sdkProfile.id,
+          id: piProfileId,
           directory,
           systemPrompt: 'Private read-only image fixture.',
           providerId: 'offline-fixture',

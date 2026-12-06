@@ -1,7 +1,5 @@
 import { lstatSync, realpathSync, readFileSync, mkdirSync, openSync, closeSync, writeFileSync } from 'node:fs';
-import { createHash, randomUUID } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
-import { sdkProfile } from './sdk-profile.js';
+import { randomUUID } from 'node:crypto';
 import { dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
 import type { CreateModelRuntimeOptions, ModelRuntime } from '#factory-pi-model-runtime';
 
@@ -25,56 +23,6 @@ function requireCondition(condition: unknown): asserts condition {
 }
 const canonical = (path: string) => isAbsolute(path) && resolve(path) === path;
 const intersects = (a: string, b: string) => a === b || a.startsWith(b + sep) || b.startsWith(a + sep);
-
-// Selected unpatched v1.5.2 OAuth seam bytes, measured against the installed originals.
-// This is NOT an attestation of the entire adopted tree or its transitive dependencies.
-const selectedModules = [
-  ['auth-storage.js', 16884, '85c773c95be71695a27f5ed2f9f5bfaedc6c2ab3fe1fa7fcdf09707a3a73ce48'],
-  ['auth-storage.d.ts', 3379, '6197ffc082ffe1ef47894168fea1a575175743eaaa078bb4664ea310115dc9a6'],
-  ['model-runtime.js', 37444, 'b17018cb70007a194f10b2aaf5ec3631329db20cf853ddc9ce4088e6b4373ab1'],
-  ['model-runtime.d.ts', 10000, '9afd3e379b8fa12030075dbc6c983cc8652bd7c3a41ccd7e4d9e10b8c5017758'],
-] as const;
-function verifySelectedModules() {
-  // Compiled dist/src/workers only; no caller/cwd/environment-selected SDK roots.
-  const app = new URL('../../../', import.meta.url);
-  const base = '.scratch/factory-development-sdk-v3/';
-  const root = new URL(base, app);
-  const ownedFile = (url: URL) => {
-    const path = fileURLToPath(url),
-      info = lstatSync(path);
-    requireCondition(info.isFile() && info.uid === process.getuid?.() && info.nlink === 1 && realpathSync(path) === path);
-    return info;
-  };
-  const profileURL = new URL('profile.json', root);
-  ownedFile(profileURL);
-  let profile: Record<string, unknown>;
-  try {
-    profile = JSON.parse(readFileSync(profileURL, 'utf8'));
-  } catch {
-    throw unavailable();
-  }
-  for (const [key, value] of Object.entries(sdkProfile)) requireCondition(profile[key] === value);
-  let manifest: { imports?: Record<string, { types?: string; default?: string }> };
-  try {
-    manifest = JSON.parse(readFileSync(new URL('package.json', app), 'utf8'));
-  } catch {
-    throw unavailable();
-  }
-  for (const [alias, module] of [
-    ['#factory-pi-auth-storage', 'auth-storage'],
-    ['#factory-pi-model-runtime', 'model-runtime'],
-  ] as const) {
-    const selected = `./${base}sdk/dist/core/${module}`;
-    requireCondition(manifest.imports?.[alias]?.default === `${selected}.js` && manifest.imports[alias]?.types === `${selected}.d.ts`);
-    requireCondition(import.meta.resolve(alias) === new URL(`${selected}.js`, app).href);
-  }
-  for (const [name, size, hash] of selectedModules) {
-    const url = new URL(`sdk/dist/core/${name}`, root);
-    requireCondition(ownedFile(url).size === size);
-    const bytes = readFileSync(url);
-    requireCondition(bytes.length === size && createHash('sha256').update(bytes).digest('hex') === hash);
-  }
-}
 
 /** Trusted, non-hostile ancestors and same-UID host premise; NOT atomic confinement. */
 function validatePath(options: FactoryOAuthOptions): string {
@@ -146,8 +94,7 @@ export async function openFactoryOAuth(
   try {
     options.signal.throwIfAborted();
     const path = validatePath(options); // BEFORE native construction/open (which otherwise creates missing files).
-    // Native store is not a root SDK export. Resolve the adopted profile, never home/global/default SDK.
-    verifySelectedModules();
+    // Native store is not a root export of the Pi package: its module, from the installed package, never home/global/default SDK.
     const native = await import('#factory-pi-auth-storage');
     options.signal.throwIfAborted();
     const file = new native.FileAuthStorageBackend(path);
@@ -276,7 +223,6 @@ export async function openFactoryOAuth(
             if (ancestor === dirname(ancestor)) break;
             ancestor = dirname(ancestor);
           }
-          verifySelectedModules();
           const sdk = await import('#factory-pi-model-runtime');
           active();
           runtime = await sdk.ModelRuntime.create({
@@ -423,7 +369,6 @@ export async function firstFactoryOAuthLogin(options: FirstFactoryOAuthLoginOpti
     } catch (error) {
       requireCondition(error instanceof Error && 'code' in error && error.code === 'ENOENT');
     }
-    verifySelectedModules();
     const native = await import('#factory-pi-auth-storage');
     const memory = new native.InMemoryAuthStorageBackend();
     const observe = (raw: string | undefined) => {
