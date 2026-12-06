@@ -198,21 +198,21 @@ test('dependency-only repositories are explicit, read-only and distinct from exe
     assert.equal(parse(yaml!).valid, false, name);
 });
 
-test('a repository adjusts the Builder budget up to 2x of 150 requests / 300 tool calls / 60 minutes; above it the configuration is refused', () => {
+test('a repository adjusts the Builder budget up to 8x of 150 requests / 300 tool calls / 60 minutes; above it the configuration is refused', () => {
   const adjusted = configuration.replace(
     'workflows: false',
-    'workflows: false\n    builderBudget: {requests: 300, toolCalls: 450, requestTimeoutMinutes: 120}',
+    'workflows: false\n    builderBudget: {requests: 1200, toolCalls: 2400, requestTimeoutMinutes: 480}',
   );
-  assert.deepEqual(effectiveOf(adjusted).repositories[0]!.builderBudget, { requests: 300, toolCalls: 450, requestTimeoutMinutes: 120 });
+  assert.deepEqual(effectiveOf(adjusted).repositories[0]!.builderBudget, { requests: 1200, toolCalls: 2400, requestTimeoutMinutes: 480 });
   assert.deepEqual(
     effectiveOf(configuration.replace('workflows: false', 'workflows: false\n    builderBudget: {requests: 200}')).repositories[0]!.builderBudget,
     { requests: 200 },
     'absent values keep the release values',
   );
   for (const [field, value] of [
-    ['requests', 301],
-    ['toolCalls', 601],
-    ['requestTimeoutMinutes', 121],
+    ['requests', 1201],
+    ['toolCalls', 2401],
+    ['requestTimeoutMinutes', 481],
   ] as const) {
     assert.deepEqual(
       errorsOf(configuration.replace('workflows: false', `workflows: false\n    builderBudget: {${field}: ${value}}`)),
@@ -221,6 +221,27 @@ test('a repository adjusts the Builder budget up to 2x of 150 requests / 300 too
     );
   }
   for (const yaml of ['builderBudget: {requests: 0}', 'builderBudget: {requests: 1.5}', 'builderBudget: {deadlineMs: 1000}']) {
+    assert.equal(errorsOf(configuration.replace('workflows: false', `workflows: false\n    ${yaml}`))[0]!.code, 'CONFIGURATION_INVALID', yaml);
+  }
+});
+
+test('a repository adjusts the Reviewers budget up to 8x of 48 requests / 160 tool calls / 30 minutes; above it the configuration is refused', () => {
+  const adjusted = configuration.replace(
+    'workflows: false',
+    'workflows: false\n    reviewerBudget: {requests: 384, toolCalls: 1280, requestTimeoutMinutes: 240}',
+  );
+  assert.deepEqual(effectiveOf(adjusted).repositories[0]!.reviewerBudget, { requests: 384, toolCalls: 1280, requestTimeoutMinutes: 240 });
+  assert.equal(effectiveOf(configuration).repositories[0]!.reviewerBudget, undefined, 'absent: the release budget');
+  for (const [field, value] of [
+    ['requests', 385],
+    ['toolCalls', 1281],
+    ['requestTimeoutMinutes', 241],
+  ] as const) {
+    assert.deepEqual(errorsOf(configuration.replace('workflows: false', `workflows: false\n    reviewerBudget: {${field}: ${value}}`)), [
+      { code: 'REVIEWER_BUDGET_ABOVE_MAXIMUM', path: `repositories.0.reviewerBudget.${field}` },
+    ]);
+  }
+  for (const yaml of ['reviewerBudget: {requests: 0}', 'reviewerBudget: {toolCalls: 1.5}', 'reviewerBudget: {deadlineMs: 1000}']) {
     assert.equal(errorsOf(configuration.replace('workflows: false', `workflows: false\n    ${yaml}`))[0]!.code, 'CONFIGURATION_INVALID', yaml);
   }
 });

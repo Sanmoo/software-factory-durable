@@ -115,7 +115,7 @@ export type StartRetryRemedy = (typeof startRetryRemedies)[number];
  * limit by at most one request), and the context bytes, the provider stream bytes and the binary's own retries are not measured.
  */
 export const builderBudgetV1 = Object.freeze({ requests: 150, toolCalls: 300, requestTimeoutMinutes: 60 });
-export const builderBudgetMaximumFactor = 2;
+export const builderBudgetMaximumFactor = 8;
 /**
  * The fixed reviewer budget of ONE opinion (`reviewer-v1`): one source for the worker limits, the release record and the owner's
  * secret-sync bound. On the Claude Code Harness the numbers are the same, with the Builder's relaxations: requests are counted once their
@@ -123,6 +123,8 @@ export const builderBudgetMaximumFactor = 2;
  * binary's own retries are not measured.
  */
 export const reviewerBudgetV1 = Object.freeze({ requests: 48, toolCalls: 160, requestTimeoutMinutes: 30 });
+/** A repository may adjust each value of `reviewer-v1` (both Reviewers) from 1 up to this factor times it; above it the configuration is refused. */
+export const reviewerBudgetMaximumFactor = 8;
 /** The fixed model budget of ONE attempt of a Triager (`triager-v1`); the definitive values come from the real qualification. */
 export const triagerBudgetV1 = Object.freeze({ requests: 48, toolCalls: 160, requestTimeoutMinutes: 30 });
 /**
@@ -154,6 +156,8 @@ export type StartProfile = { runtime: string; model: string; credential: string 
 export const qualificationRequestsV1 = 2;
 /** Ticket 48: per-repository Builder budget adjustment as configured (each field optional; absent = the release value). */
 export type BuilderBudgetConfiguration = { requests?: number | undefined; toolCalls?: number | undefined; requestTimeoutMinutes?: number | undefined };
+/** The per-repository adjustment of the Reviewers' budget as configured, in the same form (absent field = the release value). */
+export type ReviewerBudgetConfiguration = BuilderBudgetConfiguration;
 /** Ticket 48: a budget end WITH Host-observed progress continues in a new Execution charged to this per-Work counter, not to recoveries. */
 export const continuationsPerWork = 5;
 /**

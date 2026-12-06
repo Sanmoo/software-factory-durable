@@ -120,9 +120,21 @@ Defaults aprovados, visíveis em `doctor --json` (`configuration.effective`):
 | `repositories[].timeoutSeconds`                                   | ausente; se presente, inteiro positivo          |
 | `repositories[].mcpProfiles`                                      | `[]` (nenhum Perfil MCP ativo para o Builder)   |
 | `repositories[].stackedPullRequests`                              | `false` (booleano; ver Stacked Work, #273)      |
+| `repositories[].builderBudget`                                    | release: 150 / 300 / 60 min; até 8x             |
+| `repositories[].reviewerBudget`                                   | release: 48 / 160 / 30 min; até 8x              |
 | `recoveryBackoffSeconds`                                          | saída fixa `[5,15,45]`, não override arbitrário |
 | `sandboxes[]` Gondolin: `memoryMiB`, `vcpus`, `diskGiB`           | 2048 MiB, 2, 40 GiB                             |
 | `sandboxes[]` Gondolin: `shutdownGraceSeconds`, `minFreeSpaceGiB` | 30 s, 4 GiB                                     |
+
+`builderBudget` ajusta o orçamento do Builder e `reviewerBudget` o dos dois
+Revisores (padrões e spec), com os campos opcionais `requests`, `toolCalls` e
+`requestTimeoutMinutes` (pedidos ao modelo, chamadas de ferramenta e timeout de
+cada pedido). Um campo ausente vale o da release; cada um aceita um inteiro de 1
+até 8x o da release: 1200 / 2400 / 480 no Builder, 384 / 1280 / 240 nos
+Revisores. Acima disso a configuração inteira é recusada, com
+`BUILDER_BUDGET_ABOVE_MAXIMUM` ou `REVIEWER_BUDGET_ABOVE_MAXIMUM`. Os dois são
+gravados na Execução quando ela é reservada: mudar a configuração não altera uma
+Execução em andamento.
 
 Recursos/prazos da sandbox são inteiros positivos, sem coerção; MiB/GiB são
 binários. Capacidade virtual não é reserva física, vCPUs não são núcleos exclusivos,

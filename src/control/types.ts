@@ -15,6 +15,7 @@ import type {
   PinnedEnvironment,
   BudgetEndProgress,
   BuilderBudgetConfiguration,
+  ReviewerBudgetConfiguration,
   BuilderCredentials,
   CheckoutFingerprint,
   BuilderGrantMetadata,
@@ -100,8 +101,10 @@ export type ConfiguredRepository = GitHubScope & {
   correctionLimit?: number | undefined;
   recoveryLimit?: number | undefined;
   timeoutSeconds?: number | undefined;
-  /** Ticket 48: the repository's Builder budget adjustment (validated by the configuration: at most 2x the release values). */
+  /** Ticket 48: the repository's Builder budget adjustment (validated by the configuration: at most 8x the release values). */
   builderBudget?: BuilderBudgetConfiguration | undefined;
+  /** The repository's adjustment of both Reviewers' budget (validated by the configuration: at most 8x the release values). */
+  reviewerBudget?: ReviewerBudgetConfiguration | undefined;
   /** The sources of the MCP Profiles active for this repository's Builder, resolved from the configuration (absent: none). */
   mcp?: NonNullable<Invocation['mcp']>;
   /** The ids of the MCP Profiles `mcp` was resolved from, recorded with each Execution that gets it. */
@@ -689,6 +692,9 @@ export type ExecutionView = {
     /** Ticket 44: identity of the environment base this Execution's environment was created from (declaration hash + resolved manifest). */
     environment?: EnvironmentBaseIdentity | null;
     policies: Pick<Invocation, 'skillPack' | 'modelBudget' | 'copyOutput' | 'editSourceMaxBytes' | 'builderBudget'> & { mcp?: NonNullable<Invocation['mcp']> };
+    /** The repository's Reviewer budget adjustment as reserved with this Execution, for its every Reviewer attempt (absent: the release's;
+     * outside `policies`, so a change of it never replaces the Builder's session). */
+    reviewerBudget?: NonNullable<Invocation['reviewerBudget']>;
     /** Ids of the MCP Profiles active for the Builder of this Execution (absent: none, and in older records). */
     mcpProfiles?: string[];
     /** Resumption basis (re-checked in the admission commit): the previous Execution and what authorizes the new activation — its answered

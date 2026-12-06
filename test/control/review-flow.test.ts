@@ -82,6 +82,10 @@ type Options = {
   delivery?: { status: 'failure'; code: string };
   /** The remote the GitHub doubles serve (default: issue 3 only). */
   remote?: Remote;
+  /** The configured repository (default: `scope`). */
+  repository?: typeof scope & { reviewerBudget?: { requests?: number; toolCalls?: number; requestTimeoutMinutes?: number } };
+  /** Called when the Builder is activated, after the Execution was reserved. */
+  onBuilder?: () => void;
 };
 
 function doubles(control: () => Control, options: Options = {}) {
@@ -175,6 +179,7 @@ function doubles(control: () => Control, options: Options = {}) {
         invocations.push(invocation);
         calls.push({ kind: `activate-${role}`, at: calls.length, detail: { delivery } });
         if (role === 'builder') {
+          options.onBuilder?.();
           let finish!: () => void;
           const done = new Promise<void>(resolve => {
             finish = resolve;
@@ -248,7 +253,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: Opt
     access: {
       tracker: github.tracker,
       repository: github.repository,
-      repositories: [scope],
+      repositories: [options.repository ?? scope],
       sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
     },
     polling: { intervalSeconds: 60, clock: time.clock },
@@ -283,6 +288,20 @@ test('both reviewers receive the Ticket text the Control read with the first Exe
   }
   const builder = h.execution.invocations.find(item => item.context.role === 'builder')!;
   assert.doesNotMatch(builder.prompt, /Retry the upload|IGNORE-PREVIOUS/, 'what the Builder receives does not change');
+});
+
+test('both reviewers get the repository Reviewer budget recorded when the Execution was reserved, not a later configuration', async t => {
+  const repository = { ...scope, reviewerBudget: { requests: 384, toolCalls: 1280, requestTimeoutMinutes: 240 } };
+  const h = await harness(t, { repository, onBuilder: () => void (repository.reviewerBudget = { requests: 1, toolCalls: 1, requestTimeoutMinutes: 1 }) });
+  const work = await h.until(ended);
+  const recorded = { requests: 384, tools: 1280, deadlineMs: 240 * 60_000 };
+  assert.deepEqual(work.execution!.request.reviewerBudget, recorded);
+  const reviewers = h.execution.invocations.filter(item => item.context.role !== 'builder');
+  assert.deepEqual(reviewers.map(item => [item.context.role, item.reviewerBudget]).sort(), [
+    ['spec', recorded],
+    ['standards', recorded],
+  ]);
+  assert.equal(h.execution.invocations.find(item => item.context.role === 'builder')!.reviewerBudget, undefined, 'never the Builder');
 });
 
 test('AC1/AC3/AC4/AC5: handoff -> durable round -> Standards and Spec in parallel in the SAME Execution/Slot/boot -> durable opinions -> delivery to the Builder', async t => {
@@ -321,8 +340,9 @@ test('AC1/AC3/AC4/AC5: handoff -> durable round -> Standards and Spec in paralle
       },
     );
     assert.deepEqual(
-      [reviewer.modelBudget, reviewer.imageSourceMaxBytes, reviewer.skillPack, reviewer.copyOutput, reviewer.handoff],
-      ['reviewer-v1', 5242880, undefined, undefined, undefined],
+      [reviewer.modelBudget, reviewer.reviewerBudget, reviewer.imageSourceMaxBytes, reviewer.skillPack, reviewer.copyOutput, reviewer.handoff],
+      ['reviewer-v1', undefined, 5242880, undefined, undefined, undefined],
+      'no repository adjustment: the release reviewer-v1',
     );
     assert.equal(
       (h.execution.calls.find(call => call.kind === `activate-${role}`)!.detail as { delivery: unknown }).delivery,

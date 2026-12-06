@@ -5,7 +5,7 @@ import { budgetFor, builderBudget, builderBudgetOverrideValid, qualifyOAuth } fr
 import { workerBootstrapSchema } from '../../src/platform/host/index.js';
 
 // Ticket 48 (pilot 35): every Builder of a Java code Ticket exhausted `builder-v1` (60 requests) in 10-30 minutes. Operator decision
-// 2026-11-19: 150 requests, 300 tool calls and 60 minutes (the per-request timeout), adjustable per repository up to 2x.
+// 2026-11-19: 150 requests, 300 tool calls and 60 minutes (the per-request timeout), adjustable per repository up to 8x.
 
 const model = { provider: 'openai', id: 'gpt-6-luna', api: 'openai-responses' };
 const runtime = () => ({ streamSimple: () => ({ push() {}, end() {} }) }) as unknown as ModelRuntime;
@@ -17,24 +17,24 @@ test('ticket 48: builder-v1 is 150 requests, 300 tool calls and a 60-minute requ
   assert.ok(Object.isFrozen(builderBudget));
 });
 
-test('ticket 48: a repository override replaces only requests/tools/request timeout, never above 2x; anything else refuses', () => {
-  const limits = budgetFor('builder', 'builder-v1', { requests: 300, tools: 600, deadlineMs: 120 * 60 * 1000 });
-  assert.deepEqual([limits.requests, limits.tools, limits.deadlineMs, limits.contextBytes], [300, 600, 120 * 60 * 1000, builderBudget.contextBytes]);
+test('ticket 48: a repository override replaces only requests/tools/request timeout, never above 8x; anything else refuses', () => {
+  const limits = budgetFor('builder', 'builder-v1', { requests: 1200, tools: 2400, deadlineMs: 480 * 60 * 1000 });
+  assert.deepEqual([limits.requests, limits.tools, limits.deadlineMs, limits.contextBytes], [1200, 2400, 480 * 60 * 1000, builderBudget.contextBytes]);
   assert.equal(builderBudgetOverrideValid({ requests: 1, tools: 1, deadlineMs: 60_000 }), true, 'lowering is allowed');
   for (const bad of [
-    { requests: 301, tools: 300, deadlineMs: 3_600_000 },
-    { requests: 150, tools: 601, deadlineMs: 3_600_000 },
-    { requests: 150, tools: 300, deadlineMs: 7_260_000 },
+    { requests: 1201, tools: 300, deadlineMs: 3_600_000 },
+    { requests: 150, tools: 2401, deadlineMs: 3_600_000 },
+    { requests: 150, tools: 300, deadlineMs: 481 * 60_000 },
     { requests: 0, tools: 300, deadlineMs: 3_600_000 },
     { requests: 150, tools: 300, deadlineMs: 3_600_500 },
   ]) {
     assert.equal(builderBudgetOverrideValid(bad), false, JSON.stringify(bad));
     assert.throws(() => budgetFor('builder', 'builder-v1', bad), /WORKER_BUDGET_INVALID/);
   }
-  assert.throws(() => budgetFor('spec', 'reviewer-v1', { requests: 10, tools: 10, deadlineMs: 60_000 }), /WORKER_BUDGET_INVALID/, 'Builder only');
+  assert.throws(() => budgetFor('builder', undefined, { requests: 10, tools: 10, deadlineMs: 60_000 }), /WORKER_BUDGET_INVALID/, 'builder-v1 only');
 });
 
-test('ticket 48: the bootstrap carries the override only for a builder-v1 Builder and never above 2x', () => {
+test('ticket 48: the bootstrap carries the override only for a builder-v1 Builder and never above 8x', () => {
   const base = {
     version: 1,
     context: { workId: 'w', executionId: 'e', invocationId: 'i', role: 'builder', environmentRef: 'env', bootRef: 'boot', phaseId: 'builder-initial' },
@@ -52,14 +52,26 @@ test('ticket 48: the bootstrap carries the override only for a builder-v1 Builde
       directory: '/d',
     },
   };
-  const ok = { requests: 300, tools: 600, deadlineMs: 7_200_000 };
+  const ok = { requests: 1200, tools: 2400, deadlineMs: 480 * 60_000 };
   assert.equal(workerBootstrapSchema.safeParse({ ...base, modelBudget: 'builder-v1', builderBudget: ok }).success, true);
-  assert.equal(workerBootstrapSchema.safeParse({ ...base, modelBudget: 'builder-v1', builderBudget: { ...ok, requests: 301 } }).success, false);
+  assert.equal(workerBootstrapSchema.safeParse({ ...base, modelBudget: 'builder-v1', builderBudget: { ...ok, requests: 1201 } }).success, false);
   assert.equal(workerBootstrapSchema.safeParse({ ...base, builderBudget: ok }).success, false, 'only with builder-v1');
   assert.equal(
     workerBootstrapSchema.safeParse({ ...base, context: { ...base.context, role: 'spec' }, modelBudget: 'reviewer-v1', builderBudget: ok }).success,
     false,
   );
+  // The Reviewers' override: only for Standards/Spec under reviewer-v1, and never above 8x of 48 / 160 / 30 min.
+  const reviewer = { requests: 384, tools: 1280, deadlineMs: 240 * 60_000 };
+  for (const role of ['standards', 'spec'])
+    assert.equal(
+      workerBootstrapSchema.safeParse({ ...base, context: { ...base.context, role }, modelBudget: 'reviewer-v1', reviewerBudget: reviewer }).success,
+      true,
+      role,
+    );
+  const spec = { ...base, context: { ...base.context, role: 'spec' }, modelBudget: 'reviewer-v1' };
+  assert.equal(workerBootstrapSchema.safeParse({ ...spec, reviewerBudget: { ...reviewer, tools: 1281 } }).success, false);
+  assert.equal(workerBootstrapSchema.safeParse({ ...spec, modelBudget: undefined, reviewerBudget: reviewer }).success, false, 'only with reviewer-v1');
+  assert.equal(workerBootstrapSchema.safeParse({ ...base, modelBudget: 'builder-v1', reviewerBudget: reviewer }).success, false, 'never the Builder');
 });
 
 test('ticket 48: the session knows which count of the budget closed it (requests or tools), and only then', async () => {

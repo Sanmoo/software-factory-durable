@@ -198,7 +198,14 @@ import {
 import { recordEnvironmentEnd } from './environment-end.js';
 import { asksChannelReport, channelLossRecorded, channelLossReason, channelUnrecoverableCode, failureCodeAfter } from '../rules/channel-report.js';
 import { recordChannelReport, recordChannelReportUnread } from './channel-report.js';
-import { budgetExhaustedCode, builderBudgetPolicy, stateSummary, type AnsweredQuestion, type SummaryInput } from '../rules/budget-continuation.js';
+import {
+  budgetExhaustedCode,
+  builderBudgetPolicy,
+  reviewerBudgetPolicy,
+  stateSummary,
+  type AnsweredQuestion,
+  type SummaryInput,
+} from '../rules/budget-continuation.js';
 import { reconcileExecution } from './recovery.js';
 import type { WorkerCompletion, WorkerQuestion } from '../../workers/index.js';
 import type { Session } from './store.js';
@@ -224,6 +231,8 @@ const publishOnly = (policies: ExecutionPorts['builder']): ExecutionPorts['build
   return rest;
 };
 /** The MCP sources of an Execution's Builder: only for the one that does the work, never for the activation that publishes. */
+/** The Reviewer budget adjustment reserved with an Execution, for each of its Reviewer attempts (absent: the release's). */
+const recordedReviewerBudget = (request: ExecutionView['request']) => (request.reviewerBudget ? { reviewerBudget: { ...request.reviewerBudget } } : {});
 const workingMcp = (request: { policies: { mcp?: ExecutionView['request']['policies']['mcp'] | undefined }; publication?: unknown }) =>
   request.policies.mcp && !request.publication ? { mcp: request.policies.mcp } : {};
 /** The ids of the Profiles whose sources an Execution's Builder gets, recorded for the operator's audit (none for a publication). */
@@ -872,6 +881,7 @@ export function createDispatcher(deps: {
           signal: scope.signal,
           review: plan.review,
           ...reviews.reviewer,
+          ...recordedReviewerBudget(execution.request),
         });
       } catch (error) {
         if (stopping.signal.aborted || scope.interrupted()) throw error;
@@ -4171,6 +4181,11 @@ export function createDispatcher(deps: {
   function builderBudgetOf(configuredScope: AccessDependencies['repositories'][number] | undefined) {
     return ports.builder.modelBudget === 'builder-v1' ? builderBudgetPolicy(configuredScope?.builderBudget) : null;
   }
+  /** The Builder budget adjustment and, under `reviewer-v1` only, the Reviewers' (absent: the release's); throws above either maximum. */
+  function budgetsOf(configuredScope: AccessDependencies['repositories'][number] | undefined) {
+    const reviewerBudget = ports.reviews?.reviewer.modelBudget === 'reviewer-v1' ? reviewerBudgetPolicy(configuredScope?.reviewerBudget) : null;
+    return { builderBudget: builderBudgetOf(configuredScope), ...(reviewerBudget ? { reviewerBudget } : {}) };
+  }
   /**
    * The Builder policies of an Execution: publish-only for a publication activation, with the repository's budget adjustment and, except
    * for a publication, the sources of the repository's active MCP Profiles.
@@ -4350,14 +4365,16 @@ export function createDispatcher(deps: {
       return true;
     }
     const configuredScope = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
-    // Ticket 48: the repository's Builder budget adjustment (validated by the configuration: at most 2x) travels with the Execution's policies.
-    let builderBudget: ReturnType<typeof builderBudgetPolicy>;
+    // Ticket 48: the repository's Builder budget adjustment (validated by the configuration: at most 8x) travels with the Execution's policies,
+    // and its Reviewer budget adjustment with the Execution, under `reviewer-v1` only: a later configuration change never alters them.
+    let budgets: ReturnType<typeof budgetsOf>;
     try {
-      builderBudget = builderBudgetOf(configuredScope);
-    } catch {
-      observe(work.work_id, 'refused', ['BUILDER_BUDGET_ABOVE_MAXIMUM']);
+      budgets = budgetsOf(configuredScope);
+    } catch (error) {
+      observe(work.work_id, 'refused', [(error as Error).message]);
       return true;
     }
+    const { builderBudget, ...reviewerBudget } = budgets;
     const policies = executionPolicies(publication, builderBudget, configuredScope);
     // Without a persistent disk the Execution publishes its verified commit in its own boot; admission keeps
     // this only when the adapter it takes declares no persistent disk.
@@ -4380,6 +4397,7 @@ export function createDispatcher(deps: {
         base: startBranch(work),
         branch: workBranchName(work.ticket, work.work_id),
         policies,
+        ...reviewerBudget,
         ...ticketText.request,
         ...(publication ? { publication } : {}),
         ...(reconciliation ? { reconciliation } : {}),
