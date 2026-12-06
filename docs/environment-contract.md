@@ -10,7 +10,7 @@ do binário recusa uma tabela diferente). Para mudar um item, edite o JSON e col
 | --- | --- | --- |
 | `git` | `/usr/bin/git`, version 2.31.0 or later | The Builder's commands get the GitHub credential helper through GIT_CONFIG_COUNT, read since git 2.31. The handoff capture runs /usr/bin/git by its path. |
 | `gh` | `/usr/bin/gh`, version 2.0.0 or later | The Builder runs gh auth git-credential, gh pr list --json, gh pr create --draft --body-file and gh pr edit --body-file; git reaches the credential helper as /usr/bin/gh. |
-| `docker` | `/usr/bin/docker`, version 20.10.0 or later | The Docker CLI of the Builder, from the same line as the daemon. The clean stop of a gondolin guest stops the containers only through /usr/bin/docker. |
+| `docker` | `/usr/bin/docker`, version 20.10.0 or later | The Docker CLI of the Builder, from the same line as the daemon. |
 | `dockerd` | `dockerd` on the PATH, version 20.10.0 or later | The Sandbox runs dockerd under cgroup v2, supported since Docker 20.10. |
 | `sshd` | `sshd` on the PATH, version 8.7 or later | The Factory's sshd_config uses KbdInteractiveAuthentication (OpenSSH 8.7) and DisableForwarding (7.4). |
 | `python3` | `/usr/bin/python3`, version 3.6 or later | The Factory's read, write and edit tools, the reviewer's user switch, the handoff capture and the artifact programs run /usr/bin/python3 -I -S; json.loads of bytes needs Python 3.6. |
