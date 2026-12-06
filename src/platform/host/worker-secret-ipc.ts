@@ -3,7 +3,7 @@ import type { EventEmitter } from 'node:events';
 import { z } from 'zod';
 import { workerBootstrapSchema } from './worker-bootstrap.js';
 import { isQuestionMessage, workerQuestionSchema } from './worker-question-ipc.js';
-import { effectDescriptionLimit } from '../../contracts/index.js';
+import { effectDescriptionLimit, type InterruptionCause } from '../../contracts/index.js';
 
 // Private technical host/worker seam over the already inherited child channel.
 // Not a tool, reader, WorkAdmission grant, transaction or credential producer.
@@ -32,13 +32,30 @@ const denied = () => Object.freeze({ code: 'SECRET_SYNC_DENIED' as const });
 const same = (left: Context, right: Context) => Object.keys(left).every(key => left[key as keyof Context] === right[key as keyof Context]);
 const withinBudget = (value: unknown) => Buffer.byteLength(JSON.stringify(value) ?? '') <= 49152;
 const receipt = z.strictObject({ workId: identifier, id: z.uuid() });
-/** The cause an interrupted Builder's worker knew (`InterruptionCause`), bounded on every hop to Control. */
-export const interruptionCauseSchema = z.strictObject({
-  kind: z.literal('command-timeout'),
-  command: z.string().max(effectDescriptionLimit),
-  timeoutSeconds: z.number().positive().finite(),
-  durationMs: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+/** The tool call in flight when the session was interrupted (name and elapsed time only), on every hop to Control. */
+const inFlightSchema = z.strictObject({
+  tool: z.string().regex(/^[a-z_]{1,32}$/),
+  elapsedMs: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
 });
+/** A malformed in-flight call is dropped alone: the kind that ended the session is the diagnosis that matters. */
+const inFlight = inFlightSchema.optional().catch(undefined);
+/** The cause an interrupted Builder's worker knew (`InterruptionCause`), bounded on every hop to Control. The recorded type is declared:
+ * zod's inferred optional fields would otherwise carry `undefined`, which the stored cause does not. */
+export const interruptionCauseSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('command-timeout'),
+    command: z.string().max(effectDescriptionLimit),
+    timeoutSeconds: z.number().positive().finite(),
+    durationMs: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    inFlight,
+  }),
+  z.strictObject({ kind: z.literal('owner-abort'), inFlight }),
+  z.strictObject({ kind: z.literal('deadline'), inFlight }),
+  z.strictObject({ kind: z.literal('halt'), inFlight }),
+  z.strictObject({ kind: z.literal('tool-failure'), inFlight }),
+]) as z.ZodType<InterruptionCause>;
+/** The cause a result may carry, dropped when it does not validate: a malformed cause never fails the result that carries it. */
+export const interruptionCauseField = interruptionCauseSchema.optional().catch(undefined);
 /** Calls per MCP server a Builder with active MCP Profiles made (names and counts only), on every hop to Control. */
 export const mcpCallsSchema = z.record(z.string().max(128), z.number().int().nonnegative());
 /** A request of the Claude Code Harness ran in the subscription's paid overage, on every hop to Control. */
@@ -68,7 +85,7 @@ const ownerLifecycleSchema = z.union([
     quotaResetsAt: z.iso.datetime().optional(),
     // #109: one closed by a byte limit of its qualification (tool result, context, provider stream).
     limitExceeded: z.enum(['tool-bytes', 'context', 'provider-bytes']).optional(),
-    cause: interruptionCauseSchema.optional(),
+    cause: interruptionCauseField,
     mcpCalls: mcpCallsSchema.optional(),
     overage: overageSchema,
   }),

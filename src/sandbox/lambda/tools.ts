@@ -251,6 +251,9 @@ export function lambdaGuestOwner(channel: LambdaChannel, recovery?: ChannelRecov
           finished = true;
           wake?.();
         });
+      // shortcut: the channel reports the end of a command only when the connection closes, so a background process that kept the capture
+      // descriptors makes the result wait for it; only the guest program can report the main process's exit. Upgrade here when a background
+      // command must return at the main process on this adapter.
       return {
         async terminate() {
           cause = 'timeout';

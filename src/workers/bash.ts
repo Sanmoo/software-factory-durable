@@ -165,8 +165,9 @@ export function builderBash(
               contained?.(result.code);
               throw callOnly;
             }
-            if (!['BASH_ROLE_DENIED', 'INVALID_TOOL_CALL'].includes(result.code)) critical();
+            // A timeout is not a generic failure: the outer catch names its own cause, so the specific one is the first recorded.
             if (timeoutFailure) throw new Error(`timeout: ${options.timeout}`);
+            if (!['BASH_ROLE_DENIED', 'INVALID_TOOL_CALL'].includes(result.code)) critical();
             if (options.signal?.aborted) throw new Error('aborted');
             throw new Error(result.code);
           }
@@ -186,7 +187,7 @@ export function builderBash(
     label: 'bash',
     executionMode: 'sequential',
     description:
-      'Run Bash in the bound Builder guest with a fixed environment (no inherited variable; PATH, HOME=/workspace/home kept between commands) and fixed /workspace cwd. UTF-8 text only; binary output unsupported. With explicit Host policy, completed native-truncated output is copied to a generated guest artifact; otherwise fullOutputPath is protected host metadata, not a guest path. With that policy, native Read is confined to copies published by this invocation. A command that outlives its timeout is ended with everything it started, except processes isolated with setsid, and answers an error; the session goes on. If the sandbox cannot confirm that end, the session ends. An abort does not prove physical cessation.',
+      'Run Bash in the bound Builder guest with a fixed environment (no inherited variable; PATH, HOME=/workspace/home kept between commands) and fixed /workspace cwd. UTF-8 text only; binary output unsupported. With explicit Host policy, completed native-truncated output is copied to a generated guest artifact; otherwise fullOutputPath is protected host metadata, not a guest path. With that policy, native Read is confined to copies published by this invocation. A command that leaves a process in the background may keep the call open after its own main process ends, because that process holds the command output: redirect the background process output to a file, or the call runs until its timeout. A command that outlives its timeout is ended with everything it started, except processes isolated with setsid, and answers an error; the session goes on. If the sandbox cannot confirm that end, the session ends. An abort does not prove physical cessation.',
     parameters: definition.parameters,
     ...(definition.outputSchema === undefined ? {} : { outputSchema: definition.outputSchema }),
     async execute(callId, args, signal, onUpdate) {
