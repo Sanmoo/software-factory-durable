@@ -1,0 +1,198 @@
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { checkpointCommitSubject, factoryCommitIdentity } from '../../src/contracts/index.js';
+import { checkpointProgram, runLambdaCheckpoint } from '../../src/sandbox/lambda/checkpoint.js';
+import type { LambdaChannel } from '../../src/sandbox/index.js';
+import { remainingMs } from '../runner/budget.js';
+
+// The fixed checkpoint program, run with the LOCAL bash and git against a temporary clone standing for the guest's checkout and a bare
+// repository standing for `origin`. No guest, no channel, no network: the transport is a local process.
+const branch = 'factory/3-0123abcd';
+const environment = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', PATH: process.env.PATH ?? '' };
+const localChannel = (): LambdaChannel => ({
+  async exec(request) {
+    const run = spawnSync('/bin/bash', ['-c', request.script], { encoding: 'utf8', timeout: remainingMs(), env: { ...environment, ...request.environment } });
+    return { status: 'exited', exitCode: run.status ?? 1, stdout: run.stdout, stderr: run.stderr };
+  },
+  close() {},
+});
+/** A token of the GitHub format, written in parts so that no scanner reads it as a secret of this repository. */
+const tokenLike = ['gh' + 'p', 'A'.repeat(36)].join('_');
+
+async function guest(t: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), 'factory-lambda-checkpoint-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const origin = join(root, 'origin.git'),
+    checkout = join(root, 'checkout');
+  const git = (cwd: string, ...args: string[]) => {
+    const identity = { GIT_AUTHOR_NAME: 'b', GIT_AUTHOR_EMAIL: 'b@example.invalid', GIT_COMMITTER_NAME: 'b', GIT_COMMITTER_EMAIL: 'b@example.invalid' };
+    const run = spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...environment, ...identity }, timeout: remainingMs() });
+    assert.equal(run.status, 0, `git ${args.join(' ')}: ${run.stderr}`);
+    return run.stdout.trim();
+  };
+  git(root, 'init', '--quiet', '--bare', '--initial-branch=main', origin);
+  git(root, 'clone', '--quiet', origin, checkout);
+  git(checkout, 'checkout', '--quiet', '-b', branch);
+  await writeFile(join(checkout, '.gitignore'), 'ignored/\n*.log\n');
+  await writeFile(join(checkout, 'a.txt'), 'one\n');
+  git(checkout, 'add', '.');
+  git(checkout, 'commit', '--quiet', '-m', 'WIP 1');
+  git(checkout, 'push', '--quiet', 'origin', `HEAD:refs/heads/${branch}`);
+  const checkpoint = (options: { lease?: string | null; token?: string } = {}) =>
+    runLambdaCheckpoint(localChannel(), {
+      remote: origin,
+      branch,
+      lease: options.lease ?? null,
+      token: options.token ?? 'unused-locally',
+      directory: checkout,
+    });
+  const tip = () => git(origin, 'rev-parse', `refs/heads/${branch}`);
+  const status = () => git(checkout, 'status', '--porcelain=v1', '--untracked-files=all');
+  const files = (revision: string) => git(checkout, 'show', '--name-only', '--format=', revision).split('\n').sort();
+  return { root, origin, checkout, git, checkpoint, tip, status, files, head: () => git(checkout, 'rev-parse', 'HEAD') };
+}
+
+test('a workspace with changed, new and ignored files is committed as the Factory and pushed to the Work branch, without the ignored ones', async t => {
+  const g = await guest(t);
+  const published = g.tip();
+  await writeFile(join(g.checkout, 'a.txt'), 'two\n');
+  await writeFile(join(g.checkout, 'new file.txt'), 'x\n');
+  await mkdir(join(g.checkout, 'ignored'));
+  await writeFile(join(g.checkout, 'ignored', 'cache.bin'), 'rebuildable\n');
+  await writeFile(join(g.checkout, 'build.log'), 'noise\n');
+  assert.deepEqual(await g.checkpoint(), { status: 'pushed', commit: g.head() });
+  assert.deepEqual([g.tip(), g.git(g.checkout, 'rev-parse', 'HEAD~1'), g.status()], [g.head(), published, '']);
+  assert.deepEqual(g.files('HEAD'), ['a.txt', 'new file.txt']);
+  const factory = `${factoryCommitIdentity.name} <${factoryCommitIdentity.email}>`;
+  assert.equal(g.git(g.checkout, 'log', '-1', '--format=%an <%ae>|%cn <%ce>|%s'), `${factory}|${factory}|${checkpointCommitSubject}`);
+});
+
+test('stash entries are applied to the same commit, oldest first, and dropped', async t => {
+  const g = await guest(t);
+  await writeFile(join(g.checkout, 'older.txt'), 'older\n');
+  g.git(g.checkout, 'stash', '--quiet', '--include-untracked');
+  await writeFile(join(g.checkout, 'a.txt'), 'newer\n');
+  g.git(g.checkout, 'stash', '--quiet');
+  await writeFile(join(g.checkout, 'loose.txt'), 'loose\n');
+  assert.equal((await g.checkpoint()).status, 'pushed');
+  assert.deepEqual(g.files('HEAD'), ['a.txt', 'loose.txt', 'older.txt']);
+  assert.deepEqual([g.git(g.checkout, 'stash', 'list'), g.status(), g.tip()], ['', '', g.head()]);
+});
+
+test('a stash entry that does not apply on top of the checkpoint refuses it: nothing is pushed and no conflict marker is versioned', async t => {
+  const g = await guest(t);
+  await writeFile(join(g.checkout, 'a.txt'), 'from the stash\n');
+  g.git(g.checkout, 'stash', '--quiet');
+  await writeFile(join(g.checkout, 'a.txt'), 'from the workspace\n');
+  const published = g.tip();
+  assert.deepEqual(await g.checkpoint(), { status: 'refused', code: 'STASH_CONFLICT', detail: 'stash entry 0 does not apply on top of the checkpoint' });
+  assert.equal(g.tip(), published);
+  assert.equal(g.git(g.checkout, 'show', 'HEAD:a.txt'), 'from the workspace');
+  assert.equal(g.status(), '');
+});
+
+test('a secret in what the checkpoint would add refuses it, names the file and never the secret, and commits and pushes nothing', async t => {
+  const g = await guest(t);
+  const [published, before] = [g.tip(), g.head()];
+  await writeFile(join(g.checkout, 'config.txt'), `token=${tokenLike}\n`);
+  await writeFile(join(g.checkout, 'a.txt'), 'two\n');
+  const outcome = await g.checkpoint();
+  assert.deepEqual(outcome, { status: 'refused', code: 'SECRET_FOUND', detail: '1 file(s) with a possible secret: config.txt' });
+  assert.ok(!JSON.stringify(outcome).includes(tokenLike));
+  assert.deepEqual([g.tip(), g.head()], [published, before]);
+  assert.deepEqual(
+    g
+      .status()
+      .split('\n')
+      .map(line => line.trim())
+      .sort(),
+    ['?? config.txt', 'M a.txt'],
+  );
+});
+
+test('the push credential itself and a private key block are never versioned either', async t => {
+  const g = await guest(t);
+  const published = g.tip();
+  await writeFile(join(g.checkout, 'notes.txt'), 'the credential is hunter2-not-a-token\n');
+  const expected = { status: 'refused', code: 'SECRET_FOUND', detail: '1 file(s) with a possible secret: notes.txt' };
+  assert.deepEqual(await g.checkpoint({ token: 'hunter2-not-a-token' }), expected);
+  await rm(join(g.checkout, 'notes.txt'));
+  await writeFile(join(g.checkout, 'key.pem'), ['-----BEGIN', 'RSA PRIVATE KEY-----\n'].join(' '));
+  assert.deepEqual(await g.checkpoint(), { ...expected, detail: '1 file(s) with a possible secret: key.pem' });
+  assert.equal(g.tip(), published);
+});
+
+test('a secret in a stash entry refuses the checkpoint as well', async t => {
+  const g = await guest(t);
+  await writeFile(join(g.checkout, 'config.txt'), `token=${tokenLike}\n`);
+  g.git(g.checkout, 'stash', '--quiet', '--include-untracked');
+  await writeFile(join(g.checkout, 'a.txt'), 'two\n');
+  const published = g.tip();
+  const outcome = await g.checkpoint();
+  assert.deepEqual(outcome, { status: 'refused', code: 'SECRET_FOUND', detail: '1 file(s) with a possible secret in stash entry 0: config.txt' });
+  assert.equal(g.tip(), published);
+});
+
+test('the push is leased on the origin tip the Factory read: a tip that moved away refuses the checkpoint and stays as it is', async t => {
+  const g = await guest(t);
+  const read = g.tip();
+  await writeFile(join(g.checkout, 'a.txt'), 'two\n');
+  const other = join(g.root, 'other');
+  g.git(g.root, 'clone', '--quiet', '--branch', branch, g.origin, other);
+  await writeFile(join(other, 'b.txt'), 'someone else\n');
+  g.git(other, 'add', '.');
+  g.git(other, 'commit', '--quiet', '-m', 'someone else');
+  g.git(other, 'push', '--quiet', 'origin', `HEAD:refs/heads/${branch}`);
+  const moved = g.tip();
+  assert.deepEqual(await g.checkpoint({ lease: read }), { status: 'refused', code: 'PUSH_REJECTED', detail: 'the Work branch did not take the checkpoint' });
+  assert.equal(g.tip(), moved);
+});
+
+test('a lease on the tip the guest already follows publishes the checkpoint on top of it', async t => {
+  const g = await guest(t);
+  await writeFile(join(g.checkout, 'a.txt'), 'two\n');
+  assert.equal((await g.checkpoint({ lease: g.tip() })).status, 'pushed');
+  assert.equal(g.tip(), g.head());
+});
+
+test('hooks of the repository never run, and a value the host would not place in a script yields no program', async t => {
+  const g = await guest(t);
+  const marker = join(g.root, 'hook-ran');
+  for (const hook of ['pre-commit', 'pre-push', 'commit-msg']) {
+    await writeFile(join(g.checkout, '.git', 'hooks', hook), `#!/bin/sh\ntouch ${marker}\nexit 1\n`);
+    await chmod(join(g.checkout, '.git', 'hooks', hook), 0o755);
+  }
+  await writeFile(join(g.checkout, 'a.txt'), 'two\n');
+  assert.equal((await g.checkpoint()).status, 'pushed');
+  await assert.rejects(readFile(marker), { code: 'ENOENT' });
+  const request = { remote: 'https://github.com/acme/project.git', branch, lease: null, token: 'ghs_secretvalue' };
+  const program = checkpointProgram(request)!;
+  assert.ok(!program.script.includes('ghs_secretvalue'));
+  assert.equal(program.environment?.FACTORY_GIT_TOKEN, 'ghs_secretvalue');
+  for (const invalid of [{ branch: '--upload-pack=x' }, { branch: 'bad..branch' }, { remote: '-x' }, { lease: 'not-a-commit' }, { token: '' }])
+    assert.equal(checkpointProgram({ ...request, ...invalid }), null);
+  assert.deepEqual(await runLambdaCheckpoint(localChannel(), { ...request, branch: 'bad..branch' }), {
+    status: 'unavailable',
+    code: 'CHECKPOINT_REQUEST_INVALID',
+  });
+});
+
+test('anything but the one answer line of the program is no answer', async () => {
+  const answering = (stdout: string, exitCode = 0): LambdaChannel => ({ exec: async () => ({ status: 'exited', exitCode, stdout, stderr: '' }), close() {} });
+  const request = { remote: 'https://github.com/acme/project.git', branch, lease: null, token: 't' };
+  const sha = 'a'.repeat(40);
+  assert.deepEqual(await runLambdaCheckpoint(answering(`noise\nCHECKPOINT pushed ${sha}\n`), request), { status: 'pushed', commit: sha });
+  assert.deepEqual(await runLambdaCheckpoint(answering('CHECKPOINT refused SOMETHING_ELSE detail\n'), request), {
+    status: 'unavailable',
+    code: 'CHECKPOINT_NOT_ANSWERED',
+  });
+  assert.deepEqual(await runLambdaCheckpoint(answering(`CHECKPOINT pushed ${sha}\n`, 3), request), { status: 'unavailable', code: 'CHECKPOINT_NOT_ANSWERED' });
+  assert.deepEqual(await runLambdaCheckpoint({ exec: async () => ({ status: 'lost' }), close() {} }, request), {
+    status: 'unavailable',
+    code: 'CHECKPOINT_CHANNEL_FAILED',
+  });
+});

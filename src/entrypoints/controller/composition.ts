@@ -528,6 +528,8 @@ export async function composeProductionExecution(input: ProductionInput): Promis
       observe: input => sandbox.observe(input),
       // v2 ticket 07 (V2-06): the preservation gate's observation in the guest; Control asks it only of a sandbox without a persistent disk.
       preservationGate: input => sandbox.preservationGate(input),
+      // The Factory's own checkpoint of the work a Builder left uncommitted when no session is left to commit it; the adapter runs the fixed program.
+      checkpoint: input => sandbox.checkpoint(input),
       // v2 ticket 11 (V2-21): asked only of a sandbox that declares channel recovery; the boot's own host record answers.
       channelReport: input => sandbox.channelReport(input),
       // v2 ticket 10 (V2-15): the boot owner of this process watches the environment; Control only waits for its confirmed end.

@@ -4,6 +4,7 @@ import type {
   Harness,
   BootUsage,
   BootUsageReport,
+  CheckpointOutcome,
   PreservationObservation,
   ChannelReport,
   EnvironmentBuildReport,
@@ -437,6 +438,21 @@ export type ExecutionPorts = {
       installationId: number;
       branch: string;
     }): Promise<PreservationObservation>;
+    /**
+     * The Factory's own checkpoint of an environment that is still alive: a fixed program run IN the guest of `boot` that commits what the
+     * Builder left uncommitted (tracked changes, untracked files Git does not ignore, stash entries) under the Factory's identity and
+     * pushes that commit to the Work branch, leased on `lease` as the correction push is (null: without force). `credential` is the
+     * Builder's grant in force; the adapter delivers it to that one command through the process environment and keeps it nowhere. A
+     * secret in the content refuses the checkpoint before anything is committed. Absent = nothing is ever checkpointed.
+     */
+    checkpoint?(input: {
+      environment: EnvironmentRef;
+      boot: BootRef;
+      repository: string;
+      branch: string;
+      lease: string | null;
+      credential: { readonly token: string };
+    }): Promise<CheckpointOutcome>;
     /** v2 ticket 11 (V2-21): what a dropped tool channel left unconfirmed on one boot. Read only when the sandbox declares
      * `channelRecovery`, before the Execution's end is recorded and again before its boot is stopped; the result is recorded durably. */
     channelReport?(input: { environment: EnvironmentRef; boot: BootRef }): Promise<ChannelReport>;

@@ -62,6 +62,7 @@ import { lambdaOwnerEndpoint, removeLambdaEnvironment, serveLambdaOwner, type La
 import { observeLambdaProposal, verifyLambdaPreservedSource } from './lambda/artifacts.js';
 // v2 ticket 07: the preservation gate's observation (workspace, stash, HEAD, `ls-remote`), one fixed program over the boot's channel.
 import { observeLambdaPreservation } from './lambda/preservation.js';
+import { runLambdaCheckpoint } from './lambda/checkpoint.js';
 import { workerOwnerEndpoint, type WorkerLaunch } from '../platform/host/index.js';
 export type { LambdaWorkerLauncher } from './lambda/owner.js';
 export type { BootOwnerParts } from './owner-registration.js';
@@ -101,7 +102,7 @@ export { environmentIdentityDiagnostic } from './environment-identity.js';
 export { reconcileInterruptedCaches, type CacheReconciliation } from './checkout.js';
 import { observeProposal } from './proposal-identity.js';
 import { fingerprintCheckout } from './checkout-fingerprint.js';
-import type { CheckoutFingerprint, PreservationObservation, ProposalIdentity } from '../contracts/index.js';
+import type { CheckoutFingerprint, CheckpointOutcome, PreservationObservation, ProposalIdentity } from '../contracts/index.js';
 export type PreparedWork =
   | PrepareResult
   | {
@@ -492,6 +493,46 @@ export function createSandbox({
         return { status: 'unavailable', code: 'PRESERVATION_OBSERVATION_FAILED' };
       } finally {
         await repositoryFetch.revoke(credential).catch(() => {});
+      }
+    },
+    /**
+     * The Factory's own checkpoint IN the guest of a Lambda boot, by a fixed host-run program: what the Builder left uncommitted is
+     * committed under the Factory's identity and published to the Work branch, unless it holds a secret. The credential is the Builder's
+     * grant that Control hands over; it reaches that one command through the process environment and is kept nowhere. An environment of
+     * another adapter keeps its disk and has no checkpoint.
+     */
+    async checkpoint({
+      environment,
+      boot,
+      repository,
+      branch,
+      lease,
+      credential,
+    }: {
+      environment: EnvironmentRef;
+      boot: BootRef;
+      repository: string;
+      branch: string;
+      lease: string | null;
+      credential: { readonly token: string };
+    }): Promise<CheckpointOutcome> {
+      if (!/^env-[a-f0-9]{64}$/.test(environment)) return { status: 'unavailable', code: 'ENVIRONMENT_REF_INVALID' };
+      if (!(await isLambdaEnvironment(root, environment))) return { status: 'unavailable', code: 'CHECKPOINT_NOT_APPLICABLE' };
+      try {
+        const opened = await openLambdaBootChannel(lambdaBoots(), { environment, boot });
+        if (opened.status !== 'open') return { status: 'unavailable', code: 'CHECKPOINT_CHANNEL_UNAVAILABLE' };
+        try {
+          return await runLambdaCheckpoint(opened.channel, {
+            remote: (remoteUrl ?? ((scope: { repository: string }) => `https://github.com/${scope.repository}.git`))({ repository }),
+            branch,
+            lease,
+            token: credential.token,
+          });
+        } finally {
+          opened.channel.close();
+        }
+      } catch {
+        return { status: 'unavailable', code: 'CHECKPOINT_FAILED' };
       }
     },
     /** Ticket 48: Host fingerprint of the Work's checkout (confined Git metadata reads + bounded no-follow tree walk; no host git, no guest command). */
