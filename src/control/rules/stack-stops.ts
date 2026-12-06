@@ -71,17 +71,17 @@ const names = (dependency: NamedDependency, work: PileWork) =>
   dependency.ticket === ticketKey(work.ticket) ||
   (work.ticket.tracker === 'github' ? dependency.issueId === work.ticket.issueId : Boolean(dependency.url?.endsWith(`/browse/${work.ticket.key}`)));
 
-/** Whether `pullRequest` is right above `basePullRequest` in a stack's pull requests, bottom to top. */
-export const rightAbove = (order: readonly number[], pullRequest: number, basePullRequest: number) => {
-  const at = order.indexOf(pullRequest);
-  return at > 0 && order[at - 1] === basePullRequest;
-};
+/**
+ * Whether `pullRequest` is right above `basePullRequest` in a stack's pull requests, bottom to top. A pull request missing from the order
+ * or at its bottom reads index -2 or -1, which hold no pull request.
+ */
+export const rightAbove = (order: readonly number[], pullRequest: number, basePullRequest: number) => order[order.indexOf(pullRequest) - 1] === basePullRequest;
 
 /** What tells one stop from another: a stop that persists keeps its `since`, and so its Notice. */
 function identity(stop: StackStop | null | undefined): string | null {
   if (!stop) return null;
   if ('stopped' in stop) return [stop.cause, stop.stopped.work_id, stop.stopped.pullRequest].join(':');
-  return [stop.cause, stop.pullRequest, stop.basePullRequest, ...(stop.cause === 'join-refused' ? [stop.code, stop.top ?? ''] : [])].join(':');
+  return [stop.cause, stop.pullRequest, stop.basePullRequest, ...(stop.cause === 'join-refused' ? [stop.code, stop.top] : [])].join(':');
 }
 /** Whether two stops are the same one, the instant each began aside. */
 export const sameStop = (a: Parameters<typeof identity>[0], b: Parameters<typeof identity>[0]) => identity(a) !== null && identity(a) === identity(b);

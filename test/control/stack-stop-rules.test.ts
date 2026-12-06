@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { pileStop, sameStop, type PileWork } from '../../src/control/rules/stack-stops.js';
+import { arrangedByPerson, pileStop, rightAbove, sameStop, stackStopImpediment, stackStopStep, type PileWork } from '../../src/control/rules/stack-stops.js';
 import { impediment } from '../../src/control/rules/impediment-owner.js';
 import { noticesDue, type NoticeFacts } from '../../src/control/rules/notices.js';
 import type { StackStop } from '../../src/control/types.js';
@@ -103,6 +103,116 @@ test('the same stop keeps its identity; another cause or another Work below is a
   assert.ok(!sameStop(closed, { ...closed, stopped: { ...closed.stopped, work_id: 'w1' } }));
   assert.ok(!sameStop(closed, { ...closed, cause: 'base-cancelled' }));
   assert.ok(!sameStop(closed, null));
+});
+
+test('a Work stops on the Base its Executions started over, whether the last one is current or past', () => {
+  const below = work(1, { result: 'cancelled' });
+  const past = work(2, { execution: null, previousExecutions: [{ request: { base: 'factory/1' } }] });
+  assert.equal(pileStop(past, [below, past], [])?.stopped.work_id, 'w1');
+  const current = work(2, { over: 1, previousExecutions: [{ request: { base: 'main' } }] });
+  assert.equal(pileStop(current, [below, current], [])?.stopped.work_id, 'w1');
+});
+
+test('a Work that never started, or started over the trunk, has nothing below it', () => {
+  const unstarted = work(9, { result: 'cancelled', branch: undefined, execution: null });
+  const trunk = work(8, { result: 'cancelled', branch: 'main' });
+  const never = work(2, { execution: null });
+  assert.equal(pileStop(never, [unstarted, never], []), null);
+  const overTrunk = work(2);
+  assert.equal(pileStop(overTrunk, [trunk, overTrunk], []), null);
+});
+
+test('only the Work whose branch the Execution started over is below it, never another record nor the Work itself', () => {
+  const other = work(5, { result: 'cancelled' });
+  const records = [other, work(1), work(2, { over: 1 })];
+  assert.equal(pileStop(records[2]!, records, []), null);
+  const self = work(2, { branch: 'factory/1', over: 1 });
+  const previous = work(2, { work_id: 'w2-previous', branch: 'factory/1', result: 'cancelled' });
+  assert.equal(pileStop(self, [self, previous], [])?.stopped.work_id, 'w2-previous');
+});
+
+test('a Work stopped itself is never its own stop, and a loop below a Work ends without a stop', () => {
+  const records = [work(1, { result: 'cancelled', joinedOver: 2 }), work(2, { joinedOver: 1 })];
+  assert.equal(pileStop(records[0]!, records, []), null);
+  const above = [...records.slice(1), work(1, { joinedOver: 2 }), work(3, { joinedOver: 1 })];
+  assert.equal(pileStop(above[2]!, above, []), null);
+});
+
+test('the stopped Work names no pull request when it has none, and is a Dependency only when one names it', () => {
+  for (const change of [{ publication: null }, { publication: { pullRequest: null } }] as Partial<PileWork>[]) {
+    const records = [work(1, { result: 'cancelled', ...change }), work(2, { over: 1 })];
+    assert.deepEqual(pileStop(records[1]!, records, []), {
+      cause: 'base-cancelled',
+      stopped: { work_id: 'w1', ticket: '#1', pullRequest: null },
+      dependency: false,
+    });
+  }
+  const records = [work(1, { result: 'cancelled' }), work(2, { over: 1 })];
+  assert.equal(pileStop(records[1]!, records, [...dependencyOf(5), ...dependencyOf(1)])?.dependency, true);
+  const jira: Partial<PileWork> = { ticket: { tracker: 'jira', siteId: 'site-A', issueId: '70001', key: 'PAG-1' }, result: 'cancelled' };
+  const cards = [work(1, jira), work(2, { over: 1 })];
+  assert.equal(pileStop(cards[1]!, cards, dependencyOf(5))?.dependency, false, 'a Dependency without a URL does not name the Card');
+});
+
+test('the stops of a stack taken apart or of a refused join are the same only with the same pull requests, code and top', () => {
+  const unstacked: StackStop = { cause: 'unstacked', pullRequest: 9, basePullRequest: 18, since: at };
+  const refused: StackStop = { cause: 'join-refused', code: 'BASE_NOT_STACK_TOP', pullRequest: 9, basePullRequest: 8, top: 12, since: at };
+  assert.ok(sameStop(unstacked, { ...unstacked, since: 'later' }));
+  assert.ok(sameStop(refused, { ...refused, since: 'later' }));
+  assert.ok(!sameStop(unstacked, { ...unstacked, pullRequest: 91, basePullRequest: 8 }));
+  assert.ok(!sameStop(unstacked, { ...unstacked, basePullRequest: 19 }));
+  assert.ok(!sameStop(refused, { ...refused, code: 'BASE_NOT_IN_STACK' }));
+  assert.ok(!sameStop(refused, { ...refused, top: 13 }));
+  const closed: StackStop = { cause: 'base-closed', stopped: { work_id: 'w2', ticket: '#2', pullRequest: 8 }, dependency: true, since: at };
+  assert.ok(!sameStop(closed, { ...closed, stopped: { work_id: 'w', ticket: '#2', pullRequest: 28 } }));
+  assert.ok(!sameStop(null, null));
+  assert.ok(!sameStop(undefined, undefined));
+});
+
+test('only the joins refused by a stack a person arranged are arranged by a person', () => {
+  for (const code of ['BASE_NOT_STACK_TOP', 'BASE_NOT_IN_STACK', 'PULL_REQUEST_IN_ANOTHER_STACK']) assert.equal(arrangedByPerson(code), true, code);
+  for (const code of ['', 'STACK_STOPPED', 'BASE_CLOSED']) assert.equal(arrangedByPerson(code), false, code);
+  assert.equal(stackStopImpediment, 'STACK_STOPPED');
+});
+
+test('a pull request is right above another only when it comes immediately after it in the stack', () => {
+  const order = [7, 8, 9];
+  const cases: [number, number, boolean][] = [
+    [8, 7, true],
+    [9, 8, true],
+    [9, 7, false],
+    [8, 9, false],
+    [7, 8, false],
+    [10, 9, false],
+    [7, 7, false],
+  ];
+  for (const [pullRequest, base, expected] of cases) assert.equal(rightAbove(order, pullRequest, base), expected, `#${pullRequest} over #${base}`);
+  assert.equal(rightAbove([7, 7], 7, 7), false, 'the first occurrence has nothing below it');
+});
+
+test('the next step of each stop names the act on GitHub that resumes the Work and the removal of the label that cancels it', () => {
+  const cancel = 'removing the admission label cancels it.';
+  const stopped = { work_id: 'w2', ticket: '#2', pullRequest: 8 };
+  const cases: [StackStop, string][] = [
+    [
+      { cause: 'base-closed', stopped, dependency: true, since: at },
+      `Pull request #8 of #2, below it in its stack, was closed without merge: reopening it resumes this Work; ${cancel}`,
+    ],
+    [
+      { cause: 'base-closed', stopped: { ...stopped, pullRequest: null }, dependency: true, since: at },
+      `Pull request #? of #2, below it in its stack, was closed without merge: reopening it resumes this Work; ${cancel}`,
+    ],
+    [{ cause: 'base-cancelled', stopped, dependency: false, since: at }, `The Work of #2, below it in its stack, was cancelled: ${cancel}`],
+    [
+      { cause: 'unstacked', pullRequest: 9, basePullRequest: 8, since: at },
+      `Pull request #9 was taken off its stack: stacking it right above #8 on GitHub resumes this Work; ${cancel}`,
+    ],
+    [
+      { cause: 'join-refused', code: 'BASE_NOT_IN_STACK', pullRequest: 9, basePullRequest: 8, since: at },
+      `Pull request #9 cannot join right above #8 (BASE_NOT_IN_STACK): arranging the stack on GitHub resumes this Work; ${cancel}`,
+    ],
+  ];
+  for (const [stop, step] of cases) assert.equal(stackStopStep(stop), step, stop.cause);
 });
 
 const facts = (stackStop: StackStop): NoticeFacts => ({
