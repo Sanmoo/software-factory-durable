@@ -260,6 +260,8 @@ test('#462: a resumption after a Question returns to the adapter of the previous
 
   await h.start([{ kind: 'hang' }], ['second', 'first'], both);
   await h.answer('q-return');
+  // The resumption waits out the first recovery backoff on the calendar: jump past it instead of waiting 5 s.
+  h.jumpCalendar(60000);
   await h.until('resumed', async () => (await h.work(3)).execution?.state === 'started');
   assert.equal((await h.work(3)).execution!.adapter, 'first');
   assert.deepEqual(readHost(h.dirs.second).log, []);
@@ -279,6 +281,8 @@ test('#462: a resumption after a Question migrates to another adapter with a fre
   assert.equal((await h.work(4)).execution!.adapter, 'first');
 
   await h.answer('q-migrate');
+  // The resumption waits out the first recovery backoff on the calendar: jump past it instead of waiting 5 s.
+  h.jumpCalendar(60000);
   await h.until('resumed', async () => (await h.work(3)).execution?.state === 'started');
   assert.equal((await h.work(3)).execution!.adapter, 'second', 'a Migration instead of a wait');
 });
@@ -328,6 +332,8 @@ test('#465: the inspection views show the adapter of each Execution, and the con
   h.world.issues.push(remoteIssue(4));
   await h.until('the other Work runs on the first adapter', async () => (await h.work(4))?.execution?.state === 'started');
   await h.answer('q-usage');
+  // The resumption waits out the first recovery backoff on the calendar: jump past it instead of waiting 5 s.
+  h.jumpCalendar(60000);
   await h.until('migrated', async () => (await h.work(3)).execution?.state === 'started');
   const work = await h.work(3);
   const migrated = work.execution!;
@@ -468,6 +474,8 @@ test('#464: an adapter whose inventory is unknown admits nothing this run; the o
   await h.start([{ kind: 'hang' }], ['first', 'second'], both, inventory);
   assert.equal((await h.list()).dispatch, 'open', 'one unknown adapter never closes the whole installation');
   await h.answer('q-unavailable');
+  // The resumption waits out the first recovery backoff on the calendar: jump past it instead of waiting 5 s.
+  h.jumpCalendar(60000);
   await h.until('resumed', async () => (await h.work(3)).execution?.state === 'started');
   assert.equal((await h.work(3)).execution!.adapter, 'second', 'a Migration instead of waiting for the unavailable adapter');
   assert.equal(h.calls('first', 'start').length, 1, 'the unavailable adapter boots nothing in this run');

@@ -37,6 +37,14 @@
       "slow": true,
       "reason": "Real controller processes under flock with SIGKILL (on each launcher process and on the owner) and restart over the same storage. ~12 s alone (2026-12-02)."
     },
+    "test/workers/claude-code-builder-process.test.ts": {
+      "full": true,
+      "reason": "Launches the real Claude Code binary and a worker process in each of its 13 tests: 39 s alone and 53 s in the integral validation of 2026-12-06, over the 30 s per-file limit, and the main cost of the canonical change in a Workers file (248.6 s of 180 s). Every ci run covers the Builder's policies on the doubled Harness in claude-code-builder-session.test.ts. Nightly only: what needs the binary or the worker process."
+    },
+    "test/workers/claude-code-reviewer-process.test.ts": {
+      "full": true,
+      "reason": "Launches the real Claude Code binary and a worker process in each of its 3 tests: 34 s alone and 46 s in the integral validation of 2026-12-06, over the 30 s per-file limit. Every ci run covers the Reviewer's policies on the doubled Harness in claude-code-reviewer-session.test.ts. Nightly only: what needs the binary or the worker process."
+    },
     "test/workers/sdk-profile.test.ts": {
       "full": true,
       "reason": "Copies the 40 MB pinned SDK into two private projects and prepares them six times (92 s for four) in the ci lane (2026-12-01). Every ci run prepares and verifies the real profile in the prepare-sdk step. Nightly only: the SDK_STAGING_DRIFT and SDK_FACADE_DRIFT refusals, which need the pinned SDK copy."
