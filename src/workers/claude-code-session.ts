@@ -12,7 +12,9 @@ import {
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
-import { createSyntheticSourceInfo, formatSkillsForPrompt, type PromptTemplate, type ToolDefinition } from '#factory-pi';
+import type { PromptTemplate, ToolDefinition } from '#factory-pi';
+import { formatSkillsForPrompt } from '#factory-pi-core/skills.js';
+import { createSyntheticSourceInfo } from '#factory-pi-core/source-info.js';
 import { expandPromptTemplate } from '#factory-pi-prompt-templates';
 import { claudeCodeProfileId, defaultWorkerThinkingLevel, effectDescriptionLimit, effectTextWithheld, type InterruptionCause } from '../contracts/index.js';
 import { claudeCodeUsageFile } from '../platform/host/index.js';
@@ -42,7 +44,8 @@ import { builderEdit } from './edit.js';
 import { createToolLedger } from './gates.js';
 import { invocationBudget, size, type QualificationLimit, type QualificationLimits } from './oauth-qualification.js';
 import { reviewerRead } from './read.js';
-import { composeOpinion, createReadObserver, type SessionMode, observedRead, recordOpinion, reviewerBashOffered, reviewerTools } from './review.js';
+import { composeOpinion, createReadObserver, type SessionMode, observedRead, recordOpinion, reviewerBashOffered } from './review.js';
+import { reviewerTools } from './reviewer-tools.js';
 import { builderToolNames } from './session-ref.js';
 import type { ClaudeCodeUsageLine } from './session-usage.js';
 import { loadSkillPack, skillPackForRole, skillPacks } from './skill-pack.js';

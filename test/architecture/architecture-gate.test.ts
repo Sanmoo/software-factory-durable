@@ -352,6 +352,8 @@ test('architecture syntax gate confines the private pinned SDK alias to Workers 
     "export { createReadTool } from '#factory-pi';",
     "export * from '#factory-pi';",
     "export const load = () => import('#factory-pi');",
+    "import { createReadTool } from '#factory-pi-core/tools/read.js'; export const read = createReadTool;",
+    "export const load = () => import('#factory-pi-prompt-templates');",
   ]) {
     const result = await syntaxViolations('src/sandbox/escape.ts', source);
     assert.equal(result.status, 1, source);

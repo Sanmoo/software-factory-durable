@@ -167,9 +167,11 @@ export async function launch(t: TestContext, turns: ScriptedTurn[], owner: Owner
     'INVOCATION_ID',
     process.execPath,
   ];
+  // The worker on Claude Code never opens a Pi session: the main file of the pi SDK is absent for it.
+  const absentPiSdk = ['--import', fileURLToPath(new URL('./pi-sdk-index-absent.js', import.meta.url))];
   const child = fork(fileURLToPath(new URL('../../src/entrypoints/worker.js', import.meta.url)), [], {
     execPath: owner.unit ? '/usr/bin/systemd-run' : process.execPath,
-    ...(owner.unit ? { execArgv: scope } : {}),
+    execArgv: [...(owner.unit ? scope : process.execArgv), ...absentPiSdk],
     env: {
       PATH: '',
       LANG: 'C',

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { createBashTool, type BashOperations, type ToolDefinition } from '#factory-pi';
+import type { BashOperations, ToolDefinition } from '#factory-pi';
+import { createBashTool } from '#factory-pi-core/tools/bash.js';
 import { z } from 'zod';
 import type { ToolContext, ToolProjection, ReadResult } from '../sandbox/index.js';
 import type { InterruptionCause } from '../contracts/index.js';

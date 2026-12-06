@@ -37,7 +37,8 @@ import {
   type HandoffEvent,
 } from './builder-handoff.js';
 import { createToolLedger } from './gates.js';
-import { composeOpinion, createReadObserver, type SessionMode, observedRead, recordOpinion, reviewerBashOffered, reviewerTools } from './review.js';
+import { composeOpinion, createReadObserver, type SessionMode, observedRead, recordOpinion, reviewerBashOffered } from './review.js';
+import { reviewerTools } from './reviewer-tools.js';
 import {
   defaultWorkerThinkingLevel,
   effectDescriptionLimit,

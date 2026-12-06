@@ -4,9 +4,7 @@ import { z } from 'zod';
 import type { ToolDefinition } from '#factory-pi';
 import { reviewVerdictLimits as limits, type ReviewerRole, type ReviewOpinion, type VerdictFieldOverLimit } from '../contracts/index.js';
 import type { createRecords } from '../records/index.js';
-import type { ToolContext, ToolProjection } from '../sandbox/index.js';
-import { reviewerBash } from './bash.js';
-import { reviewerRead } from './read.js';
+import type { ToolContext } from '../sandbox/index.js';
 
 /** Host-trusted reviewer input (spec §6.4), from Control through the Host launch; never from the model. */
 /** Ticket 13: how the reviewer's session of a later round was obtained by the owner launcher (never chosen by the model). */
@@ -177,29 +175,6 @@ export function createReadObserver(options: { bash?: boolean } = {}) {
 /** Standards and Spec have the adapter's read-only `bash` only when the Host launched them with it. */
 export const reviewerBashOffered = (invocation: { context: ToolContext; reviewerBash?: boolean | undefined }) =>
   invocation.context.role !== 'builder' && invocation.reviewerBash === true;
-
-/** The reviewer's tools, on either Harness, the `read` first: and, with the adapter's `bash`, the `bash`, whose calls the Host observer counts (they are never reads). */
-export function reviewerTools(
-  context: ToolContext,
-  sandbox: ToolProjection,
-  critical: () => void,
-  observer: ReturnType<typeof createReadObserver>,
-  bash: boolean,
-): ToolDefinition[] {
-  const read = reviewerRead(context, sandbox, critical);
-  if (!bash) return [read];
-  const tool = reviewerBash(context, sandbox);
-  return [
-    read,
-    {
-      ...tool,
-      async execute(...args: Parameters<ToolDefinition['execute']>) {
-        observer.observeBash();
-        return tool.execute(...args);
-      },
-    },
-  ];
-}
 
 /** The reviewer's read, observed by the Host on each call (reads, failures, truncation) for the opinion checks; its result is unchanged. */
 export function observedRead(read: ToolDefinition, observer: ReturnType<typeof createReadObserver>): ToolDefinition {

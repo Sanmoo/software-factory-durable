@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { createReadTool, type ReadOperations, type ToolDefinition } from '#factory-pi';
+import type { ReadOperations, ToolDefinition } from '#factory-pi';
+import { createReadTool } from '#factory-pi-core/tools/read.js';
 import { detectSupportedImageMimeType } from '#factory-image-mime';
 import type { ToolContext, ToolProjection, ReadResult } from '../sandbox/index.js';
 

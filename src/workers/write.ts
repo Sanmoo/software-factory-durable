@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { createWriteTool, type ToolDefinition } from '#factory-pi';
+import type { ToolDefinition } from '#factory-pi';
+import { createWriteTool } from '#factory-pi-core/tools/write.js';
 import type { ToolContext, ToolProjection } from '../sandbox/index.js';
 import { indeterminateResultText, isIndeterminateResult } from './indeterminate.js';
 
