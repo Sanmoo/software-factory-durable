@@ -412,7 +412,6 @@ export type SandboxPort = {
     retryEnvironmentBase?: boolean;
   }): Promise<PreparedWork>;
   /** `pass`: identity of the dispatch pass that reserved this Execution (correlation/evidence only). */
-  /** `diskRemedy`: the operator's repair/replace decision for a preserved disk that fails its check, applied by this boot only. */
   /** `checkout` (ADR 0011): given whenever the sandbox declares its capabilities: the boot brings the guest workspace (new,
    * or the one its disk kept) to this commit of `origin`, on the Work branch. Control names the commit from its own read of `origin`. A
    * sandbox whose `prepare` returned no checkout also returns `seeds` (Factory material written into the guest of this boot). */
@@ -421,7 +420,6 @@ export type SandboxPort = {
     environment: EnvironmentRef;
     configuration: unknown;
     pass?: string;
-    diskRemedy?: 'repair-disk' | 'replace-disk';
     checkout?: { repository: string; installationId: number; commit: string; branch: string };
     reason?: 'start' | 'planned-swap';
   }): Promise<StartResult>;

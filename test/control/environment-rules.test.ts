@@ -222,7 +222,7 @@ test('ticket 44: environment base refusals settle at once and only their operato
 test('a refused build or an unmet Environment contract settles at once, is never retried by the Factory, and only the operator retry builds again', () => {
   for (const code of ['ENVIRONMENT_BUILD_FAILED', 'ENVIRONMENT_CONTRACT_UNMET']) {
     assert.equal(refusedWithoutActivity({ phase: 'prepare', status: 'failure', code }), true, code);
-    assert.equal(automaticStartRemedy(`PREPARE_${code}`, null), null, code);
+    assert.equal(automaticStartRemedy(`PREPARE_${code}`), null, code);
     assert.equal(retriesEnvironmentBase(`PREPARE_${code}`), true, code);
   }
   const impediment = blockedStartImpediment('w', 'PREPARE_ENVIRONMENT_CONTRACT_UNMET', 'missing: git, sshd', '2026-11-19T10:00:00.000Z');

@@ -17,7 +17,7 @@ type Refusal = { status: 'failure' | 'indeterminate'; code: string; detail?: str
 async function harness(
   t: { after(fn: () => Promise<void>): void },
   refusals: { prepare?: Refusal[]; start?: Refusal[] },
-  startReport?: (input: { diskRemedy?: string }) => Record<string, unknown>,
+  startReport?: () => Record<string, unknown>,
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-retry50-flow-'));
   const github = githubDoubles({ pulls: {}, issues: [remoteIssue(3)] });
@@ -79,7 +79,7 @@ async function harness(
       5,
     );
   const accept = (input: ControlInput) => control.accept(input);
-  const retry = (work_id: string, code: string, request_id: string, remedy?: 'recreate-artifact-seed' | 'repair-disk' | 'replace-disk') =>
+  const retry = (work_id: string, code: string, request_id: string, remedy?: 'recreate-artifact-seed') =>
     accept({ request_id, operation: 'resume', work_id, retry_blocked_start: code, ...(remedy ? { remedy } : {}), origin: 'local-cli' });
   const blocked = async () => {
     await until(async () => (await work())?.impediments.some(item => item.code === 'RECOVERY_BLOCKED') ?? false, 'blocked');
@@ -269,53 +269,6 @@ test('AC1/AC2 after a restart (pilot 35 state): held refusals of an earlier cont
   work = await assets.work();
   assert.deepEqual([work.execution!.blockedStart!.code, work.execution!.blockedStart!.cessation], ['START_GUEST_ASSETS_INVALID', 'confirmed']);
   assert.deepEqual(outcome(await assets.retry(work.work_id, 'START_GUEST_ASSETS_INVALID', 'r50-restart')), ['accepted', null]);
-});
-
-// A preserved disk failing its check is repaired on a copy, then replaced, by the Factory itself: the remedy is applied by the next BOOT only.
-const diskRefusal = { status: 'failure' as const, code: 'PRESERVED_DISK_CHECK_REQUIRED' };
-const diskHarness = (t: Parameters<typeof harness>[0], refusals: number) =>
-  harness(t, { start: Array.from({ length: refusals }, () => diskRefusal) }, input => ({
-    previousStop: { boot: 'boot-47474747-2222-4333-8444-555555555555', result: 'forced', reason: 'NO_GUEST_STOP_RECORD' },
-    ...(input.diskRemedy ? { remedy: { remedy: input.diskRemedy, outcome: 'applied', detail: `original kept as root.qcow2.set-aside` } } : {}),
-  }));
-const diskUntil = (h: Awaited<ReturnType<typeof harness>>, predicate: (work: WorkView) => boolean, label: string) =>
-  h.until(async () => {
-    h.doubles.jumpCalendar(60_000);
-    return predicate(await h.work());
-  }, label);
-const diskRemedies = (h: Awaited<ReturnType<typeof harness>>) =>
-  [...h.doubles.calls('start-refused'), ...h.doubles.calls('start')].map(item => (item.detail as { diskRemedy: string | null }).diskRemedy);
-
-test('a preserved disk failing its check is repaired on a copy by the Factory, without a block, for one recovery unit', async t => {
-  const h = await diskHarness(t, 1);
-  await diskUntil(h, work => work?.execution?.end?.outcome === 'completed', 'repaired and ran');
-  const work = await h.work();
-  assert.deepEqual(diskRemedies(h), [null, 'repair-disk'], 'only the boot after the refusal carries the remedy');
-  assert.deepEqual([work.impediments, work.startRemedy, work.budget!.recoveries.consumed], [[], null, 1]);
-  assert.deepEqual(
-    work.history.filter(item => item.event === 'start-remedy-applied').map(item => ('detail' in item ? item.detail : null)),
-    [`automatic:${work.previousExecutions!.at(-1)!.executionId}:repair-disk:applied:original kept as root.qcow2.set-aside`],
-  );
-});
-
-test('a preserved disk the repair did not fix is replaced next, each attempt one recovery unit', async t => {
-  const h = await diskHarness(t, 2);
-  await diskUntil(h, work => work?.execution?.end?.outcome === 'completed', 'replaced and ran');
-  const work = await h.work();
-  assert.deepEqual(diskRemedies(h), [null, 'repair-disk', 'replace-disk']);
-  assert.deepEqual([work.impediments, work.startRemedy, work.budget!.recoveries.consumed], [[], null, 2]);
-});
-
-test('a preserved disk still failing after its replacement is the operator decision, with repair-disk and replace-disk still on the CLI', async t => {
-  const h = await diskHarness(t, 3);
-  await diskUntil(h, work => work?.impediments.some(item => item.code === 'RECOVERY_BLOCKED') ?? false, 'blocked');
-  const work = await h.work();
-  assert.deepEqual([diskRemedies(h), work.budget!.recoveries.consumed], [[null, 'repair-disk', 'replace-disk'], 2], 'each attempt spent its unit');
-  const impediment = work.impediments.find(item => item.code === 'RECOVERY_BLOCKED')!;
-  assert.ok(impediment.nextStep.includes('--remedy repair-disk|replace-disk') && impediment.nextStep.includes('e2fsck -p'), impediment.nextStep);
-  assert.deepEqual(outcome(await h.retry(work.work_id, 'START_PRESERVED_DISK_CHECK_REQUIRED', 'r-disk', 'replace-disk')), ['accepted', null]);
-  await diskUntil(h, work => work.execution?.end?.outcome === 'completed', 'operator retry ran');
-  assert.deepEqual(diskRemedies(h), [null, 'repair-disk', 'replace-disk', 'replace-disk']);
 });
 
 test('ticket 47: every boot records how the previous boot of its environment was stopped (clean/forced), visible in the history', async t => {

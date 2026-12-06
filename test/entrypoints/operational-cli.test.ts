@@ -62,7 +62,6 @@ const plan = '0b9c6a52-3d3e-4c8f-9a51-000000000099';
 const blocked = 'request:builder-0b9c6a52-3d3e-4c8f-9a51-000000000041:QUESTION_RECORD_INCOMPLETE';
 const noWork = { work_id: absent, outcome: 'not-applied', reason: 'WORK_NOT_FOUND' };
 const retry = ['--retry-blocked-start', 'PREPARE_ARTIFACT_SEED_VERSION_CONFLICT'];
-const disk = (remedy: string) => ['resume', absent, '--retry-blocked-start', 'START_PRESERVED_DISK_CHECK_REQUIRED', '--remedy', remedy];
 // Each identified command with no Work: its durable not-applied receipt, then the same identity with other content.
 const identified: { args: string[]; conflicting: string[]; receipt: Record<string, unknown> }[] = [
   {
@@ -91,11 +90,6 @@ const identified: { args: string[]; conflicting: string[]; receipt: Record<strin
     conflicting: ['resume', absent, ...retry],
     receipt: { operation: 'resume', ...noWork, created: null },
   },
-  ...['repair-disk', 'replace-disk'].map(remedy => ({
-    args: disk(remedy),
-    conflicting: disk(remedy === 'repair-disk' ? 'replace-disk' : 'repair-disk'),
-    receipt: { operation: 'resume', ...noWork, created: null },
-  })),
   {
     args: ['new', 'acme/project#7', '--keep-predecessor-pr'],
     conflicting: ['new', 'acme/project#7'],

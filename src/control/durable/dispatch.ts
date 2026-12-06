@@ -195,7 +195,6 @@ import {
   interruptionRecoveryPrompt,
   interruptionResumptionPrompt,
   isBootCapacityRefusal,
-  isDiskRemedy,
   refusedWithoutActivity,
 } from '../rules/recovery.js';
 import { recordEnvironmentEnd } from './environment-end.js';
@@ -2998,8 +2997,7 @@ export function createDispatcher(deps: {
                   detail: `environment-base:${prepared.base.base}:${prepared.base.declarationSha256}:${prepared.base.manifestSha256}:${prepared.base.reused ? 'reused' : 'created'}`,
                 });
               if (environmentRetry && current.environmentRetry?.request_id === environmentRetry.request_id) current.environmentRetry = null;
-              // Ticket 47: a disk remedy is the boot's, settled by the boot phase commit below.
-              if (!remedy || isDiskRemedy(remedy.remedy) || current.startRemedy?.request_id !== remedy.request_id) return;
+              if (!remedy || current.startRemedy?.request_id !== remedy.request_id) return;
               const replaced = seeds.filter(seed => seed.replaced).map(seed => `${seed.name}->${seed.replaced}`);
               current.history.push({
                 at: new Date().toISOString(),
@@ -3020,8 +3018,6 @@ export function createDispatcher(deps: {
       checkStop();
       startRequested = true;
       const pass = passes.get(work.work_id);
-      // Ticket 47: the operator's disk remedy (repair/replace of a preserved disk that failed its check) is applied by THIS boot only.
-      const diskRemedy = remedy && isDiskRemedy(remedy.remedy) ? remedy.remedy : null;
       bootMono = clock.monotonic();
       if (originAtStart) bootStartTip = originAtStart;
       bootStartCommit = clone?.commit ?? null;
@@ -3029,7 +3025,6 @@ export function createDispatcher(deps: {
         environment,
         configuration: ports.configuration,
         ...(pass ? { pass } : {}),
-        ...(diskRemedy ? { diskRemedy } : {}),
         ...(clone ? { checkout: clone } : {}),
       });
       if (started.status !== 'success') {
@@ -3067,18 +3062,6 @@ export function createDispatcher(deps: {
                   executionId,
                   detail: `${started.previousStop.boot}:${started.previousStop.result}:${started.previousStop.reason}`,
                 });
-              if (!remedy || !diskRemedy || current.startRemedy?.request_id !== remedy.request_id) return;
-              current.history.push({
-                at,
-                event: 'start-remedy-applied',
-                origin: 'controller-recovery',
-                executionId,
-                detail: `${remedy.request_id}:${remedy.remedy}:${started.remedy ? `${started.remedy.outcome}:${started.remedy.detail}` : 'not reported'}`.slice(
-                  0,
-                  512,
-                ),
-              });
-              current.startRemedy = null;
             },
           )
         ).kind !== 'advanced'
