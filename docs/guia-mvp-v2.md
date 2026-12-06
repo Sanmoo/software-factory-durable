@@ -31,14 +31,14 @@ Há três registros com funções diferentes. **SQLite** conserva a decisão “
 
 ## O que muda com Lambda — e o que não muda
 
-| Funcionalidade | MVP original (Gondolin) | Perfil Lambda da v2 |
+| Funcionalidade | MVP original (Gondolin, já removido) | Perfil Lambda da v2 |
 | --- | --- | --- |
 | Entrada, revisão e entrega | Issues autorizadas, dependências, fila persistente, limites, reparos, PR draft e merge humano. CLI para inspecionar, pausar ou intervir. | Mesmas regras e mesmos papéis. Muda o local de execução das ferramentas, não quem autoriza a entrega. |
 | Ambiente por Trabalho | VM local com disco e workspace preservados entre boots. | MicroVM reconstruída a partir da imagem do ambiente declarado pelo repositório e do Git remoto. Sem restauração de RAM, cache ou volumes Docker. |
 | Esperas e limites | Esperas externas não ocupam Slot. | Preservar no remoto e encerrar antes da espera. Perto do limite de duração do boot, uma troca planejada mantém Execução, sessão, Slot e relógio de timeout; dois boots seguidos sem commit novo geram Bloqueio. |
 | Operação e diagnóstico | O Controlador registra limites, consumo e efeitos; verifica o estado antes de retomar após crash. | Soma MicroVM-segundos por Trabalho, verifica quotas, identifica recursos por tags e reconcilia máquinas órfãs. Não calcula nem limita a fatura em dólares. |
 
-A escolha é **por instalação**, não por ticket. Se o repositório exige uma capacidade ausente, o resultado é um diagnóstico, não uma troca silenciosa para o outro adaptador. No Lambda as ferramentas chegam ao ambiente por SSH sobre WebSocket; o perfil permite saída à internet mais ampla que no Gondolin. É uma instalação para um operador na própria conta, não um SaaS nem uma promessa de conter código deliberadamente hostil. Trocar Pi por Claude Code, fazer deploy e fazer merge automático não são funcionalidades da v2.
+Hoje o Lambda é o único adaptador; o Gondolin do MVP original saiu ([ADR 0017](adr/0017-gondolin-removed-lambda-only-adapter.md)). No Lambda as ferramentas chegam ao ambiente por SSH sobre WebSocket, e o perfil permite saída à internet sem mediação. É uma instalação para um operador na própria conta, não um SaaS nem uma promessa de conter código deliberadamente hostil. Trocar Pi por Claude Code, fazer deploy e fazer merge automático não são funcionalidades da v2.
 
 ### E se a máquina cair antes do push?
 

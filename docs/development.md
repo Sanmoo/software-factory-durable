@@ -13,9 +13,8 @@ Não é uma release homologada; a construção/instalação verificada da releas
 de produção do ticket 32 estão em [evidência 32](evidence/32-self-contained-release.md). Evidências e
 limites do controlador:
 [controller-evidence.md](controller-evidence.md). Autoridade: [spec](../.scratch/software-factory/spec.md),
-[interfaces](../.scratch/software-factory/module-public-interfaces.md), decisões
-[operacionais](../.scratch/software-factory/issues/21-installation-operations-contract.md)
-e [do adapter](../.scratch/software-factory/issues/19-gondolin-adapter-contract.md).
+[interfaces](../.scratch/software-factory/module-public-interfaces.md) e decisões
+[operacionais](../.scratch/software-factory/issues/21-installation-operations-contract.md).
 
 ## Baseline fixada de desenvolvimento
 
@@ -30,7 +29,7 @@ e [do adapter](../.scratch/software-factory/issues/19-gondolin-adapter-contract.
 - Gate estático: dependency-cruiser **18.7.2**; ESLint **10.14.0** e parser TypeScript
   **8.72.1** para carregamento opaco e relógios/I/O ambientes nas regras puras.
 - Versões/integridades transitivas: `package-lock.json`. Isto não fixa nem prova
-  combinação de release Pi/Durable/Gondolin/QEMU/assets. `factory` é um launcher
+  combinação de release Pi/Durable. `factory` é um launcher
   **de desenvolvimento**, usando o Node selecionado; a release também roda sobre o Node do host, na faixa
   que declara ([ADR 0015](adr/0015-release-runs-on-the-host-node.md)).
 
@@ -73,10 +72,9 @@ das fronteiras alteradas. O relatório do runner traz os tempos (estática, lane
 
 ### Camada `full` noturna (instalação explícita pelo operador)
 
-`npm run test:full` acrescenta ao `ci` os testes de sandbox de disco real (com
-`FACTORY_SANDBOX_TEST_ROOT` numa raiz privada nova sob `${XDG_CACHE_HOME:-~/.cache}/sft/`, em disco:
-a admissão de storage recusa tmpfs; caminho curto por causa dos sockets) e uma segunda passada em
-ordem aleatória. A execução noturna é versionada, **não instalada**:
+`npm run test:full` acrescenta ao `ci` o que só a validação integral roda (os arquivos `full` de `test/tiers.json` e a
+família da Release; ver [estratégia de testes](guides/testing-strategy.md)) e uma segunda passada em ordem aleatória. A
+execução noturna é versionada, **não instalada**:
 
 - `scripts/test-runner/nightly`: faz `git fetch origin main` e põe o worktree destacado
   `<checkout>/.worktrees/nightly-full` em `origin/main`, a linha integrada pelos PRs (#44); o `main`
@@ -86,10 +84,9 @@ ordem aleatória. A execução noturna é versionada, **não instalada**:
   validado e avisa quando o `main` local está atrás. Falha de fetch, do worktree ou de `npm ci` vira
   relatório vermelho que nomeia a falha do ambiente (`NIGHTLY_FETCH_FAILED`, `NIGHTLY_WORKTREE_FAILED`,
   `NIGHTLY_WORKTREE_DIRTY`, `NIGHTLY_INSTALL_FAILED`), sem validar a árvore anterior. A execução usa rede no horário do timer.
-- O `nightly` escolhe o próprio diretório temporário: sem `TMPDIR` definido, usa `/var/tmp` (em disco, curto e fora de
-  `/home`, por causa de `SANDBOX_RUNTIME_PATH_TOO_LONG`); um `TMPDIR` explícito vale. Antes de buscar ou validar qualquer
-  árvore, ele confere esse diretório e, se ele não existe, é um tmpfs ou tem menos de `SF_NIGHTLY_TMPDIR_MIN_FREE_MB`
-  livres (padrão 4096: os testes de release extraem mais de 1 GB cada, até quatro ao mesmo tempo), escreve o relatório
+- O `nightly` escolhe o próprio diretório temporário: sem `TMPDIR` definido, usa `/var/tmp` (em disco e curto); um `TMPDIR`
+  explícito vale. Antes de buscar ou validar qualquer árvore, ele confere esse diretório e, se ele não existe, é um
+  tmpfs ou tem menos de `SF_NIGHTLY_TMPDIR_MIN_FREE_MB` livres (padrão 4096: os testes de release extraem mais de 1 GB cada, até quatro ao mesmo tempo), escreve o relatório
   vermelho com `NIGHTLY_TMPDIR_MISSING`, `NIGHTLY_TMPDIR_TMPFS` ou `NIGHTLY_TMPDIR_FULL` e não roda nenhum teste.
 - Em todo tier, cada arquivo de teste tem um prazo próprio: três vezes o seu tempo registrado mais um minuto, ou 15 minutos
   sem tempo registrado, nunca além do fim do orçamento do tier. Ao estourá-lo, o runner mata a árvore de processos do
@@ -115,14 +112,14 @@ software-factory-nightly-tests.service` mostra a última execução.
 | Grupo | Execução e fronteira |
 | --- | --- |
 | Local completo | `npm test`: CLI pública, YAML, filesystem temporário real, probes read-only e checker executável. Sem credenciais reais, modelo, remoto ou VM. |
-| Integrações reais | Grupo separado, **não implementado neste ticket**. Pi Durable/SQLite, SDK/sessões, protocolo, Gondolin/KVM/FUSE/Docker/TLS e GitHub terão comandos próprios junto às respectivas implementações, nunca inclusão automática em `npm test`. Exigem preparo/autorização específicos. |
+| Integrações reais | Grupo separado, **não implementado neste ticket**. Pi Durable/SQLite, SDK/sessões, protocolo, Lambda MicroVMs/Docker/TLS e GitHub terão comandos próprios junto às respectivas implementações, nunca inclusão automática em `npm test`. Exigem preparo/autorização específicos. |
 | Agentes reais | Grupo separado, **ainda sem comando executável**: skills, dois revisores, modelos e custos autorizados. Um dublê não prova essa fronteira. |
 | Pilotos | Grupo separado, **ainda sem comando executável**: Tickets reais, recursos/conta/GitHub/modelos autorizados e avaliação/merge humanos. Não é smoke test local. |
 
 O ticket 32 acrescenta a ferramenta de construção da release
 (`dist/src/entrypoints/release-build.js`, só desenvolvimento; nunca no host operador) e a composição de
-produção do controlador; ambos estão cobertos pelo gate local com assets sintéticos e tar real. A
-construção/verificação com os assets reais e o boot continuam grupos autorizados separados
+produção do controlador; ambos estão cobertos pelo gate local com tar real. A
+construção/verificação real e o boot continuam grupos autorizados separados
 ([evidência 32](evidence/32-self-contained-release.md)). O restante de V-16 (release nova com perguntas
 pendentes, migração interrompida, upgrade) pertence aos incrementos seguintes. Doctor não dispensa
 nenhuma prova real afetada.
