@@ -10,6 +10,7 @@ import { protocolVersion } from '../protocol/index.js';
 import { controlStorageCompatibility, factorySkillPackIds } from '../contracts/index.js';
 import { createSandbox, prepareReleaseGondolinSdk, verifyGondolinSdk, gondolinSdkProfile } from '../sandbox/index.js';
 import { configurationSchemaVersion } from './configuration.js';
+import { buildAgent, pinnedGo } from './release-agent.js';
 import {
   applicationRoot,
   latestContinuationPack,
@@ -24,8 +25,10 @@ import {
 /**
  * DEVELOPMENT BUILD TOOL, never run on the operator host. Assembles a self-contained release from an already built and
  * prepared development checkout (`tsc` output and verified private SDK profiles): emitted JavaScript only, the runtime dependency
- * closure of the lockfile, the private Node, the private SDK profiles, the Factory skill packs and the pinned guest assets, plus a manifest
- * of its identity and pins. No bundler, TypeScript runner, `npm install` or download: everything is copied from pinned, verified local inputs.
+ * closure of the lockfile, the private Node, the private SDK profiles, the Factory skill packs, the Factory's static binary (compiled with the
+ * go pinned in mise.toml) and the pinned guest assets, plus a manifest
+ * of its identity and pins. No bundler, TypeScript runner, `npm install` or download: everything is copied or compiled from pinned, verified
+ * local inputs.
  * The archive is produced by the host `tar` (POSIX format, sorted, normalized owner/mtime). Output is an exclusive new directory.
  */
 const run = promisify(execFile);
@@ -490,6 +493,7 @@ export async function buildRelease(input: BuildInput) {
   const gondolinDevelopment = await verifyGondolinSdk(project);
   if (gondolinDevelopment.id !== productionProfile.gondolinSdkProfileId) fail('RELEASE_GONDOLIN_PROFILE_MISMATCH');
   const assetsSource = await verifiedGuestAssets(project, input.guestAssets);
+  const go = await pinnedGo(project, process.env);
   const git = async (...args: string[]) =>
     (await run('git', args, { cwd: project, env: environment, timeout: 10000, maxBuffer: 4 * 1024 * 1024 })).stdout.trim();
   const source = {
@@ -595,6 +599,8 @@ export async function buildRelease(input: BuildInput) {
   const sdkProfileBytes = await readFile(join(releaseDirectory, privateSdk, 'profile.json'));
   if (JSON.stringify(JSON.parse(sdkProfileBytes.toString())) !== JSON.stringify(sdkEvidence)) fail('RELEASE_SDK_PROFILE_DRIFT');
 
+  // The Factory's static binary, one per Sandbox architecture; its hashes are pinned by the manifest.
+  const agent = await buildAgent(go, project, releaseDirectory);
   const guest = await distributeGuestAssets(project, payload, assetsSource);
   const launcherBytes = launcher(id);
   await writeFile(join(payload, 'factory'), launcherBytes, { mode: 0o755, flag: 'wx' });
@@ -635,6 +641,7 @@ export async function buildRelease(input: BuildInput) {
     builtAt: new Date().toISOString(),
     node: { version: process.versions.node, path: 'node/bin/node', sha256: await hashFile(join(releaseDirectory, 'node/bin/node')), license: 'node/LICENSE' },
     launcher: { path: 'factory', sha256: sha(launcherBytes) },
+    agent,
     ...guest.manifest,
     production: {
       ...productionProfile,

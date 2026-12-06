@@ -67,6 +67,12 @@ test('build: one exclusive archive with checksum and manifest pinning Node/SDKs/
   assert.deepEqual([manifest.files, manifest.guestAssets.files, manifest.guestAssets.manifestSha256], [undefined, undefined, manifestSha256]);
   assert.equal(manifest.node.version, '24.21.0');
   assert.equal(manifest.node.sha256, sha(await readFile(process.execPath)));
+  // The Factory's static binary ships for each Sandbox architecture, pinned by its hash.
+  for (const platform of ['linux-amd64', 'linux-arm64']) {
+    const pin = manifest.agent[platform];
+    assert.equal(pin.path, `agent/${platform}/factory-agent`);
+    assert.equal(pin.sha256, sha(await readFile(join(root, 'releases', id, pin.path))), platform);
+  }
   const { metadata } = manifest;
   assert.equal(metadata.sqlite.version, process.versions.sqlite);
   assert.equal(metadata.pi.durable.version, '1.5.0');
