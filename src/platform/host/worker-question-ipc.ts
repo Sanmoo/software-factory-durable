@@ -20,7 +20,12 @@ export const workerQuestionSchema = z.strictObject({
   reference: z.strictObject({ workId: identifier, id: z.uuid() }),
 });
 export type WorkerQuestionRequest = z.infer<typeof workerQuestionSchema>;
-const requestSchema = z.strictObject({ kind: z.literal('worker-question'), version: z.literal(1), context: workerContextSchema, question: workerQuestionSchema });
+const requestSchema = z.strictObject({
+  kind: z.literal('worker-question'),
+  version: z.literal(1),
+  context: workerContextSchema,
+  question: workerQuestionSchema,
+});
 const ackSchema = z.strictObject({
   kind: z.literal('worker-question-ack'),
   version: z.literal(1),
@@ -104,7 +109,13 @@ export function serveQuestionRelay(
     const parsed = requestSchema.safeParse(value);
     if (!parsed.success) return;
     const { question } = parsed.data;
-    if (!sameContext(parsed.data.context, context) || context.role !== 'builder' || !started() || signal.aborted || question.reference.workId !== context.workId) {
+    if (
+      !sameContext(parsed.data.context, context) ||
+      context.role !== 'builder' ||
+      !started() ||
+      signal.aborted ||
+      question.reference.workId !== context.workId
+    ) {
       reply(question.questionId, { status: 'refused', code: 'QUESTION_CONTEXT_INVALID' });
       return;
     }

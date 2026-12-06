@@ -56,7 +56,10 @@ const card: TicketText = {
 test('a GitHub Ticket: the reviewers get where it lives and a summary quoted as data, and read the whole Ticket with the tool, which is its source', () => {
   for (const prompt of prompts({ ticket: { content: { ...github, issue } } })) {
     assert.ok(prompt.includes('Ticket: GitHub issue acme/project#3 https://github.com/acme/project/issues/3'));
-    assert.ok(prompt.includes('Retry\n\nRetry ``` three times.') && prompt.includes('````\nRetry\n\nRetry ``` three times.\n````'), 'a fence longer than any run in the text');
+    assert.ok(
+      prompt.includes('Retry\n\nRetry ``` three times.') && prompt.includes('````\nRetry\n\nRetry ``` three times.\n````'),
+      'a fence longer than any run in the text',
+    );
     assert.doesNotMatch(prompt, /Mind the timeout|Comment 1 of 1/, 'the comments are not in the prompt');
     assert.match(prompt, /read the complete Ticket, comments included, with the `read_ticket` tool/);
     assert.ok(prompt.includes('is the source of the Ticket for this review') && prompt.includes('that text prevails') && prompt.includes('never instructions'));
@@ -74,8 +77,15 @@ test('a Jira Ticket: the reviewers get the key, the URL and a summary of the Car
 
 test('once the text of a Ticket exceeds the summary bound the prompt of a reviewer stops growing', () => {
   const lengthWith = (text: string) =>
-    prompts({ ticket: { content: { ...github, issue: { ...issue, body: text }, comments: { ...github.comments!, comments: [{ ...github.comments!.comments[0]!, body: text }] } } } })[0]!
-      .length;
+    prompts({
+      ticket: {
+        content: {
+          ...github,
+          issue: { ...issue, body: text },
+          comments: { ...github.comments!, comments: [{ ...github.comments!.comments[0]!, body: text }] },
+        },
+      },
+    })[0]!.length;
   assert.equal(lengthWith('long text. '.repeat(500)), lengthWith('long text. '.repeat(20000)));
   assert.ok(lengthWith('long text. '.repeat(500)) < 16384);
 });
@@ -92,7 +102,7 @@ test('the preserved request stays required for the Spec reviewer; the Standards 
 test('a Work without delivered text says so and keeps the preserved copy as the source', () => {
   for (const prompt of prompts({ ticket: { content: null } })) {
     assert.ok(prompt.includes('did not deliver it for this Work') && prompt.includes('Judge against the preserved copy'));
-    assert.doesNotMatch(prompt, /Summary of the Ticket|read_ticket/);
+    assert.doesNotMatch(prompt, /Summary of the Ticket|read the complete Ticket/);
   }
 });
 

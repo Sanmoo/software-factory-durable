@@ -236,9 +236,7 @@ export function ticketReference(content: TicketText): string {
 /** The title and the beginning of the body of the Ticket within `ticketSummaryBytes`; null when the controller delivered neither. */
 export function ticketSummary(content: TicketText): { text: string; continues: boolean } | null {
   const [title, body, cut] =
-    'tracker' in content
-      ? [content.issue?.title, content.issue?.body, content.issue?.truncated]
-      : [content.summary, content.description, content.truncated];
+    'tracker' in content ? [content.issue?.title, content.issue?.body, content.issue?.truncated] : [content.summary, content.description, content.truncated];
   const whole = [title, body].filter(part => part).join('\n\n');
   if (!whole) return null;
   const text = beginning(whole, ticketSummaryBytes);
@@ -266,7 +264,12 @@ const readIssue = (url: string) =>
  */
 export function ticketContentSection(content: TicketText | null | undefined): string[] {
   if (!content) return [];
-  return ['', `Ticket: ${ticketReference(content)}`, ...ticketSummaryLines(content), 'tracker' in content ? `${readTicket} ${readIssue(content.url)}` : readTicket];
+  return [
+    '',
+    `Ticket: ${ticketReference(content)}`,
+    ...ticketSummaryLines(content),
+    'tracker' in content ? `${readTicket} ${readIssue(content.url)}` : readTicket,
+  ];
 }
 
 /** First prompt of an initial Builder activation: `/implement <ticket>` plus the authorized scope changes, bounded (never a silent truncation). */

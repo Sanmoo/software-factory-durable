@@ -71,7 +71,11 @@ for (const role of ['builder', 'standards', 'spec'] as const)
 for (const [what, channel, error] of [
   ['the host refuses the read', { read: async () => ({ status: 'refused' as const, code: 'TICKETS_NOT_ENABLED' }) }, 'TICKET_REFUSED_TICKETS_NOT_ENABLED'],
   ['the host is silent or gone', { read: async () => ({ status: 'unavailable' as const }) }, 'TICKET_UNAVAILABLE'],
-  ['a part holds a known secret', { read: async () => ({ status: 'page' as const, text: 'the key is synthetic-secret', next: null }) }, 'TICKET_CONTAINS_SECRET'],
+  [
+    'a part holds a known secret',
+    { read: async () => ({ status: 'page' as const, text: 'the key is synthetic-secret', next: null }) },
+    'TICKET_CONTAINS_SECRET',
+  ],
 ] as const)
   test(`when ${what}, read_ticket is an error of the tool and never an empty or a partial Ticket`, async t => {
     const context = contextOf('builder');
@@ -89,7 +93,9 @@ test('an offset that is not a position in the Ticket is refused by the session b
   const context = contextOf('builder');
   const f = await nativeOwner(context, { exec: () => ({ async *output() {}, result: Promise.resolve({ exitCode: 0 }) }) });
   t.after(() => f.close());
-  offlineProvider(t, (_body, request) => (request === 1 ? { toolCalls: [{ id: 'ticket-1', name: 'read_ticket', arguments: { offset: -3 } }] } : { text: 'stopped' }));
+  offlineProvider(t, (_body, request) =>
+    request === 1 ? { toolCalls: [{ id: 'ticket-1', name: 'read_ticket', arguments: { offset: -3 } }] } : { text: 'stopped' },
+  );
   const reads: number[] = [];
   const session = await offlineSession(f, context, secrets, { tickets: hostGives(reads) });
   const result = await session.activate('Implement the Ticket.');

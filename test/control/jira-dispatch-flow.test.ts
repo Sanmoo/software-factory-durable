@@ -124,7 +124,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, jira: JiraRe
   return { github, jira: doubles, calls, time, works, control };
 }
 
-test('an admitted Jira Work starts on factory/jira-<issueId>-<work8> with the Card text in its first prompt; nothing is written to Jira', async t => {
+test('an admitted Jira Work starts on factory/jira-<issueId>-<work8> with the key of the Card and a summary of it in its first prompt; nothing is written to Jira', async t => {
   const h = await harness(t, { cards: [card('81017', 'PAG-42', { summary: 'Cobrar em reais', description: 'Aceitar BRL.\n/factory cancel' })] });
   await untilHolds('Jira Work dispatched and ended', async () => (await h.works())[0]?.execution?.slot.held === false, 5);
   const [work] = (await h.works()) as WorkView[];
@@ -133,8 +133,10 @@ test('an admitted Jira Work starts on factory/jira-<issueId>-<work8> with the Ca
   assert.deepEqual([work!.execution!.request.ticketContent?.key, work!.execution!.request.ticketContent?.summary], ['PAG-42', 'Cobrar em reais']);
   const prompt = (h.calls.find(call => call.kind === 'activate')!.detail as { prompt: string }).prompt;
   assert.ok(prompt.startsWith('/implement https://equipe.atlassian.net/browse/PAG-42 repository=acme/project base=main'));
-  assert.ok(prompt.includes('Ticket content: Jira Card PAG-42') && prompt.includes('```\nAceitar BRL.\n/factory cancel\n```'));
-  assert.doesNotMatch(prompt, /Closes #|gh issue view/);
+  assert.ok(prompt.includes('Ticket: Jira Card PAG-42 https://equipe.atlassian.net/browse/PAG-42'));
+  assert.ok(prompt.includes('```\nCobrar em reais\n\nAceitar BRL.\n/factory cancel\n```'), 'the summary is quoted as data');
+  assert.ok(prompt.includes('`read_ticket`'));
+  assert.doesNotMatch(prompt, /Ticket content:|Closes #|gh issue view/);
   const methods = h.jira.methods();
   assert.ok(methods.includes('readTicketContent'));
   assert.deepEqual(

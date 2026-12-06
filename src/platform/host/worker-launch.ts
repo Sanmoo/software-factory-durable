@@ -500,7 +500,15 @@ function superviseWorker(
           question => relay.question(question),
         )
       : undefined;
-  const tickets = relay ? serveTicketRelay(child, request.context, signal, () => startReference !== undefined, offset => relay.ticket(offset)) : undefined;
+  const tickets = relay
+    ? serveTicketRelay(
+        child,
+        request.context,
+        signal,
+        () => startReference !== undefined,
+        offset => relay.ticket(offset),
+      )
+    : undefined;
   child.on('message', message => {
     if (!message || typeof message !== 'object') return;
     if ('kind' in message && message.kind === 'worker-started' && 'receipt' in message) {

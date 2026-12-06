@@ -76,13 +76,15 @@ test('AC2/AC6: plans keep Spec on the preserved request and Standards on the pre
   }
 });
 
-test('the reviewer prompt tells what the reviewer has: only read, or read and bash with its limits when the adapter offers it', () => {
+test('the reviewer prompt tells what the reviewer has: read and the Ticket reader, or those and bash with its limits when the adapter offers it', () => {
   for (const plan of planReviews({ executionId: 'x', round: 1, attempt: 1, handoff })) {
-    assert.match(plan.prompt, /You have ONLY the read tool/);
+    assert.match(plan.prompt, /You have ONLY the read tool \(.*\) and the read_ticket tool/);
     assert.match(plan.prompt, /cannot run commands, list directories, search/);
+    assert.match(plan.prompt, /read_ticket delivers the Ticket and its comments as the Factory controller read them/);
   }
   for (const plan of planReviews({ executionId: 'x', round: 1, attempt: 1, handoff, reviewerBash: true })) {
-    assert.match(plan.prompt, /You have the read and bash tools/);
+    assert.match(plan.prompt, /You have the read, read_ticket and bash tools/);
+    assert.match(plan.prompt, /read_ticket delivers the Ticket and its comments as the Factory controller read them.*it is not a read of a required input/);
     assert.match(plan.prompt, /bash runs as a user that only reads and serves search, directory listing and git/);
     assert.match(plan.prompt, /cannot write to the checkout or the artifacts, use Docker or reach any credential/);
     assert.match(plan.prompt, /a file you saw through bash does not count as a required input read/);
@@ -260,8 +262,10 @@ test('a reviewer retry after a refused verdict format names the code and its fix
 const b40 = 'b'.repeat(40);
 const a40 = 'a'.repeat(40);
 const tools =
-  'You have ONLY the read tool (paths under /workspace and /artifacts; use offset/limit to continue a truncated read; images are supported). You cannot run ' +
-  'commands, list directories, search, write or reach the network: the proposal index lists every changed path. Never ask for more tools.';
+  'You have ONLY the read tool (paths under /workspace and /artifacts; use offset/limit to continue a truncated read; images are supported) and the ' +
+  'read_ticket tool. read_ticket delivers the Ticket and its comments as the Factory controller read them, in parts when it is long; it is not a read of a ' +
+  'required input. You cannot run commands, list directories, search, write or reach the network: the proposal index lists every changed path. Never ask ' +
+  'for more tools.';
 const reading =
   'Read the index first, then the patches, then every changed file in full and whatever context beyond the hunks you need. Declare your coverage scope ' +
   '(incremental or broad) with a justification and the paths you examined. If a needed source is missing or unreadable, a read stays truncated, or the ' +

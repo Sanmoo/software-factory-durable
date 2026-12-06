@@ -414,7 +414,8 @@ const ticketAnswers =
   (reading: string | { code: string }): NonNullable<Owner['answer']> =>
   (message, child) => {
     if (message.kind !== 'worker-ticket-read') return;
-    const answer = typeof reading === 'string' ? { status: 'page', ...ticketPage(reading, message.offset as number) } : { status: 'refused', code: reading.code };
+    const answer =
+      typeof reading === 'string' ? { status: 'page', ...ticketPage(reading, message.offset as number) } : { status: 'refused', code: reading.code };
     child.send({ kind: 'worker-ticket-text', version: 1, id: message.id, context, answer });
   };
 
@@ -438,7 +439,10 @@ test(
     assert.equal(run.code, 0);
     const results = run.api.messages().map(body => JSON.stringify(body.messages.at(-1)));
     assert.equal(results.length, 4);
-    assert.ok(results[1]!.includes('The spec line') && results[1]!.includes(`Call read_ticket with offset ${first.next} to read the next part.`), results[1]!.slice(0, 400));
+    assert.ok(
+      results[1]!.includes('The spec line') && results[1]!.includes(`Call read_ticket with offset ${first.next} to read the next part.`),
+      results[1]!.slice(0, 400),
+    );
     assert.ok(results[2]!.includes(`Call read_ticket with offset ${second.next} to read the next part.`));
     assert.ok(results[3]!.includes('END-OF-THE-TICKET') && results[3]!.includes('[read_ticket: end of the Ticket.]'), 'the last part ends the Ticket');
     assert.ok(!results.some(result => result.includes('persisted-output')), 'no part is so large that the Harness keeps it apart from the model');

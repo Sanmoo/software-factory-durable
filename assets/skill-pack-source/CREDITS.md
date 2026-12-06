@@ -1,4 +1,4 @@
-# Credits and licenses — factory-skills-v17
+# Credits and licenses — factory-skills-v18
 
 - `implement`, `code-review`, `pr`, `tdd` (with `tests.md`, `mocking.md`) and `codebase-design` (with `DEEPENING.md`,
   `DESIGN-IT-TWICE.md`) are copies **adapted by the Software Factory** of Matt Pocock's skills, `mattpocock-skills` 1.3.1
@@ -79,6 +79,11 @@
   `/artifacts`: in `implement`, the Builder reads the rest of a result from that file and preserves a required source read with an MCP tool
   by copying that file, never a transcription; the provisional rule of a truncated result is gone, and a result larger than the Factory
   accepts stays an error of the call. The prompt templates point at this version's guest paths. v1–v16 are unchanged.
+- `factory-skills-v18` (18.0.0) = `factory-skills-v17` with the Ticket read through the Factory: in `implement`, the invocation names where the
+  Ticket lives and gives only a summary of it, and the Builder reads the whole Ticket, comments included, with the `read_ticket` tool, for a
+  GitHub issue and for a Jira Card alike, saving what it read as the preserved Ticket; a GitHub issue can also be read with the provided GitHub
+  CLI, and a Jira Card is read with the tool, never with a credential of the Builder. The prompt templates point at this version's guest
+  paths. v1–v17 are unchanged.
 - This pack is distributed with the Factory and versioned as a whole; it is never synchronised with a personal profile, registry or installer.
 - `factory-skills-v2` (2.0.0) derives from `factory-skills-v1` 1.0.0: `implement` turns blockers into one durable Factory question
   (`ask_user`) and adds section 4 (resume after an answer); the prompt templates point at this version's guest paths. Same

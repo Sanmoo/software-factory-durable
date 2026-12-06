@@ -83,12 +83,16 @@ test('the facade hands each read of the Ticket to the Control handler and sends 
   for (const role of ['builder', 'standards', 'spec'] as const) {
     const o = await owner(t, role, [{ offset: 0 }, { offset: 24000 }]);
     const asked: number[] = [];
-    const handle = await createWorkers({ root: o.root, profile, profiles: { builder: profile, standards: profile, spec: profile }, knownSecrets: [] }).activate(invocation(role), undefined, {
-      async ticket({ offset }) {
-        asked.push(offset);
-        return { status: 'page', text: `page from ${offset}`, next: offset === 0 ? 24000 : null };
+    const handle = await createWorkers({ root: o.root, profile, profiles: { builder: profile, standards: profile, spec: profile }, knownSecrets: [] }).activate(
+      invocation(role),
+      undefined,
+      {
+        async ticket({ offset }) {
+          asked.push(offset);
+          return { status: 'page', text: `page from ${offset}`, next: offset === 0 ? 24000 : null };
+        },
       },
-    });
+    );
     const first = await o.next();
     const second = await o.next();
     assert.deepEqual([first.reply_to, first.payload], ['read-0', { status: 'page', text: 'page from 0', next: 24000 }], role);
@@ -117,12 +121,16 @@ test('without a handler the read is refused; a handler that fails gives no answe
 test('a request that names another invocation ends the activation as uncertain instead of being answered', async t => {
   const o = await owner(t, 'builder', [{ offset: 0, context: { ...contextOf('builder'), invocationId: 'someone-else' } }]);
   let answered = false;
-  const handle = await createWorkers({ root: o.root, profile, profiles: { builder: profile, standards: profile, spec: profile }, knownSecrets: [] }).activate(invocation('builder'), undefined, {
-    async ticket() {
-      answered = true;
-      return { status: 'page', text: 'x', next: null };
+  const handle = await createWorkers({ root: o.root, profile, profiles: { builder: profile, standards: profile, spec: profile }, knownSecrets: [] }).activate(
+    invocation('builder'),
+    undefined,
+    {
+      async ticket() {
+        answered = true;
+        return { status: 'page', text: 'x', next: null };
+      },
     },
-  });
+  );
   await assert.rejects(handle.completed, /WORKER_EXECUTION_UNCERTAIN/);
   assert.equal(answered, false);
   handle.close();

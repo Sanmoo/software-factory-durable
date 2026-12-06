@@ -9,22 +9,26 @@ import type { Control, ExecutionPorts, ListView, WorkView } from '../../src/cont
 import type { WorkerQuestion } from '../../src/workers/index.js';
 import { comment, factoryAppId, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { card, jiraDoubles, jiraSource, type JiraRemote } from './jira-doubles.js';
+import { readWholeTicket } from './ticket-pages.js';
 import { untilHolds } from '../runner/budget.js';
 
-// Flow level: real Control + Pi Durable + temporary SQLite; doubled GitHub, Jira, clock and the execution
-// boundaries. The Ticket the Builder receives includes its comments, with or without a Triage before it: GitHub, only the Factory's own
-// and those of authors with write access; Jira, every comment of the Card. They are read with the first Execution (v1 of the Ticket) and
-// a comment written later is neither delivered nor a scope change.
+// Flow level: real Control + Pi Durable + temporary SQLite; doubled GitHub, Jira, clock and the execution boundaries. The prompt of a
+// Builder carries where its Ticket lives and a short summary of it; the Builder reads the whole Ticket, comments included, with the Factory
+// tool `read_ticket`, which the Control answers from what it read with the Work's first Execution (v1 of the Ticket): GitHub, the Factory's own
+// comments and those of authors with write access; Jira, every comment of the Card. A comment written later is neither delivered nor a scope
+// change, and a Ticket of any length starts its first Execution and its Recovery.
 const sha = (question: string, context: string) => createHash('sha256').update(JSON.stringify({ question, context })).digest('hex');
 const qid = '0b9c6a52-3d3e-4c8f-9a51-000000000074';
-type Call = { kind: string; prompt?: string };
+type Call = { kind: string; prompt?: string; reading?: string; pages?: number };
+/** What an activation of the Builder does: asks a Question, completes, or fails in a way the Factory recovers from by itself. */
+type Step = 'ask' | 'complete' | 'fail';
 
-/** Each activation is a NEW session (no session observation): `asks` first activations end with a Question, the others complete. */
-function ports(calls: Call[], asks: number): ExecutionPorts {
-  let remaining = asks;
+/** Each activation is a NEW session (no session observation): it does what the next of `steps` says, and completes once they are over. */
+function ports(calls: Call[], steps: Step[], calendar: { offsetMs: number }): ExecutionPorts {
   return {
     configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
     capacity: 1,
+    calendar: { now: () => Date.now() + calendar.offsetMs },
     builder: { skillPack: 'factory-skills-v13', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
     sandbox: {
       async prepare(input) {
@@ -76,16 +80,17 @@ function ports(calls: Call[], asks: number): ExecutionPorts {
     },
     workers: {
       async activate(invocation, _delivery, events) {
-        const ask = remaining > 0;
-        remaining -= 1;
-        calls.push({ kind: 'activate', prompt: invocation.prompt });
+        const step = steps.shift() ?? 'complete';
+        const read = events?.ticket ? await readWholeTicket(events.ticket) : undefined;
+        calls.push({ kind: 'activate', prompt: invocation.prompt, ...(read ? { reading: read.text, pages: read.pages } : {}) });
         const receipt = { workId: invocation.context.workId, id: '99999999-2222-4333-8444-555555555555' };
         const started = Promise.resolve({
           receipt,
           invocation: { executionId: invocation.context.executionId, invocationId: invocation.context.invocationId },
         });
         const completed = started.then(async () => {
-          if (!ask) return { status: 'success' as const, receipt };
+          if (step === 'fail') return { status: 'failure' as const, code: 'WORKER_EXECUTION_UNCERTAIN' };
+          if (step === 'complete') return { status: 'success' as const, receipt };
           const question: WorkerQuestion = {
             questionId: qid,
             question: 'Which retry count?',
@@ -111,18 +116,19 @@ async function harness(
   t: { after(fn: () => Promise<void>): void },
   remote: Remote,
   jira: JiraRemote | null,
-  options: { asks?: number; seed?: (cards: Cards) => void } = {},
+  options: { steps?: Step[]; seed?: (cards: Cards) => void } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-ticket-comments-'));
   const github = githubDoubles(remote);
   const cards = jira ? jiraDoubles(jira) : null;
   if (cards) options.seed?.(cards);
   const calls: Call[] = [];
+  const calendar = { offsetMs: 0 };
   const time = manualClock();
   const control: Control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
     runtimeInventory: 'empty',
-    execution: ports(calls, options.asks ?? 0),
+    execution: ports(calls, [...(options.steps ?? [])], calendar),
     access: {
       tracker: github.tracker,
       repository: github.repository,
@@ -152,16 +158,21 @@ async function harness(
       },
       5,
     );
-  const prompts = () => calls.filter(call => call.kind === 'activate').map(call => call.prompt!);
+  const activations = () => calls.filter(call => call.kind === 'activate').map(call => ({ prompt: call.prompt!, reading: call.reading!, pages: call.pages! }));
+  const prompts = () => activations().map(item => item.prompt);
+  /** The wait of a Recovery is of the calendar: moving it forward is what ends the wait. */
+  const jump = (ms: number) => void (calendar.offsetMs += ms);
   const answer = (text: string) => control.accept({ request_id: 'answer-1', operation: 'answer', question_id: qid, text, origin: 'local-cli' });
-  return { github, cards, control, works, settle, prompts, answer };
+  return { github, cards, control, works, settle, prompts, activations, jump, answer };
 }
+/** The reading of a Card carries the instant the Card was read: it is read again with each Execution, its comments are the ones of v1. */
+const withoutInstantRead = (reading: string) => reading.replace(/(, read by the Factory controller at )\S+/, '$1<instant>');
 const user = (id: number, login: string) => ({ id, login, type: 'User' });
 const factoryBot = { id: 900, login: 'factory-app[bot]', type: 'Bot' };
 const associations = { dona: 'OWNER', membro: 'MEMBER', colaboradora: 'COLLABORATOR', contribuidor: 'CONTRIBUTOR' };
 const verdict = '> Generated by AI (Software Factory Triage).\nOutcome: ready-for-agent. Brief: retry three times.';
 
-test('GitHub, with and without Triage: the first prompt carries only the comments of the Factory and of OWNER, MEMBER or COLLABORATOR authors', async t => {
+test('GitHub, with and without Triage: the Builder reads the comments of the Factory and of OWNER, MEMBER or COLLABORATOR authors, and no one else', async t => {
   const h = await harness(
     t,
     {
@@ -186,24 +197,30 @@ test('GitHub, with and without Triage: the first prompt carries only the comment
     null,
   );
   await h.settle('three Works dispatched', async () => h.prompts().length === 3);
-  const prompt = (number: number) => h.prompts().find(item => item.startsWith(`/implement https://github.com/acme/project/issues/${number} `))!;
-  const triaged = prompt(3);
-  assert.ok(triaged.includes('\n\nTicket comments: GitHub issue https://github.com/acme/project/issues/3, read by the Factory controller at '));
+  const activation = (number: number) => h.activations().find(item => item.prompt.startsWith(`/implement https://github.com/acme/project/issues/${number} `))!;
+  const triaged = activation(3).reading;
+  assert.ok(triaged.includes('Ticket comments: GitHub issue https://github.com/acme/project/issues/3, read by the Factory controller at '));
   assert.ok(triaged.includes('Comment 1 of 4, by dona (OWNER) at '));
   assert.ok(triaged.includes(`Comment 2 of 4, by factory-app[bot] (FACTORY) at `) && triaged.includes(verdict));
   assert.ok(triaged.includes('Comment 3 of 4, by membro (MEMBER) at ') && triaged.includes('Approved, but with five attempts.'));
   assert.ok(triaged.includes('Comment 4 of 4, by colaboradora (COLLABORATOR) at '));
   assert.doesNotMatch(triaged, /EXTERNAL-|visitante|contribuidor|other-app/);
-  const plain = prompt(4);
+  const plain = activation(4).reading;
   assert.ok(plain.includes('Comment 1 of 1, by dona (OWNER) at ') && plain.includes('Keep the public API.'));
   assert.doesNotMatch(plain, /EXTERNAL-|visitante|FACTORY/);
-  assert.doesNotMatch(prompt(5), /Ticket comments|Ticket content/, 'an issue without comments has no section');
+  assert.ok(activation(5).reading.includes('None of the comments of the issue is part of the Ticket.'));
+  for (const number of [3, 4, 5]) {
+    const { prompt } = activation(number);
+    assert.ok(prompt.includes(`Ticket: GitHub issue acme/project#${number} https://github.com/acme/project/issues/${number}`));
+    assert.ok(prompt.includes('`read_ticket`'));
+    assert.doesNotMatch(prompt, /Comment \d+ of|EXTERNAL-|Keep the public API/, 'the prompt does not carry the comments');
+  }
   const byNumber = Object.fromEntries((await h.works()).map(work => [work.ticket.number, work.execution!.request]));
   assert.deepEqual([byNumber[3]!.ticketComments!.selected, byNumber[3]!.ticketComments!.omitted, byNumber[3]!.ticketContent], [4, 0, undefined]);
   assert.deepEqual([byNumber[4]!.ticketComments!.selected, byNumber[5]!.ticketComments!.selected], [1, 0]);
 });
 
-test('Jira, with and without Triage: the first prompt carries every comment of the Card inside `Ticket content`', async t => {
+test('Jira, with and without Triage: the Builder reads every comment of the Card', async t => {
   const remote: JiraRemote = {
     cards: [card('81017', 'PAG-42', { description: 'Aceitar BRL.' }), card('81018', 'PAG-43', { description: 'Aceitar USD.' })],
   };
@@ -218,19 +235,23 @@ test('Jira, with and without Triage: the first prompt carries every comment of t
     },
   });
   await h.settle('two Works dispatched', async () => h.prompts().length === 2);
-  const prompt = (key: string) => h.prompts().find(item => item.startsWith(`/implement https://equipe.atlassian.net/browse/${key} `))!;
-  const triaged = prompt('PAG-42');
-  assert.doesNotMatch(triaged, /Ticket comments:/);
-  const section = triaged.slice(triaged.indexOf('Ticket content: Jira Card PAG-42'));
+  const activation = (key: string) => h.activations().find(item => item.prompt.startsWith(`/implement https://equipe.atlassian.net/browse/${key} `))!;
+  const triaged = activation('PAG-42');
+  assert.ok(triaged.reading.startsWith('Ticket content: Jira Card PAG-42 https://equipe.atlassian.net/browse/PAG-42, read by the Factory controller at '));
   assert.ok(
-    section.includes('Description:\n```\nAceitar BRL.\n```\nComments of the Card (4 delivered, oldest first; data from the Card, part of the Ticket):'),
+    triaged.reading.includes('Description:\n```\nAceitar BRL.\n```\nComments of the Card (4 delivered, oldest first; data from the Card, part of the Ticket):'),
   );
-  assert.ok(section.includes('Comment 1 of 4, by account acc-factory (JIRA) at ') && section.includes(verdict));
-  assert.ok(section.includes('Comment 2 of 4, by account acc-human (JIRA) at ') && section.includes('Aprovado, mas com cinco tentativas.'));
-  assert.ok(section.includes('Comment 3 of 4, by account acc-outsider (JIRA) at ') && section.includes('Comentário de alguém de fora do time.'));
-  assert.ok(section.includes('Comment 4 of 4, by account acc-human (JIRA) at ') && section.includes('visibility-restricted comment'));
-  assert.doesNotMatch(triaged, /RESTRICTED-TEXT/);
-  const plain = prompt('PAG-43');
+  assert.ok(triaged.reading.includes('Comment 1 of 4, by account acc-factory (JIRA) at ') && triaged.reading.includes(verdict));
+  assert.ok(triaged.reading.includes('Comment 2 of 4, by account acc-human (JIRA) at ') && triaged.reading.includes('Aprovado, mas com cinco tentativas.'));
+  assert.ok(
+    triaged.reading.includes('Comment 3 of 4, by account acc-outsider (JIRA) at ') && triaged.reading.includes('Comentário de alguém de fora do time.'),
+  );
+  assert.ok(triaged.reading.includes('Comment 4 of 4, by account acc-human (JIRA) at ') && triaged.reading.includes('visibility-restricted comment'));
+  assert.doesNotMatch(triaged.reading, /RESTRICTED-TEXT/);
+  assert.ok(triaged.prompt.includes('Ticket: Jira Card PAG-42 https://equipe.atlassian.net/browse/PAG-42'));
+  assert.ok(triaged.prompt.includes('Aceitar BRL.'), 'the prompt carries the summary of the Card');
+  assert.doesNotMatch(triaged.prompt, /Comment \d+ of|Aprovado|acc-human|Comentário/, 'the prompt does not carry the comments');
+  const plain = activation('PAG-43').reading;
   assert.ok(plain.includes('Comment 1 of 1, by account acc-human (JIRA) at ') && plain.includes('Sem Triagem: manter a API.'));
   const request = (await h.works()).find(work => work.ticket.tracker === 'jira' && work.ticket.key === 'PAG-42')!.execution!.request;
   assert.deepEqual([request.ticketContent!.comments!.selected, request.ticketComments], [4, undefined]);
@@ -248,7 +269,7 @@ test('GitHub: a comment written after the first prompt leaves v1 unchanged and i
     associations,
     comments: { 3: [comment('The retry must be configurable.', user(11, 'dona'), 3)] },
   };
-  const h = await harness(t, remote, null, { asks: 1 });
+  const h = await harness(t, remote, null, { steps: ['ask'] });
   await h.settle('question wait', async () => (await h.works())[0]?.execution?.end?.outcome === 'question');
   const first = (await h.works())[0]!.execution!.request.ticketComments!;
   assert.deepEqual([first.selected, first.comments.map(item => item.body)], [1, ['The retry must be configurable.']]);
@@ -258,10 +279,11 @@ test('GitHub: a comment written after the first prompt leaves v1 unchanged and i
   await h.settle('second Execution ended', async () => h.prompts().length === 2 && (await h.works())[0]!.execution!.state === 'ended');
   const [work] = await h.works();
   assert.deepEqual(work!.execution!.request.ticketComments, first, 'the later Execution carries exactly the comments of v1');
-  const second = h.prompts()[1]!;
-  assert.ok(second.includes('Use five attempts.'));
-  assert.ok(second.includes(`(sha256 ${first.sha256})`) && second.includes('Comment 1 of 1, by dona (OWNER) at '));
-  assert.doesNotMatch(second, /LATER-COMMENT|Which retry count\?[\s\S]*Comment 2 of/);
+  const [before, after] = h.activations();
+  assert.ok(after!.prompt.includes('Use five attempts.'));
+  assert.equal(after!.reading, before!.reading, 'the Builder of the later Execution reads the Ticket the first one read');
+  assert.ok(after!.reading.includes(`(sha256 ${first.sha256})`) && after!.reading.includes('Comment 1 of 1, by dona (OWNER) at '));
+  assert.doesNotMatch(`${after!.prompt}\n${after!.reading}`, /LATER-COMMENT/);
   assert.deepEqual(work!.execution!.request.resume?.scopeUpdateIds ?? [], [], 'no scope change was bound to the later Execution');
   assert.equal(
     work!.history.some(item => /scope/.test(item.event)),
@@ -276,7 +298,7 @@ test('Jira: a comment written after the first prompt leaves v1 unchanged and is 
     t,
     { pulls: {}, issues: [] },
     { cards: [card('81017', 'PAG-42', { description: 'Aceitar BRL.' })] },
-    { asks: 1, seed: cards => void cards.write('81017', 'Aprovado com cinco tentativas.', { accountId: 'acc-human' }) },
+    { steps: ['ask'], seed: cards => void cards.write('81017', 'Aprovado com cinco tentativas.', { accountId: 'acc-human' }) },
   );
   await h.settle('question wait', async () => (await h.works())[0]?.execution?.end?.outcome === 'question');
   const first = (await h.works())[0]!.execution!.request.ticketContent!.comments!;
@@ -289,9 +311,11 @@ test('Jira: a comment written after the first prompt leaves v1 unchanged and is 
   await h.settle('second Execution ended', async () => h.prompts().length === 2 && (await h.works())[0]!.execution!.state === 'ended');
   const [work] = await h.works();
   assert.deepEqual(work!.execution!.request.ticketContent!.comments, first);
-  const second = h.prompts()[1]!;
-  assert.ok(second.includes('Ticket content: Jira Card PAG-42') && second.includes('Comment 1 of 1, by account acc-human (JIRA) at '));
-  assert.doesNotMatch(second, /LATER-COMMENT/);
+  const [before, after] = h.activations();
+  assert.ok(after!.prompt.includes('Ticket: Jira Card PAG-42'));
+  assert.equal(withoutInstantRead(after!.reading), withoutInstantRead(before!.reading), 'the Builder of the later Execution reads the Card the first one read');
+  assert.ok(after!.reading.includes('Comment 1 of 1, by account acc-human (JIRA) at '));
+  assert.doesNotMatch(`${after!.prompt}\n${after!.reading}`, /LATER-COMMENT/);
   assert.deepEqual(work!.execution!.request.resume?.scopeUpdateIds ?? [], []);
   assert.equal(
     work!.history.some(item => /scope/.test(item.event)),
@@ -311,7 +335,7 @@ test('a Ticket whose comments cannot be read does not start on a guess; it start
   await h.settle('two unavailable reads', async () => remote.incompleteTicketComments === 0);
   assert.equal(h.prompts().length, 0);
   await h.settle('dispatched after a complete read', async () => h.prompts().length === 1);
-  assert.ok(h.prompts()[0]!.includes('Comment 1 of 1, by dona (OWNER) at '));
+  assert.ok(h.activations()[0]!.reading.includes('Comment 1 of 1, by dona (OWNER) at '));
 });
 
 test('GitHub: the title and body of the issue are read with the first Execution, carried unchanged by the next, and an edit never enters', async t => {
@@ -321,7 +345,7 @@ test('GitHub: the title and body of the issue are read with the first Execution,
     associations,
     comments: { 3: [comment('The retry must be configurable.', user(11, 'dona'), 3)] },
   };
-  const h = await harness(t, remote, null, { asks: 1 });
+  const h = await harness(t, remote, null, { steps: ['ask'] });
   await h.settle('question wait', async () => (await h.works())[0]?.execution?.end?.outcome === 'question');
   const first = (await h.works())[0]!.execution!.request.ticketIssue!;
   assert.deepEqual([first.title, first.body, first.truncated], ['Retry the upload', 'Retry three times.', false]);
@@ -331,7 +355,11 @@ test('GitHub: the title and body of the issue are read with the first Execution,
   const [work] = await h.works();
   assert.deepEqual(work!.execution!.request.ticketIssue, first);
   assert.equal(h.github.calls.filter(call => call.method === 'readTicketText').length, 1, 'the issue text is read once');
-  assert.doesNotMatch(h.prompts().join('\n'), /Retry the upload|EDITED-LATER/, 'the Builder prompt does not carry the issue text');
+  for (const { prompt, reading } of h.activations()) {
+    assert.ok(prompt.includes('Retry the upload') && prompt.includes('Retry three times.'), 'the prompt carries the summary of v1');
+    assert.ok(reading.includes('Title:\n```\nRetry the upload\n```\nBody:\n```\nRetry three times.\n```'), 'the reading carries the title and the body of v1');
+    assert.doesNotMatch(`${prompt}\n${reading}`, /EDITED-LATER/);
+  }
 });
 
 test('GitHub: a body of many thousand characters is recorded whole, and one past the bound of a Card description is cut and the record says so', async t => {
@@ -356,4 +384,76 @@ test('GitHub: an issue whose text cannot be read does not start the Work', async
   await h.settle('read attempted', async () => h.github.calls.some(call => call.method === 'readTicketText'));
   assert.equal(h.prompts().length, 0);
   assert.equal((await h.works())[0]!.execution, null);
+});
+
+// A Ticket whose specification is long: its text never decides whether a prompt fits, so the first Execution and the Recovery both start.
+const promptBytes = (prompt: string) => Buffer.byteLength(prompt);
+/** A specification of a given size in bytes, marked at both ends so that a reading cut short shows. */
+const specification = (marker: string, bytes: number) =>
+  `${marker}-BEGIN\n${'Requisito detalhado do comportamento esperado do sistema.\n'.repeat(Math.ceil(bytes / 58))}${marker}-END`;
+
+async function startedAndRecovered(h: Awaited<ReturnType<typeof harness>>, marker: string) {
+  await h.settle('the first Execution failed and a Recovery waits', async () => (await h.works())[0]?.pendingRecovery != null);
+  h.jump(60000);
+  await h.settle('the Recovery ran to its end', async () => h.prompts().length === 2 && (await h.works())[0]!.execution!.state === 'ended');
+  const [work] = await h.works();
+  assert.equal(work!.execution!.charge!.kind, 'recovery');
+  assert.deepEqual(
+    work!.impediments.filter(item => item.code === 'PROMPT_TOO_LARGE'),
+    [],
+  );
+  const [first, recovery] = h.activations();
+  for (const { prompt, reading } of [first!, recovery!]) {
+    assert.ok(promptBytes(prompt) < 6000, `the prompt stays small (${promptBytes(prompt)} bytes)`);
+    assert.doesNotMatch(prompt, new RegExp(`${marker}-END`), 'the prompt does not carry the specification');
+    assert.ok(reading.includes(`${marker}-BEGIN`) && reading.includes(`${marker}-END`), 'the Builder reads the specification from end to end');
+  }
+  assert.equal(withoutInstantRead(recovery!.reading), withoutInstantRead(first!.reading), 'the Recovery reads the Ticket the first Execution read');
+  return { first: first!, recovery: recovery! };
+}
+
+test('GitHub: a specification of more than ten thousand bytes in a comment starts the first Execution and its Recovery, and the Builder reads it whole', async t => {
+  const remote: Remote = {
+    pulls: {},
+    issues: [{ ...remoteIssue(3), title: 'Retry the upload', body: 'The specification is in the first comment.' }],
+    associations,
+    comments: { 3: [comment(specification('SPEC', 10500), user(11, 'dona'), 3)] },
+  };
+  const h = await harness(t, remote, null, { steps: ['fail', 'complete'] });
+  const { first, recovery } = await startedAndRecovered(h, 'SPEC');
+  assert.ok(first.reading.length > 10500);
+  for (const { prompt } of [first, recovery]) {
+    assert.ok(prompt.includes('Ticket: GitHub issue acme/project#3 https://github.com/acme/project/issues/3'));
+    assert.ok(prompt.includes('Retry the upload') && prompt.includes('The specification is in the first comment.'), 'the prompt carries the summary');
+  }
+});
+
+test('Jira: a description of more than ten thousand bytes starts the first Execution and its Recovery, and the Builder reads it whole', async t => {
+  const h = await harness(
+    t,
+    { pulls: {}, issues: [] },
+    { cards: [card('81017', 'PAG-42', { summary: 'Aceitar BRL', description: specification('SPEC', 10500) })] },
+    { steps: ['fail', 'complete'] },
+  );
+  const { first, recovery } = await startedAndRecovered(h, 'SPEC');
+  assert.ok(first.reading.length > 10500);
+  for (const { prompt } of [first, recovery]) {
+    assert.ok(prompt.includes('Ticket: Jira Card PAG-42 https://equipe.atlassian.net/browse/PAG-42'));
+    assert.ok(prompt.includes('Aceitar BRL') && prompt.includes('SPEC-BEGIN'), 'the prompt carries the summary');
+  }
+});
+
+test('a Ticket longer than one page is read in pages that join into the whole Ticket', async t => {
+  const remote: Remote = {
+    pulls: {},
+    issues: [remoteIssue(3)],
+    associations,
+    comments: { 3: [comment(specification('SPEC', 30000), user(11, 'dona'), 3)] },
+  };
+  const h = await harness(t, remote, null);
+  await h.settle('dispatched', async () => h.prompts().length === 1);
+  const [only] = h.activations();
+  assert.ok(only!.pages >= 2, `the Ticket took ${only!.pages} pages`);
+  assert.ok(only!.reading.includes('SPEC-BEGIN') && only!.reading.includes('SPEC-END'));
+  assert.ok(promptBytes(only!.prompt) < 6000);
 });
