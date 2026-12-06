@@ -62,6 +62,7 @@ import { lambdaOwnerEndpoint, removeLambdaEnvironment, serveLambdaOwner, type La
 import { observeLambdaProposal, verifyLambdaPreservedSource } from './lambda/artifacts.js';
 // v2 ticket 07: the preservation gate's observation (workspace, stash, HEAD, `ls-remote`), one fixed program over the boot's channel.
 import { observeLambdaPreservation } from './lambda/preservation.js';
+// The Factory's own checkpoint of an environment that is still alive: one fixed program over the boot's channel.
 import { runLambdaCheckpoint } from './lambda/checkpoint.js';
 import { workerOwnerEndpoint, type WorkerLaunch } from '../platform/host/index.js';
 export type { LambdaWorkerLauncher } from './lambda/owner.js';
