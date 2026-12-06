@@ -57,7 +57,7 @@ export const humanStepMinutes = 60;
 const quietCycles = 3;
 const rounds = { max: 4 } as const;
 const pollingSeconds = 120;
-const sdkProfileId = 'pi-1.5.2' as const;
+const sdkProfileId = 'pi-1.8.0' as const;
 const model = { auth: 'factory-oauth' as const, providerId: 'openai' as const, modelId: 'gpt-6-luna' as const, api: 'openai-responses' as const };
 const prompts = {
   builder:

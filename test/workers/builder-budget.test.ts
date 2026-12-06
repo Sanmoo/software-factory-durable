@@ -43,7 +43,7 @@ test('the bootstrap carries the override only for a builder-v1 Builder and never
     knownSecrets: [],
     prompt: 'p',
     profile: {
-      id: 'pi-1.5.2',
+      id: 'pi-1.8.0',
       systemPrompt: 's',
       auth: 'factory-oauth',
       providerId: 'openai',

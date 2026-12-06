@@ -124,7 +124,7 @@ test(
       root: factoryRoot,
       skillPack: 'factory-skills-v13',
       profile: {
-        id: 'pi-1.5.2',
+        id: 'pi-1.8.0',
         systemPrompt: 'Factory Triager policy.',
         providerId: 'fixture',
         modelId: 'm',

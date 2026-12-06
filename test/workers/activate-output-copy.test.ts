@@ -11,7 +11,7 @@ const environmentRef = `env-${'c'.repeat(64)}`;
 const workId = 'copy-work';
 const receipt = { workId, id: '99999999-2222-4333-8444-555555555556' };
 const profile = {
-  id: 'pi-1.5.2' as const,
+  id: 'pi-1.8.0' as const,
   systemPrompt: 'p',
   providerId: 'offline-fixture',
   modelId: 'reader',

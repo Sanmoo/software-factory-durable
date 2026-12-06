@@ -8,7 +8,7 @@ const launch = {
   knownSecrets: [],
   prompt: 'read',
   profile: {
-    id: 'pi-1.5.2',
+    id: 'pi-1.8.0',
     systemPrompt: 'test',
     providerId: 'offline',
     modelId: 'test',

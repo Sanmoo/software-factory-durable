@@ -43,7 +43,7 @@ export async function normalWorker(root: string, context: { workId: string; envi
     root,
     knownSecrets: ['synthetic-secret'],
     profile: {
-      id: 'pi-1.5.2',
+      id: 'pi-1.8.0',
       systemPrompt: 'Read only, no personal resources.',
       providerId: 'offline-fixture',
       modelId: 'reader',

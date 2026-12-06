@@ -151,7 +151,7 @@ export const claudeCodeProfileId = 'claude-code-2.1.335';
  * The runtime profile of a Pi session: the version of the installed Pi package, as published (ADR 0017); its integrity is the lockfile's.
  * A test keeps it equal to the installed package.
  */
-export const piProfileId = 'pi-1.5.2' as const;
+export const piProfileId = 'pi-1.8.0' as const;
 /** The runtime profile a session of this profile runs on: the Pi package of this release, or its Claude Code binary. */
 export const runtimeProfileOf = (profile: { harness?: Harness | undefined; id?: string | undefined }) =>
   harnessOf(profile.harness) === 'claude-code' ? claudeCodeProfileId : String(profile.id);

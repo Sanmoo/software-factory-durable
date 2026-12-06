@@ -122,6 +122,23 @@ function capped(onData: ExecOptions['onData'], onCut: () => void): (data: Buffer
 const withCapNotice = <T extends { content: unknown[] }>(result: T, cut: boolean): T =>
   cut ? { ...result, content: [...result.content, { type: 'text', text: capNotice }] } : result;
 
+/** What the model reads in place of the native "Could not save the full output" footer, whose error names a host path. */
+const unsavedNotice = 'The full output was not saved: repeat the command with a smaller selection (head, a narrower search, one file)]';
+type NativeResult = Awaited<ReturnType<ReturnType<typeof createBashTool>['execute']>>;
+/** The native result, with the footer of a full output that could not be saved told without its host error. */
+function withUnsavedNotice(result: NativeResult) {
+  const error = result.details?.fullOutputError;
+  if (error === undefined) return result;
+  const footer = `. Could not save the full output: ${error}]`;
+  return {
+    ...result,
+    content: result.content.map(block => (block.type === 'text' ? { ...block, text: block.text.replace(footer, `. ${unsavedNotice}`) } : block)),
+  };
+}
+
+/** A truncated native result whose full output was saved: one that could not be saved has nothing to copy. */
+const copyable = (result: NativeResult) => result.details?.truncation?.truncated === true && result.details.fullOutputError === undefined;
+
 /** Native Bash with COMPLETE remote operations. Only explicit trusted Host policy
  * copies completed native-truncated output. Host spill remains private SDK state. */
 import type { BashObservation } from './gates.js';
@@ -257,7 +274,7 @@ export function builderBash(
             cut = true;
           },
         ).execute(callId, input, signal, onUpdate);
-        if (copyEnabled && presented.details?.truncation?.truncated === true) {
+        if (copyEnabled && copyable(presented)) {
           // Ticket 60: the copy runs BEFORE the "after" content probe. The probe is itself a Bash command through this binding, and every new
           // command spends the owner's latest capture, so a later copy was always BASH_COPY_DENIED. The copy writes only a new
           // /artifacts/factory-output-<uuid>.txt, outside the /workspace/checkout the probe measures.
@@ -282,7 +299,7 @@ export function builderBash(
         }
         afterSha = await probe();
         record(null);
-        return withCapNotice(presented, cut);
+        return withCapNotice(withUnsavedNotice(presented), cut);
       } catch (error) {
         if (containedCode !== undefined && !failed && !signal?.aborted) {
           if (containedCode === timeoutTerminated) afterSha = await probe();
@@ -352,7 +369,7 @@ export function reviewerBash(context: ToolContext, sandbox: ToolProjection): Too
       running = true;
       cut = false;
       try {
-        const result = withCapNotice(await definition.execute(callId, args as { command: string; timeout?: number }, signal, onUpdate), cut);
+        const result = withCapNotice(withUnsavedNotice(await definition.execute(callId, args as { command: string; timeout?: number }, signal, onUpdate)), cut);
         const host = result.details?.fullOutputPath;
         if (host === undefined) return result;
         const { fullOutputPath: _path, ...details } = result.details ?? {};

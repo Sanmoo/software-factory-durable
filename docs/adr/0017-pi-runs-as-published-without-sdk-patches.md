@@ -1,9 +1,8 @@
 # 0017. O Pi roda como é publicado, sem patches da Factory no SDK
 
-Status: aceita (spec #544, 2026-12-06). Implementada em parte: desde #545 o `bash` dos Workers, nos dois Harnesses, usa só o callback
-de saída síncrono da API publicada do Pi e repassa a ele no máximo um teto de bytes por comando; desde #546 os três patches, o staging do
-SDK patchado e a cadeia de hashes saíram, e os Workers e a release usam o pacote do Pi 1.5.2 instalado. A subida para o Pi 1.8.0 fica
-para o ticket seguinte da spec.
+Status: aceita (spec #544, 2026-12-06). Implementada: desde #545 o `bash` dos Workers, nos dois Harnesses, usa só o callback de saída
+síncrono da API publicada do Pi e repassa a ele no máximo um teto de bytes por comando; desde #546 os três patches, o staging do SDK
+patchado e a cadeia de hashes saíram; desde #547 os Workers e a release usam o pacote do Pi 1.8.0 instalado (`pi-1.8.0`).
 
 **Contexto.** A Factory aplicava três patches sobre o pacote do Pi: `read` sem tocar o disco do host, a fila de mutação de
 `edit`/`write` sem o `realpath` do host e um bash com callback de saída assíncrono, que esperava o disco do host antes de aceitar mais
@@ -21,7 +20,9 @@ porque as sessões do Claude Code chamam por MCP as mesmas ferramentas do Pi ([A
 - **`bash`:** um teto no lugar da contrapressão. Os Workers repassam ao Pi no máximo 64 MB da saída de cada comando
   (`bashOutputCapBytes`). Passado o teto, param de repassar, o comando segue até o fim e o resultado diz ao modelo que a saída foi
   cortada no teto. Os registros do Sandbox continuam recebendo a saída completa, com a contrapressão que já têm, e a cópia da saída
-  truncada para o guest continua sendo a saída completa dos registros.
+  truncada para o guest continua sendo a saída completa dos registros. Quando o Pi não consegue salvar no host o arquivo da saída
+  completa, o resultado diz ao modelo que a saída completa não foi salva, sem o erro do host (que nomeia um caminho do host), e nada é
+  copiado para o guest; a sessão segue.
 
 - **Identidade do runtime:** o id do perfil do Pi deriva só da versão do pacote (`pi-<versão>`, `piProfileId`), no molde do id do
   Claude Code. A integridade do pacote é a do lockfile. Uma sessão do Pi gravada com o id anterior segue em Sessão substituta; não há

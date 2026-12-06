@@ -23,7 +23,7 @@ const sessionRef = (n: number, profile: Partial<WorkerSessionRef['profile']> = {
   bytes: 100 + n,
   format: 'pi-session-jsonl-v3',
   profile: {
-    sdkProfile: 'pi-1.5.2',
+    sdkProfile: 'pi-1.8.0',
     providerId: 'openai',
     modelId: 'gpt-6-luna',
     skillPack: 'factory-skills-v4',

@@ -270,7 +270,7 @@ async function child(step: Step) {
     root,
     knownSecrets: [],
     profile: {
-      id: 'pi-1.5.2',
+      id: 'pi-1.8.0',
       systemPrompt: 'Ticket 26 recovery qualification. Follow the scripted tool schedule.',
       providerId: 'q26-qualification-fixture',
       modelId: 'q26-model',

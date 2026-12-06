@@ -8,7 +8,7 @@ const boot = 'boot-77777777-2222-4333-8444-555555555551';
 const environmentRef = `env-${'d'.repeat(64)}`;
 const workId = 'work-11';
 const profile = {
-  id: 'pi-1.5.2' as const,
+  id: 'pi-1.8.0' as const,
   systemPrompt: 'p',
   auth: 'factory-oauth' as const,
   providerId: 'openai' as const,

@@ -12,7 +12,7 @@ const environmentRef = `env-${'b'.repeat(64)}`;
 const workId = 'work-12';
 const receipt = { workId, id: '99999999-2222-4333-8444-555555555555' };
 const oauth = {
-  id: 'pi-1.5.2' as const,
+  id: 'pi-1.8.0' as const,
   systemPrompt: 'builder',
   auth: 'factory-oauth' as const,
   providerId: 'openai' as const,

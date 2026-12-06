@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, readFile, readdir, rename, rmdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
@@ -12,9 +12,9 @@ import type { ToolContext } from '../../src/sandbox/index.js';
 import { remainingMs } from '../runner/budget.js';
 
 // The process boundary only: the spill lands under the inherited TMPDIR, and a session directory failure is an uncaught fault that ends
-// the process with the refusal code alone. So is a spill that cannot be opened: the Pi 1.5.2 output accumulator emits its error on a stream
-// nobody listens to (ADR 0017). Every capture failure that interrupts the session runs by import in builder-bash-session.test.ts.
-for (const mode of ['complete', 'session-failure', 'temp-failure'] as const) {
+// the process with the refusal code alone. A spill that cannot be opened and every capture failure that interrupts the session run by
+// import in builder-bash-session.test.ts.
+for (const mode of ['complete', 'session-failure'] as const) {
   test(`new Node24 native Bash/session/host spill: ${mode}`, { timeout: remainingMs() }, async t => {
     const blocked = mode !== 'complete';
     const context: ToolContext = {
@@ -58,10 +58,6 @@ for (const mode of ['complete', 'session-failure', 'temp-failure'] as const) {
               const sessions = join(f.root, 'profile', 'sessions');
               await rename(sessions, sessions + '-held');
               await writeFile(sessions, 'not a directory', { mode: 0o600 });
-            }
-            if (mode === 'temp-failure') {
-              await rmdir(join(f.root, 't'));
-              await writeFile(join(f.root, 't'), 'not a directory', { mode: 0o600 });
             }
             for (let offset = 0; offset < source.length; offset += 8191)
               yield {

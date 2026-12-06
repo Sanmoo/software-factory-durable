@@ -12,7 +12,7 @@ export async function normalBash(root: string, context: { workId: string; enviro
     root,
     knownSecrets: ['synthetic-secret', 'segredo-🔒-ação'],
     profile: {
-      id: 'pi-1.5.2',
+      id: 'pi-1.8.0',
       systemPrompt: 'UTF-8 Bash Builder fixture.',
       providerId: 'offline-fixture',
       modelId: 'reader',

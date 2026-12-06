@@ -87,7 +87,7 @@ const git = (cwd: string, ...args: string[]) =>
     },
   }).trim();
 const profile = {
-  id: 'pi-1.5.2' as const,
+  id: 'pi-1.8.0' as const,
   systemPrompt: 'Factory Triager policy.',
   providerId: 'fixture',
   modelId: 'm',

@@ -59,7 +59,7 @@ export const stallMinutes = 20;
 const rounds = { max: 4 } as const;
 /** 30 s (not 120 s): q34-ghadv-v4 merged DURING a repair but the Factory read the own PR only after the 85 s activity ended (duringActivity null). */
 export const pollingSeconds = 30;
-const sdkProfileId = 'pi-1.5.2' as const;
+const sdkProfileId = 'pi-1.8.0' as const;
 const model = { auth: 'factory-oauth' as const, providerId: 'openai' as const, modelId: 'gpt-6-luna' as const, api: 'openai-responses' as const };
 const skillPack = 'factory-skills-v7' as const;
 const reviewer = { modelBudget: 'reviewer-v1' as const, imageSourceMaxBytes: 5 * 1024 * 1024 };

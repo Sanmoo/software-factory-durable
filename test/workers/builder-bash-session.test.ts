@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, readdir, stat } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rmdir, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { SessionManager } from '#factory-pi';
@@ -7,8 +7,8 @@ import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 import { offlineProvider, offlineSession } from './offline-session.fixture.js';
 
-// A Builder session's native Bash, by import: its protected Host spill, and every capture failure that interrupts the session without a
-// next model turn. The forked worker keeps the spill under its inherited TMPDIR and the uncaught failure (worker-bash-process.test.ts).
+// A Builder session's native Bash, by import: its protected Host spill, a spill that cannot be opened, and every capture failure that
+// interrupts the session without a next model turn. The forked worker keeps the spill under its inherited TMPDIR and the uncaught failure (worker-bash-process.test.ts).
 const context: ToolContext = {
   workId: 'bash-work',
   executionId: 'bash-exec',
@@ -22,10 +22,13 @@ const secret = 'segredo-🔒-ação';
 const secrets = ['synthetic-secret', 'synthetic-key', secret];
 const command = "printf 'syn''thetic-se''cret'; printf 'tail π' >&2";
 
-// A spill that cannot be opened is an uncaught worker fault on the Pi 1.5.2 (worker-bash-process.test.ts).
-for (const mode of ['complete', 'binary', 'capture-failure', 'transport-loss'] as const)
-  test(`a Builder session's native Bash ${mode === 'complete' ? 'spills its whole output to the protected Host temporary directory' : `${mode} interrupts the session without a next model turn`}`, async t => {
-    const blocked = mode !== 'complete';
+const titles = {
+  complete: 'spills its whole output to the protected Host temporary directory',
+  'temp-failure': 'whose spill cannot be opened tells the model the full output was not saved, and the session goes on',
+};
+for (const mode of ['complete', 'temp-failure', 'binary', 'capture-failure', 'transport-loss'] as const)
+  test(`a Builder session's native Bash ${mode === 'complete' || mode === 'temp-failure' ? titles[mode] : `${mode} interrupts the session without a next model turn`}`, async t => {
+    const blocked = mode !== 'complete' && mode !== 'temp-failure';
     const source = Buffer.from('head π synthetic-secret synthetic-key ' + secret + '\n' + 'filtered output\n'.repeat(80000) + 'tail π');
     let guestCalls = 0;
     const f = await nativeOwner(context, {
@@ -57,6 +60,10 @@ for (const mode of ['complete', 'binary', 'capture-failure', 'transport-loss'] a
               const evidence = join(f.root, 'records', context.workId, 'evidence');
               for (const id of await readdir(evidence)) await mkdir(join(evidence, id, 'complete.json'), { mode: 0o700 });
             }
+            if (mode === 'temp-failure') {
+              await rmdir(temporary);
+              await writeFile(temporary, 'not a directory', { mode: 0o600 });
+            }
             if (mode === 'binary') {
               yield { stream: 'stdout' as const, data: Buffer.from([255]) };
               return;
@@ -80,12 +87,14 @@ for (const mode of ['complete', 'binary', 'capture-failure', 'transport-loss'] a
       if (previous === undefined) delete process.env.TMPDIR;
       else process.env.TMPDIR = previous;
     });
+    let next = '';
     const provider = offlineProvider(t, (body, request) => {
       assert.doesNotMatch(body, /synthetic-secret|synthetic-key|segredo-🔒-ação/);
       assert.match(body, /"name":"bash"/);
       assert.match(body, /"name":"write"/);
       assert.doesNotMatch(body, /"name":"(?:read|edit)"/);
       if (request === 2) assert.match(body, /tail π/);
+      if (request === 2) next = body;
       return request === 1 ? { toolCalls: [{ id: 'bash-run', name: 'bash', arguments: { command } }] } : { text: 'Offline Bash complete.' };
     });
     const session = await offlineSession(f, context, secrets);
@@ -97,7 +106,11 @@ for (const mode of ['complete', 'binary', 'capture-failure', 'transport-loss'] a
     const reopened = SessionManager.open(String(result.sessionFile), join(session.directory, 'sessions'));
     const tools = reopened.buildSessionContext().messages.filter(message => message.role === 'toolResult');
     assert.equal(tools.length, 1);
-    if (!blocked) {
+    if (mode === 'temp-failure') {
+      assert.match(next, /The full output was not saved: repeat the command with a smaller selection/);
+      assert.doesNotMatch(next, /Full output:|Could not save|ENOTDIR/);
+    }
+    if (mode === 'complete') {
       assert.match(JSON.stringify(tools), /tail π/);
       const spill = (await readdir(temporary, { recursive: true, withFileTypes: true })).filter(entry => entry.isFile());
       assert.equal(spill.length, 1);

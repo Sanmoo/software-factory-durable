@@ -48,7 +48,7 @@ const systemPrompt =
   'You are the Software Factory Builder. Follow the Factory skill pack exactly. Work only in /workspace/checkout and /artifacts. ' +
   'Never push, open pull requests, change GitHub state, request broader access or use another credential. When you need information or an ' +
   'approval you do not have, use the ask_user tool instead of working around it.';
-const sdkProfileId = 'pi-1.5.2' as const;
+const sdkProfileId = 'pi-1.8.0' as const;
 
 export function plan() {
   return {

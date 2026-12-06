@@ -230,7 +230,7 @@ export async function runPhase(phase: Phase) {
         root,
         knownSecrets: [],
         profile: {
-          id: 'pi-1.5.2',
+          id: 'pi-1.8.0',
           systemPrompt: 'Ticket 19 limits qualification. Follow the scripted tool schedule.',
           providerId: 'q19-qualification-fixture',
           modelId: 'q19-model',

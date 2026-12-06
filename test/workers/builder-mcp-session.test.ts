@@ -201,7 +201,7 @@ test('the worker bootstrap carries MCP sources for a Builder only, and never for
     knownSecrets: [],
     prompt: 'p',
     profile: {
-      id: 'pi-1.5.2',
+      id: 'pi-1.8.0',
       systemPrompt: 's',
       auth: 'factory-oauth',
       providerId: 'openai',
