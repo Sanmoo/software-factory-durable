@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { inspectStorage, migrateStorage, openControl, type StorageInspection } from '../../src/control/index.js';
 import type { ControlReceipt, ListView, UsageView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, scope } from './doubles.js';
-import { recoveryDoubles } from './recovery-doubles.js';
+import { recoveryDoubles, workerWritesSettled } from './recovery-doubles.js';
 import { questionId, storageWithPendingQuestion, storedDocuments, writeFormatFour } from './upgrade-fixture.js';
 import { untilHolds } from '../runner/budget.js';
 
@@ -15,7 +15,11 @@ import { untilHolds } from '../runner/budget.js';
 // the current Control runs on the result with two sandbox doubles in its ordered list. NOT evidence of a real VM, worker, model or GitHub.
 async function directory(t: { after(fn: () => Promise<void>): void }) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-format5-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  // The workers of the doubles are not awaited by the Control: a directory goes only once their writes ended.
+  t.after(async () => {
+    await workerWritesSettled(dir);
+    await rm(dir, { recursive: true, force: true });
+  });
   return dir;
 }
 const storage = (inspection: StorageInspection) => {
@@ -40,6 +44,13 @@ test('factory-storage-4-to-5 is refused while a Slot is held, with its diagnosti
 });
 
 test('without a held Slot factory-storage-4-to-5 retires the single Slots record, infers no adapter, and a Work waiting on a Question resumes on the first adapter; what its old Execution consumed is unavailable', async t => {
+  // `after` hooks run in the order they were added: the Control stops before the directories it writes in are removed.
+  const stop = new AbortController();
+  let running: Promise<unknown> = Promise.resolve();
+  t.after(async () => {
+    stop.abort();
+    await running;
+  });
   const dir = await directory(t);
   const source = join(dir, 'source.sqlite'),
     path = join(dir, 'control.sqlite');
@@ -91,12 +102,7 @@ test('without a held Slot factory-storage-4-to-5 retires the single Slots record
     },
     polling: { intervalSeconds: 60, clock: time.clock },
   });
-  const stop = new AbortController();
-  const running = control.run(stop.signal);
-  t.after(async () => {
-    stop.abort();
-    await running;
-  });
+  running = control.run(stop.signal);
   await time.sleeping();
   const answered = (await control.accept({
     request_id: 'answer-after-upgrade',
