@@ -2,6 +2,7 @@ import { publicationMarkerPrefix } from '../../contracts/index.js';
 import type { BranchObservation, DivergenceComparison, ExecutionView, FactoryAppIdentity, PublicationDiscovery, PublicationView } from '../types.js';
 import { fenced } from './continuation.js';
 import { preservationClaim, withNotice, type RecreatedContext } from './boot-notice.js';
+import { claims } from './admission.js';
 
 // Pure rules of ticket 14 (spec §2.1/§9.1): what may be published, which pull request is the Work's own, the discovery decision, the
 // shape of the description, the publication request and the next step of a Work. No I/O, clock or randomness.
@@ -85,6 +86,8 @@ export type CandidateFacts = {
   headRepositoryId: number | null;
   author: { id: number; login: string; type: string };
   body: string | null;
+  /** How GitHub associates it with the Ticket: a closing keyword, a mention (cross-reference), a Development link or a known own branch. */
+  association: readonly string[];
 };
 /** The Ticket the description refers to: a GitHub issue number (`Closes #N`) or, Jira ticket 08, the Card's readable reference (key + URL). */
 export type DescriptionTicket = { ticketNumber: number; card?: never } | { card: { key: string; url: string }; ticketNumber?: never };
@@ -474,7 +477,11 @@ export function decideDiscovery(input: {
   // A foreign PR of another branch closed without merge cannot be this Work's publication; its cross-reference never leaves the timeline
   // (reopened, it counts again).
   const abandoned = (candidate: CandidateFacts) => candidate.state === 'closed' && !candidate.merged && candidate.headRef !== expect.branch;
-  const foreign = classified.filter(item => !item.own && !sibling(item.candidate) && !abandoned(item.candidate)).map(item => item.candidate);
+  // A PR of another branch that only mentions the Ticket claims nothing, in any state: the mention never leaves the timeline (as admission).
+  const mentionOnly = (candidate: CandidateFacts) => candidate.headRef !== expect.branch && !claims(candidate.association);
+  const foreign = classified
+    .filter(item => !item.own && !sibling(item.candidate) && !abandoned(item.candidate) && !mentionOnly(item.candidate))
+    .map(item => item.candidate);
   const blocked = (reasons: string[], pullRequest: CandidateFacts | null = null): DiscoveryDecision => ({
     outcome: 'blocked',
     reasons,

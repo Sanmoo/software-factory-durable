@@ -124,7 +124,7 @@ export function evaluateEntry(input: {
 }
 
 /** A pull request claims the Ticket when GitHub reads it as closing it (a closing keyword) or as developing it (a Development link); a mention claims nothing. */
-const claims = (association: readonly string[]) => association.includes('closing-reference') || association.includes('development-link');
+export const claims = (association: readonly string[]) => association.includes('closing-reference') || association.includes('development-link');
 /** Closed without merge: given up on. It never leaves the Ticket's timeline, and a reopened one counts again. */
 const abandoned = (candidate: { state: 'open' | 'closed'; merged: boolean }) => candidate.state === 'closed' && !candidate.merged;
 
