@@ -20,7 +20,7 @@ import {
 
 /**
  * Release: the release tree `releases/<id>/` of a canonical installation root carries `release-manifest.json` with its identity, the
- * Node range it runs on (the host's `node`, ADR 0015) and the pins of its runtime dependencies, private SDK profiles, skill packs
+ * Node range it runs on (the host's `node`) and the pins of its runtime dependencies, private SDK profiles, skill packs
  * and the guest assets kept under `assets/guest/<manifest-sha256>/`. The Factory does not check the content of an installed release
  * after extraction: the operator checks the archive's `.sha256` before extracting it. The manifest's own SHA-256 is reported so the
  * operator can compare it with the published build report; it is neither authenticity nor functional qualification.
@@ -169,16 +169,16 @@ export async function latestContinuationPack<T extends string>(ids: readonly T[]
 
 const nodeVersion = z.string().regex(/^[0-9]+\.[0-9]+\.[0-9]+$/);
 
-/** The range a release declares, as the operator reads it. */
-export const nodeRange = (node: { major: number; minimum: string }) => `>= ${node.minimum} < ${node.major + 1}`;
+type NodeRange = { major: number; minimum: string };
 
-/** ADR 0015: a Node runs a release when it has the declared major (native addon ABI) and is at least the declared minimum (SQLite fixes). */
-export function nodeSupported(version: string, node: { major: number; minimum: string }): boolean {
-  const [major, ...rest] = version.split('.').map(Number);
-  const minimum = node.minimum.split('.').map(Number);
-  if (major !== node.major) return false;
-  for (const [index, part] of rest.entries()) if (part !== minimum[index + 1]) return part! > minimum[index + 1]!;
-  return true;
+/** The range a release declares, as the operator reads it. */
+export const nodeRange = (range: NodeRange) => `>= ${range.minimum} < ${range.major + 1}`;
+
+/** A Node `version` runs a release when it has the declared major (native addon ABI) and is at least the declared minimum (SQLite fixes). */
+export function nodeSupported(version: string, range: NodeRange): boolean {
+  const [major = 0, minor = 0, patch = 0] = version.split('.').map(Number);
+  const [, minimumMinor = 0, minimumPatch = 0] = range.minimum.split('.').map(Number);
+  return major === range.major && (minor > minimumMinor || (minor === minimumMinor && patch >= minimumPatch));
 }
 
 /**
@@ -205,7 +205,7 @@ const manifestSchema = z
     kind: z.literal('software-factory-release'),
     release: releaseIdSchema,
     builtAt: z.iso.datetime(),
-    /** The Node the release was built with and the range it runs on: `major`, from `minimum` up (ADR 0015). */
+    /** The Node the release was built with and the range it runs on: `major`, from `minimum` up. */
     node: z
       .strictObject({ version: nodeVersion, major: z.number().int().positive(), minimum: nodeVersion })
       .refine(value => Number(value.minimum.split('.')[0]) === value.major),

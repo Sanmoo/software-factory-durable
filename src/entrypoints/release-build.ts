@@ -627,7 +627,7 @@ export async function buildRelease(input: BuildInput) {
     kind: 'software-factory-release',
     release: id,
     builtAt: new Date().toISOString(),
-    // ADR 0015: the release runs on the host Node of the build's major, from the build's exact version up.
+    // The release runs on the host Node of the build's major, from the build's exact version up.
     node: { version: process.versions.node, major: Number(process.versions.node.split('.')[0]), minimum: process.versions.node },
     launcher: { path: 'factory', sha256: sha(launcherBytes) },
     ...guest.manifest,

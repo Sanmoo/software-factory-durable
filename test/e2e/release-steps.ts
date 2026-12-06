@@ -152,7 +152,7 @@ Then('o doctor avisa que o Harness Claude Code é aceito e ainda não foi provad
   }
 });
 
-// #250: the step the feature of #238 gains once a scenario uses it.
+// The doctor step of the feature, for the scenario that confirms the running Node.
 Then('o doctor confirma que o Node em execução atende à faixa declarada pela Release', function (this: ReleaseWorld) {
   const output = this.last!.output;
   assert.match(output, new RegExp(`^Node: ${process.versions.node}$`, 'm'), output);
