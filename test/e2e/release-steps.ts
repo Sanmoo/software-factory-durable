@@ -132,9 +132,11 @@ Then('o doctor não exige assets de guest', function (this: ReleaseWorld) {
   );
 });
 
-Then('o doctor reprova a instalação por falta dos assets de guest', function (this: ReleaseWorld) {
+// ADR 0017: `gondolin` is no longer an adapter; the generic Sandbox configuration error names the entry, with no dedicated diagnostic.
+Then('o doctor recusa o adapter de Sandbox da configuração', function (this: ReleaseWorld) {
   assert.notEqual(this.last!.status, 0, this.last!.output);
-  assert.match(this.last!.output, /^release:assets-required: blocked — RELEASE_GUEST_ASSETS_ABSENT/m);
+  assert.match(this.last!.output, /^SANDBOX_CONFIGURATION_INVALID: sandboxes\.0\.adapter$/m);
+  assert.doesNotMatch(this.last!.output, /^release:assets-required:/m);
 });
 
 Then('o doctor dá o Builder no Harness Claude Code como provado', function (this: ReleaseWorld) {
