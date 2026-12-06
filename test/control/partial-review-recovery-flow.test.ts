@@ -10,7 +10,6 @@ import type { WorkRecord } from '../../src/control/durable/admission.js';
 import type { ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
 import type { BuilderDirective, HandoffEvent, Invocation, OpinionObservation } from '../../src/workers/index.js';
 import { comment, foreignPull, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import { recipeWork, verdict } from '../entrypoints/review28-qualification.js';
 import { until } from '../runner/budget.js';
 
 // Flow level (S): real Control + Pi Durable + temporary SQLite. Doubled: GitHub, clocks, Sandbox lifecycle/identity, Workers (a scripted
@@ -965,7 +964,7 @@ test('an opinion incomplete for another reason is not retried automatically; the
   );
 });
 
-test('the qualification recipe world: issue #3 (labeled, with a foreign draft PR attached) is held FOREIGN_PULL_REQUEST — no Work, no Slot — and only #6 runs; the recipe verdict reads #6', async t => {
+test('issue #3 (labeled, with a foreign draft PR attached) is held FOREIGN_PULL_REQUEST — no Work, no Slot — and only #6 runs', async t => {
   const remote: Remote = { issues: [remoteIssue(3), remoteIssue(6)], pulls: { 3: [foreignPull(5, { state: 'open' })] } };
   const h = await harness(
     t,
@@ -981,11 +980,6 @@ test('the qualification recipe world: issue #3 (labeled, with a foreign draft PR
   const held = h.list.polling.repositories[0]!.candidates!.find(item => item.ticket.number === 3)!;
   assert.deepEqual([held.outcome, held.outcome === 'held' && held.holds[0]!.code], ['held', 'FOREIGN_PULL_REQUEST']);
   assert.deepEqual([h.work.execution!.state, h.work.execution!.slot.held, h.work.execution!.review!.rounds[0]!.reviewers.spec.attempt], ['ended', false, 2]);
-  // The recipe selects ITS Ticket by number and repository id; another Work (or none) never feeds the verdict.
-  const mine = recipeWork(h.list.works.map(item => ({ ...item, ticket: { ...item.ticket, repositoryId: 1256893534 } })));
-  assert.equal(mine?.ticket.number, 6);
-  assert.equal(recipeWork([{ ...h.work, ticket: { ...h.work.ticket, number: 3, repositoryId: 1256893534 } }]), undefined);
-  assert.equal(verdict(h.work.execution!, h.shown!.budget).checks.find(item => item.name === 'execution-ended')!.ok, true);
 });
 
 test('reconciliation settles an outstanding reviewer retry reservation recorded before retries left the Work recoveries: receipt consumes once, proven absence releases, uncertainty keeps', () => {
