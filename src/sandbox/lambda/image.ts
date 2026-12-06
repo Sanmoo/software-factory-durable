@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { imageReferenceParts, validateEnvironmentDeclaration, type EnvironmentBaseIdentity } from '../../contracts/index.js';
+import { imageReferenceParts, validateEnvironmentDeclaration, type EnvironmentBaseIdentity, type EnvironmentFileDeclaration } from '../../contracts/index.js';
 import type { EnvironmentRequest } from '../environment-base.js';
 import type { EnvironmentRef, PrepareResult } from '../prepare.js';
 import {
@@ -11,7 +11,6 @@ import {
   lambdaImageKey,
   lambdaImageName,
   managedBaseImageArn,
-  releaseGuestAgent,
   renderGuestImage,
   type GuestAgentSource,
 } from './guest-image.js';
@@ -19,6 +18,7 @@ import { installationResources, installationTagKey, workTagKey } from './install
 import type { LambdaProfile } from './profile.js';
 import type { LambdaImage, LambdaService, LambdaServiceFailure } from './service.js';
 import { storedZip } from './zip.js';
+import { releaseGuestAgent } from './agent.js';
 import { recordLambdaImageBuild } from './image-ledger.js';
 
 /**
@@ -124,6 +124,29 @@ const describe = (failure: LambdaServiceFailure) => [failure.kind, failure.actio
  * `ENVIRONMENT_BASE_PREPARATION_FAILED` (definitive for this key) and `ENVIRONMENT_BASE_PREPARATION_INCOMPLETE` (not concluded: the
  * account could not be read or changed, or the build is still running). Both return after every local step ended.
  */
+/** The pinned declaration re-validated with the production validator, and its identity; anything else is refused with the cause. */
+function checkDeclaration(
+  environment: EnvironmentRequest,
+): { valid: true; declaration: EnvironmentFileDeclaration } | { valid: false; refusal: PrepareResult } {
+  const checked = validateEnvironmentDeclaration(environment.declaration);
+  if (checked.valid && /^[a-f0-9]{64}$/.test(environment.sha256) && Number.isSafeInteger(environment.repositoryId))
+    return { valid: true, declaration: checked.declaration };
+  const detail = checked.valid
+    ? 'declaration identity invalid'
+    : checked.errors
+        .map(error => `${error.path}: ${error.message}`)
+        .join('; ')
+        .slice(0, causeLimit);
+  return { valid: false, refusal: { status: 'failure', code: 'ENVIRONMENT_DECLARATION_INVALID', detail } };
+}
+
+/** The build context with the release's agent for `architecture` (the running release's by default); `null` when there is none. */
+async function buildContext(source: GuestAgentSource = releaseGuestAgent, architecture: LambdaProfile['architecture'], declaration: unknown) {
+  const agent = await source(architecture);
+  const rendered = agent && renderGuestImage(declaration, agent);
+  return agent && rendered?.ok ? { agent, files: rendered.files } : null;
+}
+
 export async function prepareLambdaImage({
   root,
   workId,
@@ -133,7 +156,7 @@ export async function prepareLambdaImage({
   retry = false,
   wait = defaultLambdaImageWait,
   now = Date.now,
-  agent: agentSource = releaseGuestAgent,
+  agent: agentSource,
 }: {
   root: string;
   workId: string;
@@ -152,19 +175,8 @@ export async function prepareLambdaImage({
       code: 'ENVIRONMENT_NOT_PINNED',
       detail: 'The Lambda adapter builds the MicroVM image from the pinned .factory/environment.yaml; this Work has none.',
     };
-  const checked = validateEnvironmentDeclaration(environment.declaration);
-  if (!checked.valid || !/^[a-f0-9]{64}$/.test(environment.sha256) || !Number.isSafeInteger(environment.repositoryId)) {
-    return {
-      status: 'failure',
-      code: 'ENVIRONMENT_DECLARATION_INVALID',
-      detail: checked.valid
-        ? 'declaration identity invalid'
-        : checked.errors
-            .map(error => `${error.path}: ${error.message}`)
-            .join('; ')
-            .slice(0, causeLimit),
-    };
-  }
+  const checked = checkDeclaration(environment);
+  if (!checked.valid) return checked.refusal;
   const failed = (detail: string): PrepareResult => ({ status: 'failure', code: 'ENVIRONMENT_BASE_PREPARATION_FAILED', detail: detail.slice(0, causeLimit) });
   const incomplete = (detail: string): PrepareResult => ({
     status: 'failure',
@@ -193,13 +205,12 @@ export async function prepareLambdaImage({
     );
   }
 
-  const agent = await agentSource(profile.architecture);
-  const rendered = agent ? renderGuestImage(checked.declaration, agent) : null;
-  if (!agent || !rendered?.ok) return failed(`The Factory agent for ${profile.architecture} is not part of this release; no image is built without it.`);
+  const rendered = await buildContext(agentSource, profile.architecture, checked.declaration);
+  if (!rendered) return failed(`The Factory agent for ${profile.architecture} is not part of this release; no image is built without it.`);
   const identity = await service.callerIdentity();
   if (!identity.ok) return unreachable('reading the account identity', identity.failure);
   const resources = installationResources(profile, identity.value.account);
-  const pinSha256 = guestPinSha256(agent.sha256);
+  const pinSha256 = guestPinSha256(rendered.agent.sha256);
   const key = lambdaImageKey({ repositoryId: environment.repositoryId, declarationSha256: environment.sha256, profile, pinSha256 });
   const name = lambdaImageName(profile.installation, key);
   const imageArn = `arn:aws:lambda:${profile.region}:${identity.value.account}:microvm-image:${name}`;
@@ -217,8 +228,8 @@ export async function prepareLambdaImage({
     declarationSha256: environment.sha256,
     pinSha256,
     artifactSha256: createHash('sha256').update(artifact).digest('hex'),
-    packages: Object.fromEntries(rendered.declaration.apk.map(entry => [entry.name, entry.version])),
-    images: rendered.declaration.images.map(image => ({ reference: image.reference, digest: imageReferenceParts(image.reference)?.digest ?? '' })),
+    packages: Object.fromEntries(checked.declaration.apk.map(entry => [entry.name, entry.version])),
+    images: checked.declaration.images.map(image => ({ reference: image.reference, digest: imageReferenceParts(image.reference)?.digest ?? '' })),
   });
 
   // The ledger is consumption evidence, not a step of Prepare: a line that cannot be written never fails or repeats a build.
