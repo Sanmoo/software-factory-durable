@@ -1,6 +1,7 @@
 # Ambiente lean mais dockerd, exigido pelo adapter daytona (que o constrói em linux/amd64).
-# No daytona, / é overlayfs, e o Sandbox.remove recusa árvores nele (st_dev de diretório e arquivo diferem): rodar os
-# Entry Points com TMPDIR curto num ext4, por exemplo `mount --bind /var/lib/docker/t /t` e TMPDIR=/t.
+# No daytona, / é overlayfs, e o Sandbox.remove recusa árvores nele (st_dev de diretório e arquivo diferem): o TMPDIR é /t,
+# um bind mount do ext4 de /var/lib/docker. Precisa ser curto (SANDBOX_RUNTIME_PATH_TOO_LONG) e canônico (um symlink falha com
+# SESSION_ROOT_NOT_CANONICAL). O disco só existe com o Sandbox de pé, então o mount é refeito a cada boot por dockerd-with-tmp.
 FROM node:24.21.0-bookworm-slim
 ARG GITLEAKS_VERSION=8.30.1
 ARG RTK_VERSION=0.51.0
@@ -24,6 +25,12 @@ RUN arch=$(dpkg --print-architecture) \
  && tar -xzf /tmp/go.tar.gz -C /usr/local && rm /tmp/go.tar.gz \
  && /usr/local/go/bin/go version
 ENV FACTORY_GO=/usr/local/go/bin/go PATH=/usr/local/go/bin:$PATH
+COPY dockerd-with-tmp /usr/sbin/dockerd-with-tmp
+RUN mkdir /t \
+ && mv /usr/sbin/dockerd /usr/sbin/dockerd.real \
+ && mv /usr/sbin/dockerd-with-tmp /usr/sbin/dockerd \
+ && chmod 755 /usr/sbin/dockerd
+ENV TMPDIR=/t
 RUN case "$(uname -m)" in \
       x86_64) t=x86_64-unknown-linux-musl ;; \
       aarch64) t=aarch64-unknown-linux-gnu ;; \
