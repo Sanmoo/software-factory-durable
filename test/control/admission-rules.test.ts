@@ -6,6 +6,7 @@ import {
   githubOnly,
   pollDelaySeconds,
   refusalNotice,
+  refusalVerdict,
   ticketKey,
   ticketLabel,
   workBranchName,
@@ -264,9 +265,9 @@ test('a foreign pull request hold lists each foreign pull request and says exact
         pullRequests: [{ pullRequestId: 1, number: 9, url: 'u', state: 'closed', merged: true, association: ['closing-reference'] }],
         nextStep:
           "A pull request that is not the Factory's own claims this Ticket (a closing keyword in its title or body, or a link in Development), so the Ticket is not admitted. " +
-          'Close the claiming pull request without merging it, or take its claim away on GitHub: edit the closing keyword out of its title or body, or unlink it from Development. ' +
-          'A merged claiming pull request is a decision for a person: close the Ticket if that pull request resolved it, or take the claim away. ' +
-          'Polling then admits the Ticket; a pull request that only mentions it never holds it.',
+          'Close each claiming pull request without merging it, or take its claim away on GitHub: edit the closing keyword out of its title or body, or unlink it from Development. ' +
+          "A merged one is a person's decision: close the Ticket if it resolved it, or take the claim away. " +
+          'Polling then admits the Ticket.',
       },
     ],
   });
@@ -334,6 +335,29 @@ test('only a refusal a person lifts on GitHub is told: an unreadable association
     'FOREIGN_PULL_REQUEST:9',
     'a told refusal beside the others is still told',
   );
+});
+
+test('a round says a refusal stands when it holds the Ticket for a told reason, and gone when it reads the Ticket without one', () => {
+  const hold = claimHold(foreignPull({ number: 41 }));
+  const refused = refusalVerdict({ outcome: 'held', holds: [hold] }, 'ready-for-agent');
+  assert.equal(refused.kind, 'refused');
+  assert.deepEqual(refused.kind === 'refused' && refused.notice, refusalNotice({ holds: [hold], label: 'ready-for-agent' }));
+  for (const outcome of ['admitted', 'existing'] as const) assert.deepEqual(refusalVerdict({ outcome }, 'x'), { kind: 'gone' }, outcome);
+  for (const code of ['LABEL_NOT_PRESENT', 'TICKET_NOT_OPEN', 'TICKET_IS_PULL_REQUEST', 'TICKET_IDENTITY_MISMATCH', 'PREDECESSOR_PULL_REQUEST_OPEN'] as const)
+    assert.deepEqual(refusalVerdict({ outcome: 'held', holds: [{ code, nextStep: 'n' }] }, 'x'), { kind: 'gone' }, code);
+});
+
+test('a round that did not read what holds the Ticket decides nothing about its refusal', () => {
+  assert.deepEqual(refusalVerdict({ outcome: 'not-evaluated' }, 'x'), { kind: 'undecided' });
+  for (const code of [
+    'GLOBAL_PAUSE',
+    'SOURCE_DISCOVERY_DISABLED',
+    'ADMISSION_SUSPENDED_BY_TRIAGE',
+    'TICKET_READ_UNAVAILABLE',
+    'PUBLICATION_UNKNOWN',
+    'DESTINATION_NOT_OBSERVED',
+  ] as const)
+    assert.deepEqual(refusalVerdict({ outcome: 'held', holds: [{ code, nextStep: 'n' }] }, 'x'), { kind: 'undecided' }, code);
 });
 
 test('a successful poll waits the interval whatever failures came before it', () => {

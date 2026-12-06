@@ -66,6 +66,7 @@ import { githubTriagePublisher } from './triage-publication-github.js';
 import { jiraTriagePublisher } from './triage-publication-jira.js';
 import { readTriageRequests } from './triage-requests.js';
 import { createQuestionDesk } from './question-desk.js';
+import { recordRefusals, refusalStatus } from './refusals.js';
 import { settleFactoryQuestions } from './factory-question.js';
 import { settleInternalLosses } from './self-recovery.js';
 import { jiraNoticeStatus, noticeJiraImpediments } from './jira-impediments.js';
@@ -492,6 +493,7 @@ export async function openControl(options: {
             if (current?.ticket.tracker === 'jira' && (current.ticket.key !== fresh.key || current.ticket.url !== fresh.url))
               await recordTicketPresentation(state, work_id, fresh);
           },
+          refusals: round => recordRefusals(state, round),
           ownCycles: tickets => ownCycles(state, tickets),
           stackBase,
           record: (work_id, evaluation) => recordDependencies(state, work_id, evaluation),
@@ -1087,6 +1089,7 @@ export async function openControl(options: {
         if ('error' in read) throw read.error;
         return read.value;
       };
+      const refused = await refusalStatus(state);
       return {
         controller_run_id,
         paused: current.paused,
@@ -1158,7 +1161,10 @@ export async function openControl(options: {
         selection: { next: selection(works).next },
         polling: {
           ...polling,
-          repositories: polling.repositories.map(({ candidates: _candidates, ...repo }) => repo),
+          repositories: polling.repositories.map(({ candidates: _candidates, ...repo }) => {
+            const refusals = refused.get(repo.repository.toLowerCase());
+            return refusals ? { ...repo, refusals } : repo;
+          }),
           ...(polling.sources ? { sources: polling.sources.map(({ candidates: _candidates, ...source }) => source) } : {}),
           ...triageRoundsStatus(polling),
         },
