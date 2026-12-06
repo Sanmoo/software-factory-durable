@@ -297,3 +297,36 @@ test('a stop without its facts, or already told, makes no Notice', () => {
   assert.deepEqual(noticesDue({ ...facts(stop), stackStop: null }), []);
   assert.deepEqual(noticesDue({ ...facts(stop), told: [`STACK_STOPPED:unstacked:${at}`] }), []);
 });
+
+test('a stop below without a pull request, of a Dependency, on a Work whose label is not known, says so plainly', () => {
+  const stop: StackStop = { cause: 'base-closed', stopped: { work_id: 'w2', ticket: '#2', pullRequest: null }, dependency: true, since: at };
+  const [notice] = noticesDue({ ...facts(stop), authorization: { ...facts(stop).authorization, basis: { project: 'P' } } as never });
+  assert.equal(
+    notice!.body,
+    [
+      '**Software Factory notice**',
+      '',
+      'Pull request of #2, below the pull request of this Work in its stack, was closed without being merged; this Work stopped: no new Execution starts.',
+      '',
+      'Who resolves it: you, on GitHub.',
+      '',
+      'Reopen pull request to continue. The Software Factory reads it again on each pass and resumes the Work. Or remove the admission label from this issue to cancel this Work.',
+    ].join('\n'),
+  );
+  const cancelled = noticeOf({ ...stop, cause: 'base-cancelled' });
+  assert.equal(cancelled.key, `STACK_STOPPED:base-cancelled:${at}`);
+  assert.match(cancelled.body, /^The Work of #2, with pull request below the pull request of this Work in its stack, was cancelled;/m);
+});
+
+test('each refused join asks for its own arrangement of the stack, and an unknown top is shown as a question mark', () => {
+  const act = (code: Extract<StackStop, { cause: 'join-refused' }>['code']) =>
+    noticeOf({ cause: 'join-refused', code, pullRequest: 9, basePullRequest: 8, since: at }).body.split('\n').at(-1);
+  const resumes = `The Software Factory reads it again on each pass and resumes the Work. ${cancel}`;
+  assert.equal(act('BASE_NOT_STACK_TOP'), `Take pull request #? off the top of that stack, or put #9 right above #8 yourself, on GitHub. ${resumes}`);
+  assert.equal(act('BASE_NOT_IN_STACK'), `Put #8 back on its stack, or put #9 right above #8 yourself, on GitHub. ${resumes}`);
+  assert.equal(act('PULL_REQUEST_IN_ANOTHER_STACK'), `Take #9 off that stack, or put it right above #8, on GitHub. ${resumes}`);
+  assert.match(
+    noticeOf({ cause: 'join-refused', code: 'BASE_NOT_STACK_TOP', pullRequest: 9, basePullRequest: 8, since: at }).body,
+    /its top is pull request #\?, which is not a Work/,
+  );
+});

@@ -301,3 +301,71 @@ test('a publication blocked by a pull request or a branch the Factory does not e
   const other = { state: 'blocked', reasons: ['PULL_REQUEST_NOT_DRAFT', ...reasons] };
   assert.deepEqual(noticesDue(work({ impediments: [blocked], publication: other })), []);
 });
+
+test('an invalid declaration lists at most its first eight errors', () => {
+  const errors = Array.from({ length: 9 }, (_, index) => ({ path: `p${index}`, message: 'bad' }));
+  const [notice] = noticesDue(work({ impediments: [invalid], environment: { ...environment('s1'), errors } as never }));
+  assert.match(notice!.body, /```\np0: bad\n(p\d: bad\n){6}p7: bad\n```/);
+  assert.doesNotMatch(notice!.body, /p8/);
+});
+
+test('a publication blocked only by pull requests, or only by branches, tells and asks for that alone', () => {
+  const blocked = impediment({ code: 'PUBLICATION_BLOCKED', scope: 'work', since: at, nextStep: '' });
+  const body = (publication: NoticeFacts['publication']) => noticesDue(work({ impediments: [blocked], publication }))[0]?.body;
+  const footer = 'The Software Factory reads it again on each pass and resumes the Work.';
+  const cases: [string, NoticeFacts['publication'], string, string][] = [
+    [
+      'pull requests, with backticks of the marker shown as quotes',
+      { state: 'blocked', reasons: ['UNKNOWN_PULL_REQUEST:4'], marker: 'factory-work: `w`' },
+      "- pull request #4 is linked to this issue, but is not this Work's own;",
+      "If pull request #4 is this Work's own, correct the marker line of its body to exactly `factory-work: 'w'`; otherwise close it. " + footer,
+    ],
+    [
+      'pull requests, without a marker',
+      { state: 'blocked', reasons: ['UNKNOWN_PULL_REQUEST:4'] },
+      "- pull request #4 is linked to this issue, but is not this Work's own;",
+      "If pull request #4 is this Work's own, correct the marker line of its body to exactly ``; otherwise close it. " + footer,
+    ],
+    [
+      'branches',
+      { state: 'blocked', reasons: ['UNEXPECTED_REF_CHANGE:refs/heads/x,refs/heads/y'] },
+      '- `refs/heads/x`, `refs/heads/y` changed while it was publishing, and nothing of the Software Factory explains it.',
+      "Put the changed branches back as they were (delete the ones created), unless they are another Work's of the Software Factory. " + footer,
+    ],
+  ];
+  for (const [name, publication, happened, act] of cases)
+    assert.equal(
+      body(publication),
+      [
+        '**Software Factory notice**',
+        '',
+        'The publication of this Work could not be decided:',
+        '',
+        happened,
+        '',
+        'Who resolves it: you, on GitHub.',
+        '',
+        act,
+      ].join('\n'),
+      name,
+    );
+  assert.equal(body({ state: 'published', reasons: ['UNKNOWN_PULL_REQUEST:4'] }), undefined, 'a publication no longer blocked tells nothing');
+});
+
+test('a blocked recovery whose Execution facts name no failure is noticed by its code alone', () => {
+  const credential = blockedFailureImpediment('w', 'ref', 'ACTIVATE_CREDENTIAL_UNAVAILABLE', at, 'deterministic');
+  const [notice] = noticesDue(work({ impediments: [credential], execution: {} }));
+  assert.equal(notice!.key, 'RECOVERY_BLOCKED');
+});
+
+test('the label back on a delivered cycle is noticed too, naming the admission label when the label is not known', () => {
+  const delivered = work({
+    result: 'delivered',
+    newCycleRefusal: { codes: ['PREDECESSOR_PULL_REQUEST_OPEN'], since: at },
+    authorization: { ...work().authorization, basis: { project: 'P' } } as never,
+  });
+  const [notice, ...rest] = noticesDue(delivered);
+  assert.deepEqual(rest, []);
+  assert.equal(notice!.key, 'NEW_CYCLE_REFUSED:PREDECESSOR_PULL_REQUEST_OPEN');
+  assert.match(notice!.body, /^The admission label is back on this issue, but a new cycle cannot start yet:$/m);
+});

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { commentReconciliation, deliveryComment, impedimentComment, impedimentNotice } from '../../src/control/rules/jira-notices.js';
+import { commentReconciliation, deliveryComment, impedimentComment, impedimentNotice, workNoticeComment } from '../../src/control/rules/jira-notices.js';
 import type { JiraEvaluation } from '../../src/control/rules/jira-admission.js';
 
 // Jira ticket 05 (spec §3 step 4, §4 last paragraph): when a refused Card is told why, and how an uncertain comment POST is reconciled.
@@ -60,6 +60,20 @@ test('the notice starts with the reserved header and carries only the Card-safe 
   assert.equal(content.header, '[Software Factory · Impedimento I-1a2b3c4d]');
   assert.equal(content.lines[0], content.header);
   assert.ok(content.lines.includes('- No component routes; set one.'));
+  assert.deepEqual(impedimentComment({ ref: 'I-1', steps: ['First.', 'Second.'] }).lines, [
+    '[Software Factory · Impedimento I-1]',
+    'The Software Factory did not start a Work for this Card:',
+    '- First.',
+    '- Second.',
+    'This notice is not repeated while the same impediment persists; the next poll reads the Card again.',
+  ]);
+});
+
+test("a Work's notice on the Card is its reserved header followed by each line of the Notice's text", () => {
+  assert.deepEqual(workNoticeComment({ ref: 'N-9', body: 'What happened.\n\nWhat to do.' }), {
+    header: '[Software Factory · Aviso N-9]',
+    lines: ['[Software Factory · Aviso N-9]', 'What happened.', '', 'What to do.'],
+  });
 });
 
 const expected = impedimentComment({ ref: 'I-1a2b3c4d', steps: ['Fix it.'] });
