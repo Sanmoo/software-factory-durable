@@ -4350,9 +4350,12 @@ export function createDispatcher(deps: {
       now: (ports.calendar ?? Date).now(),
       work_id: work.work_id,
       attemptId,
-      adapters: ports.sandboxes
-        .filter(item => !deps.unavailableAdapters?.includes(item.adapter))
-        .map(item => ({ adapter: item.adapter, capacity: item.capacity, capabilities: item.sandbox.capabilities })),
+      // An unavailable adapter stays eligible by what it declares, with its Slots closed: a Work only it can run waits for them.
+      adapters: ports.sandboxes.map(item => ({
+        adapter: item.adapter,
+        capacity: deps.unavailableAdapters?.includes(item.adapter) ? 0 : item.capacity,
+        capabilities: item.sandbox.capabilities,
+      })),
       authorizationObservedAt: authorization.observedAt,
       request: {
         ticket: work.ticket.url,
