@@ -81,6 +81,12 @@ export type GuestOwner = {
      * the binding stays usable; the other outcomes leave the MVP's "effects unknown".
      */
     result: Promise<{ exitCode: number | null; signal?: number; channel?: ChannelDropOutcome }>;
+    /**
+     * Ends the program's process group (TERM, then KILL after a short wait) and resolves `true` only once the guest confirmed that no member
+     * of it still runs; the program then settles with `exitCode: null`. A process that left the group (`setsid`) survives. Absent: the
+     * adapter cannot end a program, and an abort only abandons the host side of it.
+     */
+    terminate?(): Promise<boolean>;
   };
 };
 /**

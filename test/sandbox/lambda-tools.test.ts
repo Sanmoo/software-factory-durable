@@ -281,11 +281,11 @@ test('the Builder token reaches a command as explicit process environment only, 
   assert.equal(await reviewer.read('/workspace/checkout/README.md'), 'READ_NOT_FOUND');
 });
 
-test('interrupting a Builder command closes its connection to the guest; a timeout answers "effects unknown" and revokes the invocation, as in the MVP', async t => {
+test('interrupting a Builder command closes its connection to the guest and revokes the invocation, as in the MVP', async t => {
   const { guests, invocation } = await activeBoot(t);
   const closed: string[] = [];
   let notify!: () => void;
-  let waiting = new Promise<void>(resolve => {
+  const waiting = new Promise<void>(resolve => {
     notify = resolve;
   });
   guests.world.commands['sleep 600'] = async (_guest, run) => {
@@ -307,22 +307,42 @@ test('interrupting a Builder command closes its connection to the guest; a timeo
     guests.connections.filter(connection => connection.open),
     [],
   );
+});
 
-  waiting = new Promise<void>(resolve => {
-    notify = resolve;
-  });
-  const timed = await invocation();
-  // The tool's own argument under test: a command that outlives its timeout.
-  assert.deepEqual(await timed.call({ name: 'bash', command: 'sleep 600', timeout: 0.02 }, () => {}), {
+test('a Builder command that outlives its timeout has its process group ended in the guest and answers an error; the invocation goes on', async t => {
+  const { root, environment, boot, guests, invocation } = await activeBoot(t);
+  const killed: string[] = [];
+  guests.world.commands['npm test'] = async (_guest, run) => {
+    run.emit('partial output\n');
+    await run.killed;
+    killed.push(run.user);
+    return 0;
+  };
+  guests.world.commands['git status'] = () => 0;
+  const builder = await invocation();
+  const output: string[] = [];
+  assert.deepEqual(await builder.call({ name: 'bash', command: 'npm test', timeout: 0.02 }, data => output.push(data.toString())), {
     status: 'failure',
-    code: 'BASH_TIMEOUT_EFFECTS_UNKNOWN',
+    code: 'BASH_TIMEOUT_TERMINATED',
   });
-  await waiting;
+  assert.deepEqual(killed, ['builder']);
+  assert.equal(output.join(''), 'partial output\n');
   assert.deepEqual(
     guests.connections.filter(connection => connection.open),
     [],
   );
-  assert.deepEqual(await timed.call({ name: 'bash', command: 'docker ps' }, () => {}), { status: 'failure', code: 'STALE_TOOL_CONTEXT' });
+  const steps = (await readLambdaChannelLog(root, environment, boot)).filter(entry => entry.kind === 'recovery');
+  assert.deepEqual(
+    steps.map(step => step.kind === 'recovery' && [step.cause, step.action, step.outcome]),
+    [['timeout', 'end-call', 'call-ended']],
+  );
+  // Not an uncertain effect of the boot: the end of the command is confirmed.
+  assert.deepEqual(
+    (await readLambdaChannelLog(root, environment, boot)).filter(entry => entry.kind === 'effect'),
+    [],
+  );
+  const next = await builder.call({ name: 'bash', command: 'git status' }, () => {});
+  assert.equal(next.status === 'success' && 'exitCode' in next && next.exitCode, 0, JSON.stringify(next));
 });
 
 test('the role of each call is the one the host bound: a reviewer has read and bash but no write, and a context of another invocation, Work or boot is refused', async t => {
@@ -514,7 +534,7 @@ test('a reviewer runs Bash as the read-only guest user with a fixed environment,
     assert.deepEqual({ user: executed.user, environmentNames: executed.environmentNames }, { user: 'reviewer', environmentNames: [] });
     // A reviewer's one command at a time, the timeout and the failure code are the Builder's, but the invocation lives on.
     const timed = await reviewer.call({ name: 'bash', command: 'sleep 600', timeout: 0.02 }, () => {});
-    assert.deepEqual(timed, { status: 'failure', code: 'BASH_TIMEOUT_EFFECTS_UNKNOWN' });
+    assert.deepEqual(timed, { status: 'failure', code: 'BASH_TIMEOUT_TERMINATED' });
     assert.equal(await reviewer.read('/workspace/checkout/absent.md'), 'READ_NOT_FOUND');
     assert.equal((await reviewer.call({ name: 'bash', command: 'git log --oneline' }, () => {})).status, 'success');
   }

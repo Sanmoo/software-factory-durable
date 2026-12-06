@@ -82,6 +82,23 @@ function guestPresentation(result: Awaited<ReturnType<ReturnType<typeof createBa
   };
 }
 
+/** The command outlived its timeout and the Sandbox confirmed the end of its process group: an error of this call only. */
+const timeoutTerminated = 'BASH_TIMEOUT_TERMINATED';
+/**
+ * The error the native tool receives for a failure that ends only its call (the invocation stays valid), or none: an indeterminate result
+ * (v2 ticket 11: the channel dropped and the Sandbox ended the command), or a command ended for its timeout, which the native tool
+ * presents with its partial output.
+ */
+function containedFailure(code: string, timeout: number | undefined): Error | undefined {
+  if (code === timeoutTerminated) return new Error(`timeout:${timeout}`);
+  return isIndeterminateResult(code) ? new Error(code) : undefined;
+}
+/** What the model reads for a contained failure. `native` is the native tool's error: for a timeout, the partial output and the timeout. */
+function containedFailureText(code: string, native: Error, elapsedMs: number): string {
+  if (code !== timeoutTerminated) return indeterminateResultText(code);
+  return `${native.message}; it ran ${(elapsedMs / 1000).toFixed(1)} s and was ended with everything it started, except processes isolated with setsid. The session goes on.`;
+}
+
 // Private optional capability extension only: upstream SDK types remain truthful.
 type DrainAwareOptions = Parameters<BashOperations['exec']>[2] & {
   onDataAsync?: (data: Buffer) => Promise<void>;
@@ -119,7 +136,7 @@ export function builderBash(
     timeoutFailure
       ? { kind: 'command-timeout', command: input.command, timeoutSeconds: input.timeout!, durationMs: Math.round(performance.now() - startedAt) }
       : undefined;
-  const native = (completed?: (result: Extract<ReadResult, { status: 'success' }>) => void, indeterminate?: (code: string) => void) =>
+  const native = (completed?: (result: Extract<ReadResult, { status: 'success' }>) => void, contained?: (code: string) => void) =>
     createBashTool('/workspace', {
       exposeSessionEnvironment: false,
       // Replace, never inherit the SDK's parent environment clone. Owner independently
@@ -141,12 +158,12 @@ export function builderBash(
           );
           if (result.status === 'failure') {
             // Ticket 46: recorded before critical() aborts the session, so the reachable message names the timeout. It stays critical:
-            // the guest exec has no termination request, so the Host can neither stop the command nor confirm its cessation.
+            // the Sandbox could not end the command or confirm its cessation.
             if (result.code === 'BASH_TIMEOUT_EFFECTS_UNKNOWN') timeoutFailure = true;
-            // v2 ticket 11: the command's channel dropped and the sandbox ended its process. The invocation stays valid; the session is told.
-            if (isIndeterminateResult(result.code)) {
-              indeterminate?.(result.code);
-              throw new Error(result.code);
+            const callOnly = containedFailure(result.code, options.timeout);
+            if (callOnly) {
+              contained?.(result.code);
+              throw callOnly;
             }
             if (!['BASH_ROLE_DENIED', 'INVALID_TOOL_CALL'].includes(result.code)) critical();
             if (timeoutFailure) throw new Error(`timeout: ${options.timeout}`);
@@ -169,7 +186,7 @@ export function builderBash(
     label: 'bash',
     executionMode: 'sequential',
     description:
-      'Run Bash in the bound Builder guest with a fixed environment (no inherited variable; PATH, HOME=/workspace/home kept between commands) and fixed /workspace cwd. UTF-8 text only; binary output unsupported. With explicit Host policy, completed native-truncated output is copied to a generated guest artifact; otherwise fullOutputPath is protected host metadata, not a guest path. With that policy, native Read is confined to copies published by this invocation. Timeout/abort requests do not prove physical cessation.',
+      'Run Bash in the bound Builder guest with a fixed environment (no inherited variable; PATH, HOME=/workspace/home kept between commands) and fixed /workspace cwd. UTF-8 text only; binary output unsupported. With explicit Host policy, completed native-truncated output is copied to a generated guest artifact; otherwise fullOutputPath is protected host metadata, not a guest path. With that policy, native Read is confined to copies published by this invocation. A command that outlives its timeout is ended with everything it started, except processes isolated with setsid, and answers an error; the session goes on. If the sandbox cannot confirm that end, the session ends. An abort does not prove physical cessation.',
     parameters: definition.parameters,
     ...(definition.outputSchema === undefined ? {} : { outputSchema: definition.outputSchema }),
     async execute(callId, args, signal, onUpdate) {
@@ -191,8 +208,10 @@ export function builderBash(
       const startedAt = performance.now();
       // Ticket 60: the closed code of a failed copy of THIS command's completed capture (recorded and thrown instead of "Command aborted").
       let copyFailure: string | undefined;
-      // v2 ticket 11: the code of an indeterminate result of THIS command (never critical; no "after" probe is taken as its evidence).
-      let indeterminateCode: string | undefined;
+      // The code of a failure of THIS command that ends only this call (never critical). An indeterminate result (v2 ticket 11) takes no
+      // "after" probe as its evidence; a command ended for its timeout does, as its whole process group is confirmed ended.
+      let containedCode: string | undefined;
+      const probe = async () => (snapshot && !signal?.aborted ? snapshot().catch(() => null) : null);
       const record = (code: string | null) => {
         if (observed || !observe) return;
         observed = true;
@@ -207,13 +226,13 @@ export function builderBash(
         });
       };
       try {
-        if (snapshot && !signal?.aborted) beforeSha = await snapshot().catch(() => null);
+        beforeSha = await probe();
         let presented = await native(
           value => {
             completed = value;
           },
           code => {
-            indeterminateCode = code;
+            containedCode = code;
           },
         ).execute(callId, input, signal, onUpdate);
         if (copyEnabled && presented.details?.truncation?.truncated === true) {
@@ -239,15 +258,16 @@ export function builderBash(
           presented = guestPresentation(presented, path);
           copyFailure = undefined;
         }
-        if (snapshot && !signal?.aborted) afterSha = await snapshot().catch(() => null);
+        afterSha = await probe();
         record(null);
         return presented;
-      } catch {
-        if (indeterminateCode !== undefined && !failed && !signal?.aborted) {
-          record(indeterminateCode);
-          throw new Error(indeterminateResultText(indeterminateCode));
+      } catch (error) {
+        if (containedCode !== undefined && !failed && !signal?.aborted) {
+          if (containedCode === timeoutTerminated) afterSha = await probe();
+          record(containedCode);
+          throw new Error(containedFailureText(containedCode, error as Error, performance.now() - startedAt));
         }
-        if (snapshot && !signal?.aborted) afterSha = await snapshot().catch(() => null);
+        afterSha = await probe();
         record('BASH_EFFECTS_OR_CAPTURE_UNKNOWN');
         // critical() aborts the session signal, so an OUTSIDE abort is read before it (ticket 60).
         const aborted = signal?.aborted === true;
@@ -264,7 +284,7 @@ export function builderBash(
 const reviewerTruncationNotice = 'Output truncated and not recoverable: repeat the command with a smaller selection (head, a narrower search, one file)]';
 /** The error a failed reviewer command answers with: the timeout, the abort or the Sandbox's own code. It ends nothing else. */
 function reviewerFailure(code: string, options: DrainAwareOptions): Error {
-  if (code === 'BASH_TIMEOUT_EFFECTS_UNKNOWN') return new Error(`timeout: ${options.timeout}`);
+  if (code === 'BASH_TIMEOUT_EFFECTS_UNKNOWN' || code === 'BASH_TIMEOUT_TERMINATED') return new Error(`timeout: ${options.timeout}`);
   return new Error(options.signal?.aborted ? 'aborted' : code);
 }
 /**

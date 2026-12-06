@@ -272,6 +272,82 @@ for (const role of ['standards', 'spec'] as const)
     assert.deepEqual(await sandbox.executeTool({ ...reviewer, role: 'builder' }, call), { status: 'failure', code: 'STALE_TOOL_CONTEXT' });
   });
 
+/** A guest that can end a program: the first command prints a line and runs until it is ended; every later command succeeds at once. */
+async function endingOwner(confirmed: boolean) {
+  const guest = { calls: 0, terminations: 0 };
+  const f = await nativeOwner(context, {
+    exec() {
+      guest.calls++;
+      if (guest.calls > 1)
+        return {
+          async *output() {
+            yield { stream: 'stdout' as const, data: Buffer.from('next command ran\n') };
+          },
+          result: Promise.resolve({ exitCode: 0 }),
+        };
+      let end!: () => void;
+      const ended = new Promise<void>(resolve => {
+        end = resolve;
+      });
+      return {
+        async *output() {
+          yield { stream: 'stdout' as const, data: Buffer.from('partial test output\n') };
+          await ended;
+        },
+        result: ended.then(() => ({ exitCode: null })),
+        async terminate() {
+          guest.terminations++;
+          end();
+          return confirmed;
+        },
+      };
+    },
+  });
+  return { f, guest };
+}
+
+test('a command that outlives its timeout and is confirmed ended answers an error with the timeout, the duration and its partial output; the session goes on', async t => {
+  const { f, guest } = await endingOwner(true);
+  t.after(() => f.close());
+  const causes: unknown[] = [];
+  const observations: { code: string | null; exitCode: number | null }[] = [];
+  const native = builderBash(
+    context,
+    createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }),
+    cause => causes.push(cause ?? 'critical'),
+    false,
+    (_callId, observation) => observations.push({ code: observation.code, exitCode: observation.exitCode }),
+  );
+  await assert.rejects(native.execute('hung', { command: 'npm test', timeout: 0.05 }, undefined, undefined, {} as never), (error: Error) => {
+    assert.match(error.message, /partial test output/);
+    assert.match(error.message, /Command timed out after 0\.05 seconds/);
+    assert.match(error.message, /ran [0-9.]+ s/);
+    assert.match(error.message, /ended with everything it started, except processes isolated with setsid/);
+    return true;
+  });
+  assert.equal(guest.terminations, 1);
+  assert.deepEqual(causes, []);
+  assert.deepEqual(observations, [{ code: 'BASH_TIMEOUT_TERMINATED', exitCode: null }]);
+  const next = await native.execute('next', { command: 'git status' }, undefined, undefined, {} as never);
+  assert.match(JSON.stringify(next.content), /next command ran/);
+  assert.equal(guest.calls, 2);
+});
+
+test('a command that outlives its timeout and whose end is not confirmed still interrupts the session with the command-timeout cause', async t => {
+  const { f, guest } = await endingOwner(false);
+  t.after(() => f.close());
+  const causes: unknown[] = [];
+  const native = builderBash(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }), cause => causes.push(cause));
+  await assert.rejects(
+    native.execute('hung', { command: 'npm test', timeout: 0.05 }, undefined, undefined, {} as never),
+    /^Error: Command timed out after 0\.05 seconds \(effects unknown\)$/,
+  );
+  assert.equal(guest.terminations, 1);
+  assert.equal((causes.find(cause => cause !== undefined) as { kind: string }).kind, 'command-timeout');
+  await assert.rejects(native.execute('next', { command: 'git status' }, undefined, undefined, {} as never), /BASH_INVOCATION_REVOKED/);
+  assert.equal(guest.calls, 1);
+});
+
 test('native Bash rejects invalid timeouts before guest execution', async t => {
   const f = await nativeOwner(context, {
     exec() {

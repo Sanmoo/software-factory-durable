@@ -727,13 +727,13 @@ const channelEntrySchema = z.union([
   z.strictObject({ kind: z.literal('unrecoverable'), at: instant, attempts: z.number().int().positive() }),
   // Diagnostics of a recovery (real run of 2026-11-22: an exhausted reconnection left nothing saying what each attempt met). One line
   // per step: `drop` is the reconnection after a lost connection (numbered attempts, with the service's word on the environment),
-  // `interrupt` the end of a call the adapter itself cut (v2 ticket 09). `call` is the host's marker identity of the call; `outcome`
-  // is one of the fixed words of `end-call`. No output of a tool, no connection detail and no credential is ever here. It is not part
+  // `interrupt` the end of a call the adapter itself cut (v2 ticket 09), `timeout` the end of a command that outlived its timeout.
+  // `call` is the host's marker identity of the call; `outcome` is one of the fixed words of `end-call`. No output of a tool, no connection detail and no credential is ever here. It is not part
   // of the channel report: Control decides nothing from it.
   z.strictObject({
     kind: z.literal('recovery'),
     at: instant,
-    cause: z.enum(['drop', 'interrupt']),
+    cause: z.enum(['drop', 'interrupt', 'timeout']),
     call: z.string(),
     attempt: z.number().int().positive(),
     condition: z.enum(['active', 'ended', 'unknown']).optional(),
