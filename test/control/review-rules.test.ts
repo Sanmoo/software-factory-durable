@@ -5,6 +5,7 @@ import {
   classifyRepairCapture,
   concludeRound,
   deliveryPrompt,
+  exemptionBasis,
   exemptionPrompt,
   inheritedFindings,
   inheritedRounds,
@@ -601,6 +602,7 @@ test('a capture needs a review when the reviewed round has no summary, and is ex
 });
 
 const patchId = 'e'.repeat(40);
+const withoutContent = ({ content: _content, ...rest }: ProposalHandoff): ProposalHandoff => rest;
 const reviewedPatch = (value: ReviewRoundView): ReviewRoundView => ({
   ...value,
   handoff: { ...value.handoff, summary: { ...value.handoff.summary!, patchId } },
@@ -620,9 +622,25 @@ test("a base update Repair's capture of exactly the reviewed patch, rebased onto
     ['another request version', now({ spec: { ...summary(2).spec!, version: 'v2' } }), reviewed],
     ['another branch', now({ branch: 'factory/4-y' }), reviewed],
     ['a reviewed round without an applicable conclusion', now(), { ...reviewed, conclusion: 'incomplete' as const }],
+    ['a reviewed round no longer applicable to its content', now(), { ...reviewed, applicability: 'invalidated' as const }],
+    ['a commit whose HEAD does not hold the content', summary(2, { clean: true, headMatches: false }, { head: 'd'.repeat(40), patchId }), reviewed],
+    ['another request digest', now({ spec: { ...summary(2).spec!, sha256: '9'.repeat(64) } }), reviewed],
+    ['a capture without a content identity', withoutContent(now()), reviewed],
   ] as const)
     assert.deepEqual(classifyRepairCapture({ summary: capture, identity: identity(), rounds: [], rebased: basis }), { kind: 'review' }, label);
   assert.deepEqual(classifyRepairCapture({ summary: now(), identity: identity(), rounds: [], rebased: null }), { kind: 'review' }, 'not a base update Repair');
+});
+
+test('a rebased capture also stands on a clean reviewed round, and on one whose request version is absent on both sides', () => {
+  const now = (extra: Partial<ProposalHandoff> = {}) => summary(2, { clean: true, headMatches: true }, { head: 'd'.repeat(40), patchId, ...extra });
+  const exemption = { kind: 'rebased', reviewedRound: 1, head: 'd'.repeat(40), reviewedHead: b40, contentSha256: '7'.repeat(64) };
+  const clean = reviewedPatch(round(1));
+  assert.deepEqual(classifyRepairCapture({ summary: now(), identity: identity(), rounds: [], rebased: clean }), { kind: 'exemption', exemption });
+  const unversioned = { ...clean, handoff: { ...clean.handoff, summary: { ...clean.handoff.summary!, spec: null } } };
+  assert.deepEqual(classifyRepairCapture({ summary: now({ spec: null }), identity: identity(), rounds: [], rebased: unversioned }), {
+    kind: 'exemption',
+    exemption,
+  });
 });
 
 test('a rebased capture is verified by the reviewed round it stands on, and only through that exemption', () => {
@@ -650,6 +668,41 @@ test('a base update Repair stands on the verified reviewed round of the Executio
   assert.equal(rebaseBasis(work, { request: {} } as unknown as ExecutionView), null);
   const unverified = { ...work, previousExecutions: [{ ...basis, review: { ...basis.review, verification: { status: 'not-verified', reviewedRound: 3 } } }] };
   assert.equal(rebaseBasis(unverified as unknown as typeof work, repair('BASE_UPDATE_REQUIRED')), null);
+});
+
+test('a base update Repair stands on no round when its basis Execution is absent, unreviewed or unverified, or the Work has no publication', () => {
+  const repair = { request: { repair: { reasons: [{ code: 'BASE_UPDATE_REQUIRED' }] } } } as unknown as ExecutionView;
+  const basisOf = (review: unknown) => ({ executionId: 'e-1', review });
+  for (const [label, publication, previous] of [
+    [
+      'a basis Execution not among the earlier ones',
+      { basisExecutionId: 'e-9' },
+      [basisOf({ rounds: [round(3)], verification: { status: 'verified', reviewedRound: 3 } })],
+    ],
+    ['a basis Execution without a review', { basisExecutionId: 'e-1' }, [basisOf(undefined)]],
+    ['a basis Execution never verified', { basisExecutionId: 'e-1' }, [basisOf({ rounds: [round(3)] })]],
+    ['a Work without a publication', null, [basisOf({ rounds: [round(3)], verification: { status: 'verified', reviewedRound: 3 } })]],
+  ] as const)
+    assert.equal(rebaseBasis({ publication, previousExecutions: previous as unknown as ExecutionView[] }, repair), null, label);
+});
+
+test('a base update Repair stands on the reviewed round its basis verified, never on another Execution or an exemption numbered the same', () => {
+  const repair = { request: { repair: { reasons: [{ code: 'BASE_UPDATE_REQUIRED' }] } } } as unknown as ExecutionView;
+  const { kind: _kind, ...legacy } = round(3);
+  const previousExecutions = [
+    { executionId: 'e-0' },
+    { executionId: 'e-x', review: { rounds: [exempt(3, 'unchanged', 2)], verification: { status: 'verified', reviewedRound: 3 } } },
+    { executionId: 'e-1', review: { rounds: [legacy], verification: { status: 'verified', reviewedRound: 3 } } },
+  ] as unknown as ExecutionView[];
+  assert.equal(rebaseBasis({ publication: { basisExecutionId: 'e-1' }, previousExecutions }, repair), legacy);
+});
+
+test('an exemption stands on the published round only when it is rebased, else on the last reviewed round', () => {
+  const rounds = [round(1), exempt(2, 'unchanged', 1)];
+  const published = round(9);
+  assert.equal(exemptionBasis({ kind: 'rebased' }, rounds, published), published);
+  assert.equal(exemptionBasis({ kind: 'unchanged' }, rounds, published), rounds[0]);
+  assert.equal(exemptionBasis(null, rounds, published), undefined);
 });
 
 test('the exemption notice names why no new round is needed', () => {

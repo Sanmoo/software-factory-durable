@@ -1594,12 +1594,17 @@ test('a Reviewer whose worker died after it started is looked up by its invocati
   const owner = work({ execution });
   const [standards, spec] = usageSubjects(owner).filter(item => item.role !== 'builder');
   assert.deepEqual([standards!.unreturned, standards!.missing, spec!.unreturned, spec!.missing?.code], [true, null, undefined, 'NOT_STARTED']);
+  assert.deepEqual(standards!.session, { sessionId: null, mode: 'new' }, 'its session is a new one, not yet named');
   assert.deepEqual(sessionLocator(owner, standards!), { invocation: { executionId: 'e-1', invocationId: 'standards-i' } });
   const measured = usageActivity(standards!, { ...read(['a']), integrity: 'unverified' } as UsageObservation, new Set());
   assert.deepEqual([measured.measurement, measured.code, measured.tokens?.total], ['partial', 'SESSION_ENDED_BY_INTERRUPTION', 16]);
   const unbooted = { ...execution, dispatch: { ...execution.dispatch, boot: null } } as ExecutionView;
   const [orphan] = usageSubjects(work({ execution: unbooted })).filter(item => item.role === 'standards');
   assert.deepEqual([orphan!.unreturned, orphan!.missing?.code], [undefined, 'SESSION_NOT_RECORDED']);
+  const ended = { ...execution, review: { ...execution.review!, rounds: [{ ...execution.review!.rounds[0]! }] } } as ExecutionView;
+  ended.review!.rounds[0]!.reviewers = { standards: { ...reviewer('standards-i', 'r'), state: 'ended', failure: null }, spec: reviewer('spec-i', null) };
+  const [unfailed] = usageSubjects(work({ execution: ended })).filter(item => item.role === 'standards');
+  assert.deepEqual([unfailed!.unreturned, unfailed!.missing?.code], [undefined, 'SESSION_NOT_RECORDED'], 'a Reviewer that did not fail is not searched');
 });
 
 test('an Execution held while it still occupies its Slot is shown with its Work, code and since when; a released or running one is not', () => {
