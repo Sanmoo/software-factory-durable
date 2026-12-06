@@ -1,4 +1,4 @@
-import type { GitHubOrigin, GitHubQuotaView, GitHubRequestCount, GitHubUsage } from '../../contracts/index.js';
+import type { GitHubOrigin, GitHubQuota, GitHubQuotaView, GitHubRequestCount, GitHubUsage } from '../../contracts/index.js';
 import type { HttpResponse } from './responses.js';
 
 // The controller's GitHub consumption, in memory: what it sent, by origin, and the rate limit GitHub reported with each answer. No request
@@ -31,12 +31,13 @@ export function createUsageLedger(now: () => number) {
   const total: Counts = {};
   const windows = new Map<string, { window: Window; counts: Counts }>();
   return {
-    /** One request the controller sent, with the answer it got (undefined: no answer was read). */
-    record(installationId: number, origin: GitHubOrigin, response: HttpResponse | undefined) {
+    /** One request the controller sent, with the answer it got (undefined: no answer was read). `installationId` undefined: the
+     * installation is not known (a self-revocation is authenticated by the token alone), so the request counts in no window. */
+    record(installationId: number | undefined, origin: GitHubOrigin, response: HttpResponse | undefined) {
       const notModified = response?.status === 304;
       count(total, origin, notModified);
       const quota = response && reported(response);
-      if (!quota) return;
+      if (!quota || installationId === undefined) return;
       const key = `${installationId}\n${quota.resource}`;
       const current = windows.get(key);
       // An answer of an earlier window arrived late: it belongs to no window still reported.
@@ -48,7 +49,7 @@ export function createUsageLedger(now: () => number) {
       windows.set(key, entry);
     },
     /** The core rate limit of an installation while its reported window is open; undefined when unknown or ended. */
-    quota(installationId: number): { limit: number; remaining: number; resetInSeconds: number } | undefined {
+    quota(installationId: number): GitHubQuota | undefined {
       const window = windows.get(`${installationId}\ncore`)?.window;
       if (!window || window.reset * 1000 <= now()) return undefined;
       return { limit: window.limit, remaining: window.remaining, resetInSeconds: Math.ceil((window.reset * 1000 - now()) / 1000) };

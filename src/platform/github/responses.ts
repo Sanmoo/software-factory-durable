@@ -76,14 +76,21 @@ function statusFailure(status: number, failed: boolean, graphql: boolean) {
 /** `graphql`: GraphQL has no REST API version (a selected-version header, when present, must still match) and reports its errors in a 200
  * body (gh then exits non-zero): the caller inspects that body. Throws the failure the response carries; otherwise the seconds a
  * successful response that exhausted the quota defers the NEXT request (this one is still valid). */
-export function responseDeferral(response: HttpResponse, failed: boolean, graphql: boolean, now: number): number | undefined {
+export function responseDeferral(response: HttpResponse, failed: boolean, graphql: boolean, now: number, conditional = false): number | undefined {
   const { status, headers } = response;
   const wait = rateLimitWait(status, headers, now);
   if (wait !== undefined) throw new AccessFailure('GITHUB_RATE_LIMITED', wait);
+  // A conditional request (If-None-Match) answered 304: the payload the caller holds is still current (the CLI exits non-zero on it).
+  if (conditional && status === 304) return exhaustedWait(headers, now);
   const failure = statusFailure(status, failed, graphql);
   if (failure) throw new AccessFailure(failure, undefined, undefined, status);
   const selected = headers.get('x-github-api-version-selected');
   if (selected !== version && !(graphql && selected === undefined)) throw new AccessFailure('GITHUB_API_VERSION_MISMATCH');
+  return exhaustedWait(headers, now);
+}
+
+/** The wait a successful answer that spent the last request of the quota imposes on the next one. */
+function exhaustedWait(headers: Map<string, string>, now: number) {
   return headers.get('x-ratelimit-remaining') === '0' ? Math.min(resetWait(headers, now) ?? 60, 86400) : undefined;
 }
 

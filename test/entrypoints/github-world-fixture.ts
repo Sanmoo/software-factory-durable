@@ -119,6 +119,10 @@ export type World = {
   faults?: Record<string, { status: number; headers?: Record<string, string>; /** Raw (possibly non-JSON) body. */ body?: string }>;
   /** Make every successful operational response report an exhausted rate limit until reset. */
   exhaustRateLimit?: boolean;
+  /** The installation's rate limit, reported on every operational answer; each request answered other than 304 spends one. */
+  rateLimit?: { limit: number; remaining: number; /** Epoch seconds. */ reset: number };
+  /** GET answers carry an ETag, and a request whose If-None-Match holds it is answered 304 without a body. */
+  etags?: boolean;
   /** Repositories and their App installations (default: acme/project id 3, installation 2). Owner = installation account. */
   repositories?: { name: string; id: number; installation: number }[];
   /** Synthetic clock offset (seconds) of the fake GitHub, so tests that mock the controller Date see consistent token expiries. */
@@ -205,6 +209,8 @@ export type TraceEntry = {
   method: string;
   endpoint: string;
   credential: 'app-jwt' | 'installation';
+  /** Answered 304 to a conditional request (worlds with `etags`). */
+  notModified?: boolean;
   permissions?: Record<string, string>;
   body?: string;
   /** The JSON body of a label or closing write. */
@@ -673,6 +679,21 @@ exit "\${response%%"
   for (const [name, value] of Object.entries(fault.headers ?? {})) headers += name + ': ' + value + '\\r\\n';
   }
   if (world.exhaustRateLimit && !app && status === 200) headers += 'x-ratelimit-remaining: 0\\r\\nx-ratelimit-reset: ' + (Math.floor(Date.now() / 1000) + 600) + '\\r\\n';
+  // A GET answered 200 carries an ETag of its payload; the same ETag in If-None-Match is answered 304 without a body, outside the limit.
+  if (world.etags && !app && method === 'GET' && status === 200 && raw === undefined) {
+    let hash = 2166136261;
+    for (const char of JSON.stringify(body)) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619) >>> 0;
+    const etag = 'W/"' + hash.toString(16) + '"';
+    const conditional = args.flatMap((arg, index) => (arg === '-H' && /^if-none-match: /i.test(args[index + 1] ?? '') ? [args[index + 1].slice(15)] : []));
+    headers += 'etag: ' + etag + '\\r\\n';
+    if (conditional.includes(etag)) { status = 304; raw = ''; trace.notModified = true; }
+  }
+  if (world.rateLimit && !app) {
+    if (status !== 304) world.rateLimit.remaining = Math.max(0, world.rateLimit.remaining - 1);
+    saveWorld(world);
+    const { limit, remaining, reset } = world.rateLimit;
+    headers += 'x-ratelimit-limit: ' + limit + '\\r\\nx-ratelimit-remaining: ' + remaining + '\\r\\nx-ratelimit-used: ' + (limit - remaining) + '\\r\\nx-ratelimit-reset: ' + reset + '\\r\\nx-ratelimit-resource: core\\r\\n';
+  }
   appendFileSync(${JSON.stringify(traceFile)}, JSON.stringify(trace) + '\\n');
   process.stdout.write('HTTP/2.0 ' + status + ' Test\\r\\nx-github-api-version-selected: 2026-03-10\\r\\n' + headers + '\\r\\n' + (raw ?? JSON.stringify(body)));
   process.exit(status >= 200 && status < 300 && !graphqlErrors ? 0 : 1);

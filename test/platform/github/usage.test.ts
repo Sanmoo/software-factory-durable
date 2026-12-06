@@ -26,6 +26,8 @@ test('the usage counts the requests by origin and keeps the last rate limit GitH
   ledger.record(2, 'readiness', answer(200, { remaining: 990, used: 10, resource: 'graphql' }));
   // A request without an answer that reports a rate limit (a transport failure) is counted since the start, never in a window.
   ledger.record(2, 'questions', undefined);
+  // A request of an unknown installation (a self-revocation) is counted since the start, never in a window.
+  ledger.record(undefined, 'agents', answer(200, { remaining: 1, used: 4999 }));
   assert.deepEqual(ledger.usage(), {
     since: '2026-12-06T22:00:00.000Z',
     byOrigin: {
@@ -33,6 +35,7 @@ test('the usage counts the requests by origin and keeps the last rate limit GitH
       publication: { requests: 1, notModified: 0 },
       readiness: { requests: 1, notModified: 0 },
       questions: { requests: 1, notModified: 0 },
+      agents: { requests: 1, notModified: 0 },
     },
     quotas: [
       {
