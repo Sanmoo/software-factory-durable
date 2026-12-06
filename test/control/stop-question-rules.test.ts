@@ -23,6 +23,7 @@ test('the stops the Factory asks about: two boots without progress, a timeout an
 test('a blocked recovery is a stop only when the Execution returned a failure repeating may fix, or one of a context that does not fit', () => {
   assert.deepEqual(stopsOf(facts(['RECOVERY_BLOCKED'], blocked('WORKER_SECRET_SYNC_SCHEMA'))), ['RECOVERY_BLOCKED'], 'the same failure twice');
   assert.deepEqual(stopsOf(facts(['RECOVERY_BLOCKED'], blocked('COMPLETED_PROMPT_TOO_LARGE'))), ['RECOVERY_BLOCKED'], 'context, after a phase prefix');
+  assert.deepEqual(stopsOf(facts(['RECOVERY_BLOCKED'], blocked('RECOVERY_CONTEXT_INSUFFICIENT'))), ['RECOVERY_BLOCKED'], 'a context that cannot be assembled');
   assert.deepEqual(stopsOf(facts(['RECOVERY_BLOCKED'], blocked('WORKER_CREDENTIAL_REFUSED'))), [], "the installation's: the operator's exit");
   assert.deepEqual(stopsOf(facts(['RECOVERY_BLOCKED'], blocked('ENVIRONMENT_DECLARATION_INVALID'))), [], "the repository's declaration: a native act");
   assert.deepEqual(stopsOf(facts(['RECOVERY_BLOCKED'], blocked('WORKER_SECRET_SYNC_SCHEMA', { at: 'x' }))), [], 'already overridden');
@@ -135,4 +136,16 @@ test('the Question says what stopped and why, with the probable cause or what to
     assert.doesNotMatch(text.question, /factory (resume|grant|cancel)|decide explicitly/, code);
     assert.ok(validateQuestionRequest({ questionId, ...text }).valid, code);
   }
+});
+
+test('a Question without a detail names a failure and gives the stop alone as its context; a publication block names its reasons', () => {
+  const ask = (code: Parameters<typeof stopQuestion>[0]['code'], detail: string | null) =>
+    stopQuestion({ questionId, workId: 'w1', code, detail, publication: false });
+  const undetailed = ask('RECOVERY_BLOCKED', null);
+  assert.match(undetailed.question, /^Work w1 stopped: its Execution ended with a failure, the same failure/);
+  assert.equal(undetailed.context, 'Stopped by RECOVERY_BLOCKED.');
+  assert.match(
+    ask('PUBLICATION_BLOCKED', 'PUBLICATION_OUTCOME_UNCONFIRMED').question,
+    /^Work w1 stopped: its publication could not be decided \(PUBLICATION_OUTCOME_UNCONFIRMED\), and a publication is never repeated by itself\. Inspect the branch and pull requests on GitHub before you decide\. Nothing runs until you decide\.\n/,
+  );
 });

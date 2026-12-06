@@ -278,7 +278,6 @@ export function noticesDue(work: NoticeFacts): DueNotice[] {
       work,
       work.impediments.filter(item => item.code === 'PULL_REQUEST_CLOSED_UNMERGED'),
     );
-  if (work.result !== 'open') return [];
   const capability: Impediment[] = work.missingCapabilities.length
     ? [{ code: 'SANDBOX_CAPABILITY_MISSING', scope: 'work', owner: 'operator', nextStep: '' }]
     : [];
