@@ -165,10 +165,16 @@ const preparationRefusals = new Set([
   'ENVIRONMENT_PREPARATION_VM_NOT_COMPOSED',
   'ENVIRONMENT_DECLARATION_INVALID',
   'ENVIRONMENT_NOT_PINNED',
+  // An environment built from `.factory/Dockerfile`: returned once its verification MicroVM, if any, was asked to end (bounded by its duration).
+  'ENVIRONMENT_BUILD_FAILED',
+  'ENVIRONMENT_CONTRACT_UNMET',
 ]);
 /** Ticket 44: refusals whose operator retry also retries the environment base preparation (the failed attempt is set aside, never deleted). */
 export const environmentBaseRetryCodes = ['PREPARE_ENVIRONMENT_BASE_PREPARATION_FAILED', 'PREPARE_ENVIRONMENT_BASE_PREPARATION_INCOMPLETE'] as const;
-export const retriesEnvironmentBase = (code: string) => (environmentBaseRetryCodes as readonly string[]).includes(code);
+/** Refusals of an environment built from `.factory/Dockerfile`: never retried by the Factory; the operator's retry builds it again. */
+const environmentBuildRetryCodes = ['PREPARE_ENVIRONMENT_BUILD_FAILED', 'PREPARE_ENVIRONMENT_CONTRACT_UNMET'] as const;
+const isEnvironmentBuildRefusal = (code: string) => (environmentBuildRetryCodes as readonly string[]).includes(code);
+export const retriesEnvironmentBase = (code: string) => (environmentBaseRetryCodes as readonly string[]).includes(code) || isEnvironmentBuildRefusal(code);
 /**
  * Ticket 50: whether a returned Sandbox refusal proves that nothing of this Execution's preparation/boot still runs. A `start` failure is the
  * Sandbox's definitive refusal (no boot launched, or a boot whose cessation it confirmed); an `indeterminate` result never is.
@@ -545,6 +551,7 @@ export function automaticStartRemedy(
   code: string,
   tried: StartRetryRemedy | null,
 ): { kind: 'retry'; remedy: 'repair-disk' | 'replace-disk' | null } | { kind: 'exhausted' } | null {
+  if (isEnvironmentBuildRefusal(code)) return null;
   if (retriesEnvironmentBase(code)) return { kind: 'retry', remedy: null };
   if (code !== 'START_PRESERVED_DISK_CHECK_REQUIRED') return null;
   if (tried === 'replace-disk') return { kind: 'exhausted' };
@@ -558,12 +565,16 @@ export function blockedStartImpediment(workId: string, code: string, detail: str
     code.endsWith('ENVIRONMENT_CONFIGURATION_MISMATCH') || code === 'START_GUEST_ASSET_PIN_MISMATCH'
       ? ' The configuration changed what identifies the prepared environment (profile, disk size or guest assets; memory/vCPU never do): restore it ' +
         'and retry, or `factory cancel` + `factory new` for a NEW environment (the current one and its unpublished work are not reused).'
-      : retriesEnvironmentBase(code)
-        ? " The environment base (the base disk of the repository's declared .factory/environment.yaml) could not be prepared; the cause is above. " +
-          'Nothing else was installed instead (no other version or image). Fix the cause (e.g. a version no longer in the Alpine mirror: update the ' +
-          'declaration on the base branch and start a NEW cycle, since this Work stays pinned to its declaration), or retry if it was transient: the ' +
-          'retry sets the failed attempt aside and prepares the base again.'
-        : '';
+      : isEnvironmentBuildRefusal(code)
+        ? " The environment could not be built from the Work's pinned .factory/Dockerfile, or the image it built does not meet the Environment " +
+          'contract; the cause is above. Fix .factory/ on the base branch and start a NEW cycle (this Work stays pinned to its declaration), or ' +
+          'retry if the cause was transient (e.g. a moving base tag): the retry builds the same declaration again.'
+        : retriesEnvironmentBase(code)
+          ? " The environment base (the base disk of the repository's declared .factory/environment.yaml) could not be prepared; the cause is above. " +
+            'Nothing else was installed instead (no other version or image). Fix the cause (e.g. a version no longer in the Alpine mirror: update the ' +
+            'declaration on the base branch and start a NEW cycle, since this Work stays pinned to its declaration), or retry if it was transient: the ' +
+            'retry sets the failed attempt aside and prepares the base again.'
+          : '';
   return impediment(
     {
       code: 'RECOVERY_BLOCKED',

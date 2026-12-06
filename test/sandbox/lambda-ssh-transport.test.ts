@@ -225,3 +225,30 @@ test('the host places only validated values in a guest script', () => {
   assert.equal(bootReady('boot-not-done\n'), null);
   assert.match(bootReadyProgram().script, /factory-done/);
 });
+
+test("the contract report of a verification boot is a plain GET of the agent's /doctor through the ingress, with the token in a header", async () => {
+  const asked: { url: string; headers: Record<string, string> }[] = [];
+  const answers = [new Response('', { status: 403 }), new Response('', { status: 502 }), new Response('', { status: 202 }), new Response('{"contract":"met"}')];
+  const transport = createSshTransport({
+    fetch: async (url, init) => {
+      asked.push({ url: String(url), headers: Object.fromEntries(new Headers(init?.headers).entries()) });
+      return answers.shift()!;
+    },
+  });
+  const read = () => transport.readDoctor({ endpoint: target.endpoint, port: target.port, token: target.token });
+  assert.deepEqual(await read(), { status: 'refused', code: 'TOKEN_REFUSED', detail: 'HTTP 403' });
+  assert.deepEqual(await read(), { status: 'refused', code: 'UNREACHABLE', detail: 'HTTP 502' });
+  assert.deepEqual(await read(), { status: 'pending' });
+  assert.deepEqual(await read(), { status: 'read', report: '{"contract":"met"}' });
+  assert.deepEqual(asked[0], {
+    url: `https://${target.endpoint}/doctor`,
+    headers: { 'x-aws-proxy-auth': target.token, 'x-aws-proxy-port': '8022' },
+  });
+  const failing = createSshTransport({ fetch: () => Promise.reject(new Error('getaddrinfo ENOTFOUND')) });
+  assert.deepEqual(await failing.readDoctor({ endpoint: target.endpoint, port: target.port, token: target.token }), {
+    status: 'refused',
+    code: 'UNREACHABLE',
+    detail: 'getaddrinfo ENOTFOUND',
+  });
+  assert.equal((await failing.readDoctor({ endpoint: 'not a host/', port: 8022, token: 't' })).status, 'refused');
+});

@@ -124,7 +124,12 @@ function classify(stderr: string): GuestRefusal | { status: 'lost'; detail?: str
   return { status: 'lost', ...(detail ? { detail } : {}) };
 }
 
-export function createSshTransport({ run = createSshRunner(), websocat = 'websocat' }: { run?: SshRunner; websocat?: string } = {}): GuestTransport {
+const reportLimit = 64 * 1024;
+export function createSshTransport({
+  run = createSshRunner(),
+  websocat = 'websocat',
+  fetch: get = fetch,
+}: { run?: SshRunner; websocat?: string; fetch?: typeof fetch } = {}): GuestTransport {
   async function connect(
     target: GuestTarget,
     hostKeys: 'pinned' | 'first-contact',
@@ -164,6 +169,25 @@ export function createSshTransport({ run = createSshRunner(), websocat = 'websoc
       if (result.status !== 'exited' || result.exitCode !== 0 || !hostKey)
         return { status: 'lost', detail: 'The first contact presented no readable host key' };
       return { status: 'read', hostKey };
+    },
+    async readDoctor({ endpoint, port, token }) {
+      if (!/^[a-z0-9][a-z0-9.-]{0,252}$/.test(endpoint) || !Number.isInteger(port))
+        return { status: 'refused', code: 'UNREACHABLE', detail: 'The request is not one the host makes' };
+      let response: Response;
+      try {
+        response = await get(`https://${endpoint}/doctor`, {
+          headers: { 'X-aws-proxy-auth': token, 'X-aws-proxy-port': String(port) },
+          redirect: 'error',
+          signal: AbortSignal.timeout(30_000),
+        });
+      } catch (error) {
+        return { status: 'refused', code: 'UNREACHABLE', detail: (error instanceof Error ? error.message : String(error)).slice(0, 400) };
+      }
+      if (response.status === 403 || response.status === 401) return { status: 'refused', code: 'TOKEN_REFUSED', detail: `HTTP ${response.status}` };
+      if (response.status === 202) return { status: 'pending' };
+      if (response.status !== 200) return { status: 'refused', code: 'UNREACHABLE', detail: `HTTP ${response.status}` };
+      const report = await response.text().catch(() => null);
+      return report === null ? { status: 'lost', detail: 'The report could not be read' } : { status: 'read', report: report.slice(0, reportLimit) };
     },
     exec: async (target, request, options) => (await connect(target, 'pinned', `${hostAlias} ${target.hostKey}\n`, request, options)).result,
   };

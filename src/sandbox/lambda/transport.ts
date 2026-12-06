@@ -57,6 +57,13 @@ export interface GuestTransport {
    * over TLS ended by the service; the host pins what it sees here for the rest of the boot.
    */
   readHostKey(target: GuestTarget): Promise<{ status: 'read'; hostKey: string } | GuestRefusal | { status: 'lost'; detail?: string }>;
+  /**
+   * The contract report of a verification boot: a plain GET of `/doctor` on the ingress port, answered by the Factory agent itself (no sshd
+   * is needed, so an image without one still reports). `pending` while the doctor runs; the report is the doctor's JSON, untrusted text.
+   */
+  readDoctor(
+    target: Pick<GuestTarget, 'endpoint' | 'port' | 'token'>,
+  ): Promise<{ status: 'read'; report: string } | { status: 'pending' } | GuestRefusal | { status: 'lost'; detail?: string }>;
   /** One program over a NEW connection that accepts only `hostKey`. `signal` closes the connection. */
   exec(
     target: GuestTarget & { hostKey: string },

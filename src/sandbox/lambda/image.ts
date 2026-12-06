@@ -1,22 +1,28 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { imageReferenceParts, validateEnvironmentDeclaration, type EnvironmentBaseIdentity, type EnvironmentFileDeclaration } from '../../contracts/index.js';
+import { terminateAndConfirm, type LambdaBootClock } from './boot.js';
 import type { EnvironmentRequest } from '../environment-base.js';
 import type { EnvironmentRef, PrepareResult } from '../prepare.js';
 import {
+  directoryPinSha256,
   guestPinSha256,
   lambdaGuestPin,
   lambdaImageKey,
   lambdaImageName,
   managedBaseImageArn,
+  readFactoryDirectory,
+  renderFactoryDirectoryImage,
   renderGuestImage,
+  type FactoryDirectoryContext,
   type GuestAgentSource,
 } from './guest-image.js';
 import { installationResources, installationTagKey, workTagKey } from './installation.js';
 import type { LambdaProfile } from './profile.js';
 import type { LambdaImage, LambdaService, LambdaServiceFailure } from './service.js';
+import { guestSshPort, type GuestTransport } from './transport.js';
 import { storedZip } from './zip.js';
 import { releaseGuestAgent } from './agent.js';
 import { recordLambdaImageBuild } from './image-ledger.js';
@@ -55,6 +61,8 @@ const workImageSchema = z.strictObject({
   artifactSha256: z.string().regex(/^[a-f0-9]{64}$/),
   packages: z.record(z.string(), z.string()),
   images: z.array(z.strictObject({ reference: z.string(), digest: z.string() })),
+  /** Only for an image built from `.factory/Dockerfile` (see `EnvironmentBaseIdentity`). */
+  imageDigest: z.string().nullable().optional(),
 });
 export type WorkImage = z.infer<typeof workImageSchema>;
 
@@ -79,6 +87,82 @@ async function recordWorkImage(root: string, record: WorkImage) {
   await writeFile(temporary, JSON.stringify(record), { mode: 0o600, flag: 'wx' });
   await rename(temporary, path);
 }
+
+async function writeRecord(path: string, value: unknown) {
+  await mkdir(join(path, '..'), { recursive: true, mode: 0o700 });
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  await writeFile(temporary, JSON.stringify(value), { mode: 0o600, flag: 'wx' });
+  await rename(temporary, path);
+}
+
+/**
+ * What the build and the doctor said about the image of one key built from `.factory/Dockerfile`
+ * (`<root>/lambda/images/<key>/verification.json`): the contract report of its verification boot and the digests its build log named. Works
+ * that reuse the image get the same identity, or the same refusal, without another verification. Discarded whenever the key is built again.
+ */
+const verificationSchema = z.strictObject({
+  version: z.literal(1),
+  key: z.string().regex(/^[a-f0-9]{64}$/),
+  contract: z.enum(['met', 'unmet']),
+  items: z.array(z.strictObject({ id: z.string(), status: z.string(), found: z.string().optional(), minimum: z.string().optional() })),
+  imageDigest: z.string().nullable(),
+  bases: z.array(z.strictObject({ reference: z.string(), digest: z.string() })),
+});
+type Verification = z.infer<typeof verificationSchema>;
+const verificationPath = async (root: string, key: string) => join(await realpath(root), 'lambda', 'images', key, 'verification.json');
+async function readVerification(root: string, key: string): Promise<Verification | null> {
+  try {
+    return verificationSchema.parse(JSON.parse(await readFile(await verificationPath(root, key), 'utf8')));
+  } catch {
+    // Absent or unreadable: the image is verified again (a verification only reads the image, it changes nothing).
+    return null;
+  }
+}
+
+/** The doctor's report as the agent served it: untrusted text, kept only in this shape. */
+const doctorReportSchema = z.object({
+  contract: z.enum(['met', 'unmet']),
+  items: z
+    .array(
+      z.object({
+        id: z.string().max(64),
+        status: z.string().max(16),
+        found: z.string().max(128).optional(),
+        minimum: z.string().max(64).optional(),
+      }),
+    )
+    .max(64),
+});
+
+/**
+ * The digests a successful build log names (BuildKit lines): each base the build resolved (`FROM <reference>@sha256:…`, `resolve
+ * <reference>@sha256:…`) and the resulting image (`exporting manifest sha256:…` or `writing image sha256:…`). Nothing is guessed: a log
+ * that names no image digest gives `null`.
+ */
+export function builtDigests(lines: readonly string[]): { imageDigest: string | null; bases: { reference: string; digest: string }[] } {
+  const bases = new Map<string, string>();
+  let imageDigest: string | null = null;
+  for (const line of lines.flatMap(text => text.split('\n'))) {
+    for (const match of line.matchAll(/\b(?:FROM|resolve)\s+([^\s@]+)@(sha256:[a-f0-9]{64})/g)) bases.set(match[1]!, match[2]!);
+    const image = /\b(?:exporting manifest|writing image)\s+(sha256:[a-f0-9]{64})/.exec(line);
+    if (image) imageDigest = image[1]!;
+  }
+  return { imageDigest, bases: [...bases].map(([reference, digest]) => ({ reference, digest })) };
+}
+
+/** Every item of a report that is not `ok`, in one line: `missing: git, sshd; outdated: gh 1.9.0 < 2.0.0; failed: dockerd-starts`. */
+function unmetItems(items: Verification['items']): string {
+  const groups = new Map<string, string[]>();
+  for (const item of items.filter(entry => entry.status !== 'ok'))
+    groups.set(item.status, [
+      ...(groups.get(item.status) ?? []),
+      item.status === 'outdated' && item.found ? `${item.id} ${item.found} < ${item.minimum ?? '?'}` : item.id,
+    ]);
+  return [...groups].map(([status, ids]) => `${status}: ${ids.join(', ')}`).join('; ');
+}
+
+/** A verification boot: start, report and end, all bounded; the MicroVM ends at `maximumDurationSeconds` whatever happens to this host. */
+const verificationWaits = Object.freeze({ maximumDurationSeconds: 600, reportSeconds: 300, intervalSeconds: 5 });
 
 const causeLimit = 400;
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
@@ -108,6 +192,43 @@ export function buildFailureCause(lines: readonly string[]): string | null {
 
 const describe = (failure: LambdaServiceFailure) => [failure.kind, failure.action, failure.detail].filter(Boolean).join(' ');
 
+/** The pinned declaration re-validated with the production validator, and its identity; anything else is refused with the cause. */
+type CheckedDeclaration =
+  { kind: 'file'; declaration: EnvironmentFileDeclaration } | { kind: 'directory'; context: Extract<FactoryDirectoryContext, { ok: true }> };
+function checkDeclaration(environment: EnvironmentRequest): { valid: true; checked: CheckedDeclaration } | { valid: false; refusal: PrepareResult } {
+  const declaration: unknown = environment.declaration;
+  const refuse = (detail: string) => ({ valid: false as const, refusal: { status: 'failure' as const, code: 'ENVIRONMENT_DECLARATION_INVALID', detail } });
+  const errors = (list: { path: string; message: string }[]) =>
+    refuse(
+      list
+        .map(error => `${error.path}: ${error.message}`)
+        .join('; ')
+        .slice(0, causeLimit),
+    );
+  let checked: CheckedDeclaration;
+  // A `.factory/` directory pin exists only where Control read the directory (the cutover switch on); the file pin otherwise.
+  if (declaration && typeof declaration === 'object' && 'files' in declaration) {
+    const context = readFactoryDirectory(environment);
+    if (!context.ok) return errors(context.errors);
+    checked = { kind: 'directory', context };
+  } else {
+    const validated = validateEnvironmentDeclaration(declaration);
+    if (!validated.valid) return errors(validated.errors);
+    checked = { kind: 'file', declaration: validated.declaration };
+  }
+  if (!/^[a-f0-9]{64}$/.test(environment.sha256) || !Number.isSafeInteger(environment.repositoryId)) return refuse('declaration identity invalid');
+  return { valid: true, checked };
+}
+
+/** The build context with the release's agent for `architecture` (the running release's by default); `null` when there is none. */
+async function buildContext(source: GuestAgentSource = releaseGuestAgent, architecture: LambdaProfile['architecture'], checked: CheckedDeclaration) {
+  const agent = await source(architecture);
+  if (!agent) return null;
+  if (checked.kind === 'directory') return { agent, files: renderFactoryDirectoryImage(checked.context, agent), pinSha256: directoryPinSha256(agent.sha256) };
+  const rendered = renderGuestImage(checked.declaration, agent);
+  return rendered.ok ? { agent, files: rendered.files, pinSha256: guestPinSha256(agent.sha256) } : null;
+}
+
 /**
  * V2-02 "Preparar" under the Lambda adapter (V2-27, V2-33): guarantees the MicroVM image of the Work's environment key.
  *
@@ -119,34 +240,15 @@ const describe = (failure: LambdaServiceFailure) => [failure.kind, failure.actio
  *   only `retry` (the Operator's explicit retry) deletes the failed image and builds the same key again.
  * - The build artifact and the image carry the installation tag and the tag of the Work whose Prepare created them. Later Works with the
  *   same key share the image; which Works use an image is on the host, in their records.
+ * - An image built from `.factory/Dockerfile` is verified once per key before any Work uses it: one MicroVM of it runs the Factory
+ *   agent's doctor over the Environment contract (`verifyContract`). An unmet contract refuses every Work of the key until the Operator's
+ *   retry builds it again; the build's digests and the versions the doctor found are the environment's identity.
  *
  * Refusal codes are the environment-preparation ones Control already treats (the adapter is not named to Control):
- * `ENVIRONMENT_BASE_PREPARATION_FAILED` (definitive for this key) and `ENVIRONMENT_BASE_PREPARATION_INCOMPLETE` (not concluded: the
- * account could not be read or changed, or the build is still running). Both return after every local step ended.
+ * `ENVIRONMENT_BASE_PREPARATION_FAILED` (definitive for this key), `ENVIRONMENT_BASE_PREPARATION_INCOMPLETE` (not concluded: the
+ * account could not be read or changed, or the build is still running), and for `.factory/Dockerfile` `ENVIRONMENT_BUILD_FAILED` (the
+ * failing step and its bounded output) and `ENVIRONMENT_CONTRACT_UNMET` (every item not met). All return after every local step ended.
  */
-/** The pinned declaration re-validated with the production validator, and its identity; anything else is refused with the cause. */
-function checkDeclaration(
-  environment: EnvironmentRequest,
-): { valid: true; declaration: EnvironmentFileDeclaration } | { valid: false; refusal: PrepareResult } {
-  const checked = validateEnvironmentDeclaration(environment.declaration);
-  if (checked.valid && /^[a-f0-9]{64}$/.test(environment.sha256) && Number.isSafeInteger(environment.repositoryId))
-    return { valid: true, declaration: checked.declaration };
-  const detail = checked.valid
-    ? 'declaration identity invalid'
-    : checked.errors
-        .map(error => `${error.path}: ${error.message}`)
-        .join('; ')
-        .slice(0, causeLimit);
-  return { valid: false, refusal: { status: 'failure', code: 'ENVIRONMENT_DECLARATION_INVALID', detail } };
-}
-
-/** The build context with the release's agent for `architecture` (the running release's by default); `null` when there is none. */
-async function buildContext(source: GuestAgentSource = releaseGuestAgent, architecture: LambdaProfile['architecture'], declaration: unknown) {
-  const agent = await source(architecture);
-  const rendered = agent && renderGuestImage(declaration, agent);
-  return agent && rendered?.ok ? { agent, files: rendered.files } : null;
-}
-
 export async function prepareLambdaImage({
   root,
   workId,
@@ -157,6 +259,8 @@ export async function prepareLambdaImage({
   wait = defaultLambdaImageWait,
   now = Date.now,
   agent: agentSource,
+  transport,
+  clock,
 }: {
   root: string;
   workId: string;
@@ -167,6 +271,9 @@ export async function prepareLambdaImage({
   wait?: LambdaImageWait | undefined;
   /** v2 ticket 14: the instant written in the build ledger (tests give the fake clock). */ now?: (() => number) | undefined;
   /** The Factory agent copied into a new image (the release's by default). */ agent?: GuestAgentSource | undefined;
+  /** How a verification boot reads the doctor's report, and its clock (only images built from `.factory/Dockerfile` need them). */
+  transport?: GuestTransport | undefined;
+  clock?: LambdaBootClock | undefined;
 }): Promise<PrepareResult> {
   if (typeof workId !== 'string' || !workId || workId.length > 256) return { status: 'failure', code: 'WORK_ID_INVALID' };
   if (!environment)
@@ -175,9 +282,14 @@ export async function prepareLambdaImage({
       code: 'ENVIRONMENT_NOT_PINNED',
       detail: 'The Lambda adapter builds the MicroVM image from the pinned .factory/environment.yaml; this Work has none.',
     };
-  const checked = checkDeclaration(environment);
-  if (!checked.valid) return checked.refusal;
-  const failed = (detail: string): PrepareResult => ({ status: 'failure', code: 'ENVIRONMENT_BASE_PREPARATION_FAILED', detail: detail.slice(0, causeLimit) });
+  const declared = checkDeclaration(environment);
+  if (!declared.valid) return declared.refusal;
+  const { checked } = declared;
+  const failed = (detail: string, code = 'ENVIRONMENT_BASE_PREPARATION_FAILED'): PrepareResult => ({
+    status: 'failure',
+    code,
+    detail: detail.slice(0, causeLimit),
+  });
   const incomplete = (detail: string): PrepareResult => ({
     status: 'failure',
     code: 'ENVIRONMENT_BASE_PREPARATION_INCOMPLETE',
@@ -205,18 +317,21 @@ export async function prepareLambdaImage({
     );
   }
 
-  const rendered = await buildContext(agentSource, profile.architecture, checked.declaration);
-  if (!rendered) return failed(`The Factory agent for ${profile.architecture} is not part of this release; no image is built without it.`);
+  const rendered = await buildContext(agentSource, profile.architecture, checked);
+  if (!rendered)
+    return failed(
+      `The Factory agent for ${profile.architecture} is not part of this release; no image is built without it (a development checkout has none: run a built release).`,
+    );
   const identity = await service.callerIdentity();
   if (!identity.ok) return unreachable('reading the account identity', identity.failure);
   const resources = installationResources(profile, identity.value.account);
-  const pinSha256 = guestPinSha256(rendered.agent.sha256);
+  const { pinSha256 } = rendered;
   const key = lambdaImageKey({ repositoryId: environment.repositoryId, declarationSha256: environment.sha256, profile, pinSha256 });
   const name = lambdaImageName(profile.installation, key);
   const imageArn = `arn:aws:lambda:${profile.region}:${identity.value.account}:microvm-image:${name}`;
   const artifact = storedZip(rendered.files);
   const tags = { [installationTagKey]: profile.installation, [workTagKey]: workId };
-  const record = (image: LambdaImage): WorkImage => ({
+  const record = (image: LambdaImage, verification: Verification | null): WorkImage => ({
     version: 1,
     workId,
     environment: environmentRef,
@@ -228,8 +343,16 @@ export async function prepareLambdaImage({
     declarationSha256: environment.sha256,
     pinSha256,
     artifactSha256: createHash('sha256').update(artifact).digest('hex'),
-    packages: Object.fromEntries(checked.declaration.apk.map(entry => [entry.name, entry.version])),
-    images: checked.declaration.images.map(image => ({ reference: image.reference, digest: imageReferenceParts(image.reference)?.digest ?? '' })),
+    ...(checked.kind === 'file'
+      ? {
+          packages: Object.fromEntries(checked.declaration.apk.map(entry => [entry.name, entry.version])),
+          images: checked.declaration.images.map(image => ({ reference: image.reference, digest: imageReferenceParts(image.reference)?.digest ?? '' })),
+        }
+      : {
+          packages: Object.fromEntries((verification?.items ?? []).flatMap(item => (item.found ? [[item.id, item.found]] : []))),
+          images: verification?.bases ?? [],
+          imageDigest: verification?.imageDigest ?? null,
+        }),
   });
 
   // The ledger is consumption evidence, not a step of Prepare: a line that cannot be written never fails or repeats a build.
@@ -237,6 +360,8 @@ export async function prepareLambdaImage({
     recordLambdaImageBuild(root, { at: new Date(now()).toISOString(), event, key, name, workId }).catch(() => {});
   /** Uploads the artifact and asks for ONE build. `conflict`: another Prepare created the image meanwhile, which is then simply read. */
   const build = async (): Promise<PrepareResult | null> => {
+    // What was verified of an earlier image of this key says nothing about the one built now.
+    if (checked.kind === 'directory') await rm(await verificationPath(root, key), { force: true });
     const uploaded = await service.putBuildArtifact({ bucket: resources.artifactBucket, key: `${name}.zip`, body: artifact, tags });
     if (!uploaded.ok) return unreachable('uploading the build artifact', uploaded.failure);
     const created = await service.createImage({
@@ -267,6 +392,22 @@ export async function prepareLambdaImage({
     }
     return current;
   };
+  /** The verification of a CREATED image built from `.factory/Dockerfile`: the one recorded for its key, or a new verification boot. */
+  const verified = async (image: LambdaImage): Promise<Verification | PrepareResult> => {
+    const known = await readVerification(root, key);
+    if (known) return known;
+    if (!transport || !clock) return incomplete('No guest transport is composed to verify the Environment contract of the image.');
+    const report = await verifyContract({ service, transport, clock, imageArn, tags });
+    if ('status' in report) return report;
+    const log = await service.buildLog(`/aws/lambda-microvms/${image.name}`);
+    const verification: Verification = { version: 1, key, ...report, ...builtDigests(log.ok ? log.value : []) };
+    try {
+      await writeRecord(await verificationPath(root, key), verification);
+    } catch {
+      return incomplete('the image was verified but its record could not be written');
+    }
+    return verification;
+  };
 
   let builtHere = false;
   let retried = false;
@@ -284,20 +425,6 @@ export async function prepareLambdaImage({
     const image = current.value;
     if (image.tags[installationTagKey] !== profile.installation)
       return failed(`An image named ${name} exists without this installation's tag; it is not used.`);
-    if (image.state === 'CREATED') {
-      await ledger('created');
-      const own = record(image);
-      try {
-        await recordWorkImage(root, own);
-      } catch {
-        return {
-          status: 'indeterminate',
-          code: 'ENVIRONMENT_PREPARATION_INCOMPLETE',
-          detail: 'the image is ready but its record for this Work could not be written',
-        };
-      }
-      return success(own, !builtHere);
-    }
     if (image.state === 'CREATING') {
       const settled = await leaves('CREATING', current);
       if (!settled)
@@ -307,18 +434,114 @@ export async function prepareLambdaImage({
       current = settled;
       continue;
     }
-    if (image.state !== 'CREATE_FAILED') return incomplete(`The image ${name} is ${image.state}; Prepare again once the service settles it.`);
-    await ledger('failed');
-    if (!retry || builtHere || retried) return failed(await failureCause(service, image));
-    // The Operator's explicit retry: the failed image is replaced under the same key (the service keeps one image per name).
+    const retrying = retry && !builtHere && !retried;
+    if (image.state === 'CREATED') {
+      await ledger('created');
+      const verification = checked.kind === 'directory' ? await verified(image) : null;
+      if (verification && 'status' in verification) return verification;
+      if (verification?.contract === 'unmet') {
+        if (!retrying) return failed(`The image does not meet the Environment contract: ${unmetItems(verification.items)}`, 'ENVIRONMENT_CONTRACT_UNMET');
+      } else {
+        const own = record(image, verification);
+        try {
+          await recordWorkImage(root, own);
+        } catch {
+          return {
+            status: 'indeterminate',
+            code: 'ENVIRONMENT_PREPARATION_INCOMPLETE',
+            detail: 'the image is ready but its record for this Work could not be written',
+          };
+        }
+        return success(own, !builtHere);
+      }
+    } else if (image.state === 'CREATE_FAILED') {
+      await ledger('failed');
+      if (!retrying) return failed(await failureCause(service, image), checked.kind === 'directory' ? 'ENVIRONMENT_BUILD_FAILED' : undefined);
+    } else return incomplete(`The image ${name} is ${image.state}; Prepare again once the service settles it.`);
+    // The Operator's explicit retry: the refused image is replaced under the same key (the service keeps one image per name).
     retried = true;
     // Acceptance finding A18: the failed version is the image's last one, which the service only removes with the whole image.
     const removed = await service.deleteImage(imageArn);
-    if (!removed.ok && removed.failure.kind !== 'not-found') return unreachable('removing the failed image', removed.failure);
+    if (!removed.ok && removed.failure.kind !== 'not-found') return unreachable('removing the refused image', removed.failure);
     const gone = await leaves('DELETING', await service.image(imageArn));
-    if (!gone || (gone.ok && gone.value.state === 'CREATE_FAILED'))
-      return incomplete(`The failed image ${name} is still being removed; retry again once it is gone.`);
+    if (!gone || (gone.ok && gone.value.state === image.state))
+      return incomplete(`The refused image ${name} is still being removed; retry again once it is gone.`);
     current = gone;
+  }
+}
+
+/**
+ * The Environment contract checked INSIDE a new image: one MicroVM of it runs with the verification payload, so the Factory agent (the
+ * image's command) runs its doctor as root over the image's own root and serves the report on the ingress port; no sshd, user or Docker of
+ * the image is needed for that. The MicroVM is ended whatever happened (a MicroVM not seen ended is the inventory's at the next controller
+ * start, and ends by itself at its maximum duration). A guest that never reports is incomplete, never a pass.
+ */
+async function verifyContract({
+  service,
+  transport,
+  clock,
+  imageArn,
+  tags,
+}: {
+  service: LambdaService;
+  transport: GuestTransport;
+  clock: LambdaBootClock;
+  imageArn: string;
+  tags: Readonly<Record<string, string>>;
+}): Promise<Pick<Verification, 'contract' | 'items'> | PrepareResult> {
+  const incomplete = (detail: string): PrepareResult => ({
+    status: 'failure',
+    code: 'ENVIRONMENT_BASE_PREPARATION_INCOMPLETE',
+    detail: `Verifying the Environment contract: ${detail}`.slice(0, causeLimit),
+  });
+  const run = await service.runMicrovm({
+    imageArn,
+    maximumDurationSeconds: verificationWaits.maximumDurationSeconds,
+    runHookPayload: JSON.stringify({ doctor: true }),
+    tags,
+  });
+  if (!run.ok) return incomplete(`the verification MicroVM did not start (${describe(run.failure)})`);
+  const { microvmId, endpoint } = run.value;
+  try {
+    const deadline = clock.now() + verificationWaits.reportSeconds * 1000;
+    let last = 'nothing answered';
+    for (;;) {
+      const microvm = await service.microvm(microvmId);
+      // An image whose command is not a working agent never runs: the run hook fails and the MicroVM ends at once.
+      if (microvm.ok && (microvm.value.state === 'TERMINATING' || microvm.value.state === 'TERMINATED'))
+        return {
+          status: 'failure',
+          code: 'ENVIRONMENT_CONTRACT_UNMET',
+          detail: `The image did not run the Factory agent: the verification MicroVM ended (${microvm.value.stateReason ?? microvm.value.state}).`.slice(
+            0,
+            causeLimit,
+          ),
+        };
+      if (microvm.ok && microvm.value.state === 'RUNNING') {
+        const token = await service.createAuthToken({ microvmId, port: guestSshPort, expirationMinutes: 15 });
+        if (!token.ok) return incomplete(`no ingress token (${describe(token.failure)})`);
+        const read = await transport.readDoctor({ endpoint, port: guestSshPort, token: token.value.token });
+        if (read.status === 'read') {
+          let parsed: z.infer<typeof doctorReportSchema> | null = null;
+          try {
+            parsed = doctorReportSchema.parse(JSON.parse(read.report));
+          } catch {
+            /* Refused below. */
+          }
+          if (!parsed) return incomplete('the report of the doctor is unreadable');
+          return {
+            contract: parsed.contract,
+            items: parsed.items.map(({ id, status, found, minimum }) => ({ id, status, ...(found ? { found } : {}), ...(minimum ? { minimum } : {}) })),
+          };
+        }
+        if (read.status === 'refused' && read.code === 'TOKEN_REFUSED') return incomplete(`the ingress refused the token (${read.detail ?? ''})`);
+        last = read.status === 'pending' ? 'the doctor is still running' : ('detail' in read && read.detail) || read.status;
+      } else last = microvm.ok ? `the MicroVM is ${microvm.value.state}` : describe(microvm.failure);
+      if (clock.now() >= deadline) return incomplete(`no report after ${verificationWaits.reportSeconds} s (${last})`);
+      await clock.sleep(verificationWaits.intervalSeconds * 1000);
+    }
+  } finally {
+    await terminateAndConfirm(service, microvmId, clock).catch(() => {});
   }
 }
 
@@ -340,4 +563,5 @@ const identityOf = (record: WorkImage, reused: boolean): EnvironmentBaseIdentity
   reused,
   packages: record.packages,
   images: record.images,
+  ...(record.imageDigest === undefined ? {} : { imageDigest: record.imageDigest }),
 });
