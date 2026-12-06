@@ -43,6 +43,7 @@ const own = (side: Side): CandidateFacts => ({
   headRepositoryId: 3,
   author: { id: app.id, login: app.login, type: 'Bot' },
   body: [publicationMarker(side.workId), '## Summary', `Closes #${side.ticket}`, '## Validation', 'Gate passed.', '## Risk', 'Low.'].join('\n'),
+  association: ['closing-reference', 'known-branch'],
 });
 const observed = (side: Side, refs: Record<string, string>) => ({
   kind: 'observed' as const,

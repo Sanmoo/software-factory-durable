@@ -48,6 +48,7 @@ const own = (overrides: Partial<CandidateFacts> = {}): CandidateFacts => ({
   headRepositoryId: 3,
   author: { id: 41898282, login: 'factory-app[bot]', type: 'Bot' },
   body,
+  association: ['closing-reference', 'known-branch'],
   ...overrides,
 });
 const observed = (
@@ -225,13 +226,29 @@ test('AC4/AC6: discovery links exactly one own draft PR at the verified head; ab
   });
 });
 
-test('a foreign PR closed without merge that mentions the Ticket never holds the publication; reopened, it does again', () => {
+test('a foreign PR that only mentions the Ticket never holds the publication, open, closed or merged', () => {
+  const mention = own({
+    number: 64,
+    pullRequestId: 9064,
+    headRef: 'fix/elsewhere',
+    body: 'Follows the question of #3',
+    author: { id: 10, login: 'human', type: 'User' },
+    association: ['cross-reference'],
+  });
+  for (const state of [{}, { state: 'closed' as const }, { state: 'closed' as const, merged: true }]) {
+    const decision = decideDiscovery({ expect, attempted: false, observation: observed([{ ...mention, ...state }]) });
+    assert.deepEqual([decision.outcome, decision.reasons], ['absent', []], JSON.stringify(state));
+  }
+});
+
+test('a foreign PR closed without merge that claims the Ticket never holds the publication; reopened or merged, it does', () => {
   const foreign = own({
     number: 64,
     pullRequestId: 9064,
     headRef: 'fix/elsewhere',
-    body: 'Fixes the gate of #3',
+    body: 'Fixes #3',
     author: { id: 10, login: 'human', type: 'User' },
+    association: ['closing-reference', 'cross-reference'],
   });
   const closed = decideDiscovery({ expect, attempted: false, observation: observed([{ ...foreign, state: 'closed' }]) });
   assert.deepEqual([closed.outcome, closed.reasons], ['absent', []]);
