@@ -31,3 +31,6 @@ Status: aceita (2026-12-03, grilling de #258). Implementada em parte: desde #280
   ordem, e toda chamada depois de um handoff aceito é recusada antes do Sandbox; a captura vê exatamente os efeitos anteriores a ele.
   Contar o lote pela mensagem do modelo não é confiável aqui: o binário pode começar a executar uma chamada antes de emitir as
   seguintes. A descrição da ferramenta continua pedindo a chamada sozinha.
+
+**Nota (spec #544).** As ferramentas servidas por MCP passam a ser as do Pi sem patch: o Pi roda como é publicado
+([ADR 0017](0017-pi-runs-as-published-without-sdk-patches.md)), e o teto de saída do `bash` vale igual nos dois Harnesses.
