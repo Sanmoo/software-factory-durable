@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
 import { createGitHubAccess } from '../../src/platform/github/index.js';
 import { composeProductionExecution } from '../../src/entrypoints/controller/composition.js';
 import { productionProfile } from '../../src/entrypoints/release.js';
@@ -46,7 +45,6 @@ export async function composeCrashInstallation(input: { root: string; executable
   const composed = await composeProductionExecution({
     root: input.root,
     effective,
-    guestAssets: { directory: join(input.root, 'guest'), manifestSha256: 'a'.repeat(64) },
     github,
     lambda,
   });

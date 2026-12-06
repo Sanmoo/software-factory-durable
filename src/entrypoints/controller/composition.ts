@@ -41,7 +41,6 @@ import {
   retiredAdapterActivity,
   sandboxAdapters,
   selectSandboxAdapter,
-  type GuestAssetPin,
   type InvestigationAgent,
   type GuestTransport,
   type LambdaBootClock,
@@ -132,8 +131,6 @@ export type ProductionInput = {
     /** Ticket 30: configuration `retentionDays` (default 30). */
     retentionDays?: number;
   };
-  /** Guest asset pin of the VERIFIED running release (trusted composition data, never YAML). #62: absent when it distributes none. */
-  guestAssets?: GuestAssetPin;
   github: GitHubAccess;
   /**
    * v2 ticket 06: what stands UNDER the Lambda adapter (the AWS account, the transport to the guest, the clocks of its waits and the worker
@@ -494,7 +491,7 @@ function compositionRefusal(
 /**
  * Production composition of the execution ports (ticket 32; deferred to the release by tickets 09/10/12/20): the same public Sandbox,
  * Workers and Builder credential implementations the qualification recipes composed, with the release's single worker profile, the
- * latest registered skill pack with the continuation capability, session observation (ticket 11), parallel multi-round reviews (ticket 13), configured capacity/sandbox and the release's guest assets.
+ * latest registered skill pack with the continuation capability, session observation (ticket 11), parallel multi-round reviews (ticket 13), and configured capacity/sandbox.
  * No broker, scheduler or registry: plain objects handed to `openControl`. A role whose configured provider/model is not exactly the
  * release profile refuses the whole composition (spec §6.1: explicit per role, no default or fallback, no partial application).
  */
@@ -503,7 +500,6 @@ export async function composeProductionExecution(input: ProductionInput): Promis
       status: 'composed';
       ports: AdapterExecutionPorts;
       summary: {
-        guestAssets: GuestAssetPin | null;
         artifactSeeds: string[];
         profiles: Record<Role, ProfileSummary>;
       };
@@ -540,7 +536,6 @@ export async function composeProductionExecution(input: ProductionInput): Promis
     const service = createSandbox({
       root: input.root,
       adapter: selected.adapter,
-      ...(input.guestAssets ? { guestAssets: input.guestAssets } : {}),
       repositoryFetch,
       artifactSeeds: [{ name: pack.seedName, directory: pack.directory }],
       // This process launches the workers, so it hosts the owner of every Lambda boot it starts.
@@ -672,7 +667,6 @@ export async function composeProductionExecution(input: ProductionInput): Promis
     status: 'composed',
     ports,
     summary: {
-      guestAssets: input.guestAssets ?? null,
       artifactSeeds: [pack.seedName],
       profiles: Object.fromEntries(
         roles.map(role => {

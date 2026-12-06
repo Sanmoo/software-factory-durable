@@ -44,7 +44,7 @@ async function read(yaml: string, triageHost: InvestigationHostProbe = capable) 
   const root = await mkdtemp(join(tmpdir(), 'factory-config-triage-'));
   try {
     await writeFile(join(root, 'config.yaml'), yaml);
-    return await readConfiguration(root, undefined, { triageHost });
+    return await readConfiguration(root, { triageHost });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

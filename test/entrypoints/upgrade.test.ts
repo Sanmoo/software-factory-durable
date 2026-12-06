@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { inspectStorage, openControl, type StorageInspection } from '../../src/control/index.js';
 import { readJournal, upgrade, upgradeBlocksStart, type UpgradeReport } from '../../src/entrypoints/controller/upgrade.js';
@@ -52,7 +52,6 @@ test('check verifies every compatibility point read-only; apply refuses a requir
       'upgrade:slots',
       'upgrade:protocol',
       'upgrade:profiles',
-      'upgrade:environments',
     ],
   );
   const profiles = checked.checks.find(item => item.id === 'upgrade:profiles')!;
@@ -88,7 +87,7 @@ test('check verifies every compatibility point read-only; apply refuses a requir
   assert.ok(blocked(await upgrade(context, 'check')).includes('upgrade:previous'));
 });
 
-test('incompatibility is refused before any change: not paused, unclean stop, unknown document, foreign environment assets, invalid configuration', async t => {
+test('incompatibility is refused before any change: not paused, unclean stop, unknown document, invalid configuration', async t => {
   // Not paused (format 2 storage written by the current release, which recorded a clean stop, but never paused).
   const fresh = await installation({ previousStorage: true });
   t.after(() => rm(fresh.root, { recursive: true, force: true }));
@@ -107,7 +106,7 @@ test('incompatibility is refused before any change: not paused, unclean stop, un
   assert.deepEqual([notPaused.code, blocked(notPaused)], ['UPGRADE_INCOMPATIBLE', ['upgrade:pause']]);
   assert.deepEqual(await snapshot(fresh.root, fresh.context.storagePath), before);
 
-  // Unknown document kind, an environment prepared with other guest assets and an invalid configuration, at once.
+  // Unknown document kind and an invalid configuration, at once.
   const bad = await rootWithFormatOne(t);
   const source = join(bad.root, 'run', 'copy.sqlite');
   await writeFormatOne(bad.context.storagePath, source, [{ kind: 'factory.future', version: 1, value: { x: 1 } }]);
@@ -115,34 +114,11 @@ test('incompatibility is refused before any change: not paused, unclean stop, un
   await rm(`${bad.context.storagePath}-wal`, { force: true });
   await rm(`${bad.context.storagePath}-shm`, { force: true });
   await writeFormatOne(source, bad.context.storagePath);
-  const workId = 'w-foreign';
-  const environment = `env-${sha(workId)}`;
-  await mkdir(join(bad.root, 'environments', environment), { mode: 0o700 });
-  await writeFile(
-    join(bad.root, 'environments', environment, 'owner.json'),
-    JSON.stringify({
-      version: 1,
-      workId,
-      environment,
-      configuration: {
-        schemaVersion: 1,
-        profile: 'gondolin-qemu-alpine-dev-v1',
-        memoryMiB: 2048,
-        vcpus: 2,
-        diskGiB: 40,
-        shutdownGraceSeconds: 30,
-        minFreeSpaceGiB: 4,
-      },
-      guestAssets: { directory: join(bad.root, 'assets', 'guest', 'b'.repeat(64)), manifestSha256: 'b'.repeat(64) },
-    }),
-    { mode: 0o600 },
-  );
-  await writeFile(join(bad.root, 'environments', environment, 'ready.json'), JSON.stringify({ environment }), { mode: 0o600 });
   await writeFile(join(bad.root, 'config.yaml'), 'schemaVersion: 3\noperators: [operador]\n', { mode: 0o600 });
   const snapshotBad = await snapshot(bad.root, bad.context.storagePath);
   const refused = await upgrade(bad.context, 'apply', { migrate: fromOne });
   assert.equal(refused.code, 'UPGRADE_INCOMPATIBLE');
-  assert.deepEqual(blocked(refused), ['upgrade:configuration', 'upgrade:storage', 'upgrade:environments']);
+  assert.deepEqual(blocked(refused), ['upgrade:configuration', 'upgrade:storage']);
   assert.match(
     refused.checks.find(item => item.id === 'upgrade:configuration')!.message,
     /CONFIGURATION_SCHEMA_VERSION_NOT_4 schemaVersion \(Remove operators and declare schemaVersion: 4\./,
@@ -255,7 +231,7 @@ test('resume re-verifies the migrated storage against the journal: a changed sta
   assert.equal((await upgradeBlocksStart(root))?.code, 'UPGRADE_INCOMPLETE');
 });
 
-test('rollback applies the same pre-checks as apply (pause, stop, environments, configuration)', async t => {
+test('rollback applies the same pre-checks as apply (pause, stop, configuration)', async t => {
   const fixture = await installation({ previousStorage: true });
   t.after(() => rm(fixture.root, { recursive: true, force: true }));
   await storageWithPendingQuestion(fixture.context.storagePath);

@@ -84,7 +84,7 @@ type World = Awaited<ReturnType<typeof triageWorld>>;
 
 async function effectiveOf(root: string, yaml: string) {
   await writeFile(join(root, 'config.yaml'), yaml);
-  const { configuration } = await readConfiguration(root, undefined, { triageHost: async () => [] });
+  const { configuration } = await readConfiguration(root, { triageHost: async () => [] });
   assert.equal(configuration.valid, true, JSON.stringify(configuration));
   if (!configuration.valid) throw new Error('unreachable');
   assert.deepEqual(configuration.effective.triage, { status: 'on' });
@@ -179,7 +179,6 @@ test('GitHub: a needs-triage issue is investigated, its Verdict published, and a
   const composed = await composeProductionExecution({
     root: world.root,
     effective,
-    guestAssets: { directory: join(world.root, 'guest'), manifestSha256: 'a'.repeat(64) },
     github,
   });
   assert.equal(composed.status, 'composed');

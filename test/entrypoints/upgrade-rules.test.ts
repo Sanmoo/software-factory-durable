@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ReleaseManifest } from '../../src/entrypoints/release.js';
 import {
-  environmentsCheck,
   migrationRequestDecision,
   releaseConfigurationSupport,
   rollbackConfigurationRefusal,
@@ -137,41 +136,6 @@ test('both rollback verdicts, data and configuration, are reported whatever the 
       nextStep: 'Nothing to do.',
     },
   ]);
-});
-
-const profile = 'gondolin-qemu-alpine-dev-v1';
-const assets = { directory: '/root/assets/guest/a', manifestSha256: 'a'.repeat(64) };
-const environment = (name: string, fields: { guestAssets?: typeof assets | null; profile?: string | null } = {}) => ({
-  environment: name,
-  guestAssets: fields.guestAssets === undefined ? assets : fields.guestAssets,
-  profile: fields.profile === undefined ? profile : fields.profile,
-});
-
-test('persistent environments are compatible only with the same resolved guest assets, manifest and Sandbox profile of the target', () => {
-  const ok = environmentsCheck([environment('env-1'), environment('env-2')], assets, profile);
-  assert.deepEqual([ok.id, ok.status], ['upgrade:environments', 'ok']);
-  assert.equal(ok.message, `2 persistent environment(s) depend on guest assets ${'a'.repeat(64)}, which the target uses unchanged.`);
-  const refused = environmentsCheck(
-    [
-      environment('env-ok'),
-      environment('env-dir', { guestAssets: { ...assets, directory: '/root/assets/guest/b' } }),
-      environment('env-sha', { guestAssets: { ...assets, manifestSha256: 'b'.repeat(64) } }),
-      environment('env-profile', { profile: 'other-profile' }),
-      environment('env-unreadable', { guestAssets: null, profile: null }),
-    ],
-    assets,
-    profile,
-  );
-  assert.equal(refused.status, 'blocked');
-  assert.match(refused.message, /^Environment\(s\) env-dir, env-sha, env-profile, env-unreadable depend on other guest assets\/profile or are unreadable/);
-});
-
-test('a target without guest assets is accepted while no persistent environment exists, and blocked by any that does', () => {
-  const free = environmentsCheck([], undefined, profile);
-  assert.deepEqual([free.status, free.message], ['ok', 'The target distributes no guest assets and no persistent environment depends on them.']);
-  const dependent = environmentsCheck([environment('env-x')], undefined, profile);
-  assert.equal(dependent.status, 'blocked');
-  assert.match(dependent.message, /env-x/);
 });
 
 test('#459: a migration into format 5 is blocked while a Slot is held, with its diagnostic; any other upgrade is not concerned', () => {

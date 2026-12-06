@@ -58,8 +58,7 @@ async function composePorts(
 ): Promise<{ ports: { execution?: AdapterExecutionPorts; triage?: TriagePorts } } | { refusal: Record<string, unknown> }> {
   if (!release.release) return { ports: {} };
   const { composeProductionExecution, composeProductionTriage } = compose;
-  // #62: a release without guest assets is composed too; the composition refuses the adapter that needs them.
-  const execution = await composeProductionExecution({ root, effective, ...(release.guestAssets ? { guestAssets: release.guestAssets } : {}), github });
+  const execution = await composeProductionExecution({ root, effective, github });
   const triage = execution.status === 'refused' ? execution : await composeProductionTriage({ root, effective, github, release: release.release.release });
   if (triage.status === 'refused')
     return { refusal: { code: 'CONFIGURATION_UNSUPPORTED', reason: triage.code, roles: triage.roles, message: refusalMessages[triage.code] } };
@@ -108,7 +107,7 @@ async function own(root: string): Promise<number> {
     );
     return 2;
   }
-  const validated = await readConfiguration(paths.root, release.guestAssets);
+  const validated = await readConfiguration(paths.root);
   if (!validated.configuration.valid) {
     console.error(
       JSON.stringify({

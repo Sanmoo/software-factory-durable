@@ -26,12 +26,11 @@ const effective = {
   ],
 };
 const github = { appId: 1 } as unknown as GitHubAccess;
-const guestAssets = { directory: '/release/guest', manifestSha256: 'a'.repeat(64) };
 
 test('production composition preserves no evidence the Lambda adapter does not keep and composes the Sandbox removal', async t => {
   const root = await mkdtemp(join(tmpdir(), 'factory-delivery-composition-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const composed = await composeProductionExecution({ root, effective, guestAssets, github });
+  const composed = await composeProductionExecution({ root, effective, github });
   assert.equal(composed.status, 'composed');
   if (composed.status !== 'composed') return;
   const cleanup = composed.ports.cleanup!;
@@ -63,7 +62,7 @@ test('production composition preserves no evidence the Lambda adapter does not k
 test('ticket 30: production composition copies a recorded Builder session out of its runtime tree (hash-verified) and composes retention from `retentionDays`', async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'factory-retention-composition-')));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const composed = await composeProductionExecution({ root, effective: { ...effective, retentionDays: 9 }, guestAssets, github });
+  const composed = await composeProductionExecution({ root, effective: { ...effective, retentionDays: 9 }, github });
   assert.equal(composed.status, 'composed');
   if (composed.status !== 'composed') return;
   const cleanup = composed.ports.cleanup!;
@@ -162,7 +161,7 @@ test('ticket 30: production composition copies a recorded Builder session out of
 test('a recorded Builder session on the Claude Code Harness is preserved as its opaque native file, never read as a Pi session', async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'factory-retention-claude-code-')));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const composed = await composeProductionExecution({ root, effective, guestAssets, github });
+  const composed = await composeProductionExecution({ root, effective, github });
   assert.equal(composed.status, 'composed');
   if (composed.status !== 'composed') return;
   const details = composed.ports.cleanup!.details!;

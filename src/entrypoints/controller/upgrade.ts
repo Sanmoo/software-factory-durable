@@ -17,7 +17,6 @@ import {
 } from '../../control/index.js';
 import { protocolVersion } from '../../protocol/index.js';
 import { controllerPaths, startFailureCause, verifyControllerLock } from '../../platform/host/index.js';
-import { environmentDependencies } from '../../sandbox/index.js';
 import { readConfiguration } from '../configuration.js';
 import {
   applicationRoot,
@@ -34,7 +33,6 @@ import {
 } from '../release.js';
 import {
   check,
-  environmentsCheck,
   migrationRequestDecision,
   releaseConfigurationSupport,
   rollbackConfigurationRefusal,
@@ -59,8 +57,6 @@ export type UpgradeTarget = {
   manifest: ReleaseManifest;
   manifestSha256: string;
   checks: Diagnostic[];
-  /** #62: absent when the target release distributes no guest assets. */
-  guestAssets?: { directory: string; manifestSha256: string };
 };
 export type UpgradeContext = {
   root: string;
@@ -237,24 +233,6 @@ function summary(inspection: StorageInspection): StorageSummary {
   };
 }
 
-/** The guest asset pin of a recognized release of this root, as an upgrade target field (none when it distributes no guest assets). */
-function releaseAssetsPin(root: string, manifest: ReleaseManifest): Pick<UpgradeTarget, 'guestAssets'> {
-  const declared = manifest.guestAssets;
-  return declared ? { guestAssets: { directory: join(root, declared.path), manifestSha256: declared.manifestSha256 } } : {};
-}
-
-/** The persistent environments of the root against the target's guest assets, compared by real path. */
-async function environmentsCompatibility(root: string, targetAssets: UpgradeTarget['guestAssets']): Promise<Diagnostic> {
-  const resolved = async (pin: { directory: string; manifestSha256: string }) => ({
-    directory: await realpath(pin.directory).catch(() => pin.directory),
-    manifestSha256: pin.manifestSha256,
-  });
-  const environments = [];
-  for (const item of await environmentDependencies(root))
-    environments.push({ ...item, guestAssets: item.guestAssets ? await resolved(item.guestAssets) : null });
-  return environmentsCheck(environments, targetAssets ? await resolved(targetAssets) : undefined, productionProfile.sandboxProfile);
-}
-
 /**
  * The Triage requests of the storage. An investigation under way, a stop not confirmed and a retained unit of
  * Triage capacity block, as an unsettled Execution and a held Slot do, until a reconciling boot settles them. A queued request and a
@@ -295,7 +273,7 @@ async function compatibility(context: UpgradeContext, phase: 'before-migration' 
   const { root, target } = context;
   const checks: Diagnostic[] = [];
   const support = releaseStorageSupport(target.manifest);
-  // Target release: manifest, location, Node range and its guest asset pin (selection is what the upgrade changes).
+  // Target release: manifest, location and Node range (selection is what the upgrade changes).
   const targetBlocked = target.checks.filter(item => item.status === 'blocked' && item.id !== 'release:selected');
   checks.push(
     check(
@@ -329,7 +307,7 @@ async function compatibility(context: UpgradeContext, phase: 'before-migration' 
     previous = selected;
   }
   // Configuration and worker profile of the target, exactly as its controller would validate them (no partial application).
-  const configuration = await readConfiguration(root, target.guestAssets);
+  const configuration = await readConfiguration(root);
   const models = configuration.configuration.valid ? productionModelChecks(configuration.configuration.effective.models) : [];
   // An accepted Harness not yet proven (`unverified`) is the doctor's warning, never an upgrade block.
   const modelsOk = models.every(item => item.status !== 'blocked');
@@ -438,8 +416,6 @@ async function compatibility(context: UpgradeContext, phase: 'before-migration' 
       'No session is converted or migrated; an incompatible session is replaced explicitly at its next activation.',
     ),
   );
-  // Environments: disks/bases are never migrated; a disk prepared with other guest assets or another profile cannot be booted by the target.
-  checks.push(await environmentsCompatibility(root, target.guestAssets));
   return { checks, inspection, storage: storageSummary, required, previous, support };
 }
 
@@ -538,16 +514,10 @@ async function finish(context: UpgradeContext, journal: UpgradeJournal, command:
 }
 
 /** The rollback verdict on config.yaml, read as the previous release would read it (an invalid config.yaml is left to the pre-checks). */
-async function rollbackConfiguration(
-  root: string,
-  previous: ReleaseManifest,
-  guestAssets: UpgradeTarget['guestAssets'],
-  journal: UpgradeJournal,
-  forward: string,
-) {
+async function rollbackConfiguration(root: string, previous: ReleaseManifest, journal: UpgradeJournal, forward: string) {
   const declared = releaseConfigurationSupport(previous);
   if (declared === null) return rollbackConfigurationRefusal(null, null, journal, forward);
-  const configuration = await readConfiguration(root, guestAssets);
+  const configuration = await readConfiguration(root);
   return rollbackConfigurationRefusal(
     declared,
     configuration.configuration.valid ? configuration.configuration.effective.schemaVersion : null,
@@ -607,7 +577,7 @@ export async function upgrade(context: UpgradeContext, command: UpgradeCommand, 
     }
     if (journal.state === 'rolled-back') return report(command, 'UPGRADE_NOT_IN_PROGRESS', context, { journal, nextStep: 'Already rolled back.' });
     // Rollback: only to the recorded previous release, with the same pre-checks as an apply TO it (pause, stop, registry, configuration,
-    // environments/assets, storage format it operates); an unknown format (no storage) is refused.
+    // storage format it operates); an unknown format (no storage) is refused.
     const previousDirectory = join(root, 'releases', journal.from.release);
     const recognized = await verifyReleaseTree(previousDirectory);
     if (
@@ -623,12 +593,11 @@ export async function upgrade(context: UpgradeContext, command: UpgradeCommand, 
     // Data AND configuration are pre-checked against the previous release before anything is reselected; both verdicts are reported.
     const inspection = await inspectStorage(context.storagePath);
     const format = inspection.kind === 'storage' ? inspection.format : null;
-    const towardsAssets = releaseAssetsPin(root, recognized.manifest);
     const forward =
       `Keep ${journal.to.release} selected and correct forward with it; there is no reverse migration, and an earlier copy of the storage ` +
       'would not undo or safely replay what GitHub or Jira already received.';
     const dataRefusal = rollbackStorageRefusal(format, journal, forward);
-    const configurationRefusal = await rollbackConfiguration(root, recognized.manifest, towardsAssets.guestAssets, journal, forward);
+    const configurationRefusal = await rollbackConfiguration(root, recognized.manifest, journal, forward);
     const rollbackChecks = rollbackPrechecks(dataRefusal, configurationRefusal, format, journal);
     const refusal = dataRefusal ?? configurationRefusal;
     if (refusal) {
@@ -647,7 +616,6 @@ export async function upgrade(context: UpgradeContext, command: UpgradeCommand, 
         manifest: recognized.manifest,
         manifestSha256: recognized.manifestSha256,
         checks: [],
-        ...towardsAssets,
       },
     };
     const prechecks = await compatibility(towards, 'after-migration');
@@ -775,7 +743,6 @@ async function main(args: string[]): Promise<number> {
         manifest: release.manifest,
         manifestSha256: release.release!.manifestSha256,
         checks: release.checks,
-        ...(release.guestAssets ? { guestAssets: release.guestAssets } : {}),
       },
     },
     command as UpgradeCommand,

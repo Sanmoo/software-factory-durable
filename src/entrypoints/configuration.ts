@@ -88,13 +88,11 @@ function listedAdapters(input: unknown): { configuration: unknown; concurrency?:
 }
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
-/** `guestAssets`: the pin of a recognized release (trusted composition data), never read from the YAML. */
 /** `triageHost`: what the Host lacks to triage; the real PATH and user systemd by default, a double in tests. */
 /** `lambdaService` (v2 ticket 02): how a Lambda installation's AWS account is reached; the `aws` CLI by default, a double in tests.
  * `lambdaHostTool`: whether a host tool of the Lambda channel can be run; the real PATH by default, a double in tests. */
 export async function readConfiguration(
   root: string,
-  guestAssets?: { directory: string; manifestSha256: string },
   {
     lambdaService,
     lambdaHostTool,
@@ -104,7 +102,6 @@ export async function readConfiguration(
   const composeSandbox = () =>
     createSandbox({
       root,
-      ...(guestAssets ? { guestAssets } : {}),
       ...(lambdaService ? { lambdaService } : {}),
       ...(lambdaHostTool ? { lambdaHostTool } : {}),
     });

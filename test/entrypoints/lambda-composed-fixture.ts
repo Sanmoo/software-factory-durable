@@ -150,7 +150,6 @@ export async function runComposedControl(
   const composed = await composeProductionExecution({
     root: world.root,
     effective: configured,
-    guestAssets: { directory: join(world.root, 'guest'), manifestSha256: 'a'.repeat(64) },
     github,
     lambda: {
       service: input.service ?? fake.service,

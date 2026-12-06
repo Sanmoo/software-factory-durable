@@ -7,21 +7,16 @@ import { buildRelease } from '../../src/entrypoints/release-build.js';
 import { productionSkillPack } from '../../src/entrypoints/controller/composition.js';
 import { factorySkillPackIds } from '../../src/contracts/index.js';
 import { claudeCodeExecutable } from '../../src/workers/index.js';
-import { builtRelease, check, id, manifestSha256, sha, type Check } from './release-fixture.js';
+import { builtRelease, check, id, sha, type Check } from './release-fixture.js';
 
 // I-local: artifact layout/manifest pins, a changed or mis-extracted release that still runs, and a foreign-root or manifestless one that fails.
-let work: string,
-  assets: string,
-  output: string,
-  root: string,
-  report: Awaited<ReturnType<typeof buildRelease>>,
-  factory: Awaited<ReturnType<typeof builtRelease>>['factory'];
-before(async () => ({ work, assets, output, root, report, factory } = await builtRelease()));
+let work: string, output: string, root: string, report: Awaited<ReturnType<typeof buildRelease>>, factory: Awaited<ReturnType<typeof builtRelease>>['factory'];
+before(async () => ({ work, output, root, report, factory } = await builtRelease()));
 after(async () => {
   if (work) await rm(work, { recursive: true, force: true });
 });
 
-test('build: one exclusive archive with checksum and manifest declaring the Node range and pinning SDKs/Gondolin/assets/profile/tooling, and no Node nor anything of development', async () => {
+test('build: one exclusive archive with checksum and manifest declaring the Node range and pinning SDK/skill packs/tooling, and no guest assets, Gondolin SDK, Node nor anything of development', async () => {
   assert.deepEqual((await readdir(output)).sort(), [
     'build-report.json',
     'release-manifest.json',
@@ -29,20 +24,19 @@ test('build: one exclusive archive with checksum and manifest declaring the Node
     `software-factory-${id}.tar.sha256`,
   ]);
   assert.equal(await readFile(join(output, `${report.archive}.sha256`), 'utf8'), `${sha(await readFile(join(output, report.archive)))}  ${report.archive}\n`);
-  await assert.rejects(buildRelease({ release: id, output, guestAssets: { directory: assets, manifestSha256 } }), /RELEASE_OUTPUT_EXISTS/);
+  await assert.rejects(buildRelease({ release: id, output }), /RELEASE_OUTPUT_EXISTS/);
   const listing = spawnSync('tar', ['-tf', join(output, report.archive)], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
     .stdout.trim()
     .split('\n');
   assert.ok(
-    listing.every(path => path === 'factory' || path.startsWith(`releases/`) || path.startsWith('assets/')),
-    'only launcher, release and assets',
+    listing.every(path => path === 'factory' || path.startsWith(`releases/`)),
+    'only launcher and release: no guest assets',
   );
   assert.ok(listing.includes(`releases/${id}/dist/src/entrypoints/cli.js`));
   assert.ok(!listing.some(path => path.startsWith(`releases/${id}/node/`)), 'the release carries no Node');
   for (const pack of factorySkillPackIds) assert.ok(listing.includes(`releases/${id}/assets/skill-pack/${pack}/manifest.json`), pack);
   // v2 ticket 02 (V2-31): the release carries the Lambda account template and the Operator's instructions for it.
   assert.ok(listing.includes(`releases/${id}/assets/lambda/account-template.yaml`) && listing.includes(`releases/${id}/docs/lambda-installation.md`));
-  assert.ok(listing.includes(`assets/guest/${manifestSha256}/rootfs.ext4`));
   const release = listing.filter(path => path.startsWith(`releases/${id}/`)).map(path => path.slice(`releases/${id}/`.length));
   // Development instruments are absent; type-only packages stay only where an upstream runtime package declares them (lockfile closure).
   for (const forbidden of [
@@ -53,6 +47,10 @@ test('build: one exclusive archive with checksum and manifest declaring the Node
     /^test\//,
     /^\.scratch\/factory-development-sdk/,
     /^docs\/evidence\/05-sdk-/,
+    // Nothing of Gondolin: its SDK profile, its evidence and the guest profile its assets were built from.
+    /^\.scratch\/factory-development-gondolin/,
+    /^docs\/evidence\/gondolin-sdk-v1\//,
+    /^provenance\//,
   ]) {
     assert.ok(!release.some(path => forbidden.test(path)), String(forbidden));
   }
@@ -68,8 +66,8 @@ test('build: one exclusive archive with checksum and manifest declaring the Node
   const manifest = JSON.parse(await readFile(join(root, 'releases', id, 'release-manifest.json'), 'utf8'));
   assert.equal(await readFile(join(output, 'release-manifest.json'), 'utf8'), await readFile(join(root, 'releases', id, 'release-manifest.json'), 'utf8'));
   assert.equal(sha(await readFile(join(output, 'release-manifest.json'))), report.manifestSha256);
-  // Identity and pins only, without the entry lists of the release or of its guest assets.
-  assert.deepEqual([manifest.files, manifest.guestAssets.files, manifest.guestAssets.manifestSha256], [undefined, undefined, manifestSha256]);
+  // Identity and pins only: no entry lists, no guest asset pin.
+  assert.deepEqual([manifest.files, manifest.guestAssets], [undefined, undefined]);
   assert.deepEqual(manifest.node, { version: '24.21.0', major: 24, minimum: '24.21.0' });
   // The Factory's static binary ships for each Sandbox architecture, pinned by its hash.
   for (const platform of ['linux-amd64', 'linux-arm64']) {
@@ -85,8 +83,11 @@ test('build: one exclusive archive with checksum and manifest declaring the Node
   // The Pi ships as installed: the runtime id of its version, no patched SDK profile (ADR 0017).
   assert.equal(manifest.production.sdkProfileId, 'pi-1.8.0');
   assert.deepEqual(Object.keys(metadata.pi.codingAgent).sort(), ['integrity', 'license', 'version']);
-  assert.equal(metadata.gondolin.version, '0.14.0');
-  assert.equal(metadata.gondolin.profile.dependencyLink, '../../node_modules');
+  assert.deepEqual(
+    [metadata.gondolin, metadata.guestAssets, metadata.guestProfile, metadata.formats.sandboxProfile],
+    [undefined, undefined, undefined, undefined],
+  );
+  assert.deepEqual([manifest.production.sandboxProfile, manifest.production.gondolinSdkProfileId], [undefined, undefined]);
   assert.deepEqual(
     metadata.skillPacks.map((pack: { id: string }) => pack.id),
     [...factorySkillPackIds],
@@ -95,7 +96,6 @@ test('build: one exclusive archive with checksum and manifest declaring the Node
   assert.ok(metadata.skillPacks.every((pack: { licenses: unknown[]; credits: string }) => pack.licenses.length > 0 && pack.credits));
   assert.equal(metadata.protocol.version, 1);
   assert.deepEqual(metadata.formats.configuration, [4], 'the only config.yaml schema the release reads');
-  assert.ok(metadata.guestProfile.apkPackages.includes('docker'));
   assert.equal(metadata.runtime.lockfileSha256, sha(await readFile('package-lock.json')));
   assert.ok(metadata.runtime.packages.length > 100);
   assert.ok(metadata.runtime.packages.every((item: { integrity: string | null; license: string | null }) => item.integrity && item.license));
@@ -131,7 +131,11 @@ test('a release serves only its own canonical root; an extraction without -p and
   assert.equal(wrong.status, 0, wrong.stderr);
   const wrongChecks: Check[] = JSON.parse(wrong.stdout).diagnostics.checks;
   assert.equal(check(wrongChecks, 'release:manifest')?.status, 'ok');
-  assert.equal(check(wrongChecks, 'guest-assets:manifest')?.status, 'ok', 'the asset pin of the recognized release reaches the Sandbox');
+  assert.deepEqual(
+    wrongChecks.filter(item => /assets/.test(item.id)),
+    [],
+    'no guest asset check',
+  );
   // A changed distributed file: the launcher still runs the release, and the doctor reports the manifest to compare with the build report.
   const target = join(root, 'releases', id, 'assets/skill-pack/factory-skills-v3/manifest.json');
   const original = await readFile(target);
@@ -154,7 +158,7 @@ test('a release serves only its own canonical root; an extraction without -p and
   }
 });
 
-test('a changed guest asset is refused by the Sandbox, not the release; a release without a manifest fails closed before storage and independent of root', async () => {
+test('a release without a manifest fails closed before storage and independent of root', async () => {
   const extract = async (name: string) => {
     const directory = join(work, name);
     await mkdir(directory, { mode: 0o700 });
@@ -164,18 +168,7 @@ test('a changed guest asset is refused by the Sandbox, not the release; a releas
   };
   const configuration = (text: string) =>
     text.replaceAll('{ provider: null, model: null }', '{ provider: openai, model: gpt-6-luna }').replace('appId: null', 'appId: 123');
-  // (1) A guest-asset file whose bytes change: the release still recognizes its pin, and the Sandbox's own check refuses the asset.
-  const tampered = await extract('asset-tampered');
-  assert.equal(spawnSync(join(tampered, 'factory'), ['setup', '--json']).status, 0);
-  await writeFile(join(tampered, 'assets', 'guest', manifestSha256, 'rootfs.ext4'), 'rootfs fixturf\n'); // same size, different bytes
-  await writeFile(join(tampered, 'config.yaml'), configuration(await readFile(join(tampered, 'config.yaml'), 'utf8')));
-  const doctor = JSON.parse(spawnSync(join(tampered, 'factory'), ['doctor', '--json'], { encoding: 'utf8' }).stdout);
-  assert.notEqual(doctor.code, 'RELEASE_INVALID');
-  assert.deepEqual(
-    ['release:manifest', 'release:assets', 'guest-assets:manifest', 'guest-assets:rootfs'].map(item => check(doctor.checks, item)?.status),
-    ['ok', 'ok', 'ok', 'blocked'],
-  );
-  // (2) A release whose manifest is missing or unreadable never falls back to "development", and its root stays pinned.
+  // A release whose manifest is missing or unreadable never falls back to "development", and its root stays pinned.
   const manifestless = await extract('manifestless');
   await rm(join(manifestless, 'releases', id, 'release-manifest.json'));
   const missing = spawnSync(join(manifestless, 'factory'), ['doctor', '--json'], { encoding: 'utf8' });

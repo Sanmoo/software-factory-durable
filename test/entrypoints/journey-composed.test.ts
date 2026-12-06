@@ -385,7 +385,6 @@ test('composed: one owner run of the production composition carries ONE Ticket f
   const composed = await composeProductionExecution({
     root: world.root,
     effective,
-    guestAssets: { directory: join(world.root, 'guest'), manifestSha256: 'a'.repeat(64) },
     github,
   });
   assert.equal(composed.status, 'composed');

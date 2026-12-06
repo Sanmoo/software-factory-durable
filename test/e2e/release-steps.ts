@@ -5,7 +5,7 @@ import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/
 import { join } from 'node:path';
 import { After, Given, Then, When, setDefaultTimeout, setWorldConstructor } from '@cucumber/cucumber';
 import { remainingMs } from '../runner/budget.js';
-import { id, releaseBuild } from '../entrypoints/release-fixture.js';
+import { releaseBuild } from '../entrypoints/release-fixture.js';
 
 // The steps of the @release features: the Factory of the run's release build, extracted into a root of the scenario's own and run as a
 // process. A step observes the Factory only through the text the commands print and the files of the installation and of the process's
@@ -38,12 +38,8 @@ Given('uma release da Factory sem assets de guest, extraída numa raiz de instal
   await mkdir(this.root, { mode: 0o700 });
   const extracted = spawnSync('tar', ['-xpkf', join(output, report.archive), '-C', this.root], { encoding: 'utf8' });
   assert.equal(extracted.status, 0, extracted.stderr);
-  // The copy declares no guest assets, as a build without them writes its manifest.
-  const manifestPath = join(this.root, 'releases', id, 'release-manifest.json');
-  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
-  delete manifest.guestAssets;
-  await writeFile(manifestPath, JSON.stringify({ ...manifest, metadata: { ...manifest.metadata, guestAssets: null } }));
-  await rm(join(this.root, 'assets', 'guest'), { recursive: true });
+  // The release distributes no guest assets: its build has none to distribute.
+  assert.equal(existsSync(join(this.root, 'assets')), false, 'no assets directory in the extracted release');
 
   // The launcher resolves its root with `dirname` and runs the host `node`: the run's own. Nothing else of the host is on the PATH.
   const bin = join(work, 'bin');
@@ -127,7 +123,7 @@ Then('o doctor não exige assets de guest', function (this: ReleaseWorld) {
     this.last!.output,
   );
   assert.deepEqual(
-    output.filter(line => /^(release:assets-required|guest-assets:[\w-]+):/.test(line)),
+    output.filter(line => /^(release:assets[\w-]*|permissions:assets|guest-assets:[\w-]+):/.test(line)),
     [],
   );
 });

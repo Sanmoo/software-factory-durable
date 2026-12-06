@@ -215,7 +215,7 @@ async function triageInstallation(missing: ('rg' | 'bwrap')[]) {
   await mkdir(join(root, 'credentials'), { mode: 0o700 });
   await writeFile(join(root, 'credentials', 'jira-token'), `${sentinel}\n`, { mode: 0o600 });
   await writeFile(join(root, 'config.yaml'), v4);
-  const configuration = (await readConfiguration(root, undefined, { triageHost: async () => missing })).configuration;
+  const configuration = (await readConfiguration(root, { triageHost: async () => missing })).configuration;
   assert.equal(configuration.valid, true, JSON.stringify(configuration));
   if (!configuration.valid) throw new Error('unreachable');
   return { root, effective: configuration.effective };
