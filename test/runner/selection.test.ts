@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  casesWithoutRoot,
   classifyComposition,
   dependents,
   matchesAny,
@@ -533,6 +534,82 @@ test('a change to a composition test or to a test module it imports or runs sele
     plan.composition?.find(item => item.test === 'test/workers/via-fixture.test.ts')?.trigger,
     { entrypoint: 'test', file: 'test/workers/cli-fixture.ts' },
   );
+});
+
+// A case of a composition test that runs no root proves something by import, which no change selects it for: the scan points it out.
+const caseSources = new Map(
+  Object.entries({
+    'test/workers/cases.test.ts': [
+      "import { runCli } from './cli-fixture.js';",
+      "import { parse } from '../../src/other.js';",
+      '',
+      "const cli = resolve('dist/src/entrypoints/cli.js');",
+      'async function started(',
+      '  options = {},',
+      '): Promise<number> {',
+      "  return spawn(process.execPath, ['--import', hooks, cli, 'run']);",
+      '}',
+      "test('the root answers', async () => {",
+      '  assert.equal(await started(), 0);',
+      '});',
+      'const listed = async (file: string) =>',
+      '  (await read(file))',
+      "    .split('\\n');",
+      "test('the listing alone', async () => {",
+      "  await listed('x');",
+      '});',
+      "test('the fixture runs it', () => runCli());",
+      '',
+      "suite('by import', () => {",
+      '  test(',
+      "    'the parser alone',",
+      '    () => {',
+      "      assert.equal(parse('x'), 'x');",
+      '    },',
+      '  );',
+      "  it('the cli path itself', () => {",
+      "    fork('dist/src/entrypoints/cli.js');",
+      '  });',
+      '});',
+    ].join('\n'),
+    'test/workers/cli-fixture.ts': "export const runCli = () => fork(new URL('../../src/entrypoints/cli.js', import.meta.url));",
+    'test/workers/hooked.test.ts': ["before(() => fork('dist/src/entrypoints/cli.js'));", "test('reads the state the root left', () => {});"].join('\n'),
+  }),
+);
+const caseEdges = new Map([
+  ['test/workers/cases.test.ts', ['test/workers/cli-fixture.ts', 'src/other.ts']],
+  ['test/workers/cli-fixture.ts', []],
+  ['test/workers/hooked.test.ts', []],
+]);
+
+test('the scan names each case of a composition test that runs no root, itself or through a helper or fixture', () => {
+  assert.deepEqual(casesWithoutRoot('test/workers/cases.test.ts', caseSources, caseEdges), ['the listing alone', 'the parser alone']);
+  assert.deepEqual(casesWithoutRoot('test/workers/hooked.test.ts', caseSources, caseEdges), [], 'a hook that runs a root runs it for every case');
+});
+
+test('a change to a composition test points out its cases that run no root, without failing', () => {
+  const plan = planValidation(
+    'change',
+    policy,
+    change(['test/workers/cases.test.ts']),
+    graph({ ...Object.fromEntries(roots.edges), ...Object.fromEntries(caseEdges) }),
+    ['test/workers/cases.test.ts'],
+    undefined,
+    undefined,
+    caseSources,
+  );
+  assert.deepEqual(plan.composition?.[0]?.casesWithoutRoot, ['the listing alone', 'the parser alone']);
+  const untouched = planValidation(
+    'change',
+    policy,
+    change(['src/entrypoints/cli.ts']),
+    graph({ ...Object.fromEntries(roots.edges), ...Object.fromEntries(caseEdges) }),
+    ['test/workers/cases.test.ts'],
+    undefined,
+    undefined,
+    caseSources,
+  );
+  assert.equal(untouched.composition?.[0]?.casesWithoutRoot, undefined, 'only a change to its own test code points them out');
 });
 
 test('a failed night blocks a change that reaches a composition test only through its imports', () => {

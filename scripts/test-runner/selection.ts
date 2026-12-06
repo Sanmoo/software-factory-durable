@@ -93,6 +93,8 @@ export interface CompositionDecision {
   entrypoints: string[] | 'unresolved';
   trigger?: { entrypoint: string; file: string };
   deferred?: { entrypoint: string; file: string };
+  /** When its own test code changed: its cases that run no root (casesWithoutRoot), a warning that never fails. */
+  casesWithoutRoot?: string[];
 }
 export interface ValidationPlan {
   mode: Mode;
@@ -292,7 +294,8 @@ export interface Composition {
   reads: string[];
 }
 
-const importSpecifier = /\b(?:from|import)\s*\(?\s*(['"`])(?:(?!\1).)*\1/g;
+// Not a flag such as `'--import', hooks, cli, '...'`, whose quotes hold no specifier.
+const importSpecifier = /(?<!-)\b(?:from|import)\s*\(?\s*(['"`])(?:(?!\1).)*\1/g;
 
 /**
  * The test modules (under test/) each test source names by a compiled path outside an import, which it runs as a process: an edge
@@ -338,6 +341,65 @@ export function classifyComposition(test: string, sources: ReadonlyMap<string, s
   return { entrypoints: [...new Set(found.entrypoints)].sort(), unresolved: found.unresolved, reads: [...new Set(found.reads)].sort() };
 }
 
+const runsRoot = /src\/entrypoints(?:\/[\w/.-]*?\.js\b|(?!\/[\w/.-]*?\.ts\b))/;
+const indent = (line: string) => line.length - line.trimStart().length;
+/**
+ * The last line of the statement opened at `start` (prettier's layout): the closing bracket at its indentation, or the line before the
+ * next one that is not indented past it; `start` when it closes itself.
+ */
+function block(lines: readonly string[], start: number): number {
+  if (/[;,]\s*$/.test(lines[start]!)) return start;
+  let last = start;
+  for (let end = start + 1; end < lines.length; end++) {
+    const line = lines[end]!;
+    if (!line.trim()) continue;
+    if (indent(line) <= indent(lines[start]!)) {
+      if (/^\s*[})\]][})\];,]*\s*$/.test(line)) return end;
+      if (!/^\s*[})\]]/.test(line)) return last;
+    }
+    last = end;
+  }
+  return last;
+}
+
+/**
+ * The cases of a composition test that run no root: their body, the hooks of the file and the helpers and fixtures they call (by name,
+ * through the test's local modules) never name an entrypoint it runs. A heuristic of the source's text: a case it names proves
+ * something by import, which belongs in a test that runs no root; it never fails a validation.
+ */
+export function casesWithoutRoot(test: string, sources: ReadonlyMap<string, string>, edges: ReadonlyMap<string, readonly string[]>): string[] {
+  const cases: { name: string; text: string }[] = [];
+  const declarations: { name: string; text: string }[] = [];
+  let hooks = '';
+  for (const file of closure([test], edges, target => sources.has(target))) {
+    const lines = (sources.get(file) ?? '').replace(importSpecifier, '').split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const isCase = file === test && /^\s*(?:test|it)(?:\.\w+)?\(/.test(lines[i]!);
+      const hook = file === test && /^\s*(?:before|beforeEach|after|afterEach)\(/.test(lines[i]!);
+      const declared = /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?\s+(\w+)|(?:const|let|var|class)\s+(\w+))/.exec(lines[i]!);
+      if (!isCase && !hook && !declared) continue;
+      const end = block(lines, i);
+      const text = lines.slice(i, end + 1).join('\n');
+      if (isCase) cases.push({ name: /(['"`])((?:(?!\1).)*)\1/.exec(text)?.[2] ?? lines[i]!.trim(), text });
+      else if (hook) hooks += text;
+      else declarations.push({ name: (declared![1] ?? declared![2])!, text });
+      i = end;
+    }
+  }
+  const runners = new Set<string>();
+  const runs = (text: string) => runsRoot.test(text) || [...runners].some(name => new RegExp(`\\b${name}\\b`).test(text));
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const declaration of declarations)
+      if (!runners.has(declaration.name) && runs(declaration.text)) {
+        runners.add(declaration.name);
+        grew = true;
+      }
+  }
+  if (runs(hooks)) return [];
+  return cases.filter(item => !runs(item.text)).map(item => item.name);
+}
+
 /**
  * The composition tests among `tests` the change selects, each with why it was selected or not. A composition test is selected only
  * by its roots, the entrypoint sources it reads, or its own test code; what it reaches through its imports alone is left to integral
@@ -370,6 +432,8 @@ function compositionDecisions(
     if (trigger) {
       decision.trigger = trigger;
       selected.push(test);
+      const byImport = own && !found.unresolved ? casesWithoutRoot(test, sources, edges) : [];
+      if (byImport.length) decision.casesWithoutRoot = byImport;
     } else if (changes[0]) decision.deferred = changes[0];
     else if (imported) decision.deferred = { entrypoint: 'imports', file: imported };
     decisions.push(decision);
