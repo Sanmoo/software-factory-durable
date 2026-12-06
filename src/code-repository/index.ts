@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { AccessDiagnostic, EnvironmentDeclarationObservation, GitHubScope } from '../contracts/index.js';
+import type { AccessDiagnostic, EnvironmentDeclarationRead, GitHubScope } from '../contracts/index.js';
 import { environmentOperations } from './environment.js';
 import { stackOperations, type BaseMergeObservation, type BaseMergeQuery, type PullBaseChange, type StackJoin, type StackRead } from './stacks.js';
 export type { BaseMergeObservation, BaseMergeQuery, PatchRead, PullBaseChange, StackJoin, StackRead } from './stacks.js';
@@ -162,9 +162,10 @@ export interface CodeRepository {
   reopenPullRequest?(pr: { repo: GitHubScope; number: number; nodeId: string }, effect: { effectId: string }): Promise<PullRequestReopen>;
   /** Ticket 23: human feedback facts (reviews, inline review comments, PR conversation) of a KNOWN own pull request; GET only, never a decision. */
   readFeedback?(query: FeedbackQuery): Promise<FeedbackObservation>;
-  /** Ticket 44: `.factory/environment.yaml` at the CURRENT tip of `base` (commit + sha256 of its bytes + the validated declaration), GET only.
+  /** `.factory/environment.yaml` at the CURRENT tip of `base` (commit + sha256 of its bytes + the validated declaration), or with the
+   * directory switch on the `.factory/` directory listed with its contents, GET only.
    * Absent = no environment is ever pinned: the Works of a repository whose port cannot read it never start (no fallback to the generic guest). */
-  readEnvironmentDeclaration?(input: { repo: GitHubScope; base: string }): Promise<EnvironmentDeclarationObservation>;
+  readEnvironmentDeclaration?(input: { repo: GitHubScope; base: string }): Promise<EnvironmentDeclarationRead>;
 }
 export { parseEnvironmentDeclaration } from './environment.js';
 export type { ConversationCommentFact, FeedbackAuthor, FeedbackObservation, FeedbackQuery, ReviewCommentFact, ReviewFact } from './feedback.js';
@@ -186,7 +187,8 @@ function preservedTips(preserve: readonly string[], activity: BranchActivity, ti
   );
 }
 
-export function createCodeRepository(options: { github: GitHubAccess }): CodeRepository {
+/** `factoryDirectory`: the internal switch that reads the `.factory/` directory as the environment declaration (off when absent). */
+export function createCodeRepository(options: { github: GitHubAccess; factoryDirectory?: boolean }): CodeRepository {
   async function associate(repo: GitHubScope, issueNumber: number, pulls: Pull[], repositoryId: number, knownBranches: string[]): Promise<IssuePublication> {
     const timeline = await options.github.read(repo, 'association-read', async session => {
       const parsed = timelineSchema.safeParse(await session.list(`/repos/${repo.repository}/issues/${issueNumber}/timeline`));
