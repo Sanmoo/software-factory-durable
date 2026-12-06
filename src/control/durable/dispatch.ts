@@ -51,6 +51,7 @@ import type {
   HarnessQuota,
   PublicationView,
   ReviewRoundView,
+  AdapterExecutionPorts,
 } from '../types.js';
 import { evaluateEntry, githubOnly, workBranchName } from '../rules/admission.js';
 import { observeJiraAuthorization } from './jira-evaluation.js';
@@ -184,7 +185,7 @@ import {
   settleLivePublication,
 } from './publication.js';
 import { purposeOf } from './execution.js';
-import { installationCapacity, onAdapter, type AdapterPorts } from './adapters.js';
+import { installationCapacity, onAdapter, recordedCapabilities, recordedSandbox, unrecordedUsage } from './adapters.js';
 import type { SessionRef } from '../types.js';
 import {
   bootCapacityWait,
@@ -280,8 +281,24 @@ const sessionRefusal = (code: string) => /^(WORKER_)?SESSION_/.test(code);
  */
 const continuedBy = (working: SessionRef, latest: SessionRef): SessionRef => ({ ...latest, profile: working.profile });
 /** The adapter the Work's Execution `executionId` ran on. */
-const adapterOf = (work: WorkRecord, executionId: string) =>
+const adapterOfExecution = (work: WorkRecord, executionId: string) =>
   [...work.previousExecutions, work.execution].find(item => item?.executionId === executionId)?.adapter;
+/**
+ * What a dropped tool channel left on a boot, as its adapter reports it; null when that adapter is not asked. A boot whose adapter is not
+ * recorded cannot be asked: what its channel left is unknown, never an empty report.
+ */
+async function channelReportOf(
+  sandbox: ExecutionPorts['sandbox'] | null,
+  environment: EnvironmentRef,
+  boot: BootRef,
+): Promise<{ report: ChannelReport | null; unread: string | null } | null> {
+  if (!sandbox) return { report: null, unread: 'SANDBOX_ADAPTER_NOT_RECORDED' };
+  if (!asksChannelReport(sandbox.capabilities) || !sandbox.channelReport) return null;
+  return sandbox.channelReport({ environment, boot }).then(
+    report => ({ report, unread: null }),
+    () => ({ report: null, unread: 'CHANNEL_REPORT_UNREADABLE' }),
+  );
+}
 const codeOf = (error: unknown, fallback: string) => (error instanceof Error && /^[A-Z_]{1,64}$/.test(error.message) ? error.message : fallback);
 // Executions whose grants are held in THIS process's memory: boot reconciliation of another run/Control in-process never relabels them.
 const liveExecutions = new Set<string>();
@@ -522,7 +539,7 @@ function observedRemoteFacts(read: ObservedPublicationRead, branch: string) {
 export function createDispatcher(deps: {
   session: Session;
   access: AccessDependencies;
-  ports: AdapterPorts;
+  ports: AdapterExecutionPorts;
   /** Current polling round of the Work's evaluation source (GitHub: destination repository; Jira: origin source). */
   currentAttempt(work: WorkRecord): string | null;
   readWorks(): Promise<WorkRecord[]>;
@@ -542,8 +559,6 @@ export function createDispatcher(deps: {
   unavailableAdapters?: readonly string[];
 }) {
   const { session, ports } = deps;
-  /** The Sandbox port of the adapter an Execution runs on (ADR 0011): every Sandbox operation of that Execution goes to it. */
-  const sandboxOf = (execution: { adapter?: string | undefined } | null | undefined) => onAdapter(ports, execution?.adapter).sandbox;
   // Live duration/timeout clock (spec §5.7): local monotonic, separate from the polling cadence and from Pi Durable's own timers.
   const clock = ports.clock ?? systemClock;
   // Monotonic start of each Execution running in THIS process (memory only): live duration for inspection.
@@ -631,20 +646,22 @@ export function createDispatcher(deps: {
     /** The origin tip a refusal of the same return of control recorded (`leaseDivergence`). */ lease: string | null = null,
   ): Promise<{ observation: PreservationObservation; decision: GateDecision; origin: OriginObservation | null }> {
     const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
-    const sandbox = sandboxOf(at);
+    const sandbox = recordedSandbox(ports, at);
     const observation: PreservationObservation = !configured
       ? { status: 'unavailable', code: 'REPOSITORY_NOT_CONFIGURED' }
-      : !sandbox.preservationGate
-        ? { status: 'unavailable', code: 'PRESERVATION_GATE_NOT_COMPOSED' }
-        : await sandbox
-            .preservationGate({
-              environment: at.environment,
-              boot: at.boot,
-              repository: work.repository.repository,
-              installationId: configured.installationId,
-              branch: at.branch,
-            })
-            .catch(() => ({ status: 'unavailable' as const, code: 'PRESERVATION_OBSERVATION_FAILED' }));
+      : !sandbox
+        ? { status: 'unavailable', code: 'SANDBOX_ADAPTER_NOT_RECORDED' }
+        : !sandbox.preservationGate
+          ? { status: 'unavailable', code: 'PRESERVATION_GATE_NOT_COMPOSED' }
+          : await sandbox
+              .preservationGate({
+                environment: at.environment,
+                boot: at.boot,
+                repository: work.repository.repository,
+                installationId: configured.installationId,
+                branch: at.branch,
+              })
+              .catch(() => ({ status: 'unavailable' as const, code: 'PRESERVATION_OBSERVATION_FAILED' }));
     const unread = gateDecision({ observation, origin: { state: 'unknown', code: 'ORIGIN_NOT_READ' } });
     // Everything the guest itself reports as not preserved is refused without spending a read of `origin`, except an unpublished HEAD:
     // its correction push is leased on the tip Control itself reads here.
@@ -705,7 +722,7 @@ export function createDispatcher(deps: {
       return false;
     };
     const credentialOf = (role: ReviewerRole) => reviewerCredential(ports.reviewerCredentials, role);
-    const sandbox = sandboxOf(execution);
+    const { sandbox } = onAdapter(ports, execution.adapter);
     const observeProposal = async () =>
       sandbox.observeProposal
         ? sandbox.observeProposal({ environment, round }).catch(() => unavailable('PROPOSAL_IDENTITY_UNAVAILABLE'))
@@ -1439,15 +1456,20 @@ export function createDispatcher(deps: {
 
   /**
    * What the boots of each environment consumed, each read from the adapter its Execution ran on (the same Work's environment may exist
-   * on two adapters); null when no adapter of the list reports usage.
+   * on two adapters), unavailable for an Execution that names no adapter; null when no adapter of the list reports usage.
    */
   async function environmentsUsage(owners: readonly { environment: string | null; adapter: string | undefined }[]) {
-    const environments = new Map<string, { environment: EnvironmentRef; sandbox: ExecutionPorts['sandbox'] }>();
+    const environments = new Map<string, { environment: EnvironmentRef; sandbox: ExecutionPorts['sandbox'] | null }>();
     for (const owner of owners)
       if (owner.environment)
-        environments.set(`${owner.adapter}:${owner.environment}`, { environment: owner.environment as EnvironmentRef, sandbox: sandboxOf(owner) });
-    const reading = [...environments.values()].filter(item => item.sandbox.usage);
-    const reports = await Promise.all(reading.map(item => item.sandbox.usage!({ environment: item.environment }).catch(() => null)));
+        environments.set(`${owner.adapter}:${owner.environment}`, {
+          environment: owner.environment as EnvironmentRef,
+          sandbox: recordedSandbox(ports, owner),
+        });
+    const reading = [...environments.values()].filter(item => !item.sandbox || item.sandbox.usage);
+    const reports = await Promise.all(
+      reading.map(item => (item.sandbox ? item.sandbox.usage!({ environment: item.environment }).catch(() => null) : unrecordedUsage)),
+    );
     return ports.sandboxes.some(item => item.sandbox.usage) ? bootConsumption(reports, 1000) : null;
   }
   /**
@@ -1462,15 +1484,10 @@ export function createDispatcher(deps: {
     boot: BootRef,
     /** The adapter the boot ran on. */ adapter: string | undefined,
   ): Promise<{ report: ChannelReport | null; unread: string | null }> {
-    const sandbox = sandboxOf({ adapter });
-    if (!asksChannelReport(sandbox.capabilities) || !sandbox.channelReport) return { report: null, unread: null };
-    let report: ChannelReport | null = null;
-    let unread: string | null = null;
-    try {
-      report = await sandbox.channelReport({ environment, boot });
-    } catch {
-      unread = 'CHANNEL_REPORT_UNREADABLE';
-    }
+    const read = await channelReportOf(recordedSandbox(ports, { adapter }), environment, boot);
+    if (!read) return { report: null, unread: null };
+    const { report } = read;
+    let { unread } = read;
     if (report) {
       const recorded = await recordChannelReport(session, work_id, executionId, boot, report).catch(() => 'failed' as const);
       if (recorded === 'failed' || recorded === 'stale') unread = 'CHANNEL_REPORT_NOT_RECORDED';
@@ -1502,7 +1519,7 @@ export function createDispatcher(deps: {
           loss.executionId,
           loss.environment as EnvironmentRef,
           loss.boot as BootRef,
-          adapterOf(current, loss.executionId),
+          adapterOfExecution(current, loss.executionId),
         ).then(read => read.unread)
       : null;
     const fresh = (await readWork(session, current.work_id)) ?? current;
@@ -1812,7 +1829,7 @@ export function createDispatcher(deps: {
       prOnlyRecovery: prOnlyRecovery(publication),
       known,
       preservedHeads: preserved,
-      wipPushes: preservesOnBranch(sandboxOf(basis).capabilities),
+      wipPushes: preservesOnBranch(recordedCapabilities(ports, basis)),
       refsBefore: publication.refsBefore ?? null,
       observation,
       // Ticket 61: the other Works' own publication expectations (Control state): their own branch at a recorded head is not unexpected.
@@ -2114,7 +2131,7 @@ export function createDispatcher(deps: {
       if (!refusedWithoutActivity({ phase: phaseOf, status: result.status, code: result.code })) return;
       const shown = await readWork(session, work.work_id);
       if (shown?.execution?.executionId !== executionId || shown.execution.state !== 'held') return;
-      await reconcileExecution({ session, ports, controllerRunId: deps.controllerRunId ?? 'unknown', inventory: 'empty' }, shown, 'start-refused', {
+      await reconcileExecution({ session, ports: deps.ports, controllerRunId: deps.controllerRunId ?? 'unknown', inventory: 'empty' }, shown, 'start-refused', {
         result: 'confirmed',
         basis: `${phaseOf}-refused:${result.code}`.slice(0, 160),
         environment: phaseOf === 'start' ? (environment ?? null) : null,
@@ -2201,7 +2218,7 @@ export function createDispatcher(deps: {
       }
       if (forced) return false; // held below; the next boot reconciles it with the failure treatment
       const { decision } = await reconcileExecution(
-        { session, ports, controllerRunId: deps.controllerRunId ?? 'unknown', inventory: 'empty' },
+        { session, ports: deps.ports, controllerRunId: deps.controllerRunId ?? 'unknown', inventory: 'empty' },
         shown,
         'administrative-stop',
         { result: 'confirmed', basis: 'sandbox-stop', environment: env, boot: ownBoot },
@@ -3603,7 +3620,7 @@ export function createDispatcher(deps: {
                 await checkBeforeStop(stopped.why);
                 const stop = await stopOwnBoot(stopReasonOf(`${stopped.code}: waiting for ${stopped.waiting}`));
                 const { decision } = await reconcileExecution(
-                  { session, ports, controllerRunId: deps.controllerRunId ?? 'unknown', inventory: 'empty' },
+                  { session, ports: deps.ports, controllerRunId: deps.controllerRunId ?? 'unknown', inventory: 'empty' },
                   shown!,
                   'review-retry-limit',
                   {

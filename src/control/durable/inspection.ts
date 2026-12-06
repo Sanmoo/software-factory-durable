@@ -19,6 +19,7 @@ import type {
   UsageActivityView,
   UsageView,
   WorkUsageView,
+  AdapterExecutionPorts,
 } from '../types.js';
 import {
   aggregateUsage,
@@ -40,7 +41,7 @@ import {
 } from '../rules/inspection.js';
 import { counterView, defaultLimits } from '../rules/budget.js';
 import type { WorkRecord } from './admission.js';
-import { onAdapter, type AdapterPorts } from './adapters.js';
+import { unrecordedUsage } from './adapters.js';
 import { ticketLabel } from '../rules/admission.js';
 
 /** Serialized size budget of one view (the local protocol frame is 64 KiB, envelope included). */
@@ -69,7 +70,7 @@ export function inspectHistory(work: WorkRecord, query: HistoryQuery): HistoryVi
   };
 }
 
-export async function inspectLogs(work: WorkRecord, query: LogsQuery, ports: ExecutionPorts | undefined): Promise<LogsView> {
+export async function inspectLogs(work: WorkRecord, query: LogsQuery, ports: AdapterExecutionPorts | undefined): Promise<LogsView> {
   const filter = { execution: query.execution ?? null, role: query.role ?? null };
   const limit = Math.min(Math.max(1, query.limit ?? inspectionLimits.defaultPage), inspectionLimits.maxPage);
   const empty = (state: 'incomplete' | 'unavailable', code: string, nextStep: string): LogsView => ({
@@ -150,7 +151,7 @@ function utf8Prefix(data: Uint8Array): number {
   return end;
 }
 
-export async function inspectLog(work: WorkRecord, query: LogReadQuery, ports: ExecutionPorts | undefined): Promise<LogPageView> {
+export async function inspectLog(work: WorkRecord, query: LogReadQuery, ports: AdapterExecutionPorts | undefined): Promise<LogPageView> {
   const offset = Number.isSafeInteger(query.offset) && query.offset! >= 0 ? query.offset! : 0;
   const view = (state: EvidenceState, code: string | null, nextStep: string | null, rest: Partial<LogPageView> = {}): LogPageView => ({
     kind: 'log',
@@ -244,7 +245,7 @@ function executionDurations(executions: ReturnType<typeof executionsOf>) {
   return { measuredMs, lowerBoundMs, unknown };
 }
 
-export async function workUsage(work: WorkRecord, ports: AdapterPorts | undefined): Promise<WorkUsageView> {
+export async function workUsage(work: WorkRecord, ports: AdapterExecutionPorts | undefined): Promise<WorkUsageView> {
   const counted = new Set<string>();
   const activities: UsageActivityView[] = [];
   const executions = executionsOf(work);
@@ -282,8 +283,17 @@ export async function workUsage(work: WorkRecord, ports: AdapterPorts | undefine
   // v2 ticket 14 (V2-32): the sandbox's own report for each environment of the Work, covering the boots of every Execution. A report
   // that cannot be obtained is `null` (unavailable), never an empty list. #465: one consumption per adapter that reports it.
   const boots: NonNullable<WorkUsageView['boots']> = [];
-  for (const { adapter } of ports?.sandboxes.filter(item => item.sandbox.usage) ?? [])
-    boots.push({ adapter, ...bootConsumption(await environmentReports(executions, ports!, adapter)) });
+  for (const { adapter, sandbox } of ports?.sandboxes.filter(item => item.sandbox.usage) ?? [])
+    boots.push({
+      adapter,
+      ...bootConsumption(
+        await environmentReports(
+          executions.filter(item => item.adapter === adapter),
+          sandbox,
+        ),
+      ),
+    });
+  boots.push(...unrecordedConsumption(executions, boots.length > 0));
   return {
     work_id: work.work_id,
     ticket: ticketLabel(work.ticket),
@@ -310,16 +320,21 @@ export async function workUsage(work: WorkRecord, ports: AdapterPorts | undefine
 }
 
 /**
- * Each environment of the Executions that ran on `adapter`, read from that adapter (the same Work's environment may exist on two adapters).
- * An Execution recorded before storage format 5 names no adapter: it ran on the first one.
+ * Beside the consumption the adapters report, the one of the environments of Executions that name no adapter: unavailable, never another
+ * adapter's.
  */
-async function environmentReports(executions: readonly ExecutionView[], ports: AdapterPorts, adapter: string) {
-  const ran = (item: ExecutionView) => (item.adapter ?? ports.sandboxes[0]!.adapter) === adapter;
-  const environments = new Set(executions.flatMap(item => (ran(item) && item.dispatch.environment ? [item.dispatch.environment] : [])));
+const unrecordedConsumption = (executions: readonly ExecutionView[], reported: boolean) =>
+  reported && executions.some(item => item.adapter === undefined && item.dispatch.environment)
+    ? [{ adapter: null, ...bootConsumption([unrecordedUsage]) }]
+    : [];
+
+/** Each environment of `executions`, read from the Sandbox of the adapter they ran on. */
+async function environmentReports(executions: readonly ExecutionView[], sandbox: ExecutionPorts['sandbox']) {
+  const environments = new Set(executions.flatMap(item => (item.dispatch.environment ? [item.dispatch.environment] : [])));
   const reports: (BootUsageReport | null)[] = [];
   for (const environment of environments) {
     const read = async () =>
-      (await onAdapter(ports, adapter).sandbox.usage?.({
+      (await sandbox.usage?.({
         environment: environment as Parameters<NonNullable<ExecutionPorts['sandbox']['usage']>>[0]['environment'],
       })) ?? null;
     reports.push(await read().catch(() => null));
@@ -346,7 +361,7 @@ async function environmentBuilds(sandbox: ExecutionPorts['sandbox']): Promise<En
 }
 
 /** #465: the environment builds of each adapter that reports them, in list order. */
-async function adapterBuilds(ports: AdapterPorts | undefined) {
+async function adapterBuilds(ports: AdapterExecutionPorts | undefined) {
   const builds: NonNullable<UsageView['environmentBuilds']> = [];
   for (const { adapter, sandbox } of ports?.sandboxes.filter(item => item.sandbox.environmentBuilds) ?? [])
     builds.push({ adapter, ...(await environmentBuilds(sandbox)) });
@@ -356,7 +371,7 @@ async function adapterBuilds(ports: AdapterPorts | undefined) {
 export async function inspectUsage(
   all: WorkRecord[],
   scope: 'installation' | 'work',
-  ports: AdapterPorts | undefined,
+  ports: AdapterExecutionPorts | undefined,
   slots: SlotsView,
   now: number,
   options: { cursor?: number | undefined; limit?: number | undefined } = {},

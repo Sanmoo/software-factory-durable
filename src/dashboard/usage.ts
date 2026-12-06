@@ -120,7 +120,7 @@ function computeOf(boots: Boots[] | undefined): Html {
       <p class="note">Nenhum adapter de Sandbox desta instalação reporta boots.</p>`;
   return html`${boots.map(
     item =>
-      html`<h2>Computação do sandbox · ${item.adapter}</h2>
+      html`<h2>Computação do sandbox · ${item.adapter ?? 'adapter não registrado'}</h2>
         ${adapterCompute(item)}`,
   )}`;
 }

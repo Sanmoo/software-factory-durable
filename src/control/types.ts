@@ -2676,7 +2676,8 @@ export type WorkUsageView = {
    * v2 ticket 14 (V2-32): present only when some Sandbox adapter of the installation reports boot usage. #465: one consumption per adapter
    * that reports it, in the order of the list, accumulated over every boot of the Executions that ran on it (units never mixed).
    */
-  boots?: (BootConsumptionView & { adapter: string })[];
+  /** `adapter` null: the boots of Executions that name no adapter, whose consumption is unavailable. */
+  boots?: (BootConsumptionView & { adapter: string | null })[];
 };
 /**
  * v2 ticket 14 (V2-32): the seconds of the sandbox's boots of one Work, in the sandbox's own `unit`, never restarted between boots or
