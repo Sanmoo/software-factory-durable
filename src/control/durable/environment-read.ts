@@ -26,7 +26,7 @@ export function readEnvironmentAt(
     .catch(() => ({
       kind: 'unavailable' as const,
       observedAt: new Date().toISOString(),
-      code: 'POLLING_QUERY_FAILED',
-      nextStep: 'Unexpected failure while reading the environment declaration; polling retries.',
+      code: 'ENVIRONMENT_READ_FAILED',
+      nextStep: 'Unexpected failure while reading the environment declaration; it is read again before the Work starts.',
     }));
 }

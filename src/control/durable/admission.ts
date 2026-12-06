@@ -579,9 +579,8 @@ export async function recordEnvironment(
       base: work.repository.base,
       at,
     });
-    if (!outcome)
-      // Read after the commit settles: a plain copy, never the transaction's view.
-      if (!outcome) return { kind: 'skipped' as const, environment: work.environment && (JSON.parse(JSON.stringify(work.environment)) as WorkEnvironment) };
+    // Read after the commit settles: a plain copy, never the transaction's view.
+    if (!outcome) return { kind: 'skipped' as const, environment: work.environment && (JSON.parse(JSON.stringify(work.environment)) as WorkEnvironment) };
     const known = new Map(work.impediments.map(item => [item.code, item.since]));
     work.impediments = [
       ...work.impediments.filter(item => !(environmentImpedimentCodes as readonly string[]).includes(item.code)),
