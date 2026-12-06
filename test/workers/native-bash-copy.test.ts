@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { test, type TestContext } from 'node:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { bashOutputCapBytes, builderBash, reviewerBash, withUnsavedNotice } from '../../src/workers/bash.js';
+import { bashOutputCapBytes, builderBash, hostlessText, reviewerBash } from '../../src/workers/bash.js';
 import { probeContent } from '../../src/workers/builder-handoff.js';
 import type { BashObservation } from '../../src/workers/gates.js';
 import { createBashTool } from '#factory-pi';
@@ -306,23 +306,27 @@ for (const role of ['builder', 'standards'] as const)
     assert.equal(text.includes(blocked), false, 'no host path reaches the model');
   });
 
-test('a full output that could not be saved, under a native footer other than the expected one, is refused without its host error', () => {
-  const error = "ENOTDIR: not a directory, open '/tmp/host-secret/pi-bash-1.log'";
-  const unsaved = (footer: string) => ({
-    content: [{ type: 'text' as const, text: `x\n\n[Showing lines 1-2 of 3. ${footer}]` }],
-    details: { truncation: { truncated: true }, fullOutputError: error } as never,
-  });
-  for (const footer of [`Full output could not be saved: ${error}`, `Could not save the full output (${error})`, 'Could not save the full output'])
-    assert.throws(
-      () => withUnsavedNotice(unsaved(footer)),
-      (thrown: Error) => thrown.message === 'BASH_NATIVE_FOOTER_UNAVAILABLE' && !thrown.message.includes(error),
-    );
-  const told = withUnsavedNotice(unsaved(`Could not save the full output: ${error}`)).content[0];
-  assert.ok(
-    told?.type === 'text' &&
-      !told.text.includes(error) &&
-      told.text.endsWith('The full output was not saved: repeat the command with a smaller selection (head, a narrower search, one file)]'),
-  );
+test('whatever the native tool writes after the fixed footer start, no host path or host error reaches the model; another footer start is refused', () => {
+  const host = '/tmp/host-secret/pi-bash-1.log';
+  const notice = 'NOTICE]';
+  for (const [hostPart, status] of [
+    [`Full output: ${host}]`, ''],
+    [`Full output saved at ${host}]`, '\n\nCommand exited with code 7'],
+    [`Could not save the full output: ENOTDIR: not a directory, open '${host}']`, ''],
+    [`Full output (${host})]`, '\n\nCommand timed out after 0.05 seconds'],
+    [`Full output: ${host}]`, '\n\nCommand aborted'],
+  ])
+    for (const start of ['[Showing lines 1-2 of 3. ', '[Showing lines 1-2 of 3 (50.0KB limit). ', '[Showing last 50.0KB of line 3 (line is 2.0MB). '])
+      assert.equal(
+        hostlessText(`out [Showing lines 1-1 of 1. x]\n\n${start}${hostPart}${status}`, notice),
+        `out [Showing lines 1-1 of 1. x]\n\n${start}${notice}${status}`,
+      );
+  for (const text of [
+    `out\n\n[Shown lines 1-2 of 3. Full output: ${host}]`,
+    `out\n\nFull output: ${host}`,
+    `out\n\n[Showing lines 1-2 of 3. Full output: ${host}] then more`,
+  ])
+    assert.equal(hostlessText(text, notice), null, text);
 });
 
 test('direct concurrent native executes retain their own completion references and fresh callback UUIDs', async t => {
@@ -678,3 +682,26 @@ test('reviewer output past the cap is cut in the result, while the Sandbox Recor
   assert.equal(offset, source.length);
   assert.equal(recorded.digest('hex'), createHash('sha256').update(source).digest('hex'), 'the Records keep the whole output, not the cut one');
 });
+
+for (const role of ['builder', 'standards'] as const)
+  test(`${role}: a truncated command that outlives its timeout answers its timeout and partial output without the host path`, async t => {
+    await privateTemporary(t);
+    const host = process.env.TMPDIR!;
+    const sandbox: ToolProjection = {
+      async executeTool(_context, _call, onData) {
+        await onData!(Buffer.from('partial\n'.repeat(30000)));
+        return { status: 'failure', code: 'BASH_TIMEOUT_TERMINATED' };
+      },
+    };
+    // The command's own timeout in seconds, which the native tool names in its status (no timer: the Sandbox answers at once).
+    const commandSeconds = 0.05;
+    let critical = 0;
+    const tool = role === 'builder' ? builderBash(context, sandbox, () => critical++) : reviewerBash({ ...context, role }, sandbox);
+    await assert.rejects(tool.execute('slow', { command: 'data', timeout: commandSeconds }, undefined, undefined, {} as never), (error: Error) => {
+      assert.equal(error.message.includes(host), false, 'no host path reaches the model');
+      assert.match(error.message, /partial\n\n\[Showing lines [0-9]+-[0-9]+ of [0-9]+.*\. Output truncated and not recoverable: repeat the command/);
+      assert.match(error.message, /\n\nCommand timed out after +0\.05 seconds/);
+      return true;
+    });
+    assert.equal(critical, 0);
+  });

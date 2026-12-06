@@ -127,20 +127,60 @@ const withCapNotice = <T extends { content: unknown[] }>(result: T, cut: boolean
 const smallerSelection = 'repeat the command with a smaller selection (head, a narrower search, one file)]';
 /** What the model reads in place of the native "Could not save the full output" footer, whose error names a host path. */
 const unsavedNotice = `The full output was not saved: ${smallerSelection}`;
+/** What the model reads in place of the host part of a footer with no copy: a reviewer's output, or the partial output of a thrown error. */
+const unrecoverableNotice = `Output truncated and not recoverable: ${smallerSelection}`;
 type NativeResult = Awaited<ReturnType<ReturnType<typeof createBashTool>['execute']>>;
+type NativeUpdate = Parameters<ReturnType<typeof createBashTool>['execute']>[3];
+
+/** The fixed start of the native truncation footer, up to the host part (its full output path or the error of its spill). */
+const nativeFooterStart =
+  /^\n\n\[Showing (?:lines [0-9]+-[0-9]+ of [0-9]+(?: \([0-9.]+(?:B|KB|MB) limit\))?|last [0-9.]+(?:B|KB|MB) of line [0-9]+ \(line is [0-9.]+(?:B|KB|MB)\))\. /;
+/** The native status after the footer, when the command did not end with 0 (a result) or ended by a timeout or an abort (a thrown error). */
+const nativeStatus =
+  /(?:\n\n)?(?:Command exited with code -?[0-9]+|Command aborted|Command terminated without an exit code|Command timed out after +[0-9.]+ seconds(?:\. The shell exited with code -?[0-9]+ after [0-9.]+ seconds, but background processes it started kept writing output until the timeout\.)?)$/;
 /**
- * The native result, with the footer of a full output that could not be saved told without its host error. Fails closed: when the
- * footer is not the one expected or the error is still in the text, the result is refused, so the host error never reaches the model.
+ * The single point where a truncated native text loses its host part: everything between the fixed footer start and the native status is
+ * replaced by `notice`, so no host path or host error reaches the model whatever the native tool writes there. Null when the footer does
+ * not start as the native one does: the caller refuses the text.
  */
-export function withUnsavedNotice(result: NativeResult): NativeResult {
-  const error = result.details?.fullOutputError;
-  if (error === undefined) return result;
-  const footer = `. Could not save the full output: ${error}]`;
-  const content = result.content.map(block => (block.type === 'text' ? { ...block, text: block.text.replace(footer, `. ${unsavedNotice}`) } : block));
-  const texts = content.flatMap(block => (block.type === 'text' ? [block.text] : []));
-  if (!texts.some(text => text.includes(unsavedNotice)) || (error !== '' && texts.some(text => text.includes(error))))
-    throw new Error('BASH_NATIVE_FOOTER_UNAVAILABLE');
+export function hostlessText(text: string, notice: string): string | null {
+  const status = nativeStatus.exec(text)?.[0] ?? '';
+  const start = text.lastIndexOf('\n\n[Showing ');
+  const footer = start < 0 ? '' : text.slice(start, text.length - status.length);
+  const kept = nativeFooterStart.exec(footer)?.[0];
+  return kept && footer.endsWith(']') ? text.slice(0, start) + kept + notice + status : null;
+}
+/** The truncated native result told with `notice` in place of its host part; refused when its footer is not the native one. */
+function hostlessResult(result: NativeResult, notice: string): NativeResult {
+  if (result.details?.truncation?.truncated !== true) return result;
+  const content = result.content.map(block => {
+    if (block.type !== 'text') return block;
+    const text = hostlessText(block.text, notice);
+    if (text === null) throw new Error('BASH_NATIVE_FOOTER_UNAVAILABLE');
+    return { ...block, text };
+  });
   return { ...result, content };
+}
+/** The native result, with the footer of a full output that could not be saved told without its host error. */
+const withUnsavedNotice = (result: NativeResult) => (result.details?.fullOutputError === undefined ? result : hostlessResult(result, unsavedNotice));
+/**
+ * A native thrown error (timeout, abort) told without the host part of its footer, keeping its status (the cause); when its output was
+ * truncated but the footer is not the native one, only the status. A thrown error carries no details: `truncated` comes from the updates.
+ */
+function hostlessError(error: Error, truncated: boolean): Error {
+  if (!truncated) return error;
+  return new Error(hostlessText(error.message, unrecoverableNotice) ?? nativeStatus.exec(error.message)?.[0].trim() ?? 'BASH_NATIVE_FOOTER_UNAVAILABLE');
+}
+/** The caller's update callback, forwarded, remembering whether the native output was truncated (the last update says it). */
+function watchTruncation(onUpdate: NativeUpdate) {
+  const watch = {
+    truncated: false,
+    update: (partial => {
+      watch.truncated = partial.details?.truncation !== undefined;
+      onUpdate?.(partial);
+    }) as NonNullable<NativeUpdate>,
+  };
+  return watch;
 }
 
 /** A truncated native result whose full output was saved: one that could not be saved has nothing to copy. */
@@ -254,6 +294,7 @@ export function builderBash(
       // "after" probe as its evidence; a command ended for its timeout does, as its whole process group is confirmed ended.
       let containedCode: string | undefined;
       let cut = false;
+      const watch = watchTruncation(onUpdate);
       const probe = async () => (snapshot && !signal?.aborted ? snapshot().catch(() => null) : null);
       const record = (code: string | null) => {
         if (observed || !observe) return;
@@ -280,7 +321,7 @@ export function builderBash(
           () => {
             cut = true;
           },
-        ).execute(callId, input, signal, onUpdate);
+        ).execute(callId, input, signal, watch.update);
         copyFailure = 'BASH_NATIVE_FOOTER_UNAVAILABLE';
         presented = withUnsavedNotice(presented);
         copyFailure = undefined;
@@ -314,7 +355,7 @@ export function builderBash(
         if (containedCode !== undefined && !failed && !signal?.aborted) {
           if (containedCode === timeoutTerminated) afterSha = await probe();
           record(containedCode);
-          throw new Error(containedFailureText(containedCode, error as Error, performance.now() - startedAt));
+          throw new Error(containedFailureText(containedCode, hostlessError(error as Error, watch.truncated), performance.now() - startedAt));
         }
         afterSha = await probe();
         record('BASH_EFFECTS_OR_CAPTURE_UNKNOWN');
@@ -330,7 +371,6 @@ export function builderBash(
 }
 
 /** What the model reads in place of the native "Full output" path of a truncated reviewer output (no copy exists, and a host path means nothing). */
-const reviewerTruncationNotice = `Output truncated and not recoverable: ${smallerSelection}`;
 /** The error a failed reviewer command answers with: the timeout, the abort or the Sandbox's own code. It ends nothing else. */
 function reviewerFailure(code: string, options: ExecOptions): Error {
   if (code === 'BASH_TIMEOUT_EFFECTS_UNKNOWN' || code === 'BASH_TIMEOUT_TERMINATED') return new Error(`timeout: ${options.timeout}`);
@@ -343,6 +383,8 @@ function reviewerFailure(code: string, options: ExecOptions): Error {
  */
 export function reviewerBash(context: ToolContext, sandbox: ToolProjection): ToolDefinition {
   let cut = false;
+  /** The error this call's exec threw: the native tool rethrows it as is, unless it is a timeout or an abort, which it formats. */
+  let failure: Error | undefined;
   const definition = createBashTool('/workspace', {
     exposeSessionEnvironment: false,
     spawnHook: ({ command }) => ({ command, cwd: bashCwd, env: {} }),
@@ -356,8 +398,8 @@ export function reviewerBash(context: ToolContext, sandbox: ToolProjection): Too
           }),
           options.signal,
         );
-        if (result.status === 'failure') throw reviewerFailure(result.code, options);
-        if (result.format !== 'text' || result.exitCode === undefined) throw new Error('BASH_RESULT_UNAVAILABLE');
+        if (result.status === 'failure') throw (failure = reviewerFailure(result.code, options));
+        if (result.format !== 'text' || result.exitCode === undefined) throw (failure = new Error('BASH_RESULT_UNAVAILABLE'));
         return { exitCode: result.exitCode };
       },
     },
@@ -378,18 +420,15 @@ export function reviewerBash(context: ToolContext, sandbox: ToolProjection): Too
       if (running) throw new Error('BASH_IN_PROGRESS');
       running = true;
       cut = false;
+      failure = undefined;
+      const watch = watchTruncation(onUpdate);
       try {
-        const result = withCapNotice(withUnsavedNotice(await definition.execute(callId, args as { command: string; timeout?: number }, signal, onUpdate)), cut);
-        const host = result.details?.fullOutputPath;
-        if (host === undefined) return result;
+        const result = await definition.execute(callId, args as { command: string; timeout?: number }, signal, watch.update).catch((error: Error) => {
+          throw error === failure ? error : hostlessError(error, watch.truncated);
+        });
+        const notice = result.details?.fullOutputError === undefined ? unrecoverableNotice : unsavedNotice;
         const { fullOutputPath: _path, ...details } = result.details ?? {};
-        return {
-          ...result,
-          content: result.content.map(block =>
-            block.type === 'text' ? { ...block, text: block.text.replace(`. Full output: ${host}]`, `. ${reviewerTruncationNotice}`) } : block,
-          ),
-          details,
-        };
+        return withCapNotice({ ...hostlessResult(result, notice), ...(result.details === undefined ? {} : { details }) }, cut);
       } finally {
         running = false;
       }
