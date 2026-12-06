@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { After, Given, Then, When, setDefaultTimeout, setWorldConstructor } from '@cucumber/cucumber';
-import { promptBudgetBytes, type QuestionView } from '../../src/control/index.js';
+import { promptBudgetBytes, type QuestionView, type RefusedTicketView } from '../../src/control/index.js';
 import { remainingMs } from '../runner/budget.js';
 import { incorporatedHead, repairHead, verdictText, type AgentName, type HarnessFailure, type ReviewAnswer, type Treatment } from './agents.js';
 import { FactoryWorld, triageLabels, type ListedWork } from './world.js';
@@ -73,6 +73,18 @@ export const terms = {
   // The factory's Notice on the Ticket (its marker first) that names the operator as who resolves it.
   'Aviso para o operador': (comment: string) =>
     /^<!-- software-factory:notice:[0-9a-f-]+ -->\n/.test(comment) && comment.includes('Who resolves it: the operator of the Software Factory installation.'),
+  // Any Notice of the factory on the Ticket (its marker first).
+  'Aviso da fábrica': (comment: string) => /^<!-- software-factory:notice:[0-9a-f-]+ -->\n/.test(comment),
+  // The factory's Notice on the Ticket that tells why it was not admitted: the PR that claims it, with its link, and who resolves it.
+  'Aviso da recusa': (comment: string, pullRequest: number) =>
+    terms['Aviso da fábrica'](comment) &&
+    comment.includes(`pull request #${pullRequest} (open): https://github.com/acme/project/pull/${pullRequest}`) &&
+    comment.includes('Who resolves it: you, on GitHub.'),
+  // The Ticket's refusal as `factory status` lists it: its code, the next step that lifts it and the PR behind it.
+  'admissão recusada': (refusal: RefusedTicketView, pullRequest: number) =>
+    refusal.code === 'FOREIGN_PULL_REQUEST' &&
+    refusal.nextStep.includes('Close each claiming pull request without merging it') &&
+    refusal.pullRequests.some(pull => pull.number === pullRequest),
 } as const;
 /** The outcomes of a Verdict as the scenarios name them. */
 const outcomes = {
@@ -376,6 +388,15 @@ Given('um Trabalho cancelado porque o desenvolvedor tirou a label do Ticket', fu
 Given('um repositório com orçamento de uma correção', function (this: FactoryWorld) {
   this.configureRepository({ correctionLimit: 1 });
 });
+Given('um PR de outra pessoa, aberto, que só cita o Ticket {string}', function (this: FactoryWorld, name: string) {
+  return this.otherPersonOpensPullRequest({ claims: false, merged: false }, name);
+});
+Given('um PR de outra pessoa, já mergeado, que só cita o Ticket {string}', function (this: FactoryWorld, name: string) {
+  return this.otherPersonOpensPullRequest({ claims: false, merged: true }, name);
+});
+Given('um PR de outra pessoa que fecha o Ticket {string}', function (this: FactoryWorld, name: string) {
+  return this.otherPersonOpensPullRequest({ claims: true, merged: false }, name);
+});
 
 When('o desenvolvedor marca o Ticket como pronto para agente', function (this: FactoryWorld) {
   return developerMarksReady(this);
@@ -397,6 +418,9 @@ When('o desenvolvedor reabre o Ticket', function (this: FactoryWorld) {
 });
 When('o desenvolvedor faz o merge do PR', function (this: FactoryWorld) {
   return this.developerMerges();
+});
+When('outra pessoa fecha o PR sem merge', function (this: FactoryWorld) {
+  return this.otherPersonClosesPullRequest();
 });
 When('o Builder entrega uma proposta', function (this: FactoryWorld) {
   return builderProposes(this);
@@ -553,6 +577,44 @@ Then('a CLI continua sem mostrar Trabalho', async function (this: FactoryWorld) 
     (await this.works()).map(work => work.ticket.number),
     [],
     'a CLI mostra Trabalho',
+  );
+});
+Then('o Ticket {string} continua sem Aviso da fábrica', async function (this: FactoryWorld, name: string) {
+  await this.fullCycle();
+  assert.deepEqual((await this.ticketComments(name)).filter(terms['Aviso da fábrica']), [], `o Ticket "${name}" recebeu um Aviso da fábrica`);
+});
+Then('o Ticket {string} recebe um Aviso da recusa, com o PR e o que fazer', function (this: FactoryWorld, name: string) {
+  return this.until(
+    () => `o Ticket "${name}" não recebeu um Aviso da recusa que cita o PR de outra pessoa`,
+    async () => ((await this.ticketComments(name)).some(comment => terms['Aviso da recusa'](comment, this.otherPullRequestNumber())) ? true : undefined),
+  );
+});
+Then('o Ticket {string} continua com um único Aviso da recusa', async function (this: FactoryWorld, name: string) {
+  await this.fullCycle();
+  const notices = (await this.ticketComments(name)).filter(comment => terms['Aviso da recusa'](comment, this.otherPullRequestNumber()));
+  assert.equal(notices.length, 1, `o Ticket "${name}" tem ${notices.length} Avisos da recusa`);
+});
+/** The refusals `factory status` shows for the Ticket `name`. */
+const refusalsOf = async (world: FactoryWorld, name: string) =>
+  (await world.refusedTickets()).filter(refusal => refusal.ticket.number === world.ticketNumber(name));
+Then('a CLI mostra a admissão do Ticket {string} recusada, com o código e o próximo passo', function (this: FactoryWorld, name: string) {
+  let last: RefusedTicketView[] = [];
+  return this.until(
+    () => `a CLI não mostra a admissão do Ticket "${name}" recusada, com o código e o próximo passo: ${JSON.stringify(last)}`,
+    async () => {
+      last = await refusalsOf(this, name);
+      return last.length === 1 && terms['admissão recusada'](last[0]!, this.otherPullRequestNumber()) ? true : undefined;
+    },
+  );
+});
+Then('a CLI deixa de mostrar a admissão do Ticket {string} recusada', function (this: FactoryWorld, name: string) {
+  let last: RefusedTicketView[] = [];
+  return this.until(
+    () => `a CLI continua mostrando a admissão do Ticket "${name}" recusada: ${JSON.stringify(last)}`,
+    async () => {
+      last = await refusalsOf(this, name);
+      return last.length === 0 ? true : undefined;
+    },
   );
 });
 Then('a CLI continua mostrando um único Trabalho para o Ticket', async function (this: FactoryWorld) {

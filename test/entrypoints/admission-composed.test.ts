@@ -84,6 +84,12 @@ test('the production access admits one durable Work per eligible Ticket across r
     candidates.some(candidate => candidate.ticket.number === 3),
     false,
   );
+  const refused = ((await running.inspect({ kind: 'status' })) as ControlStatus).polling.repositories[0]!.refusals!;
+  assert.deepEqual(
+    [refused.total, refused.tickets.map(item => [item.ticket.number, item.code, item.notice?.state])],
+    [1, [[2, 'FOREIGN_PULL_REQUEST', 'published']]],
+    'status lists the refused Ticket and its Notice',
+  );
   const shown = (await running.inspect({ kind: 'show', work_id: work.work_id })) as ShowView;
   assert.equal(shown.kind, 'work');
   if (shown.kind !== 'work') return;
@@ -106,16 +112,31 @@ test('the production access admits one durable Work per eligible Ticket across r
   );
   const status = (await running.inspect({ kind: 'status' })) as ControlStatus;
   assert.deepEqual([status.works.total, status.queues.normal, status.historyLength, status.polling.intervalSeconds, status.polling.cycles], [2, 2, 0, 1, 3]);
+  assert.equal(status.polling.repositories[0]!.refusals, undefined, 'the Ticket is admitted: nothing is refused any more');
   await running.stop();
 
   const trace = await world.trace();
-  assert.ok(trace.filter(entry => entry.credential === 'installation').every(entry => entry.method === 'GET'));
-  assert.ok(trace.filter(entry => entry.method === 'POST').every(entry => entry.endpoint === '/app/installations/2/access_tokens'));
-  assert.ok(
-    trace.filter(entry => entry.method === 'POST').every(entry => !Object.values(entry.permissions ?? {}).includes('write')),
-    'polling grants are read-only',
+  // Admission reads. Its one write is the Notice that tells the refused Ticket why, on that Ticket, once however many rounds read it.
+  const notices = trace.filter(entry => entry.method === 'POST' && /\/issues\/\d+\/comments$/.test(entry.endpoint));
+  assert.deepEqual(
+    notices.map(entry => entry.endpoint),
+    ['/repos/acme/project/issues/2/comments'],
   );
-  assert.ok(!trace.some(entry => /\/(labels|assignees|projects|comments)\b/.test(entry.endpoint.split('?')[0]!)));
+  assert.match(notices[0]!.body!, /Software Factory notice[\s\S]*pull request #20 \(open\): https:\/\/github\.com\/acme\/project\/pull\/20/);
+  const reads = trace.filter(entry => !notices.includes(entry));
+  assert.ok(reads.filter(entry => entry.credential === 'installation' && entry.endpoint !== '/installation/token').every(entry => entry.method === 'GET'));
+  assert.ok(reads.filter(entry => entry.method === 'POST').every(entry => entry.endpoint === '/app/installations/2/access_tokens'));
+  const writeGrants = trace.filter(entry => entry.method === 'POST' && Object.values(entry.permissions ?? {}).includes('write'));
+  assert.deepEqual(
+    writeGrants.map(entry => [entry.permissions, entry.sequence]),
+    [[{ metadata: 'read', issues: 'write' }, notices[0]!.grant]],
+    "the only grant that writes is the Notice's; polling grants are read-only",
+  );
+  assert.ok(
+    trace.some(entry => entry.method === 'DELETE' && entry.endpoint === '/installation/token' && entry.grant === notices[0]!.grant),
+    'and it is revoked',
+  );
+  assert.ok(!trace.some(entry => /\/(labels|assignees|projects)\b/.test(entry.endpoint.split('?')[0]!)));
   assert.ok(
     trace.filter(entry => entry.method === 'POST').length <= 10,
     'grants are reused across polls of one owner (tracker, repository, association, dependency and environment reads per owner)',

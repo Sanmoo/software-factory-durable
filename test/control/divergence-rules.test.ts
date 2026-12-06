@@ -52,6 +52,7 @@ const own = (overrides: Partial<CandidateFacts> = {}): CandidateFacts => ({
   headRepositoryId: 3,
   author: { id: app.id, login: app.login, type: 'Bot' },
   body,
+  association: ['closing-reference', 'known-branch'],
   ...overrides,
 });
 const comparison = (
