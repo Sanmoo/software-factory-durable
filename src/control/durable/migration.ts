@@ -39,7 +39,7 @@ function plannedPath(format: number, heldSlots: number) {
 }
 
 /**
- * Ticket 33 (spec §11.4 step 4), Jira ticket 02 (spec §6.2-6.3) and Triage: the supported migration path from the
+ * The supported migration path from the
  * detected format to the current one (4→5, 3→4 then 4→5, ..., or 1→2 first), executed only when the upgrade explicitly requests it, as ONE Session commit with one record per step (all or
  * nothing: an interruption leaves the older format untouched, or the current format complete with this upgrade's records). Idempotent per
  * `upgradeId`, so an interrupted upgrade can complete it. Afterwards the preserved documents (ids, index/cycles, FIFO sequence, Questions and

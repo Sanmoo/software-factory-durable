@@ -123,7 +123,7 @@ export function budgetDoubles(
             calls.push({ kind: 'prepare', detail: input });
             await options.onPrepare?.();
             if (options.prepareFailure?.()) return { status: 'failure' as const, code: 'SYNTHETIC_PREPARE_FAILED' };
-            // Ticket 11: a resumed activation (after an accepted answer or an authorized scope change) must reuse the preserved
+            // A resumed activation (after an accepted answer or an authorized scope change) must reuse the preserved
             // environment/checkout; the double models that resumption by reusing the same checkout from the second prepare on.
             const resumed = calls.filter(call => call.kind === 'prepare').length > 1;
             return {

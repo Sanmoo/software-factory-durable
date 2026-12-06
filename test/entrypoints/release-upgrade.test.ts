@@ -10,7 +10,7 @@ import { id, releaseBuild } from './release-fixture.js';
 import { remainingMs, until } from '../runner/budget.js';
 import { configuration, fakeRelease } from './upgrade-fixture.js';
 
-// I-local (ticket 33): the REAL release builder output (private Node, emitted JS, manifest declaring storage format 5) extracted NEXT TO a
+// I-local: the REAL release builder output (private Node, emitted JS, manifest declaring storage format 5) extracted NEXT TO a
 // pre-33 release selected by its pinned launcher (a synthetic tree with a real manifest; it carries no code) with SYNTHETIC guest assets.
 // The new release's own private Node runs `upgrade check/apply` (CLI → flock → upgrade owner), then the switched launcher starts the real
 // controller (paused, no repository configured: no GitHub/network call), the local CLI reads/answers the pending Question over the real

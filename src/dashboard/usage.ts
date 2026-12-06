@@ -113,7 +113,7 @@ const bootRow = (boot: Boots['items'][number]) =>
     <td>${bootStates[boot.state] ?? boot.state} ${boot.code}</td>
     <td>${boot.seconds === null ? unavailable : span(boot.seconds, `${boot.seconds} s`)}</td>
   </tr>`;
-/** #465: one section per adapter that reports boots, each in its own unit. */
+/** One section per adapter that reports boots, each in its own unit. */
 function computeOf(boots: Boots[] | undefined): Html {
   if (!boots)
     return html`<h2>Computação do sandbox</h2>

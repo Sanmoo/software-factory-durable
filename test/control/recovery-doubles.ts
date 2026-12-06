@@ -11,7 +11,7 @@ import { createWorkers, type Invocation, type WorkerQuestion, type WorkerSession
 import type { Remote } from './doubles.js';
 
 /**
- * #461 (ADR 0011): the preservation gate a sandbox that declares its capabilities must have, for tests about something else. The scripted
+ * ADR 0011: the preservation gate a sandbox that declares its capabilities must have, for tests about something else. The scripted
  * Builder publishes nothing, so the guest is reported clean at the Work branch tip of `world`, created at the base tip when absent (as if
  * the Builder had pushed a branch without new commits).
  */
@@ -275,7 +275,7 @@ export function recoveryDoubles(
               environment,
               reused,
               recreateSeeds: input.recreateSeeds ?? null,
-              // Ticket 44: the pinned declaration handed to the Sandbox and the operator's base retry.
+              // The pinned declaration handed to the Sandbox and the operator's base retry.
               declaration: input.environment
                 ? {
                     sha256: input.environment.sha256,

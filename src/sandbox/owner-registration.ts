@@ -19,7 +19,7 @@ const credentialSchema = z.strictObject({
     .max(1024)
     .regex(/^[a-zA-Z0-9._~+/-]+=*$/),
 });
-// #458: what the host gives the boot owner for one fixed guest program of the preservation; the program validates the values again.
+// What the host gives the boot owner for one fixed guest program of the preservation; the program validates the values again.
 const preservationGateSchema = z.strictObject({ remote: z.string().min(1).max(2048), branch: z.string().min(1).max(200), token: credentialSchema.shape.token });
 const checkoutSyncSchema = preservationGateSchema.extend({ commit: z.string().regex(/^[0-9a-f]{40,64}$/) });
 const count = z.number().int().nonnegative();
@@ -95,7 +95,7 @@ export type BootOwnerParts = {
     token: string | undefined,
     /** `holder-closed`: the worker that held the grant ended; Control did not withdraw it. */ reason?: 'holder-closed',
   ): void;
-  /** #458: the preservation programs this owner runs in its guest for the host (an adapter whose host reaches the guest otherwise has none). */
+  /** The preservation programs this owner runs in its guest for the host (an adapter whose host reaches the guest otherwise has none). */
   guest?: {
     preservationGate(request: z.infer<typeof preservationGateSchema>): Promise<PreservationObservation>;
     syncCheckout(request: z.infer<typeof checkoutSyncSchema>): Promise<CheckoutSync>;
@@ -110,7 +110,7 @@ export type BootOwnerParts = {
   ): ReturnType<typeof launchWorker>;
 };
 
-/** #458: the boot owner answers the preservation programs the host asks for; every other message goes to `handlers`. */
+/** The boot owner answers the preservation programs the host asks for; every other message goes to `handlers`. */
 function withGuestPrograms<P, H extends { message(request: Envelope, channel: Channel, peer: P): Promise<void> }>(
   guest: BootOwnerParts['guest'],
   handlers: H,
@@ -415,7 +415,7 @@ export async function serveBootOwner(root: string, identity: { workId: string; e
   };
 }
 
-/** #458: one fixed preservation program in the guest of a Gondolin boot, asked of its owner by the host; one request, one answer. */
+/** One fixed preservation program in the guest of a Gondolin boot, asked of its owner by the host; one request, one answer. */
 export const askPreservationGate = (root: string, environment: EnvironmentRef, boot: BootRef, payload: z.infer<typeof preservationGateSchema>) =>
   askBootOwner(root, environment, boot, 'preservation-gate', payload, preservationObservationSchema);
 export const askCheckoutSync = (root: string, environment: EnvironmentRef, boot: BootRef, payload: z.infer<typeof checkoutSyncSchema>) =>

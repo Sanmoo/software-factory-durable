@@ -478,7 +478,7 @@ test('Sandbox.remove rejects missing cleanup authorization before any resource e
   }
 });
 
-/** #464: the same Work's environment in the Lambda adapter's storage, as a Work that migrated left it (its boot ended or still running). */
+/** The same Work's environment in the Lambda adapter's storage, as a Work that migrated left it (its boot ended or still running). */
 async function lambdaEnvironment(root: string) {
   const fake = lambdaAccountFake();
   const guest = lambdaGuestFake(fake);

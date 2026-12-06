@@ -10,7 +10,7 @@ import { recoveryDoubles } from './recovery-doubles.js';
 import { questionId, storageWithPendingQuestion, storedDocuments, writeFormatFour } from './upgrade-fixture.js';
 import { untilHolds } from '../runner/budget.js';
 
-// Spec #456, ticket #459, flow level: a REAL Control + Pi Durable + SQLite storage re-expressed as format 4 (one installation-wide Slots
+// Flow level: a REAL Control + Pi Durable + SQLite storage re-expressed as format 4 (one installation-wide Slots
 // record, no Execution naming its adapter) through the public Pi Durable API; the explicit factory-storage-4-to-5 migration runs on it, then
 // the current Control runs on the result with two sandbox doubles in its ordered list. NOT evidence of a real VM, worker, model or GitHub.
 async function directory(t: { after(fn: () => Promise<void>): void }) {

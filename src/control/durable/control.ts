@@ -361,11 +361,11 @@ async function jiraAccessResults(access: AccessDependencies) {
 const retentionClock = (options: { execution?: AdapterExecutionPorts | undefined }) =>
   options.execution?.calendar ? { now: () => options.execution!.calendar!.now() } : {};
 
-/** #464: the adapters whose inventory this run could not take; their Slots admit nothing. */
+/** The adapters whose inventory this run could not take; their Slots admit nothing. */
 const unavailableAdapters = (inventory: RuntimeInventory | 'empty' | 'unknown') => (typeof inventory === 'object' ? (inventory.unavailable ?? []) : []);
 
 /**
- * #464 (ADR 0011): an Execution still in progress on an adapter the configuration no longer lists may have a boot the Factory cannot see
+ * ADR 0011: an Execution still in progress on an adapter the configuration no longer lists may have a boot the Factory cannot see
  * nor stop: the start is refused, naming the adapter and the Execution. An Execution of a retired adapter that has settled is history.
  */
 async function refuseRetiredAdapters(state: Session, ports: AdapterExecutionPorts | undefined) {
@@ -433,7 +433,7 @@ export async function openControl(input: {
   let stopped = false;
   let recovery: RecoveryView | null = null;
   const calendar = options.execution?.calendar ?? { now: () => Date.now() };
-  // v2 (V2-04): a Work whose pinned declaration requires a capability no Sandbox adapter of the installation declares never starts; what it
+  // A Work whose pinned declaration requires a capability no Sandbox adapter of the installation declares never starts; what it
   // names is what the first adapter of the list lacks. Derived at each read from the pin and the declared capabilities (both fixed for this
   // run), never stored: nothing prepared on a guess.
   const missingOf = (work: WorkRecord) => {

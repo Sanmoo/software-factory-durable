@@ -7,7 +7,7 @@ import { createSandbox, type BootRef, type EnvironmentRef } from '../../src/sand
 import { accountClock, lambdaAccountFake } from './lambda-service-fake.js';
 import { lambdaGuestFake } from './lambda-guest-fake.js';
 
-// #460: one Sandbox port per adapter. The environment ref is derived from the Work, so a Work that ran in both adapters has the same
+// One Sandbox port per adapter. The environment ref is derived from the Work, so a Work that ran in both adapters has the same
 // ref in each adapter's storage; each port answers only for its own adapter, never by finding the other adapter's directory.
 const configuration = { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' };
 const pinned = {

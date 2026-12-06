@@ -17,7 +17,7 @@ const refusalMessages: Record<'WORKER_PROFILE_UNSUPPORTED' | 'SANDBOX_CONFIGURAT
 };
 
 /**
- * #464: what the per-adapter runtime inventory tells the Operator. False when the start is refused: a retired adapter whose boot may
+ * What the per-adapter runtime inventory tells the Operator. False when the start is refused: a retired adapter whose boot may
  * still run. An adapter whose MicroVMs could not be listed is named, and only its Slots stay closed.
  */
 function reportInventory(
@@ -153,9 +153,9 @@ async function own(root: string): Promise<number> {
   });
   const effective = validated.configuration.effective;
   // Polling cadence comes only from the validated configuration (default 60 s); no reload or per-Work override.
-  // Ticket 26: host inventory of own runtime resources, after the lock and before the storage opens (attributed, never ignored).
+  // Host inventory of own runtime resources, after the lock and before the storage opens (attributed, never ignored).
   // Repair-free reconciliation of host Git caches a dead owner left in preparation (proved quiescent + read-only verified, else kept blocked).
-  // v2 ticket 15, #464: each configured adapter is inventoried by its own means (the Lambda account by the installation tag).
+  // Each configured adapter is inventoried by its own means (the Lambda account by the installation tag).
   const { runtimeInventory, unavailable, refused } = await composeRuntimeInventory({ root: paths.root, effective });
   if (!reportInventory(unavailable, refused)) return 2;
   const control = await openControl({

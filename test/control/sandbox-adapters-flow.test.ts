@@ -12,7 +12,7 @@ import { publishedGate, readHost, recoveryDoubles, updateHost, type RecoveryScri
 import { app, executionDoubles, leasedPublish, type Script } from './publication-doubles.js';
 import { observedPull } from './readiness-seed.js';
 
-// Spec #456, ticket #457 flow level: real Control + Pi Durable/SQLite + Records; doubled: GitHub and the file-backed sandbox of the
+// Flow level: real Control + Pi Durable/SQLite + Records; doubled: GitHub and the file-backed sandbox of the
 // recovery doubles, handed to Control as an ordered list of Sandbox adapters with one element.
 test('a list of one Sandbox adapter admits, holds a Slot of its capacity, starts with its configuration and ends the Execution', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'factory-adapter-list-flow-'));
@@ -80,7 +80,7 @@ test('a list of one Sandbox adapter admits, holds a Slot of its capacity, starts
 
 type AdapterName = 'first' | 'second';
 /**
- * #462: what a test adapter declares in a run: its Slots (default 1) and its capabilities (default none, the MVP workspace). #465: what it
+ * What a test adapter declares in a run: its Slots (default 1) and its capabilities (default none, the MVP workspace). What it
  * reports of the boots of an environment and of its environment builds (default: it reports neither).
  */
 type AdapterOptions = Partial<
@@ -103,7 +103,7 @@ const withImages = {
 };
 
 /**
- * Ticket #459: two file-backed sandbox doubles, each in its own directory (its own host log), handed to Control as an ordered list. The
+ * Two file-backed sandbox doubles, each in its own directory (its own host log), handed to Control as an ordered list. The
  * Builder, credentials and Workers are the first double's. `order` is the list order of THIS owner run. `world` is the doubled GitHub,
  * mutable while the run goes (e.g. a Ticket that appears later).
  */
@@ -385,7 +385,7 @@ test('#459: the Recovery of an Execution goes to the port of its registered adap
   );
   assert.deepEqual([h.calls('second', 'stop'), h.calls('second', 'observe')], [[], []], 'the second adapter never sees the boot of the first');
 
-  // #462: the substitute returns to the adapter of the interrupted Execution, which has a free Slot again, though it is second in THIS run's
+  // The substitute returns to the adapter of the interrupted Execution, which has a free Slot again, though it is second in THIS run's
   // list; its own operations go to that adapter.
   h.jumpCalendar(60000);
   await h.until('the substitute released its Slot', async () => {

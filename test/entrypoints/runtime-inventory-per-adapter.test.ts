@@ -9,7 +9,7 @@ import { createSandbox, type BootRef, type EnvironmentRef } from '../../src/sand
 import { accountClock, lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 import { lambdaGuestFake } from '../sandbox/lambda-guest-fake.js';
 
-// #464 (ADR 0011): the controller start's runtime inventory, taken for each configured Sandbox adapter, over the in-memory Lambda account
+// ADR 0011: the controller start's runtime inventory, taken for each configured Sandbox adapter, over the in-memory Lambda account
 // and a synthetic Gondolin environment tree. No AWS call, no VM.
 const gondolin = { adapter: 'gondolin', concurrency: 1, configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' } };
 const lambdaProfile = { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' };

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { selectSandboxAdapter, selectSandboxAdapters } from '../../src/sandbox/index.js';
 
-// ADR 0011 (#463): the installation lists its Sandbox adapters in `sandboxes`, in order of preference, each with its own Slots
+// ADR 0011: the installation lists its Sandbox adapters in `sandboxes`, in order of preference, each with its own Slots
 // (`concurrency`) and its profile. Pure selection; no VM, no AWS.
 const gondolin = { adapter: 'gondolin', concurrency: 2, schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' };
 const lambda = { adapter: 'lambda', concurrency: 3, schemaVersion: 1, awsProfile: 'factory', installation: 'acme' };

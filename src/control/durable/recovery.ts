@@ -76,7 +76,7 @@ export type RecoveryDeps = {
 };
 
 /**
- * Final review, must-fix 1 (V2-17): the boot of an interrupted Execution on a sandbox that starts from the branch (ADR 0011: also one with a
+ * The boot of an interrupted Execution on a sandbox that starts from the branch (ADR 0011: also one with a
  * persistent disk, which is only cache), when a Builder may have worked in it and no preservation gate confirmed that boot. The
  * reconciliation ends such a boot without being able to inspect it, so whatever it held beyond `origin` is a loss. Null otherwise (the MVP
  * sandbox without a declaration; no activation was requested; the gate accepted there).
@@ -639,7 +639,7 @@ export async function reconcileBoot(deps: RecoveryDeps): Promise<RecoveryView> {
     }
     const current = (await readWork(deps.session, owner.work_id)) ?? owner;
     if (unsettled(current.execution)) continue; // its reconciliation above kept the Work's Slot/impediment
-    // #464: the survivor is observed and stopped by the adapter whose storage the inventory found it in.
+    // The survivor is observed and stopped by the adapter whose storage the inventory found it in.
     const { sandbox } = onAdapter(deps.ports, inventoriedAdapter(deps.ports, entry));
     if (!sandbox.observe) {
       global.push(`ENVIRONMENT_OBSERVATION_NOT_COMPOSED:${entry.environment}`);

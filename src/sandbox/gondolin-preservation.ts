@@ -6,7 +6,7 @@ import type { GuestExecRequest, GuestExecResult } from './lambda/transport.js';
 import type { GuestOwner } from './tool-binding.js';
 
 /**
- * #458 (ADR 0011): the Gondolin adapter runs the SAME fixed guest programs as the Lambda adapter to preserve the Work on its branch. A
+ * ADR 0011: the Gondolin adapter runs the SAME fixed guest programs as the Lambda adapter to preserve the Work on its branch. A
  * program runs with `env -i` and the fixed guest PATH; its environment (the Git credential) reaches it on stdin as `NAME=value` lines and
  * never as exec wire environment, which the Gondolin guest daemon may retain (see `bash-tools.ts`).
  */

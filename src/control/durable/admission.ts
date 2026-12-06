@@ -47,7 +47,7 @@ export type StorageMigration = { upgradeId: string; migration: string; from: num
 type Installation = {
   paused: boolean;
   history: History[];
-  /** Storage format identity (ticket 33; 3 since the Jira origin, 4 since Triage, 5 since the Slots per Sandbox adapter) and the record of
+  /** Storage format identity (3 since the Jira origin, 4 since Triage, 5 since the Slots per Sandbox adapter) and the record of
    * every migration applied. */
   storage: { format: 5; migrations: StorageMigration[] };
   /** Storage format 2 (ticket 33): `current` is the run that has not recorded its end (alive, or crashed); `last` the latest recorded end. */
@@ -66,8 +66,8 @@ const installationThreeToFour = (value: Record<string, unknown>) => ({ ...value,
 /** factory-storage-4-to-5: only the format identity changes in the installation (the Slots record is replaced by the migration itself). */
 const installationFourToFive = (value: Record<string, unknown>) => ({ ...value, storage: { ...(value.storage as Record<string, unknown>), format: 5 } });
 /**
- * Version 5 = storage format 5 (Slots per Sandbox adapter; version 4 = format 4, Triage; version 3 = format 3, Jira ticket 02; version 2 =
- * format 2, ticket 33). Older storages are
+ * Version 5 = storage format 5 (Slots per Sandbox adapter; version 4 = format 4, Triage; version 3 = format 3, Jira; version 2 =
+ * format 2). Older storages are
  * NEVER migrated lazily: the operational open refuses them (STORAGE_MIGRATION_REQUIRED) and only the explicitly requested upgrade migration
  * commits this conversion, all at once. An older installation passes through exactly the conversions of its path, in order.
  */

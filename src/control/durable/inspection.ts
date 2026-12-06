@@ -280,8 +280,8 @@ export async function workUsage(work: WorkRecord, ports: AdapterExecutionPorts |
   };
   const { measuredMs, lowerBoundMs, unknown } = executionDurations(executions);
   const counter = (key: 'corrections' | 'recoveries'): CounterView | null => (work.budget ? counterView(work.budget[key]) : null);
-  // v2 ticket 14 (V2-32): the sandbox's own report for each environment of the Work, covering the boots of every Execution. A report
-  // that cannot be obtained is `null` (unavailable), never an empty list. #465: one consumption per adapter that reports it.
+  // The sandbox's own report for each environment of the Work, covering the boots of every Execution. A report
+  // that cannot be obtained is `null` (unavailable), never an empty list. One consumption per adapter that reports it.
   const boots: NonNullable<WorkUsageView['boots']> = [];
   for (const { adapter, sandbox } of ports?.sandboxes.filter(item => item.sandbox.usage) ?? [])
     boots.push({
@@ -360,7 +360,7 @@ async function environmentBuilds(sandbox: ExecutionPorts['sandbox']): Promise<En
   };
 }
 
-/** #465: the environment builds of each adapter that reports them, in list order. */
+/** The environment builds of each adapter that reports them, in list order. */
 async function adapterBuilds(ports: AdapterExecutionPorts | undefined) {
   const builds: NonNullable<UsageView['environmentBuilds']> = [];
   for (const { adapter, sandbox } of ports?.sandboxes.filter(item => item.sandbox.environmentBuilds) ?? [])
