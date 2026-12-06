@@ -38,7 +38,7 @@
     { "name": "lint configuration", "files": ["eslint.config.mjs"], "checks": ["lint"], "tests": [] },
     { "name": "factory agent", "files": ["agent/**"], "checks": ["go-tests", "secrets", "guide-pointers"], "tests": [] }
   ],
-  "documentation": ["**/*.md", "docs/**/*.json", "docs/**/*.jsonl", "docs/**/*.txt", "docs/**/*.log", "docs/**/*.patch", "docs/**/*.yaml", ".scratch/**"],
+  "documentation": ["**/*.md", "docs/**", ".scratch/**"],
   "scenarios": ["features/**/*.feature"],
   "checks": [
     {
