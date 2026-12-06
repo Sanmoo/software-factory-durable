@@ -50,11 +50,15 @@ test('build: one exclusive archive with checksum and manifest declaring the Node
     /^dist\/.*\.(ts|map)$/,
     /^src\//,
     /^node_modules\/(typescript|eslint|dependency-cruiser|@typescript-eslint|@types\/(?!node\/|retry\/)[^/]+)/,
-    /^node_modules\/@earendil-works\/pi-coding-agent\//,
     /^test\//,
+    /^\.scratch\/factory-development-sdk/,
+    /^docs\/evidence\/05-sdk-/,
   ]) {
     assert.ok(!release.some(path => forbidden.test(path)), String(forbidden));
   }
+  // The Pi ships as installed, with the link its aliases reach it through (ADR 0017).
+  assert.ok(release.includes('node_modules/@earendil-works/pi-coding-agent/dist/index.js'));
+  assert.ok(release.includes('pi-sdk'));
   // The pinned Claude Code binary ships at the path Workers resolves, and the extracted copy runs as the same version.
   const claudeCode = relative(process.cwd(), claudeCodeExecutable());
   assert.ok(release.includes(claudeCode), claudeCode);
