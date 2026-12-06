@@ -8,7 +8,7 @@ import { openControl } from '../../src/control/index.js';
 import type { Control, ControlStatus, ListView, ShowView, UsageView, RuntimeInventory, WorkView } from '../../src/control/types.js';
 import type { BootUsage, BootUsageReport, EnvironmentBuildReport } from '../../src/contracts/index.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import { readHost, recoveryDoubles, updateHost, type RecoveryScript } from './recovery-doubles.js';
+import { readHost, recoveryDoubles, workerWritesSettled, updateHost, type RecoveryScript } from './recovery-doubles.js';
 import { app, executionDoubles, leasedPublish, type Script } from './publication-doubles.js';
 import { observedPull } from './readiness-seed.js';
 
@@ -140,6 +140,7 @@ async function twoAdapters(t: { after(fn: () => Promise<void>): void }, issues: 
   }
   t.after(async () => {
     await halt();
+    await Promise.all(Object.values(dirs).map(dir => workerWritesSettled(dir)));
     await rm(root, { recursive: true, force: true });
   });
   const list = async () => (await current!.control.inspect({ kind: 'list' })) as ListView;
