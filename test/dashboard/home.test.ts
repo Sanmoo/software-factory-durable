@@ -86,6 +86,23 @@ const status = {
   questions: { open: 0, answered: 0, unpublished: 0 },
   delivery: { cleanup: { waiting: 0, pending: 0, complete: 1 } },
   storage: { state: 'healthy', path: 'data/control.sqlite' },
+  github: {
+    since: '2026-12-06T21:00:00.000Z',
+    byOrigin: { polling: { requests: 1200, notModified: 900 }, publication: { requests: 300, notModified: 0 } },
+    quotas: [
+      {
+        installationId: 2,
+        resource: 'core',
+        limit: 5000,
+        remaining: 3999,
+        used: 1001,
+        resetAt: '2026-12-06T22:50:00.000Z',
+        observedAt: '2026-12-06T22:05:00.000Z',
+        byOrigin: { polling: { requests: 700, notModified: 600 }, publication: { requests: 1, notModified: 0 } },
+        unattributed: 900,
+      },
+    ],
+  },
 } as unknown as ControlStatus;
 
 const route = routes.find(candidate => candidate.pattern.test('/'))!;
@@ -161,4 +178,14 @@ test('every field of status and list appears on the main screen, except the othe
   const left = /^status\.dispatch$|^list\.(kind|paused|dispatch|dispatchReason|slots|queues|page)(\.|$)|^list\.works\.\d+\.(?!work_id|ticket|phase)/;
   const missing = [...marked.markers].filter(([marker, path]) => !left.test(path) && !text.includes(marker));
   assert.deepEqual(missing, []);
+});
+
+test('the GitHub section shows the requests by origin and, per installation, the rate limit left and when its window ends', async () => {
+  const { text } = await rendered(() => list([blocked]));
+  const github = section(text, 'GitHub');
+  for (const shown of ['Polling', '1200', '900', 'Publicação', 'Restam <b>3999</b> de 5000', '900 delas fora do controlador', '2026-12-06T22:50:00.000Z'])
+    assert.ok(github.includes(shown), shown);
+  assert.ok(!text.split('<summary>Instalação</summary>')[1]!.includes('status.github'), 'shown in its place, not again in the Installation block');
+  const without = await rendered(() => list([blocked]), { ...status, github: undefined } as unknown as ControlStatus);
+  assert.ok(!without.text.includes('<h2>GitHub'), 'an installation that does not measure it shows no section');
 });

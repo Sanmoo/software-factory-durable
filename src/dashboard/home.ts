@@ -1,6 +1,7 @@
 import type { ListView, ListWorkSummary } from '../control/index.js';
 import { dimensions } from './dimensions.js';
 import { fullData } from './full-data.js';
+import { githubUsage } from './github.js';
 import { html, type Html } from './html.js';
 import { otherAnswer, unpublishedClaim, workPath } from './inspection.js';
 import type { Screen } from './screen.js';
@@ -47,7 +48,7 @@ export const maxPages = 10;
 
 /** What the main screen shows of `status` and `list` in its designed place; everything else goes to "Instalação". */
 const placed = new Set([
-  ...['paused', 'dispatch', 'dispatchReason', 'slots', 'queues', 'questions.open', 'delivery.cleanup.pending'].map(path => `status.${path}`),
+  ...['paused', 'dispatch', 'dispatchReason', 'slots', 'queues', 'questions.open', 'delivery.cleanup.pending', 'github'].map(path => `status.${path}`),
   ...['kind', 'paused', 'dispatch', 'dispatchReason', 'slots', 'queues', 'works', 'page'].map(path => `list.${path}`),
 ]);
 
@@ -81,6 +82,6 @@ export const home: Screen = {
             ${works.filter(work => turn(work) === group).map(row)}
           </ul>`,
     )}
-    ${fullData({ status, list: first }, placed, 'Instalação')}`;
+    ${githubUsage(status.github)} ${fullData({ status, list: first }, placed, 'Instalação')}`;
   },
 };
