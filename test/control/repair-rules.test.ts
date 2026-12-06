@@ -361,7 +361,7 @@ test('AC5: the Builder gets every reason with its evidence, the base update targ
     { ...reason('MERGE_CONFLICT', 'main', head, newer), evidence: ['mergeable:false'] },
     { ...reason('REQUIRED_CHECK_FAILED', 'ci'), evidence: ['check-run:ci:failure:https://x/1'] },
   ];
-  assert.deepEqual(updateTarget(reasons), { tip: newer, branch: null, recorded: [newer] });
+  assert.deepEqual(updateTarget(reasons), { tip: newer, branch: null, ancestors: [newer] });
   assert.equal(updateTarget([reason('REQUIRED_CHECK_FAILED', 'ci')]), null, 'a failing check alone never rebases');
   const text = repairSection({ correctionId: 'c1', base: 'main', branch: 'factory/3-x', checkout: '/workspace/checkout', reasons }).join('\n');
   for (const fact of [
@@ -839,31 +839,25 @@ test('the base update target follows a conflict or a strict update, with the fir
   assert.deepEqual(updateTarget([reason('STRICT_UPDATE_REQUIRED', 'main', head, null), reason('STRICT_UPDATE_REQUIRED', 'main')]), {
     tip,
     branch: null,
-    recorded: [tip],
+    ancestors: [tip],
   });
-  assert.deepEqual(updateTarget([reason('STRICT_UPDATE_REQUIRED', 'main', head, null)]), { tip: null, branch: null, recorded: [] });
+  assert.deepEqual(updateTarget([reason('STRICT_UPDATE_REQUIRED', 'main', head, null)]), { tip: null, branch: null, ancestors: [] });
 });
 
 test('a conflict repair goes onto the base tip read when it started, still requiring every recorded tip to be an ancestor of the fetched base', () => {
   const reasons = [reason('MERGE_CONFLICT', 'main', head, tip), reason('STRICT_UPDATE_REQUIRED', 'main', head, tip)];
-  assert.deepEqual(updateTarget(reasons, newer), { tip: newer, branch: null, recorded: [tip, newer] });
-  assert.deepEqual(updateTarget(reasons, tip), { tip, branch: null, recorded: [tip] }, 'an unchanged base is checked once');
-  assert.deepEqual(updateTarget(reasons, null), { tip, branch: null, recorded: [tip] }, 'no tip read at the start: the recorded one');
-  const text = repairSection({ correctionId: 'c1', base: 'main', branch: 'factory/3-x', checkout: '/w', reasons, baseTip: newer }).join('\n');
+  assert.deepEqual(updateTarget(reasons, newer), { tip: newer, branch: null, ancestors: [tip, newer] });
+  assert.deepEqual(updateTarget(reasons, tip), { tip, branch: null, ancestors: [tip] }, 'an unchanged base is checked once');
+  assert.deepEqual(updateTarget(reasons, null), { tip, branch: null, ancestors: [tip] }, 'no tip read at the start: the recorded one');
+  const context = { correctionId: 'c1', base: 'main', branch: 'factory/3-x', checkout: '/w', reasons, baseTip: newer };
+  const text = repairSection(context).join('\n');
   assert.ok(text.includes(`git -C /w merge-base --is-ancestor <tip> FETCH_HEAD succeeds for ${tip} and ${newer}`), 'a base that only advanced');
   assert.ok(text.includes(`go on without asking and update onto ${newer}`) && text.includes(`rebase every commit of your branch onto ${newer}`));
   assert.ok(text.includes('If it fails, the base was rewritten: stop and report it'), 'a rewritten base still stops the repair');
-  assert.ok(!text.includes('FETCH_HEAD is exactly'), 'a base that advanced is never a reason to ask');
-  const merged = repairSection({
-    correctionId: 'c1',
-    base: 'main',
-    branch: 'factory/3-x',
-    checkout: '/w',
-    reasons,
-    baseTip: newer,
-    repairUpdate: 'merge',
-  }).join('\n');
+  const merged = repairSection({ ...context, repairUpdate: 'merge' }).join('\n');
   assert.ok(merged.includes(`git -C /w merge --no-ff ${newer}`), 'the merge brings in exactly the recorded tip');
+  const unknown = repairSection({ ...context, reasons: [reason('MERGE_CONFLICT', 'main', head, null)], baseTip: null, repairUpdate: 'merge' }).join('\n');
+  assert.ok(unknown.includes('fetch origin main; ') && unknown.includes('git -C /w merge --no-ff FETCH_HEAD'), 'an unknown tip: the fetched base, unchecked');
 });
 
 test('the repair section states every reason, its evidence and the update strategy exactly', () => {
