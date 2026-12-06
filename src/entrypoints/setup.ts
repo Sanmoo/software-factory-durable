@@ -23,10 +23,11 @@ githubApp:
   appId: null
   privateKeyFile: credentials/github-app.pem
 sandboxes:
-  - adapter: gondolin
+  - adapter: lambda
     concurrency: 1
     schemaVersion: 1
-    profile: gondolin-qemu-alpine-dev-v1
+    awsProfile: null
+    installation: null
 repositories: []
 ticketSources: []
 `;

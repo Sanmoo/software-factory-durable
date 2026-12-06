@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { configuration } from './configuration.fixture.js';
+import { configuration, lambdaEntry } from './configuration.fixture.js';
 
 // The doctor's process boundary over config.yaml: its report and exit code. The read itself is proved in process in configuration.test.ts.
 async function diagnose(yaml: string) {
@@ -22,7 +22,7 @@ async function diagnose(yaml: string) {
 test('doctor reads config.yaml: the effective settings with the Sandbox profile, or exit 2 for an unreadable file without echoing it', async () => {
   const referenced = configuration
     .replace('provider: example, model: builder-model', 'provider: example, model: builder-model, credentialFile: credentials/model.json')
-    .replace('profile: gondolin-qemu-alpine-dev-v1}', 'profile: gondolin-qemu-alpine-dev-v1, memoryMiB: 4096, vcpus: 4}');
+    .replace(lambdaEntry, lambdaEntry.replace('}', ', region: eu-west-1, maxBootSeconds: 1800}'));
   const { report } = await diagnose(referenced);
   assert.equal(report.configuration.valid, true);
   const effective = report.configuration.effective;
@@ -30,16 +30,20 @@ test('doctor reads config.yaml: the effective settings with the Sandbox profile,
   assert.deepEqual(effective.models.triager, { provider: 'example', model: 'triager-model', thinkingLevel: 'max' });
   assert.deepEqual(effective.sandboxes, [
     {
-      adapter: 'gondolin',
+      adapter: 'lambda',
       concurrency: 1,
       configuration: {
+        adapter: 'lambda',
         schemaVersion: 1,
-        profile: 'gondolin-qemu-alpine-dev-v1',
-        memoryMiB: 4096,
-        vcpus: 4,
-        diskGiB: 40,
-        shutdownGraceSeconds: 30,
-        minFreeSpaceGiB: 4,
+        awsProfile: 'factory-test-no-such-profile',
+        installation: 'acme',
+        region: 'eu-west-1',
+        architecture: 'arm64',
+        baselineMemoryMiB: 1024,
+        additionalOsCapabilities: ['ALL'],
+        maxBootSeconds: 1800,
+        rotationMarginSeconds: 600,
+        observationIntervalSeconds: 30,
       },
     },
   ]);
@@ -49,4 +53,12 @@ test('doctor reads config.yaml: the effective settings with the Sandbox profile,
   assert.equal(unreadable.status, 2);
   assert.deepEqual(unreadable.report.configuration, { valid: false, errors: [{ code: 'CONFIGURATION_UNREADABLE', path: 'config.yaml' }] });
   assert.doesNotMatch(unreadable.stdout + unreadable.stderr, /ghp_SYNTHETIC_SECRET/);
+});
+
+test('ADR 0017: doctor refuses a configuration naming the Gondolin adapter with the generic Sandbox configuration error, exit 2', async () => {
+  const gondolin = await diagnose(
+    configuration.replace(lambdaEntry, '{adapter: gondolin, concurrency: 1, schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}'),
+  );
+  assert.equal(gondolin.status, 2);
+  assert.deepEqual(gondolin.report.configuration, { valid: false, errors: [{ code: 'SANDBOX_CONFIGURATION_INVALID', path: 'sandboxes.0.adapter' }] });
 });

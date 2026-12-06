@@ -194,8 +194,10 @@ export type { WriteCall } from './write-tools.js';
  */
 /** `preparationVm`/`alpine` (ticket 44): the port that runs environment preparation VMs (absent: a declared environment is refused, never
  * replaced by the generic guest) and the Alpine repositories of the release guest assets. */
+// shortcut: the Gondolin code is unreachable from the installation (ADR 0017) but still compiled and tested on its own; removed with it (#552).
+type InternalAdapter = SandboxAdapter | 'gondolin';
 /** Whether the adapter's storage has the environment at all: the Gondolin environment's host tree, the Lambda Work's host records. */
-async function holds(root: string, adapter: SandboxAdapter, environment: EnvironmentRef): Promise<boolean> {
+async function holds(root: string, adapter: InternalAdapter, environment: EnvironmentRef): Promise<boolean> {
   if (adapter === 'lambda') return (await listLambdaEnvironments(root)).includes(environment);
   return lstat(join(await realpath(root), 'environments', environment)).then(
     () => true,
@@ -232,7 +234,7 @@ export async function removeFromEveryAdapter(
  * has not ended, an attributed Gondolin environment whose boot has no confirmed cessation. While any is left the installation refuses to
  * start. Its other environments are stopped orphans: no inventory reconciles them, and the Limpeza of their Work removes them.
  */
-export async function retiredAdapterActivity(root: string, adapter: SandboxAdapter): Promise<EnvironmentRef[]> {
+export async function retiredAdapterActivity(root: string, adapter: InternalAdapter): Promise<EnvironmentRef[]> {
   const live: EnvironmentRef[] = [];
   if (adapter === 'lambda') {
     for (const environment of await listLambdaEnvironments(root))
@@ -319,7 +321,7 @@ export function createSandbox({
 }: {
   root: string;
   /** The adapter whose environments this port serves; every operation on an environment goes to it, never to the other's storage. */
-  adapter?: SandboxAdapter;
+  adapter?: InternalAdapter;
   guestAssets?: GuestAssetPin;
   toolEndpoint?: string;
   repositoryFetch?: RepositoryFetchCredentials;

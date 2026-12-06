@@ -4,7 +4,6 @@ import { test } from 'node:test';
 import { nativeOwner } from './native-owner.fixture.js';
 import type { GuestOwner, ToolContext } from '../../src/sandbox/read-tools.js';
 import { gondolinReviewerHome, gondolinReviewerPrelude, gondolinReviewerUid } from '../../src/sandbox/bash-tools.js';
-import { gondolinCapabilities } from '../../src/sandbox/configuration.js';
 
 // I-local: real owner transport and Records; the VM exec is a double that records what the guest would run. Not evidence of a real guest:
 // the switch itself needs a real Gondolin guest.
@@ -84,7 +83,6 @@ test('the Gondolin reviewer prelude switches to the fixed unprivileged user, wit
     encoding: 'utf8',
   });
   assert.equal(compiled.status, 0, compiled.stderr);
-  assert.equal(gondolinCapabilities.reviewerBash, true);
 });
 
 test('a reviewer command on Gondolin that fails or whose channel drops is an answer, and the reviewer read goes on', async t => {

@@ -63,7 +63,7 @@ test('setup includes prerequisite diagnostics without treating its incomplete in
     const report = JSON.parse(result.stdout);
     assert.equal(report.code, 'SETUP_PREPARED');
     assert.equal(report.diagnostics.configuration.valid, false);
-    assert.ok(report.diagnostics.checks.find((check: { id: string }) => check.id === 'kvm-access'));
+    assert.ok(report.diagnostics.checks.find((check: { id: string }) => check.id === 'socket-path'));
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -8,12 +8,10 @@ import { applicationRoot, inspectRelease } from '../release.js';
 import type { composeProductionExecution, composeProductionTriage, composeRuntimeInventory } from './composition.js';
 import type { createGitHubAccess } from '../../platform/github/index.js';
 
-const refusalMessages: Record<'WORKER_PROFILE_UNSUPPORTED' | 'SANDBOX_CONFIGURATION_INVALID' | 'RELEASE_GUEST_ASSETS_ABSENT', string> = {
+const refusalMessages: Record<'WORKER_PROFILE_UNSUPPORTED' | 'SANDBOX_CONFIGURATION_INVALID', string> = {
   WORKER_PROFILE_UNSUPPORTED: 'Every role must name the release worker profile explicitly; storage was not opened.',
   SANDBOX_CONFIGURATION_INVALID:
     'The configured sandbox adapter cannot be composed by this release; there is no fallback to another sandbox. Storage was not opened.',
-  RELEASE_GUEST_ASSETS_ABSENT:
-    'This release distributes no guest assets and the gondolin sandbox adapter boots them; select the lambda adapter or install a release built with them. Storage was not opened.',
 };
 
 /**
