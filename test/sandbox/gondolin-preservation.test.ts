@@ -128,7 +128,15 @@ async function world(t: TestContext) {
   const gate = () => sandbox.preservationGate({ environment, boot, repository: 'acme/project', installationId: 2, branch });
   /** The Factory's own checkpoint, published with the Builder grant Control hands over (never the host's fetch credential). */
   const checkpoint = () =>
-    sandbox.checkpoint({ environment, boot, repository: 'acme/project', branch, lease: null, credential: { token: 'ghs_syntheticBuilderGrant458' } });
+    sandbox.checkpoint({
+      environment,
+      boot,
+      repository: 'acme/project',
+      branch,
+      lease: null,
+      published: null,
+      credential: { token: 'ghs_syntheticBuilderGrant458' },
+    });
   const tip = () => git(upstream, 'rev-parse', `refs/heads/${branch}`);
   return {
     remote,

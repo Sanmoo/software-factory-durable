@@ -337,7 +337,8 @@ export type PreservationObservation =
 /** The subject of every commit the Factory makes itself to save the work of an environment that is still alive: it marks the commit as an automatic checkpoint. */
 export const checkpointCommitSubject = 'WIP: automatic Factory checkpoint';
 /** Why the Factory's checkpoint was refused by the guest: a secret in what would be versioned, a stash that does not apply when nothing else was committed, or a push the Work branch did not take. */
-export type CheckpointRefusalCode = 'SECRET_FOUND' | 'STASH_CONFLICT' | 'COMMIT_FAILED' | 'PUSH_REJECTED';
+export const checkpointRefusalCodes = ['SECRET_FOUND', 'STASH_CONFLICT', 'COMMIT_FAILED', 'PUSH_REJECTED'] as const;
+export type CheckpointRefusalCode = (typeof checkpointRefusalCodes)[number];
 /**
  * What the fixed checkpoint program did IN the guest: it committed the uncommitted work under the Factory's own identity and pushed that
  * commit to the Work branch (`pushed`), refused to (`refused`, with a detail that never carries the secret itself) or could not run at

@@ -148,6 +148,7 @@ import { readOriginOf } from './origin-read.js';
 import {
   channelWorkspaceNote,
   checkpointLease,
+  checkpointPublished,
   checkpointRefusal,
   checkpointUnkept,
   checkpointable,
@@ -2294,11 +2295,12 @@ export function createDispatcher(deps: {
      */
     let channelLost: { at: string; attempts: number } | null = null;
     /**
-     * Final review, must-fix 1 (V2-17): Control is about to end this boot ITSELF outside a return of control (a failure, a budget end, a
-     * timeout, a stop of the controller). Without a persistent disk that destroys whatever is not on `origin`, so the environment, still
-     * alive, is checked ONCE with the same non-correcting preservation check (nobody is left to correct a refusal). Published and clean is
-     * no loss: the commit is confirmed and the next boot continues from it. Anything else is a loss, declared under `why`; it is recorded
-     * by `settleUnpublished` once the Execution's end is on the record. Before any Builder ran, the boot holds nothing but its clone.
+     * Control is about to end this boot ITSELF outside a return of control (a failure, a budget end, a timeout, a stop of the
+     * controller). That destroys whatever is not on `origin`, so the environment, still alive, is checked ONCE with the same preservation
+     * check, and nobody is left to correct a refusal. Published and clean is no loss: the commit is confirmed and the next boot continues
+     * from it. Work left uncommitted is saved by the Factory's own checkpoint (`checkpointed`), which then counts as published. Anything
+     * else, and anything the checkpoint could not save, is a loss, declared under `why`; it is recorded by `settleUnpublished` once the
+     * Execution's end is on the record. Before any Builder ran, the boot holds nothing but its clone.
      */
     let unpublished: { reason: string; refusal: GateRefusal } | null = null;
     /** The commit the Factory's own checkpoint published and the gate accepted in this boot (what the loss of an unrecoverable channel says it saved). */
@@ -2322,6 +2324,7 @@ export function createDispatcher(deps: {
         repository: work.repository.repository,
         branch,
         lease: checkpointLease(observation, origin),
+        published: checkpointPublished(observation, origin),
         credential: grant.delivery,
       }).catch(() => ({ status: 'unavailable' as const, code: 'CHECKPOINT_FAILED' }));
     };
@@ -3883,9 +3886,9 @@ export function createDispatcher(deps: {
           const reported = completed.status === 'success' ? null : await channelReport();
           const failureCode = completed.status === 'success' ? null : failureCodeAfter(completed.code, reported);
           if (failureCode === channelUnrecoverableCode) channelLost = reported?.unrecoverable ?? null;
-          // v2 ticket 13 (V2-05 item 3): a substitute activation that FAILED with its environment alive is checked once too. Nobody is left
-          // to correct a refusal (the Builder is what failed), so an unpreserved workspace is a loss, visible, under the failure's own code.
-          // (A channel that could not be recovered is already a loss of its own, recorded below: Operator decision 6.)
+          // A substitute activation that FAILED with its environment alive is checked once too. Nobody is left to correct a refusal (the
+          // Builder is what failed): work left uncommitted is saved by the Factory's own checkpoint, and what it cannot save is a loss,
+          // visible, under the failure's own code. (A channel that could not be recovered is already a loss of its own, recorded below.)
           if (substitute && completed.status === 'failure' && !channelLost && environment && boot && !interrupted()) {
             const checked = await wait(checkPreservation(work, { environment, boot, branch: execution.request.branch, adapter: execution.adapter }));
             const { decision } = checked;

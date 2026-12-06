@@ -5,6 +5,7 @@ import type { PreservationObservation, SandboxCapabilities } from '../../src/con
 import {
   channelWorkspaceNote,
   checkpointLease,
+  checkpointPublished,
   checkpointRefusal,
   checkpointUnkept,
   checkpointable,
@@ -375,6 +376,15 @@ test('the checkpoint is leased on the origin tip Control read when the HEAD is n
   assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'absent' } }), { state: 'unknown', code: 'ORIGIN_NOT_READ' }), null);
   assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'absent' } }), null), null);
   assert.equal(checkpointLease({ status: 'unavailable', code: 'CHANNEL_CLOSED' }, tip), null);
+});
+
+test('the commits a checkpoint would publish are scanned from the origin tip Control read, else from the tip the guest saw there, else from no known commit', () => {
+  const tip = { state: 'present' as const, sha: other };
+  assert.equal(checkpointPublished(guest({ modified: 1, remote: { state: 'present', sha: head } }), tip), other);
+  assert.equal(checkpointPublished(guest({ modified: 1 }), null), head);
+  assert.equal(checkpointPublished(guest({ modified: 1, remote: { state: 'absent' } }), { state: 'absent' }), null);
+  assert.equal(checkpointPublished(guest({ modified: 1, remote: { state: 'unavailable' } }), { state: 'unknown', code: 'ORIGIN_NOT_READ' }), null);
+  assert.equal(checkpointPublished({ status: 'unavailable', code: 'CHANNEL_CLOSED' }, null), null);
 });
 
 test('a loss that follows a checkpoint that was not made keeps the gate code and says why the Factory could not commit the work', () => {

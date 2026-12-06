@@ -42,11 +42,12 @@ async function guest(t: TestContext) {
   git(checkout, 'add', '.');
   git(checkout, 'commit', '--quiet', '-m', 'WIP 1');
   git(checkout, 'push', '--quiet', 'origin', `HEAD:refs/heads/${branch}`);
-  const checkpoint = (options: { lease?: string | null; token?: string } = {}) =>
+  const checkpoint = (options: { lease?: string | null; published?: string | null; token?: string } = {}) =>
     runLambdaCheckpoint(localChannel(), {
       remote: origin,
       branch,
       lease: options.lease ?? null,
+      published: options.published === undefined ? git(origin, 'rev-parse', `refs/heads/${branch}`) : options.published,
       token: options.token ?? 'unused-locally',
       directory: checkout,
     });
@@ -232,6 +233,57 @@ test('a secret in a stash entry refuses the checkpoint as well', async t => {
   assert.equal(g.tip(), published);
 });
 
+test('a secret in a commit of the Builder that origin does not have refuses the checkpoint before anything is committed, and nothing reaches origin', async t => {
+  const g = await guest(t);
+  const published = g.tip();
+  await writeFile(join(g.checkout, 'config.txt'), `token=${tokenLike}\n`);
+  g.git(g.checkout, 'add', 'config.txt');
+  g.git(g.checkout, 'commit', '--quiet', '-m', 'local only');
+  await writeFile(join(g.checkout, 'config.txt'), 'token=removed\n');
+  await writeFile(join(g.checkout, 'a.txt'), 'two\n');
+  const before = g.head();
+  const outcome = await g.checkpoint({ lease: published, published });
+  assert.deepEqual(outcome, { status: 'refused', code: 'SECRET_FOUND', detail: '1 file(s) with a possible secret in commits not on origin: config.txt' });
+  assert.ok(!JSON.stringify(outcome).includes(tokenLike));
+  assert.deepEqual([g.tip(), g.head()], [published, before]);
+  assert.deepEqual(
+    g
+      .status()
+      .split('\n')
+      .map(line => line.trim())
+      .sort(),
+    ['M a.txt', 'M config.txt'],
+  );
+});
+
+test('without an origin tip the Factory could read, the commits the guest does not know on any remote are the ones scanned', async t => {
+  const g = await guest(t);
+  const published = g.tip();
+  await writeFile(join(g.checkout, 'config.txt'), `token=${tokenLike}\n`);
+  g.git(g.checkout, 'add', 'config.txt');
+  g.git(g.checkout, 'commit', '--quiet', '-m', 'local only');
+  await writeFile(join(g.checkout, 'a.txt'), 'two\n');
+  const outcome = await g.checkpoint({ published: null });
+  assert.equal(outcome.status === 'refused' && outcome.code, 'SECRET_FOUND');
+  assert.equal(g.tip(), published);
+});
+
+test('what origin already has is not scanned again: a published commit never refuses a checkpoint, and clean local commits are published with it', async t => {
+  const g = await guest(t);
+  await writeFile(join(g.checkout, 'config.txt'), `token=${tokenLike}\n`);
+  g.git(g.checkout, 'add', 'config.txt');
+  g.git(g.checkout, 'commit', '--quiet', '-m', 'already on origin');
+  g.git(g.checkout, 'push', '--quiet', 'origin', `HEAD:refs/heads/${branch}`);
+  const published = g.tip();
+  await writeFile(join(g.checkout, 'b.txt'), 'local\n');
+  g.git(g.checkout, 'add', 'b.txt');
+  g.git(g.checkout, 'commit', '--quiet', '-m', 'local only');
+  await writeFile(join(g.checkout, 'a.txt'), 'two\n');
+  const outcome = await g.checkpoint({ lease: published, published });
+  assert.equal(outcome.status, 'pushed');
+  assert.equal(g.tip(), g.head());
+});
+
 test('the push is leased on the origin tip the Factory read: a tip that moved away refuses the checkpoint and stays as it is', async t => {
   const g = await guest(t);
   const read = g.tip();
@@ -264,11 +316,18 @@ test('hooks of the repository never run, and a value the host would not place in
   await writeFile(join(g.checkout, 'a.txt'), 'two\n');
   assert.equal((await g.checkpoint()).status, 'pushed');
   await assert.rejects(readFile(marker), { code: 'ENOENT' });
-  const request = { remote: 'https://github.com/acme/project.git', branch, lease: null, token: 'ghs_secretvalue' };
+  const request = { remote: 'https://github.com/acme/project.git', branch, lease: null, published: null, token: 'ghs_secretvalue' };
   const program = checkpointProgram(request)!;
   assert.ok(!program.script.includes('ghs_secretvalue'));
   assert.equal(program.environment?.FACTORY_GIT_TOKEN, 'ghs_secretvalue');
-  for (const invalid of [{ branch: '--upload-pack=x' }, { branch: 'bad..branch' }, { remote: '-x' }, { lease: 'not-a-commit' }, { token: '' }])
+  for (const invalid of [
+    { branch: '--upload-pack=x' },
+    { branch: 'bad..branch' },
+    { remote: '-x' },
+    { lease: 'not-a-commit' },
+    { published: 'not-a-commit' },
+    { token: '' },
+  ])
     assert.equal(checkpointProgram({ ...request, ...invalid }), null);
   assert.deepEqual(await runLambdaCheckpoint(localChannel(), { ...request, branch: 'bad..branch' }), {
     status: 'unavailable',
@@ -278,7 +337,7 @@ test('hooks of the repository never run, and a value the host would not place in
 
 test('anything but the one answer line of the program is no answer', async () => {
   const answering = (stdout: string, exitCode = 0): LambdaChannel => ({ exec: async () => ({ status: 'exited', exitCode, stdout, stderr: '' }), close() {} });
-  const request = { remote: 'https://github.com/acme/project.git', branch, lease: null, token: 't' };
+  const request = { remote: 'https://github.com/acme/project.git', branch, lease: null, published: null, token: 't' };
   const sha = 'a'.repeat(40);
   assert.deepEqual(await runLambdaCheckpoint(answering(`noise\nCHECKPOINT pushed ${sha}\n`), request), { status: 'pushed', commit: sha });
   const left = 'stash entry 0 does not apply on top of the checkpoint and was left out of it';

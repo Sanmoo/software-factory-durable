@@ -451,8 +451,9 @@ export type SandboxPort = {
    * Builder left uncommitted (tracked changes, untracked files Git does not ignore, stash entries) under the Factory's identity and
    * pushes that commit to the Work branch, leased on `lease` as the correction push is (null: without force). `credential` is the
    * Builder's grant in force; the adapter delivers it to that one command through the process environment and keeps it nowhere. A
-   * secret in the content refuses the checkpoint before anything is committed; a stash entry that does not apply on top of it is left
-   * out of it and named in the outcome (`unkept`). Absent = nothing is ever checkpointed.
+   * secret in the content, or in the commits of HEAD that `published` (a commit known on origin; null: none) does not contain, refuses
+   * the checkpoint before anything is committed; a stash entry that does not apply on top of it is left out of it and named in the
+   * outcome (`unkept`). Absent = nothing is ever checkpointed.
    */
   checkpoint?(input: {
     environment: EnvironmentRef;
@@ -460,6 +461,7 @@ export type SandboxPort = {
     repository: string;
     branch: string;
     lease: string | null;
+    published: string | null;
     credential: { readonly token: string };
   }): Promise<CheckpointOutcome>;
   /** What a dropped tool channel left unconfirmed on one boot. Read only when the sandbox declares

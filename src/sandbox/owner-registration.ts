@@ -9,7 +9,7 @@ import { currentSchema, metadata, ownedEnvironment, type BootRef } from './lifec
 import type { EnvironmentRef } from './prepare.js';
 import { connectReadTools, contextSchema, serveReadToolBindings, type GuestOwner, type ToolContext, type ReadBinding } from './read-tools.js';
 import { observeGondolinPreservation, runGondolinCheckpoint, syncGondolinCheckout, type CheckoutSync } from './gondolin-preservation.js';
-import type { CheckpointOutcome, PreservationObservation } from '../contracts/index.js';
+import { checkpointRefusalCodes, type CheckpointOutcome, type PreservationObservation } from '../contracts/index.js';
 
 const credentialSchema = z.strictObject({
   context: contextSchema,
@@ -23,6 +23,10 @@ const credentialSchema = z.strictObject({
 const preservationGateSchema = z.strictObject({ remote: z.string().min(1).max(2048), branch: z.string().min(1).max(200), token: credentialSchema.shape.token });
 const checkoutSyncSchema = preservationGateSchema.extend({ commit: z.string().regex(/^[0-9a-f]{40,64}$/) });
 const checkpointSchema = preservationGateSchema.extend({
+  published: z
+    .string()
+    .regex(/^[0-9a-f]{40}$/)
+    .nullable(),
   lease: z
     .string()
     .regex(/^[0-9a-f]{40}$/)
@@ -50,7 +54,7 @@ const checkpointOutcomeSchema = z.discriminatedUnion('status', [
     .transform(({ unkept, ...pushed }) => (unkept === undefined ? pushed : { ...pushed, unkept })),
   z.strictObject({
     status: z.literal('refused'),
-    code: z.enum(['SECRET_FOUND', 'STASH_CONFLICT', 'COMMIT_FAILED', 'PUSH_REJECTED']),
+    code: z.enum(checkpointRefusalCodes),
     detail: z.string().max(512),
   }),
   z.strictObject({ status: z.literal('unavailable'), code: z.string() }),

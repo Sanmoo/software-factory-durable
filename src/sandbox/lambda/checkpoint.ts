@@ -1,4 +1,4 @@
-import { checkpointCommitSubject, factoryCommitIdentity, type CheckpointOutcome, type CheckpointRefusalCode } from '../../contracts/index.js';
+import { checkpointCommitSubject, checkpointRefusalCodes, factoryCommitIdentity, type CheckpointOutcome } from '../../contracts/index.js';
 import { branchPattern, gitCredentialHelper, guestRepositoryDirectory, quote } from './guest-programs.js';
 import type { GuestExecRequest, LambdaChannel } from './transport.js';
 
@@ -49,6 +49,12 @@ export type CheckpointRequest = {
   branch: string;
   /** The origin tip the push is leased on (`--force-with-lease`); null: no force, a fast-forward or the creation of the branch. */
   lease: string | null;
+  /**
+   * A commit Control knows is on origin (its own read of the Work branch, or the tip the guest saw there): the commits of HEAD that it
+   * does not contain are the ones the push would publish, and they are scanned for secrets like the workspace. Null: the commits the guest
+   * knows on no remote are scanned.
+   */
+  published: string | null;
   token: string;
   directory?: string;
 };
@@ -57,27 +63,50 @@ const body =
   'Made by the Factory, not by the Builder: the Builder session ended while its environment was still alive. The work in this commit may be incomplete.';
 
 /**
- * The staged files whose added lines hold a secret, or the push credential itself: counted and named, never quoted. The diff marks an
- * added line with `>` instead of `+`: the header of a diff begins with `+++`, and so does an added line whose text begins with `++ `
- * (the nested commands of a shell trace), so filtering the header out by its look would let that line, and the secret in it, through.
+ * The files whose added lines hold a secret, or the push credential itself: counted and named, never quoted. The diff marks an added line
+ * with `>` instead of `+`: the header of a diff begins with `+++`, and so does an added line whose text begins with `++ ` (the nested
+ * commands of a shell trace), so filtering the header out by its look would let that line, and the secret in it, through.
+ * `scan` reads what is staged; `scan_history` reads the commits of HEAD that origin does not have, which the push would publish too.
  */
 const scan = [
+  'flag() {',
+  '  added=$(grep -a "^>")',
+  '  if printf "%s\\n" "$added" | grep -a -E -q -e "$secrets" || printf "%s\\n" "$added" | grep -a -F -q -e "$FACTORY_GIT_TOKEN"; then',
+  '    found=$((found + 1))',
+  '    [ "$found" -gt 5 ] || names="$names $(printf "%s" "$1" | tr -c "A-Za-z0-9._/@+-" "?")"',
+  '  fi',
+  '}',
   'scan() {',
   '  found=0; names=',
   '  while IFS= read -r -d "" file; do',
-  '    added=$(g diff --cached -U0 --text --no-color --output-indicator-new=">" -- "$file" | grep -a "^>")',
-  '    if printf "%s\\n" "$added" | grep -a -E -q -e "$secrets" || printf "%s\\n" "$added" | grep -a -F -q -e "$FACTORY_GIT_TOKEN"; then',
-  '      found=$((found + 1))',
-  '      [ "$found" -gt 5 ] || names="$names $(printf "%s" "$file" | tr -c "A-Za-z0-9._/@+-" "?")"',
-  '    fi',
+  '    flag "$file" < <(g diff --cached -U0 --text --no-color --output-indicator-new=">" -- "$file")',
   '  done < <(g diff --cached --name-only -z --diff-filter=ACMR)',
+  '  [ "$found" -eq 0 ]',
+  '}',
+  // A published commit the guest does not have (origin moved and the guest never fetched) is no bound: the remotes it knows are.
+  'scan_history() {',
+  '  found=0; names=',
+  '  commits=$( { [ -n "$published" ] && g rev-list HEAD "^$published" 2> /dev/null; } || g rev-list HEAD --not --remotes 2> /dev/null) || commits=',
+  '  for commit in $commits; do',
+  '    parent=$(g rev-parse -q --verify "$commit^1") || parent=$(g hash-object -t tree /dev/null)',
+  '    while IFS= read -r -d "" file; do',
+  '      flag "$file" < <(g diff -U0 --text --no-color --output-indicator-new=">" "$parent" "$commit" -- "$file")',
+  '    done < <(g diff --name-only -z --diff-filter=ACMR "$parent" "$commit")',
+  '  done',
   '  [ "$found" -eq 0 ]',
   '}',
 ];
 
 /** `null`: a value is not one the host places in a script. */
-export function checkpointProgram({ remote, branch, lease, token, directory = guestRepositoryDirectory }: CheckpointRequest): GuestExecRequest | null {
-  const unsafe = !branchPattern.test(branch) || (lease !== null && !commitPattern.test(lease)) || token === '';
+export function checkpointProgram({
+  remote,
+  branch,
+  lease,
+  published,
+  token,
+  directory = guestRepositoryDirectory,
+}: CheckpointRequest): GuestExecRequest | null {
+  const unsafe = !branchPattern.test(branch) || [lease, published].some(commit => commit !== null && !commitPattern.test(commit)) || token === '';
   if (unsafe || /[\u0000-\u001f\u007f]/.test(remote + directory) || remote.startsWith('-')) return null;
   const ref = `refs/heads/${branch}`;
   const leased = lease === null ? '' : `--force-with-lease=${ref}:${lease} `;
@@ -95,6 +124,7 @@ export function checkpointProgram({ remote, branch, lease, token, directory = gu
       'set -u',
       `cd ${quote(directory)} || exit 3`,
       `secrets=${quote(secretPattern)}`,
+      `published=${published === null ? "''" : quote(published)}`,
       `subject=${quote(checkpointCommitSubject)}`,
       `body=${quote(body)}`,
       'g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false "$@"; }',
@@ -109,6 +139,8 @@ export function checkpointProgram({ remote, branch, lease, token, directory = gu
       '  if [ "$made" = 1 ]; then g commit -q --amend --no-edit --no-verify; else g commit -q --no-verify -m "$subject" -m "$body"; fi || return 1',
       '  made=1',
       '}',
+      // Before anything is staged: a secret in what origin does not have yet refuses the checkpoint, and the workspace stays as it was.
+      'scan_history || refuse SECRET_FOUND "$found file(s) with a possible secret in commits not on origin:$names"',
       'g add -A -- . || { g reset -q; refuse COMMIT_FAILED "the workspace could not be staged"; }',
       'scan || { g reset -q; refuse SECRET_FOUND "$found file(s) with a possible secret:$names"; }',
       'commit_staged || { g reset -q; refuse COMMIT_FAILED "the checkpoint could not be committed"; }',
@@ -140,7 +172,6 @@ export function checkpointProgram({ remote, branch, lease, token, directory = gu
   };
 }
 
-const refusals: readonly CheckpointRefusalCode[] = ['SECRET_FOUND', 'STASH_CONFLICT', 'COMMIT_FAILED', 'PUSH_REJECTED'];
 const answer = new RegExp(
   `^CHECKPOINT (?:pushed ([0-9a-f]{40,64})(?: unkept ([^\\n]{1,${detailLimit}}))?|refused ([A-Z_]{1,40}) ([^\\n]{0,${detailLimit}}))$`,
   'm',
@@ -154,6 +185,6 @@ export async function runLambdaCheckpoint(channel: LambdaChannel, request: Check
   const match = result.exitCode === 0 ? answer.exec(result.stdout) : null;
   if (!match) return { status: 'unavailable', code: 'CHECKPOINT_NOT_ANSWERED' };
   if (match[1]) return { status: 'pushed', commit: match[1], ...(match[2] ? { unkept: match[2].trim() } : {}) };
-  const code = refusals.find(item => item === match[3]);
+  const code = checkpointRefusalCodes.find(item => item === match[3]);
   return code ? { status: 'refused', code, detail: match[4]!.trim() } : { status: 'unavailable', code: 'CHECKPOINT_NOT_ANSWERED' };
 }
