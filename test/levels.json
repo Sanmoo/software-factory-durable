@@ -79,6 +79,7 @@
     "test/dashboard/usage.test.ts",
     "test/dashboard/work.test.ts",
     "test/platform/github/responses.test.ts",
+    "test/platform/github/usage.test.ts",
     "test/platform/host/worker-launch-schema.test.ts",
     "test/runner/architecture.test.ts",
     "test/runner/avoided-terms.test.ts",
