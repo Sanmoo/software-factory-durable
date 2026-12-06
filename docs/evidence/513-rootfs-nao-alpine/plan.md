@@ -4,7 +4,8 @@ Ensaio da spec #452, seguindo os [guardrails de provas e ensaios](../../agents/e
 [rubric.json](rubric.json). Este arquivo cobre os passos de antes do consumo: perfil, preflight, retenção e
 integração.
 
-**Estado:** a rubrica ainda não foi aprovada, e nenhum consumo foi autorizado. Nada abaixo da seção "Execução" rodou.
+**Estado:** rubrica aprovada em [approval.json](approval.json) e consumo autorizado pelo Operador em 2026-12-06. Resultado em
+[evidence.md](evidence.md).
 
 ## Dockerfiles
 
@@ -57,8 +58,8 @@ Leitura dos Guest assets, também sem boot:
 
 - O initramfs monta `/dev/vda` (ext4, por padrão) em `/newroot` e faz `exec switch_root /newroot /init`. Logo, o rootfs
   precisa de `/init` executável e de um `/bin/sh` para rodá-lo.
-- O `/init` do rootfs dos assets (9919 bytes, `#!/bin/sh`) não é idêntico ao `ROOTFS_INIT_SCRIPT` embutido no SDK 0.14.0.
-  A prova usa o dos assets, que é o que roda hoje.
+- O `/init` do rootfs dos assets (9919 bytes, `#!/bin/sh`) é o `ROOTFS_INIT_SCRIPT` embutido no SDK 0.14.0. A prova
+  copia o dos assets.
 - `sandboxd`, `sandboxfs`, `sandboxssh` e `sandboxingress` em `/usr/bin` do rootfs dos assets são ELF x86-64 estáticos:
   podem ser copiados para outra base sem depender da libc dela.
 - Os módulos do kernel estão em `/lib/modules/6.18.58-0-virt` do rootfs dos assets e, em parte, no initramfs. Um rootfs
