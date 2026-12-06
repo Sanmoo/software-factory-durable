@@ -9,9 +9,8 @@ import { createSandbox, type BootRef, type EnvironmentRef } from '../../src/sand
 import { accountClock, lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 import { lambdaGuestFake, testGuestAgentSource } from '../sandbox/lambda-guest-fake.js';
 
-// ADR 0011: the controller start's runtime inventory, taken for each configured Sandbox adapter, over the in-memory Lambda account
-// and a synthetic Gondolin environment tree. No AWS call, no VM.
-const gondolin = { adapter: 'gondolin', concurrency: 1, configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' } };
+// ADR 0011: the controller start's runtime inventory, taken for each configured Sandbox adapter (ADR 0017: only Lambda), over the in-memory
+// Lambda account and a synthetic environment tree left on the host by the removed Gondolin adapter. No AWS call, no VM.
 const lambdaProfile = { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' };
 const lambda = { adapter: 'lambda', concurrency: 1, configuration: lambdaProfile };
 const workId = '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1a01';
@@ -51,7 +50,7 @@ async function installation(t: TestContext) {
     assert.equal(started.status, 'success', JSON.stringify(started));
     return { stop: () => sandbox.stop({ environment, boot: (started as { boot: BootRef }).boot, reason: 'end' }) };
   }
-  /** The Work's environment in the Gondolin adapter's storage, prepared and never booted (stopped). */
+  /** The Work's environment left in the removed Gondolin adapter's host storage, prepared and never booted (stopped). */
   async function gondolinEnvironment() {
     const directory = join(root, 'environments', environment);
     await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -61,63 +60,39 @@ async function installation(t: TestContext) {
         version: 1,
         workId,
         environment,
-        configuration: gondolin.configuration,
+        configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
         guestAssets: { directory: '/release/guest', manifestSha256: 'a'.repeat(64) },
       }),
       { mode: 0o600 },
     );
     await writeFile(join(directory, 'ready.json'), JSON.stringify({ environment }), { mode: 0o600 });
   }
-  const inventory = (sandboxes: (typeof gondolin | typeof lambda)[]) =>
-    composeRuntimeInventory({ root, effective: { sandboxes }, lambda: { service: fake.service, clock } });
+  const inventory = (sandboxes: (typeof lambda)[]) => composeRuntimeInventory({ root, effective: { sandboxes }, lambda: { service: fake.service, clock } });
   return { fake, lambdaBoot, gondolinEnvironment, inventory };
 }
 
-test('#464: each configured adapter is inventoried by its own means, and each listed environment names its adapter', async t => {
+test('#464: the Lambda adapter is inventoried by its account, and each listed environment names its adapter', async t => {
   const h = await installation(t);
-  await h.gondolinEnvironment();
   await h.lambdaBoot();
 
-  const { runtimeInventory, unavailable, refused } = await h.inventory([gondolin, lambda]);
+  const { runtimeInventory, unavailable, refused } = await h.inventory([lambda]);
   assert.deepEqual([unavailable, refused], [undefined, undefined]);
-  assert.equal(typeof runtimeInventory, 'object');
-  assert.deepEqual(typeof runtimeInventory === 'object' && runtimeInventory.environments, [
-    { environment, workId, adapter: 'gondolin' },
-    { environment, workId, adapter: 'lambda' },
-  ]);
+  assert.deepEqual(typeof runtimeInventory === 'object' && runtimeInventory.environments, [{ environment, workId, adapter: 'lambda' }]);
 });
 
-test('#464: an adapter whose inventory is unknown is named; the others stay listed, and only when every adapter is unknown is the whole inventory', async t => {
+test('#464: an adapter whose inventory is unknown is named, and with Lambda the only adapter the whole inventory is unknown', async t => {
   const h = await installation(t);
-  await h.gondolinEnvironment();
   h.fake.account.denied.push('lambda:ListMicrovms');
 
-  const both = await h.inventory([gondolin, lambda]);
+  const { runtimeInventory, unavailable } = await h.inventory([lambda]);
+  assert.equal(runtimeInventory, 'unknown');
   assert.deepEqual(
-    both.unavailable?.map(item => [item.adapter, item.code]),
+    unavailable?.map(item => [item.adapter, item.code]),
     [['lambda', 'MICROVM_INVENTORY_UNAVAILABLE']],
   );
-  assert.equal(typeof both.runtimeInventory, 'object');
-  if (typeof both.runtimeInventory !== 'object') return;
-  assert.deepEqual(both.runtimeInventory.unavailable, ['lambda']);
-  assert.deepEqual(both.runtimeInventory.environments, [{ environment, workId, adapter: 'gondolin' }]);
-
-  assert.equal((await h.inventory([lambda])).runtimeInventory, 'unknown');
 });
 
-test('#464: a retired adapter with a boot that may still run refuses the start, naming it; once stopped its environment is an orphan', async t => {
-  const h = await installation(t);
-  const boot = await h.lambdaBoot();
-
-  assert.deepEqual((await h.inventory([gondolin])).refused, { code: 'SANDBOX_ADAPTER_RETIRED_ACTIVE', adapter: 'lambda', environments: [environment] });
-
-  await boot.stop();
-  const { runtimeInventory, refused } = await h.inventory([gondolin]);
-  assert.equal(refused, undefined);
-  assert.deepEqual(typeof runtimeInventory === 'object' && runtimeInventory.environments, [], 'never reconciled through another adapter');
-});
-
-test('#464: the stopped environments of a retired Gondolin adapter are orphans, never handed to the Lambda adapter', async t => {
+test('#464: the stopped host environments the removed Gondolin adapter left are orphans, never handed to the Lambda adapter', async t => {
   const h = await installation(t);
   await h.gondolinEnvironment();
 

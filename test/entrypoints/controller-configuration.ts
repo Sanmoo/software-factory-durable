@@ -15,7 +15,7 @@ models:
   triager: {provider: synthetic, model: unused}
 githubApp: {appId: 1, privateKeyFile: credentials/unused.pem}
 sandboxes:
-  - {adapter: gondolin, concurrency: 1, schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
+  - {adapter: lambda, concurrency: 1, schemaVersion: 1, awsProfile: factory-test-no-such-profile, installation: acme}
 repositories: []
 ticketSources: []
 `,

@@ -10,12 +10,19 @@ import { composeRuntimeInventory } from '../../src/entrypoints/controller/compos
 import { serveControl } from '../../src/entrypoints/controller/serve.js';
 import { prepareController } from './controller-configuration.js';
 import { runMain } from './cli-main.fixture.js';
+import { lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 
 // What a controller boot sees over the storage and the runtime directories of a prepared installation: the Control opened by import
 // with the owner's own runtime inventory, against real SQLite and files, and the CLI's `main` over the owner's own socket. The owner as
-// a process (flock, signals, exit codes): controller-ownership.test.ts.
+// a process (flock, signals, exit codes): controller-ownership.test.ts. The Lambda account is the in-memory fake.
 type Status = Record<string, unknown>;
-const sandboxes = [{ adapter: 'gondolin', concurrency: 1, configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' } }];
+const sandboxes = [
+  {
+    adapter: 'lambda',
+    concurrency: 1,
+    configuration: { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' },
+  },
+];
 
 type Stops = Array<() => Promise<void>>;
 // `after` hooks run in the order they were added: the root's own hook first stops every Control opened over it, then removes it.
@@ -30,7 +37,7 @@ async function temporaryRoot(t: { after(fn: () => Promise<void>): void }, prefix
 }
 
 async function boot(stops: Stops, root: string) {
-  const { runtimeInventory } = await composeRuntimeInventory({ root, effective: { sandboxes } });
+  const { runtimeInventory } = await composeRuntimeInventory({ root, effective: { sandboxes }, lambda: { service: lambdaAccountFake().service } });
   const control = await openControl({ storagePath: join(root, 'data/control.sqlite'), runtimeInventory });
   const stop = new AbortController();
   const running = control.run(stop.signal);
@@ -80,7 +87,7 @@ test('an acknowledged pause survives a restart: the same request returns its rec
 test('a control commit that fails on a real file-size limit produces no durable ACK nor a half transition, and ends the run uncleanly', async t => {
   const { root, stops } = await temporaryRoot(t, 'factory-boot-commit-failure-');
   await prepareController(root);
-  const { runtimeInventory } = await composeRuntimeInventory({ root, effective: { sandboxes } });
+  const { runtimeInventory } = await composeRuntimeInventory({ root, effective: { sandboxes }, lambda: { service: lambdaAccountFake().service } });
   const storagePath = join(root, 'data/control.sqlite');
   const control = await openControl({ storagePath, runtimeInventory });
   const status = (await control.inspect({ kind: 'status' })) as Status;
@@ -151,7 +158,7 @@ test('a restarted controller ends the Claude Code binary an earlier worker left 
   const survivor = spawn('sleep', ['600'], { cwd: work, stdio: 'ignore' });
   t.after(() => survivor.kill('SIGKILL'));
   const ended = once(survivor, 'exit');
-  const { runtimeInventory } = await composeRuntimeInventory({ root, effective: { sandboxes } });
+  const { runtimeInventory } = await composeRuntimeInventory({ root, effective: { sandboxes }, lambda: { service: lambdaAccountFake().service } });
   assert.deepEqual(await ended, [null, 'SIGKILL']);
   assert.ok(runtimeInventory !== 'unknown');
   assert.deepEqual(runtimeInventory.unknown, [], 'nothing is left to keep dispatch closed');

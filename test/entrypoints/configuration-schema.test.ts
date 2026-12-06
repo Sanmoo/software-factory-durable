@@ -11,7 +11,7 @@ models:
   triager: {provider: example, model: triager-model}
 githubApp: {appId: 123, privateKeyFile: credentials/app.pem}
 sandboxes:
-  - {adapter: gondolin, concurrency: 1, schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
+  - {adapter: lambda, concurrency: 1, schemaVersion: 1, awsProfile: factory-test-no-such-profile, installation: acme}
 ticketSources:
   - {tracker: github, repository: owner/project, discover: true}
 repositories:
@@ -62,7 +62,7 @@ test('a complete document takes only the approved defaults and the explicit role
   ]);
   assert.deepEqual(
     effective.sandboxes,
-    [{ adapter: 'gondolin', concurrency: 1, schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' }],
+    [{ adapter: 'lambda', concurrency: 1, schemaVersion: 1, awsProfile: 'factory-test-no-such-profile', installation: 'acme' }],
     'the Sandbox list is left to the Sandbox',
   );
   assert.deepEqual(effective.dependencyRepositories, [], 'none by default: no repository is discovered or inherited');
@@ -82,7 +82,7 @@ test('an invalid document is refused as a whole, with no secret in what is repor
     ['string instead of integer', configuration + 'pollingSeconds: "2"\n'],
     ['duplicate repository', configuration + '  - {repository: OWNER/PROJECT, base: main, installationId: 456, workflows: true}\n'],
     // One adapter for the whole installation, chosen statically.
-    ['sandbox chosen per repository', configuration.replace('    workflows: false\n', '    workflows: false\n    sandbox: {adapter: gondolin}\n')],
+    ['sandbox chosen per repository', configuration.replace('    workflows: false\n', '    workflows: false\n    sandbox: {adapter: lambda}\n')],
   ];
   for (const [name, yaml] of invalid) {
     const result = parse(yaml!);
@@ -271,7 +271,7 @@ test('a role may configure its reasoning level; absent keeps the release default
 // The Triage configuration: Ticket sources with their triage labels, the installation `triager` block, `models.triager` and MCP.
 const triageBase = `githubApp: {appId: 123, privateKeyFile: credentials/app.pem}
 sandboxes:
-  - {adapter: gondolin, concurrency: 1, schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
+  - {adapter: lambda, concurrency: 1, schemaVersion: 1, awsProfile: factory-test-no-such-profile, installation: acme}
 repositories:
   - {repository: equipe/checkout-web, base: main, installationId: 456, workflows: false}
   - {repository: equipe/payments-api, base: main, installationId: 456, workflows: false, label: implement-me}
