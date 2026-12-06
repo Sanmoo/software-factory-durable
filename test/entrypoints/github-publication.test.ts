@@ -138,6 +138,39 @@ test('review MED 4: discovery lists every branch and tag tip and reports whether
     refs: { 'refs/heads/main': 'b'.repeat(40), [`refs/heads/${branch}`]: head, 'refs/tags/v1': 'e'.repeat(40) },
   });
   assert.deepEqual(observed.baseProtection, { state: 'pull-request-required', sources: ['ruleset:7'] });
+  // With the request's snapshot: who moved each ref that changed since it, other than the known branches.
+  const deletion = {
+    before: '1'.repeat(40),
+    after: '0'.repeat(40),
+    activity_type: 'branch_deletion',
+    timestamp: 'x',
+    actor: { login: 'operator-one', id: 77 },
+  };
+  await world.update(value => {
+    value.activity = { 'refs/heads/gone': [deletion] };
+  });
+  const since = { 'refs/heads/main': 'b'.repeat(40), [`refs/heads/${branch}`]: 'e'.repeat(40), 'refs/heads/gone': '1'.repeat(40) };
+  const started = (await world.trace()).length;
+  const moved = await repository.findPublication({ repo: worldScope, issueNumbers: [3], knownBranches: [branch], refs: true, refsSince: since });
+  assert.ok(moved.kind === 'observed');
+  assert.deepEqual(moved.refActivity, {
+    'refs/heads/gone': {
+      state: 'complete',
+      truncated: false,
+      entries: [{ before: '1'.repeat(40), after: '0'.repeat(40), type: 'branch_deletion', actor: { login: 'operator-one', id: 77 }, at: 'x' }],
+    },
+    'refs/tags/v1': { state: 'complete', truncated: false, entries: [] },
+  });
+  assert.deepEqual(
+    (await world.trace())
+      .slice(started)
+      .map(entry => entry.endpoint)
+      .filter(endpoint => endpoint.includes('/activity')),
+    ['/repos/acme/project/activity?ref=refs%2Fheads%2Fgone&per_page=100&page=1', '/repos/acme/project/activity?ref=refs%2Ftags%2Fv1&per_page=100&page=1'],
+    'only the changed refs, never the unchanged base nor the own branch',
+  );
+  const unsnapped = await repository.findPublication({ repo: worldScope, issueNumbers: [3], knownBranches: [branch], refs: true });
+  assert.equal(unsnapped.kind === 'observed' ? unsnapped.refActivity : 'unavailable', undefined, 'without a snapshot, no activity is read');
   await world.update(value => {
     value.branchRules = { main: [7, 9].map(ruleset_id => ({ type: 'pull_request', ruleset_id })) };
     value.rulesets = { 7: { enforcement: 1 as unknown as string }, 9: { enforcement: 'active', current_user_can_bypass: 'never' } };

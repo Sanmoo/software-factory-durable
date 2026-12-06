@@ -567,7 +567,8 @@ export function decideDiscovery(input: {
       ]
     : [];
   if (unknownPulls.length && input.attempted) return blocked(unknownPulls, own[0] ?? null);
-  // Contents W is repository-wide: after an attempt, any other branch/tag changed since the request's snapshot blocks (explicit refs).
+  // Contents W is repository-wide: after an attempt, another branch/tag changed since the request's snapshot blocks (explicit refs) unless
+  // its push activity shows it is not the guest's effect.
   if (input.attempted && input.refsBefore) {
     if (observation.refs.state !== 'complete') return { outcome: 'incomplete', reasons: [`REFS_UNKNOWN:${observation.refs.code}`], candidates };
     const changed = guestReachableRefChanges(changedRefs(input.refsBefore, observation.refs.refs, expect.branch, input.others ?? [], input.baseMerge), {
