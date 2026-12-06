@@ -67,7 +67,7 @@ function githubComments(content: Extract<TicketText, { tracker: 'github' }>): st
 /** The Ticket section of a Reviewer's prompt. The preserved copy stays a required input of the Spec reviewer; the Standards axis does not change. */
 export function ticketReviewLines(role: ReviewerRole, ticket: ReviewTicket): string[] {
   const text = ticket.content;
-  const lines = text && 'key' in text ? jiraTicket(text) : githubTicket(text && 'tracker' in text ? text : null, ticket.issue);
+  const lines = text && 'key' in text ? jiraTicket(text) : githubTicket(text, ticket.issue);
   return [
     ...lines,
     role === 'spec'
