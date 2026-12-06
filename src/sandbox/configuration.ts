@@ -45,7 +45,7 @@ export type SandboxAdapterSelection =
     };
 
 /**
- * V2-01 (pure): the adapter ONE profile selects, with its declared capabilities and its own effective profile. The `adapter` key is never
+ * Pure: the adapter ONE profile selects, with its declared capabilities and its own effective profile. The `adapter` key is never
  * part of a Gondolin profile, and its absence selects Gondolin, so an effective Gondolin profile is itself a valid input (the Sandbox
  * reads the profile it is handed this way). `path` prefixes the refused paths. The installation's list is `selectSandboxAdapters`.
  * There is never a fallback from one adapter to another.

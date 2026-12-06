@@ -351,11 +351,11 @@ export type DispatchReason = 'RECONCILIATION_REQUIRED' | 'EXECUTION_NOT_ENABLED'
 export type RuntimeInventory = {
   kind: 'listed';
   observedAt: string;
-  /** `adapter` (#464): the Sandbox adapter whose storage holds the environment; absent = the first adapter of the list. */
+  /** `adapter`: the Sandbox adapter whose storage holds the environment; absent = the first adapter of the list. */
   environments: { environment: string; workId: string | null; adapter?: string }[];
   cache: { repositoryId: number | null; state: 'idle' | 'preparing' | 'unknown'; nextStep?: string | null }[];
   unknown: string[];
-  /** #464 (ADR 0011): the configured adapters whose inventory is unknown (e.g. an unreachable Lambda account): their Slots admit nothing
+  /** ADR 0011: the configured adapters whose inventory is unknown (e.g. an unreachable Lambda account): their Slots admit nothing
    * this run; the other adapters go on. */
   unavailable?: string[];
 };
@@ -387,15 +387,15 @@ export type RecoveryRecord = {
 /** The public Sandbox lifecycle of one adapter, as Control calls it. */
 export type SandboxPort = {
   /**
-   * v2 (V2-03): what a Sandbox adapter of the installation declares about itself. Control decides from these values only (never from which
-   * sandbox or service is behind them): a repository requiring a capability that is not declared never starts (V2-04). With a declaration
+   * What a Sandbox adapter of the installation declares about itself. Control decides from these values only (never from which
+   * sandbox or service is behind them): a repository requiring a capability that is not declared never starts. With a declaration
    * the Work branch is the source of truth (ADR 0011): preservation gate, work-in-progress push and start from the branch commit, with or
    * without `persistentDisk`. Absent = composed without a declaration (before v2): no capability gate and the MVP workspace on the disk.
    * The production composition always declares it.
    */
   capabilities?: SandboxCapabilities;
-  /** `recreateSeeds` (ticket 50): artifact seeds the operator explicitly decided to recreate (divergent copy set aside, never deleted). */
-  /** `environment` (ticket 44): the Work's pinned declaration; a NEW environment is created from the base disk prepared for it (an existing one
+  /** `recreateSeeds`: artifact seeds the operator explicitly decided to recreate (divergent copy set aside, never deleted). */
+  /** `environment`: the Work's pinned declaration; a NEW environment is created from the base disk prepared for it (an existing one
    * keeps the base it was created from). `retryEnvironmentBase`: the operator's retry of a failed/incomplete base preparation. */
   prepare(input: {
     workId: string;
@@ -405,12 +405,12 @@ export type SandboxPort = {
     environment?: PinnedEnvironment & { repository: string; repositoryId: number };
     retryEnvironmentBase?: boolean;
   }): Promise<PreparedWork>;
-  /** `pass`: identity of the dispatch pass that reserved this Execution (ticket 24; correlation/evidence only). */
-  /** `diskRemedy` (ticket 47): the operator's repair/replace decision for a preserved disk that fails its check, applied by this boot only. */
-  /** `checkout` (v2 ticket 06, ADR 0011): given whenever the sandbox declares its capabilities: the boot brings the guest workspace (new,
+  /** `pass`: identity of the dispatch pass that reserved this Execution (correlation/evidence only). */
+  /** `diskRemedy`: the operator's repair/replace decision for a preserved disk that fails its check, applied by this boot only. */
+  /** `checkout` (ADR 0011): given whenever the sandbox declares its capabilities: the boot brings the guest workspace (new,
    * or the one its disk kept) to this commit of `origin`, on the Work branch. Control names the commit from its own read of `origin`. A
    * sandbox whose `prepare` returned no checkout also returns `seeds` (Factory material written into the guest of this boot). */
-  /** `reason` (v2 ticket 09, V2-10): `planned-swap` when this boot replaces another boot of the same Execution; absent = `start`. */
+  /** `reason`: `planned-swap` when this boot replaces another boot of the same Execution; absent = `start`. */
   start(input: {
     environment: EnvironmentRef;
     configuration: unknown;
@@ -420,17 +420,17 @@ export type SandboxPort = {
     reason?: 'start' | 'planned-swap';
   }): Promise<StartResult>;
   stop(input: { environment: EnvironmentRef; boot: BootRef; reason: string }): Promise<StopResult>;
-  /** Ticket 12: Host identity of a handed-off proposal (confined reads); required when `reviews` is composed. */
+  /** Host identity of a handed-off proposal (confined reads); required when `reviews` is composed. */
   observeProposal?(input: { environment: EnvironmentRef; round: number }): Promise<ProposalIdentity>;
-  /** Ticket 13: Host confirmation of a preserved-source authorization (confined, no-follow read: the file exists and is listed in the
+  /** Host confirmation of a preserved-source authorization (confined, no-follow read: the file exists and is listed in the
    * version's sources.json). Absent = no preserved-source authorization is ever correlated. */
   verifyPreservedSource?(input: { environment: EnvironmentRef; reference: string }): Promise<{ status: 'verified' | 'invalid'; code: string }>;
-  /** Ticket 26: Sandbox `observe` (host path, works without the old Gondolin owner); without `boot`, the environment's current boot. */
+  /** Sandbox `observe` (host path, works without the old Gondolin owner); without `boot`, the environment's current boot. */
   observe?(input: { environment: EnvironmentRef; boot?: BootRef }): Promise<{ condition: string; cessationConfirmed: boolean; boot?: BootRef | null }>;
-  /** Ticket 48: Host fingerprint of the Work's checkout (confined reads of Git metadata + a bounded walk of the tree; no host git, no guest
+  /** Host fingerprint of the Work's checkout (confined reads of Git metadata + a bounded walk of the tree; no host git, no guest
    * command). Absent = progress after a budget end is never established (it goes to recovery). */
   observeCheckout?(input: { environment: EnvironmentRef }): Promise<CheckoutFingerprint>;
-  /** v2 ticket 07 (V2-06): the preservation gate's observation, made IN the guest of the environment's current boot by a fixed program
+  /** The preservation gate's observation, made IN the guest of the environment's current boot by a fixed program
    * the host runs (workspace state, stash, HEAD and `ls-remote` of the Work branch). Required of every sandbox that declares its
    * capabilities (ADR 0011); absent there, nothing is ever treated as preserved. */
   preservationGate?(input: {
@@ -440,17 +440,17 @@ export type SandboxPort = {
     installationId: number;
     branch: string;
   }): Promise<PreservationObservation>;
-  /** v2 ticket 11 (V2-21): what a dropped tool channel left unconfirmed on one boot. Read only when the sandbox declares
+  /** What a dropped tool channel left unconfirmed on one boot. Read only when the sandbox declares
    * `channelRecovery`, before the Execution's end is recorded and again before its boot is stopped; the result is recorded durably. */
   channelReport?(input: { environment: EnvironmentRef; boot: BootRef }): Promise<ChannelReport>;
-  /** v2 ticket 14 (V2-32): what the boots of one environment consumed, as the sandbox reports it (seconds, size label, reasons; its own
+  /** What the boots of one environment consumed, as the sandbox reports it (seconds, size label, reasons; its own
    * unit). Read for inspection only; Control sums and shows it and never derives a duration or a price. Absent = the installation's
    * sandbox has no such report and the usage view is unchanged. */
   usage?(input: { environment: EnvironmentRef }): Promise<BootUsageReport>;
-  /** v2 ticket 14 (V2-32): builds of the environment base per environment key, for the installation usage view. Absent = not shown. */
+  /** Builds of the environment base per environment key, for the installation usage view. Absent = not shown. */
   environmentBuilds?(): Promise<EnvironmentBuildReport>;
   /**
-   * v2 ticket 10 (V2-15): resolves when the sandbox CONFIRMED that the environment of this boot ended on its own (`null` once `signal`
+   * Resolves when the sandbox CONFIRMED that the environment of this boot ended on its own (`null` once `signal`
    * aborts). Asked only of a sandbox that declares `environmentWatch`, for the boot of a running Execution. How and how often the
    * sandbox observes is its own business: Control never learns an interval and keeps no watchdog over silent work.
    */
@@ -460,7 +460,7 @@ export type SandboxPort = {
     signal: AbortSignal;
   }): Promise<{ reason: string | null; terminatedAt: string | null } | null>;
   /**
-   * v2 ticket 09 (V2-13): half the rotation margin is left and the call of this invocation has not returned: the sandbox interrupts
+   * Half the rotation margin is left and the call of this invocation has not returned: the sandbox interrupts
    * it (the call then answers as one whose result is not known). Asked only of a sandbox that declares a boot duration. Absent or
    * `unavailable` = nothing is interrupted, and the boot ends with whatever the gate did not accept (the loss path).
    */
@@ -477,7 +477,7 @@ export type AdapterExecutionPorts = Omit<ExecutionPorts, 'sandbox' | 'configurat
   sandboxes: readonly SandboxAdapterPort[];
 };
 /**
- * Injected execution boundaries (spec §2.4/Q11): public Sandbox lifecycle, Workers activation and the Builder credential projection, bound to
+ * Injected execution boundaries: public Sandbox lifecycle, Workers activation and the Builder credential projection, bound to
  * ONE Sandbox adapter. Internal to Control (`adapterPorts`, `onAdapter`): the composition hands `AdapterExecutionPorts`, the only form.
  */
 export type ExecutionPorts = {
@@ -2296,7 +2296,7 @@ export type ScopeUpdateView = {
   consumption: 'execution-completed' | null;
   reoffers: number;
 };
-/** #465: the installation's Slots (the sum) and those of each Sandbox adapter, in the order of the list. */
+/** The installation's Slots (the sum) and those of each Sandbox adapter, in the order of the list. */
 export type SlotsView = { capacity: number; held: number; adapters: { adapter: string; capacity: number; held: number }[] };
 /** An Execution with a hold that still occupies its Slot, since its cessation is not confirmed. */
 export type HeldExecutionView = { work_id: string; executionId: string; code: string; since: string; nextStep: string };
@@ -2673,7 +2673,7 @@ export type WorkUsageView = {
   budget: { corrections: CounterView | null; recoveries: CounterView | null; continuations?: CounterView | null; grants: number };
   time: { executions: number; measuredMs: number; lowerBoundMs: number; unknown: number; measurement: UsageMeasurement };
   /**
-   * v2 ticket 14 (V2-32): present only when some Sandbox adapter of the installation reports boot usage. #465: one consumption per adapter
+   * Present only when some Sandbox adapter of the installation reports boot usage. One consumption per adapter
    * that reports it, in the order of the list, accumulated over every boot of the Executions that ran on it (units never mixed).
    */
   /** `adapter` null: the boots of Executions that name no adapter, whose consumption is unavailable. */
@@ -2714,7 +2714,7 @@ export type UsageView = {
   slots: SlotsView;
   /** Adapter RAM/CPU/I/O/disk are distinct from tokens/cost and from virtual/free capacity; not observed by this release. */
   resources: { state: 'unavailable'; code: 'ADAPTER_RESOURCE_METRICS_NOT_OBSERVED'; note: string };
-  /** v2 ticket 14: installation scope only, and only when some Sandbox adapter reports builds. #465: one per such adapter, in list order. */
+  /** Installation scope only, and only when some Sandbox adapter reports builds. One per such adapter, in list order. */
   environmentBuilds?: (EnvironmentBuildsView & { adapter: string })[];
   /** Installation scope only. The Triages' tokens, never summed into `works` or `total`. */
   triage?: TriageUsageView;
@@ -2771,7 +2771,7 @@ export type ChainExecutionView = {
   purpose: 'implementation' | 'publication' | 'repair' | 'reconciliation' | 'resumption' | 'recovery';
   outcome: string | null;
   code: string | null;
-  /** #465: the Sandbox adapter the Execution runs on; null when it was recorded before storage format 5. */
+  /** The Sandbox adapter the Execution runs on; null when it was recorded before storage format 5. */
   adapter: string | null;
   environment: string | null;
   boot: string | null;

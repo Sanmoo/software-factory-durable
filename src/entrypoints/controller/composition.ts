@@ -152,11 +152,10 @@ export type ProductionInput = {
 };
 
 /**
- * The runtime inventory the controller owner takes after the exclusive lock and BEFORE the storage opens (ticket 26, spec §5.2 boot step
- * 3): the host's own runtime resources, attributed and never ignored, with the repair-free reconciliation of host Git caches a dead owner
- * left in preparation. #464 (ADR 0011): each configured adapter is inventoried by its own means and each environment names its adapter. The
+ * The runtime inventory the controller owner takes after the exclusive lock and BEFORE the storage opens: the host's own runtime resources, attributed and never ignored, with the repair-free reconciliation of host Git caches a dead owner
+ * left in preparation. ADR 0011: each configured adapter is inventoried by its own means and each environment names its adapter. The
  * Gondolin adapter's environments are the host's; the Lambda adapter's MicroVMs come from its account, by the installation tag
- * (`reconcileLambdaRuntime`, v2 ticket 15): what a boot record still holds is listed, so Control stops the survivors of Executions that are
+ * (`reconcileLambdaRuntime`): what a boot record still holds is listed, so Control stops the survivors of Executions that are
  * not alive; what it could not end or attribute is an unknown resource. An account that could not be listed makes THAT adapter's inventory
  * unknown (`unavailable`: its Slots stay closed); only when every adapter is unknown is the whole inventory (dispatch stays closed). An
  * adapter the configuration no longer lists refuses the start while a boot of it may run (`refused`); its stopped environments are orphans,
@@ -196,7 +195,7 @@ export async function composeRuntimeInventory(input: {
   };
 }
 
-/** #464: the first adapter the configuration no longer lists with a boot that may still run, refusing the start. */
+/** The first adapter the configuration no longer lists with a boot that may still run, refusing the start. */
 async function retiredActivity(root: string, configured: readonly string[]) {
   for (const adapter of sandboxAdapters.filter(item => !configured.includes(item))) {
     const environments = await retiredAdapterActivity(root, adapter);
@@ -543,11 +542,11 @@ export async function composeProductionExecution(input: ProductionInput): Promis
   const skillPack = await productionSkillPack();
   const pack = skillPacks[skillPack];
   const repositoryFetch = createRepositoryFetchCredentials({ github: input.github, repositories: input.effective.repositories });
-  // Ticket 44: environment bases are prepared in their own supervised preparation VM (transient unit), never in the controller process.
+  // Environment bases are prepared in their own supervised preparation VM (transient unit), never in the controller process.
   const preparationVm = createPreparationVm({ root: input.root });
-  // #460, ADR 0011: one Sandbox port per adapter of the list; each serves only its own adapter's environments.
+  // ADR 0011: one Sandbox port per adapter of the list; each serves only its own adapter's environments.
   const sandboxes = adapters.map(({ entry, selected }) => {
-    // v2 ticket 06: the Lambda adapter is composed with its own lifecycle. Its profile stays inside the composition: Control receives the
+    // The Lambda adapter is composed with its own lifecycle. Its profile stays inside the composition: Control receives the
     // declared capabilities and an opaque `configuration` that is null for it (the profile is given to the Sandbox here, never through Control).
     const lambda = selected.adapter === 'lambda';
     const service = createSandbox({
@@ -557,7 +556,7 @@ export async function composeProductionExecution(input: ProductionInput): Promis
       repositoryFetch,
       artifactSeeds: [{ name: pack.seedName, directory: pack.directory }],
       preparationVm,
-      // v2 ticket 06: this process launches the workers, so it hosts the owner of every Lambda boot it starts.
+      // This process launches the workers, so it hosts the owner of every Lambda boot it starts.
       lambdaBootOwner: true,
       ...lambdaOptions(input.lambda),
     });
@@ -573,21 +572,21 @@ export async function composeProductionExecution(input: ProductionInput): Promis
         start: request => service.start(configured(request)),
         stop: input => service.stop(input),
         observeProposal: input => service.observeProposal(input),
-        // Ticket 48: Host fingerprint of the checkout (start of the Execution / after a budget end): progress decides continuation vs recovery.
+        // Host fingerprint of the checkout (start of the Execution / after a budget end): progress decides continuation vs recovery.
         observeCheckout: input => service.observeCheckout(input),
-        // Ticket 13: confined Host confirmation of preserved-source authorizations (absent = none would ever correlate).
+        // Confined Host confirmation of preserved-source authorizations (absent = none would ever correlate).
         verifyPreservedSource: input => service.verifyPreservedSource(input),
-        // Ticket 26: host observation (works without the old Gondolin owner) for boot reconciliation of survivors.
+        // Host observation (works without the old Gondolin owner) for boot reconciliation of survivors.
         observe: input => service.observe(input),
-        // v2 ticket 07 (V2-06), #461: the preservation gate's observation in the guest.
+        // The preservation gate's observation in the guest.
         preservationGate: input => service.preservationGate(input),
-        // v2 ticket 11 (V2-21): asked only of a sandbox that declares channel recovery; the boot's own host record answers.
+        // Asked only of a sandbox that declares channel recovery; the boot's own host record answers.
         channelReport: input => service.channelReport(input),
-        // v2 ticket 10 (V2-15): the boot owner of this process watches the environment; Control only waits for its confirmed end.
+        // The boot owner of this process watches the environment; Control only waits for its confirmed end.
         awaitEnvironmentEnd: input => service.awaitEnvironmentEnd(input),
-        // v2 ticket 09 (V2-13): asked only of a sandbox that declares a boot duration, with half its rotation margin left.
+        // Asked only of a sandbox that declares a boot duration, with half its rotation margin left.
         interruptCalls: input => service.interruptCalls(input),
-        // v2 ticket 14 (V2-32): boot seconds and environment builds, reported by a sandbox whose boots are measured by its service. The
+        // Boot seconds and environment builds, reported by a sandbox whose boots are measured by its service. The
         // sandbox with a persistent disk has no such report, and its usage view stays as it was.
         ...(lambda ? { usage: input => service.usage(input), environmentBuilds: () => service.environmentBuilds() } : {}),
       },
@@ -601,7 +600,7 @@ export async function composeProductionExecution(input: ProductionInput): Promis
   const configuredAdapters = adapters.map(item => item.selected.adapter);
   const retired = sandboxAdapters.filter(adapter => !configuredAdapters.includes(adapter)).map(adapter => createSandbox({ root: input.root, adapter }));
   const everyAdapter = [...services, ...retired];
-  // v2 ticket 06: a Lambda boot's owner is served by this process, found by the Sandbox port that started it. The workers' launch context
+  // A Lambda boot's owner is served by this process, found by the Sandbox port that started it. The workers' launch context
   // names no adapter, so each port is asked in the list's order: only the one holding the boot as its current one answers.
   const ownerEndpoint = async (context: Parameters<(typeof services)[number]['workerOwnerEndpoint']>[0]) => {
     let refused: unknown;

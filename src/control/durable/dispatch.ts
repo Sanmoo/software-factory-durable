@@ -555,7 +555,7 @@ export function createDispatcher(deps: {
   /** Ticket 26: boot facts of this run and the persisted recovery wait, blocking a Work's start beyond its durable impediments; from all the
    * Works, the Harness quota wait of the Builder's credential. */
   runBlockers?(work: WorkRecord, works: readonly WorkRecord[]): string[];
-  /** #464: the adapters whose inventory is unknown this run; admission never reserves their Slots. */
+  /** The adapters whose inventory is unknown this run; admission never reserves their Slots. */
   unavailableAdapters?: readonly string[];
 }) {
   const { session, ports } = deps;
@@ -2048,7 +2048,7 @@ export function createDispatcher(deps: {
     const ports = onAdapter(deps.ports, execution.adapter);
     const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase())!;
     let phase = 'prepare';
-    // ADR 0011 (#461): decided from the declaration only, never from the persistent disk (only cache). Absent declaration = the MVP sandbox.
+    // ADR 0011: decided from the declaration only, never from the persistent disk (only cache). Absent declaration = the MVP sandbox.
     const fromBranch = preservesOnBranch(ports.sandbox.capabilities);
     let environment: EnvironmentRef | undefined;
     let boot: BootRef | undefined;
@@ -3161,14 +3161,14 @@ export function createDispatcher(deps: {
         await activity('question-recorded');
         deps.questionRecorded?.();
         // The activity now waits for an external answer: its credentials are withdrawn (no renewal) and revoked, independently of the ACK.
-        // v2 ticket 07: on a sandbox that starts from the branch the grant stays until the preservation gate accepted (a refusal returns to the Builder, which
+        // On a sandbox that starts from the branch the grant stays until the preservation gate accepted (a refusal returns to the Builder, which
         // publishes with it); it is withdrawn when the Execution ends or is held.
         if (!fromBranch) void lifecycle!.withdraw('external-wait', { notifyWorker: true }).catch(() => {});
         return { status: 'recorded' as const };
       };
       // The Host policies of the Builder activation that does the work, and of the one that continues it after a planned swap.
-      // Final review, must-fix 2 (V2-07; ADR 0011): on a sandbox that starts from the branch the working Builder may publish work in progress
-      // at ANY time, with the one push of ticket 07 (HEAD to the Work branch, no force); the head named here is unused by that policy. On
+      // ADR 0011: on a sandbox that starts from the branch the working Builder may publish work in progress
+      // at ANY time, with its one push (HEAD to the Work branch, no force); the head named here is unused by that policy. On
       // the MVP sandbox a working Builder gets no push policy.
       const wipPolicy =
         fromBranch && !execution.request.publication
@@ -3658,9 +3658,9 @@ export function createDispatcher(deps: {
           handle = swapped.handle;
           firstRound = swapped.firstRound;
         }
-        // The activity ended: its clock stops (also before an external wait). v2 ticket 06: an Execution that publishes in this boot keeps its
+        // The activity ended: its clock stops (also before an external wait). An Execution that publishes in this boot keeps its
         // clock until the publication activation ended too (stopped by the `finally` below).
-        // v2 ticket 07: so does one that returns control on a sandbox that starts from the branch, until its preservation gate ended.
+        // So does one that returns control on a sandbox that starts from the branch, until its preservation gate ended.
         if (completed.status === 'failure' || !(fromBranch || execution.request.publishInBoot)) timerStop.abort();
         // The session that returned control: the preservation gate returns a refusal to it, and the end records it as the gate left it.
         const returned = { session: completed.status === 'failure' ? null : (completed.session ?? null) };
@@ -4359,7 +4359,7 @@ export function createDispatcher(deps: {
       return true;
     }
     const policies = executionPolicies(publication, builderBudget, configuredScope);
-    // v2 ticket 06 (decision 1A): without a persistent disk the Execution publishes its verified commit in its own boot; admission keeps
+    // Without a persistent disk the Execution publishes its verified commit in its own boot; admission keeps
     // this only when the adapter it takes declares no persistent disk.
     const publishInBoot = !publication && Boolean(ports.reviews?.rounds);
     const admission = await admitExecution(session, {

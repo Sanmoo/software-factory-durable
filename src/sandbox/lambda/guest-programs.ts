@@ -60,7 +60,7 @@ export function cloneProgram({ remote, commit, branch, token, directory = guestR
 export const clonedHead = (stdout: string): string | null => /^HEAD ([0-9a-f]{40,64})$/m.exec(stdout)?.[1] ?? null;
 
 /**
- * #458 (ADR 0011): brings the checkout a disk kept (new or from an earlier boot) to the starting commit on the Work branch. The branch is
+ * ADR 0011: brings the checkout a disk kept (new or from an earlier boot) to the starting commit on the Work branch. The branch is
  * the source of truth and the disk only a cache: whatever the checkout held besides that commit (local commits, changes, untracked files
  * that are not ignored, stash) is dropped, and ignored files (dependencies, build caches) are kept. The commit is fetched from the remote
  * only when the checkout lacks it. Prints `HEAD <sha>` like the clone. `null`: a value is not one the host places in a script.

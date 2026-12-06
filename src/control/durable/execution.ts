@@ -97,7 +97,7 @@ const interruptionHolds = (work: WorkRecord, basis: NonNullable<ExecutionView['i
 
 /**
  * The Slot occupancy of ONE Sandbox adapter (ADR 0011), keyed by the adapter's name, committed with every reservation/release of an
- * Execution on it (spec §3.4 "Admitir Execução"). Version 2 = storage format 5; format 4 kept one installation-wide record (version 1).
+ * Execution on it. Version 2 = storage format 5; format 4 kept one installation-wide record (version 1).
  */
 export const slots = defineDocFamily<{ held: Record<string, string> }, null>({
   kind: 'factory.slots',
@@ -467,7 +467,7 @@ const publicationAttemptedHead = (
     (asked.pullRequest ?? null) === null;
   return !prOnly;
 };
-/** v2 ticket 06 (decision 1A): the publication in the boot asked for is kept only on an adapter without a persistent disk. */
+/** The publication in the boot asked for is kept only on an adapter without a persistent disk. */
 const requestOf = <T extends { publication?: unknown; reconciliation?: unknown; repair?: unknown; publishInBoot?: true }>(
   request: T,
   capabilities: SandboxCapabilities | undefined,

@@ -153,8 +153,8 @@ export const publishOwn =
   };
 
 /**
- * `diskless` (v2 ticket 06): a sandbox that declares NO persistent disk: prepare returns no host checkout, start clones the commit Control names.
- * `persistentDisk` (#461): a sandbox that declares a persistent disk, as Gondolin does: prepare returns the host checkout, the guest
+ * `diskless`: a sandbox that declares NO persistent disk: prepare returns no host checkout, start clones the commit Control names.
+ * `persistentDisk`: a sandbox that declares a persistent disk, as Gondolin does: prepare returns the host checkout, the guest
  * workspace is observed by the preservation gate and start brings it to the commit Control names.
  */
 export function executionDoubles(
@@ -164,7 +164,7 @@ export function executionDoubles(
     reviews?: boolean;
     diskless?: boolean;
     persistentDisk?: boolean;
-    /** v2 ticket 09: the monotonic clock of the Executions (boot clock and timeout), when the test controls it. */ clock?: AdapterExecutionPorts['clock'];
+    /** The monotonic clock of the Executions (boot clock and timeout), when the test controls it. */ clock?: AdapterExecutionPorts['clock'];
   } = {},
 ) {
   const calls: { kind: string; detail?: unknown }[] = [];

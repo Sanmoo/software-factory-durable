@@ -9,7 +9,7 @@ import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './d
 import { app, executionDoubles, publishOwn, pushWip, type Activation, type Script } from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
-// Spec #456, ticket #461 (ADR 0011), flow level: real Control + Pi Durable + temporary SQLite. Doubled: GitHub, clock, a Sandbox that
+// ADR 0011, flow level: real Control + Pi Durable + temporary SQLite. Doubled: GitHub, clock, a Sandbox that
 // DECLARES a persistent disk (as Gondolin does: prepare returns the host checkout) with the guest workspace the preservation program would
 // report, Workers and credentials. The branch is the source of truth and the disk is cache: the gate, the push of the work in progress and
 // the start from the branch commit apply to this adapter as to one without a persistent disk.

@@ -61,10 +61,10 @@ export class InstallationPathError extends Error {
     super(code);
   }
 }
-/** #464: the diagnostic a start refusal carries besides its code (e.g. the adapter and Execution that refused it). */
+/** The diagnostic a start refusal carries besides its code (e.g. the adapter and Execution that refused it). */
 const detailOf = (error: unknown) => (error instanceof Error && 'detail' in error && typeof error.detail === 'string' ? { detail: error.detail } : {});
 /** Stable cause of a start refusal for operator diagnostics: an upper-case code from this codebase, and the relative path or the
- * diagnostic detail (#464) when known. */
+ * diagnostic detail when known. */
 export function startFailureCause(error: unknown): { cause: string; path?: string; detail?: string } {
   const message =
     error instanceof Error && /^[A-Z][A-Z0-9_]{2,63}$/.test(error.message)

@@ -205,7 +205,7 @@ const neverHeld: ResourceRemoval[] = (['disk', 'workspace', 'artifacts', 'runtim
 const removalOrder: RemoveResult['status'][] = ['failure', 'partial', 'indeterminate', 'success'];
 const resourceOrder: ResourceRemoval['status'][] = ['failed', 'refused', 'removed', 'absent'];
 /**
- * #464 (ADR 0011): the Limpeza of a Work removes its environment from the storage of every adapter given (an adapter that never held it
+ * ADR 0011: the Limpeza of a Work removes its environment from the storage of every adapter given (an adapter that never held it
  * answers `absent`). One answer: the least concluded status, with its code, and each resource as the least concluded of its removals.
  */
 export async function removeFromEveryAdapter(
@@ -224,7 +224,7 @@ export async function removeFromEveryAdapter(
 }
 
 /**
- * #464 (ADR 0011): the environments of an adapter the configuration no longer lists where a boot may still run: a Lambda boot record that
+ * ADR 0011: the environments of an adapter the configuration no longer lists where a boot may still run: a Lambda boot record that
  * has not ended, an attributed Gondolin environment whose boot has no confirmed cessation. While any is left the installation refuses to
  * start. Its other environments are stopped orphans: no inventory reconciles them, and the Limpeza of their Work removes them.
  */
@@ -313,7 +313,7 @@ export function createSandbox({
   gondolinBoot = { start: startEnvironment, stop: stopEnvironment },
 }: {
   root: string;
-  /** #460: the adapter whose environments this port serves; every operation on an environment goes to it, never to the other's storage. */
+  /** The adapter whose environments this port serves; every operation on an environment goes to it, never to the other's storage. */
   adapter?: SandboxAdapter;
   guestAssets?: GuestAssetPin;
   toolEndpoint?: string;
@@ -376,7 +376,7 @@ export function createSandbox({
     }
   };
   const remoteOf = (repository: string) => (remoteUrl ?? ((scope: { repository: string }) => `https://github.com/${scope.repository}.git`))({ repository });
-  /** #458: `use` gets the given credential or the host's one-fetch reduced credential (Contents:read), revoked right after (V2-24). */
+  /** `use` gets the given credential or the host's one-fetch reduced credential (Contents:read), revoked right after. */
   const withFetchCredential = async <T>(
     repository: string,
     installationId: number | undefined,
@@ -397,7 +397,7 @@ export function createSandbox({
       await repositoryFetch.revoke(fetched).catch(() => {});
     }
   };
-  /** #458: with a starting commit, a started Gondolin boot whose checkout is not brought to the starting commit is stopped, never handed out. */
+  /** With a starting commit, a started Gondolin boot whose checkout is not brought to the starting commit is stopped, never handed out. */
   const startFromBranch = async (
     environment: EnvironmentRef,
     started: StartResult,
@@ -560,10 +560,10 @@ export function createSandbox({
       return observeProposal(join(await realpath(root), 'environments', environment), round);
     },
     /**
-     * v2 ticket 07 (V2-06): what the preservation gate observes IN the guest of a Lambda boot, by a fixed host-run program: tracked
+     * What the preservation gate observes IN the guest of a Lambda boot, by a fixed host-run program: tracked
      * changes, untracked files that are not ignored, stash, HEAD, and the Work branch tip `ls-remote` returns for the repository URL the
      * HOST names. `ls-remote` uses the host's one-fetch reduced credential (Contents:read), delivered as process environment of that
-     * one `git` and revoked right after. Guest-attested: the caller confirms the tip with its own read of `origin`. #458: a Gondolin
+     * one `git` and revoked right after. Guest-attested: the caller confirms the tip with its own read of `origin`. A Gondolin
      * environment runs the same program in the guest of `boot`, through that boot's owner.
      */
     async preservationGate({
@@ -659,7 +659,7 @@ export function createSandbox({
       return exportEvidence(root, environment, destination);
     },
     async remove({ environment, cleanup }: { environment: EnvironmentRef; cleanup: unknown }): Promise<RemoveResult> {
-      // #464: the Limpeza goes to every adapter; one that never held the Work's environment has nothing of it to remove.
+      // The Limpeza goes to every adapter; one that never held the Work's environment has nothing of it to remove.
       if (cleanupAuthorizationSchema.safeParse(cleanup).success && !(await holds(root, adapter, environment)))
         return { status: 'success', resources: neverHeld };
       if (lambda) {
@@ -694,9 +694,9 @@ export function createSandbox({
     },
     /** `pass`: the dispatch pass that reserved this boot (ticket 24; correlation only). The memory precondition counts every other own
      * boot still launching, whatever its pass; this boot leaves that set when its start returns. */
-    /** `diskRemedy` (ticket 47): the operator's explicit decision for a preserved disk that fails its check, applied by this start only. */
-    /** `checkout`/`reason` (v2 ticket 04): under the Lambda adapter the starting commit is cloned from `origin` INSIDE the guest with the
-     * given in-memory credential, and the boot is recorded as a first start or a planned swap. #458: the Gondolin adapter brings the
+    /** `diskRemedy`: the operator's explicit decision for a preserved disk that fails its check, applied by this start only. */
+    /** `checkout`/`reason`: under the Lambda adapter the starting commit is cloned from `origin` INSIDE the guest with the
+     * given in-memory credential, and the boot is recorded as a first start or a planned swap. The Gondolin adapter brings the
      * checkout its disk keeps to that commit IN the guest (`checkoutSyncProgram`); it ignores `reason`. */
     async start({
       environment,

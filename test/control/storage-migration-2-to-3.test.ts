@@ -10,7 +10,7 @@ import { comment, githubDoubles, manualClock, scope, ticket } from './doubles.js
 import { questionId, storageWithPendingQuestion, writeFormatTwo } from './upgrade-fixture.js';
 import { untilHolds } from '../runner/budget.js';
 
-// Flow level (Jira ticket 02, spec §6.2-6.3): a REAL Control + Pi Durable + SQLite storage holding a published GitHub Question, re-expressed
+// Flow level: a REAL Control + Pi Durable + SQLite storage holding a published GitHub Question, re-expressed
 // as format 2 (every release before the Jira origin) through the public Pi Durable API, plus the minimal memory of a forgotten Work. The
 // explicit migration path of a format-2 storage (factory-storage-2-to-3, then factory-storage-3-to-4 since Triage and factory-storage-4-to-5 since the Slots per adapter) runs on it; then the current Control answers the same Question twice. GitHub and Jira are doubles
 // that record every call. NOT evidence of a real VM, worker, model, GitHub or Jira.

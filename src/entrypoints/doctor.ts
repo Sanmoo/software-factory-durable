@@ -87,11 +87,11 @@ export async function doctor(
   const { configuration, checks: configurationChecks, versions } = await readConfiguration(canonicalRoot, release.guestAssets, options);
   const checks: Diagnostic[] = [...release.checks, ...configurationChecks];
   checks.push(...(await effectiveDiagnostics(canonicalRoot, release.release !== null, configuration)));
-  // Ticket 24: configured Slots x guest limits against what the host shows NOW (virtual limits are not reservations or proven capacity).
-  // v2 ticket 02: host memory and prepared environments are the Gondolin adapter's; a Lambda adapter's capacity is its account quota,
+  // Configured Slots x guest limits against what the host shows NOW (virtual limits are not reservations or proven capacity).
+  // Host memory and prepared environments are the Gondolin adapter's; a Lambda adapter's capacity is its account quota,
   // diagnosed by its own validate above. ADR 0011: the Gondolin entry of the list, with its own Slots.
   const gondolin = gondolinOf(configuration);
-  // #62: a release without guest assets cannot run the Gondolin adapter (the requirement follows the configured adapters).
+  // A release without guest assets cannot run the Gondolin adapter (the requirement follows the configured adapters).
   checks.push(...guestAssetsRequirement(release, gondolin !== undefined));
   if (gondolin)
     checks.push(
