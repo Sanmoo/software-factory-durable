@@ -1,0 +1,71 @@
+{
+  "$comment": "The Environment contract: what every Environment declaration must provide to serve as a Sandbox. The single source of the doctor (factory-agent doctor) and of the table in docs/environment-contract.md (factory-agent contract prints it). Each minimum is the oldest version that has what the Factory actually runs, named in `why`.",
+  "schemaVersion": 1,
+  "searchPath": ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"],
+  "items": [
+    {
+      "id": "git",
+      "kind": "version",
+      "command": "git",
+      "args": ["--version"],
+      "pattern": "git version ([0-9]+(?:\\.[0-9]+)+)",
+      "minimum": "2.31.0",
+      "why": "The Builder's commands get the GitHub credential helper through GIT_CONFIG_COUNT, read since git 2.31."
+    },
+    {
+      "id": "gh",
+      "kind": "version",
+      "command": "gh",
+      "args": ["--version"],
+      "pattern": "gh version ([0-9]+(?:\\.[0-9]+)+)",
+      "minimum": "2.0.0",
+      "why": "The Builder runs gh auth git-credential, gh pr list --json, gh pr create --draft --body-file and gh pr edit --body-file."
+    },
+    {
+      "id": "docker",
+      "kind": "version",
+      "command": "docker",
+      "args": ["--version"],
+      "pattern": "Docker version ([0-9]+(?:\\.[0-9]+)+)",
+      "minimum": "20.10.0",
+      "why": "The Docker CLI of the Builder, from the same line as the daemon."
+    },
+    {
+      "id": "dockerd",
+      "kind": "version",
+      "command": "dockerd",
+      "args": ["--version"],
+      "pattern": "Docker version ([0-9]+(?:\\.[0-9]+)+)",
+      "minimum": "20.10.0",
+      "why": "The Sandbox runs dockerd under cgroup v2, supported since Docker 20.10."
+    },
+    {
+      "id": "sshd",
+      "kind": "version",
+      "command": "sshd",
+      "args": ["-V"],
+      "pattern": "OpenSSH_([0-9]+(?:\\.[0-9]+)+)",
+      "minimum": "8.7",
+      "why": "The Factory's sshd_config uses KbdInteractiveAuthentication (OpenSSH 8.7) and DisableForwarding (7.4)."
+    },
+    {
+      "id": "sh",
+      "kind": "posix-shell",
+      "path": "/bin/sh",
+      "why": "A POSIX sh at /bin/sh runs the Factory's commands and the scripts of the repository."
+    },
+    {
+      "id": "ca-certificates",
+      "kind": "ca-bundle",
+      "paths": ["/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem"],
+      "why": "git, gh and docker verify TLS against the system CA bundle."
+    },
+    {
+      "id": "dockerd-starts",
+      "kind": "dockerd-start",
+      "command": "dockerd",
+      "timeoutSeconds": 60,
+      "why": "The Builder's containers need a running daemon: dockerd must start and answer /_ping."
+    }
+  ]
+}
