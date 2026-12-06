@@ -50,6 +50,28 @@ Funcionalidade: Admissão de Ticket (GitHub e Jira)
     Então a CLI mostra o Trabalho como Entregue
     E a CLI continua mostrando um único Trabalho para o Ticket
 
+  Cenário: Um PR de outra pessoa que só cita o Ticket não impede a admissão
+    Dado um Ticket "A" no GitHub
+    E um Ticket "B" no GitHub, com o Ticket "A" como Dependência
+    E um PR de outra pessoa, aberto, que só cita o Ticket "B"
+    E um PR de outra pessoa, já mergeado, que só cita o Ticket "B"
+    Quando o desenvolvedor marca o Ticket "B" como pronto para agente
+    Então a CLI mostra o Trabalho do Ticket "B" esperando a Dependência
+    E o Ticket "B" continua sem Aviso da fábrica
+
+  Cenário: Um PR de outra pessoa que fecha o Ticket impede a admissão, e a recusa é avisada no Ticket
+    Dado um Ticket "A" no GitHub
+    E um Ticket "B" no GitHub, com o Ticket "A" como Dependência
+    E um PR de outra pessoa que fecha o Ticket "B"
+    Quando o desenvolvedor marca o Ticket "B" como pronto para agente
+    Então o Ticket "B" recebe um Aviso da recusa, com o PR e o que fazer
+    E a CLI mostra a admissão do Ticket "B" recusada, com o código e o próximo passo
+    E a CLI continua sem mostrar Trabalho
+    Quando outra pessoa fecha o PR sem merge
+    Então a CLI mostra o Trabalho do Ticket "B" esperando a Dependência
+    E a CLI deixa de mostrar a admissão do Ticket "B" recusada
+    E o Ticket "B" continua com um único Aviso da recusa
+
   Cenário: Um card do Jira vira um Trabalho
     Dado um repositório cuja Ticket source é um projeto do Jira
     E um card nesse projeto
