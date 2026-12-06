@@ -82,6 +82,8 @@ export type World = {
   factoryDirectories?: Record<string, Record<string, WorldFactoryEntry> | null>;
   /** Ticket 44: `.factory/environment.yaml` content per repository name (null = absent: 404); default `defaultEnvironmentFile`. */
   environmentFiles?: Record<string, string | null>;
+  /** `.factory/environment.yaml` per repository name and commit, served at ?ref=<that commit> before `environmentFiles` (null = absent). */
+  environmentFilesAt?: Record<string, Record<string, string | null>>;
   issues: WorldIssue[];
   /** Issue comments served at /issues/{n}/comments (GET paginated, POST appends one created by the App bot). */
   comments?: WorldComment[];
@@ -617,8 +619,10 @@ exit "\${response%%"
   } else if (rest === '/contents/.factory/environment.yaml') {
   // Ticket 44: the repository's environment declaration at ?ref=<commit> (default: a valid JDK 25 declaration; null = absent, 404).
   const files = world.environmentFiles ?? {};
-  const text = Object.hasOwn(files, repo.name) ? files[repo.name] : ${JSON.stringify(defaultEnvironmentFile)};
-  if (!/^[0-9a-f]{40}$/.test(url.searchParams.get('ref') ?? '')) process.exit(21);
+  const at = (world.environmentFilesAt ?? {})[repo.name] ?? {};
+  const ref = url.searchParams.get('ref') ?? '';
+  const text = Object.hasOwn(at, ref) ? at[ref] : Object.hasOwn(files, repo.name) ? files[repo.name] : ${JSON.stringify(defaultEnvironmentFile)};
+  if (!/^[0-9a-f]{40}$/.test(ref)) process.exit(21);
   if (text === null) { status = 404; body = { message: 'Not Found' }; }
   else { const bytes = Buffer.from(text, 'utf8'); body = { type: 'file', encoding: 'base64', content: bytes.toString('base64'), size: bytes.length, path: '.factory/environment.yaml', sha: 'f'.repeat(40) }; }
 } else if (/^\\/issues\\/\\d+$/.test(rest)) {

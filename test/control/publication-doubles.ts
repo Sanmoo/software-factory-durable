@@ -251,7 +251,8 @@ export function executionDoubles(
                 }
               : {}),
           async prepare(input) {
-            calls.push({ kind: 'prepare' });
+            // The declaration the guest is prepared from, when the Work has one.
+            calls.push({ kind: 'prepare', ...(input.environment ? { detail: { commit: input.environment.commit, sha256: input.environment.sha256 } } : {}) });
             if (options.diskless) return { status: 'success', environment: `env-${'c'.repeat(64)}` as never };
             return {
               status: 'success',

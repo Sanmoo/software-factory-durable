@@ -525,6 +525,9 @@ When('o desenvolvedor pede um Reparo em comentário no PR: {string}', function (
 When('o desenvolvedor faz o merge de outro PR, que entra em conflito com o PR do Trabalho', function (this: FactoryWorld) {
   return this.mergesConflictingPullRequest();
 });
+When('o desenvolvedor faz o merge de outro PR, que muda a Declaração de ambiente', function (this: FactoryWorld) {
+  return this.mergesEnvironmentChange();
+});
 When('o Builder entrega outra proposta', function (this: FactoryWorld) {
   return builderProposesAgain()(this);
 });
@@ -552,6 +555,23 @@ Then('a CLI mostra o Trabalho do Ticket {string} como Pronto para revisão human
 });
 Then('a CLI mostra o Trabalho do Ticket {string} esperando a Dependência', function (this: FactoryWorld, name: string) {
   return shown(this, 'esperando a Dependência', terms['esperando a Dependência'], name);
+});
+Then('a CLI mostra o Trabalho preparado com a Declaração de ambiente nova', async function (this: FactoryWorld) {
+  const change = this.environmentChange!;
+  let last: unknown;
+  await this.until(
+    () => `a CLI não mostra o Trabalho preparado com a Declaração de ambiente nova (${change.commit}, ${change.sha256}): ${JSON.stringify(last)}`,
+    async () => {
+      const { work } = await this.show();
+      const pin = work.environment?.state === 'pinned' ? work.environment.pin : null;
+      const prepared = work.execution?.request.environment?.declarationSha256;
+      const changed = work.history.some(
+        item => 'detail' in item && item.detail?.startsWith('environment-changed:') && item.detail.endsWith(`->${change.commit}:${change.sha256}`),
+      );
+      last = { pin: pin && [pin.commit, pin.sha256], prepared, changed };
+      return pin?.commit === change.commit && pin.sha256 === change.sha256 && prepared === change.sha256 && changed ? true : undefined;
+    },
+  );
 });
 Then('a CLI mostra o Trabalho do Ticket {string} esperando um Slot', async function (this: FactoryWorld, name: string) {
   await shown(this, 'esperando um Slot', terms['esperando um Slot'], name);

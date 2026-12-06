@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { BuilderGrant, ChannelReport, GitHubScope } from '../../contracts/index.js';
+import type { BuilderGrant, ChannelReport, GitHubScope, PinnedEnvironment } from '../../contracts/index.js';
 import type { BootRef, EnvironmentRef } from '../../sandbox/index.js';
 import type { CheckpointOutcome, PreservationObservation, ProposalIdentity, ReviewerRole, ReviewOpinion } from '../../contracts/index.js';
 import type { HandoffEvent } from '../../workers/index.js';
@@ -40,6 +40,7 @@ import {
 import { recordNotRetried, recordReviewerRetry, releaseReviewerRetry } from './review-recovery.js';
 import type {
   AccessDependencies,
+  ConfiguredRepository,
   CredentialWithdrawal,
   LossRecord,
   DependencyEvaluation,
@@ -67,7 +68,7 @@ import {
   type StackBase,
 } from '../rules/dependencies.js';
 import { evaluateWorkDependencies } from './polling.js';
-import { readWork, recordTicketPresentation, type WorkRecord } from './admission.js';
+import { readWork, recordEnvironment, recordTicketPresentation, type WorkRecord } from './admission.js';
 
 /** Jira ticket 04 -> 08 seam: own-PR correlation of a Jira Work (by publication marker and branch) arrives with ticket 08. */
 /** What a Work's PR description must refer to: `Closes #N` for a GitHub issue, the readable Card reference for a Jira Card (ticket 08). */
@@ -197,6 +198,8 @@ import {
   refusedWithoutActivity,
 } from '../rules/recovery.js';
 import { recordEnvironmentEnd } from './environment-end.js';
+import { readEnvironmentAt } from './environment-read.js';
+import { environmentCommit, startedBase } from '../rules/environment.js';
 import { asksChannelReport, channelLossRecorded, channelLossReason, channelUnrecoverableCode, failureCodeAfter } from '../rules/channel-report.js';
 import { recordChannelReport, recordChannelReportUnread } from './channel-report.js';
 import {
@@ -2097,6 +2100,27 @@ export function createDispatcher(deps: {
     return true;
   }
 
+  /**
+   * The declaration an Execution prepares its guest from, read again before every preparation at the base its checkout is built on
+   * (`environmentCommit`) and recorded on the Work, so that the declaration and the checkout never differ. A legacy Work keeps its generic
+   * guest (null). A declaration that is unread, missing or invalid releases the Execution before its start: the one pinned before is never
+   * used instead, and the impediment recorded with it keeps the Work from starting until polling reads a valid one.
+   */
+  async function executionEnvironment(work: WorkRecord, executionId: string, configured: ConfiguredRepository): Promise<PinnedEnvironment | null | 'released'> {
+    if (!work.environment) return null;
+    const commit = environmentCommit(work);
+    const pinned = work.environment.state === 'pinned' ? work.environment.pin : null;
+    // A Recovery or resumption that continues the base its pinned declaration was read at has nothing new to read.
+    if (pinned?.commit === commit) return pinned;
+    const observation = await readEnvironmentAt(deps.access.repository, configured, commit);
+    const recorded = observation.kind === 'unavailable' ? null : await recordEnvironment(session, work.work_id, observation, 'controller-dispatch');
+    if (recorded?.environment?.state === 'pinned') return recorded.environment.pin;
+    const reasons = [observation.kind === 'unavailable' ? observation.code : 'ENVIRONMENT_NOT_PINNED'];
+    await releaseBeforeStart(session, work.work_id, executionId, reasons);
+    observe(work.work_id, 'released-before-start', reasons);
+    return 'released';
+  }
+
   async function execute(work: WorkRecord, execution: ExecutionView) {
     const { executionId } = execution;
     // Every Sandbox operation of this Execution goes to the adapter it was admitted on.
@@ -2802,13 +2826,8 @@ export function createDispatcher(deps: {
       checkStop();
       // Ticket 50: an operator remedy accepted with a retry (recreate the divergent artifact seeds) is applied by THIS preparation only.
       const remedy = work.startRemedy ?? null;
-      // Ticket 44: the declaration pinned in the Work (a Work admitted before ticket 44 has none and keeps the generic guest). A Work gated by
-      // its environment never gets here (its impediment blocks the selection); a defensive refusal never prepares it on a guess.
-      const pinned = work.environment?.state === 'pinned' ? work.environment.pin : null;
-      if (work.environment && !pinned) {
-        await refused('prepare', { status: 'failure', code: 'ENVIRONMENT_NOT_PINNED', detail: `environment ${work.environment.state}` });
-        return;
-      }
+      const pinned = await executionEnvironment(work, executionId, configured);
+      if (pinned === 'released') return;
       const environmentRetry = work.environmentRetry ?? null;
       const prepared = await ports.sandbox.prepare({
         workId: work.work_id,
@@ -2868,6 +2887,8 @@ export function createDispatcher(deps: {
           observe(work.work_id, 'released-before-start', [origin.code]);
           return;
         }
+        // A checkout that starts from the base starts at the commit its declaration was read at.
+        const startBase = pinned?.commit ?? origin.base;
         const read = originContinuity({ preserved: confirmed, branch: execution.request.branch, origin: origin.branch, comparison: origin.comparison });
         // An ancestry that could not be read decides nothing: nothing starts and the Work returns to the queue (a safe read is repeated).
         if (read.outcome === 'unknown') {
@@ -2907,7 +2928,7 @@ export function createDispatcher(deps: {
             observe(work.work_id, `origin-branch-absent-${settled.kind}`, [read.code]);
             return;
           }
-          continuity = { outcome: 'restarted', startCommit: origin.base, confirmed: read.confirmed };
+          continuity = { outcome: 'restarted', startCommit: startBase, confirmed: read.confirmed };
         } else if (read.outcome === 'divergent') {
           // A confirmation of another branch name is nothing the Operator decided about: explicit block, as before.
           const nextStep =
@@ -2923,19 +2944,12 @@ export function createDispatcher(deps: {
         // (`work` is the record read before this Execution was admitted: its `execution` is the previous one.) A Work restarted from the base
         // (decision 8) is reviewed against the base it restarted from, from then on.
         const before = [...(work.previousExecutions ?? []), ...(work.execution && work.execution.executionId !== executionId ? [work.execution] : [])];
-        const restart = before.findLastIndex(item => item.bootNotice?.origin === 'restarted');
-        const firstBase =
-          continuity.outcome === 'restarted'
-            ? origin.base
-            : before
-                .slice(Math.max(0, restart))
-                .map(item => item.request.baseCommit)
-                .find((commit): commit is string => typeof commit === 'string');
-        checkout = { baseCommit: firstBase ?? origin.base, branch: execution.request.branch, path: guestCheckoutPath, reused: false };
+        const firstBase = continuity.outcome === 'restarted' ? startBase : startedBase(before);
+        checkout = { baseCommit: firstBase ?? startBase, branch: execution.request.branch, path: guestCheckoutPath, reused: false };
         clone = {
           repository: work.repository.repository,
           installationId: configured.installationId,
-          commit: continuity.startCommit ?? origin.base,
+          commit: continuity.startCommit ?? startBase,
           branch: execution.request.branch,
         };
         originAtStart = origin.branch;
