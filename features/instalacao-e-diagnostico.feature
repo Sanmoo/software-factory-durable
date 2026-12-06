@@ -17,10 +17,10 @@ Funcionalidade: Instalação e diagnóstico
     Quando o operador roda `factory doctor`
     Então o doctor não exige assets de guest
 
-  Cenário: Com o adapter de Sandbox `gondolin`, o doctor reprova a falta dos assets de guest
+  Cenário: Com o adapter de Sandbox `gondolin`, o doctor recusa a configuração
     Dado uma instalação configurada com o adapter de Sandbox `gondolin`
     Quando o operador roda `factory doctor`
-    Então o doctor reprova a instalação por falta dos assets de guest
+    Então o doctor recusa o adapter de Sandbox da configuração
 
   Cenário: O doctor dá o Builder no Harness Claude Code como provado
     Dado uma instalação configurada com o Builder no Harness Claude Code
