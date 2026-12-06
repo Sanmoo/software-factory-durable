@@ -165,6 +165,11 @@ export function createPoller(deps: {
   /** The Base a Work may stack over, given its pending Dependencies. */
   stackBase?(work_id: string, result: StackDependencies): Promise<StackBase | null>;
   record(work_id: string, evaluation: DependencyEvaluation): Promise<unknown>;
+  /**
+   * The views of one repository's round, once its listing was observed: the admission refusals they show are recorded durably (and told on
+   * their Tickets by the Notice desk), the ones they find gone are ended. Not called for a listing that was not observed.
+   */
+  refusals?(round: { repository: string; label: string; views: CandidateView[] }): Promise<unknown>;
   /** Called after every completed polling iteration (same loop; no scheduler). */
   afterCycle?(): Promise<void>;
   /** Triage requests of the sources with a `triage` block, discovered in the same sequential rounds. */
@@ -549,6 +554,7 @@ export function createPoller(deps: {
         nextPollInSeconds: delay,
         candidates: outcomes.map(outcome => outcome.view),
       };
+      await deps.refusals?.({ repository: entry_.scope.repository, label: entry_.scope.label, views: outcomes.map(outcome => outcome.view) });
       // An unlisted repository concludes nothing, for Triage as for admission.
       await githubTriageRound(entry_.scope);
     }

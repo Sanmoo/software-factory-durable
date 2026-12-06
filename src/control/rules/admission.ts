@@ -151,15 +151,17 @@ export function evaluatePublication(input: { facts: PublicationFacts; ownBranche
         pullRequests: foreign.map(({ pullRequestId, number, url, state, merged, association }) => ({ pullRequestId, number, url, state, merged, association })),
         nextStep:
           "A pull request that is not the Factory's own claims this Ticket (a closing keyword in its title or body, or a link in Development), so the Ticket is not admitted. " +
-          'Close the claiming pull request without merging it, or take its claim away on GitHub: edit the closing keyword out of its title or body, or unlink it from Development. ' +
-          'A merged claiming pull request is a decision for a person: close the Ticket if that pull request resolved it, or take the claim away. ' +
-          'Polling then admits the Ticket; a pull request that only mentions it never holds it.',
+          'Close each claiming pull request without merging it, or take its claim away on GitHub: edit the closing keyword out of its title or body, or unlink it from Development. ' +
+          "A merged one is a person's decision: close the Ticket if it resolved it, or take the claim away. " +
+          'Polling then admits the Ticket.',
       },
     ],
   };
 }
 
 const pullState = (pull: { state: 'open' | 'closed'; merged: boolean }) => (pull.merged ? 'merged' : pull.state);
+/** The refusal a person lifts on GitHub, which is the one a Notice tells. */
+const toldHold = (holds: readonly Hold[]) => holds.find(item => item.code === 'FOREIGN_PULL_REQUEST' && item.pullRequests?.length);
 
 /**
  * What a refused admission owes the Ticket it refuses, as a Notice: why, each claiming pull request with its link and the act that lifts the
@@ -168,7 +170,7 @@ const pullState = (pull: { state: 'open' | 'closed'; merged: boolean }) => (pull
  * however they are read.
  */
 export function refusalNotice(input: { holds: readonly Hold[]; label: string }): { key: string; body: string } | null {
-  const hold = input.holds.find(item => item.code === 'FOREIGN_PULL_REQUEST' && item.pullRequests?.length);
+  const hold = toldHold(input.holds);
   if (!hold?.pullRequests) return null;
   const pulls = [...hold.pullRequests].sort((a, b) => a.number - b.number);
   return {
@@ -187,6 +189,34 @@ export function refusalNotice(input: { holds: readonly Hold[]; label: string }):
       'Keep the label on the issue. The Software Factory reads it again on each pass and admits the issue once no pull request claims it.',
     ].join('\n'),
   };
+}
+
+/** Why a round did not read what holds a Ticket, which says nothing of the refusal it was held by before. */
+const unread: readonly HoldCode[] = [
+  'GLOBAL_PAUSE',
+  'SOURCE_DISCOVERY_DISABLED',
+  'ADMISSION_SUSPENDED_BY_TRIAGE',
+  'TICKET_READ_UNAVAILABLE',
+  'PUBLICATION_UNKNOWN',
+  'DESTINATION_NOT_OBSERVED',
+];
+export type RefusalVerdict = { kind: 'refused'; hold: Hold; notice: { key: string; body: string } } | { kind: 'gone' } | { kind: 'undecided' };
+
+/**
+ * What a round that listed a repository says of the admission refusal of one of its Tickets: it stands (the Ticket is held for a reason a
+ * Notice tells), it is gone (the round admitted the Ticket, or read it and found no such reason) or the round did not decide it (it did not
+ * evaluate the Ticket, or could not read what holds it).
+ */
+export function refusalVerdict(
+  view: { outcome: 'admitted' | 'existing' } | { outcome: 'held'; holds: readonly Hold[] } | { outcome: 'not-evaluated' },
+  label: string,
+): RefusalVerdict {
+  if (view.outcome === 'not-evaluated') return { kind: 'undecided' };
+  if (view.outcome !== 'held') return { kind: 'gone' };
+  const hold = toldHold(view.holds);
+  const notice = refusalNotice({ holds: view.holds, label });
+  if (hold && notice) return { kind: 'refused', hold, notice };
+  return view.holds.some(item => unread.includes(item.code)) ? { kind: 'undecided' } : { kind: 'gone' };
 }
 
 /** Next poll delay for one repository: interval on success; service-indicated wait prevails; bounded exponential backoff on failures. */

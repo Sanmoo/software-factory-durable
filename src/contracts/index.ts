@@ -458,6 +458,8 @@ export const controlStorageCompatibility = Object.freeze({
     // Arrival sequence, live requests and the requests of each Ticket.
     'factory.triage-index': 1,
     'factory.triage-verdict': 1,
+    // The admission refusals of Tickets without a Work, and the Notice each one owes its Ticket.
+    'factory.admission-refusal': 1,
   }),
 });
 
