@@ -832,6 +832,11 @@ export type ExecutionView = {
       discarded?: string[];
       /** The Builder activation (own invocation, same boot) the refusal was returned to, and how it ended. */
       correction?: { invocationId: string; status?: 'completed' | 'failure' | 'question' | 'not-started'; code?: string | null };
+      /**
+       * Where no Builder session was left to be asked, the Factory's own checkpoint of the uncommitted workspace this refusal found: the
+       * commit it published, or why it did not (`code`, and the `detail` a refusal gives, which never carries the secret).
+       */
+      checkpoint?: { status: 'pushed' | 'refused' | 'unavailable'; commit?: string; code?: string; detail?: string };
     }[];
   };
   /**
@@ -891,6 +896,8 @@ export type PreservationView = {
   boot: string;
   occasion: PreservationOccasion;
   heads: string[];
+  /** The confirmed commit is the Factory's own automatic checkpoint of work the Builder left uncommitted: possibly incomplete. */
+  checkpoint?: true;
 };
 export type OriginObservation = BranchObservation | { state: 'unknown'; code: string };
 /**
@@ -2018,6 +2025,7 @@ export type WorkView = {
           | 'preservation-accepted'
           | 'preservation-refused'
           | 'preservation-discarded'
+          | 'preservation-checkpoint'
           /* v2 ticket 09 */
           | 'boot-swap-due'
           | 'boot-swap-notice'

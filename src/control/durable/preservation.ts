@@ -1,4 +1,5 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
+import type { CheckpointOutcome } from '../../contracts/index.js';
 import type { Session } from './store.js';
 import { works, type WorkRecord } from './admission.js';
 import { liftLiveBlock } from './publication.js';
@@ -38,6 +39,8 @@ export async function recordGateCheck(
     decision: GateDecision;
     /** See the attempt's `lease` and `discarded`. */ lease?: string | null;
     discarded?: string[];
+    /** An acceptance of the commit the Factory's own checkpoint published: the Work records it as such. */
+    checkpoint?: boolean;
   },
 ) {
   return session.commit(async tx => {
@@ -59,6 +62,7 @@ export async function recordGateCheck(
         executionId,
         boot: input.boot,
         occasion: input.occasion,
+        ...(input.checkpoint ? { checkpoint: true as const } : {}),
       });
       // Acceptance finding A6: a publication blocked because its live basis was not seen on `origin` is no dead end once the gate confirms it there.
       liftLiveBlock(work, at, 'preservation-gate');
@@ -91,6 +95,33 @@ export async function recordGateCorrection(session: Session, work_id: string, ex
       occasion: gate.occasion,
       attempts: [...gate.attempts.slice(0, -1), { ...last, correction: { ...last.correction, ...correction } }],
     };
+    return 'recorded' as const;
+  }, BACKGROUND_CONTEXT);
+}
+
+/** The Factory's own checkpoint of what the last refusal found: the commit it published, or why the work was not saved. */
+export async function recordGateCheckpoint(session: Session, work_id: string, executionId: string, outcome: CheckpointOutcome) {
+  return session.commit(async tx => {
+    const document = await tx.doc(works, work_id, null);
+    const work = document.work;
+    const execution = work?.execution ?? null;
+    const gate = execution?.executionId === executionId ? execution.preservationGate : undefined;
+    const last = gate?.attempts.at(-1);
+    if (!work || !execution || !gate || !last || last.outcome !== 'refused' || last.checkpoint) return 'stale' as const;
+    const checkpoint =
+      outcome.status === 'pushed'
+        ? { status: outcome.status, commit: outcome.commit }
+        : outcome.status === 'refused'
+          ? { status: outcome.status, code: outcome.code, detail: outcome.detail.slice(0, 300) }
+          : { status: outcome.status, code: outcome.code };
+    execution.preservationGate = { occasion: gate.occasion, attempts: [...gate.attempts.slice(0, -1), { ...last, checkpoint }] };
+    work.history.push({
+      at: new Date().toISOString(),
+      event: 'preservation-checkpoint',
+      origin: 'controller-dispatch',
+      executionId,
+      detail: `${gate.occasion}:${outcome.status}:${outcome.status === 'pushed' ? outcome.commit : outcome.code}`.slice(0, 512),
+    });
     return 'recorded' as const;
   }, BACKGROUND_CONTEXT);
 }

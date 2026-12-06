@@ -13,7 +13,7 @@ import {
   type WorkerQuestion,
   type WorkerSessionRef,
 } from '../../src/workers/index.js';
-import type { PreservationObservation } from '../../src/contracts/index.js';
+import type { CheckpointOutcome, PreservationObservation } from '../../src/contracts/index.js';
 import type { Remote } from './doubles.js';
 import { summary } from './readiness-fixtures.js';
 export { summary };
@@ -107,9 +107,13 @@ export type GuestWorkspace = {
   untracked: number;
   stashes: number;
   remoteDown: boolean;
+  /** What the guest's checkpoint program answers instead of publishing the workspace (a secret, a stash that does not apply, a branch that refuses). */
+  checkpointAnswer?: Exclude<CheckpointOutcome, { status: 'pushed' }>;
   /** v2 ticket 08 (decision 3D): what the sandbox reports it re-sent into `/artifacts` of every boot after the first one. */
   restored?: { restored: string[]; from: string | null; lost: string[] };
 };
+/** The commit the guest's checkpoint program publishes. */
+export const checkpointCommit = 'd'.repeat(40);
 /** v2 ticket 07: the Builder commits what is pending as WIP `head` and pushes it to its branch with the one push its activation names. */
 export const pushWip = (guest: GuestWorkspace, head: string) => (remote: Remote, activation: Activation) => {
   const branch = /HEAD:refs\/heads\/(\S+)/.exec(activation.prompt)![1]!;
@@ -211,6 +215,14 @@ export function executionDoubles(
                 stashes: guest.stashes,
                 remote: guest.remoteDown || tip === 'unknown' ? { state: 'unavailable' } : tip ? { state: 'present', sha: tip } : { state: 'absent' },
               };
+            },
+            async checkpoint(input): Promise<CheckpointOutcome> {
+              calls.push({ kind: 'checkpoint', detail: input });
+              if (!guest.head) return { status: 'unavailable', code: 'CHECKPOINT_CHANNEL_UNAVAILABLE' };
+              if (guest.checkpointAnswer) return guest.checkpointAnswer;
+              Object.assign(guest, { head: checkpointCommit, modified: 0, untracked: 0, stashes: 0 });
+              (remote.refs ??= {})[input.branch] = checkpointCommit;
+              return { status: 'pushed', commit: checkpointCommit };
             },
           }
         : {}),

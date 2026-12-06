@@ -7,7 +7,7 @@ import { openControl } from '../../src/control/index.js';
 import type { ExecutionView, ListView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { executionClock } from './budget-doubles.js';
-import { app, executionDoubles, pushAs, type Activation, type Script } from './publication-doubles.js';
+import { app, checkpointCommit, executionDoubles, pushAs, type Activation, type GuestWorkspace, type Script } from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Final review of the v2 Lambda work, must-fix 1 (V2-10, V2-14, V2-17), flow level: real Control + Pi Durable + temporary SQLite.
@@ -98,7 +98,11 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: { t
   const activations = () => execution.calls.filter(call => call.kind === 'activate').map(call => call.detail as Activation);
   const stopReasons = () => execution.calls.filter(call => call.kind === 'stop').map(call => call.detail as string);
   const gates = () => execution.calls.filter(call => call.kind === 'gate').length;
-  return { remote, queue, mono, stops, open, halt, work, settle, executions, activations, stopReasons, gates, guest: execution.guest };
+  const checkpoints = () =>
+    execution.calls
+      .filter(call => call.kind === 'checkpoint')
+      .map(call => call.detail as Parameters<NonNullable<typeof execution.ports.sandbox.checkpoint>>[0]);
+  return { remote, queue, mono, stops, open, halt, work, settle, executions, activations, stopReasons, gates, checkpoints, guest: execution.guest };
 }
 type Harness = Awaited<ReturnType<typeof harness>>;
 /** The first Execution of the Work ended and its Slot was released. */
@@ -276,4 +280,130 @@ test('V2-17: a boot whose Builder left nothing behind (a clean workspace at the 
   await h.open();
   const work = (await h.work())!;
   assert.deepEqual([work.losses ?? [], work.bootLedger?.map(item => item.end), h.executions(work)[0]!.preservationGate ?? null], [[], ['end'], null]);
+});
+
+/** The Builder fails at once with `code`, leaving what the guest of the test holds as the workspace and nothing committed on top of the base. */
+const failsLeaving = (h: Harness, workspace: Partial<GuestWorkspace>, code = 'WORKER_INTERRUPTED'): Script => ({
+  kind: 'implement',
+  head: main,
+  failure: code,
+  during: () => void Object.assign(h.guest, workspace),
+});
+const recoveryStarted = (h: Harness, previous: ExecutionView) =>
+  h.settle('recovery started', value => value?.execution?.executionId !== previous.executionId && value?.execution?.state === 'started');
+const checkpointMarker = 'CHECKPOINT: the starting commit is an AUTOMATIC checkpoint';
+
+test('a Builder interrupted with its environment alive and files left uncommitted has them saved by a checkpoint of the Factory on the Work branch, with no loss, and the recovery starts from it', async t => {
+  const h = await harness(t);
+  h.queue.push(failsLeaving(h, { modified: 6, untracked: 2, stashes: 1 }), { kind: 'hang', head: checkpointCommit });
+  await firstEnded(h);
+  let work = (await h.work())!;
+  const [failed] = h.executions(work);
+  assert.deepEqual([failed!.end?.code, work.losses ?? []], ['WORKER_INTERRUPTED', []]);
+  // The gate refused the dirty workspace once; the Factory published it; the next check accepted exactly that commit.
+  assert.deepEqual(
+    failed!.preservationGate?.attempts.map(item => [item.outcome, item.code, item.checkpoint?.status ?? null, item.commit ?? null]),
+    [
+      ['refused', 'WORKSPACE_MODIFIED', 'pushed', null],
+      ['accepted', null, null, checkpointCommit],
+    ],
+  );
+  assert.deepEqual([work.preservation?.commit, work.preservation?.checkpoint, work.preservation?.occasion], [checkpointCommit, true, 'boot-end']);
+  assert.equal(h.remote.refs![branchOf(h.activations()[0]!)], checkpointCommit);
+  // One checkpoint, published with the grant the Builder held, without force: the commit the guest started from is the one origin has.
+  const [call, ...others] = h.checkpoints();
+  assert.deepEqual([others.length, call!.lease, call!.credential.token === h.activations()[0]!.token, call!.repository], [0, null, true, 'acme/project']);
+  assert.deepEqual([h.stopReasons(), work.bootLedger?.map(item => item.end)], [['builder execution ended'], ['end']]);
+  assert.ok(work.history.some(item => item.event === 'preservation-checkpoint'));
+  // The recovery is an ordinary one, not a substitute session, and it is told what its starting commit is.
+  await recoveryStarted(h, failed!);
+  work = (await h.work())!;
+  const prompt = h.activations().at(-1)!.prompt;
+  assert.ok(prompt.includes(checkpointMarker) && prompt.includes('possibly incomplete'));
+  assert.equal(prompt.includes(packageHeader), false);
+  assert.equal(work.budget!.recoveries.consumed, 1);
+});
+
+test('uncommitted new files, and a stash alone, are saved by a checkpoint too, each refusal under its own reason', async t => {
+  for (const [workspace, code] of [
+    [{ untracked: 2 }, 'WORKSPACE_UNTRACKED'],
+    [{ stashes: 1 }, 'STASH_PRESENT'],
+  ] as const) {
+    const h = await harness(t);
+    h.queue.push(failsLeaving(h, workspace), { kind: 'hang', head: checkpointCommit });
+    await firstEnded(h);
+    const work = (await h.work())!;
+    assert.deepEqual(
+      [work.losses ?? [], h.executions(work)[0]!.preservationGate?.attempts.map(item => [item.code, item.checkpoint?.status ?? item.outcome])],
+      [
+        [],
+        [
+          [code, 'pushed'],
+          [null, 'accepted'],
+        ],
+      ],
+    );
+  }
+});
+
+test('a workspace dirty on top of a commit origin does not have is published leased on the origin tip the Factory read', async t => {
+  const h = await harness(t);
+  h.queue.push(
+    {
+      kind: 'implement',
+      head: unpublished,
+      failure: 'WORKER_INTERRUPTED',
+      during: (remote, activation) => {
+        pushAs(remote, branchOf(activation), main, app);
+        Object.assign(h.guest, { modified: 1 });
+      },
+    },
+    { kind: 'hang', head: checkpointCommit },
+  );
+  await firstEnded(h);
+  assert.deepEqual([h.checkpoints().map(call => call.lease), (await h.work())!.losses ?? []], [[main], []]);
+});
+
+test('a refusal of the checkpoint ends the boot as a loss that records why, and nothing reaches the Work branch', async t => {
+  for (const answer of [
+    { status: 'refused', code: 'SECRET_FOUND', detail: '1 file(s) with a possible secret: config.txt' },
+    { status: 'refused', code: 'STASH_CONFLICT', detail: 'stash entry 0 does not apply on top of the checkpoint' },
+    { status: 'refused', code: 'PUSH_REJECTED', detail: 'the Work branch did not take the checkpoint' },
+    { status: 'unavailable', code: 'CHECKPOINT_CHANNEL_FAILED' },
+  ] as const) {
+    const h = await harness(t, { markerAfterLossStop: unpublished });
+    h.guest.checkpointAnswer = answer;
+    h.queue.push(failsLeaving(h, { modified: 6 }), { kind: 'hang', head: main });
+    await firstEnded(h);
+    const work = (await h.work())!;
+    const [failed] = h.executions(work);
+    assert.deepEqual(
+      failed!.preservationGate?.attempts.map(item => [item.outcome, item.code, item.checkpoint?.status]),
+      [['refused', 'WORKSPACE_MODIFIED', answer.status]],
+    );
+    const cause = answer.status === 'refused' ? `refused \\(${answer.code}\\): ${answer.detail.replace(/[()]/g, '\\$&')}` : `not made \\(${answer.code}\\)`;
+    assert.match(
+      work.losses![0]!.reason!,
+      new RegExp(
+        `^Ended by the Factory \\(the Builder activation failed: WORKER_INTERRUPTED\\) with work that was not on origin: WORKSPACE_MODIFIED: .*; the Factory's checkpoint of it was ${cause}$`,
+      ),
+    );
+    assert.deepEqual([h.stopReasons(), work.preservation ?? null, h.remote.refs![branchOf(h.activations()[0]!)] ?? null], [['loss'], null, null]);
+    assert.ok(!JSON.stringify(work).includes(h.activations()[0]!.token), 'the grant is never recorded');
+  }
+});
+
+test('a graceful stop of the controller saves the uncommitted work of a running Builder by a checkpoint before it ends the boot', async t => {
+  const h = await harness(t);
+  h.queue.push({ kind: 'hang', head: main }, { kind: 'hang', head: checkpointCommit });
+  await h.settle('started', value => value?.execution?.state === 'started');
+  const stopped = (await h.work())!.execution!;
+  Object.assign(h.guest, { modified: 3 });
+  await h.halt();
+  assert.deepEqual([h.checkpoints().length, h.stopReasons()], [1, ['administrative stop']]);
+  await h.open();
+  await recoveryStarted(h, stopped);
+  const work = (await h.work())!;
+  assert.deepEqual([work.losses ?? [], work.preservation?.commit, work.budget?.recoveries.consumed ?? 0], [[], checkpointCommit, 0]);
+  assert.ok(h.activations().at(-1)!.prompt.includes(checkpointMarker));
 });
