@@ -243,7 +243,7 @@ export type ProposalHandoff = {
   patchId?: string | null;
   spec: { version: string; sources: string; sha256: string } | null;
   instructions: { version: string; sources: string; sha256: string } | null;
-  /** Guest paths of the present changed files (sorted, at most 20) the reviewers must read in full; the index lists all of them. */
+  /** Guest paths of the present changed files (sorted, at most 20) the reviewers read as context; the index lists all of them. */
   changed: string[];
   changedTruncated: boolean;
   /** The branch's commits since the base, oldest first (the latest 20, `commitsTruncated` when there are more of `commitCount`). Absent in earlier captures. */
@@ -377,7 +377,7 @@ export const reviewVerdictFormat = (role: ReviewerRole) => {
     (standards
       ? 'A Standards finding with basis "requirement" is refused, and the whole verdict with it (the Spec reviewer judges requirements). '
       : 'A Spec finding with any other basis is refused, and the whole verdict with it. ') +
-    `Example (clean): {"role":"${role}","conclusion":"clean","coverage":{"scope":"broad","justification":"Read the index, every patch and changed file in full against the preserved sources.",` +
+    `Example (clean): {"role":"${role}","conclusion":"clean","coverage":{"scope":"broad","justification":"Read the index and every patch in full, and the changed files the judgement needed, against the preserved sources.",` +
     `"examined":[${examined}]},"findings":[],"limitations":[]} ` +
     `Example (with findings): {"role":"${role}","conclusion":"findings","coverage":{"scope":"incremental","justification":"Only the changed files and their preserved sources.",` +
     `"examined":["/workspace/checkout/src/a.ts"]},"findings":[${finding}],"limitations":[]} ` +

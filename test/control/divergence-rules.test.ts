@@ -798,7 +798,8 @@ test("q34-ghadv-v2/v3 regression: a reconciliation review judges the Builder's O
   const authorized = { questionId: 'q-ac3ef167', commits: [human], files: ['docs/FACTORY_ADVERSE_HUMAN.md'] };
   for (const plan of planReviews({ executionId: 'r1', round: 7, attempt: 1, handoff, authorizedChanges: authorized })) {
     assert.ok(plan.review.required.includes('/artifacts/review/r7/own.patch'), `${plan.role}: the own patch is required`);
-    assert.ok(plan.review.required.includes('/workspace/checkout/docs/FACTORY_ADVERSE.md'), plan.role);
+    assert.ok(!plan.review.required.includes('/workspace/checkout/docs/FACTORY_ADVERSE.md'), `${plan.role}: a changed file is context, not required`);
+    assert.match(plan.prompt, /Changed files \(context, not required inputs\): \/workspace\/checkout\/docs\/FACTORY_ADVERSE\.md\./, plan.role);
     assert.ok(!plan.review.required.includes('/workspace/checkout/docs/FACTORY_ADVERSE_HUMAN.md'), `${plan.role}: the human file is never a required change`);
     assert.ok(!plan.review.required.includes('/artifacts/review/r7/committed.patch'), `${plan.role}: the base-relative patch is context, not the subject`);
     const required = plan.prompt.split('\n').find(line => line.startsWith('Required inputs'))!;
