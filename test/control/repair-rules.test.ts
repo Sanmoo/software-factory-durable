@@ -429,6 +429,24 @@ test('the linking keeps no SHA of commits the Factory authored, whoever pushed t
     ],
   } as unknown as PublicationView;
   assert.deepEqual(knownRemote(rebasedByGitHub, false, false).waived, ['a'.repeat(40)]);
+  const human = { sha: '2'.repeat(40), author: { login: 'dev', id: 7 }, authorName: 'Dev', subject: 'fix: human' };
+  const change = (commits: DivergenceCommit[], extra: object = {}) => ({
+    current: 'c'.repeat(40),
+    kind: 'change',
+    comparison: { ...rebasedByGitHub.divergences![0]!.comparison, to: 'c'.repeat(40), aheadBy: commits.length, commits, ...extra },
+  });
+  for (const [why, divergence] of [
+    ['one human-authored commit', change([factory, human])],
+    ['an author spoofing the name with a linked account', change([{ ...factory, author: { login: 'dev', id: 7 } }])],
+    ['an unlinked author with another name', change([factory, { ...factory, authorName: 'Dev' }])],
+    ['a comparison listing no commit at all', change([])],
+    ['a truncated comparison', change([factory], { truncated: true })],
+    ['commits the comparison did not list', change([factory], { aheadBy: 51 })],
+    ['an unknown comparison', { current: 'c'.repeat(40), kind: 'change', comparison: { state: 'unknown', code: 'x' } }],
+  ] as const) {
+    const mixed = { ...publication, divergences: [divergence] } as unknown as PublicationView;
+    assert.deepEqual(knownRemote(mixed, false, false).waived, [], why);
+  }
 });
 
 test('a rebasing repair may rewrite the commits a linked own head already incorporated, never a divergence still awaiting its answer', () => {

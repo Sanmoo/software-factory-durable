@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { stackRebaseQuery, stackRebaseReason, type BaseHead } from '../../src/control/rules/stack-rebase.js';
+import { retargetedJoin, stackRebaseQuery, stackRebaseReason, type BaseHead } from '../../src/control/rules/stack-rebase.js';
 import type { StackAncestry } from '../../src/control/types.js';
 import { correctionNextStep, freeCorrection, repairSection, updateStrategy, updateTarget } from '../../src/control/rules/repair.js';
 import { chargeDecision } from '../../src/control/rules/budget.js';
@@ -50,16 +50,23 @@ test('nothing is decided while the comparison of the current heads is not record
   assert.deepEqual(stackRebaseReason(stacked(), base()), { kind: 'unknown' });
   assert.deepEqual(stackRebaseReason(stacked({ ...notContained, baseHead: '9'.repeat(40) }), base()), { kind: 'unknown' }, 'an older Base head');
   assert.deepEqual(stackRebaseReason(stacked({ ...notContained, contained: true }), base()), { kind: 'none' });
+  assert.deepEqual(stackRebaseReason(stacked({ ...notContained, head: '9'.repeat(40) }), base()), { kind: 'unknown' }, 'an older own head');
 });
 
 test('a Base not ready (its Repair under way), another Base, the same head or a head the Factory never linked trigger nothing', () => {
-  const cases: [string, ReturnType<typeof stacked>, BaseHead | null][] = [
+  const cases: [string, Parameters<typeof stackRebaseReason>[0], BaseHead | null][] = [
     ['Base not ready', stacked(notContained), base({ ready: false })],
     ['no Base record', stacked(notContained), null],
     ['another Work below', stacked(notContained), base({ work_id: 'w-other' })],
     ['pull request on another branch', stacked(notContained, { base: 'main' }), base()],
     ['Base head is the own head', stacked(notContained), base({ head })],
     ['head not linked', stacked(notContained, { linked: [] }), base()],
+    ['Work not open', { ...stacked(notContained), result: 'delivered' }, base()],
+    ['not on a stack', { ...stacked(notContained), stack: null }, base()],
+    ['no publication', { ...stacked(notContained), publication: null }, base()],
+    ['pull request not published', { ...stacked(notContained), publication: { ...stacked().publication, state: 'awaiting-discovery' } }, base()],
+    ['published without a pull request', { ...stacked(notContained), publication: { ...stacked().publication, pullRequest: null } }, base()],
+    ['no linked head recorded', { ...stacked(notContained), publication: { state: 'published', base: 'factory/1-a', pullRequest: { headSha: head } } }, base()],
   ];
   for (const [label, work, below] of cases) assert.deepEqual(stackRebaseReason(work, below), { kind: 'none' }, label);
 });
@@ -68,6 +75,22 @@ test("retargeted to the stack's top, not joined yet, the Work is rebased onto th
   const retargeted = { ...stacked(notContained), stack: { base: 'w-base', stack: null, ancestry: notContained } };
   assert.equal(stackRebaseReason(retargeted, base({ ready: false })).kind, 'triggers');
   assert.deepEqual(stackRebaseReason(retargeted, base({ ready: false, settled: false })), { kind: 'none' }, 'a top whose head is about to change');
+});
+
+test("a retargeted Work joins the stack's top once its head contains the top's head, the same head or a recorded contained comparison", () => {
+  const top = base({ head: baseHead });
+  const contained = { ...notContained, contained: true };
+  const join = { work_id: 'w-base', pullRequest: 7, ticket: 'acme/project#7' };
+  const cases: [string, Parameters<typeof retargetedJoin>[0], BaseHead | null, string, ReturnType<typeof retargetedJoin>][] = [
+    ['the same head', { basePullRequest: 7, ticket: 'acme/project#7' }, top, baseHead, join],
+    ['a contained comparison of these heads', { basePullRequest: 7, ticket: 'acme/project#7', ancestry: contained }, top, head, join],
+    ['no ticket recorded', { basePullRequest: 7 }, top, baseHead, { ...join, ticket: '' }],
+    ['no top', { basePullRequest: 7, ancestry: contained }, null, head, null],
+    ['another head, no comparison', { basePullRequest: 7, ancestry: null }, top, head, null],
+    ['a comparison that does not contain it', { basePullRequest: 7, ancestry: notContained }, top, head, null],
+    ['a contained comparison of other heads', { basePullRequest: 7, ancestry: { ...contained, head: '9'.repeat(40) } }, top, head, null],
+  ];
+  for (const [label, stack, below, own, expected] of cases) assert.deepEqual(retargetedJoin(stack, below, own), expected, label);
 });
 
 const reason = (code: 'BASE_UPDATE_REQUIRED' | 'MERGE_CONFLICT') => ({

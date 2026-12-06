@@ -56,6 +56,15 @@ test('no candidate without a delivered Base with a merge commit, a stack, an ope
     ['same head', stacked, [base], { ...pull, headSha: oldHead }],
     ['merged', stacked, [base], { ...pull, merged: true }],
     ['Work not open', { ...stacked, result: 'cancelled' }, [base], pull],
+    ['pull request closed', stacked, [base], { ...pull, state: 'closed' }],
+    ['no publication', { ...stacked, publication: null }, [base], pull],
+    ['delivered Base without a delivery record', stacked, [{ ...base, delivery: null }], pull],
+    [
+      'Base published on the trunk itself',
+      { ...stacked, publication: { ...stacked.publication, base: 'main' } },
+      [{ ...base, publication: { branch: 'main' } }],
+      pull,
+    ],
   ] as const)
     assert.equal(baseMergeCandidate(work, bases, observedPull), null, label);
 });

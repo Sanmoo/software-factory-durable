@@ -60,7 +60,8 @@ export function stackRebaseReason(
 ): { kind: 'none' } | { kind: 'unknown' } | { kind: 'triggers'; reason: RepairReason } {
   const query = stackRebaseQuery(work, base);
   if (!query) return { kind: 'none' };
-  const ancestry = work.stack?.ancestry;
+  // A query exists only for a Work stacked on that Base.
+  const ancestry = work.stack!.ancestry;
   if (!ancestryAnswers(ancestry, query)) return { kind: 'unknown' };
   if (ancestry!.contained) return { kind: 'none' };
   return {
