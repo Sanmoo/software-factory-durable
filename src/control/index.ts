@@ -27,6 +27,7 @@ export type {
   ControlQuery,
   ControlReceipt,
   ControlStatus,
+  RefusedTicketView,
   ListView,
   LogsView,
   ShowView,

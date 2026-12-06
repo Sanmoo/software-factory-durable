@@ -123,11 +123,25 @@ export function evaluateEntry(input: {
   return holds.length || !label ? { authorized: false, holds } : { authorized: true, label: { id: label.id, name: label.name } };
 }
 
-/** A pull request associated with the Ticket and not recognised as own (known own branch in the same repository) blocks admission/adoption. */
+/** A pull request claims the Ticket when GitHub reads it as closing it (a closing keyword) or as developing it (a Development link); a mention claims nothing. */
+const claims = (association: readonly string[]) => association.includes('closing-reference') || association.includes('development-link');
+/** Closed without merge: given up on. It never leaves the Ticket's timeline, and a reopened one counts again. */
+const abandoned = (candidate: { state: 'open' | 'closed'; merged: boolean }) => candidate.state === 'closed' && !candidate.merged;
+
+/**
+ * A pull request that is not the Factory's own (a known own branch of the same repository) holds admission when it claims the Ticket and is
+ * not abandoned. One that only mentions the Ticket never holds it, in any state: a mention stays on the timeline for good. A merged claim holds:
+ * the Ticket should have closed with it, and what that means is a person's decision.
+ */
 export function evaluatePublication(input: { facts: PublicationFacts; ownBranches: string[] }): { clear: true } | { clear: false; holds: Hold[] } {
   const facts = input.facts;
   if (facts.kind === 'unavailable') return { clear: false, holds: [unavailable('PUBLICATION_UNKNOWN', facts, 'Associated pull requests')] };
-  const foreign = facts.candidates.filter(candidate => !(input.ownBranches.includes(candidate.headRef) && candidate.headRepositoryId === facts.repositoryId));
+  const foreign = facts.candidates.filter(
+    candidate =>
+      !(input.ownBranches.includes(candidate.headRef) && candidate.headRepositoryId === facts.repositoryId) &&
+      claims(candidate.association) &&
+      !abandoned(candidate),
+  );
   if (!foreign.length) return { clear: true };
   return {
     clear: false,
@@ -136,13 +150,73 @@ export function evaluatePublication(input: { facts: PublicationFacts; ownBranche
         code: 'FOREIGN_PULL_REQUEST',
         pullRequests: foreign.map(({ pullRequestId, number, url, state, merged, association }) => ({ pullRequestId, number, url, state, merged, association })),
         nextStep:
-          "A pull request associated with this Ticket is not recognised as the Factory's own; it is neither adopted nor admitted automatically. " +
-          'Open, closed or merged associated pull requests all keep blocking: closing one does not remove the association. Operator must decide on GitHub ' +
-          '(handle the Ticket manually, or remove the association: edit the closing keyword/reference out of the pull request, or unlink it from Development); ' +
-          'polling then re-evaluates the Ticket. A native timeline cross-reference cannot be deleted, so such a Ticket stays an operator decision.',
+          "A pull request that is not the Factory's own claims this Ticket (a closing keyword in its title or body, or a link in Development), so the Ticket is not admitted. " +
+          'Close each claiming pull request without merging it, or take its claim away on GitHub: edit the closing keyword out of its title or body, or unlink it from Development. ' +
+          "A merged one is a person's decision: close the Ticket if it resolved it, or take the claim away. " +
+          'Polling then admits the Ticket.',
       },
     ],
   };
+}
+
+const pullState = (pull: { state: 'open' | 'closed'; merged: boolean }) => (pull.merged ? 'merged' : pull.state);
+/** The refusal a person lifts on GitHub, which is the one a Notice tells. */
+const toldHold = (holds: readonly Hold[]) => holds.find(item => item.code === 'FOREIGN_PULL_REQUEST' && item.pullRequests?.length);
+
+/**
+ * What a refused admission owes the Ticket it refuses, as a Notice: why, each claiming pull request with its link and the act that lifts the
+ * refusal. Only a refusal a person lifts on GitHub is told: an association that could not be read proves nothing, and the pause, the Triage and
+ * the configuration belong to the installation. The key is the Notice's identity: the same pull requests hold the Ticket for one reason,
+ * however they are read.
+ */
+export function refusalNotice(input: { holds: readonly Hold[]; label: string }): { key: string; body: string } | null {
+  const hold = toldHold(input.holds);
+  if (!hold?.pullRequests) return null;
+  const pulls = [...hold.pullRequests].sort((a, b) => a.number - b.number);
+  return {
+    key: `FOREIGN_PULL_REQUEST:${pulls.map(pull => pull.number).join(',')}`,
+    body: [
+      '**Software Factory notice**',
+      '',
+      `The label \`${input.label.replaceAll('`', "'")}\` is on this issue, but the Software Factory did not admit it:`,
+      '',
+      ...pulls.map(pull => `- pull request #${pull.number} (${pullState(pull)}): ${pull.url}`),
+      '',
+      'Who resolves it: you, on GitHub.',
+      '',
+      hold.nextStep,
+      '',
+      'Keep the label on the issue. The Software Factory reads it again on each pass and admits the issue once no pull request claims it.',
+    ].join('\n'),
+  };
+}
+
+/** The holds of a round that did not read what holds the Ticket: they say nothing of the refusal it was held by before. */
+const unread: readonly HoldCode[] = [
+  'GLOBAL_PAUSE',
+  'SOURCE_DISCOVERY_DISABLED',
+  'ADMISSION_SUSPENDED_BY_TRIAGE',
+  'TICKET_READ_UNAVAILABLE',
+  'PUBLICATION_UNKNOWN',
+  'DESTINATION_NOT_OBSERVED',
+];
+export type RefusalVerdict = { kind: 'refused'; hold: Hold; notice: { key: string; body: string } } | { kind: 'gone' } | { kind: 'undecided' };
+
+/**
+ * What a round that listed a repository says of the admission refusal of one of its Tickets: it stands (the Ticket is held for a reason a
+ * Notice tells), it is gone (the round admitted the Ticket, or read it and found no such reason) or the round did not decide it (it did not
+ * evaluate the Ticket, or could not read what holds it).
+ */
+export function refusalVerdict(
+  view: { outcome: 'admitted' | 'existing' } | { outcome: 'held'; holds: readonly Hold[] } | { outcome: 'not-evaluated' },
+  label: string,
+): RefusalVerdict {
+  if (view.outcome === 'not-evaluated') return { kind: 'undecided' };
+  if (view.outcome !== 'held') return { kind: 'gone' };
+  const hold = toldHold(view.holds);
+  const notice = refusalNotice({ holds: view.holds, label });
+  if (hold && notice) return { kind: 'refused', hold, notice };
+  return view.holds.some(item => unread.includes(item.code)) ? { kind: 'undecided' } : { kind: 'gone' };
 }
 
 /** Next poll delay for one repository: interval on success; service-indicated wait prevails; bounded exponential backoff on failures. */

@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openControl } from '../../src/control/index.js';
+import { inspectStorage, openControl, type StorageInspection } from '../../src/control/index.js';
+import { viewBudgetBytes } from '../../src/control/durable/inspection.js';
 import type { Control, ListView, ShowView, ControlStatus, PollingOptions } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, foreignPull, ticket, scope, type Remote } from './doubles.js';
 
@@ -150,7 +151,7 @@ test('AC2: restart over the same storage preserves the index, Work identity and 
   assert.equal((await h.status()).works.total, 2);
 });
 
-test('AC3: an associated pull request not recognised as own blocks admission and is reported with reason and next step', async t => {
+test("a pull request that is not the Factory's own and claims the Ticket holds admission, reported with its reason and next step", async t => {
   const remote: Remote = { issues: [remoteIssue(1), remoteIssue(2)], pulls: { 1: [foreignPull(41, { state: 'closed', merged: true })] } };
   const h = await harness(t, remote);
   const { time } = await h.start();
@@ -167,9 +168,8 @@ test('AC3: an associated pull request not recognised as own blocks admission and
   assert.deepEqual(held.holds[0]!.pullRequests, [
     { pullRequestId: 9041, number: 41, url: 'https://github.com/acme/project/pull/41', state: 'closed', merged: true, association: ['closing-reference'] },
   ]);
-  assert.match(held.holds[0]!.nextStep, /neither adopted nor admitted/);
-  assert.doesNotMatch(held.holds[0]!.nextStep, /close it/, 'a closed/merged foreign PR keeps blocking; closing is not a remedy');
-  assert.match(held.holds[0]!.nextStep, /closed or merged/);
+  assert.match(held.holds[0]!.nextStep, /claims this Ticket/);
+  assert.match(held.holds[0]!.nextStep, /A merged one is a person's decision/);
   // Unknown publication state is not absence either.
   remote.pulls = {};
   remote.publicationFailure = { code: 'GITHUB_QUERY_FAILED' };
@@ -185,6 +185,252 @@ test('AC3: an associated pull request not recognised as own blocks admission and
     (await h.list()).works.map(w => w.ticket.number),
     [2, 1],
     'operator resolution on GitHub lets the next poll admit',
+  );
+});
+
+test('a Ticket that pull requests only mention is admitted, whatever the state of the mentions', async t => {
+  const mention = { association: ['cross-reference' as const] };
+  const remote: Remote = {
+    issues: [remoteIssue(1), remoteIssue(2)],
+    pulls: {
+      1: [foreignPull(41, mention), foreignPull(42, { ...mention, state: 'closed' }), foreignPull(43, { ...mention, state: 'closed', merged: true })],
+      2: [foreignPull(44, { association: ['cross-reference', 'closing-reference'], state: 'closed', merged: true })],
+    },
+  };
+  const h = await harness(t, remote);
+  const { time } = await h.start();
+  await time.sleeping();
+  assert.deepEqual(
+    (await h.list()).works.map(work => work.ticket.number),
+    [1],
+    'only the Ticket whose pull request claims it stays refused',
+  );
+});
+
+test('a claiming pull request closed without merge no longer holds admission, and one linked in Development holds like a closing keyword', async t => {
+  const remote: Remote = {
+    issues: [remoteIssue(1), remoteIssue(2)],
+    pulls: { 1: [foreignPull(41, { association: ['closing-reference'] })], 2: [foreignPull(42, { association: ['development-link'] })] },
+  };
+  const h = await harness(t, remote);
+  const { time } = await h.start();
+  await time.sleeping();
+  assert.deepEqual((await h.list()).works, [], 'a closing keyword and a Development link both hold');
+  remote.pulls[1] = [foreignPull(41, { association: ['closing-reference'], state: 'closed' })];
+  time.advance();
+  await time.sleeping();
+  assert.deepEqual(
+    (await h.list()).works.map(work => work.ticket.number),
+    [1],
+    'the abandoned claim lets the next poll admit; the other one still holds',
+  );
+});
+
+const notices = (remote: Remote, number: number) => (remote.comments?.[number] ?? []).filter(item => item.body.startsWith('<!-- software-factory:notice:'));
+const refusalsOf = async (h: { status(): Promise<ControlStatus> }) => (await h.status()).polling.repositories[0]!.refusals;
+
+test('a refused admission is told once on its Ticket, with the reason, the pull requests and the act, and status lists the refusal', async t => {
+  const remote: Remote = { issues: [remoteIssue(1), remoteIssue(2)], pulls: { 1: [foreignPull(41), foreignPull(42, { state: 'closed', merged: true })] } };
+  const h = await harness(t, remote);
+  let { time } = await h.start();
+  await time.sleeping();
+  assert.deepEqual(
+    (await h.list()).works.map(work => work.ticket.number),
+    [2],
+  );
+  const [notice, ...more] = notices(remote, 1);
+  assert.equal(more.length, 0);
+  assert.match(notice!.body, /pull request #41 \(open\): https:\/\/github\.com\/acme\/project\/pull\/41/);
+  assert.match(notice!.body, /pull request #42 \(merged\): https:\/\/github\.com\/acme\/project\/pull\/42/);
+  assert.match(notice!.body, /Who resolves it: you, on GitHub\./);
+  assert.match(notice!.body, /Close each claiming pull request without merging it, or take its claim away on GitHub/);
+  assert.deepEqual(notices(remote, 2), [], 'an admitted Ticket is told nothing');
+  const refusals = await refusalsOf(h);
+  assert.equal(refusals?.total, 1);
+  const [refused] = refusals!.tickets;
+  assert.deepEqual(
+    [refused!.ticket.number, refused!.code, refused!.pullRequests.map(pull => pull.number), refused!.notice?.state, refused!.notice?.url],
+    [1, 'FOREIGN_PULL_REQUEST', [41, 42], 'published', remote.comments![1]![0]!.url],
+  );
+  assert.match(refused!.nextStep, /claims this Ticket/);
+
+  // Later passes and a restart read the same reason: nothing more is told.
+  time.advance();
+  await time.sleeping();
+  await h.stop();
+  ({ time } = await h.start());
+  await time.sleeping();
+  assert.equal(notices(remote, 1).length, 1);
+  assert.equal(h.github.calls.filter(call => call.method === 'postComment').length, 1);
+  assert.equal((await refusalsOf(h))?.tickets[0]?.notice?.state, 'published');
+});
+
+test('a published Notice stays on the Ticket when its reason goes, and the admitted Ticket is no longer listed as refused', async t => {
+  const remote: Remote = { issues: [remoteIssue(1)], pulls: { 1: [foreignPull(41)] } };
+  const h = await harness(t, remote);
+  const { time } = await h.start();
+  await time.sleeping();
+  assert.equal(notices(remote, 1).length, 1);
+  assert.equal((await refusalsOf(h))?.total, 1);
+  remote.pulls = { 1: [foreignPull(41, { state: 'closed' })] };
+  time.advance();
+  await time.sleeping();
+  assert.deepEqual(
+    (await h.list()).works.map(work => work.ticket.number),
+    [1],
+  );
+  assert.equal(await refusalsOf(h), undefined, 'nothing refused is left to list');
+  assert.equal(notices(remote, 1).length, 1, 'what was told is history: nothing is added and nothing is removed');
+});
+
+test('a Notice whose reason went before it could be sent is withdrawn and never sent', async t => {
+  const remote: Remote = { issues: [remoteIssue(1)], pulls: { 1: [foreignPull(41)] }, postOutcomes: ['failed'] };
+  const h = await harness(t, remote);
+  const { time } = await h.start();
+  await time.sleeping();
+  assert.deepEqual(notices(remote, 1), [], 'the only attempt failed');
+  assert.equal((await refusalsOf(h))?.tickets[0]?.notice?.state, 'failed');
+  remote.pulls = {};
+  time.advance();
+  await time.sleeping();
+  assert.deepEqual(
+    (await h.list()).works.map(work => work.ticket.number),
+    [1],
+  );
+  assert.equal(await refusalsOf(h), undefined);
+  assert.deepEqual(notices(remote, 1), []);
+  assert.equal(h.github.calls.filter(call => call.method === 'postComment').length, 1, 'the failed Notice is not tried again once its reason is gone');
+});
+
+test('another set of claiming pull requests is another reason, told on its own', async t => {
+  const remote: Remote = { issues: [remoteIssue(1)], pulls: { 1: [foreignPull(41)] } };
+  const h = await harness(t, remote);
+  const { time } = await h.start();
+  await time.sleeping();
+  remote.pulls = { 1: [foreignPull(41), foreignPull(43)] };
+  time.advance();
+  await time.sleeping();
+  assert.deepEqual(
+    notices(remote, 1).map(item => /pull request #43/.test(item.body)),
+    [false, true],
+  );
+  assert.deepEqual(
+    (await refusalsOf(h))?.tickets[0]?.pullRequests.map(pull => pull.number),
+    [41, 43],
+  );
+  time.advance();
+  await time.sleeping();
+  assert.equal(notices(remote, 1).length, 2, 'the same pull requests are not told again');
+});
+
+test('status lists refused Tickets within a bounded view: every one counted, the first twenty listed, three pull requests each', async t => {
+  const numbers = Array.from({ length: 22 }, (_, index) => index + 1);
+  const remote: Remote = {
+    issues: numbers.map(number => remoteIssue(number)),
+    pulls: Object.fromEntries(numbers.map(number => [number, [100, 200, 300, 400].map(base => foreignPull(base + number))])),
+  };
+  const h = await harness(t, remote);
+  const { time } = await h.start();
+  await time.sleeping();
+  const status = await h.status();
+  const refusals = status.polling.repositories[0]!.refusals!;
+  assert.equal(refusals.total, 22);
+  assert.deepEqual(
+    refusals.tickets.map(item => item.ticket.number),
+    numbers.slice(0, 20),
+    'the refusals that came first are listed first',
+  );
+  assert.deepEqual([...new Set(refusals.tickets.map(item => [item.pullRequests.length, item.morePullRequests].join('+')))], ['3+1']);
+  assert.ok(Buffer.byteLength(JSON.stringify(status)) < viewBudgetBytes, 'the view stays inside the budget of one frame');
+  assert.equal(notices(remote, 22).length, 1, 'a refusal that is counted but not listed is told all the same');
+});
+
+/** What the store at `path` holds of the refusals, and whether this release finds it compatible. */
+async function refusalDocument(path: string) {
+  const inspected = await inspectStorage(path);
+  assert.equal(inspected.kind, 'storage');
+  const { documents, problems, format } = inspected as Extract<StorageInspection, { kind: 'storage' }>;
+  return { document: documents['factory.admission-refusal'], problems, format };
+}
+
+test('the store holds the refusal document only once a Ticket was refused, and a store that holds it passes the format check', async t => {
+  const remote: Remote = { issues: [remoteIssue(1)], pulls: {} };
+  const h = await harness(t, remote);
+  let { time } = await h.start();
+  await time.sleeping();
+  await h.stop();
+  assert.deepEqual(await refusalDocument(h.storagePath), { document: undefined, problems: [], format: 5 });
+  remote.issues = [remoteIssue(1), remoteIssue(2)];
+  remote.pulls = { 2: [foreignPull(41)] };
+  ({ time } = await h.start());
+  await time.sleeping();
+  await h.stop();
+  assert.deepEqual(await refusalDocument(h.storagePath), { document: { count: 1, versions: { '1': 1 } }, problems: [], format: 5 });
+});
+
+/** The posts of Notices the Control sent to the Ticket, and what the refusal says of its Notice. */
+const toldState = async (h: { status(): Promise<ControlStatus> }) => (await refusalsOf(h))?.tickets[0]?.notice?.state;
+const posts = (h: { github: { calls: { method: string }[] } }) => h.github.calls.filter(call => call.method === 'postComment').length;
+
+test('a refusal Notice whose outcome was unknown is found on the Ticket by its marker and never sent twice', async t => {
+  const remote: Remote = { issues: [remoteIssue(1)], pulls: { 1: [foreignPull(41)] }, postOutcomes: ['unknown-created'] };
+  const h = await harness(t, remote);
+  const { time } = await h.start();
+  await time.sleeping();
+  assert.deepEqual([await toldState(h), notices(remote, 1).length, posts(h)], ['ambiguous', 1, 1]);
+  time.advance();
+  await time.sleeping();
+  assert.deepEqual([await toldState(h), notices(remote, 1).length, posts(h)], ['published', 1, 1]);
+});
+
+test('a refusal Notice that the search proves was never created is sent again, once', async t => {
+  const remote: Remote = { issues: [remoteIssue(1)], pulls: { 1: [foreignPull(41)] }, postOutcomes: ['unknown-not-created'] };
+  const h = await harness(t, remote);
+  const { time } = await h.start();
+  await time.sleeping();
+  assert.deepEqual([await toldState(h), notices(remote, 1).length, posts(h)], ['ambiguous', 0, 1]);
+  time.advance();
+  await time.sleeping();
+  assert.deepEqual([await toldState(h), notices(remote, 1).length, posts(h)], ['published', 1, 2]);
+  time.advance();
+  await time.sleeping();
+  assert.deepEqual([notices(remote, 1).length, posts(h)], [1, 2], 'what was sent is not sent again');
+});
+
+test('an association that could not be read admits nothing and is not told as a refusal', async t => {
+  const remote: Remote = { issues: [remoteIssue(1)], pulls: {}, incompleteAssociation: { 1: { code: 'ASSOCIATION_UNIDENTIFIED' } } };
+  const h = await harness(t, remote);
+  const { time } = await h.start();
+  await time.sleeping();
+  assert.deepEqual((await h.list()).works, []);
+  assert.deepEqual(notices(remote, 1), []);
+  assert.equal(await refusalsOf(h), undefined);
+  assert.equal(h.github.calls.filter(call => call.method === 'postComment').length, 0);
+});
+
+test('a refusal ends with its Ticket leaving the label, and a refusal kept by the pause is not decided by it', async t => {
+  const remote: Remote = { issues: [remoteIssue(1), remoteIssue(2)], pulls: { 1: [foreignPull(41)], 2: [foreignPull(42)] } };
+  const h = await harness(t, remote);
+  const { time, control } = await h.start();
+  await time.sleeping();
+  assert.equal((await refusalsOf(h))?.total, 2);
+  await control.accept({ request_id: 'pause-refusals', operation: 'pause', origin: 'local-cli' });
+  remote.pulls = {};
+  remote.issues = [remoteIssue(2)];
+  time.advance();
+  await time.sleeping();
+  assert.deepEqual(
+    (await refusalsOf(h))?.tickets.map(item => item.ticket.number),
+    [2],
+    'the first Ticket left the listing; the second was not evaluated while paused, so its refusal stands',
+  );
+  await control.accept({ request_id: 'unpause-refusals', operation: 'unpause', origin: 'local-cli' });
+  time.advance();
+  await time.sleeping();
+  assert.equal(await refusalsOf(h), undefined);
+  assert.deepEqual(
+    (await h.list()).works.map(work => work.ticket.number),
+    [2],
   );
 });
 

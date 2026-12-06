@@ -92,7 +92,7 @@ test('rules: format 5 is format 4 with another identity and the Slots as one rec
   ]);
 });
 
-test('rules: format 4 is format 3 with another identity plus the Triage request kind; a release that knows no Triage finds no format in it', () => {
+test('rules: format 4 is format 3 with another identity plus the Triage request kinds and the admission refusal; a release that knows no Triage finds no format in it', () => {
   const { 4: four, 5: _five, ...beforeTriage } = knownFormats;
   assert.deepEqual(four, {
     ...knownFormats[3],
@@ -100,6 +100,7 @@ test('rules: format 4 is format 3 with another identity plus the Triage request 
     'factory.triage-request': 1,
     'factory.triage-index': 1,
     'factory.triage-verdict': 1,
+    'factory.admission-refusal': 1,
   });
   const works = { 'factory.work': { 1: 2 }, 'factory.slots': { 1: 1 }, 'factory.question': { 1: 1 }, 'factory.jira-comment': { 1: 1 } };
   // The same Works, Slots and Questions belong to both formats unchanged: only the installation version tells them apart.

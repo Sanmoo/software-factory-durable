@@ -80,7 +80,7 @@ import type {
 import type { CodeRepository } from '../code-repository/index.js';
 export type { BranchCleanupResult, OwnPullRequestFacts } from '../code-repository/index.js';
 export type { ConversationCommentFact, FeedbackObservation, ReviewCommentFact, ReviewFact } from '../code-repository/index.js';
-import type { Hold } from './rules/admission.js';
+import type { Hold, HoldCode } from './rules/admission.js';
 import type { BoundedComments } from './rules/ticket-comments.js';
 import type { BlockerView, DependencyReason, StackBase } from './rules/dependencies.js';
 
@@ -1375,6 +1375,25 @@ export type RepositoryPollView = {
   nextPollInSeconds: number | null;
   candidates: CandidateView[] | null;
 };
+/**
+ * A Ticket whose admission is refused, as `status` shows it: the code and the next step of the refusal, the pull requests behind it and where
+ * its Notice stands. Unlike the observation of a round it is durable: it stands until a round that read the Ticket finds it gone.
+ */
+export type RefusedTicketView = {
+  ticket: { number: number; url: string };
+  code: HoldCode;
+  nextStep: string;
+  /** The pull requests behind the refusal (the first ones when there are many). */
+  pullRequests: { number: number; url: string; state: 'open' | 'closed'; merged: boolean }[];
+  /** How many more pull requests are behind it than the ones listed. */
+  morePullRequests: number;
+  since: string;
+  observedAt: string;
+  /** The Notice that tells this refusal on the Ticket (null while none is recorded for it). */
+  notice: { state: WorkNotice['publication']['state']; url: string | null } | null;
+};
+/** The refusals of a repository: how many Tickets, and the first ones (the list is bounded, the total is not). */
+export type RepositoryRefusals = { total: number; tickets: RefusedTicketView[] };
 /** Jira ticket 04: in-memory observation of the latest round of one Jira source (one project of one site); not authority. */
 export type JiraSourcePollView = {
   tracker: 'jira';
@@ -2380,7 +2399,8 @@ export type ControlStatus = {
   questions: { open: number; answered: number; unpublished: number };
   selection: { next: string | null };
   polling: Omit<PollingView, 'repositories' | 'sources'> & {
-    repositories: Omit<RepositoryPollView, 'candidates'>[];
+    /** `refusals` is absent while no Ticket of the repository is refused. */
+    repositories: (Omit<RepositoryPollView, 'candidates'> & { refusals?: RepositoryRefusals })[];
     sources?: Omit<JiraSourcePollView, 'candidates'>[];
   };
   persistence: { sqliteVersion: string; sqliteSourceId: string; journalMode: 'wal'; synchronous: 'FULL' };

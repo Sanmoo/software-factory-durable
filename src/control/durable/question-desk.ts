@@ -4,6 +4,7 @@ import type { WorkRecord } from './admission.js';
 import { readQuestions, recordInputsCursor, recordPublication } from './questions.js';
 import { ingestComment, recordReplyPublication, type ReplyUpdate } from './feedback.js';
 import { mayOweNotices, recordNoticePublication, recordNotices } from './notices.js';
+import { readRefusals, recordRefusalPublication } from './refusals.js';
 import type { Session } from './store.js';
 
 const maxKnownFailures = 5;
@@ -184,6 +185,24 @@ export function createQuestionDesk(deps: {
     }
   }
 
+  /**
+   * The Notices of the Tickets whose admission is refused, on those Tickets, as a Work's: the intent was recorded with the refusal, and a Notice
+   * whose reason is gone is withdrawn before the attempt.
+   */
+  async function publishRefusalNotices() {
+    for (const record of await readRefusals(session)) {
+      for (const { noticeId: id, body, publication } of record.notices) {
+        if (deps.stopped()) return;
+        await publishOwn({
+          publication,
+          record: update => recordRefusalPublication(session, record.ticketKey, id, update),
+          ...(tracker.findNotice ? { find: () => tracker.findNotice!(record.ticket, id) } : {}),
+          post: () => tracker.postComment(record.ticket, { kind: 'notice', noticeId: id, body }, { effectId: publication.effectId, noticeId: id }),
+        });
+      }
+    }
+  }
+
   async function ingestAnswers() {
     for (const work of await deps.readWorks()) {
       if (deps.stopped()) return;
@@ -216,6 +235,7 @@ export function createQuestionDesk(deps: {
         await ingestAnswers();
         await publishReplies();
         await publishNotices();
+        await publishRefusalNotices();
       }),
     /** Publication right after a Question commit, independent of cessation (not awaited by the worker ACK). */
     kick() {
