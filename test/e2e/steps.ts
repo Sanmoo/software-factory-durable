@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { After, Given, Then, When, setDefaultTimeout, setWorldConstructor } from '@cucumber/cucumber';
-import type { QuestionView } from '../../src/control/index.js';
+import { promptBudgetBytes, type QuestionView } from '../../src/control/index.js';
 import { remainingMs } from '../runner/budget.js';
 import { incorporatedHead, repairHead, verdictText, type AgentName, type HarnessFailure, type ReviewAnswer, type Treatment } from './agents.js';
 import { FactoryWorld, triageLabels, type ListedWork } from './world.js';
@@ -450,8 +450,6 @@ When(
 );
 /** The specification the developer writes in a comment of a long Ticket: well above the budget of a Builder's prompt. */
 const longSpecification = `## Especificação\n${Array.from({ length: 240 }, (_, line) => `- Regra ${line + 1}: o upload repete com espera crescente.`).join('\n')}`;
-/** The budget of a Builder's prompt, in bytes. */
-const promptBudgetBytes = 15000;
 /** The Builder reads the whole long Ticket with read_ticket, while its prompt carries only the Ticket's reference and summary. */
 const builderReadsLongSpecification: Step = async world => {
   const read = await (await world.factory()).agents.builderReadsTicket(world.until.bind(world));

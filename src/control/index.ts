@@ -57,6 +57,8 @@ export type { JiraOriginTracker } from './types.js';
 // Triage: what the composition roots and the operator's side read of the Triage. The request document, its transitions and
 // the pure rules stay inside this module; nothing outside it moves a request.
 export type { SourceTriage, TriagePorts, TriageDetailPorts, TriageRequest, TriageRequestsView } from './types.js';
+/** The budget of a Builder's prompt, in bytes: what the size of a Ticket never fills. */
+export { promptBudgetBytes } from './rules/continuation.js';
 // The Triage requests of a storage as an upgrade reads them (`inspectStorage(...).triage`).
 export { triageUnsettled } from './rules/triage-settlement.js';
 export type { TriageSettlement } from './rules/triage-settlement.js';
