@@ -9,7 +9,7 @@ import { factorySkillPackIds } from '../../src/contracts/index.js';
 import { claudeCodeExecutable } from '../../src/workers/index.js';
 import { builtRelease, check, id, manifestSha256, sha, type Check } from './release-fixture.js';
 
-// I-local (ticket 32): artifact layout/manifest pins and explicit failures of a changed, mis-extracted or foreign-root release.
+// I-local (ticket 32): artifact layout/manifest pins, a changed or mis-extracted release that still runs, and a foreign-root or manifestless one that fails.
 let work: string,
   assets: string,
   output: string,
@@ -63,6 +63,8 @@ test('build: one exclusive archive with checksum and manifest pinning Node/SDKs/
   const manifest = JSON.parse(await readFile(join(root, 'releases', id, 'release-manifest.json'), 'utf8'));
   assert.equal(await readFile(join(output, 'release-manifest.json'), 'utf8'), await readFile(join(root, 'releases', id, 'release-manifest.json'), 'utf8'));
   assert.equal(sha(await readFile(join(output, 'release-manifest.json'))), report.manifestSha256);
+  // ADR 0014: identity and pins only, without the entry lists of the release or of its guest assets.
+  assert.deepEqual([manifest.files, manifest.guestAssets.files, manifest.guestAssets.manifestSha256], [undefined, undefined, manifestSha256]);
   assert.equal(manifest.node.version, '24.21.0');
   assert.equal(manifest.node.sha256, sha(await readFile(process.execPath)));
   const { metadata } = manifest;
@@ -101,7 +103,7 @@ test('build: one exclusive archive with checksum and manifest pinning Node/SDKs/
   assert.match(manifest.qualification.statement, /claims no functional coverage/);
 });
 
-test('a release serves only its own canonical root; wrong extraction and changed bytes fail explicitly without repair', async () => {
+test('a release serves only its own canonical root; an extraction without -p and a changed distributed file are not refused', async () => {
   const other = join(work, 'other-root');
   const cli = join(root, 'releases', id, 'dist/src/entrypoints/cli.js');
   const node = join(root, 'releases', id, 'node/bin/node');
@@ -109,26 +111,16 @@ test('a release serves only its own canonical root; wrong extraction and changed
   assert.equal(elsewhere.status, 2);
   assert.match(elsewhere.stderr, /RELEASE_ROOT_MISMATCH/);
   await assert.rejects(stat(other), { code: 'ENOENT' });
-  // Extraction without preserved permissions under a private umask changes modes: refused, never chmod-repaired.
+  // The content of an installed release is not checked (ADR 0014): modes changed by an extraction without -p are not refused.
   const masked = join(work, 'masked');
   await mkdir(masked, { mode: 0o700 });
   assert.equal(spawnSync('sh', ['-c', `umask 077 && tar --no-same-permissions -xkf "$1" -C "$2"`, 'sh', join(output, report.archive), masked]).status, 0);
   const wrong = factory(masked, ['setup', '--json']);
   assert.equal(wrong.status, 0, wrong.stderr);
   const wrongChecks: Check[] = JSON.parse(wrong.stdout).diagnostics.checks;
-  assert.equal(check(wrongChecks, 'release:integrity')?.status, 'blocked');
-  assert.match(check(wrongChecks, 'release:integrity')!.message, /RELEASE_INTEGRITY_MISMATCH/);
-  assert.equal(
-    wrongChecks.some(item => item.id === 'guest-assets:manifest'),
-    false,
-    'no asset pin from an unverified release',
-  );
-  // Its controller refuses before opening storage.
-  const owner = factory(masked, ['run']);
-  assert.equal(owner.status, 2, owner.stderr);
-  assert.match(owner.stderr, /RELEASE_INVALID/);
-  await assert.rejects(stat(join(masked, 'data', 'control.sqlite')), { code: 'ENOENT' });
-  // Same-size content change of one distributed file.
+  assert.equal(check(wrongChecks, 'release:manifest')?.status, 'ok');
+  assert.equal(check(wrongChecks, 'guest-assets:manifest')?.status, 'ok', 'the asset pin of the recognized release reaches the Sandbox');
+  // A changed distributed file: the launcher still runs the release, and the doctor reports the manifest to compare with the build report.
   const target = join(root, 'releases', id, 'assets/skill-pack/factory-skills-v3/manifest.json');
   const original = await readFile(target);
   const changed = Buffer.from(original);
@@ -136,19 +128,21 @@ test('a release serves only its own canonical root; wrong extraction and changed
   await chmod(target, 0o644);
   await writeFile(target, changed);
   try {
-    const tampered = factory(root, ['doctor', '--json']);
-    assert.equal(tampered.status, 3, tampered.stderr); // A blocked release is its own top-level result, before configuration codes.
-    assert.equal(JSON.parse(tampered.stdout).code, 'RELEASE_INVALID');
-    const integrity = check(JSON.parse(tampered.stdout).checks, 'release:integrity');
-    assert.equal(integrity?.status, 'blocked');
-    assert.match(integrity!.message, /RELEASE_INTEGRITY_MISMATCH at assets\/skill-pack\/factory-skills-v3\/manifest.json/);
-    assert.deepEqual(await readFile(target), changed, 'never repaired');
+    const edited = factory(root, ['doctor', '--json']);
+    const doctor = JSON.parse(edited.stdout);
+    assert.notEqual(doctor.code, 'RELEASE_INVALID', edited.stderr);
+    const manifest = check(doctor.checks, 'release:manifest');
+    assert.equal(manifest?.status, 'ok');
+    assert.equal(
+      manifest!.message,
+      `Release ${id}, manifest ${report.manifestSha256}. Compare it with the build report; the content of the release is not checked.`,
+    );
   } finally {
     await writeFile(target, original);
   }
 });
 
-test('a release verifies EVERY distributed byte and fails closed without a manifest, before storage and independent of root', async () => {
+test('a changed guest asset is refused by the Sandbox, not the release; a release without a manifest fails closed before storage and independent of root', async () => {
   const extract = async (name: string) => {
     const directory = join(work, name);
     await mkdir(directory, { mode: 0o700 });
@@ -158,39 +152,24 @@ test('a release verifies EVERY distributed byte and fails closed without a manif
   };
   const configuration = (text: string) =>
     text.replaceAll('{ provider: null, model: null }', '{ provider: openai, model: gpt-6-luna }').replace('appId: null', 'appId: 123');
-  // (1) A guest-asset file whose bytes change while the release manifest still claims the original hash: refused by release integrity.
+  // (1) A guest-asset file whose bytes change: the release still recognizes its pin, and the Sandbox's own check refuses the asset.
   const tampered = await extract('asset-tampered');
   assert.equal(spawnSync(join(tampered, 'factory'), ['setup', '--json']).status, 0);
-  const asset = join(tampered, 'assets', 'guest', manifestSha256, 'rootfs.ext4');
-  const original = await readFile(asset);
-  await writeFile(asset, 'rootfs fixturf\n'); // same size, different bytes
-  try {
-    await writeFile(join(tampered, 'config.yaml'), configuration(await readFile(join(tampered, 'config.yaml'), 'utf8')));
-    const doctor = spawnSync(join(tampered, 'factory'), ['doctor', '--json'], { encoding: 'utf8' });
-    assert.equal(doctor.status, 3, doctor.stderr);
-    const reportJson = JSON.parse(doctor.stdout);
-    assert.equal(reportJson.code, 'RELEASE_INVALID');
-    // Assets live outside releases/<id>, so their exact bytes are the release:assets check (recomputed, never copied).
-    assert.equal(check(reportJson.checks, 'release:integrity')?.status, 'ok');
-    const assets = check(reportJson.checks, 'release:assets');
-    assert.equal(assets?.status, 'blocked');
-    assert.match(assets!.message, new RegExp(`RELEASE_INTEGRITY_MISMATCH at assets/guest/${manifestSha256}/rootfs.ext4`));
-    // The controller verifies the assets BEFORE opening storage, even with a complete configuration.
-    const owner = spawnSync(join(tampered, 'factory'), ['run'], { encoding: 'utf8' });
-    assert.equal(owner.status, 2, owner.stderr);
-    assert.match(owner.stderr, /RELEASE_INVALID/);
-    await assert.rejects(stat(join(tampered, 'data', 'control.sqlite')), { code: 'ENOENT' });
-    await assert.rejects(stat(join(tampered, 'run', 'control.sock')), { code: 'ENOENT' });
-  } finally {
-    await writeFile(asset, original);
-  }
+  await writeFile(join(tampered, 'assets', 'guest', manifestSha256, 'rootfs.ext4'), 'rootfs fixturf\n'); // same size, different bytes
+  await writeFile(join(tampered, 'config.yaml'), configuration(await readFile(join(tampered, 'config.yaml'), 'utf8')));
+  const doctor = JSON.parse(spawnSync(join(tampered, 'factory'), ['doctor', '--json'], { encoding: 'utf8' }).stdout);
+  assert.notEqual(doctor.code, 'RELEASE_INVALID');
+  assert.deepEqual(
+    ['release:manifest', 'release:assets', 'guest-assets:manifest', 'guest-assets:rootfs'].map(item => check(doctor.checks, item)?.status),
+    ['ok', 'ok', 'ok', 'blocked'],
+  );
   // (2) A release whose manifest is missing or unreadable never falls back to "development", and its root stays pinned.
   const manifestless = await extract('manifestless');
   await rm(join(manifestless, 'releases', id, 'release-manifest.json'));
   const missing = spawnSync(join(manifestless, 'factory'), ['doctor', '--json'], { encoding: 'utf8' });
   assert.equal(missing.status, 3, missing.stderr);
   assert.equal(JSON.parse(missing.stdout).code, 'RELEASE_INVALID');
-  assert.match(check(JSON.parse(missing.stdout).checks, 'release:integrity')!.message, /RELEASE_MANIFEST_MISSING/);
+  assert.match(check(JSON.parse(missing.stdout).checks, 'release:manifest')!.message, /RELEASE_MANIFEST_MISSING/);
   // Even with private paths prepared and a complete configuration, the controller refuses the release before storage.
   const prepared = spawnSync(join(manifestless, 'factory'), ['setup', '--json'], { encoding: 'utf8' });
   assert.match(prepared.stdout, /RELEASE_MANIFEST_MISSING/);

@@ -1325,12 +1325,12 @@
     {
       "file": "src/entrypoints/release.ts",
       "function": "inspectRelease",
-      "complexity": 20,
+      "complexity": 19,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 24."
     },
     {
-      "file": "src/entrypoints/release.ts",
-      "function": "inventoryTree > visit > arrow#4",
+      "file": "src/entrypoints/release-build.ts",
+      "function": "inventoryTree > visit > arrow#3",
       "complexity": 14,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 14."
     },
@@ -1343,7 +1343,7 @@
     {
       "file": "src/entrypoints/release.ts",
       "function": "verifyReleaseTree",
-      "complexity": 16,
+      "complexity": 12,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 16."
     },
     {

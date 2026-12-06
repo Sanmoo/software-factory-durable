@@ -23,7 +23,7 @@
     },
     "test/entrypoints/release-artifact.test.ts": {
       "slow": true,
-      "reason": "Builds the real release (release-fixture, once per runner run) and extracts and tampers copies of it: 189 s in the ci lane (2026-12-01). Cheap coverage in ci: release-verification (integrity, missing manifest, location, selection, assets) and release-inventory (inventory, output and manifest refusals). Only the real build proves: the manifest pins of a real build and the CLI RELEASE_ROOT_MISMATCH refusal. Only the integral validation runs it, with the release family (release-family in scripts/test-runner/policy.json); validation by change never does."
+      "reason": "Builds the real release (release-fixture, once per runner run) and extracts and changes copies of it: 189 s in the ci lane (2026-12-01). Cheap coverage in ci: release-verification (manifest, missing or invalid manifest, location, selection, assets pin) and release-inventory (build inventory and output refusals). Only the real build proves: the manifest pins of a real build without entry lists, that a changed copy still runs through its launcher, and the CLI RELEASE_ROOT_MISMATCH refusal. Only the integral validation runs it, with the release family (release-family in scripts/test-runner/policy.json); validation by change never does."
     },
     "test/entrypoints/release-upgrade.test.ts": {
       "slow": true,

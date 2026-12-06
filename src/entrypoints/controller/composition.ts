@@ -726,7 +726,7 @@ export const composeTriageDetails = (root: string): TriageDetailPorts => createT
  */
 export async function composeProductionTriage(input: {
   root: string;
-  /** The verified running release, recorded on every attempt it starts. */
+  /** The running release, recognized by its manifest, recorded on every attempt it starts. */
   release: string;
   effective: {
     triage: TriageAvailability;

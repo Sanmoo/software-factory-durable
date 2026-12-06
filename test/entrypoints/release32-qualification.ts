@@ -210,7 +210,7 @@ export async function runPhase(phase: Phase) {
       if (extracted.status !== 0) throw new Error('EXTRACTION_FAILED');
       return;
     }
-    const { inventoryTree } = await import('../../src/entrypoints/release.js');
+    const { inventoryTree } = await import('../../src/entrypoints/release-build.js');
     const trees = async () => sha(JSON.stringify(await inventoryTree(`${root}/releases`)) + JSON.stringify(await inventoryTree(`${root}/assets`)));
     if (phase === 'setup') {
       const treesBefore = await trees();

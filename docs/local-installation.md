@@ -367,15 +367,17 @@ Ela copia o JavaScript emitido (`dist/src`, sem testes/`.d.ts`/`.map`), a closur
 `package-lock.json`, o Node privado (`node/bin/node` + licença), os perfis privados de SDK
 (`.scratch/factory-development-sdk-v3` e a forma de release do Gondolin, com link relativo
 `../../node_modules`), os skill packs (`assets/skill-pack`) e os assets guest fixados, e grava
-`release-manifest.json` com o inventário exato (caminho/tipo/modo/tamanho/sha256), os pins de
-Node/SQLite/Pi/Durable/Gondolin/assets/perfil/limites e os créditos/licenças. O resultado é um
+`release-manifest.json` com a identidade da release, os pins de
+Node/SQLite/Pi/Durable/Gondolin/assets/perfil/limites e os créditos/licenças, sem a lista dos arquivos. O resultado é um
 `software-factory-<id>.tar` determinístico, seu `.sha256` e `build-report.json`. Não há bundler, `npm`
 nem download na construção.
 
-Instalação: extrair o archive em uma raiz canônica **nova** com `tar -xpkf <archive> -C <raiz>` (o `-p`
-preserva os modos; extração sem preservá-los é recusada) e executar:
+Instalação: conferir o archive contra o checksum do build e extraí-lo em uma raiz canônica **nova**; a Factory
+não confere o conteúdo da release depois da extração ([ADR 0014](adr/0014-factory-does-not-check-installed-release-content.md)):
 
 ```sh
+sha256sum -c software-factory-<id>.tar.sha256   # no diretório do archive; só extrair com "OK"
+tar -xpkf software-factory-<id>.tar -C <raiz>
 <raiz>/factory setup --json            # repetível; cria só os paths próprios
 <raiz>/factory setup --service --json  # opcional e explícito: grava a unit de usuário, NÃO inicia/habilita
 # A unit vai para ~/.config/systemd/user da conta (home do passwd; HOME/XDG_CONFIG_HOME são ignorados),
@@ -384,20 +386,21 @@ preserva os modos; extração sem preservá-los é recusada) e executar:
 <raiz>/factory run                     # mesmo controlador/lock do serviço
 ```
 
-`doctor` verifica a integridade da árvore contra o manifesto (`release:integrity`, falha nomeando o
-caminho divergente), a localização (`releases/<id>` desta raiz), a seleção explícita pelo `factory`
-desta raiz (sha do launcher), o Node privado efetivamente em execução, os bytes de todos os assets
-(re-hasheados, inclusive kernel/initramfs/rootfs; numa release sem assets, `release:assets` diz que ela não os distribui)
-e os pins `guest-assets:*`; `release:qualification`
-permanece `unverified`. Release bloqueada é o código de topo `RELEASE_INVALID` (exit 3); uma release sem
+`doctor` mostra o id da release e o SHA-256 do manifesto dela (`release:manifest`), para comparar com o
+`manifestSha256` do `build-report.json`, e confere a localização (`releases/<id>` desta raiz), a seleção explícita
+pelo `factory` desta raiz (sha do launcher), o Node privado efetivamente em execução e os diretórios privados
+`releases/` e `assets/`. `release:assets` diz se a release distribui assets guest e qual é o pin; os bytes de
+kernel/initramfs/rootfs são conferidos contra esse pin pelo Sandbox (`guest-assets:*`, e de novo antes de cada
+início de VM). `release:qualification` permanece `unverified`. Nenhuma linha afirma que os arquivos da release
+foram conferidos: um arquivo alterado depois da extração não bloqueia nada. Release bloqueada é o código de topo `RELEASE_INVALID` (exit 3); uma release sem
 manifesto legível é `RELEASE_MANIFEST_MISSING` e nunca é tratada como checkout de desenvolvimento (só o
 marcador versionado `development-checkout.json`, fora de `releases/<id>`, identifica um checkout). O
-controlador faz as mesmas verificações, assets incluídos, antes de abrir o storage. Uma release executa somente a
+controlador faz as mesmas verificações antes de abrir o storage. Uma release executa somente a
 própria raiz (`RELEASE_ROOT_MISMATCH`); não há descoberta, troca implícita de release nem relocação por
 cópia. Configuração com provider/modelo diferente do perfil único distribuído é recusada pelo controlador
 (`CONFIGURATION_UNSUPPORTED`, antes de abrir o storage), sem fallback.
 
-O manifesto prova integridade distribucional, **não autenticidade** (não há assinatura) e **não**
+O checksum do archive prova que ele é o que o build produziu, **não autenticidade** (não há assinatura) e **não**
 qualificação funcional: boot de VM, Docker/TLS, GitHub/modelos reais, jornada e piloto continuam provas
 separadas. Host operador não precisa de TypeScript, ESLint, dependency-cruiser nem `npm`. A receita
 one-shot real e seus limites estão em

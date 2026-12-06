@@ -103,7 +103,7 @@ test('check verifies every compatibility point read-only; apply refuses a requir
     (storageOf(after.storage).installation!.migrations as { migration: string }[]).map(item => item.migration),
     fromOne.split(','),
   );
-  assert.equal((await verifyReleaseTree(previous.directory)).kind, 'release', 'previous release preserved intact');
+  assert.equal((await verifyReleaseTree(previous.directory)).kind, 'release', 'previous release still recognized by its manifest');
   assert.equal(await upgradeBlocksStart(root), null);
   // No universal rollback: the previous release operates format 1 only and this storage is now format 5.
   const rollback = await upgrade(context, 'rollback');
@@ -237,6 +237,16 @@ test('interruption after each durable step of 2→5 (a real SIGKILL at the migra
     assert.equal((await upgrade(context, 'status')).code, 'UPGRADE_INCOMPLETE');
     assert.equal((await upgrade(context, 'apply', { migrate: fromTwo })).code, 'UPGRADE_IN_PROGRESS');
     if (cut === 'journal') {
+      // The previous release is identified by the manifest SHA-256 the journal recorded, never by its content: a changed manifest refuses
+      // the rollback and changes nothing, a changed distributed file does not.
+      const manifestPath = join(previous.directory, 'release-manifest.json');
+      const manifestBytes = await readFile(manifestPath);
+      await writeFile(manifestPath, Buffer.concat([manifestBytes, Buffer.from('\n')]));
+      const frozen = await snapshot(root, context.storagePath);
+      assert.equal((await upgrade(context, 'rollback')).code, 'ROLLBACK_PREVIOUS_RELEASE_INVALID');
+      assert.deepEqual(await snapshot(root, context.storagePath), frozen);
+      await writeFile(manifestPath, manifestBytes);
+      await writeFile(join(previous.directory, 'dist', 'marker.txt'), 'edited in place\n');
       // Nothing migrated yet: rolling back closes the upgrade with the previous release still selected and the storage untouched.
       const rolled = await upgrade(context, 'rollback');
       assert.equal(rolled.code, 'UPGRADE_ROLLED_BACK');
@@ -416,7 +426,7 @@ test('`upgrade apply --migrate factory-storage-3-to-4,factory-storage-4-to-5` ke
   assert.match(rollback.checks.find(item => item.id === 'rollback:storage')!.message, /operates storage format 3 only; this storage is format 5/);
   assert.match(rollback.nextStep, /correct forward/);
   assert.deepEqual(await snapshot(root, context.storagePath), after, 'the refused rollback changed nothing (selection, journal, storage)');
-  assert.equal((await verifyReleaseTree(previous.directory)).kind, 'release', 'previous release preserved intact');
+  assert.equal((await verifyReleaseTree(previous.directory)).kind, 'release', 'previous release still recognized by its manifest');
 });
 
 test('#459: a migration into format 5 with a Slot held is refused by `check` and `apply` with its diagnostic, and nothing changes', async t => {

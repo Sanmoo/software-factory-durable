@@ -207,7 +207,7 @@ export async function runPhase(phase: Phase) {
       branch: string;
     };
     const archive = `${output}/${build.report.archive}`;
-    const { inventoryTree } = await import('../../src/entrypoints/release.js');
+    const { inventoryTree } = await import('../../src/entrypoints/release-build.js');
     const tree = async (path: string) => sha(JSON.stringify(await inventoryTree(path)));
     const launcher = async () => sha(await fs.readFile(`${root}/factory`));
     if (phase === 'verify') {

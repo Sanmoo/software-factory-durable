@@ -74,8 +74,8 @@ async function own(root: string): Promise<number> {
   process.umask(0o077);
   const paths = await controllerPaths(root);
   await verifyControllerLock(paths.lockPath);
-  // A distributed release must verify (every distributed byte, guest assets included, location, explicit selection, private Node) BEFORE
-  // storage; a development checkout carries no release and composes no execution (EXECUTION_NOT_ENABLED).
+  // A distributed release must pass its checks (manifest, location, explicit selection, private Node, private directories, guest asset pin)
+  // BEFORE storage; a development checkout carries no release and composes no execution (EXECUTION_NOT_ENABLED).
   const release = await inspectRelease(paths.root, applicationRoot());
   const blocked = release.checks.filter(check => check.status === 'blocked');
   if (blocked.length > 0) {
@@ -83,7 +83,7 @@ async function own(root: string): Promise<number> {
       JSON.stringify({
         code: 'RELEASE_INVALID',
         checks: blocked.map(check => ({ id: check.id, message: check.message })),
-        message: 'Run the verified release of this installation; storage was not opened and nothing is repaired.',
+        message: 'Run the release this installation selects; storage was not opened and nothing is repaired.',
       }),
     );
     return 2;

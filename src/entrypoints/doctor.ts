@@ -82,7 +82,7 @@ export async function doctor(
   options: { lambdaService?: LambdaServiceFactory; lambdaHostTool?: HostToolProbe; triageHost?: InvestigationHostProbe } = {},
 ) {
   const canonicalRoot = await realpath(root).catch(() => resolve(root));
-  // Release first: only a verified release contributes its guest asset pin and production worker profile (ticket 32).
+  // Release first: only a recognized release contributes its guest asset pin and production worker profile (ticket 32).
   const release = await inspectRelease(canonicalRoot, applicationRoot());
   const { configuration, checks: configurationChecks, versions } = await readConfiguration(canonicalRoot, release.guestAssets, options);
   const checks: Diagnostic[] = [...release.checks, ...configurationChecks];
@@ -180,7 +180,7 @@ export async function doctor(
     message: `${Buffer.byteLength(paths.socket)} bytes; Linux pathname limit is 107 bytes. No socket was created.`,
     nextStep: 'Choose a shorter canonical installation root if necessary; relocations require environment/reference validation.',
   });
-  // A blocked release is its own top-level result: configuration codes never mask an unverified distribution.
+  // A blocked release is its own top-level result: configuration codes never mask an unusable release.
   const code = release.checks.some(check => check.status === 'blocked')
     ? 'RELEASE_INVALID'
     : !configuration.valid
