@@ -334,10 +334,10 @@ test('a file that stops progressing is killed at its per-file deadline and repor
   assert.equal(saved[0]?.['test/a.test.ts'], 10, 'a time cut by the limit is not a measurement: the recorded one stays');
 });
 
-test('validation by change takes its 300 s budget from the policy and aborts a hung run there with BUDGET_EXCEEDED', async t => {
+test('validation by change takes its 480 s budget from the policy and aborts a hung run there with BUDGET_EXCEEDED', async t => {
   const text = readFileSync('scripts/test-runner/policy.json', 'utf8');
   const policy = parsePolicy(JSON.parse(text), text);
-  assert.equal(policy.budgetSeconds, 300);
+  assert.equal(policy.budgetSeconds, 480);
   mock.timers.enable({ apis: ['setTimeout'] });
   t.after(() => mock.timers.reset());
   let started!: () => void;
@@ -354,20 +354,20 @@ test('validation by change takes its 300 s budget from the policy and aborts a h
         new Promise(resolve => {
           started();
           signal.addEventListener('abort', () => {
-            if (!aborted) fake.advance(299_001);
+            if (!aborted) fake.advance(479_001);
             aborted = true;
-            resolve({ file, ms: 299_000, ok: false, counts });
+            resolve({ file, ms: 479_000, ok: false, counts });
           });
         }),
     },
   );
   await running;
-  mock.timers.tick(299_999);
+  mock.timers.tick(479_999);
   assert.equal(aborted, false, 'still running just before the budget');
   mock.timers.tick(1);
   const result = await outcome;
   assert.equal(result.exitCode, 1);
-  assert.match(result.report, /FAILURE: BUDGET_EXCEEDED: tier ci took 300\.0 s, over its 300 s ceiling \(lock wait excluded\)/);
+  assert.match(result.report, /FAILURE: BUDGET_EXCEEDED: tier ci took 480\.0 s, over its 480 s ceiling \(lock wait excluded\)/);
 });
 
 test('budget overrun detected at the end (no abort) still fails the gate', async () => {
