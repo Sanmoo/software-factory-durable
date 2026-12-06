@@ -3,36 +3,29 @@ import { spawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { mock, test, type TestContext } from 'node:test';
-import type { WorkerBootHost } from '../../src/platform/host/index.js';
+import { test, type TestContext } from 'node:test';
+import { workerRuntimeDirectory, type WorkerBootHost } from '../../src/platform/host/index.js';
+import { createCheckouts } from '../../src/sandbox/checkout.js';
+import { validateConfiguration } from '../../src/sandbox/configuration.js';
+import { createSandbox } from '../../src/sandbox/index.js';
 import type { BootRef } from '../../src/sandbox/lifecycle.js';
+import { serveOwnerRegistration } from '../../src/sandbox/owner-registration.js';
 import type { EnvironmentRef } from '../../src/sandbox/prepare.js';
 import type { GuestOwner } from '../../src/sandbox/read-tools.js';
+import type { StartResult } from '../../src/sandbox/start.js';
 
-// #458 (ADR 0011): the Gondolin adapter preserves the Work on its branch like the Lambda adapter. Real owner endpoint, Protocol, host
-// checkout preparation and git; only the systemd-supervised boot (start/stop) and the VM are doubled. The VM double runs each guest
+// The Gondolin adapter preserves the Work on its branch like the Lambda adapter. Real owner endpoint, Protocol, host checkout preparation
+// and git; only the systemd-supervised boot and its VM are doubled, through the adapter's boot boundary. The VM double runs each guest
 // program with the LOCAL processes, its `/workspace` standing for the environment's workspace directory; `origin` is a file:// upstream.
-const actualStart = await import('../../src/sandbox/start.js');
-const startOutcome: { value: Awaited<ReturnType<typeof actualStart.startEnvironment>> } = { value: { status: 'failure', code: 'UNSET' } };
-mock.module(new URL('../../src/sandbox/start.js', import.meta.url).href, {
-  namedExports: { ...actualStart, startEnvironment: async () => startOutcome.value },
-});
-const actualStop = await import('../../src/sandbox/stop.js');
+const startOutcome: { value: StartResult } = { value: { status: 'failure', code: 'UNSET' } };
 const stops: unknown[][] = [];
-mock.module(new URL('../../src/sandbox/stop.js', import.meta.url).href, {
-  namedExports: {
-    ...actualStop,
-    stopEnvironment: async (...args: unknown[]) => {
-      stops.push(args.slice(1));
-      return { status: 'success', cessationConfirmed: true, termination: 'forced', guestFinalization: 'observed' };
-    },
+const gondolinBoot = {
+  start: async () => startOutcome.value,
+  stop: async (...args: unknown[]) => {
+    stops.push(args.slice(1));
+    return { status: 'success' as const, cessationConfirmed: true as const, termination: 'forced' as const, guestFinalization: 'observed' as const };
   },
-});
-const { createSandbox } = await import('../../src/sandbox/index.js');
-const { serveOwnerRegistration } = await import('../../src/sandbox/owner-registration.js');
-const { createCheckouts } = await import('../../src/sandbox/checkout.js');
-const { validateConfiguration } = await import('../../src/sandbox/configuration.js');
-const { workerRuntimeDirectory } = await import('../../src/platform/host/index.js');
+};
 
 const boot = 'boot-45845845-2222-4333-8444-555555555555' as BootRef;
 const workId = 'work-458';
@@ -119,7 +112,7 @@ async function world(t: TestContext) {
     workId,
   } as unknown as WorkerBootHost);
   t.after(() => owner.close());
-  const sandbox = createSandbox({ root, repositoryFetch, remoteUrl: () => remote });
+  const sandbox = createSandbox({ root, repositoryFetch, remoteUrl: () => remote, gondolinBoot });
   /** A commit of the Work branch made elsewhere (another boot, another adapter) and published on `origin`. */
   const publishElsewhere = async (content: string) => {
     const other = join(dir, `other-${content}`);
