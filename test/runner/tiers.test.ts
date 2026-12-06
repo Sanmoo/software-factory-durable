@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { budgetExceeded, budgetsMs, concurrencyFor, formatReport, parseManifest, planLanes, shuffle, type RunSummary } from '../../scripts/test-runner/lib.ts';
+import {
+  budgetExceeded,
+  budgetsMs,
+  concurrencyFor,
+  fileLimitMs,
+  formatReport,
+  parseManifest,
+  planLanes,
+  shuffle,
+  type RunSummary,
+} from '../../scripts/test-runner/lib.ts';
 
 const present =
   (...files: string[]) =>
@@ -191,6 +201,15 @@ test('budgets are fixed per tier and the overrun message is explicit; full has n
   assert.equal(budgetExceeded('ci', 599_999, 600_000), undefined);
   assert.match(budgetExceeded('ci', 600_001, 600_000) ?? '', /^BUDGET_EXCEEDED: tier ci took 600\.0 s, over its 600 s ceiling .*test\/tiers\.json/);
   assert.equal(budgetExceeded('full', 10 ** 9, undefined), undefined);
+});
+
+test("a file's limit is its recorded time with a margin, a fixed reserve without one, and never past the tier budget's end", () => {
+  assert.equal(fileLimitMs(200_000, undefined), 660_000, 'three times the recorded time plus a minute');
+  assert.equal(fileLimitMs(10, undefined), 60_030);
+  assert.equal(fileLimitMs(undefined, undefined), 900_000, 'no recorded time: 15 minutes');
+  assert.equal(fileLimitMs(200_000, 300_000), 300_000, 'the tier budget ends first');
+  assert.equal(fileLimitMs(undefined, 120_000), 120_000);
+  assert.equal(fileLimitMs(10, 300_000), 60_030, 'the own limit ends first');
 });
 
 test('shuffle is a seeded permutation, reproducible from the reported seed', () => {

@@ -7,6 +7,8 @@
 # A red report becomes a ticket; it never blocks integration.
 #   SF_NIGHTLY_REPO    main checkout (required)
 #   SF_NIGHTLY_BRANCH  integrated branch on origin (default main)
+#   TMPDIR             temporary directory of the run (default /var/tmp)
+#   SF_NIGHTLY_TMPDIR_MIN_FREE_MB  free space TMPDIR must have (default 4096)
 set -eu
 repo=${SF_NIGHTLY_REPO:?set SF_NIGHTLY_REPO to the main checkout}
 branch=${SF_NIGHTLY_BRANCH:-main}
@@ -22,6 +24,18 @@ refuse() {
   { echo "$1"; echo 'RESULT: FAIL'; } | tee "$report" >&2
   exit 1
 }
+
+# The release tests extract over 1 GB each under TMPDIR, up to four at once in the parallel lane, so 4 GB free by default. /tmp on the
+# developer machine is a tmpfs with a per-user quota that the run exhausts (#427); /var/tmp is on disk, and short: the Sandbox tests
+# refuse a long path (SANDBOX_RUNTIME_PATH_TOO_LONG), so not a directory under /home.
+export TMPDIR="${TMPDIR:-/var/tmp}"
+min_free=${SF_NIGHTLY_TMPDIR_MIN_FREE_MB:-4096}
+fs=$(stat -f -c %T "$TMPDIR" 2>/dev/null) || refuse "NIGHTLY_TMPDIR_MISSING: the temporary directory $TMPDIR does not exist"
+[ "$fs" != tmpfs ] ||
+  refuse "NIGHTLY_TMPDIR_TMPFS: the temporary directory $TMPDIR is a tmpfs; set TMPDIR to a short directory on disk outside /home"
+free=$(df -Pk "$TMPDIR" | awk 'NR == 2 { print int($4 / 1024) }')
+[ "$free" -ge "$min_free" ] ||
+  refuse "NIGHTLY_TMPDIR_FULL: the temporary directory $TMPDIR has $free MB free, under the $min_free MB the release tests need"
 
 git -C "$repo" fetch --quiet origin "+refs/heads/$branch:refs/remotes/$tracking" >"$log" 2>&1 ||
   refuse "NIGHTLY_FETCH_FAILED: git fetch origin $branch failed; see $log"

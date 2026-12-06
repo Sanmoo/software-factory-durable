@@ -85,6 +85,15 @@ ordem aleatória. A execução noturna é versionada, **não instalada**:
   validado e avisa quando o `main` local está atrás. Falha de fetch, do worktree ou de `npm ci` vira
   relatório vermelho que nomeia a falha do ambiente (`NIGHTLY_FETCH_FAILED`, `NIGHTLY_WORKTREE_FAILED`,
   `NIGHTLY_WORKTREE_DIRTY`, `NIGHTLY_INSTALL_FAILED`), sem validar a árvore anterior. A execução usa rede no horário do timer.
+- O `nightly` escolhe o próprio diretório temporário: sem `TMPDIR` definido, usa `/var/tmp` (em disco, curto e fora de
+  `/home`, por causa de `SANDBOX_RUNTIME_PATH_TOO_LONG`); um `TMPDIR` explícito vale. Antes de buscar ou validar qualquer
+  árvore, ele confere esse diretório e, se ele não existe, é um tmpfs ou tem menos de `SF_NIGHTLY_TMPDIR_MIN_FREE_MB`
+  livres (padrão 4096: os testes de release extraem mais de 1 GB cada, até quatro ao mesmo tempo), escreve o relatório
+  vermelho com `NIGHTLY_TMPDIR_MISSING`, `NIGHTLY_TMPDIR_TMPFS` ou `NIGHTLY_TMPDIR_FULL` e não roda nenhum teste (#427).
+- Em todo tier, cada arquivo de teste tem um prazo próprio: três vezes o seu tempo registrado mais um minuto, ou 15 minutos
+  sem tempo registrado, nunca além do fim do orçamento do tier. Ao estourá-lo, o runner mata a árvore de processos do
+  arquivo, o relatório o lista como falha (`<arquivo>: stopped after N s, over its per-file limit of M s`), a lane segue e
+  a run termina e solta o lock da máquina. O tempo de um arquivo parado assim não substitui o registrado (#427).
 - `scripts/test-runner/systemd/software-factory-nightly-tests.{service,timer}`: unit do usuário (03:30). O teto
   da validação integral é o `TimeoutStartSec=` da unit (`RuntimeMaxSec=` não vale com `Type=oneshot`): ao atingi-lo, o
   systemd manda `SIGTERM` ao grupo, o runner para e escreve o relatório com `INTERRUPTED` e o passo ou os arquivos em curso

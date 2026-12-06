@@ -8,7 +8,8 @@ import { ended, untilHolds } from './budget.ts';
 
 const nightly = resolve('scripts/test-runner/nightly');
 // Run from the pre-commit hook, the inherited environment carries GIT_DIR/GIT_INDEX_FILE of this checkout: never pass them on.
-const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+// Nor TMPDIR: without one the nightly picks its own.
+const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_') && name !== 'TMPDIR'));
 
 // A stand-in for the runner, committed in the fixture: it records which tree it ran on and passes (STUB_NO_REPORT: writes nothing;
 // STUB_HANG: creates that file once it handles SIGTERM and runs until it, then reports the interruption as the real runner does).
@@ -21,7 +22,7 @@ if [ -n "\${STUB_HANG:-}" ]; then
   : > "$STUB_HANG"
   while :; do sleep 1; done
 fi
-printf 'RESULT: PASS (stub run of %s)\\n' "$(git rev-parse HEAD)" > "$3"
+printf 'RESULT: PASS (stub run of %s, TMPDIR=%s)\\n' "$(git rev-parse HEAD)" "$TMPDIR" > "$3"
 `;
 
 /**
@@ -69,7 +70,15 @@ function world() {
     const child = spawn(nightly, [], {
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...environment, ...env, SF_NIGHTLY_REPO: checkout, XDG_STATE_HOME: join(dir, 'state'), PATH: `${bin}:${process.env.PATH}` },
+      // No free-space floor unless a test sets one: the host's /var/tmp is not under test.
+      env: {
+        ...environment,
+        SF_NIGHTLY_TMPDIR_MIN_FREE_MB: '0',
+        ...env,
+        SF_NIGHTLY_REPO: checkout,
+        XDG_STATE_HOME: join(dir, 'state'),
+        PATH: `${bin}:${process.env.PATH}`,
+      },
     });
     let output = '';
     child.stdout.on('data', chunk => (output += chunk));
@@ -110,8 +119,39 @@ test('with local main behind origin/main, the nightly validates the integrated c
   assert.equal(w.worktreeHead(), integrated);
   assert.match(report, new RegExp(`validated commit: ${integrated} \\(origin/main\\)`));
   assert.match(report, /local main is 1 commit\(s\) behind origin\/main/);
-  assert.match(report, new RegExp(`RESULT: PASS \\(stub run of ${integrated}\\)`));
+  assert.match(report, new RegExp(`RESULT: PASS \\(stub run of ${integrated}, TMPDIR=/var/tmp\\)`));
 });
+
+test('an explicit TMPDIR is the one the runner gets', async t => {
+  const w = world();
+  t.after(w.cleanup);
+  // On disk: the test's own temporary directory may be a tmpfs.
+  const own = mkdtempSync('/var/tmp/sf-nightly-');
+  t.after(() => rmSync(own, { recursive: true, force: true }));
+  const { code, output, report } = await w.run({ TMPDIR: own });
+  assert.equal(code, 0, output);
+  assert.match(report, new RegExp(`TMPDIR=${own}\\)`));
+});
+
+for (const [name, env, refusal] of [
+  ['a tmpfs', { TMPDIR: '/dev/shm' }, /^NIGHTLY_TMPDIR_TMPFS: the temporary directory \/dev\/shm is a tmpfs/],
+  [
+    'too little free space',
+    { SF_NIGHTLY_TMPDIR_MIN_FREE_MB: String(2 ** 40) },
+    /^NIGHTLY_TMPDIR_FULL: the temporary directory \/var\/tmp has \d+ MB free, under the \d+ MB/,
+  ],
+  ['a missing directory', { TMPDIR: '/nonexistent-sf-tmp' }, /^NIGHTLY_TMPDIR_MISSING: the temporary directory \/nonexistent-sf-tmp does not exist/],
+] as const)
+  test(`a temporary directory with ${name} is a red report, and no tree is fetched or validated`, async t => {
+    const w = world();
+    t.after(w.cleanup);
+    const { code, report } = await w.run(env);
+    assert.equal(code, 1);
+    assert.match(report, refusal);
+    assert.match(report, /RESULT: FAIL/);
+    assert.doesNotMatch(report, /stub run/);
+    assert.equal(existsSync(join(w.checkout, '.worktrees/nightly-full')), false);
+  });
 
 test('a failed fetch is a red report naming the environment failure, and the old tree is not validated', async t => {
   const w = world();
