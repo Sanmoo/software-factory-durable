@@ -109,6 +109,8 @@ export type GuestWorkspace = {
   remoteDown: boolean;
   /** What the guest's checkpoint program answers instead of publishing the workspace (a secret, a stash that does not apply, a branch that refuses). */
   checkpointAnswer?: Exclude<CheckpointOutcome, { status: 'pushed' }>;
+  /** What the guest's checkpoint program says it left out of the checkpoint it published (stash entries that do not apply on top of it). */
+  checkpointUnkept?: string;
   /** v2 ticket 08 (decision 3D): what the sandbox reports it re-sent into `/artifacts` of every boot after the first one. */
   restored?: { restored: string[]; from: string | null; lost: string[] };
 };
@@ -222,7 +224,7 @@ export function executionDoubles(
               if (guest.checkpointAnswer) return guest.checkpointAnswer;
               Object.assign(guest, { head: checkpointCommit, modified: 0, untracked: 0, stashes: 0 });
               (remote.refs ??= {})[input.branch] = checkpointCommit;
-              return { status: 'pushed', commit: checkpointCommit };
+              return { status: 'pushed', commit: checkpointCommit, ...(guest.checkpointUnkept ? { unkept: guest.checkpointUnkept } : {}) };
             },
           }
         : {}),

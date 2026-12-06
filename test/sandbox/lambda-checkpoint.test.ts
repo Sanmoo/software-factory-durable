@@ -83,16 +83,67 @@ test('stash entries are applied to the same commit, oldest first, and dropped', 
   assert.deepEqual([g.git(g.checkout, 'stash', 'list'), g.status(), g.tip()], ['', '', g.head()]);
 });
 
-test('a stash entry that does not apply on top of the checkpoint refuses it: nothing is pushed and no conflict marker is versioned', async t => {
+test('a stash entry that does not apply on top of the checkpoint is left out of it: the rest is published, the answer says what was left out and no conflict marker is versioned', async t => {
   const g = await guest(t);
   await writeFile(join(g.checkout, 'a.txt'), 'from the stash\n');
   g.git(g.checkout, 'stash', '--quiet');
   await writeFile(join(g.checkout, 'a.txt'), 'from the workspace\n');
+  assert.deepEqual(await g.checkpoint(), {
+    status: 'pushed',
+    commit: g.head(),
+    unkept: 'stash entry 0 does not apply on top of the checkpoint and was left out of it',
+  });
+  assert.deepEqual(
+    [g.tip(), g.git(g.checkout, 'show', 'HEAD:a.txt'), g.status(), g.git(g.checkout, 'stash', 'list')],
+    [g.head(), 'from the workspace', '', ''],
+  );
+});
+
+test('of several stash entries only those that do not apply are left out: the others are folded into the same commit and no entry stays in the stash', async t => {
+  const g = await guest(t);
+  await writeFile(join(g.checkout, 'older.txt'), 'older\n');
+  g.git(g.checkout, 'stash', '--quiet', '--include-untracked');
+  await writeFile(join(g.checkout, 'a.txt'), 'from the stash\n');
+  g.git(g.checkout, 'stash', '--quiet');
+  await writeFile(join(g.checkout, 'newer.txt'), 'newer\n');
+  g.git(g.checkout, 'stash', '--quiet', '--include-untracked');
+  await writeFile(join(g.checkout, 'a.txt'), 'from the workspace\n');
+  assert.deepEqual(await g.checkpoint(), {
+    status: 'pushed',
+    commit: g.head(),
+    unkept: 'stash entry 1 does not apply on top of the checkpoint and was left out of it',
+  });
+  assert.deepEqual(g.files('HEAD'), ['a.txt', 'newer.txt', 'older.txt']);
+  assert.deepEqual(
+    [g.tip(), g.git(g.checkout, 'show', 'HEAD:a.txt'), g.status(), g.git(g.checkout, 'stash', 'list')],
+    [g.head(), 'from the workspace', '', ''],
+  );
+});
+
+test('several entries that do not apply are named together, in the order the program met them', async t => {
+  const g = await guest(t);
+  for (const text of ['first', 'second']) {
+    await writeFile(join(g.checkout, 'a.txt'), `${text} stash\n`);
+    g.git(g.checkout, 'stash', '--quiet');
+  }
+  await writeFile(join(g.checkout, 'a.txt'), 'from the workspace\n');
+  assert.deepEqual(await g.checkpoint(), {
+    status: 'pushed',
+    commit: g.head(),
+    unkept: 'stash entries 1, 0 do not apply on top of the checkpoint and were left out of it',
+  });
+  assert.equal(g.git(g.checkout, 'stash', 'list'), '');
+});
+
+test('with nothing of the workspace committed there is no checkpoint to publish: a stash entry that does not apply refuses it, and nothing is pushed', async t => {
+  const g = await guest(t);
+  await writeFile(join(g.checkout, 'a.txt'), 'from the stash\n');
+  g.git(g.checkout, 'stash', '--quiet');
+  await writeFile(join(g.checkout, 'a.txt'), 'from a later commit\n');
+  g.git(g.checkout, 'commit', '--quiet', '-am', 'WIP 2');
   const published = g.tip();
   assert.deepEqual(await g.checkpoint(), { status: 'refused', code: 'STASH_CONFLICT', detail: 'stash entry 0 does not apply on top of the checkpoint' });
-  assert.equal(g.tip(), published);
-  assert.equal(g.git(g.checkout, 'show', 'HEAD:a.txt'), 'from the workspace');
-  assert.equal(g.status(), '');
+  assert.deepEqual([g.tip(), g.status(), g.git(g.checkout, 'stash', 'list').split('\n').length], [published, '', 1]);
 });
 
 test('a secret in what the checkpoint would add refuses it, names the file and never the secret, and commits and pushes nothing', async t => {
@@ -230,6 +281,16 @@ test('anything but the one answer line of the program is no answer', async () =>
   const request = { remote: 'https://github.com/acme/project.git', branch, lease: null, token: 't' };
   const sha = 'a'.repeat(40);
   assert.deepEqual(await runLambdaCheckpoint(answering(`noise\nCHECKPOINT pushed ${sha}\n`), request), { status: 'pushed', commit: sha });
+  const left = 'stash entry 0 does not apply on top of the checkpoint and was left out of it';
+  assert.deepEqual(await runLambdaCheckpoint(answering(`CHECKPOINT pushed ${sha} unkept ${left}\n`), request), { status: 'pushed', commit: sha, unkept: left });
+  assert.deepEqual(await runLambdaCheckpoint(answering(`CHECKPOINT pushed ${sha} unkept ${'x'.repeat(301)}\n`), request), {
+    status: 'unavailable',
+    code: 'CHECKPOINT_NOT_ANSWERED',
+  });
+  assert.deepEqual(await runLambdaCheckpoint(answering(`CHECKPOINT pushed ${sha} unkept \n`), request), {
+    status: 'unavailable',
+    code: 'CHECKPOINT_NOT_ANSWERED',
+  });
   assert.deepEqual(await runLambdaCheckpoint(answering('CHECKPOINT refused SOMETHING_ELSE detail\n'), request), {
     status: 'unavailable',
     code: 'CHECKPOINT_NOT_ANSWERED',

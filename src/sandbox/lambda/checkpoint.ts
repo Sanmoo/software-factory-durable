@@ -10,7 +10,9 @@ import type { GuestExecRequest, LambdaChannel } from './transport.js';
  *
  * What the repository configures (hooks, signing, a filesystem monitor) never runs here. The content is scanned BEFORE anything is
  * committed: a secret in the lines the checkpoint would add refuses it, naming the files and never the secret, and nothing leaves the
- * guest. A stash entry that does not apply on top of the checkpoint refuses it too, so no conflict marker is ever versioned.
+ * guest. A stash entry that does not apply on top of the checkpoint is left out of it, never versioned half applied (no conflict marker is
+ * ever committed): the checkpoint of the rest is published and the answer names what was left out, for the Factory to record as a loss.
+ * Only when nothing of the workspace could be committed is there no checkpoint to publish, and an entry that does not apply refuses it.
  *
  * Credential: the Builder's own grant reaches the one `git push` through the process environment only (`FACTORY_GIT_TOKEN`, an in-memory
  * credential helper on that command line), as in every other fixed program; it is written to no file, remote URL or script.
@@ -113,27 +115,39 @@ export function checkpointProgram({ remote, branch, lease, token, directory = gu
       'g add -A -- . || { g reset -q; refuse COMMIT_FAILED "the workspace could not be staged"; }',
       'scan || { g reset -q; refuse SECRET_FOUND "$found file(s) with a possible secret:$names"; }',
       'commit_staged || { g reset -q; refuse COMMIT_FAILED "the checkpoint could not be committed"; }',
-      // Oldest entry first; an entry that applied is dropped, so the workspace ends clean and without stash.
+      // Oldest entry first; an entry that applied is dropped. One that does not apply is put back as it was and left for the end.
       'count=$(g stash list | grep -c .)',
-      'i=$((count - 1))',
+      'i=$((count - 1)); skipped=0; unkept=; what=; was=',
       'while [ "$i" -ge 0 ]; do',
-      '  g stash apply -q "stash@{$i}" > /dev/null 2>&1 || { undo; refuse STASH_CONFLICT "stash entry $i does not apply on top of the checkpoint"; }',
+      '  if ! g stash apply -q "stash@{$i}" > /dev/null 2>&1; then',
+      '    undo; skipped=$((skipped + 1)); unkept="${unkept:+$unkept, }$i"; i=$((i - 1)); continue',
+      '  fi',
       '  g add -A -- . || { undo; refuse COMMIT_FAILED "the stash entry $i could not be staged"; }',
       '  scan || { undo; refuse SECRET_FOUND "$found file(s) with a possible secret in stash entry $i:$names"; }',
       '  commit_staged || { undo; refuse COMMIT_FAILED "the stash entry $i could not be committed"; }',
       '  g stash drop -q "stash@{$i}" > /dev/null',
       '  i=$((i - 1))',
       'done',
+      'if [ "$skipped" -gt 0 ]; then',
+      '  if [ "$skipped" -eq 1 ]; then noun=entry; verb=does; was=was; else noun=entries; verb=do; was=were; fi',
+      '  what="stash $noun $unkept $verb not apply on top of the checkpoint"',
+      '  [ "$made" = 1 ] || refuse STASH_CONFLICT "$what"',
+      'fi',
       'head=$(g rev-parse --verify --quiet HEAD) || refuse COMMIT_FAILED "the workspace has no HEAD"',
       `helper=${quote(helper)}`,
       `timeout ${pushSeconds} git -c credential.helper= -c "credential.helper=$helper" -c core.hooksPath=/dev/null push --quiet ${leased}-- ${quote(remote)} "HEAD:${ref}" > /dev/null 2>&1 || refuse PUSH_REJECTED "the Work branch did not take the checkpoint"`,
-      'printf "CHECKPOINT pushed %s\\n" "$head"',
+      // What did not apply goes only once the checkpoint is on the Work branch, so that the workspace ends without stash.
+      '[ "$skipped" -eq 0 ] || g stash clear',
+      `if [ "$skipped" -eq 0 ]; then printf "CHECKPOINT pushed %s\\n" "$head"; else printf "CHECKPOINT pushed %s unkept %.${detailLimit}s\\n" "$head" "$what and $was left out of it"; fi`,
     ].join('\n'),
   };
 }
 
 const refusals: readonly CheckpointRefusalCode[] = ['SECRET_FOUND', 'STASH_CONFLICT', 'COMMIT_FAILED', 'PUSH_REJECTED'];
-const answer = new RegExp(`^CHECKPOINT (?:pushed ([0-9a-f]{40,64})|refused ([A-Z_]{1,40}) ([^\\n]{0,${detailLimit}}))$`, 'm');
+const answer = new RegExp(
+  `^CHECKPOINT (?:pushed ([0-9a-f]{40,64})(?: unkept ([^\\n]{1,${detailLimit}}))?|refused ([A-Z_]{1,40}) ([^\\n]{0,${detailLimit}}))$`,
+  'm',
+);
 /** What the program did in the boot behind `channel`. Anything but its one answer line is no answer (never a guessed one). */
 export async function runLambdaCheckpoint(channel: LambdaChannel, request: CheckpointRequest): Promise<CheckpointOutcome> {
   const program = checkpointProgram(request);
@@ -142,7 +156,7 @@ export async function runLambdaCheckpoint(channel: LambdaChannel, request: Check
   if (result.status !== 'exited') return { status: 'unavailable', code: 'CHECKPOINT_CHANNEL_FAILED' };
   const match = result.exitCode === 0 ? answer.exec(result.stdout) : null;
   if (!match) return { status: 'unavailable', code: 'CHECKPOINT_NOT_ANSWERED' };
-  if (match[1]) return { status: 'pushed', commit: match[1] };
-  const code = refusals.find(item => item === match[2]);
-  return code ? { status: 'refused', code, detail: match[3]!.trim() } : { status: 'unavailable', code: 'CHECKPOINT_NOT_ANSWERED' };
+  if (match[1]) return { status: 'pushed', commit: match[1], ...(match[2] ? { unkept: match[2].trim() } : {}) };
+  const code = refusals.find(item => item === match[3]);
+  return code ? { status: 'refused', code, detail: match[4]!.trim() } : { status: 'unavailable', code: 'CHECKPOINT_NOT_ANSWERED' };
 }

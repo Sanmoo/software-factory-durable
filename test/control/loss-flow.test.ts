@@ -208,12 +208,13 @@ test('Operator decision 6: a channel that cannot be recovered with the environme
     ended.indeterminateEffects?.map(item => [item.callId, item.tool, item.description, item.outcome, item.boot]),
     [['call-9', 'bash', 'mvn deploy', 'channel-unrecoverable', ended.dispatch.boot]],
   );
-  // The environment was alive and unreachable: what it held and `origin` does not is lost when Control ends the boot.
+  // What the environment held and `origin` does not is lost when Control ends the boot. The Factory looked at the workspace first, over a
+  // channel of its own, and found a commit nobody published: only uncommitted work is saved by a checkpoint, so the reason says that.
   assert.deepEqual(
     [loss!.boot, loss!.reason, loss!.terminatedAt, loss!.confirmed.commit, loss!.marker.state, loss!.session],
     [
       ended.dispatch.boot,
-      'SANDBOX_CHANNEL_UNRECOVERABLE: the tool channel could not be re-established in 5 attempts with the environment alive; Control ended the boot',
+      `SANDBOX_CHANNEL_UNRECOVERABLE: the tool channel could not be re-established in 5 attempts with the environment alive; Control ended the boot; the Factory could not save the workspace (HEAD_NOT_PUBLISHED: HEAD ${lost} is not published: the Work branch does not exist on origin)`,
       null,
       null,
       'absent',

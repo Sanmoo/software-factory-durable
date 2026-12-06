@@ -3,8 +3,10 @@ import { test } from 'node:test';
 import { classifyInterruption } from '../../src/control/rules/recovery.js';
 import type { PreservationObservation } from '../../src/contracts/index.js';
 import {
+  channelWorkspaceNote,
   checkpointLease,
   checkpointRefusal,
+  checkpointUnkept,
   checkpointable,
   discardDetail,
   gateAttempt,
@@ -382,4 +384,25 @@ test('a loss that follows a checkpoint that was not made keeps the gate code and
   const long = checkpointRefusal({ code: 'STASH_PRESENT', detail: 'd'.repeat(500) }, { status: 'refused', code: 'PUSH_REJECTED', detail: 'p'.repeat(300) });
   assert.equal(long.detail.length, 400, 'the reason of a refusal stays within its bound');
   assert.ok(long.detail.startsWith(`${'d'.repeat(120)}; the Factory's checkpoint`));
+});
+
+test('what the Factory found in the workspace of an environment whose tool channel was lost is said as saved, as not saved, or as saved but not all', () => {
+  const saved = 'a'.repeat(40);
+  const modified = { code: 'WORKSPACE_MODIFIED' as const, detail: '2 tracked path(s) with uncommitted changes' };
+  assert.equal(channelWorkspaceNote({ saved: null, refusal: null }), null, 'a workspace that was already on origin has nothing to say');
+  assert.equal(channelWorkspaceNote({ saved, refusal: null }), `the Factory's checkpoint saved the workspace as ${saved}`);
+  assert.equal(
+    channelWorkspaceNote({ saved: null, refusal: modified }),
+    'the Factory could not save the workspace (WORKSPACE_MODIFIED: 2 tracked path(s) with uncommitted changes)',
+  );
+  assert.equal(
+    channelWorkspaceNote({ saved, refusal: checkpointUnkept('stash entry 0 does not apply on top of the checkpoint and was left out of it') }),
+    `the Factory's checkpoint saved the workspace as ${saved}, but not all of it (STASH_PRESENT: stash entry 0 does not apply on top of the checkpoint and was left out of it)`,
+  );
+});
+
+test("what a published checkpoint left out is a refusal of its own, a stash that is present, with the guest's account of it kept whole within the bound of a refusal", () => {
+  const left = 'stash entry 0 does not apply on top of the checkpoint and was left out of it';
+  assert.deepEqual(checkpointUnkept(left), { code: 'STASH_PRESENT', detail: left });
+  assert.equal(checkpointUnkept('u'.repeat(500)).detail.length, 400);
 });

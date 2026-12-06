@@ -443,7 +443,8 @@ export type ExecutionPorts = {
      * Builder left uncommitted (tracked changes, untracked files Git does not ignore, stash entries) under the Factory's identity and
      * pushes that commit to the Work branch, leased on `lease` as the correction push is (null: without force). `credential` is the
      * Builder's grant in force; the adapter delivers it to that one command through the process environment and keeps it nowhere. A
-     * secret in the content refuses the checkpoint before anything is committed. Absent = nothing is ever checkpointed.
+     * secret in the content refuses the checkpoint before anything is committed; a stash entry that does not apply on top of it is left
+     * out of it and named in the outcome (`unkept`). Absent = nothing is ever checkpointed.
      */
     checkpoint?(input: {
       environment: EnvironmentRef;
@@ -834,7 +835,8 @@ export type ExecutionView = {
       correction?: { invocationId: string; status?: 'completed' | 'failure' | 'question' | 'not-started'; code?: string | null };
       /**
        * Where no Builder session was left to be asked, the Factory's own checkpoint of the uncommitted workspace this refusal found: the
-       * commit it published, or why it did not (`code`, and the `detail` a refusal gives, which never carries the secret).
+       * commit it published (with the `detail` of what it left out, if anything), or why it did not (`code`, and the `detail` a refusal
+       * gives, which never carries the secret).
        */
       checkpoint?: { status: 'pushed' | 'refused' | 'unavailable'; commit?: string; code?: string; detail?: string };
     }[];

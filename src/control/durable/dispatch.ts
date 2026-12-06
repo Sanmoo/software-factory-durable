@@ -152,8 +152,10 @@ import { inheritedFindings as findingsOf, inheritedRounds as roundsInherited } f
 import { recordLossFrom } from './loss.js';
 import { readOriginOf } from './origin-read.js';
 import {
+  channelWorkspaceNote,
   checkpointLease,
   checkpointRefusal,
+  checkpointUnkept,
   checkpointable,
   gateCorrectionPrompt,
   gateCorrectionPush,
@@ -2190,7 +2192,10 @@ export function createDispatcher(deps: {
     // v2 ticket 13 (V2-05 item 3, V2-19): this Execution starts the SUBSTITUTE session of a loss: the gate precedes the end of its activation.
     const substitute =
       diskless && Boolean(execution.interruption && (work.losses ?? []).some(loss => loss.executionId === execution.interruption!.previousExecutionId));
-    /** Operator decision 6: set when this Execution failed because its tool channel could not be recovered with the environment alive. */
+    /**
+     * Set when this Execution failed because its tool channel could not be recovered with the environment alive. The environment is not
+     * assumed unreachable for that: the check before the stop still tries it, over a channel of the Factory's own.
+     */
     let channelLost: { at: string; attempts: number } | null = null;
     /**
      * Final review, must-fix 1 (V2-17): Control is about to end this boot ITSELF outside a return of control (a failure, a budget end, a
@@ -2199,7 +2204,9 @@ export function createDispatcher(deps: {
      * no loss: the commit is confirmed and the next boot continues from it. Anything else is a loss, declared under `why`; it is recorded
      * by `settleUnpublished` once the Execution's end is on the record. Before any Builder ran, the boot holds nothing but its clone.
      */
-    let unpublished: { reason: string } | null = null;
+    let unpublished: { reason: string; refusal: GateRefusal } | null = null;
+    /** The commit the Factory's own checkpoint published and the gate accepted in this boot (what the loss of an unrecoverable channel says it saved). */
+    let checkpointSaved: string | null = null;
     /** The boot `boot` names already ceased with its work confirmed on `origin` (a planned swap between its two boots): nothing is left to check or lose. */
     let bootCeased = false;
     /** The Factory's own checkpoint of the workspace a refusal found: the Builder's grant in force publishes it, leased like the correction push. */
@@ -2238,7 +2245,8 @@ export function createDispatcher(deps: {
     /**
      * No Builder session is left to be asked to correct a refusal: Control is about to end the boot itself. Work that nobody committed
      * is not lost for that, with the environment still alive: the Factory commits and publishes it, and the gate runs again. What it
-     * cannot save stays refused, with why, for the loss to record. A sandbox that composes no checkpoint refuses as it always did.
+     * cannot save stays refused, with why, for the loss to record; so does what a published checkpoint left out (a stash entry that did
+     * not apply on top of it), while the checkpoint stays the Work's preservation. A sandbox that composes no checkpoint refuses as it always did.
      */
     const checkpointed = async (occasion: PreservationOccasion, checked: Awaited<ReturnType<typeof checkPreservation>>): Promise<GateRefusal | null> => {
       const { observation, decision } = checked;
@@ -2248,10 +2256,13 @@ export function createDispatcher(deps: {
       const outcome = await makeCheckpoint(observation);
       await recordGateCheckpoint(session, work.work_id, executionId, outcome).catch(() => 'stale' as const);
       observe(work.work_id, 'preservation-checkpoint', [outcome.status === 'pushed' ? outcome.commit : outcome.code]);
-      return outcome.status === 'pushed' ? recheck(occasion, outcome.commit) : checkpointRefusal(refusal, outcome);
+      if (outcome.status !== 'pushed') return checkpointRefusal(refusal, outcome);
+      const rechecked = await recheck(occasion, outcome.commit);
+      if (!rechecked) checkpointSaved = outcome.commit;
+      return rechecked ?? (outcome.unkept ? checkpointUnkept(outcome.unkept) : null);
     };
     const checkBeforeStop = async (why: string) => {
-      if (!diskless || !environment || !boot || !activated || unpublished || gateLoss || channelLost || bootCeased) return;
+      if (!diskless || !environment || !boot || !activated || unpublished || gateLoss || bootCeased) return;
       const branch = execution.request.branch;
       const checked = await checkPreservation(work, { environment, boot, branch });
       const { observation, decision } = checked;
@@ -2271,13 +2282,15 @@ export function createDispatcher(deps: {
         decision.outcome === 'accepted' ? decision.commit : decision.code,
       ]);
       const refusal = await checkpointed('boot-end', checked);
-      if (refusal) unpublished = { reason: unpublishedLossReason({ why, refusal }) };
+      if (refusal) unpublished = { reason: unpublishedLossReason({ why, refusal }), refusal };
       await recordBootEndCheck(session, work.work_id, executionId, {
         boot,
         outcome: refusal ? 'unpublished' : 'published',
         reason: unpublished?.reason ?? null,
       }).catch(() => 'stale' as const);
     };
+    /** What the Factory's check found in the workspace of this boot, said in the loss of a tool channel that could not be recovered. */
+    const workspaceNote = () => channelWorkspaceNote({ saved: checkpointSaved, refusal: unpublished?.refusal ?? null });
     /** The reason the sandbox is given for the stop: `loss` when the boot ends with work that is not on `origin` (its own record of the boot then agrees with Control's, and its loss marker holder stays armed). */
     const stopReasonOf = (ordinary: string) => (unpublished || channelLost ? 'loss' : ordinary);
     /** After the end of the Execution was recorded and its boot stopped: the declared loss on the Work, and the boot in the ledger (V2-14). */
@@ -3814,14 +3827,16 @@ export function createDispatcher(deps: {
       // Ticket 47: the budget end stops through the same clean stop as every end (guest shutdown, root read-only, then the VMM).
       const stop = await stopOwnBoot(stopReasonOf('builder execution ended'));
       if (lossStop) await lifecycle.withdraw('ended', { notifyWorker: false });
-      // Operator decision 6: the environment was alive and unreachable, so without a persistent disk ending its boot loses what it held
-      // and `origin` does not. Recorded as a loss (v2 ticket 12) before the Slot is released, so before the substitute can start.
+      // The environment was alive and its tool channel gone, so without a persistent disk ending its boot loses what it held and `origin`
+      // does not, unless the check made before the stop (the Factory's own channel, and its checkpoint) found it on `origin`: the reason
+      // says which. One loss either way: the session is not continued and its calls in flight have an uncertain effect. Recorded before
+      // the Slot is released, so before the substitute can start.
       if (boot && channelLost && channelLossRecorded(ports.sandbox.capabilities, channelLost))
         await recordLossOf(
           work,
           execution,
           { environment: environment ?? null, boot },
-          { reason: channelLossReason(channelLost), terminatedAt: null },
+          { reason: channelLossReason(channelLost, workspaceNote()), terminatedAt: null },
           elapsed(),
         ).catch(() => {});
       // v2 ticket 09 (V2-14): every ended boot of the Work enters its ledger. An ordinary end breaks a sequence of boots without progress;

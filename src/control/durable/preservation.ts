@@ -112,7 +112,8 @@ function lastRefusal(work: WorkRecord | null | undefined, executionId: string) {
 
 /** What the refusal records of the Factory's checkpoint: the commit it published, or the code (and the bounded reason) it was refused for. */
 function checkpointRecord(outcome: CheckpointOutcome) {
-  if (outcome.status === 'pushed') return { status: outcome.status, commit: outcome.commit };
+  if (outcome.status === 'pushed')
+    return { status: outcome.status, commit: outcome.commit, ...(outcome.unkept ? { detail: outcome.unkept.slice(0, 300) } : {}) };
   if (outcome.status === 'refused') return { status: outcome.status, code: outcome.code, detail: outcome.detail.slice(0, 300) };
   return { status: outcome.status, code: outcome.code };
 }

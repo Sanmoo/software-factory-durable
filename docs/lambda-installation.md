@@ -361,11 +361,16 @@ guardada como evidência e nunca é continuada.
 
 O mesmo registro é feito quando o canal de ferramentas cai com a MicroVM viva e não volta dentro do
 limite de reconexão (5 tentativas): a Execução termina como `SANDBOX_CHANNEL_UNRECOVERABLE`, a
-Factory encerra o boot inalcançável e o Trabalho volta sozinho pela fila num boot novo, com sessão
-substituta, consumindo uma retomada operacional. Não há impedimento. Como o ambiente estava vivo mas
-inalcançável, o que ele tinha e não estava no `origin` é perdido quando o boot é encerrado: a perda
-traz esse motivo e `terminatedAt` nulo (foi a Factory que encerrou, não o serviço). O limite contra
-repetição é o orçamento de retomadas operacionais do Trabalho.
+Factory encerra o boot e o Trabalho volta sozinho pela fila num boot novo, com sessão substituta,
+consumindo uma retomada operacional. Não há impedimento. O canal de ferramentas não é o único caminho
+da Factory até um ambiente vivo: antes de encerrar o boot ela tenta, por um canal próprio, a mesma
+conferência e o mesmo checkpoint de qualquer outro fim de boot (abaixo). A perda continua registrada,
+uma só, porque a sessão não é continuada e as chamadas em curso têm efeito incerto, e o motivo dela
+diz o que a Factory achou: o commit do checkpoint que salvou o workspace, ou por que não salvou nada
+(workspace inobservável, segredo, `HEAD` que ninguém publicou). Quando a Factory não alcança o
+ambiente, o que ele tinha e não estava no `origin` é perdido quando o boot é encerrado. A perda traz
+`terminatedAt` nulo (foi a Factory que encerrou, não o serviço). O limite contra repetição é o
+orçamento de retomadas operacionais do Trabalho.
 
 A Factory também registra a perda quando é **ela mesma** que encerra um boot com trabalho não
 publicado: falha do Builder, fim do orçamento do Builder, timeout da Execução, limite de novas
@@ -393,13 +398,16 @@ Factory ainda guarda. O gate roda de novo e, aceito, o checkpoint passa a ser o 
 (`preservation.checkpoint` no `factory show`), sem perda. O cuidado da correção vale aqui também:
 antes de commitar, o programa procura nas linhas adicionadas segredos conhecidos (tokens de
 provedores, blocos de chave privada) e a própria credencial do envio; se acha, o checkpoint é
-recusado, nada é versionado nem chega ao `origin`, e a perda registra esse motivo. Um stash que não
-se aplica sobre o checkpoint, um commit ou um envio recusados também terminam em perda, com o
-motivo. O próximo boot recebe o aviso de que o último commit da branch é um checkpoint **automático
-e possivelmente incompleto**, para o Builder conferi-lo antes de seguir. Com uma sessão do Builder
-viva nada muda: a correção continua sendo pedida a ela. Um ambiente que o próprio serviço já
-encerrou, ou que a Factory não alcança mais (o canal de ferramentas irrecuperável acima), continua
-sendo perda: não há o que salvar.
+recusado, nada é versionado nem chega ao `origin`, e a perda registra esse motivo. Um commit ou um
+envio recusados também terminam em perda, com o motivo. Um stash que não se aplica sobre o
+checkpoint fica de fora dele, nunca versionado pela metade: o resto é enviado e aceito, e só o que
+ficou de fora é a perda (`STASH_PRESENT`, com o stash e o motivo); o stash que ficou é apagado do
+guest depois do envio, porque o gate não aceita um workspace com stash. Só quando nada do workspace
+chegou a ser commitado não há checkpoint, e o stash que não se aplica o recusa. O próximo boot
+recebe o aviso de que o último commit da branch é um checkpoint **automático e possivelmente
+incompleto**, para o Builder conferi-lo antes de seguir. Com uma sessão do Builder viva nada muda: a
+correção continua sendo pedida a ela. Um ambiente que o próprio serviço já encerrou, ou que a
+Factory não alcança por nenhum canal, continua sendo perda: não há o que salvar.
 
 **Sem progresso entre boots.** Dois boots seguidos do mesmo Trabalho encerrados por troca planejada
 ou perda sem nenhum commit novo no `origin` bloqueiam o Trabalho com `NO_PROGRESS_BETWEEN_BOOTS`

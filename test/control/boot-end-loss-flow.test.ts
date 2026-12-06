@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { ExecutionView, ListView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import type { ChannelReport } from '../../src/contracts/index.js';
 import { executionClock } from './budget-doubles.js';
 import { app, checkpointCommit, executionDoubles, pushAs, type Activation, type GuestWorkspace, type Script } from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
@@ -19,7 +20,14 @@ const main = 'b'.repeat(40),
 const packageHeader = 'Factory substitute-session package (recovery after a LOSS)';
 
 /** `markerAfterLossStop`: the commit a boot's terminate hook pushes to its marker ref once the sandbox stopped it as a loss (none before). */
-async function harness(t: { after(fn: () => Promise<void>): void }, options: { timeoutSeconds?: number; markerAfterLossStop?: string } = {}) {
+async function harness(
+  t: { after(fn: () => Promise<void>): void },
+  options: {
+    timeoutSeconds?: number;
+    markerAfterLossStop?: string;
+    /** The sandbox declares channel recovery and answers this report for a boot. */ channel?: (boot: string) => ChannelReport;
+  } = {},
+) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-boot-end-loss-'));
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
   const github = githubDoubles(remote);
@@ -31,6 +39,12 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: { t
   const lostBoots: string[] = [];
   const sandbox: typeof execution.ports.sandbox = {
     ...execution.ports.sandbox,
+    ...(options.channel
+      ? {
+          capabilities: { ...execution.ports.sandbox.capabilities!, channelRecovery: true },
+          channelReport: async (input: { boot: string }) => options.channel!(input.boot),
+        }
+      : {}),
     async stop(input) {
       const confirmed = await execution.ports.sandbox.stop(input);
       if (input.reason === 'loss') lostBoots.push(input.boot);
@@ -402,6 +416,150 @@ test('a refusal of the checkpoint ends the boot as a loss that records why, and 
     assert.deepEqual([h.stopReasons(), work.preservation ?? null, h.remote.refs![branchOf(h.activations()[0]!)] ?? null], [['loss'], null, null]);
     assert.ok(!JSON.stringify(work).includes(h.activations()[0]!.token), 'the grant is never recorded');
   }
+});
+
+test('a checkpoint that had to leave a stash entry out stays published and accepted, and what it left out is a loss that the next session is told of', async t => {
+  const h = await harness(t);
+  const left = 'stash entry 0 does not apply on top of the checkpoint and was left out of it';
+  h.guest.checkpointUnkept = left;
+  h.queue.push(failsLeaving(h, { modified: 4, stashes: 1 }), { kind: 'hang', head: checkpointCommit });
+  await firstEnded(h);
+  const work = (await h.work())!;
+  const [failed] = h.executions(work);
+  // The files are the checkpoint on the Work branch, and the gate accepted exactly that commit.
+  assert.deepEqual(
+    failed!.preservationGate?.attempts.map(item => [
+      item.outcome,
+      item.code,
+      item.checkpoint?.status ?? null,
+      item.checkpoint?.detail ?? null,
+      item.commit ?? null,
+    ]),
+    [
+      ['refused', 'WORKSPACE_MODIFIED', 'pushed', left, null],
+      ['accepted', null, null, null, checkpointCommit],
+    ],
+  );
+  assert.deepEqual(
+    [work.preservation?.commit, work.preservation?.checkpoint, h.remote.refs![branchOf(h.activations()[0]!)]],
+    [checkpointCommit, true, checkpointCommit],
+  );
+  // What it left out is lost, with why: one loss, on top of the checkpoint.
+  const [loss] = work.losses!;
+  assert.deepEqual([work.losses!.length, loss!.cause, loss!.confirmed.commit, h.stopReasons()], [1, 'ended-unpublished', checkpointCommit, ['loss']]);
+  assert.equal(
+    loss!.reason,
+    `Ended by the Factory (the Builder activation failed: WORKER_INTERRUPTED) with work that was not on origin: STASH_PRESENT: ${left}`,
+  );
+  // The next session is the substitute of that loss, and it starts from the checkpoint it is told is automatic.
+  await recoveryStarted(h, failed!);
+  const prompt = h.activations().at(-1)!.prompt;
+  assert.ok(prompt.includes(packageHeader) && prompt.includes(left) && prompt.includes(checkpointMarker), prompt);
+});
+
+/** The first boot loses its tool channel for good with a command in flight; the boots that follow report nothing. */
+const channelLostOnTheFirstBoot = () => {
+  const boots: string[] = [];
+  return (boot: string): ChannelReport => {
+    if (!boots.includes(boot)) boots.push(boot);
+    return boot === boots[0]
+      ? {
+          indeterminateEffects: [
+            {
+              at: '2026-11-21T10:00:00.000Z',
+              executionId: 'reported-by-the-sandbox',
+              invocationId: 'invocation-1',
+              role: 'builder',
+              tool: 'bash',
+              callId: 'call-9',
+              description: 'mvn deploy',
+              outcome: 'channel-unrecoverable',
+            },
+          ],
+          unrecoverable: { at: '2026-11-21T10:01:00.000Z', attempts: 5 },
+        }
+      : { indeterminateEffects: [], unrecoverable: null };
+  };
+};
+const channelLossBase =
+  'SANDBOX_CHANNEL_UNRECOVERABLE: the tool channel could not be re-established in 5 attempts with the environment alive; Control ended the boot';
+
+test('a tool channel that could not be re-established, with the environment still within reach of the Factory, has the workspace saved by a checkpoint, and the one loss of that channel says so', async t => {
+  const h = await harness(t, { channel: channelLostOnTheFirstBoot() });
+  h.queue.push(failsLeaving(h, { modified: 2, untracked: 1 }, 'WORKER_CHANNEL_CLOSED'), { kind: 'hang', head: checkpointCommit });
+  await firstEnded(h);
+  const work = (await h.work())!;
+  const [failed] = h.executions(work);
+  const [loss] = work.losses!;
+  assert.deepEqual([failed!.end?.code, work.losses!.length, h.checkpoints().length, h.stopReasons()], ['SANDBOX_CHANNEL_UNRECOVERABLE', 1, 1, ['loss']]);
+  // The workspace is the checkpoint on the Work branch and the gate accepted exactly that commit.
+  assert.deepEqual(
+    failed!.preservationGate?.attempts.map(item => [item.outcome, item.code, item.checkpoint?.status ?? null, item.commit ?? null]),
+    [
+      ['refused', 'WORKSPACE_MODIFIED', 'pushed', null],
+      ['accepted', null, null, checkpointCommit],
+    ],
+  );
+  assert.deepEqual(
+    [work.preservation?.commit, work.preservation?.checkpoint, h.remote.refs![branchOf(h.activations()[0]!)]],
+    [checkpointCommit, true, checkpointCommit],
+  );
+  // What is left of the loss is what the Factory cannot know: its reason says what it saved, and the checkpoint is the last confirmed commit.
+  assert.deepEqual(
+    [loss!.reason, loss!.confirmed.commit],
+    [`${channelLossBase}; the Factory's checkpoint saved the workspace as ${checkpointCommit}`, checkpointCommit],
+  );
+  // The substitute session starts from the checkpoint, told of the call whose result is uncertain.
+  await recoveryStarted(h, failed!);
+  const prompt = h.activations().at(-1)!.prompt;
+  assert.ok(prompt.includes(packageHeader) && prompt.includes('mvn deploy') && prompt.includes(checkpointMarker), prompt);
+});
+
+test('a tool channel that could not be re-established, with the environment out of reach of the Factory too, is the loss it always was, and says the workspace could not be observed', async t => {
+  const h = await harness(t, { channel: channelLostOnTheFirstBoot() });
+  h.queue.push(
+    { kind: 'implement', head: main, failure: 'WORKER_CHANNEL_CLOSED', during: () => void Object.assign(h.guest, { head: null }) },
+    { kind: 'hang', head: main },
+  );
+  await firstEnded(h);
+  const work = (await h.work())!;
+  assert.deepEqual([work.losses!.length, h.checkpoints().length, work.preservation ?? null], [1, 0, null]);
+  assert.equal(
+    work.losses![0]!.reason,
+    `${channelLossBase}; the Factory could not save the workspace (GATE_OBSERVATION_UNAVAILABLE: the guest workspace could not be observed (PRESERVATION_OBSERVATION_FAILED))`,
+  );
+});
+
+test('a tool channel that could not be re-established, with the workspace already on origin, is the loss it always was, with the reason it always had', async t => {
+  const h = await harness(t, { channel: channelLostOnTheFirstBoot() });
+  h.queue.push(
+    {
+      kind: 'implement',
+      head: main,
+      failure: 'WORKER_CHANNEL_CLOSED',
+      during: (remote, activation) => void pushAs(remote, branchOf(activation), main, app),
+    },
+    { kind: 'hang', head: main },
+  );
+  await firstEnded(h);
+  const work = (await h.work())!;
+  assert.deepEqual([work.losses!.length, work.losses![0]!.reason, h.checkpoints().length, work.preservation?.commit], [1, channelLossBase, 0, main]);
+});
+
+test('a tool channel that could not be re-established leaves one loss that says why the workspace was not saved, when the checkpoint is refused', async t => {
+  const h = await harness(t, { channel: channelLostOnTheFirstBoot() });
+  h.guest.checkpointAnswer = { status: 'refused', code: 'SECRET_FOUND', detail: '1 file(s) with a possible secret: config.txt' };
+  h.queue.push(failsLeaving(h, { modified: 2 }, 'WORKER_CHANNEL_CLOSED'), { kind: 'hang', head: main });
+  await firstEnded(h);
+  const work = (await h.work())!;
+  assert.deepEqual(
+    [work.losses!.length, work.preservation ?? null, h.remote.refs![branchOf(h.activations()[0]!)] ?? null, h.stopReasons()],
+    [1, null, null, ['loss']],
+  );
+  assert.equal(
+    work.losses![0]!.reason,
+    `${channelLossBase}; the Factory could not save the workspace (WORKSPACE_MODIFIED: 2 tracked path(s) with uncommitted changes; the Factory's checkpoint of it was refused (SECRET_FOUND): 1 file(s) with a possible secret: config.txt)`,
+  );
 });
 
 test('a graceful stop of the controller saves the uncommitted work of a running Builder by a checkpoint before it ends the boot', async t => {

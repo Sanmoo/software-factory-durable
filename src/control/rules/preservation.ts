@@ -89,6 +89,23 @@ export function checkpointRefusal(refusal: GateRefusal, outcome: Exclude<Checkpo
   return { code: refusal.code, detail: `${refusal.detail.slice(0, 120)}; the Factory's checkpoint of it was ${cause}`.slice(0, 400) };
 }
 
+/**
+ * What a published checkpoint could not keep, as the refusal the loss records: the checkpoint is on the Work branch and the gate accepts it,
+ * but the stash entries that did not apply on top of it are gone with the environment, and `unkept` (the guest's own account) says which.
+ */
+export const checkpointUnkept = (unkept: string): GateRefusal => ({ code: 'STASH_PRESENT', detail: unkept.slice(0, 400) });
+
+/**
+ * What the Factory's check of an environment whose tool channel was lost says of its workspace, for the loss of that channel: the commit
+ * its checkpoint published, why it could save nothing, or both when the checkpoint could not keep all of it. Null when the workspace was
+ * already on origin and there is nothing to say.
+ */
+export function channelWorkspaceNote({ saved, refusal }: { saved: string | null; refusal: GateRefusal | null }): string | null {
+  const left = refusal ? `${refusal.code}: ${refusal.detail}` : null;
+  if (saved) return `the Factory's checkpoint saved the workspace as ${saved}${left ? `, but not all of it (${left})` : ''}`;
+  return left ? `the Factory could not save the workspace (${left})` : null;
+}
+
 /** One check as the Execution records it; a refusal names the lease its correction carries, an acceptance the refused HEADs it discarded. */
 export function gateAttempt(at: string, decision: GateDecision, facts: { lease?: string | null; discarded?: string[] }) {
   if (decision.outcome === 'accepted')
