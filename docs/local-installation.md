@@ -120,6 +120,7 @@ Defaults aprovados, visíveis em `doctor --json` (`configuration.effective`):
 | `repositories[].timeoutSeconds`                                   | ausente; se presente, inteiro positivo          |
 | `repositories[].mcpProfiles`                                      | `[]` (nenhum Perfil MCP ativo para o Builder)   |
 | `repositories[].stackedPullRequests`                              | `false` (booleano; ver Stacked Work, #273)      |
+| `repositories[].repairUpdate`                                     | `rebase` (ou `merge`; método do Reparo)         |
 | `repositories[].builderBudget`                                    | release: 150 / 300 / 60 min; até 8x             |
 | `repositories[].reviewerBudget`                                   | release: 48 / 160 / 30 min; até 8x              |
 | `recoveryBackoffSeconds`                                          | saída fixa `[5,15,45]`, não override arbitrário |
@@ -135,6 +136,13 @@ Revisores. Acima disso a configuração inteira é recusada, com
 `BUILDER_BUDGET_ABOVE_MAXIMUM` ou `REVIEWER_BUDGET_ABOVE_MAXIMUM`. Os dois são
 gravados na Execução quando ela é reservada: mudar a configuração não altera uma
 Execução em andamento.
+
+`repairUpdate` escolhe como um Reparo atualiza a branch do Trabalho com a base num conflito ou numa regra
+strict. `rebase` reaplica todos os commits da branch sobre a base atual, humanos inclusive, e publica pelo push
+com lease; use-o num repositório que integra por rebase-merge. `merge` faz `merge --no-ff` da base e resolve os
+conflitos no commit de merge, sem reescrever commit nenhum. Qualquer outro valor recusa a configuração. O método é
+gravado no pedido de Reparo quando ele começa. A atualização de um Trabalho empilhado sobre a nova ponta da Base é
+sempre por rebase.
 
 Recursos/prazos da sandbox são inteiros positivos, sem coerção; MiB/GiB são
 binários. Capacidade virtual não é reserva física, vCPUs não são núcleos exclusivos,
@@ -580,7 +588,7 @@ o novo head sobre o commit de merge da Base e o mesmo patch; faltando um sinal, 
 O merge do PR de cima pela stack entrega de uma vez todos os Trabalhos abaixo dele.
 Quando a Base volta a ficar Pronta com um head que não é ascendente do Trabalho empilhado (o GitHub recusa o merge
 com "Stack needs to be rebased" e não sinaliza isso no PR), a fábrica compara os dois heads (`compare`, leitura de
-conteúdo) e abre um Reparo que atualiza a branch sobre o head da Base: rebase, ou merge se há commits humanos. Esse Reparo
+conteúdo) e abre um Reparo que atualiza a branch sobre o head da Base, sempre por rebase, qualquer que seja `repairUpdate`. Esse Reparo
 não gasta o orçamento de correções. Commits da Base enquanto ela não está Pronta não disparam nada; numa pilha alta o
 rebase sobe um nível de cada vez.
 Cards do Jira seguem as mesmas regras: um Card ligado por "is blocked by" e fora de Done é Dependência, e conta como

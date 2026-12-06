@@ -111,6 +111,8 @@ export type ConfiguredRepository = GitHubScope & {
   mcpProfiles?: readonly string[] | undefined;
   /** Whether a Work may stack over its Base's open pull request in this repository (false by default). */
   stackedPullRequests?: boolean | undefined;
+  /** How a repair updates the branch with the base on a conflict or a strict rule (`rebase` by default); a Stacked Work's Base update always rebases. */
+  repairUpdate?: RepairUpdate | undefined;
 };
 /** `repositories` are executable Ticket origins; `dependencyRepositories` are readable only for native blocked_by and never executable. */
 export type AccessDependencies = {
@@ -1585,10 +1587,10 @@ export type RepairRequest = {
   reasons: RepairReason[];
   headSha: string;
   baseTip: string | null;
-  /** Supervisor decision (ticket 22): non-own tips incorporated on the branch (ticket 21). Present = the base is MERGED into the branch (never a
-   * rebase that rewrites them) and the Host capture must prove the latest one is an ancestor of the new head. */
-  humanTips?: string[];
+  /** The repository's configured update method when the repair started (absent: `rebase`). */
+  update?: RepairUpdate;
 };
+export type RepairUpdate = 'rebase' | 'merge';
 /** The recorded comparison of a Stacked Work's Base head with its own head: `contained` when the first is an ancestor of the second. */
 export type StackAncestry = { baseHead: string; head: string; contained: boolean; at: string };
 /**

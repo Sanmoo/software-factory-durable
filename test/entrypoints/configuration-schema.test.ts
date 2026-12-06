@@ -57,6 +57,7 @@ test('a complete document takes only the approved defaults and the explicit role
       recoveryLimit: 3,
       mcpProfiles: [],
       stackedPullRequests: false,
+      repairUpdate: 'rebase',
     },
   ]);
   assert.deepEqual(
@@ -149,6 +150,7 @@ test('explicit overrides include the Workflows permission, the limits and the ti
     timeoutSeconds: 300,
     mcpProfiles: [],
     stackedPullRequests: false,
+    repairUpdate: 'rebase',
   });
 });
 
@@ -162,6 +164,18 @@ test('a repository turns stackedPullRequests on with a boolean; absent is false 
       errorsOf(configuration.replace('workflows: false', `workflows: false\n    stackedPullRequests: ${value}`)).some(error =>
         JSON.stringify(error).includes('stackedPullRequests'),
       ),
+      value,
+    );
+});
+
+test('a repository chooses how a repair updates its branch: rebase when absent, merge when set, any other value refused', () => {
+  assert.equal(effectiveOf(configuration).repositories[0]?.repairUpdate, 'rebase');
+  const set = (value: string) => configuration.replace('workflows: false', `workflows: false\n    repairUpdate: ${value}`);
+  assert.equal(effectiveOf(set('merge')).repositories[0]?.repairUpdate, 'merge');
+  assert.equal(effectiveOf(set('rebase')).repositories[0]?.repairUpdate, 'rebase');
+  for (const value of ['squash', 'Rebase', '""', 'true'])
+    assert.ok(
+      errorsOf(set(value)).some(error => JSON.stringify(error).includes('repairUpdate')),
       value,
     );
 });

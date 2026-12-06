@@ -80,12 +80,6 @@ const factoryAuthored = (comparison: DivergenceComparison) =>
   comparison.commits.every(commit => commit.author === null && commit.authorName === factoryCommitIdentity.name);
 const factoryAuthoredTips = (publication: PublicationView) =>
   (publication.divergences ?? []).filter(item => factoryAuthored(item.comparison)).map(item => item.current);
-/**
- * The non-own tips a repair must keep — exactly the set the Control-side check requires at linking
- * (every observed tip someone else pushed, unless an explicit answer waived it or the Factory authored all its commits). Any ⇒ the
- * base is merged, never rebased.
- */
-export const humanTips = (publication: PublicationView | null | undefined) => (publication ? preservationTips(knownRemote(publication, false, false)) : []);
 /** Tips the discovery asks GitHub to compare with the current tip (bounded; the activity adds the tips it reports). */
 export const preservationTips = (known: KnownRemote) =>
   [...new Set((known.required ?? []).map(item => item.tip).filter(tip => !known.waived?.includes(tip)))].slice(0, 12);

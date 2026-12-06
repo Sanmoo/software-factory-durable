@@ -79,11 +79,11 @@ const reason = (code: 'BASE_UPDATE_REQUIRED' | 'MERGE_CONFLICT') => ({
   evidence: [],
 });
 
-test('the base update repair rebases onto the branch it names, also another than the Execution base, and merges over human commits', () => {
+test('the base update repair rebases onto the branch it names, also another than the Execution base, whatever the configured method', () => {
   assert.deepEqual(updateTarget([reason('MERGE_CONFLICT'), reason('BASE_UPDATE_REQUIRED')]), { tip: baseHead, branch: 'factory/9-z' });
   assert.deepEqual(updateTarget([reason('MERGE_CONFLICT')]), { tip: '7'.repeat(40), branch: null });
-  assert.equal(updateStrategy([reason('BASE_UPDATE_REQUIRED')], []), 'rebase');
-  assert.equal(updateStrategy([reason('BASE_UPDATE_REQUIRED')], ['3'.repeat(40)]), 'merge');
+  assert.equal(updateStrategy([reason('BASE_UPDATE_REQUIRED')]), 'rebase');
+  assert.equal(updateStrategy([reason('BASE_UPDATE_REQUIRED')], 'merge'), 'rebase');
   const section = repairSection({
     correctionId: 'c',
     base: 'factory/1-a',
@@ -92,7 +92,7 @@ test('the base update repair rebases onto the branch it names, also another than
     reasons: [reason('BASE_UPDATE_REQUIRED')],
   }).join('\n');
   assert.match(section, /git -C \/w fetch origin factory\/9-z and check that FETCH_HEAD is exactly 2{40}/);
-  assert.match(section, /rebase your commits onto it/);
+  assert.match(section, /rebase every commit of your branch onto it/);
 });
 
 test('a correction of base updates only is free: it reserves no corrections budget, even exhausted, and says so', () => {

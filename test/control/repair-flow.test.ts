@@ -19,7 +19,12 @@ const first = 'd'.repeat(40);
 const repaired = 'e'.repeat(40);
 const advanced = '9'.repeat(40);
 
-async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote, scripts: Script[], limits: { correctionLimit?: number } = {}) {
+async function harness(
+  t: { after(fn: () => Promise<void>): void },
+  remote: Remote,
+  scripts: Script[],
+  limits: { correctionLimit?: number; repairUpdate?: 'rebase' | 'merge' } = {},
+) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-repair-'));
   const github = githubDoubles(remote);
   const execution = executionDoubles(remote, scripts);
@@ -192,7 +197,7 @@ test('AC1/AC2/AC3/AC5/AC6/AC7: a confirmed conflict opens ONE correction charged
       builder!.prompt.includes('MERGE_CONFLICT (main)'),
   );
   assert.ok(builder!.prompt.includes(`FETCH_HEAD is exactly ${advanced}`) && builder!.prompt.includes('NEVER push in this activation'));
-  assert.ok(builder!.prompt.includes('rebase your commits onto it by default') && !builder!.prompt.includes('merge --no-ff'), 'only own commits: rebase');
+  assert.ok(builder!.prompt.includes('rebase every commit of your branch onto it') && !builder!.prompt.includes('merge --no-ff'), 'rebase by default');
   assert.equal((builder!.handoff as { preserve?: string }).preserve, undefined);
   assert.equal((builder!.handoff as { baseCommit: string }).baseCommit, advanced, 'reviewed against the current base tip it is updated onto');
   assert.match(builder!.token, /Start/, 'the repair never holds a write grant');
@@ -267,22 +272,27 @@ const updated = '2'.repeat(40),
   reconciled = '3'.repeat(40),
   merged = '4'.repeat(40);
 /** Ticket 21 path: published H1 → a human commit on the branch + scope update → divergence → `incorporate` → reconciliation → published. */
-async function withHumanCommit(t: { after(fn: () => Promise<void>): void }, repairScript: Script) {
+async function withHumanCommit(t: { after(fn: () => Promise<void>): void }, repairScript: Script, repository: { repairUpdate?: 'rebase' | 'merge' } = {}) {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const publishRepair = (target: Remote, activation: Activation) => {
     leasedPublish(target, activation);
     observe(target, merged, { mergeable: null, baseTip: advanced });
   };
-  const h = await harness(t, remote, [
-    { kind: 'implement', head: first },
-    { kind: 'publish', publish: leasedPublish, end: 'success' },
-    { kind: 'implement', head: updated },
-    { kind: 'implement', head: reconciled },
-    { kind: 'publish', publish: leasedPublish, end: 'success' },
-    repairScript,
-    { kind: 'publish', publish: publishRepair, end: 'success' },
-  ]);
-  // Ancestry as GitHub would compare it (ticket 21's Control-side check): the reconciliation rebased onto the human commit, the repair merged the base.
+  const h = await harness(
+    t,
+    remote,
+    [
+      { kind: 'implement', head: first },
+      { kind: 'publish', publish: leasedPublish, end: 'success' },
+      { kind: 'implement', head: updated },
+      { kind: 'implement', head: reconciled },
+      { kind: 'publish', publish: leasedPublish, end: 'success' },
+      repairScript,
+      { kind: 'publish', publish: publishRepair, end: 'success' },
+    ],
+    repository,
+  );
+  // Ancestry as GitHub would compare it (ticket 21's Control-side check): the reconciliation rebased onto the human commit, a merging repair keeps the human commit; a rebasing one does not.
   remote.graph = { [reconciled]: [human], ...(repairScript.kind === 'implement' && repairScript.preserves !== false ? { [merged]: [reconciled, human] } : {}) };
   await h.settle(work => work.publication?.state === 'published', 'first publication');
   const { work_id, branch } = await h.work();
@@ -311,19 +321,17 @@ async function withHumanCommit(t: { after(fn: () => Promise<void>): void }, repa
   return { h, remote, branch: branch! };
 }
 
-test('supervisor decision 3: with human commits on the branch the conflict is repaired by MERGING the base (SHAs kept), proven by the Host capture, then leased', async t => {
-  const { h, remote, branch } = await withHumanCommit(t, { kind: 'implement', head: merged, preserves: true });
+test('a conflict repair over a human commit rebases by default, without asking, and is published by the leased push although the human SHA is gone', async t => {
+  const { h, remote, branch } = await withHumanCommit(t, { kind: 'implement', head: merged, preserves: false });
   await h.settle(work => (work.corrections ?? []).length === 1, 'repair closed');
   const work = await h.work();
   assert.deepEqual([work.corrections![0]!.outcome, work.corrections![0]!.head], ['published', merged]);
   const repairActivation = h.activations().find(item => item.prompt.includes('Factory repair (correction'))!;
-  assert.ok(
-    repairActivation.prompt.includes('merge --no-ff FETCH_HEAD') && repairActivation.prompt.includes('NEVER rebase') && repairActivation.prompt.includes(human),
-  );
-  assert.ok(!repairActivation.prompt.includes('rebase your commits onto it by default'));
-  assert.equal((repairActivation.handoff as { preserve?: string }).preserve, human, 'every capture proves the human tip is an ancestor');
+  assert.ok(repairActivation.prompt.includes('rebase every commit of your branch onto it, whoever authored it'));
+  assert.ok(!repairActivation.prompt.includes('merge --no-ff') && !repairActivation.prompt.includes('AGENTS.md'));
+  assert.equal((repairActivation.handoff as { preserve?: string }).preserve, undefined, 'no capture must prove the human tip an ancestor');
   const repair = executionsOf(work).find(item => item.request.resume?.reason === 'REPAIR_REQUESTED')!;
-  assert.deepEqual(repair.request.repair!.humanTips, [human]);
+  assert.ok(!('humanTips' in repair.request.repair!));
   assert.equal(remote.refs![branch], merged);
   assert.ok(
     h
@@ -331,6 +339,17 @@ test('supervisor decision 3: with human commits on the branch the conflict is re
       .at(-1)!
       .prompt.includes(`--force-with-lease=refs/heads/${branch}:${reconciled} https://github.com/acme/project.git ${merged}:refs/heads/${branch}`),
   );
+});
+
+test('a repository configured to update repairs by merge gets the merge instruction for the same conflict', async t => {
+  const { h } = await withHumanCommit(t, { kind: 'implement', head: merged, preserves: true }, { repairUpdate: 'merge' });
+  await h.settle(work => (work.corrections ?? []).length === 1, 'repair closed');
+  const work = await h.work();
+  assert.deepEqual(work.corrections![0]!.outcome, 'published');
+  assert.equal(executionsOf(work).find(item => item.request.resume?.reason === 'REPAIR_REQUESTED')!.request.repair!.update, 'merge');
+  const repairActivation = h.activations().find(item => item.prompt.includes('Factory repair (correction'))!;
+  assert.ok(repairActivation.prompt.includes('git -C') && repairActivation.prompt.includes('merge --no-ff FETCH_HEAD'));
+  assert.ok(repairActivation.prompt.includes('NEVER rebase') && !repairActivation.prompt.includes('rebase every commit'));
 });
 
 test('review HIGH/MED: an unreadable PR keeps the uncharged correction and its position, and an impeded repair never stalls the dispatch of the next Work', async t => {
