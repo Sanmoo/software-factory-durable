@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { syncBuiltinESMExports } from 'node:module';
 import { test, type TestContext } from 'node:test';
 import { bashOutputCapBytes, builderBash, reviewerBash } from '../../src/workers/bash.js';
@@ -19,7 +21,7 @@ const context = (role: 'builder' | 'standards'): ToolContext => ({
 
 /** The host disk is held: every native write to the output file stays pending in memory until the stream ends. */
 async function holdHostDisk(t: TestContext) {
-  const root = await mkdtemp('/tmp/cap-');
+  const root = await mkdtemp(join(tmpdir(), 'cap-'));
   const previous = process.env.TMPDIR;
   process.env.TMPDIR = root;
   const original = fs.createWriteStream;
