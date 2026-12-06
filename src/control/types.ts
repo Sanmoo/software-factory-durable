@@ -428,7 +428,7 @@ export type SandboxPort = {
   /** Host confirmation of a preserved-source authorization (confined, no-follow read: the file exists and is listed in the
    * version's sources.json). Absent = no preserved-source authorization is ever correlated. */
   verifyPreservedSource?(input: { environment: EnvironmentRef; reference: string }): Promise<{ status: 'verified' | 'invalid'; code: string }>;
-  /** Sandbox `observe` (host path, works without the old Gondolin owner); without `boot`, the environment's current boot. */
+  /** Sandbox `observe`; without `boot`, the environment's current boot. */
   observe?(input: { environment: EnvironmentRef; boot?: BootRef }): Promise<{ condition: string; cessationConfirmed: boolean; boot?: BootRef | null }>;
   /** The preservation gate's observation, made IN the guest of the environment's current boot by a fixed program
    * the host runs (workspace state, stash, HEAD and `ls-remote` of the Work branch). Absent: nothing is ever treated as

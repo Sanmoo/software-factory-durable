@@ -1,7 +1,7 @@
 // Ticket 17 fixtures. Storage-real (Pi Durable + SQLite), REAL Sandbox removal/evidence export and Records preservation over synthetic
-// environments (synthetic manager identity via a systemctl double: no VM, no service, no Docker). GitHub is a CodeRepository double.
+// Lambda environments (ended boot records: no MicroVM, no service, no Docker). GitHub is a CodeRepository double.
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, readFile, readlink, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
@@ -25,107 +25,61 @@ export const environmentOf = (workId: string) => `env-${createHash('sha256').upd
 export const bootRef = 'boot-11111111-2222-4333-8444-555555555555';
 export const headSha = 'a'.repeat(40);
 
-/** One synthetic OWN environment of `workId` in `root` (owner record, ready/current, one stopped boot, disk, workspace, artifacts, runtime). */
+/**
+ * One synthetic OWN Lambda environment of `workId` in `root`: the Work's image record and one ENDED boot record (its MicroVM is gone,
+ * so removing it calls no service), and the boot's private host runtime directory.
+ */
 export async function environment(root: string, workId: string, boot = bootRef) {
   const env = environmentOf(workId);
-  const directory = join(root, 'environments', env);
-  const path = join(directory, boot);
-  await mkdir(path, { recursive: true, mode: 0o700 });
+  const directory = join(root, 'lambda', 'works', env);
+  await mkdir(join(directory, 'boots', boot), { recursive: true, mode: 0o700 });
   const json = (p: string, value: unknown) => writeFile(p, JSON.stringify(value), { mode: 0o600 });
-  const unit = `factory-sandbox-${boot}.service`;
-  const group = `/user.slice/user-${process.getuid?.()}.slice/user@${process.getuid?.()}.service/app.slice/${unit}`;
-  const assets = join(root, 'assets');
-  const sha = (text: string) => createHash('sha256').update(text).digest('hex');
-  const manifest = JSON.stringify({
-    version: 1,
-    config: { arch: 'x86_64', distro: 'alpine' },
-    assets: { kernel: 'kernel', initramfs: 'initramfs', rootfs: 'rootfs' },
-    checksums: { kernel: sha('kernel'), initramfs: sha('initramfs'), rootfs: sha('rootfs') },
-  });
-  try {
-    await lstat(assets);
-  } catch {
-    await mkdir(assets, { mode: 0o700 });
-    for (const name of ['kernel', 'initramfs', 'rootfs']) await writeFile(join(assets, name), name);
-    await writeFile(join(assets, 'manifest.json'), manifest);
-  }
-  const guestAssets = { directory: assets, manifestSha256: sha(manifest) };
-  await json(join(directory, 'owner.json'), {
-    version: 1,
-    workId,
-    environment: env,
-    configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
-    guestAssets,
-  });
-  await json(join(directory, 'ready.json'), { environment: env });
+  const at = '2026-11-14T10:00:00.000Z';
+  await json(join(directory, 'image.json'), { version: 1, environment: env, workId });
   await json(join(directory, 'current.json'), { version: 1, environment: env, boot });
-  await json(join(path, 'identity.json'), {
+  await json(join(directory, 'boots', boot, 'boot.json'), {
     version: 1,
+    boot,
     environment: env,
-    boot,
-    unit,
-    hostBoot: (await readFile('/proc/sys/kernel/random/boot_id', 'utf8')).trim(),
-    configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
+    workId,
+    awsProfile: 'factory-test-no-such-profile',
+    region: 'us-east-1',
+    installation: 'acme',
+    imageArn: 'arn:aws:lambda:us-east-1:000000000000:microvm-image:test',
+    imageVersion: '1',
+    size: { baselineMemoryMiB: 2048, peakMemoryMiB: 2048, peakVcpus: 2 },
+    maxBootSeconds: 3600,
+    begin: { reason: 'start', requestedAt: at },
+    phase: 'ended',
+    end: { reason: 'end', at },
+    evidence: { collected: [], lost: null },
   });
-  await json(join(path, 'started.json'), {
-    version: 1,
-    boot,
-    unit,
-    invocation: 'a'.repeat(32),
-    cgroup: group,
-    cgroupNamespace: await readlink('/proc/self/ns/cgroup'),
-    mountNamespace: await readlink('/proc/self/ns/mnt'),
-  });
-  const file = async (relative: string, text: string) => {
-    await mkdir(join(directory, relative, '..'), { recursive: true, mode: 0o700 });
-    await writeFile(join(directory, relative), text, { mode: 0o600 });
-  };
-  await file('workspace/checkout/.git/HEAD', 'ref: refs/heads/factory/3-own\n');
-  await file('workspace/checkout/src/a.ts', 'export {}');
-  await file('artifacts/review/r1/index.json', `{"round":1,"work":"${workId}"}`);
-  await file('artifacts/spec/v1/ticket.json', '{"spec":1}');
-  await file('artifacts/instructions/v1/AGENTS.md', '# rules');
-  await file('artifacts/factory/skill-pack/x/manifest.json', '{}');
-  await writeFile(join(directory, 'root.qcow2'), 'owned test disk, never booted', { mode: 0o600 });
   const runtime = join(root, 'r', Buffer.from(boot.slice(5).replaceAll('-', ''), 'hex').toString('base64url'));
   await mkdir(runtime, { recursive: true, mode: 0o700 });
   await json(join(runtime, 'owner.json'), { version: 1, environment: env, boot });
   await writeFile(join(runtime, 'cache'), 'own runtime temporary');
-  return { env, directory, runtime, guestAssets, unit, group };
+  return { env, directory, runtime };
 }
 
-/** Root with the systemctl double (every Factory unit inactive unless `<root>/active-<boot>` exists). Restores PATH on cleanup. */
+/** A private installation root with the shared bare cache of the repository. */
 export async function sandboxRoot(t: { after(fn: () => Promise<void> | void): void }) {
   const root = await mkdtemp(join(tmpdir(), 'factory-delivery-'));
   await mkdir(join(root, 'cache', 'git', '3.git'), { recursive: true, mode: 0o700 });
   await writeFile(join(root, 'cache', 'git', '3.git', 'HEAD'), 'shared bare cache of the repository');
-  const bin = join(root, 'bin');
-  await mkdir(bin, { mode: 0o700 });
-  await writeFile(
-    join(bin, 'systemctl'),
-    `#!${process.execPath}
-const fs = require('node:fs'); const args = process.argv.slice(2);
-const unit = args[2] ?? ''; const match = /^factory-sandbox-(boot-[a-f0-9-]+)\\.service$/.exec(unit);
-if (args[0] !== '--user' || args[1] !== 'show' || !match || args.length !== 4) process.exit(77);
-const active = fs.existsSync(${JSON.stringify(root)} + '/active-' + match[1]);
-const group = '/user.slice/user-${process.getuid?.()}.slice/user@${process.getuid?.()}.service/app.slice/' + unit;
-console.log('LoadState=loaded\\nActiveState=' + (active ? 'active' : 'inactive') + '\\nSubState=dead\\nInvocationID=${'a'.repeat(32)}\\nMainPID=0\\nControlGroup=' + (active ? group : '') + '\\nResult=success');
-`,
-    { mode: 0o700 },
-  );
-  const previous = process.env.PATH;
-  process.env.PATH = bin;
-  t.after(async () => {
-    if (previous === undefined) delete process.env.PATH;
-    else process.env.PATH = previous;
-    await rm(root, { recursive: true, force: true });
-  });
+  t.after(() => rm(root, { recursive: true, force: true }));
   return root;
 }
 
 /** Composition of the REAL Sandbox removal + REAL evidence preservation (records area = `root`, like production), with a call log. */
 export function realCleanupPorts(root: string, log: string[]): CleanupPorts {
-  const sandbox = createSandbox({ root });
+  // Ended boots only: the removal never reaches the account, so the service refuses every call.
+  const sandbox = createSandbox({
+    root,
+    adapter: 'lambda',
+    lambdaService: () => {
+      throw new Error('no AWS account in this test');
+    },
+  });
   return {
     async remove(input) {
       log.push(`remove:${input.environment}`);

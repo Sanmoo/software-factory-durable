@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { mock, test } from 'node:test';
-import type { WorkerBootHost } from '../../src/platform/host/index.js';
+import type { HostedWorkerBoot } from '../../src/platform/host/index.js';
 import type { BootRef } from '../../src/sandbox/lifecycle.js';
 
-// Real owner registration + Protocol; only the systemd-bound worker spawn (launchWorker) and the VM are doubled.
+// Real owner registration + Protocol; only the worker spawn (launchWorker) and the VM are doubled.
 const actual = await import('../../src/platform/host/index.js');
 const relays: { question(question: unknown): Promise<unknown> }[] = [];
 mock.module(new URL('../../src/platform/host/index.js', import.meta.url).href, {
@@ -17,7 +17,7 @@ mock.module(new URL('../../src/platform/host/index.js', import.meta.url).href, {
     },
   },
 });
-const { serveOwnerRegistration } = await import('../../src/sandbox/owner-registration.js');
+const { serveBootOwnerOn } = await import('./boot-owner.fixture.js');
 const { connect, protocolVersion } = await import('../../src/protocol/index.js');
 
 const boot = 'boot-66666666-2222-4333-8444-555555555555' as const;
@@ -64,11 +64,11 @@ test('AC1: the owner relays the worker question on the SAME host-boot channel an
       return { async *output() {}, result: Promise.resolve({ exitCode: 0 }) };
     },
   };
-  const server = await serveOwnerRegistration(root, { workId, environmentRef, bootRef: boot as BootRef }, vm, {
+  const server = await serveBootOwnerOn(root, { workId, environmentRef, bootRef: boot as BootRef }, vm, {
     workId,
     environmentRef,
     bootRef: boot,
-  } as unknown as WorkerBootHost);
+  } as unknown as HostedWorkerBoot);
   t.after(() => server.close());
   const channel = await connect(join(actual.workerRuntimeDirectory(root, boot), 'owner'), {
     kind: 'host-boot',
@@ -122,11 +122,11 @@ test('real-run fix: the owner refuses pack read paths outside the declared pack 
       return { async *output() {}, result: Promise.resolve({ exitCode: 0 }) };
     },
   };
-  const server = await serveOwnerRegistration(root, { workId, environmentRef, bootRef: boot as BootRef }, vm, {
+  const server = await serveBootOwnerOn(root, { workId, environmentRef, bootRef: boot as BootRef }, vm, {
     workId,
     environmentRef,
     bootRef: boot,
-  } as unknown as WorkerBootHost);
+  } as unknown as HostedWorkerBoot);
   t.after(() => server.close());
   const v1 = '/artifacts/factory/skill-pack/factory-skills-v1/skills/implement/SKILL.md';
   let n = 0;

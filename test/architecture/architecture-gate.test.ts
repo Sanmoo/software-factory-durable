@@ -302,7 +302,6 @@ test('architecture gate keeps SDK ownership rules sensitive to resolved package 
     ['@earendil-works/pi-durable', 'durable', 'src/records/index.ts'],
     ['@earendil-works/pi-coding-agent', 'coding-agent', 'src/control/index.ts'],
     ['@earendil-works/pi-mcp', 'mcp', 'src/control/index.ts'],
-    ['@earendil-works/gondolin', 'gondolin', 'src/workers/index.ts'],
     ['@octokit/rest', 'github', 'src/sandbox/index.ts'],
   ];
   for (const [pkg, owner, source] of packages) {
@@ -390,9 +389,9 @@ test('fixed human login permits Workers public setup operation only through setu
 
 test('release bootstrap (ticket 32) is CLI-classified, shared with the controller like configuration, never with workers', async () => {
   const result = await analyze({
-    'src/sandbox/index.ts': 'export const prepareReleaseGondolinSdk = () => undefined;',
+    'src/sandbox/index.ts': 'export const selectSandboxAdapters = () => undefined;',
     'src/entrypoints/release.ts': 'export const readRelease = () => ({});',
-    'src/entrypoints/release-build.ts': "export { readRelease } from './release.js'; export { prepareReleaseGondolinSdk } from '../sandbox/index.js';",
+    'src/entrypoints/release-build.ts': "export { readRelease } from './release.js'; export { selectSandboxAdapters } from '../sandbox/index.js';",
     'src/entrypoints/doctor.ts': "export { readRelease } from './release.js';",
     'src/entrypoints/controller/owner.ts': "export { readRelease } from '../release.js';",
   });

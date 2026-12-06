@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { link, lstat, readdir, readFile, rm, symlink } from 'node:fs/promises';
+import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createDeliveryDesk } from '../../src/control/durable/delivery-desk.js';
 import { recordCleanupIntent } from '../../src/control/durable/delivery.js';
@@ -11,7 +11,7 @@ import type { CodeRepository } from '../../src/code-repository/index.js';
 import { deliveryRepository, environment, headSha, merged, ownFacts, realCleanupPorts, sandboxRoot, seedPublishedWork, store } from './delivery-fixture.js';
 
 // Ticket 17 storage-real flows: Pi Durable + SQLite, REAL Sandbox removal / evidence export / Records preservation on synthetic
-// environments. Doubled: GitHub (CodeRepository delivery operations) and the systemctl manager identity. Not evidence of real GitHub/VM.
+// Lambda environments. Doubled: GitHub (CodeRepository delivery operations). Not evidence of real GitHub/VM.
 const exists = (path: string) =>
   lstat(path).then(
     () => true,
@@ -130,35 +130,24 @@ test('AC2/AC3/AC5: cleanup starts only after merge + confirmed cessation, preser
   await desk.cycle();
   const work = await h.work();
   assert.deepEqual(h.log, [`preserve:${h.own.env}`, `remove:${h.own.env}`], 'evidence preserved BEFORE removal');
-  const evidence = work.cleanup!.evidence[0]!;
-  assert.equal(evidence.state, 'preserved');
-  const manifest = JSON.parse(await readFile(join(h.root, h.work_id, 'evidence', evidence.reference!.id, 'manifest.json'), 'utf8')) as {
-    files: { path: string }[];
-  };
-  assert.deepEqual(
-    manifest.files.map(file => file.path),
-    ['files/instructions/v1/AGENTS.md', 'files/review/r1/index.json', 'files/spec/v1/ticket.json'],
-  );
-  assert.equal(
-    await readFile(join(h.root, h.work_id, 'evidence', evidence.reference!.id, 'files/review/r1/index.json'), 'utf8'),
-    `{"round":1,"work":"${h.work_id}"}`,
-  );
+  // The Lambda adapter collected the evidence of each boot before it stopped: nothing is left to export at the cleanup.
+  assert.equal(work.cleanup!.evidence[0]!.state, 'absent');
+  // No disk, workspace or artifacts tree on the host: only the boots' runtime temporaries are removed.
   assert.deepEqual(
     work.cleanup!.resources.map(item => [item.kind, item.state]),
     [
-      ['environment', 'removed'],
-      ['checkout', 'removed'],
-      ['local-branch', 'removed'],
+      ['environment', 'absent'],
+      ['checkout', 'absent'],
+      ['local-branch', 'absent'],
       ['temporaries', 'removed'],
       ['remote-branch', 'removed'],
     ],
   );
   assert.equal(work.cleanup!.state, 'complete');
-  for (const path of ['root.qcow2', 'workspace', 'artifacts']) assert.equal(await exists(join(h.own.directory, path)), false, path);
+  assert.equal(await exists(join(h.own.directory, 'image.json')), false, 'the Work no longer holds its image');
   assert.equal(await exists(h.own.runtime), false, 'own boot runtime temporary removed');
-  assert.equal(await exists(join(h.own.directory, 'owner.json')), true, 'ownership/history records are kept');
-  for (const path of ['root.qcow2', 'workspace/checkout/src/a.ts', 'artifacts/review/r1/index.json'])
-    assert.equal(await exists(join(h.foreign.directory, path)), true, `foreign ${path}`);
+  assert.equal(await exists(join(h.own.directory, 'boots')), true, 'the boot records (history) are kept');
+  assert.equal(await exists(join(h.foreign.directory, 'image.json')), true, 'foreign image record');
   assert.equal(await exists(h.foreign.runtime), true);
   assert.equal(await exists(join(h.root, 'cache', 'git', '3.git', 'HEAD')), true, 'shared bare cache protected');
   assert.deepEqual(h.github.branch, { main: 'c'.repeat(40), 'human/x': 'd'.repeat(40) }, 'only the own remote branch is deleted');
@@ -180,9 +169,20 @@ test('AC5/AC6: partial failure keeps delivery, each resource is independent, and
   const h = await harness(t);
   h.github.pull = merged();
   h.github.branchOutcomes = ['failed'];
-  // A hard link in the workspace makes the real Sandbox refuse that subtree (shared inode), while the disk and temporaries are removed.
-  await link(join(h.own.directory, 'workspace/checkout/src/a.ts'), join(h.root, 'outside-hardlink'));
-  const desk = h.desk();
+  // A removal that refuses the workspace subtree while the disk and temporaries are removed.
+  const ports = realCleanupPorts(h.root, h.log);
+  const desk = h.desk({
+    ...ports,
+    async remove(input) {
+      h.log.push(`remove:${input.environment}`);
+      const status = (resource: string) => (resource === 'workspace' ? 'refused' : 'removed');
+      return {
+        status: 'partial',
+        code: 'RESOURCE_REFUSED',
+        resources: (['disk', 'workspace', 'artifacts', 'runtime'] as const).map(resource => ({ resource, status: status(resource) })),
+      };
+    },
+  });
   await desk.cycle();
   let work = await h.work();
   assert.equal(work.result, 'delivered', 'a failed cleanup never undoes delivery');
@@ -199,7 +199,6 @@ test('AC5/AC6: partial failure keeps delivery, each resource is independent, and
   assert.equal(work.cleanup!.state, 'pending');
   assert.match(work.cleanup!.nextStep, /pending for 3 own resource/);
   assert.equal(h.github.branch['factory/3-own'], headSha, 'a failed query is not absence: the branch is still there');
-  await rm(join(h.root, 'outside-hardlink'));
   await desk.cycle();
   work = await h.work();
   assert.deepEqual(
@@ -257,8 +256,16 @@ test('AC5: an intent without a recorded result (crash) is indeterminate, never s
 test('AC2/AC5: evidence that cannot be preserved blocks only that environment; the own remote branch is still cleaned', async t => {
   const h = await harness(t);
   h.github.pull = merged();
-  await symlink('/etc/hostname', join(h.own.directory, 'artifacts/review/r1/link'));
-  await h.desk().cycle();
+  const ports = realCleanupPorts(h.root, h.log);
+  await h
+    .desk({
+      ...ports,
+      async preserve(input) {
+        h.log.push(`preserve:${input.environment}`);
+        return { status: 'failed', code: 'EVIDENCE_UNSAFE' };
+      },
+    })
+    .cycle();
   const work = await h.work();
   assert.deepEqual(
     work.cleanup!.evidence.map(item => [item.state, item.code]),
@@ -275,8 +282,8 @@ test('AC2/AC5: evidence that cannot be preserved blocks only that environment; t
     ],
   );
   assert.deepEqual(h.log, [`preserve:${h.own.env}`], 'no removal without preserved evidence');
-  assert.equal(await exists(join(h.own.directory, 'root.qcow2')), true);
-  assert.deepEqual(await readdir(join(h.root, h.work_id, 'evidence')), [], 'no half-preserved evidence left behind');
+  assert.equal(await exists(join(h.own.directory, 'image.json')), true);
+  assert.equal(await exists(h.own.runtime), true);
 });
 
 test('AC6: a failed branch cleanup is retried by the boot sweep and the daily sweep only', async t => {

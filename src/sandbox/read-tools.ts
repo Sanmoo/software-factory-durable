@@ -580,30 +580,6 @@ export async function serveReadTools(options: ReadBinding & { vm: GuestOwner }) 
   return { endpoint: options.endpoint, close, idle };
 }
 
-/** Private boot-owner collection. Invocation revocation never owns VM shutdown;
- * the adapter closes this collection before disposing its existing VM. */
-export async function serveReadToolBindings(bindings: readonly ReadBinding[], vm: GuestOwner) {
-  const owners: Awaited<ReturnType<typeof serveReadTools>>[] = [];
-  let closing: Promise<void> | undefined;
-  const close = () => (closing ??= Promise.all(owners.map(owner => owner.close())).then(() => {}));
-  const add = async (binding: ReadBinding) => {
-    if (closing || binding.signal.aborted) throw new Error('STALE_TOOL_CONTEXT');
-    const owner = await serveReadTools({ ...binding, vm });
-    if (closing || binding.signal.aborted) {
-      await owner.close();
-      throw new Error('STALE_TOOL_CONTEXT');
-    }
-    owners.push(owner);
-  };
-  try {
-    for (const binding of bindings) await add(binding);
-  } catch (error) {
-    await close();
-    throw error;
-  }
-  return { close, add };
-}
-
 /** One invocation-bound channel, kept alive across native access/stream operations. */
 export async function connectReadTools(endpoint: string, context: ToolContext) {
   const bound = Object.freeze(contextSchema.parse(context));

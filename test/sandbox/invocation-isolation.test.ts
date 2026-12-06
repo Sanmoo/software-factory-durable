@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createRecords } from '../../src/records/index.js';
 import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
-import { connectReadTools, serveReadTools, serveReadToolBindings, type GuestOwner } from '../../src/sandbox/read-tools.js';
+import { connectReadTools, serveReadTools, type GuestOwner } from '../../src/sandbox/read-tools.js';
+import { serveReadToolBindings } from './boot-owner.fixture.js';
 import { remainingMs } from '../runner/budget.js';
 
 // Existing Q5 projection and external GuestOwner boundary; no VM/model execution.

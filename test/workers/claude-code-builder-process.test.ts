@@ -247,7 +247,7 @@ suite('a Builder on Claude Code at the worker process boundary', { concurrency: 
     );
   });
 
-  // How the worker ends does not depend on its launch; the abrupt kill of a worker in a systemd unit is in claude-code-unit-kill.test.ts.
+  // How the worker ends does not depend on its launch.
   for (const end of ['an abort its owner asked for', 'its failure', 'an abrupt kill'] as const)
     test(`after ${end}, a worker with no boot cgroup leaves no Claude Code process alive`, { timeout: remainingMs() }, async t => {
       let during: number[] = [];

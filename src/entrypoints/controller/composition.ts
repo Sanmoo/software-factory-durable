@@ -173,15 +173,13 @@ export async function composeRuntimeInventory(input: {
   const caches = await reconcileInterruptedCaches(input.root);
   const listed = await inventoryRuntime(input.root);
   const claudeCode = await endSurvivingClaudeCode(input.root);
-  // No adapter keeps its environments on the host (ADR 0017): an attributed one is a stopped orphan, an unattributed one stays unknown.
-  const host: RuntimeInventory['environments'] = listed.environments.filter(item => item.workId === null);
   const account = await lambdaInventory(input);
   if (account.unavailable.length === configured.length) return { runtimeInventory: 'unknown', unavailable: account.unavailable };
   return {
     runtimeInventory: {
       kind: 'listed',
       observedAt: new Date().toISOString(),
-      environments: [...host, ...account.environments],
+      environments: account.environments,
       cache: listed.cache.map(item => ({ ...item, nextStep: caches.find(entry => entry.repositoryId === item.repositoryId)?.nextStep ?? null })),
       unknown: [...listed.unknown, ...account.unknown, ...claudeCode.map(pid => `claude-code/${pid}`)],
       ...(account.unavailable.length ? { unavailable: account.unavailable.map(item => item.adapter) } : {}),

@@ -13,7 +13,7 @@ import type { GuestExecRequest, LambdaChannel } from './transport.js';
  * no disk on the host. Every read here is ONE fixed program the host runs in the guest over the boot's channel: the agent chooses
  * neither the program nor its parameters, and the answer is a guest-attested OBSERVATION, never a host observation.
  *
- * - proposal identity (1A): the same light identity as `proposal-identity.ts`, computed inside the guest. It detects a change of the
+ * - proposal identity (1A): a light identity of the handed-off proposal, computed inside the guest. It detects a change of the
  *   proposal during a review round; it is not proof against a hostile guest. The authoritative check is Control's own read of `origin`.
  * - preserved source (2b-A): the same two facts as the host read (the version's `sources.json` lists the file and the file exists).
  * - artifacts collection (2c): the review/spec/instructions trees copied to the host BEFORE a boot stops; what was not collected before a
@@ -309,7 +309,7 @@ const writtenSchema = z.discriminatedUnion('status', [
 ]);
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 export type SeedManifest = { name: string; manifestSha256: string; reused: boolean };
-/** A seed's manifest identity from the host copy only (the same value the Gondolin adapter records when it copies the seed). */
+/** A seed's manifest identity from the host copy only. */
 export async function seedManifests(seeds: readonly ArtifactSeed[]): Promise<SeedManifest[]> {
   return Promise.all(seeds.map(async seed => ({ name: seed.name, manifestSha256: sha(await readFile(join(seed.directory, 'manifest.json'))), reused: false })));
 }

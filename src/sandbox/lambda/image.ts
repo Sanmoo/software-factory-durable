@@ -4,8 +4,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { imageReferenceParts, validateEnvironmentDeclaration, type EnvironmentBaseIdentity, type EnvironmentFileDeclaration } from '../../contracts/index.js';
 import { terminateAndConfirm, type LambdaBootClock } from './cessation.js';
-import type { EnvironmentRequest } from '../environment-base.js';
-import type { EnvironmentRef, PrepareResult } from '../prepare.js';
+import type { EnvironmentRef, EnvironmentRequest, PrepareResult } from '../prepare.js';
 import {
   directoryPinSha256,
   guestPinSha256,

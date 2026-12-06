@@ -48,7 +48,7 @@ import {
 } from './delivery-fixture.js';
 
 // Ticket 31 storage-real flows: Pi Durable + SQLite, the REAL Records area (captures written by Records, whole-tree inspection and deletion), REAL
-// Sandbox removal/evidence export on synthetic environments (systemctl double), REAL admission, own-cycle memory, native dependency evaluation and
+// Sandbox removal/evidence export on synthetic Lambda environments, REAL admission, own-cycle memory, native dependency evaluation and
 // `new` over the same storage. Doubled: GitHub (tracker/CodeRepository, calls counted) and the calendar. Not evidence of a real VM, GitHub or model.
 const exists = (path: string) =>
   lstat(path).then(
@@ -546,7 +546,7 @@ test('AC2: open, closed-unmerged, protected or resource-holding Works are refuse
   assert.ok(cleanupConfirmed.kind === 'durable' && cleanupConfirmed.outcome === 'accepted', JSON.stringify(cleanupConfirmed));
   await h.delivery.cycle();
   assert.ok(
-    (await h.work())!.cleanup?.resources.every(item => item.state === 'removed'),
+    (await h.work())!.cleanup?.resources.every(item => item.state === 'removed' || item.state === 'absent'),
     'environment removed by the explicit cleanup',
   );
   const eligible = await h.plan('cancelled');

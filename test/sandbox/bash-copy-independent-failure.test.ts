@@ -138,7 +138,7 @@ for (const mode of ['projection', 'local-validation', 'result-rejection'] as con
       signal: signal.signal,
       vm,
       editSourceMaxBytes: 8192,
-      profileOrigin: 'factory-development-gondolin-0.14.0-stdin-capacity-v1',
+      profileOrigin: 'factory-lambda-ssh-channel-v1',
       copyOutput: true,
     });
     const tools = await connectReadTools(endpoint, context);

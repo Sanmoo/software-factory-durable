@@ -18,7 +18,7 @@ import { scope } from './doubles.js';
 import { deliveryRepository, environment, merged, ownFacts, realCleanupPorts, sandboxRoot, seedPublishedWork, store } from './delivery-fixture.js';
 
 // Ticket 30 storage-real flows: Pi Durable + SQLite, the REAL Records area (captures written by Records, inventory, session copies, confined
-// removal), REAL Sandbox removal/evidence export on synthetic environments (systemctl double). The host session read is covered in delivery-composition. Doubled: GitHub
+// removal), REAL Sandbox removal/evidence export on synthetic Lambda environments. The host session read is covered in delivery-composition. Doubled: GitHub
 // (CodeRepository) and the calendar (controlled instants). Not evidence of a real VM, GitHub or model.
 const day = 86_400_000;
 const exists = (path: string) =>
@@ -393,7 +393,7 @@ test('AC5/AC6/AC7: explicit cleanup of a cancelled Work — cancel first, plan o
   );
   assert.equal(work.cleanup?.explicit?.consumed, true);
   assert.ok(
-    work.cleanup?.resources.every(item => item.state === 'removed' && item.kind !== 'remote-branch'),
+    work.cleanup?.resources.every(item => (item.state === 'removed' || item.state === 'absent') && item.kind !== 'remote-branch'),
     JSON.stringify(work.cleanup?.resources),
   );
   assert.equal(h.repository.calls.filter(call => call.method === 'cleanupBranch').length, 0, "a cancelled Work's branch and GitHub are never touched");

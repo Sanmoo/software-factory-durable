@@ -1,16 +1,12 @@
-import { createHash } from 'node:crypto';
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { githubScratchPattern } from '../contracts/index.js';
-import { metadata, ownerSchema, privateDirectory } from './lifecycle.js';
 
 export type RuntimeListing = {
-  environments: { environment: string; workId: string | null }[];
   cache: { repositoryId: number | null; state: 'idle' | 'preparing' | 'unknown' }[];
   unknown: string[];
 };
-const environmentName = /^env-[a-f0-9]{64}$/;
 /** Sockets the controller (`control.sock`) and doctor (`factory.sock`) own in run/. */
 const ownSockets = ['control.sock', 'factory.sock'];
 const cacheState = z.object({ state: z.string() });
@@ -30,31 +26,13 @@ async function ownRunEntry(path: string, name: string): Promise<boolean> {
 
 /**
  * Ticket 26 (spec §5.2 boot step 3): read-only host inventory of the installation's own runtime resources, taken by the composition after the
- * exclusive lock and before the storage opens, even when every previous adapter/owner is dead. Environments carry the attribution read from
- * their own private metadata (no-follow, bounded) — null when unreadable or not derived from its Work identity; the per-repository host Git
- * cache states tell where an interrupted fetch/clone may still run; anything else is reported as unknown, never ignored. Nothing is created,
- * changed, executed or followed; no guest-writable tree is read.
+ * exclusive lock and before the storage opens, even when every previous owner is dead. The per-repository host Git cache states tell where an interrupted fetch/clone may still run; anything else is reported as unknown, never ignored. Nothing is created,
+ * changed, executed or followed.
  */
 export async function inventoryRuntime(root: string): Promise<RuntimeListing> {
   const canonical = await realpath(root);
-  const environments: RuntimeListing['environments'] = [];
-  const unknown: string[] = [];
-  const parent = join(canonical, 'environments');
-  for (const name of (await listing(parent)).sort()) {
-    if (!environmentName.test(name)) {
-      unknown.push(`environments/${name}`);
-      continue;
-    }
-    let workId: string | null = null;
-    try {
-      await privateDirectory(join(parent, name));
-      const owner = await metadata(join(parent, name, 'owner.json'), ownerSchema);
-      if (owner.environment === name && `env-${createHash('sha256').update(owner.workId).digest('hex')}` === name) workId = owner.workId;
-    } catch {
-      workId = null;
-    }
-    environments.push({ environment: name, workId });
-  }
+  // No adapter keeps its environments on the host (ADR 0017): whatever is under environments/ is unknown, never ignored.
+  const unknown = (await listing(join(canonical, 'environments'))).sort().map(name => `environments/${name}`);
   const cache: RuntimeListing['cache'] = [];
   const git = join(canonical, 'cache', 'git');
   for (const name of (await listing(git)).sort()) {
@@ -76,5 +54,5 @@ export async function inventoryRuntime(root: string): Promise<RuntimeListing> {
   for (const name of (await listing(join(canonical, 'run'))).sort()) {
     if (!(await ownRunEntry(join(canonical, 'run', name), name))) unknown.push(`run/${name}`);
   }
-  return { environments, cache, unknown };
+  return { cache, unknown };
 }

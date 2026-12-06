@@ -28,13 +28,12 @@ const allowed = {
   dashboard: ['contracts', 'protocol', 'control'],
 };
 
-const classified = `^(src|test)/(${zones.join('|')})/|^src/entrypoints/(cli|cli-arguments|triage-cli|triage-cli-arguments|setup|doctor|image-cleanup|configuration|configuration-schema|dashboard-configuration|release|release-build)\\.ts$|^src/entrypoints/(controller|worker|adapter|triager|dashboard)(\\.ts$|/)|^test/(entrypoints|architecture|runner|e2e)/|^scripts/(test-runner|agent-checks|skill-pack)/|^(\\.dependency-cruiser\\.cjs|eslint\\.config\\.mjs)$`;
+const classified = `^(src|test)/(${zones.join('|')})/|^src/entrypoints/(cli|cli-arguments|triage-cli|triage-cli-arguments|setup|doctor|image-cleanup|configuration|configuration-schema|dashboard-configuration|release|release-build)\\.ts$|^src/entrypoints/(controller|worker|triager|dashboard)(\\.ts$|/)|^test/(entrypoints|architecture|runner|e2e)/|^scripts/(test-runner|agent-checks|skill-pack)/|^(\\.dependency-cruiser\\.cjs|eslint\\.config\\.mjs)$`;
 
 const compositions = {
   cli: ['contracts', 'protocol', 'records', 'sandbox', 'control', 'workers'],
   controller: zones,
   worker: ['contracts', 'workers', 'protocol', 'records'],
-  adapter: ['contracts', 'sandbox', 'protocol', 'records'],
   // Spec #68 §6: the agent of a Triager attempt runs the Workers session with the shell of the Sandbox's Investigation Environment.
   triager: ['contracts', 'workers', 'sandbox', 'protocol', 'records'],
   // `factory web`: the Painel and the parser of its own config.yaml block, never the Sandbox the rest of the configuration names.
@@ -102,7 +101,6 @@ module.exports = {
       // Spec #68 §7: the MCP client of the Triager session.
       ['mcp', '^src/workers/', '(^|/)@earendil-works/pi-mcp(/|$)'],
       ['claude-code', '^src/workers/', '(^|/)@anthropic-ai/claude-agent-sdk'],
-      ['gondolin', '^src/sandbox/', '(^|/)(@earendil-works/)?gondolin(/|$)'],
       ['github', '^src/(platform/github|issue-tracker|code-repository)/', '(^|/)(@octokit/|octokit(/|$))'],
       // Ownership of an SDK binds production code (src/); tests and fixtures may load the real SDK they exercise
       // (maintainer decision, ADOPTION-PLAN.md S1, declared with the exclusion fix that first made these package targets visible).
