@@ -124,7 +124,7 @@ async function readFactoryDirectory(session: GitHubSession, repository: string, 
 export function environmentOperations(options: { github: GitHubAccess; factoryDirectory?: boolean }) {
   return {
     /**
-     * Ticket 44: the CURRENT tip of `base` (complete matching-refs listing, exact ref) and `.factory/environment.yaml` AT THAT COMMIT (contents
+     * The CURRENT tip of `base` (complete matching-refs listing, exact ref) and `.factory/environment.yaml` AT THAT COMMIT (contents
      * API with `ref=<sha>`), under the narrow `environment-read` grant (Contents R). A 404 of the file at a known commit is `missing`; any
      * failure to observe is `unavailable` (never absence). The file is parsed and validated here; nothing in it is executed.
      * With the `.factory/` directory switch on, the directory at that commit is read instead and returned `listed` for Control to evaluate.
