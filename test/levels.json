@@ -11,7 +11,6 @@
     "test/control/boot-rotation-rules.test.ts",
     "test/control/budget-question-rules.test.ts",
     "test/control/budget-rules.test.ts",
-    "test/control/capability-rules.test.ts",
     "test/control/channel-report-rules.test.ts",
     "test/control/checks-rules.test.ts",
     "test/control/continuation-rules.test.ts",

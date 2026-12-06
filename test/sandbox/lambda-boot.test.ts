@@ -3,15 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  createSandbox,
-  installationTagKey,
-  selectSandboxAdapter,
-  workTagKey,
-  type BootRef,
-  type EnvironmentRef,
-  type GuestExecResult,
-} from '../../src/sandbox/index.js';
+import { createSandbox, installationTagKey, workTagKey, type BootRef, type EnvironmentRef, type GuestExecResult } from '../../src/sandbox/index.js';
 import { connect, protocolVersion } from '../../src/protocol/index.js';
 import { accountClock, lambdaAccountFake } from './lambda-service-fake.js';
 import { lambdaGuestFake, testGuestAgentSource } from './lambda-guest-fake.js';
