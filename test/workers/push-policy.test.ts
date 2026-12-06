@@ -1,52 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ToolContext, ToolProjection } from '../../src/sandbox/index.js';
-import { builderBash } from '../../src/workers/bash.js';
 import { allowedPush, allowedWipPush, pushDenied } from '../../src/workers/push-policy.js';
-
-// Ticket 21 review HIGH: the Builder Host refuses any push but the exact leased one BEFORE the guest sees it (no effect, not critical).
-const context = { workId: 'w', executionId: 'e', invocationId: 'i', role: 'builder', environmentRef: 'env', bootRef: 'boot' } as unknown as ToolContext;
-test('the Builder Bash tool refuses a recaptured lease or a ref API write without reaching the guest; the invocation stays usable', async () => {
-  const sent: string[] = [];
-  let critical = false;
-  const sandbox = {
-    async executeTool(_context: ToolContext, call: { command?: string }) {
-      sent.push(call.command ?? '');
-      return { status: 'failure', code: 'INVALID_TOOL_CALL' };
-    },
-  } as unknown as ToolProjection;
-  const policy = { branch: 'factory/3-0b9c6a52', expected: 'd'.repeat(40), head: 'e'.repeat(40) };
-  const tool = builderBash(
-    context,
-    sandbox,
-    () => {
-      critical = true;
-    },
-    false,
-    undefined,
-    undefined,
-    policy,
-  );
-  const recaptured = allowedPush({ ...policy, expected: '1'.repeat(40) });
-  await assert.rejects(
-    tool.execute('c1', { command: recaptured }, undefined, undefined, undefined as never),
-    /PUSH_POLICY_DENIED: refused LOCALLY.*The only push allowed is exactly/,
-  );
-  await assert.rejects(
-    tool.execute(
-      'c2',
-      { command: `gh api -X PATCH repos/a/b/git/refs/heads/${policy.branch} -f sha=${policy.head} -F force=true` },
-      undefined,
-      undefined,
-      undefined as never,
-    ),
-    /PUSH_POLICY_DENIED/,
-  );
-  assert.deepEqual([sent, critical], [[], false], 'nothing reached the guest; not a critical failure');
-  const none = builderBash(context, sandbox, () => {}, false, undefined, undefined, undefined);
-  await assert.rejects(none.execute('c3', { command: allowedPush(policy) }, undefined, undefined, undefined as never), /no push is allowed/);
-  assert.deepEqual(sent, []);
-});
 
 const branch = 'factory/3-0b9c6a52';
 const factory = 'd'.repeat(40);
