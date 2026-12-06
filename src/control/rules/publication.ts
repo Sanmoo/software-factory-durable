@@ -273,11 +273,7 @@ export function otherPublications(works: readonly ListedWork[], self: { workId: 
 
 /** The own branches of the other Works of this installation in the same repository, whatever their state. */
 export const otherWorkBranches = (works: readonly ListedWork[], self: { workId: string; repositoryId: number }): string[] => [
-  ...new Set(
-    works
-      .filter(work => work.work_id !== self.workId && work.repository.repositoryId === self.repositoryId)
-      .flatMap(work => ownBranchOf(work) ?? []),
-  ),
+  ...new Set(works.filter(work => work.work_id !== self.workId && work.repository.repositoryId === self.repositoryId).flatMap(work => ownBranchOf(work) ?? [])),
 ];
 const ownBranchOf = (work: ListedWork) => work.publication?.branch ?? work.preservation?.branch ?? work.branch;
 /** The heads Control recorded for a Work's publication: attempted, linked, and the verified head it requested. */
@@ -344,8 +340,9 @@ export type PushActivity = NonNullable<Extract<DiscoveryObservation, { kind: 'ob
 type Push = Extract<PushActivity, { state: 'complete' }>['entries'][number];
 const absentTip = '0'.repeat(40);
 /**
- * The pushes that took a ref from its snapshot tip to its current one, newest first, or null when the activity cannot tell (unknown,
- * truncated before reaching the snapshot tip, or a gap). Pushes newer than the current tip (made after the refs were read) are skipped.
+ * The pushes that took a ref from its snapshot tip to its current one, newest first: the unbroken chain from the current tip back to the
+ * latest push that left the snapshot tip. Null when the activity cannot tell (unknown, truncated before that push, or a gap). Pushes newer
+ * than the current tip (made after the refs were read) are skipped.
  */
 function pushesSince(activity: PushActivity | undefined, from: string | undefined, to: string | undefined) {
   if (activity?.state !== 'complete') return null;
@@ -376,11 +373,11 @@ export function guestReachableRefChanges(
     now: Record<string, string>;
     activity: Record<string, PushActivity> | undefined;
     app: FactoryAppIdentity;
-    otherBranches: readonly string[];
+    otherBranches: readonly string[] | undefined;
   },
 ): string[] {
   const byApp = (actor: { login: string; id: number }) => actor.id === facts.app.id && actor.login.toLowerCase() === facts.app.login.toLowerCase();
-  const otherWork = new Set(facts.otherBranches.map(branch => `refs/heads/${branch}`));
+  const otherWork = new Set((facts.otherBranches ?? []).map(branch => `refs/heads/${branch}`));
   const explained = (ref: string) => {
     const pushes = pushesSince(facts.activity?.[ref], facts.before[ref], facts.now[ref]);
     if (!pushes || pushes.some(push => !push.actor)) return false;
@@ -578,7 +575,7 @@ export function decideDiscovery(input: {
       now: observation.refs.refs,
       activity: observation.refActivity,
       app: expect.app,
-      otherBranches: input.otherBranches ?? [],
+      otherBranches: input.otherBranches,
     }).slice(0, 16);
     if (input.wipPushes === true && unsettledConcurrentPushes(changed, observation.refs.refs, input.others ?? []))
       return { outcome: 'incomplete', reasons: [`CONCURRENT_WORK_PUSH_UNSETTLED:${changed.join(',')}`], candidates };

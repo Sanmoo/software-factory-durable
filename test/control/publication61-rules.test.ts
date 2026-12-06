@@ -524,3 +524,112 @@ test('an undecided read of a live basis is anything but a refused prompt or with
     'a verified basis without a head is never on origin',
   );
 });
+
+test("a ref a person moved in the window is not the guest's effect; one the Factory App moved outside a Work's own branch, or whose author is unread, still blocks", () => {
+  const person = { login: 'operator-one', id: 5 };
+  const zero = '0'.repeat(40);
+  const push = (before: string, after: string, actor: { login: string; id: number } | null = person) => ({ before, after, type: 'push', actor, at: 'x' });
+  const complete = (...entries: ReturnType<typeof push>[]) => ({ state: 'complete' as const, entries, truncated: false });
+  const others = otherPublications([record(a, attempted(a)), record(b, attempted(b))], { workId: a.workId, repositoryId: 3 });
+  const before: Record<string, string> = { ...main, 'refs/heads/people': '1'.repeat(40), [`refs/heads/${b.branch}`]: b.head };
+  const decide = (now: Record<string, string>, refActivity: Record<string, unknown> | undefined, otherBranches = [b.branch]) => {
+    const decision = decideDiscovery({
+      expect: expectOf(a),
+      attempted: true,
+      refsBefore: before,
+      others,
+      otherBranches,
+      observation: { ...observed(a, { ...now, [`refs/heads/${a.branch}`]: a.head }), ...(refActivity ? { refActivity } : {}) } as Parameters<
+        typeof decideDiscovery
+      >[0]['observation'],
+    });
+    return [decision.outcome, decision.reasons];
+  };
+  const moved = { ...before, 'refs/heads/people': '2'.repeat(40) };
+  const linked = ['linked', []];
+  const blockedBy = (refs: string) => ['blocked', [`UNEXPECTED_REF_CHANGE:${refs}`]];
+
+  // People's pushes: moved (in several pushes, ignoring a later one made after the refs were read), created and deleted.
+  assert.deepEqual(
+    decide(moved, {
+      'refs/heads/people': complete(push('2'.repeat(40), '9'.repeat(40)), push('3'.repeat(40), '2'.repeat(40)), push('1'.repeat(40), '3'.repeat(40))),
+    }),
+    linked,
+  );
+  assert.deepEqual(
+    decide({ ...before, 'refs/heads/new': '4'.repeat(40) }, { 'refs/heads/new': complete(push(zero, '4'.repeat(40))) }),
+    linked,
+    'created by a person',
+  );
+  const deleted = Object.fromEntries(Object.entries(before).filter(([ref]) => ref !== 'refs/heads/people'));
+  assert.deepEqual(decide(deleted, { 'refs/heads/people': complete(push('1'.repeat(40), zero)) }), linked, 'deleted by a person');
+  assert.deepEqual(
+    decide({ ...before, [`refs/heads/${b.branch}`]: 'e'.repeat(40) }, { [`refs/heads/${b.branch}`]: complete(push(b.head, 'e'.repeat(40))) }),
+    linked,
+    "a person's push on another Work's branch",
+  );
+
+  // The Factory App: another Work's own branch it moved is that Work's publication, at a head Control never recorded too.
+  const byApp = (from: string, to: string) => push(from, to, app);
+  assert.deepEqual(
+    decide({ ...before, [`refs/heads/${b.branch}`]: 'e'.repeat(40) }, { [`refs/heads/${b.branch}`]: complete(byApp(b.head, 'e'.repeat(40))) }),
+    linked,
+  );
+  assert.deepEqual(
+    decide({ ...before, 'refs/heads/factory/9-old': 'e'.repeat(40) }, { 'refs/heads/factory/9-old': complete(byApp(zero, 'e'.repeat(40))) }, [
+      b.branch,
+      'factory/9-old',
+    ]),
+    linked,
+    'the branch of another Work of the installation, whatever its state',
+  );
+  // ... but anywhere else, a deletion of that branch, or a person's push it then moved on, still block.
+  assert.deepEqual(
+    decide(moved, { 'refs/heads/people': complete(byApp('1'.repeat(40), '2'.repeat(40))) }),
+    blockedBy('refs/heads/people'),
+    'the App on a branch of no Work',
+  );
+  assert.deepEqual(
+    decide(moved, { 'refs/heads/people': complete(byApp('3'.repeat(40), '2'.repeat(40)), push('1'.repeat(40), '3'.repeat(40))) }),
+    blockedBy('refs/heads/people'),
+    "one push of the App among people's",
+  );
+  const withoutB = Object.fromEntries(Object.entries(before).filter(([ref]) => ref !== `refs/heads/${b.branch}`));
+  assert.deepEqual(
+    decide(withoutB, { [`refs/heads/${b.branch}`]: complete(byApp(b.head, zero)) }),
+    blockedBy(`refs/heads/${b.branch}`),
+    "the App deleted another Work's branch",
+  );
+  assert.deepEqual(
+    decide({ ...before, 'refs/heads/people': 'e'.repeat(40) }, { 'refs/heads/people': complete(byApp('1'.repeat(40), 'e'.repeat(40))) }, []),
+    blockedBy('refs/heads/people'),
+  );
+  assert.deepEqual(
+    decide(moved, { 'refs/heads/people': complete(push('1'.repeat(40), '2'.repeat(40), { login: app.login, id: 1 })) }),
+    linked,
+    'an account named like the App is not the pinned App',
+  );
+
+  // An author that cannot be read: the activity unknown, absent, truncated, not reaching the snapshot tip, or a push without its actor.
+  for (const [activity, label] of [
+    [undefined, 'activity not reported'],
+    [{ 'refs/heads/people': { state: 'unknown', code: 'GITHUB_QUERY_FAILED' } }, 'activity unknown'],
+    [{}, 'the ref beyond the bound'],
+    [{ 'refs/heads/people': complete() }, 'no push reported'],
+    [{ 'refs/heads/people': complete(push('3'.repeat(40), '2'.repeat(40))) }, 'the pushes do not reach the snapshot tip'],
+    [{ 'refs/heads/people': complete(push('3'.repeat(40), '2'.repeat(40)), push('1'.repeat(40), '4'.repeat(40))) }, 'a gap between two pushes'],
+    [{ 'refs/heads/people': complete(push('1'.repeat(40), '2'.repeat(40), null)) }, 'a push without its actor'],
+    [{ 'refs/heads/people': { ...complete(push('3'.repeat(40), '2'.repeat(40))), truncated: true } }, 'truncated before the snapshot tip'],
+  ] as const)
+    assert.deepEqual(decide(moved, activity as Record<string, unknown> | undefined), blockedBy('refs/heads/people'), label);
+  assert.deepEqual(
+    decide(moved, { 'refs/heads/people': { ...complete(push('1'.repeat(40), '2'.repeat(40))), truncated: true } }),
+    linked,
+    'truncated after the pushes of the window: their authors are all read',
+  );
+  // A tag has no push activity: it still blocks, next to a person's push that does not.
+  assert.deepEqual(
+    decide({ ...moved, 'refs/tags/v9': a.head }, { 'refs/heads/people': complete(push('1'.repeat(40), '2'.repeat(40))) }),
+    blockedBy('refs/tags/v9'),
+  );
+});

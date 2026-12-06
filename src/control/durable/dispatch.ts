@@ -530,6 +530,9 @@ function discoveryObservation(read: PublicationRead, ticket: WorkRecord['ticket'
   return { kind: 'observed', repositoryId: read.repositoryId, candidates: issue.candidates, ...observedRemoteFacts(read, branch) };
 }
 
+/** After an attempt, the request's refs snapshot: the push activity of each ref changed since it is read too. */
+const refsSinceOf = (attempted: boolean, publication: PublicationView) => (attempted && publication.refsBefore ? { refsSince: publication.refsBefore } : {});
+
 /** The own branch tip, refs, base protection and comparisons a complete publication read reported (unknown, never absent, when not). */
 function observedRemoteFacts(read: ObservedPublicationRead, branch: string) {
   const tip = read.branches[branch];
@@ -1868,7 +1871,7 @@ export function createDispatcher(deps: {
           ...(compareFrom ? { compareFrom } : {}),
           preserve: preservationTips(known),
           // Who moved each ref changed since the request's snapshot: only a change the guest may have made blocks.
-          ...(attempted && publication.refsBefore ? { refsSince: publication.refsBefore } : {}),
+          ...refsSinceOf(attempted, publication),
         });
         observedAt = read.observedAt;
         observation = discoveryObservation(read, work.ticket, publication.branch, jira);
