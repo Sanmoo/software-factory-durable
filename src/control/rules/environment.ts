@@ -11,7 +11,7 @@ import {
   type EnvironmentDeclarationObservation,
   type FactoryDirectoryListing,
 } from '../../contracts/index.js';
-import type { Impediment, WorkEnvironment } from '../types.js';
+import type { Impediment, OriginDivergenceView, WorkEnvironment } from '../types.js';
 
 /** Ticket 44: the Work-scoped impediments of the environment declaration (any of them keeps the Work from starting). */
 export const environmentImpedimentCodes = ['ENVIRONMENT_NOT_EVALUATED', 'ENVIRONMENT_NOT_DECLARED', 'ENVIRONMENT_DECLARATION_INVALID'] as const;
@@ -71,6 +71,63 @@ export function evaluateFactoryDirectory(
   return { kind: 'declared', observedAt, commit, sha256: hash, declaration: { files } };
 }
 
+/** A declared read on a Work: the first pin, the same pin (null: nothing to record), the base moved under the same declaration, or a change. */
+function pinnedOutcome(current: WorkEnvironment, observation: Extract<EnvironmentDeclarationObservation, { kind: 'declared' }>, at: string) {
+  const before = current.state === 'pinned' ? current.pin : null;
+  if (before?.commit === observation.commit && before.sha256 === observation.sha256) return null;
+  const same = before?.sha256 === observation.sha256;
+  const { commit, sha256, declaration } = observation;
+  return {
+    environment: {
+      state: 'pinned' as const,
+      pinnedAt: current.state === 'pinned' && same ? current.pinnedAt : at,
+      observedAt: observation.observedAt,
+      pin: { path: pinPath(declaration), commit, sha256, declaration },
+    },
+    impediment: null,
+    event: !before ? `environment-pinned:${commit}:${sha256}` : same ? null : `environment-changed:${before.commit}:${before.sha256}->${commit}:${sha256}`,
+  };
+}
+
+/** An Execution as far as the base of its checkout goes: the commit it was built on (null: none was) and whether it restarted from the base. */
+type StartedExecution = {
+  executionId: string;
+  request: { baseCommit: string | null };
+  bootNotice?: { origin?: 'rewritten' | 'restarted' | undefined } | undefined;
+};
+
+/** (pure) The base commit the Work's checkout was first built on since its last restart from the base (Executions oldest first), or null. */
+export function startedBase(executions: readonly StartedExecution[]): string | null {
+  const restart = executions.findLastIndex(item => item.bootNotice?.origin === 'restarted');
+  return (
+    executions
+      .slice(Math.max(0, restart))
+      .map(item => item.request.baseCommit)
+      .find((commit): commit is string => typeof commit === 'string') ?? null
+  );
+}
+
+/** A restart from the base that the Work branch's absence asked about and that no Execution started yet. */
+function restartPending(executions: readonly StartedExecution[], divergence: OriginDivergenceView | undefined): boolean {
+  if (divergence?.kind !== 'branch-absent' || !(divergence.state === 'awaiting-answer' || divergence.state === 'restart-authorized')) return false;
+  const asked = executions.findIndex(item => item.executionId === divergence.executionId);
+  return !executions.slice(asked + 1).some(item => item.bootNotice?.origin === 'restarted');
+}
+
+/**
+ * (pure) The commit whose declaration the next Execution of the Work prepares its guest from: the base its checkout is built on. Null is
+ * the tip of the base, read with the declaration (a first Execution, or a restart from the base); otherwise the base the Work started
+ * from, which a Recovery or a resumption continues. A declaration changed on the Work branch never defines the guest.
+ */
+export function environmentCommit(work: {
+  previousExecutions?: readonly StartedExecution[] | undefined;
+  execution?: StartedExecution | null | undefined;
+  originDivergence?: OriginDivergenceView | undefined;
+}): string | null {
+  const executions = [...(work.previousExecutions ?? []), ...(work.execution ? [work.execution] : [])];
+  return restartPending(executions, work.originDivergence) ? null : startedBase(executions);
+}
+
 const pinPath = (declaration: EnvironmentDeclaration) => (isFactoryDirectoryDeclaration(declaration) ? factoryDirectoryPath : environmentDeclarationPath);
 
 /** The state of a Work created by this release before its first read (admission or `factory new`). */
@@ -87,35 +144,20 @@ export function environmentNotEvaluated(since: string): { environment: WorkEnvir
 }
 
 /**
- * Ticket 44 (pure): what one read of the declaration does to a Work. Only a Work whose environment is not pinned yet changes (a legacy Work
- * without `environment` never does: it was admitted before ticket 44 and keeps its prepared generic environment). `declared` pins it (by
- * commit + sha256) and lifts the environment impediments; `missing`/`invalid` keep the Work from starting with an impediment that says what to
- * create or which paths are wrong; `unavailable` keeps it not evaluated. Never a fallback to the generic guest.
+ * (pure) What one read of the declaration does to a Work (a legacy Work without `environment` never changes: it keeps its prepared
+ * generic environment). `declared` pins it (by commit + sha256) and lifts the environment impediments; a pinned Work follows the
+ * declaration read again, and a change of it is a history entry naming both. `missing`/`invalid` keep the Work from starting with an
+ * impediment that says what to create or which paths are wrong, also when another declaration was pinned before: never a return to it.
+ * `unavailable` keeps a Work not evaluated and concludes nothing about a pinned one. Never a fallback to the generic guest.
  */
 export function environmentOutcome(
   current: WorkEnvironment | undefined,
   observation: EnvironmentDeclarationObservation,
   context: { workId: string; repository: string; base: string; at: string },
 ): { environment: WorkEnvironment; impediment: Impediment | null; event: string | null } | null {
-  if (!current || current.state === 'pinned') return null;
+  if (!current) return null;
   const where = `${context.repository} (${context.base}`;
-  if (observation.kind === 'declared') {
-    return {
-      environment: {
-        state: 'pinned',
-        pinnedAt: context.at,
-        observedAt: observation.observedAt,
-        pin: {
-          path: pinPath(observation.declaration),
-          commit: observation.commit,
-          sha256: observation.sha256,
-          declaration: observation.declaration,
-        },
-      },
-      impediment: null,
-      event: `environment-pinned:${observation.commit}:${observation.sha256}`,
-    };
-  }
+  if (observation.kind === 'declared') return pinnedOutcome(current, observation, context.at);
   const texts = declarationTexts(observation);
   if (observation.kind === 'missing') {
     return {
@@ -160,13 +202,24 @@ export function environmentOutcome(
       }),
     };
   }
+  return unreadOutcome(current, observation, context.at, where);
+}
+
+/** An unread declaration: a Work not pinned yet stays not evaluated (it never starts on a guess); a pinned one is left as it is. */
+function unreadOutcome(
+  current: WorkEnvironment,
+  observation: Extract<EnvironmentDeclarationObservation, { kind: 'unavailable' }>,
+  at: string,
+  where: string,
+): { environment: WorkEnvironment; impediment: Impediment; event: null } | null {
+  if (current.state === 'pinned') return null;
   return {
-    environment: { state: 'not-evaluated', since: current.state === 'not-evaluated' ? current.since : context.at, code: observation.code },
+    environment: { state: 'not-evaluated', since: current.state === 'not-evaluated' ? current.since : at, code: observation.code },
     event: null,
     impediment: impediment({
       code: 'ENVIRONMENT_NOT_EVALUATED',
       scope: 'work',
-      since: context.at,
+      since: at,
       nextStep:
         `The environment declaration of ${where}) could not be read (${observation.code}); nothing is concluded and the Work does not start until it is read. ${observation.nextStep}`.slice(
           0,

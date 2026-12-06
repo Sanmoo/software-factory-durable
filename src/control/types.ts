@@ -1430,8 +1430,8 @@ export type PollingView = {
 
 /**
  * The Work's environment declaration (`.factory/environment.yaml`, or the `.factory/` directory behind the switch, at the base commit;
- * `layout: 'directory'` marks the latter). Only `pinned` lets the Work start; it is
- * read once and never re-read (a later change of the file affects later Works only). The other states keep an impediment and are re-read.
+ * `layout: 'directory'` marks the latter). Only `pinned` lets the Work start. It is read again at the base the checkout of the next
+ * Execution is built on, and a change re-pins it (ADR 0017); the other states keep an impediment and are re-read.
  */
 export type WorkEnvironment =
   | { state: 'not-evaluated'; since: string; code: string | null }

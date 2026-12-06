@@ -137,6 +137,9 @@ export type Remote = {
   /** What readEnvironmentDeclaration observes or lists (default: `declaredEnvironment` at the base tip); not tracked in `calls`. */
   environment?: EnvironmentDeclarationRead extends infer O ? (O extends unknown ? Omit<O, 'observedAt'> : never) : never;
   environmentReads?: number;
+  /** What readEnvironmentDeclaration observes at a given commit, before `environment`; and the commits it was read at (null: the base tip). */
+  environmentAt?: Record<string, EnvironmentDeclarationRead extends infer O ? (O extends unknown ? Omit<O, 'observedAt'> : never) : never>;
+  environmentReadsAt?: (string | null)[];
   /** The stacks API per repository: absent = native stacks offered; `unsupported` = its 404; `unavailable` = a failed read. */
   stacks?: Record<string, 'unsupported' | Unavailable>;
   /** the native stacks `joinStack` built, bottom to top. */
@@ -198,6 +201,8 @@ export function ticket(number: number, overrides: Partial<TicketRef> = {}): Tick
     ...overrides,
   };
 }
+/** The tip of `main` as the refs of the double report it. */
+const baseTip = (remote: Remote) => (remote.refs?.main && remote.refs.main !== 'unknown' ? remote.refs.main : 'b'.repeat(40));
 export function remoteIssue(number: number, overrides: Partial<RemoteIssue> = {}): RemoteIssue {
   return { ref: ticket(number), state: 'open', labels: [{ id: 55, name: 'ready-for-agent' }], ...overrides };
 }
@@ -645,17 +650,14 @@ export function githubDoubles(remote: Remote) {
         },
         query,
       ),
-    readEnvironmentDeclaration: async () => {
+    readEnvironmentDeclaration: async input => {
       remote.environmentReads = (remote.environmentReads ?? 0) + 1;
-      return {
-        observedAt: observedAt(),
-        ...(remote.environment ?? {
-          kind: 'declared',
-          commit: remote.main ?? 'b'.repeat(40),
-          sha256: declaredEnvironmentSha256,
-          declaration: declaredEnvironment,
-        }),
-      } as EnvironmentDeclarationRead;
+      (remote.environmentReadsAt ??= []).push(input.commit ?? null);
+      const at = input.commit ? remote.environmentAt?.[input.commit] : undefined;
+      const read = at ??
+        remote.environment ?? { kind: 'declared', commit: remote.main ?? baseTip(remote), sha256: declaredEnvironmentSha256, declaration: declaredEnvironment };
+      // A read at a commit observes that commit.
+      return { observedAt: observedAt(), ...read, ...(input.commit && 'commit' in read ? { commit: input.commit } : {}) } as EnvironmentDeclarationRead;
     },
     findPublication: correlation =>
       track(

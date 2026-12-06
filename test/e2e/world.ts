@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
@@ -7,7 +8,7 @@ import { serveDashboard } from '../../src/dashboard/index.js';
 import { composeProductionTriage } from '../../src/entrypoints/controller/composition.js';
 import { createJiraHttpTransport } from '../../src/issue-tracker/index.js';
 import { executionClock } from '../control/budget-doubles.js';
-import { checkRun, crossReferenced, issue, pull, type World, type WorldIssue, type WorldPull } from '../entrypoints/github-world-fixture.js';
+import { checkRun, crossReferenced, defaultEnvironmentFile, issue, pull, type World, type WorldIssue, type WorldPull } from '../entrypoints/github-world-fixture.js';
 import { jiraHttpWorld, jiraOrigin, type HttpCard } from '../entrypoints/jira-http-world.js';
 import { effective, lambdaWorld, remoteUrl, runComposedControl, tip, type RepositoryChange } from '../entrypoints/lambda-composed-fixture.js';
 import { inProcessOperator } from '../entrypoints/triage-cli-fixture.js';
@@ -33,6 +34,8 @@ const associationOf = { developer: 'COLLABORATOR', 'other person': 'NONE' } as c
 const jiraDeveloper = 'acc-developer';
 /** The tip of `main` after the developer merges another PR. */
 const movedBase = '4'.repeat(40);
+/** The tip of `main` after the developer merges a PR that changes the Declaração de ambiente. */
+const environmentBase = '5'.repeat(40);
 const body = 'Add docs/FACTORY_SMOKE.md. Validation: test -f docs/FACTORY_SMOKE.md';
 /** The `triage` block of every Ticket source of the world: the default label names. */
 export const triageLabels = { needsTriage: 'needs-triage', needsInfo: 'needs-info', readyForHuman: 'ready-for-human', wontfix: 'wontfix' };
@@ -100,6 +103,8 @@ export class FactoryWorld {
   private lastReviewId = 81000;
   /** The base moved with a change that conflicts with every commit of the Work that did not incorporate it. */
   private conflictingBase = false;
+  /** The Declaração de ambiente the developer merged into the base: its commit and hash. */
+  environmentChange: { commit: string; sha256: string } | undefined;
   private slots = 2;
   /** The scenario's Card has no component: no route to the repository until one is put on it. */
   private cardWithoutComponent = false;
@@ -837,6 +842,23 @@ export class FactoryWorld {
     await world.update(state => {
       state.checks!.branches!.main!.sha = movedBase;
       (state.refs ??= {}).main = movedBase;
+      this.follow(state);
+    });
+  }
+
+  /**
+   * The developer merges another PR that changes the Declaração de ambiente: the base moves to a commit whose `.factory/environment.yaml`
+   * declares one package more, and that commit can be cloned from `origin`. Returns the commit and the hash of the new declaration.
+   */
+  async mergesEnvironmentChange() {
+    const { world, guests } = await this.factory();
+    const declaration = `${defaultEnvironmentFile}  - name: flock\n    version: 2.41.6-r1\n`;
+    this.environmentChange = { commit: environmentBase, sha256: createHash('sha256').update(declaration).digest('hex') };
+    guests.world.origins[remoteUrl]!.commits.push(environmentBase);
+    await world.update(state => {
+      state.checks!.branches!.main!.sha = environmentBase;
+      (state.refs ??= {}).main = environmentBase;
+      ((state.environmentFilesAt ??= {})['acme/project'] ??= {})[environmentBase] = declaration;
       this.follow(state);
     });
   }

@@ -30,16 +30,8 @@ test('a new Work starts not evaluated, with the impediment that says the declara
   });
 });
 
-test('a Work without an environment or already pinned is never changed by a read', () => {
-  const missing = { kind: 'missing' as const, observedAt, commit };
-  assert.equal(environmentOutcome(undefined, missing, context), null);
-  const pin = {
-    path: '.factory/environment.yaml',
-    commit: 'a'.repeat(40),
-    sha256: 'e'.repeat(64),
-    declaration: { schemaVersion: 1 as const, apk: [], images: [] },
-  };
-  assert.equal(environmentOutcome({ state: 'pinned', pin, pinnedAt: at, observedAt }, missing, context), null);
+test('a Work without an environment is never changed by a read', () => {
+  assert.equal(environmentOutcome(undefined, { kind: 'missing' as const, observedAt, commit }, context), null);
 });
 
 test('a declared file pins the environment by commit and hash and lifts the impediment', () => {

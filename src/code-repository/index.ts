@@ -164,8 +164,9 @@ export interface CodeRepository {
   readFeedback?(query: FeedbackQuery): Promise<FeedbackObservation>;
   /** `.factory/environment.yaml` at the CURRENT tip of `base` (commit + sha256 of its bytes + the validated declaration), or with the
    * directory switch on the `.factory/` directory listed with its contents, GET only.
+   * With `commit`, the same read at that commit instead of the tip of `base`.
    * Absent = no environment is ever pinned: the Works of a repository whose port cannot read it never start (no fallback to the generic guest). */
-  readEnvironmentDeclaration?(input: { repo: GitHubScope; base: string }): Promise<EnvironmentDeclarationRead>;
+  readEnvironmentDeclaration?(input: { repo: GitHubScope; base: string; commit?: string }): Promise<EnvironmentDeclarationRead>;
 }
 export { parseEnvironmentDeclaration } from './environment.js';
 export type { ConversationCommentFact, FeedbackAuthor, FeedbackObservation, FeedbackQuery, ReviewCommentFact, ReviewFact } from './feedback.js';

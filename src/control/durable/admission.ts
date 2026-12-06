@@ -5,7 +5,16 @@ import { defineDoc, defineDocFamily } from '@earendil-works/pi-durable';
 import type { GitHubTicketRef, JiraTicketRef, TicketRef } from '../../issue-tracker/index.js';
 import type { EnvironmentDeclarationObservation } from '../../contracts/index.js';
 import { environmentImpedimentCodes, environmentNotEvaluated, environmentOutcome } from '../rules/environment.js';
-import type { ControlInput, ControlReceipt, DependencyEvaluation, ForgottenWork, Impediment, JiraAuthorizationEvidence, WorkView } from '../types.js';
+import type {
+  ControlInput,
+  ControlReceipt,
+  DependencyEvaluation,
+  ForgottenWork,
+  Impediment,
+  JiraAuthorizationEvidence,
+  WorkEnvironment,
+  WorkView,
+} from '../types.js';
 import { ticketKey } from '../rules/admission.js';
 import { initialBudget } from '../rules/budget.js';
 import { relabelCycleDecision } from '../rules/cycles.js';
@@ -550,14 +559,19 @@ export async function recordDependencies(
 }
 
 /**
- * Ticket 44: record one read of the environment declaration on a pending Work whose environment is not pinned yet (one commit: state,
- * environment impediments, history on a change). A pinned or legacy Work is left unchanged (the pin is never re-read).
+ * Record one read of the environment declaration on an open Work (one commit: state, environment impediments, history on a change), by
+ * polling or by the dispatch of an Execution. A legacy Work is left unchanged. Returns the Work's environment after the commit.
  */
-export async function recordEnvironment(session: Session, work_id: string, observation: EnvironmentDeclarationObservation): Promise<'recorded' | 'skipped'> {
+export async function recordEnvironment(
+  session: Session,
+  work_id: string,
+  observation: EnvironmentDeclarationObservation,
+  origin: 'github-polling' | 'controller-dispatch' = 'github-polling',
+): Promise<{ kind: 'recorded' | 'skipped'; environment: WorkEnvironment | undefined }> {
   return session.commit(async tx => {
     const document = await tx.doc(works, work_id, null);
     const work = document.work;
-    if (!work || work.result !== 'open') return 'skipped' as const;
+    if (!work || work.result !== 'open') return { kind: 'skipped' as const, environment: undefined };
     const at = new Date().toISOString();
     const outcome = environmentOutcome(work.environment, observation, {
       workId: work_id,
@@ -565,15 +579,17 @@ export async function recordEnvironment(session: Session, work_id: string, obser
       base: work.repository.base,
       at,
     });
-    if (!outcome) return 'skipped' as const;
+    if (!outcome)
+      // Read after the commit settles: a plain copy, never the transaction's view.
+      if (!outcome) return { kind: 'skipped' as const, environment: work.environment && (JSON.parse(JSON.stringify(work.environment)) as WorkEnvironment) };
     const known = new Map(work.impediments.map(item => [item.code, item.since]));
     work.impediments = [
       ...work.impediments.filter(item => !(environmentImpedimentCodes as readonly string[]).includes(item.code)),
       ...(outcome.impediment ? [{ ...outcome.impediment, since: known.get(outcome.impediment.code) ?? outcome.impediment.since ?? at }] : []),
     ];
     work.environment = outcome.environment;
-    if (outcome.event) work.history.push({ at, event: 'environment-evaluated', origin: 'github-polling', detail: outcome.event });
-    return 'recorded' as const;
+    if (outcome.event) work.history.push({ at, event: 'environment-evaluated', origin, detail: outcome.event });
+    return { kind: 'recorded' as const, environment: outcome.environment };
   }, BACKGROUND_CONTEXT);
 }
 

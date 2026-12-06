@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { imageReferenceParts, validateEnvironmentDeclaration } from '../../src/contracts/index.js';
-import { environmentNotEvaluated, environmentOutcome } from '../../src/control/rules/environment.js';
+import { environmentCommit, environmentNotEvaluated, environmentOutcome } from '../../src/control/rules/environment.js';
 import { automaticStartRemedy, blockedStartImpediment, refusedWithoutActivity, retriesEnvironmentBase } from '../../src/control/rules/recovery.js';
 
 const digest = `sha256:${'a'.repeat(64)}`;
@@ -84,7 +84,6 @@ test('ticket 44: environmentOutcome pins a declared file once; missing/invalid/u
     context,
   )!;
   assert.deepEqual([pinned.environment.state, pinned.impediment, pinned.event], ['pinned', null, `environment-pinned:${'a'.repeat(40)}:${'e'.repeat(64)}`]);
-  assert.equal(environmentOutcome(pinned.environment, { kind: 'missing', observedAt: at, commit: 'b'.repeat(40) }, context), null, 'a pin is never re-read');
   assert.equal(
     environmentOutcome(undefined, { kind: 'missing', observedAt: at, commit: 'b'.repeat(40) }, context),
     null,
@@ -107,6 +106,95 @@ test('ticket 44: environmentOutcome pins a declared file once; missing/invalid/u
   assert.match(invalid.impediment!.nextStep, /apk\[0\]\.version: inexact/);
   const unread = environmentOutcome(initial.environment, { kind: 'unavailable', observedAt: at, code: 'GITHUB_RATE_LIMITED', nextStep: 'wait' }, context)!;
   assert.deepEqual([unread.environment.state, unread.impediment?.code], ['not-evaluated', 'ENVIRONMENT_NOT_EVALUATED']);
+});
+
+test('a pinned declaration read again: a change re-pins it and the history names both, a missing or invalid one blocks without going back to the old one, an unread one keeps it', () => {
+  const at = '2026-12-05T13:44:00.000Z';
+  const context = { workId: 'w', repository: 'acme/project', base: 'main', at };
+  const old = { schemaVersion: 1 as const, apk: [{ name: 'libstdc++', version: '15.2.0-r2' }], images: [] };
+  const fresh = { schemaVersion: 1 as const, apk: [...old.apk, { name: 'flock', version: '2.41.6-r1' }], images: [] };
+  const pinned = environmentOutcome(
+    environmentNotEvaluated(at).environment,
+    { kind: 'declared', observedAt: at, commit: 'a'.repeat(40), sha256: '1'.repeat(64), declaration: old },
+    context,
+  )!.environment;
+  assert.equal(
+    environmentOutcome(pinned, { kind: 'declared', observedAt: at, commit: 'a'.repeat(40), sha256: '1'.repeat(64), declaration: old }, context),
+    null,
+    'the same declaration at the same commit changes nothing',
+  );
+  const moved = environmentOutcome(pinned, { kind: 'declared', observedAt: at, commit: 'b'.repeat(40), sha256: '1'.repeat(64), declaration: old }, context)!;
+  assert.deepEqual(
+    [moved.environment.state === 'pinned' && moved.environment.pin.commit, moved.event, moved.impediment],
+    ['b'.repeat(40), null, null],
+    'a base that moved without changing the declaration is followed, without a history entry',
+  );
+  const later = { ...context, at: '2026-12-05T15:00:00.000Z' };
+  const changed = environmentOutcome(
+    pinned,
+    { kind: 'declared', observedAt: later.at, commit: 'c'.repeat(40), sha256: '2'.repeat(64), declaration: fresh },
+    later,
+  )!;
+  assert.equal(changed.impediment, null);
+  assert.equal(changed.event, `environment-changed:${'a'.repeat(40)}:${'1'.repeat(64)}->${'c'.repeat(40)}:${'2'.repeat(64)}`);
+  assert.deepEqual(
+    changed.environment.state === 'pinned' && [changed.environment.pin.commit, changed.environment.pin.declaration, changed.environment.pinnedAt],
+    ['c'.repeat(40), fresh, later.at],
+  );
+  const invalid = environmentOutcome(
+    pinned,
+    { kind: 'invalid', observedAt: at, commit: 'c'.repeat(40), sha256: '3'.repeat(64), errors: [{ path: 'apk[0].version', message: 'inexact' }] },
+    context,
+  )!;
+  assert.deepEqual([invalid.environment.state, invalid.impediment?.code], ['invalid', 'ENVIRONMENT_DECLARATION_INVALID']);
+  assert.equal(invalid.event, `environment-invalid:${'c'.repeat(40)}:${'3'.repeat(64)}`);
+  const missing = environmentOutcome(pinned, { kind: 'missing', observedAt: at, commit: 'c'.repeat(40) }, context)!;
+  assert.deepEqual([missing.environment.state, missing.impediment?.code], ['not-declared', 'ENVIRONMENT_NOT_DECLARED']);
+  assert.equal(
+    environmentOutcome(pinned, { kind: 'unavailable', observedAt: at, code: 'GITHUB_RATE_LIMITED', nextStep: 'wait' }, context),
+    null,
+    'an unread declaration concludes nothing about the pinned one',
+  );
+});
+
+test('the declaration of the next Execution is the one of the base its checkout is built on: the tip until a checkout started, then the base the Work started from', () => {
+  type Executions = Parameters<typeof environmentCommit>[0];
+  const execution = (executionId: string, baseCommit: string | null, restarted = false) =>
+    ({ executionId, request: { baseCommit }, ...(restarted ? { bootNotice: { origin: 'restarted' as const } } : {}) }) as NonNullable<Executions['execution']>;
+  assert.equal(environmentCommit({ previousExecutions: [], execution: null }), null, 'a first Execution starts from the tip of the base');
+  assert.equal(
+    environmentCommit({ previousExecutions: [], execution: execution('e1', null) }),
+    null,
+    'an Execution released before its start built no checkout',
+  );
+  assert.equal(
+    environmentCommit({ previousExecutions: [execution('e1', null), execution('e2', 'a'.repeat(40))], execution: execution('e3', 'b'.repeat(40)) }),
+    'a'.repeat(40),
+    'a Recovery continues the base the Work started from',
+  );
+  const divergence = (state: 'awaiting-answer' | 'restart-authorized' | 'end-authorized') => ({
+    kind: 'branch-absent' as const,
+    at: '2026-12-05T13:44:00.000Z',
+    branch: 'factory/3-w',
+    confirmed: 'c'.repeat(40),
+    questionId: 'q',
+    executionId: 'e2',
+    state,
+    resolvedAt: null,
+  });
+  const asked = { previousExecutions: [execution('e1', 'a'.repeat(40))], execution: execution('e2', null) };
+  assert.equal(environmentCommit({ ...asked, originDivergence: divergence('awaiting-answer') }), null, 'a restart from the base waits on the tip');
+  assert.equal(environmentCommit({ ...asked, originDivergence: divergence('restart-authorized') }), null);
+  assert.equal(environmentCommit({ ...asked, originDivergence: divergence('end-authorized') }), 'a'.repeat(40));
+  assert.equal(
+    environmentCommit({
+      previousExecutions: [...asked.previousExecutions, asked.execution!, execution('e3', 'd'.repeat(40), true)],
+      execution: execution('e4', 'e'.repeat(40)),
+      originDivergence: divergence('restart-authorized'),
+    }),
+    'd'.repeat(40),
+    'after the restart, the base it restarted from',
+  );
 });
 
 test('ticket 44: environment base refusals settle at once and only their operator retry retries the base, with the cause shown', () => {

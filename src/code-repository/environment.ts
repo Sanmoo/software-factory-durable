@@ -121,6 +121,16 @@ async function readFactoryDirectory(session: GitHubSession, repository: string, 
   return { kind: 'listed' as const, commit, entries };
 }
 
+/** The commit at the tip of `base` (complete matching-refs listing, exact ref), or null when there is no such branch. */
+async function baseTip(session: GitHubSession, repository: string, base: string): Promise<string | null> {
+  const refs = z
+    .array(z.object({ ref: z.string(), object: z.object({ sha: z.string().regex(/^[0-9a-f]{40}$/), type: z.string() }) }))
+    .safeParse(await session.list(`/repos/${repository}/git/matching-refs/heads/${base.split('/').map(encodeURIComponent).join('/')}`, { maxPages: 2 }));
+  if (!refs.success) throw new InvalidGitHubObservation();
+  const exact = refs.data.filter(item => item.ref === `refs/heads/${base}`);
+  return exact.length === 1 && exact[0]!.object.type === 'commit' ? exact[0]!.object.sha : null;
+}
+
 export function environmentOperations(options: { github: GitHubAccess; factoryDirectory?: boolean }) {
   return {
     /**
@@ -128,22 +138,23 @@ export function environmentOperations(options: { github: GitHubAccess; factoryDi
      * API with `ref=<sha>`), under the narrow `environment-read` grant (Contents R). A 404 of the file at a known commit is `missing`; any
      * failure to observe is `unavailable` (never absence). The file is parsed and validated here; nothing in it is executed.
      * With the `.factory/` directory switch on, the directory at that commit is read instead and returned `listed` for Control to evaluate.
+     * With `commit`, the declaration is read at that commit instead of the tip: the base an Execution's checkout is built on.
      */
-    async readEnvironmentDeclaration(input: { repo: GitHubScope; base: string }): Promise<EnvironmentDeclarationRead> {
+    async readEnvironmentDeclaration(input: { repo: GitHubScope; base: string; commit?: string }): Promise<EnvironmentDeclarationRead> {
       const observedAt = new Date().toISOString();
       if (!/^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,200}(?<![./])$/.test(input.base)) {
         return { kind: 'unavailable', observedAt, code: 'INVALID_BRANCH', nextStep: 'The configured base branch name was rejected locally; nothing was read.' };
       }
+      if (input.commit !== undefined && !/^[0-9a-f]{40}$/.test(input.commit))
+        return {
+          kind: 'unavailable',
+          observedAt,
+          code: 'INVALID_COMMIT',
+          nextStep: 'The commit to read the declaration at was rejected locally; nothing was read.',
+        };
       const read = await options.github.read(input.repo, 'environment-read', async session => {
-        const refs = z.array(z.object({ ref: z.string(), object: z.object({ sha: z.string().regex(/^[0-9a-f]{40}$/), type: z.string() }) })).safeParse(
-          await session.list(`/repos/${input.repo.repository}/git/matching-refs/heads/${input.base.split('/').map(encodeURIComponent).join('/')}`, {
-            maxPages: 2,
-          }),
-        );
-        if (!refs.success) throw new InvalidGitHubObservation();
-        const exact = refs.data.filter(item => item.ref === `refs/heads/${input.base}`);
-        if (exact.length !== 1 || exact[0]!.object.type !== 'commit') return { kind: 'no-base' as const };
-        const commit = exact[0]!.object.sha;
+        const commit = input.commit ?? (await baseTip(session, input.repo.repository, input.base));
+        if (commit === null) return { kind: 'no-base' as const };
         if (options.factoryDirectory) return readFactoryDirectory(session, input.repo.repository, commit);
         let raw: unknown;
         try {

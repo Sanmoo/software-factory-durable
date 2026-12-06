@@ -300,6 +300,25 @@ test('ticket 44: readEnvironmentDeclaration reads .factory/environment.yaml AT t
   );
 });
 
+test('readEnvironmentDeclaration with a commit reads the declaration AT that commit, without reading the tip of the base', async t => {
+  const started = 'c'.repeat(40);
+  const world = await compose(t, {
+    issues: [],
+    pulls: [],
+    refs: { main: 'a'.repeat(40) },
+    environmentFilesAt: { 'acme/project': { [started]: 'schemaVersion: 1\napk:\n  - name: libstdc++\n    version: 15.2.0-r2\n' } },
+  });
+  const declared = await world.repository.readEnvironmentDeclaration!({ repo: worldScope, base: 'main', commit: started });
+  assert.equal(declared.kind, 'declared');
+  assert.equal('commit' in declared && declared.commit, started);
+  assert.deepEqual(declared.kind === 'declared' && declared.declaration, { schemaVersion: 1, apk: [{ name: 'libstdc++', version: '15.2.0-r2' }], images: [] });
+  const endpoints = (await world.trace()).map(entry => entry.endpoint);
+  assert.ok(!endpoints.some(endpoint => endpoint.includes('/git/matching-refs/')), 'no read of the tip of the base');
+  assert.ok(endpoints.some(endpoint => endpoint.endsWith(`/contents/.factory/environment.yaml?ref=${started}`)));
+  const invalid = await world.repository.readEnvironmentDeclaration!({ repo: worldScope, base: 'main', commit: 'not a commit' });
+  assert.equal(invalid.kind === 'unavailable' && invalid.code, 'INVALID_COMMIT');
+});
+
 test('ticket 44: a missing file is `missing` at a known commit; an invalid one names the error paths; a transport failure is never absence', async t => {
   const absent = await compose(t, { issues: [], pulls: [], environmentFiles: { 'acme/project': null } });
   assert.deepEqual(

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { DependencyObservation, GitHubTicketRef, JiraTicketRef, TicketRef } from '../../issue-tracker/index.js';
 import type { EnvironmentDeclarationObservation } from '../../contracts/index.js';
 import type { WorkEnvironment } from '../types.js';
@@ -17,7 +17,8 @@ import { evaluateEntry, evaluatePublication, pollDelaySeconds, type Hold, type P
 import { newCycleRefusalSteps, type NewCycleRefusalCode } from '../rules/new-cycle.js';
 import { evaluateDependencies, type DependencyConclusion, type OwnCycleFacts, type StackBase, type StackDependencies } from '../rules/dependencies.js';
 import { suspendsAdmission } from '../rules/triage.js';
-import { evaluateFactoryDirectory } from '../rules/environment.js';
+import { environmentCommit } from '../rules/environment.js';
+import { readEnvironmentAt } from './environment-read.js';
 import type { TriageDiscovery } from './triage-discovery.js';
 import type { AdmissionEvidence, AdmissionResult, WorkRecord } from './admission.js';
 import { evaluateJiraTicket, type JiraCandidateEvaluation } from './jira-evaluation.js';
@@ -138,6 +139,9 @@ function unavailableSignals(
 }
 type JiraTracker = NonNullable<NonNullable<AccessDependencies['trackers']>['jira']>;
 
+/** A pending Work as polling reads it: its Ticket, its declaration and what says on which base its next checkout is built. */
+type PendingWork = { work_id: string; ticket: TicketRef; environment?: WorkEnvironment | undefined } & Parameters<typeof environmentCommit>[0];
+
 /**
  * Single sequential polling loop in the existing owner (no scheduler/broker). Each cycle visits due repositories one at a time, so
  * queries never overlap; the next wait honours service-indicated waits and backoff. Admission itself is the durable commit in admission.ts.
@@ -150,16 +154,13 @@ export function createPoller(deps: {
   /** The Ticket's current cycle; `relabeled`: it ended and the label on it asks for another, so the Ticket is evaluated as for an admission. */
   indexed(ticket: TicketRef): Promise<{ work_id: string; relabeled: boolean } | undefined>;
   admit(evidence: AdmissionEvidence): Promise<AdmissionResult>;
-  pending(repositoryId: number): Promise<{ work_id: string; ticket: TicketRef; environment?: WorkEnvironment | undefined }[]>;
+  pending(repositoryId: number): Promise<PendingWork[]>;
   /** Jira ticket 04: open pending Works admitted from one Jira source; and the presentation update of a Work whose Card key changed. */
-  pendingJira?(source: {
-    siteId: string;
-    projectId: string;
-  }): Promise<{ work_id: string; ticket: TicketRef; repository: { repository: string }; environment?: WorkEnvironment | undefined }[]>;
+  pendingJira?(source: { siteId: string; projectId: string }): Promise<(PendingWork & { repository: { repository: string } })[]>;
   presentation?(work_id: string, fresh: JiraTicketRef): Promise<unknown>;
   /** Jira ticket 05: once per Jira source round, after its admissions: the round's evaluated Cards (notices on the Card, reconciliation). */
   noticeImpediments?(source: JiraSource, candidates: JiraCandidateEvaluation[]): Promise<unknown>;
-  /** Ticket 44: record a read of the environment declaration on a pending Work not pinned yet. */
+  /** Record a read of the environment declaration on a pending Work. */
   recordEnvironment?(work_id: string, observation: EnvironmentDeclarationObservation): Promise<unknown>;
   ownCycles(tickets: string[]): Promise<Record<string, OwnCycleFacts>>;
   /** The Base a Work may stack over, given its pending Dependencies. */
@@ -323,33 +324,15 @@ export function createPoller(deps: {
   }
 
   /**
-   * ONE read of the environment declaration at the base tip per configured repository per round, shared by the Works admitted and
-   * re-evaluated in that round. A repository port that cannot read it yields `unavailable` (the Work never starts on a guess).
+   * ONE read of the environment declaration per configured repository and commit (null: the base tip) per round, shared by the Works
+   * admitted and re-evaluated in that round.
    */
   const environmentReads = new Map<string, Promise<EnvironmentDeclarationObservation>>();
-  const readEnvironment = (configured: ConfiguredRepository, attemptId: string) => {
-    const key = `${attemptId}:${configured.repository.toLowerCase()}`;
+  const readEnvironment = (configured: ConfiguredRepository, attemptId: string, commit: string | null = null) => {
+    const key = `${attemptId}:${configured.repository.toLowerCase()}:${commit ?? 'tip'}`;
     let read = environmentReads.get(key);
     if (!read) {
-      read = repository.readEnvironmentDeclaration
-        ? repository
-            .readEnvironmentDeclaration({ repo: configured, base: configured.base })
-            // A listed `.factory/` directory is evaluated here, once per round, like a file the adapter validated.
-            .then(observed =>
-              observed.kind === 'listed' ? evaluateFactoryDirectory(observed, text => createHash('sha256').update(text).digest('hex')) : observed,
-            )
-            .catch(() => ({
-              kind: 'unavailable' as const,
-              observedAt: new Date().toISOString(),
-              code: 'POLLING_QUERY_FAILED',
-              nextStep: 'Unexpected failure while reading the environment declaration; polling retries.',
-            }))
-        : Promise.resolve({
-            kind: 'unavailable' as const,
-            observedAt: new Date().toISOString(),
-            code: 'ENVIRONMENT_READ_NOT_COMPOSED',
-            nextStep: 'This installation cannot read repository environment declarations; no Work starts without one.',
-          });
+      read = readEnvironmentAt(repository, configured, commit);
       for (const old of environmentReads.keys()) if (!old.startsWith(`${attemptId}:`)) environmentReads.delete(old);
       environmentReads.set(key, read);
     }
@@ -416,16 +399,20 @@ export function createPoller(deps: {
   }
 
   /**
-   * Ticket 44: a pending Work whose declaration is missing/invalid/unread is re-read each round until it is pinned (then never again).
-   * Returns what that read contributes to the round (a service-indicated wait, a transient failure).
+   * The declaration of a pending Work is re-read each round at the base its next checkout is built on, so that what the Work shows is
+   * what its next Execution prepares: until it is pinned, and while that base is the tip of the base branch or another commit than the
+   * pinned one. Returns what that read contributes to the round (a service-indicated wait, a transient failure).
    */
   async function refreshEnvironment(
-    work: { work_id: string; environment?: WorkEnvironment | undefined },
+    work: PendingWork,
     configured: ConfiguredRepository | undefined,
     attemptId: string,
   ): Promise<{ waitSeconds: number | undefined; failed: boolean }> {
-    if (!configured || !deps.recordEnvironment || !work.environment || work.environment.state === 'pinned') return { waitSeconds: undefined, failed: false };
-    const observation = await readEnvironment(configured, attemptId);
+    const commit = environmentCommit(work);
+    const current = work.environment;
+    if (!configured || !deps.recordEnvironment || !current || (current.state === 'pinned' && current.pin.commit === commit))
+      return { waitSeconds: undefined, failed: false };
+    const observation = await readEnvironment(configured, attemptId, commit);
     await deps.recordEnvironment(work.work_id, observation);
     if (observation.kind !== 'unavailable') return { waitSeconds: undefined, failed: false };
     return { waitSeconds: observation.waitSeconds, failed: transient.has(observation.code) };

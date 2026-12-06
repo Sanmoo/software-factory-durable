@@ -25,6 +25,20 @@ Funcionalidade: Admissão de Ticket (GitHub e Jira)
     E o Builder publica a proposta num PR rascunho
     Então a CLI mostra o Trabalho como Pronto para revisão humana
 
+  Cenário: A Dependência que muda a Declaração de ambiente vale para o Trabalho que a esperava
+    Dado um Ticket "A" no GitHub
+    E um Ticket "B" no GitHub, com o Ticket "A" como Dependência
+    Quando o desenvolvedor marca o Ticket "B" como pronto para agente
+    Então a CLI mostra o Trabalho do Ticket "B" esperando a Dependência
+    Quando o desenvolvedor faz o merge de outro PR, que muda a Declaração de ambiente
+    E o desenvolvedor fecha o Ticket "A" como concluído
+    Então a CLI mostra um Trabalho em execução para o Ticket "B"
+    E a CLI mostra o Trabalho preparado com a Declaração de ambiente nova
+    Quando o Builder entrega uma proposta
+    E os Revisores não apontam achados
+    E o Builder publica a proposta num PR rascunho
+    Então a CLI mostra o Trabalho como Pronto para revisão humana
+
   Cenário: Com o Slot ocupado, o Trabalho seguinte espera
     Dado uma fábrica com um único Slot
     E um Ticket "A" no GitHub
