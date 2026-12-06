@@ -206,7 +206,10 @@ test('a resumed session gets `continue`, the reason, the uncertain last call and
   assert.match(interrupted, /interrupted \(WORKER_INTERRUPTED\)/);
   assert.match(interrupted, /last tool call may have been cut off/);
   assert.match(interrupted, /not committed may have been lost/);
-  assert.match(interrupted, /Inspect the current state \(files, git status\/log, \/artifacts\) before repeating anything, and never repeat a tool call blindly/);
+  assert.match(
+    interrupted,
+    /Inspect the current state \(files, git status\/log, \/artifacts\) before repeating anything, and never repeat a tool call blindly/,
+  );
   assert.match(interrupted, /OPERATIONAL_RECOVERY:WORKER_INTERRUPTED/);
   assert.doesNotMatch(interrupted, /\/implement |NEW session|Factory state summary|Interruption cause/);
   assert.match(interruptionResumptionPrompt({ ...input, reason: 'ADMINISTRATIVE_STOP', code: 'ADMINISTRATIVE_STOP' }), /stopped administratively/);

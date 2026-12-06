@@ -1186,6 +1186,21 @@ export function createDispatcher(deps: {
       }
     | { kind: 'refused'; reasons: string[] }
     | { kind: 'insufficient'; reasons: string[] };
+  /** A recovery resumes the session when its prompt fits, with the new-session plan as its fallback; otherwise it starts the new session. */
+  function recoveryPlan(decision: NonNullable<ExecutionView['request']['session']>, resumed: string | null, fresh: string | null): Plan {
+    if (decision.mode === 'continue' && resumed)
+      return {
+        kind: 'ready',
+        prompt: resumed,
+        resume: null,
+        decision,
+        continuation: decision.previous,
+        fallback: fresh ? { prompt: fresh, decision: { ...decision, mode: 'replace' } } : null,
+      };
+    if (!fresh) return { kind: 'insufficient', reasons: ['PROMPT_TOO_LARGE'] };
+    const replaced = decision.mode === 'continue' ? { ...decision, mode: 'replace' as const, reason: 'CONTINUATION_TOO_LARGE' } : decision;
+    return { kind: 'ready', prompt: fresh, resume: null, decision: replaced, continuation: null };
+  }
   /** What Control knows of the session `previous` recorded: whether its environment was lost decides before any observation. */
   const sessionFactsOf = (previous: ExecutionView, current: WorkRecord | null | undefined) => ({
     session: previous.end?.session ?? null,
@@ -1297,8 +1312,10 @@ export function createDispatcher(deps: {
       // is the package built from Control's records only (no transcript, no summary of the lost session) and the fixed conduct.
       const loss = prepared.recreated ? ((current?.losses ?? []).findLast(item => item.executionId === basis.previousExecutionId) ?? null) : null;
       const packaged = loss && current ? await substituteInstruction(current, execution, prepared, loss, skillDirectory) : null;
-      const prompt = [
-        ...(reconciling ? [reconciling, ''] : []),
+      // The reconciliation notice, the authorized scope changes and the repair surround either instruction.
+      const framed = (instruction: string) =>
+        [...(reconciling ? [reconciling, ''] : []), instruction, ...(updates.length ? ['', ...scopeSection(updates)] : []), ...(repair ?? [])].join('\n');
+      const prompt = framed(
         packaged
           ? withNotice(recreated, [packaged, ...ticketContentSection(ticketTextOf(execution.request)), ...(summary ? ['', summary] : [])]).join('\n')
           : interruptionRecoveryPrompt({
@@ -1320,9 +1337,7 @@ export function createDispatcher(deps: {
               ticketContent: ticketTextOf(execution.request),
               cause: endCause(previous),
             }),
-        ...(updates.length ? ['', ...scopeSection(updates)] : []),
-        ...(repair ?? []),
-      ].join('\n');
+      );
       // Ticket 28 (spec §5.6): the preserved review state of the interrupted Execution, context only (a delivery to the old session is not
       // proof it was consumed); its valid opinions are carried at the next handoff when the proposal is unchanged. Dropped under the bound.
       // (A substitute after a loss gets none: the captures those opinions were about died with the environment.)
@@ -1339,37 +1354,30 @@ export function createDispatcher(deps: {
         next: { skillPack: pack, policies: execution.request.policies },
         observation: await observedSession(work, execution, previous, current, prepared),
       });
-      const decision = { mode: decided.mode, reason: decided.reason, previousExecutionId: previous.executionId, previous: recorded, decidedAt: new Date().toISOString() };
-      const fresh = bounded(prompt);
-      if (decided.mode === 'continue') {
-        const resumed = bounded(
-          [
-            ...(reconciling ? [reconciling, ''] : []),
-            interruptionResumptionPrompt({
-              executionId: execution.executionId,
-              previousExecutionId: basis.previousExecutionId,
-              skillDirectory,
-              reason: basis.reason,
-              code: basis.code,
-              recreated,
-              cause: endCause(previous),
-            }),
-            ...(updates.length ? ['', ...scopeSection(updates)] : []),
-            ...(repair ?? []),
-          ].join('\n'),
-        );
-        if (resumed)
-          return {
-            kind: 'ready',
-            prompt: resumed,
-            resume: null,
-            decision,
-            continuation: recorded,
-            fallback: fresh ? { prompt: fresh, decision: { ...decision, mode: 'replace' } } : null,
-          };
-      }
-      if (!fresh) return { kind: 'insufficient', reasons: ['PROMPT_TOO_LARGE'] };
-      return { kind: 'ready', prompt: fresh, resume: null, decision: decided.mode === 'continue' ? { ...decision, mode: 'replace', reason: 'CONTINUATION_TOO_LARGE' } : decision, continuation: null };
+      const decision = {
+        mode: decided.mode,
+        reason: decided.reason,
+        previousExecutionId: previous.executionId,
+        previous: recorded,
+        decidedAt: new Date().toISOString(),
+      };
+      const resumed =
+        decided.mode === 'continue'
+          ? bounded(
+              framed(
+                interruptionResumptionPrompt({
+                  executionId: execution.executionId,
+                  previousExecutionId: basis.previousExecutionId,
+                  skillDirectory,
+                  reason: basis.reason,
+                  code: basis.code,
+                  recreated,
+                  cause: endCause(previous),
+                }),
+              ),
+            )
+          : null;
+      return recoveryPlan(decision, resumed, bounded(prompt));
     }
     if (!resume) {
       // Bounded like every resumption prompt: an over-large initial prompt blocks explicitly instead of being truncated.
@@ -3303,7 +3311,8 @@ export function createDispatcher(deps: {
         if (!fallback || interrupted() || stopping.signal.aborted || !sessionRefusal(codeOf(error, ''))) throw error;
         const code = codeOf(error, 'SESSION_RESUMPTION_REFUSED');
         const sha256 = createHash('sha256').update(fallback.prompt).digest('hex');
-        if ((await recordResumptionRefused(session, work.work_id, executionId, { ...fallback.decision, reason: code }, sha256)).kind !== 'advanced') throw error;
+        if ((await recordResumptionRefused(session, work.work_id, executionId, { ...fallback.decision, reason: code }, sha256)).kind !== 'advanced')
+          throw error;
         observe(work.work_id, 'recovery-session-refused', [code]);
         return launchBuilder(fallback.prompt, null);
       });

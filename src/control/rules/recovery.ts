@@ -812,11 +812,7 @@ export function interruptionResumptionPrompt(input: {
   return withNotice(input.recreated, [
     'continue',
     `Factory resumption of the SAME session: Execution ${input.executionId} resumes after Execution ${input.previousExecutionId} ended. ${why}`,
-    preservationClaim(
-      input.recreated,
-      'Your workspace, branch, commits and /artifacts were preserved. ',
-      `${recreatedClaim} `,
-    ) +
+    preservationClaim(input.recreated, 'Your workspace, branch, commits and /artifacts were preserved. ', `${recreatedClaim} `) +
       'Your last tool call may have been cut off: its effect is uncertain. What was not committed may have been lost. Inspect the current state ' +
       '(files, git status/log, /artifacts) before repeating anything, and never repeat a tool call blindly.',
     `Read ${input.skillDirectory}/skills/implement/SKILL.md with the read tool and follow its instructions, resuming from the preserved state.`,
