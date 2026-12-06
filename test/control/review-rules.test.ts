@@ -263,8 +263,10 @@ test('a retry after a verdict refused for a field over its limit names the field
 const b40 = 'b'.repeat(40);
 const a40 = 'a'.repeat(40);
 const tools =
-  'You have ONLY the read tool (paths under /workspace and /artifacts; use offset/limit to continue a truncated read; images are supported). You cannot run ' +
-  'commands, list directories, search, write or reach the network: the proposal index lists every changed path. Never ask for more tools.';
+  'You have the read and bash tools. read (paths under /workspace and /artifacts; use offset/limit to continue a truncated read; images are ' +
+  'supported) is the only way to read a required input. bash runs as a user that only reads and serves search, directory listing and git (log, ' +
+  'diff, blame): you cannot write to the checkout or the artifacts, use Docker or reach any credential, and a file you saw through bash does not ' +
+  'count as a required input read. Never ask for more tools.';
 const reading =
   'Read the index first, then the patches, then whatever context beyond the hunks your judgement needs, from the changed files or elsewhere. Declare your coverage scope ' +
   '(incremental or broad) with a justification and the paths you examined. If a needed source is missing or unreadable, a read stays truncated, or the ' +
@@ -284,7 +286,7 @@ const standardsAxis =
   'is a judgement call: basis "heuristic", never presented as a violation. A documented repository standard overrides the baseline. Skip what tooling enforces.';
 const requiredLine = (paths: string[], changed: string[], truncated: boolean) =>
   'Required inputs (read every required input completely with the read tool, from its first line, following each "Use offset=N to continue" ' +
-  `notice with offset=N until a read ends without one): ${paths.join(', ')}. Changed files (context, not required inputs): ${changed.join(', ')}` +
+  `notice with offset=N until a read ends without one; lines seen through bash (sed -n, cat, head) never count): ${paths.join(', ')}. Changed files (context, not required inputs): ${changed.join(', ')}` +
   `${truncated ? ' (more changed files are listed in the index)' : ''}.`;
 const indexLine = (branch: string) =>
   `Proposal index: /artifacts/review/r2/index.json (sha256 ${'2'.repeat(64)}). Patches: committed /artifacts/review/r2/committed.patch, ` +

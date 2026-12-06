@@ -83,6 +83,8 @@ export type Script =
       head: string;
       question: string;
       questionId: string;
+      /** ADR 0011: the Builder pushes `head` to its Work branch with its one push before it asks. */
+      pushes?: boolean;
       /** v2 ticket 13: what the Builder does before it asks (for example a push of what it concluded). */ during?: (
         remote: Remote,
         activation: Activation,
@@ -355,6 +357,8 @@ export function executionDoubles(
         if (script.kind === 'ask') {
           guest.head = script.head;
           script.during?.(remote, activation);
+          const branch = /branch=(\S+)/.exec(invocation.prompt)?.[1];
+          if (script.pushes && branch) pushAs(remote, branch, script.head, { login: app.login, id: app.id });
           const question: WorkerQuestion = {
             questionId: script.questionId,
             question: script.question,
