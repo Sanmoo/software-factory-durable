@@ -100,7 +100,7 @@ export async function readConfiguration(
     triageHost,
   }: { lambdaService?: LambdaServiceFactory; lambdaHostTool?: HostToolProbe; triageHost?: InvestigationHostProbe } = {},
 ) {
-  const sandboxOf = () =>
+  const composeSandbox = () =>
     createSandbox({
       root,
       ...(guestAssets ? { guestAssets } : {}),
@@ -115,7 +115,7 @@ export async function readConfiguration(
     input = configurationDocument(await readFile(configPath, 'utf8'));
   } catch {
     // Parser diagnostics can contain the offending scalar (including a secret).
-    const sandbox = await sandboxOf().validate(undefined);
+    const sandbox = await composeSandbox().validate(undefined);
     return {
       configuration: { valid: false as const, errors: [{ code: 'CONFIGURATION_UNREADABLE', path: 'config.yaml' }] },
       checks: sandbox.checks,
@@ -124,7 +124,7 @@ export async function readConfiguration(
   }
   const parsed = parseConfiguration(input);
   const selection = selectSandboxAdapters(input);
-  const { checks, versions, errors } = await validateSandboxes(input, selection, sandboxOf);
+  const { checks, versions, errors } = await validateSandboxes(input, selection, composeSandbox);
   if (!parsed.valid || selection.status !== 'selected' || errors.length > 0) {
     return { checks, versions, configuration: { valid: false as const, errors: [...(parsed.valid ? [] : parsed.errors), ...errors] } };
   }
