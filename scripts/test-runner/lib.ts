@@ -306,6 +306,10 @@ function validationLines(validation: ValidationSummary): string[] {
         ? `not selected: runs ${runs}; ${item.deferred.file} changed in its ${item.deferred.entrypoint === 'imports' ? 'own import closure' : 'closure outside src/entrypoints/'}, left to integral validation`
         : `not selected: runs ${runs}; no changed file in its closure`;
     lines.push(`  composition test ${item.test} ${why}`);
+    if (item.casesWithoutRoot)
+      lines.push(
+        `  warning: composition test ${item.test} has cases that run no root (by import, selected by no change to what they import): ${item.casesWithoutRoot.join('; ')}`,
+      );
   }
   lines.push(`estimated cost: ${Math.round(validation.estimatedSeconds)} s`);
   for (const entry of plan.entries) {

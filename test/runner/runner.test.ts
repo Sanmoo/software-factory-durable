@@ -495,7 +495,7 @@ test('the report of validation by change says why each composition test was sele
         ['test/slow.test.ts', "spawn(process.execPath, ['dist/src/entrypoints/cli.js']);"],
         ['test/serial.test.ts', ''],
         ['test/imports.test.ts', "fork('dist/src/entrypoints/other.js');"],
-        ['test/own.test.ts', "fork('dist/src/entrypoints/other.js');"],
+        ['test/own.test.ts', "test('runs', () => fork('dist/src/entrypoints/other.js'));\ntest('by import', () => {});"],
       ]),
   });
   const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
@@ -509,6 +509,10 @@ test('the report of validation by change says why each composition test was sele
     /composition test test\/imports\.test\.ts not selected: runs src\/entrypoints\/other\.ts; src\/control\/b\.ts changed in its own import closure, left to integral validation/,
   );
   assert.match(outcome.report, /composition test test\/own\.test\.ts selected: runs src\/entrypoints\/other\.ts; test\/own\.test\.ts, its own test code, changed/);
+  assert.match(
+    outcome.report,
+    /warning: composition test test\/own\.test\.ts has cases that run no root \(by import, selected by no change to what they import\): by import/,
+  );
   assert.match(
     outcome.report,
     /composition test test\/a\.test\.ts selected: runs src\/entrypoints\/worker\.ts; src\/entrypoints\/wiring\.ts changed under src\/entrypoints\/ in the closure of src\/entrypoints\/worker\.ts/,
