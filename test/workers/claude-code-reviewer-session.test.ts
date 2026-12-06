@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { reviewerBudgetV1 } from '../../src/contracts/index.js';
 import { remainingMs } from '../runner/budget.js';
-import { installation } from './claude-code-worker.fixture.js';
+import { installation } from './claude-code-guest.fixture.js';
 import { reviewInProcess } from './claude-code-harness.fixture.js';
 
 // A Reviewer's policies on the Claude Code Harness, by import, with the Harness doubled: the opinion, its codes and its budget. What only

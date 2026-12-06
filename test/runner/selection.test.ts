@@ -530,10 +530,10 @@ test('a change to a composition test or to a test module it imports or runs sele
   assert.ok(selected(['test/workers/cli-fixture.ts']).includes('test/workers/via-fixture.test.ts'));
   assert.ok(selected(['test/workers/cli.test.ts']).includes('test/workers/cli.test.ts'));
   const plan = planValidation('change', policy, change(['test/workers/cli-fixture.ts']), roots, rootTests, undefined, undefined, sources);
-  assert.deepEqual(
-    plan.composition?.find(item => item.test === 'test/workers/via-fixture.test.ts')?.trigger,
-    { entrypoint: 'test', file: 'test/workers/cli-fixture.ts' },
-  );
+  assert.deepEqual(plan.composition?.find(item => item.test === 'test/workers/via-fixture.test.ts')?.trigger, {
+    entrypoint: 'test',
+    file: 'test/workers/cli-fixture.ts',
+  });
 });
 
 // A case of a composition test that runs no root proves something by import, which no change selects it for: the scan points it out.
@@ -582,6 +582,8 @@ const caseEdges = new Map([
   ['test/workers/hooked.test.ts', []],
 ]);
 
+const caseGraph: Graph = { edges: new Map([...roots.edges, ...caseEdges]), unresolved: [] };
+
 test('the scan names each case of a composition test that runs no root, itself or through a helper or fixture', () => {
   assert.deepEqual(casesWithoutRoot('test/workers/cases.test.ts', caseSources, caseEdges), ['the listing alone', 'the parser alone']);
   assert.deepEqual(casesWithoutRoot('test/workers/hooked.test.ts', caseSources, caseEdges), [], 'a hook that runs a root runs it for every case');
@@ -592,7 +594,7 @@ test('a change to a composition test points out its cases that run no root, with
     'change',
     policy,
     change(['test/workers/cases.test.ts']),
-    graph({ ...Object.fromEntries(roots.edges), ...Object.fromEntries(caseEdges) }),
+    caseGraph,
     ['test/workers/cases.test.ts'],
     undefined,
     undefined,
@@ -603,7 +605,7 @@ test('a change to a composition test points out its cases that run no root, with
     'change',
     policy,
     change(['src/entrypoints/cli.ts']),
-    graph({ ...Object.fromEntries(roots.edges), ...Object.fromEntries(caseEdges) }),
+    caseGraph,
     ['test/workers/cases.test.ts'],
     undefined,
     undefined,

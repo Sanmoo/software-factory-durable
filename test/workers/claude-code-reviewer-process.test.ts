@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { remainingMs, untilHolds } from '../runner/budget.js';
 import { prepareReviewerContinuation } from '../../src/platform/host/index.js';
-import { booted, claudeCodeConfiguration, claudeCodeProcesses, context, installation, launch, modelId } from './claude-code-worker.fixture.js';
+import { context, installation, modelId } from './claude-code-guest.fixture.js';
+import { booted, claudeCodeConfiguration, claudeCodeProcesses, launch } from './claude-code-worker.fixture.js';
 
 // A Reviewer on the Claude Code Harness at the worker process boundary: the same harness as the Builder's, with the Reviewer's policies.
 // Only what needs the binary or the worker process is here; the Reviewer's policies on the doubled Harness are in
