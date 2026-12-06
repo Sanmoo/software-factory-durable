@@ -434,6 +434,7 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
         output: [result.summary, ...result.findings.map(f => `${f.rule}: ${f.location}`)].join('\n'),
       };
     },
+    goTests: signal => runGoTests(root, childEnv, signal),
     loadLevels: async () => {
       const unit = new Set((await readLevels(root)).unit);
       return file => (unit.has(file) ? 'unit' : 'integration');
@@ -563,36 +564,91 @@ export async function runE2E(
   }
 }
 
+/** A standalone tool pinned in mise.toml: its name there, the variable that names it alone, its path inside a mise install. */
+interface PinnedTool {
+  name: string;
+  variable: string;
+  installed: string;
+}
+
 /**
- * The pinned gitleaks (mise.toml's version); a run never installs it. FACTORY_GITLEAKS names it alone when set. Otherwise the
- * candidates are, in order, the install `mise where` reports, each gitleaks in an absolute PATH directory and the account's
- * ~/.local/bin (where a guest without root keeps it): the first that reports the pinned version is used, so another version
- * earlier on PATH does not hide it.
+ * The pinned tool (mise.toml's version); a run never installs it. Its variable names it alone when set. Otherwise the
+ * candidates are, in order, the install `mise where` reports, the tool in each absolute PATH directory and the account's
+ * ~/.local/bin (where a guest without root keeps it): the first whose `version` reports the pinned version is used, so another
+ * version earlier on PATH does not hide it.
  */
-export async function gitleaksBinary(root: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<{ path: string } | { problem: string }> {
-  const pinned = /^gitleaks\s*=\s*"([^"]+)"/m.exec(await readFile(join(root, 'mise.toml'), 'utf8'))?.[1];
-  if (!pinned) return { problem: 'mise.toml pins no gitleaks version' };
+export async function pinnedBinary(
+  root: string,
+  env: NodeJS.ProcessEnv,
+  signal: AbortSignal,
+  tool: PinnedTool,
+): Promise<{ path: string } | { problem: string }> {
+  const { name, variable } = tool;
+  const pinned = new RegExp(`^${name}\\s*=\\s*"([^"]+)"`, 'm').exec(await readFile(join(root, 'mise.toml'), 'utf8'))?.[1];
+  if (!pinned) return { problem: `mise.toml pins no ${name} version` };
   const reportsPinned = async (path: string) => {
     const version = await execute(path, ['version'], root, env, signal).catch(() => undefined);
     return version?.code === 0 && version.output.includes(pinned);
   };
-  if (env.FACTORY_GITLEAKS)
-    return (await reportsPinned(env.FACTORY_GITLEAKS)) ? { path: env.FACTORY_GITLEAKS } : { problem: `${env.FACTORY_GITLEAKS} is not gitleaks ${pinned}` };
-  const where = await execute('mise', ['where', `gitleaks@${pinned}`], root, env, signal).catch(() => undefined);
+  const explicit = env[variable];
+  if (explicit) return (await reportsPinned(explicit)) ? { path: explicit } : { problem: `${explicit} is not ${name} ${pinned}` };
+  const where = await execute('mise', ['where', `${name}@${pinned}`], root, env, signal).catch(() => undefined);
   const candidates = [
-    ...(where?.code === 0 ? [join(where.output.trim(), 'gitleaks')] : []),
+    ...(where?.code === 0 ? [join(where.output.trim(), tool.installed)] : []),
     ...(env.PATH ?? '')
       .split(delimiter)
       .filter(isAbsolute)
-      .map(directory => join(directory, 'gitleaks')),
-    join(env.HOME ?? homedir(), '.local/bin/gitleaks'),
+      .map(directory => join(directory, name)),
+    join(env.HOME ?? homedir(), '.local/bin', name),
   ].filter(path => existsSync(path));
   for (const path of candidates) if (await reportsPinned(path)) return { path };
   return {
     problem: candidates.length
-      ? `${candidates[0]} is not gitleaks ${pinned}`
-      : `gitleaks ${pinned} is not installed (looked in FACTORY_GITLEAKS, mise, PATH and ~/.local/bin)`,
+      ? `${candidates[0]} is not ${name} ${pinned}`
+      : `${name} ${pinned} is not installed (looked in ${variable}, mise, PATH and ~/.local/bin)`,
   };
+}
+
+export const gitleaksBinary = (root: string, env: NodeJS.ProcessEnv, signal: AbortSignal) =>
+  pinnedBinary(root, env, signal, { name: 'gitleaks', variable: 'FACTORY_GITLEAKS', installed: 'gitleaks' });
+
+export const goBinary = (root: string, env: NodeJS.ProcessEnv, signal: AbortSignal) =>
+  pinnedBinary(root, env, signal, { name: 'go', variable: 'FACTORY_GO', installed: 'bin/go' });
+
+/** `go test -json` events: one finding per failed test, or per failed package when no test of it failed (a build error). */
+export function goTestFindings(output: string): { rule: string; location: string }[] {
+  const failed: { Package?: string; Test?: string }[] = [];
+  for (const line of output.split('\n')) {
+    try {
+      const event = JSON.parse(line) as { Action?: string; Package?: string; Test?: string };
+      if (event.Action === 'fail') failed.push(event);
+    } catch {
+      /* not an event: build output */
+    }
+  }
+  const withTests = new Set(failed.filter(event => event.Test).map(event => event.Package));
+  return failed
+    .filter(event => event.Test || !withTests.has(event.Package))
+    .map(event => ({ rule: 'go-test:failed', location: [event.Package, event.Test].filter(Boolean).join(' ') }));
+}
+
+/** The Go tests of agent/ with the pinned toolchain only (GOTOOLCHAIN=local: never a downloaded one). */
+export async function runGoTests(root: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<StepResult> {
+  const started = Date.now();
+  const step = (ok: boolean, findings: { rule: string; location: string }[], summary: string): StepResult => ({
+    name: 'go test',
+    ms: Date.now() - started,
+    ok,
+    check: 'go-tests',
+    findings,
+    output: [summary, ...findings.map(f => `${f.rule}: ${f.location}`)].join('\n'),
+  });
+  const go = await goBinary(root, env, signal);
+  if ('problem' in go) return step(false, [{ rule: 'go-unavailable', location: go.problem }], go.problem);
+  const exit = await execute(go.path, ['test', '-json', './...'], join(root, 'agent'), { ...env, GOTOOLCHAIN: 'local', CGO_ENABLED: '0' }, signal);
+  const findings = goTestFindings(exit.stdout);
+  if (exit.code !== 0 && !findings.length) findings.push({ rule: 'go-test:failed', location: exit.output.trimEnd().slice(-300) });
+  return step(exit.code === 0 && !findings.length, findings, `${go.path}: go test ./... in agent/ ${exit.code === 0 ? 'passed' : 'failed'}`);
 }
 
 /** The changed and untracked paths that are files to read: not a deleted path, nor the single directory entry git lists for an untracked nested repository. */

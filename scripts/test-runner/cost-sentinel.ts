@@ -115,7 +115,7 @@ export interface EstimateInput {
 
 /**
  * Estimated seconds of validation by change, as the canonical change sentinel estimates it: the static stage, then Dependency
- * vulnerabilities alone when selected, then the selected tests and scenario features spread over the lanes. A unit without a last
+ * vulnerabilities and the Go tests alone when selected, then the selected tests and scenario features spread over the lanes. A unit without a last
  * time costs its declared share: an affected-tests check's costSeconds over its level's tests, e2e-tests' over the features.
  */
 export function estimatedSeconds(plan: ValidationPlan, tests: readonly string[], input: EstimateInput): number {
@@ -130,7 +130,7 @@ export function estimatedSeconds(plan: ValidationPlan, tests: readonly string[],
       const pool = entry.check.level ? tests.filter(file => levelOf(file) === entry.check.level).length : tests.length;
       for (const file of entry.files) if (!declared.has(file)) declared.set(file, declaredMs / pool);
     } else if (entry.check.id === 'e2e-tests') units = input.features.map(feature => timings[feature] ?? declaredMs / input.features.length);
-    else if (entry.check.id === 'vulnerabilities') serialMs += declaredMs;
+    else if (entry.check.id === 'vulnerabilities' || entry.check.id === 'go-tests') serialMs += declaredMs;
   }
   const lanes = planLanes('ci', [...declared.keys()], input.manifest, input.cpus, timings);
   return (input.staticMs + serialMs + lanesMs(lanes, file => timings[file] ?? declared.get(file)!, units)) / 1000;
