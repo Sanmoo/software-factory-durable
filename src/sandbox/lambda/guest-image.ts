@@ -129,23 +129,35 @@ export function readFactoryDirectory(pinned: { sha256: string; declaration: unkn
   const error = (path: string, message: string) => ({ ok: false as const, errors: [{ path, message }] });
   if (!Array.isArray(files) || files.length > factoryDirectoryLimits.files) return error('.factory', `at most ${factoryDirectoryLimits.files} files`);
   const decoded: DirectoryFile[] = [];
-  for (const file of files as ({ path?: unknown; sha256?: unknown; content?: unknown } | null)[]) {
-    const { path, sha256, content } = file ?? {};
-    if (typeof path !== 'string' || !contextPathPattern.test(path) || path.split('/')[0] === factoryDirectoryReservedName)
-      return error(`.factory/${String(path)}`, 'not a plain relative path outside the reserved name');
-    const bytes = typeof content === 'string' ? Buffer.from(content, 'base64') : null;
-    if (!bytes || typeof sha256 !== 'string' || sha256Of(bytes) !== sha256) return error(`.factory/${path}`, 'its content does not match its hash');
-    decoded.push({ path, sha256, bytes });
+  for (const file of files) {
+    const checked = directoryFile(file);
+    if ('message' in checked) return error(checked.path, checked.message);
+    decoded.push(checked);
   }
-  if (decoded.reduce((total, file) => total + file.bytes.byteLength, 0) > factoryDirectoryLimits.bytes)
-    return error('.factory', `at most ${factoryDirectoryLimits.bytes} bytes in total`);
-  const sorted = decoded.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
-  if (sorted.some((file, index) => index > 0 && file.path === sorted[index - 1]!.path)) return error('.factory', 'a path is listed twice');
-  if (sha256Of(sorted.map(file => `${file.sha256}  ${file.path}\n`).join('')) !== pinned.sha256)
-    return error('.factory', 'the files do not match the pinned hash');
-  const dockerfile = sorted.find(file => file.path === 'Dockerfile');
-  if (!dockerfile) return error('.factory/Dockerfile', 'required');
-  return { ok: true, dockerfile: dockerfile.bytes, files: sorted.filter(file => file !== dockerfile) };
+  const sorted = decoded.sort((left, right) => (left.path < right.path ? -1 : 1));
+  const problem = directoryProblem(sorted, pinned.sha256);
+  if (problem) return error(...problem);
+  return { ok: true, dockerfile: sorted.find(file => file.path === 'Dockerfile')!.bytes, files: sorted.filter(file => file.path !== 'Dockerfile') };
+}
+
+/** One pinned file, decoded; or why it does not hold. */
+function directoryFile(file: unknown): DirectoryFile | { path: string; message: string } {
+  const { path, sha256, content } = (file ?? {}) as { path?: unknown; sha256?: unknown; content?: unknown };
+  if (typeof path !== 'string' || !contextPathPattern.test(path) || path.split('/')[0] === factoryDirectoryReservedName)
+    return { path: `.factory/${String(path)}`, message: 'not a plain relative path outside the reserved name' };
+  const bytes = Buffer.from(typeof content === 'string' ? content : '', 'base64');
+  if (typeof content !== 'string' || sha256Of(bytes) !== sha256) return { path: `.factory/${path}`, message: 'its content does not match its hash' };
+  return { path, sha256, bytes };
+}
+
+/** What does not hold of the directory as a whole (sorted by path): its size, a repeated path, its manifest hash, its Dockerfile. */
+function directoryProblem(files: DirectoryFile[], pinnedSha256: string): [string, string] | null {
+  if (files.reduce((total, file) => total + file.bytes.byteLength, 0) > factoryDirectoryLimits.bytes)
+    return ['.factory', `at most ${factoryDirectoryLimits.bytes} bytes in total`];
+  if (files.some((file, index) => index > 0 && file.path === files[index - 1]!.path)) return ['.factory', 'a path is listed twice'];
+  if (sha256Of(files.map(file => `${file.sha256}  ${file.path}\n`).join('')) !== pinnedSha256) return ['.factory', 'the files do not match the pinned hash'];
+  if (!files.some(file => file.path === 'Dockerfile')) return ['.factory/Dockerfile', 'required'];
+  return null;
 }
 
 /**
