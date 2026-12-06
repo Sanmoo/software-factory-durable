@@ -236,7 +236,7 @@ function summary(inspection: StorageInspection): StorageSummary {
   };
 }
 
-/** The guest asset pin of a verified release of this root, as an upgrade target field (#62: none when it distributes no guest assets). */
+/** The guest asset pin of a recognized release of this root, as an upgrade target field (#62: none when it distributes no guest assets). */
 function releaseAssetsPin(root: string, manifest: ReleaseManifest): Pick<UpgradeTarget, 'guestAssets'> {
   const declared = manifest.guestAssets;
   return declared ? { guestAssets: { directory: join(root, declared.path), manifestSha256: declared.manifestSha256 } } : {};
@@ -277,16 +277,16 @@ async function compatibility(context: UpgradeContext, phase: 'before-migration' 
   const { root, target } = context;
   const checks: Diagnostic[] = [];
   const support = releaseStorageSupport(target.manifest);
-  // Target release: integrity, location, private Node and its guest assets (selection is what the upgrade changes).
+  // Target release: manifest, location, private Node and its guest asset pin (selection is what the upgrade changes).
   const targetBlocked = target.checks.filter(item => item.status === 'blocked' && item.id !== 'release:selected');
   checks.push(
     check(
       'upgrade:target',
       targetBlocked.length === 0,
       targetBlocked.length === 0
-        ? `Release ${target.manifest.release} verified next to the previous one (manifest ${target.manifestSha256}).`
-        : `Target release not verified: ${targetBlocked.map(item => `${item.id} ${item.message}`).join('; ')}`,
-      'Extract the new archive unchanged into releases/<new id> of this root (never over an existing release) and verify it; never repair in place.',
+        ? `Release ${target.manifest.release} found next to the previous one (manifest ${target.manifestSha256}).`
+        : `Target release not usable: ${targetBlocked.map(item => `${item.id} ${item.message}`).join('; ')}`,
+      'Check the new archive with sha256sum -c and extract it unchanged into releases/<new id> of this root (never over an existing release); never repair in place.',
     ),
   );
   const selected = await selectedRelease(root);
@@ -301,17 +301,17 @@ async function compatibility(context: UpgradeContext, phase: 'before-migration' 
       ),
     );
   } else {
-    const intact = await verifyReleaseTree(selected.directory);
+    const recognized = await verifyReleaseTree(selected.directory);
     const differs = selected.id !== target.manifest.release;
     checks.push(
       check(
         'upgrade:previous',
-        intact.kind === 'release' && differs,
+        recognized.kind === 'release' && differs,
         !differs
           ? `Release ${selected.id} is already selected.`
-          : intact.kind === 'release'
-            ? `Currently selected release ${selected.id} is preserved intact (manifest ${selected.manifestSha256}).`
-            : `Selected release ${selected.id} does not match its manifest (${intact.kind === 'invalid' ? intact.code : intact.kind}).`,
+          : recognized.kind === 'release'
+            ? `Currently selected release ${selected.id} (manifest ${selected.manifestSha256}) stays installed.`
+            : `Selected release ${selected.id} has no valid manifest (${recognized.kind === 'invalid' ? recognized.code : recognized.kind}).`,
         'The previous release stays installed and unchanged; it can be reselected only while the storage stays in a format it operates.',
       ),
     );
@@ -598,22 +598,26 @@ export async function upgrade(context: UpgradeContext, command: UpgradeCommand, 
     // Rollback: only to the recorded previous release, with the same pre-checks as an apply TO it (pause, stop, registry, configuration,
     // environments/assets, storage format it operates); an unknown format (no storage) is refused.
     const previousDirectory = join(root, 'releases', journal.from.release);
-    const intact = await verifyReleaseTree(previousDirectory);
-    if (intact.kind !== 'release' || intact.manifestSha256 !== journal.from.manifestSha256 || intact.manifest.launcher.sha256 !== journal.from.launcherSha256) {
+    const recognized = await verifyReleaseTree(previousDirectory);
+    if (
+      recognized.kind !== 'release' ||
+      recognized.manifestSha256 !== journal.from.manifestSha256 ||
+      recognized.manifest.launcher.sha256 !== journal.from.launcherSha256
+    ) {
       return report(command, 'ROLLBACK_PREVIOUS_RELEASE_INVALID', context, {
         journal,
-        nextStep: 'The previous release no longer matches its manifest; reselecting it is refused.',
+        nextStep: 'The manifest or the launcher of the previous release is not the one this upgrade recorded; reselecting it is refused.',
       });
     }
     // Data AND configuration are pre-checked against the previous release before anything is reselected; both verdicts are reported.
     const inspection = await inspectStorage(context.storagePath);
     const format = inspection.kind === 'storage' ? inspection.format : null;
-    const towardsAssets = releaseAssetsPin(root, intact.manifest);
+    const towardsAssets = releaseAssetsPin(root, recognized.manifest);
     const forward =
       `Keep ${journal.to.release} selected and correct forward with it; there is no reverse migration, and an earlier copy of the storage ` +
       'would not undo or safely replay what GitHub or Jira already received.';
     const dataRefusal = rollbackStorageRefusal(format, journal, forward);
-    const configurationRefusal = await rollbackConfiguration(root, intact.manifest, towardsAssets.guestAssets, journal, forward);
+    const configurationRefusal = await rollbackConfiguration(root, recognized.manifest, towardsAssets.guestAssets, journal, forward);
     const rollbackChecks = rollbackPrechecks(dataRefusal, configurationRefusal, format, journal);
     const refusal = dataRefusal ?? configurationRefusal;
     if (refusal) {
@@ -629,8 +633,8 @@ export async function upgrade(context: UpgradeContext, command: UpgradeCommand, 
       ...context,
       target: {
         directory: previousDirectory,
-        manifest: intact.manifest,
-        manifestSha256: intact.manifestSha256,
+        manifest: recognized.manifest,
+        manifestSha256: recognized.manifestSha256,
         checks: [],
         ...towardsAssets,
       },

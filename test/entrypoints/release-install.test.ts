@@ -4,7 +4,7 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { buildRelease } from '../../src/entrypoints/release-build.js';
-import { inventoryTree } from '../../src/entrypoints/release.js';
+import { inventoryTree } from '../../src/entrypoints/release-build.js';
 import { builtRelease, canaryPath, check, id, type Check } from './release-fixture.js';
 
 // I-local (ticket 32): clean and repeated installation from the extracted release, offline diagnostics, foreground/service lock and the
@@ -33,7 +33,7 @@ after(async () => {
   if (work) await rm(work, { recursive: true, force: true });
 });
 
-test('extracted release: repeated setup and offline doctor verify integrity with the private Node, preserve everything and never install or escalate', async () => {
+test('extracted release: repeated setup and offline doctor recognize the release with the private Node, preserve everything and never install or escalate', async () => {
   const canaries = join(work, 'canaries');
   const PATH = await canaryPath(canaries);
   const before = JSON.stringify(await inventoryTree(join(root, 'releases'))) + JSON.stringify(await inventoryTree(join(root, 'assets')));
@@ -43,7 +43,7 @@ test('extracted release: repeated setup and offline doctor verify integrity with
   assert.equal(prepared.root, root);
   const checks: Check[] = prepared.diagnostics.checks;
   for (const name of [
-    'release:integrity',
+    'release:manifest',
     'release:location',
     'release:selected',
     'release:node',

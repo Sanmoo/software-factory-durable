@@ -4,7 +4,7 @@ import { after, before, test } from 'node:test';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { inventoryTree } from '../../src/entrypoints/release.js';
+import { inventoryTree } from '../../src/entrypoints/release-build.js';
 import { questionId, storageWithPendingQuestion, writeFormatOne } from '../control/upgrade-fixture.js';
 import { id, releaseBuild } from './release-fixture.js';
 import { remainingMs, until } from '../runner/budget.js';
@@ -58,7 +58,7 @@ const builtCli = (root: string) => (args: string[]) =>
 test('built release: extracted next to the previous one, explicit migration, switched selection, paused start, pending Question answered, clean stop', async t => {
   // Previous (pre-33) release selected; storage format 1 with a pending Question, paused, cleanly stopped.
   const root = await installationRoot(t, 'root');
-  const previous = await fakeRelease(root, 'mvp-32.1', { storage: false, skillPack: 'factory-skills-v4' });
+  const previous = await fakeRelease(root, 'mvp-32.1', { storage: false, skillPack: 'factory-skills-v4', legacyFiles: true });
   await writeFile(join(root, 'factory'), previous.launcher, { mode: 0o755 });
   await writeFile(join(root, 'config.yaml'), configuration, { mode: 0o600 });
   await writeFile(join(root, 'credentials', 'github-app.pem'), 'synthetic-never-read', { mode: 0o600 });
@@ -79,7 +79,7 @@ test('built release: extracted next to the previous one, explicit migration, swi
   assert.equal(
     report.checks.find((item: { id: string }) => item.id === 'upgrade:target').status,
     'ok',
-    'the built release verifies itself (every byte) before anything',
+    'the built release is recognized by its manifest, next to a previous one whose manifest still lists its entries',
   );
   // Only what belongs to the installed artifact is proven here. The 3→4 step alone (other documents byte for byte, the refusal without the
   // explicit request, the rollback refusal) is in upgrade.test.ts; an older release refusing format 4 is in storage-migration-3-to-4.test.ts.

@@ -1,9 +1,9 @@
-import { createHash } from 'node:crypto';
+import { createHash, webcrypto } from 'node:crypto';
 import { constants, createReadStream } from 'node:fs';
 import { chmod, copyFile, lstat, mkdir, readdir, readFile, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
-import { basename, dirname, isAbsolute, join, posix, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, posix, resolve, sep } from 'node:path';
 import { arch, platform, release as kernelRelease } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { protocolVersion } from '../protocol/index.js';
@@ -12,7 +12,6 @@ import { createSandbox, prepareReleaseGondolinSdk, verifyGondolinSdk, gondolinSd
 import { configurationSchemaVersion } from './configuration.js';
 import {
   applicationRoot,
-  inventoryTree,
   latestContinuationPack,
   parseReleaseManifest,
   productionProfile,
@@ -20,14 +19,13 @@ import {
   releaseLauncher,
   releaseManifestName,
   verifyReleaseTree,
-  type TreeEntry,
 } from './release.js';
 
 /**
  * DEVELOPMENT BUILD TOOL (ticket 32), never run on the operator host. Assembles a self-contained release from an already built and
  * prepared development checkout (`tsc` output and verified private SDK profiles): emitted JavaScript only, the runtime dependency
  * closure of the lockfile, the private Node, the private SDK profiles, the Factory skill packs and the pinned guest assets, plus a manifest
- * of every entry. No bundler, TypeScript runner, `npm install` or download: everything is copied from pinned, verified local inputs.
+ * of its identity and pins. No bundler, TypeScript runner, `npm install` or download: everything is copied from pinned, verified local inputs.
  * The archive is produced by the host `tar` (POSIX format, sorted, normalized owner/mtime). Output is an exclusive new directory.
  */
 const run = promisify(execFile);
@@ -42,6 +40,71 @@ function fail(code: string): never {
   throw new Error(code);
 }
 const environment = { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C', LC_ALL: 'C' };
+
+/** `d` directory, `f` regular file (mode, size, sha256), `l` relative symbolic link resolving inside the same tree. */
+export type TreeEntry = [string, 'd', number] | [string, 'f', number, number, string] | [string, 'l', string];
+
+/**
+ * Exact inventory of a tree the build assembled: directories, regular files (single link, no group/other write) and relative symbolic
+ * links that stay inside the tree. Anything else (absolute or escaping links, devices, sockets, FIFOs, hard links, foreign owner,
+ * case-colliding names) refuses the build.
+ */
+export async function inventoryTree(directory: string): Promise<TreeEntry[]> {
+  const base = await realpath(directory);
+  const uid = process.getuid?.();
+  const refuse = (code: string, path: string): never => fail(`${code} ${path}`);
+  const files: [[string, 'f', number, number, string], string][] = [];
+  // Case-insensitive uniqueness: extraction on a case-insensitive filesystem must not merge two distributed entries.
+  const seenPaths = new Set<string>();
+  // Subdirectories are walked concurrently; each directory returns its entries in sorted order, so the result stays deterministic.
+  async function visit(relative: string): Promise<TreeEntry[]> {
+    const names = (await readdir(relative ? join(base, relative) : base)).sort(compare).map(name => (relative ? `${relative}/${name}` : name));
+    const infos = await Promise.all(names.map(path => lstat(join(base, path))));
+    const parts = await Promise.all(
+      names.map(async (path, index): Promise<TreeEntry[]> => {
+        const absolute = join(base, path),
+          info = infos[index]!;
+        if (seenPaths.has(path.toLowerCase())) refuse('RELEASE_CASE_COLLISION', path);
+        seenPaths.add(path.toLowerCase());
+        if (info.uid !== uid) refuse('RELEASE_ENTRY_NOT_OWNED', path);
+        if ((info.mode & 0o7022) !== 0 && !info.isSymbolicLink()) refuse('RELEASE_ENTRY_WRITABLE', path);
+        if (info.isDirectory()) return [[path, 'd', info.mode & 0o7777], ...(await visit(path))];
+        if (info.isFile()) {
+          if (info.nlink !== 1) refuse('RELEASE_ENTRY_ALIASED', path);
+          const entry: [string, 'f', number, number, string] = [path, 'f', info.mode & 0o7777, info.size, ''];
+          files.push([entry, absolute]);
+          return [entry];
+        }
+        if (info.isSymbolicLink()) {
+          const target = await readlink(absolute);
+          const resolved = resolve(dirname(absolute), target);
+          const contained = (candidate: string) => candidate === base || candidate.startsWith(base + sep);
+          // Lexical containment AND the resolved target: a chain of in-tree links must not end outside (or dangle).
+          const real = contained(resolved) ? await realpath(absolute).catch(() => undefined) : undefined;
+          if (target.startsWith('/') || !contained(resolved) || real === undefined || !contained(real)) refuse('RELEASE_LINK_ESCAPES', path);
+          return [[path, 'l', target]];
+        }
+        return refuse('RELEASE_ENTRY_UNSUPPORTED', path);
+      }),
+    );
+    return parts.flat();
+  }
+  const entries = await visit('');
+  // Bounded parallel reads. Files up to 256 MiB (the private Node) are digested off the main thread (WebCrypto thread pool); larger ones are streamed.
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: 32 }, async () => {
+      while (next < files.length) {
+        const [entry, absolute] = files[next++]!;
+        entry[4] =
+          entry[3] <= 256 * 1024 * 1024
+            ? Buffer.from(await webcrypto.subtle.digest('SHA-256', await readFile(absolute))).toString('hex')
+            : await hashFile(absolute);
+      }
+    }),
+  );
+  return entries;
+}
 
 /** Copies a tree preserving permission bits (never setuid/setgid/sticky), relative in-tree links only; refuses other entry types. */
 export async function copyTree(
@@ -359,7 +422,7 @@ export async function distributeGuestAssets(project: string, payload: string, so
   if (!(await guestAssetsValid(project, { directory, manifestSha256: source.manifestSha256 }))) fail('RELEASE_GUEST_ASSETS_COPY_INVALID');
   const assetManifest = JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8')) as GuestAssetManifest;
   return {
-    manifest: { guestAssets: { path: `assets/guest/${source.manifestSha256}`, manifestSha256: source.manifestSha256, files: await inventoryTree(directory) } },
+    manifest: { guestAssets: { path: `assets/guest/${source.manifestSha256}`, manifestSha256: source.manifestSha256 } },
     metadata: guestAssetsMetadata(assetManifest),
     pin: source.manifestSha256,
   };
@@ -581,7 +644,7 @@ export async function buildRelease(input: BuildInput) {
     qualification: {
       status: 'unqualified',
       statement:
-        'This release asserts the integrity and exact composition of the distributed set only. It claims no functional ' +
+        'This release records the identity and exact composition of the distributed set only. It claims no functional ' +
         'coverage: VM boot, Docker/TLS, real GitHub, model and pilot behaviour, and features not yet integrated (later MVP tickets) are qualified separately ' +
         'on the final composition, never by checksums or build success.',
     },
@@ -672,11 +735,10 @@ export async function buildRelease(input: BuildInput) {
         'Third-party packages keep their own license files inside node_modules; Node.js license at node/LICENSE; Gondolin license and provenance at ' +
         'docs/evidence/gondolin-sdk-v1; skill pack credits/licenses in each assets/skill-pack/<id>/manifest.json.',
     },
-    files,
   };
   const manifestBytes = JSON.stringify(manifest) + '\n';
   await writeFile(join(releaseDirectory, releaseManifestName), manifestBytes, { mode: 0o644, flag: 'wx' });
-  // The manifest must satisfy the very schema the operator host applies (the inventory above is its exact content).
+  // The manifest must satisfy the very schema the operator host applies.
   const verified = parseReleaseManifest(manifestBytes);
   if (!verified) fail('RELEASE_SELF_VERIFICATION_FAILED');
   // Deterministic archive layout; extraction on the operator host: tar -xpkf <archive> -C <new canonical root>.
@@ -720,7 +782,6 @@ export async function buildRelease(input: BuildInput) {
   return report;
 }
 
-export type { TreeEntry };
 /** #62: the guest asset pin is given whole (absolute directory and manifest SHA-256) or not at all. */
 export function guestAssetsArguments(directory: string | undefined, manifestSha256: string | undefined): { guestAssets?: GuestAssetPin } {
   if (directory === undefined && manifestSha256 === undefined) return {};

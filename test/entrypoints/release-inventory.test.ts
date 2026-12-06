@@ -1,5 +1,4 @@
 import { test } from 'node:test';
-import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { arch, platform, tmpdir, userInfo } from 'node:os';
@@ -9,17 +8,18 @@ import {
   copyTree,
   distributeGuestAssets,
   guestAssetsArguments,
+  inventoryTree,
   verifySkillPackRegistry,
   runtimeClosure,
   unaccountedShippedPaths,
   verifyShippedPackages,
+  type TreeEntry,
 } from '../../src/entrypoints/release-build.js';
-import { inventoryTree, parseReleaseManifest, releaseInstallationRoot, verifyReleaseTree, type TreeEntry } from '../../src/entrypoints/release.js';
+import { releaseInstallationRoot, verifyReleaseTree } from '../../src/entrypoints/release.js';
 import { setupService, standardServiceDirectory } from '../../src/entrypoints/setup.js';
 
-// R-level regression tests of the release verifier/build (ticket 32 static review): the manifest is a claim to VERIFY, never a source of
-// trust; every shipped package must be accounted for; symlink containment is resolved, not lexical; duplicate/case-colliding entries fail.
-const sha256Of = (text: string) => createHash('sha256').update(text).digest('hex');
+// R-level regression tests of the release build (ticket 32 static review): every shipped package must be accounted for; symlink containment
+// is resolved, not lexical; case-colliding entries fail.
 async function workspace(run: (root: string) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), 'release-units-'));
   try {
@@ -38,73 +38,7 @@ async function project(root: string, packages: Record<string, unknown>, dependen
   await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'x', version: '0.0.0', dependencies }));
 }
 
-test('inventory: every file is hashed from its bytes; a manifest hash is never used as evidence', async () => {
-  await workspace(async root => {
-    await mkdir(join(root, 'tree'));
-    await writeFile(join(root, 'tree', 'asset'), 'genuine bytes');
-    const before = await inventoryTree(join(root, 'tree'));
-    const file = before.find(entry => entry[1] === 'f') as [string, 'f', number, number, string];
-    assert.equal(file[4], sha256Of('genuine bytes'));
-    // A forged expectation with the real size but a different hash is never copied into the result.
-    const forged = before.map(entry => (entry[1] === 'f' ? ([entry[0], 'f', entry[2], entry[3], '0'.repeat(64)] as typeof entry) : entry));
-    assert.notDeepEqual(await inventoryTree(join(root, 'tree'), [], forged), forged);
-    await writeFile(join(root, 'tree', 'asset'), 'tampered byte'); // same size, different content
-    const after = await inventoryTree(join(root, 'tree'), [], forged);
-    assert.notEqual((after.find(entry => entry[1] === 'f') as [string, 'f', number, number, string])[4], forged.find(entry => entry[1] === 'f')![4]);
-  });
-});
-
-test('inventory: duplicate and case-colliding manifest paths are refused; case-colliding tree entries are refused', async () => {
-  const manifest = {
-    schemaVersion: 1,
-    kind: 'software-factory-release',
-    release: 'x',
-    builtAt: new Date().toISOString(),
-    node: { version: '24.21.0', path: 'node/bin/node', sha256: 'a'.repeat(64), license: 'node/LICENSE' },
-    launcher: { path: 'factory', sha256: 'b'.repeat(64) },
-    guestAssets: { path: `assets/guest/${'c'.repeat(64)}`, manifestSha256: 'c'.repeat(64), files: [['manifest.json', 'f', 0o644, 1, 'c'.repeat(64)]] },
-    production: { id: 'factory-production-v1' },
-    qualification: { status: 'unqualified', statement: 'integrity only' },
-    metadata: {},
-    files: [
-      ['a', 'f', 0o644, 1, 'e'.repeat(64)],
-      ['b', 'f', 0o644, 1, 'f'.repeat(64)],
-    ],
-  };
-  assert.ok(parseReleaseManifest(JSON.stringify(manifest)));
-  assert.equal(parseReleaseManifest(JSON.stringify({ ...manifest, files: [...manifest.files, manifest.files[0]] })), undefined, 'duplicate path');
-  assert.equal(
-    parseReleaseManifest(JSON.stringify({ ...manifest, files: [...manifest.files, ['A', 'f', 0o644, 1, 'f'.repeat(64)]] })),
-    undefined,
-    'case-colliding path',
-  );
-  assert.equal(
-    parseReleaseManifest(
-      JSON.stringify({
-        ...manifest,
-        guestAssets: {
-          ...manifest.guestAssets,
-          files: [
-            ['manifest.json', 'f', 0o644, 1, 'c'.repeat(64)],
-            ['MANIFEST.json', 'f', 0o644, 1, 'd'.repeat(64)],
-          ],
-        },
-      }),
-    ),
-    undefined,
-    'assets case collision',
-  );
-  // The guest manifest file is distributed content whose hash must be the pin itself (it anchors kernel/initramfs/rootfs).
-  assert.equal(
-    parseReleaseManifest(JSON.stringify({ ...manifest, guestAssets: { ...manifest.guestAssets, files: [['manifest.json', 'f', 0o644, 1, 'd'.repeat(64)]] } })),
-    undefined,
-    'guest manifest hash differs from the pin',
-  );
-  assert.equal(
-    parseReleaseManifest(JSON.stringify({ ...manifest, guestAssets: { ...manifest.guestAssets, files: [['kernel', 'f', 0o644, 1, 'c'.repeat(64)]] } })),
-    undefined,
-    'guest manifest missing',
-  );
+test('inventory: case-colliding tree entries refuse the build', async () => {
   await workspace(async root => {
     await mkdir(join(root, 'tree'));
     await writeFile(join(root, 'tree', 'name'), 'x');
