@@ -561,7 +561,7 @@ export type ExecutionPorts = {
    * PRODUCTION COMPOSITION (`composeProductionExecution`) passes `rounds: productionProfile.reviewRounds` (`{ max: 4 }`) so findings and
    * gates are treated without a new Execution. */
   reviews?: {
-    reviewer: Pick<Invocation, 'modelBudget' | 'imageSourceMaxBytes' | 'reviewerBash'>;
+    reviewer: Pick<Invocation, 'modelBudget' | 'imageSourceMaxBytes'>;
     rounds?: { max: number };
     /** Ticket 28: partial review recovery — a failed reviewer (known cessation, transient failure, unchanged proposal) is re-obtained alone
      * under the same round, drawing on the Work's `recoveries` counter with the persisted 5/15/45 s waits; a lost notification is recovered
@@ -1301,7 +1301,7 @@ export type ReviewRoundView = {
     profile: {
       skillPack: { name: string; manifestSha256: string } | null;
       builder: ExecutionView['request']['policies'];
-      reviewer: Pick<Invocation, 'modelBudget' | 'imageSourceMaxBytes' | 'reviewerBash'>;
+      reviewer: Pick<Invocation, 'modelBudget' | 'imageSourceMaxBytes'>;
     };
   };
   identity: { before: ProposalIdentity | null; after: ProposalIdentity | null };

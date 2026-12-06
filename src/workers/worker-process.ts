@@ -202,7 +202,6 @@ export async function run(input: unknown, parentSignal: AbortSignal, ipc?: Worke
     prompt: bootstrap.prompt,
     signal,
     ...(bootstrap.copyOutput === undefined ? {} : { copyOutput: bootstrap.copyOutput }),
-    ...present('reviewerBash', bootstrap.reviewerBash),
     ...(bootstrap.skillPack === undefined ? {} : { skillPack: bootstrap.skillPack }),
     ...(bootstrap.modelBudget === undefined ? {} : { modelBudget: bootstrap.modelBudget }),
     ...(bootstrap.builderBudget === undefined ? {} : { builderBudget: bootstrap.builderBudget }),

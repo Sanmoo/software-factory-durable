@@ -74,7 +74,7 @@ test(
       assert.equal(headers.get('authorization'), 'Bearer synthetic-key');
       const body = input instanceof Request ? await input.text() : String(init?.body);
       assert.doesNotMatch(body, /synthetic-secret/);
-      assert.doesNotMatch(body, /\"name\":\"(?:bash|write|edit)\"/);
+      assert.doesNotMatch(body, /\"name\":\"(?:write|edit)\"/);
       requests++;
       if (requests === 2) {
         assert.match(body, /█/);

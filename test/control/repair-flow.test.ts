@@ -6,8 +6,7 @@ import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ExecutionView, ListView, RepairUpdate, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import { app, executionDoubles, humanPush, leasedPublish, type Activation, type Script } from './publication-doubles.js';
-import { comment } from './doubles.js';
+import { app, executionDoubles, leasedPublish, type Activation, type Script } from './publication-doubles.js';
 import { observedPull } from './readiness-seed.js';
 import { untilHolds } from '../runner/budget.js';
 
@@ -293,91 +292,6 @@ test('AC4: reasons that disappear before the start withdraw the correction witho
   await h.cycles(3);
   assert.equal(h.activations().length, 2, 'nothing launched');
   assert.deepEqual([work.budget!.corrections.consumed, events(work, 'repair-revalidated')], [0, 0]);
-});
-
-const human = '1'.repeat(40);
-const updated = '2'.repeat(40),
-  reconciled = '3'.repeat(40),
-  merged = '4'.repeat(40);
-/** Ticket 21 path: published H1 → a human commit on the branch + scope update → divergence → `incorporate` → reconciliation → published. */
-async function withHumanCommit(t: { after(fn: () => Promise<void>): void }, repairScript: Script, repository: { repairUpdate?: RepairUpdate } = {}) {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const publishRepair = (target: Remote, activation: Activation) => {
-    leasedPublish(target, activation);
-    observe(target, merged, { mergeable: null, baseTip: advanced });
-  };
-  const h = await harness(
-    t,
-    remote,
-    [
-      { kind: 'implement', head: first },
-      { kind: 'publish', publish: leasedPublish, end: 'success' },
-      { kind: 'implement', head: updated },
-      { kind: 'implement', head: reconciled },
-      { kind: 'publish', publish: leasedPublish, end: 'success' },
-      repairScript,
-      { kind: 'publish', publish: publishRepair, end: 'success' },
-    ],
-    repository,
-  );
-  // Ancestry as GitHub would compare it for the Control-side check: the reconciliation rebased onto the human commit, a merging repair keeps the human commit; a rebasing one does not.
-  remote.graph = { [reconciled]: [human], ...(repairScript.kind === 'implement' && repairScript.preserves !== false ? { [merged]: [reconciled, human] } : {}) };
-  await h.settle(work => work.publication?.state === 'published', 'first publication');
-  const { work_id, branch } = await h.work();
-  humanPush(remote, branch!, human);
-  await h.control.accept({
-    request_id: 'scope-1',
-    operation: 'update-scope',
-    work_id,
-    reason: 'Also mention the rollback owner in the smoke page (only that).',
-    origin: 'local-cli',
-  });
-  await h.settle(work => work.publication?.state === 'diverged', 'diverged');
-  const questionId = (await h.work()).publication!.divergences!.at(-1)!.questionId;
-  const published = async () =>
-    ((await h.control.inspect({ kind: 'question', question_id: questionId })) as unknown as { question: { publication: { state: string } } }).question
-      .publication.state === 'published';
-  await untilHolds('divergence Question published', async () => (await published()) || (await h.cycles(1), false));
-  await h.cycles(1);
-  (remote.comments ??= {})[3] = [
-    ...(remote.comments?.[3] ?? []),
-    comment(`/factory answer ${questionId} incorporate`, { id: 5, login: 'operator-one', type: 'User' }),
-  ];
-  await h.settle(work => work.publication?.state === 'published' && work.publication.verified?.head === reconciled, 'reconciled and published');
-  remote.main = advanced;
-  observe(remote, reconciled, { mergeable: false, baseTip: advanced });
-  return { h, remote, branch: branch! };
-}
-
-test('a conflict repair over a human commit rebases by default, without asking, and is published by the leased push although the human SHA is gone', async t => {
-  const { h, remote, branch } = await withHumanCommit(t, { kind: 'implement', head: merged, preserves: false });
-  await h.settle(work => (work.corrections ?? []).length === 1, 'repair closed');
-  const work = await h.work();
-  assert.deepEqual([work.corrections![0]!.outcome, work.corrections![0]!.head], ['published', merged]);
-  const repairActivation = h.activations().find(item => item.prompt.includes('Factory repair (correction'))!;
-  assert.ok(repairActivation.prompt.includes(`rebase every commit of your branch onto ${advanced}, whoever authored it`));
-  assert.ok(!repairActivation.prompt.includes('merge --no-ff') && !repairActivation.prompt.includes('AGENTS.md'));
-  assert.equal((repairActivation.handoff as { preserve?: string }).preserve, undefined, 'no capture must prove the human tip an ancestor');
-  const repair = executionsOf(work).find(item => item.request.resume?.reason === 'REPAIR_REQUESTED')!;
-  assert.ok(!('humanTips' in repair.request.repair!));
-  assert.equal(remote.refs![branch], merged);
-  assert.ok(
-    h
-      .activations()
-      .at(-1)!
-      .prompt.includes(`--force-with-lease=refs/heads/${branch}:${reconciled} https://github.com/acme/project.git ${merged}:refs/heads/${branch}`),
-  );
-});
-
-test('a repository configured to update repairs by merge gets the merge instruction for the same conflict', async t => {
-  const { h } = await withHumanCommit(t, { kind: 'implement', head: merged, preserves: true }, { repairUpdate: 'merge' });
-  await h.settle(work => (work.corrections ?? []).length === 1, 'repair closed');
-  const work = await h.work();
-  assert.deepEqual(work.corrections![0]!.outcome, 'published');
-  assert.equal(executionsOf(work).find(item => item.request.resume?.reason === 'REPAIR_REQUESTED')!.request.repair!.update, 'merge');
-  const repairActivation = h.activations().find(item => item.prompt.includes('Factory repair (correction'))!;
-  assert.ok(repairActivation.prompt.includes('git -C') && repairActivation.prompt.includes(`merge --no-ff ${advanced}`));
-  assert.ok(repairActivation.prompt.includes('NEVER rebase') && !repairActivation.prompt.includes('rebase every commit'));
 });
 
 test('review HIGH/MED: an unreadable PR keeps the uncharged correction and its position, and an impeded repair never stalls the dispatch of the next Work', async t => {

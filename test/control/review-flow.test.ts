@@ -364,7 +364,7 @@ test('AC1/AC3/AC4/AC5: handoff -> durable round -> Standards and Spec in paralle
       ],
     });
     assert.match(reviewer.prompt, role === 'spec' ? /preserved request/ : /"heuristic", never presented as a violation/);
-    assert.match(reviewer.prompt, /ONLY the read tool/);
+    assert.match(reviewer.prompt, /You have the read and bash tools/);
   }
   const round = execution.review!.rounds[0]!;
   assert.deepEqual([round.round, round.attempt, round.state, round.conclusion, round.applicability], [1, 1, 'delivered', 'clean', 'current']);

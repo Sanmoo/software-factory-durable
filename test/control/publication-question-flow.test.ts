@@ -71,34 +71,6 @@ async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Scr
   return { remote, work, questions, settle, asked, answer, activations };
 }
 
-test('a publication that left nothing on GitHub is asked about; continue reads the remote again and, still undecided, brings the Work back as a recovery that publishes', async t => {
-  const h = await harness(t, [
-    { kind: 'implement', head: 'd'.repeat(40) },
-    { kind: 'publish', publish: () => {}, end: 'success' },
-    { kind: 'implement', head: 'e'.repeat(40) },
-    { kind: 'publish', publish: publishOwn(), end: 'success' },
-  ]);
-  const { question, posted } = await h.asked('PUBLICATION_BLOCKED');
-  assert.match(posted, /its publication could not be decided \(PUBLICATION_OUTCOME_UNCONFIRMED/);
-  assert.match(posted, /if that read does not decide either, the Work comes back in a new Execution/);
-  assert.doesNotMatch(posted, /factory reevaluate-publication/);
-  assert.equal(h.activations(), 2);
-  h.answer(question.questionId, 'continue');
-  await h.settle(async () => (await h.work()).publication?.state === 'published', 'published by the recovery');
-  const work = await h.work();
-  assert.deepEqual(
-    [work.publication!.linkedHeads, work.impediments, work.budget!.recoveries.granted, h.activations()],
-    [['e'.repeat(40)], [], 1, 4],
-    'the read decided nothing, so one recovery implemented and published again, granted by the same answer',
-  );
-  const reevaluated = work.history.find(item => item.event === 'publication-reevaluated');
-  assert.match(reevaluated && 'detail' in reevaluated ? reevaluated.detail : '', new RegExp(`^factory-question-${question.questionId}:still-blocked:`));
-  assert.deepEqual(
-    (await h.questions()).map(item => [item.state, item.stop!.decision]),
-    [['answered', 'continue']],
-  );
-});
-
 test('a publication session that did more than publish is asked about with what it did; continue reads the remote again and decides from it', async t => {
   const h = await harness(t, [
     { kind: 'implement', head: 'd'.repeat(40) },

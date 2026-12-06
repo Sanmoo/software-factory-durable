@@ -76,7 +76,7 @@ test('production composition: the release profile for all three roles, the deriv
   // Ticket 13: production repeats review rounds inside the Execution (treatments/gates/verification), bounded by the release profile.
   // Ticket 28: and recovers partial reviews (only the failed reviewer; lost notifications from Records; carried opinions after recovery).
   assert.deepEqual(ports.reviews, {
-    reviewer: { modelBudget: 'reviewer-v1', imageSourceMaxBytes: 5 * 1024 * 1024, reviewerBash: true },
+    reviewer: { modelBudget: 'reviewer-v1', imageSourceMaxBytes: 5 * 1024 * 1024 },
     rounds: { max: 4 },
     partialRecovery: true,
   });

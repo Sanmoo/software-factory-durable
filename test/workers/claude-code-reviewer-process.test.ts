@@ -57,13 +57,13 @@ test(
     assert.equal(result.status, 'completed');
     assert.deepEqual(run.disk.calls, [`read ${index}`, `read ${sources}`, 'read /workspace/checkout/src/a.ts']);
 
-    // The inventory is exactly the Factory read; the native call was never a tool; the Factory prompt is the system prompt.
+    // The inventory is exactly the Factory read and bash; the native call was never a tool; the Factory prompt is the system prompt.
     const bodies = run.api.messages();
     assert.equal(bodies.length, 4);
     for (const body of bodies) {
       assert.deepEqual(
-        body.tools?.map(item => item.name),
-        ['mcp__factory__read'],
+        body.tools?.map(item => item.name).sort(),
+        ['mcp__factory__bash', 'mcp__factory__read'],
       );
       assert.equal(body.model, modelId);
     }
@@ -73,7 +73,7 @@ test(
     // The Host observations and the verdict, as the Pi composes them for the same reads.
     const { opinion } = result;
     assert.deepEqual([opinion.role, opinion.conclusion, opinion.code], ['spec', 'clean', null]);
-    assert.deepEqual(opinion.hostChecks, { reads: 3, failedReads: [], requiredNotFullyRead: [], downgraded: [] });
+    assert.deepEqual(opinion.hostChecks, { reads: 3, failedReads: [], requiredNotFullyRead: [], downgraded: [], bashCalls: 0 });
     assert.deepEqual(opinion.model, { providerId: 'anthropic', modelId });
     assert.deepEqual(opinion.session, { file: result.sessionFile, mode: 'new', from: null, code: null });
 

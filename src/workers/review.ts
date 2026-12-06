@@ -179,9 +179,8 @@ export function createReadObserver(options: { bash?: boolean } = {}) {
   };
 }
 
-/** Standards and Spec have the adapter's read-only `bash` only when the Host launched them with it. */
-export const reviewerBashOffered = (invocation: { context: ToolContext; reviewerBash?: boolean | undefined }) =>
-  invocation.context.role !== 'builder' && invocation.reviewerBash === true;
+/** Standards and Spec always have the sandbox's read-only `bash`, besides `read`. */
+export const reviewerBashOffered = (invocation: { context: ToolContext }) => invocation.context.role !== 'builder';
 
 /** The reviewer's read, observed by the Host on each call (reads, failures, truncation) for the opinion checks; its result is unchanged. */
 export function observedRead(read: ToolDefinition, observer: ReturnType<typeof createReadObserver>): ToolDefinition {

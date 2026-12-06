@@ -139,9 +139,9 @@ const clean = (role: string) => ({
 });
 const review = (required: string[], missing: string[] = []) => ({ round: 1, attempt: 1, handoffIndexSha256: 'e'.repeat(64), required, missing });
 
-async function reviewerSession(t: Parameters<typeof provider>[0] & { after(fn: () => Promise<void>): void }, role: 'standards' | 'spec', reviewerBash = false) {
+async function reviewerSession(t: Parameters<typeof provider>[0] & { after(fn: () => Promise<void>): void }, role: 'standards' | 'spec') {
   guestReads.length = 0;
-  const f = await nativeOwner(reviewer(role), vm, { imageSourceMaxBytes: 1048576, ...(reviewerBash ? { reviewerBash } : {}) });
+  const f = await nativeOwner(reviewer(role), vm, { imageSourceMaxBytes: 1048576, reviewerBash: true });
   t.after(() => f.close());
   const directory = join(f.root, 'profile');
   await mkdir(join(directory, 'sessions'), { recursive: true, mode: 0o700 });
@@ -152,7 +152,7 @@ async function reviewerSession(t: Parameters<typeof provider>[0] & { after(fn: (
 }
 
 test(
-  "AC4/AC5: without the adapter's bash, the Spec reviewer gets ONLY native read (confined guest backend), reads beyond the hunks and preserves a complete durable opinion before returning",
+  "AC4/AC5: the Spec reviewer gets native read (confined guest backend) and the sandbox's bash, reads beyond the hunks and preserves a complete durable opinion before returning",
   { timeout: remainingMs() },
   async t => {
     const bodies = provider(t, [
@@ -170,8 +170,12 @@ test(
     const result = await session.activate({ context: reviewer('spec'), prompt: 'Review round 1.', signal: f.authority.signal, review: review(required) });
     assert.deepEqual(
       bodies.map(body => body.tools),
-      [['read'], ['read'], ['read']],
-      'no shell, write, search/listing or other tool is ever offered',
+      [
+        ['bash', 'read'],
+        ['bash', 'read'],
+        ['bash', 'read'],
+      ],
+      'no write or other tool is ever offered',
     );
     assert.deepEqual(
       guestReads,
@@ -185,7 +189,7 @@ test(
     assert.equal(opinion.profile.id, piProfileId);
     assert.deepEqual(opinion.input, { handoffIndexSha256: 'e'.repeat(64), required, missing: [] });
     assert.equal(opinion.coverage!.scope, 'broad');
-    assert.deepEqual(opinion.hostChecks, { reads: 3, failedReads: [], requiredNotFullyRead: [], downgraded: [] });
+    assert.deepEqual(opinion.hostChecks, { reads: 3, failedReads: [], requiredNotFullyRead: [], downgraded: [], bashCalls: 0 });
     assert.equal(opinion.session.file, result.sessionFile);
     // Durable BEFORE the result reached any notifier: the protected record exists and is complete.
     const evidence = join(f.root, 'records', 'work-12', 'evidence', opinion.reference.id);
@@ -216,13 +220,12 @@ test(
       { tools: [{ name: 'read', arguments: { path: index } }] },
       { text: verdict(clean('standards')) },
     ]);
-    const { f, session } = await reviewerSession(t, 'standards', true);
+    const { f, session } = await reviewerSession(t, 'standards');
     const result = await session.activate({
       context: reviewer('standards'),
       prompt: 'Review round 1.',
       signal: f.authority.signal,
       review: review([index]),
-      reviewerBash: true,
     });
     assert.deepEqual(
       bodies.map(body => body.tools),
@@ -242,13 +245,12 @@ test(
 test('a required input seen only through bash is not read: the opinion is incomplete', { timeout: remainingMs() }, async t => {
   bashRuns[`cat ${index}`] = { stdout: files[index]!, exitCode: 0 };
   provider(t, [{ tools: [{ name: 'bash', arguments: { command: `cat ${index}` } }] }, { text: verdict(clean('spec')) }]);
-  const { f, session } = await reviewerSession(t, 'spec', true);
+  const { f, session } = await reviewerSession(t, 'spec');
   const result = await session.activate({
     context: reviewer('spec'),
     prompt: 'Review round 1.',
     signal: f.authority.signal,
     review: review([index]),
-    reviewerBash: true,
   });
   assert.ok('opinion' in result && result.opinion);
   assert.equal(result.opinion.conclusion, 'incomplete');
@@ -430,7 +432,7 @@ test(
     assert.match(bodies[1]!.text, /READ_IS_DIRECTORY: [^"]*is a directory/, 'the model is told it read a directory and what to do instead');
     assert.ok('opinion' in result && result.opinion);
     assert.equal(result.opinion.conclusion, 'clean');
-    assert.deepEqual(result.opinion.hostChecks, { reads: 3, failedReads: [], requiredNotFullyRead: [], downgraded: [] });
+    assert.deepEqual(result.opinion.hostChecks, { reads: 3, failedReads: [], requiredNotFullyRead: [], downgraded: [], bashCalls: 0 });
   },
 );
 
@@ -463,7 +465,7 @@ test(
     assert.match(bodies[1]!.text, /READ_NOT_FOUND: [^"]*does not exist/, 'the model is told the path does not exist');
     assert.ok('opinion' in result && result.opinion);
     assert.equal(result.opinion.conclusion, 'clean');
-    assert.deepEqual(result.opinion.hostChecks, { reads: 4, failedReads: [], requiredNotFullyRead: [], downgraded: [] });
+    assert.deepEqual(result.opinion.hostChecks, { reads: 4, failedReads: [], requiredNotFullyRead: [], downgraded: [], bashCalls: 0 });
   },
 );
 
