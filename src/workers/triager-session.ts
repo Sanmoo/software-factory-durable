@@ -21,7 +21,7 @@ import type { ReviewerProfile } from './worker-start.js';
 /** The model budget of ONE attempt of a Triager, fixed in the release. */
 const triagerModelBudget = 'triager-v1';
 
-type TriagerSessionOptions = {
+export type TriagerSessionOptions = {
   profile: ReviewerProfile;
   /** The complete first prompt (the pack's activation template, already filled). Sent as it is: no template of the session expands it. */
   prompt: string;
@@ -38,7 +38,7 @@ type TriagerSessionOptions = {
  * `concluded`: the Control accepted a Verdict in this session. `closedBy`: which Host count or failure closed a session that did not end
  * by itself (the attempt's distinct end codes are the Control's).
  */
-type TriagerSessionResult = {
+export type TriagerSessionResult = {
   status: 'completed' | 'interrupted';
   concluded: boolean;
   sessionFile: string | null;

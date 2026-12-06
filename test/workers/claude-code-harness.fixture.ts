@@ -9,6 +9,7 @@ import { skillPackGuestFiles } from '../../src/workers/skill-pack.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import type { ScriptedTurn } from './anthropic-api.fixture.js';
 import { context, guestDisk, modelId, pack } from './claude-code-guest.fixture.js';
+import { attemptShell, triagerAttempt, type TriagerAttemptOptions } from './claude-code-triager.fixture.js';
 
 // The Claude Code Harness doubled in this process: the Agent SDK's `query` streams the messages the pinned binary streams for each scripted
 // response, and runs the Factory's MCP tools in this process. The Factory's session code runs as is, by import, against the real owner
@@ -102,6 +103,7 @@ mock.module('@anthropic-ai/claude-agent-sdk', {
 // Loaded only now, so that its import of the Agent SDK is the double.
 const { executeSession } = await import('../../src/workers/claude-code-session.js');
 const { startWorker } = await import('../../src/workers/worker-start.js');
+const { runTriagerAgent } = await import('../../src/workers/triager.js');
 
 /** The boot owner's part of an in-process Reviewer session: as in the process fixture's `Owner`, for a Reviewer. */
 export type Reviewer = {
@@ -159,6 +161,19 @@ export async function buildInProcess(t: TestContext, turns: HarnessTurn[], polic
     { skillPackFiles: await skillPackGuestFiles(pack), editSourceMaxBytes: 8192 },
     policies,
   );
+}
+
+/** One Triager attempt on the doubled Harness: its agent run by import, its completion and what the Harness saw. */
+export async function triageInProcess(
+  t: TestContext,
+  turns: HarnessTurn[] | ((attempt: Awaited<ReturnType<typeof triagerAttempt>>) => HarnessTurn[]),
+  options: Partial<TriagerAttemptOptions> = {},
+) {
+  const attempt = await triagerAttempt(t, { credential: { type: 'api-key', value: 'sk-ant-api03-' + 'harness-double' }, ...options });
+  Object.assign(log, { options: [], requests: 0, calls: [] });
+  script.splice(0, script.length, ...(typeof turns === 'function' ? turns(attempt) : turns));
+  await runTriagerAgent(attempt.bootstrap, { signal: new AbortController().signal, shell: async () => attemptShell(attempt.temporary) });
+  return { ...attempt, completion: await attempt.activation.completed, harness: { ...log } };
 }
 
 type Started = Omit<Parameters<typeof startWorker>[2], 'signal'>;
