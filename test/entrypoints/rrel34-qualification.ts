@@ -80,7 +80,7 @@ export function plan() {
     rootPathNote: 'root is a 38-byte sibling of y5/ (not under it): the guest session socket <root>/r/<22>/s/<41> must fit the 107-byte sun_path',
     prerequisites: [
       `the checkout is the CLEAN tip of ${integrationBranch} (build refuses otherwise) and contains every composition marker`,
-      'tsc emitted dist/ from HEAD immediately before (npm run build); private SDK profiles .scratch/factory-development-sdk-v3 and -gondolin-v1 prepared',
+      'tsc emitted dist/ from HEAD immediately before (npm run build); private SDK profile .scratch/factory-development-gondolin-v1 prepared',
       `neither ${base} nor ${root} nor ${unitPath} exists`,
       'about 6 GiB free under /home/sanmoo/software-factory-test',
     ],

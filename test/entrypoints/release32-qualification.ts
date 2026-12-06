@@ -47,7 +47,7 @@ export function plan() {
     prerequisites: [
       'the checkout is committed and clean (the build refuses a dirty tree in this recipe)',
       'tsc emitted dist/ from HEAD immediately before',
-      'private SDK profiles .scratch/factory-development-sdk-v3 and -gondolin-v1 prepared and verified (the build re-verifies them)',
+      'private SDK profile .scratch/factory-development-gondolin-v1 prepared and verified (the build re-verifies it)',
       'neither base nor any <base>.<phase>-intent.json tombstone exists',
     ],
     effects: [
