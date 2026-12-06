@@ -17,7 +17,19 @@ import { runMain } from './cli-main.fixture.js';
 type Status = Record<string, unknown>;
 const sandboxes = [{ adapter: 'gondolin', concurrency: 1, configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' } }];
 
-async function boot(t: { after(fn: () => Promise<void>): void }, root: string) {
+type Stops = Array<() => Promise<void>>;
+// `after` hooks run in the order they were added: the root's own hook first stops every Control opened over it, then removes it.
+async function temporaryRoot(t: { after(fn: () => Promise<void>): void }, prefix: string) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), prefix)));
+  const stops: Stops = [];
+  t.after(async () => {
+    for (const stop of stops) await stop();
+    await rm(root, { recursive: true, force: true });
+  });
+  return { root, stops };
+}
+
+async function boot(stops: Stops, root: string) {
   const { runtimeInventory } = await composeRuntimeInventory({ root, effective: { sandboxes } });
   const control = await openControl({ storagePath: join(root, 'data/control.sqlite'), runtimeInventory });
   const stop = new AbortController();
@@ -26,7 +38,7 @@ async function boot(t: { after(fn: () => Promise<void>): void }, root: string) {
     stop.abort();
     assert.deepEqual(await running, { kind: 'clean' });
   };
-  t.after(async () => {
+  stops.push(async () => {
     if (!stop.signal.aborted) await close();
   });
   const status = async () => (await control.inspect({ kind: 'status' })) as Status;
@@ -36,10 +48,9 @@ const accept = async (control: Control, request_id: string, operation: 'pause' |
   (await control.accept({ request_id, operation, origin: 'local-cli' })) as unknown as Status;
 
 test('the storage runs WAL with FULL synchronous commits on the pinned SQLite', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'factory-boot-storage-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const { root, stops } = await temporaryRoot(t, 'factory-boot-storage-');
   await prepareController(root);
-  const { status } = await boot(t, root);
+  const { status } = await boot(stops, root);
   assert.deepEqual((await status()).persistence, {
     sqliteVersion: '3.53.4',
     sqliteSourceId: '2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc',
@@ -49,15 +60,14 @@ test('the storage runs WAL with FULL synchronous commits on the pinned SQLite', 
 });
 
 test('an acknowledged pause survives a restart: the same request returns its receipt, is found by its id, and unpause opens no dispatch', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'factory-boot-pause-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const { root, stops } = await temporaryRoot(t, 'factory-boot-pause-');
   await prepareController(root);
-  const first = await boot(t, root);
+  const first = await boot(stops, root);
   const accepted = await accept(first.control, 'before-restart', 'pause');
   assert.deepEqual([accepted.kind, accepted.paused], ['durable', true]);
   await first.close();
 
-  const { control, status } = await boot(t, root);
+  const { control, status } = await boot(stops, root);
   const recovered = await status();
   assert.deepEqual([recovered.paused, recovered.dispatch, recovered.historyLength], [true, 'closed', 1]);
   assert.deepEqual(await accept(control, 'before-restart', 'pause'), accepted, 'a repeated request is not reapplied after the restart');
@@ -68,8 +78,7 @@ test('an acknowledged pause survives a restart: the same request returns its rec
 });
 
 test('a control commit that fails on a real file-size limit produces no durable ACK nor a half transition, and ends the run uncleanly', async t => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'factory-boot-commit-failure-')));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const { root, stops } = await temporaryRoot(t, 'factory-boot-commit-failure-');
   await prepareController(root);
   const { runtimeInventory } = await composeRuntimeInventory({ root, effective: { sandboxes } });
   const storagePath = join(root, 'data/control.sqlite');
@@ -79,7 +88,7 @@ test('a control commit that fails on a real file-size limit produces no durable 
   const running = control.run(stop.signal);
   // The owner's own wiring: the operator socket, whose failed commit stops the run.
   const server = await serveControl(join(root, 'run/control.sock'), control, status.controller_run_id as string, () => stop.abort());
-  t.after(async () => {
+  stops.push(async () => {
     stop.abort();
     await server.close();
     await running;
@@ -103,7 +112,7 @@ test('a control commit that fails on a real file-size limit produces no durable 
   assert.doesNotMatch(failed.stdout, /"kind":"durable"/);
   assert.notEqual((await running).kind, 'clean', 'storage failure is not clean administrative stop');
 
-  const restarted = await boot(t, root);
+  const restarted = await boot(stops, root);
   const recovered = await restarted.status();
   assert.deepEqual([recovered.paused, recovered.historyLength], [false, 0]);
   assert.deepEqual(await restarted.control.inspect({ kind: 'request', request_id: 'failed-commit' }), { kind: 'request', receipt: null });
@@ -121,11 +130,10 @@ test('an offline query is an explicit error, never an empty answer', async t => 
 
 for (const directory of ['environments', 'run'])
   test(`unpause cannot release dispatch with unknown ${directory} resources, which stay preserved`, async t => {
-    const root = await mkdtemp(join(tmpdir(), 'factory-boot-unknown-'));
-    t.after(() => rm(root, { recursive: true, force: true }));
+    const { root, stops } = await temporaryRoot(t, 'factory-boot-unknown-');
     await prepareController(root);
     await writeFile(join(root, directory, 'unknown-resource'), 'preserve me');
-    const { control, status } = await boot(t, root);
+    const { control, status } = await boot(stops, root);
     assert.equal((await status()).dispatchReason, 'RECONCILIATION_REQUIRED');
     assert.equal((await accept(control, 'unpause', 'unpause')).kind, 'durable');
     const current = await status();
