@@ -20,6 +20,7 @@ import (
 type guest struct {
 	rootfs
 	hooks  string
+	ssh    string
 	init   int
 	output chan map[string]any
 }
@@ -76,6 +77,7 @@ func (g *guest) start(t *testing.T) {
 	}()
 	listening := g.next(t)["listening"].(map[string]any)
 	g.hooks = "http://" + listening["hooks"].(string)
+	g.ssh = "http://" + listening["ssh"].(string)
 }
 
 // next is the agent's next log line.
@@ -376,5 +378,55 @@ func TestTheAgentAdoptsAndReapsTheOrphansOfTheGuest(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the orphan was never reaped: %v", state())
 		}
+	}
+}
+
+// doctor is what a plain GET of /doctor on the ingress port answers.
+func (g *guest) doctor(t *testing.T) (int, string) {
+	t.Helper()
+	response, err := http.Get(g.ssh + "/doctor")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, _ := io.ReadAll(response.Body)
+	return response.StatusCode, string(body)
+}
+
+func TestAVerificationRunChecksTheContractInsideTheGuestAndServesTheReportOnTheIngressPort(t *testing.T) {
+	g := newGuest(t)
+	g.start(t)
+	if status, _ := g.doctor(t); status != http.StatusNotFound {
+		t.Fatalf("before run, /doctor answered %d", status)
+	}
+	g.post(t, "run", `{"runHookPayload":"{\"doctor\":true}"}`)
+	var body string
+	for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		status, answer := g.doctor(t)
+		if status == http.StatusOK {
+			body = answer
+			break
+		}
+		if status != http.StatusAccepted || time.Now().After(deadline) {
+			t.Fatalf("/doctor answered %d %q", status, answer)
+		}
+	}
+	var report struct {
+		Contract string
+		Items    []struct{ ID, Status string }
+	}
+	if err := json.Unmarshal([]byte(body), &report); err != nil {
+		t.Fatalf("report %q: %v", body, err)
+	}
+	// The test root has stand-in shell scripts and no /bin/sh: the contract is unmet, with every item reported at once.
+	if report.Contract != "unmet" || len(report.Items) < 8 {
+		t.Errorf("report %+v", report)
+	}
+	// A verification run boots nothing: no users, no sshd, no dockerd of the Factory.
+	if _, err := os.Stat(g.path("usr/sbin/sshd.calls")); err == nil {
+		t.Error("a verification run started sshd")
+	}
+	if got := g.read(t, "etc/passwd"); got != hostilePasswd {
+		t.Errorf("a verification run wrote the users:\n%s", got)
 	}
 }
