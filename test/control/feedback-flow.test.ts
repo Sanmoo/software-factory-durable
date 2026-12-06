@@ -372,4 +372,3 @@ test('review fixes: `/factory repair` on the Ticket of a Work without its own PR
   const work = await h.work();
   assert.deepEqual([work.feedback!.requests.length, h.activations().length], [0, 1]);
 });
-

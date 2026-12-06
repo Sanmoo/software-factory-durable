@@ -35,7 +35,13 @@ test(
     const run = await reviewInProcess(t, [read(index), { text: verdict('clean') }], { files, review: review([index, sources]) });
     const { opinion } = run.result;
     assert.deepEqual([opinion.conclusion, opinion.code], ['incomplete', null]);
-    assert.deepEqual(opinion.hostChecks, { reads: 1, failedReads: [], requiredNotFullyRead: [sources], downgraded: ['REQUIRED_INPUT_NOT_FULLY_READ'], bashCalls: 0 });
+    assert.deepEqual(opinion.hostChecks, {
+      reads: 1,
+      failedReads: [],
+      requiredNotFullyRead: [sources],
+      downgraded: ['REQUIRED_INPUT_NOT_FULLY_READ'],
+      bashCalls: 0,
+    });
   },
 );
 

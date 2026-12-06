@@ -130,4 +130,3 @@ test('review MED: an authorized reconciliation takes precedence over a pending s
   assert.deepEqual([reconciliation.request.scopeUpdateIds, reconciliation.request.resume!.scopeUpdateIds], [[], []]);
   assert.equal(work.scopeUpdates!.find(item => item.reason.startsWith('Also add a one-line'))!.state, 'pending');
 });
-
