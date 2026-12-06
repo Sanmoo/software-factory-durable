@@ -1,5 +1,6 @@
 import type { ToolDefinition } from '#factory-pi';
 import type { InvestigationShell } from '../sandbox/index.js';
+import { budgetFor } from './oauth-qualification.js';
 
 /**
  * What a Triager session asks of the Control. Both answers are data for the session: a refusal is returned to the model,
@@ -12,6 +13,17 @@ export type TriagerHost = {
   conclude(verdict: Record<string, unknown>): Promise<{ status: 'recorded' } | { status: 'refused'; errors: { code: string; message: string }[] }>;
 };
 export const triagerToolNames = ['bash', 'read', 'request_clone', 'concluir_triagem'] as const;
+
+/**
+ * The limits of ONE attempt of a Triager, on any Harness: the model budget fixed in the release (`triager-v1`). An attempt already stopped,
+ * or a prompt over its bytes, is refused before anything else.
+ */
+export function triagerAttemptLimits(prompt: string, signal: AbortSignal) {
+  if (signal.aborted) throw new Error('STALE_TOOL_CONTEXT');
+  const limits = budgetFor('triager', 'triager-v1');
+  if (Buffer.byteLength(prompt) > limits.promptBytes) throw new Error('WORKER_QUALIFICATION_CLOSED');
+  return limits;
+}
 
 type Hooks = {
   shell: InvestigationShell;

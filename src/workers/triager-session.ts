@@ -12,14 +12,12 @@ import {
 } from '#factory-pi';
 import type { InvestigationShell } from '../sandbox/index.js';
 import { openFactoryOAuth } from './factory-oauth.js';
-import { budgetFor, qualifyOAuth, type QualificationLimits } from './oauth-qualification.js';
+import { qualifyOAuth, type QualificationLimits } from './oauth-qualification.js';
 import { openMcpTools, type McpSources } from './mcp-client.js';
-import { triagerTools, type TriagerHost } from './triager-tools.js';
+import { containsSecret } from './secret-scan.js';
+import { triagerAttemptLimits, triagerTools, type TriagerHost } from './triager-tools.js';
 import { sessionRefusal, thinkingLevelOf } from './worker-session.js';
 import type { ReviewerProfile } from './worker-start.js';
-
-/** The model budget of ONE attempt of a Triager, fixed in the release. */
-const triagerModelBudget = 'triager-v1';
 
 export type TriagerSessionOptions = {
   profile: ReviewerProfile;
@@ -225,13 +223,13 @@ async function converse(options: TriagerSessionOptions, runtime: ModelRuntime, s
   qualification.check();
   const toolCalls: Record<string, number> = {};
   // The client of the active MCP Profiles lives in this process, configured by the attempt's bootstrap alone.
-  const mcp = await openMcpTools(options.mcp, signal, text => secrets.some(secret => text.includes(secret)));
+  const mcp = await openMcpTools(options.mcp, signal, text => containsSecret(text, secrets));
   secrets.push(...mcp.secrets);
   const tools = triagerTools(
     {
       shell: options.shell,
       host: options.host,
-      withheld: text => secrets.some(secret => text.includes(secret)),
+      withheld: text => containsSecret(text, secrets),
       concluded: () => state.concluded,
       onConcluded() {
         state.concluded = true;
@@ -276,13 +274,11 @@ async function converse(options: TriagerSessionOptions, runtime: ModelRuntime, s
  */
 export async function runTriagerSession(options: TriagerSessionOptions): Promise<TriagerSessionResult> {
   const { profile } = options;
-  if (options.signal.aborted) throw new Error('STALE_TOOL_CONTEXT');
+  const limits = triagerAttemptLimits(options.prompt, options.signal);
   const closed = new AbortController();
   const signal = AbortSignal.any([options.signal, closed.signal]);
-  const limits = budgetFor('triager', triagerModelBudget);
-  if (Buffer.byteLength(options.prompt) > limits.promptBytes) throw new Error('WORKER_QUALIFICATION_CLOSED');
   const secrets: string[] = 'apiKey' in profile ? [profile.apiKey] : [];
-  const safe = () => !secrets.some(secret => options.prompt.includes(secret));
+  const safe = () => !containsSecret(options.prompt, secrets);
   const { runtime, settle } = await openRuntime(options, secrets, signal);
   try {
     // The Host budget of the attempt (`triager-v1`) bounds every session: the release profile's through its qualification (requests,

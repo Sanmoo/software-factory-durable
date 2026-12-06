@@ -93,3 +93,14 @@ test('a Triager prompt over the triager-v1 prompt bytes is refused on Claude Cod
   const run = await triageInProcess(t, [{ text: 'never asked' }], { ticket: 'x'.repeat(1024 * 1024 + 1) });
   assert.deepEqual([run.completion, run.harness.options.length], [{ status: 'failure', code: 'WORKER_QUALIFICATION_CLOSED' }, 0]);
 });
+
+test('an inventory other than the Triager set ends its attempt on Claude Code before any request to the model', { timeout: remainingMs() }, async t => {
+  const announce = ['mcp__factory__bash', 'mcp__factory__read', 'mcp__factory__request_clone', 'mcp__factory__concluir_triagem', 'Bash'];
+  const run = await triageInProcess(t, [{ announce }, call('concluir_triagem', validVerdict)]);
+  assert.deepEqual([run.completion, run.harness.requests, run.verdicts], [{ status: 'failure', code: 'WORKER_TOOLS_DRIFT' }, 0, []]);
+});
+
+test('a binary that ends without announcing a session fails the Triager attempt as a failed session', { timeout: remainingMs() }, async t => {
+  const run = await triageInProcess(t, [{ announce: null }, call('concluir_triagem', validVerdict)]);
+  assert.deepEqual([run.completion, run.harness.requests, run.verdicts], [{ status: 'failure', code: 'TRIAGER_SESSION_FAILED' }, 0, []]);
+});

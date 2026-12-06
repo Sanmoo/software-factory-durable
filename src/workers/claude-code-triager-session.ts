@@ -13,30 +13,21 @@ import {
 } from './claude-code-session.js';
 import { readClaudeCodeCredential } from './claude-code.js';
 import { openMcpTools } from './mcp-client.js';
-import { budgetFor } from './oauth-qualification.js';
-import { triagerTools } from './triager-tools.js';
+import { containsSecret } from './secret-scan.js';
+import { triagerAttemptLimits, triagerTools } from './triager-tools.js';
 import type { TriagerSessionOptions, TriagerSessionResult } from './triager-session.js';
 import type { ClaudeCodeProfile } from './worker-start.js';
-
-/** The model budget of ONE attempt of a Triager, fixed in the release. */
-const triagerModelBudget = 'triager-v1';
 
 type Options = Omit<TriagerSessionOptions, 'profile' | 'factoryRoot'> & { profile: ClaudeCodeProfile };
 /** What the Host knows of the session: whether the Control accepted a Verdict, and how many calls of each tool reached it. */
 type SessionState = { concluded: boolean; toolCalls: Record<string, number> };
-
-/** The limits of the attempt (`triager-v1`). A prompt over its bytes is refused before anything else, as on the Pi. */
-function attemptLimits(prompt: string) {
-  const limits = budgetFor('triager', triagerModelBudget);
-  if (Buffer.byteLength(prompt) > limits.promptBytes) throw new Error('WORKER_QUALIFICATION_CLOSED');
-  return limits;
-}
+type ModelNotFound = { status: 'failure'; code: 'WORKER_MODEL_NOT_FOUND' };
 
 /** The credential of the `triager` entry, read from its file and registered as the session's first secret; a prompt carrying it is refused. */
 async function registeredCredential(options: Options, secrets: string[]) {
   const credential = await readClaudeCodeCredential(options.profile.credentialFile);
   secrets.push(credential.value);
-  if (secrets.some(secret => options.prompt.includes(secret))) throw new Error('WORKER_BOOTSTRAP_INVALID');
+  if (containsSecret(options.prompt, secrets)) throw new Error('WORKER_BOOTSTRAP_INVALID');
   return credential;
 }
 
@@ -49,7 +40,7 @@ function sessionTools(options: Options, secrets: readonly string[], state: Sessi
     {
       shell: options.shell,
       host: options.host,
-      withheld: text => secrets.some(secret => text.includes(secret)),
+      withheld: text => containsSecret(text, secrets),
       concluded: () => state.concluded,
       // The hook that ends the turn after this call stops the session: the binary makes no further request.
       onConcluded: () => void (state.concluded = true),
@@ -59,30 +50,27 @@ function sessionTools(options: Options, secrets: readonly string[], state: Sessi
   );
 }
 
-/** How the session ended, from Host facts only: an accepted Verdict completes it whatever ended the binary afterwards. */
+/**
+ * How the session ended, from Host facts only: an accepted Verdict completes it whatever ended the binary afterwards. A failed request to
+ * the model closes the session as the provider's failure, as any provider error does on the Pi: the Triage has no credential Block nor
+ * wait, so a refused credential and a quota limit are only a failed attempt. A model the provider does not know fails the attempt with the
+ * code the other roles record, since another attempt with the same profile cannot succeed.
+ */
 function resultOf(
   state: SessionState,
   ended: boolean,
   failure: HarnessFailure | undefined,
   closure: BudgetClosure | undefined,
-): Pick<TriagerSessionResult, 'status' | 'concluded' | 'closedBy'> {
+): Pick<TriagerSessionResult, 'status' | 'concluded' | 'closedBy'> | ModelNotFound {
   if (state.concluded) return { status: 'completed', concluded: true, closedBy: null };
   if (ended) return { status: 'completed', concluded: false, closedBy: null };
-  return { status: 'interrupted', concluded: false, closedBy: closedByBudget(closure) ?? closedByFailure(failure) };
+  const closedBy = closedByBudget(closure);
+  if (!closedBy && failure === 'model-not-found') return { status: 'failure', code: 'WORKER_MODEL_NOT_FOUND' };
+  return { status: 'interrupted', concluded: false, closedBy: closedBy ?? (failure ? 'provider' : null) };
 }
 
 /** A count of `triager-v1` the session passed closes it by that count; its tool bytes, as on the Pi, by none. */
 const closedByBudget = (closure: BudgetClosure | undefined) => (closure && 'budgetExhausted' in closure ? closure.budgetExhausted : undefined);
-
-/**
- * A failed request to the model closes the session as the provider's failure, as any provider error does on the Pi: the Triage has no
- * credential Block nor wait, so a refused credential and a quota limit are only a failed attempt. A model the provider does not know fails
- * the attempt with the code the other roles record, since another attempt with the same profile cannot succeed.
- */
-function closedByFailure(failure: HarnessFailure | undefined) {
-  if (failure === 'model-not-found') throw new Error('WORKER_MODEL_NOT_FOUND');
-  return failure ? ('provider' as const) : null;
-}
 
 /**
  * The first turn, in which the binary announces its inventory and appends the prompt without inference, then the Triager's one turn.
@@ -90,7 +78,8 @@ function closedByFailure(failure: HarnessFailure | undefined) {
  */
 async function converse(turns: ReturnType<typeof sessionTurns>, input: ReturnType<typeof sessionInput>) {
   await turns.next();
-  if (turns.sessionId() === undefined) throw new Error('WORKER_TOOLS_DRIFT');
+  // A binary that ended without announcing a session never ran: the attempt failed, with no inventory to call a drift.
+  if (turns.sessionId() === undefined) throw new Error('TRIAGER_SESSION_FAILED');
   input.turn([]);
   return (await turns.next())?.subtype === 'success';
 }
@@ -100,10 +89,9 @@ async function converse(turns: ReturnType<typeof sessionTurns>, input: ReturnTyp
  * the attempt's Investigation Environment, and none of the binary's own. An accepted Verdict ends it: no further model request or tool call
  * starts. A refused inventory or another model's response ends it with the code the other roles use.
  */
-export async function runClaudeCodeTriagerSession(options: Options): Promise<TriagerSessionResult> {
+export async function runClaudeCodeTriagerSession(options: Options): Promise<TriagerSessionResult | ModelNotFound> {
   const { profile } = options;
-  if (options.signal.aborted) throw new Error('STALE_TOOL_CONTEXT');
-  const limits = attemptLimits(options.prompt);
+  const limits = triagerAttemptLimits(options.prompt, options.signal);
   const secrets: string[] = [];
   const credential = await registeredCredential(options, secrets);
   const directories = await privateDirectories(profile.directory);
@@ -111,7 +99,7 @@ export async function runClaudeCodeTriagerSession(options: Options): Promise<Tri
   const end = () => abort.abort();
   options.signal.addEventListener('abort', end, { once: true });
   const state: SessionState = { concluded: false, toolCalls: {} };
-  const mcp = await openMcpTools(options.mcp, abort.signal, text => secrets.some(secret => text.includes(secret)));
+  const mcp = await openMcpTools(options.mcp, abort.signal, text => containsSecret(text, secrets));
   secrets.push(...mcp.secrets);
   const tools = sessionTools(options, secrets, state, mcp.tools);
   const budget = sessionBudget(limits, end);
@@ -155,8 +143,10 @@ export async function runClaudeCodeTriagerSession(options: Options): Promise<Tri
     await mcp.close();
   }
   await Promise.all(exits);
+  const result = resultOf(state, ended && !abort.signal.aborted, failure, budget.closure());
+  if (result.status === 'failure') return result;
   return {
-    ...resultOf(state, ended && !abort.signal.aborted, failure, budget.closure()),
+    ...result,
     sessionFile: await preservedSession(profile.directory, directories.config, turns.sessionId(), undefined),
     sessionTools: tools.map(definition => definition.name).sort(),
     toolCalls: state.toolCalls,
