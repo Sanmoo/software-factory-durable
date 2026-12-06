@@ -32,8 +32,10 @@ Ao interpretar registros migrados, ler `docs/migrations/software-factory-from-pk
 
 `npm run test:ci` uma vez antes de entregar e de novo após rebase; `npm run test:fast` no ciclo de TDD.
 
-No guest da Software Factory, o Node, o gitleaks e o Go fixados são instalados em `$HOME/.local` pelas receitas de
-`.factory/environment.yaml`, e cada chamada de `bash` começa com um `PATH` fixo que não guarda `export`. Ali, os gates
+No guest da Software Factory, o Node, o gitleaks e o Go fixados não vêm instalados: no começo de cada Sandbox, o Builder
+os instala ele mesmo em `$HOME/.local`, executando as receitas comentadas de `.factory/environment.yaml` (com a conferência
+de sha256), e roda `npm ci` no checkout. Isso não precisa de autorização nem é configuração de ambiente fora do declarado.
+Cada chamada de `bash` começa com um `PATH` fixo que não guarda `export`. Ali, os gates
 documentados são estes comandos, exatamente, e rodá-los assim é rodar o gate (não é dispensa nem configuração de ambiente):
 
 ```sh
