@@ -11,7 +11,7 @@ const loadingRestrictions = [
 ];
 
 const privateSdkAlias = {
-  selector: ":matches(ImportDeclaration,ExportNamedDeclaration,ExportAllDeclaration,ImportExpression)[source.value='#factory-pi']",
+  selector: ":matches(ImportDeclaration,ExportNamedDeclaration,ExportAllDeclaration,ImportExpression)[source.value=/^#factory-pi(-|$)/]",
   message: 'The private SDK alias is confined to Workers, like the upstream SDK.',
 };
 // The Painel's escape guarantee: only the `html` template of src/dashboard/html.ts builds `Html`, never a cast or a constructor.

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { createEditTool, type ToolDefinition } from '#factory-pi';
+import type { ToolDefinition } from '#factory-pi';
+import { createEditTool } from '#factory-pi-core/tools/edit.js';
 import type { ToolContext, ToolProjection, ReadResult } from '../sandbox/index.js';
 import { indeterminateResultText, isIndeterminateResult } from './indeterminate.js';
 import { captureRefusal } from './capture-refusal.js';
