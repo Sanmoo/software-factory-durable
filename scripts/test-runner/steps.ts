@@ -180,9 +180,16 @@ export function pointerFindings(output: string): { rule: string; location: strin
  * The compiler command line, relative to the tree. Only integral validation compiles from scratch; the other Entry Points
  * reuse the incremental state tsc keeps in dist/tsconfig.tsbuildinfo, inside the tree (dist/ is ignored by git), so it
  * never crosses checkouts or worktrees. tsc compares each file by content hash, so the state cannot hide a type error;
- * it never deletes output, so the incremental compile is followed by removeOrphanOutput.
+ * it never deletes output, so the incremental compile is followed by removeOrphanOutput. The heap is fixed: V8 sizes its default by
+ * the memory the machine shows when the process starts, which on a VM with memory on demand can be too small for this compile.
  */
-export const tscArguments = (tier: Tier): string[] => ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.json', ...(tier === 'full' ? [] : ['--incremental'])];
+export const tscArguments = (tier: Tier): string[] => [
+  '--max-old-space-size=4096',
+  'node_modules/typescript/bin/tsc',
+  '-p',
+  'tsconfig.json',
+  ...(tier === 'full' ? [] : ['--incremental']),
+];
 
 /** Deletes each dist/ .js whose .ts source is gone (deleted or renamed), so no test can still run it. */
 export async function removeOrphanOutput(root: string): Promise<void> {

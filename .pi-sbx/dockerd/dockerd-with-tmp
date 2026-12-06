@@ -1,0 +1,7 @@
+#!/bin/sh
+# Instalado como /usr/sbin/dockerd: o init do Daytona o executa, como root, em cada criação e retomada do Sandbox, antes de
+# qualquer comando do pi-sbx. É o único gancho de boot (o pi-sbx troca o entrypoint da imagem por `sleep infinity`).
+# /t é o TMPDIR: curto (sockets Unix de até 107 bytes) e no ext4 de /var/lib/docker, não no overlayfs de /.
+mkdir -p /var/lib/docker/t && chmod 1777 /var/lib/docker/t
+mountpoint -q /t || mount --bind /var/lib/docker/t /t
+exec /usr/sbin/dockerd.real "$@"

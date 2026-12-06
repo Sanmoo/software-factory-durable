@@ -44,6 +44,10 @@ test('validation by change type-checks incrementally and fails with the same dia
   assert.deepEqual(tscFindings(broken.output), tscFindings(scratch.output));
 });
 
+test('the compiler heap does not depend on the memory the machine shows at start', () => {
+  for (const tier of ['ci', 'full'] as const) assert.equal(tscArguments(tier)[0], '--max-old-space-size=4096');
+});
+
 test('validation by change keeps no compiled file whose source was deleted', async () => {
   await using fixture = await tree();
   await writeFile(join(fixture.root, 'c.ts'), 'export const gone = 1;\n');
