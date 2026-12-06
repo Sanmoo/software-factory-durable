@@ -7,11 +7,14 @@ import { test } from 'node:test';
 import { createRecords } from '../../src/records/index.js';
 import { remainingMs } from '../runner/budget.js';
 import { seedInspectedWork } from '../control/inspection-fixture.js';
-import { checks, containedPath, inspectCopy, plan, redact } from './inspect29-qualification.js';
+import { runMain } from './cli-main.fixture.js';
+import { checks, containedPath, type CliRunner, inspectCopy, plan, processCli, redact } from './inspect29-qualification.js';
 import { symlink, writeFile } from 'node:fs/promises';
 
-// Ticket 29 recipe: import and --plan are inert; the copy-and-inspect path runs here over a TEMPORARY synthetic root (never the real one):
-// real storage copy, real Records and session copies, the public Control without run, the read-only socket and the REAL CLI binary.
+// The inspection recipe: import and --plan are inert; the copy-and-inspect path runs here over a TEMPORARY synthetic root (never the real one):
+// real storage copy, real Records and session copies, the public Control without run, the read-only socket and the CLI: its `main`
+// in-process over that socket for the views, and the REAL binary once (`status`) for what only the process shows (exit code, one JSON
+// document on stdout, no personal profile).
 test('ticket 29 recipe: inert plan, own namespace q29-inspect-v1, copies only, no controller run, no GitHub', () => {
   const recipe = plan();
   assert.equal(recipe.namespace, '/home/sanmoo/software-factory-test/y5/q29-inspect-v2', 'v1 was consumed; v2 is a new namespace');
@@ -131,7 +134,16 @@ test(
         .digest('hex');
     const before = await sha(join(root, 'src-a', 'control.sqlite'));
     await mkdir(join(root, 'ns'), { mode: 0o700 });
-    const observed = await inspectCopy({ root, source: 'src-a', copy: join(root, 'ns', 'src-a'), upgradeId: 'q29-test' });
+    const spawned: string[][] = [];
+    const cli: CliRunner = async (copy, args) => {
+      if (args[0] === 'status') {
+        spawned.push(args);
+        return processCli(copy, args);
+      }
+      return runMain([...args, '--root', copy, '--json']);
+    };
+    const observed = await inspectCopy({ root, source: 'src-a', copy: join(root, 'ns', 'src-a'), upgradeId: 'q29-test', cli });
+    assert.deepEqual(spawned, [['status']], 'the real binary ran once');
     assert.equal(await sha(join(root, 'src-a', 'control.sqlite')), before, 'the source storage is never written');
     assert.ok(
       observed.checks.every(item => item.ok),
@@ -152,6 +164,7 @@ test(
       ['truncated', 'complete'],
     );
     assert.equal(by('history', '--execution', 'e-1')[0]!.code, 0);
+    assert.equal(by('status')[0]!.code, 0, 'the real binary answers the status over the read-only socket');
     assert.equal(observed.works[0]!.executions, 4);
     assert.deepEqual(
       [observed.storage.before !== null, observed.storage.before === observed.storage.after],

@@ -1,14 +1,15 @@
 // The canonical change sentinel of the Validation cost quality gate: for each canonical change the policy declares, the same planner
 // validation by change uses selects what it would run, and its wall clock is estimated from that night's measurements, running
-// nothing: the static stage it runs, plus its selected tests spread over the machine's lanes, with the in-process scenarios as one more
-// unit of the lanes when the plan selects them. A judged canonical change over its limit is a finding; one the policy does not judge
+// nothing: the static stage it runs, plus its selected tests spread over the machine's lanes, with each feature of in-process scenarios
+// as one more unit of the lanes when the plan selects them. A judged canonical change over its limit is a finding; one the policy does not judge
 // (documentation) is only reported. Under each estimate, its costliest selected test files with the night's time and why each was selected.
 // Pure: the runner passes the night's graph, test sources, times per test file and static steps.
 // Beside it, the per-file limit (check test-file-cost): a test file validation by change can select (outside the full tier and every
 // periodic family) fails over the limit with tonight's time; the files over it at adoption are tolerated one by one, each with the
 // ticket that will reduce it, in scripts/test-runner/test-file-cost-tolerated.json, and an entry that fits again must go.
-import { concurrencyFor, planLanes, type Manifest, type StepResult } from './lib.ts';
-import { matchesAny, planValidation, type Graph, type Level, type Policy } from './selection.ts';
+// The budget pre-check of validation by change (estimatedSeconds) estimates its own plan over the same lanes, before any test starts.
+import { concurrencyFor, planLanes, type LanePlan, type Manifest, type StepResult } from './lib.ts';
+import { matchesAny, planValidation, type Graph, type Level, type Policy, type ValidationPlan } from './selection.ts';
 
 export interface SentinelInput {
   policy: Policy;
@@ -23,8 +24,8 @@ export interface SentinelInput {
   staticSteps: readonly StepResult[];
   /** Wall clock of tonight's whole static stage. */
   staticMs: number;
-  /** Wall clock of tonight's in-process scenarios (check e2e-tests). */
-  scenariosMs: number;
+  /** Wall clock of each feature unit of tonight's in-process scenarios (check e2e-tests). */
+  scenariosMs: readonly number[];
 }
 
 const seconds = (ms: number) => (ms / 1000).toFixed(1);
@@ -87,6 +88,54 @@ export function judgeTestFileCost(input: {
     ],
   };
 }
+
+/**
+ * Estimated wall clock of the lanes: the longest unit first to the least loaded parallel lane, as the lanes take them, `units` (the
+ * in-process scenarios) among the parallel files; the serial lane runs after the parallel one.
+ */
+function lanesMs(plan: LanePlan, costOf: (file: string) => number, units: readonly number[]): number {
+  const costs = [...plan.parallel.map(costOf), ...units].sort((a, b) => b - a);
+  const load = Array.from({ length: plan.concurrency }, () => 0);
+  for (const ms of costs) load[load.indexOf(Math.min(...load))]! += ms;
+  return Math.max(...load) + plan.serial.reduce((sum, file) => sum + costOf(file), 0);
+}
+
+/** What the estimate of validation by change reads besides the plan: the lanes as the run plans them, the last times, the static stage. */
+export interface EstimateInput {
+  levelOf?: (file: string) => Level;
+  manifest: Manifest;
+  cpus: number;
+  /** Milliseconds of the last measurement per test file and per scenario feature. */
+  timings: Readonly<Record<string, number>>;
+  /** The scenario features, one unit of the lanes each when the plan selects the in-process scenarios. */
+  features: readonly string[];
+  /** Wall clock of the static stage, already run when the estimate is made. */
+  staticMs: number;
+}
+
+/**
+ * Estimated seconds of validation by change, as the canonical change sentinel estimates it: the static stage, then Dependency
+ * vulnerabilities alone when selected, then the selected tests and scenario features spread over the lanes. A unit without a last
+ * time costs its declared share: an affected-tests check's costSeconds over its level's tests, e2e-tests' over the features.
+ */
+export function estimatedSeconds(plan: ValidationPlan, tests: readonly string[], input: EstimateInput): number {
+  const { levelOf = () => 'integration', timings } = input;
+  const declared = new Map<string, number>();
+  let units: number[] = [],
+    serialMs = 0;
+  for (const entry of plan.entries) {
+    if (entry.decision !== 'run') continue;
+    const declaredMs = entry.check.costSeconds * 1000;
+    if (entry.check.scope === 'affected-tests') {
+      const pool = entry.check.level ? tests.filter(file => levelOf(file) === entry.check.level).length : tests.length;
+      for (const file of entry.files) if (!declared.has(file)) declared.set(file, declaredMs / pool);
+    } else if (entry.check.id === 'e2e-tests') units = input.features.map(feature => timings[feature] ?? declaredMs / input.features.length);
+    else if (entry.check.id === 'vulnerabilities') serialMs += declaredMs;
+  }
+  const lanes = planLanes('ci', [...declared.keys()], input.manifest, input.cpus, timings);
+  return (input.staticMs + serialMs + lanesMs(lanes, file => timings[file] ?? declared.get(file)!, units)) / 1000;
+}
+
 /** How many of each canonical change's selected test files the report lists, costliest first. */
 const costliest = 5;
 
@@ -106,13 +155,9 @@ export function judgeCanonicalChanges(input: SentinelInput): { findings: { rule:
     const staticMs = documentation
       ? Math.max(0, ...input.staticSteps.filter(step => step.check !== undefined && ids.has(step.check)).map(step => step.ms))
       : input.staticMs;
-    // The longest unit first to the least loaded lane, as the lanes take them; the serial lane runs after the parallel one.
-    const lanes = planLanes('ci', selected, input.manifest, input.cpus, measured);
     const scenarios = ids.has('e2e-tests');
-    const units = [...lanes.parallel.map(file => measured[file] ?? 0), ...(scenarios ? [input.scenariosMs] : [])].sort((a, b) => b - a);
-    const load = Array.from({ length: lanes.concurrency }, () => 0);
-    for (const ms of units) load[load.indexOf(Math.min(...load))]! += ms;
-    const testsMs = Math.max(...load) + lanes.serial.reduce((sum, file) => sum + (measured[file] ?? 0), 0);
+    const lanes = planLanes('ci', selected, input.manifest, input.cpus, measured);
+    const testsMs = lanesMs(lanes, file => measured[file] ?? 0, scenarios ? input.scenariosMs : []);
     const totalMs = staticMs + testsMs;
     const over = totalMs > canonical.limitSeconds * 1000;
     if (over && canonical.judged)
@@ -122,7 +167,7 @@ export function judgeCanonicalChanges(input: SentinelInput): { findings: { rule:
       });
     rows.push(
       `  ${over ? 'over' : 'ok'} ${canonical.name}: ${seconds(totalMs)} s of ${canonical.limitSeconds} s${canonical.judged ? '' : ', report only'}` +
-        ` (static ${seconds(staticMs)} s, tests ${seconds(testsMs)} s over ${selected.length} files${scenarios ? ' and the in-process scenarios' : ''}` +
+        ` (static ${seconds(staticMs)} s, tests ${seconds(testsMs)} s over ${selected.length} files${scenarios ? ` and ${input.scenariosMs.length} scenario features` : ''}` +
         `${plan.widened ? `; widened: ${plan.widened}` : ''})`,
     );
     const roots = new Map(plan.composition?.flatMap(decision => (decision.trigger ? [[decision.test, decision.trigger.entrypoint]] : [])));

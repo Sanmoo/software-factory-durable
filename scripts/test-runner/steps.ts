@@ -493,10 +493,25 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
       const path = await mkdtemp(join(tmpdir(), 'sf-test-run-'));
       return { path, cleanup: () => rm(path, { recursive: true, force: true }) };
     },
+    // A feature tagged @release as a whole has no in-process scenario: a unit of it would run none. A feature whose @release scenarios
+    // are tagged one by one stays, and its run leaves them out.
+    listFeatures: async () => {
+      const files = (await readdir(join(root, 'features'), { recursive: true })).filter(file => file.endsWith('.feature')).sort();
+      const releaseOnly = async (file: string) => {
+        const lines = (await readFile(join(root, 'features', file), 'utf8')).split('\n');
+        const header = lines.slice(
+          0,
+          lines.findIndex(line => !/^\s*(#|@|$)/.test(line)),
+        );
+        return header.some(line => /^\s*@/.test(line) && /@release\b/.test(line));
+      };
+      const kept = await Promise.all(files.map(async file => ((await releaseOnly(file)) ? [] : [`features/${file}`])));
+      return kept.flat();
+    },
     // The @release scenarios run the release's factory as a process, over their own steps; the in-process run leaves them out.
-    e2e: (check, run, signal) =>
+    e2e: (check, run, signal, feature) =>
       runE2E(root, fileEnvironment(childEnv, run), signal, {
-        features: ['features/'],
+        features: [feature ?? 'features/'],
         check,
         ...(check === 'e2e-release'
           ? { imports: ['dist/test/e2e/release-steps.js'], tags: '@release' }

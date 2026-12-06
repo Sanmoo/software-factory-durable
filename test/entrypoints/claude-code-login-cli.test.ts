@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
-import { spawn, spawnSync } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { ended, remainingMs } from '../runner/budget.js';
+import { setup } from '../../src/entrypoints/setup.js';
+import { ended } from '../runner/budget.js';
 
 // A local executable stands in for the release's Claude Code binary; `script` gives the CLI the operator's terminal.
 const cli = resolve('dist/src/entrypoints/cli.js');
@@ -16,8 +17,7 @@ const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 async function installation(t: TestContext) {
   const base = await mkdtemp(join(tmpdir(), 'factory-cc-login-'));
   t.after(() => rm(base, { recursive: true, force: true }));
-  const root = join(base, 'root');
-  assert.equal(spawnSync(process.execPath, [cli, 'setup', '--root', root, '--json'], { timeout: remainingMs() }).status, 0);
+  const { root } = await setup(join(base, 'root'));
   const fake = join(base, 'fake');
   await mkdir(fake);
   const trace = join(base, 'trace');
@@ -60,7 +60,9 @@ const traces = async (trace: string) =>
     .filter(Boolean)
     .map(line => JSON.parse(line));
 
-test('the subscription login runs setup-token on the terminal, then saves the pasted token without echoing it', async t => {
+// The rules of the credential file (formats, refusals without writing, replacement) are proved by import in
+// test/workers/claude-code-guards.test.ts, and the refused arguments in test/entrypoints/first-login-cli.test.ts; here, only the terminal.
+test('the subscription login runs setup-token on the terminal and saves the pasted token without echoing it; the API key login replaces it without setup-token', async t => {
   const f = await installation(t);
   const result = await login(f.fake, ['--harness', 'claude-code', '--root', f.root], token);
   assert.equal(result.code, 0, result.screen);
@@ -72,60 +74,31 @@ test('the subscription login runs setup-token on the terminal, then saves the pa
   assert.equal(saved.value, token);
   assert.ok(Math.abs(Date.parse(saved.createdAt) - Date.now()) < 60_000);
   assert.equal((await stat(f.file)).mode & 0o777, 0o600);
-});
 
-test('the API key login saves the pasted key without running setup-token, and a second login replaces a private file', async t => {
-  const f = await installation(t);
-  assert.equal((await login(f.fake, ['--harness', 'claude-code', '--root', f.root], token)).code, 0);
-  const result = await login(f.fake, ['--harness', 'claude-code', '--root', f.root, '--api-key'], apiKey);
-  assert.equal(result.code, 0, result.screen);
+  const second = await login(f.fake, ['--harness', 'claude-code', '--root', f.root, '--api-key'], apiKey);
+  assert.equal(second.code, 0, second.screen);
   assert.equal((await traces(f.trace)).length, 1, 'setup-token ran only for the subscription');
-  assert.ok(!result.screen.includes(apiKey.slice(13)));
-  const saved = JSON.parse(await readFile(f.file, 'utf8'));
-  assert.equal(saved.type, 'api-key');
-  assert.equal(saved.value, apiKey);
+  assert.ok(!second.screen.includes(apiKey.slice(13)));
+  const replaced = JSON.parse(await readFile(f.file, 'utf8'));
+  assert.equal(replaced.type, 'api-key');
+  assert.equal(replaced.value, apiKey);
   assert.equal((await stat(f.file)).mode & 0o777, 0o600);
 });
 
-test('a value of the wrong format, an open existing file, an open credentials directory or a link is refused without writing', async t => {
+test('a refused value or credential path exits 2 and shows only the code, never the value, and writes nothing', async t => {
   const f = await installation(t);
-  for (const paste of ['not-a-token', apiKey]) {
-    const result = await login(f.fake, ['--harness', 'claude-code', '--root', f.root], paste);
-    assert.equal(result.code, 2);
-    assert.match(result.screen, /CLAUDE_CODE_CREDENTIAL_FORMAT/);
-    assert.ok(!result.screen.includes(paste.slice(13) || paste), JSON.stringify(result.screen));
-    await assert.rejects(stat(f.file));
-  }
+  const result = await login(f.fake, ['--harness', 'claude-code', '--root', f.root, '--api-key'], token);
+  assert.equal(result.code, 2);
+  assert.match(result.screen, /CLAUDE_CODE_CREDENTIAL_FORMAT/);
+  assert.ok(!result.screen.includes(token.slice(13)), JSON.stringify(result.screen));
+  await assert.rejects(stat(f.file));
+
+  // A well-formed value against a file others can read: the path is refused the same way, and the file is left as it was.
   await writeFile(f.file, 'previous', { mode: 0o644 });
   await chmod(f.file, 0o644);
-  assert.match((await login(f.fake, ['--harness', 'claude-code', '--root', f.root, '--api-key'], apiKey)).screen, /CLAUDE_CODE_CREDENTIAL_PATH/);
-  assert.equal(await readFile(f.file, 'utf8'), 'previous');
-  await rm(f.file);
-  await chmod(join(f.root, 'credentials'), 0o755);
   const open = await login(f.fake, ['--harness', 'claude-code', '--root', f.root, '--api-key'], apiKey);
   assert.equal(open.code, 2);
   assert.match(open.screen, /CLAUDE_CODE_CREDENTIAL_PATH/);
-  await assert.rejects(stat(f.file));
-  const elsewhere = join(f.root, '..', 'elsewhere');
-  await mkdir(elsewhere, { mode: 0o700 });
-  await symlink(join(elsewhere, 'claude-code.json'), f.file);
-  const linked = await login(f.fake, ['--harness', 'claude-code', '--root', f.root, '--api-key'], apiKey);
-  assert.match(linked.screen, /CLAUDE_CODE_CREDENTIAL_PATH/);
-  await assert.rejects(stat(join(elsewhere, 'claude-code.json')));
-});
-
-test('login arguments: the Pi login is unchanged, and the Claude Code login takes only a canonical root and --api-key', async t => {
-  const f = await installation(t);
-  for (const args of [
-    ['--harness', 'pi', '--root', f.root],
-    ['--harness', 'claude-code'],
-    ['--harness', 'claude-code', '--root', '.'],
-    ['--harness', 'claude-code', '--root', f.root, '--json'],
-    ['--root', f.root, '--harness', 'claude-code'],
-  ]) {
-    const result = await login(f.fake, args);
-    assert.equal(result.code, 2);
-    assert.match(result.screen, /INVALID_ARGUMENTS/);
-  }
-  assert.deepEqual(await traces(f.trace), []);
+  assert.ok(!open.screen.includes(apiKey.slice(13)), JSON.stringify(open.screen));
+  assert.equal(await readFile(f.file, 'utf8'), 'previous');
 });

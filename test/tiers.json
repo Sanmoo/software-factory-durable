@@ -95,7 +95,7 @@
     },
     "test/entrypoints/triage-cli.test.ts": {
       "slow": true,
-      "reason": "Three Triage worlds (real Control, SQLite and Triager sessions under the scripted provider); the first is queried through ~20 spawns of the real CLI over the controller socket, the retention world through 2. The argument table and the exit codes are unit rules (triage-cli-arguments). 7.6 s for the file alone at load ~4 (2026-12-01)."
+      "reason": "Three Triage worlds (real Control, SQLite and Triager sessions under the scripted provider); queried through the CLI's main in-process over the controller socket, with one spawn of the real CLI in each of the first two worlds. The argument table and the exit codes are unit rules (triage-cli-arguments). 10.7 s for the file alone at load ~18 (2026-12-05), down from 60 s with 15 spawns."
     },
     "test/entrypoints/admission-composed.test.ts": {
       "slow": true,

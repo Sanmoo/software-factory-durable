@@ -83,11 +83,15 @@ export type Entry =
   | { check: Check; decision: 'not-applicable'; reason?: string }
   | { check: Check; decision: 'periodic'; last: LastIntegral; blocking: boolean }
   | { check: Check; decision: 'covered'; by: string };
-/** Why a composition test was selected: the entrypoint whose closure holds a changed file (`unresolved`: any source). */
+/**
+ * Why a composition test was selected: the entrypoint whose closure holds a changed file under src/entrypoints/ (`unresolved`: any
+ * source); or, when not selected, the changed file in an entrypoint's closure it was left to integral validation for.
+ */
 export interface CompositionDecision {
   test: string;
   entrypoints: string[] | 'unresolved';
   trigger?: { entrypoint: string; file: string };
+  deferred?: { entrypoint: string; file: string };
 }
 export interface ValidationPlan {
   mode: Mode;
@@ -346,7 +350,7 @@ function compositionDecisions(
     const found = classifyComposition(test, sources, edges);
     if (found.reads.some(file => files.includes(file))) selected.push(test);
     if (!found.unresolved && !found.entrypoints.length) continue;
-    const triggers = found.unresolved
+    const changes = found.unresolved
       ? files.filter(file => file.startsWith('src/')).map(file => ({ entrypoint: 'unresolved', file }))
       : found.entrypoints.flatMap(entrypoint =>
           closure([entrypoint], edges)
@@ -354,11 +358,11 @@ function compositionDecisions(
             .map(file => ({ entrypoint, file })),
         );
     const decision: CompositionDecision = { test, entrypoints: found.unresolved ? 'unresolved' : found.entrypoints };
-    const [trigger] = triggers;
+    const trigger = changes.find(change => found.unresolved || change.file.startsWith('src/entrypoints/'));
     if (trigger) {
       decision.trigger = trigger;
       selected.push(test);
-    }
+    } else if (changes[0]) decision.deferred = changes[0];
     decisions.push(decision);
   }
   return { selected, decisions };
@@ -455,13 +459,16 @@ export function planValidation(
   // The tests a configuration scope selects run under the tests check of their level; they are input to no other check.
   const declaredTests = allTests.filter(test => configuration.some(item => matchesAny(test, item.scope.tests)));
   let affected: string[] | undefined, reached: string[] | undefined, composition: CompositionDecision[] | undefined;
+  // Composition tests a change reaches only outside src/entrypoints/: left to integral validation, whose failure still blocks it.
+  let deferred: string[] = [];
   const reachedFamilies = new Set<string>();
   if (widened === undefined) {
     const edges = withExecutedModules(graph?.edges ?? new Map(), sources);
     const set = new Set([...files, ...dependents(files, edges)]);
-    // The graph cannot see a test that runs an entrypoint as a process: it depends on the closure of that entrypoint.
+    // The graph cannot see a test that runs an entrypoint as a process: a change under src/entrypoints/ in that entrypoint's closure selects it.
     const runtime = compositionDecisions(allTests, files, edges, sources);
     for (const test of runtime.selected) set.add(test);
+    deferred = runtime.decisions.filter(decision => decision.deferred).map(decision => decision.test);
     // A family is left to integral validation; a change that touches its roots' closure or its own modules reaches it for blocking.
     for (const check of families) {
       // The family's members are declared by path: test files, or scenarios and the step modules that run them.
@@ -481,7 +488,7 @@ export function planValidation(
       return { check, decision: 'run', scope: 'whole', files: [] };
     if (check.cadence === 'periodic') {
       const last = lastIntegral(check, integral);
-      const inScope = reached === undefined || reachedFamilies.has(check.id) || [...reached, ...declaredTests].some(file => reads(check, file));
+      const inScope = reached === undefined || reachedFamilies.has(check.id) || [...reached, ...declaredTests, ...deferred].some(file => reads(check, file));
       return { check, decision: 'periodic', last, blocking: last.outcome === 'failed' && inScope };
     }
     if (check.scope === 'changed') {
@@ -519,14 +526,4 @@ export function gateOf(check: Check, rule: string): string {
     .filter(key => rule === key || rule.startsWith(key))
     .sort((a, b) => b.length - a.length)[0];
   return prefix === undefined ? check.gate : check.gateByRule![prefix]!;
-}
-
-/** Estimated seconds of the checks the plan runs; an affected-tests check costs its share of its level's tests. */
-export function estimatedSeconds(plan: ValidationPlan, tests: readonly string[], levelOf: (file: string) => Level = () => 'integration'): number {
-  return plan.entries.reduce((sum, entry) => {
-    if (entry.decision !== 'run') return sum;
-    const pool = entry.check.level ? tests.filter(file => levelOf(file) === entry.check.level).length : tests.length;
-    if (entry.check.scope === 'affected-tests') return sum + (pool > 0 ? (entry.check.costSeconds * entry.files.length) / pool : 0);
-    return sum + entry.check.costSeconds;
-  }, 0);
 }

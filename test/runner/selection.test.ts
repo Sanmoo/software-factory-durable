@@ -3,7 +3,6 @@ import { test } from 'node:test';
 import {
   classifyComposition,
   dependents,
-  estimatedSeconds,
   matchesAny,
   parsePolicy,
   planValidation,
@@ -12,6 +11,7 @@ import {
   type IntegralRecord,
   type Policy,
 } from '../../scripts/test-runner/selection.ts';
+import { estimatedSeconds } from '../../scripts/test-runner/cost-sentinel.ts';
 
 const policy: Policy = parsePolicy(
   {
@@ -304,11 +304,50 @@ test('a failed periodic check blocks a change that verifies files in its scope, 
   assert.ok(other?.decision === 'periodic' && !other.blocking && other.last.outcome === 'failed');
 });
 
-test('estimated cost scales an affected-tests check by the share of tests it selects; over budget is reported', () => {
+// The estimate as the canonical change sentinel computes it: the static stage that already ran, then the selected tests over the lanes.
+const lanes = (timings: Record<string, number>, cpus = 2) => ({ manifest: new Map(), cpus, timings, staticMs: 11_000, features: [] });
+
+test('estimated cost: the static stage plus the selected tests spread over the lanes by their last times, not their serial sum', () => {
+  const wide = planValidation('change', policy, change(['package.json']), g, tests, undefined);
+  const timings = { 'test/control/b.test.ts': 30_000, 'test/other.test.ts': 20_000, 'test/entrypoints/cli.test.ts': 10_000 };
+  assert.equal(estimatedSeconds(wide, tests, lanes(timings)), 11 + 30, 'the 30 s file on one lane, 20 s and 10 s on the other');
+  assert.equal(estimatedSeconds(wide, tests, lanes(timings, 1)), 11 + 60);
+});
+
+test('estimated cost: a test without a measured time costs its share of the declared cost of its check', () => {
   const plan = planValidation('change', policy, change(['src/control/rules/a.ts']), g, tests, undefined);
-  assert.equal(estimatedSeconds(plan, tests), 10 + 1 + (60 * 1) / 3);
-  const wide = planValidation('change', { ...policy, budgetSeconds: 50 }, change(['package.json']), g, tests, undefined);
-  assert.ok(estimatedSeconds(wide, tests) > 50);
+  assert.equal(estimatedSeconds(plan, tests, lanes({})), 11 + 60 / 3);
+  const wide = planValidation('change', policy, change(['package.json']), g, tests, undefined);
+  assert.equal(estimatedSeconds(wide, tests, lanes({ 'test/other.test.ts': 5_000 })), 11 + 20 + 5, 'two 20 s files on two lanes, 5 s after one');
+});
+
+test('estimated cost: each scenario feature is one more unit of the lanes, and Dependency vulnerabilities runs alone before them', () => {
+  const raw = JSON.parse(JSON.stringify(policy.raw));
+  raw.checks.push(
+    { id: 'e2e-tests', gate: 'E2E tests', tier: 'full', appliesTo: ['src/**'], scope: 'whole', cadence: 'change', costSeconds: 30 },
+    {
+      id: 'vulnerabilities',
+      gate: 'Dependency vulnerabilities',
+      tier: 'full',
+      appliesTo: ['package.json'],
+      scope: 'whole',
+      cadence: 'change',
+      costSeconds: 100,
+    },
+  );
+  const withScenarios = parsePolicy(raw, 'x');
+  const features = ['features/a.feature', 'features/b.feature'];
+  const plan = planValidation('change', withScenarios, change(['src/control/rules/a.ts']), g, tests, undefined);
+  const measured = { 'test/control/b.test.ts': 30_000, 'features/a.feature': 40_000, 'features/b.feature': 5_000 };
+  assert.equal(estimatedSeconds(plan, tests, { ...lanes(measured), features }), 11 + 40, 'the 40 s feature alone, 30 s and 5 s on the other lane');
+  assert.equal(
+    estimatedSeconds(plan, tests, { ...lanes({ 'test/control/b.test.ts': 30_000 }, 1), features }),
+    11 + 30 + 15 + 15,
+    'without a time, each feature its share of the declared 30 s',
+  );
+  const wide = planValidation('change', withScenarios, change(['package.json']), g, tests, undefined);
+  const ones = { 'test/control/b.test.ts': 1_000, 'test/other.test.ts': 1_000, 'test/entrypoints/cli.test.ts': 1_000, 'features/a.feature': 1_000 };
+  assert.equal(estimatedSeconds(wide, tests, { ...lanes(ones), features: ['features/a.feature'] }), 11 + 100 + 2);
 });
 
 test('equivalent changes under the same policy give the same plan; the plan records the policy version', () => {
@@ -376,21 +415,18 @@ test('a level is unit or integration; a level-bound tests check selects only the
   assert.deepEqual(filesOf(integral, 'unit-tests'), ['test/control/b.test.ts', 'test/other.test.ts']);
 });
 
-test("estimated cost: each level-bound check costs its share of its own level's tests", () => {
-  const plan = planValidation('change', leveled, change(['src/control/rules/a.ts']), g, tests, undefined, levelOf);
-  assert.equal(estimatedSeconds(plan, tests, levelOf), 10 + 1 + (6 * 1) / 2);
-  const noUnits = planValidation('change', leveled, change(['package.json']), g, tests, undefined, () => 'integration');
-  assert.equal(
-    estimatedSeconds(noUnits, tests, () => 'integration'),
-    10 + 1 + 0 + 60,
-    'an empty level costs nothing',
-  );
+test("estimated cost: a test without a measured time costs its share of its own level's check", () => {
+  const plan = planValidation('change', leveled, change(['package.json']), g, tests, undefined, levelOf);
+  assert.equal(estimatedSeconds(plan, tests, { ...lanes({}, 3), levelOf }), 11 + 60, 'the integration file 60 / 1, each unit file 6 / 2');
+  assert.equal(estimatedSeconds(plan, tests, { ...lanes({}, 1), levelOf }), 11 + 60 + 3 + 3);
 });
 
-// Composition tests: a test that runs a composition root (src/entrypoints/*) as a process is selected by that root's import closure.
+// Composition tests: a test that runs a composition root (src/entrypoints/*) as a process is selected by a change under src/entrypoints/
+// in that root's import closure; the rest of the closure is left to integral validation.
 const roots = graph({
   'src/entrypoints/cli.ts': ['src/control/b.ts'],
-  'src/entrypoints/worker.ts': ['src/workers/w.ts'],
+  'src/entrypoints/worker.ts': ['src/workers/w.ts', 'src/entrypoints/wiring.ts'],
+  'src/entrypoints/wiring.ts': [],
   'src/control/b.ts': ['src/control/rules/a.ts'],
   'src/control/rules/a.ts': [],
   'src/workers/w.ts': [],
@@ -449,15 +485,25 @@ test('importing an entrypoint, statically or dynamically, is not running it; nam
   });
 });
 
-test("a composition test is selected only when the change touches its entrypoints' closure; the union for several", () => {
-  assert.deepEqual(selected(['src/control/rules/a.ts']), [
+test('a composition test is selected by a change under src/entrypoints/ in the closure of a root it runs; the union for several', () => {
+  assert.deepEqual(selected(['src/entrypoints/wiring.ts']), ['test/workers/both.test.ts', 'test/workers/dynamic.test.ts']);
+  assert.deepEqual(selected(['src/entrypoints/cli.ts']), [
     'test/entrypoints/imports.test.ts',
     'test/workers/both.test.ts',
     'test/workers/cli.test.ts',
     'test/workers/dynamic.test.ts',
     'test/workers/via-fixture.test.ts',
   ]);
-  assert.deepEqual(selected(['src/workers/w.ts']), ['test/workers/both.test.ts', 'test/workers/dynamic.test.ts']);
+});
+
+test('a change in the closure of a root, outside src/entrypoints/, leaves its composition tests to integral validation', () => {
+  assert.deepEqual(selected(['src/workers/w.ts']), ['test/workers/dynamic.test.ts']);
+  assert.deepEqual(selected(['src/control/rules/a.ts']), ['test/entrypoints/imports.test.ts', 'test/workers/dynamic.test.ts']);
+});
+
+test('a test that cannot resolve the entrypoint it runs is selected by any change under src/', () => {
+  for (const file of ['src/other.ts', 'src/workers/w.ts', 'src/entrypoints/wiring.ts'])
+    assert.ok(selected([file]).includes('test/workers/dynamic.test.ts'), file);
 });
 
 test('a test that only reads an entrypoint as data is selected when that file changes, never by its closure', () => {
@@ -473,18 +519,27 @@ test('a test that runs no entrypoint, even under test/entrypoints/, is selected 
   assert.equal(selected(['src/workers/w.ts']).includes('test/entrypoints/imports.test.ts'), false);
 });
 
-test('the plan says, per composition test, which entrypoint and changed file selected it, or that none did', () => {
-  const plan = planValidation('change', policy, change(['src/workers/w.ts']), roots, rootTests, undefined, undefined, sources);
+test('the plan says, per composition test, which change under src/entrypoints/ selected it, or which change it was left to integral validation for', () => {
+  const plan = planValidation('change', policy, change(['src/control/b.ts', 'src/entrypoints/wiring.ts']), roots, rootTests, undefined, undefined, sources);
   assert.deepEqual(plan.composition, [
     {
       test: 'test/workers/both.test.ts',
       entrypoints: ['src/entrypoints/cli.ts', 'src/entrypoints/worker.ts'],
-      trigger: { entrypoint: 'src/entrypoints/worker.ts', file: 'src/workers/w.ts' },
+      trigger: { entrypoint: 'src/entrypoints/worker.ts', file: 'src/entrypoints/wiring.ts' },
     },
-    { test: 'test/workers/cli.test.ts', entrypoints: ['src/entrypoints/cli.ts'] },
-    { test: 'test/workers/dynamic.test.ts', entrypoints: 'unresolved', trigger: { entrypoint: 'unresolved', file: 'src/workers/w.ts' } },
-    { test: 'test/workers/via-fixture.test.ts', entrypoints: ['src/entrypoints/cli.ts'] },
+    { test: 'test/workers/cli.test.ts', entrypoints: ['src/entrypoints/cli.ts'], deferred: { entrypoint: 'src/entrypoints/cli.ts', file: 'src/control/b.ts' } },
+    { test: 'test/workers/dynamic.test.ts', entrypoints: 'unresolved', trigger: { entrypoint: 'unresolved', file: 'src/control/b.ts' } },
+    {
+      test: 'test/workers/via-fixture.test.ts',
+      entrypoints: ['src/entrypoints/cli.ts'],
+      deferred: { entrypoint: 'src/entrypoints/cli.ts', file: 'src/control/b.ts' },
+    },
   ]);
+  const untouched = planValidation('change', policy, change(['src/other.ts']), roots, rootTests, undefined, undefined, sources);
+  assert.deepEqual(
+    untouched.composition?.find(item => item.test === 'test/workers/cli.test.ts'),
+    { test: 'test/workers/cli.test.ts', entrypoints: ['src/entrypoints/cli.ts'] },
+  );
 });
 
 test('a test module a test runs as a process counts as imported by it: the test depends on what that module imports', () => {
@@ -555,7 +610,7 @@ test('a failed family check blocks a change that affects the family, even when i
     const entry = familyPlan(files, integral).entries.find(item => item.check.id === 'release-family');
     return entry?.decision === 'periodic' && entry.blocking;
   };
-  assert.equal(blocking(['src/control/b.ts']), true);
+  assert.equal(blocking(['src/control/b.ts']), true, 'a composition test of the family reached outside src/entrypoints/');
   assert.equal(blocking(['src/packaging/p.ts']), true);
   assert.equal(blocking(['src/entrypoints/release.ts']), true, 'the change touches the closure of its roots');
   assert.equal(blocking(['package.json']), true, 'a widened change reaches every family');

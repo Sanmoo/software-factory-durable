@@ -16,9 +16,11 @@ import type {
 import { applyLabel, remoteIssue, type RemoteIssue } from '../control/doubles.js';
 import { call, hang, investigationClock, triageWorld, turnTokens } from '../control/triage-investigation-fixture.js';
 import { until } from '../runner/budget.js';
-import { operator } from './triage-cli-fixture.js';
+import { operators } from './triage-cli-fixture.js';
 
-// What the operator sees of the Triage requests, through the REAL CLI process over the controller socket.
+// What the operator sees of the Triage requests, through the CLI's `main` in-process over the real controller socket; the CLI as a
+// process only where the process adds its own part (the read answer on stdout with exit 0, the refused cleanup with its identity).
+// The process boundary of the triage commands (identity on stderr, one result on stdout, exit codes) is in triage-intervention-cli.
 // The Control is the real one (SQLite, Triager session under a scripted provider, real session files); the trackers are the doubles.
 const triage: SourceTriage = { needsTriage: 'needs-triage', needsInfo: 'needs-info', readyForHuman: 'ready-for-human', wontfix: 'wontfix', available: true };
 const source: TicketSource = { tracker: 'github', repository: 'acme/project', discover: true, triage };
@@ -48,9 +50,9 @@ test('`triages`, `triage` and `status` show each request by metadata only; the c
   await w.poll();
   await until('the second request to be investigated', async () => ((await w.requests())[1]?.state === 'investigating' ? true : undefined));
   const [first, second] = (await w.requests()) as [TriageRequest, TriageRequest];
-  const cli = await operator(t, w);
+  const { cli, processCli } = await operators(t, w);
 
-  const listed = await cli('triages');
+  const listed = await processCli('triages');
   const list = listed.json as TriagesView;
   assert.equal(listed.code, 0, listed.stderr);
   assert.deepEqual(
@@ -218,8 +220,8 @@ test('30 days after the terminal state the transcript and the Verdict text go, m
   // The request with an open Impediment kept everything, although its term is over too; an early removal through the CLI is refused.
   const still = await transcriptOf(retained.triage_request_id);
   assert.ok(shown(still));
-  const cli = await operator(t, w);
-  const refused = await cli('triage', 'cleanup', retained.triage_request_id, '--yes', '--request-id', 'early-1');
+  const { cli, processCli } = await operators(t, w);
+  const refused = await processCli('triage', 'cleanup', retained.triage_request_id, '--yes', '--request-id', 'early-1');
   assert.equal(refused.code, 2);
   assert.match(refused.stderr, /REQUEST_IDENTIFIED.*early-1/);
   assert.deepEqual(refused.json, {

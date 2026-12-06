@@ -39,6 +39,7 @@ const outcome = await runTier(
     mutation: async () => {
       throw new Error('unused');
     },
+    listFeatures: async () => [],
     e2e: async () => {
       throw new Error('unused');
     },

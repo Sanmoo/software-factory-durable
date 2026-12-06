@@ -5,8 +5,8 @@ import { serveControl } from './serve.js';
 import { controllerPaths, onParentLost, startFailureCause, verifyControllerLock } from '../../platform/host/index.js';
 import { readConfiguration } from '../configuration.js';
 import { applicationRoot, inspectRelease } from '../release.js';
-import { composeProductionAccess, composeProductionExecution, composeProductionTriage, composeRuntimeInventory, composeTriageDetails } from './composition.js';
-import { createGitHubAccess } from '../../platform/github/index.js';
+import type { composeProductionExecution, composeProductionTriage } from './composition.js';
+import type { createGitHubAccess } from '../../platform/github/index.js';
 
 const refusalMessages: Record<'WORKER_PROFILE_UNSUPPORTED' | 'SANDBOX_CONFIGURATION_INVALID' | 'RELEASE_GUEST_ASSETS_ABSENT', string> = {
   WORKER_PROFILE_UNSUPPORTED: 'Every role must name the release worker profile explicitly; storage was not opened.',
@@ -26,8 +26,10 @@ async function composePorts(
   root: string,
   effective: Effective,
   github: ReturnType<typeof createGitHubAccess>,
+  compose: { composeProductionExecution: typeof composeProductionExecution; composeProductionTriage: typeof composeProductionTriage },
 ): Promise<{ ports: { execution?: ExecutionPorts; triage?: TriagePorts } } | { refusal: Record<string, unknown> }> {
   if (!release.release) return { ports: {} };
+  const { composeProductionExecution, composeProductionTriage } = compose;
   // #62: a release without guest assets is composed too; the composition refuses the adapter that needs them.
   const execution = await composeProductionExecution({ root, effective, ...(release.guestAssets ? { guestAssets: release.guestAssets } : {}), github });
   const triage = execution.status === 'refused' ? execution : await composeProductionTriage({ root, effective, github, release: release.release.release });
@@ -96,8 +98,12 @@ async function own(root: string): Promise<number> {
   } catch (error) {
     if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
   }
+  // Loaded once the start is allowed: the composition reaches Workers, seconds of module loading a refused start would pay.
+  const composition = await import('./composition.js');
+  const { composeProductionAccess, composeRuntimeInventory, composeTriageDetails } = composition;
+  const { createGitHubAccess } = await import('../../platform/github/index.js');
   const github = createGitHubAccess({ root: paths.root, ...validated.configuration.effective.githubApp });
-  const composed = await composePorts(release, paths.root, validated.configuration.effective, github);
+  const composed = await composePorts(release, paths.root, validated.configuration.effective, github, composition);
   if ('refusal' in composed) {
     console.error(JSON.stringify(composed.refusal));
     return 2;

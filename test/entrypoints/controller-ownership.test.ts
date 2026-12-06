@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { mkdtemp, rm, readFile, symlink, link, unlink, lstat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { connect } from 'node:net';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { prepareController } from './controller-configuration.js';
@@ -37,7 +38,18 @@ async function orphanableEnd(child: ChildProcess, stage: () => string): Promise<
 function previousRunEnd(status: Record<string, unknown>): string {
   return (status.storage as { previousRun: { end: string } }).previousRun.end;
 }
+/** Whether the owner accepts on its control socket: an in-process probe, so the wait for a boot spawns no CLI per poll. */
+function listening(root: string): Promise<boolean> {
+  return new Promise(done => {
+    const socket = connect(join(root, 'run/control.sock'));
+    socket.once('connect', () => (socket.destroy(), done(true))).once('error', () => done(false));
+  });
+}
 async function status(root: string, owner: ChildProcess) {
+  await untilHolds('controller listening', async () => {
+    assert.equal(owner.exitCode, null);
+    return await listening(root);
+  });
   return await until(
     'controller status available',
     async () => {

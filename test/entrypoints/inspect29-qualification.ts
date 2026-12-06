@@ -73,7 +73,11 @@ export function plan() {
 
 type Cli = { args: string[]; code: number | null; json: unknown; bytes: number; truncated: boolean; stderr: string; secrets: number };
 
-async function cli(copy: string, args: string[]): Promise<Cli> {
+/** Runs one CLI command against the copy; what it printed and its exit code. */
+export type CliRunner = (copy: string, args: string[]) => Promise<{ code: number | null; stdout: string; stderr: string }>;
+
+/** The REAL CLI binary, one process per command (the recipe's runner). */
+export const processCli: CliRunner = async (copy, args) => {
   const child = spawn(process.execPath, [resolve('dist/src/entrypoints/cli.js'), ...args, '--root', copy, '--json'], {
     env: { PATH: process.env.PATH ?? '', HOME: '/forbidden-personal-profile' },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -91,10 +95,15 @@ async function cli(copy: string, args: string[]): Promise<Cli> {
     child.once('error', fail);
     child.once('close', done);
   }).finally(() => clearTimeout(timer));
+  return { code, stdout, stderr };
+};
+
+async function cli(run: CliRunner, copy: string, args: string[]): Promise<Cli> {
+  const { code, stdout, stderr } = await run(copy, args);
   const bytes = Buffer.byteLength(stdout);
   // Redacted before parsing/keeping: no secret-shaped text ever reaches memory kept for the observations or the disk.
   const out = redact(stdout),
-    err = redact(stderr);
+    err = redact(stderr.slice(-4096));
   let json: unknown = null;
   try {
     json = out.text ? JSON.parse(out.text) : null;
@@ -151,10 +160,10 @@ async function copyTree(from: string, to: string, budget: { left: number }): Pro
 }
 
 /**
- * The inspection of ONE source through its copy. Parametrized (roots) so the storage test runs it over a temporary synthetic root.
+ * The inspection of ONE source through its copy. Parametrized (roots, CLI runner) so the storage test runs it over a temporary synthetic root.
  * Returns the observations and the checks; the caller saves them.
  */
-export async function inspectCopy(input: { root: string; source: string; copy: string; upgradeId: string }) {
+export async function inspectCopy(input: { root: string; source: string; copy: string; upgradeId: string; cli?: CliRunner }) {
   const fs = await import('node:fs/promises');
   const { openControl } = await import('../../src/control/index.js');
   const { createRecords } = await import('../../src/records/index.js');
@@ -236,7 +245,7 @@ export async function inspectCopy(input: { root: string; source: string; copy: s
   const results: Cli[] = [];
   try {
     const run = async (...args: string[]) => {
-      const result = await cli(input.copy, args);
+      const result = await cli(input.cli ?? processCli, input.copy, args);
       results.push(result);
       return result;
     };
