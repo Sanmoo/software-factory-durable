@@ -361,7 +361,7 @@ test('AC5: the Builder gets every reason with its evidence, the base update targ
     { ...reason('MERGE_CONFLICT', 'main', head, newer), evidence: ['mergeable:false'] },
     { ...reason('REQUIRED_CHECK_FAILED', 'ci'), evidence: ['check-run:ci:failure:https://x/1'] },
   ];
-  assert.deepEqual(updateTarget(reasons), { tip: newer, branch: null });
+  assert.deepEqual(updateTarget(reasons), { tip: newer, branch: null, recorded: [newer] });
   assert.equal(updateTarget([reason('REQUIRED_CHECK_FAILED', 'ci')]), null, 'a failing check alone never rebases');
   const text = repairSection({ correctionId: 'c1', base: 'main', branch: 'factory/3-x', checkout: '/workspace/checkout', reasons }).join('\n');
   for (const fact of [
@@ -369,7 +369,8 @@ test('AC5: the Builder gets every reason with its evidence, the base update targ
     'MERGE_CONFLICT (main)',
     'REQUIRED_CHECK_FAILED (ci)',
     'check-run:ci:failure:https://x/1',
-    `FETCH_HEAD is exactly ${newer}`,
+    `merge-base --is-ancestor <tip> FETCH_HEAD succeeds for ${newer}`,
+    `update onto ${newer}`,
     'rebase',
     'ask_user',
     'NEVER push in this activation',
@@ -392,14 +393,14 @@ test('a conflict repair updates by the configured method, rebase by default, who
 
   const rebased = repairSection(context).join('\n');
   assert.equal(rebased, repairSection({ ...context, repairUpdate: 'rebase' }).join('\n'));
-  assert.ok(rebased.includes('rebase every commit of your branch onto it, whoever authored it') && !rebased.includes('merge --no-ff'));
+  assert.ok(rebased.includes(`rebase every commit of your branch onto ${newer}, whoever authored it`) && !rebased.includes('merge --no-ff'));
   assert.match(rebased, /publish it only with the leased push the preservation gate gives you/);
   assert.match(rebased, /never reset to the published tip/);
   const merged = repairSection({ ...context, repairUpdate: 'merge' }).join('\n');
-  assert.ok(merged.includes('git -C /workspace/checkout merge --no-ff FETCH_HEAD') && merged.includes('NEVER rebase, amend, reset or squash'));
+  assert.ok(merged.includes(`git -C /workspace/checkout merge --no-ff ${newer}`) && merged.includes('NEVER rebase, amend, reset or squash'));
   assert.doesNotMatch(merged, /rebase every commit|leased push the preservation gate/);
   const stacked = repairSection({ ...context, reasons: [base], repairUpdate: 'merge' }).join('\n');
-  assert.ok(stacked.includes('rebase every commit of your branch onto it') && !stacked.includes('merge --no-ff'));
+  assert.ok(stacked.includes(`rebase every commit of your branch onto ${newer}`) && !stacked.includes('merge --no-ff'));
   for (const text of [rebased, merged]) {
     assert.doesNotMatch(text, /AGENTS\.md/, 'the method is configured, never read from the repository instructions');
     assert.match(text, /a conflict you cannot resolve without changing the request goes to ask_user/);
@@ -835,8 +836,34 @@ test('the next step of a correction lists its reasons and, under strict, the cor
 });
 
 test('the base update target follows a conflict or a strict update, with the first known base tip', () => {
-  assert.deepEqual(updateTarget([reason('STRICT_UPDATE_REQUIRED', 'main', head, null), reason('STRICT_UPDATE_REQUIRED', 'main')]), { tip, branch: null });
-  assert.deepEqual(updateTarget([reason('STRICT_UPDATE_REQUIRED', 'main', head, null)]), { tip: null, branch: null });
+  assert.deepEqual(updateTarget([reason('STRICT_UPDATE_REQUIRED', 'main', head, null), reason('STRICT_UPDATE_REQUIRED', 'main')]), {
+    tip,
+    branch: null,
+    recorded: [tip],
+  });
+  assert.deepEqual(updateTarget([reason('STRICT_UPDATE_REQUIRED', 'main', head, null)]), { tip: null, branch: null, recorded: [] });
+});
+
+test('a conflict repair goes onto the base tip read when it started, still requiring every recorded tip to be an ancestor of the fetched base', () => {
+  const reasons = [reason('MERGE_CONFLICT', 'main', head, tip), reason('STRICT_UPDATE_REQUIRED', 'main', head, tip)];
+  assert.deepEqual(updateTarget(reasons, newer), { tip: newer, branch: null, recorded: [tip, newer] });
+  assert.deepEqual(updateTarget(reasons, tip), { tip, branch: null, recorded: [tip] }, 'an unchanged base is checked once');
+  assert.deepEqual(updateTarget(reasons, null), { tip, branch: null, recorded: [tip] }, 'no tip read at the start: the recorded one');
+  const text = repairSection({ correctionId: 'c1', base: 'main', branch: 'factory/3-x', checkout: '/w', reasons, baseTip: newer }).join('\n');
+  assert.ok(text.includes(`git -C /w merge-base --is-ancestor <tip> FETCH_HEAD succeeds for ${tip} and ${newer}`), 'a base that only advanced');
+  assert.ok(text.includes(`go on without asking and update onto ${newer}`) && text.includes(`rebase every commit of your branch onto ${newer}`));
+  assert.ok(text.includes('If it fails, the base was rewritten: stop and report it'), 'a rewritten base still stops the repair');
+  assert.ok(!text.includes('FETCH_HEAD is exactly'), 'a base that advanced is never a reason to ask');
+  const merged = repairSection({
+    correctionId: 'c1',
+    base: 'main',
+    branch: 'factory/3-x',
+    checkout: '/w',
+    reasons,
+    baseTip: newer,
+    repairUpdate: 'merge',
+  }).join('\n');
+  assert.ok(merged.includes(`git -C /w merge --no-ff ${newer}`), 'the merge brings in exactly the recorded tip');
 });
 
 test('the repair section states every reason, its evidence and the update strategy exactly', () => {
@@ -873,8 +900,10 @@ test('the repair section states every reason, its evidence and the update strate
   assert.deepEqual(repairSection({ ...context, reasons: [reason('MERGE_CONFLICT', 'main')], repairUpdate: 'merge' }), [
     ...observed,
     `1. MERGE_CONFLICT (main): GitHub confirms a merge conflict between your branch and the current base; head ${head}; base tip ${tip}${at}`,
-    `Update your branch factory/3-x with the current base: git -C /w fetch origin main and check that FETCH_HEAD is exactly ${tip} (otherwise stop and report it); ` +
-      'this repository updates a repair by merge: MERGE the base into your branch with git -C /w merge --no-ff FETCH_HEAD and resolve the conflicts in that ' +
+    `Update your branch factory/3-x with the current base: git -C /w fetch origin main and check that git -C /w merge-base --is-ancestor <tip> FETCH_HEAD ` +
+      `succeeds for ${tip}. If it does, the base only advanced after the Factory recorded it: go on without asking and update onto ${tip}, the base tip ` +
+      'recorded for this repair, never onto a newer FETCH_HEAD. If it fails, the base was rewritten: stop and report it; ' +
+      `this repository updates a repair by merge: MERGE the base into your branch with git -C /w merge --no-ff ${tip} and resolve the conflicts in that ` +
       'merge commit keeping the intent of both sides; a conflict you cannot resolve without changing the request goes to ask_user. NEVER rebase, amend, reset ' +
       'or squash any commit.',
     ...closing,

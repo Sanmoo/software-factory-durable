@@ -1207,6 +1207,7 @@ export function createDispatcher(deps: {
           checkout: prepared.checkout.path,
           reasons: repairRequest.reasons,
           repairUpdate: repairRequest.update,
+          baseTip: repairRequest.baseTip,
         })
       : undefined;
     // Ticket 23: a continuation of a CHARGED correction (human requests that entered during its activity) runs under its preserved charge.
@@ -3208,7 +3209,8 @@ export function createDispatcher(deps: {
         ports.reviews && !execution.request.publication
           ? {
               handoff: {
-                baseCommit: (execution.request.repair && updateTarget(execution.request.repair.reasons)?.tip) || checkout.baseCommit,
+                baseCommit:
+                  (execution.request.repair && updateTarget(execution.request.repair.reasons, execution.request.repair.baseTip)?.tip) || checkout.baseCommit,
                 ...(ports.reviews.rounds ? { rounds: { first, max: ports.reviews.rounds.max, ...(findings.length ? { delivered: findings } : {}) } } : {}),
                 // Ticket 21: every capture of a reconciliation Execution checks that the authorized remote tip is still an ancestor of HEAD.
                 ...(execution.request.reconciliation ? { preserve: execution.request.reconciliation.authorizedRemote } : {}),

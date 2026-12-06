@@ -239,14 +239,21 @@ export function unpublishedRepairImpediment(input: { workId: string; correctionI
 
 /**
  * Whether the repair must update the branch (conflict, strict, or its Base's new head), onto which tip (null = unknown) and which branch:
- * the one a base update names (a Base's branch, maybe not the Execution's base), or null for the Execution's base.
+ * the one a base update names (a Base's branch, maybe not the Execution's base), or null for the Execution's base. `current`: the base tip
+ * the Factory read when the repair started (`RepairRequest.baseTip`); a conflict or strict update goes onto it, so a base that only advanced
+ * after the reasons were recorded is used as it is now. A Base update goes onto exactly the Base head found ready, never a newer one.
+ * `recorded`: every tip that must still be an ancestor of the fetched base (otherwise the base was rewritten).
  */
-export function updateTarget(reasons: readonly RepairReason[]): { tip: string | null; branch: string | null } | null {
+export function updateTarget(
+  reasons: readonly RepairReason[],
+  current: string | null = null,
+): { tip: string | null; branch: string | null; recorded: string[] } | null {
   const base = reasons.find(item => item.code === 'BASE_UPDATE_REQUIRED');
-  if (base) return { tip: base.baseTip, branch: base.subject };
-  return reasons.some(item => item.code === 'MERGE_CONFLICT' || item.code === 'STRICT_UPDATE_REQUIRED')
-    ? { tip: reasons.find(item => item.baseTip)?.baseTip ?? null, branch: null }
-    : null;
+  const pinned = base ? [base] : reasons.filter(item => item.code === 'MERGE_CONFLICT' || item.code === 'STRICT_UPDATE_REQUIRED');
+  if (!pinned.length) return null;
+  const tips = pinned.map(item => item.baseTip).filter((tip): tip is string => tip !== null);
+  const tip = (base ? null : current) ?? tips[0] ?? null;
+  return { tip, branch: base?.subject ?? null, recorded: [...new Set(tip ? [...tips, tip] : tips)] };
 }
 /** A correction that only rebases a Stacked Work onto its Base's new head: required for the merge, so never charged to the budget. */
 export const freeCorrection = (reasons: readonly RepairReason[] | undefined) =>
@@ -306,6 +313,16 @@ const describe: Record<RepairReason['code'], string> = {
   HUMAN_CHANGES_REQUESTED: 'a developer submitted a review requesting changes (detailed below)',
   EXPLICIT_REPAIR: 'a person explicitly requested this repair (detailed below)',
 };
+/** Fetch the base and, with a recorded tip, accept a base that only advanced since; a rewritten one stops the repair. */
+function fetchStep(update: NonNullable<ReturnType<typeof updateTarget>>, input: { base: string; branch: string; checkout: string }) {
+  const fetch = `Update your branch ${input.branch} with the current base: git -C ${input.checkout} fetch origin ${update.branch ?? input.base}`;
+  if (!update.tip) return `${fetch}; `;
+  return (
+    `${fetch} and check that git -C ${input.checkout} merge-base --is-ancestor <tip> FETCH_HEAD succeeds for ${update.recorded.join(' and ')}. ` +
+    `If it does, the base only advanced after the Factory recorded it: go on without asking and update onto ${update.tip}, the base tip recorded ` +
+    'for this repair, never onto a newer FETCH_HEAD. If it fails, the base was rewritten: stop and report it; '
+  );
+}
 /**
  * The repair section of the Builder's first prompt (continue or replacement): the effective reasons with their evidence (fenced data,
  * never instructions), what to do and what never to do. The push happens only in the publication activation the Factory requests after
@@ -319,22 +336,22 @@ export function repairSection(input: {
   reasons: readonly RepairReason[];
   /** The repository's configured update method (`rebase` when absent). */
   repairUpdate?: RepairUpdate | undefined;
+  /** The base tip the Factory read when the repair started (`RepairRequest.baseTip`). */
+  baseTip?: string | null | undefined;
 }): string[] {
-  const update = updateTarget(input.reasons);
-  const fetch = update
-    ? `Update your branch ${input.branch} with the current base: git -C ${input.checkout} fetch origin ${update.branch ?? input.base}` +
-      `${update.tip ? ` and check that FETCH_HEAD is exactly ${update.tip} (otherwise stop and report it)` : ''}; `
-    : '';
+  const update = updateTarget(input.reasons, input.baseTip ?? null);
+  const onto = update?.tip ?? 'FETCH_HEAD';
+  const fetch = update ? fetchStep(update, input) : '';
   const unresolvable = 'a conflict you cannot resolve without changing the request goes to ask_user.';
   const strategy = !update
     ? []
     : updateStrategy(input.reasons, input.repairUpdate) === 'merge'
       ? [
-          `${fetch}this repository updates a repair by merge: MERGE the base into your branch with git -C ${input.checkout} merge --no-ff FETCH_HEAD and ` +
+          `${fetch}this repository updates a repair by merge: MERGE the base into your branch with git -C ${input.checkout} merge --no-ff ${onto} and ` +
             `resolve the conflicts in that merge commit keeping the intent of both sides; ${unresolvable} NEVER rebase, amend, reset or squash any commit.`,
         ]
       : [
-          `${fetch}rebase every commit of your branch onto it, whoever authored it; resolve conflicts keeping the intent of both sides; ${unresolvable} A rebase rewrites the published branch: if the preservation ` +
+          `${fetch}rebase every commit of your branch onto ${update.tip ?? 'it'}, whoever authored it; resolve conflicts keeping the intent of both sides; ${unresolvable} A rebase rewrites the published branch: if the preservation ` +
             'gate at the end of the boot refuses your rebased HEAD, publish it only with the leased push the preservation gate gives you, and never reset to the ' +
             'published tip to satisfy the gate (that discards the repair).',
         ];

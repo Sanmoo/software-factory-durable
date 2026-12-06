@@ -1587,6 +1587,7 @@ export type RepairRequest = {
   correctionId: string;
   reasons: RepairReason[];
   headSha: string;
+  /** The base tip read right before the repair started: the tip a conflict or strict update goes onto and its review is based on. */
   baseTip: string | null;
   /** The repository's configured update method when the repair started (absent: `rebase`). */
   update?: RepairUpdate;
