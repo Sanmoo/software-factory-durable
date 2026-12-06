@@ -1,11 +1,12 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { buildRelease } from '../../src/entrypoints/release-build.js';
 import { inventoryTree } from '../../src/entrypoints/release-build.js';
 import { builtRelease, canaryPath, check, id, type Check } from './release-fixture.js';
+import { remainingMs } from '../runner/budget.js';
 
 // I-local (ticket 32): clean and repeated installation from the extracted release, offline diagnostics, foreground/service lock and the
 // production composition refusal, all with the release's private Node.
@@ -83,6 +84,22 @@ test('extracted release: repeated setup and offline doctor recognize the release
   assert.doesNotMatch(first.stdout + second.stdout + first.stderr + second.stderr, /synthetic-never-read/);
   await assert.rejects(stat(join(canaries, 'canary')), { code: 'ENOENT' }, 'no installer, package manager, host Node or escalation was invoked');
   assert.equal(JSON.stringify(await inventoryTree(join(root, 'releases'))) + JSON.stringify(await inventoryTree(join(root, 'assets'))), before);
+});
+
+test('the installed release loads, from its own tree, the pi SDK that only a session loads on demand: the main file and the tool subpaths', async () => {
+  const release = await realpath(join(root, 'releases', id));
+  // What a Pi session and a worker on Claude Code import by dynamic or static alias, resolved and loaded by the release's private Node.
+  const script = "for (const s of ['#factory-pi', '#factory-pi-core/tools/read.js']) { await import(s); console.log(import.meta.resolve(s)); }";
+  const loaded = spawnSync(join(release, 'node/bin/node'), ['--input-type=module', '-e', script], {
+    cwd: release,
+    encoding: 'utf8',
+    timeout: remainingMs(),
+    env: { PATH: '', LANG: 'C', LC_ALL: 'C' },
+  });
+  assert.equal(loaded.status, 0, loaded.stderr);
+  const urls = loaded.stdout.trim().split('\n');
+  assert.equal(urls.length, 2);
+  for (const url of urls) assert.ok(url.startsWith(`file://${release}/.scratch/factory-development-sdk-v3/sdk/dist/`), url);
 });
 
 test('foreground run and the explicitly requested user service use the same stable lock; setup registers nothing unless asked', async () => {

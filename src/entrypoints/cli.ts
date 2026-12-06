@@ -208,7 +208,9 @@ export async function main(args: string[]): Promise<number> {
       console.log(json ? JSON.stringify(report) : imageCleanupText(report));
       return imageCleanupExitCode(report);
     }
-    // Loaded on demand: setup and doctor reach Workers, seconds of module loading every `run` or query would pay.
+    // Loaded on demand: setup and doctor reach Workers, module loading every `run` or query would pay.
+    // The pi SDK is resolved, never loaded: setup and doctor fail on a missing one as when they loaded it.
+    await (await import('../workers/index.js')).resolvePiSdk();
     const { setup, setupService } = await import('./setup.js');
     const { doctor } = await import('./doctor.js');
     if (command === 'doctor' && authenticated) return await operational(root, parsed);
