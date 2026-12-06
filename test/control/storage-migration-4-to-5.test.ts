@@ -37,7 +37,18 @@ test('factory-storage-4-to-5 is refused while a Slot is held, with its diagnosti
 });
 
 test('without a held Slot factory-storage-4-to-5 retires the single Slots record, infers no adapter, and a Work waiting on a Question resumes on the first adapter; what its old Execution consumed is unavailable', async t => {
-  const dir = await directory();
+  const dir = await directory(),
+    root = await directory(),
+    second = await directory();
+  const stop = new AbortController();
+  let running: Promise<unknown> = Promise.resolve();
+  // `after` hooks run in the order they were added: the directories go only once the Control and the worker doubles writing in them stopped.
+  t.after(async () => {
+    stop.abort();
+    await running;
+    for (const each of [root, second]) await workerWritesSettled(each);
+    for (const each of [dir, root, second]) await rm(each, { recursive: true, force: true });
+  });
   const source = join(dir, 'source.sqlite'),
     path = join(dir, 'control.sqlite');
   const { waiting, remote } = await storageWithPendingQuestion(source);
@@ -59,8 +70,6 @@ test('without a held Slot factory-storage-4-to-5 retires the single Slots record
   assert.equal((asked.value.work as WorkView).execution!.adapter, undefined, 'no adapter is inferred for the Execution of format 4');
 
   // The current Control with two adapters: the answer resumes the Work, admitted on the first adapter of the list.
-  const root = await directory(),
-    second = await directory();
   const builder = recoveryDoubles(root, [{ kind: 'complete' }]);
   const { sandboxes: _sandboxes, ...common } = builder.ports;
   const sandbox = builder.sandbox;
@@ -89,15 +98,7 @@ test('without a held Slot factory-storage-4-to-5 retires the single Slots record
     },
     polling: { intervalSeconds: 60, clock: time.clock },
   });
-  const stop = new AbortController();
-  const running = control.run(stop.signal);
-  // `after` hooks run in the order they were added: the directories go only once the Control and the worker doubles writing in them stopped.
-  t.after(async () => {
-    stop.abort();
-    await running;
-    for (const each of [root, second]) await workerWritesSettled(each);
-    for (const each of [dir, root, second]) await rm(each, { recursive: true, force: true });
-  });
+  running = control.run(stop.signal);
   await time.sleeping();
   const answered = (await control.accept({
     request_id: 'answer-after-upgrade',
