@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { DependencyObservation, GitHubTicketRef, JiraTicketRef, TicketRef } from '../../issue-tracker/index.js';
 import type { EnvironmentDeclarationObservation } from '../../contracts/index.js';
 import type { WorkEnvironment } from '../types.js';
@@ -17,6 +17,7 @@ import { evaluateEntry, evaluatePublication, pollDelaySeconds, type Hold, type P
 import { newCycleRefusalSteps, type NewCycleRefusalCode } from '../rules/new-cycle.js';
 import { evaluateDependencies, type DependencyConclusion, type OwnCycleFacts, type StackBase, type StackDependencies } from '../rules/dependencies.js';
 import { suspendsAdmission } from '../rules/triage.js';
+import { evaluateFactoryDirectory } from '../rules/environment.js';
 import type { TriageDiscovery } from './triage-discovery.js';
 import type { AdmissionEvidence, AdmissionResult, WorkRecord } from './admission.js';
 import { evaluateJiraTicket, type JiraCandidateEvaluation } from './jira-evaluation.js';
@@ -317,7 +318,7 @@ export function createPoller(deps: {
   }
 
   /**
-   * Ticket 44: ONE read of `.factory/environment.yaml` at the base tip per configured repository per round, shared by the Works admitted and
+   * ONE read of the environment declaration at the base tip per configured repository per round, shared by the Works admitted and
    * re-evaluated in that round. A repository port that cannot read it yields `unavailable` (the Work never starts on a guess).
    */
   const environmentReads = new Map<string, Promise<EnvironmentDeclarationObservation>>();
@@ -326,12 +327,18 @@ export function createPoller(deps: {
     let read = environmentReads.get(key);
     if (!read) {
       read = repository.readEnvironmentDeclaration
-        ? repository.readEnvironmentDeclaration({ repo: configured, base: configured.base }).catch(() => ({
-            kind: 'unavailable' as const,
-            observedAt: new Date().toISOString(),
-            code: 'POLLING_QUERY_FAILED',
-            nextStep: 'Unexpected failure while reading the environment declaration; polling retries.',
-          }))
+        ? repository
+            .readEnvironmentDeclaration({ repo: configured, base: configured.base })
+            // A listed `.factory/` directory is evaluated here, once per round, like a file the adapter validated.
+            .then(observed =>
+              observed.kind === 'listed' ? evaluateFactoryDirectory(observed, text => createHash('sha256').update(text).digest('hex')) : observed,
+            )
+            .catch(() => ({
+              kind: 'unavailable' as const,
+              observedAt: new Date().toISOString(),
+              code: 'POLLING_QUERY_FAILED',
+              nextStep: 'Unexpected failure while reading the environment declaration; polling retries.',
+            }))
         : Promise.resolve({
             kind: 'unavailable' as const,
             observedAt: new Date().toISOString(),

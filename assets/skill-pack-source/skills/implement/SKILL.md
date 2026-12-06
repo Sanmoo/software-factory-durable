@@ -85,13 +85,13 @@ between instructions, a decision the Ticket leaves to the operator). Ask one com
   layer or test style, that match the repository's existing architecture count as approved, and so do seams an answer already given in
   this Work approved. Ask only for new or ambiguous seams; such a seam is an approval you do not have: report it as a blocker
   (step 1.6) instead of choosing it alone.
-- **The declared environment is ready.** The repository declares its environment in `.factory/environment.yaml` (Alpine packages
-  with exact versions, container images by digest); the Factory installed exactly that into this guest before you started (read the
-  file in the checkout to see what is there). Run the project's gates as they are; do not reinstall, upgrade, downgrade or replace a
-  declared package, version, runtime or image, and do not switch to another stack (for example a container instead of the declared JDK).
-  If the Ticket needs something the declaration does not provide, you may install it as an extra (`apk add <pkg>`, see
-  `alpine-diagnostics`) and record it in your final message (package, exact version and why); if the declared environment itself
-  prevents a gate from running, stop and report it as a blocker instead of changing it.
+- **The declared environment is ready.** The repository declares the environment of its Works under `.factory/` (read it in the
+  checkout to see what is there); the Factory made it ready in this Sandbox before you started, so nothing in it needs installing. Run
+  the project's gates as they are; do not reinstall, upgrade, downgrade or replace a declared package, version, runtime or image, and
+  never switch the declared stack or its versions for another one (for example a container instead of the declared JDK). If the Ticket
+  needs something the environment does not provide, you may install it as an extra with the package manager of the environment's base
+  (`environment-diagnostics` says how to find it) and record it in your final message (package, exact version and why); if the declared
+  environment itself prevents a gate from running, stop and report it as a blocker instead of changing it.
 - Run typechecking and single test files regularly and the full relevant suite once at the end. Record the exact commands and results.
 - **Generous `bash` timeouts for builds and tests.** Give every build or test command a generous `timeout` (for example `timeout: 1800`
   seconds), above all the first run, which downloads dependencies (Gradle or Maven distribution, npm packages); never a short one such
@@ -114,7 +114,8 @@ between instructions, a decision the Ticket leaves to the operator). Ask one com
 **Gates.** Identify the documented gates of this repository and Ticket: tests, typecheck, lint and any other command the Ticket, its
 referenced documents or the preserved instructions require, each with its source (`<preserved copy path>#<section>`), its exact command
 and the directory it runs in. The Factory `bash` tool ALWAYS runs in `/workspace`: declare that as the gate `cwd` and put any directory
-change inside the command (`cd /workspace/checkout && npm test`), never only in the declared cwd. Commit first, then run the gates with
+change inside the command (`cd /workspace/checkout && npm test`), never only in the declared cwd. A gate is the project's command alone,
+without environment details: never add installs, version switches or environment setup to it. Commit first, then run the gates with
 `bash` as your LAST commands before each `handoff` (anything you run or write after a gate makes it not current, and so does any command
 that changes the checkout, even if you also declare it as a gate). The Factory takes each gate's result (exit code and protected output)
 and its content snapshot ONLY from its own record of your `bash` calls with exactly that command: never claim a result you did not get, and

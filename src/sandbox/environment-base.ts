@@ -9,7 +9,7 @@ import {
   imageReferenceParts,
   validateEnvironmentDeclaration,
   type EnvironmentBaseIdentity,
-  type EnvironmentDeclaration,
+  type EnvironmentFileDeclaration,
   type PinnedEnvironment,
 } from '../contracts/index.js';
 import { inspectStorage } from '../platform/host/index.js';
@@ -89,7 +89,7 @@ const registryHosts: Record<string, string[]> = {
   'quay.io': ['quay.io', 'cdn.quay.io', 'cdn01.quay.io', 'cdn02.quay.io', 'cdn03.quay.io'],
   'mcr.microsoft.com': ['mcr.microsoft.com', 'eastus.data.mcr.microsoft.com', 'westus.data.mcr.microsoft.com'],
 };
-export function preparationEgress(declaration: EnvironmentDeclaration, alpine: AlpineRepositories = guestAlpine): string[] {
+export function preparationEgress(declaration: EnvironmentFileDeclaration, alpine: AlpineRepositories = guestAlpine): string[] {
   const hosts = new Set<string>([new URL(alpine.mirror).hostname]);
   for (const image of declaration.images) {
     const parts = imageReferenceParts(image.reference);
@@ -110,7 +110,7 @@ const marker = { installed: '@@factory-environment:installed', image: '@@factory
  * repositories file is ignored); a version missing from the mirror makes apk fail: the preparation is refused, never another version.
  * Images are pulled BY DIGEST. Then the guest reports what is installed (every package and version) and each image's repo digests.
  */
-export function preparationScript(declaration: EnvironmentDeclaration, alpine: AlpineRepositories = guestAlpine): string {
+export function preparationScript(declaration: EnvironmentFileDeclaration, alpine: AlpineRepositories = guestAlpine): string {
   const checked = validateEnvironmentDeclaration(declaration);
   if (!checked.valid) throw new Error('ENVIRONMENT_DECLARATION_INVALID');
   if (!/^https:\/\/[a-z0-9.-]+(\/[A-Za-z0-9._-]+)*$/.test(alpine.mirror) || !/^v[0-9]+\.[0-9]+$|^edge$/.test(alpine.branch))
@@ -168,7 +168,7 @@ export type ResolvedManifest = {
  */
 export function parseResolvedManifest(
   output: string,
-  declaration: EnvironmentDeclaration,
+  declaration: EnvironmentFileDeclaration,
 ): { ok: true; installed: Record<string, string>; images: { reference: string; digest: string }[] } | { ok: false; detail: string } {
   if (output.length > outputLimit) return { ok: false, detail: 'guest report too large' };
   const lines = output.split('\n').map(line => line.trim());
@@ -341,7 +341,7 @@ async function prepareBase(
   root: string,
   directory: string,
   key: string,
-  input: Parameters<typeof ensureEnvironmentBase>[1] & { declaration: EnvironmentDeclaration },
+  input: Parameters<typeof ensureEnvironmentBase>[1] & { declaration: EnvironmentFileDeclaration },
 ): Promise<EnsuredBase> {
   const alpine = input.alpine ?? guestAlpine;
   const parent = join(root, 'environment-bases');
