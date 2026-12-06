@@ -12,6 +12,7 @@ import {
   harnessQuotaHold,
   harnessQuotaWait,
   interruptionRecoveryPrompt,
+  interruptionResumptionPrompt,
   interruptionSettlement,
   isDiskRemedy,
   observedCessation,
@@ -191,6 +192,34 @@ test('AC8: the substitute instruction names the preserved context and forbids a 
   const stopped = interruptionRecoveryPrompt({ ...input, reason: 'ADMINISTRATIVE_STOP', code: 'ADMINISTRATIVE_STOP' });
   assert.match(stopped, /stopped administratively/);
   assert.doesNotMatch(stopped, /interrupted \(/);
+});
+
+test('a resumed session gets `continue`, the reason, the uncertain last call and the possibly lost uncommitted work, never a fresh start or a state summary', () => {
+  const input = {
+    executionId: 'e2',
+    previousExecutionId: 'e1',
+    skillDirectory: '/artifacts/factory/skill-pack/factory-skills-v4',
+  };
+  const interrupted = interruptionResumptionPrompt({ ...input, reason: 'OPERATIONAL_RECOVERY', code: 'WORKER_INTERRUPTED' });
+  assert.match(interrupted, /^continue\n/);
+  assert.match(interrupted, /SAME session/);
+  assert.match(interrupted, /interrupted \(WORKER_INTERRUPTED\)/);
+  assert.match(interrupted, /last tool call may have been cut off/);
+  assert.match(interrupted, /not committed may have been lost/);
+  assert.match(interrupted, /Inspect the current state \(files, git status\/log, \/artifacts\) before repeating anything, and never repeat a tool call blindly/);
+  assert.match(interrupted, /OPERATIONAL_RECOVERY:WORKER_INTERRUPTED/);
+  assert.doesNotMatch(interrupted, /\/implement |NEW session|Factory state summary|Interruption cause/);
+  assert.match(interruptionResumptionPrompt({ ...input, reason: 'ADMINISTRATIVE_STOP', code: 'ADMINISTRATIVE_STOP' }), /stopped administratively/);
+  const budget = interruptionResumptionPrompt({ ...input, reason: 'BUDGET_CONTINUATION', code: 'WORKER_BUDGET_EXHAUSTED' });
+  assert.match(budget, /Builder budget \(WORKER_BUDGET_EXHAUSTED\)/);
+  const caused = interruptionResumptionPrompt({
+    ...input,
+    reason: 'OPERATIONAL_RECOVERY',
+    code: 'WORKER_INTERRUPTED',
+    cause: { kind: 'tool-failure', inFlight: { tool: 'bash', elapsedMs: 7 } },
+  });
+  assert.equal(caused.slice(0, interrupted.length), interrupted, 'a known cause is appended, nothing else changes');
+  assert.match(caused, /tool-in-flight: bash/);
 });
 
 test('a recovery after a command timeout shows the command, the requested timeout and the duration as fenced data; without a known cause the prompt is unchanged', () => {

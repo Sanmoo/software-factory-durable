@@ -790,6 +790,44 @@ function interruptionCauseSection(cause: InterruptionCause) {
 }
 
 /**
+ * The `continue` message that resumes the SAME preserved session after an interrupted, stopped or budget-ended Execution. The session holds
+ * its own context, so no state summary; what it cannot know is said: why it stopped, that its last tool call has an uncertain effect and that
+ * uncommitted work may be gone.
+ */
+export function interruptionResumptionPrompt(input: {
+  executionId: string;
+  previousExecutionId: string;
+  skillDirectory: string;
+  reason: 'OPERATIONAL_RECOVERY' | 'ADMINISTRATIVE_STOP' | 'BUDGET_CONTINUATION';
+  code: string;
+  recreated?: RecreatedContext | null;
+  cause?: InterruptionCause | undefined;
+}): string {
+  const why =
+    input.reason === 'ADMINISTRATIVE_STOP'
+      ? 'The previous Execution was stopped administratively (clean stop with confirmed cessation); this is not a failure recovery.'
+      : input.reason === 'BUDGET_CONTINUATION'
+        ? `The previous Execution reached its per-Execution Builder budget (${input.code}) after progress the Factory host observed; continue the same work, do not restart or redo finished work.`
+        : `The previous Execution was interrupted (${input.code}) and its activity ceased; the Factory resumes this session after reconciliation.`;
+  return withNotice(input.recreated, [
+    'continue',
+    `Factory resumption of the SAME session: Execution ${input.executionId} resumes after Execution ${input.previousExecutionId} ended. ${why}`,
+    preservationClaim(
+      input.recreated,
+      'Your workspace, branch, commits and /artifacts were preserved. ',
+      `${recreatedClaim} `,
+    ) +
+      'Your last tool call may have been cut off: its effect is uncertain. What was not committed may have been lost. Inspect the current state ' +
+      '(files, git status/log, /artifacts) before repeating anything, and never repeat a tool call blindly.',
+    `Read ${input.skillDirectory}/skills/implement/SKILL.md with the read tool and follow its instructions, resuming from the preserved state.`,
+    '',
+    'Reason recorded by the Factory:',
+    fenced(`${input.reason}:${input.code}`),
+    ...(input.cause ? interruptionCauseSection(input.cause) : []),
+  ]).join('\n');
+}
+
+/**
  * Explicit substitute instruction after an interrupted Execution (spec §5.5: "Substituta: instrução explícita de recuperação com Trabalho e
  * artefatos; registrar motivo"). A new session on the same preserved workspace; the output of the last tool may be lost, so its effect must be
  * inspected before anything is repeated (never a blind replay).

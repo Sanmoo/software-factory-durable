@@ -79,6 +79,7 @@ import {
   beginRenewal,
   blockBeforeStart,
   confirmActivation,
+  recordResumptionRefused,
   confirmStart,
   holdExecution,
   recordActivity,
@@ -178,11 +179,12 @@ import {
 } from './publication.js';
 import { purposeOf } from './execution.js';
 import { installationCapacity, onAdapter, recordedCapabilities, recordedSandbox, unrecordedUsage } from './adapters.js';
-import type { SessionRef } from '../types.js';
+import type { SessionObservation, SessionRef } from '../types.js';
 import {
   bootCapacityWait,
   environmentEndedCode,
   interruptionRecoveryPrompt,
+  interruptionResumptionPrompt,
   isBootCapacityRefusal,
   isDiskRemedy,
   refusedWithoutActivity,
@@ -258,7 +260,7 @@ const continuedSession = (plan: ReviewPlan, decision: { fresh?: true }) =>
   plan.review.continueFrom && !decision.fresh ? { previousSessions: { [plan.role]: plan.review.continueFrom } } : {};
 // What a failed Builder completion carried (its interruption cause, shown to the next recovery; whether its session never existed), recorded at its end.
 const failureEnd = (completed: WorkerCompletion) => (completed.status === 'failure' ? completed : {});
-/** The session recorded at the end: the one the gate left for a completed activation, the one a failed Builder left (measured, never continued). */
+/** The session recorded at the end: the one the gate left for a completed activation, the one a failed Builder left (measured, and resumed by a recovery on a preserved environment). */
 const endedSession = (completed: WorkerCompletion, returned: SessionRef | null) =>
   completed.status === 'success' ? returned : completed.status === 'failure' ? (completed.session ?? null) : null;
 const endCause = (execution: ExecutionView) => execution.end?.cause;
@@ -1179,9 +1181,40 @@ export function createDispatcher(deps: {
         resume: ExecutionView['request']['resume'];
         decision: ExecutionView['request']['session'];
         continuation: SessionRef | null;
+        /** A recovery that resumes the preserved session: the new-session plan used when the Workers refuse that session. */
+        fallback?: { prompt: string; decision: NonNullable<ExecutionView['request']['session']> } | null;
       }
     | { kind: 'refused'; reasons: string[] }
     | { kind: 'insufficient'; reasons: string[] };
+  /** What Control knows of the session `previous` recorded: whether its environment was lost decides before any observation. */
+  const sessionFactsOf = (previous: ExecutionView, current: WorkRecord | null | undefined) => ({
+    session: previous.end?.session ?? null,
+    skillPack: previous.request.skillPack,
+    policies: previous.request.policies,
+    environmentLost: Boolean(previous.environmentEnd) || Boolean(current?.losses?.some(loss => loss.executionId === previous.executionId)),
+  });
+  /** The Host's observation of the session `previous` recorded; none when there is no session or it would describe a lost workspace. */
+  async function observedSession(
+    work: WorkRecord,
+    execution: ExecutionView,
+    previous: ExecutionView,
+    current: WorkRecord | null | undefined,
+    prepared: Prepared,
+  ): Promise<SessionObservation | null> {
+    const facts = sessionFactsOf(previous, current);
+    if (!facts.session || !ports.workers.observe || facts.environmentLost || originChangeOf(prepared.recreated?.continuity)) return null;
+    return (
+      await ports.workers
+        .observe({
+          workId: work.work_id,
+          executionId: previous.executionId,
+          invocationId: previous.invocationId,
+          session: facts.session,
+          next: { ...observedSessionPolicies(execution.request.policies), handoff: Boolean(ports.reviews) },
+        })
+        .catch(() => ({ session: { state: 'unavailable' as const, code: 'SESSION_OBSERVATION_FAILED', differences: [] }, limitations: [] }))
+    ).session;
+  }
   /**
    * First prompt of a Builder activation (spec §5.5/§6.1/§6.2): `/implement <ticket>` at the start (with any authorized scope change);
    * after an answer or an authorized scope change, `continue` in the previous session when it is recorded, intact and compatible, or an
@@ -1294,11 +1327,49 @@ export function createDispatcher(deps: {
       // proof it was consumed); its valid opinions are carried at the next handoff when the proposal is unchanged. Dropped under the bound.
       // (A substitute after a loss gets none: the captures those opinions were about died with the environment.)
       const review = ports.reviews?.partialRecovery && !packaged ? preservedReviewContext(previous.review?.rounds ?? [], 6000, { carry: true }) : null;
-      const withReview = review ? `${prompt}\n\n${review}` : prompt;
-      if (new TextEncoder().encode(withReview).length <= promptBudgetBytes)
-        return { kind: 'ready', prompt: withReview, resume: null, decision: null, continuation: null };
-      if (new TextEncoder().encode(prompt).length > promptBudgetBytes) return { kind: 'insufficient', reasons: ['PROMPT_TOO_LARGE'] };
-      return { kind: 'ready', prompt, resume: null, decision: null, continuation: null };
+      const bounded = (text: string) => {
+        const withReview = review ? `${text}\n\n${review}` : text;
+        if (new TextEncoder().encode(withReview).length <= promptBudgetBytes) return withReview;
+        return new TextEncoder().encode(text).length <= promptBudgetBytes ? text : null;
+      };
+      // A preserved environment resumes the session the interrupted Execution recorded; a loss or a diverged `origin` replaces it.
+      const recorded = previous.end?.session ?? null;
+      const decided = sessionDecision({
+        previous: { ...sessionFactsOf(previous, current), originChanged: originChangeOf(prepared.recreated?.continuity) },
+        next: { skillPack: pack, policies: execution.request.policies },
+        observation: await observedSession(work, execution, previous, current, prepared),
+      });
+      const decision = { mode: decided.mode, reason: decided.reason, previousExecutionId: previous.executionId, previous: recorded, decidedAt: new Date().toISOString() };
+      const fresh = bounded(prompt);
+      if (decided.mode === 'continue') {
+        const resumed = bounded(
+          [
+            ...(reconciling ? [reconciling, ''] : []),
+            interruptionResumptionPrompt({
+              executionId: execution.executionId,
+              previousExecutionId: basis.previousExecutionId,
+              skillDirectory,
+              reason: basis.reason,
+              code: basis.code,
+              recreated,
+              cause: endCause(previous),
+            }),
+            ...(updates.length ? ['', ...scopeSection(updates)] : []),
+            ...(repair ?? []),
+          ].join('\n'),
+        );
+        if (resumed)
+          return {
+            kind: 'ready',
+            prompt: resumed,
+            resume: null,
+            decision,
+            continuation: recorded,
+            fallback: fresh ? { prompt: fresh, decision: { ...decision, mode: 'replace' } } : null,
+          };
+      }
+      if (!fresh) return { kind: 'insufficient', reasons: ['PROMPT_TOO_LARGE'] };
+      return { kind: 'ready', prompt: fresh, resume: null, decision: decided.mode === 'continue' ? { ...decision, mode: 'replace', reason: 'CONTINUATION_TOO_LARGE' } : decision, continuation: null };
     }
     if (!resume) {
       // Bounded like every resumption prompt: an over-large initial prompt blocks explicitly instead of being truncated.
@@ -1345,31 +1416,11 @@ export function createDispatcher(deps: {
     });
     if (!context.sufficient) return { kind: 'insufficient', reasons: context.reasons };
     const recorded = previous.end?.session ?? null;
-    let observation = null;
-    if (recorded && ports.workers.observe) {
-      observation = (
-        await ports.workers
-          .observe({
-            workId: work.work_id,
-            executionId: previous.executionId,
-            invocationId: previous.invocationId,
-            session: recorded,
-            next: { ...observedSessionPolicies(execution.request.policies), handoff: Boolean(ports.reviews) },
-          })
-          .catch(() => ({ session: { state: 'unavailable' as const, code: 'SESSION_OBSERVATION_FAILED', differences: [] }, limitations: [] }))
-      ).session;
-    }
     const decided = sessionDecision({
-      previous: {
-        session: recorded,
-        skillPack: previous.request.skillPack,
-        policies: previous.request.policies,
-        environmentLost: Boolean(previous.environmentEnd) || Boolean(current?.losses?.some(loss => loss.executionId === previous.executionId)),
-        // v2 ticket 13 (Operator decision 8): the branch no longer continues what that session knew; a substitute session takes over.
-        originChanged: originChangeOf(prepared.recreated?.continuity),
-      },
+      // v2 ticket 13 (Operator decision 8): a branch that no longer continues what that session knew gets a substitute session.
+      previous: { ...sessionFactsOf(previous, current), originChanged: originChangeOf(prepared.recreated?.continuity) },
       next: { skillPack: pack, policies: execution.request.policies },
-      observation,
+      observation: await observedSession(work, execution, previous, current, prepared),
     });
     const decision = {
       mode: decided.mode,
@@ -3217,34 +3268,45 @@ export function createDispatcher(deps: {
               },
             }
           : {};
-      let handle = await ports.workers.activate(
-        {
-          context: {
-            workId: work.work_id,
-            executionId,
-            invocationId: execution.invocationId,
-            role: 'builder',
-            environmentRef: environment,
-            bootRef: boot,
-            phaseId: execution.request.publication
-              ? 'builder-publication'
-              : execution.request.reconciliation && resume?.reason !== 'QUESTION_ANSWERED'
-                ? 'builder-reconciliation'
-                : plan.continuation
-                  ? 'builder-continuation'
-                  : resume || execution.interruption
-                    ? 'builder-recovery'
-                    : 'builder-initial',
+      const launchBuilder = (text: string, continuation: SessionRef | null) =>
+        ports.workers.activate(
+          {
+            context: {
+              workId: work.work_id,
+              executionId,
+              invocationId: execution.invocationId,
+              role: 'builder',
+              environmentRef: environment!,
+              bootRef: boot!,
+              phaseId: execution.request.publication
+                ? 'builder-publication'
+                : execution.request.reconciliation && resume?.reason !== 'QUESTION_ANSWERED'
+                  ? 'builder-reconciliation'
+                  : continuation
+                    ? 'builder-continuation'
+                    : resume || execution.interruption
+                      ? 'builder-recovery'
+                      : 'builder-initial',
+            },
+            prompt: text,
+            signal: activitySignal,
+            ...builderPolicies,
+            ...handoffPolicy(firstRound, delivered),
+            ...(continuation ? { continuation: { session: continuation } } : {}),
           },
-          prompt,
-          signal: activitySignal,
-          ...builderPolicies,
-          ...handoffPolicy(firstRound, delivered),
-          ...(plan.continuation ? { continuation: { session: plan.continuation } } : {}),
-        },
-        { credential: grant.delivery },
-        { question: onQuestion },
-      );
+          { credential: grant.delivery },
+          { question: onQuestion },
+        );
+      // A recovery whose preserved session the Workers refuse starts a new session with the recovery instruction, and records the refusal.
+      let handle = await launchBuilder(prompt, plan.continuation).catch(async error => {
+        const fallback = plan.fallback;
+        if (!fallback || interrupted() || stopping.signal.aborted || !sessionRefusal(codeOf(error, ''))) throw error;
+        const code = codeOf(error, 'SESSION_RESUMPTION_REFUSED');
+        const sha256 = createHash('sha256').update(fallback.prompt).digest('hex');
+        if ((await recordResumptionRefused(session, work.work_id, executionId, { ...fallback.decision, reason: code }, sha256)).kind !== 'advanced') throw error;
+        observe(work.work_id, 'recovery-session-refused', [code]);
+        return launchBuilder(fallback.prompt, null);
+      });
       /**
        * v2 ticket 09 (V2-10, V2-13, V2-14): the planned swap of this Execution's boot. The working session yielded; the swap notice is its
        * OWN activation of that same session, in the boot that is about to end (publish the work in progress); the preservation gate must

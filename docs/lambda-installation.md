@@ -370,7 +370,10 @@ o serviço confirma o fim de um ambiente em uso, a Factory registra uma **perda*
 (`factory show <trabalho>`, campo `losses`, e o evento `loss-recorded` no histórico): a Execução e o
 boot, o motivo informado pelo serviço, o último commit confirmado (a ponta da branch do Trabalho lida
 pela própria Factory no `origin` naquele momento), o tempo da Execução e a sessão antiga, que fica
-guardada como evidência e nunca é continuada.
+guardada como evidência. Depois de uma perda essa sessão não é continuada: a Recuperação abre uma
+sessão substituta. Quando o ambiente foi preservado, a Recuperação retoma a sessão anterior
+([ADR 0016](adr/0016-recovery-resumes-the-preserved-session.md)); o campo `session` de cada Execução
+em `factory show` diz se ela foi retomada (`continue`) ou substituída (`replace`) e por quê.
 
 O mesmo registro é feito quando o canal de ferramentas cai com a MicroVM viva e não volta dentro do
 limite de reconexão (5 tentativas): a Execução termina como `SANDBOX_CHANNEL_UNRECOVERABLE`, a

@@ -34,7 +34,7 @@ const fingerprint = (version: number): CheckoutFingerprint => ({
 
 async function harness(
   t: { after(fn: () => Promise<void>): void },
-  options: { progress: boolean; builderBudget?: { requests?: number; toolCalls?: number; requestTimeoutMinutes?: number } },
+  options: { progress: boolean; builderBudget?: { requests?: number; toolCalls?: number; requestTimeoutMinutes?: number }; observeSession?: boolean },
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-continuation48-'));
   const github = githubDoubles({ pulls: {}, issues: [remoteIssue(3)] });
@@ -50,6 +50,7 @@ async function harness(
       if (options.progress) version++;
     },
     script: () => scripts.shift() ?? { kind: 'complete' },
+    ...(options.observeSession ? { observeSession: true } : {}),
   });
   const time = manualClock();
   const control: Control = await openControl({
@@ -130,7 +131,11 @@ test('ticket 48: a budget end WITH progress is a continuation on its own counter
     ],
     ['BUDGET_CONTINUATION', 'continuation', 1, 0, null],
   );
-  assert.notEqual(work.execution!.request.session?.mode, 'continue', 'the recorded session is measured, never continued');
+  assert.deepEqual(
+    [work.execution!.request.session?.mode, work.execution!.request.session?.reason],
+    ['replace', 'SESSION_OBSERVATION_NOT_COMPOSED'],
+    'without a session observation the recorded session is not continued',
+  );
   const prompt = h.doubles.prompts.at(-1)!.prompt;
   assert.match(prompt, /CONTINUATION of the same work, not a failure recovery/);
   assert.match(prompt, /Factory state summary/);
@@ -140,6 +145,22 @@ test('ticket 48: a budget end WITH progress is a continuation on its own counter
   assert.match(prompt, /BUDGET_CONTINUATION:WORKER_BUDGET_EXHAUSTED/);
   // The continuation is shown with its own counter.
   assert.deepEqual([work.limits.continuations!.limit, work.limits.continuations!.consumed], [5, 1]);
+});
+
+test('a budget end WITH progress resumes the recorded session when the Host finds it intact: `continue`, no state summary, same counter', async t => {
+  const h = await harness(t, { progress: true, observeSession: true });
+  h.scripts.push(budgetEnd, { kind: 'complete' });
+  await h.idle(2);
+  const work = await h.work();
+  assert.deepEqual(
+    [work.execution!.interruption!.reason, work.execution!.charge!.kind, work.budget!.continuations!.consumed, work.budget!.recoveries.consumed],
+    ['BUDGET_CONTINUATION', 'continuation', 1, 0],
+  );
+  assert.deepEqual([work.execution!.request.session?.mode, work.execution!.request.session?.previous], ['continue', budgetSession]);
+  const prompt = h.doubles.prompts.at(-1)!.prompt;
+  assert.match(prompt, /^continue\nFactory resumption of the SAME session/);
+  assert.match(prompt, /Builder budget \(WORKER_BUDGET_EXHAUSTED\)/);
+  assert.doesNotMatch(prompt, /Factory state summary/);
 });
 
 // Ticket 53 (pilot 35, #125/#126): seam answers already given in the Work reach every later Execution through ticket 48's state summary, so a
