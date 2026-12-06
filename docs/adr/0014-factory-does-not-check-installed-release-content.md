@@ -1,6 +1,6 @@
 # 0014. A Factory não confere o conteúdo da release instalada
 
-Status: aceita (spec #251, 2026-12-06).
+Status: aceita (spec #251, 2026-12-06). Emendada pela [ADR 0017](0017-gondolin-removed-lambda-only-adapter.md) (#549, 2026-12-06): a release não traz mais assets guest, e o doctor deixa de conferir eles e o diretório `assets/`.
 
 **Contexto.** O manifesto da release listava cada entrada dela (caminho, tipo, modo, tamanho, SHA-256), e a Factory conferia todas, uma por uma, no `factory doctor`, no `factory setup`, na subida do controlador, no `factory cleanup-images` e no `factory upgrade`: numa release de teste, cerca de 24 mil entradas e 297 MB, quase tudo dependência de terceiros. A mesma varredura recusava entrada de outro dono, gravável por grupo ou outros, hard link, link que sai da árvore e colisão de nomes. O manifesto não é assinado: quem consegue escrever na árvore da release reescreve o manifesto junto. A conferência só pegava acidente.
 
