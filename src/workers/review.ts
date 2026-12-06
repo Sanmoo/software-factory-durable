@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { z } from 'zod';
 import type { ToolDefinition } from '#factory-pi';
-import type { ReviewerRole, ReviewOpinion } from '../contracts/index.js';
+import { reviewVerdictLimits as limits, type ReviewerRole, type ReviewOpinion, type VerdictFieldOverLimit } from '../contracts/index.js';
 import type { createRecords } from '../records/index.js';
 import type { ToolContext, ToolProjection } from '../sandbox/index.js';
 import { reviewerBash } from './bash.js';
@@ -31,7 +31,7 @@ const guestPath = z.preprocess(
   value => (typeof value === 'string' && !value.startsWith('/') ? `/workspace/checkout/${value}` : value),
   z
     .string()
-    .max(1024)
+    .max(limits['coverage.examined[]'].max)
     .regex(/^\/(workspace|artifacts)\//)
     .refine(path => !path.split('/').some(part => part === '..' || part === '.'))
     .transform(path => posix.normalize(path)),
@@ -39,19 +39,56 @@ const guestPath = z.preprocess(
 const finding = z.strictObject({
   id: z.string().regex(/^[A-Za-z0-9_.-]{1,32}$/),
   basis: z.enum(['rule', 'requirement', 'heuristic']),
-  reference: text(512),
+  reference: text(limits['findings[].reference'].max),
   location: z.strictObject({ path: guestPath, line: z.number().int().positive().max(10_000_000).optional() }),
-  summary: text(800),
+  summary: text(limits['findings[].summary'].max),
 });
 const verdictSchema = z.strictObject({
   role: z.enum(['standards', 'spec']),
   conclusion: z.enum(['clean', 'findings', 'incomplete']),
-  coverage: z.strictObject({ scope: z.enum(['incremental', 'broad']), justification: text(1500), examined: z.array(guestPath).max(120) }),
-  findings: z.array(finding).max(40),
+  coverage: z.strictObject({
+    scope: z.enum(['incremental', 'broad']),
+    justification: text(limits['coverage.justification'].max),
+    examined: z.array(guestPath).max(limits['coverage.examined'].max),
+  }),
+  findings: z.array(finding).max(limits.findings.max),
   limitations: z
-    .array(z.strictObject({ code: z.enum(['SOURCE_UNREADABLE', 'TRUNCATION_NOT_OVERCOME', 'CONTEXT_INSUFFICIENT', 'OTHER']), detail: text(500) }))
-    .max(20),
+    .array(
+      z.strictObject({
+        code: z.enum(['SOURCE_UNREADABLE', 'TRUNCATION_NOT_OVERCOME', 'CONTEXT_INSUFFICIENT', 'OTHER']),
+        detail: text(limits['limitations[].detail'].max),
+      }),
+    )
+    .max(limits.limitations.max),
 });
+/** The verdict fields the schema refused for passing their limit, as `findings[0].summary`, with the size received; never their content. */
+function overLimit(issues: readonly z.core.$ZodIssue[]): { overLimit?: VerdictFieldOverLimit[] } {
+  const fields = issues.flatMap(issue => {
+    if (issue.code !== 'too_big' || typeof issue.maximum !== 'number') return [];
+    const size = typeof issue.input === 'string' || Array.isArray(issue.input) ? issue.input.length : null;
+    if (size === null) return [];
+    const path = issue.path.map((key, at) => (typeof key === 'number' ? `[${key}]` : at ? `.${String(key)}` : String(key))).join('');
+    return [{ path, limit: issue.maximum, size, unit: typeof issue.input === 'string' ? ('characters' as const) : ('items' as const) }];
+  });
+  return fields.length ? { overLimit: fields.slice(0, 8) } : {};
+}
+/** The verdict of the WHOLE final message: a bare JSON object, or exactly one fenced block holding it; never extracted from prose. */
+function parseVerdict(
+  finalText: string | null,
+): { success: true; data: z.infer<typeof verdictSchema> } | { success: false; issues: readonly z.core.$ZodIssue[] } {
+  const message = (finalText ?? '').trim();
+  const fenced = /^```(?:json)?[ \t]*\n([\s\S]*?)\n[ \t]*```$/.exec(message);
+  const candidate = message.startsWith('{') ? message : fenced && !fenced[1]!.includes('```') ? fenced[1]!.trim() : null;
+  if (candidate === null || !candidate.startsWith('{')) return { success: false, issues: [] };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(candidate);
+  } catch {
+    return { success: false, issues: [] };
+  }
+  const checked = verdictSchema.safeParse(parsed, { reportInput: true });
+  return checked.success ? checked : { success: false, issues: checked.error.issues };
+}
 /** Bounded so the complete opinion fits one protected record and one protocol frame. */
 export const opinionMaxBytes = 20 * 1024;
 
@@ -242,25 +279,16 @@ export function composeOpinion(input: {
     const [conclusion, code] = closedOpinion(input.closedBy);
     return { ...failed(conclusion, code), ...quotaReset(input) };
   }
-  // The WHOLE final message is the verdict: a bare JSON object, or exactly one fenced block holding it. Never extracted from prose.
-  const message = (input.finalText ?? '').trim();
-  const fenced = /^```(?:json)?[ \t]*\n([\s\S]*?)\n[ \t]*```$/.exec(message);
-  const candidate = message.startsWith('{') ? message : fenced && !fenced[1]!.includes('```') ? fenced[1]!.trim() : null;
-  let verdict: z.infer<typeof verdictSchema>;
-  try {
-    if (candidate === null || !candidate.startsWith('{')) throw new Error('not a verdict');
-    verdict = verdictSchema.parse(JSON.parse(candidate));
-  } catch {
-    return failed('failure', 'REVIEW_VERDICT_INVALID');
-  }
-  if (verdict.role !== input.role) return failed('failure', 'REVIEW_VERDICT_ROLE_MISMATCH');
+  const verdict = parseVerdict(input.finalText);
+  if (!verdict.success) return { ...failed('failure', 'REVIEW_VERDICT_INVALID'), ...overLimit(verdict.issues) };
+  if (verdict.data.role !== input.role) return failed('failure', 'REVIEW_VERDICT_ROLE_MISMATCH');
   // Spec judges the preserved request; Standards judges preserved instructions and must keep heuristics distinct from documented rules.
-  if (verdict.findings.some(item => (input.role === 'spec' ? item.basis !== 'requirement' : item.basis === 'requirement')))
+  if (verdict.data.findings.some(item => (input.role === 'spec' ? item.basis !== 'requirement' : item.basis === 'requirement')))
     return failed('failure', 'REVIEW_VERDICT_BASIS_INVALID');
-  let conclusion: ReviewOpinion['conclusion'] = verdict.conclusion;
-  if (conclusion === 'clean' && verdict.findings.length) conclusion = 'findings';
+  let conclusion: ReviewOpinion['conclusion'] = verdict.data.conclusion;
+  if (conclusion === 'clean' && verdict.data.findings.length) conclusion = 'findings';
   const reasons = [
-    ...(verdict.limitations.length ? ['REVIEWER_DECLARED_LIMITATION'] : []),
+    ...(verdict.data.limitations.length ? ['REVIEWER_DECLARED_LIMITATION'] : []),
     ...(hostChecks.failedReads.length ? ['SOURCE_UNREADABLE'] : []),
     ...(hostChecks.requiredNotFullyRead.length ? ['REQUIRED_INPUT_NOT_FULLY_READ'] : []),
     ...(input.review.missing.length ? ['CONTEXT_INSUFFICIENT'] : []),
@@ -273,12 +301,12 @@ export function composeOpinion(input: {
     ...base,
     conclusion,
     code: null,
-    coverage: verdict.coverage,
-    findings: verdict.findings.map(item => ({
+    coverage: verdict.data.coverage,
+    findings: verdict.data.findings.map(item => ({
       ...item,
       location: item.location.line === undefined ? { path: item.location.path } : { path: item.location.path, line: item.location.line },
     })),
-    limitations: verdict.limitations,
+    limitations: verdict.data.limitations,
     hostChecks,
   };
   if (Buffer.byteLength(JSON.stringify(opinion)) > opinionMaxBytes) return failed('failure', 'REVIEW_VERDICT_TOO_LARGE');
@@ -352,6 +380,17 @@ export const opinionSchema = z.strictObject({
     .string()
     .regex(/^[0-9a-f]{64}$/)
     .nullable(),
+  overLimit: z
+    .array(
+      z.strictObject({
+        path: z.string().regex(/^[A-Za-z0-9_.[\]]{1,128}$/),
+        limit: count,
+        size: count,
+        unit: z.enum(['characters', 'items']),
+      }),
+    )
+    .max(8)
+    .optional(),
   quotaResetsAt: z.iso.datetime().optional(),
   recordedAt: z.iso.datetime(),
 });

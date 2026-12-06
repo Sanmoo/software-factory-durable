@@ -218,6 +218,8 @@ export type ReviewOpinion = {
     bashCalls?: number;
   };
   finalMessageSha256: string | null;
+  /** `REVIEW_VERDICT_INVALID` for fields over their limit: which ones, so the next attempt is told what to shorten. */
+  overLimit?: VerdictFieldOverLimit[];
   /** `WORKER_HARNESS_QUOTA_LIMIT`: the reset the Harness gave, when it gave one. */
   quotaResetsAt?: string;
   recordedAt: string;
@@ -327,6 +329,21 @@ export type PreservationObservation =
 export type ProposalIdentity =
   | { status: 'observed'; sha256: string; indexSha256: string; entries: number; consistent: boolean; observedAt: string }
   | { status: 'unavailable' | 'refused'; code: string };
+/** The size limit of each reviewer verdict field (characters of a text, items of a list): the worker's schema enforces them, the prompt lists them. */
+export const reviewVerdictLimits = {
+  'coverage.justification': { max: 1500, unit: 'characters' },
+  'coverage.examined': { max: 120, unit: 'items' },
+  'coverage.examined[]': { max: 1024, unit: 'characters' },
+  findings: { max: 40, unit: 'items' },
+  'findings[].reference': { max: 512, unit: 'characters' },
+  'findings[].location.path': { max: 1024, unit: 'characters' },
+  'findings[].summary': { max: 800, unit: 'characters' },
+  limitations: { max: 20, unit: 'items' },
+  'limitations[].detail': { max: 500, unit: 'characters' },
+} as const;
+/** A verdict field the worker refused for passing its limit: the field's path, its limit and the size received (never its content). */
+export type VerdictFieldOverLimit = { path: string; limit: number; size: number; unit: 'characters' | 'items' };
+
 /**
  * The exact reviewer output contract of one role (the prompt is Control's; the parser is the reviewer worker's). Each role is
  * offered only the bases the Host accepts for it, so a Standards reviewer is never shown "requirement".
@@ -355,7 +372,10 @@ export const reviewVerdictFormat = (role: ReviewerRole) => {
     `"examined":[${examined}]},"findings":[],"limitations":[]} ` +
     `Example (with findings): {"role":"${role}","conclusion":"findings","coverage":{"scope":"incremental","justification":"Only the changed files and their preserved sources.",` +
     `"examined":["/workspace/checkout/src/a.ts"]},"findings":[${finding}],"limitations":[]} ` +
-    'Paths are guest paths: /workspace/checkout/... or /artifacts/....'
+    'Paths are guest paths: /workspace/checkout/... or /artifacts/.... ' +
+    `Field limits: ${Object.entries(reviewVerdictLimits)
+      .map(([field, { max, unit }]) => `${field} at most ${max} ${unit}`)
+      .join('; ')}. A field over its limit refuses the whole verdict: keep each summary to the point and cite, never quote, the source.`
   );
 };
 
