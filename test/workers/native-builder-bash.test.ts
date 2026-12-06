@@ -238,6 +238,30 @@ test('ticket 46: a timeout stays critical (no guest cessation exists) but the se
   assert.ok(Number.isInteger(cause!.durationMs) && cause!.durationMs >= 10, `measured ${cause!.durationMs} ms`);
 });
 
+test('a command that leaves a process in the background returns when its main process ends, taking the output already under way', async t => {
+  const later = new Promise<void>(resolve => setTimeout(resolve, 200).unref());
+  const f = await nativeOwner(context, {
+    exec() {
+      return {
+        async *output() {
+          yield { stream: 'stdout' as const, data: Buffer.from('main output') };
+          // The main process ended; a background process that inherited the capture descriptors is still writing to it.
+          await later;
+          yield { stream: 'stderr' as const, data: Buffer.from('background output') };
+          await new Promise(() => {});
+        },
+        result: Promise.resolve({ exitCode: 0 }),
+      };
+    },
+  });
+  t.after(() => f.close());
+  const native = builderBash(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }));
+  const started = performance.now();
+  const result = await native.execute('background', { command: 'sleep 60 & echo main output' }, undefined, undefined, {} as never);
+  assert.ok(performance.now() - started < 10_000, `returned in ${Math.round(performance.now() - started)} ms`);
+  assert.match(JSON.stringify(result), /main output[^]*background output/);
+});
+
 test('Bash role forging, stale phase/boot and administrative names cannot reach the VM', async t => {
   const f = await nativeOwner(context, {
     exec() {

@@ -113,6 +113,47 @@ export function commitIdentityEnv(identity: Readonly<{ name: string; email: stri
   ];
 }
 
+/** How long the command's own output may still arrive after its main process exited (a background process may hold the capture). */
+const exitGraceMs = 1000;
+const graceAfterExit = () =>
+  new Promise<'grace'>(resolve => {
+    setTimeout(() => resolve('grace'), exitGraceMs).unref();
+  });
+/**
+ * Consumes the command's output while `write` records it. An owner that reports the end of a command with its main process lets a command
+ * that left a process in the background return there, and only a bounded grace lets the tail of the command's own output arrive. An owner
+ * that reports the end only when every holder of the capture closes still waits for it.
+ */
+async function drainOutput(process: ReturnType<GuestOwner['exec']>, write: (chunk: { data: Buffer }) => Promise<void>) {
+  const chunks = process.output()[Symbol.asyncIterator]();
+  const exited = process.result.then(
+    () => 'exit' as const,
+    () => 'exit' as const,
+  );
+  // The outstanding read is kept across a race the exit wins, so no chunk a lost race resolved is dropped.
+  let pending = chunks.next();
+  try {
+    for (;;) {
+      const raced = await Promise.race([pending, exited]);
+      if (raced === 'exit') break;
+      if (raced.done) return;
+      await write(raced.value);
+      pending = chunks.next();
+    }
+    // One deadline for the whole tail, never renewed by a background process that keeps writing to the capture.
+    const grace = graceAfterExit();
+    for (;;) {
+      const tail = await Promise.race([pending, grace]);
+      if (tail === 'grace') return;
+      if (tail.done) return;
+      await write(tail.value);
+      pending = chunks.next();
+    }
+  } finally {
+    // A read left outstanding by the cut must not surface later as an unhandled rejection.
+    void pending.catch(() => {});
+  }
+}
 /**
  * What the role changes in a Bash command. A reviewer has the Bash only where the adapter offers it (Host-only flag), never the output copy
  * and no uncertain effect: it has no write effects to protect, so a failed command answers an error and its `read` goes on (`invalidate`).
@@ -210,6 +251,7 @@ export function boundBashTools(options: ReadBinding & { vm: GuestOwner }, valid:
       const { phaseId: _phase, ...captureContext } = bound;
       output = await options.records.openOutput({ ...captureContext, callId: call.callId });
       if (!valid()) throw new Error('STALE_TOOL_CONTEXT');
+      const sink = output;
       if (call.timeout !== undefined)
         timer = setTimeout(() => {
           timedOut = true;
@@ -236,12 +278,12 @@ export function boundBashTools(options: ReadBinding & { vm: GuestOwner }, valid:
       // SDK's ordered output stream preserves stdout/stderr arrival order. Every
       // release awaits protected Records.write BEFORE awaited native capture admission.
       // Capture completion, not each progress frame, establishes synced evidence.
-      for await (const chunk of process.output()) {
+      await drainOutput(process, async chunk => {
         if (!valid() || lifetime.signal.aborted) throw new Error('BASH_ABORTED');
         for (let offset = 0; offset < chunk.data.length; offset += 65536) {
-          await emit(await output.write(chunk.data.subarray(offset, offset + 65536)));
+          await emit(await sink.write(chunk.data.subarray(offset, offset + 65536)));
         }
-      }
+      });
       const result = await process.result;
       // v2 ticket 11: the channel dropped under a command that had started. The host records the effect as uncertain; when the adapter
       // ended the orphan, the session gets "indeterminate" and keeps this binding (nothing more can come from that command).
