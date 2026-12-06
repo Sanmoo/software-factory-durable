@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { HookInput, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import { readClaudeCodeCredential } from '../../src/workers/claude-code.js';
+import { readClaudeCodeCredential, saveClaudeCodeCredential } from '../../src/workers/claude-code.js';
 import { harnessFailureOf, quotaOf, refusalOf, toolGuard } from '../../src/workers/claude-code-session.js';
 
 const announced = ['mcp__factory__bash', 'mcp__factory__write'];
@@ -88,4 +88,50 @@ test('the credential file is read only as a private regular file with its declar
   await refused(join(root, 'untyped.json'));
   await refused(join(root, 'absent.json'));
   await refused('relative.json');
+});
+
+test('the login saves a private credential file, replaces a private one, and refuses a value of the wrong format, an open file, an open directory or a link without writing', async t => {
+  const base = await mkdtemp(join(tmpdir(), 'cc-credential-save-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const root = join(await realpath(base), 'root');
+  await mkdir(join(root, 'credentials'), { recursive: true, mode: 0o700 });
+  const file = join(root, 'credentials', 'claude-code.json');
+  const token = 'sk-ant-oat01-' + 'a'.repeat(80) + '-bBcC_9AA';
+  const apiKey = 'sk-ant-api03-' + 'k'.repeat(90) + 'AA';
+  const refused = (code: string, type: 'subscription-token' | 'api-key', value: string) =>
+    assert.rejects(saveClaudeCodeCredential(root, type, value), (error: Error) => error.message === code);
+  for (const [type, value] of [
+    ['subscription-token', 'not-a-token'],
+    ['subscription-token', apiKey],
+    ['api-key', token],
+  ] as const) {
+    await refused('CLAUDE_CODE_CREDENTIAL_FORMAT', type, value);
+    await assert.rejects(stat(file));
+  }
+  await saveClaudeCodeCredential(root, 'subscription-token', token);
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual(Object.keys(saved).sort(), ['createdAt', 'type', 'value']);
+  assert.equal(saved.type, 'subscription-token');
+  assert.equal(saved.value, token);
+  assert.ok(Math.abs(Date.parse(saved.createdAt) - Date.now()) < 60_000);
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  await saveClaudeCodeCredential(root, 'api-key', apiKey);
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).value, apiKey, 'a second login replaces a private file');
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+
+  await rm(file);
+  await writeFile(file, 'previous', { mode: 0o644 });
+  await chmod(file, 0o644);
+  await refused('CLAUDE_CODE_CREDENTIAL_PATH', 'api-key', apiKey);
+  assert.equal(await readFile(file, 'utf8'), 'previous');
+  await rm(file);
+  await chmod(join(root, 'credentials'), 0o755);
+  await refused('CLAUDE_CODE_CREDENTIAL_PATH', 'api-key', apiKey);
+  await assert.rejects(stat(file));
+  await chmod(join(root, 'credentials'), 0o700);
+  const elsewhere = join(base, 'elsewhere');
+  await mkdir(elsewhere, { mode: 0o700 });
+  await symlink(join(elsewhere, 'claude-code.json'), file);
+  await refused('CLAUDE_CODE_CREDENTIAL_PATH', 'api-key', apiKey);
+  await assert.rejects(stat(join(elsewhere, 'claude-code.json')));
 });

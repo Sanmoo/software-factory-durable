@@ -78,6 +78,7 @@ function fakeSteps(overrides: Partial<Steps> = {}) {
       events.push('e2e');
       return { name: 'cucumber', ms: 1, ok: true, check: 'e2e-tests', findings: [] };
     },
+    listFeatures: async () => ['features/entrega.feature'],
     listTests: async () => ['test/a.test.ts', 'test/slow.test.ts', 'test/serial.test.ts'],
     readTestSources: async () => new Map(),
     loadTimings: async () => ({}),
@@ -465,7 +466,7 @@ test('the report says which configuration scope a change selected, and why a cha
 
 test('the report of validation by change says why each composition test was selected or not', async () => {
   const { steps, events } = fakeSteps({
-    changedSet: async () => changed(['src/workers/w.ts']),
+    changedSet: async () => changed(['src/entrypoints/wiring.ts', 'src/control/b.ts']),
     staticAnalysis: async () => [
       {
         name: 'depcruise',
@@ -474,7 +475,8 @@ test('the report of validation by change says why each composition test was sele
         check: 'boundaries',
         graph: graphOf({
           'src/entrypoints/cli.ts': ['src/control/b.ts'],
-          'src/entrypoints/worker.ts': ['src/workers/w.ts'],
+          'src/entrypoints/worker.ts': ['src/workers/w.ts', 'src/entrypoints/wiring.ts'],
+          'src/entrypoints/wiring.ts': [],
           'src/control/b.ts': [],
           'src/workers/w.ts': [],
           'test/a.test.ts': [],
@@ -498,9 +500,12 @@ test('the report of validation by change says why each composition test was sele
   );
   assert.match(
     outcome.report,
-    /composition test test\/a\.test\.ts selected: runs src\/entrypoints\/worker\.ts; src\/workers\/w\.ts changed in the closure of src\/entrypoints\/worker\.ts/,
+    /composition test test\/a\.test\.ts selected: runs src\/entrypoints\/worker\.ts; src\/entrypoints\/wiring\.ts changed under src\/entrypoints\/ in the closure of src\/entrypoints\/worker\.ts/,
   );
-  assert.match(outcome.report, /composition test test\/slow\.test\.ts not selected: runs src\/entrypoints\/cli\.ts; no changed file in its closure/);
+  assert.match(
+    outcome.report,
+    /composition test test\/slow\.test\.ts not selected: runs src\/entrypoints\/cli\.ts; src\/control\/b\.ts changed in its closure outside src\/entrypoints\/, left to integral validation/,
+  );
   assert.doesNotMatch(outcome.report, /composition test test\/serial/);
 });
 
@@ -558,6 +563,18 @@ test('required validation over the approved budget is inconclusive: non-zero, th
   assert.match(outcome.report, /INCONCLUSIVE: required validation is estimated at \d+ s, over the approved 10 s budget/);
   assert.match(outcome.report, /Decision needed/);
   assert.match(outcome.report, /RESULT: INCONCLUSIVE/);
+});
+
+test('the budget pre-check estimates the tests over the lanes with their last times: a validation that fits in parallel runs', async () => {
+  // Serially: 4 static checks of 1 s and 30 s of integration tests, 34 s; over the 8 lanes: 1 s of static stage, 10 s, then 1 s serial.
+  const { steps, events } = fakeSteps({
+    loadPolicy: async () => fixturePolicy({ budgetSeconds: 25 }),
+    loadTimings: async () => ({ 'test/a.test.ts': 10_000, 'test/slow.test.ts': 10_000, 'test/serial.test.ts': 1_000 }),
+  });
+  const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
+  assert.equal(outcome.exitCode, 0, outcome.report);
+  assert.match(outcome.report, /estimated cost: 12 s/);
+  assert.ok(events.includes('run test/a.test.ts'));
 });
 
 test('a periodic check that failed in the last integral run blocks a change in its scope', async () => {
@@ -654,7 +671,7 @@ const e2eCheck = {
   costSeconds: 15,
 };
 
-test('validation by change runs the E2E scenarios as a unit of the lanes, beside the test files; a failing step is reported under E2E tests at its line', async () => {
+test('validation by change runs each feature as a unit of the lanes, beside the test files and each other; a failing step is reported under E2E tests at its line', async () => {
   const runs: FileRun[] = [];
   const { steps, events } = fakeSteps({
     loadPolicy: async () => fixturePolicy({ checks: [...fixturePolicy().checks, e2eCheck] }),
@@ -662,31 +679,46 @@ test('validation by change runs the E2E scenarios as a unit of the lanes, beside
     staticAnalysis: async () => [
       { name: 'depcruise', ms: 1, ok: true, check: 'boundaries', graph: graphOf({ 'src/b.ts': [], 'test/a.test.ts': ['src/b.ts'] }) },
     ],
-    e2e: async (_check, run) => {
+    listFeatures: async () => ['features/entrega.feature', 'features/painel.feature'],
+    e2e: async (_check, run, _signal, feature) => {
       runs.push(run);
-      events.push('e2e');
+      events.push(`e2e ${feature}`);
       await new Promise(resolve => setImmediate(resolve));
-      events.push('e2e done');
-      return {
-        name: 'cucumber (1 scenarios)',
-        ms: 1,
-        ok: false,
-        check: 'e2e-tests',
-        findings: [{ rule: 'e2e:failed', location: 'features/entrega.feature:29 a CLI mostra o Trabalho como Entregue' }],
-        section: ['  setup 2.00 s', '  scenario 0.50 s features/entrega.feature:26 O merge do desenvolvedor entrega o Trabalho'],
-      };
+      events.push(`e2e done ${feature}`);
+      return feature === 'features/entrega.feature'
+        ? {
+            name: 'cucumber (1 scenarios)',
+            ms: 1,
+            ok: false,
+            check: 'e2e-tests',
+            findings: [{ rule: 'e2e:failed', location: 'features/entrega.feature:29 a CLI mostra o Trabalho como Entregue' }],
+            section: [
+              'e2e: 1 scenarios; suite setup and loading 2.00 s',
+              '  scenario 0.50 s features/entrega.feature:26 O merge do desenvolvedor entrega o Trabalho',
+            ],
+          }
+        : { name: 'cucumber (2 scenarios)', ms: 1, ok: true, check: 'e2e-tests', findings: [], section: ['e2e: 2 scenarios; suite setup and loading 1.50 s'] };
     },
   });
   const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
   assert.equal(outcome.exitCode, 1);
-  assert.ok(events.indexOf('e2e') < events.indexOf('run test/a.test.ts'), 'without history, first, as the costliest files');
-  assert.ok(events.indexOf('run test/a.test.ts') < events.indexOf('e2e done'), 'in parallel with the test files');
-  assert.ok(runs[0]!.deadline !== undefined, "bounded by the run's deadline");
+  const entrega = events.indexOf('e2e features/entrega.feature'),
+    painel = events.indexOf('e2e features/painel.feature');
+  assert.ok(entrega < events.indexOf('run test/a.test.ts') && painel < events.indexOf('run test/a.test.ts'), 'without history, first, as the costliest files');
+  assert.ok(painel < events.indexOf('e2e done features/entrega.feature'), 'in parallel with each other');
+  assert.ok(events.indexOf('run test/a.test.ts') < events.indexOf('e2e done features/painel.feature'), 'in parallel with the test files');
+  assert.equal(runs.length, 2);
+  assert.ok(
+    runs.every(run => run.deadline !== undefined),
+    "bounded by the run's deadline",
+  );
   assert.match(outcome.report, /FAILURE: quality gate E2E tests \(e2e-tests\): e2e:failed at features\/entrega\.feature:29/);
-  assert.match(outcome.report, /\n {2}setup 2\.00 s\n {2}scenario 0\.50 s features\/entrega\.feature:26/);
+  assert.match(outcome.report, /\ne2e: 1 scenarios; suite setup and loading 2\.00 s\n {2}scenario 0\.50 s features\/entrega\.feature:26/);
+  assert.match(outcome.report, /\ne2e: 2 scenarios; suite setup and loading 1\.50 s/, "each unit's repeated setup is reported");
+  assert.match(outcome.report, /ran e2e-tests \[E2E tests\]: failed/, 'a passing feature after a failing one does not clear the outcome');
 });
 
-test('the E2E scenarios unit takes its place among the test files by the last measured time, and its time is saved with theirs', async () => {
+test('each feature unit takes its place among the test files by its last measured time, and its time is saved with theirs', async () => {
   let saved: Record<string, number> = {};
   const { steps, events } = fakeSteps({
     cpus: 1,
@@ -701,21 +733,23 @@ test('the E2E scenarios unit takes its place among the test files by the last me
         graph: graphOf({ 'src/b.ts': [], 'test/a.test.ts': ['src/b.ts'], 'test/slow.test.ts': ['src/b.ts'] }),
       },
     ],
-    loadTimings: async () => ({ 'test/a.test.ts': 30_000, 'e2e-tests': 10_000, 'test/slow.test.ts': 5_000 }),
+    listFeatures: async () => ['features/entrega.feature', 'features/painel.feature'],
+    loadTimings: async () => ({ 'test/a.test.ts': 30_000, 'features/entrega.feature': 10_000, 'test/slow.test.ts': 5_000, 'features/painel.feature': 1_000 }),
     saveTimings: async timings => {
       saved = timings;
     },
-    e2e: async () => {
-      events.push('e2e');
-      return { name: 'cucumber', ms: 12_000, ok: true, check: 'e2e-tests', findings: [] };
+    e2e: async (_check, _run, _signal, feature) => {
+      events.push(`e2e ${feature}`);
+      return { name: 'cucumber', ms: feature === 'features/entrega.feature' ? 12_000 : 2_000, ok: true, check: 'e2e-tests', findings: [] };
     },
   });
   assert.equal((await runTier({ tier: 'ci', filters: [] }, steps)).exitCode, 0);
   assert.deepEqual(
-    events.filter(event => event === 'e2e' || event.startsWith('run ')),
-    ['run test/a.test.ts', 'e2e', 'run test/slow.test.ts'],
+    events.filter(event => event.startsWith('e2e') || event.startsWith('run ')),
+    ['run test/a.test.ts', 'e2e features/entrega.feature', 'run test/slow.test.ts', 'e2e features/painel.feature'],
   );
-  assert.equal(saved['e2e-tests'], 12_000);
+  assert.equal(saved['features/entrega.feature'], 12_000);
+  assert.equal(saved['features/painel.feature'], 2_000);
 });
 
 test('validation by change of a feature alone runs the E2E scenarios and no test file: a scenario file does not widen the validation', async () => {
@@ -731,6 +765,7 @@ test('validation by change of a feature alone runs the E2E scenarios and no test
   assert.deepEqual(
     events.filter(event => event === 'e2e' || event.startsWith('run ')),
     ['e2e'],
+    'one unit per feature: here, the only one',
   );
   assert.doesNotMatch(outcome.report, /widened/);
 });
@@ -772,9 +807,10 @@ const sentinelNight = (canonicalChanges: unknown[]) => {
       fake.events.push(`run ${file}`);
       return { file, ms: 7_000, ok: true, counts };
     },
-    e2e: async () => {
-      fake.events.push('e2e');
-      return { name: 'cucumber', ms: 9_000, ok: true, check: 'e2e-tests', findings: [] };
+    listFeatures: async () => ['features/entrega.feature', 'features/painel.feature'],
+    e2e: async (_check, _run, _signal, feature) => {
+      fake.events.push(`e2e ${feature}`);
+      return { name: 'cucumber', ms: feature === 'features/entrega.feature' ? 9_000 : 3_000, ok: true, check: 'e2e-tests', findings: [] };
     },
   });
   return fake;
@@ -785,11 +821,11 @@ test("integral validation reports each canonical change estimated with the ci pl
   const outcome = await runTier({ tier: 'full', filters: [], seed: 3 }, steps);
   assert.equal(outcome.exitCode, 0);
   assert.equal(events.filter(event => event.startsWith('run ')).length, 6, 'the sentinel runs no test');
-  assert.equal(events.filter(event => event === 'e2e').length, 1, 'the sentinel runs no scenario');
-  assert.ok(events.indexOf('e2e') < events.indexOf('run test/serial.test.ts'), "tonight's scenarios run in the parallel lane");
+  assert.equal(events.filter(event => event.startsWith('e2e ')).length, 2, 'the sentinel runs no scenario');
+  assert.ok(events.indexOf('e2e features/painel.feature') < events.indexOf('run test/serial.test.ts'), "tonight's features run in the parallel lane");
   assert.equal(integrals[0]!.checks['canonical-change-cost'], 'passed');
-  // a and slow (7 s each) and tonight's scenarios (9 s) over the 8 lanes, after the 4 s static stage.
-  assert.match(outcome.report, /\n {2}ok one line in b: 13\.0 s of 20 s \(static 4\.0 s, tests 9\.0 s over 2 files and the in-process scenarios\)\n/);
+  // a and slow (7 s each) and tonight's features (9 s and 3 s) over the 8 lanes, after the 4 s static stage.
+  assert.match(outcome.report, /\n {2}ok one line in b: 13\.0 s of 20 s \(static 4\.0 s, tests 9\.0 s over 2 files and 2 scenario features\)\n/);
   assert.doesNotMatch(outcome.report, /FAILURE/);
 });
 

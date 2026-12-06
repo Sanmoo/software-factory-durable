@@ -1,0 +1,195 @@
+import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { reviewerBudgetV1 } from '../../src/contracts/index.js';
+import { remainingMs } from '../runner/budget.js';
+import { installation } from './claude-code-worker.fixture.js';
+import { reviewInProcess } from './claude-code-harness.fixture.js';
+
+// A Reviewer's policies on the Claude Code Harness, by import, with the Harness doubled: the opinion, its codes and its budget. What only
+// the binary or the worker process does is proved in claude-code-reviewer-process.test.ts.
+const index = '/artifacts/review/r1/index.json';
+const sources = '/artifacts/spec/v1/sources.json';
+const files = { [index]: '{"round":1}\n', [sources]: '["a"]\n', '/workspace/checkout/src/a.ts': 'export const a = 1;\n' };
+const review = (required: string[]) => ({ round: 1, attempt: 1, handoffIndexSha256: 'e'.repeat(64), required, missing: [] });
+const use = (path: string) => ({ name: 'mcp__factory__read', input: { path } });
+const read = (path: string) => ({ toolUse: use(path) });
+const verdict = (conclusion: 'clean' | 'findings') =>
+  '```json\n' +
+  JSON.stringify({
+    role: 'spec',
+    conclusion,
+    coverage: { scope: 'broad', justification: 'Whole proposal and its preserved sources.', examined: ['/workspace/checkout/src/a.ts'] },
+    findings: [],
+    limitations: [],
+  }) +
+  '\n```';
+type Run = Awaited<ReturnType<typeof reviewInProcess>>;
+const ended = ({ result }: Run) => [result.status, result.opinion.conclusion, result.opinion.code];
+
+test(
+  'a clean verdict of a Reviewer on Claude Code that did not read a required input fully is downgraded to incomplete',
+  { timeout: remainingMs() },
+  async t => {
+    const run = await reviewInProcess(t, [read(index), { text: verdict('clean') }], { files, review: review([index, sources]) });
+    const { opinion } = run.result;
+    assert.deepEqual([opinion.conclusion, opinion.code], ['incomplete', null]);
+    assert.deepEqual(opinion.hostChecks, { reads: 1, failedReads: [], requiredNotFullyRead: [sources], downgraded: ['REQUIRED_INPUT_NOT_FULLY_READ'] });
+  },
+);
+
+for (const [what, text] of [
+  ['wraps in prose', `Here is my verdict:\n${verdict('clean')}`],
+  ['leaves out', ''],
+] as const)
+  test(`a verdict a Reviewer on Claude Code ${what} is a failure, never zero findings`, { timeout: remainingMs() }, async t => {
+    const { result } = await reviewInProcess(t, [{ text }], { files, review: review([]) });
+    assert.deepEqual([result.opinion.conclusion, result.opinion.code, result.opinion.findings], ['failure', 'REVIEW_VERDICT_INVALID', []]);
+  });
+
+test(
+  'a credential the Harness refuses ends a Reviewer on Claude Code with its own failure code, apart from a transient provider failure',
+  { timeout: remainingMs() },
+  async t => {
+    const run = await reviewInProcess(t, [{ retry: 'authentication_failed' }], { files, review: review([]) });
+    assert.deepEqual([...ended(run), run.result.opinion.findings], ['interrupted', 'failure', 'WORKER_CREDENTIAL_REFUSED', []]);
+    // Ended at the first retry, without waiting for the others.
+    assert.equal(run.harness.requests, 1);
+  },
+);
+
+test('a quota the subscription ran out of ends a Reviewer on Claude Code with its own failure code and the reset', { timeout: remainingMs() }, async t => {
+  const resetsAt = Math.floor(Date.now() / 1000) + 7200;
+  const run = await reviewInProcess(t, [{ quota: resetsAt }], { files, review: review([]) });
+  assert.deepEqual(
+    [...ended(run), run.result.opinion.quotaResetsAt],
+    ['interrupted', 'failure', 'WORKER_HARNESS_QUOTA_LIMIT', new Date(resetsAt * 1000).toISOString()],
+  );
+  assert.equal(run.harness.requests, 1, 'never retried');
+});
+
+// The budget of a Reviewer on Claude Code: the numbers of `reviewer-v1`, with the relaxations of the Builder's on this Harness.
+const reads = (count: number) => Array.from({ length: count }, (_, item) => use(`checkout/f${item}`));
+
+test(
+  'a Reviewer read past the reviewer-v1 tool calls is refused before it runs and cancels the opinion as budget exhausted',
+  { timeout: remainingMs() },
+  async t => {
+    const run = await reviewInProcess(t, [{ toolUses: reads(reviewerBudgetV1.toolCalls + 1) }, { text: 'never' }], { files, review: review([]) });
+    assert.deepEqual(ended(run), ['interrupted', 'cancelled', 'REVIEWER_BUDGET_EXHAUSTED']);
+    assert.ok(run.disk.calls.length <= reviewerBudgetV1.toolCalls, String(run.disk.calls.length));
+    assert.equal(run.harness.requests, 1);
+  },
+);
+
+test(
+  'a Reviewer read whose input passes the tool byte bound is refused before it runs and interrupts the opinion, as on the Pi',
+  { timeout: remainingMs() },
+  async t => {
+    const run = await reviewInProcess(t, [read(`checkout/${'x'.repeat(300_000)}`), { text: 'never' }], { files, review: review([]) });
+    assert.deepEqual(ended(run), ['interrupted', 'cancelled', 'REVIEWER_INTERRUPTED']);
+    assert.deepEqual(run.disk.calls, []);
+  },
+);
+
+test(
+  'Reviewer requests are counted from the observed responses: the session passes the reviewer-v1 limit by at most one request',
+  { timeout: remainingMs() },
+  async t => {
+    const turns = [...reads(reviewerBudgetV1.requests + 2).map(item => ({ toolUse: item })), { text: 'never' }];
+    const run = await reviewInProcess(t, turns, { files, review: review([]) });
+    assert.deepEqual(ended(run), ['interrupted', 'cancelled', 'REVIEWER_BUDGET_EXHAUSTED']);
+    assert.ok(run.harness.requests <= reviewerBudgetV1.requests + 1, String(run.harness.requests));
+    assert.equal(run.disk.calls.length, reviewerBudgetV1.requests);
+  },
+);
+
+// The adapter's read-only bash of a Reviewer on Claude Code: the same set the Host derives on the Pi, and the same opinion.
+const bash = (command: string, timeout?: number) => ({ name: 'mcp__factory__bash', input: { command, ...(timeout ? { timeout } : {}) } });
+
+test(
+  "with the adapter's bash, a Reviewer on Claude Code has exactly read and bash, counts its bash calls, and a failed bash is only that call's error",
+  { timeout: remainingMs() },
+  async t => {
+    const run = await reviewInProcess(
+      t,
+      [{ toolUse: bash('rg -n "a =" src') }, { toolUse: bash('sleep 600') }, { toolUse: bash('sleep 5', 1) }, read(index), { text: verdict('clean') }],
+      {
+        files,
+        review: review([index]),
+        reviewerBash: true,
+        lostBash: ['sleep 600'],
+        // Only the command with a timeout outlasts it.
+        onBash: async command => {
+          if (command === 'sleep 5') await new Promise(resolve => setTimeout(resolve, 1500));
+        },
+      },
+    );
+    assert.deepEqual(ended(run), ['completed', 'clean', null]);
+    const [options] = run.harness.options;
+    assert.deepEqual(options!.tools, [], 'no native tool');
+    assert.deepEqual([...options!.allowedTools!].sort(), ['mcp__factory__bash', 'mcp__factory__read']);
+    assert.equal(run.harness.requests, 5);
+    const results = run.harness.calls.map(call => JSON.stringify(call.result));
+    assert.match(results[0]!, /bash-ran/);
+    assert.doesNotMatch(results[0]!, /"isError":true/);
+    assert.match(results[1]!, /"isError":true/);
+    assert.match(results[2]!, /timed out.*"isError":true/);
+    assert.deepEqual(
+      run.disk.calls,
+      ['bash rg -n "a =" src', 'bash sleep 600', 'bash sleep 5', `read ${index}`],
+      'the read after the failed commands reached the guest',
+    );
+    assert.deepEqual(run.result.opinion.hostChecks, { reads: 1, failedReads: [], requiredNotFullyRead: [], downgraded: [], bashCalls: 3 });
+  },
+);
+
+test('a required input a Reviewer on Claude Code saw only through bash is not read: the opinion is incomplete', { timeout: remainingMs() }, async t => {
+  const run = await reviewInProcess(t, [{ toolUse: bash(`cat ${index}`) }, { text: verdict('clean') }], { files, review: review([index]), reviewerBash: true });
+  const { opinion } = run.result;
+  assert.deepEqual([opinion.conclusion, opinion.code], ['incomplete', null]);
+  assert.deepEqual(opinion.hostChecks, {
+    reads: 0,
+    failedReads: [],
+    requiredNotFullyRead: [index],
+    downgraded: ['REQUIRED_INPUT_NOT_FULLY_READ'],
+    bashCalls: 1,
+  });
+});
+
+test(
+  'a Reviewer on Claude Code opens a new session, the reason it replaced the earlier one in the opinion: given by the owner, or a copy out of place',
+  { timeout: remainingMs() },
+  async t => {
+    const installed = await installation(t);
+    const from = join(installed.root, 'r', 'boot-a', 'w-aaaaaa', 'profile', 'sessions', 'earlier.jsonl');
+    const round = (session: Record<string, string>) => ({ ...review([]), round: 2, session });
+
+    // The owner's reason (outside the boot, lost, unsafe, its copy failed) reaches the opinion; the round goes on in a new session.
+    const owner = await installed.worker('boot-a', 'bbbbbb');
+    const replaced = await reviewInProcess(t, [{ text: verdict('clean') }], {
+      files,
+      directory: owner.profile,
+      review: round({ mode: 'replaced', from, code: 'SESSION_UNSAFE' }),
+    });
+    const first = replaced.result;
+    assert.deepEqual([first.status, first.opinion.conclusion], ['completed', 'clean']);
+    assert.ok(first.sessionFile, 'a new session was preserved');
+    assert.deepEqual(first.opinion.session, { file: first.sessionFile, mode: 'replaced', from, code: 'SESSION_UNSAFE' });
+
+    // A copy outside the worker's own sessions directory is never resumed.
+    const other = await installed.worker('boot-a', 'cccccc');
+    const copy = join(other.sessions, '0b6c4c3e-6f0a-4d47-9a8e-5d7c1f2a3b4c.jsonl');
+    await writeFile(copy, 'not a session\n', { mode: 0o600 });
+    const elsewhere = await installed.worker('boot-a', 'dddddd');
+    const outside = await reviewInProcess(t, [{ text: verdict('clean') }], {
+      files,
+      directory: elsewhere.profile,
+      review: round({ mode: 'continued', from, file: copy }),
+    });
+    const third = outside.result;
+    assert.ok(third.sessionFile);
+    assert.deepEqual(third.opinion.session, { file: third.sessionFile, mode: 'replaced', from, code: 'SESSION_OPEN_FAILED' });
+  },
+);

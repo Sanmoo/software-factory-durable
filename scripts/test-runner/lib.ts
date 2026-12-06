@@ -296,11 +296,12 @@ function validationLines(validation: ValidationSummary): string[] {
     lines.push(`  configuration scope ${item.name} selected: ${item.files.join(', ')} (its declared checks and tests, without widening)`);
   for (const item of plan.composition ?? []) {
     const runs = item.entrypoints === 'unresolved' ? 'an entrypoint it cannot resolve (any source)' : item.entrypoints.join(', ');
-    lines.push(
-      item.trigger
-        ? `  composition test ${item.test} selected: runs ${runs}; ${item.trigger.file} changed in the closure of ${item.trigger.entrypoint}`
-        : `  composition test ${item.test} not selected: runs ${runs}; no changed file in its closure`,
-    );
+    const why = item.trigger
+      ? `selected: runs ${runs}; ${item.trigger.file} changed ${item.entrypoints === 'unresolved' ? 'under src/' : `under src/entrypoints/ in the closure of ${item.trigger.entrypoint}`}`
+      : item.deferred
+        ? `not selected: runs ${runs}; ${item.deferred.file} changed in its closure outside src/entrypoints/, left to integral validation`
+        : `not selected: runs ${runs}; no changed file in its closure`;
+    lines.push(`  composition test ${item.test} ${why}`);
   }
   lines.push(`estimated cost: ${Math.round(validation.estimatedSeconds)} s`);
   for (const entry of plan.entries) {

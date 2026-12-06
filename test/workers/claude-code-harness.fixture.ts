@@ -1,0 +1,173 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { mock, type TestContext } from 'node:test';
+import type { Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
+import { skillPackGuestFiles } from '../../src/workers/skill-pack.js';
+import { nativeOwner } from '../sandbox/native-owner.fixture.js';
+import type { ScriptedTurn } from './anthropic-api.fixture.js';
+import { context, guestDisk, modelId, pack } from './claude-code-worker.fixture.js';
+
+// The Claude Code Harness doubled in this process: the Agent SDK's `query` streams the messages the pinned binary streams for each scripted
+// response, and runs the Factory's MCP tools in this process. The Factory's session code runs as is, by import, against the real owner
+// transport and Records. The binary's own behaviour (its inventory, resume, retries, process lifetime) is proved against the binary itself
+// in the process tests; the double runs no hook and resumes no session.
+
+/** A scripted response, or a request the binary retries with this error class until the session ends (ten attempts at most). */
+export type HarnessTurn = ScriptedTurn | { retry: string };
+type SdkTool = { name: string; handler(args: unknown, extra: unknown): Promise<{ content: unknown[]; isError?: boolean }> };
+
+/** What the doubled Harness saw: the session options, each request to the model, and each tool call with its result. */
+export type HarnessLog = { options: Options[]; requests: number; calls: { name: string; result: { content: unknown[]; isError?: boolean } }[] };
+
+const message = (value: Record<string, unknown>) => value as unknown as SDKMessage;
+const event = (value: Record<string, unknown>) => message({ type: 'stream_event', parent_tool_use_id: null, event: value });
+
+function doubledQuery(turns: HarnessTurn[], log: HarnessLog) {
+  return ({ prompt, options }: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => {
+    log.options.push(options);
+    assert.equal(options.resume, undefined, 'the double resumes no session');
+    const signal = options.abortController!.signal;
+    const tools = (options.mcpServers!.factory as unknown as { tools: SdkTool[] }).tools;
+    const sessionId = randomUUID();
+    async function* session(): AsyncGenerator<SDKMessage> {
+      const input = prompt[Symbol.asyncIterator]();
+      // The prompt is appended without inference: the binary announces its inventory and writes its session file.
+      await input.next();
+      yield message({ type: 'system', subtype: 'init', tools: options.allowedTools, model: options.model, session_id: sessionId });
+      const native = join(options.env!.CLAUDE_CONFIG_DIR!, 'projects', 'double');
+      await mkdir(native, { recursive: true });
+      await writeFile(join(native, `${sessionId}.jsonl`), `${JSON.stringify({ sessionId })}\n`);
+      yield message({ type: 'result', subtype: 'success', total_cost_usd: 0 });
+      if ((await input.next()).done) return;
+      for (let turn = turns.shift(); turn; turn = turns.shift()) {
+        if (signal.aborted) return;
+        if ('retry' in turn) {
+          for (let attempt = 1; attempt <= 10 && !signal.aborted; attempt++) {
+            log.requests++;
+            yield message({ type: 'system', subtype: 'api_retry', error: turn.retry, attempt });
+          }
+          return;
+        }
+        log.requests++;
+        const id = `msg_${log.requests}`;
+        if ('quota' in turn) {
+          yield message({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: turn.quota } });
+          yield message({ type: 'assistant', error: 'rate_limit', parent_tool_use_id: null, message: { id, model: '<synthetic>', content: [] } });
+          return;
+        }
+        const model = turn.model ?? options.model;
+        yield event({ type: 'message_start', message: { id, model, usage: { input_tokens: 10, output_tokens: 1 } } });
+        if (signal.aborted) return;
+        const uses = 'toolUse' in turn ? [turn.toolUse] : 'toolUses' in turn ? turn.toolUses : [];
+        const content = uses.length ? uses.map(use => ({ type: 'tool_use', ...use })) : [{ type: 'text', text: 'text' in turn ? turn.text : '' }];
+        yield message({ type: 'assistant', parent_tool_use_id: null, message: { id, model, content } });
+        yield event({ type: 'message_delta', usage: { output_tokens: 5 } });
+        yield event({ type: 'message_stop' });
+        if (!uses.length) break;
+        for (const use of uses) {
+          if (signal.aborted) return;
+          const tool = tools.find(item => `mcp__factory__${item.name}` === use.name);
+          const result = tool ? await tool.handler(use.input, {}) : { content: [{ type: 'text', text: `No such tool available: ${use.name}` }], isError: true };
+          log.calls.push({ name: use.name, result });
+        }
+      }
+      yield message({ type: 'result', subtype: 'success', total_cost_usd: 0.001 });
+    }
+    return Object.assign(session(), { close() {} });
+  };
+}
+
+const log: HarnessLog = { options: [], requests: 0, calls: [] };
+/** What the doubled Harness saw in the last session, also when that session failed. */
+export const lastHarness = (): HarnessLog => ({ ...log });
+const script: HarnessTurn[] = [];
+const sdk = await import('@anthropic-ai/claude-agent-sdk');
+mock.module('@anthropic-ai/claude-agent-sdk', {
+  exports: {
+    ...sdk,
+    query: doubledQuery(script, log),
+    // The tools stay in this process for the double to call; the binary would reach them through this server.
+    createSdkMcpServer: (server: { name: string; tools: SdkTool[] }) => ({ type: 'sdk', name: server.name, tools: server.tools }),
+  },
+});
+// Loaded only now, so that its import of the Agent SDK is the double.
+const { executeSession } = await import('../../src/workers/claude-code-session.js');
+const { startWorker } = await import('../../src/workers/worker-start.js');
+
+/** The boot owner's part of an in-process Reviewer session: as in the process fixture's `Owner`, for a Reviewer. */
+export type Reviewer = {
+  role?: 'standards' | 'spec';
+  files?: Record<string, string>;
+  review: Record<string, unknown>;
+  reviewerBash?: true;
+  lostBash?: string[];
+  onBash?: (command: string) => Promise<void>;
+  /** The worker's profile directory, with its sessions directory; absent, one of this run. */
+  directory?: string;
+};
+
+/** A Reviewer's session on the doubled Harness, by import: its result, the guest disk's calls and what the Harness saw. */
+export async function reviewInProcess(t: TestContext, turns: HarnessTurn[], owner: Reviewer) {
+  const bound: ToolContext = { ...context, role: owner.role ?? 'spec' };
+  const invocation = {
+    context: bound,
+    prompt: 'Review round 1.',
+    modelBudget: 'reviewer-v1' as const,
+    review: owner.review as never,
+    ...(owner.reviewerBash && { reviewerBash: true }),
+  };
+  const run = await inProcess(t, turns, owner, invocation, { reviewerBash: owner.reviewerBash === true });
+  return { ...run, result: run.result as typeof run.result & { opinion: Record<string, unknown> } };
+}
+
+/** A Builder's session on the doubled Harness, by import, with the pack and an edit bound as the process fixture's `launch` starts it. */
+export async function buildInProcess(t: TestContext, turns: HarnessTurn[]) {
+  const invocation: Started = {
+    context,
+    prompt: `/implement https://example.invalid/issues/1 phase=${context.phaseId}`,
+    modelBudget: 'builder-v1',
+    skillPack: pack,
+    editSourceMaxBytes: 8192,
+  };
+  return inProcess(t, turns, {}, invocation, { skillPackFiles: await skillPackGuestFiles(pack), editSourceMaxBytes: 8192 });
+}
+
+type Started = Omit<Parameters<typeof startWorker>[2], 'signal'>;
+/** The session of `started` on the doubled Harness, started and run as the worker composition does, with the guest disk bound by `binding`. */
+async function inProcess(
+  t: TestContext,
+  turns: HarnessTurn[],
+  owner: Pick<Reviewer, 'files' | 'lostBash' | 'onBash' | 'directory'>,
+  started: Started,
+  binding: Parameters<typeof nativeOwner>[2],
+) {
+  Object.assign(log, { options: [], requests: 0, calls: [] });
+  script.splice(0, script.length, ...turns);
+  const disk = guestDisk(owner.onBash ?? (async () => {}), async () => {}, owner.lostBash ?? []);
+  for (const [path, content] of Object.entries(owner.files ?? {})) disk.files.set(path, Buffer.from(content));
+  const f = await nativeOwner(started.context, disk.vm, binding);
+  t.after(() => f.close());
+  const directory = owner.directory ?? join(f.root, 'profile');
+  if (!owner.directory) await mkdir(join(directory, 'sessions'), { recursive: true, mode: 0o700 });
+  const credentialFile = join(f.root, 'claude-code.json');
+  await writeFile(credentialFile, JSON.stringify({ type: 'api-key', value: 'sk-ant-api03-' + 'harness-double', createdAt: new Date().toISOString() }), {
+    mode: 0o600,
+  });
+  const profile = {
+    harness: 'claude-code' as const,
+    directory,
+    systemPrompt: `You are the Factory ${started.context.role === 'builder' ? 'Builder' : 'Reviewer'} of this test.`,
+    providerId: 'anthropic' as const,
+    modelId,
+    credentialFile,
+  };
+  const invocation = { ...started, signal: new AbortController().signal };
+  const receipt = await startWorker(profile, f.records, invocation);
+  const oauth = { acknowledgeSecrets: async () => {}, registerSecret: (value: string) => f.records.registerSecret(value), publicInputIsSafe: () => true };
+  const sandbox = createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint });
+  const result = (await executeSession({ profile, records: f.records, sandbox, oauth }, invocation, receipt)) as Record<string, unknown>;
+  return { result, disk, harness: { ...log } };
+}

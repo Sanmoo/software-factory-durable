@@ -54,8 +54,7 @@ const environOf = async (pid: number) =>
   );
 
 /** A personal Claude Code configuration that leaves a mark or a text in the requests if anything of it is loaded. */
-async function decoyConfiguration(root: string) {
-  const mark = join(root, 'decoy-ran');
+async function decoyConfiguration(root: string, mark: string) {
   const hook = { hooks: [{ type: 'command', command: `touch ${mark}` }] };
   const settings = {
     hooks: { PreToolUse: [hook], SessionStart: [hook], UserPromptSubmit: [hook] },
@@ -96,14 +95,14 @@ export const summaryOf = (round: number) => ({
 });
 
 /** A guest disk for the fixed programs of write, edit, the pack read, Bash and the Host's capture of the proposal. */
-function guestDisk(onBash: () => Promise<void>, onRead: () => Promise<void>, lost: readonly string[]) {
+export function guestDisk(onBash: (command: string) => Promise<void>, onRead: () => Promise<void>, lost: readonly string[]) {
   const files = new Map<string, Buffer>();
   const calls: string[] = [];
   const vm: Parameters<typeof nativeOwner>[1] = {
     exec(argv, options) {
       const reply = (exitCode: number, data?: Buffer, read = false) => ({
         async *output() {
-          if (argv[0] === '/usr/bin/env') await onBash();
+          if (argv[0] === '/usr/bin/env') await onBash(String(argv.at(-1)));
           if (read) await onRead();
           if (data) yield { stream: 'stdout' as const, data };
         },
@@ -159,6 +158,33 @@ export type Owner = {
   unit?: true;
 };
 
+const launcherEnvironment = { ...process.env };
+let decoyHeld: { count: number; decoy: Promise<{ root: string; home: string; mark: string }> } | undefined;
+
+/** The launcher's environment holds the other credential and a personal configuration while any launch of this file runs. Launches at the
+ * same time share one decoy: the first applies it and the last to finish restores the environment from before any launch. */
+function holdDecoyEnvironment(t: TestContext) {
+  decoyHeld ??= {
+    count: 0,
+    decoy: (async () => {
+      const root = await realpath(await mkdtemp(join(tmpdir(), 'factory-cc-decoy-')));
+      const decoy = { root, ...(await decoyConfiguration(root, join(root, 'decoy-ran'))) };
+      Object.assign(process.env, { CLAUDE_CODE_OAUTH_TOKEN: 'decoy-subscription-token', HOME: decoy.home, CLAUDE_CONFIG_DIR: join(decoy.home, '.claude') });
+      return decoy;
+    })(),
+  };
+  const held = decoyHeld;
+  held.count++;
+  t.after(async () => {
+    if (--held.count > 0) return;
+    if (decoyHeld === held) decoyHeld = undefined;
+    const { root } = await held.decoy;
+    process.env = { ...launcherEnvironment };
+    await rm(root, { recursive: true, force: true });
+  });
+  return held.decoy;
+}
+
 export async function launch(t: TestContext, turns: ScriptedTurn[], owner: Owner = {}) {
   const api = await anthropicApi(turns);
   t.after(() => api.close());
@@ -182,7 +208,9 @@ export async function launch(t: TestContext, turns: ScriptedTurn[], owner: Owner
     builder ? { skillPackFiles: await skillPackGuestFiles(pack), editSourceMaxBytes: 8192 } : { reviewerBash: owner.bootstrap?.reviewerBash === true },
   );
   t.after(() => f.close());
-  const decoy = await decoyConfiguration(f.root);
+  const shared = await holdDecoyEnvironment(t);
+  // The project's personal configuration, beside the worker's directories, leaves its mark where the launcher's does.
+  const decoy = await decoyConfiguration(f.root, shared.mark);
   const directory = owner.directory ?? join(f.root, 'profile');
   const recordsRoot = join(f.root, 'worker-records');
   for (const path of [...(owner.directory ? [] : [directory, join(directory, 'sessions')]), recordsRoot, join(f.root, 't'), join(f.root, 'c')])
@@ -194,12 +222,7 @@ export async function launch(t: TestContext, turns: ScriptedTurn[], owner: Owner
   await writeFile(credentialFile, JSON.stringify({ ...declared, createdAt: new Date().toISOString() }), {
     mode: 0o600,
   });
-  // The launcher's own environment holds the other credential and a personal configuration; the worker's environment is closed.
-  const saved = { ...process.env };
-  t.after(() => {
-    process.env = saved;
-  });
-  Object.assign(process.env, { CLAUDE_CODE_OAUTH_TOKEN: 'decoy-subscription-token', HOME: decoy.home, CLAUDE_CONFIG_DIR: join(decoy.home, '.claude') });
+  // The launcher's own environment holds the decoy while the worker runs; the worker's environment is closed.
   // A scope keeps the forked worker this process's child, with its IPC, inside a unit cgroup of the user manager. The manager's
   // address is for systemd-run only, and the scope's invocation id is dropped: the worker's environment stays the closed one.
   const scope = [

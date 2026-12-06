@@ -34,7 +34,7 @@ const graph = {
   ),
   unresolved: [],
 };
-const night = (staticMs: number, cpus = 2, withPolicy = policy, scenariosMs = 0) =>
+const night = (staticMs: number, cpus = 2, withPolicy = policy, scenariosMs: readonly number[] = []) =>
   judgeCanonicalChanges({
     policy: withPolicy,
     graph,
@@ -77,13 +77,14 @@ test('a canonical change the policy does not judge is reported over its limit bu
   assert.equal(result.section[1], '  over guide: 0.3 s of 0.2 s, report only (static 0.3 s, tests 0.0 s over 0 files)');
 });
 
-test('when the plan selects the in-process scenarios, their nightly time is one more unit of the lanes', () => {
-  // Units 100 s (a), 90 s (scenarios), 60 s (b), 40 s (c) over 2 lanes: 100 + 40 and 90 + 60, so the tests end at 150 s.
+test('when the plan selects the in-process scenarios, the nightly time of each feature is one more unit of the lanes', () => {
+  // Units 100 s (a), 60 s (b), 50 s (one feature), 40 s (c) and 40 s (another feature), the longest first to the least loaded of 2 lanes:
+  // 100 + 40 and 60 + 50 + 40, so the tests end at 150 s.
   const withScenarios = fixturePolicy({ checks: [...fixturePolicy().checks, scenarios, sentinel] });
-  const result = night(30_000, 2, withScenarios, 90_000);
+  const result = night(30_000, 2, withScenarios, [50_000, 40_000]);
   assert.deepEqual(result.findings, []);
-  assert.equal(result.section[1], '  ok control rule: 180.0 s of 180 s (static 30.0 s, tests 150.0 s over 3 files and the in-process scenarios)');
-  assert.deepEqual(night(31_000, 2, withScenarios, 90_000).findings, [
+  assert.equal(result.section[1], '  ok control rule: 180.0 s of 180 s (static 30.0 s, tests 150.0 s over 3 files and 2 scenario features)');
+  assert.deepEqual(night(31_000, 2, withScenarios, [50_000, 40_000]).findings, [
     { rule: 'canonical-cost:over-limit', location: 'control rule: estimated 181.0 s, over the 180 s limit' },
   ]);
   // The guide does not select the scenarios, so their time stays out of its estimate.
@@ -107,7 +108,7 @@ test('a canonical change the planner cannot place widens to every test, and the 
     measured: { 'test/a.test.ts': 1_000, 'test/other.test.ts': 2_000 },
     staticSteps: [],
     staticMs: 0,
-    scenariosMs: 0,
+    scenariosMs: [],
   });
   assert.deepEqual(result.section.slice(1), [
     '  ok moved rule: 2.0 s of 180 s (static 0.0 s, tests 2.0 s over 2 files; widened: impact unknown: the graph cannot place src/gone.ts)',
@@ -130,7 +131,7 @@ test('each canonical change lists its five costliest selected test files, with t
     policy: fixturePolicy({
       checks: [
         ...fixturePolicy().checks,
-        { ...sentinel, canonicalChanges: [{ name: 'control rule', files: ['src/rule.ts'], limitSeconds: 180, judged: true }] },
+        { ...sentinel, canonicalChanges: [{ name: 'cli and rule', files: ['src/rule.ts', 'src/entrypoints/cli.ts'], limitSeconds: 180, judged: true }] },
       ],
     }),
     graph: {
@@ -158,7 +159,7 @@ test('each canonical change lists its five costliest selected test files, with t
     },
     staticSteps: [],
     staticMs: 0,
-    scenariosMs: 0,
+    scenariosMs: [],
   });
   assert.deepEqual(result.section.slice(2), [
     '    100.0 s test/a.test.ts (import graph)',
@@ -188,7 +189,7 @@ test('a canonical change that reaches a declared family leaves its files out of 
     measured: { 'test/a.test.ts': 1_000, 'test/release.test.ts': 9_000 },
     staticSteps: [],
     staticMs: 0,
-    scenariosMs: 0,
+    scenariosMs: [],
   });
   assert.deepEqual(result.section.slice(2), ['    1.0 s test/a.test.ts (import graph)']);
 });

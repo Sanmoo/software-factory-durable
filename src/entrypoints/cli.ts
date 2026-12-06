@@ -6,11 +6,8 @@ import type { Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { connect, protocolVersion, type Envelope } from '../protocol/index.js';
 import { pathToFileURL } from 'node:url';
-import { setup, setupService, firstHumanLogin, claudeCodeLogin } from './setup.js';
-import { doctor } from './doctor.js';
 import { triageUsage } from './triage-cli-arguments.js';
 import { isTriageCommand, triageCommand } from './triage-cli.js';
-import { cleanupImages, imageCleanupExitCode, imageCleanupText } from './image-cleanup.js';
 import { releaseInstallationRoot } from './release.js';
 import { commandPayload, confirmationExitCode, exitCode, isMutable, parseCommand, shouldConfirm, type ParsedCommand } from './cli-arguments.js';
 
@@ -137,6 +134,7 @@ async function login(args: string[], installation: string | undefined): Promise<
   const rootArguments = claudeCode ? args.slice(2, apiKey ? -1 : undefined) : args;
   const root = loginRoot(rootArguments, installation);
   if (root === undefined) return 2;
+  const { claudeCodeLogin, firstHumanLogin } = await import('./setup.js');
   return claudeCode ? claudeCodeLogin(root, apiKey ? 'api-key' : 'subscription-token') : firstHumanLogin(root);
 }
 
@@ -205,10 +203,14 @@ export async function main(args: string[]): Promise<number> {
       return await operational(root, parsed);
     }
     if (command === 'cleanup-images') {
+      const { cleanupImages, imageCleanupExitCode, imageCleanupText } = await import('./image-cleanup.js');
       const report = await cleanupImages(root, { image: parsed.imageName, confirm: parsed.imagesConfirmed });
       console.log(json ? JSON.stringify(report) : imageCleanupText(report));
       return imageCleanupExitCode(report);
     }
+    // Loaded on demand: setup and doctor reach Workers, seconds of module loading every `run` or query would pay.
+    const { setup, setupService } = await import('./setup.js');
+    const { doctor } = await import('./doctor.js');
     if (command === 'doctor' && authenticated) return await operational(root, parsed);
     if (command === 'doctor') {
       const report = await doctor(root);

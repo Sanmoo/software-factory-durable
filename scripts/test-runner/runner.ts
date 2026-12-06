@@ -12,11 +12,10 @@ import {
   type StepResult,
   type Tier,
 } from './lib.ts';
-import { judgeCanonicalChanges, judgeTestFileCost, type ToleratedFileCost } from './cost-sentinel.ts';
+import { estimatedSeconds, judgeCanonicalChanges, judgeTestFileCost, type ToleratedFileCost } from './cost-sentinel.ts';
 import type { MachineLock } from './lock.ts';
 import {
   changedScope,
-  estimatedSeconds,
   gateOf,
   matchesAny,
   planValidation,
@@ -94,11 +93,14 @@ export interface Steps {
   audit(signal: AbortSignal): Promise<StepResult>;
   /** The Mutation check (Stryker over the compiled rules, killed by the unit level), run when integral validation selects it. */
   mutation(signal: AbortSignal): Promise<StepResult>;
+  /** The feature files of features/ with in-process scenarios (a file tagged @release as a whole is left out): one unit of the lanes each. */
+  listFeatures(): Promise<string[]>;
   /**
    * A check of the E2E tests quality gate (the scenarios of features/ over the compiled steps): `e2e-tests` in process, `e2e-release` over
-   * the run's release build. `e2e-tests` runs as one unit of the parallel lane; `e2e-release` after the test lanes, reusing their release build.
+   * the run's release build. `e2e-tests` runs one `feature` per unit of the parallel lane; `e2e-release` after the test lanes, reusing their
+   * release build.
    */
-  e2e(check: E2ECheck, run: FileRun, signal: AbortSignal): Promise<StepResult>;
+  e2e(check: E2ECheck, run: FileRun, signal: AbortSignal, feature?: string): Promise<StepResult>;
 }
 
 export interface Outcome {
@@ -112,7 +114,7 @@ interface Progress {
   running: Set<string>;
 }
 
-/** A unit of the lanes that is not a test file (the in-process scenarios): it reports itself, so the lane keeps only files. */
+/** A unit of the lanes that is not a test file (a feature of in-process scenarios): it reports itself, so the lane keeps only files. */
 interface CheckUnit {
   name: string;
   run(): Promise<void>;
@@ -234,7 +236,8 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
       summary.static.push(step);
       if (!step.ok && step.output) steps.log(step.output.trimEnd());
       summary.failures.push(...staticFailures([step], policy));
-      if (step.check) outcomes[step.check] = step.ok ? 'passed' : 'failed';
+      // A check of several units (a feature each) fails when any of them does.
+      if (step.check) outcomes[step.check] = outcomes[step.check] === 'failed' || !step.ok ? 'failed' : 'passed';
     };
     try {
       const change = mode === 'change' ? await steps.changedSet(policy.base) : { files: [], deleted: [] };
@@ -259,16 +262,19 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
       summary.failures.push(...staticFailures(summary.static, policy));
       for (const step of summary.static) if (step.check) outcomes[step.check] = outcomes[step.check] === 'failed' || !step.ok ? 'failed' : 'passed';
       const listed = await steps.listTests();
+      const timings = await steps.loadTimings();
+      let features: string[] = [];
       const graph = summary.static.find(step => step.graph)?.graph;
       if (mode !== undefined) {
         plan =
           mode === 'change'
             ? planValidation(mode, policy, change, graph, listed, await steps.loadIntegral(), levelOf, await steps.readTestSources())
             : planValidation(mode, policy, change, graph, listed, undefined, levelOf);
+        if (selects('e2e-tests')) features = await steps.listFeatures();
         summary.validation = {
           plan,
           base: 'base' in change ? `${change.base}${change.compared ? ` (compared ${change.compared.slice(0, 12)})` : ''}` : undefined,
-          estimatedSeconds: estimatedSeconds(plan, listed, levelOf),
+          estimatedSeconds: estimatedSeconds(plan, listed, { levelOf, manifest, cpus: steps.cpus, timings, staticMs, features }),
           outcomes,
         };
         for (const entry of plan.entries)
@@ -292,7 +298,6 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
       const proceed = !controller.signal.aborted && summary.validation?.inconclusive === undefined && (mode === 'integral' || !summary.failures.length);
       if (proceed) {
         progress.stage = 'test preparation';
-        const timings = await steps.loadTimings();
         // fast: the unit level (a filter, a convenience that is never a gate, may still reach any level); ci: the plan's affected
         // tests of each level; full: every test.
         const testEntries = (plan?.entries ?? []).filter(entry => entry.check.scope === 'affected-tests');
@@ -314,21 +319,22 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
           sandbox = await steps.sandboxRoot();
           run.sandboxRoot = sandbox.path;
         }
-        // The in-process scenarios are one more unit of the parallel lane, placed by their last time as the costliest files (first without one).
+        // Each feature of in-process scenarios is one more unit of the parallel lane, placed by its last time as the costliest files (first
+        // without one); its time is saved under its path, beside the test files'.
         const parallel: (string | CheckUnit)[] = [...lanePlan.parallel];
-        if (selects('e2e-tests')) {
-          const cost = timings['e2e-tests'] ?? Infinity;
-          const at = lanePlan.parallel.findIndex(file => (timings[file] ?? -1) < cost);
-          const scenarios: CheckUnit = {
-            name: 'e2e-tests',
+        const cost = (unit: string | CheckUnit) => (typeof unit === 'string' ? (timings[unit] ?? -1) : (timings[unit.name] ?? Infinity));
+        for (const feature of features) {
+          const unit: CheckUnit = {
+            name: feature,
             run: async () => {
-              const step = await steps.e2e('e2e-tests', run, controller.signal);
-              steps.log(`${step.ok ? 'ok  ' : 'FAIL'} ${(step.ms / 1000).toFixed(1).padStart(6)} s e2e-tests (${step.name})`);
-              record(step);
-              timings['e2e-tests'] = step.ms;
+              const step = await steps.e2e('e2e-tests', run, controller.signal, feature);
+              steps.log(`${step.ok ? 'ok  ' : 'FAIL'} ${(step.ms / 1000).toFixed(1).padStart(6)} s ${feature} (e2e-tests, ${step.name})`);
+              record({ ...step, name: `${step.name} ${feature}` });
+              timings[feature] = step.ms;
             },
           };
-          parallel.splice(at === -1 ? parallel.length : at, 0, scenarios);
+          const at = parallel.findIndex(item => cost(item) < cost(unit));
+          parallel.splice(at === -1 ? parallel.length : at, 0, unit);
         }
         const first = [
           await lane('parallel', parallel, lanePlan.concurrency, run, steps, controller.signal, progress),
@@ -374,7 +380,7 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
           record(await steps.e2e('e2e-release', run, controller.signal));
         }
         // The canonical changes are planned as validation by change would plan them, with tonight's graph and times; nothing runs.
-        // The scenarios' time, measured in tonight's lanes, is one unit of each estimate that selects them; a judged canonical change over its limit fails the check.
+        // Each feature's time, measured in tonight's lanes, is one unit of each estimate that selects the scenarios; a judged canonical change over its limit fails the check.
         progress.stage = 'after the test lanes';
         if (selects('canonical-change-cost')) {
           const sentinelStarted = steps.now();
@@ -390,7 +396,7 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
             measured,
             staticSteps: summary.static,
             staticMs,
-            scenariosMs: summary.static.find(step => step.check === 'e2e-tests')?.ms ?? 0,
+            scenariosMs: summary.static.filter(step => step.check === 'e2e-tests').map(step => step.ms),
           });
           record({
             name: 'canonical-change-cost',
