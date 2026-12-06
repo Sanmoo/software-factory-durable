@@ -531,8 +531,8 @@ export function productionModelChecks(
   const configured = { builder: models.builder, standards: models.standards, spec: models.spec, triager: models.triager };
   const names: Record<keyof typeof configured, string> = { builder: 'Builder', standards: 'Standards Reviewer', spec: 'Spec Reviewer', triager: 'Triager' };
   return Object.entries(configured).map(([role, model]) => {
-    // The configuration admits the Claude Code Harness on the Builder and the Reviewers, with the provider anthropic and any model id.
-    // The Builder's real acceptance passed (#291); the Reviewers' is still to come (#362).
+    // The configuration admits the Claude Code Harness on every role, with the provider anthropic and any model id.
+    // The Builder's real acceptance passed; the Reviewers' and the Triager's are still to come.
     if (model.harness === 'claude-code' && role === 'builder')
       return {
         id: `worker-profile:${role}`,
@@ -553,7 +553,7 @@ export function productionModelChecks(
       status: supported ? ('ok' as const) : ('blocked' as const),
       message: supported
         ? `Supported by ${productionProfile.sdkProfileId} (${productionProfile.model.auth}); model access not tested offline.`
-        : `On the Pi, this release supports only provider ${productionProfile.model.providerId} with model ${productionProfile.model.modelId}; the Builder and the Reviewers may run on the Claude Code Harness instead.`,
+        : `On the Pi, this release supports only provider ${productionProfile.model.providerId} with model ${productionProfile.model.modelId}; any role may run on the Claude Code Harness instead.`,
       nextStep: 'Configure the supported provider/model explicitly per role; no default, inheritance or silent fallback exists.',
     };
   });

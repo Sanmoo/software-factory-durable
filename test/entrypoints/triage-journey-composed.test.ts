@@ -12,6 +12,8 @@ import { githubDoubles, type Remote } from '../control/doubles.js';
 import { app, executionDoubles, facts, ownPull, type Activation, type Script } from '../control/publication-doubles.js';
 import { call, firstPrompt, toolResults, triageWorld, type ModelTurn } from '../control/triage-investigation-fixture.js';
 import { untilHolds } from '../runner/budget.js';
+import { anthropicApi } from '../workers/anthropic-api.fixture.js';
+import { modelId } from '../workers/claude-code-guest.fixture.js';
 import { builderGh, githubWorld, issue } from './github-world-fixture.js';
 import { jiraHttpServer, jiraHttpWorld, jiraOrigin, type HttpCard } from './jira-http-world.js';
 
@@ -21,29 +23,31 @@ import { jiraHttpServer, jiraHttpWorld, jiraOrigin, type HttpCard } from './jira
 // What runs: `config.yaml` schema 3 read by `readConfiguration`, then the PRODUCTION access composition (`composeProductionAccess`) over
 // the gh world (GitHub case: real adapters, issuer and `gh` transport) or over the Jira HTTP world served on a local port (Jira case:
 // the production transport, its raw exchange sent to 127.0.0.1); real Control, Pi Durable and SQLite; the real Triager agent and session
-// under a scripted model provider. The Triage ports take their numbers (limits, time, capacity, attempts) from `composeProductionTriage`.
+// under a scripted model provider: on the Pi in the GitHub case, on the Claude Code Harness (the pinned binary against the Anthropic API
+// scripted on loopback) in the Jira case. The Triage ports take their numbers (limits, time, capacity, attempts) from `composeProductionTriage`.
 //
 // What is substituted, and therefore NOT proven here: the Investigation Environment is the in-process one (the real unit is the subject
-// of triager-agent.test.ts), the Triager's model profile is the fixture key profile, never the production OAuth one, the candidate is
+// of triager-agent.test.ts), the Triager's Pi profile is the fixture key profile, never the production OAuth one, the candidate is
 // cloned from a local upstream, and the Builder, the reviewers and the Sandbox are scripted doubles. In the Jira case the GitHub side of
 // the destination repository is `githubDoubles`. No model, credential, tenant or VM is real.
 const model = `{provider: ${productionProfile.model.providerId}, model: ${productionProfile.model.modelId}}`;
-const head = `schemaVersion: 4
+const claudeCode = `{provider: anthropic, model: ${modelId}, harness: claude-code, credentialFile: credentials/claude-code.json}`;
+const head = (triager: string) => `schemaVersion: 4
 models:
   builder: ${model}
   standards: ${model}
   spec: ${model}
-  triager: ${model}
+  triager: ${triager}
 githubApp: {appId: 1, privateKeyFile: credentials/app.pem}
 sandboxes:
   - {adapter: gondolin, concurrency: 1, schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
 repositories:
   - {repository: acme/project, base: main, installationId: 2, workflows: false, label: ready-for-agent}
 `;
-const githubYaml = `${head}ticketSources:
+const githubYaml = `${head(model)}ticketSources:
   - {tracker: github, repository: acme/project, discover: true, triage: {}}
 `;
-const jiraYaml = `${head}ticketSources:
+const jiraYaml = `${head(claudeCode)}ticketSources:
   - tracker: jira
     discover: true
     siteId: site-A
@@ -294,7 +298,7 @@ function unreachableGitHub() {
   return { calls, github };
 }
 
-/** The world of the Jira case, not started: the site with one Card to triage, the production access over it, the Triager and the Builder. */
+/** The world of the Jira case, not started: the site with one Card to triage, the production access over it, the Triager on Claude Code and the Builder. */
 async function cardJourney(t: Parameters<typeof triageWorld>[0]) {
   const root = await mkdtemp(join(tmpdir(), 'factory-triage-journey-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -332,9 +336,25 @@ async function cardJourney(t: Parameters<typeof triageWorld>[0]) {
     { kind: 'publish', publish, end: 'success' },
   ];
   const builders = executionDoubles(remote, scripts);
+  const api = await anthropicApi([
+    { toolUse: { name: 'mcp__factory__bash', input: { command: `echo ${rawEvidence}` } } },
+    { toolUse: { name: 'mcp__factory__concluir_triagem', input: { outcome: 'ready-for-agent', category: 'bug', text: verdictText, component: '10022' } } },
+  ]);
+  t.after(() => api.close());
   const w = await triageWorld(t, {
     sources: [],
-    script: investigation({ outcome: 'ready-for-agent', category: 'bug', text: verdictText, component: '10022' }),
+    script: [],
+    credentials: { 'claude-code.json': JSON.stringify({ type: 'api-key', value: api.apiKey, createdAt: new Date().toISOString() }) },
+    // The profile the production composition gives this entry, pointed at the scripted API.
+    profile: triagerRoot => ({
+      harness: 'claude-code',
+      systemPrompt: productionProfile.prompts.triager,
+      providerId: 'anthropic',
+      modelId: effective.models.triager.model,
+      thinkingLevel: productionProfile.model.thinkingLevel.default,
+      credentialFile: join(triagerRoot, 'credentials', 'claude-code.json'),
+      baseUrl: api.baseUrl,
+    }),
     ports: await productionTriageNumbers({ root, release: 'release-under-test', effective, github: boundary.github }),
     execution: builders.ports,
     access: (): AccessDependencies => ({
@@ -348,6 +368,7 @@ async function cardJourney(t: Parameters<typeof triageWorld>[0]) {
 
   return {
     w,
+    api,
     jira,
     remote,
     builders,
@@ -356,14 +377,16 @@ async function cardJourney(t: Parameters<typeof triageWorld>[0]) {
   };
 }
 
-test('Jira: a needs-triage Card is investigated, its Verdict and route published in one comment and one edit, and after a restart of the Control ONE Work is born by the discovery of the admission label, with nothing of the request beyond the published comment', async t => {
-  const { w, jira, remote, builders, boundary, writes } = await cardJourney(t);
+test('Jira, the Triager on Claude Code: a needs-triage Card is investigated, its Verdict and route published in one comment and one edit, and after a restart of the Control ONE Work is born by the discovery of the admission label, with nothing of the request beyond the published comment', async t => {
+  const { w, api, jira, remote, builders, boundary, writes } = await cardJourney(t);
 
   await w.start();
   const request = await published(w);
-  const triagerPrompt = firstPrompt(w.bodies[0]!);
+  const [first, second] = api.messages();
+  const triagerPrompt = JSON.stringify(first!.messages[0]);
   assert.match(triagerPrompt, /Total errado no carrinho/);
   assert.match(triagerPrompt, /Acontece desde a versão 3\./);
+  assert.match(JSON.stringify(second!.messages.at(-1)), new RegExp(rawEvidence), 'the command ran in the Investigation Environment');
   // The publication wrote on the Card, as the configured account: one comment, then ONE edit with the label change and the component.
   assert.deepEqual(writes(), ['POST /rest/api/3/issue/81042/comment', 'PUT /rest/api/3/issue/81042']);
   assert.deepEqual(jira.unexpected, []);
@@ -396,7 +419,8 @@ test('Jira: a needs-triage Card is investigated, its Verdict and route published
   const final = await works(w);
   assert.equal(final.length, 1, 'one Work only');
   assert.deepEqual([(await w.requests()).length, (await w.requests())[0]!.state], [1, 'concluded'], 'no second request, the first stays concluded');
-  assert.equal(w.bodies.length, 2, 'the model of the Triager was called for the investigation only');
+  assert.equal(api.messages().length, 2, 'the model of the Triager was called for the investigation only');
+  assert.deepEqual(w.bodies, [], 'no request of the Pi');
   // Any other comment is the Factory's own Question about the publication, which these doubles leave undecided.
   const asked = jira.comments['81042']!.filter(item => /The Software Factory needs an answer/.test(item.text)).length;
   assert.deepEqual(
@@ -408,11 +432,11 @@ test('Jira: a needs-triage Card is investigated, its Verdict and route published
   assert.deepEqual(boundary.calls, []);
 
   // The Builder's first prompt carries the published Verdict in the Ticket content, with the person's comment before it.
-  const [first, ...later] = activations(builders);
-  assert.equal(first!.phaseId, 'builder-initial');
-  assert.match(first!.prompt, /Comments of the Card/);
-  assert.ok(first!.prompt.includes('**Triage Verdict, generated by AI.**'));
-  assert.ok(first!.prompt.indexOf('Acontece desde a versão 3.') < first!.prompt.indexOf('**Triage Verdict, generated by AI.**'));
+  const [initial, ...later] = activations(builders);
+  assert.equal(initial!.phaseId, 'builder-initial');
+  assert.match(initial!.prompt, /Comments of the Card/);
+  assert.ok(initial!.prompt.includes('**Triage Verdict, generated by AI.**'));
+  assert.ok(initial!.prompt.indexOf('Acontece desde a versão 3.') < initial!.prompt.indexOf('**Triage Verdict, generated by AI.**'));
   assert.ok(later.some(activation => activation.phaseId === 'builder-publication'));
 
   assertNoTriageTrace('what the Builder and the reviewers received', builders.calls, request, comment);

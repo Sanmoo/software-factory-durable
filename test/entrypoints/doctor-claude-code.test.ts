@@ -28,7 +28,7 @@ test('a Builder on the Claude Code Harness is accepted with any Anthropic model 
   );
 });
 
-test('the Reviewers on the Claude Code Harness are accepted with any Anthropic model id and marked as not yet proven, each on its own', () => {
+test('the Reviewers and the Triager on the Claude Code Harness are accepted with any Anthropic model id and marked as not yet proven, each on its own', () => {
   const claudeCode = (model: string) => ({ provider: 'anthropic', model, harness: 'claude-code' as const });
   const checks = productionModelChecks({ builder: pi, standards: claudeCode('claude-standards'), spec: claudeCode('claude-spec'), triager: pi });
   assert.deepEqual(
@@ -40,9 +40,15 @@ test('the Reviewers on the Claude Code Harness are accepted with any Anthropic m
       ['worker-profile:triager', 'ok'],
     ],
   );
-  for (const role of ['standards', 'spec']) {
-    const message = checks.find(check => check.id === `worker-profile:${role}`)?.message ?? '';
-    assert.match(message, new RegExp(`runs the ${role === 'spec' ? 'Spec' : 'Standards'} Reviewer with claude-${role}: accepted and not yet proven`));
+  const names = { standards: 'Standards Reviewer', spec: 'Spec Reviewer', triager: 'Triager' };
+  const triager = productionModelChecks({ builder: pi, standards: pi, spec: pi, triager: claudeCode('claude-triager') });
+  assert.deepEqual(
+    triager.map(check => check.status),
+    ['ok', 'ok', 'ok', 'unverified'],
+  );
+  for (const [role, name] of Object.entries(names)) {
+    const message = [...checks, ...triager].find(check => check.id === `worker-profile:${role}` && check.status === 'unverified')?.message ?? '';
+    assert.match(message, new RegExp(`runs the ${name} with claude-${role}: accepted and not yet proven`));
   }
 });
 

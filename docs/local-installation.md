@@ -71,10 +71,8 @@ cujo modelo não aceite o nível pedido é recusada com `WORKER_THINKING_LEVEL_U
 redução silenciosa.
 
 `models.<papel>.harness` (opcional) é o Harness do papel. Ausente, vale `pi`, e uma configuração
-existente continua válida sem edição. `claude-code` é aceito só em `models.builder`: ver
-[Claude Code no Builder](#claude-code-no-builder). Nos demais papéis ele é recusado na validação e
-no `doctor` com `HARNESS_NOT_SUPPORTED: models.<papel>.harness`, e a mensagem aponta a issue que
-trata o papel (#278 para `standards` e `spec`, #279 para `triager`).
+existente continua válida sem edição. `claude-code` é aceito em qualquer papel: ver
+[Claude Code no Builder, nos Revisores e no Triager](#claude-code-no-builder-nos-revisores-e-no-triager).
 
 `gondolin-qemu-alpine-dev-v1` é identidade fixa **de desenvolvimento**, sem assets
 ou release homologados. A factory pública `createSandbox({root}).validate(configuration)`
@@ -161,13 +159,12 @@ Configuração inválida não produz `effective`, aplicação parcial, escrita d
 ou substituição pelo perfil pessoal. Alterações operacionais futuras entram por
 reinício, não hot reload; este incremento nunca aplica configuração ao controlador.
 
-## Claude Code no Builder e nos Revisores
+## Claude Code no Builder, nos Revisores e no Triager
 
-O Builder, o Revisor de Standards e o Revisor de Spec podem rodar no Claude Code, com um modelo da
-Anthropic. Cada papel escolhe o seu Harness, independente dos outros: o Builder no Pi com os
-Revisores no Claude Code, o inverso, um Revisor em cada Harness ou os três no Claude Code são
-configurações válidas. O Triager continua só no Pi: `harness: claude-code` em `triager` é recusado
-com `HARNESS_NOT_SUPPORTED`, e a mensagem aponta a #279.
+O Builder, o Revisor de Standards, o Revisor de Spec e o Triager podem rodar no Claude Code, com um
+modelo da Anthropic. Cada papel escolhe o seu Harness, independente dos outros: o Builder no Pi com os
+Revisores no Claude Code, o inverso, um Revisor em cada Harness, só o Triager no Claude Code ou os
+quatro nele são configurações válidas. Sem `harness`, o Triager continua no Pi.
 
 ```yaml
 models:
@@ -186,7 +183,9 @@ models:
 
 Um Revisor no Claude Code tem as mesmas ferramentas que teria no Pi (`read`, e `bash` de leitura onde o
 adapter de Sandbox o oferece), o prompt da fábrica para o seu papel, o orçamento `reviewer-v1` e o
-mesmo formato de parecer.
+mesmo formato de parecer. O Triager no Claude Code tem as mesmas ferramentas que no Pi (`bash`, `read`,
+`request_clone`, `concluir_triagem` e as ferramentas selecionadas dos Perfis MCP ativos), o orçamento
+`triager-v1` e o mesmo Veredito.
 
 - O provedor `anthropic` vai com `harness: claude-code`, e só com ele. `pi` com `anthropic`, ou
   `claude-code` com outro provedor, são recusados com `HARNESS_PROVIDER_MISMATCH`.
@@ -216,13 +215,17 @@ do seu tipo (`claude-code-credential:models.<papel>`). O token de assinatura val
 335 dias da data gravada, o `doctor` avisa para renová-lo. O perfil do Builder no Claude Code
 (`worker-profile:builder`) sai `ok`: ele foi provado por um aceite real, com um Trabalho entregue na
 Lambda (#291). O perfil de cada Revisor no Claude Code continua `unverified`: **os Revisores no Claude
-Code são aceitos e ainda não foram provados** por um aceite real (#362).
+Code são aceitos e ainda não foram provados** por um aceite real (#362). O mesmo vale para o Triager
+(`worker-profile:triager`): **o Triager no Claude Code é aceito e ainda não foi provado** numa
+instalação real.
 
 Uma credencial recusada pelo Harness bloqueia o Trabalho com `WORKER_CREDENTIAL_REFUSED` e indica
 `factory login --harness claude-code`. O limite de quota da assinatura faz o Trabalho esperar até o
 reinício que o Harness informou, sem gastar Recuperação, e nenhuma Execução nova começa com a mesma
 credencial enquanto isso. O mesmo vale para um Revisor: a credencial recusada bloqueia o Trabalho
-nomeando a credencial daquele papel, e a quota faz a rodada esperar. O `show` diz, em cada Execução da
+nomeando a credencial daquele papel, e a quota faz a rodada esperar. No Triager, a credencial recusada,
+a quota e o provedor indisponível encerram a tentativa como `TRIAGER_PROVIDER_UNAVAILABLE`, pelas
+regras de tentativa da Triagem. O `show` diz, em cada Execução da
 cadeia e em cada Revisor das suas rodadas, o Harness e o `profile` com que rodou: `runtime` (a versão
 do binário, ou o perfil do Pi), `model` e `credential` (o tipo da credencial). Uma Execução cujo início
 a fábrica só confirmou ao se recuperar, pelo recibo gravado, tem `credential: null`, e um Revisor nessa

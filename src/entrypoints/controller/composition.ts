@@ -115,20 +115,19 @@ export function inspectionRecords(root: string): NonNullable<AdapterExecutionPor
 type Role = 'builder' | 'standards' | 'spec';
 /** One entry of the validated `sandboxes` list; the profile stays opaque here, interpreted by the Sandbox only. */
 type ConfiguredSandbox = { adapter: string; concurrency: number; configuration: unknown };
+/** One validated `models` entry. */
+type ConfiguredModel = {
+  provider: string;
+  model: string;
+  thinkingLevel?: WorkerThinkingLevel | undefined;
+  harness?: Harness | undefined;
+  credentialFile?: string | undefined;
+};
 export type ProductionInput = {
   root: string;
   /** Validated effective configuration (subset used here); sandbox stays opaque, interpreted by the Sandbox only. */
   effective: {
-    models: Record<
-      Role,
-      {
-        provider: string;
-        model: string;
-        thinkingLevel?: WorkerThinkingLevel | undefined;
-        harness?: Harness | undefined;
-        credentialFile?: string | undefined;
-      }
-    >;
+    models: Record<Role, ConfiguredModel>;
     repositories: readonly GitHubScope[];
     /** ADR 0011: the installation's Sandbox adapters in order of preference, each with its Slots and its effective profile. */
     sandboxes: readonly ConfiguredSandbox[];
@@ -403,7 +402,7 @@ export function productionSkillPack(): Promise<SkillPackId> {
 }
 
 /** The role on the Claude Code Harness, with the Factory's prompt, its configured model and its own entry's credential; else `pi`. */
-function claudeCodeProfile<Pi>(input: ProductionInput, role: Role, pi: Pi) {
+function claudeCodeProfile<R extends Role | 'triager', Pi>(input: { root: string; effective: { models: Record<R, ConfiguredModel> } }, role: R, pi: Pi) {
   const model = input.effective.models[role];
   if (model.harness !== 'claude-code') return pi;
   // The configuration requires the file; without it the role is refused, never put back on the Pi.
@@ -722,9 +721,9 @@ export function triagerAgentStart(bootstrap: string): InvestigationAgent {
 export const composeTriageDetails = (root: string): TriageDetailPorts => createTriagerDetails(root);
 /**
  * Production composition of the Triage ports, only where Triage is on. The Triager is the release's single
- * worker profile at the configured reasoning level, activated with the same pack as the Builder; its agent is the fixed `triager`
+ * worker profile, or its configured model on the Claude Code Harness, at the configured reasoning level, activated with the same pack as the Builder; its agent is the fixed `triager`
  * entrypoint, started by the Investigation Environment with a closed environment and the attempt's bootstrap file as its only argument.
- * The candidates are cloned from the bare cache the Works use, with the Host's read credential. A `triager` role that is not exactly the
+ * The candidates are cloned from the bare cache the Works use, with the Host's read credential. A `triager` role on the Pi that is not exactly the
  * release profile refuses the composition, like any other role. The registered MCP servers and Profiles go to the Triager with
  * the active ones; the agent of each attempt reads a server's token from its file, so no token passes through here.
  */
@@ -737,7 +736,7 @@ export async function composeProductionTriage(input: {
     triager: TriagerConfiguration;
     mcpServers: readonly McpServerConfiguration[];
     mcpProfiles: readonly McpProfileConfiguration[];
-    models: { triager: { provider: string; model: string; thinkingLevel?: WorkerThinkingLevel | undefined } };
+    models: { triager: ConfiguredModel };
     repositories: readonly GitHubScope[];
   };
   github: GitHubAccess;
@@ -745,14 +744,14 @@ export async function composeProductionTriage(input: {
   const { effective, root } = input;
   const model = effective.models.triager;
   if (effective.triage.status !== 'on') return { status: 'off' };
-  if (model.provider !== productionProfile.model.providerId || model.model !== productionProfile.model.modelId)
+  if (model.harness !== 'claude-code' && (model.provider !== productionProfile.model.providerId || model.model !== productionProfile.model.modelId))
     return { status: 'refused', code: 'WORKER_PROFILE_UNSUPPORTED', roles: ['triager'] };
   const triager = createTriager({
     root,
     skillPack: await productionSkillPack(),
     mcp: { servers: effective.mcpServers, profiles: effective.mcpProfiles, active: effective.triager.mcpProfiles },
-    profile: {
-      harness: 'pi',
+    profile: claudeCodeProfile(input, 'triager', {
+      harness: 'pi' as const,
       id: productionProfile.sdkProfileId,
       systemPrompt: productionProfile.prompts.triager,
       auth: productionProfile.model.auth,
@@ -760,7 +759,7 @@ export async function composeProductionTriage(input: {
       modelId: productionProfile.model.modelId,
       api: productionProfile.model.api,
       thinkingLevel: model.thinkingLevel ?? productionProfile.model.thinkingLevel.default,
-    },
+    }),
     agent: triagerAgentStart,
   });
   return {

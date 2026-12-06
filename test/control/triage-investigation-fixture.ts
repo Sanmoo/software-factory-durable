@@ -21,7 +21,7 @@ import type {
 import { openStore } from '../../src/control/durable/store.js';
 import { readTriageVerdictText } from '../../src/control/durable/triage-requests.js';
 import { createInvestigationClones, type InvestigationAgent } from '../../src/sandbox/index.js';
-import { createTriager, createTriagerDetails, runTriagerAgent, type McpRegistration } from '../../src/workers/index.js';
+import { createTriager, createTriagerDetails, runTriagerAgent, type McpRegistration, type TriagerConfiguration } from '../../src/workers/index.js';
 import { until } from '../runner/budget.js';
 import { createInProcessInvestigationEnvironment } from '../sandbox/investigation-in-process.js';
 import { githubDoubles, manualClock, scope, type Remote } from './doubles.js';
@@ -171,6 +171,8 @@ export async function triageWorld(
     repositories?: AccessDependencies['repositories'];
     /** The registered MCP servers and Profiles, and the active ones. */
     mcp?: McpRegistration;
+    /** The Triager's model profile, for the installation root of this world; absent, the Pi with the fixture key and the scripted `fetch`. */
+    profile?: (root: string) => TriagerConfiguration['profile'];
     /** Private files written under `<root>/credentials` before the Control starts (name -> content). */
     credentials?: Record<string, string>;
     /** Wraps the in-process environment the Control uses (to inject what the Host would observe). */
@@ -236,7 +238,7 @@ export async function triageWorld(
   });
   const triager = createTriager({
     root,
-    profile,
+    profile: options.profile?.(root) ?? profile,
     skillPack: 'factory-skills-v13',
     ...(options.mcp ? { mcp: options.mcp } : {}),
     agent: bootstrap => ({ executable: process.execPath, argv: [bootstrap], env: { PATH: '/usr/bin:/bin' } }),

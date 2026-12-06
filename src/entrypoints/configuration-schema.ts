@@ -75,7 +75,7 @@ const model = z.strictObject({
   model: text,
   credentialFile: credentialFile.optional(),
   thinkingLevel: z.enum(workerThinkingLevels).optional(),
-  // The role's Harness; absent, the Pi. `claude-code` runs the Builder and the Reviewers, with the provider `anthropic` and any model id.
+  // The role's Harness; absent, the Pi. `claude-code` runs any role, with the provider `anthropic` and any model id.
   harness: z.enum(harnesses).optional(),
 });
 const identifier = text.regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
@@ -311,10 +311,8 @@ const schema = z
       const issue = (key: string, code: string, message: string, extra: object = {}) =>
         context.addIssue({ code: 'custom', path: ['models', role, key], message, params: { code, ...extra } });
       const claudeCode = model.harness === 'claude-code';
-      if (claudeCode && role === 'triager')
-        issue('harness', 'HARNESS_NOT_SUPPORTED', 'The Claude Code Harness does not run the Triager yet; this role follows #279', { explained: true });
       // The Anthropic provider is the Claude Code Harness's, and only its.
-      else if (claudeCode !== (model.provider === 'anthropic'))
+      if (claudeCode !== (model.provider === 'anthropic'))
         issue('provider', 'HARNESS_PROVIDER_MISMATCH', 'The provider anthropic goes with the Harness claude-code, and only with it');
       // `factory login --harness claude-code` writes this file and no other, so the worker reads what the login wrote.
       else if (claudeCode && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(model.model))
@@ -375,8 +373,6 @@ function configurationErrors(input: unknown, error: z.ZodError) {
         ? (issue.params['code'] as string)
         : (aboveMaximum(issue) ?? 'CONFIGURATION_INVALID'),
     path: issue.path.join('.'),
-    // Only an error that points the operator somewhere carries its message.
-    ...(issue.code === 'custom' && issue.params?.['explained'] ? { message: issue.message } : {}),
   }));
 }
 
