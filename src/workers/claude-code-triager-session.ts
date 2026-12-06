@@ -5,7 +5,10 @@ import {
   preservedSession,
   privateDirectories,
   sessionInput,
+  sessionBudget,
   sessionTurns,
+  usageRecord,
+  type BudgetClosure,
   type HarnessFailure,
 } from './claude-code-session.js';
 import { readClaudeCodeCredential } from './claude-code.js';
@@ -50,11 +53,19 @@ function sessionTools(options: Options, secrets: readonly string[], state: Sessi
 }
 
 /** How the session ended, from Host facts only: an accepted Verdict completes it whatever ended the binary afterwards. */
-function resultOf(state: SessionState, ended: boolean, failure: HarnessFailure | undefined): Pick<TriagerSessionResult, 'status' | 'concluded' | 'closedBy'> {
+function resultOf(
+  state: SessionState,
+  ended: boolean,
+  failure: HarnessFailure | undefined,
+  closure: BudgetClosure | undefined,
+): Pick<TriagerSessionResult, 'status' | 'concluded' | 'closedBy'> {
   if (state.concluded) return { status: 'completed', concluded: true, closedBy: null };
   if (ended) return { status: 'completed', concluded: false, closedBy: null };
-  return { status: 'interrupted', concluded: false, closedBy: closedByFailure(failure) };
+  return { status: 'interrupted', concluded: false, closedBy: closedByBudget(closure) ?? closedByFailure(failure) };
 }
+
+/** A count of `triager-v1` the session passed closes it by that count; its tool bytes, as on the Pi, by none. */
+const closedByBudget = (closure: BudgetClosure | undefined) => (closure && 'budgetExhausted' in closure ? closure.budgetExhausted : undefined);
 
 /**
  * A failed request to the model closes the session as the provider's failure, as any provider error does on the Pi: the Triage has no
@@ -94,6 +105,8 @@ export async function runClaudeCodeTriagerSession(options: Options): Promise<Tri
   options.signal.addEventListener('abort', end, { once: true });
   const state: SessionState = { concluded: false, toolCalls: {} };
   const tools = sessionTools(options, secrets, state);
+  const budget = sessionBudget(limits, end);
+  const usage = usageRecord(profile.directory);
   const exits: Promise<unknown>[] = [];
   const input = sessionInput(options.prompt);
   const concluded = () => state.concluded;
@@ -106,7 +119,7 @@ export async function runClaudeCodeTriagerSession(options: Options): Promise<Tri
     abort,
     deadlineMs,
     systemPrompt: profile.systemPrompt,
-    tools,
+    tools: tools.map(definition => budget.tool(definition)),
     stop: concluded,
     exits,
   });
@@ -116,7 +129,10 @@ export async function runClaudeCodeTriagerSession(options: Options): Promise<Tri
     failure ??= found;
     end();
   };
-  const turns = sessionTurns(session, announced, profile.modelId, concluded, end, fail, () => {});
+  const turns = sessionTurns(session, announced, profile.modelId, concluded, end, fail, message => {
+    budget.observe(message);
+    usage.observe(message);
+  });
   let ended = false;
   try {
     ended = await converse(turns, input);
@@ -126,10 +142,11 @@ export async function runClaudeCodeTriagerSession(options: Options): Promise<Tri
     options.signal.removeEventListener('abort', end);
     input.close();
     session.close();
+    usage.close();
   }
   await Promise.all(exits);
   return {
-    ...resultOf(state, ended && !abort.signal.aborted, failure),
+    ...resultOf(state, ended && !abort.signal.aborted, failure, budget.closure()),
     sessionFile: await preservedSession(profile.directory, directories.config, turns.sessionId(), undefined),
     sessionTools: tools.map(definition => definition.name).sort(),
     toolCalls: state.toolCalls,

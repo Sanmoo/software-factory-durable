@@ -417,10 +417,10 @@ function afterQuestion(
 
 export type BudgetClosure = { budgetExhausted: 'requests' | 'tools' } | { limitExceeded: QualificationLimit };
 /**
- * The session budget on this Harness, a Builder's or a Reviewer's, with the Pi's limits (`builder-v1`, `reviewer-v1`). A tool call and its
- * bytes are counted and refused before the tool runs. A request to the model is counted once its response is observed: the limit closes the
- * session then, so it passes the limit by at most one request. The context and provider stream bytes, and the binary's own retries, are not
- * measured here, for either role. A Reviewer it closes cancels its opinion with the Pi's code.
+ * The session budget on this Harness, a Builder's, a Reviewer's or a Triager's, with the Pi's limits (`builder-v1`, `reviewer-v1`,
+ * `triager-v1`). A tool call and its bytes are counted and refused before the tool runs. A request to the model is counted once its response
+ * is observed: the limit closes the session then, so it passes the limit by at most one request. The context and provider stream bytes, and
+ * the binary's own retries, are not measured here, for any role. A Reviewer it closes cancels its opinion with the Pi's code.
  */
 export function sessionBudget(limits: QualificationLimits, close: () => void) {
   let requests = 0;
@@ -454,7 +454,7 @@ export function sessionBudget(limits: QualificationLimits, close: () => void) {
 }
 
 /**
- * The worker's own usage record (a Builder's or a Reviewer's), in its private profile directory: the session's id, each response the model streamed with its tokens, and
+ * The worker's own usage record (a Builder's, a Reviewer's or a Triager attempt's), in its private profile directory: the session's id, each response the model streamed with its tokens, and
  * each ended turn with the Harness's cost estimate of it. Each line is written as it happens, so it outlives the worker. The first result
  * runs no inference (the prompt is appended without it) and carries what a continued session cost before: only later turns are priced.
  */
