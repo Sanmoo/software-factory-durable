@@ -462,6 +462,9 @@ export function createPoller(deps: {
     return { ...(waitSeconds !== undefined ? { waitSeconds } : {}), failed };
   }
 
+  /** What the views of a round that observed the repository's listing say of the admission refusals of its Tickets (recorded before any Notice is sent). */
+  const recordRefusals = (scope: ConfiguredRepository, views: CandidateView[]) => deps.refusals?.({ repository: scope.repository, label: scope.label, views });
+
   async function cycle(entry_: RepositoryState) {
     const attemptId = randomUUID();
     attempts.set(entry_.scope.repository.toLowerCase(), attemptId);
@@ -542,6 +545,7 @@ export function createPoller(deps: {
         ...(waitSeconds !== undefined ? { waitSeconds } : {}),
       });
       repositoryIds.set(entry_.scope.repository.toLowerCase(), listing.repositoryId);
+      const views = outcomes.map(outcome => outcome.view);
       entry_.view = {
         repository: entry_.scope.repository,
         label: entry_.scope.label,
@@ -552,9 +556,9 @@ export function createPoller(deps: {
         ...(waitSeconds !== undefined ? { code: 'GITHUB_WAIT_WINDOW', waitSeconds } : failed ? { code: 'CANDIDATE_EVALUATION_FAILED' } : {}),
         consecutiveFailures: entry_.failures,
         nextPollInSeconds: delay,
-        candidates: outcomes.map(outcome => outcome.view),
+        candidates: views,
       };
-      await deps.refusals?.({ repository: entry_.scope.repository, label: entry_.scope.label, views: outcomes.map(outcome => outcome.view) });
+      await recordRefusals(entry_.scope, views);
       // An unlisted repository concludes nothing, for Triage as for admission.
       await githubTriageRound(entry_.scope);
     }
