@@ -5,9 +5,12 @@ type ToolUse = { name: string; input: Record<string, unknown> };
 /**
  * One scripted assistant turn: a text answer that ends the turn, one tool call, or several in the same response; `model` answers as another
  * model than the one asked; `overage`, the answer ran in the subscription's paid overage. `quota`: the subscription's quota rejects the
- * request, with its reset (epoch seconds).
+ * request, with its reset (epoch seconds). `modelNotFound`: the API does not know the model asked (404).
  */
-export type ScriptedTurn = ({ text: string } | { toolUse: ToolUse } | { toolUses: ToolUse[] } | { quota: number }) & { model?: string; overage?: true };
+export type ScriptedTurn = ({ text: string } | { toolUse: ToolUse } | { toolUses: ToolUse[] } | { quota: number } | { modelNotFound: true }) & {
+  model?: string;
+  overage?: true;
+};
 export type ReceivedRequest = { method: string; path: string; headers: IncomingHttpHeaders; body: string };
 export type AnthropicApi = {
   baseUrl: string;
@@ -29,7 +32,7 @@ const messagesPath = /^\/v1\/messages(\?|$)/;
 
 /**
  * A loopback double of the Anthropic Messages API: each Messages call answers the next scripted turn as a stream. A wrong key or token
- * gets 401, a quota turn 429 with the subscription's quota headers, any other path 404, and a call past the script 400 (never retried), so an unexpected call shows in `requests` and fails the session.
+ * gets 401, a quota turn 429 with the subscription's quota headers, a model-not-found turn 404 for it and every later call, any other path 404, and a call past the script 400 (never retried), so an unexpected call shows in `requests` and fails the session.
  */
 export async function anthropicApi(turns: readonly ScriptedTurn[]): Promise<AnthropicApi> {
   const requests: ReceivedRequest[] = [];
@@ -49,6 +52,11 @@ export async function anthropicApi(turns: readonly ScriptedTurn[]): Promise<Anth
       if (request.headers['x-api-key'] !== apiKey && request.headers.authorization !== `Bearer ${subscriptionToken}`) return fail(401, 'authentication_error');
       const turn = turns[next++];
       if (!turn) return fail(400, 'invalid_request_error');
+      if ('modelNotFound' in turn) {
+        // The model stays unknown: the binary's retries get the same answer.
+        next--;
+        return fail(404, 'not_found_error');
+      }
       const unified = 'anthropic-ratelimit-unified';
       if ('quota' in turn)
         return fail(429, 'rate_limit_error', {
