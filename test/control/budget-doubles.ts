@@ -1,6 +1,7 @@
 // Execution boundary doubles for budgets/timeout (ticket 19). Control, Pi Durable and SQLite stay real; Sandbox lifecycle, Workers
 // (Builder, reviewers) and the Builder credentials are doubled, and so is the local monotonic clock. Not evidence of a VM/worker/model/GitHub.
 import { createHash } from 'node:crypto';
+import { lambdaSandbox, type Remote } from './doubles.js';
 import type { ProposalHandoff } from '../../src/contracts/index.js';
 import type { AdapterExecutionPorts, PollingClock } from '../../src/control/types.js';
 import type { Invocation, WorkerQuestion } from '../../src/workers/index.js';
@@ -83,13 +84,15 @@ const summary = (): ProposalHandoff => ({
 export function budgetDoubles(
   scripts: Script[],
   options: {
+    /** The doubled GitHub the preservation gate reports the guest against. */
+    world: Remote;
     cessation?: boolean;
     reviews?: boolean;
     clock?: PollingClock;
     onPrepare?: () => Promise<void>;
     /** A preparation that fails before any environment/boot exists: a PROVEN non-start, never an uncertain activation. */
     prepareFailure?: () => boolean;
-  } = {},
+  },
 ) {
   const calls: { kind: string; detail?: unknown }[] = [];
   const signals: { role: string; signal: AbortSignal }[] = [];
@@ -119,6 +122,7 @@ export function budgetDoubles(
         capacity: 1,
         configuration: { schemaVersion: 1 },
         sandbox: {
+          ...lambdaSandbox(options.world),
           async prepare(input) {
             calls.push({ kind: 'prepare', detail: input });
             await options.onPrepare?.();

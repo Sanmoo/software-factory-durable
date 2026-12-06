@@ -267,9 +267,9 @@ test('with the Lambda adapter, a Work without external waits goes from the Ticke
       effects: workers.effects,
     }),
   });
-  // Control decides from the declared capabilities only; the adapter's profile never reaches it.
+  // Control receives the boot duration only; the adapter's profile never reaches it.
   const [port] = ports.sandboxes;
-  assert.deepEqual([port?.sandbox.capabilities?.persistentDisk, port?.sandbox.capabilities?.docker, port?.configuration], [false, true, null]);
+  assert.deepEqual([port?.sandbox.bootDuration, port?.configuration], [{ maxSeconds: 3600, rotationMarginSeconds: 600 }, null]);
 
   const published = await settle('published', value => value?.publication?.state === 'published');
   const executions = [...published.previousExecutions, published.execution!];

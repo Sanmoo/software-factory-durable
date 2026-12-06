@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { classifyInterruption } from '../../src/control/rules/recovery.js';
-import type { PreservationObservation, SandboxCapabilities } from '../../src/contracts/index.js';
+import type { PreservationObservation } from '../../src/contracts/index.js';
 import {
   channelWorkspaceNote,
   checkpointLease,
@@ -21,7 +21,6 @@ import {
   gateRefusedCode,
   leaseDivergence,
   preservedHeads,
-  preservesOnBranch,
   recordPreserved,
   unpublishedHeads,
   unpublishedLossReason,
@@ -340,11 +339,6 @@ test('without a lease, an observation of origin or an unpublished HEAD, the gate
   assert.equal(leaseDivergence(stash, moved, other), stash);
   assert.equal(gateLease(null, unpublished, null), null);
   assert.deepEqual(gateAttempt('t', { outcome: 'accepted', commit: head }, {}), { at: 't', outcome: 'accepted', code: null, commit: head });
-});
-
-test('a sandbox that declares its capabilities preserves the work on the branch, with or without a persistent disk; an undeclared one keeps it on its disk', () => {
-  const declared = (persistentDisk: boolean) => ({ docker: false, persistentDisk, bootDuration: null }) as unknown as SandboxCapabilities;
-  assert.deepEqual([preservesOnBranch(declared(true)), preservesOnBranch(declared(false)), preservesOnBranch(undefined)], [true, true, false]);
 });
 
 test('only a workspace that holds uncommitted work is one the Factory commits itself; no other refusal has a workspace to save', () => {

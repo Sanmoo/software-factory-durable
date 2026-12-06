@@ -1,10 +1,10 @@
 import { impediment } from './impediment-owner.js';
-import type { BootLedgerEntry, Impediment, OriginObservation } from '../types.js';
+import type { BootDuration, BootLedgerEntry, Impediment, OriginObservation } from '../types.js';
 export type { BootLedgerEntry } from '../types.js';
 
-// Pure rules of v2 ticket 09 (V2-10, V2-12, V2-13, V2-14): the clock of one boot of a sandbox that declares a maximum boot duration, the
+// Pure rules of v2 ticket 09 (V2-10, V2-12, V2-13, V2-14): the clock of one boot, bounded by the sandbox's maximum boot duration, the
 // notice that asks the working session for its work in progress before the boot is swapped, and the limit against loops of boots that
-// publish nothing. No I/O, clock or randomness: callers supply every fact. A sandbox that declares no boot duration never rotates.
+// publish nothing. No I/O, clock or randomness: callers supply every fact.
 
 /** Offsets from the start of a boot, in milliseconds of the caller's monotonic clock. */
 export type BootSchedule = {
@@ -14,11 +14,10 @@ export type BootSchedule = {
 };
 
 /**
- * V2-12: maximum duration and rotation margin come from the declared capability (the adapter's profile), never from which sandbox it
- * is. This clock is the BOOT's: it is not the Execution timeout, which keeps running across a swap.
+ * V2-12: maximum duration and rotation margin come from the sandbox's profile, never from which sandbox it is. This clock is the BOOT's:
+ * it is not the Execution timeout, which keeps running across a swap.
  */
-export function bootSchedule(bootDuration: { maxSeconds: number; rotationMarginSeconds: number } | null | undefined): BootSchedule | null {
-  if (!bootDuration) return null;
+export function bootSchedule(bootDuration: BootDuration): BootSchedule {
   const endAtMs = bootDuration.maxSeconds * 1000;
   const margin = Math.min(endAtMs, Math.max(0, bootDuration.rotationMarginSeconds * 1000));
   return { marginAtMs: endAtMs - margin, interruptAtMs: endAtMs - Math.floor(margin / 2), endAtMs };

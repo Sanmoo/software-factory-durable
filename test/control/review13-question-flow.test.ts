@@ -8,7 +8,7 @@ import { openControl } from '../../src/control/index.js';
 import type { ControlReceipt, AdapterExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
 import type { ProposalHandoff, ReviewOpinion } from '../../src/contracts/index.js';
 import type { BuilderDirective, HandoffEvent, Invocation, WorkerQuestion } from '../../src/workers/index.js';
-import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { lambdaSandbox, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { until } from '../runner/budget.js';
 
 // Flow level (S): real Control + Pi Durable + temporary SQLite; doubled GitHub, clock, Sandbox, Workers and credentials. Ticket 13 AC1:
@@ -96,6 +96,7 @@ async function scenario(t: { after(fn: () => Promise<void>): void }, partialReco
         capacity: 1,
         configuration: { schemaVersion: 1 },
         sandbox: {
+          ...lambdaSandbox(remote),
           async prepare(input) {
             return {
               status: 'success',
@@ -135,12 +136,12 @@ async function scenario(t: { after(fn: () => Promise<void>): void }, partialReco
       },
     ],
     credentials: {
-      async issue() {
+      async issue(input) {
         return {
           delivery: { token: 'ghs_' + 'synthetic13' },
           metadata: {
             role: 'builder',
-            purpose: 'builder-start',
+            purpose: input.purpose ?? 'builder-start',
             repository: 'acme/project',
             repositoryId: 3,
             installationId: 2,
@@ -297,8 +298,8 @@ async function scenario(t: { after(fn: () => Promise<void>): void }, partialReco
   assert.deepEqual(
     builders.map(item => item.handoff),
     [
-      { baseCommit: 'a'.repeat(40), rounds: { first: 1, max: 4 } },
-      { baseCommit: 'a'.repeat(40), rounds: { first: 2, max: 4, delivered: [{ round: 1, standards: [], spec: ['S1'] }] } },
+      { baseCommit: 'b'.repeat(40), rounds: { first: 1, max: 4 } },
+      { baseCommit: 'b'.repeat(40), rounds: { first: 2, max: 4, delivered: [{ round: 1, standards: [], spec: ['S1'] }] } },
     ],
     'the recovery continues the Work round numbering (earlier /artifacts/review/r<N> are preserved) and its handoff knows the findings delivered before the Question',
   );

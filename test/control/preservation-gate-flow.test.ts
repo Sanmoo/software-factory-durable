@@ -9,22 +9,17 @@ import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './d
 import { sessionRef, app, executionDoubles, publishOwn, pushWip, type Activation, type GuestWorkspace, type Script } from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
-// v2 ticket 07 (V2-05..V2-09), flow level: real Control + Pi Durable + temporary SQLite. Doubled: GitHub, clock, the Sandbox (declaring NO
-// persistent disk, or the MVP one) with the guest workspace the preservation program would report, Workers and credentials. The scenarios
+// v2 ticket 07 (V2-05..V2-09), flow level: real Control + Pi Durable + temporary SQLite. Doubled: GitHub, clock, the Sandbox (no disk
+// survives the boot) with the guest workspace the preservation program would report, Workers and credentials. The scenarios
 // end at "gate accepted, boot stopped with confirmed cessation, Slot released, confirmed commit recorded": resuming in a new boot is ticket 08.
 const main = 'b'.repeat(40),
   head = 'd'.repeat(40),
   wip = 'e'.repeat(40);
-async function harness(
-  t: { after(fn: () => Promise<void>): void },
-  remote: Remote,
-  scripts: (guest: GuestWorkspace) => Script[],
-  options: { diskless: boolean },
-) {
+async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote, scripts: (guest: GuestWorkspace) => Script[]) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-preservation-gate-'));
   const github = githubDoubles(remote);
   const queue: Script[] = [];
-  const execution = executionDoubles(remote, queue, options);
+  const execution = executionDoubles(remote, queue);
   queue.push(...scripts(execution.guest));
   const time = manualClock();
   let calendar = 0;
@@ -86,7 +81,7 @@ const released = (value: WorkView | undefined) => value?.execution?.end?.cessati
 
 test('a Question on a sandbox without a persistent disk: the dirty workspace is refused, the refusal returns to the Builder, it publishes WIP without a PR, and only then the boot is stopped and the Slot released', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
-  const h = await harness(t, remote, guest => [ask(), { kind: 'publish', publish: pushWip(guest, wip), end: 'success' }], { diskless: true });
+  const h = await harness(t, remote, guest => [ask(), { kind: 'publish', publish: pushWip(guest, wip), end: 'success' }]);
   h.guest.untracked = 1;
   await h.settle('question ended', released);
   const work = (await h.work())!;
@@ -141,29 +136,24 @@ test('a Question on a sandbox without a persistent disk: the dirty workspace is 
 
 test('after the Execution completed (CI and readiness waits follow) the gate also precedes the stop: leftovers are refused until the Builder removes them', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
-  const h = await harness(
-    t,
-    remote,
-    guest => [
-      { kind: 'implement', head },
-      {
-        kind: 'publish',
-        publish: (world, activation) => {
-          publishOwn()(world, activation);
-          guest.modified = 1;
-        },
-        end: 'success',
+  const h = await harness(t, remote, guest => [
+    { kind: 'implement', head },
+    {
+      kind: 'publish',
+      publish: (world, activation) => {
+        publishOwn()(world, activation);
+        guest.modified = 1;
       },
-      {
-        kind: 'publish',
-        publish: () => {
-          guest.modified = 0;
-        },
-        end: 'success',
+      end: 'success',
+    },
+    {
+      kind: 'publish',
+      publish: () => {
+        guest.modified = 0;
       },
-    ],
-    { diskless: true },
-  );
+      end: 'success',
+    },
+  ]);
   await h.settle('published', value => value?.publication?.state === 'published');
   const work = (await h.work())!;
   const [execution] = [...work.previousExecutions, ...(work.execution ? [work.execution] : [])] as [ExecutionView];
@@ -185,32 +175,27 @@ test('after the Execution completed (CI and readiness waits follow) the gate als
 test('three refusals in a row in the same return of control end the boot at once as a LOSS with the diagnostic of the last one; a substitute resumes through the queue on one operational recovery (Operator decision 7 of 2026-11-21)', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
   const noop: Script = { kind: 'publish', publish: () => {}, end: 'success' };
-  const h = await harness(
-    t,
-    remote,
-    guest => [
-      ask(),
-      {
-        kind: 'publish',
-        publish: () => {
-          guest.untracked = 0;
-          guest.stashes = 2;
-        },
-        end: 'success',
+  const h = await harness(t, remote, guest => [
+    ask(),
+    {
+      kind: 'publish',
+      publish: () => {
+        guest.untracked = 0;
+        guest.stashes = 2;
       },
-      noop,
-      // The substitute, after the answer: it publishes what it concludes.
-      {
-        kind: 'publish',
-        publish: (world, activation) => {
-          guest.stashes = 0;
-          pushWipTo(guest, world, activation, wip);
-        },
-        end: 'success',
+      end: 'success',
+    },
+    noop,
+    // The substitute, after the answer: it publishes what it concludes.
+    {
+      kind: 'publish',
+      publish: (world, activation) => {
+        guest.stashes = 0;
+        pushWipTo(guest, world, activation, wip);
       },
-    ],
-    { diskless: true },
-  );
+      end: 'success',
+    },
+  ]);
   h.guest.untracked = 1;
   await h.settle('loss recorded', value => value?.losses?.length === 1 && !value.execution?.slot.held);
   const lost = (await h.work())!;
@@ -291,7 +276,7 @@ test('three refusals in a row in the same return of control end the boot at once
 
 test('an unreachable remote is refused under its own reason, returned to the Builder like any refusal, and after three in a row the boot ends as a loss while the Question stays pending', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
-  const h = await harness(t, remote, () => [ask()], { diskless: true });
+  const h = await harness(t, remote, () => [ask()]);
   h.guest.remoteDown = true;
   await h.settle('loss recorded', value => value?.losses?.length === 1 && !value.execution?.slot.held);
   const work = (await h.work())!;
@@ -311,17 +296,6 @@ test('an unreachable remote is refused under its own reason, returned to the Bui
   assert.equal(h.kinds().filter(kind => kind === 'start').length, 1);
 });
 
-test('with a sandbox composed without a capability declaration (before v2) no gate is asked and a Question ends as in the MVP', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
-  const h = await harness(t, remote, () => [ask()], { diskless: false });
-  h.guest.untracked = 1;
-  await h.settle('question ended', released);
-  const work = (await h.work())!;
-  assert.deepEqual(h.kinds(), ['prepare', 'start', 'issue', 'activate', 'stop']);
-  assert.deepEqual([work.execution!.end?.outcome, work.execution!.preservationGate, work.preservation], ['question', undefined, undefined]);
-  assert.equal(work.execution!.credentialLifecycle?.reason, 'external-wait');
-});
-
 const rebased = '7'.repeat(40);
 /** The Builder published `wip`, then rewrote its history locally (a rebase) into `rebased`, and asked. */
 const askAfterRebase = (): Script => ({
@@ -335,23 +309,18 @@ const correctionsOf = (h: { activations(): Activation[] }) => h.activations().fi
 
 test('a rewritten HEAD refused by the gate is published by the correction push leased on the origin tip Control read and recorded', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
-  const h = await harness(
-    t,
-    remote,
-    guest => [
-      askAfterRebase(),
-      {
-        kind: 'publish',
-        publish: (world, activation) => {
-          const policy = activation.pushPolicy as { expected: string; branch: string };
-          // The remote applies the lease: it replaces the tip only while it is still the expected one.
-          if (world.refs![policy.branch] === policy.expected) world.refs![policy.branch] = guest.head!;
-        },
-        end: 'success',
+  const h = await harness(t, remote, guest => [
+    askAfterRebase(),
+    {
+      kind: 'publish',
+      publish: (world, activation) => {
+        const policy = activation.pushPolicy as { expected: string; branch: string };
+        // The remote applies the lease: it replaces the tip only while it is still the expected one.
+        if (world.refs![policy.branch] === policy.expected) world.refs![policy.branch] = guest.head!;
       },
-    ],
-    { diskless: true },
-  );
+      end: 'success',
+    },
+  ]);
   await h.settle('question ended', released);
   const work = (await h.work())!;
   const execution = work.execution!;
@@ -377,21 +346,16 @@ test('after a refusal that saw local commits, a reset to the old origin tip is a
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
   // GitHub does not know a commit that was never pushed: the comparison does not conclude.
   remote.comparisons = { [`${rebased}...${wip}`]: 'unknown' };
-  const h = await harness(
-    t,
-    remote,
-    guest => [
-      askAfterRebase(),
-      {
-        kind: 'publish',
-        publish: () => {
-          guest.head = wip;
-        },
-        end: 'success',
+  const h = await harness(t, remote, guest => [
+    askAfterRebase(),
+    {
+      kind: 'publish',
+      publish: () => {
+        guest.head = wip;
       },
-    ],
-    { diskless: true },
-  );
+      end: 'success',
+    },
+  ]);
   await h.settle('question ended', released);
   const work = (await h.work())!;
   assert.deepEqual(
@@ -409,22 +373,17 @@ test('after a refusal that saw local commits, a reset to the old origin tip is a
 test('a lease that fails because origin moved after the Factory read it ends the return of control without capturing a new lease', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
   const human = '8'.repeat(40);
-  const h = await harness(
-    t,
-    remote,
-    () => [
-      askAfterRebase(),
-      {
-        kind: 'publish',
-        // Somebody else pushed meanwhile: the leased push is rejected and nothing of the Builder reaches origin.
-        publish: (world, activation) => {
-          world.refs![(activation.pushPolicy as { branch: string }).branch] = human;
-        },
-        end: 'success',
+  const h = await harness(t, remote, () => [
+    askAfterRebase(),
+    {
+      kind: 'publish',
+      // Somebody else pushed meanwhile: the leased push is rejected and nothing of the Builder reaches origin.
+      publish: (world, activation) => {
+        world.refs![(activation.pushPolicy as { branch: string }).branch] = human;
       },
-    ],
-    { diskless: true },
-  );
+      end: 'success',
+    },
+  ]);
   await h.settle('loss recorded', value => value?.losses?.length === 1 && !value.execution?.slot.held);
   const work = (await h.work())!;
   assert.deepEqual(

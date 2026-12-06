@@ -159,17 +159,15 @@ export const publishOwn =
   };
 
 /**
- * `diskless`: a sandbox that declares NO persistent disk: prepare returns no host checkout, start clones the commit Control names.
- * `persistentDisk`: a sandbox that declares a persistent disk, as Gondolin does: prepare returns the host checkout, the guest
- * workspace is observed by the preservation gate and start brings it to the commit Control names.
+ * The Execution ports of the flow tests, with the Sandbox double behaving as the Lambda adapter does: prepare returns no host checkout,
+ * every boot clones the commit Control names and receives the skill pack, the preservation gate observes the guest and a boot that runs
+ * into its rotation margin has its call interrupted.
  */
 export function executionDoubles(
   remote: Remote,
   scripts: Script[],
   options: {
     reviews?: boolean;
-    diskless?: boolean;
-    persistentDisk?: boolean;
     /** The monotonic clock of the Executions (boot clock and timeout), when the test controls it. */ clock?: AdapterExecutionPorts['clock'];
   } = {},
 ) {
@@ -206,7 +204,6 @@ export function executionDoubles(
     (remote.refs ??= {})[input.branch] = checkpointCommit;
     return { status: 'pushed', commit: checkpointCommit, ...(guest.checkpointUnkept ? { unkept: guest.checkpointUnkept } : {}) };
   }
-  const declared = options.diskless || options.persistentDisk;
   const ports: AdapterExecutionPorts = {
     ...(options.clock ? { clock: options.clock } : {}),
     builder: { skillPack: 'factory-skills-v6', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
@@ -217,71 +214,29 @@ export function executionDoubles(
         capacity: 1,
         configuration: { schemaVersion: 1 },
         sandbox: {
-          ...(options.diskless
-            ? {
-                capabilities: {
-                  docker: true,
-                  persistentDisk: false,
-                  bootDuration: { maxSeconds: 3600, rotationMarginSeconds: 600 },
-                  egress: { mediation: 'none' as const, publicTcp: true, udp: false, ipv6: false, privateNetwork: false },
-                },
-                async observeCheckout() {
-                  calls.push({ kind: 'observe-checkout' });
-                  return { status: 'unavailable' as const, code: 'CHECKOUT_NOT_ON_HOST' };
-                },
-                async interruptCalls(input) {
-                  calls.push({ kind: 'interrupt-calls', detail: input });
-                  const inFlight = yielding ? 1 : 0;
-                  yielding?.interrupt();
-                  return { status: 'interrupted' as const, calls: inFlight };
-                },
-                preservationGate,
-                checkpoint,
-              }
-            : options.persistentDisk
-              ? {
-                  capabilities: {
-                    docker: true,
-                    persistentDisk: true,
-                    bootDuration: null,
-                    egress: { mediation: 'http' as const, publicTcp: false, udp: false, ipv6: false, privateNetwork: false },
-                  },
-                  preservationGate,
-                  checkpoint,
-                }
-              : {}),
+          bootDuration: { maxSeconds: 3600, rotationMarginSeconds: 600 },
+          async interruptCalls(input) {
+            calls.push({ kind: 'interrupt-calls', detail: input });
+            const inFlight = yielding ? 1 : 0;
+            yielding?.interrupt();
+            return { status: 'interrupted' as const, calls: inFlight };
+          },
+          preservationGate,
+          checkpoint,
           async prepare(input) {
             // The declaration the guest is prepared from, when the Work has one.
             calls.push({ kind: 'prepare', ...(input.environment ? { detail: { commit: input.environment.commit, sha256: input.environment.sha256 } } : {}) });
-            if (options.diskless) return { status: 'success', environment: `env-${'c'.repeat(64)}` as never };
-            return {
-              status: 'success',
-              environment: `env-${'c'.repeat(64)}` as never,
-              seeds: [{ name: 'factory/skill-pack/factory-skills-v6', manifestSha256: 'f'.repeat(64), reused: false }],
-              checkout: {
-                path: '/workspace/checkout',
-                repository: input.checkout.repository,
-                repositoryId: input.checkout.repositoryId,
-                base: 'main',
-                branch: input.checkout.branch,
-                baseCommit: 'a'.repeat(40),
-                origin: 'https://github.com/acme/project.git',
-                reused: calls.filter(call => call.kind === 'prepare').length > 1,
-                preparedAt: new Date().toISOString(),
-              },
-            };
+            return { status: 'success', environment: `env-${'c'.repeat(64)}` as never };
           },
           async start(input) {
             calls.push({ kind: 'start', detail: input.checkout ?? null });
             calls.push({ kind: 'start-reason', detail: input.reason ?? 'start' });
-            if (declared && !input.checkout) return { status: 'failure', code: 'CHECKOUT_REQUIRED' };
+            if (!input.checkout) return { status: 'failure', code: 'CHECKOUT_REQUIRED' };
             return {
               status: 'success',
               boot: `boot-11111111-2222-4333-8444-${String(calls.length).padStart(12, '5')}` as never,
-              ...(options.diskless ? { seeds: [{ name: 'factory/skill-pack/factory-skills-v6', manifestSha256: 'f'.repeat(64), reused: false }] } : {}),
-              ...(options.diskless && guest.restored && calls.filter(call => call.kind === 'start').length > 1
-                ? { artifacts: structuredClone(guest.restored) as never }
-                : {}),
+              seeds: [{ name: 'factory/skill-pack/factory-skills-v6', manifestSha256: 'f'.repeat(64), reused: false }],
+              ...(guest.restored && calls.filter(call => call.kind === 'start').length > 1 ? { artifacts: structuredClone(guest.restored) as never } : {}),
             };
           },
           async stop(input) {

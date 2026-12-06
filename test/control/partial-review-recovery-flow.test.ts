@@ -9,7 +9,7 @@ import { pendingReviewerReservations, settleReviewerReservations } from '../../s
 import type { WorkRecord } from '../../src/control/durable/admission.js';
 import type { ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
 import type { BuilderDirective, HandoffEvent, Invocation, OpinionObservation } from '../../src/workers/index.js';
-import { comment, foreignPull, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { lambdaSandbox, comment, foreignPull, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { until } from '../runner/budget.js';
 
 // Flow level (S): real Control + Pi Durable + temporary SQLite. Doubled: GitHub, clocks, Sandbox lifecycle/identity, Workers (a scripted
@@ -76,18 +76,21 @@ function opinionOf(invocation: Invocation, findings: string[], conclusion?: Revi
   };
 }
 
-function doubles(script: {
-  captures: HandoffEvent[];
-  /** The captures of the n-th Builder activation (1-based) when a later Execution hands off again; default `captures`. */
-  capturesOf?: (activation: number) => HandoffEvent[];
-  behaviour: (role: Role, round: number, attempt: number) => Behaviour;
-  /** The Host identity of round N at its k-th observation (default: the capture's content). */ identity?: (round: number, call: number) => string | null;
-  /** A retry wait (ms) that never ends before an interruption, or that fails. Other durations (the Execution timer) sleep briefly for real. */
-  clock?: { hang?: number; reject?: number };
-  /** The reset a reviewer's Harness gives with a `quota` behaviour. */
-  quotaResetsAt?: string;
-  credentials?: Pick<AdapterExecutionPorts, 'builderCredential' | 'reviewerCredentials'>;
-}) {
+function doubles(
+  world: Remote,
+  script: {
+    captures: HandoffEvent[];
+    /** The captures of the n-th Builder activation (1-based) when a later Execution hands off again; default `captures`. */
+    capturesOf?: (activation: number) => HandoffEvent[];
+    behaviour: (role: Role, round: number, attempt: number) => Behaviour;
+    /** The Host identity of round N at its k-th observation (default: the capture's content). */ identity?: (round: number, call: number) => string | null;
+    /** A retry wait (ms) that never ends before an interruption, or that fails. Other durations (the Execution timer) sleep briefly for real. */
+    clock?: { hang?: number; reject?: number };
+    /** The reset a reviewer's Harness gives with a `quota` behaviour. */
+    quotaResetsAt?: string;
+    credentials?: Pick<AdapterExecutionPorts, 'builderCredential' | 'reviewerCredentials'>;
+  },
+) {
   const directives: BuilderDirective[] = [];
   const invocations: Invocation[] = [];
   const kinds: string[] = [];
@@ -159,6 +162,7 @@ function doubles(script: {
         capacity: 1,
         configuration: { schemaVersion: 1 },
         sandbox: {
+          ...lambdaSandbox(world),
           async prepare(input) {
             // A later Execution of the same Work reuses its preserved environment (required by a recovery's continuation context).
             const reused = prepared.has(input.workId);
@@ -195,12 +199,12 @@ function doubles(script: {
       },
     ],
     credentials: {
-      async issue() {
+      async issue(input) {
         return {
           delivery: { token: 'ghs_synthetic' },
           metadata: {
             role: 'builder',
-            purpose: 'builder-start',
+            purpose: input.purpose ?? 'builder-start',
             repository: 'acme/project',
             repositoryId: 3,
             installationId: 2,
@@ -345,14 +349,14 @@ function doubles(script: {
 
 async function harness(
   t: { after(fn: () => Promise<void>): void },
-  script: Parameters<typeof doubles>[0],
+  script: Parameters<typeof doubles>[1],
   limits: { recoveryLimit?: number; timeoutSeconds?: number } = {},
   world: { remote?: Remote; ticket?: number } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-review28-'));
   const remote: Remote = world.remote ?? { pulls: {}, issues: [remoteIssue(3)], comments: { 3: [] } };
   const github = githubDoubles(remote);
-  const execution = doubles(script);
+  const execution = doubles(remote, script);
   const time = manualClock();
   const control: Control = await openControl({
     storagePath: join(dir, 'control.sqlite'),

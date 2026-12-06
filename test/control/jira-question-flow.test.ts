@@ -8,7 +8,7 @@ import { openControl } from '../../src/control/index.js';
 import { requestRecovery } from '../../src/control/durable/control.js';
 import type { Control, AdapterExecutionPorts, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import type { WorkerQuestion } from '../../src/workers/index.js';
-import { githubDoubles, manualClock, scope } from './doubles.js';
+import { lambdaSandbox, githubDoubles, manualClock, scope, type Remote } from './doubles.js';
 import { card, jiraDoubles, jiraSource, type JiraRemote } from './jira-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
@@ -19,7 +19,7 @@ const sha = (question: string, context: string) => createHash('sha256').update(J
 const qid = '0b9c6a52-3d3e-4c8f-9a51-000000000017';
 type Call = { kind: string; detail?: unknown };
 
-function ports(calls: Call[], asks: number): AdapterExecutionPorts {
+function ports(world: Remote, calls: Call[], asks: number): AdapterExecutionPorts {
   let remaining = asks;
   return {
     builder: { skillPack: 'factory-skills-v1', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
@@ -29,6 +29,7 @@ function ports(calls: Call[], asks: number): AdapterExecutionPorts {
         capacity: 1,
         configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
         sandbox: {
+          ...lambdaSandbox(world),
           async prepare(input) {
             calls.push({ kind: 'prepare' });
             return {
@@ -122,10 +123,11 @@ function ports(calls: Call[], asks: number): AdapterExecutionPorts {
 
 async function harness(t: { after(fn: () => Promise<void>): void }, jira: JiraRemote, options: { asks?: number; recoveryLimit?: number } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-jira-question-'));
-  const github = githubDoubles({ issues: [], pulls: {} });
+  const world: Remote = { issues: [], pulls: {} };
+  const github = githubDoubles(world);
   const doubles = jiraDoubles(jira);
   const calls: Call[] = [];
-  const execution = ports(calls, options.asks ?? 1);
+  const execution = ports(world, calls, options.asks ?? 1);
   const storagePath = join(dir, 'control.sqlite');
   let current: { control: Control; stop: AbortController; running: Promise<unknown>; time: ReturnType<typeof manualClock> } | undefined;
   async function start() {

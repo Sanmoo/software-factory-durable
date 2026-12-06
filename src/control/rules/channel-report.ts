@@ -1,9 +1,9 @@
-import type { ChannelReport, SandboxCapabilities } from '../../contracts/index.js';
+import type { ChannelReport } from '../../contracts/index.js';
 import type { IndeterminateEffectRecord } from '../types.js';
 
 /**
- * v2 ticket 11 (V2-21), pure: what Control keeps of a sandbox's channel report. Control decides from the declared capability and the
- * report only; it never learns which sandbox is behind them.
+ * v2 ticket 11 (V2-21), pure: what Control keeps of a sandbox's channel report. Control decides from the report only; it never learns
+ * which sandbox is behind it.
  */
 /** The Work-scoped reason of an Execution whose tool channel could not be re-established while its environment was alive. */
 export const channelUnrecoverableCode = 'SANDBOX_CHANNEL_UNRECOVERABLE';
@@ -44,14 +44,3 @@ export function channelLossReason(unrecoverable: NonNullable<ChannelReport['unre
   const reason = `${channelUnrecoverableCode}: the tool channel could not be re-established in ${unrecoverable.attempts} attempts with the environment alive; Control ended the boot`;
   return (workspace ? `${reason}; ${workspace}` : reason).slice(0, 512);
 }
-
-/** Only a sandbox that declares channel recovery is asked what a dropped tool channel left unconfirmed. */
-export const asksChannelReport = (capabilities: Partial<Pick<SandboxCapabilities, 'channelRecovery'>> | undefined) => capabilities?.channelRecovery === true;
-/**
- * A boot ended with its channel unrecoverable is a recorded loss only without a persistent disk (Operator decision 6): ending it then loses
- * what the environment held and `origin` does not. With a persistent disk the workspace survives the boot.
- */
-export const channelLossRecorded = (
-  capabilities: Partial<Pick<SandboxCapabilities, 'persistentDisk'>> | undefined,
-  unrecoverable: ChannelReport['unrecoverable'],
-) => capabilities?.persistentDisk === false && unrecoverable !== null;

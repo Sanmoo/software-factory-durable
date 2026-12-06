@@ -67,7 +67,7 @@ async function harness(
     const [sleeper] = sleepers;
     return sleeper ? Promise.resolve(sleeper.until - at) : new Promise<number>(resolve => (armed = resolve));
   };
-  const doubles = lifecycleDoubles({ calendar, ...options });
+  const doubles = lifecycleDoubles(remote, { calendar, ...options });
   const time = manualClock();
   const path = storagePath ?? join(dir, 'control.sqlite');
   const control = await openControl({

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { Control, AdapterExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
-import { githubDoubles, manualClock, scope } from './doubles.js';
+import { lambdaSandbox, githubDoubles, manualClock, scope, type Remote } from './doubles.js';
 import { blockedBy, card, jiraDoubles, jiraSource, refOf, type JiraRemote } from './jira-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
@@ -13,7 +13,7 @@ import { untilHolds } from '../runner/budget.js';
 // entry label and visible blockers re-read by ID), on a branch named by the immutable issue ID, with the Card's text handed to the Builder
 // by the controller (no Jira client, no token, no `gh issue view`). Doubled: GitHub, Jira, clock and the execution boundaries.
 type Call = { kind: string; detail?: unknown };
-function ports(calls: Call[]): AdapterExecutionPorts {
+function ports(world: Remote, calls: Call[]): AdapterExecutionPorts {
   return {
     builder: { skillPack: 'factory-skills-v1', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
     sandboxes: [
@@ -22,6 +22,7 @@ function ports(calls: Call[]): AdapterExecutionPorts {
         capacity: 1,
         configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
         sandbox: {
+          ...lambdaSandbox(world),
           async prepare(input) {
             calls.push({ kind: 'prepare', detail: input });
             return {
@@ -103,14 +104,15 @@ function ports(calls: Call[]): AdapterExecutionPorts {
 
 async function harness(t: { after(fn: () => Promise<void>): void }, jira: JiraRemote) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-jira-dispatch-'));
-  const github = githubDoubles({ issues: [], pulls: {} });
+  const world: Remote = { issues: [], pulls: {} };
+  const github = githubDoubles(world);
   const doubles = jiraDoubles(jira);
   const calls: Call[] = [];
   const time = manualClock();
   const control: Control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
     runtimeInventory: 'empty',
-    execution: ports(calls),
+    execution: ports(world, calls),
     access: { tracker: github.tracker, repository: github.repository, repositories: [scope], sources: [jiraSource()], trackers: { jira: doubles.tracker } },
     polling: { intervalSeconds: 60, clock: time.clock },
   });

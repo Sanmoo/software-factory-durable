@@ -14,14 +14,10 @@ type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
 const kept = 50;
 
 /** What the Work owes now, before what it already told: a withdrawn Notice told nothing. */
-const due = (
-  work: WorkRecord,
-  missingCapabilities: readonly string[],
-  told = (work.notices ?? []).filter(item => item.publication.state !== 'withdrawn').map(item => item.key),
-) => noticesDue({ ...work, missingCapabilities, told });
+const due = (work: WorkRecord, told = (work.notices ?? []).filter(item => item.publication.state !== 'withdrawn').map(item => item.key)) =>
+  noticesDue({ ...work, told });
 /** Whether the Work still owes a recorded Notice now, whatever it already told: one that is not withdraws before being sent. */
-const owed = (work: WorkRecord, notice: WorkNotice, missingCapabilities: readonly string[]) =>
-  due(work, missingCapabilities, []).some(item => item.key === notice.key);
+const owed = (work: WorkRecord, notice: WorkNotice) => due(work, []).some(item => item.key === notice.key);
 
 /** A Work that may owe a Notice (one in its cycle, or an ended one its label did not restart); the rule decides which. */
 export const mayOweNotices = (work: WorkRecord) => work.result === 'open' || work.result === 'closed-unmerged' || Boolean(work.newCycleRefusal);
@@ -33,7 +29,6 @@ export const mayOweNotices = (work: WorkRecord) => work.result === 'open' || wor
 export async function recordNotices(
   session: Session,
   work_id: string,
-  missingCapabilities: readonly string[],
   /** In the same commit, what the recorded Notices also intend (a Jira Card's comment). */
   intend?: (tx: Tx, work: WorkRecord, recorded: readonly WorkNotice[]) => Promise<void>,
 ): Promise<number> {
@@ -41,7 +36,7 @@ export async function recordNotices(
     const work = (await tx.doc(works, work_id, null)).work;
     if (!work) return 0;
     const at = new Date().toISOString();
-    const recorded: WorkNotice[] = due(work, missingCapabilities).map(notice => ({
+    const recorded: WorkNotice[] = due(work).map(notice => ({
       noticeId: randomUUID(),
       ...notice,
       recordedAt: at,
@@ -59,10 +54,10 @@ export async function recordNotices(
  * The Notices of Jira Works, by the same rule as GitHub's: each one owed is recorded on the Work and, in the same commit, intended as a
  * recoverable comment on its origin Card, published by the Jira comment desk pass that follows.
  */
-export async function prepareJiraNotices(session: Session, readWorks: () => Promise<WorkRecord[]>, missing: (work: WorkRecord) => readonly string[]) {
+export async function prepareJiraNotices(session: Session, readWorks: () => Promise<WorkRecord[]>) {
   for (const work of await readWorks()) {
     if (!mayOweNotices(work) || work.ticket.tracker !== 'jira') continue;
-    await recordNotices(session, work.work_id, missing(work), async (tx, current, recorded) => {
+    await recordNotices(session, work.work_id, async (tx, current, recorded) => {
       if (current.ticket.tracker !== 'jira') return;
       for (const notice of recorded)
         await intendJiraComment(tx, {
@@ -91,7 +86,7 @@ const mirrored: Record<JiraCommentState, WorkNotice['publication']['state']> = {
  * Owner of the Notices on Jira Cards: posted while the Work still owes it (as GitHub's, re-read before the attempt), withdrawn otherwise; its
  * state is mirrored on the Work's Notice, and a withdrawn one told nothing.
  */
-export function jiraNoticeOwner(missing: (work: WorkRecord) => readonly string[]): JiraCommentOwner {
+export function jiraNoticeOwner(): JiraCommentOwner {
   const noticeOf = async (tx: Tx, effect: Parameters<JiraCommentOwner['wanted']>[1]) => {
     if (effect.purpose.kind !== 'notice') return { work: null, notice: null };
     const { noticeId } = effect.purpose;
@@ -101,7 +96,7 @@ export function jiraNoticeOwner(missing: (work: WorkRecord) => readonly string[]
   return {
     async wanted(tx, effect) {
       const { work, notice } = await noticeOf(tx, effect);
-      return work && notice && owed(work, notice, missing(work)) ? 'post' : 'withdraw';
+      return work && notice && owed(work, notice) ? 'post' : 'withdraw';
     },
     async withdrawn(tx, effect) {
       const { notice } = await noticeOf(tx, effect);
@@ -118,20 +113,14 @@ export function jiraNoticeOwner(missing: (work: WorkRecord) => readonly string[]
  * The publication transitions of a Notice, as the replies'. Before the attempt the Work is read again: a Notice whose Impediment left, or
  * whose Work ended, is `withdrawn` and never sent.
  */
-export async function recordNoticePublication(
-  session: Session,
-  work_id: string,
-  noticeId: string,
-  update: ReplyUpdate,
-  missingCapabilities: readonly string[],
-): Promise<string> {
+export async function recordNoticePublication(session: Session, work_id: string, noticeId: string, update: ReplyUpdate): Promise<string> {
   return session.commit(async tx => {
     const work = (await tx.doc(works, work_id, null)).work;
     const notice = work?.notices?.find(item => item.noticeId === noticeId);
     if (!work || !notice) return 'stale';
     const at = new Date().toISOString();
     const sendable = notice.publication.state === 'intended' || notice.publication.state === 'failed';
-    if (update.kind === 'begin' && sendable && !owed(work, notice, missingCapabilities)) {
+    if (update.kind === 'begin' && sendable && !owed(work, notice)) {
       Object.assign(notice.publication, { state: 'withdrawn', updatedAt: at });
       return 'withdrawn';
     }

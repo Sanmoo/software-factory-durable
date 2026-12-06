@@ -4,24 +4,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
-import type { CheckoutFingerprint, ProposalHandoff, ReviewOpinion } from '../../src/contracts/index.js';
+import type { ProposalHandoff, ReviewOpinion } from '../../src/contracts/index.js';
 import type { AdapterExecutionPorts, SandboxPort } from '../../src/control/types.js';
 import { createRecords } from '../../src/records/index.js';
 import { createWorkers, type Invocation, type WorkerQuestion, type WorkerSessionRef } from '../../src/workers/index.js';
-import type { Remote } from './doubles.js';
-
-/**
- * ADR 0011: the preservation gate a sandbox that declares its capabilities must have, for tests about something else. The scripted
- * Builder publishes nothing, so the guest is reported clean at the Work branch tip of `world`, created at the base tip when absent (as if
- * the Builder had pushed a branch without new commits).
- */
-export const publishedGate =
-  (world: Remote): NonNullable<SandboxPort['preservationGate']> =>
-  async ({ branch }) => {
-    const refs = (world.refs ??= {});
-    const tip = (refs[branch] ??= refs.main!);
-    return { status: 'observed', head: tip, modified: 0, untracked: 0, stashes: 0, remote: { state: 'present', sha: tip } };
-  };
+import { lambdaSandbox, type Remote } from './doubles.js';
 
 export type HostState = {
   prepared: string[];
@@ -123,6 +110,8 @@ export function recoveryDoubles(
   dir: string,
   scripts: RecoveryScript[],
   options: {
+    /** The doubled GitHub the preservation gate reports the guest against. */
+    world: Remote;
     capacity?: number;
     observe?: boolean;
     observeStart?: boolean;
@@ -137,13 +126,9 @@ export function recoveryDoubles(
     startRefusal?: () => { status: 'failure' | 'indeterminate'; code: string; detail?: string } | undefined;
     /** Ticket 47: what a successful start reports besides its boot (previous stop result). */
     startReport?: () => Record<string, unknown>;
-    /** Ticket 48: the Host's checkout fingerprint (absent = the port is not composed). */
-    observeCheckout?: (environment: string) => CheckoutFingerprint;
-    /** Ticket 48: what a confirmed stop reports about the guest shutdown (ticket 47). */
-    guestShutdown?: { result: 'clean' | 'forced'; reason: string };
     /** Ticket 24: the Builder script chosen by the activation itself (e.g. per Work); `undefined` falls back to the ordered `scripts`. */
     script?: (invocation: Invocation) => RecoveryScript | undefined;
-  } = {},
+  },
 ) {
   const prompts: { executionId: string; phaseId: string; prompt: string }[] = [];
   const log = (kind: string, detail?: unknown) =>
@@ -260,6 +245,7 @@ export function recoveryDoubles(
         capacity: options.capacity ?? 1,
         configuration: { schemaVersion: 1 },
         sandbox: {
+          ...lambdaSandbox(options.world),
           async observeProposal() {
             return {
               status: 'observed',
@@ -356,17 +342,8 @@ export function recoveryDoubles(
                   cessationConfirmed: true,
                   termination: readHost(dir).forced ? 'forced' : 'unconfirmed',
                   guestFinalization: 'observed',
-                  ...(options.guestShutdown ? { guestShutdown: options.guestShutdown as never } : {}),
                 };
           },
-          ...(options.observeCheckout
-            ? {
-                async observeCheckout(input: { environment: string }) {
-                  log('observe-checkout', input);
-                  return options.observeCheckout!(input.environment);
-                },
-              }
-            : {}),
           ...(options.observe === false
             ? {}
             : {
@@ -388,13 +365,13 @@ export function recoveryDoubles(
       },
     ],
     credentials: {
-      async issue() {
+      async issue(input) {
         log('issue');
         return {
           delivery: { token: 'ghs_syntheticRecoveryGrant0123' },
           metadata: {
             role: 'builder',
-            purpose: 'builder-start',
+            purpose: input.purpose ?? 'builder-start',
             repository: 'acme/project',
             repositoryId: 3,
             installationId: 2,

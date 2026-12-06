@@ -31,7 +31,7 @@ async function harness(
   const github = githubDoubles(remote);
   const queue: Script[] = [];
   const mono = executionClock();
-  const execution = executionDoubles(remote, queue, { diskless: true, clock: mono.clock });
+  const execution = executionDoubles(remote, queue, { clock: mono.clock });
   queue.push(...scripts(execution.guest));
   let quotaRefusals = options.swapQuotaRefusals ?? 0;
   const start = execution.sandbox.start;

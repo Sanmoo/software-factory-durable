@@ -1,6 +1,7 @@
 // Ticket 29 on top of tickets 30/31: usage reads the Work's Records session copy once the environment is gone; a copy or log removed by a
 // retention sweep is `expired` (an explicit cleanup's is `removed`), never absent/zero; a forgotten Work answers with its minimal memory.
 import assert from 'node:assert/strict';
+import { bootDuration } from './doubles.js';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -21,7 +22,7 @@ function ports(root: string): AdapterExecutionPorts {
   };
   const workers = createWorkers({ root, knownSecrets: [], profile: { id: 'p' } as never });
   return {
-    sandboxes: [{ adapter: 'sandbox', capacity: 1, configuration: {}, sandbox: { prepare: fail, start: fail, stop: fail } }],
+    sandboxes: [{ adapter: 'sandbox', capacity: 1, configuration: {}, sandbox: { bootDuration, prepare: fail, start: fail, stop: fail } }],
     workers: { activate: fail, deliver: fail, observeUsage: input => workers.observeUsage(input) },
     credentials: {} as never,
     builder: {},

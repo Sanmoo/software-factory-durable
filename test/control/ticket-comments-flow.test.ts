@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { Control, AdapterExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
 import type { WorkerQuestion } from '../../src/workers/index.js';
-import { comment, factoryAppId, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { lambdaSandbox, comment, factoryAppId, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { card, jiraDoubles, jiraSource, type JiraRemote } from './jira-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
@@ -20,7 +20,7 @@ const qid = '0b9c6a52-3d3e-4c8f-9a51-000000000074';
 type Call = { kind: string; prompt?: string };
 
 /** Each activation is a NEW session (no session observation): `asks` first activations end with a Question, the others complete. */
-function ports(calls: Call[], asks: number): AdapterExecutionPorts {
+function ports(world: Remote, calls: Call[], asks: number): AdapterExecutionPorts {
   let remaining = asks;
   return {
     builder: { skillPack: 'factory-skills-v13', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
@@ -30,6 +30,7 @@ function ports(calls: Call[], asks: number): AdapterExecutionPorts {
         capacity: 1,
         configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
         sandbox: {
+          ...lambdaSandbox(world),
           async prepare(input) {
             calls.push({ kind: 'prepare' });
             return {
@@ -127,7 +128,7 @@ async function harness(
   const control: Control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
     runtimeInventory: 'empty',
-    execution: ports(calls, options.asks ?? 0),
+    execution: ports(remote, calls, options.asks ?? 0),
     access: {
       tracker: github.tracker,
       repository: github.repository,

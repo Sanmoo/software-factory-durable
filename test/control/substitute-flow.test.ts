@@ -43,7 +43,7 @@ async function harness(
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
   const github = githubDoubles(remote);
   const queue: Script[] = [];
-  const execution = executionDoubles(remote, queue, { diskless: true });
+  const execution = executionDoubles(remote, queue);
   queue.push(...scripts(execution.guest));
   const watched: { boot: string; end(reason: string): void }[] = [];
   const reports: { environment: string; boot: string }[] = [];
@@ -62,7 +62,6 @@ async function harness(
           ...execution.ports.sandboxes[0]!,
           sandbox: {
             ...execution.sandbox,
-            capabilities: { ...execution.sandbox.capabilities!, environmentWatch: true, channelRecovery: true },
             start: async input => {
               const started = await start(input);
               if (started.status === 'success') boots.push(started.boot);

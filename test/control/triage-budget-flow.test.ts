@@ -6,7 +6,7 @@ import { triageRequests } from '../../src/control/durable/triage-requests.js';
 import type { ControlStatus, ListView, SourceTriage, TicketSource } from '../../src/control/types.js';
 import { untilHolds } from '../runner/budget.js';
 import { budgetDoubles } from './budget-doubles.js';
-import { applyLabel, remoteIssue, scope, type RemoteIssue } from './doubles.js';
+import { applyLabel, remoteIssue, scope, type Remote, type RemoteIssue } from './doubles.js';
 import { card, jiraSource, relabel } from './jira-doubles.js';
 import { call, firstPrompt, hang, trackerWrites, triageWorld, unavailable, type ModelTurn } from './triage-investigation-fixture.js';
 
@@ -41,9 +41,10 @@ function gated(turn: ModelTurn) {
 test('three requests of two sources and capacity 1 are investigated one at a time in global arrival order, and no Slot is consumed', async t => {
   const gates = [gated(conclude), gated(conclude), gated(conclude)];
   // The one Slot of the installation is held by a Work whose Builder is running.
-  const execution = budgetDoubles([{ kind: 'hang' }]);
+  const world: Remote = { issues: [remoteIssue(3), triageIssue(7), triageIssue(9)], pulls: {} };
+  const execution = budgetDoubles([{ kind: 'hang' }], { world });
   const w = await triageWorld(t, {
-    github: { issues: [remoteIssue(3), triageIssue(7), triageIssue(9)], pulls: {} },
+    github: world,
     jira: { cards: [triageCard('81017', 'PAG-42')] },
     sources: [githubSource, jiraSource({ triage })],
     script: gates.map(gate => gate.turn),

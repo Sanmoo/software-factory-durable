@@ -27,21 +27,13 @@ test('the Lambda adapter is selected with the acceptance profile as defaults', (
   assert.deepEqual(selectSandboxAdapter(selection.configuration), selection);
 });
 
-test('the Lambda adapter declares Docker, no disk that survives the boot, its boot duration and margin, and unmediated public TCP egress', () => {
+test('the Lambda adapter hands Control its boot duration and margin, and nothing else of its profile', () => {
   const selection = selectSandboxAdapter({ ...minimal, maxBootSeconds: 1800, rotationMarginSeconds: 300 });
   assert.equal(selection.status, 'selected');
   if (selection.status !== 'selected') return;
-  assert.deepEqual(selection.capabilities, {
-    docker: true,
-    persistentDisk: false,
-    bootDuration: { maxSeconds: 1800, rotationMarginSeconds: 300 },
-    egress: { mediation: 'none', publicTcp: true, udp: false, ipv6: false, privateNetwork: false },
-    channelRecovery: true,
-    environmentWatch: true,
-    reviewerBash: true,
-  });
-  // V2-29: what Control receives (the capabilities) carries no region, size, architecture, account or AWS profile.
-  assert.doesNotMatch(JSON.stringify(selection.capabilities), /us-east-1|arm64|1024|factory|acme/);
+  assert.deepEqual(selection.bootDuration, { maxSeconds: 1800, rotationMarginSeconds: 300 });
+  // V2-29: what Control receives carries no region, size, architecture, account or AWS profile.
+  assert.doesNotMatch(JSON.stringify(selection.bootDuration), /us-east-1|arm64|1024|factory|acme/);
 });
 
 test('a boot duration above 3600 s is accepted; the service maximum, a margin that leaves no boot and unknown keys are refused', () => {

@@ -1,6 +1,6 @@
 /**
  * The port of the Investigation Environment. One environment per attempt of a Triage request, local to the Control's Host
- * in every installation. It never goes through `sandbox.adapter` nor `SandboxCapabilities`: that selector is the lifecycle of a Work's
+ * in every installation. It never goes through `sandbox.adapter`: that selector is the lifecycle of a Work's
  * environment. Types only; the first implementation is `systemd.ts` (bubblewrap inside a transient unit of the user manager).
  */
 

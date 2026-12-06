@@ -25,14 +25,9 @@ const boot = (
   begin: BootLedgerEntry['begin'] = 'start',
 ): BootLedgerEntry => ({ boot: `boot-${n}`, executionId: `exec-${n}`, begin, end, startTip: from, endTip: to, at: `2026-11-21T10:0${n}:00.000Z` });
 
-test('the boot clock comes from the declared capability: the margin starts at max minus margin, the interruption at half the margin, and the boot ends at max', () => {
+test('the boot clock comes from the profile boot duration: the margin starts at max minus margin, the interruption at half the margin, and the boot ends at max', () => {
   assert.deepEqual(bootSchedule({ maxSeconds: 3600, rotationMarginSeconds: 600 }), { marginAtMs: 3000000, interruptAtMs: 3300000, endAtMs: 3600000 });
   assert.deepEqual(bootSchedule({ maxSeconds: 7200, rotationMarginSeconds: 900 }), { marginAtMs: 6300000, interruptAtMs: 6750000, endAtMs: 7200000 });
-});
-
-test('a sandbox that declares no boot duration never rotates', () => {
-  assert.equal(bootSchedule(null), null);
-  assert.equal(bootSchedule(undefined), null);
 });
 
 test('two consecutive boots ended by a swap or a loss with no new commit published during either block the third boot', () => {

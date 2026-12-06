@@ -1,9 +1,8 @@
 import { z } from 'zod';
-import type { SandboxCapabilities } from '../../contracts/index.js';
 
 /**
  * v2 ticket 02 (V2-29, V2-12, V2-31): the Lambda adapter's OWN profile. Region, architecture, size, boot duration, rotation margin and
- * observation interval live here, inside the adapter; Control receives only the declared capabilities (`lambdaCapabilities`).
+ * observation interval live here, inside the adapter; Control receives only the boot duration (`lambdaBootDuration`).
  * `awsProfile` is the NAME of an AWS CLI profile the Operator configured outside the Factory: the Factory never stores or accepts
  * credentials, so the schema is strict (no credential key exists) and a value shaped like an access key id is refused.
  * Defaults are the acceptance profile: us-east-1, ARM64, baseline 1 GB / 0.5 vCPU with a 4 GB / 2 vCPU peak, every additional OS
@@ -43,21 +42,9 @@ export const provenMaxBootSeconds = 3600;
 /** The acceptance profile (V2-29): the only region/architecture/size the proofs exercised. */
 export const acceptanceProfile = Object.freeze({ region: 'us-east-1', architecture: 'arm64', baselineMemoryMiB: 1024 });
 
-/** V2-03: what the Lambda adapter declares. Nothing else of the profile reaches Control. */
-export function lambdaCapabilities(profile: LambdaProfile): SandboxCapabilities {
-  return Object.freeze({
-    docker: true,
-    persistentDisk: false,
-    bootDuration: Object.freeze({ maxSeconds: profile.maxBootSeconds, rotationMarginSeconds: profile.rotationMarginSeconds }),
-    // V2-25, `INTERNET_EGRESS`: any public IPv4 destination by TCP, unmediated and unfiltered; no outbound UDP or IPv6; no VPC.
-    egress: Object.freeze({ mediation: 'none', publicTcp: true, udp: false, ipv6: false, privateNetwork: false }),
-    // V2-21: a dropped channel is recovered while the MicroVM lives (`lambda/tools.ts`).
-    channelRecovery: true,
-    // V2-15: the boot owner asks the service about the environment every `observationIntervalSeconds` (`lambda/tools.ts`).
-    environmentWatch: true,
-    // The reviewers' Bash runs as the guest's read-only `reviewer` user (`lambda/tools.ts`).
-    reviewerBash: true,
-  });
+/** V2-12: the boot duration of the profile, the only part of it that reaches Control. */
+export function lambdaBootDuration(profile: LambdaProfile): { maxSeconds: number; rotationMarginSeconds: number } {
+  return Object.freeze({ maxSeconds: profile.maxBootSeconds, rotationMarginSeconds: profile.rotationMarginSeconds });
 }
 
 /**

@@ -7,7 +7,7 @@ import { openControl } from '../../src/control/index.js';
 import type { Control, AdapterExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
 import type { GateEvidence, HandoffDeclarations, ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
 import type { BuilderDirective, HandoffEvent, Invocation } from '../../src/workers/index.js';
-import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { lambdaSandbox, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { until } from '../runner/budget.js';
 
 // Flow level (S): real Control + Pi Durable + temporary SQLite. Doubled: GitHub, clock, Sandbox lifecycle/identity, Workers (a scripted
@@ -64,7 +64,11 @@ const capture = (
 });
 type Verdict = 'clean' | 'fail' | string[];
 
-function doubles(control: () => Control, script: { captures: HandoffEvent[]; verdicts: (role: 'standards' | 'spec', round: number) => Verdict; max?: number }) {
+function doubles(
+  world: Remote,
+  control: () => Control,
+  script: { captures: HandoffEvent[]; verdicts: (role: 'standards' | 'spec', round: number) => Verdict; max?: number },
+) {
   const directives: BuilderDirective[] = [];
   const invocations: Invocation[] = [];
   const kinds: string[] = [];
@@ -93,6 +97,7 @@ function doubles(control: () => Control, script: { captures: HandoffEvent[]; ver
         capacity: 1,
         configuration: { schemaVersion: 1 },
         sandbox: {
+          ...lambdaSandbox(world),
           async prepare(input) {
             return {
               status: 'success',
@@ -133,12 +138,12 @@ function doubles(control: () => Control, script: { captures: HandoffEvent[]; ver
       },
     ],
     credentials: {
-      async issue() {
+      async issue(input) {
         return {
           delivery: { token: 'ghs_synthetic' },
           metadata: {
             role: 'builder',
-            purpose: 'builder-start',
+            purpose: input.purpose ?? 'builder-start',
             repository: 'acme/project',
             repositoryId: 3,
             installationId: 2,
@@ -255,11 +260,11 @@ function doubles(control: () => Control, script: { captures: HandoffEvent[]; ver
   return { ports, directives, invocations, kinds };
 }
 
-async function harness(t: { after(fn: () => Promise<void>): void }, script: Parameters<typeof doubles>[1]) {
+async function harness(t: { after(fn: () => Promise<void>): void }, script: Parameters<typeof doubles>[2]) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-review13-'));
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const github = githubDoubles(remote);
-  const execution = doubles(() => control!, script);
+  const execution = doubles(remote, () => control!, script);
   const control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
     runtimeInventory: 'empty',
@@ -370,7 +375,7 @@ test('AC1/AC4/AC5/AC6: a fixed finding gets a new round of BOTH reviewers on the
   assert.match(h.execution.directives[2]!.prompt, /holds exactly the content reviewed in round 2/);
   assert.equal(execution.request.promptSha256 !== null, true);
   const builder = h.execution.invocations[0]!;
-  assert.deepEqual(builder.handoff, { baseCommit: 'a'.repeat(40), rounds: { first: 1, max: 4 } });
+  assert.deepEqual(builder.handoff, { baseCommit: 'b'.repeat(40), rounds: { first: 1, max: 4 } });
   assert.match(builder.prompt, /reviews=factory-handoff review-rounds=multi/);
   const verification = execution.review!.verification!;
   assert.deepEqual(

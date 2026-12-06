@@ -5,13 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ControlStatus, AdapterExecutionPorts, ListView } from '../../src/control/types.js';
-import { applyLabel, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { lambdaSandbox, applyLabel, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Cycle flow level: real Control (poller, cycle desk, dispatcher, Pi Durable + SQLite). Doubled: GitHub, clock, Sandbox lifecycle, Workers
 // and credentials. Each activation hangs until the test completes it, or until its activity signal aborts. Not evidence of real GitHub/VM.
 const environment = `env-${'c'.repeat(64)}`;
-function ports(calls: string[], options: { stopConfirmed: () => boolean; startGate?: () => Promise<void> }) {
+function ports(world: Remote, calls: string[], options: { stopConfirmed: () => boolean; startGate?: () => Promise<void> }) {
   const pending: { complete: () => void }[] = [];
   const execution: AdapterExecutionPorts = {
     builder: { skillPack: 'factory-skills-v1', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
@@ -21,6 +21,7 @@ function ports(calls: string[], options: { stopConfirmed: () => boolean; startGa
         capacity: 1,
         configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
         sandbox: {
+          ...lambdaSandbox(world),
           async prepare(input) {
             calls.push('prepare');
             return {
@@ -117,7 +118,7 @@ async function harness(
   const storagePath = join(dir, 'control.sqlite');
   const github = githubDoubles(remote);
   const calls: string[] = [];
-  const { execution, complete } = ports(calls, {
+  const { execution, complete } = ports(remote, calls, {
     stopConfirmed: options.stopConfirmed ?? (() => true),
     ...(options.startGate ? { startGate: options.startGate } : {}),
   });

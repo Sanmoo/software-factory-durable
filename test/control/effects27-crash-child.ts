@@ -18,8 +18,8 @@ const scripts: Record<string, RecoveryScript[]> = {
 };
 if (!scripts[mode]) throw new Error('UNKNOWN_MODE');
 let cut = false;
-const doubles = recoveryDoubles(dir, scripts[mode]!);
 const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+const doubles = recoveryDoubles(dir, scripts[mode]!, { world: remote });
 const github = githubDoubles(remote);
 if (mode === 'question-post') {
   const post = github.tracker.postComment.bind(github.tracker);

@@ -1,6 +1,7 @@
 // Ticket 29: inspection flows over the REAL public Control (Pi Durable/SQLite), REAL protected Records captures and REAL preserved Pi
 // session files read through the REAL Workers usage facet (`createWorkers().observeUsage`). GitHub, Sandbox and model are not used.
 import assert from 'node:assert/strict';
+import { bootDuration } from './doubles.js';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,7 +22,7 @@ function ports(root: string, overrides: Partial<AdapterExecutionPorts> = {}): Ad
     profile: { id: 'p', systemPrompt: 'x', auth: 'oauth', providerId: 'openai-codex', modelId: 'gpt-5.5', api: 'x' } as never,
   });
   return {
-    sandboxes: [{ adapter: 'sandbox', capacity: 2, configuration: {}, sandbox: { prepare: fail, start: fail, stop: fail } }],
+    sandboxes: [{ adapter: 'sandbox', capacity: 2, configuration: {}, sandbox: { bootDuration, prepare: fail, start: fail, stop: fail } }],
     workers: { activate: fail, deliver: fail, observeUsage: input => workers.observeUsage(input) },
     credentials: {} as never,
     builder: {},

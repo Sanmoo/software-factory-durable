@@ -10,14 +10,14 @@ import { app, executionDoubles, humanPush, publishOwn, pushAs, pushWip, type Act
 import { untilHolds } from '../runner/budget.js';
 
 // v2 ticket 06 (Operator decision 1A/2a; V2-05, V2-08), flow level: real Control + Pi Durable + temporary SQLite with the real review rounds
-// and end-of-Execution verification. Doubled: GitHub, clock, the Sandbox (declaring NO persistent disk, or the MVP one), Workers and
-// credentials. Control branches on the declared capability only. Not evidence of a real sandbox, worker or GitHub.
+// and end-of-Execution verification. Doubled: GitHub, clock, the Sandbox (behaving as the Lambda adapter: no disk survives the boot),
+// Workers and credentials. Not evidence of a real sandbox, worker or GitHub.
 const main = 'b'.repeat(40),
   head = 'd'.repeat(40);
-async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote, scripts: Script[], options: { diskless: boolean }) {
+async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote, scripts: Script[]) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-inboot-publication-'));
   const github = githubDoubles(remote);
-  const execution = executionDoubles(remote, scripts, options);
+  const execution = executionDoubles(remote, scripts);
   const time = manualClock();
   const control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
@@ -63,15 +63,10 @@ const branchOf = (activation: Activation) => /branch=(\S+)/.exec(activation.prom
 
 test('without a persistent disk a Work goes from the Ticket to its own draft PR in ONE Execution and ONE boot: verified, then published by the same boot', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
-  const h = await harness(
-    t,
-    remote,
-    [
-      { kind: 'implement', head },
-      { kind: 'publish', publish: publishOwn(), end: 'success' },
-    ],
-    { diskless: true },
-  );
+  const h = await harness(t, remote, [
+    { kind: 'implement', head },
+    { kind: 'publish', publish: publishOwn(), end: 'success' },
+  ]);
   await h.settle('published', value => value?.publication?.state === 'published');
   const work = (await h.work())!;
   const executions = executionsOf(work);
@@ -140,65 +135,12 @@ test('without a persistent disk a Work goes from the Ticket to its own draft PR 
   assert.deepEqual(order, ['gate', 'stop']);
 });
 
-test('the same scenario on a sandbox composed without a capability declaration (before v2) keeps the MVP flow: a second, publish-only Execution on the preserved workspace', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
-  const h = await harness(
-    t,
-    remote,
-    [
-      { kind: 'implement', head },
-      { kind: 'publish', publish: publishOwn(), end: 'success' },
-    ],
-    { diskless: false },
-  );
-  await h.settle('published', value => value?.publication?.state === 'published');
-  const work = (await h.work())!;
-  const executions = executionsOf(work);
-  assert.deepEqual(
-    executions.map(item => [
-      item.request.resume?.reason ?? null,
-      item.request.publishInBoot ?? null,
-      item.credential?.purpose,
-      item.inBootPublication ?? null,
-      item.origin ?? null,
-    ]),
-    [
-      [null, null, 'builder-start', null, null],
-      ['PUBLICATION_REQUESTED', null, 'builder-publish', null, null],
-    ],
-  );
-  assert.deepEqual(h.kinds(), ['prepare', 'start', 'issue', 'activate', 'stop', 'prepare', 'start', 'issue', 'activate', 'stop']);
-  assert.deepEqual(
-    h.execution.calls.filter(call => call.kind === 'start').map(call => call.detail),
-    [null, null],
-    'the host checkout is prepared; nothing is cloned in the guest',
-  );
-  // The working Builder of a sandbox that keeps its disk gets no push policy at all, as in the MVP (final review, must-fix 2).
-  assert.deepEqual(
-    h.activations().map(item => [item.phaseId, item.pushPolicy && 'wip' in (item.pushPolicy as object)]),
-    [
-      ['builder-initial', null],
-      ['builder-publication', false],
-    ],
-  );
-  // v2 ticket 07: a sandbox that keeps its disk has no preservation gate.
-  assert.deepEqual(
-    [h.execution.calls.filter(call => call.kind === 'gate').length, work.preservation ?? null, executions.map(item => item.preservationGate ?? null)],
-    [0, null, [null, null]],
-  );
-});
-
 test('without a persistent disk nothing boots while `origin` cannot be read: the Slot is released and the Work starts once it is readable', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main: 'unknown' } };
-  const h = await harness(
-    t,
-    remote,
-    [
-      { kind: 'implement', head },
-      { kind: 'publish', publish: publishOwn(), end: 'success' },
-    ],
-    { diskless: true },
-  );
+  const h = await harness(t, remote, [
+    { kind: 'implement', head },
+    { kind: 'publish', publish: publishOwn(), end: 'success' },
+  ]);
   await h.settle('released', value => value?.execution?.state === 'released');
   const refused = (await h.work())!;
   assert.deepEqual(
@@ -220,7 +162,7 @@ test('A6: an undecided discovery in the boot blocks only until the preservation 
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main }, refsUnknown: true };
   // v2 ticket 07: the unpublished verified commit is refused by the preservation gate and the Builder publishes it as work in progress.
   const scripts: Script[] = [{ kind: 'implement', head }];
-  const h = await harness(t, remote, scripts, { diskless: true });
+  const h = await harness(t, remote, scripts);
   scripts.push({ kind: 'publish', publish: pushWip(h.execution.guest, head), end: 'success' }, { kind: 'publish', publish: publishOwn(), end: 'success' });
   await h.settle('ended', value => value?.execution?.end?.cessation === 'confirmed' && !value.execution.slot.held);
   let work = (await h.work())!;
@@ -261,15 +203,10 @@ test('A6: an undecided discovery in the boot blocks only until the preservation 
 test('A6: an incomplete read in the boot with the verified commit already on the Work branch never blocks: it is published once the read is complete', async t => {
   // The acceptance case: the base protection read was denied while the discovery itself read the own branch at the verified head.
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main }, baseProtection: { state: 'unknown', code: 'GITHUB_ACCESS_DENIED' } };
-  const h = await harness(
-    t,
-    remote,
-    [
-      { kind: 'implement', head, during: (world, activation) => pushAs(world, branchOf(activation), head, app) },
-      { kind: 'publish', publish: publishOwn(), end: 'success' },
-    ],
-    { diskless: true },
-  );
+  const h = await harness(t, remote, [
+    { kind: 'implement', head, during: (world, activation) => pushAs(world, branchOf(activation), head, app) },
+    { kind: 'publish', publish: publishOwn(), end: 'success' },
+  ]);
   await h.settle('ended', value => value?.execution?.end?.cessation === 'confirmed' && !value.execution.slot.held);
   for (let cycle = 0; cycle < 2; cycle += 1) await h.settle('cycle', () => true);
   let work = (await h.work())!;
@@ -290,15 +227,10 @@ const wip = 'e'.repeat(40);
 test("V2-07: work in progress the working Builder pushed with the Factory App identity is the Factory's own tip: the verified commit is published over exactly it", async t => {
   // The verified commit descends from the work in progress (the WIP push is never forced): Control's later preservation check reads that.
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main }, graph: { [head]: [wip] } };
-  const h = await harness(
-    t,
-    remote,
-    [
-      { kind: 'implement', head, during: (world, activation) => pushAs(world, branchOf(activation), wip, app) },
-      { kind: 'publish', publish: publishOwn(), end: 'success' },
-    ],
-    { diskless: true },
-  );
+  const h = await harness(t, remote, [
+    { kind: 'implement', head, during: (world, activation) => pushAs(world, branchOf(activation), wip, app) },
+    { kind: 'publish', publish: publishOwn(), end: 'success' },
+  ]);
   await h.settle('published', value => value?.publication?.state === 'published');
   const work = (await h.work())!;
   assert.deepEqual(
@@ -312,17 +244,14 @@ test("V2-07: work in progress the working Builder pushed with the Factory App id
   assert.deepEqual(work.impediments, []);
 });
 
-test('NEGATIVE (MVP §10.1): a tip somebody else pushed to the Work branch before any PR is still an unknown change and blocks, with or without a persistent disk', async t => {
-  for (const diskless of [true, false]) {
-    const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
-    const scripts: Script[] = [{ kind: 'implement', head, during: (world, activation) => humanPush(world, branchOf(activation), wip) }];
-    const h = await harness(t, remote, scripts, { diskless });
-    if (diskless) scripts.push({ kind: 'publish', publish: () => {}, end: 'success' }, { kind: 'publish', publish: () => {}, end: 'success' });
-    await h.settle('blocked', value => value?.publication?.state === 'blocked');
-    assert.deepEqual(
-      (await h.work())!.publication!.reasons.filter(reason => reason === 'REMOTE_BRANCH_UNKNOWN_CHANGE'),
-      ['REMOTE_BRANCH_UNKNOWN_CHANGE'],
-      `diskless=${diskless}`,
-    );
-  }
+test('NEGATIVE (MVP §10.1): a tip somebody else pushed to the Work branch before any PR is still an unknown change and blocks', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
+  const scripts: Script[] = [{ kind: 'implement', head, during: (world, activation) => humanPush(world, branchOf(activation), wip) }];
+  const h = await harness(t, remote, scripts);
+  scripts.push({ kind: 'publish', publish: () => {}, end: 'success' }, { kind: 'publish', publish: () => {}, end: 'success' });
+  await h.settle('blocked', value => value?.publication?.state === 'blocked');
+  assert.deepEqual(
+    (await h.work())!.publication!.reasons.filter(reason => reason === 'REMOTE_BRANCH_UNKNOWN_CHANGE'),
+    ['REMOTE_BRANCH_UNKNOWN_CHANGE'],
+  );
 });

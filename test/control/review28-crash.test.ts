@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ListView, WorkView } from '../../src/control/types.js';
-import { githubDoubles, manualClock, remoteIssue, scope } from './doubles.js';
+import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { readHost, recoveryDoubles, type RecoveryScript, type Review28, workerWritesSettled } from './recovery-doubles.js';
 import { until as untilValue } from '../runner/budget.js';
 
@@ -31,8 +31,9 @@ async function crash(dir: string, mode: string) {
 }
 
 async function reopen(t: { after(fn: () => Promise<void>): void }, dir: string, scripts: RecoveryScript[], review28: Review28) {
-  const doubles = recoveryDoubles(dir, scripts, { review28 });
-  const github = githubDoubles({ pulls: {}, issues: [remoteIssue(3)] });
+  const world: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const doubles = recoveryDoubles(dir, scripts, { world, review28 });
+  const github = githubDoubles(world);
   const time = manualClock();
   const control: Control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
@@ -139,14 +140,8 @@ test('AC1/AC3/AC4/AC6/AC7 handoff crash: the lost Standards opinion is found in 
     'located once',
   );
   assert.ok(work.history.some(item => item.event === 'opinion-carried' && 'detail' in item && /records-discovery/.test(item.detail ?? '')));
-  // The substitute session: ticket 26's explicit instruction plus the preserved review state as context only (not proof of consumption).
-  const prompt = h.doubles.prompts.at(-1)!.prompt;
-  assert.match(prompt, /^Factory recovery instruction/);
-  assert.match(
-    prompt,
-    /PRESERVED REVIEW STATE of the previous Execution — round 1 \(reviewing; conclusion not concluded; delivery to the previous Builder session: not-requested\)/,
-  );
-  assert.match(prompt, /keeps the valid opinions if the proposal is unchanged/);
+  // The crash ended the boot uninspected: a loss, so the recovery is a substitute session of that loss (ADR 0011).
+  assert.match(h.doubles.prompts.at(-1)!.prompt, /^Factory substitute-session package \(recovery after a LOSS\)/m);
   assert.equal(work.budget!.recoveries.consumed, 1, 'only the operational recovery of the Execution; carrying the opinion charges nothing');
 });
 

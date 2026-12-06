@@ -28,6 +28,7 @@ async function harness(
   let current: { control: Control; stop: AbortController; running: Promise<{ kind: string }>; time: ReturnType<typeof manualClock> } | undefined;
   const execution = budgetDoubles(scripts, {
     ...options,
+    world: remote,
     onPrepare: async () => {
       await options.onPrepare?.();
     },
@@ -411,7 +412,7 @@ test('AC2 (ticket 26): an owner stop after preparation but before any start requ
   const reopened = await openControl({
     storagePath: h.storagePath,
     runtimeInventory: 'empty',
-    execution: budgetDoubles([]).ports,
+    execution: budgetDoubles([], { world: h.remote }).ports,
     access: {
       tracker: h.github.tracker,
       repository: h.github.repository,

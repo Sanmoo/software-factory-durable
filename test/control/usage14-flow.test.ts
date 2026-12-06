@@ -7,7 +7,7 @@ import { untilHolds } from '../runner/budget.js';
 import { openControl } from '../../src/control/index.js';
 import type { BootUsage, BootUsageReport, EnvironmentBuildReport } from '../../src/contracts/index.js';
 import type { Control, ControlInput, ListView, ShowView, UsageView, WorkView } from '../../src/control/types.js';
-import { githubDoubles, manualClock, remoteIssue, scope } from './doubles.js';
+import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { recoveryDoubles, workerWritesSettled } from './recovery-doubles.js';
 
 // v2 ticket 14 flow level (V2-30 execution side, V2-32): real Control + Pi Durable/SQLite + Records with the file-backed Sandbox host double
@@ -18,9 +18,10 @@ type Reports = { usage?: (environment: string) => BootUsageReport; builds?: () =
 
 async function harness(t: { after(fn: () => Promise<void>): void }, refusals: Refusal[] = [], reports: Reports = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-usage14-flow-'));
-  const github = githubDoubles({ pulls: {}, issues: [remoteIssue(3)] });
+  const world: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const github = githubDoubles(world);
   const start = [...refusals];
-  const doubles = recoveryDoubles(dir, [], { startRefusal: () => start.shift() });
+  const doubles = recoveryDoubles(dir, [], { world, startRefusal: () => start.shift() });
   const execution = {
     ...doubles.ports,
     sandboxes: [

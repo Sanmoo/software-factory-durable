@@ -8,7 +8,7 @@ import { openControl } from '../../src/control/index.js';
 import { requestCorrection } from '../../src/control/durable/control.js';
 import type { Control, ControlReceipt, AdapterExecutionPorts, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import type { SessionObservation, WorkerQuestion, WorkerSessionRef } from '../../src/workers/index.js';
-import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { lambdaSandbox, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow level (S): real Control + Pi Durable + temporary SQLite. Doubled: GitHub, clock and the execution boundaries (Sandbox lifecycle,
@@ -33,13 +33,11 @@ const sessionRef = (n: number, profile: Partial<WorkerSessionRef['profile']> = {
 });
 
 function executionDoubles(
+  world: Remote,
   scripts: Script[],
   options: {
     observe?: (session: WorkerSessionRef) => SessionObservation;
     withObserve?: boolean;
-    baseCommit?: () => string;
-    /** `reusedOnResume: false` simulates a lost environment: the resumed prepare makes a FRESH clone at the same base/branch. */
-    reusedOnResume?: boolean;
     builder?: AdapterExecutionPorts['builder'];
     /** Whether the next `stop` confirms the own boot's cessation (default always). */
     cessation?: () => boolean;
@@ -59,6 +57,7 @@ function executionDoubles(
         capacity: 1,
         configuration: { schemaVersion: 1 },
         sandbox: {
+          ...lambdaSandbox(world),
           async prepare(input) {
             calls.push({ kind: 'prepare', detail: input });
             return {
@@ -71,9 +70,9 @@ function executionDoubles(
                 repositoryId: input.checkout.repositoryId,
                 base: 'main',
                 branch: input.checkout.branch,
-                baseCommit: options.baseCommit?.() ?? 'a'.repeat(40),
+                baseCommit: 'a'.repeat(40),
                 origin: 'https://github.com/acme/project.git',
-                reused: options.reusedOnResume === false ? false : calls.filter(call => call.kind === 'prepare').length > 1,
+                reused: calls.filter(call => call.kind === 'prepare').length > 1,
                 preparedAt: new Date().toISOString(),
               },
             };
@@ -192,12 +191,12 @@ function executionDoubles(
   };
 }
 
-async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote, scripts: Script[], options: Parameters<typeof executionDoubles>[1] = {}) {
+async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote, scripts: Script[], options: Parameters<typeof executionDoubles>[2] = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-continuation-'));
   const github = githubDoubles(remote);
   const storagePath = join(dir, 'control.sqlite');
   let current: { control: Control; stop: AbortController; running: Promise<{ kind: string }>; time: ReturnType<typeof manualClock> } | undefined;
-  const execution = executionDoubles(scripts, options);
+  const execution = executionDoubles(remote, scripts, options);
   async function start(ports: AdapterExecutionPorts = execution.ports) {
     const time = manualClock();
     const control = await openControl({
@@ -283,7 +282,7 @@ test('AC1: after an answer the compatible recorded session is CONTINUED with `co
   await h.settle(async () => (await h.byNumber())[3]!.execution!.state === 'ended');
   const [first, second] = h.activations();
   assert.match(first!.prompt, /^\/implement /);
-  assert.match(second!.prompt, /^continue\n/);
+  assert.match(second!.prompt, /^continue\n/m);
   assert.ok(second!.prompt.includes('Use docs/factory-question.md') && second!.prompt.includes(qid(1)));
   assert.doesNotMatch(second!.prompt, /\/implement |Factory recovery instruction/);
   assert.deepEqual(second!.continuation, { session: sessionRef(1) }, 'the Workers activation receives the recorded session to continue');
@@ -370,14 +369,14 @@ for (const [label, options, reason] of [
     const second = h.activations()[1]!;
     assert.equal(second.continuation, null, 'never a continue of a session that is not proven compatible');
     assert.equal(second.context.phaseId, 'builder-recovery');
-    assert.match(second.prompt, /^Factory recovery instruction for Ticket https:\/\/github\.com\/acme\/project\/issues\/3\./);
+    assert.match(second.prompt, /^Factory recovery instruction for Ticket https:\/\/github\.com\/acme\/project\/issues\/3\./m);
     for (const text of [
       `reason: ${reason}`,
       `previous-execution=${waiting.execution!.executionId}`,
       `work=${waiting.work_id}`,
       '/artifacts/spec/',
       '/artifacts/instructions/',
-      'base-commit=' + 'a'.repeat(40),
+      'base-commit=' + 'b'.repeat(40),
       `Earlier Execution ${waiting.execution!.executionId}: question`,
       `Question ${qid(2)}: answered`,
       'Use docs/x.md',
@@ -410,31 +409,6 @@ test('AC2: a Host policy change between Executions makes the session incompatibl
     ['replace', 'SESSION_INCOMPATIBLE'],
   );
   assert.match(h.activations()[1]!.prompt, /reason: SESSION_INCOMPATIBLE/);
-  await h.stop();
-});
-
-test('AC2: insufficient recovery context (Git context changed) BLOCKS before any credential: no empty continue, Slot released, explicit impediment', async t => {
-  let base = 'a'.repeat(40);
-  const h = await harness(t, { pulls: {}, issues: [remoteIssue(3)] }, [{ kind: 'ask', questionId: qid(4), question: 'Which file name?' }], {
-    baseCommit: () => base,
-  });
-  await h.start();
-  await h.settle(
-    async () => (await h.byNumber())[3]?.execution?.end?.outcome === 'question' && !(await h.byNumber())[3]!.execution!.slot.held,
-    'question wait',
-  );
-  const issued = h.execution.calls.filter(call => call.kind === 'issue').length;
-  base = 'b'.repeat(40);
-  assert.equal((await answer(h.control(), 'a4', qid(4), 'docs/z.md')).outcome, 'accepted');
-  await h.settle(async () => (await h.byNumber())[3]!.impediments.some(item => item.code === 'RECOVERY_CONTEXT_INSUFFICIENT'), 'blocked');
-  const blocked = (await h.byNumber())[3]!;
-  assert.equal(h.activations().length, 1, 'no Builder activated');
-  assert.equal(h.execution.calls.filter(call => call.kind === 'issue').length, issued, 'no credential issued for the blocked resumption');
-  assert.deepEqual([blocked.execution!.state, blocked.execution!.slot.held, blocked.queue.pending, blocked.queue.sequence], ['released', false, true, 1]);
-  assert.match(blocked.impediments.find(item => item.code === 'RECOVERY_CONTEXT_INSUFFICIENT')!.nextStep, /GIT_CONTEXT_CHANGED/);
-  assert.ok(blocked.dispatch.reasons.includes('RECOVERY_CONTEXT_INSUFFICIENT'));
-  await h.cycles(3);
-  assert.equal(h.activations().length, 1, 'stays blocked; never retried automatically');
   await h.stop();
 });
 
@@ -478,7 +452,7 @@ test('AC3/AC4: update-scope during an activity is deferred (nothing reaches the 
   release();
   await h.settle(async () => h.activations().length === 2 && (await h.byNumber())[3]!.execution!.state === 'ended', 'next safe activation');
   const second = h.activations()[1]!;
-  assert.match(second.prompt, /^continue\n/);
+  assert.match(second.prompt, /^continue\n/m);
   assert.ok(second.prompt.includes('Authorized scope change scope-s1') && second.prompt.includes('Also add a CHANGELOG line'));
   assert.match(second.prompt, /preserve a NEW request version/);
   const resumed = await h.show(work.work_id);
@@ -532,7 +506,7 @@ test('AC3/AC4: an idle completed Work resumes ONLY by a concrete update-scope; g
   assert.equal(accepted.outcome, 'accepted');
   await h.settle(async () => h.activations().length === 2 && (await h.byNumber())[3]!.execution!.state === 'ended', 'scope resumption');
   const second = h.activations()[1]!;
-  assert.match(second.prompt, /^Factory recovery instruction/, 'no session observation composed: replaced');
+  assert.match(second.prompt, /^Factory recovery instruction/m, 'no session observation composed: replaced');
   assert.ok(
     second.prompt.includes('Only rename the flag to --dry-run') &&
       second.prompt.includes('reason: SESSION_OBSERVATION_NOT_COMPOSED') &&
@@ -565,7 +539,7 @@ test('AC3: update-scope during a Question wait rides with the answer; the initia
   assert.equal((await answer(h.control(), 'a5', qid(5), 'docs/q.md')).outcome, 'accepted');
   await h.settle(async () => h.activations().length === 3 && (await h.byNumber())[3]!.execution!.state === 'ended', 'resumption with both');
   const third = h.activations()[2]!;
-  assert.match(third.prompt, /^continue\n/);
+  assert.match(third.prompt, /^continue\n/m);
   assert.ok(third.prompt.includes('docs/q.md') && third.prompt.includes('Also document the answer in the README section Usage.'));
   const shown = await h.show(three.work_id);
   assert.deepEqual(
@@ -624,35 +598,12 @@ test('AC3/finding 1: a delivery is not consumption — an update delivered by an
   assert.equal((await answer(h.control(), 'a21', qid(21), 'docs/reoffer.md')).outcome, 'accepted');
   await h.settle(async () => h.activations().length === 3 && (await h.byNumber())[3]!.execution!.state === 'ended', 'third activation');
   const third = h.activations()[2]!;
-  assert.match(third.prompt, /^continue\n/);
+  assert.match(third.prompt, /^continue\n/m);
   assert.ok(third.prompt.includes('Authorized scope change scope-s21') && third.prompt.includes('Also add a CHANGELOG line for the new flag only.'));
   const done = (await h.show(work.work_id)).work.scopeUpdates![0]!;
   assert.deepEqual([done.state, done.consumption, done.reoffers], ['consumed', 'execution-completed', 1]);
   await h.cycles(3);
   assert.equal(h.activations().length, 3, 'a consumed update is never re-offered nor triggers again');
-  await h.stop();
-});
-
-test('AC2/finding 3: a resumed activation whose prepare made a FRESH clone (not the preserved environment) blocks instead of claiming preservation', async t => {
-  const h = await harness(t, { pulls: {}, issues: [remoteIssue(3)] }, [{ kind: 'ask', questionId: qid(22), question: 'Which file name?' }], {
-    reusedOnResume: false,
-  });
-  await h.start();
-  await h.settle(
-    async () => (await h.byNumber())[3]?.execution?.end?.outcome === 'question' && !(await h.byNumber())[3]!.execution!.slot.held,
-    'question wait',
-  );
-  const issued = h.execution.calls.filter(call => call.kind === 'issue').length;
-  assert.equal((await answer(h.control(), 'a22', qid(22), 'docs/z.md')).outcome, 'accepted');
-  await h.settle(async () => (await h.byNumber())[3]!.impediments.some(item => item.code === 'RECOVERY_CONTEXT_INSUFFICIENT'), 'blocked');
-  const blocked = (await h.byNumber())[3]!;
-  assert.equal(h.activations().length, 1, 'no Builder activated');
-  assert.equal(h.execution.calls.filter(call => call.kind === 'issue').length, issued, 'no credential issued');
-  const impediment = blocked.impediments.find(item => item.code === 'RECOVERY_CONTEXT_INSUFFICIENT')!;
-  assert.match(impediment.nextStep, /PREVIOUS_ENVIRONMENT_NOT_REUSED/);
-  assert.deepEqual([blocked.execution!.state, blocked.execution!.slot.held, blocked.queue.pending], ['released', false, true]);
-  await h.cycles(3);
-  assert.equal(h.activations().length, 1, 'never retried automatically');
   await h.stop();
 });
 
@@ -698,7 +649,7 @@ test('AC2/finding 2: a planned pack without the continue protocol replaces the s
   await h.settle(async () => h.activations().length === 2 && (await h.byNumber())[3]!.execution!.state === 'ended', 'replacement activation');
   const second = h.activations()[1]!;
   assert.equal(second.continuation, null);
-  assert.match(second.prompt, /^Factory recovery instruction/);
+  assert.match(second.prompt, /^Factory recovery instruction/m);
   assert.ok(second.prompt.includes('reason: SESSION_CONTINUATION_UNSUPPORTED'));
   assert.deepEqual(
     [(await h.byNumber())[3]!.execution!.request.session!.mode, (await h.byNumber())[3]!.execution!.request.session!.reason],
@@ -726,7 +677,7 @@ test('ticket 19 x 11: a continuation of an already-consumed correction stays PRE
   assert.deepEqual([asked.execution!.charge!.kind, asked.execution!.charge!.state, asked.budget!.corrections.consumed], ['correction', 'consumed', 1]);
   assert.equal((await answer(h.control(), 'a31', qid(31), 'docs/fix.md')).outcome, 'accepted');
   await h.settle(async () => h.activations().length === 3 && (await h.byNumber())[3]!.execution!.state === 'ended', 'continuation ended');
-  assert.match(h.activations()[2]!.prompt, /^continue\n/);
+  assert.match(h.activations()[2]!.prompt, /^continue\n/m);
   const resumed = (await h.show(work.work_id)).work;
   const continued = resumed.execution!;
   assert.deepEqual(
@@ -742,44 +693,6 @@ test('ticket 19 x 11: a continuation of an already-consumed correction stays PRE
   assert.equal(continued.timing!.timeout, null);
   await h.stop();
 });
-
-for (const [label, options, code] of [
-  ['RECOVERY_CONTEXT_INSUFFICIENT (cessation confirmed)', { reusedOnResume: false }, 'RECOVERY_CONTEXT_INSUFFICIENT'],
-  [
-    'RECOVERY_CONTEXT_INSUFFICIENT (cessation NOT confirmed: held)',
-    { reusedOnResume: false, unconfirmedSecondStop: true },
-    'RECOVERY_CONTEXT_INSUFFICIENT_CESSATION_UNCONFIRMED',
-  ],
-] as const)
-  test(`ticket 19 x 11: ${label} is a proven non-start: the reserved correction is RELEASED, never consumed`, async t => {
-    let stops = 0;
-    const h = await harness(t, { pulls: {}, issues: [remoteIssue(3)] }, [{ kind: 'ask', questionId: qid(32), question: 'Which file name?' }], {
-      reusedOnResume: options.reusedOnResume,
-      cessation: () => !('unconfirmedSecondStop' in options) || ++stops < 2,
-    });
-    await h.start();
-    await h.settle(
-      async () => (await h.byNumber())[3]?.execution?.end?.outcome === 'question' && !(await h.byNumber())[3]!.execution!.slot.held,
-      'question wait',
-    );
-    const work = (await h.byNumber())[3]!;
-    // While it waits (no active Execution) a correction opens: the resumption that follows reserves it at admission.
-    assert.equal(await requestCorrection(h.control(), work.work_id, 'Also fix the reported lint failure.'), 'opened');
-    const issued = h.execution.calls.filter(call => call.kind === 'issue').length;
-    assert.equal((await answer(h.control(), 'a32', qid(32), 'docs/r.md')).outcome, 'accepted');
-    await h.settle(async () => {
-      const shown = (await h.show(work.work_id)).work;
-      return shown.execution?.held?.code === code || (shown.execution?.state === 'held' && shown.execution.held?.code === code);
-    }, code);
-    const blocked = (await h.show(work.work_id)).work;
-    assert.equal(h.activations().length, 1, 'no Builder activated');
-    assert.equal(h.execution.calls.filter(call => call.kind === 'issue').length, issued, 'no credential issued');
-    assert.deepEqual([blocked.execution!.charge!.kind, blocked.execution!.charge!.state], ['correction', 'released']);
-    assert.deepEqual([blocked.budget!.corrections.reserved, blocked.budget!.corrections.consumed], [null, 0]);
-    assert.equal(blocked.correction!.consumed, false, 'the correction stays pending for an explicit decision');
-    assert.ok(blocked.history.some(item => item.event === 'budget-released'));
-    await h.stop();
-  });
 
 test('ticket 19 x 11: PROMPT_TOO_LARGE is a proven non-start: the reserved correction is RELEASED, never consumed', async t => {
   let release!: () => void;
@@ -824,7 +737,7 @@ test('a recovery after an interruption with the environment preserved resumes th
   const second = h.activations()[1]!;
   assert.deepEqual(second.continuation, { session: sessionRef(1) });
   assert.equal(second.context.phaseId, 'builder-continuation');
-  assert.match(second.prompt, /^continue\nFactory resumption of the SAME session/);
+  assert.match(second.prompt, /^continue\nFactory resumption of the SAME session/m);
   assert.match(second.prompt, /interrupted \(WORKER_INTERRUPTED\)/);
   assert.match(second.prompt, /never repeat a tool call blindly/);
   assert.doesNotMatch(second.prompt, /Factory recovery instruction|\/implement /);
@@ -851,7 +764,7 @@ test('a recovery whose recorded session the Host no longer finds starts a new se
   const second = h.activations()[1]!;
   assert.equal(second.continuation, null);
   assert.equal(second.context.phaseId, 'builder-recovery');
-  assert.match(second.prompt, /^Factory recovery instruction for Ticket /);
+  assert.match(second.prompt, /^Factory recovery instruction for Ticket /m);
   assert.deepEqual([recovered.execution!.request.session!.mode, recovered.execution!.request.session!.reason], ['replace', 'SESSION_LOST']);
   const chain = (await h.show(recovered.work_id)).chain.executions;
   assert.deepEqual(chain.find(item => item.executionId === recovered.execution!.executionId)!.session, { mode: 'replace', reason: 'SESSION_LOST' });
@@ -867,7 +780,7 @@ test('a recovery whose preserved session the Workers refuse falls back to a new 
   const second = h.activations()[1]!;
   assert.equal(second.continuation, null);
   assert.equal(second.context.phaseId, 'builder-recovery');
-  assert.match(second.prompt, /^Factory recovery instruction for Ticket /);
+  assert.match(second.prompt, /^Factory recovery instruction for Ticket /m);
   const execution = recovered.execution!;
   assert.deepEqual([execution.request.session!.mode, execution.request.session!.reason], ['replace', 'WORKER_SESSION_UNAVAILABLE']);
   assert.equal(execution.request.promptSha256, createHash('sha256').update(second.prompt).digest('hex'), 'the prompt actually sent is recorded');

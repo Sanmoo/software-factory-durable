@@ -32,7 +32,7 @@ async function crash(dir: string, mode: string) {
 }
 
 async function reopen(t: { after(fn: () => Promise<void>): void }, dir: string, remote: Remote) {
-  const doubles = recoveryDoubles(dir, []);
+  const doubles = recoveryDoubles(dir, [], { world: remote });
   const github = githubDoubles(remote);
   const time = manualClock();
   const control: Control = await openControl({

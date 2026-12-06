@@ -30,7 +30,7 @@ async function harness(
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-loss-flow-'));
   const github = githubDoubles(remote);
-  const execution = executionDoubles(remote, [...scripts], { diskless: true });
+  const execution = executionDoubles(remote, [...scripts]);
   const watched: { boot: string; end(reason: string): void }[] = [];
   const markerReads: string[] = [];
   const asked: { environment: string; boot: string }[] = [];
@@ -48,7 +48,6 @@ async function harness(
           ...execution.ports.sandboxes[0]!,
           sandbox: {
             ...execution.sandbox,
-            capabilities: { ...execution.sandbox.capabilities!, environmentWatch: true, ...(channel ? { channelRecovery: true } : {}) },
             ...(channel ? { channelReport: async (input: { environment: string; boot: string }) => (asked.push(input), channel(input.boot)) } : {}),
             awaitEnvironmentEnd: input =>
               new Promise(resolve => {

@@ -9,7 +9,7 @@ import { openControl } from '../../src/control/index.js';
 import type { Control, ControlStatus, ListView, WorkView } from '../../src/control/types.js';
 import { confirmStart } from '../../src/control/durable/execution.js';
 import { openStore } from '../../src/control/durable/store.js';
-import { githubDoubles, manualClock, remoteIssue, scope } from './doubles.js';
+import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { readHost, recoveryDoubles, type RecoveryScript, workerWritesSettled } from './recovery-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
@@ -34,8 +34,9 @@ async function crash(dir: string, mode: string) {
 }
 
 async function reopen(t: { after(fn: () => Promise<void>): void }, dir: string, scripts: RecoveryScript[]) {
-  const doubles = recoveryDoubles(dir, scripts, { capacity: 1 });
-  const github = githubDoubles({ pulls: {}, issues: [remoteIssue(3)] });
+  const world: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const doubles = recoveryDoubles(dir, scripts, { world, capacity: 1 });
+  const github = githubDoubles(world);
   const time = manualClock();
   const control: Control = await openControl({
     storagePath: join(dir, 'control.sqlite'),

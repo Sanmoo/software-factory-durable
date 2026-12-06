@@ -25,8 +25,7 @@ async function harness(
   options: {
     timeoutSeconds?: number;
     markerAfterLossStop?: string;
-    /** The sandbox declares channel recovery and answers this report for a boot. */ channel?: (boot: string) => ChannelReport;
-    /** The sandbox declares a persistent disk, as Gondolin does; it preserves the Work on its branch all the same. */ persistentDisk?: boolean;
+    /** The sandbox answers this report for a boot. */ channel?: (boot: string) => ChannelReport;
   } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-boot-end-loss-'));
@@ -34,7 +33,7 @@ async function harness(
   const github = githubDoubles(remote);
   const queue: Script[] = [];
   const mono = executionClock();
-  const execution = executionDoubles(remote, queue, { ...(options.persistentDisk ? { persistentDisk: true } : { diskless: true }), clock: mono.clock });
+  const execution = executionDoubles(remote, queue, { clock: mono.clock });
   /** What the sandbox answers to the next stops (default: cessation confirmed). */
   const stops: 'unconfirmed'[] = [];
   const lostBoots: string[] = [];
@@ -42,7 +41,6 @@ async function harness(
     ...execution.sandbox,
     ...(options.channel
       ? {
-          capabilities: { ...execution.sandbox.capabilities!, channelRecovery: true },
           channelReport: async (input: { boot: string }) => options.channel!(input.boot),
         }
       : {}),
@@ -336,25 +334,6 @@ test('a Builder interrupted with its environment alive and files left uncommitte
   assert.ok(prompt.includes(checkpointMarker) && prompt.includes('possibly incomplete'));
   assert.equal(prompt.includes(packageHeader), false);
   assert.equal(work.budget!.recoveries.consumed, 1);
-});
-
-test('a sandbox with a persistent disk has the uncommitted work of an interrupted Builder saved by a checkpoint of the Factory too, with no loss', async t => {
-  const h = await harness(t, { persistentDisk: true });
-  h.queue.push(failsLeaving(h, { modified: 2, untracked: 1 }), { kind: 'hang', head: checkpointCommit });
-  await firstEnded(h);
-  const work = (await h.work())!;
-  const [failed] = h.executions(work);
-  assert.deepEqual([failed!.end?.code, work.losses ?? []], ['WORKER_INTERRUPTED', []]);
-  assert.deepEqual(
-    failed!.preservationGate?.attempts.map(item => [item.outcome, item.code, item.checkpoint?.status ?? null]),
-    [
-      ['refused', 'WORKSPACE_MODIFIED', 'pushed'],
-      ['accepted', null, null],
-    ],
-  );
-  assert.deepEqual([work.preservation?.commit, work.preservation?.checkpoint], [checkpointCommit, true]);
-  assert.equal(h.remote.refs![branchOf(h.activations()[0]!)], checkpointCommit);
-  assert.equal(h.checkpoints().length, 1);
 });
 
 test('uncommitted new files, and a stash alone, are saved by a checkpoint too, each refusal under its own reason', async t => {

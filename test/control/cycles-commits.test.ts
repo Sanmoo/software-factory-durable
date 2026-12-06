@@ -217,7 +217,7 @@ test('own PR closed without merge stays current/undelivered; resume refused; reo
   let work = await h.work();
   assert.equal(work.result, 'closed-unmerged');
   assert.equal(await indexedWork(h.session, ticket(3)), h.work_id, 'the cycle stays current');
-  assert.equal(await recordNotices(h.session, h.work_id, []), 1);
+  assert.equal(await recordNotices(h.session, h.work_id), 1);
   assert.match((await h.work()).notices?.at(-1)?.body ?? '', /Reopen pull request #\d+ to continue/);
   assert.deepEqual(work.budget, before.budget, 'counters kept');
   assert.equal(((await acceptResume(h.session, h.cmd('resume', 'resume-1'))) as { reason: string }).reason, 'PULL_REQUEST_CLOSED_REOPEN_REQUIRED');
@@ -600,10 +600,10 @@ test('the label back on a cancelled cycle whose own PR may still be open is refu
 
   assert.deepEqual(await relabel(), { kind: 'refused', work_id: h.work_id, codes: ['PREDECESSOR_PULL_REQUEST_OPEN'] });
   assert.deepEqual((await h.work()).newCycleRefusal?.codes, ['PREDECESSOR_PULL_REQUEST_OPEN']);
-  assert.equal(await recordNotices(h.session, h.work_id, []), 1);
+  assert.equal(await recordNotices(h.session, h.work_id), 1);
   assert.equal((await h.work()).notices?.at(-1)?.key, 'NEW_CYCLE_REFUSED:PREDECESSOR_PULL_REQUEST_OPEN');
   await relabel();
-  assert.equal(await recordNotices(h.session, h.work_id, []), 0, 'the same reasons are told once');
+  assert.equal(await recordNotices(h.session, h.work_id), 0, 'the same reasons are told once');
   assert.equal((await readWorks(h.session)).length, 1);
 
   h.pr.pull = ownFacts({ state: 'closed' });

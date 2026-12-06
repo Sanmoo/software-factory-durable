@@ -2,8 +2,7 @@ import { lostMarkerRef } from '../../contracts/index.js';
 import type { LossRecord, OriginObservation, PreservationView } from '../types.js';
 
 // Pure rules of v2 ticket 12 (V2-16, V2-17): what Control records when the environment of an Execution died before its work was
-// published. No I/O, clock or randomness. A loss exists only where the sandbox declares no persistent disk (the caller decides that
-// from the capability): there, what was not on the Work branch of `origin` died with the environment.
+// published. No I/O, clock or randomness: what was not on the Work branch of `origin` died with the environment.
 
 /** Losses kept on one Work; older ones are dropped first (the history keeps the event of each). */
 export const lossLimit = 16;

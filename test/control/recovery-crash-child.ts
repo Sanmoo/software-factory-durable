@@ -3,7 +3,7 @@
 // doubled boot left active (a survivor), exactly what the next controller boot must reconcile.
 import { openControl } from '../../src/control/index.js';
 import type { ListView } from '../../src/control/types.js';
-import { githubDoubles, manualClock, remoteIssue, scope } from './doubles.js';
+import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { readHost, recoveryDoubles, type RecoveryScript } from './recovery-doubles.js';
 
 const [dir, mode] = [process.argv[2]!, process.argv[3]!];
@@ -12,11 +12,13 @@ const scripts: Record<string, RecoveryScript[]> = {
   'review28-lost': [{ kind: 'handoff' }],
   'review28-retry': [{ kind: 'handoff' }],
 };
+const world: Remote = { pulls: {}, issues: [remoteIssue(3)] };
 const doubles = recoveryDoubles(dir, scripts[mode]!, {
+  world,
   capacity: 1,
   ...(mode === 'review28-lost' ? { review28: 'lost' as const } : mode === 'review28-retry' ? { review28: 'retry' as const } : {}),
 });
-const github = githubDoubles({ pulls: {}, issues: [remoteIssue(3)] });
+const github = githubDoubles(world);
 const time = manualClock();
 const control = await openControl({
   storagePath: `${dir}/control.sqlite`,

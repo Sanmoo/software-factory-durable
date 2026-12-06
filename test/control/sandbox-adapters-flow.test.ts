@@ -6,9 +6,9 @@ import { test } from 'node:test';
 import { untilHolds } from '../runner/budget.js';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ControlStatus, ListView, ShowView, UsageView, RuntimeInventory, WorkView } from '../../src/control/types.js';
-import type { BootUsage, BootUsageReport, EnvironmentBuildReport, SandboxCapabilities } from '../../src/contracts/index.js';
-import { declaredEnvironmentSha256, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import { publishedGate, readHost, recoveryDoubles, updateHost, type RecoveryScript } from './recovery-doubles.js';
+import type { BootUsage, BootUsageReport, EnvironmentBuildReport } from '../../src/contracts/index.js';
+import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { readHost, recoveryDoubles, updateHost, type RecoveryScript } from './recovery-doubles.js';
 import { app, executionDoubles, leasedPublish, type Script } from './publication-doubles.js';
 import { observedPull } from './readiness-seed.js';
 
@@ -16,8 +16,9 @@ import { observedPull } from './readiness-seed.js';
 // recovery doubles, handed to Control as an ordered list of Sandbox adapters with one element.
 test('a list of one Sandbox adapter admits, holds a Slot of its capacity, starts with its configuration and ends the Execution', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'factory-adapter-list-flow-'));
-  const github = githubDoubles({ pulls: {}, issues: [remoteIssue(3)] } satisfies Remote);
-  const doubles = recoveryDoubles(dir, []);
+  const world: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const github = githubDoubles(world);
+  const doubles = recoveryDoubles(dir, [], { world });
   const { sandboxes: _sandboxes, ...common } = doubles.ports;
   const sandbox = doubles.sandbox;
   const configuration = { schemaVersion: 1, adapter: 'only' };
@@ -79,35 +80,16 @@ test('a list of one Sandbox adapter admits, holds a Slot of its capacity, starts
 });
 
 type AdapterName = 'first' | 'second';
-/**
- * What a test adapter declares in a run: its Slots (default 1) and its capabilities (default none, the MVP workspace). What it
- * reports of the boots of an environment and of its environment builds (default: it reports neither).
- */
+/** A test adapter in a run: its Slots (default 1), what it reports of the boots of an environment and of its environment builds (default: neither). */
 type AdapterOptions = Partial<
-  Record<
-    AdapterName,
-    { capacity?: number; capabilities?: SandboxCapabilities; usage?: (environment: string) => BootUsageReport; builds?: () => EnvironmentBuildReport }
-  >
+  Record<AdapterName, { capacity?: number; usage?: (environment: string) => BootUsageReport; builds?: () => EnvironmentBuildReport }>
 >;
-const declares = (docker: boolean): SandboxCapabilities => ({
-  docker,
-  persistentDisk: true,
-  bootDuration: null,
-  egress: { mediation: 'http', publicTcp: false, udp: false, ipv6: false, privateNetwork: false },
-});
-const withImages = {
-  kind: 'declared' as const,
-  commit: 'a'.repeat(40),
-  sha256: declaredEnvironmentSha256,
-  declaration: { schemaVersion: 1 as const, apk: [], images: [{ reference: `docker.io/testcontainers/ryuk@sha256:${'a'.repeat(64)}` }] },
-};
-
 /**
  * Two file-backed sandbox doubles, each in its own directory (its own host log), handed to Control as an ordered list. The
  * Builder, credentials and Workers are the first double's. `order` is the list order of THIS owner run. `world` is the doubled GitHub,
  * mutable while the run goes (e.g. a Ticket that appears later).
  */
-async function twoAdapters(t: { after(fn: () => Promise<void>): void }, issues: number[], environment?: Remote['environment']) {
+async function twoAdapters(t: { after(fn: () => Promise<void>): void }, issues: number[]) {
   const root = await mkdtemp(join(tmpdir(), 'factory-two-adapters-flow-'));
   const dirs = { first: join(root, 'first'), second: join(root, 'second') };
   await Promise.all(Object.values(dirs).map(dir => mkdir(dir, { mode: 0o700 })));
@@ -115,20 +97,18 @@ async function twoAdapters(t: { after(fn: () => Promise<void>): void }, issues: 
     pulls: {},
     issues: issues.map(number => remoteIssue(number)),
     refs: { main: 'b'.repeat(40) },
-    ...(environment ? { environment } : {}),
   };
   const github = githubDoubles(world);
   let current: { control: Control; stop: AbortController; running: Promise<{ kind: string }>; time: ReturnType<typeof manualClock> } | undefined;
   let builder: ReturnType<typeof recoveryDoubles> | undefined;
   async function start(scripts: RecoveryScript[], order: AdapterName[], options: AdapterOptions = {}, runtimeInventory: RuntimeInventory | 'empty' = 'empty') {
-    builder = recoveryDoubles(dirs.first, scripts);
+    builder = recoveryDoubles(dirs.first, scripts, { world });
     const { sandboxes: _sandboxes, ...common } = builder.ports;
-    const sandboxOf = { first: builder.sandbox, second: recoveryDoubles(dirs.second, []).sandbox };
+    const sandboxOf = { first: builder.sandbox, second: recoveryDoubles(dirs.second, [], { world }).sandbox };
     const port = (adapter: AdapterName) => {
-      const { capabilities, usage, builds } = options[adapter] ?? {};
+      const { usage, builds } = options[adapter] ?? {};
       return {
         ...sandboxOf[adapter],
-        ...(capabilities ? { capabilities, preservationGate: publishedGate(world) } : {}),
         ...(usage ? { usage: async (input: { environment: string }) => usage(input.environment) } : {}),
         ...(builds ? { environmentBuilds: async () => builds() } : {}),
       };
@@ -192,11 +172,7 @@ async function twoAdapters(t: { after(fn: () => Promise<void>): void }, issues: 
 
 test('#459/#462: a new Work starts on the first adapter of the list with a free Slot, each adapter counts its own Slots, and without a free Slot the Work waits', async t => {
   const h = await twoAdapters(t, [3, 4, 5]);
-  // The first adapter does not declare Docker: a Work that does not require it still starts there (capabilities never reorder the list).
-  await h.start([{ kind: 'hang' }, { kind: 'hang' }, { kind: 'hang' }], ['first', 'second'], {
-    first: { capabilities: declares(false) },
-    second: { capabilities: declares(true) },
-  });
+  await h.start([{ kind: 'hang' }, { kind: 'hang' }, { kind: 'hang' }], ['first', 'second']);
   await h.until('two Works are running', async () => (await h.work(3))?.execution?.state === 'started' && (await h.work(4))?.execution?.state === 'started');
 
   assert.deepEqual(
@@ -220,45 +196,14 @@ test('#459/#462: a new Work starts on the first adapter of the list with a free 
   assert.deepEqual([h.calls('first', 'start').length, h.calls('second', 'start').length], [1, 1], 'each adapter boots only the Execution admitted on it');
 });
 
-test('#462: a Work that requires Docker starts on the first adapter that declares it, skipping a free adapter that does not', async t => {
-  const h = await twoAdapters(t, [3], withImages);
-  await h.start([{ kind: 'hang' }], ['first', 'second'], { first: { capabilities: declares(false) }, second: { capabilities: declares(true) } });
-  await h.until('running', async () => (await h.work(3))?.execution?.state === 'started');
-
-  const work = await h.work(3);
-  assert.equal(work.execution!.adapter, 'second');
-  assert.equal(
-    work.impediments.some(item => item.code === 'SANDBOX_CAPABILITY_MISSING'),
-    false,
-    JSON.stringify(work.impediments),
-  );
-  assert.deepEqual([h.calls('first', 'prepare'), h.calls('first', 'start')], [[], []], 'the adapter without Docker never prepares or boots it');
-});
-
-test('#462: a Work whose required capability no adapter of the list declares shows the capability impediment and starts nowhere', async t => {
-  const h = await twoAdapters(t, [3], withImages);
-  await h.start([{ kind: 'hang' }], ['first', 'second'], { first: { capabilities: declares(false) }, second: { capabilities: declares(false) } });
-  await h.until('declaration pinned', async () => (await h.work(3))?.environment?.state === 'pinned');
-  await h.rounds(3);
-
-  const work = await h.work(3);
-  assert.ok(
-    work.impediments.some(item => item.code === 'SANDBOX_CAPABILITY_MISSING'),
-    JSON.stringify(work.impediments),
-  );
-  assert.deepEqual([work.dispatch.state, work.execution], ['held', null]);
-  assert.deepEqual([readHost(h.dirs.first).log, readHost(h.dirs.second).log], [[], []]);
-});
-
 test('#462: a resumption after a Question returns to the adapter of the previous Execution, even when another adapter is first in the list', async t => {
   const h = await twoAdapters(t, [3]);
-  const both = { first: { capabilities: declares(true) }, second: { capabilities: declares(true) } };
-  await h.start([{ kind: 'ask', questionId: 'q-return', question: 'May I?' }], ['first', 'second'], both);
+  await h.start([{ kind: 'ask', questionId: 'q-return', question: 'May I?' }], ['first', 'second']);
   await h.until('the Question is asked', async () => (await h.work(3))?.execution?.slot.held === false);
   assert.equal((await h.work(3)).execution!.adapter, 'first');
   await h.halt();
 
-  await h.start([{ kind: 'hang' }], ['second', 'first'], both);
+  await h.start([{ kind: 'hang' }], ['second', 'first']);
   await h.answer('q-return');
   // The resumption waits out the first recovery backoff on the calendar: jump past it instead of waiting 5 s.
   h.jumpCalendar(60000);
@@ -269,10 +214,7 @@ test('#462: a resumption after a Question returns to the adapter of the previous
 
 test('#462: a resumption after a Question migrates to another adapter with a free Slot when the previous adapter has none', async t => {
   const h = await twoAdapters(t, [3]);
-  await h.start([{ kind: 'ask', questionId: 'q-migrate', question: 'May I?' }, { kind: 'hang' }, { kind: 'hang' }], ['first', 'second'], {
-    first: { capabilities: declares(true) },
-    second: { capabilities: declares(true) },
-  });
+  await h.start([{ kind: 'ask', questionId: 'q-migrate', question: 'May I?' }, { kind: 'hang' }, { kind: 'hang' }], ['first', 'second']);
   await h.until('the Question is asked', async () => (await h.work(3))?.execution?.slot.held === false);
   assert.equal((await h.work(3)).execution!.adapter, 'first');
   // Another Work takes the only Slot of the first adapter while the Question waits.
@@ -313,14 +255,12 @@ test('#465: the inspection views show the adapter of each Execution, and the con
   // The first adapter reports boots in its own unit and no builds; the second reports both, in another unit.
   await h.start([{ kind: 'ask', questionId: 'q-usage', question: 'May I?' }, { kind: 'hang' }, { kind: 'hang' }], ['first', 'second'], {
     first: {
-      capabilities: declares(true),
       usage: environment => (
         asked.first.push(environment),
         { status: 'reported', name: 'Disk sandbox', unit: 'disk-seconds', boots: [measuredBoot('d1', 60)] }
       ),
     },
     second: {
-      capabilities: declares(true),
       usage: environment => (
         asked.second.push(environment),
         { status: 'reported', name: 'MicroVMs', unit: 'microvm-seconds', boots: [measuredBoot('m1', 30)] }
@@ -456,8 +396,7 @@ for (const previous of ['full', 'unavailable'] as const)
 
 test('#464: an adapter whose inventory is unknown admits nothing this run; the other adapter admits, and a Work that preferred it migrates', async t => {
   const h = await twoAdapters(t, [3]);
-  const both = { first: { capabilities: declares(true) }, second: { capabilities: declares(true) } };
-  await h.start([{ kind: 'ask', questionId: 'q-unavailable', question: 'May I?' }], ['first', 'second'], both);
+  await h.start([{ kind: 'ask', questionId: 'q-unavailable', question: 'May I?' }], ['first', 'second']);
   await h.until('the Question is asked', async () => (await h.work(3))?.execution?.slot.held === false);
   assert.equal((await h.work(3)).execution!.adapter, 'first');
   await h.halt();
@@ -471,7 +410,7 @@ test('#464: an adapter whose inventory is unknown admits nothing this run; the o
     unknown: [],
     unavailable: ['first'],
   };
-  await h.start([{ kind: 'hang' }], ['first', 'second'], both, inventory);
+  await h.start([{ kind: 'hang' }], ['first', 'second'], {}, inventory);
   assert.equal((await h.list()).dispatch, 'open', 'one unknown adapter never closes the whole installation');
   await h.answer('q-unavailable');
   // The resumption waits out the first recovery backoff on the calendar: jump past it instead of waiting 5 s.
@@ -479,36 +418,6 @@ test('#464: an adapter whose inventory is unknown admits nothing this run; the o
   await h.until('resumed', async () => (await h.work(3)).execution?.state === 'started');
   assert.equal((await h.work(3)).execution!.adapter, 'second', 'a Migration instead of waiting for the unavailable adapter');
   assert.equal(h.calls('first', 'start').length, 1, 'the unavailable adapter boots nothing in this run');
-});
-
-test('an unavailable adapter, the only one that declares what a Work requires, closes its Slots: the Work waits, with no capability impediment', async t => {
-  const h = await twoAdapters(t, [3], withImages);
-  const inventory: RuntimeInventory = {
-    kind: 'listed',
-    observedAt: new Date().toISOString(),
-    environments: [],
-    cache: [],
-    unknown: [],
-    unavailable: ['first'],
-  };
-  await h.start([{ kind: 'hang' }], ['first', 'second'], { first: { capabilities: declares(true) }, second: { capabilities: declares(false) } }, inventory);
-  await h.until('declaration pinned', async () => (await h.work(3))?.environment?.state === 'pinned');
-  await h.rounds(3);
-
-  const work = await h.work(3);
-  assert.equal(
-    work.impediments.some(item => item.code === 'SANDBOX_CAPABILITY_MISSING'),
-    false,
-    JSON.stringify(work.impediments),
-  );
-  assert.equal(work.execution, null);
-  assert.deepEqual([readHost(h.dirs.first).log, readHost(h.dirs.second).log], [[], []]);
-  await h.halt();
-
-  // Once the adapter is available again, the Work that waited for its Slots starts there.
-  await h.start([{ kind: 'hang' }], ['first', 'second'], { first: { capabilities: declares(true) }, second: { capabilities: declares(false) } });
-  await h.until('running', async () => (await h.work(3))?.execution?.state === 'started');
-  assert.equal((await h.work(3)).execution!.adapter, 'first');
 });
 
 test('#464: an adapter retired from the list while an Execution registered on it is still in progress refuses the start, naming both', async t => {
