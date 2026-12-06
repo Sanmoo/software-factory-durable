@@ -26,7 +26,7 @@ function tokens(execution: Execution, usage: WorkUsage | undefined): string {
 
 /** Boot time of one Execution's boots: "≥" while some boot is running or unknown, unavailable when the sandbox reported none. */
 function boot(execution: Execution, usage: WorkUsage | undefined): string {
-  const boots = usage?.boots?.items.filter(item => item.boot === execution.boot && item.state !== 'not-run') ?? [];
+  const boots = usage?.boots?.flatMap(item => item.items).filter(item => item.boot === execution.boot && item.state !== 'not-run') ?? [];
   if (!boots.length) return 'indisponível';
   const seconds = boots.reduce((sum, item) => sum + (item.seconds ?? 0), 0);
   return `${boots.some(item => item.state !== 'measured') ? '≥ ' : ''}${readable(seconds)}`;
@@ -47,7 +47,7 @@ function entry(base: string, execution: Execution, usage: WorkUsage | undefined,
   return html`<li>
     <time>${execution.startedAt}</time>
     <div>
-      Execução <b>${execution.executionId}</b> · ${execution.purpose} · ${execution.mode}
+      Execução <b>${execution.executionId}</b> · ${execution.purpose} · ${execution.mode} · adapter <b>${execution.adapter ?? '—'}</b>
       <p>
         <span class="chip">${execution.state}</span> resultado ${execution.outcome ?? '—'} · duração ${duration(execution)} · tokens ${tokens(execution, usage)}
         · boot ${boot(execution, usage)}
@@ -97,7 +97,7 @@ const placed = new Set([
   ...['work_id', 'cycle', 'admittedAt', 'repository.repository'].map(path => `work.${path}`),
   'chain.ticket.url',
   'chain.phase.code',
-  ...['executionId', 'purpose', 'mode', 'state', 'outcome', 'startedAt'].map(path => executionPath + path),
+  ...['executionId', 'purpose', 'mode', 'adapter', 'state', 'outcome', 'startedAt'].map(path => executionPath + path),
   ...['round', 'kind', 'attempt', 'conclusion', 'reviewers.*.role', 'reviewers.*.state', 'reviewers.*.conclusion'].map(path => reviewPath + path),
   ...['questionId', 'state', 'publication.state', 'publication.comment.url', 'content.question'].map(path => `questions.*.${path}`),
   ...['history', 'previousExecutions', 'questions', 'nextSteps'].map(path => `omitted.${path}`),

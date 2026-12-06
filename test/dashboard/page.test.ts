@@ -16,7 +16,14 @@ const status = {
   paused: false,
   dispatch: 'open',
   dispatchReason: null,
-  slots: { capacity: 3, held: 2 },
+  slots: {
+    capacity: 3,
+    held: 2,
+    adapters: [
+      { adapter: 'gondolin', capacity: 2, held: 1 },
+      { adapter: 'lambda', capacity: 1, held: 1 },
+    ],
+  },
   queues: { normal: 5, repair: 1 },
   impediments: { works: 10, codes: { RECOVERY_BLOCKED: 4, QUESTION_PENDING: 6 } },
   questions: { open: 6, answered: 0, unpublished: 0 },
@@ -24,11 +31,13 @@ const status = {
 } as unknown as ControlStatus;
 const observedAt = new Date('2026-11-29T12:34:56Z');
 
-test('the global strip shows dispatch, Slots, queues, the impediments that are not Questions, open Questions, pending cleanup and the observation instant', () => {
+test('the global strip shows dispatch, the Slots of the installation and of each adapter, queues, the impediments that are not Questions, open Questions, pending cleanup and the observation instant', () => {
   const text = String(page({ title: 'Trabalhos', path: '/', refresh: 'on', observation: { state: 'available', status, observedAt }, content: html`` }));
   for (const shown of [
     'despacho aberto',
     'Slots <b>2/3</b>',
+    'gondolin <b>1/2</b>',
+    'lambda <b>1/1</b>',
     '<b>5</b> normal',
     '<b>1</b> reparo',
     'Bloqueios <b>4</b>',
@@ -86,6 +95,8 @@ test('each state of the controller says so in the strip, the last good status di
     'Controlador indisponível</b> desde <b>2026-11-29 12:40:00 UTC</b>',
     'última observação, de <b>2026-11-29 12:34:56 UTC</b>',
     'Slots <b>2/3</b>',
+    'gondolin <b>1/2</b>',
+    'lambda <b>1/1</b>',
     '<main><p>lista guardada</p>',
   ])
     assert.ok(unavailable.includes(shown), `${shown}\n${unavailable}`);

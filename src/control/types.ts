@@ -2290,6 +2290,8 @@ export type ScopeUpdateView = {
   consumption: 'execution-completed' | null;
   reoffers: number;
 };
+/** #465: the installation's Slots (the sum) and those of each Sandbox adapter, in the order of the list. */
+export type SlotsView = { capacity: number; held: number; adapters: { adapter: string; capacity: number; held: number }[] };
 /** An Execution with a hold that still occupies its Slot, since its cessation is not confirmed. */
 export type HeldExecutionView = { work_id: string; executionId: string; code: string; since: string; nextStep: string };
 export type ListView = {
@@ -2297,7 +2299,7 @@ export type ListView = {
   paused: boolean;
   dispatch: 'closed' | 'open';
   dispatchReason: DispatchReason | null;
-  slots: { capacity: number; held: number };
+  slots: SlotsView;
   queues: { normal: string[]; repair: string[] };
   /** Each Work with its phase, computed by the same rule as `show`'s chain, and its held Execution. */
   works: (WorkView & { phase: ChainView['phase']; heldExecution: HeldExecutionView | null })[];
@@ -2338,7 +2340,7 @@ export type ControlStatus = {
   paused: boolean;
   dispatch: 'closed' | 'open';
   dispatchReason: DispatchReason | null;
-  slots: { capacity: number; held: number };
+  slots: SlotsView;
   /** The held Executions, each occupying one of the Slots counted in `slots.held`. */
   heldExecutions: HeldExecutionView[];
   historyLength: number;
@@ -2664,8 +2666,11 @@ export type WorkUsageView = {
   /** Non-token consumption (spec §4.4/§5.7): budgets, Executions and their measured durations. */
   budget: { corrections: CounterView | null; recoveries: CounterView | null; continuations?: CounterView | null; grants: number };
   time: { executions: number; measuredMs: number; lowerBoundMs: number; unknown: number; measurement: UsageMeasurement };
-  /** v2 ticket 14 (V2-32): present only when the installation's sandbox reports boot usage. Accumulated over every boot of every Execution. */
-  boots?: BootConsumptionView;
+  /**
+   * v2 ticket 14 (V2-32): present only when some Sandbox adapter of the installation reports boot usage. #465: one consumption per adapter
+   * that reports it, in the order of the list, accumulated over every boot of the Executions that ran on it (units never mixed).
+   */
+  boots?: (BootConsumptionView & { adapter: string })[];
 };
 /**
  * v2 ticket 14 (V2-32): the seconds of the sandbox's boots of one Work, in the sandbox's own `unit`, never restarted between boots or
@@ -2699,11 +2704,11 @@ export type UsageView = {
   works: WorkUsageView[];
   /** Total of THIS page's Works (the installation total only when the page holds every Work). */ total: UsageAggregate;
   page: PageView;
-  slots: { capacity: number; held: number };
+  slots: SlotsView;
   /** Adapter RAM/CPU/I/O/disk are distinct from tokens/cost and from virtual/free capacity; not observed by this release. */
   resources: { state: 'unavailable'; code: 'ADAPTER_RESOURCE_METRICS_NOT_OBSERVED'; note: string };
-  /** v2 ticket 14: installation scope only, and only when the sandbox reports builds. */
-  environmentBuilds?: EnvironmentBuildsView;
+  /** v2 ticket 14: installation scope only, and only when some Sandbox adapter reports builds. #465: one per such adapter, in list order. */
+  environmentBuilds?: (EnvironmentBuildsView & { adapter: string })[];
   /** Installation scope only. The Triages' tokens, never summed into `works` or `total`. */
   triage?: TriageUsageView;
   limitations: string[];
@@ -2759,6 +2764,8 @@ export type ChainExecutionView = {
   purpose: 'implementation' | 'publication' | 'repair' | 'reconciliation' | 'resumption' | 'recovery';
   outcome: string | null;
   code: string | null;
+  /** #465: the Sandbox adapter the Execution runs on; null when it was recorded before storage format 5. */
+  adapter: string | null;
   environment: string | null;
   boot: string | null;
   startedAt: string | null;

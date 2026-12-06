@@ -234,7 +234,10 @@ test('AC1/AC5/AC6: revalidated, durably reserved Execution/Slot/intent precede p
   assert.doesNotMatch(JSON.stringify(activation.invocation), /ghs_synthetic/);
   assert.equal(execution.request.skillPack!.name, 'factory/skill-pack/factory-skills-v1');
   const status = (await h.control().inspect({ kind: 'status' })) as ControlStatus;
-  assert.deepEqual([status.dispatch, status.dispatchReason, status.slots], ['open', null, { capacity: 1, held: 0 }]);
+  assert.deepEqual(
+    [status.dispatch, status.dispatchReason, status.slots],
+    ['open', null, { capacity: 1, held: 0, adapters: [{ adapter: 'sandbox', capacity: 1, held: 0 }] }],
+  );
   // No automatic retry or second Execution after the end, over further polling rounds.
   await h.cycle();
   await h.cycle();
@@ -255,7 +258,7 @@ test('AC1: one Slot -> a second eligible Ticket is not reserved while the first 
   assert.equal(works[1]!.execution!.state, 'reserved');
   assert.equal(works[2]!.execution, null);
   assert.equal(h.execution.calls.filter(call => call.kind === 'prepare').length, 1, 'no global mutex needed: capacity is the Slot count');
-  assert.deepEqual((await h.list()).slots, { capacity: 1, held: 1 });
+  assert.deepEqual((await h.list()).slots, { capacity: 1, held: 1, adapters: [{ adapter: 'sandbox', capacity: 1, held: 1 }] });
   h.execution.releaseStart();
   await h.until(async () => (await h.byNumber())[1]!.execution!.state === 'ended');
   assert.equal((await h.byNumber())[1]!.history.filter(item => item.event === 'execution-started').length, 1);

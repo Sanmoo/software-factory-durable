@@ -296,8 +296,8 @@ test('AC1/AC3/AC4/AC5: handoff -> durable round -> Standards and Spec in paralle
   assert.ok(kinds.lastIndexOf('observe-proposal') < kinds.indexOf('deliver'));
   assert.deepEqual(kinds.slice(-3), ['close-builder', 'revoke', 'stop']);
   // Shared Slot/clock: one Slot held for the whole Execution, none added for the reviewers.
-  assert.deepEqual(h.execution.snapshots['activate-standards'], { capacity: 1, held: 1 });
-  assert.deepEqual(h.execution.snapshots['activate-spec'], { capacity: 1, held: 1 });
+  assert.deepEqual(h.execution.snapshots['activate-standards'], { capacity: 1, held: 1, adapters: [{ adapter: 'sandbox', capacity: 1, held: 1 }] });
+  assert.deepEqual(h.execution.snapshots['activate-spec'], { capacity: 1, held: 1, adapters: [{ adapter: 'sandbox', capacity: 1, held: 1 }] });
   const [builder, ...reviewers] = h.execution.invocations;
   assert.deepEqual(builder!.handoff, { baseCommit: 'a'.repeat(40) });
   assert.match(builder!.prompt, /reviews=factory-handoff/);

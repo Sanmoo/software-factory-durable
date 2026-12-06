@@ -284,13 +284,15 @@ operacionais, o timeout por Execução e a duração máxima do boot.
   informados pelo serviço (`GetMicrovm`), nunca o relógio do host. Um boot cujo fim o serviço não
   confirmou, ou cujo início ficou sem resposta legível, fica com consumo **desconhecido**, não
   zero. Um início recusado antes de existir MicroVM consta como não executado.
-- **Por Trabalho:** `factory usage <trabalho>` mostra, em `boots`, cada boot (identidade, motivo de
-  início e de fim, tamanho, início, fim, segundos) e a soma dos segundos medidos por todos os boots
-  e Execuções do Trabalho, sem reinício. Com algum boot ainda rodando ou desconhecido, `lowerBound`
-  é verdadeiro: o total real é pelo menos a soma mostrada. A soma continua visível depois do
-  Remover.
-- **Builds de imagem:** `factory usage` (instalação) mostra, em `environmentBuilds`, os builds
-  pedidos por chave de ambiente, quantos Trabalhos usam cada chave e o resultado do último build.
+- **Por Trabalho:** `factory usage <trabalho>` mostra, em `boots`, uma entrada por adapter que
+  reporta boots (a do Lambda tem `adapter: lambda`; unidades de adapters diferentes nunca se
+  somam). Cada entrada traz cada boot (identidade, motivo de início e de fim, tamanho, início, fim,
+  segundos) e a soma dos segundos medidos por todos os boots e Execuções do Trabalho naquele
+  adapter, sem reinício. Com algum boot ainda rodando ou desconhecido, `lowerBound` é verdadeiro: o
+  total real é pelo menos a soma mostrada. A soma continua visível depois do Remover.
+- **Builds de imagem:** `factory usage` (instalação) mostra, em `environmentBuilds`, na entrada
+  `adapter: lambda` (presente sempre que o Lambda está em `sandboxes`), os builds pedidos por
+  chave de ambiente, quantos Trabalhos usam cada chave e o resultado do último build.
   O registro fica em `<raiz>/lambda/image-builds.jsonl`. O retry de um build falho conta como outro
   build da mesma chave.
 

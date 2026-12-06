@@ -131,7 +131,7 @@ test('AC1/AC2: one dispatch pass fills every free Slot (FIFO), three Builders ru
   await h.until(async () => builders(h).length === 3, 'three Builders activated');
   await h.until(async () => (await h.list()).works.filter(item => item.execution?.state === 'started').length === 3, 'three Builders started');
   const view = await h.list();
-  assert.deepEqual(view.slots, { capacity: 3, held: 3 });
+  assert.deepEqual(view.slots, { capacity: 3, held: 3, adapters: [{ adapter: 'sandbox', capacity: 3, held: 3 }] });
   const running = [3, 4, 5].map(number => view.works.find(item => item.ticket.number === number)!);
   assert.ok(
     running.every(item => item.execution?.state === 'started' && item.execution.slot.held),
@@ -195,7 +195,7 @@ test("AC6: one Work's worker failure and unconfirmed cessation never stop the ot
   await h.until(async () => (await h.work(3)).execution?.state === 'started' && (await h.work(5)).execution?.state === 'started', 'the others started');
   for (let i = 0; i < 3; i++) await h.cycle();
   const view = await h.list();
-  assert.deepEqual(view.slots, { capacity: 3, held: 3 }, 'the uncertain Slot still counts');
+  assert.deepEqual(view.slots, { capacity: 3, held: 3, adapters: [{ adapter: 'sandbox', capacity: 3, held: 3 }] }, 'the uncertain Slot still counts');
   assert.deepEqual(
     [(await h.work(3)).execution?.state, (await h.work(5)).execution?.state],
     ['started', 'started'],
@@ -212,7 +212,7 @@ test("AC6: one Work's worker failure and unconfirmed cessation never stop the ot
   assert.deepEqual([(await h.work(4)).execution!.end!.cessation, (await h.work(4)).execution!.slot.held], ['unconfirmed', true]);
   // The held Slot stays durable evidence of unsettled activity (ticket 33's rule). NOTE (open question, ticket 24 evidence): `run()` still
   // reports this administrative stop as `clean`, because only activities interrupted BY the stop are counted; not changed here.
-  assert.deepEqual((await h.status()).slots, { capacity: 3, held: 3 });
+  assert.deepEqual((await h.status()).slots, { capacity: 3, held: 3, adapters: [{ adapter: 'sandbox', capacity: 3, held: 3 }] });
 });
 
 test('AC2: a Work refused by its own revalidation in the dispatch pass is skipped in that pass without losing its position; the independents behind it start', async t => {
@@ -263,7 +263,7 @@ test("AC3: a Question frees the Slot after cessation (the queued Work starts); r
   await h.cycle();
   await h.until(async () => (await h.work(5)).execution?.state === 'started', 'the queued Work took the Slot freed by the Question');
   // Two Builders + two reviewers active, two Slots held: reviewers consume no Slot; the waiting Work holds none.
-  assert.deepEqual((await h.list()).slots, { capacity: 2, held: 2 });
+  assert.deepEqual((await h.list()).slots, { capacity: 2, held: 2, adapters: [{ adapter: 'sandbox', capacity: 2, held: 2 }] });
   assert.ok((await h.work(3)).impediments.some(item => item.code === 'QUESTION_PENDING'));
 });
 

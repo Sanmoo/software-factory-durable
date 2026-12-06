@@ -462,10 +462,10 @@ test('with the Lambda adapter, a Work without external waits goes from the Ticke
   // The Work's consumption is the service's own seconds of its boot, still shown after Remove, next to tokens and budgets.
   const microvm = fake.account.microvms[0]!;
   const usage = (await control.inspect({ kind: 'usage' })) as UsageView;
-  const consumed = usage.works[0]!.boots!;
+  const consumed = usage.works[0]!.boots![0]!;
   assert.deepEqual(
-    [consumed.unit, consumed.seconds, consumed.measured, consumed.unknown, consumed.lowerBound, consumed.measurement],
-    ['microvm-seconds', (microvm.terminatedAt! - microvm.startedAt) / 1000, 1, 0, false, 'complete'],
+    [consumed.adapter, consumed.unit, consumed.seconds, consumed.measured, consumed.unknown, consumed.lowerBound, consumed.measurement],
+    ['lambda', 'microvm-seconds', (microvm.terminatedAt! - microvm.startedAt) / 1000, 1, 0, false, 'complete'],
   );
   assert.deepEqual(
     consumed.items.map(item => [item.boot, item.begin, item.end, item.size, item.startedAt, item.endedAt]),
@@ -473,9 +473,10 @@ test('with the Lambda adapter, a Work without external waits goes from the Ticke
   );
   // Remove deleted the environment's `image.json`: the build of the key stays in the ledger, and no Work holds the key any more.
   const imageKey = (JSON.parse((await readFile(join(world.root, 'lambda', 'image-builds.jsonl'), 'utf8')).split('\n')[0]!) as { key: string }).key;
-  assert.ok(usage.environmentBuilds?.status === 'reported');
+  const [builds] = usage.environmentBuilds ?? [];
+  assert.ok(builds?.status === 'reported' && builds.adapter === 'lambda');
   assert.deepEqual(
-    usage.environmentBuilds.keys.map(entry => [entry.key, entry.builds, entry.works, entry.last.outcome]),
+    builds.keys.map(entry => [entry.key, entry.builds, entry.works, entry.last.outcome]),
     [[imageKey, 1, 0, 'created']],
   );
   assert.doesNotMatch(JSON.stringify(usage.works[0]!.boots) + JSON.stringify(usage.environmentBuilds), /usd|dollar|price|cost/i);
