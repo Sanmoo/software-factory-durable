@@ -6,6 +6,7 @@ import {
   factoryDirectoryReservedName,
   factoryDockerfilePath,
   isFactoryDirectoryDeclaration,
+  type EnvironmentDeclaration,
   type EnvironmentDeclarationError,
   type EnvironmentDeclarationObservation,
   type FactoryDirectoryListing,
@@ -21,11 +22,17 @@ export const environmentExample =
 
 const directoryExample = 'a Dockerfile of the development environment the Work runs in; the files it COPYs go in .factory/ too';
 
-/** What the texts of a declaration name: the declaration, the file to create when it is absent, and an example of its content. */
-const declarationTexts = (layout: 'directory' | undefined) =>
-  layout === 'directory'
-    ? { declaration: `${factoryDirectoryPath}/`, create: factoryDockerfilePath, example: directoryExample }
-    : { declaration: environmentDeclarationPath, create: environmentDeclarationPath, example: environmentExample };
+/** What the texts of a read name (the declaration, the file to create when it is absent, an example) and the layout its state keeps. */
+const declarationTexts = (observation: EnvironmentDeclarationObservation) =>
+  'layout' in observation && observation.layout === 'directory'
+    ? { declaration: `${factoryDirectoryPath}/`, create: factoryDockerfilePath, example: directoryExample, marked: { layout: observation.layout } }
+    : { declaration: environmentDeclarationPath, create: environmentDeclarationPath, example: environmentExample, marked: {} };
+
+function entryError(entry: FactoryDirectoryListing['entries'][number]): string | null {
+  if (entry.type === 'symlink') return 'a symlink; only regular files are allowed';
+  if (entry.type === 'other') return 'not a regular file (a submodule or another kind of entry); only regular files are allowed';
+  return entry.path.split('/')[0] === factoryDirectoryReservedName ? `${factoryDirectoryReservedName} is reserved for the Factory` : null;
+}
 
 function factoryDirectoryErrors(entries: FactoryDirectoryListing['entries']): EnvironmentDeclarationError[] {
   const errors: EnvironmentDeclarationError[] = [];
@@ -34,11 +41,8 @@ function factoryDirectoryErrors(entries: FactoryDirectoryListing['entries']): En
   if (entries.reduce((total, entry) => total + entry.size, 0) > factoryDirectoryLimits.bytes)
     errors.push({ path: factoryDirectoryPath, message: `at most ${factoryDirectoryLimits.bytes} bytes in total` });
   for (const entry of entries) {
-    if (entry.type === 'symlink') errors.push({ path: where(entry.path), message: 'a symlink; only regular files are allowed' });
-    else if (entry.type === 'other')
-      errors.push({ path: where(entry.path), message: 'not a regular file (a submodule or another kind of entry); only regular files are allowed' });
-    else if (entry.path.split('/')[0] === factoryDirectoryReservedName)
-      errors.push({ path: where(entry.path), message: `${factoryDirectoryReservedName} is reserved for the Factory` });
+    const message = entryError(entry);
+    if (message) errors.push({ path: where(entry.path), message });
   }
   if (!entries.some(entry => entry.path === 'Dockerfile' && entry.type === 'file'))
     errors.push({ path: factoryDockerfilePath, message: 'required: a regular file describing the development environment the Work runs in' });
@@ -66,6 +70,8 @@ export function evaluateFactoryDirectory(
   if (errors.length || hash === null) return { kind: 'invalid', observedAt, commit, layout: 'directory', sha256: hash, errors };
   return { kind: 'declared', observedAt, commit, sha256: hash, declaration: { files } };
 }
+
+const pinPath = (declaration: EnvironmentDeclaration) => (isFactoryDirectoryDeclaration(declaration) ? factoryDirectoryPath : environmentDeclarationPath);
 
 /** The state of a Work created by this release before its first read (admission or `factory new`). */
 export function environmentNotEvaluated(since: string): { environment: WorkEnvironment; impediment: Impediment } {
@@ -100,7 +106,7 @@ export function environmentOutcome(
         pinnedAt: context.at,
         observedAt: observation.observedAt,
         pin: {
-          path: isFactoryDirectoryDeclaration(observation.declaration) ? factoryDirectoryPath : environmentDeclarationPath,
+          path: pinPath(observation.declaration),
           commit: observation.commit,
           sha256: observation.sha256,
           declaration: observation.declaration,
@@ -110,12 +116,10 @@ export function environmentOutcome(
       event: `environment-pinned:${observation.commit}:${observation.sha256}`,
     };
   }
-  const layout = observation.kind === 'missing' || observation.kind === 'invalid' ? observation.layout : undefined;
-  const texts = declarationTexts(layout);
-  const marked = layout ? { layout } : {};
+  const texts = declarationTexts(observation);
   if (observation.kind === 'missing') {
     return {
-      environment: { state: 'not-declared', commit: observation.commit, observedAt: observation.observedAt, ...marked },
+      environment: { state: 'not-declared', commit: observation.commit, observedAt: observation.observedAt, ...texts.marked },
       event: current.state === 'not-declared' ? null : `environment-not-declared:${observation.commit}`,
       impediment: impediment({
         code: 'ENVIRONMENT_NOT_DECLARED',
@@ -140,7 +144,7 @@ export function environmentOutcome(
         sha256: observation.sha256,
         errors: observation.errors.slice(0, 32),
         observedAt: observation.observedAt,
-        ...marked,
+        ...texts.marked,
       },
       event:
         current.state === 'invalid' && current.sha256 === observation.sha256

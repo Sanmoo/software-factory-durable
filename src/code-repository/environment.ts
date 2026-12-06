@@ -74,40 +74,51 @@ async function readDirectoryFile(session: GitHubSession, repository: string, pat
   return { path: relative, type: 'file', size: bytes.length, content: bytes.toString('base64'), sha256: createHash('sha256').update(bytes).digest('hex') };
 }
 
-/**
- * `.factory/` at `commit`, listed directory by directory through the contents API, then the content of every regular file. The listing
- * stops past the bounds and no content is fetched then: Control refuses the directory on its size without the Factory downloading it.
- */
+const entryType = (type: string): FactoryDirectoryEntry['type'] => (type === 'file' || type === 'symlink' ? type : 'other');
+const withinBounds = (entries: FactoryDirectoryEntry[]) =>
+  entries.length <= factoryDirectoryLimits.files && entries.reduce((total, entry) => total + entry.size, 0) <= factoryDirectoryLimits.bytes;
+
+/** The entries of `.factory/` at `commit`, directory by directory, the listing stopping past the bounds; null when it is not a directory. */
 async function listFactoryDirectory(session: GitHubSession, repository: string, commit: string) {
   const entries: FactoryDirectoryEntry[] = [];
   const pending = [factoryDirectoryPath];
-  for (let listed = 0; pending.length && listed <= factoryDirectoryLimits.files && entries.length <= factoryDirectoryLimits.files; listed++) {
+  for (let listed = 0; pending.length && listed <= factoryDirectoryLimits.files && withinBounds(entries); listed++) {
     const directory = pending.shift()!;
-    let raw: unknown;
-    try {
-      raw = await session.get(contentsOf(repository, directory, commit));
-    } catch (error) {
-      if (directory === factoryDirectoryPath && notFound(error)) return { kind: 'missing' as const, commit };
-      throw error;
-    }
-    const listing = listingSchema.safeParse(raw);
-    if (!listing.success && directory === factoryDirectoryPath) return { kind: 'not-a-directory' as const, commit };
+    const listing = listingSchema.safeParse(await session.get(contentsOf(repository, directory, commit)));
+    if (!listing.success && directory === factoryDirectoryPath) return null;
     if (!listing.success || listing.data.some(item => !item.path.startsWith(`${directory}/`))) throw new InvalidGitHubObservation();
-    for (const item of listing.data) {
-      const path = item.path.slice(factoryDirectoryPath.length + 1);
+    for (const item of listing.data)
       if (item.type === 'dir') pending.push(item.path);
-      else entries.push({ path, type: item.type === 'file' ? 'file' : item.type === 'symlink' ? 'symlink' : 'other', size: item.size });
-    }
+      else entries.push({ path: item.path.slice(factoryDirectoryPath.length + 1), type: entryType(item.type), size: item.size });
   }
-  const bounded =
-    !pending.length &&
-    entries.length <= factoryDirectoryLimits.files &&
-    entries.reduce((total, entry) => total + entry.size, 0) <= factoryDirectoryLimits.bytes;
-  if (!bounded) return { kind: 'listed' as const, commit, entries };
-  const read: FactoryDirectoryEntry[] = [];
-  for (const entry of entries)
-    read.push(entry.type === 'file' ? await readDirectoryFile(session, repository, `${factoryDirectoryPath}/${entry.path}`, commit) : entry);
-  return { kind: 'listed' as const, commit, entries: read };
+  return { entries, complete: pending.length === 0 };
+}
+
+/**
+ * `.factory/` at `commit` through the contents API, then the content of every regular file, but only within the bounds: past them Control
+ * refuses the directory on its size without the Factory downloading it. Absent is `missing`; not a directory is `invalid`.
+ */
+async function readFactoryDirectory(session: GitHubSession, repository: string, commit: string) {
+  let listing: Awaited<ReturnType<typeof listFactoryDirectory>>;
+  try {
+    listing = await listFactoryDirectory(session, repository, commit);
+  } catch (error) {
+    if (notFound(error)) return { kind: 'missing' as const, commit, layout: 'directory' as const };
+    throw error;
+  }
+  if (!listing)
+    return {
+      kind: 'invalid' as const,
+      commit,
+      sha256: null,
+      errors: [{ path: factoryDirectoryPath, message: `${factoryDirectoryPath} is not a directory` }],
+      layout: 'directory' as const,
+    };
+  if (!listing.complete || !withinBounds(listing.entries)) return { kind: 'listed' as const, commit, entries: listing.entries };
+  const entries: FactoryDirectoryEntry[] = [];
+  for (const entry of listing.entries)
+    entries.push(entry.type === 'file' ? await readDirectoryFile(session, repository, `${factoryDirectoryPath}/${entry.path}`, commit) : entry);
+  return { kind: 'listed' as const, commit, entries };
 }
 
 export function environmentOperations(options: { github: GitHubAccess; factoryDirectory?: boolean }) {
@@ -133,7 +144,7 @@ export function environmentOperations(options: { github: GitHubAccess; factoryDi
         const exact = refs.data.filter(item => item.ref === `refs/heads/${input.base}`);
         if (exact.length !== 1 || exact[0]!.object.type !== 'commit') return { kind: 'no-base' as const };
         const commit = exact[0]!.object.sha;
-        if (options.factoryDirectory) return listFactoryDirectory(session, input.repo.repository, commit);
+        if (options.factoryDirectory) return readFactoryDirectory(session, input.repo.repository, commit);
         let raw: unknown;
         try {
           raw = await session.get(`/repos/${input.repo.repository}/contents/${environmentDeclarationPath}?ref=${commit}`);
@@ -143,7 +154,13 @@ export function environmentOperations(options: { github: GitHubAccess; factoryDi
         }
         // A directory listing (array) or a symlink/submodule at the path is not a declaration file.
         const parsed = contentSchema.safeParse(raw);
-        if (!parsed.success) return { kind: 'not-a-file' as const, commit };
+        if (!parsed.success)
+          return {
+            kind: 'invalid' as const,
+            commit,
+            sha256: null,
+            errors: [{ path: '$', message: `${environmentDeclarationPath} is not a regular file` }],
+          };
         const bytes = Buffer.from(parsed.data.content.replace(/\s+/g, ''), 'base64');
         if (bytes.length !== parsed.data.size) throw new InvalidGitHubObservation();
         // Returned as base64 text: a read result is plain data (the access layer serializes it).
@@ -165,26 +182,7 @@ export function environmentOperations(options: { github: GitHubAccess; factoryDi
           code: 'BASE_BRANCH_NOT_FOUND',
           nextStep: `The configured base branch ${input.base} was not found in ${input.repo.repository}; fix the repository configuration.`,
         };
-      const layout = options.factoryDirectory ? { layout: 'directory' as const } : {};
-      if (value.kind === 'missing') return { kind: 'missing', observedAt: read.observedAt, commit: value.commit, ...layout };
-      if (value.kind === 'listed') return { kind: 'listed', observedAt: read.observedAt, commit: value.commit, entries: value.entries };
-      if (value.kind === 'not-a-directory')
-        return {
-          kind: 'invalid',
-          observedAt: read.observedAt,
-          commit: value.commit,
-          sha256: null,
-          errors: [{ path: factoryDirectoryPath, message: `${factoryDirectoryPath} is not a directory` }],
-          ...layout,
-        };
-      if (value.kind === 'not-a-file')
-        return {
-          kind: 'invalid',
-          observedAt: read.observedAt,
-          commit: value.commit,
-          sha256: null,
-          errors: [{ path: '$', message: `${environmentDeclarationPath} is not a regular file` }],
-        };
+      if (value.kind !== 'file') return { ...value, observedAt: read.observedAt };
       const bytes = Buffer.from(value.content, 'base64');
       const sha256 = createHash('sha256').update(bytes).digest('hex');
       const result = parseEnvironmentDeclaration(bytes);
