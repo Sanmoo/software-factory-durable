@@ -14,7 +14,7 @@ import {
   type WorkerSessionRef,
 } from '../../src/workers/index.js';
 import type { CheckpointOutcome, PreservationObservation } from '../../src/contracts/index.js';
-import type { Remote } from './doubles.js';
+import { reachable, type Remote } from './doubles.js';
 import { summary } from './readiness-fixtures.js';
 export { summary };
 
@@ -73,6 +73,8 @@ export type Script =
       during?: (remote: Remote, activation: Activation) => void;
       /** Real run q21-human-v4: the worker fails at once with this code (e.g. WORKER_INTERRUPTED after WORKER_PROVIDER_UNAVAILABLE). */
       failure?: string;
+      /** ADR 0011: the Builder pushes `head` to its Work branch with its one push (no force) before it returns control. */
+      pushes?: boolean;
     }
   | { kind: 'publish'; publish: (remote: Remote, activation: Activation) => void | Promise<void>; end: 'success' | 'failure' | 'receipt-lost' }
   /** v2 ticket 07: the Builder asks the human (no handoff happened) leaving `head` checked out in the guest. */
@@ -460,6 +462,8 @@ export function executionDoubles(
         const committed = script.committed ?? true;
         guest.head = script.head;
         script.during?.(remote, activation);
+        const tip = remote.refs?.[branch];
+        if (script.pushes && (!tip || reachable(remote, tip, script.head))) pushAs(remote, branch, script.head, { login: app.login, id: app.id });
         if (script.failure) {
           const code = script.failure;
           return {

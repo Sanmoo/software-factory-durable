@@ -147,7 +147,12 @@ test('AC1/AC7 (control flow): merge observed during an activity delivers, interr
       execution,
       access: {
         tracker: github.tracker,
-        repository: { ...github.repository, readOwnMerge: delivery.repository.readOwnMerge!, cleanupBranch: delivery.repository.cleanupBranch! },
+        repository: {
+          ...github.repository,
+          readOwnMerge: delivery.repository.readOwnMerge!,
+          cleanupBranch: delivery.repository.cleanupBranch!,
+          cleanupLostMarkers: delivery.repository.cleanupLostMarkers!,
+        },
         repositories: [scope],
         sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
       },
@@ -238,6 +243,7 @@ test('AC1/AC7 (control flow): merge observed during an activity delivers, interr
       ['local-branch', 'removed'],
       ['temporaries', 'removed'],
       ['remote-branch', 'removed'],
+      ['lost-markers', 'absent'],
     ],
   );
   assert.ok(calls.indexOf(`preserve:${environment}`) < calls.indexOf(`remove:${environment}`), 'evidence preserved before removal');

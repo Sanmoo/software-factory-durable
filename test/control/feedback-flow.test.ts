@@ -349,7 +349,7 @@ test('review fixes: an explicit repair folded into an open INTERNAL correction m
 test('review fixes: `/factory repair` on the Ticket of a Work without its own PR is refused with the update-scope next step, answered ONCE on the Ticket (discovery after an unknown outcome), cursor advanced', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], comments: { 3: [] } };
   // The implementation is not publishable (failed gate): the Work is idle with no own PR, and the Factory asks about it first.
-  const h = await harness(t, remote, [{ kind: 'implement', head: first, gate: 'failed' }]);
+  const h = await harness(t, remote, [{ kind: 'implement', head: first, gate: 'failed', pushes: true }]);
   await h.settle(() => (remote.comments?.[3] ?? []).some(item => item.body.includes('software-factory:question:')), 'idle without an own PR, asked about it');
   remote.postOutcomes = ['unknown-created'];
   const source = comment('/factory repair Rename the flag to --dry-run in docs/a.md.', operator, 3);
@@ -376,7 +376,7 @@ test('review fixes: `/factory repair` on the Ticket of a Work without its own PR
 test('a not-publishable Work without its own PR is blocked with the reasons and the update-scope/cancel next step; update-scope reactivates the Builder with the instruction and lifts the block', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(t, remote, [
-    { kind: 'implement', head: first, gate: 'failed' },
+    { kind: 'implement', head: first, gate: 'failed', pushes: true },
     { kind: 'implement', head: second },
   ]);
   await h.settle(work => work.publication?.state === 'not-publishable' && !work.pullRequest, 'idle without an own PR');
