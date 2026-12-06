@@ -1,5 +1,5 @@
 import type { GitHubTicketRef } from '../../src/issue-tracker/index.js';
-import type { ExecutionPorts, ExecutionView, ListView, QuestionView, ShowView } from '../../src/control/index.js';
+import type { AdapterExecutionPorts, ExecutionView, ListView, QuestionView, ShowView } from '../../src/control/index.js';
 import type { DependencyReads, IssueTracker } from '../../src/issue-tracker/index.js';
 
 // TEST ONLY. Ticket 10 one-shot real qualification recipe: durable Question, cessation, answer by comment while the controller is DOWN,
@@ -278,30 +278,35 @@ async function runControl(phase: 'ask' | 'resume', save: (name: string, data: un
     const shown = await holder.control!.inspect({ kind: 'show', work_id: workId });
     return 'work' in shown && shown.work.ticket.number === expectedTicket.number && shown.work.ticket.repositoryId === expectedTicket.repositoryId;
   };
-  const execution: ExecutionPorts = {
-    configuration,
-    capacity: 1,
+  const execution: AdapterExecutionPorts = {
     credentials,
     builder: { skillPack: 'factory-skills-v2', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
-    sandbox: {
-      async prepare(input) {
-        events.push({ at: new Date().toISOString(), call: 'prepare', workId: input.workId, checkout: input.checkout });
-        if (++prepared !== 1 || !(await allowed(input.workId))) return { status: 'failure', code: 'RECIPE_ONE_SHOT_GUARD' };
-        const result = await sandbox.prepare(input);
-        events.push({ at: new Date().toISOString(), call: 'prepare-result', result });
-        return result;
+    sandboxes: [
+      {
+        adapter: 'sandbox',
+        capacity: 1,
+        configuration: configuration,
+        sandbox: {
+          async prepare(input) {
+            events.push({ at: new Date().toISOString(), call: 'prepare', workId: input.workId, checkout: input.checkout });
+            if (++prepared !== 1 || !(await allowed(input.workId))) return { status: 'failure', code: 'RECIPE_ONE_SHOT_GUARD' };
+            const result = await sandbox.prepare(input);
+            events.push({ at: new Date().toISOString(), call: 'prepare-result', result });
+            return result;
+          },
+          async start(input) {
+            const result = await sandbox.start(input);
+            events.push({ at: new Date().toISOString(), call: 'start', result });
+            return result;
+          },
+          async stop(input) {
+            const result = await sandbox.stop(input);
+            events.push({ at: new Date().toISOString(), call: 'stop', input, result });
+            return result;
+          },
+        },
       },
-      async start(input) {
-        const result = await sandbox.start(input);
-        events.push({ at: new Date().toISOString(), call: 'start', result });
-        return result;
-      },
-      async stop(input) {
-        const result = await sandbox.stop(input);
-        events.push({ at: new Date().toISOString(), call: 'stop', input, result });
-        return result;
-      },
-    },
+    ],
     workers: {
       async activate(invocation, delivery, handlers) {
         events.push({

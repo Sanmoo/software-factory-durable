@@ -29,7 +29,8 @@ const header = `models:
   spec: {provider: example, model: spec-model}
   triager: {provider: example, model: triager-model}
 githubApp: {appId: 1, privateKeyFile: credentials/app.pem}
-sandbox: {schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
+sandboxes:
+  - {adapter: gondolin, concurrency: 1, schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
 repositories:
   - {repository: acme/project, base: main, installationId: 2, workflows: false, label: ready-for-agent}
 `;

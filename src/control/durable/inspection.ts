@@ -6,6 +6,8 @@ import type {
   EnvironmentBuildsView,
   EvidenceState,
   ExecutionPorts,
+  ExecutionView,
+  SlotsView,
   UsageObservation,
   HistoryQuery,
   HistoryView,
@@ -17,6 +19,7 @@ import type {
   UsageActivityView,
   UsageView,
   WorkUsageView,
+  AdapterExecutionPorts,
 } from '../types.js';
 import {
   aggregateUsage,
@@ -38,6 +41,7 @@ import {
 } from '../rules/inspection.js';
 import { counterView, defaultLimits } from '../rules/budget.js';
 import type { WorkRecord } from './admission.js';
+import { unrecordedUsage } from './adapters.js';
 import { ticketLabel } from '../rules/admission.js';
 
 /** Serialized size budget of one view (the local protocol frame is 64 KiB, envelope included). */
@@ -66,7 +70,7 @@ export function inspectHistory(work: WorkRecord, query: HistoryQuery): HistoryVi
   };
 }
 
-export async function inspectLogs(work: WorkRecord, query: LogsQuery, ports: ExecutionPorts | undefined): Promise<LogsView> {
+export async function inspectLogs(work: WorkRecord, query: LogsQuery, ports: AdapterExecutionPorts | undefined): Promise<LogsView> {
   const filter = { execution: query.execution ?? null, role: query.role ?? null };
   const limit = Math.min(Math.max(1, query.limit ?? inspectionLimits.defaultPage), inspectionLimits.maxPage);
   const empty = (state: 'incomplete' | 'unavailable', code: string, nextStep: string): LogsView => ({
@@ -147,7 +151,7 @@ function utf8Prefix(data: Uint8Array): number {
   return end;
 }
 
-export async function inspectLog(work: WorkRecord, query: LogReadQuery, ports: ExecutionPorts | undefined): Promise<LogPageView> {
+export async function inspectLog(work: WorkRecord, query: LogReadQuery, ports: AdapterExecutionPorts | undefined): Promise<LogPageView> {
   const offset = Number.isSafeInteger(query.offset) && query.offset! >= 0 ? query.offset! : 0;
   const view = (state: EvidenceState, code: string | null, nextStep: string | null, rest: Partial<LogPageView> = {}): LogPageView => ({
     kind: 'log',
@@ -241,7 +245,7 @@ function executionDurations(executions: ReturnType<typeof executionsOf>) {
   return { measuredMs, lowerBoundMs, unknown };
 }
 
-export async function workUsage(work: WorkRecord, ports: ExecutionPorts | undefined): Promise<WorkUsageView> {
+export async function workUsage(work: WorkRecord, ports: AdapterExecutionPorts | undefined): Promise<WorkUsageView> {
   const counted = new Set<string>();
   const activities: UsageActivityView[] = [];
   const executions = executionsOf(work);
@@ -276,14 +280,20 @@ export async function workUsage(work: WorkRecord, ports: ExecutionPorts | undefi
   };
   const { measuredMs, lowerBoundMs, unknown } = executionDurations(executions);
   const counter = (key: 'corrections' | 'recoveries'): CounterView | null => (work.budget ? counterView(work.budget[key]) : null);
-  // v2 ticket 14 (V2-32): the sandbox's own report for each environment of the Work, covering the boots of every Execution. A report
-  // that cannot be obtained is `null` (unavailable), never an empty list.
-  const report = ports?.sandbox.usage;
-  const reports: (BootUsageReport | null)[] = [];
-  if (report)
-    for (const environment of new Set(executions.flatMap(item => (item.dispatch.environment ? [item.dispatch.environment] : [])))) {
-      reports.push(await report({ environment: environment as Parameters<typeof report>[0]['environment'] }).catch(() => null));
-    }
+  // The sandbox's own report for each environment of the Work, covering the boots of every Execution. A report
+  // that cannot be obtained is `null` (unavailable), never an empty list. One consumption per adapter that reports it.
+  const boots: NonNullable<WorkUsageView['boots']> = [];
+  for (const { adapter, sandbox } of ports?.sandboxes.filter(item => item.sandbox.usage) ?? [])
+    boots.push({
+      adapter,
+      ...bootConsumption(
+        await environmentReports(
+          executions.filter(item => item.adapter === adapter),
+          sandbox,
+        ),
+      ),
+    });
+  boots.push(...unrecordedConsumption(executions, boots.length > 0));
   return {
     work_id: work.work_id,
     ticket: ticketLabel(work.ticket),
@@ -305,16 +315,39 @@ export async function workUsage(work: WorkRecord, ports: ExecutionPorts | undefi
       unknown,
       measurement: executions.length === 0 ? 'unavailable' : unknown === 0 && lowerBoundMs === 0 ? 'complete' : 'partial',
     },
-    ...(report ? { boots: bootConsumption(reports) } : {}),
+    ...(boots.length ? { boots } : {}),
   };
+}
+
+/**
+ * Beside the consumption the adapters report, the one of the environments of Executions that name no adapter: unavailable, never another
+ * adapter's.
+ */
+const unrecordedConsumption = (executions: readonly ExecutionView[], reported: boolean) =>
+  reported && executions.some(item => item.adapter === undefined && item.dispatch.environment)
+    ? [{ adapter: null, ...bootConsumption([unrecordedUsage]) }]
+    : [];
+
+/** Each environment of `executions`, read from the Sandbox of the adapter they ran on. */
+async function environmentReports(executions: readonly ExecutionView[], sandbox: ExecutionPorts['sandbox']) {
+  const environments = new Set(executions.flatMap(item => (item.dispatch.environment ? [item.dispatch.environment] : [])));
+  const reports: (BootUsageReport | null)[] = [];
+  for (const environment of environments) {
+    const read = async () =>
+      (await sandbox.usage?.({
+        environment: environment as Parameters<NonNullable<ExecutionPorts['sandbox']['usage']>>[0]['environment'],
+      })) ?? null;
+    reports.push(await read().catch(() => null));
+  }
+  return reports;
 }
 
 const buildKeysLimit = 50;
 /** v2 ticket 14 (V2-32): environment base builds per key, as the sandbox recorded them (the latest keys when there are many). */
-async function environmentBuilds(ports: ExecutionPorts): Promise<EnvironmentBuildsView> {
+async function environmentBuilds(sandbox: ExecutionPorts['sandbox']): Promise<EnvironmentBuildsView> {
   let report: Awaited<ReturnType<NonNullable<ExecutionPorts['sandbox']['environmentBuilds']>>>;
   try {
-    report = await ports.sandbox.environmentBuilds!();
+    report = await sandbox.environmentBuilds!();
   } catch {
     return { status: 'unavailable', code: 'ENVIRONMENT_BUILDS_OBSERVATION_FAILED' };
   }
@@ -327,11 +360,19 @@ async function environmentBuilds(ports: ExecutionPorts): Promise<EnvironmentBuil
   };
 }
 
+/** The environment builds of each adapter that reports them, in list order. */
+async function adapterBuilds(ports: AdapterExecutionPorts | undefined) {
+  const builds: NonNullable<UsageView['environmentBuilds']> = [];
+  for (const { adapter, sandbox } of ports?.sandboxes.filter(item => item.sandbox.environmentBuilds) ?? [])
+    builds.push({ adapter, ...(await environmentBuilds(sandbox)) });
+  return builds;
+}
+
 export async function inspectUsage(
   all: WorkRecord[],
   scope: 'installation' | 'work',
-  ports: ExecutionPorts | undefined,
-  slots: { capacity: number; held: number },
+  ports: AdapterExecutionPorts | undefined,
+  slots: SlotsView,
   now: number,
   options: { cursor?: number | undefined; limit?: number | undefined } = {},
 ): Promise<UsageView> {
@@ -344,13 +385,14 @@ export async function inspectUsage(
     'A continued session carries earlier messages: they are counted once, for the activity that produced them.',
     '`unavailable` means not measurable (session not recorded, removed, unreadable or not composed); it is never a zero. Totals sum only measured activities.',
     ...(ports?.workers.observeUsage ? [] : ['Usage observation is not composed in this controller (no release execution): every activity is `unavailable`.']),
-    ...(ports?.sandbox.usage
+    ...(ports?.sandboxes.some(item => item.sandbox.usage)
       ? [
           "`boots` are the sandbox's own seconds per boot, summed per Work over every boot and Execution; a boot still running or without a final observation " +
             "is counted apart and makes the sum a lower bound, never a zero. No monetary value or ceiling is computed: check the cost in the provider's billing by the installation tag.",
         ]
       : []),
   ];
+  const builds = scope === 'installation' ? await adapterBuilds(ports) : [];
   const view: UsageView = {
     kind: 'usage',
     scope,
@@ -364,7 +406,7 @@ export async function inspectUsage(
       code: 'ADAPTER_RESOURCE_METRICS_NOT_OBSERVED',
       note: 'Adapter RAM/CPU/I/O/disk are not measured by this release; they are distinct from tokens/cost and from configured virtual capacity.',
     },
-    ...(scope === 'installation' && ports?.sandbox.environmentBuilds ? { environmentBuilds: await environmentBuilds(ports) } : {}),
+    ...(builds.length ? { environmentBuilds: builds } : {}),
     limitations,
   };
   // Keep the installation view within one frame: per-activity detail is dropped first (still available per Work with `usage <work>`).
@@ -374,7 +416,7 @@ export async function inspectUsage(
       works: views.map(item => ({
         ...item,
         activities: [],
-        ...(item.boots ? { boots: { ...item.boots, omitted: item.boots.omitted + item.boots.items.length, items: [] } } : {}),
+        ...(item.boots ? { boots: item.boots.map(boots => ({ ...boots, omitted: boots.omitted + boots.items.length, items: [] })) } : {}),
       })),
       limitations: [...limitations, 'Per-activity and per-boot detail omitted to fit one view; query `factory usage <work>`.'],
     };

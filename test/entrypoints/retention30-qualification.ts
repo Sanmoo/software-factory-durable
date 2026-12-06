@@ -1,4 +1,4 @@
-import type { ControlInput, ExecutionPorts } from '../../src/control/index.js';
+import type { ControlInput, AdapterExecutionPorts } from '../../src/control/index.js';
 import { prepareAuthority } from './delivery17-qualification.js';
 
 // TEST ONLY. Ticket 30 one-shot LOCAL qualification recipe (supervisor decision 5). Import and `--plan` are inert. Every other phase writes
@@ -137,12 +137,17 @@ export function localDoubles() {
     cleanupBranch: refuse('cleanupBranch'),
   };
   const refused = refuse;
-  const ports = (details: NonNullable<NonNullable<ExecutionPorts['cleanup']>['details']>, now: number): ExecutionPorts => ({
-    configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
-    capacity: 0,
+  const ports = (details: NonNullable<NonNullable<AdapterExecutionPorts['cleanup']>['details']>, now: number): AdapterExecutionPorts => ({
     builder: { skillPack: 'factory-skills-v6' as never, modelBudget: 'builder-v1', copyOutput: true },
     credentials: { issue: refused('credentials.issue'), revoke: async () => ({ kind: 'not-attempted', nextStep: 'nothing issued' }) } as never,
-    sandbox: { prepare: refused('sandbox.prepare'), start: refused('sandbox.start'), stop: refused('sandbox.stop') },
+    sandboxes: [
+      {
+        adapter: 'sandbox',
+        capacity: 0,
+        configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
+        sandbox: { prepare: refused('sandbox.prepare'), start: refused('sandbox.start'), stop: refused('sandbox.stop') },
+      },
+    ],
     workers: { activate: refused('workers.activate'), deliver: refused('workers.deliver') },
     calendar: { now: () => now },
     cleanup: { remove: refused('sandbox.remove'), preserve: refused('records.preserve'), retrySeconds: 86400, details, retentionDays, sweepSeconds: 86400 },

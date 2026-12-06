@@ -47,8 +47,9 @@ export type StorageMigration = { upgradeId: string; migration: string; from: num
 type Installation = {
   paused: boolean;
   history: History[];
-  /** Storage format identity (ticket 33; 3 since the Jira origin, 4 since Triage) and the record of every migration applied. */
-  storage: { format: 4; migrations: StorageMigration[] };
+  /** Storage format identity (3 since the Jira origin, 4 since Triage, 5 since the Slots per Sandbox adapter) and the record of
+   * every migration applied. */
+  storage: { format: 5; migrations: StorageMigration[] };
   /** Storage format 2 (ticket 33): `current` is the run that has not recorded its end (alive, or crashed); `last` the latest recorded end. */
   lifecycle: { current: ControllerRun | null; last: ControllerRunEnd | null };
 };
@@ -62,22 +63,26 @@ const installationOneToTwo = (value: Record<string, unknown>) => ({
 const installationTwoToThree = (value: Record<string, unknown>) => ({ ...value, storage: { ...(value.storage as Record<string, unknown>), format: 3 } });
 /** factory-storage-3-to-4: only the format identity changes; no Triage request is created. */
 const installationThreeToFour = (value: Record<string, unknown>) => ({ ...value, storage: { ...(value.storage as Record<string, unknown>), format: 4 } });
+/** factory-storage-4-to-5: only the format identity changes in the installation (the Slots record is replaced by the migration itself). */
+const installationFourToFive = (value: Record<string, unknown>) => ({ ...value, storage: { ...(value.storage as Record<string, unknown>), format: 5 } });
 /**
- * Version 4 = storage format 4 (Triage; version 3 = format 3, Jira ticket 02; version 2 = format 2, ticket 33). Older storages are
+ * Version 5 = storage format 5 (Slots per Sandbox adapter; version 4 = format 4, Triage; version 3 = format 3, Jira; version 2 =
+ * format 2). Older storages are
  * NEVER migrated lazily: the operational open refuses them (STORAGE_MIGRATION_REQUIRED) and only the explicitly requested upgrade migration
  * commits this conversion, all at once. An older installation passes through exactly the conversions of its path, in order.
  */
 export const installation = defineDoc<Installation>({
   kind: 'factory.installation',
-  version: 4,
+  version: 5,
   scope: 'session',
-  initial: () => ({ paused: false, history: [], storage: { format: 4, migrations: [] }, lifecycle: { current: null, last: null } }),
+  initial: () => ({ paused: false, history: [], storage: { format: 5, migrations: [] }, lifecycle: { current: null, last: null } }),
   checkpointWhen: () => true,
   migrate: (value, fromVersion) => {
-    if (fromVersion !== 1 && fromVersion !== 2 && fromVersion !== 3) throw new Error('STORAGE_FORMAT_UNSUPPORTED');
+    if (fromVersion !== 1 && fromVersion !== 2 && fromVersion !== 3 && fromVersion !== 4) throw new Error('STORAGE_FORMAT_UNSUPPORTED');
     const two = fromVersion === 1 ? installationOneToTwo(value as Record<string, unknown>) : (value as Record<string, unknown>);
-    const three = fromVersion === 3 ? two : installationTwoToThree(two);
-    return installationThreeToFour(three) as unknown as Installation;
+    const three = fromVersion >= 3 ? two : installationTwoToThree(two);
+    const four = fromVersion === 4 ? three : installationThreeToFour(three);
+    return installationFourToFive(four) as unknown as Installation;
   },
 });
 /** Identified ingresses (CLI request ids, `github-comment-<id>` for comments, `jira-comment-<site>-<issue>-<comment>` for Jira Card comments) with

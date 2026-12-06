@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { CheckoutFingerprint, GateEvidence } from '../../src/contracts/index.js';
-import { budgetEndProgress, builderBudgetPolicy, originProgress, stateSummary, summaryLimits } from '../../src/control/rules/budget-continuation.js';
+import {
+  budgetEndProgress,
+  builderBudgetPolicy,
+  originProgress,
+  reviewerBudgetPolicy,
+  stateSummary,
+  summaryLimits,
+} from '../../src/control/rules/budget-continuation.js';
 import { chargeDecision, counterOf, exhaustionImpediment, initialBudget } from '../../src/control/rules/budget.js';
 import { classifyInterruption, interruptionRecoveryPrompt } from '../../src/control/rules/recovery.js';
 import type { WorkBudget } from '../../src/control/types.js';
@@ -161,12 +168,22 @@ test('ticket 48: the continuation instruction is not a failure recovery and carr
   );
 });
 
-test('ticket 48: the repository Builder budget in worker terms (absent values keep the release ones); above 2x never sent clamped', () => {
+test('the repository Builder budget in worker terms (absent values keep the release ones); above 8x never sent clamped', () => {
   assert.equal(builderBudgetPolicy(undefined), null);
   assert.equal(builderBudgetPolicy({}), null);
   assert.deepEqual(builderBudgetPolicy({ toolCalls: 600 }), { requests: 150, tools: 600, deadlineMs: 3_600_000 });
   assert.deepEqual(builderBudgetPolicy({ requests: 10, toolCalls: 20, requestTimeoutMinutes: 5 }), { requests: 10, tools: 20, deadlineMs: 300_000 });
-  assert.throws(() => builderBudgetPolicy({ requests: 301 }), /BUILDER_BUDGET_ABOVE_MAXIMUM/);
+  assert.deepEqual(builderBudgetPolicy({ requests: 1200 }), { requests: 1200, tools: 300, deadlineMs: 3_600_000 });
+  assert.throws(() => builderBudgetPolicy({ requests: 1201 }), /BUILDER_BUDGET_ABOVE_MAXIMUM/);
+});
+
+test('the repository Reviewer budget in worker terms (absent values keep reviewer-v1); above 8x never sent clamped', () => {
+  assert.equal(reviewerBudgetPolicy(undefined), null);
+  assert.equal(reviewerBudgetPolicy({}), null);
+  assert.deepEqual(reviewerBudgetPolicy({ toolCalls: 1280 }), { requests: 48, tools: 1280, deadlineMs: 1_800_000 });
+  assert.deepEqual(reviewerBudgetPolicy({ requests: 384, requestTimeoutMinutes: 240 }), { requests: 384, tools: 160, deadlineMs: 240 * 60_000 });
+  for (const configured of [{ requests: 385 }, { toolCalls: 1281 }, { requestTimeoutMinutes: 241 }, { requests: 0 }])
+    assert.throws(() => reviewerBudgetPolicy(configured), /REVIEWER_BUDGET_ABOVE_MAXIMUM/, JSON.stringify(configured));
 });
 
 test('v2 ticket 06 (decision 2a): without a persistent disk, progress after a budget end is the Work branch on origin having advanced', () => {

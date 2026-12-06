@@ -8,7 +8,6 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { ExecutionView, Impediment } from '../../src/control/types.js';
 import { initialize, works } from '../../src/control/durable/admission.js';
 import { openStore } from '../../src/control/durable/store.js';
-import { initializeSlots } from '../../src/control/durable/execution.js';
 import { bootRef, seedPublishedWork } from './delivery-fixture.js';
 
 /** Runtime directory segment of the seeded Executions' boot (`r/<segment>`), as the host lays it out. */
@@ -48,9 +47,8 @@ const profile = { sdkProfile: 'factory-pi-v1', providerId: 'openai-codex', model
 /** Seeds `storagePath` (created) and the session files under the canonical private `root`; returns the Work id. */
 export async function seedInspectedWork(storagePath: string, root: string): Promise<string> {
   const opened = await openStore(storagePath);
-  // As a controller leaves it: installation AND Slots documents exist (opening Control then writes nothing).
+  // As a controller leaves it: the installation document exists (opening Control then writes nothing).
   await initialize(opened.session);
-  await initializeSlots(opened.session);
   const work_id = await seedPublishedWork(opened.session);
   // Two Builder activations of ONE continued session: the second file carries the first one's messages (counted once), plus an aborted one.
   const first = await session(root, 'w-a', 'sess-1', [assistant('m1', usage(100, 10, 0.25)), assistant('m2', usage(50, 5, 0.125))]);

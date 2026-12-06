@@ -73,7 +73,7 @@ test('three requests of two sources and capacity 1 are investigated one at a tim
     assert.deepEqual(view.capacity, { configured: 1, investigating: 1, retained: 0 });
     assert.deepEqual(view.queue, arrival.slice(turn + 1));
     assert.equal(w.bodies.length, turn + 1);
-    assert.deepEqual(await slots(), { capacity: 1, held: 1 }, 'the Slot stays with the Work');
+    assert.deepEqual(await slots(), { capacity: 1, held: 1, adapters: [{ adapter: 'sandbox', capacity: 1, held: 1 }] }, 'the Slot stays with the Work');
     gates[turn]!.open();
     await w.settled(turn, 'publishing');
     await w.poll();
@@ -85,7 +85,11 @@ test('three requests of two sources and capacity 1 are investigated one at a tim
     'never two investigations of the same Ticket',
   );
   assert.deepEqual((await w.view()).capacity, { configured: 1, investigating: 0, retained: 0 });
-  assert.deepEqual([await slots(), await works()], [{ capacity: 1, held: 1 }, 1], 'no Slot and no Work came from the Triage');
+  assert.deepEqual(
+    [await slots(), await works()],
+    [{ capacity: 1, held: 1, adapters: [{ adapter: 'sandbox', capacity: 1, held: 1 }] }, 1],
+    'no Slot and no Work came from the Triage',
+  );
 });
 
 test('clock: the investigation time running out ends the attempt and the request with the clock code; no second attempt starts', async t => {

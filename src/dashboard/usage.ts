@@ -8,8 +8,8 @@ import type { Screen, ScreenRequest } from './screen.js';
 type WorkUsage = UsageView['works'][number];
 type Aggregate = WorkUsage['total'];
 type Activity = WorkUsage['activities'][number];
-type Boots = NonNullable<WorkUsage['boots']>;
-type Builds = NonNullable<UsageView['environmentBuilds']>;
+type Boots = NonNullable<WorkUsage['boots']>[number];
+type Builds = NonNullable<UsageView['environmentBuilds']>[number];
 type Measurement = Aggregate['measurement'];
 
 const measurements: Record<string, string> = { complete: 'completo', partial: 'parcial', unavailable: 'indisponível' };
@@ -113,8 +113,18 @@ const bootRow = (boot: Boots['items'][number]) =>
     <td>${bootStates[boot.state] ?? boot.state} ${boot.code}</td>
     <td>${boot.seconds === null ? unavailable : span(boot.seconds, `${boot.seconds} s`)}</td>
   </tr>`;
-function computeOf(boots: Boots | undefined): Html {
-  if (!boots) return html`<p class="note">O sandbox desta instalação não reporta boots.</p>`;
+/** One section per adapter that reports boots, each in its own unit. */
+function computeOf(boots: Boots[] | undefined): Html {
+  if (!boots)
+    return html`<h2>Computação do sandbox</h2>
+      <p class="note">Nenhum adapter de Sandbox desta instalação reporta boots.</p>`;
+  return html`${boots.map(
+    item =>
+      html`<h2>Computação do sandbox · ${item.adapter ?? 'adapter não registrado'}</h2>
+        ${adapterCompute(item)}`,
+  )}`;
+}
+function adapterCompute(boots: Boots): Html {
   const total =
     boots.seconds === null ? html`${unavailable} ${boots.code}` : span(boots.seconds, `${boots.seconds} ${boots.unit}`, boots.lowerBound ? '≥ ' : '');
   return html`<dl class="kv">
@@ -147,17 +157,14 @@ function computeOf(boots: Boots | undefined): Html {
 
 function workOf(work: WorkUsage): Html {
   return html`<h2><a href="${workPath(work.work_id)}">${work.ticket}</a> <small>${work.work_id}</small></h2>
-    ${tokensOf(work)}${budgetOf(work)}
-    <h2>Computação do sandbox</h2>
-    ${computeOf(work.boots)}`;
+    ${tokensOf(work)}${budgetOf(work)} ${computeOf(work.boots)}`;
 }
 
-function buildsOf(builds: Builds | undefined): Html | null {
-  if (!builds) return null;
+function buildsOf(builds: Builds): Html {
   if (builds.status !== 'reported')
-    return html`<h2>Builds de base de ambiente</h2>
+    return html`<h2>Builds de base de ambiente · ${builds.adapter}</h2>
       <p class="note">${unavailable} <code>${builds.code}</code></p>`;
-  return html`<h2>Builds de base de ambiente</h2>
+  return html`<h2>Builds de base de ambiente · ${builds.adapter}</h2>
     <p class="note">${builds.builds} builds${builds.omitted ? html` · ${builds.omitted} chaves anteriores omitidas` : null}</p>
     <table class="t">
       <thead>
@@ -231,7 +238,7 @@ function usageOf(view: UsageView): Html {
         ${aggregateRow('Total', view.total)}
       </tbody>
     </table>
-    ${buildsOf(view.environmentBuilds)}
+    ${view.environmentBuilds?.map(buildsOf)}
     <p class="note">Recursos do adapter: não observado · <code>${view.resources.code}</code> ${view.resources.state} · ${view.resources.note}</p>
     ${pagerOf(view)}
     <ul class="note">

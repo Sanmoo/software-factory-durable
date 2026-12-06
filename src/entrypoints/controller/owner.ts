@@ -1,11 +1,11 @@
 import { lstat, unlink } from 'node:fs/promises';
-import { inspectStorage, openControl, type ExecutionPorts, type TriagePorts } from '../../control/index.js';
+import { inspectStorage, openControl, type AdapterExecutionPorts, type TriagePorts } from '../../control/index.js';
 import { upgradeBlocksStart } from './upgrade.js';
 import { serveControl } from './serve.js';
 import { controllerPaths, onParentLost, startFailureCause, verifyControllerLock } from '../../platform/host/index.js';
 import { readConfiguration } from '../configuration.js';
 import { applicationRoot, inspectRelease } from '../release.js';
-import type { composeProductionExecution, composeProductionTriage } from './composition.js';
+import type { composeProductionExecution, composeProductionTriage, composeRuntimeInventory } from './composition.js';
 import type { createGitHubAccess } from '../../platform/github/index.js';
 
 const refusalMessages: Record<'WORKER_PROFILE_UNSUPPORTED' | 'SANDBOX_CONFIGURATION_INVALID' | 'RELEASE_GUEST_ASSETS_ABSENT', string> = {
@@ -15,6 +15,36 @@ const refusalMessages: Record<'WORKER_PROFILE_UNSUPPORTED' | 'SANDBOX_CONFIGURAT
   RELEASE_GUEST_ASSETS_ABSENT:
     'This release distributes no guest assets and the gondolin sandbox adapter boots them; select the lambda adapter or install a release built with them. Storage was not opened.',
 };
+
+/**
+ * What the per-adapter runtime inventory tells the Operator. False when the start is refused: a retired adapter whose boot may
+ * still run. An adapter whose MicroVMs could not be listed is named, and only its Slots stay closed.
+ */
+function reportInventory(
+  unavailable: Awaited<ReturnType<typeof composeRuntimeInventory>>['unavailable'],
+  refused: Awaited<ReturnType<typeof composeRuntimeInventory>>['refused'],
+) {
+  if (refused) {
+    console.error(
+      JSON.stringify({
+        ...refused,
+        message: `The ${refused.adapter} Sandbox adapter is no longer configured, but a boot of it may still run; storage was not opened. List the adapter in \`sandboxes\` again so the controller reconciles it, then retire it.`,
+      }),
+    );
+    return false;
+  }
+  for (const item of unavailable ?? [])
+    console.error(
+      JSON.stringify({
+        code: 'RUNTIME_INVENTORY_UNKNOWN',
+        adapter: item.adapter,
+        reason: item.code,
+        detail: item.detail,
+        message: `The ${item.adapter} adapter's MicroVMs could not be listed; nothing was terminated and its Slots stay closed. Restore the access (\`factory doctor\`) and restart the controller.`,
+      }),
+    );
+  return true;
+}
 
 type Effective = Parameters<typeof composeProductionExecution>[0]['effective'] & Parameters<typeof composeProductionTriage>[0]['effective'];
 /**
@@ -27,7 +57,7 @@ async function composePorts(
   effective: Effective,
   github: ReturnType<typeof createGitHubAccess>,
   compose: { composeProductionExecution: typeof composeProductionExecution; composeProductionTriage: typeof composeProductionTriage },
-): Promise<{ ports: { execution?: ExecutionPorts; triage?: TriagePorts } } | { refusal: Record<string, unknown> }> {
+): Promise<{ ports: { execution?: AdapterExecutionPorts; triage?: TriagePorts } } | { refusal: Record<string, unknown> }> {
   if (!release.release) return { ports: {} };
   const { composeProductionExecution, composeProductionTriage } = compose;
   // #62: a release without guest assets is composed too; the composition refuses the adapter that needs them.
@@ -44,8 +74,8 @@ async function own(root: string): Promise<number> {
   process.umask(0o077);
   const paths = await controllerPaths(root);
   await verifyControllerLock(paths.lockPath);
-  // A distributed release must verify (every distributed byte, guest assets included, location, explicit selection, private Node) BEFORE
-  // storage; a development checkout carries no release and composes no execution (EXECUTION_NOT_ENABLED).
+  // A distributed release must pass its checks (manifest, location, explicit selection, private Node, private directories, guest asset pin)
+  // BEFORE storage; a development checkout carries no release and composes no execution (EXECUTION_NOT_ENABLED).
   const release = await inspectRelease(paths.root, applicationRoot());
   const blocked = release.checks.filter(check => check.status === 'blocked');
   if (blocked.length > 0) {
@@ -53,7 +83,7 @@ async function own(root: string): Promise<number> {
       JSON.stringify({
         code: 'RELEASE_INVALID',
         checks: blocked.map(check => ({ id: check.id, message: check.message })),
-        message: 'Run the verified release of this installation; storage was not opened and nothing is repaired.',
+        message: 'Run the release this installation selects; storage was not opened and nothing is repaired.',
       }),
     );
     return 2;
@@ -123,20 +153,11 @@ async function own(root: string): Promise<number> {
   });
   const effective = validated.configuration.effective;
   // Polling cadence comes only from the validated configuration (default 60 s); no reload or per-Work override.
-  // Ticket 26: host inventory of own runtime resources, after the lock and before the storage opens (attributed, never ignored).
+  // Host inventory of own runtime resources, after the lock and before the storage opens (attributed, never ignored).
   // Repair-free reconciliation of host Git caches a dead owner left in preparation (proved quiescent + read-only verified, else kept blocked).
-  // v2 ticket 15: under the Lambda adapter the same step inventories the account by the installation tag (`composeRuntimeInventory`).
-  const { runtimeInventory, unavailable } = await composeRuntimeInventory({ root: paths.root, effective });
-  if (unavailable)
-    console.error(
-      JSON.stringify({
-        code: 'RUNTIME_INVENTORY_UNKNOWN',
-        reason: unavailable.code,
-        detail: unavailable.detail,
-        message:
-          "The installation's MicroVMs could not be listed; nothing was terminated and dispatch stays closed. Restore the access (`factory doctor`) and restart the controller.",
-      }),
-    );
+  // Each configured adapter is inventoried by its own means (the Lambda account by the installation tag).
+  const { runtimeInventory, unavailable, refused } = await composeRuntimeInventory({ root: paths.root, effective });
+  if (!reportInventory(unavailable, refused)) return 2;
   const control = await openControl({
     storagePath: paths.storagePath,
     runtimeInventory,

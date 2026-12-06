@@ -4,13 +4,13 @@ import { after, before, test } from 'node:test';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { inventoryTree } from '../../src/entrypoints/release.js';
+import { inventoryTree } from '../../src/entrypoints/release-build.js';
 import { questionId, storageWithPendingQuestion, writeFormatOne } from '../control/upgrade-fixture.js';
 import { id, releaseBuild } from './release-fixture.js';
 import { remainingMs, until } from '../runner/budget.js';
 import { configuration, fakeRelease } from './upgrade-fixture.js';
 
-// I-local (ticket 33): the REAL release builder output (private Node, emitted JS, manifest declaring storage format 4) extracted NEXT TO a
+// I-local: the REAL release builder output (private Node, emitted JS, manifest declaring storage format 5) extracted NEXT TO a
 // pre-33 release selected by its pinned launcher (a synthetic tree with a real manifest; it carries no code) with SYNTHETIC guest assets.
 // The new release's own private Node runs `upgrade check/apply` (CLI → flock → upgrade owner), then the switched launcher starts the real
 // controller (paused, no repository configured: no GitHub/network call), the local CLI reads/answers the pending Question over the real
@@ -58,7 +58,7 @@ const builtCli = (root: string) => (args: string[]) =>
 test('built release: extracted next to the previous one, explicit migration, switched selection, paused start, pending Question answered, clean stop', async t => {
   // Previous (pre-33) release selected; storage format 1 with a pending Question, paused, cleanly stopped.
   const root = await installationRoot(t, 'root');
-  const previous = await fakeRelease(root, 'mvp-32.1', { storage: false, skillPack: 'factory-skills-v4' });
+  const previous = await fakeRelease(root, 'mvp-32.1', { storage: false, skillPack: 'factory-skills-v4', legacyFiles: true });
   await writeFile(join(root, 'factory'), previous.launcher, { mode: 0o755 });
   await writeFile(join(root, 'config.yaml'), configuration, { mode: 0o600 });
   await writeFile(join(root, 'credentials', 'github-app.pem'), 'synthetic-never-read', { mode: 0o600 });
@@ -79,13 +79,13 @@ test('built release: extracted next to the previous one, explicit migration, swi
   assert.equal(
     report.checks.find((item: { id: string }) => item.id === 'upgrade:target').status,
     'ok',
-    'the built release verifies itself (every byte) before anything',
+    'the built release is recognized by its manifest, next to a previous one whose manifest still lists its entries',
   );
   // Only what belongs to the installed artifact is proven here. The 3→4 step alone (other documents byte for byte, the refusal without the
   // explicit request, the rollback refusal) is in upgrade.test.ts; an older release refusing format 4 is in storage-migration-3-to-4.test.ts.
   assert.equal(sha(await readFile(join(root, 'factory'))), previous.manifest.launcher.sha256);
   await assert.rejects(stat(join(root, 'data', 'upgrade')), { code: 'ENOENT' }, 'check writes nothing');
-  const applied = target(['upgrade', 'apply', '--migrate', 'factory-storage-1-to-2,factory-storage-2-to-3,factory-storage-3-to-4']);
+  const applied = target(['upgrade', 'apply', '--migrate', 'factory-storage-1-to-2,factory-storage-2-to-3,factory-storage-3-to-4,factory-storage-4-to-5']);
   assert.equal(applied.status, 0, applied.stderr + applied.stdout);
   assert.equal(JSON.parse(applied.stdout).code, 'UPGRADE_COMPLETED');
   assert.equal(JSON.stringify(await inventoryTree(join(root, 'releases', 'mvp-32.1'))), releasesBefore, 'previous release preserved');
@@ -112,7 +112,7 @@ test('built release: extracted next to the previous one, explicit migration, swi
       100,
     );
     const view = JSON.parse(status.stdout).payload ?? JSON.parse(status.stdout);
-    assert.deepEqual([view.paused, view.storage.format, view.questions.open], [true, 4, 1]);
+    assert.deepEqual([view.paused, view.storage.format, view.questions.open], [true, 5, 1]);
     const question = JSON.parse(factory(['question', questionId, '--json']).stdout);
     assert.equal(question.question.state, 'open');
     const answered = factory(['answer', questionId, 'Use docs/factory.md']);

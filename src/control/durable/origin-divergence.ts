@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { Session } from './store.js';
 import { works, type WorkRecord } from './admission.js';
-import { releaseReservation, settleCancelled, slots } from './execution.js';
+import { releaseReservation, settleCancelled, slotsOf } from './execution.js';
 import { applyRecoveryRequest } from './recovery-request.js';
 import { questions, questionSha256 } from './questions.js';
 import { branchAbsentAnswer, branchAbsentKeywords, branchAbsentQuestion } from '../rules/origin-divergence.js';
@@ -67,7 +67,7 @@ export async function followRewrittenHistory(
     release(
       work,
       execution,
-      await tx.doc(slots),
+      await slotsOf(tx, execution),
       'ORIGIN_HISTORY_REWRITTEN',
       `The history of ${input.branch} on origin was rewritten (${input.confirmed} is not an ancestor of ${input.current}); the Factory follows the remote with a substitute session on one operational recovery.`,
       at,
@@ -93,7 +93,7 @@ export async function settleBranchAbsent(
     const execution = reserved(work, executionId);
     if (!work || !execution) return { kind: 'stale' as const };
     const at = new Date().toISOString();
-    const occupancy = await tx.doc(slots);
+    const occupancy = await slotsOf(tx, execution);
     const known =
       work.originDivergence?.kind === 'branch-absent' && work.originDivergence.branch === input.branch && work.originDivergence.confirmed === input.confirmed
         ? work.originDivergence

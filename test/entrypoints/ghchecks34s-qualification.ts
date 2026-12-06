@@ -845,8 +845,6 @@ async function runControl(
     },
     polling: { intervalSeconds: pollingSeconds },
     execution: {
-      configuration,
-      capacity: 1,
       builder: { skillPack, modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
       reviews: { reviewer, rounds },
       credentials: {
@@ -866,28 +864,36 @@ async function runControl(
           return result;
         },
       },
-      sandbox: {
-        async prepare(input) {
-          log({ call: 'prepare', workId: input.workId });
-          const work = await shown();
-          if (work?.work_id !== input.workId || ++counts.prepared > builderSequence[phase].length) return { status: 'failure', code: 'RECIPE_ONE_SHOT_GUARD' };
-          return sandbox.prepare(input);
+      sandboxes: [
+        {
+          adapter: 'sandbox',
+          capacity: 1,
+          configuration: configuration,
+          sandbox: {
+            async prepare(input) {
+              log({ call: 'prepare', workId: input.workId });
+              const work = await shown();
+              if (work?.work_id !== input.workId || ++counts.prepared > builderSequence[phase].length)
+                return { status: 'failure', code: 'RECIPE_ONE_SHOT_GUARD' };
+              return sandbox.prepare(input);
+            },
+            async start(input) {
+              const result = await sandbox.start(input);
+              log({ call: 'start', status: result.status });
+              return result;
+            },
+            async stop(input) {
+              const result = await sandbox.stop(input);
+              log({ call: 'stop', result });
+              return result;
+            },
+            async observeProposal(input) {
+              return sandbox.observeProposal(input);
+            },
+            verifyPreservedSource: input => sandbox.verifyPreservedSource(input),
+          },
         },
-        async start(input) {
-          const result = await sandbox.start(input);
-          log({ call: 'start', status: result.status });
-          return result;
-        },
-        async stop(input) {
-          const result = await sandbox.stop(input);
-          log({ call: 'stop', result });
-          return result;
-        },
-        async observeProposal(input) {
-          return sandbox.observeProposal(input);
-        },
-        verifyPreservedSource: input => sandbox.verifyPreservedSource(input),
-      },
+      ],
       workers: {
         deliver: (worker, directive) => workers.deliver(worker, directive),
         observe: input => workers.observe(input),

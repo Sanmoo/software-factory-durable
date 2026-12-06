@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { openControl } from '../../src/control/index.js';
-import type { CleanupPorts, Control, ControlStatus, ExecutionPorts, ListView, ShowView, WorkView } from '../../src/control/types.js';
+import type { CleanupPorts, Control, ControlStatus, AdapterExecutionPorts, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import { openStore } from '../../src/control/durable/store.js';
 import { works } from '../../src/control/durable/admission.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
@@ -15,41 +15,46 @@ import { untilHolds } from '../runner/budget.js';
 // Flow level: real Control (dispatcher, delivery desk, Pi Durable + SQLite). Doubled: GitHub, clock, Sandbox lifecycle/cleanup, Workers and
 // credentials. The own PR link is seeded in ticket 14's typed PublicationView shape (its discovery is exercised by ticket 14's own tests). Not evidence of real GitHub/VM.
 const environment = `env-${'c'.repeat(64)}`;
-function ports(calls: string[]): ExecutionPorts & { cleanup: CleanupPorts } {
+function ports(calls: string[]): AdapterExecutionPorts & { cleanup: CleanupPorts } {
   let activations = 0;
   return {
-    configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
-    capacity: 1,
     builder: { skillPack: 'factory-skills-v1', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
-    sandbox: {
-      async prepare(input) {
-        calls.push('prepare');
-        return {
-          status: 'success',
-          environment: environment as never,
-          seeds: [],
-          checkout: {
-            path: '/workspace/checkout',
-            repository: 'acme/project',
-            repositoryId: 3,
-            base: 'main',
-            branch: input.checkout.branch,
-            baseCommit: 'a'.repeat(40),
-            origin: 'https://github.com/acme/project.git',
-            reused: activations > 0,
-            preparedAt: new Date().toISOString(),
+    sandboxes: [
+      {
+        adapter: 'sandbox',
+        capacity: 1,
+        configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
+        sandbox: {
+          async prepare(input) {
+            calls.push('prepare');
+            return {
+              status: 'success',
+              environment: environment as never,
+              seeds: [],
+              checkout: {
+                path: '/workspace/checkout',
+                repository: 'acme/project',
+                repositoryId: 3,
+                base: 'main',
+                branch: input.checkout.branch,
+                baseCommit: 'a'.repeat(40),
+                origin: 'https://github.com/acme/project.git',
+                reused: activations > 0,
+                preparedAt: new Date().toISOString(),
+              },
+            };
           },
-        };
+          async start() {
+            calls.push('start');
+            return { status: 'success', boot: 'boot-11111111-2222-4333-8444-555555555555' as never };
+          },
+          async stop() {
+            calls.push('stop');
+            return { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
+          },
+        },
       },
-      async start() {
-        calls.push('start');
-        return { status: 'success', boot: 'boot-11111111-2222-4333-8444-555555555555' as never };
-      },
-      async stop() {
-        calls.push('stop');
-        return { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
-      },
-    },
+    ],
     credentials: {
       async issue() {
         calls.push('issue');

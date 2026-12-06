@@ -48,6 +48,7 @@ async function installation(t: TestContext, profile: Record<string, unknown> = {
   const compose = () =>
     createSandbox({
       root,
+      adapter: 'lambda',
       lambdaService: fake.service,
       lambdaTransport: guest.transport,
       lambdaBootClock: clock,
@@ -506,6 +507,7 @@ test('a boot stopped as a loss keeps the loss marker holder armed for the termin
   const hooks: boolean[] = [];
   const sandbox = createSandbox({
     root,
+    adapter: 'lambda',
     lambdaService: profile => {
       const real = fake.service(profile);
       return {

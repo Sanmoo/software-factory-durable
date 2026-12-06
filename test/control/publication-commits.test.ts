@@ -11,7 +11,6 @@ import {
   beginRenewal,
   confirmActivation,
   confirmStart,
-  initializeSlots,
   recordEnd,
   recordIssuance,
   recordPhase,
@@ -57,7 +56,6 @@ async function ready(t: { after(fn: () => Promise<void>): void }) {
   });
   const session = opened.session;
   await initialize(session);
-  await initializeSlots(session);
   const admitted = await admitTicket(session, {
     ticket: ticket(3),
     repository: { repository: 'acme/project', repositoryId: 3, base: 'main' },
@@ -80,7 +78,14 @@ async function ready(t: { after(fn: () => Promise<void>): void }) {
       document.work!.queue = { ...document.work!.queue, pending: true };
     }, BACKGROUND_CONTEXT);
     await recordDependencies(session, work_id, evaluation(attempt));
-    const reserved = await admitExecution(session, { work_id, attemptId: attempt, capacity: 1, authorizationObservedAt: 'x', request, ...extra });
+    const reserved = await admitExecution(session, {
+      work_id,
+      attemptId: attempt,
+      adapters: [{ adapter: 'test', capacity: 1 }],
+      authorizationObservedAt: 'x',
+      request,
+      ...extra,
+    });
     if (reserved.kind !== 'reserved') return reserved;
     const id = reserved.execution.executionId;
     await recordPhase(session, work_id, id, 'reserved', 'prepared', 'execution-prepared', () => {});

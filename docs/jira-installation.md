@@ -145,11 +145,12 @@ Se o arquivo do token sumir, ficar ilegível ou com modo inseguro, nada é envia
 
 ## 7. Atualizar para esta release
 
-A release com Jira usa o formato de armazenamento 3 ou posterior (a release com Triagem usa o 4). A
-atualização segue `factory upgrade` com a migração explícita que `factory upgrade check` informa em
-`migration.required`: os passos do formato atual até o da release, em ordem e separados por vírgula
-(`--migrate factory-storage-3-to-4` a partir do formato 3,
-`--migrate factory-storage-2-to-3,factory-storage-3-to-4` a partir do 2). O rollback é pré-checado
+A release com Jira usa o formato de armazenamento 3 ou posterior (a release com Triagem usa o 4, e a com Slots por
+Sandbox adapter, o 5). A atualização segue `factory upgrade` com a migração explícita que `factory upgrade check`
+informa em `migration.required`: os passos do formato atual até o da release, em ordem e separados por vírgula
+(`--migrate factory-storage-3-to-4,factory-storage-4-to-5` a partir do formato 3,
+`--migrate factory-storage-2-to-3,factory-storage-3-to-4,factory-storage-4-to-5` a partir do 2). A migração para o
+formato 5 é recusada (`upgrade:slots`) enquanto houver Slot ocupado. O rollback é pré-checado
 contra dados **e** `config.yaml`: o `config.yaml` não volta para release que não declara o schema dele.
 
 ## Limites da evidência

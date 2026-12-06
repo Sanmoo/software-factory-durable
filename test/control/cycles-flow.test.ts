@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
-import type { Control, ControlStatus, ExecutionPorts, ListView } from '../../src/control/types.js';
+import type { Control, ControlStatus, AdapterExecutionPorts, ListView } from '../../src/control/types.js';
 import { applyLabel, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
@@ -13,42 +13,47 @@ import { untilHolds } from '../runner/budget.js';
 const environment = `env-${'c'.repeat(64)}`;
 function ports(calls: string[], options: { stopConfirmed: () => boolean; startGate?: () => Promise<void> }) {
   const pending: { complete: () => void }[] = [];
-  const execution: ExecutionPorts = {
-    configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
-    capacity: 1,
+  const execution: AdapterExecutionPorts = {
     builder: { skillPack: 'factory-skills-v1', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
-    sandbox: {
-      async prepare(input) {
-        calls.push('prepare');
-        return {
-          status: 'success',
-          environment: environment as never,
-          seeds: [],
-          checkout: {
-            path: '/workspace/checkout',
-            repository: 'acme/project',
-            repositoryId: 3,
-            base: 'main',
-            branch: input.checkout.branch,
-            baseCommit: 'a'.repeat(40),
-            origin: 'https://github.com/acme/project.git',
-            reused: pending.length > 0,
-            preparedAt: new Date().toISOString(),
+    sandboxes: [
+      {
+        adapter: 'sandbox',
+        capacity: 1,
+        configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
+        sandbox: {
+          async prepare(input) {
+            calls.push('prepare');
+            return {
+              status: 'success',
+              environment: environment as never,
+              seeds: [],
+              checkout: {
+                path: '/workspace/checkout',
+                repository: 'acme/project',
+                repositoryId: 3,
+                base: 'main',
+                branch: input.checkout.branch,
+                baseCommit: 'a'.repeat(40),
+                origin: 'https://github.com/acme/project.git',
+                reused: pending.length > 0,
+                preparedAt: new Date().toISOString(),
+              },
+            };
           },
-        };
+          async start() {
+            calls.push('start');
+            await options.startGate?.();
+            return { status: 'success', boot: 'boot-11111111-2222-4333-8444-555555555555' as never };
+          },
+          async stop() {
+            calls.push('stop');
+            return options.stopConfirmed()
+              ? { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' }
+              : ({ status: 'indeterminate', cessationConfirmed: false, code: 'STOP_UNCONFIRMED' } as never);
+          },
+        },
       },
-      async start() {
-        calls.push('start');
-        await options.startGate?.();
-        return { status: 'success', boot: 'boot-11111111-2222-4333-8444-555555555555' as never };
-      },
-      async stop() {
-        calls.push('stop');
-        return options.stopConfirmed()
-          ? { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' }
-          : ({ status: 'indeterminate', cessationConfirmed: false, code: 'STOP_UNCONFIRMED' } as never);
-      },
-    },
+    ],
     credentials: {
       async issue() {
         calls.push('issue');

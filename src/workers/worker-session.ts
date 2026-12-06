@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { openFactoryOAuth } from './factory-oauth.js';
 import { openMcpTools } from './mcp-client.js';
-import { budgetFor, oauthContextWindow, promptWithinLimits, qualifyOAuth, type QualificationLimit } from './oauth-qualification.js';
+import { invocationBudget, oauthContextWindow, promptWithinLimits, qualifyOAuth, type QualificationLimit } from './oauth-qualification.js';
 import { editOffered } from './session-ref.js';
 import {
   createAgentSession,
@@ -206,7 +206,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
   // v2 ticket 09: set once this activation yielded for a boot swap (at a call boundary, never in the middle of a call).
   let yielded = false;
   const swapDue = () => options.bootSwap?.aborted === true && invocation.context.role === 'builder';
-  const limits = budgetFor(invocation.context.role, invocation.modelBudget, invocation.builderBudget);
+  const limits = invocationBudget(invocation);
   const role = invocation.context.role;
   if (invocation.handoff !== undefined && (role !== 'builder' || !options.onHandoff)) throw new Error('WORKER_HANDOFF_UNAVAILABLE');
   // No implicit clock cut (spec §4.4): only an explicit Host deadline bounds the activation, and the Execution-level clock is the

@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import type {
   AccessDependencies,
+  AdapterExecutionPorts,
   ConfiguredRepository,
   DetailPorts,
-  ExecutionPorts,
+  SandboxAdapterPort,
   RuntimeInventory,
   TicketSource,
   TriageDetailPorts,
@@ -37,6 +38,9 @@ import {
   inventoryRuntime,
   reconcileInterruptedCaches,
   reconcileLambdaRuntime,
+  removeFromEveryAdapter,
+  retiredAdapterActivity,
+  sandboxAdapters,
   selectSandboxAdapter,
   type GuestAssetPin,
   type InvestigationAgent,
@@ -85,7 +89,7 @@ import { latestContinuationPack, productionBuilderPrompt, productionProfile } fr
 export { latestContinuationPack };
 
 /** Ticket 29: the read-only Records facets inspection uses, over the installation's protected Records root (no secret is registered: read only). */
-export function inspectionRecords(root: string): NonNullable<ExecutionPorts['records']> {
+export function inspectionRecords(root: string): NonNullable<AdapterExecutionPorts['records']> {
   let opened: ReturnType<typeof createRecords> | undefined;
   const records = async () => {
     opened ??= createRecords({ root });
@@ -107,6 +111,8 @@ export function inspectionRecords(root: string): NonNullable<ExecutionPorts['rec
 }
 
 type Role = 'builder' | 'standards' | 'spec';
+/** One entry of the validated `sandboxes` list; the profile stays opaque here, interpreted by the Sandbox only. */
+type ConfiguredSandbox = { adapter: string; concurrency: number; configuration: unknown };
 export type ProductionInput = {
   root: string;
   /** Validated effective configuration (subset used here); sandbox stays opaque, interpreted by the Sandbox only. */
@@ -122,8 +128,8 @@ export type ProductionInput = {
       }
     >;
     repositories: readonly GitHubScope[];
-    concurrency: number;
-    sandbox: unknown;
+    /** ADR 0011: the installation's Sandbox adapters in order of preference, each with its Slots and its effective profile. */
+    sandboxes: readonly ConfiguredSandbox[];
     /** Ticket 30: configuration `retentionDays` (default 30). */
     retentionDays?: number;
   };
@@ -146,39 +152,76 @@ export type ProductionInput = {
 };
 
 /**
- * The runtime inventory the controller owner takes after the exclusive lock and BEFORE the storage opens (ticket 26, spec §5.2 boot step
- * 3): the host's own runtime resources, attributed and never ignored, with the repair-free reconciliation of host Git caches a dead owner
- * left in preparation. v2 ticket 15 (V2-33): under the Lambda adapter the installation's MicroVMs come from the account, by the
- * installation tag (`reconcileLambdaRuntime`): what a boot record still holds is listed like any own environment, so Control stops the
- * survivors of Executions that are not alive; what the adapter could not end or attribute is an unknown resource. An account that could
- * not be listed makes the WHOLE inventory `unknown` (dispatch stays closed), never an empty one. One function for the controller owner
- * and the crash scenario test.
+ * The runtime inventory the controller owner takes after the exclusive lock and BEFORE the storage opens: the host's own runtime resources, attributed and never ignored, with the repair-free reconciliation of host Git caches a dead owner
+ * left in preparation. ADR 0011: each configured adapter is inventoried by its own means and each environment names its adapter. The
+ * Gondolin adapter's environments are the host's; the Lambda adapter's MicroVMs come from its account, by the installation tag
+ * (`reconcileLambdaRuntime`): what a boot record still holds is listed, so Control stops the survivors of Executions that are
+ * not alive; what it could not end or attribute is an unknown resource. An account that could not be listed makes THAT adapter's inventory
+ * unknown (`unavailable`: its Slots stay closed); only when every adapter is unknown is the whole inventory (dispatch stays closed). An
+ * adapter the configuration no longer lists refuses the start while a boot of it may run (`refused`); its stopped environments are orphans,
+ * left to the Limpeza of their Work. One function for the controller owner and the crash scenario test.
  */
 export async function composeRuntimeInventory(input: {
   root: string;
-  effective: { sandbox: unknown };
+  effective: { sandboxes: readonly ConfiguredSandbox[] };
   lambda?: Pick<NonNullable<ProductionInput['lambda']>, 'service' | 'clock'>;
-}): Promise<{ runtimeInventory: RuntimeInventory | 'unknown'; unavailable?: { code: string; detail: string } }> {
+}): Promise<{
+  runtimeInventory: RuntimeInventory | 'unknown';
+  unavailable?: { adapter: string; code: string; detail: string }[];
+  refused?: { code: 'SANDBOX_ADAPTER_RETIRED_ACTIVE'; adapter: string; environments: string[] };
+}> {
+  const configured = input.effective.sandboxes.map(item => item.adapter);
+  const refused = await retiredActivity(input.root, configured);
+  if (refused) return { runtimeInventory: 'unknown', refused };
   const caches = await reconcileInterruptedCaches(input.root);
   const listed = await inventoryRuntime(input.root);
   const claudeCode = await endSurvivingClaudeCode(input.root);
-  const account = await reconcileLambdaRuntime({
-    root: input.root,
-    configuration: input.effective.sandbox,
-    ...(input.lambda?.service ? { lambdaService: input.lambda.service } : {}),
-    ...(input.lambda?.clock ? { lambdaBootClock: input.lambda.clock } : {}),
-  });
-  if (account.status === 'unavailable') return { runtimeInventory: 'unknown', unavailable: { code: account.code, detail: account.detail } };
-  const own = account.status === 'reconciled' ? account : { environments: [], unknown: [] };
+  // A retired Gondolin adapter's attributed environments are stopped orphans (checked above); an unattributed one stays unknown.
+  const host: RuntimeInventory['environments'] = configured.includes('gondolin')
+    ? listed.environments.map(item => ({ ...item, adapter: 'gondolin' }))
+    : listed.environments.filter(item => item.workId === null);
+  const account = await lambdaInventory(input);
+  if (account.unavailable.length === configured.length) return { runtimeInventory: 'unknown', unavailable: account.unavailable };
   return {
     runtimeInventory: {
       kind: 'listed',
       observedAt: new Date().toISOString(),
-      environments: [...listed.environments, ...own.environments],
+      environments: [...host, ...account.environments],
       cache: listed.cache.map(item => ({ ...item, nextStep: caches.find(entry => entry.repositoryId === item.repositoryId)?.nextStep ?? null })),
-      unknown: [...listed.unknown, ...own.unknown, ...claudeCode.map(pid => `claude-code/${pid}`)],
+      unknown: [...listed.unknown, ...account.unknown, ...claudeCode.map(pid => `claude-code/${pid}`)],
+      ...(account.unavailable.length ? { unavailable: account.unavailable.map(item => item.adapter) } : {}),
     },
+    ...(account.unavailable.length ? { unavailable: account.unavailable } : {}),
   };
+}
+
+/** The first adapter the configuration no longer lists with a boot that may still run, refusing the start. */
+async function retiredActivity(root: string, configured: readonly string[]) {
+  for (const adapter of sandboxAdapters.filter(item => !configured.includes(item))) {
+    const environments = await retiredAdapterActivity(root, adapter);
+    if (environments.length) return { code: 'SANDBOX_ADAPTER_RETIRED_ACTIVE' as const, adapter, environments };
+  }
+  return undefined;
+}
+
+/** The Lambda adapter's part of the inventory, by its account (none when the list has no Lambda adapter). */
+async function lambdaInventory(input: Parameters<typeof composeRuntimeInventory>[0]) {
+  const none = {
+    environments: [] as RuntimeInventory['environments'],
+    unknown: [] as string[],
+    unavailable: [] as { adapter: string; code: string; detail: string }[],
+  };
+  const entry = input.effective.sandboxes.find(item => item.adapter === 'lambda');
+  if (!entry) return none;
+  const account = await reconcileLambdaRuntime({
+    root: input.root,
+    configuration: entry.configuration,
+    ...(input.lambda?.service ? { lambdaService: input.lambda.service } : {}),
+    ...(input.lambda?.clock ? { lambdaBootClock: input.lambda.clock } : {}),
+  });
+  if (account.status === 'unavailable') return { ...none, unavailable: [{ adapter: 'lambda', code: account.code, detail: account.detail }] };
+  if (account.status !== 'reconciled') return none;
+  return { ...none, environments: account.environments.map(item => ({ ...item, adapter: 'lambda' })), unknown: account.unknown };
 }
 
 /**
@@ -416,16 +459,29 @@ type CompositionRefusal =
   /** #62: the Gondolin adapter boots the release's guest assets, and this release distributes none. */
   | { status: 'refused'; code: 'RELEASE_GUEST_ASSETS_ABSENT'; roles: [] };
 
-/** The reviewers' Host policy: the release's, plus the Bash when the installation's adapter declares it. */
-const reviewerPolicy = (capabilities: SandboxCapabilities) => ({
+/** What stands under the Lambda adapter, as the Sandbox takes it (production passes none). */
+function lambdaOptions({ service, transport, clock, imageWait, workerLauncher, observationTimer }: NonNullable<ProductionInput['lambda']> = {}) {
+  return {
+    ...(service ? { lambdaService: service } : {}),
+    ...(transport ? { lambdaTransport: transport } : {}),
+    ...(clock ? { lambdaBootClock: clock } : {}),
+    ...(imageWait ? { lambdaImageWait: imageWait } : {}),
+    ...(workerLauncher ? { lambdaWorkerLauncher: workerLauncher } : {}),
+    ...(observationTimer ? { lambdaObservationTimer: observationTimer } : {}),
+  };
+}
+
+/** The reviewers' Host policy: the release's, plus the Bash when every adapter of the installation declares it. */
+const reviewerPolicy = (capabilities: readonly SandboxCapabilities[]) => ({
   ...productionProfile.reviewer,
-  ...(capabilities.reviewerBash === true ? { reviewerBash: true } : {}),
+  ...(capabilities.every(item => item.reviewerBash === true) ? { reviewerBash: true } : {}),
 });
 
-/** What refuses the whole composition before anything is composed, or the installation's selected adapter. */
+type SelectedAdapter = Extract<ReturnType<typeof selectSandboxAdapter>, { status: 'selected' }>;
+/** What refuses the whole composition before anything is composed, or the installation's selected adapters in their order. */
 function compositionRefusal(
   input: ProductionInput,
-): CompositionRefusal | { status: 'selected'; adapter: Extract<ReturnType<typeof selectSandboxAdapter>, { status: 'selected' }> } {
+): CompositionRefusal | { status: 'selected'; adapters: { entry: ConfiguredSandbox; selected: SelectedAdapter }[] } {
   // The configuration admits the Claude Code Harness on the Builder and the Reviewers, with any Anthropic model id.
   const unsupported = (['builder', 'standards', 'spec'] as const).filter(
     role =>
@@ -433,12 +489,15 @@ function compositionRefusal(
       (input.effective.models[role].provider !== productionProfile.model.providerId || input.effective.models[role].model !== productionProfile.model.modelId),
   );
   if (unsupported.length > 0) return { status: 'refused', code: 'WORKER_PROFILE_UNSUPPORTED', roles: unsupported };
-  // v2 ticket 01 (V2-01/V2-03): the installation's ONE adapter, selected statically from the configuration, and the capabilities it declares.
-  // Control receives the capabilities only; the lifecycle below is that adapter's.
-  const adapter = selectSandboxAdapter(input.effective.sandbox);
-  if (adapter.status !== 'selected') return { status: 'refused', code: adapter.errors[0]?.code ?? 'SANDBOX_CONFIGURATION_INVALID', roles: [] };
-  if (adapter.adapter === 'gondolin' && !input.guestAssets) return { status: 'refused', code: 'RELEASE_GUEST_ASSETS_ABSENT', roles: [] };
-  return { status: 'selected', adapter };
+  // ADR 0011: every adapter of the list, each selected from its own effective profile with the capabilities it declares. Control
+  // receives the capabilities only; each lifecycle below is its adapter's. An entry that is not the adapter it names refuses the whole.
+  const adapters = input.effective.sandboxes.map(entry => ({ entry, selection: selectSandboxAdapter(entry.configuration) }));
+  const invalid = adapters.find(({ entry, selection }) => selection.status !== 'selected' || selection.adapter !== entry.adapter);
+  if (adapters.length === 0 || invalid) return { status: 'refused', code: 'SANDBOX_CONFIGURATION_INVALID', roles: [] };
+  const selected = adapters.map(({ entry, selection }) => ({ entry, selected: selection as SelectedAdapter }));
+  if (selected.some(item => item.selected.adapter === 'gondolin') && !input.guestAssets)
+    return { status: 'refused', code: 'RELEASE_GUEST_ASSETS_ABSENT', roles: [] };
+  return { status: 'selected', adapters: selected };
 }
 
 /**
@@ -451,7 +510,7 @@ function compositionRefusal(
 export async function composeProductionExecution(input: ProductionInput): Promise<
   | {
       status: 'composed';
-      ports: ExecutionPorts;
+      ports: AdapterExecutionPorts;
       summary: {
         guestAssets: GuestAssetPin | null;
         artifactSeeds: string[];
@@ -463,10 +522,7 @@ export async function composeProductionExecution(input: ProductionInput): Promis
   const roles = ['builder', 'standards', 'spec'] as const;
   const selection = compositionRefusal(input);
   if (selection.status === 'refused') return selection;
-  const { adapter } = selection;
-  // v2 ticket 06: the Lambda adapter is composed with its own lifecycle. Its profile stays inside the composition: Control receives the
-  // declared capabilities and an opaque `configuration` that is null for it (the profile is given to the Sandbox here, never through Control).
-  const lambda = adapter.adapter === 'lambda';
+  const { adapters } = selection;
   const profile = (role: Role) => ({
     harness: 'pi' as const,
     id: productionProfile.sdkProfileId,
@@ -485,24 +541,78 @@ export async function composeProductionExecution(input: ProductionInput): Promis
   };
   const skillPack = await productionSkillPack();
   const pack = skillPacks[skillPack];
-  const sandbox = createSandbox({
-    root: input.root,
-    ...(input.guestAssets ? { guestAssets: input.guestAssets } : {}),
-    repositoryFetch: createRepositoryFetchCredentials({ github: input.github, repositories: input.effective.repositories }),
-    artifactSeeds: [{ name: pack.seedName, directory: pack.directory }],
-    // Ticket 44: environment bases are prepared in their own supervised preparation VM (transient unit), never in the controller process.
-    preparationVm: createPreparationVm({ root: input.root }),
-    // v2 ticket 06: this process launches the workers, so it hosts the owner of every Lambda boot it starts.
-    lambdaBootOwner: true,
-    ...(input.lambda?.service ? { lambdaService: input.lambda.service } : {}),
-    ...(input.lambda?.transport ? { lambdaTransport: input.lambda.transport } : {}),
-    ...(input.lambda?.clock ? { lambdaBootClock: input.lambda.clock } : {}),
-    ...(input.lambda?.imageWait ? { lambdaImageWait: input.lambda.imageWait } : {}),
-    ...(input.lambda?.workerLauncher ? { lambdaWorkerLauncher: input.lambda.workerLauncher } : {}),
-    ...(input.lambda?.observationTimer ? { lambdaObservationTimer: input.lambda.observationTimer } : {}),
+  const repositoryFetch = createRepositoryFetchCredentials({ github: input.github, repositories: input.effective.repositories });
+  // Environment bases are prepared in their own supervised preparation VM (transient unit), never in the controller process.
+  const preparationVm = createPreparationVm({ root: input.root });
+  // ADR 0011: one Sandbox port per adapter of the list; each serves only its own adapter's environments.
+  const sandboxes = adapters.map(({ entry, selected }) => {
+    // The Lambda adapter is composed with its own lifecycle. Its profile stays inside the composition: Control receives the
+    // declared capabilities and an opaque `configuration` that is null for it (the profile is given to the Sandbox here, never through Control).
+    const lambda = selected.adapter === 'lambda';
+    const service = createSandbox({
+      root: input.root,
+      adapter: selected.adapter,
+      ...(input.guestAssets ? { guestAssets: input.guestAssets } : {}),
+      repositoryFetch,
+      artifactSeeds: [{ name: pack.seedName, directory: pack.directory }],
+      preparationVm,
+      // This process launches the workers, so it hosts the owner of every Lambda boot it starts.
+      lambdaBootOwner: true,
+      ...lambdaOptions(input.lambda),
+    });
+    // The adapter's configuration as the Sandbox reads it: Control's opaque value for Gondolin (unchanged), the composition's own for Lambda.
+    const configured = <T extends { configuration: unknown }>(request: T): T => (lambda ? { ...request, configuration: entry.configuration } : request);
+    const port: SandboxAdapterPort = {
+      adapter: selected.adapter,
+      capacity: entry.concurrency,
+      configuration: lambda ? null : entry.configuration,
+      sandbox: {
+        capabilities: selected.capabilities,
+        prepare: request => service.prepare(configured(request)),
+        start: request => service.start(configured(request)),
+        stop: input => service.stop(input),
+        observeProposal: input => service.observeProposal(input),
+        // Host fingerprint of the checkout (start of the Execution / after a budget end): progress decides continuation vs recovery.
+        observeCheckout: input => service.observeCheckout(input),
+        // Confined Host confirmation of preserved-source authorizations (absent = none would ever correlate).
+        verifyPreservedSource: input => service.verifyPreservedSource(input),
+        // Host observation (works without the old Gondolin owner) for boot reconciliation of survivors.
+        observe: input => service.observe(input),
+        // The preservation gate's observation in the guest.
+        preservationGate: input => service.preservationGate(input),
+        // Asked only of a sandbox that declares channel recovery; the boot's own host record answers.
+        channelReport: input => service.channelReport(input),
+        // The boot owner of this process watches the environment; Control only waits for its confirmed end.
+        awaitEnvironmentEnd: input => service.awaitEnvironmentEnd(input),
+        // Asked only of a sandbox that declares a boot duration, with half its rotation margin left.
+        interruptCalls: input => service.interruptCalls(input),
+        // Boot seconds and environment builds, reported by a sandbox whose boots are measured by its service. The
+        // sandbox with a persistent disk has no such report, and its usage view stays as it was.
+        ...(lambda ? { usage: input => service.usage(input), environmentBuilds: () => service.environmentBuilds() } : {}),
+      },
+    };
+    return { port, service };
   });
-  // The adapter's configuration as the Sandbox reads it: Control's opaque value for Gondolin (unchanged), the composition's own for Lambda.
-  const configured = <T extends { configuration: unknown }>(request: T): T => (lambda ? { ...request, configuration: input.effective.sandbox } : request);
+  const services = sandboxes.map(item => item.service);
+  // ADR 0011: the Limpeza removes the Work's environments from every adapter, the configured ones and, beyond them, the retired ones: no
+  // inventory reconciles a retired adapter any more, so the Limpeza of their Work is the only thing that removes its stopped orphans.
+  // What a Work left in an adapter it migrated from stays as cache until then.
+  const configuredAdapters = adapters.map(item => item.selected.adapter);
+  const retired = sandboxAdapters.filter(adapter => !configuredAdapters.includes(adapter)).map(adapter => createSandbox({ root: input.root, adapter }));
+  const everyAdapter = [...services, ...retired];
+  // A Lambda boot's owner is served by this process, found by the Sandbox port that started it. The workers' launch context
+  // names no adapter, so each port is asked in the list's order: only the one holding the boot as its current one answers.
+  const ownerEndpoint = async (context: Parameters<(typeof services)[number]['workerOwnerEndpoint']>[0]) => {
+    let refused: unknown;
+    for (const service of services) {
+      try {
+        return await service.workerOwnerEndpoint(context);
+      } catch (error) {
+        refused = error;
+      }
+    }
+    throw refused;
+  };
   // Ticket 18: the Builder's system prompt is chosen per session mode, naming only the tools of that session.
   const workers = createWorkers({
     root: input.root,
@@ -511,33 +621,10 @@ export async function composeProductionExecution(input: ProductionInput): Promis
     profiles,
     builderPrompt: productionBuilderPrompt,
     // v2 ticket 06: the owner of a boot is found by the Sandbox (a Lambda boot's owner is served by this process).
-    ...(lambda ? { ownerEndpoint: context => sandbox.workerOwnerEndpoint(context) } : {}),
+    ...(adapters.some(item => item.selected.adapter === 'lambda') ? { ownerEndpoint } : {}),
   });
-  const ports: ExecutionPorts = {
-    sandbox: {
-      capabilities: adapter.capabilities,
-      prepare: request => sandbox.prepare(configured(request)),
-      start: request => sandbox.start(configured(request)),
-      stop: input => sandbox.stop(input),
-      observeProposal: input => sandbox.observeProposal(input),
-      // Ticket 48: Host fingerprint of the checkout (start of the Execution / after a budget end): progress decides continuation vs recovery.
-      observeCheckout: input => sandbox.observeCheckout(input),
-      // Ticket 13: confined Host confirmation of preserved-source authorizations (absent = none would ever correlate).
-      verifyPreservedSource: input => sandbox.verifyPreservedSource(input),
-      // Ticket 26: host observation (works without the old Gondolin owner) for boot reconciliation of survivors.
-      observe: input => sandbox.observe(input),
-      // v2 ticket 07 (V2-06): the preservation gate's observation in the guest; Control asks it only of a sandbox without a persistent disk.
-      preservationGate: input => sandbox.preservationGate(input),
-      // v2 ticket 11 (V2-21): asked only of a sandbox that declares channel recovery; the boot's own host record answers.
-      channelReport: input => sandbox.channelReport(input),
-      // v2 ticket 10 (V2-15): the boot owner of this process watches the environment; Control only waits for its confirmed end.
-      awaitEnvironmentEnd: input => sandbox.awaitEnvironmentEnd(input),
-      // v2 ticket 09 (V2-13): asked only of a sandbox that declares a boot duration, with half its rotation margin left.
-      interruptCalls: input => sandbox.interruptCalls(input),
-      // v2 ticket 14 (V2-32): boot seconds and environment builds, reported by a sandbox whose boots are measured by its service. The
-      // sandbox with a persistent disk has no such report, and its usage view stays as it was.
-      ...(lambda ? { usage: input => sandbox.usage(input), environmentBuilds: () => sandbox.environmentBuilds() } : {}),
-    },
+  const ports: AdapterExecutionPorts = {
+    sandboxes: sandboxes.map(item => item.port),
     workers: {
       activate: (invocation, delivery, events) => workers.activate(invocation, delivery, events),
       deliver: (worker, directive) => workers.deliver(worker, directive),
@@ -556,13 +643,11 @@ export async function composeProductionExecution(input: ProductionInput): Promis
     // Ticket 13: multi-round reviews (treatments, Host-evidenced gates, end-of-Execution verification) with the release's bound.
     // Ticket 28: partial review recovery (only the failed reviewer re-obtained on the unchanged proposal; lost notifications from Records).
     reviews: {
-      reviewer: reviewerPolicy(adapter.capabilities),
+      reviewer: reviewerPolicy(adapters.map(item => item.selected.capabilities)),
       rounds: { ...productionProfile.reviewRounds },
       partialRecovery: true,
     },
     credentials: createBuilderCredentials({ github: input.github, repositories: input.effective.repositories }),
-    configuration: lambda ? null : input.effective.sandbox,
-    capacity: input.effective.concurrency,
     ...quotaCredentials(input),
     // No `deadlineMs` policy: the worker gets no clock from production (spec §4.4). `modelBudget` bounds requests/tools/bytes only.
     // Per-repository correction/recovery limits and the optional `timeoutSeconds` (ticket 19) reach Control with the configured repositories.
@@ -570,17 +655,20 @@ export async function composeProductionExecution(input: ProductionInput): Promis
     // Ticket 17: after a confirmed delivery, Control removes only OWN environments (the Sandbox re-proves ownership and cessation) once
     // their review/request/instruction evidence is preserved in the protected records area (the installation root, never mounted).
     cleanup: {
-      remove: input => sandbox.remove(input),
+      remove: request => removeFromEveryAdapter(everyAdapter, request),
       async preserve({ workId, environment }) {
-        let absent = false;
+        let absent = true;
         const result = await preserveEvidence({
           root: input.root,
           workId,
           label: environment,
+          // The evidence leaves whichever adapter holds it (only the Gondolin adapter keeps any) before the Limpeza removes anything.
           stage: async destination => {
-            const exported = await sandbox.exportEvidence({ environment, destination });
-            if (exported.status === 'absent') absent = true;
-            else if (exported.status === 'failure') throw new Error(exported.code);
+            for (const sandbox of everyAdapter) {
+              const exported = await sandbox.exportEvidence({ environment, destination });
+              if (exported.status === 'failure') throw new Error(exported.code);
+              if (exported.status !== 'absent') absent = false;
+            }
           },
         });
         return absent && result.status === 'preserved' ? { status: 'absent' } : result;
@@ -638,7 +726,7 @@ export const composeTriageDetails = (root: string): TriageDetailPorts => createT
  */
 export async function composeProductionTriage(input: {
   root: string;
-  /** The verified running release, recorded on every attempt it starts. */
+  /** The running release, recognized by its manifest, recorded on every attempt it starts. */
   release: string;
   effective: {
     triage: TriageAvailability;

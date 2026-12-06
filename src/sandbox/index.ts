@@ -1,14 +1,21 @@
 import { constants } from 'node:fs';
-import { realpath } from 'node:fs/promises';
+import { lstat, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { platform, arch } from 'node:os';
 import type { Diagnostic } from '../contracts/index.js';
 import { canAccess, inspectMemory, inspectStorage, versionOf } from '../platform/host/index.js';
 import { createBootLedger } from './capacity.js';
 import { inspectGuestAssets, type GuestAssetPin } from './guest-assets.js';
-import { selectSandboxAdapter, validateConfiguration } from './configuration.js';
+import { selectSandboxAdapter, validateConfiguration, type SandboxAdapter } from './configuration.js';
 // v2 ticket 01: the installation's single adapter selection and the capabilities it declares (pure; composition and diagnostics).
-export { selectSandboxAdapter, sandboxAdapters, type SandboxAdapter, type SandboxAdapterSelection } from './configuration.js';
+export {
+  selectSandboxAdapter,
+  selectSandboxAdapters,
+  sandboxAdapters,
+  type SandboxAdapter,
+  type SandboxAdapterSelection,
+  type SelectedSandboxAdapter,
+} from './configuration.js';
 // v2 ticket 02: the Lambda adapter's profile, the installation's account resources and the narrow port to the AWS account (CLI-backed in
 // production; tests compose the in-memory account of `test/sandbox/lambda-service-fake.ts` through `lambdaService`).
 import type { BootUsageReport, ChannelReport, EnvironmentBuildReport } from '../contracts/index.js';
@@ -36,8 +43,8 @@ export { lambdaBootSize, type LambdaProfile } from './lambda/profile.js';
 import {
   currentLambdaBoot,
   defaultLambdaBootClock,
-  isLambdaEnvironment,
   listLambdaBoots,
+  listLambdaEnvironments,
   observeLambdaBoot,
   openLambdaBootChannel,
   readLambdaBoot,
@@ -97,6 +104,7 @@ import { readConfined } from './confined.js';
 export { inspectCheckout, type CheckoutInspection } from './checkout-inspection.js';
 // Ticket 26: read-only host inventory of own runtime resources for the controller boot (composition only, never a worker tool).
 export { inventoryRuntime, type RuntimeListing } from './inventory.js';
+import { inventoryRuntime } from './inventory.js';
 export { environmentIdentityDiagnostic } from './environment-identity.js';
 export { reconcileInterruptedCaches, type CacheReconciliation } from './checkout.js';
 import { observeProposal } from './proposal-identity.js';
@@ -149,7 +157,8 @@ import { removeEnvironment } from './remove.js';
 import { exportEvidence } from './evidence-export.js';
 export type { EvidenceExport } from './evidence-export.js';
 import type { EvidenceExport } from './evidence-export.js';
-import type { RemoveResult } from './remove.js';
+import type { RemoveResult, ResourceRemoval } from './remove.js';
+import { cleanupAuthorizationSchema } from './cleanup-records.js';
 export type { RemoveResult, ResourceRemoval } from './remove.js';
 // Trusted process composition only; never projected as a worker tool.
 export { runSandboxAdapter } from './adapter.js';
@@ -171,7 +180,7 @@ export { prepareReleaseGondolinSdk, verifyDevelopmentGondolinSdk as verifyGondol
 // Ticket 47 build tool (operator/supervisor only, never at runtime): a NEW guest asset version whose root ext4 has a journal.
 export { deriveJournaledGuestAssets } from './guest-journal.js';
 import { connectReadTools, type ToolCall, type ReadResult, type ToolContext } from './read-tools.js';
-import { registerOwnerTools } from './owner-registration.js';
+import { askCheckoutSync, askPreservationGate, registerOwnerTools } from './owner-registration.js';
 export type { ToolContext, ToolCall, ReadCall, ReadResult, ToolProjection, ReadBinding } from './read-tools.js';
 export type { WriteCall } from './write-tools.js';
 
@@ -181,6 +190,58 @@ export type { WriteCall } from './write-tools.js';
  */
 /** `preparationVm`/`alpine` (ticket 44): the port that runs environment preparation VMs (absent: a declared environment is refused, never
  * replaced by the generic guest) and the Alpine repositories of the release guest assets. */
+/** Whether the adapter's storage has the environment at all: the Gondolin environment's host tree, the Lambda Work's host records. */
+async function holds(root: string, adapter: SandboxAdapter, environment: EnvironmentRef): Promise<boolean> {
+  if (adapter === 'lambda') return (await listLambdaEnvironments(root)).includes(environment);
+  return lstat(join(await realpath(root), 'environments', environment)).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return false;
+      throw error;
+    },
+  );
+}
+const neverHeld: ResourceRemoval[] = (['disk', 'workspace', 'artifacts', 'runtime'] as const).map(resource => ({ resource, status: 'absent' }));
+const removalOrder: RemoveResult['status'][] = ['failure', 'partial', 'indeterminate', 'success'];
+const resourceOrder: ResourceRemoval['status'][] = ['failed', 'refused', 'removed', 'absent'];
+/**
+ * ADR 0011: the Limpeza of a Work removes its environment from the storage of every adapter given (an adapter that never held it
+ * answers `absent`). One answer: the least concluded status, with its code, and each resource as the least concluded of its removals.
+ */
+export async function removeFromEveryAdapter(
+  sandboxes: readonly { remove(input: { environment: EnvironmentRef; cleanup: unknown }): Promise<RemoveResult> }[],
+  input: { environment: EnvironmentRef; cleanup: unknown },
+): Promise<RemoveResult> {
+  const results: RemoveResult[] = [];
+  for (const sandbox of sandboxes) results.push(await sandbox.remove(input));
+  const worst = results.reduce((left, right) => (removalOrder.indexOf(right.status) < removalOrder.indexOf(left.status) ? right : left));
+  const removals = results.flatMap(result => result.resources);
+  const resources = [...new Set(removals.map(item => item.resource))].map(resource => ({
+    resource,
+    status: resourceOrder.find(status => removals.some(item => item.resource === resource && item.status === status))!,
+  }));
+  return { ...worst, resources };
+}
+
+/**
+ * ADR 0011: the environments of an adapter the configuration no longer lists where a boot may still run: a Lambda boot record that
+ * has not ended, an attributed Gondolin environment whose boot has no confirmed cessation. While any is left the installation refuses to
+ * start. Its other environments are stopped orphans: no inventory reconciles them, and the Limpeza of their Work removes them.
+ */
+export async function retiredAdapterActivity(root: string, adapter: SandboxAdapter): Promise<EnvironmentRef[]> {
+  const live: EnvironmentRef[] = [];
+  if (adapter === 'lambda') {
+    for (const environment of await listLambdaEnvironments(root))
+      if ((await listLambdaBoots(root, environment)).some(record => record.phase !== 'ended')) live.push(environment);
+    return live;
+  }
+  const gondolin = createSandbox({ root });
+  for (const { environment, workId } of (await inventoryRuntime(root)).environments)
+    if (workId !== null && !(await gondolin.observe({ environment: environment as EnvironmentRef })).cessationConfirmed)
+      live.push(environment as EnvironmentRef);
+  return live;
+}
+
 /**
  * v2 ticket 15 (V2-33): the Operator's explicit cleanup of MicroVM images. Without `confirm` it only plans (reads); an image in use is
  * never deleted, and naming one is refused (`IMAGE_IN_USE`). `null`: the installation's adapter has no MicroVM images.
@@ -233,6 +294,7 @@ export async function reconcileLambdaRuntime({
 /** `lambdaService` (v2 ticket 02): how the Lambda adapter reaches the AWS account; the `aws` CLI with the configured profile name by default. */
 export function createSandbox({
   root,
+  adapter = 'gondolin',
   guestAssets,
   toolEndpoint,
   repositoryFetch,
@@ -248,8 +310,11 @@ export function createSandbox({
   lambdaObservationTimer,
   lambdaBootOwner = false,
   lambdaWorkerLauncher,
+  gondolinBoot = { start: startEnvironment, stop: stopEnvironment },
 }: {
   root: string;
+  /** The adapter whose environments this port serves; every operation on an environment goes to it, never to the other's storage. */
+  adapter?: SandboxAdapter;
   guestAssets?: GuestAssetPin;
   toolEndpoint?: string;
   repositoryFetch?: RepositoryFetchCredentials;
@@ -270,7 +335,10 @@ export function createSandbox({
   lambdaBootOwner?: boolean;
   /** v2 ticket 06: how a worker process is launched under a Lambda boot owner (the fixed worker executable by default; tests script it). */
   lambdaWorkerLauncher?: LambdaWorkerLauncher;
+  /** The systemd-supervised boot of a Gondolin environment and its VM (the real unit by default; tests double this boundary). */
+  gondolinBoot?: { start: typeof startEnvironment; stop: typeof stopEnvironment };
 }) {
+  const lambda = adapter === 'lambda';
   const checkouts = repositoryFetch ? createCheckouts({ root, fetch: repositoryFetch, ...(remoteUrl ? { remoteUrl } : {}) }) : undefined;
   const projections = new Map<string, Promise<Awaited<ReturnType<typeof connectReadTools>>>>();
   const bindings = new Map<string, string>();
@@ -307,15 +375,59 @@ export function createSandbox({
       return unavailable;
     }
   };
+  const remoteOf = (repository: string) => (remoteUrl ?? ((scope: { repository: string }) => `https://github.com/${scope.repository}.git`))({ repository });
+  /** `use` gets the given credential or the host's one-fetch reduced credential (Contents:read), revoked right after. */
+  const withFetchCredential = async <T>(
+    repository: string,
+    installationId: number | undefined,
+    use: (token: string) => Promise<T>,
+    given?: { readonly token: string },
+  ): Promise<T | { credential: string }> => {
+    if (given) return use(given.token);
+    if (!repositoryFetch || installationId === undefined) return { credential: 'CHECKOUT_NOT_COMPOSED' };
+    let fetched: { readonly token: string };
+    try {
+      fetched = await repositoryFetch.fetch({ repository, installationId, workflows: false });
+    } catch {
+      return { credential: 'CHECKOUT_CREDENTIAL_UNAVAILABLE' };
+    }
+    try {
+      return await use(fetched.token);
+    } finally {
+      await repositoryFetch.revoke(fetched).catch(() => {});
+    }
+  };
+  /** With a starting commit, a started Gondolin boot whose checkout is not brought to the starting commit is stopped, never handed out. */
+  const startFromBranch = async (
+    environment: EnvironmentRef,
+    started: StartResult,
+    checkout?: { repository: string; commit: string; branch?: string; installationId?: number; credential?: { token: string } },
+  ): Promise<StartResult> => {
+    if (started.status !== 'success' || !checkout) return started;
+    const { repository, commit, branch, installationId, credential } = checkout;
+    const synced =
+      branch === undefined
+        ? { status: 'failure' as const, code: 'CHECKOUT_SYNC_REQUEST_INVALID' }
+        : await withFetchCredential(
+            repository,
+            installationId,
+            token => askCheckoutSync(root, environment, started.boot, { remote: remoteOf(repository), branch, commit, token }),
+            credential,
+          ).catch(() => ({ status: 'failure' as const, code: 'CHECKOUT_SYNC_FAILED' }));
+    const code = 'credential' in synced ? synced.credential : synced.status === 'failure' ? synced.code : null;
+    if (code === null) return started;
+    const stopped = await gondolinBoot.stop(root, environment, started.boot, 'end').catch(() => null);
+    return stopped?.cessationConfirmed
+      ? { status: 'failure', code, boot: started.boot }
+      : { status: 'indeterminate', code: 'CESSATION_NOT_CONFIRMED', boot: started.boot, detail: code };
+  };
   return {
     /**
      * v2 ticket 06: where the workers of a boot connect (the boot owner's private endpoint). A Lambda boot's owner lives in this process;
      * a Gondolin boot's owner is its own supervised process.
      */
     async workerOwnerEndpoint(context: WorkerLaunch['context']): Promise<string> {
-      return (await isLambdaEnvironment(root, context.environmentRef as EnvironmentRef))
-        ? lambdaOwnerEndpoint(root, context)
-        : workerOwnerEndpoint(root, context);
+      return lambda ? lambdaOwnerEndpoint(root, context) : workerOwnerEndpoint(root, context);
     },
     /** v2 ticket 04: the boots recorded for a Lambda environment (identity, reasons, size, start and end) and one of them; read-only. */
     async boots({ environment }: { environment: EnvironmentRef }) {
@@ -441,18 +553,18 @@ export function createSandbox({
     async observeProposal({ environment, round }: { environment: EnvironmentRef; round: number }) {
       if (!/^env-[a-f0-9]{64}$/.test(environment)) return { status: 'refused' as const, code: 'ENVIRONMENT_REF_INVALID' };
       // v2 ticket 06 (decision 1A): without a host workspace the identity is computed IN the guest by a fixed host-run program.
-      if (await isLambdaEnvironment(root, environment))
+      if (lambda)
         return onCurrentBoot<ProposalIdentity>(environment, { status: 'unavailable', code: 'PROPOSAL_IDENTITY_UNAVAILABLE' }, opened =>
           observeLambdaProposal(opened.channel, round),
         );
       return observeProposal(join(await realpath(root), 'environments', environment), round);
     },
     /**
-     * v2 ticket 07 (V2-06): what the preservation gate observes IN the guest of a Lambda boot, by a fixed host-run program: tracked
+     * What the preservation gate observes IN the guest of a Lambda boot, by a fixed host-run program: tracked
      * changes, untracked files that are not ignored, stash, HEAD, and the Work branch tip `ls-remote` returns for the repository URL the
      * HOST names. `ls-remote` uses the host's one-fetch reduced credential (Contents:read), delivered as process environment of that
-     * one `git` and revoked right after. Guest-attested: the caller confirms the tip with its own read of `origin`. An environment of
-     * another adapter keeps its disk and has no gate.
+     * one `git` and revoked right after. Guest-attested: the caller confirms the tip with its own read of `origin`. A Gondolin
+     * environment runs the same program in the guest of `boot`, through that boot's owner.
      */
     async preservationGate({
       environment,
@@ -468,8 +580,13 @@ export function createSandbox({
       branch: string;
     }): Promise<PreservationObservation> {
       if (!/^env-[a-f0-9]{64}$/.test(environment)) return { status: 'unavailable', code: 'ENVIRONMENT_REF_INVALID' };
-      if (!(await isLambdaEnvironment(root, environment))) return { status: 'unavailable', code: 'PRESERVATION_GATE_NOT_APPLICABLE' };
       if (!repositoryFetch) return { status: 'unavailable', code: 'CHECKOUT_NOT_COMPOSED' };
+      if (!lambda) {
+        const observed = await withFetchCredential(repository, installationId, token =>
+          askPreservationGate(root, environment, boot, { remote: remoteOf(repository), branch, token }),
+        ).catch(() => ({ status: 'unavailable' as const, code: 'PRESERVATION_OBSERVATION_FAILED' }));
+        return 'credential' in observed ? { status: 'unavailable', code: observed.credential } : observed;
+      }
       let credential: { readonly token: string };
       try {
         credential = await repositoryFetch.fetch({ repository, installationId, workflows: false });
@@ -498,7 +615,7 @@ export function createSandbox({
     async observeCheckout({ environment }: { environment: EnvironmentRef }): Promise<CheckoutFingerprint> {
       if (!/^env-[a-f0-9]{64}$/.test(environment)) return { status: 'unavailable', code: 'ENVIRONMENT_REF_INVALID' };
       // v2 ticket 06 (decisions 2a/2d): there is no host checkout to fingerprint; progress is the Work branch on `origin` (Control's read).
-      if (await isLambdaEnvironment(root, environment)) return { status: 'unavailable', code: 'CHECKOUT_NOT_ON_HOST' };
+      if (lambda) return { status: 'unavailable', code: 'CHECKOUT_NOT_ON_HOST' };
       return fingerprintCheckout(join(await realpath(root), 'environments', environment));
     },
     /**
@@ -508,7 +625,7 @@ export function createSandbox({
     async verifyPreservedSource({ environment, reference }: { environment: EnvironmentRef; reference: string }) {
       if (!/^env-[a-f0-9]{64}$/.test(environment)) return { status: 'invalid' as const, code: 'ENVIRONMENT_REF_INVALID' };
       // v2 ticket 06 (decision 2b-A): the same two facts, read over the channel while the boot lives.
-      if (await isLambdaEnvironment(root, environment))
+      if (lambda)
         return onCurrentBoot<{ status: 'verified' | 'invalid'; code: string }>(
           environment,
           { status: 'invalid', code: 'PRESERVED_SOURCE_UNAVAILABLE' },
@@ -538,11 +655,14 @@ export function createSandbox({
     /** Ticket 17: copy the own environment's review/spec/instructions evidence into a caller-owned private directory before removal. */
     async exportEvidence({ environment, destination }: { environment: EnvironmentRef; destination: string }): Promise<EvidenceExport> {
       // v2 ticket 06 (decision 2c): a Lambda environment's evidence was collected before each boot stopped; nothing is left to export.
-      if (await isLambdaEnvironment(root, environment)) return { status: 'absent' };
+      if (lambda) return { status: 'absent' };
       return exportEvidence(root, environment, destination);
     },
     async remove({ environment, cleanup }: { environment: EnvironmentRef; cleanup: unknown }): Promise<RemoveResult> {
-      if (await isLambdaEnvironment(root, environment)) {
+      // The Limpeza goes to every adapter; one that never held the Work's environment has nothing of it to remove.
+      if (cleanupAuthorizationSchema.safeParse(cleanup).success && !(await holds(root, adapter, environment)))
+        return { status: 'success', resources: neverHeld };
+      if (lambda) {
         for (const [key, owner] of lambdaOwners)
           if (key.startsWith(`${environment}/`)) {
             lambdaOwners.delete(key);
@@ -558,7 +678,7 @@ export function createSandbox({
     },
     async stop({ environment, boot, reason }: { environment: EnvironmentRef; boot: BootRef; reason: string }): Promise<StopResult> {
       // v2 ticket 04 (V2-02 Parar): a Lambda boot is ended by the service and confirmed by it; no disk is kept.
-      if (await isLambdaEnvironment(root, environment)) {
+      if (lambda) {
         // v2 ticket 06: the boot owner of this process ends first (bindings, workers, channel); the stop then collects over its own connection.
         const owner = lambdaOwners.get(`${environment}/${boot}`);
         lambdaOwners.delete(`${environment}/${boot}`);
@@ -570,13 +690,14 @@ export function createSandbox({
           return { status: 'indeterminate', code: 'STOP_UNAVAILABLE', cessationConfirmed: false };
         }
       }
-      return stopEnvironment(root, environment, boot, reason);
+      return gondolinBoot.stop(root, environment, boot, reason);
     },
     /** `pass`: the dispatch pass that reserved this boot (ticket 24; correlation only). The memory precondition counts every other own
      * boot still launching, whatever its pass; this boot leaves that set when its start returns. */
-    /** `diskRemedy` (ticket 47): the operator's explicit decision for a preserved disk that fails its check, applied by this start only. */
-    /** `checkout`/`reason` (v2 ticket 04): under the Lambda adapter the starting commit is cloned from `origin` INSIDE the guest with the
-     * given in-memory credential, and the boot is recorded as a first start or a planned swap. The Gondolin adapter ignores both. */
+    /** `diskRemedy`: the operator's explicit decision for a preserved disk that fails its check, applied by this start only. */
+    /** `checkout`/`reason`: under the Lambda adapter the starting commit is cloned from `origin` INSIDE the guest with the
+     * given in-memory credential, and the boot is recorded as a first start or a planned swap. The Gondolin adapter brings the
+     * checkout its disk keeps to that commit IN the guest (`checkoutSyncProgram`); it ignores `reason`. */
     async start({
       environment,
       configuration,
@@ -652,8 +773,9 @@ export function createSandbox({
       const parsed = validateConfiguration(configuration);
       if (!parsed.valid) return { status: 'failure', code: parsed.errors[0]?.code ?? 'SANDBOX_CONFIGURATION_INVALID' };
       let release: (() => void) | null = null;
+      let started: StartResult;
       try {
-        return await startEnvironment(
+        started = await gondolinBoot.start(
           root,
           guestAssets,
           environment,
@@ -664,10 +786,11 @@ export function createSandbox({
       } finally {
         (release as (() => void) | null)?.();
       }
+      return startFromBranch(environment, started, checkout);
     },
     async observe({ environment, boot }: { environment: EnvironmentRef; boot?: BootRef }): Promise<Observation> {
       // v2 ticket 04 (V2-02 Observar): the condition of a Lambda boot is the service's own answer, read by any process from the boot's record.
-      if (await isLambdaEnvironment(root, environment)) {
+      if (lambda) {
         try {
           return await observeLambdaBoot(lambdaBoots(), { environment, ...(boot === undefined ? {} : { boot }) });
         } catch {

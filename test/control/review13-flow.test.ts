@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
-import type { Control, ExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
+import type { Control, AdapterExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
 import type { GateEvidence, HandoffDeclarations, ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
 import type { BuilderDirective, HandoffEvent, Invocation } from '../../src/workers/index.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
@@ -84,49 +84,54 @@ function doubles(control: () => Control, script: { captures: HandoffEvent[]; ver
     invocation: { executionId: invocation.context.executionId, invocationId: invocation.context.invocationId },
   });
   let delivered: ((directive: BuilderDirective) => void) | undefined;
-  const ports: ExecutionPorts = {
-    configuration: { schemaVersion: 1 },
-    capacity: 1,
+  const ports: AdapterExecutionPorts = {
     builder: { skillPack: 'factory-skills-v3', modelBudget: 'builder-v1', copyOutput: true },
     reviews: { reviewer: { modelBudget: 'reviewer-v1', imageSourceMaxBytes: 5242880 }, rounds: { max: script.max ?? 4 } },
-    sandbox: {
-      async prepare(input) {
-        return {
-          status: 'success',
-          environment: `env-${'c'.repeat(64)}` as never,
-          seeds: [{ name: 'factory/skill-pack/factory-skills-v3', manifestSha256: 'f'.repeat(64), reused: false }],
-          checkout: {
-            path: '/workspace/checkout',
-            repository: input.checkout.repository,
-            repositoryId: input.checkout.repositoryId,
-            base: 'main',
-            branch: input.checkout.branch,
-            baseCommit: 'a'.repeat(40),
-            origin: 'https://github.com/acme/project.git',
-            reused: false,
-            preparedAt: new Date().toISOString(),
+    sandboxes: [
+      {
+        adapter: 'sandbox',
+        capacity: 1,
+        configuration: { schemaVersion: 1 },
+        sandbox: {
+          async prepare(input) {
+            return {
+              status: 'success',
+              environment: `env-${'c'.repeat(64)}` as never,
+              seeds: [{ name: 'factory/skill-pack/factory-skills-v3', manifestSha256: 'f'.repeat(64), reused: false }],
+              checkout: {
+                path: '/workspace/checkout',
+                repository: input.checkout.repository,
+                repositoryId: input.checkout.repositoryId,
+                base: 'main',
+                branch: input.checkout.branch,
+                baseCommit: 'a'.repeat(40),
+                origin: 'https://github.com/acme/project.git',
+                reused: false,
+                preparedAt: new Date().toISOString(),
+              },
+            };
           },
-        };
+          async start() {
+            return { status: 'success', boot: 'boot-11111111-2222-4333-8444-555555555555' as never };
+          },
+          async stop() {
+            kinds.push('stop');
+            return { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
+          },
+          async observeProposal(input) {
+            kinds.push(`observe-r${input.round}`);
+            return identity(input.round);
+          },
+          async verifyPreservedSource(input) {
+            kinds.push(`verify-source:${input.reference}`);
+            // Only the sources listed in the preserved copy count; an unlisted reference is never an authorization.
+            return input.reference === '/artifacts/spec/v1/ticket.json'
+              ? { status: 'verified' as const, code: 'PRESERVED_SOURCE_VERIFIED' }
+              : { status: 'invalid' as const, code: 'PRESERVED_SOURCE_NOT_LISTED' };
+          },
+        },
       },
-      async start() {
-        return { status: 'success', boot: 'boot-11111111-2222-4333-8444-555555555555' as never };
-      },
-      async stop() {
-        kinds.push('stop');
-        return { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
-      },
-      async observeProposal(input) {
-        kinds.push(`observe-r${input.round}`);
-        return identity(input.round);
-      },
-      async verifyPreservedSource(input) {
-        kinds.push(`verify-source:${input.reference}`);
-        // Only the sources listed in the preserved copy count; an unlisted reference is never an authorization.
-        return input.reference === '/artifacts/spec/v1/ticket.json'
-          ? { status: 'verified' as const, code: 'PRESERVED_SOURCE_VERIFIED' }
-          : { status: 'invalid' as const, code: 'PRESERVED_SOURCE_NOT_LISTED' };
-      },
-    },
+    ],
     credentials: {
       async issue() {
         return {

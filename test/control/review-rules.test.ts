@@ -86,6 +86,7 @@ test('the reviewer prompt tells what the reviewer has: only read, or read and ba
     assert.match(plan.prompt, /bash runs as a user that only reads and serves search, directory listing and git/);
     assert.match(plan.prompt, /cannot write to the checkout or the artifacts, use Docker or reach any credential/);
     assert.match(plan.prompt, /a file you saw through bash does not count as a required input read/);
+    assert.match(plan.prompt, /lines seen through bash \(sed -n, cat, head\) never count/, 'the reading instruction itself says bash chunks never count');
     assert.doesNotMatch(plan.prompt, /ONLY the read tool/);
   }
 });
@@ -255,6 +256,12 @@ test('a reviewer retry after a refused verdict format names the code and its fix
   assert.match(spec!.prompt, /use basis "requirement" only/);
 });
 
+test('a retry after a verdict refused for a field over its limit names the field, the limit and the size received', () => {
+  const overLimit = [{ path: 'findings[0].summary', limit: 800, size: 1302, unit: 'characters' as const }];
+  const [, spec] = planReviews({ executionId: 'x', round: 1, attempt: 2, handoff, previousFailures: { spec: { code: 'REVIEW_VERDICT_INVALID', overLimit } } });
+  assert.match(spec!.prompt, /verdict was refused \(REVIEW_VERDICT_INVALID\)\. .* Fields over their limit: findings\[0\]\.summary: 1302 > 800 characters\./);
+});
+
 // The exact texts the review rules hand out and the edges of every decision they take.
 
 const b40 = 'b'.repeat(40);
@@ -280,7 +287,8 @@ const standardsAxis =
   'Primitive Obsession, Repeated Switches, Shotgun Surgery, Divergent Change, Speculative Generality, Message Chains, Middle Man, Refused Bequest) ' +
   'is a judgement call: basis "heuristic", never presented as a violation. A documented repository standard overrides the baseline. Skip what tooling enforces.';
 const requiredLine = (paths: string[], truncated: boolean) =>
-  `Required inputs (read every required input completely, following each truncation's offset until the end): ${paths.join(', ')}` +
+  'Required inputs (read every required input completely with the read tool, from its first line, following each "Use offset=N to continue" ' +
+  `notice with offset=N until a read ends without one): ${paths.join(', ')}` +
   `${truncated ? ' (more changed files are listed in the index)' : ''}.`;
 const indexLine = (branch: string) =>
   `Proposal index: /artifacts/review/r2/index.json (sha256 ${'2'.repeat(64)}). Patches: committed /artifacts/review/r2/committed.patch, ` +

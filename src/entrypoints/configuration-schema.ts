@@ -4,6 +4,8 @@ import {
   builderBudgetMaximumFactor,
   builderBudgetV1,
   claudeCodeCredentialFile,
+  reviewerBudgetMaximumFactor,
+  reviewerBudgetV1,
   defaultWorkerThinkingLevel,
   harnesses,
   workerThinkingLevels,
@@ -78,6 +80,19 @@ const model = z.strictObject({
 });
 const identifier = text.regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
 const unique = (values: string[]) => new Set(values).size === values.length;
+/** A per-repository budget adjustment: each field optional, a whole number from 1 up to `factor` times the release value. */
+const budgetAdjustment = (release: { requests: number; toolCalls: number; requestTimeoutMinutes: number }, factor: number) => {
+  const field = (value: number) =>
+    z
+      .number()
+      .int()
+      .positive()
+      .max(value * factor)
+      .optional();
+  return z
+    .strictObject({ requests: field(release.requests), toolCalls: field(release.toolCalls), requestTimeoutMinutes: field(release.requestTimeoutMinutes) })
+    .optional();
+};
 const repository = z.strictObject({
   repository: text.regex(/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/),
   base: text.refine(
@@ -100,29 +115,11 @@ const repository = z.strictObject({
   recoveryLimit: z.number().int().nonnegative().safe().default(3),
   timeoutSeconds: positive.optional(),
   // Per-repository adjustment of the Builder budget of one Execution (release values 150 requests, 300 tool calls, 60 minutes per
-  // model request). Each value from 1 up to 2x the release value; above it the whole configuration is refused (BUILDER_BUDGET_ABOVE_MAXIMUM).
-  builderBudget: z
-    .strictObject({
-      requests: z
-        .number()
-        .int()
-        .positive()
-        .max(builderBudgetV1.requests * builderBudgetMaximumFactor)
-        .optional(),
-      toolCalls: z
-        .number()
-        .int()
-        .positive()
-        .max(builderBudgetV1.toolCalls * builderBudgetMaximumFactor)
-        .optional(),
-      requestTimeoutMinutes: z
-        .number()
-        .int()
-        .positive()
-        .max(builderBudgetV1.requestTimeoutMinutes * builderBudgetMaximumFactor)
-        .optional(),
-    })
-    .optional(),
+  // model request). Each value from 1 up to 8x the release value; above it the whole configuration is refused (BUILDER_BUDGET_ABOVE_MAXIMUM).
+  builderBudget: budgetAdjustment(builderBudgetV1, builderBudgetMaximumFactor),
+  // The same adjustment of both Reviewers' budget (release values 48 requests, 160 tool calls, 30 minutes per model request), up to 8x;
+  // above it the whole configuration is refused (REVIEWER_BUDGET_ABOVE_MAXIMUM).
+  reviewerBudget: budgetAdjustment(reviewerBudgetV1, reviewerBudgetMaximumFactor),
   /** The MCP Profiles active for this repository's Builder (none by default); independent of `triager.mcpProfiles`. */
   mcpProfiles: z.array(identifier).default([]).refine(unique, 'Each MCP Profile is activated once'),
   /** A Work may start over the open pull request of its Base and join it in a native GitHub stack; off by default. */
@@ -286,13 +283,16 @@ const schema = z
       appId: positive,
       privateKeyFile: credentialFile,
     }),
-    sandbox: z.unknown(),
+    // ADR 0011: the Sandbox adapters are read by the Sandbox (`selectSandboxAdapters`), which also refuses the former `sandbox` block and
+    // top-level `concurrency`, naming the list; here they are only let through to it.
+    sandboxes: z.unknown().optional(),
+    sandbox: z.unknown().optional(),
+    concurrency: z.unknown().optional(),
     repositories: z.array(repository).refine(values => new Set(values.map(value => value.repository.toLowerCase())).size === values.length),
     dependencyRepositories: z
       .array(dependencyRepository)
       .default([])
       .refine(values => new Set(values.map(value => value.repository.toLowerCase())).size === values.length),
-    concurrency: positive.default(1),
     pollingSeconds: positive.default(60),
     retentionDays: positive.default(30),
     dashboard: dashboardSchema,
@@ -342,14 +342,15 @@ const schema = z
       });
     activated(value.triager.mcpProfiles, ['triager', 'mcpProfiles']);
     value.repositories.forEach((repository, index) => activated(repository.mcpProfiles, ['repositories', index, 'mcpProfiles']));
-  });
+  })
+  .transform(({ sandbox: _sandbox, concurrency: _concurrency, ...settings }) => settings);
 export type TicketSourceConfiguration = z.infer<typeof githubSource> | z.infer<typeof jiraSource>;
 export type TriagerConfiguration = z.infer<typeof triager>;
 export type McpServerConfiguration = z.infer<typeof mcpServer>;
 export type McpProfileConfiguration = z.infer<typeof mcpProfile>;
 
 /** A top-level field of the parsed YAML, before any schema (undefined when the document is not an object or lacks it). */
-export const fieldOf = (input: unknown, key: string): unknown =>
+const fieldOf = (input: unknown, key: string): unknown =>
   input && typeof input === 'object' && key in input ? (input as Record<string, unknown>)[key] : undefined;
 
 /** Why a document is refused: any schema version but the one read is refused as such, in place of the document's other schema issues. */
@@ -370,14 +371,17 @@ function configurationErrors(input: unknown, error: z.ZodError) {
     code:
       issue.code === 'custom' && typeof issue.params?.['code'] === 'string'
         ? (issue.params['code'] as string)
-        : issue.code === 'too_big' && issue.path.includes('builderBudget')
-          ? 'BUILDER_BUDGET_ABOVE_MAXIMUM'
-          : 'CONFIGURATION_INVALID',
+        : (aboveMaximum(issue) ?? 'CONFIGURATION_INVALID'),
     path: issue.path.join('.'),
     // Only an error that points the operator somewhere carries its message.
     ...(issue.code === 'custom' && issue.params?.['explained'] ? { message: issue.message } : {}),
   }));
 }
+
+/** The refusal of a budget adjustment above its maximum, by the budget the value belongs to. */
+const aboveMaximumCodes: Record<string, string> = { builderBudget: 'BUILDER_BUDGET_ABOVE_MAXIMUM', reviewerBudget: 'REVIEWER_BUDGET_ABOVE_MAXIMUM' };
+const aboveMaximum = (issue: z.core.$ZodIssue) =>
+  issue.code === 'too_big' ? issue.path.map(key => aboveMaximumCodes[String(key)]).find(code => code !== undefined) : undefined;
 
 /** config.yaml's text as a document. Throws on anything but plain YAML: a syntax error or warning, a duplicate key, an alias. */
 export function configurationDocument(text: string): unknown {
@@ -386,7 +390,7 @@ export function configurationDocument(text: string): unknown {
   return document.toJS({ maxAliasCount: 0 });
 }
 
-/** The document against the schema: the effective settings, with the `sandbox` block still unvalidated, or every error, never both. */
+/** The document against the schema: the effective settings, with the `sandboxes` list still unvalidated, or every error, never both. */
 export function parseConfiguration(input: unknown) {
   const parsed = schema.safeParse(input);
   return parsed.success ? { valid: true as const, effective: parsed.data } : { valid: false as const, errors: configurationErrors(input, parsed.error) };

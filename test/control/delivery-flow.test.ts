@@ -103,7 +103,7 @@ test('AC1: a merge confirmed during an active Execution is delivery; the activit
   const admission = await admitExecution(h.session, {
     work_id: h.work_id,
     attemptId: 'x',
-    capacity: 1,
+    adapters: [{ adapter: 'test', capacity: 1 }],
     authorizationObservedAt: 'x',
     request: {
       ticket: 't',

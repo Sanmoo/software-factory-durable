@@ -4,7 +4,7 @@ import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
-import type { ExecutionPorts, AccessView, Control, ListView, ShowView, ControlStatus, WorkView } from '../../src/control/types.js';
+import type { AdapterExecutionPorts, AccessView, Control, ListView, ShowView, ControlStatus, WorkView } from '../../src/control/types.js';
 import { openStore } from '../../src/control/durable/store.js';
 import { works, type WorkRecord } from '../../src/control/durable/admission.js';
 import { baseHeadOf } from '../../src/control/durable/repair.js';
@@ -31,7 +31,7 @@ async function harness(
   t: { after(fn: () => Promise<void>): void },
   remote: Remote,
   configured: typeof scope & { stackedPullRequests?: boolean; correctionLimit?: number } = scope,
-  execution?: ExecutionPorts,
+  execution?: AdapterExecutionPorts,
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-dependencies-'));
   const github = githubDoubles(remote);
@@ -421,7 +421,7 @@ async function publishedPair(
     over?: 1 | 2;
     /** #4, another sibling over #1, published with #10 over #1's branch. */
     fourth?: boolean;
-    execution?: (remote: Remote) => ExecutionPorts;
+    execution?: (remote: Remote) => AdapterExecutionPorts;
     /** The head of each Work's pull request by Ticket number (default: the fixtures' head for all). */
     heads?: Record<number, string>;
     configured?: { correctionLimit?: number };

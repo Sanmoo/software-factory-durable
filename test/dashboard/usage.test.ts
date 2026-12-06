@@ -49,63 +49,96 @@ function usageView(scope: 'installation' | 'work'): UsageView {
         total: aggregate('partial', 7312),
         budget: { corrections: counter, recoveries: counter, continuations: null, grants: 1 },
         time: { executions: 3, measuredMs: 125000, lowerBoundMs: 4000, unknown: 1, measurement: 'partial' },
-        boots: {
-          sandboxes: ['Lambda Cloud', 'Gondolin'],
-          unit: 'vm-second',
-          seconds: 3960,
-          measured: 2,
-          running: 1,
-          unknown: 0,
-          notRun: 0,
-          lowerBound: true,
-          measurement: 'partial',
-          code: null,
-          omitted: 4,
-          items: [
-            {
-              boot: 'boot-1',
-              begin: 'start',
-              end: 'planned-swap',
-              size: 'gpu_1x_a10',
-              startedAt: '2026-11-29T10:00:00Z',
-              endedAt: '2026-11-29T11:00:00Z',
-              seconds: 3600,
-              state: 'measured',
-            },
-            {
-              boot: 'boot-2',
-              begin: 'planned-swap',
-              end: null,
-              size: 'gpu_1x_a10',
-              startedAt: '2026-11-29T11:00:00Z',
-              endedAt: null,
-              seconds: null,
-              state: 'running',
-            },
-          ],
-        },
+        boots: [
+          {
+            adapter: 'gondolin',
+            sandboxes: ['Gondolin'],
+            unit: 'disk-second',
+            seconds: 120,
+            measured: 1,
+            running: 0,
+            unknown: 0,
+            notRun: 0,
+            lowerBound: false,
+            measurement: 'complete',
+            code: null,
+            omitted: 0,
+            items: [
+              {
+                boot: 'boot-g',
+                begin: 'start',
+                end: 'end',
+                size: 'local',
+                startedAt: '2026-11-29T09:00:00Z',
+                endedAt: '2026-11-29T09:02:00Z',
+                seconds: 120,
+                state: 'measured',
+              },
+            ],
+          },
+          {
+            adapter: 'lambda',
+            sandboxes: ['Lambda Cloud'],
+            unit: 'vm-second',
+            seconds: 3960,
+            measured: 2,
+            running: 1,
+            unknown: 0,
+            notRun: 0,
+            lowerBound: true,
+            measurement: 'partial',
+            code: null,
+            omitted: 4,
+            items: [
+              {
+                boot: 'boot-1',
+                begin: 'start',
+                end: 'planned-swap',
+                size: 'gpu_1x_a10',
+                startedAt: '2026-11-29T10:00:00Z',
+                endedAt: '2026-11-29T11:00:00Z',
+                seconds: 3600,
+                state: 'measured',
+              },
+              {
+                boot: 'boot-2',
+                begin: 'planned-swap',
+                end: null,
+                size: 'gpu_1x_a10',
+                startedAt: '2026-11-29T11:00:00Z',
+                endedAt: null,
+                seconds: null,
+                state: 'running',
+              },
+            ],
+          },
+        ],
       },
     ],
     total: aggregate('partial', 7312),
     page: { cursor: 0, limit: 50, returned: 1, filtered: 1, total: 51, nextCursor: 50, fitted: false },
-    slots: { capacity: 3, held: 1 },
+    slots: { capacity: 3, held: 1, adapters: [{ adapter: 'gondolin', capacity: 3, held: 1 }] },
     resources: { state: 'unavailable', code: 'ADAPTER_RESOURCE_METRICS_NOT_OBSERVED', note: 'Adapter RAM/CPU are not measured.' },
     ...(scope === 'installation'
       ? {
-          environmentBuilds: {
-            status: 'reported' as const,
-            builds: 5,
-            omitted: 0,
-            keys: [
-              {
-                key: 'env-key-1',
-                name: 'node-24',
-                builds: 5,
-                works: 2,
-                last: { requestedAt: '2026-11-28T09:00:00Z', settledAt: null, outcome: 'requested' as const },
-              },
-            ],
-          },
+          environmentBuilds: [
+            {
+              adapter: 'lambda',
+              status: 'reported' as const,
+              builds: 5,
+              omitted: 0,
+              keys: [
+                {
+                  key: 'env-key-1',
+                  name: 'node-24',
+                  builds: 5,
+                  works: 2,
+                  last: { requestedAt: '2026-11-28T09:00:00Z', settledAt: null, outcome: 'requested' as const },
+                },
+              ],
+            },
+            { adapter: 'gondolin', status: 'unavailable' as const, code: 'ENVIRONMENT_BUILDS_NOT_RECORDED' },
+          ],
         }
       : {}),
     limitations: ['Figures are SDK estimates.'],
@@ -147,15 +180,24 @@ test('the cost is labelled as the SDK estimate, not an invoice', async () => {
 test('the sandbox compute shows the sandboxes, a readable boot time and a table per boot, with no monetary value', async () => {
   const { text } = await render(workUsage, '/works/work-1/usage', usageView('work'));
   const compute = text.slice(text.indexOf('Computação do sandbox'), text.indexOf('Total desta página'));
-  for (const shown of ['Lambda Cloud', 'Gondolin', '≥ 1h 6min', 'boot-1', 'planned-swap', 'gpu_1x_a10', '1h 0min', 'em execução'])
+  for (const shown of ['Lambda Cloud', '≥ 1h 6min', 'boot-1', 'planned-swap', 'gpu_1x_a10', '1h 0min', 'em execução'])
     assert.ok(compute.includes(shown), shown);
   assert.ok(!/USD|\$/.test(compute));
+});
+
+test('a Work that ran on two adapters shows the compute of each adapter apart, each in its own unit', async () => {
+  const { text } = await render(workUsage, '/works/work-1/usage', usageView('work'));
+  const gondolin = text.slice(text.indexOf('Computação do sandbox · gondolin'), text.indexOf('Computação do sandbox · lambda'));
+  const lambda = text.slice(text.indexOf('Computação do sandbox · lambda'), text.indexOf('Total desta página'));
+  assert.ok(gondolin.includes('disk-second') && gondolin.includes('boot-g') && !gondolin.includes('boot-1'), gondolin);
+  assert.ok(lambda.includes('vm-second') && lambda.includes('boot-1') && !lambda.includes('boot-g'), lambda);
 });
 
 test('the installation usage shows the environment base builds and pages by cursor', async () => {
   const { text, queries } = await render(installationUsage, '/usage', usageView('installation'), 'cursor=50');
   assert.deepEqual(queries, [{ kind: 'usage', cursor: 50 }]);
   assert.ok(text.includes('node-24') && text.includes('env-key-1'));
+  assert.ok(text.includes('Builds de base de ambiente · lambda') && text.includes('Builds de base de ambiente · gondolin'), 'the builds of each adapter');
   assert.ok(text.includes('href="/usage?cursor=50"'), 'the next page follows nextCursor');
   assert.ok(text.includes('href="/usage"'), 'the first page');
 });

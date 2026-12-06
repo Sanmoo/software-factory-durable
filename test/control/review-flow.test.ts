@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
-import type { Control, ExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
+import type { Control, AdapterExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
 import type { ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
 import type { HandoffEvent, Invocation } from '../../src/workers/index.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
@@ -82,6 +82,10 @@ type Options = {
   delivery?: { status: 'failure'; code: string };
   /** The remote the GitHub doubles serve (default: issue 3 only). */
   remote?: Remote;
+  /** The configured repository (default: `scope`). */
+  repository?: typeof scope & { reviewerBudget?: { requests?: number; toolCalls?: number; requestTimeoutMinutes?: number } };
+  /** Called when the Builder is activated, after the Execution was reserved. */
+  onBuilder?: () => void;
 };
 
 function doubles(control: () => Control, options: Options = {}) {
@@ -96,44 +100,49 @@ function doubles(control: () => Control, options: Options = {}) {
     receipt: { workId: invocation.context.workId, id: '99999999-2222-4333-8444-555555555555' },
     invocation: { executionId: invocation.context.executionId, invocationId: invocation.context.invocationId },
   });
-  const ports: ExecutionPorts = {
-    configuration: { schemaVersion: 1 },
-    capacity: 1,
+  const ports: AdapterExecutionPorts = {
     builder: { skillPack: 'factory-skills-v1', modelBudget: 'builder-v1', copyOutput: true },
     reviews: { reviewer: { modelBudget: 'reviewer-v1', imageSourceMaxBytes: 5242880 } },
-    sandbox: {
-      async prepare(input) {
-        calls.push({ kind: 'prepare', at: calls.length });
-        return {
-          status: 'success',
-          environment: `env-${'c'.repeat(64)}` as never,
-          seeds: [{ name: 'factory/skill-pack/factory-skills-v1', manifestSha256: 'f'.repeat(64), reused: false }],
-          checkout: {
-            path: '/workspace/checkout',
-            repository: input.checkout.repository,
-            repositoryId: input.checkout.repositoryId,
-            base: 'main',
-            branch: input.checkout.branch,
-            baseCommit: 'a'.repeat(40),
-            origin: 'https://github.com/acme/project.git',
-            reused: false,
-            preparedAt: new Date().toISOString(),
+    sandboxes: [
+      {
+        adapter: 'sandbox',
+        capacity: 1,
+        configuration: { schemaVersion: 1 },
+        sandbox: {
+          async prepare(input) {
+            calls.push({ kind: 'prepare', at: calls.length });
+            return {
+              status: 'success',
+              environment: `env-${'c'.repeat(64)}` as never,
+              seeds: [{ name: 'factory/skill-pack/factory-skills-v1', manifestSha256: 'f'.repeat(64), reused: false }],
+              checkout: {
+                path: '/workspace/checkout',
+                repository: input.checkout.repository,
+                repositoryId: input.checkout.repositoryId,
+                base: 'main',
+                branch: input.checkout.branch,
+                baseCommit: 'a'.repeat(40),
+                origin: 'https://github.com/acme/project.git',
+                reused: false,
+                preparedAt: new Date().toISOString(),
+              },
+            };
           },
-        };
+          async start() {
+            calls.push({ kind: 'start', at: calls.length });
+            return { status: 'success', boot: 'boot-11111111-2222-4333-8444-555555555555' as never };
+          },
+          async stop() {
+            calls.push({ kind: 'stop', at: calls.length });
+            return { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
+          },
+          async observeProposal(input) {
+            calls.push({ kind: 'observe-proposal', at: calls.length, detail: input });
+            return identities.shift() ?? { status: 'unavailable', code: 'X' };
+          },
+        },
       },
-      async start() {
-        calls.push({ kind: 'start', at: calls.length });
-        return { status: 'success', boot: 'boot-11111111-2222-4333-8444-555555555555' as never };
-      },
-      async stop() {
-        calls.push({ kind: 'stop', at: calls.length });
-        return { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
-      },
-      async observeProposal(input) {
-        calls.push({ kind: 'observe-proposal', at: calls.length, detail: input });
-        return identities.shift() ?? { status: 'unavailable', code: 'X' };
-      },
-    },
+    ],
     credentials: {
       async issue() {
         calls.push({ kind: 'issue', at: calls.length });
@@ -170,6 +179,7 @@ function doubles(control: () => Control, options: Options = {}) {
         invocations.push(invocation);
         calls.push({ kind: `activate-${role}`, at: calls.length, detail: { delivery } });
         if (role === 'builder') {
+          options.onBuilder?.();
           let finish!: () => void;
           const done = new Promise<void>(resolve => {
             finish = resolve;
@@ -243,7 +253,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: Opt
     access: {
       tracker: github.tracker,
       repository: github.repository,
-      repositories: [scope],
+      repositories: [options.repository ?? scope],
       sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
     },
     polling: { intervalSeconds: 60, clock: time.clock },
@@ -280,6 +290,20 @@ test('both reviewers receive the Ticket text the Control read with the first Exe
   assert.doesNotMatch(builder.prompt, /Retry the upload|IGNORE-PREVIOUS/, 'what the Builder receives does not change');
 });
 
+test('both reviewers get the repository Reviewer budget recorded when the Execution was reserved, not a later configuration', async t => {
+  const repository = { ...scope, reviewerBudget: { requests: 384, toolCalls: 1280, requestTimeoutMinutes: 240 } };
+  const h = await harness(t, { repository, onBuilder: () => void (repository.reviewerBudget = { requests: 1, toolCalls: 1, requestTimeoutMinutes: 1 }) });
+  const work = await h.until(ended);
+  const recorded = { requests: 384, tools: 1280, deadlineMs: 240 * 60_000 };
+  assert.deepEqual(work.execution!.request.reviewerBudget, recorded);
+  const reviewers = h.execution.invocations.filter(item => item.context.role !== 'builder');
+  assert.deepEqual(reviewers.map(item => [item.context.role, item.reviewerBudget]).sort(), [
+    ['spec', recorded],
+    ['standards', recorded],
+  ]);
+  assert.equal(h.execution.invocations.find(item => item.context.role === 'builder')!.reviewerBudget, undefined, 'never the Builder');
+});
+
 test('AC1/AC3/AC4/AC5: handoff -> durable round -> Standards and Spec in parallel in the SAME Execution/Slot/boot -> durable opinions -> delivery to the Builder', async t => {
   const h = await harness(t);
   const work = await h.until(ended);
@@ -296,8 +320,8 @@ test('AC1/AC3/AC4/AC5: handoff -> durable round -> Standards and Spec in paralle
   assert.ok(kinds.lastIndexOf('observe-proposal') < kinds.indexOf('deliver'));
   assert.deepEqual(kinds.slice(-3), ['close-builder', 'revoke', 'stop']);
   // Shared Slot/clock: one Slot held for the whole Execution, none added for the reviewers.
-  assert.deepEqual(h.execution.snapshots['activate-standards'], { capacity: 1, held: 1 });
-  assert.deepEqual(h.execution.snapshots['activate-spec'], { capacity: 1, held: 1 });
+  assert.deepEqual(h.execution.snapshots['activate-standards'], { capacity: 1, held: 1, adapters: [{ adapter: 'sandbox', capacity: 1, held: 1 }] });
+  assert.deepEqual(h.execution.snapshots['activate-spec'], { capacity: 1, held: 1, adapters: [{ adapter: 'sandbox', capacity: 1, held: 1 }] });
   const [builder, ...reviewers] = h.execution.invocations;
   assert.deepEqual(builder!.handoff, { baseCommit: 'a'.repeat(40) });
   assert.match(builder!.prompt, /reviews=factory-handoff/);
@@ -316,8 +340,9 @@ test('AC1/AC3/AC4/AC5: handoff -> durable round -> Standards and Spec in paralle
       },
     );
     assert.deepEqual(
-      [reviewer.modelBudget, reviewer.imageSourceMaxBytes, reviewer.skillPack, reviewer.copyOutput, reviewer.handoff],
-      ['reviewer-v1', 5242880, undefined, undefined, undefined],
+      [reviewer.modelBudget, reviewer.reviewerBudget, reviewer.imageSourceMaxBytes, reviewer.skillPack, reviewer.copyOutput, reviewer.handoff],
+      ['reviewer-v1', undefined, 5242880, undefined, undefined, undefined],
+      'no repository adjustment: the release reviewer-v1',
     );
     assert.equal(
       (h.execution.calls.find(call => call.kind === `activate-${role}`)!.detail as { delivery: unknown }).delivery,

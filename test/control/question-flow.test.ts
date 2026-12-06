@@ -5,7 +5,7 @@ import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
-import type { Control, ControlReceipt, ControlStatus, ExecutionPorts, ListView, QuestionView, ShowView, WorkView } from '../../src/control/types.js';
+import type { Control, ControlReceipt, ControlStatus, AdapterExecutionPorts, ListView, QuestionView, ShowView, WorkView } from '../../src/control/types.js';
 import type { QuestionAck, WorkerQuestion } from '../../src/workers/index.js';
 import { comment, factoryAppId, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
@@ -31,42 +31,47 @@ function executionDoubles(control: () => Control, scripts: Script[], options: { 
   const calls: { kind: string; detail?: unknown }[] = [];
   const acks: { ack: QuestionAck; show: Extract<ShowView, { kind: 'work' }> }[] = [];
   const calendar = { offsetMs: 0 };
-  const ports: ExecutionPorts = {
+  const ports: AdapterExecutionPorts = {
     calendar: { now: () => Date.now() + calendar.offsetMs },
-    configuration: { schemaVersion: 1 },
-    capacity: 1,
     builder: { skillPack: 'factory-skills-v2', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
-    sandbox: {
-      async prepare(input) {
-        calls.push({ kind: 'prepare', detail: input });
-        return {
-          status: 'success',
-          environment: `env-${'c'.repeat(64)}` as never,
-          seeds: [{ name: 'factory/skill-pack/factory-skills-v2', manifestSha256: 'f'.repeat(64), reused: false }],
-          checkout: {
-            path: '/workspace/checkout',
-            repository: input.checkout.repository,
-            repositoryId: input.checkout.repositoryId,
-            base: 'main',
-            branch: input.checkout.branch,
-            baseCommit: 'a'.repeat(40),
-            origin: 'https://github.com/acme/project.git',
-            reused: calls.filter(call => call.kind === 'prepare').length > 1,
-            preparedAt: new Date().toISOString(),
+    sandboxes: [
+      {
+        adapter: 'sandbox',
+        capacity: 1,
+        configuration: { schemaVersion: 1 },
+        sandbox: {
+          async prepare(input) {
+            calls.push({ kind: 'prepare', detail: input });
+            return {
+              status: 'success',
+              environment: `env-${'c'.repeat(64)}` as never,
+              seeds: [{ name: 'factory/skill-pack/factory-skills-v2', manifestSha256: 'f'.repeat(64), reused: false }],
+              checkout: {
+                path: '/workspace/checkout',
+                repository: input.checkout.repository,
+                repositoryId: input.checkout.repositoryId,
+                base: 'main',
+                branch: input.checkout.branch,
+                baseCommit: 'a'.repeat(40),
+                origin: 'https://github.com/acme/project.git',
+                reused: calls.filter(call => call.kind === 'prepare').length > 1,
+                preparedAt: new Date().toISOString(),
+              },
+            };
           },
-        };
+          async start() {
+            calls.push({ kind: 'start' });
+            return { status: 'success', boot: `boot-11111111-2222-4333-8444-${String(calls.length).padStart(12, '5')}` as never };
+          },
+          async stop(input) {
+            calls.push({ kind: 'stop', detail: input });
+            return options.cessation === false
+              ? { status: 'indeterminate', code: 'STOP_UNCONFIRMED', cessationConfirmed: false }
+              : { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
+          },
+        },
       },
-      async start() {
-        calls.push({ kind: 'start' });
-        return { status: 'success', boot: `boot-11111111-2222-4333-8444-${String(calls.length).padStart(12, '5')}` as never };
-      },
-      async stop(input) {
-        calls.push({ kind: 'stop', detail: input });
-        return options.cessation === false
-          ? { status: 'indeterminate', code: 'STOP_UNCONFIRMED', cessationConfirmed: false }
-          : { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
-      },
-    },
+    ],
     credentials: {
       async issue() {
         calls.push({ kind: 'issue' });
@@ -612,7 +617,7 @@ test('AC3: cessation not confirmed keeps the Slot and the Work out of the queue;
   await h.until(async () => (await h.byNumber())[3]?.execution?.end?.cessation === 'unconfirmed');
   const work = (await h.byNumber())[3]!;
   assert.deepEqual([work.execution!.slot.held, work.queue.pending], [true, false]);
-  assert.deepEqual((await h.list()).slots, { capacity: 1, held: 1 });
+  assert.deepEqual((await h.list()).slots, { capacity: 1, held: 1, adapters: [{ adapter: 'sandbox', capacity: 1, held: 1 }] });
   await h.until(async () => (await h.show(work.work_id)).questions[0]!.publication.state === 'published', 'publication independent of cessation');
   await answer(h.control(), 'cli-stuck', qid(15), 'yes');
   await h.cycle();

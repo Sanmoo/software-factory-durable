@@ -11,7 +11,8 @@ import { productionModelChecks, productionProfile } from '../../src/entrypoints/
 // Reading the Triage configuration with the Host probe: the schema refinements are in configuration-schema.test.ts and what the
 // Host lacks, from the outcomes of its probes, in test/sandbox/investigation-prerequisite-rules.test.ts.
 const base = `githubApp: {appId: 123, privateKeyFile: credentials/app.pem}
-sandbox: {schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
+sandboxes:
+  - {adapter: gondolin, concurrency: 1, schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
 repositories:
   - {repository: equipe/checkout-web, base: main, installationId: 456, workflows: false}
   - {repository: equipe/payments-api, base: main, installationId: 456, workflows: false, label: implement-me}

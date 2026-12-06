@@ -21,6 +21,12 @@ export function reviewerFailure(reviewer: Pick<ReviewerView, 'state' | 'opinion'
   if (reviewer.state === 'ended' && concluded(reviewer.opinion)) return null;
   return { code: reviewer.opinion?.code ?? reviewer.failure?.code ?? 'OPINION_MISSING' };
 }
+/** The failure of a reviewer's attempt with the verdict fields it had over their limit, for the correction of the next attempt. */
+export function refusedFailure(reviewer: Pick<ReviewerView, 'state' | 'opinion' | 'failure'>): { code: string; overLimit?: ReviewOpinion['overLimit'] } | null {
+  const failure = reviewerFailure(reviewer);
+  const overLimit = reviewer.opinion?.overLimit;
+  return failure && overLimit ? { ...failure, overLimit } : failure;
+}
 
 /** The reviewers of the last round that failed with `code`. */
 function failedRoles(rounds: readonly ReviewRoundView[], code: string): ReviewerRole[] {

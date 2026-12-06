@@ -50,6 +50,7 @@ async function activeBoot(t: TestContext) {
   const clock = accountClock(fake);
   const sandbox = createSandbox({
     root,
+    adapter: 'lambda',
     lambdaService: fake.service,
     lambdaTransport: guests.transport,
     lambdaBootClock: clock,

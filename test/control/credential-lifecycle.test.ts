@@ -287,7 +287,11 @@ test('a failed renewal is recorded and never retried blindly; the activity is ne
   const ended = (await h.work())!.execution!;
   // The known grant was revoked, yet cessation is not confirmed: the Slot stays held (revocation/expiry never prove cessation).
   assert.deepEqual([ended.credentialIssuance!.revocation, ended.end!.cessation, ended.slot.held], ['revoked', 'unconfirmed', true]);
-  assert.deepEqual(((await h.control.inspect({ kind: 'status' })) as ControlStatus).slots, { capacity: 1, held: 1 });
+  assert.deepEqual(((await h.control.inspect({ kind: 'status' })) as ControlStatus).slots, {
+    capacity: 1,
+    held: 1,
+    adapters: [{ adapter: 'sandbox', capacity: 1, held: 1 }],
+  });
 });
 
 test('owner stop withdraws and tries to revoke; a failed delivery stops renewals and revokes the undelivered grant', async t => {

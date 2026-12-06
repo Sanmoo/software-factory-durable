@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
-import type { Control, ExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
+import type { Control, AdapterExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
 import { openStore } from '../../src/control/durable/store.js';
 import { observedPull, seedReady } from './readiness-seed.js';
 import { executionDoubles } from './publication-doubles.js';
@@ -18,7 +18,7 @@ async function harness(
   t: { after(fn: () => Promise<void>): void },
   jira: JiraRemote,
   configured: typeof scope & { stackedPullRequests?: boolean },
-  execution?: (remote: Remote) => ExecutionPorts,
+  execution?: (remote: Remote) => AdapterExecutionPorts,
   remote: Remote = { issues: [], pulls: {}, pullRequests: { 7: observedPull() } },
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-jira-stack-'));

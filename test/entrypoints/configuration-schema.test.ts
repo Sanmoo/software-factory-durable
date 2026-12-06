@@ -10,7 +10,8 @@ models:
   spec: {provider: example, model: spec-model}
   triager: {provider: example, model: triager-model}
 githubApp: {appId: 123, privateKeyFile: credentials/app.pem}
-sandbox: {schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
+sandboxes:
+  - {adapter: gondolin, concurrency: 1, schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
 ticketSources:
   - {tracker: github, repository: owner/project, discover: true}
 repositories:
@@ -37,7 +38,6 @@ function errorsOf(yaml: string) {
 
 test('a complete document takes only the approved defaults and the explicit role models', () => {
   const effective = effectiveOf(configuration);
-  assert.equal(effective.concurrency, 1);
   assert.equal(effective.pollingSeconds, 60);
   assert.equal(effective.retentionDays, 30);
   assert.deepEqual(effective.models, {
@@ -59,7 +59,11 @@ test('a complete document takes only the approved defaults and the explicit role
       stackedPullRequests: false,
     },
   ]);
-  assert.deepEqual(effective.sandbox, { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' }, 'the Sandbox block is left to the Sandbox');
+  assert.deepEqual(
+    effective.sandboxes,
+    [{ adapter: 'gondolin', concurrency: 1, schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' }],
+    'the Sandbox list is left to the Sandbox',
+  );
   assert.deepEqual(effective.dependencyRepositories, [], 'none by default: no repository is discovered or inherited');
 });
 
@@ -74,7 +78,7 @@ test('an invalid document is refused as a whole, with no secret in what is repor
     ['unknown overrides', configuration + 'overrides: {work: arbitrary}\n'],
     ['secret key value', configuration.replace('privateKeyFile: credentials/app.pem', 'privateKeyFile: ghp_SYNTHETIC_SECRET')],
     ['inline secret', configuration + 'token: ghp_SYNTHETIC_SECRET\n'],
-    ['string instead of integer', configuration + 'concurrency: "2"\n'],
+    ['string instead of integer', configuration + 'pollingSeconds: "2"\n'],
     ['duplicate repository', configuration + '  - {repository: OWNER/PROJECT, base: main, installationId: 456, workflows: true}\n'],
     // One adapter for the whole installation, chosen statically.
     ['sandbox chosen per repository', configuration.replace('    workflows: false\n', '    workflows: false\n    sandbox: {adapter: gondolin}\n')],
@@ -90,7 +94,7 @@ test('an invalid document is refused as a whole, with no secret in what is repor
 });
 
 test('any schema version but 4 is refused as such, in place of the other issues', () => {
-  assert.deepEqual(errorsOf(configuration.replace('schemaVersion: 4', 'schemaVersion: 5') + 'concurrency: 0\n'), [
+  assert.deepEqual(errorsOf(configuration.replace('schemaVersion: 4', 'schemaVersion: 5') + 'pollingSeconds: 0\n'), [
     { code: 'CONFIGURATION_SCHEMA_VERSION_NOT_4', path: 'schemaVersion' },
   ]);
 });
@@ -130,9 +134,8 @@ test('explicit overrides include the Workflows permission, the limits and the ti
     correctionLimit: 0
     recoveryLimit: 4
     timeoutSeconds: 300`,
-    ) + 'concurrency: 3\npollingSeconds: 90\nretentionDays: 10\n',
+    ) + 'pollingSeconds: 90\nretentionDays: 10\n',
   );
-  assert.equal(effective.concurrency, 3);
   assert.equal(effective.pollingSeconds, 90);
   assert.equal(effective.retentionDays, 10);
   assert.deepEqual(effective.repositories[0], {
@@ -195,21 +198,21 @@ test('dependency-only repositories are explicit, read-only and distinct from exe
     assert.equal(parse(yaml!).valid, false, name);
 });
 
-test('a repository adjusts the Builder budget up to 2x of 150 requests / 300 tool calls / 60 minutes; above it the configuration is refused', () => {
+test('a repository adjusts the Builder budget up to 8x of 150 requests / 300 tool calls / 60 minutes; above it the configuration is refused', () => {
   const adjusted = configuration.replace(
     'workflows: false',
-    'workflows: false\n    builderBudget: {requests: 300, toolCalls: 450, requestTimeoutMinutes: 120}',
+    'workflows: false\n    builderBudget: {requests: 1200, toolCalls: 2400, requestTimeoutMinutes: 480}',
   );
-  assert.deepEqual(effectiveOf(adjusted).repositories[0]!.builderBudget, { requests: 300, toolCalls: 450, requestTimeoutMinutes: 120 });
+  assert.deepEqual(effectiveOf(adjusted).repositories[0]!.builderBudget, { requests: 1200, toolCalls: 2400, requestTimeoutMinutes: 480 });
   assert.deepEqual(
     effectiveOf(configuration.replace('workflows: false', 'workflows: false\n    builderBudget: {requests: 200}')).repositories[0]!.builderBudget,
     { requests: 200 },
     'absent values keep the release values',
   );
   for (const [field, value] of [
-    ['requests', 301],
-    ['toolCalls', 601],
-    ['requestTimeoutMinutes', 121],
+    ['requests', 1201],
+    ['toolCalls', 2401],
+    ['requestTimeoutMinutes', 481],
   ] as const) {
     assert.deepEqual(
       errorsOf(configuration.replace('workflows: false', `workflows: false\n    builderBudget: {${field}: ${value}}`)),
@@ -218,6 +221,27 @@ test('a repository adjusts the Builder budget up to 2x of 150 requests / 300 too
     );
   }
   for (const yaml of ['builderBudget: {requests: 0}', 'builderBudget: {requests: 1.5}', 'builderBudget: {deadlineMs: 1000}']) {
+    assert.equal(errorsOf(configuration.replace('workflows: false', `workflows: false\n    ${yaml}`))[0]!.code, 'CONFIGURATION_INVALID', yaml);
+  }
+});
+
+test('a repository adjusts the Reviewers budget up to 8x of 48 requests / 160 tool calls / 30 minutes; above it the configuration is refused', () => {
+  const adjusted = configuration.replace(
+    'workflows: false',
+    'workflows: false\n    reviewerBudget: {requests: 384, toolCalls: 1280, requestTimeoutMinutes: 240}',
+  );
+  assert.deepEqual(effectiveOf(adjusted).repositories[0]!.reviewerBudget, { requests: 384, toolCalls: 1280, requestTimeoutMinutes: 240 });
+  assert.equal(effectiveOf(configuration).repositories[0]!.reviewerBudget, undefined, 'absent: the release budget');
+  for (const [field, value] of [
+    ['requests', 385],
+    ['toolCalls', 1281],
+    ['requestTimeoutMinutes', 241],
+  ] as const) {
+    assert.deepEqual(errorsOf(configuration.replace('workflows: false', `workflows: false\n    reviewerBudget: {${field}: ${value}}`)), [
+      { code: 'REVIEWER_BUDGET_ABOVE_MAXIMUM', path: `repositories.0.reviewerBudget.${field}` },
+    ]);
+  }
+  for (const yaml of ['reviewerBudget: {requests: 0}', 'reviewerBudget: {toolCalls: 1.5}', 'reviewerBudget: {deadlineMs: 1000}']) {
     assert.equal(errorsOf(configuration.replace('workflows: false', `workflows: false\n    ${yaml}`))[0]!.code, 'CONFIGURATION_INVALID', yaml);
   }
 });
@@ -232,7 +256,8 @@ test('a role may configure its reasoning level; absent keeps the release default
 
 // The Triage configuration: Ticket sources with their triage labels, the installation `triager` block, `models.triager` and MCP.
 const triageBase = `githubApp: {appId: 123, privateKeyFile: credentials/app.pem}
-sandbox: {schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
+sandboxes:
+  - {adapter: gondolin, concurrency: 1, schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
 repositories:
   - {repository: equipe/checkout-web, base: main, installationId: 456, workflows: false}
   - {repository: equipe/payments-api, base: main, installationId: 456, workflows: false, label: implement-me}

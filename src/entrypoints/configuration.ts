@@ -3,13 +3,14 @@ import { join } from 'node:path';
 import {
   createInvestigationHostProbe,
   createSandbox,
+  selectSandboxAdapters,
   type HostToolProbe,
   type InvestigationHostProbe,
   type InvestigationPrerequisite,
   type LambdaServiceFactory,
 } from '../sandbox/index.js';
 import type { Diagnostic } from '../contracts/index.js';
-import { configurationDocument, fieldOf, parseConfiguration } from './configuration-schema.js';
+import { configurationDocument, parseConfiguration } from './configuration-schema.js';
 
 export {
   configurationSchemaVersion,
@@ -57,7 +58,36 @@ export function triageSources<Source extends { triage?: unknown }>(effective: {
   return effective.ticketSources.filter((source): source is Source & { triage: NonNullable<Source['triage']> } => source.triage !== undefined);
 }
 
-/** `guestAssets`: the pin of a verified release (trusted composition data), never read from the YAML. */
+/**
+ * Each adapter of the list validated by the Sandbox with its own Slots (the Lambda adapter compares them with its account quota). A refused
+ * list is still diagnosed by the adapters it names, each once, and never by the host checks of an adapter it does not name.
+ */
+async function validateSandboxes(input: unknown, selection: ReturnType<typeof selectSandboxAdapters>, sandbox: () => ReturnType<typeof createSandbox>) {
+  const validated = await Promise.all(
+    (selection.status === 'selected' ? selection.adapters : listedAdapters(input)).map(adapter => sandbox().validate(adapter.configuration, adapter)),
+  );
+  const errors: { code: string; path: string; message?: string }[] =
+    selection.status === 'selected' ? validated.flatMap(item => (item.configuration.valid ? [] : [...item.configuration.errors])) : selection.errors;
+  return {
+    checks: validated.flatMap(item => item.checks),
+    versions: Object.assign({}, ...validated.map(item => item.versions)) as Record<string, string | null>,
+    errors,
+  };
+}
+/** The entries of a refused list that name a Sandbox adapter, the first of each type: its profile and its Slots when they are a number. */
+function listedAdapters(input: unknown): { configuration: unknown; concurrency?: number }[] {
+  const list = isRecord(input) && Array.isArray(input['sandboxes']) ? input['sandboxes'] : [];
+  const named = new Set<unknown>();
+  return list.flatMap(entry => {
+    if (!isRecord(entry) || !['gondolin', 'lambda'].includes(entry['adapter'] as string) || named.has(entry['adapter'])) return [];
+    named.add(entry['adapter']);
+    const { concurrency, ...configuration } = entry;
+    return [{ configuration, ...(typeof concurrency === 'number' ? { concurrency } : {}) }];
+  });
+}
+const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+
+/** `guestAssets`: the pin of a recognized release (trusted composition data), never read from the YAML. */
 /** `triageHost`: what the Host lacks to triage; the real PATH and user systemd by default, a double in tests. */
 /** `lambdaService` (v2 ticket 02): how a Lambda installation's AWS account is reached; the `aws` CLI by default, a double in tests.
  * `lambdaHostTool`: whether a host tool of the Lambda channel can be run; the real PATH by default, a double in tests. */
@@ -70,7 +100,7 @@ export async function readConfiguration(
     triageHost,
   }: { lambdaService?: LambdaServiceFactory; lambdaHostTool?: HostToolProbe; triageHost?: InvestigationHostProbe } = {},
 ) {
-  const sandboxOf = () =>
+  const composeSandbox = () =>
     createSandbox({
       root,
       ...(guestAssets ? { guestAssets } : {}),
@@ -85,7 +115,7 @@ export async function readConfiguration(
     input = configurationDocument(await readFile(configPath, 'utf8'));
   } catch {
     // Parser diagnostics can contain the offending scalar (including a secret).
-    const sandbox = await sandboxOf().validate(undefined);
+    const sandbox = await composeSandbox().validate(undefined);
     return {
       configuration: { valid: false as const, errors: [{ code: 'CONFIGURATION_UNREADABLE', path: 'config.yaml' }] },
       checks: sandbox.checks,
@@ -93,28 +123,26 @@ export async function readConfiguration(
     };
   }
   const parsed = parseConfiguration(input);
-  // V2-30: the sandbox adapter compares the installation's Builder concurrency with its own capacity (unknown when the rest is invalid).
-  const sandbox = await sandboxOf().validate(fieldOf(input, 'sandbox'), parsed.valid ? { concurrency: parsed.effective.concurrency } : {});
-  const validatedSandbox = sandbox.configuration;
-  if (!parsed.valid || !validatedSandbox.valid) {
-    return {
-      checks: sandbox.checks,
-      versions: sandbox.versions,
-      configuration: {
-        valid: false as const,
-        errors: [...(parsed.valid ? [] : parsed.errors), ...(!validatedSandbox.valid ? validatedSandbox.errors : [])],
-      },
-    };
+  const selection = selectSandboxAdapters(input);
+  const { checks, versions, errors } = await validateSandboxes(input, selection, composeSandbox);
+  if (!parsed.valid || selection.status !== 'selected' || errors.length > 0) {
+    return { checks, versions, configuration: { valid: false as const, errors: [...(parsed.valid ? [] : parsed.errors), ...errors] } };
   }
   const effective = parsed.effective;
   // A `triage` block only turns on where the Host can run the Investigation Environment; the diagnostic says what is missing.
   const triage = await triageAvailability(effective.ticketSources.filter(source => source.triage).length, triageHost ?? createInvestigationHostProbe());
   return {
-    checks: [...sandbox.checks, ...triageDiagnostics(triage)],
-    versions: sandbox.versions,
+    checks: [...checks, ...triageDiagnostics(triage)],
+    versions,
     configuration: {
       valid: true as const,
-      effective: { ...effective, sandbox: validatedSandbox.effective, recoveryBackoffSeconds: [5, 15, 45], triage },
+      effective: {
+        ...effective,
+        // The installation's adapters in the Operator's order: each with its Slots and its effective profile.
+        sandboxes: selection.adapters.map(({ adapter, concurrency, configuration }) => ({ adapter, concurrency, configuration })),
+        recoveryBackoffSeconds: [5, 15, 45],
+        triage,
+      },
     },
   };
 }

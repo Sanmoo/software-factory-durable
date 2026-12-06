@@ -10,7 +10,6 @@ import type {
   DetailInventory,
   ShowView,
   DispatchReason,
-  ExecutionPorts,
   Impediment,
   LimitsView,
   ListView,
@@ -23,9 +22,12 @@ import type {
   QuestionQueryView,
   RecoveryView,
   RuntimeInventory,
+  SlotsView,
   WorkView,
+  AdapterExecutionPorts,
 } from '../types.js';
-import { heldSlots, initializeSlots, reconcileDurations, reconcileLostCredentials } from './execution.js';
+import { adapterNames, adapterPorts, installationCapacity } from './adapters.js';
+import { heldSlots, heldSlotsOf, reconcileDurations, reconcileLostCredentials } from './execution.js';
 import { createDispatcher, isLiveCredentialExecution, isLiveExecution } from './dispatch.js';
 import { createChecksTracker } from './checks.js';
 import { acceptReadinessAuthorization, createReadinessDesk } from './readiness.js';
@@ -81,7 +83,7 @@ import { acceptPublicationReevaluation } from './publication.js';
 import { dispatchBlockers, selectNext, type StackDependencies } from '../rules/dependencies.js';
 import { counterView, defaultLimits, durationView, maxGrantAmount } from '../rules/budget.js';
 import { grantBudget, openCorrection, requestOperationalRecovery } from './budget.js';
-import { reconcileBoot } from './recovery.js';
+import { reconcileBoot, unsettled } from './recovery.js';
 import { dispatchGate, harnessQuotaHold } from '../rules/recovery.js';
 import { reviewerRoles } from '../rules/review.js';
 import { reviewerCredential } from '../rules/review-recovery.js';
@@ -243,7 +245,7 @@ const triggers = new WeakMap<
 /** Opens a correction of a Work (charged once at its confirmed start); `refused` while an Execution is active or the Work is not current. */
 type QuotaHold = ReturnType<typeof harnessQuotaHold>;
 /** The Harness credentials an Execution uses: its Builder's and, with reviews, each Reviewer's (null: the unnamed one). */
-const executionCredentials = (execution: ExecutionPorts | undefined) => [
+const executionCredentials = (execution: AdapterExecutionPorts | undefined) => [
   execution?.builderCredential ?? null,
   ...(execution?.reviews ? reviewerRoles.map(role => reviewerCredential(execution.reviewerCredentials, role)) : []),
 ];
@@ -311,7 +313,7 @@ function triageInvestigations(
  * Triage ports' when this Control investigates; the details follow the retention term of the Work details, on the same calendar.
  */
 function triageOperator(
-  options: { triage?: TriagePorts | undefined; triageDetails?: TriageDetailPorts | undefined; execution?: ExecutionPorts | undefined },
+  options: { triage?: TriagePorts | undefined; triageDetails?: TriageDetailPorts | undefined; execution?: AdapterExecutionPorts | undefined },
   session: Session,
   polled: () => TriageSourcePollView[],
   stopped: () => boolean,
@@ -357,8 +359,29 @@ async function jiraAccessResults(access: AccessDependencies) {
   return jiraResults;
 }
 /** The retention desk reads the injected calendar when one is composed (its own clock otherwise). */
-const retentionClock = (options: { execution?: ExecutionPorts | undefined }) =>
+const retentionClock = (options: { execution?: AdapterExecutionPorts | undefined }) =>
   options.execution?.calendar ? { now: () => options.execution!.calendar!.now() } : {};
+
+/** The adapters whose inventory this run could not take; their Slots admit nothing. */
+const unavailableAdapters = (inventory: RuntimeInventory | 'empty' | 'unknown') => (typeof inventory === 'object' ? (inventory.unavailable ?? []) : []);
+
+/**
+ * ADR 0011: an Execution still in progress on an adapter the configuration no longer lists may have a boot the Factory cannot see
+ * nor stop: the start is refused, naming the adapter and the Execution. An Execution of a retired adapter that has settled is history.
+ */
+async function refuseRetiredAdapters(state: Session, ports: AdapterExecutionPorts | undefined) {
+  if (!ports) return;
+  const configured = adapterNames(ports);
+  const retired = (await readWorks(state)).flatMap(({ execution }) =>
+    unsettled(execution) && execution.adapter !== undefined && !configured.includes(execution.adapter)
+      ? [`${execution.adapter}: Execution ${execution.executionId}`]
+      : [],
+  );
+  if (retired.length)
+    throw Object.assign(new Error('SANDBOX_ADAPTER_RETIRED_IN_USE'), {
+      detail: `in progress on an adapter no longer configured (${retired.join(', ')}); configure the adapter again to reconcile it`,
+    });
+}
 
 /** Bootstrap must already hold the stable canonical-storage flock for this owner's entire lifetime. */
 /**
@@ -370,20 +393,31 @@ const ceasedAndWaiting = (work: WorkRecord) =>
   !work.execution.slot.held &&
   (work.execution.end?.outcome === 'question' || work.queue.pending || work.impediments.length > 0);
 
-export async function openControl(options: {
+export async function openControl(input: {
   storagePath: string;
   /** Host inventory of own runtime resources taken after the lock (ticket 26). `empty`/`unknown` are the coarse legacy forms. */
   runtimeInventory: 'empty' | 'unknown' | RuntimeInventory;
   access?: AccessDependencies;
   polling?: PollingOptions;
   /** Execution boundaries (sandbox lifecycle, Workers activation, Builder credentials). Absent: dispatch stays closed (EXECUTION_NOT_ENABLED). */
-  execution?: ExecutionPorts;
+  execution?: AdapterExecutionPorts;
   /** What composes a Triager attempt. Absent: Triage requests are created and queued, never investigated. */
   triage?: TriagePorts;
   /** The session files of the Triager attempts, for the explicit transcript command, usage and retention.
    * Absent: the requests are still shown (metadata), no transcript is read and no detail is removed. */
   triageDetails?: TriageDetailPorts;
 }): Promise<Control> {
+  const options = { ...input, execution: adapterPorts(input.execution) };
+  const adapters = adapterNames(options.execution);
+  const slotsView = async (): Promise<SlotsView> => {
+    const held = await heldSlotsOf(state, adapters);
+    const each = (options.execution?.sandboxes ?? []).map(item => ({
+      adapter: item.adapter,
+      capacity: item.capacity,
+      held: Object.keys(held[item.adapter]!).length,
+    }));
+    return { capacity: installationCapacity(options.execution), held: each.reduce((sum, item) => sum + item.held, 0), adapters: each };
+  };
   // Closed before any storage open; this increment exposes no dispatch, task, or external-effect entrypoint.
   let dispatchReason: DispatchReason | null = 'RECONCILIATION_REQUIRED';
   const controller_run_id = randomUUID();
@@ -391,7 +425,7 @@ export async function openControl(options: {
   const state = store.session;
   try {
     await initialize(state);
-    await initializeSlots(state);
+    await refuseRetiredAdapters(state, options.execution);
   } catch (error) {
     await store.close().catch(() => {});
     throw error;
@@ -400,12 +434,15 @@ export async function openControl(options: {
   let stopped = false;
   let recovery: RecoveryView | null = null;
   const calendar = options.execution?.calendar ?? { now: () => Date.now() };
-  // v2 (V2-04): a Work whose pinned declaration requires a capability the installation's sandbox does not declare never starts. Derived at
-  // each read from the pin and the declared capabilities (both fixed for this run), never stored: no fallback, nothing prepared on a guess.
-  const missingOf = (work: WorkRecord) =>
-    work.result === 'open' && work.environment?.state === 'pinned'
-      ? missingCapabilities(work.environment.pin.declaration, options.execution?.sandbox.capabilities)
-      : [];
+  // A Work whose pinned declaration requires a capability no Sandbox adapter of the installation declares never starts; what it
+  // names is what the first adapter of the list lacks. Derived at each read from the pin and the declared capabilities (both fixed for this
+  // run), never stored: nothing prepared on a guess.
+  const missingOf = (work: WorkRecord) => {
+    if (work.result !== 'open' || work.environment?.state !== 'pinned') return [];
+    const declaration = work.environment.pin.declaration;
+    const missing = (options.execution?.sandboxes ?? []).map(item => missingCapabilities(declaration, item.sandbox.capabilities));
+    return missing.some(item => !item.length) ? [] : (missing[0] ?? []);
+  };
   const capabilityGate = (work: WorkRecord): Impediment | null => {
     const missing = missingOf(work);
     return missing.length && work.environment?.state === 'pinned'
@@ -605,10 +642,11 @@ export async function openControl(options: {
       stackBase,
       record: (work_id, evaluation) => recordDependencies(state, work_id, evaluation),
       paused: async () => (await readInstallation(state)).paused,
-      heldSlots: () => heldSlots(state),
+      heldSlots: () => heldSlots(state, adapters),
       questionRecorded: () => desk?.kick(),
       controllerRunId: controller_run_id,
       runBlockers: (work, works) => runBlockers(work, quotaHold(works)),
+      unavailableAdapters: unavailableAdapters(options.runtimeInventory),
     });
   // Authorization reads of open Works and the reopen effects, before the dispatcher tick. A Work its reads cancel is interrupted like after
   // `cancel` (credentials first, then stop), after the commit.
@@ -976,17 +1014,13 @@ export async function openControl(options: {
         if (query.kind === 'history') return inspectHistory(work, query);
         if (query.kind === 'logs') return inspectLogs(work, query, options.execution);
         if (query.kind === 'log') return inspectLog(work, query, options.execution);
-        return inspectUsage([work], 'work', options.execution, { capacity: options.execution?.capacity ?? 0, held: await heldSlots(state) }, calendar.now());
+        return inspectUsage([work], 'work', options.execution, await slotsView(), calendar.now());
       }
       if (query.kind === 'usage') {
-        const usage = await inspectUsage(
-          await readWorks(state),
-          'installation',
-          options.execution,
-          { capacity: options.execution?.capacity ?? 0, held: await heldSlots(state) },
-          calendar.now(),
-          { cursor: query.cursor, limit: query.limit },
-        );
+        const usage = await inspectUsage(await readWorks(state), 'installation', options.execution, await slotsView(), calendar.now(), {
+          cursor: query.cursor,
+          limit: query.limit,
+        });
         // Ticket 31: forgotten Works keep no usage; the installation total covers only the Works still remembered.
         const forgotten = (await readForgotten(state)).length;
         return forgotten
@@ -1046,7 +1080,7 @@ export async function openControl(options: {
           paused: current.paused,
           dispatch: dispatchReason ? 'closed' : 'open',
           dispatchReason,
-          slots: { capacity: options.execution?.capacity ?? 0, held: await heldSlots(state) },
+          slots: await slotsView(),
           works: [],
           queues: { normal: queued(works, 'normal'), repair: queued(works, 'repair') },
           selection: selection(works),
@@ -1095,7 +1129,7 @@ export async function openControl(options: {
         paused: current.paused,
         dispatch: dispatchReason ? 'closed' : 'open',
         dispatchReason,
-        slots: { capacity: options.execution?.capacity ?? 0, held: await heldSlots(state) },
+        slots: await slotsView(),
         heldExecutions: heldExecutions(works),
         historyLength: current.history.length,
         works: {
@@ -1203,7 +1237,7 @@ export async function openControl(options: {
             orphanSlots: [],
           });
           // Without a reconciliation (inventory unknown, read-only inspection) a Slot still held from an earlier owner keeps dispatch closed.
-          dispatchReason = gate.reason ?? (recovery === null && (await heldSlots(state)) > 0 ? 'RECONCILIATION_REQUIRED' : null);
+          dispatchReason = gate.reason ?? (recovery === null && (await heldSlots(state, adapters)) > 0 ? 'RECONCILIATION_REQUIRED' : null);
           if (recovery && gate.closing.length) recovery = { ...recovery, global: gate.closing };
         };
         // Nothing to reconcile without execution boundaries: the gate is known at once (closed either way).

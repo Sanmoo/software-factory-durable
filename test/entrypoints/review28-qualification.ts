@@ -1,4 +1,4 @@
-import type { ExecutionPorts, ExecutionView } from '../../src/control/index.js';
+import type { AdapterExecutionPorts, ExecutionView } from '../../src/control/index.js';
 import type { WorkerCompletion } from '../../src/workers/index.js';
 import { readBounded, sessionToolCalls, snapshotStorage } from './review12-qualification.js';
 import { ticketBody } from './review13-qualification.js';
@@ -458,39 +458,44 @@ export async function runPhase(phase: Phase) {
         const shown = await control.inspect({ kind: 'show', work_id: workId });
         return 'work' in shown && shown.work.ticket.number === expectedTicket.number && shown.work.ticket.repositoryId === expectedTicket.repositoryId;
       };
-      const ports: ExecutionPorts = {
-        configuration,
-        capacity: 1,
+      const ports: AdapterExecutionPorts = {
         credentials,
         builder: { skillPack, modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
         reviews: { reviewer, rounds, partialRecovery: true },
-        sandbox: {
-          async prepare(input) {
-            log({ call: 'prepare', workId: input.workId, checkout: input.checkout });
-            if (++prepared !== 1 || !(await allowed(input.workId))) return { status: 'failure', code: 'RECIPE_ONE_SHOT_GUARD' };
-            const result = await sandbox.prepare(input);
-            log({ call: 'prepare-result', result });
-            return result;
+        sandboxes: [
+          {
+            adapter: 'sandbox',
+            capacity: 1,
+            configuration: configuration,
+            sandbox: {
+              async prepare(input) {
+                log({ call: 'prepare', workId: input.workId, checkout: input.checkout });
+                if (++prepared !== 1 || !(await allowed(input.workId))) return { status: 'failure', code: 'RECIPE_ONE_SHOT_GUARD' };
+                const result = await sandbox.prepare(input);
+                log({ call: 'prepare-result', result });
+                return result;
+              },
+              async start(input) {
+                const result = await sandbox.start(input);
+                log({ call: 'start', result });
+                return result;
+              },
+              async stop(input) {
+                const result = await sandbox.stop(input);
+                log({ call: 'stop', input, result });
+                return result;
+              },
+              async observeProposal(input) {
+                const result = await sandbox.observeProposal(input);
+                log({ call: 'observe-proposal', round: input.round, result });
+                return result;
+              },
+              async verifyPreservedSource(input) {
+                return sandbox.verifyPreservedSource(input);
+              },
+            },
           },
-          async start(input) {
-            const result = await sandbox.start(input);
-            log({ call: 'start', result });
-            return result;
-          },
-          async stop(input) {
-            const result = await sandbox.stop(input);
-            log({ call: 'stop', input, result });
-            return result;
-          },
-          async observeProposal(input) {
-            const result = await sandbox.observeProposal(input);
-            log({ call: 'observe-proposal', round: input.round, result });
-            return result;
-          },
-          async verifyPreservedSource(input) {
-            return sandbox.verifyPreservedSource(input);
-          },
-        },
+        ],
         workers: {
           async observeOpinion(input) {
             const result = await workers.observeOpinion(input);

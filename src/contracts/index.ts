@@ -115,7 +115,7 @@ export type StartRetryRemedy = (typeof startRetryRemedies)[number];
  * limit by at most one request), and the context bytes, the provider stream bytes and the binary's own retries are not measured.
  */
 export const builderBudgetV1 = Object.freeze({ requests: 150, toolCalls: 300, requestTimeoutMinutes: 60 });
-export const builderBudgetMaximumFactor = 2;
+export const builderBudgetMaximumFactor = 8;
 /**
  * The fixed reviewer budget of ONE opinion (`reviewer-v1`): one source for the worker limits, the release record and the owner's
  * secret-sync bound. On the Claude Code Harness the numbers are the same, with the Builder's relaxations: requests are counted once their
@@ -123,6 +123,8 @@ export const builderBudgetMaximumFactor = 2;
  * binary's own retries are not measured.
  */
 export const reviewerBudgetV1 = Object.freeze({ requests: 48, toolCalls: 160, requestTimeoutMinutes: 30 });
+/** A repository may adjust each value of `reviewer-v1` (both Reviewers) from 1 up to this factor times it; above it the configuration is refused. */
+export const reviewerBudgetMaximumFactor = 8;
 /** The fixed model budget of ONE attempt of a Triager (`triager-v1`); the definitive values come from the real qualification. */
 export const triagerBudgetV1 = Object.freeze({ requests: 48, toolCalls: 160, requestTimeoutMinutes: 30 });
 /**
@@ -154,6 +156,8 @@ export type StartProfile = { runtime: string; model: string; credential: string 
 export const qualificationRequestsV1 = 2;
 /** Ticket 48: per-repository Builder budget adjustment as configured (each field optional; absent = the release value). */
 export type BuilderBudgetConfiguration = { requests?: number | undefined; toolCalls?: number | undefined; requestTimeoutMinutes?: number | undefined };
+/** The per-repository adjustment of the Reviewers' budget as configured, in the same form (absent field = the release value). */
+export type ReviewerBudgetConfiguration = BuilderBudgetConfiguration;
 /** Ticket 48: a budget end WITH Host-observed progress continues in a new Execution charged to this per-Work counter, not to recoveries. */
 export const continuationsPerWork = 5;
 /**
@@ -214,6 +218,8 @@ export type ReviewOpinion = {
     bashCalls?: number;
   };
   finalMessageSha256: string | null;
+  /** `REVIEW_VERDICT_INVALID` for fields over their limit: which ones, so the next attempt is told what to shorten. */
+  overLimit?: VerdictFieldOverLimit[];
   /** `WORKER_HARNESS_QUOTA_LIMIT`: the reset the Harness gave, when it gave one. */
   quotaResetsAt?: string;
   recordedAt: string;
@@ -323,6 +329,22 @@ export type PreservationObservation =
 export type ProposalIdentity =
   | { status: 'observed'; sha256: string; indexSha256: string; entries: number; consistent: boolean; observedAt: string }
   | { status: 'unavailable' | 'refused'; code: string };
+/** The size limit of each reviewer verdict field (characters of a text, items of a list): the worker's schema enforces them, the prompt lists them. */
+export const reviewVerdictLimits = {
+  'coverage.justification': { max: 1500, unit: 'characters' },
+  'coverage.examined': { max: 120, unit: 'items' },
+  'coverage.examined[]': { max: 1024, unit: 'characters' },
+  findings: { max: 40, unit: 'items' },
+  'findings[].id': { max: 32, unit: 'characters' },
+  'findings[].reference': { max: 512, unit: 'characters' },
+  'findings[].location.path': { max: 1024, unit: 'characters' },
+  'findings[].summary': { max: 800, unit: 'characters' },
+  limitations: { max: 20, unit: 'items' },
+  'limitations[].detail': { max: 500, unit: 'characters' },
+} as const;
+/** A verdict field the worker refused for passing its limit: the field's path, its limit and the size received (never its content). */
+export type VerdictFieldOverLimit = { path: string; limit: number; size: number; unit: 'characters' | 'items' };
+
 /**
  * The exact reviewer output contract of one role (the prompt is Control's; the parser is the reviewer worker's). Each role is
  * offered only the bases the Host accepts for it, so a Standards reviewer is never shown "requirement".
@@ -351,7 +373,10 @@ export const reviewVerdictFormat = (role: ReviewerRole) => {
     `"examined":[${examined}]},"findings":[],"limitations":[]} ` +
     `Example (with findings): {"role":"${role}","conclusion":"findings","coverage":{"scope":"incremental","justification":"Only the changed files and their preserved sources.",` +
     `"examined":["/workspace/checkout/src/a.ts"]},"findings":[${finding}],"limitations":[]} ` +
-    'Paths are guest paths: /workspace/checkout/... or /artifacts/....'
+    'Paths are guest paths: /workspace/checkout/... or /artifacts/.... ' +
+    `Field limits: ${Object.entries(reviewVerdictLimits)
+      .map(([field, { max, unit }]) => `${field} at most ${max} ${unit}`)
+      .join('; ')}. A field over its limit refuses the whole verdict: keep each summary to the point and cite, never quote, the source.`
   );
 };
 
@@ -401,16 +426,18 @@ export function jiraInputOrder(a: { createdAt: string; commentId: string }, b: {
 
 // Format 4 (installation v4) marks every storage that may hold Triage requests, so a release that knows no Triage refuses it.
 // The Triage request document kinds are declared in `documents` below (format 4 only); a later Triage ticket adds its kinds next to them.
+// Format 5 (installation v5, ADR 0011): the Slots are one record per Sandbox adapter (`factory.slots` v2) and an Execution names its adapter.
 export const controlStorageCompatibility = Object.freeze({
-  format: 4,
-  migratesFrom: Object.freeze([1, 2, 3]),
-  migrations: Object.freeze(['factory-storage-1-to-2', 'factory-storage-2-to-3', 'factory-storage-3-to-4']),
+  format: 5,
+  migratesFrom: Object.freeze([1, 2, 3, 4]),
+  migrations: Object.freeze(['factory-storage-1-to-2', 'factory-storage-2-to-3', 'factory-storage-3-to-4', 'factory-storage-4-to-5']),
   documents: Object.freeze({
-    'factory.installation': 4,
+    'factory.installation': 5,
     'factory.request': 1,
     'factory.ticket-index': 1,
     'factory.work': 1,
-    'factory.slots': 1,
+    // One record per Sandbox adapter, keyed by the adapter's name (format 5).
+    'factory.slots': 2,
     'factory.question': 1,
     // Jira ticket 05: pre-admission impediments by Jira Ticket and the recoverable Jira comment effects.
     'factory.jira-impediment': 1,

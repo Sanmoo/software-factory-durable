@@ -1,7 +1,7 @@
-import { createHash, webcrypto } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { lstat, readdir, readFile, readlink, realpath } from 'node:fs/promises';
-import { basename, dirname, join, resolve, sep } from 'node:path';
+import { lstat, readFile, realpath } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import {
@@ -9,6 +9,7 @@ import {
   builderBudgetMaximumFactor,
   builderBudgetV1,
   continuationsPerWork,
+  reviewerBudgetMaximumFactor,
   reviewerBudgetV1,
   reviewerRetriesPerRound,
   defaultWorkerThinkingLevel,
@@ -18,38 +19,15 @@ import {
 } from '../contracts/index.js';
 
 /**
- * Self-contained release (spec §11.1/§14, ticket 32): the release tree `releases/<id>/` of a canonical installation root carries
- * `release-manifest.json` with every distributed entry (path/type/mode/size/sha256 or relative link) and the pins of its private
- * Node, runtime dependencies, private SDK profiles, skill packs and the guest assets kept under `assets/guest/<manifest-sha256>/`.
- * The manifest proves INTEGRITY of the distributed set (accidental change/corruption, wrong extraction), not authenticity:
- * there is no signature, and a writer of the tree can rewrite both. Its own SHA-256 is reported so the operator can compare it with
- * the published build report. Integrity is never functional qualification of the runtime or of features not yet integrated.
+ * Self-contained release: the release tree `releases/<id>/` of a canonical installation root carries
+ * `release-manifest.json` with its identity and the pins of its private Node, runtime dependencies, private SDK profiles, skill packs
+ * and the guest assets kept under `assets/guest/<manifest-sha256>/`. The Factory does not check the content of an installed release
+ * after extraction: the operator checks the archive's `.sha256` before extracting it. The manifest's own SHA-256 is reported so the
+ * operator can compare it with the published build report; it is neither authenticity nor functional qualification.
  */
 export const releaseManifestName = 'release-manifest.json';
 export const releaseIdSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
-const relativePath = z
-  .string()
-  .min(1)
-  .max(1024)
-  .refine(path => !path.startsWith('/') && !path.includes('\0') && path.split('/').every(part => part !== '' && part !== '.' && part !== '..'));
-const mode = z.number().int().min(0).max(0o7777);
-const uniquePaths = (entries: readonly (readonly unknown[])[]) => new Set(entries.map(entry => String(entry[0]).toLowerCase())).size === entries.length;
-/** `d` directory, `f` regular file (mode, size, sha256), `l` relative symbolic link resolving inside the same tree. */
-export type TreeEntry = [string, 'd', number] | [string, 'f', number, number, string] | [string, 'l', string];
-const entrySchema = z.union([
-  z.tuple([relativePath, z.literal('d'), mode]),
-  z.tuple([relativePath, z.literal('f'), mode, z.number().int().nonnegative(), sha256]),
-  z.tuple([
-    relativePath,
-    z.literal('l'),
-    z
-      .string()
-      .min(1)
-      .max(1024)
-      .refine(target => !target.startsWith('/') && !target.includes('\0')),
-  ]),
-]);
 
 /**
  * The production composition this release distributes (ticket 32, deferred by tickets 09/10/12/20 to the release): one fixed worker
@@ -83,11 +61,12 @@ export const productionProfile = Object.freeze({
     socketPathBytes: 107,
     writeMaxBytes: 8192,
     editSourceMaxBytes: 8192,
-    // `modelBudget` governs request/tool/byte limits only. Ticket 51: reviewer-v1 (per reviewer attempt of a round) is 48 requests, 160 tool
+    // `modelBudget` governs request/tool/byte limits only. reviewer-v1 (per reviewer attempt of a round) is 48 requests, 160 tool
     // calls and 30 minutes, which bound each model request (the SDK request timeout); it is not a worker clock cut (spec §4.4, below).
-    // Ticket 48: builder-v1 (per Builder Execution) is 150 requests, 300 tool calls and 60 minutes (same per-request meaning); a repository
-    // may adjust it up to `repositoryMaximum` (2x; above it the configuration is refused). A budget end WITH Host-observed progress continues
-    // in a new Execution charged to the Work's own `continuationsPerWork` counter, not to recoveries.
+    // builder-v1 (per Builder Execution) is 150 requests, 300 tool calls and 60 minutes (same per-request meaning); a repository
+    // may adjust it up to `repositoryMaximum` (8x; above it the configuration is refused). A budget end WITH Host-observed progress continues
+    // in a new Execution charged to the Work's own `continuationsPerWork` counter, not to recoveries. A repository may adjust reviewer-v1 the
+    // same way, up to its own `repositoryMaximum` (8x).
     modelBudget: Object.freeze({
       builderV1: Object.freeze({
         ...builderBudgetV1,
@@ -98,7 +77,14 @@ export const productionProfile = Object.freeze({
         }),
         continuationsPerWork,
       }),
-      reviewerV1: reviewerBudgetV1,
+      reviewerV1: Object.freeze({
+        ...reviewerBudgetV1,
+        repositoryMaximum: Object.freeze({
+          requests: reviewerBudgetV1.requests * reviewerBudgetMaximumFactor,
+          toolCalls: reviewerBudgetV1.toolCalls * reviewerBudgetMaximumFactor,
+          requestTimeoutMinutes: reviewerBudgetV1.requestTimeoutMinutes * reviewerBudgetMaximumFactor,
+        }),
+      }),
     }),
     // Ticket 57: automatic retries of one reviewer role per review round, the reviewers' OWN limit (never the Work's recoveries); the next
     // failure stops the Execution REVIEWER_RETRY_LIMIT for the operator (ticket 51). No retry happens inside a session (below).
@@ -181,6 +167,8 @@ export async function latestContinuationPack<T extends string>(ids: readonly T[]
   throw new Error('PRODUCTION_SKILL_PACK_UNAVAILABLE');
 }
 
+/** The entry lists that older releases still carry: accepted and ignored, so an upgrade still recognizes the selected release. */
+const ignoredList = z.unknown().optional();
 const manifestSchema = z
   .strictObject({
     schemaVersion: z.literal(1),
@@ -199,22 +187,16 @@ const manifestSchema = z
       .strictObject({
         path: z.string().regex(/^assets\/guest\/[0-9a-f]{64}$/),
         manifestSha256: sha256,
-        files: z.array(entrySchema).min(1).max(64).refine(uniquePaths, 'Duplicate or case-colliding asset paths'),
+        files: ignoredList,
       })
       .optional(),
     production: z.strictObject({ id: z.literal(productionProfile.id) }).passthrough(),
     qualification: z.strictObject({ status: z.literal('unqualified'), statement: z.string().min(1).max(4096) }),
     /** Informational pins (source, build tooling, runtime packages/licenses, SDK profiles, assets provenance, build host). */
     metadata: z.record(z.string(), z.unknown()),
-    files: z.array(entrySchema).min(1).max(200000).refine(uniquePaths, 'Duplicate or case-colliding paths'),
+    files: ignoredList,
   })
-  .refine(value => !value.guestAssets || value.guestAssets.path === `assets/guest/${value.guestAssets.manifestSha256}`)
-  // The pinned guest manifest is itself a distributed file whose recomputed hash must BE the pin (it anchors kernel/initramfs/rootfs).
-  .refine(
-    value =>
-      !value.guestAssets ||
-      value.guestAssets.files.some(entry => entry[0] === 'manifest.json' && entry[1] === 'f' && entry[4] === value.guestAssets!.manifestSha256),
-  );
+  .refine(value => !value.guestAssets || value.guestAssets.path === `assets/guest/${value.guestAssets.manifestSha256}`);
 export type ReleaseManifest = z.infer<typeof manifestSchema>;
 
 /**
@@ -237,15 +219,6 @@ export function releaseStorageSupport(manifest: ReleaseManifest): { format: numb
     return { format: declared.format as number, migratesFrom: declared.migratesFrom as number[], declared: true };
   }
   return { format: 1, migratesFrom: [], declared: false };
-}
-
-class ReleaseFailure extends Error {
-  constructor(
-    readonly code: string,
-    readonly path?: string,
-  ) {
-    super(code);
-  }
 }
 
 /** Root of the running application: the release tree, or the development checkout (compiled `dist/src/entrypoints`). */
@@ -280,95 +253,10 @@ export function structuralInstallationRoot(application: string): string | undefi
   return basename(parent) === 'releases' && releaseIdSchema.safeParse(basename(application)).success ? dirname(parent) : undefined;
 }
 
-const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 async function hashFile(path: string): Promise<string> {
   const digest = createHash('sha256');
   for await (const chunk of createReadStream(path, { highWaterMark: 1024 * 1024 })) digest.update(chunk as Buffer);
   return digest.digest('hex');
-}
-
-/**
- * Exact inventory of a tree: directories, regular files (single link, no group/other write) and relative symbolic links that stay
- * inside the tree. Anything else (absolute or escaping links, devices, sockets, FIFOs, hard links, foreign owner) is refused.
- */
-export async function inventoryTree(directory: string, exclude: readonly string[] = [], expected?: readonly TreeEntry[]): Promise<TreeEntry[]> {
-  const base = await realpath(directory);
-  const uid = process.getuid?.();
-  const files: [[string, 'f', number, number, string], string][] = [];
-  // Case-insensitive uniqueness: extraction on a case-insensitive filesystem must not merge two distributed entries.
-  const seenPaths = new Set<string>();
-  // Subdirectories are walked concurrently; each directory returns its entries in sorted order, so the result stays deterministic.
-  async function visit(relative: string): Promise<TreeEntry[]> {
-    const names = (await readdir(relative ? join(base, relative) : base))
-      .sort(compare)
-      .map(name => (relative ? `${relative}/${name}` : name))
-      .filter(path => !exclude.includes(path));
-    const infos = await Promise.all(names.map(path => lstat(join(base, path))));
-    const parts = await Promise.all(
-      names.map(async (path, index): Promise<TreeEntry[]> => {
-        const absolute = join(base, path),
-          info = infos[index]!;
-        if (seenPaths.has(path.toLowerCase())) throw new ReleaseFailure('RELEASE_CASE_COLLISION', path);
-        seenPaths.add(path.toLowerCase());
-        if (info.uid !== uid) throw new ReleaseFailure('RELEASE_ENTRY_NOT_OWNED', path);
-        if ((info.mode & 0o7022) !== 0 && !info.isSymbolicLink()) throw new ReleaseFailure('RELEASE_ENTRY_WRITABLE', path);
-        if (info.isDirectory()) return [[path, 'd', info.mode & 0o7777], ...(await visit(path))];
-        if (info.isFile()) {
-          if (info.nlink !== 1) throw new ReleaseFailure('RELEASE_ENTRY_ALIASED', path);
-          const entry: [string, 'f', number, number, string] = [path, 'f', info.mode & 0o7777, info.size, ''];
-          files.push([entry, absolute]);
-          return [entry];
-        }
-        if (info.isSymbolicLink()) {
-          const target = await readlink(absolute);
-          const resolved = resolve(dirname(absolute), target);
-          const contained = (candidate: string) => candidate === base || candidate.startsWith(base + sep);
-          // Lexical containment AND the resolved target: a chain of in-tree links must not end outside (or dangle).
-          const real = contained(resolved) ? await realpath(absolute).catch(() => undefined) : undefined;
-          if (target.startsWith('/') || !contained(resolved) || real === undefined || !contained(real)) {
-            throw new ReleaseFailure('RELEASE_LINK_ESCAPES', path);
-          }
-          return [[path, 'l', target]];
-        }
-        throw new ReleaseFailure('RELEASE_ENTRY_UNSUPPORTED', path);
-      }),
-    );
-    return parts.flat();
-  }
-  const entries = await visit('');
-  // Shape first (paths, types, modes, sizes, links): a wrong, extra, missing or re-moded entry fails before any content is read.
-  if (expected) {
-    const shape = (list: readonly TreeEntry[]) => list.map(entry => (entry[1] === 'f' ? entry.slice(0, 4) : entry));
-    if (JSON.stringify(shape(entries)) !== JSON.stringify(shape(expected)))
-      throw new ReleaseFailure('RELEASE_INTEGRITY_MISMATCH', firstDifference(shape(entries) as TreeEntry[], shape(expected) as TreeEntry[]));
-  }
-  // Hash only after the complete shape is known; bounded parallel reads. Files up to 256 MiB (the private Node) are digested off the main thread (WebCrypto
-  // thread pool); larger ones are streamed.
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: 32 }, async () => {
-      while (next < files.length) {
-        const [entry, absolute] = files[next++]!;
-        entry[4] =
-          entry[3] <= 256 * 1024 * 1024
-            ? Buffer.from(await webcrypto.subtle.digest('SHA-256', await readFile(absolute))).toString('hex')
-            : await hashFile(absolute);
-      }
-    }),
-  );
-  return entries;
-}
-
-function firstDifference(actual: readonly TreeEntry[], expected: readonly TreeEntry[]): string {
-  const length = Math.max(actual.length, expected.length);
-  for (let index = 0; index < length; index++) {
-    if (JSON.stringify(actual[index]) !== JSON.stringify(expected[index])) {
-      const a = actual[index]?.[0],
-        e = expected[index]?.[0];
-      return a === undefined ? e! : e === undefined ? a : compare(a, e) <= 0 ? a : e;
-    }
-  }
-  return '';
 }
 
 /** Schema check of manifest bytes; returns the manifest and its SHA-256, or undefined. Not an integrity check of any tree. */
@@ -381,9 +269,9 @@ export function parseReleaseManifest(bytes: string | Buffer): { manifest: Releas
 }
 
 export type ReleaseVerification =
-  { kind: 'development' } | { kind: 'invalid'; code: string; path?: string } | { kind: 'release'; manifest: ReleaseManifest; manifestSha256: string };
+  { kind: 'development' } | { kind: 'invalid'; code: string } | { kind: 'release'; manifest: ReleaseManifest; manifestSha256: string };
 
-/** Verifies a release tree against its manifest: schema, then the exact inventory (every byte of every distributed file). */
+/** Recognizes a release by its manifest (a single regular file, bounded, valid schema); the content of the tree is not checked. */
 export async function verifyReleaseTree(release: string): Promise<ReleaseVerification> {
   let bytes: Buffer;
   try {
@@ -402,27 +290,12 @@ export async function verifyReleaseTree(release: string): Promise<ReleaseVerific
     }
     return { kind: 'invalid', code: 'RELEASE_MANIFEST_UNREADABLE' };
   }
-  let manifest: ReleaseManifest;
-  try {
-    manifest = manifestSchema.parse(JSON.parse(bytes.toString('utf8')));
-  } catch {
-    return { kind: 'invalid', code: 'RELEASE_MANIFEST_INVALID' };
-  }
-  try {
-    const actual = await inventoryTree(release, [releaseManifestName], manifest.files);
-    if (JSON.stringify(actual) !== JSON.stringify(manifest.files)) {
-      return { kind: 'invalid', code: 'RELEASE_INTEGRITY_MISMATCH', path: firstDifference(actual, manifest.files) };
-    }
-  } catch (error) {
-    return error instanceof ReleaseFailure
-      ? { kind: 'invalid', code: error.code, ...(error.path ? { path: error.path } : {}) }
-      : { kind: 'invalid', code: 'RELEASE_TREE_UNREADABLE' };
-  }
-  return { kind: 'release', manifest, manifestSha256: createHash('sha256').update(bytes).digest('hex') };
+  const parsed = parseReleaseManifest(bytes);
+  return parsed ? { kind: 'release', ...parsed } : { kind: 'invalid', code: 'RELEASE_MANIFEST_INVALID' };
 }
 
 const nextStep =
-  'Extract the published archive unchanged (tar -xpkf) into a new canonical installation root and compare the manifest SHA-256 with the build report; never edit or repair a release in place.';
+  'Check the archive with sha256sum -c, extract it unchanged (tar -xpkf) into a new canonical installation root and compare the manifest SHA-256 with the build report; never edit or repair a release in place.';
 export type ReleaseView = {
   release: string;
   manifestSha256: string;
@@ -444,8 +317,8 @@ async function privateDirectory(path: string) {
 }
 
 /**
- * Release facts of the running application for one installation root (doctor and controller bootstrap). Every distributed byte is
- * re-hashed here (the manifest is a claim to verify), including the guest assets, before storage is opened. Development checkouts carry
+ * Release facts of the running application for one installation root (doctor and controller bootstrap), before storage is opened: its
+ * manifest, location, selection, private Node, private directories and guest asset pin; never its content. Development checkouts carry
  * no release: no pinned assets, no execution composition. `applicationDirectory` is the application to verify: `applicationRoot()` in the product.
  */
 export async function inspectRelease(
@@ -478,9 +351,9 @@ export async function inspectRelease(
       release: null,
       checks: [
         {
-          id: 'release:integrity',
+          id: 'release:manifest',
           status: 'blocked',
-          message: `${verification.code}${verification.path ? ` at ${verification.path}` : ''}; the release does not match its manifest.`,
+          message: `${verification.code}; the release has no valid manifest.`,
           nextStep,
         },
       ],
@@ -490,9 +363,9 @@ export async function inspectRelease(
   const root = await realpath(installationRoot).catch(() => resolve(installationRoot));
   const checks: Diagnostic[] = [
     {
-      id: 'release:integrity',
+      id: 'release:manifest',
       status: 'ok',
-      message: `Release ${manifest.release}: all ${manifest.files.length} distributed entries match manifest ${manifestSha256}. Integrity only, not authenticity or qualification.`,
+      message: `Release ${manifest.release}, manifest ${manifestSha256}. Compare it with the build report; the content of the release is not checked.`,
       nextStep,
     },
   ];
@@ -538,7 +411,7 @@ export async function inspectRelease(
       nextStep: 'Administrator must inspect the named installation directory; no recursive chmod or automatic repair.',
     });
   }
-  const assets = await releaseAssets(root, manifest);
+  const assets = releaseAssets(root, manifest);
   checks.push(assets.check);
   checks.push({
     id: 'release:qualification',
@@ -565,13 +438,13 @@ export async function inspectRelease(
 const assetsNextStep = 'Assets are preserved while dependent disks exist; never rebuild, download or replace them in place.';
 
 /**
- * The guest assets a release distributes, re-hashed from their bytes (the manifest hash is never copied as evidence). #62: a release built
- * without them pins none, and only the Lambda adapter can run it (`guestAssetsRequirement`).
+ * Whether a release distributes guest assets and their pin; the Sandbox checks them against the pin (`guest-assets:*`, every VM start).
+ * A release built without them pins none, and only the Lambda adapter can run it (`guestAssetsRequirement`).
  */
-async function releaseAssets(
+function releaseAssets(
   root: string,
   manifest: ReleaseManifest,
-): Promise<{ check: Diagnostic; view: ReleaseView['guestAssets']; pin?: { directory: string; manifestSha256: string } }> {
+): { check: Diagnostic; view: ReleaseView['guestAssets']; pin?: { directory: string; manifestSha256: string } } {
   const declared = manifest.guestAssets;
   if (!declared)
     return {
@@ -585,29 +458,15 @@ async function releaseAssets(
     };
   const directory = join(root, declared.path);
   return {
-    check: { id: 'release:assets', ...(await assetsIntegrity(directory, declared)), nextStep: assetsNextStep },
+    check: {
+      id: 'release:assets',
+      status: 'ok',
+      message: `This release distributes guest assets ${declared.path} (manifest ${declared.manifestSha256}).`,
+      nextStep: assetsNextStep,
+    },
     view: { path: declared.path, manifestSha256: declared.manifestSha256 },
     pin: { directory, manifestSha256: declared.manifestSha256 },
   };
-}
-
-async function assetsIntegrity(directory: string, declared: NonNullable<ReleaseManifest['guestAssets']>): Promise<Pick<Diagnostic, 'status' | 'message'>> {
-  try {
-    const actual = await inventoryTree(directory, [], declared.files);
-    return JSON.stringify(actual) === JSON.stringify(declared.files)
-      ? { status: 'ok', message: `Guest assets ${declared.manifestSha256} preserved exactly as distributed (no boot performed).` }
-      : { status: 'blocked', message: `RELEASE_INTEGRITY_MISMATCH at ${declared.path}/${firstDifference(actual, declared.files)}` };
-  } catch (error) {
-    // Name the divergent path/code; the manifest hash is never used as evidence of content.
-    const failure = error as { code?: unknown; path?: unknown };
-    return {
-      status: 'blocked',
-      message:
-        typeof failure.code === 'string'
-          ? `${failure.code}${typeof failure.path === 'string' ? ` at ${failure.path}` : ''}`
-          : 'Guest assets of this release are missing or differ from the release manifest.',
-    };
-  }
 }
 
 /**

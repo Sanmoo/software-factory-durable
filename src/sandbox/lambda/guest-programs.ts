@@ -59,6 +59,37 @@ export function cloneProgram({ remote, commit, branch, token, directory = guestR
 }
 export const clonedHead = (stdout: string): string | null => /^HEAD ([0-9a-f]{40,64})$/m.exec(stdout)?.[1] ?? null;
 
+/**
+ * ADR 0011: brings the checkout a disk kept (new or from an earlier boot) to the starting commit on the Work branch. The branch is
+ * the source of truth and the disk only a cache: whatever the checkout held besides that commit (local commits, changes, untracked files
+ * that are not ignored, stash) is dropped, and ignored files (dependencies, build caches) are kept. The commit is fetched from the remote
+ * only when the checkout lacks it. Prints `HEAD <sha>` like the clone. `null`: a value is not one the host places in a script.
+ */
+export function checkoutSyncProgram({
+  remote,
+  commit,
+  branch,
+  token,
+  directory = guestRepositoryDirectory,
+}: CloneRequest & { branch: string }): GuestExecRequest | null {
+  if (!commitPattern.test(commit) || !branchPattern.test(branch) || /[\u0000-\u001f\u007f]/.test(remote + directory) || remote.startsWith('-')) return null;
+  const helper = '!f() { test "$1" = get && printf "username=x-access-token\\npassword=%s\\n" "$FACTORY_GIT_TOKEN"; }; f';
+  return {
+    program: 'checkout-sync',
+    environment: { FACTORY_GIT_TOKEN: token, GIT_TERMINAL_PROMPT: '0' },
+    script: [
+      'set -eu',
+      `cd ${quote(directory)}`,
+      `git cat-file -e ${quote(`${commit}^{commit}`)} 2>/dev/null ||`,
+      `  git -c credential.helper= -c credential.helper=${quote(helper)} fetch --quiet --no-tags -- ${quote(remote)} ${quote(commit)}`,
+      `git checkout --quiet --force -B ${quote(branch)} ${quote(commit)}`,
+      'git clean --quiet -d --force',
+      'git stash clear',
+      'printf \'HEAD %s\\n\' "$(git rev-parse HEAD)"',
+    ].join('\n'),
+  };
+}
+
 /** The guest's own boot logs, bounded: the only guest evidence of a boot is what the host reads over the channel while it lives (V2-34). */
 export const evidenceFiles = [
   '/var/log/factory-done',

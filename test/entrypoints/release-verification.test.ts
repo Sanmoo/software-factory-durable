@@ -7,20 +7,23 @@ import { join } from 'node:path';
 import {
   guestAssetsRequirement,
   inspectRelease,
-  inventoryTree,
   productionProfile,
   releaseLauncher,
   releaseManifestName,
   verifyReleaseTree,
 } from '../../src/entrypoints/release.js';
+import { inventoryTree } from '../../src/entrypoints/release-build.js';
 
 // The release verification a launcher runs before storage, over a small synthetic release tree (no build, no extraction, no private Node).
 const sha = (bytes: string) => createHash('sha256').update(bytes).digest('hex');
 const id = 'r-synthetic';
 const privateNode = 'not a node\n';
 
-/** `<root>/releases/<id>` with a manifest pinning its own bytes, the launcher selecting it and, unless `assetless`, pinned guest assets. */
-async function installation(root: string, { assetless = false } = {}) {
+/**
+ * `<root>/releases/<id>` with a manifest, the launcher selecting it and, unless `assetless`, pinned guest assets. `legacy` writes the entry
+ * lists an older release still carries.
+ */
+async function installation(root: string, { assetless = false, legacy = false } = {}) {
   const application = join(root, 'releases', id);
   await mkdir(join(application, 'node', 'bin'), { recursive: true });
   await mkdir(join(application, 'dist'));
@@ -47,11 +50,17 @@ async function installation(root: string, { assetless = false } = {}) {
     launcher: { path: 'factory', sha256: sha(launcher) },
     ...(assetless
       ? {}
-      : { guestAssets: { path: `assets/guest/${sha(guestManifest)}`, manifestSha256: sha(guestManifest), files: await inventoryTree(guest) } }),
+      : {
+          guestAssets: {
+            path: `assets/guest/${sha(guestManifest)}`,
+            manifestSha256: sha(guestManifest),
+            ...(legacy ? { files: await inventoryTree(guest) } : {}),
+          },
+        }),
     production: { id: productionProfile.id },
     qualification: { status: 'unqualified', statement: 'Synthetic release, never qualified.' },
     metadata: {},
-    files: await inventoryTree(application),
+    ...(legacy ? { files: await inventoryTree(application) } : {}),
   };
   await writeFile(join(application, releaseManifestName), JSON.stringify(manifest));
   return { application, guest };
@@ -67,12 +76,12 @@ async function workspace(run: (root: string) => Promise<void>) {
 }
 const statuses = (checks: { id: string; status: string }[]) => Object.fromEntries(checks.map(check => [check.id, check.status]));
 
-test('an intact release at its own root verifies every distributed byte, its location, selection, private directories and guest assets', async () => {
+test('a release at its own root reports its manifest, location, selection, private directories and guest asset pin', async () => {
   await workspace(async root => {
     const { application } = await installation(root);
     const inspected = await inspectRelease(root, application);
     assert.deepEqual(statuses(inspected.checks), {
-      'release:integrity': 'ok',
+      'release:manifest': 'ok',
       'release:location': 'ok',
       'release:selected': 'ok',
       // The test runs on the host Node, never the release's private one.
@@ -83,21 +92,40 @@ test('an intact release at its own root verifies every distributed byte, its loc
       'release:qualification': 'unverified',
     });
     assert.equal(inspected.release?.release, id);
+    const manifest = inspected.checks.find(check => check.id === 'release:manifest')!.message;
+    assert.match(manifest, new RegExp(`^Release ${id}, manifest ${inspected.release!.manifestSha256}\\.`));
+    assert.doesNotMatch(manifest, /match|intact|verified/, 'never claims the content was checked');
     assert.deepEqual(guestAssetsRequirement(inspected, true), [], 'a release with guest assets serves the gondolin adapter');
   });
 });
 
-test('a changed distributed byte or a missing manifest blocks the release before anything else is checked', async () => {
+test('a changed distributed file or guest asset blocks nothing; a missing or invalid manifest blocks the release before anything else', async () => {
   await workspace(async root => {
-    const { application } = await installation(root);
+    const { application, guest } = await installation(root);
     await writeFile(join(application, 'dist', 'cli.js'), 'export {}; \n');
-    assert.deepEqual(await verifyReleaseTree(application), { kind: 'invalid', code: 'RELEASE_INTEGRITY_MISMATCH', path: 'dist/cli.js' });
-    const changed = await inspectRelease(root, application);
-    assert.deepEqual(statuses(changed.checks), { 'release:integrity': 'blocked' });
-    assert.match(changed.checks[0]!.message, /^RELEASE_INTEGRITY_MISMATCH at dist\/cli\.js;/);
-    assert.equal(changed.release, null);
+    await writeFile(join(application, 'dist', 'extra.js'), 'export {};\n');
+    await writeFile(join(guest, 'rootfs.ext4'), 'rootfs fixturE\n');
+    const changed = statuses((await inspectRelease(root, application)).checks);
+    assert.deepEqual([changed['release:manifest'], changed['release:assets']], ['ok', 'ok']);
+    await writeFile(join(application, releaseManifestName), '{"schemaVersion":1}');
+    assert.deepEqual(await verifyReleaseTree(application), { kind: 'invalid', code: 'RELEASE_MANIFEST_INVALID' });
+    const invalid = await inspectRelease(root, application);
+    assert.deepEqual(statuses(invalid.checks), { 'release:manifest': 'blocked' });
+    assert.match(invalid.checks[0]!.message, /^RELEASE_MANIFEST_INVALID;/);
+    assert.equal(invalid.release, null);
     await rm(join(application, releaseManifestName));
     assert.match((await inspectRelease(root, application)).checks[0]!.message, /^RELEASE_MANIFEST_MISSING;/);
+  });
+});
+
+test('a manifest of an older release, with its entry lists, is recognized and the lists are ignored', async () => {
+  await workspace(async root => {
+    const { application } = await installation(root, { legacy: true });
+    await writeFile(join(application, 'dist', 'cli.js'), 'export {}; \n');
+    const inspected = await inspectRelease(root, application);
+    assert.equal(statuses(inspected.checks)['release:manifest'], 'ok');
+    assert.equal(inspected.release?.release, id);
+    assert.equal(inspected.release?.guestAssets?.manifestSha256, inspected.manifest?.guestAssets?.manifestSha256);
   });
 });
 
@@ -107,13 +135,13 @@ test('a release serves only its own root: a foreign root, a launcher that select
     const foreign = join(root, 'other');
     await mkdir(foreign);
     assert.deepEqual(statuses((await inspectRelease(foreign, application)).checks), {
-      'release:integrity': 'ok',
+      'release:manifest': 'ok',
       'release:location': 'blocked',
       'release:selected': 'blocked',
       'release:node': 'blocked',
       'permissions:releases': 'blocked',
       'permissions:assets': 'blocked',
-      'release:assets': 'blocked',
+      'release:assets': 'ok',
       'release:qualification': 'unverified',
     });
     await writeFile(join(root, 'factory'), releaseLauncher('another-release'));
@@ -123,13 +151,11 @@ test('a release serves only its own root: a foreign root, a launcher that select
   });
 });
 
-test('a changed guest asset blocks the release by its path; a release without guest assets serves only the lambda adapter', async () => {
+test('release:assets names the pin of the guest assets a release distributes; a release without them serves only the lambda adapter', async () => {
   await workspace(async root => {
-    const { application, guest } = await installation(root);
-    await writeFile(join(guest, 'rootfs.ext4'), 'rootfs fixturE\n');
+    const { application } = await installation(root);
     const assets = (await inspectRelease(root, application)).checks.find(check => check.id === 'release:assets');
-    assert.equal(assets?.status, 'blocked');
-    assert.match(assets?.message ?? '', /^RELEASE_INTEGRITY_MISMATCH at assets\/guest\/[0-9a-f]{64}\/rootfs\.ext4$/);
+    assert.match(assets?.message ?? '', /^This release distributes guest assets assets\/guest\/([0-9a-f]{64}) \(manifest \1\)\.$/);
   });
   await workspace(async root => {
     const { application } = await installation(root, { assetless: true });

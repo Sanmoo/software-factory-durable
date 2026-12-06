@@ -16,8 +16,8 @@ models:
   spec: {provider: example, model: spec-model}
   triager: {provider: example, model: triager-model}
 githubApp: {appId: 123, privateKeyFile: credentials/app.pem}
-sandbox: ${sandbox}
-concurrency: 1
+sandboxes:
+  - ${sandbox}
 repositories:
   - repository: owner/project
     base: main
@@ -62,11 +62,12 @@ async function captured(run: () => Promise<number>) {
 }
 
 test("cleanup-images shows the plan, refuses an image a Work still holds, and deletes it only with the confirmation once the Work's environment was removed", async t => {
-  const root = await installed(t, '{adapter: lambda, schemaVersion: 1, awsProfile: factory, installation: acme}');
+  const root = await installed(t, '{adapter: lambda, concurrency: 1, schemaVersion: 1, awsProfile: factory, installation: acme}');
   const fake = lambdaAccountFake();
   const clock = accountClock(fake);
   const sandbox = createSandbox({
     root,
+    adapter: 'lambda',
     lambdaService: fake.service,
     lambdaBootClock: clock,
     lambdaImageWait: { intervalSeconds: 10, maxSeconds: 900, sleep: clock.sleep },
@@ -102,7 +103,7 @@ test("cleanup-images shows the plan, refuses an image a Work still holds, and de
 });
 
 test('cleanup-images is refused where the installation keeps no MicroVM images, and the CLI validates its arguments before anything runs', async t => {
-  const root = await installed(t, '{schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}');
+  const root = await installed(t, '{adapter: gondolin, concurrency: 1, schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}');
   const report = await cleanupImages(root, {
     confirm: true,
     lambdaService: () => {

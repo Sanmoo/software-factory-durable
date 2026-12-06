@@ -38,8 +38,14 @@ test('the migration path is the explicit chain of supported steps: 2â†’3, and 1â
       ['factory-storage-1-to-2', 1, 2],
       ['factory-storage-2-to-3', 2, 3],
       ['factory-storage-3-to-4', 3, 4],
+      ['factory-storage-4-to-5', 4, 5],
     ],
   );
+  assert.deepEqual(
+    migrationPath(4, 5)?.map(item => item.id),
+    ['factory-storage-4-to-5'],
+  );
+  assert.equal(migrationPath(5, 4), null, 'no way back from format 5');
   assert.deepEqual(
     migrationPath(3, 4)?.map(item => item.id),
     ['factory-storage-3-to-4'],
@@ -67,18 +73,27 @@ test('the migration path is the explicit chain of supported steps: 2â†’3, and 1â
 
 test('the release manifest declares exactly the migrations and the document matrix Control enforces', async () => {
   const { controlStorageCompatibility } = await import('../../src/contracts/index.js');
-  assert.deepEqual([controlStorageCompatibility.format, [...controlStorageCompatibility.migratesFrom]], [4, [1, 2, 3]]);
+  assert.deepEqual([controlStorageCompatibility.format, [...controlStorageCompatibility.migratesFrom]], [5, [1, 2, 3, 4]]);
   assert.deepEqual(
     [...controlStorageCompatibility.migrations],
     supportedMigrations.map(item => item.id),
   );
-  const v4 = Object.fromEntries(Object.entries(controlStorageCompatibility.documents).map(([kind, version]) => [kind, { [version]: 1 }]));
-  assert.deepEqual(decideFormat(4, v4), { format: 4, problems: [] });
-  assert.equal(controlStorageCompatibility.documents['factory.installation'], 4);
+  const v5 = Object.fromEntries(Object.entries(controlStorageCompatibility.documents).map(([kind, version]) => [kind, { [version]: 1 }]));
+  assert.deepEqual(decideFormat(5, v5), { format: 5, problems: [] });
+  assert.equal(controlStorageCompatibility.documents['factory.installation'], 5);
+});
+
+test('rules: format 5 is format 4 with another identity and the Slots as one record per Sandbox adapter; a format-4 Slots record in it is mixed', () => {
+  assert.deepEqual(knownFormats[5], { ...knownFormats[4], 'factory.installation': 5, 'factory.slots': 2 });
+  const works = { 'factory.work': { 1: 2 }, 'factory.question': { 1: 1 } };
+  assert.deepEqual(decideFormat(5, { 'factory.installation': { 5: 1 }, 'factory.slots': { 2: 2 }, ...works }), { format: 5, problems: [] });
+  assert.deepEqual(decideFormat(5, { 'factory.installation': { 5: 1 }, 'factory.slots': { 1: 1 }, ...works }).problems, [
+    { code: 'STORAGE_FORMAT_MIXED', detail: 'factory.slots version 1 does not belong to format 5.' },
+  ]);
 });
 
 test('rules: format 4 is format 3 with another identity plus the Triage request kinds and the admission refusal; a release that knows no Triage finds no format in it', () => {
-  const { 4: four, ...beforeTriage } = knownFormats;
+  const { 4: four, 5: _five, ...beforeTriage } = knownFormats;
   assert.deepEqual(four, {
     ...knownFormats[3],
     'factory.installation': 4,

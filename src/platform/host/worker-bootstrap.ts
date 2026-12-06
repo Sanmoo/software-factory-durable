@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import { builderBudgetMaximumFactor, builderBudgetV1, factorySkillPackIds, workerThinkingLevels } from '../../contracts/index.js';
+import {
+  builderBudgetMaximumFactor,
+  builderBudgetV1,
+  factorySkillPackIds,
+  reviewerBudgetMaximumFactor,
+  reviewerBudgetV1,
+  workerThinkingLevels,
+} from '../../contracts/index.js';
 import { mcpSourcesSchema } from './mcp-sources.js';
 import { sessionRefSchema } from './worker-session-ref.js';
 
@@ -64,6 +71,28 @@ const claudeCodeProfile = z.strictObject({
     .exactOptional(),
 });
 const launchProfile = z.union([legacyProfile, oauthProfile, claudeCodeProfile]);
+/** A repository budget override in the worker's terms: whole numbers from 1 up to `factor` times the release, the timeout in whole minutes. */
+const budgetOverride = (release: { requests: number; toolCalls: number; requestTimeoutMinutes: number }, factor: number) =>
+  z
+    .strictObject({
+      requests: z
+        .number()
+        .int()
+        .min(1)
+        .max(release.requests * factor),
+      tools: z
+        .number()
+        .int()
+        .min(1)
+        .max(release.toolCalls * factor),
+      deadlineMs: z
+        .number()
+        .int()
+        .min(60_000)
+        .max(release.requestTimeoutMinutes * factor * 60_000)
+        .multipleOf(60_000),
+    })
+    .optional();
 const bootstrap = z.strictObject({
   version: z.literal(1),
   copyOutput: z.boolean().optional(),
@@ -71,27 +100,10 @@ const bootstrap = z.strictObject({
   // Host-selected Builder start policies (ticket 09): the Factory skill pack and the bounded Builder model budget.
   skillPack: z.enum(factorySkillPackIds).optional(),
   modelBudget: z.enum(['builder-v1', 'reviewer-v1']).optional(),
-  // Ticket 48: the repository's Builder budget adjustment of builder-v1 (never above 2x of 150 requests / 300 tools / 60 min per request).
-  builderBudget: z
-    .strictObject({
-      requests: z
-        .number()
-        .int()
-        .min(1)
-        .max(builderBudgetV1.requests * builderBudgetMaximumFactor),
-      tools: z
-        .number()
-        .int()
-        .min(1)
-        .max(builderBudgetV1.toolCalls * builderBudgetMaximumFactor),
-      deadlineMs: z
-        .number()
-        .int()
-        .min(60_000)
-        .max(builderBudgetV1.requestTimeoutMinutes * builderBudgetMaximumFactor * 60_000)
-        .multipleOf(60_000),
-    })
-    .optional(),
+  // The repository's Builder budget adjustment of builder-v1 (never above 8x of 150 requests / 300 tools / 60 min per request).
+  builderBudget: budgetOverride(builderBudgetV1, builderBudgetMaximumFactor),
+  // The repository's adjustment of reviewer-v1, for Standards/Spec (never above 8x of 48 requests / 160 tools / 30 min per request).
+  reviewerBudget: budgetOverride(reviewerBudgetV1, reviewerBudgetMaximumFactor),
   // Builder only: the sources of the repository's active MCP Profiles (each token stays in its file, read by the worker).
   mcp: mcpSourcesSchema.exactOptional(),
   deadlineMs: z.number().int().positive().max(86_400_000).optional(),
@@ -258,12 +270,16 @@ function rolePolicies(input: {
 /** MCP tools are a Builder's, never of the activation that publishes (its push is not the WIP one): that session reads nothing external. */
 const mcpPolicy = (input: { context: { role: string }; mcp?: unknown; pushPolicy?: { wip?: true | undefined } | undefined }) =>
   input.mcp === undefined || (input.context.role === 'builder' && (input.pushPolicy === undefined || input.pushPolicy.wip === true));
+/** The Reviewers' budget adjustment is a Standards/Spec policy of `reviewer-v1` only. */
+const reviewerBudgetPolicy = (input: { context: { role: string }; modelBudget?: string | undefined; reviewerBudget?: unknown }) =>
+  input.reviewerBudget === undefined || (['standards', 'spec'].includes(input.context.role) && input.modelBudget === 'reviewer-v1');
 /** The reviewers' Bash is a Standards/Spec policy, never a Builder's. */
 const reviewerBashPolicy = (input: { context: { role: string }; reviewerBash?: boolean | undefined }) =>
   input.reviewerBash === undefined || input.context.role !== 'builder';
 export const workerBootstrapSchema = bootstrap
   .refine(rolePolicies, 'WORKER_POLICY_ROLE_DENIED')
   .refine(reviewerBashPolicy, 'WORKER_POLICY_ROLE_DENIED')
+  .refine(reviewerBudgetPolicy, 'WORKER_POLICY_ROLE_DENIED')
   .refine(mcpPolicy, 'WORKER_POLICY_ROLE_DENIED');
 export const workerLaunchSchema = bootstrap
   .pick({
@@ -279,6 +295,7 @@ export const workerLaunchSchema = bootstrap
     skillPackFiles: true,
     modelBudget: true,
     builderBudget: true,
+    reviewerBudget: true,
     mcp: true,
     deadlineMs: true,
     secretAckTimeoutMs: true,

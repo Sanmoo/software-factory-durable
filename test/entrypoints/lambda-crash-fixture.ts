@@ -18,10 +18,9 @@ export const effective = {
   models: { builder: model, standards: model, spec: model },
   repositories: [{ ...worldScope, correctionLimit: 3, recoveryLimit: 3 }],
   dependencyRepositories: [],
-  concurrency: 1,
   ticketSources: [{ tracker: 'github' as const, repository: worldScope.repository, discover: true }],
   triage: { status: 'off' as const },
-  sandbox: { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' },
+  sandboxes: [{ adapter: 'lambda', concurrency: 1, configuration: { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' } }],
 };
 
 export async function composeCrashInstallation(input: { root: string; executable: string; accountFile: string }) {

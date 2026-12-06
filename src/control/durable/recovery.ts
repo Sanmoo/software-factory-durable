@@ -9,8 +9,10 @@ import type {
   RecoveryView,
   RuntimeInventory,
   StartObservation,
+  AdapterExecutionPorts,
 } from '../types.js';
 import { recordLossFrom } from './loss.js';
+import { preservesOnBranch } from '../rules/preservation.js';
 import { readOriginTip } from './origin-read.js';
 import { recordBootEnd } from './boot-swap.js';
 import type { QuestionObservation } from '../../workers/index.js';
@@ -45,10 +47,12 @@ import {
   consumeReservation,
   reofferUnlessCompleted,
   releaseReservation,
+  heldSlotsOf,
   settleCancelled,
-  slots,
+  slotsOf,
   spendRefusedAttempt,
 } from './execution.js';
+import { onAdapter, recordedCapabilities, recordedSandbox } from './adapters.js';
 import { intactRequest, questions, recordQuestionDocument } from './questions.js';
 import { pendingReviewerReservations, settleReviewerReservations } from './review-recovery.js';
 import { recoverInternalLosses } from './self-recovery.js';
@@ -63,7 +67,7 @@ const questionObservationAttempts = 3;
 type Cessation = RecoveryRecord['cessation'];
 export type RecoveryDeps = {
   session: Session;
-  ports: ExecutionPorts;
+  ports: AdapterExecutionPorts;
   controllerRunId: string;
   inventory: Inventory;
   live(executionId: string): boolean;
@@ -72,18 +76,19 @@ export type RecoveryDeps = {
 };
 
 /**
- * Final review, must-fix 1 (V2-17): the boot of an interrupted Execution on a sandbox WITHOUT a persistent disk, when a Builder may have
- * worked in it and no preservation gate confirmed that boot. The reconciliation ends such a boot without being able to inspect it, so
- * whatever it held beyond `origin` is a loss. Null otherwise (a persistent disk; no activation was requested; the gate accepted there).
+ * The boot of an interrupted Execution on a sandbox that starts from the branch (ADR 0011: also one with a
+ * persistent disk, which is only cache), when a Builder may have worked in it and no preservation gate confirmed that boot. The
+ * reconciliation ends such a boot without being able to inspect it, so whatever it held beyond `origin` is a loss. Null otherwise (the MVP
+ * sandbox without a declaration; no activation was requested; the gate accepted there).
  */
 export function unconfirmedBoot(
-  ports: ExecutionPorts['sandbox'],
+  /** What the Execution's adapter declares; nothing when it names none, and what its boot held is never claimed lost. */
+  capabilities: ExecutionPorts['sandbox']['capabilities'],
   work: Pick<WorkRecord, 'preservation' | 'losses'>,
   execution: ExecutionView,
 ): { boot: string; environment: string | null; /** What the live check before the stop had found, when one was made. */ checked: string | null } | null {
   const boot = execution.dispatch.boot;
-  if (ports.capabilities?.persistentDisk !== false || !boot || (['reserved', 'prepared', 'booted'].includes(execution.dispatch.phase) && !execution.start))
-    return null;
+  if (!preservesOnBranch(capabilities) || !boot || (['reserved', 'prepared', 'booted'].includes(execution.dispatch.phase) && !execution.start)) return null;
   const preserved =
     work.preservation?.boot === boot &&
     work.preservation.executionId === execution.executionId &&
@@ -145,10 +150,19 @@ export async function ceaseOwn(
   return boot ? stopBoot(ports, environment, boot, reason) : observeCurrent(ports, environment, reason, '');
 }
 
+/** Cessation through the adapter the Execution names; one that names none is never stopped through a guessed one: unconfirmed. */
+async function ceaseOnRecorded(deps: Omit<RecoveryDeps, 'live'>, execution: ExecutionView, work: WorkRecord, reason: string): Promise<Cessation> {
+  const sandbox = recordedSandbox(deps.ports, execution);
+  if (sandbox) return ceaseOwn(sandbox, execution, deps.inventory, work, reason);
+  return { result: 'unconfirmed', basis: 'adapter-not-recorded', environment: execution.dispatch.environment, boot: execution.dispatch.boot };
+}
+/** The adapter whose storage holds an inventoried environment: an entry that names none is the first adapter's. */
+const inventoriedAdapter = (ports: AdapterExecutionPorts, entry: { adapter?: string }) => entry.adapter ?? ports.sandboxes[0]!.adapter;
+
 /** Whether the start decision needs the receipt facet of Workers.observe (activation was requested, no start confirmed). */
 const needsReceipt = (execution: ExecutionView) => !execution.start && !['reserved', 'prepared', 'booted'].includes(execution.dispatch.phase);
 
-export async function observeReceipt(ports: ExecutionPorts, workId: string, execution: ExecutionView): Promise<StartObservation | null> {
+export async function observeReceipt(ports: Pick<ExecutionPorts, 'workers'>, workId: string, execution: ExecutionView): Promise<StartObservation | null> {
   if (!ports.workers.observeStart) return null;
   return ports.workers
     .observeStart({ workId, executionId: execution.executionId, invocationId: execution.invocationId })
@@ -297,7 +311,7 @@ export async function settleInterruption(
     });
     const keptReviewer = reviewerSettlement.find(item => item.outcome === 'kept');
     if (keptReviewer) addImpediment(work, recoveryImpediment('RECOVERY_START_UNCERTAIN', `reviewer retry ${keptReviewer.invocationId}`, now));
-    const occupancy = await tx.doc(slots);
+    const occupancy = await slotsOf(tx, execution);
     if (start.kind === 'not-started') {
       // Cessation confirmed and nothing started: Slot and reservation free, the Work keeps its queue position.
       delete occupancy.held[execution.executionId];
@@ -508,7 +522,7 @@ export async function reconcileExecution(
   /** The reason given to the sandbox when the own survivor is stopped (`loss`: its record of the boot then agrees with Control's). */ stopReason = 'controller recovery: own survivor stopped, not adopted',
 ) {
   const execution = work.execution!;
-  const ceased = cessation ?? (await ceaseOwn(deps.ports.sandbox, execution, deps.inventory, work, stopReason));
+  const ceased = cessation ?? (await ceaseOnRecorded(deps, execution, work, stopReason));
   const observation = ceased.result === 'confirmed' && needsReceipt(execution) ? await observeReceipt(deps.ports, work.work_id, execution) : null;
   // Ticket 28: the start receipt of each reviewer retry still holding a recoveries reservation (only after confirmed cessation).
   const reviewerReceipts: Record<string, StartObservation> = {};
@@ -608,7 +622,7 @@ export async function reconcileBoot(deps: RecoveryDeps): Promise<RecoveryView> {
     if (!work) continue;
     known.set(id, work);
     if (!unsettled(work.execution) || deps.live(work.execution.executionId)) continue;
-    const lost = unconfirmedBoot(deps.ports.sandbox, work, work.execution);
+    const lost = unconfirmedBoot(recordedCapabilities(deps.ports, work.execution), work, work.execution);
     const { cessation, decision } = await reconcileExecution(deps, work, 'boot', undefined, lost ? 'loss' : undefined);
     if (lost && cessation.result === 'confirmed' && decision !== 'stale') await recordUninspectedLoss(deps, work, work.execution, lost).catch(() => {});
     reconciled++;
@@ -625,16 +639,18 @@ export async function reconcileBoot(deps: RecoveryDeps): Promise<RecoveryView> {
     }
     const current = (await readWork(deps.session, owner.work_id)) ?? owner;
     if (unsettled(current.execution)) continue; // its reconciliation above kept the Work's Slot/impediment
-    if (!deps.ports.sandbox.observe) {
+    // The survivor is observed and stopped by the adapter whose storage the inventory found it in.
+    const { sandbox } = onAdapter(deps.ports, inventoriedAdapter(deps.ports, entry));
+    if (!sandbox.observe) {
       global.push(`ENVIRONMENT_OBSERVATION_NOT_COMPOSED:${entry.environment}`);
       continue;
     }
     const environment = entry.environment as EnvironmentRef;
-    const observed = await deps.ports.sandbox.observe({ environment }).catch(() => null);
+    const observed = await sandbox.observe({ environment }).catch(() => null);
     if (observed?.cessationConfirmed) continue;
     // An active own boot without a current Execution is a survivor: stopped, never adopted. Unconfirmed activity is never free capacity.
     const stopped = observed?.boot
-      ? await deps.ports.sandbox.stop({ environment, boot: observed.boot, reason: 'controller recovery: survivor without Execution stopped' }).catch(() => null)
+      ? await sandbox.stop({ environment, boot: observed.boot, reason: 'controller recovery: survivor without Execution stopped' }).catch(() => null)
       : null;
     if (stopped?.cessationConfirmed) {
       ceased++;
@@ -644,11 +660,16 @@ export async function reconcileBoot(deps: RecoveryDeps): Promise<RecoveryView> {
   }
   for (const item of listed?.unknown ?? []) global.push(`UNKNOWN_RESOURCE:${item}`);
   for (const item of listed?.cache ?? []) if (item.repositoryId === null && item.state !== 'idle') global.push('UNKNOWN_RESOURCE:cache');
-  const occupancy = await deps.session.snapshot(slots, BACKGROUND_CONTEXT);
-  for (const [executionId, workId] of Object.entries(occupancy?.held ?? {})) {
-    const execution = (await readWork(deps.session, workId))?.execution;
-    if (execution?.executionId !== executionId || !execution.slot.held) global.push(`SLOT_WITHOUT_CURRENT_EXECUTION:${executionId}`);
-  }
+  const occupancy = await heldSlotsOf(
+    deps.session,
+    deps.ports.sandboxes.map(item => item.adapter),
+  );
+  for (const [adapter, held] of Object.entries(occupancy))
+    for (const [executionId, workId] of Object.entries(held)) {
+      const execution = (await readWork(deps.session, workId))?.execution;
+      if (execution?.executionId !== executionId || !execution.slot.held || execution.adapter !== adapter)
+        global.push(`SLOT_WITHOUT_CURRENT_EXECUTION:${executionId}`);
+    }
   return {
     at,
     inventory: typeof deps.inventory === 'object' ? 'listed' : deps.inventory,

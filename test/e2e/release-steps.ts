@@ -83,14 +83,14 @@ async function configured(world: ReleaseWorld, adapter: string, claudeCodeRoles:
   const path = join(world.root, 'config.yaml');
   const sandbox =
     adapter === 'lambda'
-      ? 'sandbox:\n  schemaVersion: 1\n  adapter: lambda\n  awsProfile: factory\n  installation: acme\n'
-      : 'sandbox:\n  schemaVersion: 1\n  adapter: gondolin\n  profile: gondolin-qemu-alpine-dev-v1\n';
+      ? 'sandboxes:\n  - adapter: lambda\n    concurrency: 1\n    schemaVersion: 1\n    awsProfile: factory\n    installation: acme\n'
+      : 'sandboxes:\n  - adapter: gondolin\n    concurrency: 1\n    schemaVersion: 1\n    profile: gondolin-qemu-alpine-dev-v1\n';
   let configuration = await readFile(path, 'utf8');
   for (const role of claudeCodeRoles) configuration = configuration.replace(`${role}: { provider: null, model: null }`, `${role}: ${claudeCode}`);
   configuration = configuration
     .replaceAll('{ provider: null, model: null }', '{ provider: openai, model: gpt-6-luna }')
     .replace('appId: null', 'appId: 123')
-    .replace(/^sandbox:\n(?: {2}.*\n)+/m, sandbox);
+    .replace(/^sandboxes:\n(?: {2}.*\n)+/m, sandbox);
   assert.ok(configuration.includes(sandbox), 'the sandbox section of config.yaml');
   await writeFile(path, configuration);
   // Synthetic: the doctor never reads the key.

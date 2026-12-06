@@ -7,6 +7,7 @@ import { hostile, hostileView, markedView } from './leaf-walk.js';
 
 const execution = (executionId: string, extra: object) => ({
   executionId,
+  adapter: 'gondolin',
   mode: 'initial',
   state: 'ended',
   phase: 'completed',
@@ -72,7 +73,7 @@ const show = {
           },
         ],
       }),
-      execution('e-2', { mode: 'recovery', purpose: 'recovery', outcome: null, state: 'started', endedAt: null, duration: 'running' }),
+      execution('e-2', { mode: 'recovery', purpose: 'recovery', outcome: null, state: 'started', endedAt: null, duration: 'running', adapter: 'lambda' }),
     ],
     questions: [],
     references: [],
@@ -91,12 +92,10 @@ const usage = {
         { executionId: 'e-1', role: 'builder', measurement: 'complete', tokens: { total: 1200 } },
         { executionId: 'e-2', role: 'builder', measurement: 'partial', tokens: { total: 300 } },
       ],
-      boots: {
-        items: [
-          { boot: 'boot-e-1', state: 'measured', seconds: 3960 },
-          { boot: 'boot-e-2', state: 'running', seconds: null },
-        ],
-      },
+      boots: [
+        { adapter: 'gondolin', items: [{ boot: 'boot-e-1', state: 'measured', seconds: 3960 }] },
+        { adapter: 'lambda', items: [{ boot: 'boot-e-2', state: 'running', seconds: null }] },
+      ],
     },
   ],
 } as unknown as UsageView;
@@ -204,7 +203,7 @@ test('a Work held by the Harness quota waits for it until its reset', async () =
   assert.match(text, /<dt>Espera<\/dt>\s*<dd><b>quota do Harness até 2026-12-03 15:00:00 UTC<\/b>/);
 });
 
-test('each Execution has its state, result, duration, reviews, tokens, boot time and links to its captures and history', async () => {
+test('each Execution has its adapter, state, result, duration, reviews, tokens, boot time and links to its captures and history', async () => {
   const { text } = await rendered('/works/w-1', { show, usage, logs });
   const [first, second] = text.split('Execução <b>').slice(1) as [string, string];
   for (const shown of [
@@ -215,12 +214,14 @@ test('each Execution has its state, result, duration, reviews, tokens, boot time
     'approved',
     'tokens 1200',
     'boot 1h 6min',
+    'adapter <b>gondolin</b>',
     'href="/works/w-1/logs/c-1"',
     'call-9',
     'href="/works/w-1/history?execution=e-1"',
   ])
     assert.ok(first.includes(shown), shown);
-  for (const shown of ['started', 'em curso', 'tokens ≥ 300', 'boot ≥ 0s', 'href="/works/w-1/history?execution=e-2"']) assert.ok(second.includes(shown), shown);
+  for (const shown of ['started', 'em curso', 'tokens ≥ 300', 'boot ≥ 0s', 'adapter <b>lambda</b>', 'href="/works/w-1/history?execution=e-2"'])
+    assert.ok(second.includes(shown), shown);
   for (const link of ['href="/works/w-1/history"', 'href="/works/w-1/logs"', 'href="/works/w-1/usage"']) assert.ok(text.includes(link), link);
   assert.ok(text.includes('Which base?') && text.includes('q-1'), 'the Questions of the Work');
 });

@@ -1,5 +1,5 @@
 import type { GitHubTicketRef } from '../../src/issue-tracker/index.js';
-import type { ExecutionPorts, ListView, QuestionView, RuntimeInventory, ShowView, WorkView } from '../../src/control/index.js';
+import type { AdapterExecutionPorts, ListView, QuestionView, RuntimeInventory, ShowView, WorkView } from '../../src/control/index.js';
 import type { AccessDependencies } from '../../src/control/index.js';
 import type { DependencyReads, IssueTracker } from '../../src/issue-tracker/index.js';
 import type { CodeRepository } from '../../src/code-repository/index.js';
@@ -429,11 +429,11 @@ type OwnerPhase = 'run' | 'resume' | 'ready' | 'deliver';
  * journey's activities for the pinned Ticket's Work; `ready`/`deliver` allow no prepare/activation/Builder grant; cleanup only in `deliver`.
  */
 export function guardPorts(
-  ports: ExecutionPorts,
+  ports: AdapterExecutionPorts,
   phase: OwnerPhase,
   owns: (workId: string) => Promise<boolean>,
   log: (entry: Record<string, unknown>) => void,
-): ExecutionPorts {
+): AdapterExecutionPorts {
   const count = { prepares: 0, builders: 0, reviewers: 0, builderStart: 0, builderPublish: 0 };
   const agents = phase === 'run' || phase === 'resume';
   const refusal = (code: string) => {
@@ -443,26 +443,29 @@ export function guardPorts(
   const cleanup = ports.cleanup;
   return {
     ...ports,
-    sandbox: {
-      ...ports.sandbox,
-      async prepare(input) {
-        log({ call: 'prepare', workId: input.workId, checkout: input.checkout });
-        if (!agents || ++count.prepares > bounds.prepares || !(await owns(input.workId))) return { status: 'failure', code: refusal('RECIPE_PREPARE_GUARD') };
-        const result = await ports.sandbox.prepare(input);
-        log({ call: 'prepare-result', result });
-        return result;
+    sandboxes: ports.sandboxes.map(({ sandbox, ...adapter }) => ({
+      ...adapter,
+      sandbox: {
+        ...sandbox,
+        async prepare(input) {
+          log({ call: 'prepare', workId: input.workId, checkout: input.checkout });
+          if (!agents || ++count.prepares > bounds.prepares || !(await owns(input.workId))) return { status: 'failure', code: refusal('RECIPE_PREPARE_GUARD') };
+          const result = await sandbox.prepare(input);
+          log({ call: 'prepare-result', result });
+          return result;
+        },
+        async start(input) {
+          const result = await sandbox.start(input);
+          log({ call: 'start', result });
+          return result;
+        },
+        async stop(input) {
+          const result = await sandbox.stop(input);
+          log({ call: 'stop', input, result });
+          return result;
+        },
       },
-      async start(input) {
-        const result = await ports.sandbox.start(input);
-        log({ call: 'start', result });
-        return result;
-      },
-      async stop(input) {
-        const result = await ports.sandbox.stop(input);
-        log({ call: 'stop', input, result });
-        return result;
-      },
-    },
+    })),
     workers: {
       ...ports.workers,
       async activate(invocation, delivery, events) {
@@ -1047,11 +1050,10 @@ async function preflight(issue: number, save: (name: string, data: unknown) => P
     schemaVersion: 4,
     models: { builder: model, standards: model, spec: model, triager: model },
     githubApp,
-    sandbox,
+    sandboxes: [{ adapter: 'gondolin', concurrency: 1, ...sandbox }],
     repositories: [{ ...repository, correctionLimit: 3, recoveryLimit: 3 }],
     ticketSources: [{ tracker: 'github', repository: repository.repository, discover: true }],
     dependencyRepositories: [],
-    concurrency: 1,
     pollingSeconds,
   };
   // JSON is YAML: the production reader parses and validates it like any config.yaml.

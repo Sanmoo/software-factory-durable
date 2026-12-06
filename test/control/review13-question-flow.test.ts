@@ -5,7 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
-import type { ControlReceipt, ExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
+import type { ControlReceipt, AdapterExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
 import type { ProposalHandoff, ReviewOpinion } from '../../src/contracts/index.js';
 import type { BuilderDirective, HandoffEvent, Invocation, WorkerQuestion } from '../../src/workers/index.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
@@ -83,52 +83,57 @@ async function scenario(t: { after(fn: () => Promise<void>): void }, partialReco
   ];
   const allCaptures = activations.flatMap(item => item.captures);
   let delivered: ((directive: BuilderDirective) => void) | undefined;
-  const ports: ExecutionPorts = {
-    configuration: { schemaVersion: 1 },
-    capacity: 1,
+  const ports: AdapterExecutionPorts = {
     builder: { skillPack: 'factory-skills-v3', modelBudget: 'builder-v1', copyOutput: true },
     reviews: {
       reviewer: { modelBudget: 'reviewer-v1', imageSourceMaxBytes: 5242880 },
       rounds: { max: 4 },
       ...(partialRecovery ? { partialRecovery: true } : {}),
     },
-    sandbox: {
-      async prepare(input) {
-        return {
-          status: 'success',
-          environment: `env-${'c'.repeat(64)}` as never,
-          seeds: [{ name: 'factory/skill-pack/factory-skills-v3', manifestSha256: 'f'.repeat(64), reused: false }],
-          checkout: {
-            path: '/workspace/checkout',
-            repository: input.checkout.repository,
-            repositoryId: input.checkout.repositoryId,
-            base: 'main',
-            branch: input.checkout.branch,
-            baseCommit: 'a'.repeat(40),
-            origin: 'https://github.com/acme/project.git',
-            reused: builders.length > 0,
-            preparedAt: new Date().toISOString(),
+    sandboxes: [
+      {
+        adapter: 'sandbox',
+        capacity: 1,
+        configuration: { schemaVersion: 1 },
+        sandbox: {
+          async prepare(input) {
+            return {
+              status: 'success',
+              environment: `env-${'c'.repeat(64)}` as never,
+              seeds: [{ name: 'factory/skill-pack/factory-skills-v3', manifestSha256: 'f'.repeat(64), reused: false }],
+              checkout: {
+                path: '/workspace/checkout',
+                repository: input.checkout.repository,
+                repositoryId: input.checkout.repositoryId,
+                base: 'main',
+                branch: input.checkout.branch,
+                baseCommit: 'a'.repeat(40),
+                origin: 'https://github.com/acme/project.git',
+                reused: builders.length > 0,
+                preparedAt: new Date().toISOString(),
+              },
+            };
           },
-        };
+          async start() {
+            return { status: 'success', boot: `boot-11111111-2222-4333-8444-${String(builders.length + 1).padStart(12, '5')}` as never };
+          },
+          async stop() {
+            return { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
+          },
+          async observeProposal(input) {
+            const event = allCaptures.find(item => item.round === input.round)!;
+            return {
+              status: 'observed',
+              sha256: '7'.repeat(64),
+              indexSha256: event.status === 'captured' ? event.summary.indexSha256 : '',
+              entries: 1,
+              consistent: true,
+              observedAt: new Date().toISOString(),
+            };
+          },
+        },
       },
-      async start() {
-        return { status: 'success', boot: `boot-11111111-2222-4333-8444-${String(builders.length + 1).padStart(12, '5')}` as never };
-      },
-      async stop() {
-        return { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
-      },
-      async observeProposal(input) {
-        const event = allCaptures.find(item => item.round === input.round)!;
-        return {
-          status: 'observed',
-          sha256: '7'.repeat(64),
-          indexSha256: event.status === 'captured' ? event.summary.indexSha256 : '',
-          entries: 1,
-          consistent: true,
-          observedAt: new Date().toISOString(),
-        };
-      },
-    },
+    ],
     credentials: {
       async issue() {
         return {

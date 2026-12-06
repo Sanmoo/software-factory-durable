@@ -22,7 +22,11 @@ function strip(status: ControlStatus): Html {
         status.dispatchReason ? html` <code>${status.dispatchReason}</code>` : null
       }</span
     >
-    <span>Slots <b>${status.slots.held}/${status.slots.capacity}</b></span>
+    <span
+      >Slots <b>${status.slots.held}/${status.slots.capacity}</b>${status.slots.adapters.map(
+        item => html` · ${item.adapter} <b>${item.held}/${item.capacity}</b>`,
+      )}</span
+    >
     <span>Fila <b>${status.queues.normal}</b> normal · <b>${status.queues.repair}</b> reparo</span>
     <span>Bloqueios <b>${impedimentCount(status)}</b></span>
     <span>Perguntas abertas <b>${status.questions.open}</b></span>

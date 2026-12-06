@@ -29,7 +29,7 @@ nulos), com `repositories: []` e `ticketSources: []`; seu diagnóstico não é v
 ## `config.yaml`
 
 A release lê um único schema, `schemaVersion: 4`. Qualquer outro valor, ou a ausência dele, é recusado
-com `CONFIGURATION_SCHEMA_VERSION_NOT_4` em `schemaVersion`; do resto do documento, só a seção `sandbox` ainda é avaliada.
+com `CONFIGURATION_SCHEMA_VERSION_NOT_4` em `schemaVersion`; do resto do documento, só a lista `sandboxes` ainda é avaliada.
 Um arquivo da versão 3 é recusado com a instrução de remover `operators` e declarar a versão 4: a versão 4 não tem lista de
 contas autorizadas. No GitHub, responde Perguntas, pede Reparos e abre um Reparo com review pedindo mudanças o desenvolvedor,
 a conta de usuário com associação `OWNER`, `MEMBER` ou `COLLABORATOR` com o repositório. Bots e comentários feitos por Apps
@@ -50,9 +50,11 @@ models:
 githubApp:
   appId: 123
   privateKeyFile: credentials/github-app.pem
-sandbox:
-  schemaVersion: 1
-  profile: gondolin-qemu-alpine-dev-v1
+sandboxes: # ordem de preferência para Trabalhos novos
+  - adapter: gondolin
+    concurrency: 1 # Slots deste adapter, obrigatório
+    schemaVersion: 1
+    profile: gondolin-qemu-alpine-dev-v1
 repositories:
   - repository: owner/repo
     base: main
@@ -79,11 +81,16 @@ ou release homologados. A factory pública `createSandbox({root}).validate(confi
 possui a validação/probes do adapter; bootstrap delega os campos de sandbox, não
 mantém flags QEMU/modelo paralelo. Não existem prepare/start stubs neste incremento.
 
-`sandbox.adapter` (v2, opcional) escolhe o **único** adapter da instalação, para todos os
-repositórios: `gondolin` (default quando ausente; configurações anteriores continuam válidas
-sem edição e com a mesma configuração efetiva) ou `lambda`, que tem perfil próprio e conta AWS preparada pelo Operador: ver
-[instalação Lambda](lambda-installation.md). Não há escolha por
-repositório ou por Trabalho, seleção automática nem fallback. Cada adapter declara suas
+`sandboxes` (ADR 0011) lista os adapters da instalação, em ordem de preferência para Trabalhos novos. Cada
+entrada tem `adapter` (`gondolin` ou `lambda`), `concurrency` (inteiro positivo, obrigatório: os Slots daquele
+adapter) e o perfil do adapter. A capacidade da instalação é a soma dos Slots. O `lambda` tem perfil próprio e
+conta AWS preparada pelo Operador: ver [instalação Lambda](lambda-installation.md). `adapter` e `concurrency`
+não fazem parte do perfil, então os ambientes que o Gondolin já preparou continuam utilizáveis. São recusados,
+com o caminho da entrada: lista vazia ou ausente (`SANDBOXES_EMPTY`), o mesmo tipo de adapter repetido
+(`SANDBOX_ADAPTER_REPEATED`), `concurrency` ausente ou inválido e perfil inválido (`SANDBOX_CONFIGURATION_INVALID`).
+A forma anterior, o bloco `sandbox` e `concurrency` no topo, é recusada com
+`SANDBOX_CONFIGURATION_FORM_REPLACED` e uma mensagem que nomeia `sandboxes`, sem conversão: mova o perfil para
+uma entrada da lista, com `adapter` e `concurrency`. Não há escolha por repositório ou por Trabalho. Cada adapter declara suas
 capacidades (Docker, disco que sobrevive ao boot, duração máxima do boot, saída de rede); um
 repositório cuja declaração de ambiente exige capacidade não declarada (por exemplo `images`
 sem Docker) não inicia e mostra o impedimento `SANDBOX_CAPABILITY_MISSING`. Os Revisores
@@ -104,19 +111,30 @@ usuários, as cópias de saída do Builder e o que os comandos dele deixam em `/
 
 Defaults aprovados, visíveis em `doctor --json` (`configuration.effective`):
 
-| Campo                                             | Default                                         |
-| ------------------------------------------------- | ----------------------------------------------- |
-| `concurrency`                                     | 1                                               |
-| `pollingSeconds`                                  | 60                                              |
-| `retentionDays`                                   | 30                                              |
-| `repositories[].label`                            | `ready-for-agent`                               |
-| `repositories[].correctionLimit`, `recoveryLimit` | 3 / 3 (inteiros >= 0)                           |
-| `repositories[].timeoutSeconds`                   | ausente; se presente, inteiro positivo          |
-| `repositories[].mcpProfiles`                      | `[]` (nenhum Perfil MCP ativo para o Builder)   |
-| `repositories[].stackedPullRequests`              | `false` (booleano; ver Stacked Work, #273)      |
-| `recoveryBackoffSeconds`                          | saída fixa `[5,15,45]`, não override arbitrário |
-| `sandbox.memoryMiB`, `vcpus`, `diskGiB`           | 2048 MiB, 2, 40 GiB                             |
-| `sandbox.shutdownGraceSeconds`, `minFreeSpaceGiB` | 30 s, 4 GiB                                     |
+| Campo                                                             | Default                                         |
+| ----------------------------------------------------------------- | ----------------------------------------------- |
+| `pollingSeconds`                                                  | 60                                              |
+| `retentionDays`                                                   | 30                                              |
+| `repositories[].label`                                            | `ready-for-agent`                               |
+| `repositories[].correctionLimit`, `recoveryLimit`                 | 3 / 3 (inteiros >= 0)                           |
+| `repositories[].timeoutSeconds`                                   | ausente; se presente, inteiro positivo          |
+| `repositories[].mcpProfiles`                                      | `[]` (nenhum Perfil MCP ativo para o Builder)   |
+| `repositories[].stackedPullRequests`                              | `false` (booleano; ver Stacked Work, #273)      |
+| `repositories[].builderBudget`                                    | release: 150 / 300 / 60 min; até 8x             |
+| `repositories[].reviewerBudget`                                   | release: 48 / 160 / 30 min; até 8x              |
+| `recoveryBackoffSeconds`                                          | saída fixa `[5,15,45]`, não override arbitrário |
+| `sandboxes[]` Gondolin: `memoryMiB`, `vcpus`, `diskGiB`           | 2048 MiB, 2, 40 GiB                             |
+| `sandboxes[]` Gondolin: `shutdownGraceSeconds`, `minFreeSpaceGiB` | 30 s, 4 GiB                                     |
+
+`builderBudget` ajusta o orçamento do Builder e `reviewerBudget` o dos dois
+Revisores (padrões e spec), com os campos opcionais `requests`, `toolCalls` e
+`requestTimeoutMinutes` (pedidos ao modelo, chamadas de ferramenta e timeout de
+cada pedido). Um campo ausente vale o da release; cada um aceita um inteiro de 1
+até 8x o da release: 1200 / 2400 / 480 no Builder, 384 / 1280 / 240 nos
+Revisores. Acima disso a configuração inteira é recusada, com
+`BUILDER_BUDGET_ABOVE_MAXIMUM` ou `REVIEWER_BUDGET_ABOVE_MAXIMUM`. Os dois são
+gravados na Execução quando ela é reservada: mudar a configuração não altera uma
+Execução em andamento.
 
 Recursos/prazos da sandbox são inteiros positivos, sem coerção; MiB/GiB são
 binários. Capacidade virtual não é reserva física, vCPUs não são núcleos exclusivos,
@@ -361,15 +379,17 @@ Ela copia o JavaScript emitido (`dist/src`, sem testes/`.d.ts`/`.map`), a closur
 `package-lock.json`, o Node privado (`node/bin/node` + licença), os perfis privados de SDK
 (`.scratch/factory-development-sdk-v3` e a forma de release do Gondolin, com link relativo
 `../../node_modules`), os skill packs (`assets/skill-pack`) e os assets guest fixados, e grava
-`release-manifest.json` com o inventário exato (caminho/tipo/modo/tamanho/sha256), os pins de
-Node/SQLite/Pi/Durable/Gondolin/assets/perfil/limites e os créditos/licenças. O resultado é um
+`release-manifest.json` com a identidade da release, os pins de
+Node/SQLite/Pi/Durable/Gondolin/assets/perfil/limites e os créditos/licenças, sem a lista dos arquivos. O resultado é um
 `software-factory-<id>.tar` determinístico, seu `.sha256` e `build-report.json`. Não há bundler, `npm`
 nem download na construção.
 
-Instalação: extrair o archive em uma raiz canônica **nova** com `tar -xpkf <archive> -C <raiz>` (o `-p`
-preserva os modos; extração sem preservá-los é recusada) e executar:
+Instalação: conferir o archive contra o checksum do build e extraí-lo em uma raiz canônica **nova**; a Factory
+não confere o conteúdo da release depois da extração ([ADR 0014](adr/0014-factory-does-not-check-installed-release-content.md)):
 
 ```sh
+sha256sum -c software-factory-<id>.tar.sha256   # no diretório do archive; só extrair com "OK"
+tar -xpkf software-factory-<id>.tar -C <raiz>
 <raiz>/factory setup --json            # repetível; cria só os paths próprios
 <raiz>/factory setup --service --json  # opcional e explícito: grava a unit de usuário, NÃO inicia/habilita
 # A unit vai para ~/.config/systemd/user da conta (home do passwd; HOME/XDG_CONFIG_HOME são ignorados),
@@ -378,20 +398,21 @@ preserva os modos; extração sem preservá-los é recusada) e executar:
 <raiz>/factory run                     # mesmo controlador/lock do serviço
 ```
 
-`doctor` verifica a integridade da árvore contra o manifesto (`release:integrity`, falha nomeando o
-caminho divergente), a localização (`releases/<id>` desta raiz), a seleção explícita pelo `factory`
-desta raiz (sha do launcher), o Node privado efetivamente em execução, os bytes de todos os assets
-(re-hasheados, inclusive kernel/initramfs/rootfs; numa release sem assets, `release:assets` diz que ela não os distribui)
-e os pins `guest-assets:*`; `release:qualification`
-permanece `unverified`. Release bloqueada é o código de topo `RELEASE_INVALID` (exit 3); uma release sem
+`doctor` mostra o id da release e o SHA-256 do manifesto dela (`release:manifest`), para comparar com o
+`manifestSha256` do `build-report.json`, e confere a localização (`releases/<id>` desta raiz), a seleção explícita
+pelo `factory` desta raiz (sha do launcher), o Node privado efetivamente em execução e os diretórios privados
+`releases/` e `assets/`. `release:assets` diz se a release distribui assets guest e qual é o pin; os bytes de
+kernel/initramfs/rootfs são conferidos contra esse pin pelo Sandbox (`guest-assets:*`, e de novo antes de cada
+início de VM). `release:qualification` permanece `unverified`. Nenhuma linha afirma que os arquivos da release
+foram conferidos: um arquivo alterado depois da extração não bloqueia nada. Release bloqueada é o código de topo `RELEASE_INVALID` (exit 3); uma release sem
 manifesto legível é `RELEASE_MANIFEST_MISSING` e nunca é tratada como checkout de desenvolvimento (só o
 marcador versionado `development-checkout.json`, fora de `releases/<id>`, identifica um checkout). O
-controlador faz as mesmas verificações, assets incluídos, antes de abrir o storage. Uma release executa somente a
+controlador faz as mesmas verificações antes de abrir o storage. Uma release executa somente a
 própria raiz (`RELEASE_ROOT_MISMATCH`); não há descoberta, troca implícita de release nem relocação por
 cópia. Configuração com provider/modelo diferente do perfil único distribuído é recusada pelo controlador
 (`CONFIGURATION_UNSUPPORTED`, antes de abrir o storage), sem fallback.
 
-O manifesto prova integridade distribucional, **não autenticidade** (não há assinatura) e **não**
+O checksum do archive prova que ele é o que o build produziu, **não autenticidade** (não há assinatura) e **não**
 qualificação funcional: boot de VM, Docker/TLS, GitHub/modelos reais, jornada e piloto continuam provas
 separadas. Host operador não precisa de TypeScript, ESLint, dependency-cruiser nem `npm`. A receita
 one-shot real e seus limites estão em

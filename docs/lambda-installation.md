@@ -86,12 +86,16 @@ sem herdar `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `A
 ## 3. `config.yaml`
 
 ```yaml
-sandbox:
-  schemaVersion: 1
-  adapter: lambda
-  awsProfile: factory     # NOME do perfil AWS, obrigatório
-  installation: acme      # nome usado no template, obrigatório
+sandboxes:
+  - adapter: lambda
+    concurrency: 2          # Slots do Lambda, obrigatório
+    schemaVersion: 1
+    awsProfile: factory     # NOME do perfil AWS, obrigatório
+    installation: acme      # nome usado no template, obrigatório
 ```
+
+A entrada pode vir depois de uma entrada `gondolin`: a ordem é a preferência para Trabalhos novos, e a
+capacidade da instalação é a soma dos Slots (ver [`config.yaml`](local-installation.md#configyaml)).
 
 Perfil do adapter (defaults = perfil de aceite), visível em `doctor --json`:
 
@@ -235,9 +239,16 @@ exclusivo e antes de abrir o armazenamento, o controlador inventaria a conta:
   lida e tudo o que ele poderia ter deixado foi confirmado como encerrado.
 - Cada inventário que achou algo da instalação fica em `<raiz>/lambda/reconciliations/`.
 
-Se a conta não puder ser listada, o inventário é **desconhecido**: nada é encerrado, o despacho
-fica fechado e o controlador escreve `RUNTIME_INVENTORY_UNKNOWN` com a causa. Restaure o acesso
-(`factory doctor`) e reinicie. Uma MicroVM cujo fim o serviço não confirmou, ou cuja imagem não
+Se a conta não puder ser listada, o inventário do adapter Lambda é **desconhecido**: nada é
+encerrado, os Slots do Lambda ficam fechados e o controlador escreve `RUNTIME_INVENTORY_UNKNOWN` com
+a causa. Os outros adapters de `sandboxes` continuam admitindo; com só o Lambda na lista, o despacho
+fica fechado. Restaure o acesso (`factory doctor`) e reinicie.
+
+Retirar o Lambda de `sandboxes` com um boot dele ainda registrado como não encerrado faz o
+controlador recusar a subida com `SANDBOX_ADAPTER_RETIRED_ACTIVE`; o mesmo vale para uma Execution
+ainda em andamento nele (`SANDBOX_ADAPTER_RETIRED_IN_USE`). Volte o adapter para a lista até a
+reconciliação encerrar o boot. Ambientes parados de um adapter retirado ficam como órfãos e são
+removidos pela Limpeza do Trabalho. Uma MicroVM cujo fim o serviço não confirmou, ou cuja imagem não
 pôde ser lida, aparece como recurso desconhecido e também mantém o despacho fechado.
 
 O `RunMicrovm` não aceita tags (observado em conta real em 2026-11-21: o comando é recusado inteiro com
@@ -280,13 +291,15 @@ operacionais, o timeout por Execução e a duração máxima do boot.
   informados pelo serviço (`GetMicrovm`), nunca o relógio do host. Um boot cujo fim o serviço não
   confirmou, ou cujo início ficou sem resposta legível, fica com consumo **desconhecido**, não
   zero. Um início recusado antes de existir MicroVM consta como não executado.
-- **Por Trabalho:** `factory usage <trabalho>` mostra, em `boots`, cada boot (identidade, motivo de
-  início e de fim, tamanho, início, fim, segundos) e a soma dos segundos medidos por todos os boots
-  e Execuções do Trabalho, sem reinício. Com algum boot ainda rodando ou desconhecido, `lowerBound`
-  é verdadeiro: o total real é pelo menos a soma mostrada. A soma continua visível depois do
-  Remover.
-- **Builds de imagem:** `factory usage` (instalação) mostra, em `environmentBuilds`, os builds
-  pedidos por chave de ambiente, quantos Trabalhos usam cada chave e o resultado do último build.
+- **Por Trabalho:** `factory usage <trabalho>` mostra, em `boots`, uma entrada por adapter que
+  reporta boots (a do Lambda tem `adapter: lambda`; unidades de adapters diferentes nunca se
+  somam). Cada entrada traz cada boot (identidade, motivo de início e de fim, tamanho, início, fim,
+  segundos) e a soma dos segundos medidos por todos os boots e Execuções do Trabalho naquele
+  adapter, sem reinício. Com algum boot ainda rodando ou desconhecido, `lowerBound` é verdadeiro: o
+  total real é pelo menos a soma mostrada. A soma continua visível depois do Remover.
+- **Builds de imagem:** `factory usage` (instalação) mostra, em `environmentBuilds`, na entrada
+  `adapter: lambda` (presente sempre que o Lambda está em `sandboxes`), os builds pedidos por
+  chave de ambiente, quantos Trabalhos usam cada chave e o resultado do último build.
   O registro fica em `<raiz>/lambda/image-builds.jsonl`. O retry de um build falho conta como outro
   build da mesma chave.
 

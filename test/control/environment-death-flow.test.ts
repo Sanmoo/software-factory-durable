@@ -9,7 +9,7 @@ import { openControl } from '../../src/control/index.js';
 import type { Control, ListView, WorkView } from '../../src/control/types.js';
 import type { Invocation } from '../../src/workers/index.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import { readHost, recoveryDoubles, type RecoveryScript, workerWritesSettled } from './recovery-doubles.js';
+import { publishedGate, readHost, recoveryDoubles, type RecoveryScript, workerWritesSettled } from './recovery-doubles.js';
 
 // v2 ticket 10 flow level (V2-15): real Control + Pi Durable/SQLite + Records; doubled: GitHub, a TEST sandbox that declares capabilities
 // and reports the end of an environment (file-backed host of the recovery doubles), the Builder and credentials. It shows what CONTROL
@@ -23,7 +23,7 @@ const base: SandboxCapabilities = {
 
 async function harness(t: { after(fn: () => Promise<void>): void }, scripts: RecoveryScript[], capabilities: SandboxCapabilities) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-environment-death-flow-'));
-  const world: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const world: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main: 'b'.repeat(40) } };
   const github = githubDoubles(world);
   const activations: Invocation[] = [];
   const doubles = recoveryDoubles(dir, scripts, {
@@ -38,15 +38,21 @@ async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Rec
     runtimeInventory: 'empty',
     execution: {
       ...doubles.ports,
-      sandbox: {
-        ...doubles.ports.sandbox,
-        capabilities,
-        awaitEnvironmentEnd: input =>
-          new Promise(resolve => {
-            watched.push({ ...input, end: reason => resolve({ reason, terminatedAt: null }) });
-            input.signal.addEventListener('abort', () => resolve(null), { once: true });
-          }),
-      },
+      sandboxes: [
+        {
+          ...doubles.ports.sandboxes[0]!,
+          sandbox: {
+            ...doubles.sandbox,
+            capabilities,
+            preservationGate: publishedGate(world),
+            awaitEnvironmentEnd: input =>
+              new Promise(resolve => {
+                watched.push({ ...input, end: reason => resolve({ reason, terminatedAt: null }) });
+                input.signal.addEventListener('abort', () => resolve(null), { once: true });
+              }),
+          },
+        },
+      ],
     },
     access: {
       tracker: github.tracker,

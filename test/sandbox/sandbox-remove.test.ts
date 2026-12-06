@@ -6,7 +6,9 @@ import fs from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { createSandbox, type EnvironmentRef } from '../../src/sandbox/index.js';
+import { createSandbox, removeFromEveryAdapter, retiredAdapterActivity, type BootRef, type EnvironmentRef } from '../../src/sandbox/index.js';
+import { accountClock, lambdaAccountFake } from './lambda-service-fake.js';
+import { lambdaGuestFake } from './lambda-guest-fake.js';
 
 const workId = 'remove-work';
 const environment = `env-${createHash('sha256').update(workId).digest('hex')}` as EnvironmentRef;
@@ -473,5 +475,101 @@ test('Sandbox.remove rejects missing cleanup authorization before any resource e
     assert.deepEqual(await readdir(root), []);
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+/** The same Work's environment in the Lambda adapter's storage, as a Work that migrated left it (its boot ended or still running). */
+async function lambdaEnvironment(root: string) {
+  const fake = lambdaAccountFake();
+  const guest = lambdaGuestFake(fake);
+  const remote = 'https://github.com/acme/shop.git';
+  const commit = '1'.repeat(40);
+  guest.world.origins[remote] = { commits: [commit], token: 'ghs_builderTokenOfThisExecution' };
+  const clock = accountClock(fake);
+  const sandbox = createSandbox({
+    root,
+    adapter: 'lambda',
+    lambdaService: fake.service,
+    lambdaTransport: guest.transport,
+    lambdaBootClock: clock,
+    lambdaImageWait: { intervalSeconds: 10, maxSeconds: 900, sleep: clock.sleep },
+  });
+  const configuration = { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' };
+  const pinned = {
+    path: '.factory/environment.yaml',
+    commit: 'c'.repeat(40),
+    sha256: 'd'.repeat(64),
+    repository: 'acme/shop',
+    repositoryId: 42,
+    declaration: { schemaVersion: 1 as const, apk: [], images: [] },
+  };
+  const prepared = await sandbox.prepare({ workId, configuration, environment: pinned });
+  assert.equal(prepared.status, 'success', JSON.stringify(prepared));
+  assert.equal((prepared as { environment: string }).environment, environment, 'the same ref, in the other adapter storage');
+  const started = await sandbox.start({
+    environment,
+    configuration,
+    checkout: { repository: 'acme/shop', commit, branch: 'factory/work-1', credential: { token: 'ghs_builderTokenOfThisExecution' } },
+  });
+  assert.equal(started.status, 'success', JSON.stringify(started));
+  const boot = (started as { boot: BootRef }).boot;
+  return { sandbox, stop: () => sandbox.stop({ environment, boot, reason: 'end' }) };
+}
+
+test('#464: the Limpeza of a Work that migrated removes its environment in both adapters; the one left behind stays until then', async () => {
+  const f = await fixture();
+  try {
+    const lambda = await lambdaEnvironment(f.root);
+    assert.equal((await lambda.stop()).cessationConfirmed, true);
+    // Left behind as cache: both environments are still there before the Limpeza.
+    assert.equal(await absent(join(f.directory, 'root.qcow2')), false);
+    assert.equal(await absent(join(f.root, 'lambda', 'works', environment, 'image.json')), false);
+
+    const result = await removeFromEveryAdapter([f.sandbox, lambda.sandbox], { environment, cleanup });
+    assert.equal(result.status, 'success', JSON.stringify(result));
+    assert.deepEqual(
+      result.resources.map(item => [item.resource, item.status]),
+      [
+        ['disk', 'removed'],
+        ['workspace', 'removed'],
+        ['artifacts', 'removed'],
+        ['runtime', 'removed'],
+      ],
+    );
+    for (const name of ['root.qcow2', 'workspace', 'artifacts']) assert.equal(await absent(join(f.directory, name)), true, name);
+    assert.equal(await absent(join(f.root, 'lambda', 'works', environment, 'image.json')), true);
+  } finally {
+    await f.close();
+  }
+});
+
+test('#464: an adapter that never held the Work answers its removal as absent, so the Limpeza through every adapter concludes', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'factory-remove-absent-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const adapter of ['gondolin', 'lambda'] as const)
+    assert.deepEqual(
+      await createSandbox({ root, adapter }).remove({ environment, cleanup }),
+      {
+        status: 'success',
+        resources: (['disk', 'workspace', 'artifacts', 'runtime'] as const).map(resource => ({ resource, status: 'absent' })),
+      },
+      adapter,
+    );
+});
+
+test('#464: a retired adapter keeps the start refused while a boot of it may run; its stopped environments are orphans', async () => {
+  const f = await fixture();
+  try {
+    const lambda = await lambdaEnvironment(f.root);
+    assert.deepEqual(await retiredAdapterActivity(f.root, 'lambda'), [environment], 'a Lambda boot record that has not ended');
+    await lambda.stop();
+    assert.deepEqual(await retiredAdapterActivity(f.root, 'lambda'), []);
+
+    await writeFile(join(f.root, 'active'), '');
+    assert.deepEqual(await retiredAdapterActivity(f.root, 'gondolin'), [environment], 'a Gondolin boot without confirmed cessation');
+    await rm(join(f.root, 'active'));
+    assert.deepEqual(await retiredAdapterActivity(f.root, 'gondolin'), []);
+  } finally {
+    await f.close();
   }
 });

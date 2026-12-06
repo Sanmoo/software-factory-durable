@@ -25,7 +25,7 @@ import {
   carrySource,
   identityChange,
   preservedReviewContext,
-  reviewerFailure,
+  refusedFailure,
   incorporable,
   heldRoundStop,
   quotaWaitOf,
@@ -51,6 +51,7 @@ import type {
   HarnessQuota,
   PublicationView,
   ReviewRoundView,
+  AdapterExecutionPorts,
 } from '../types.js';
 import { evaluateEntry, githubOnly, workBranchName } from '../rules/admission.js';
 import { observeJiraAuthorization } from './jira-evaluation.js';
@@ -162,6 +163,7 @@ import {
   gateRefusalLimit,
   gateRefusedCode,
   preservedHeads,
+  preservesOnBranch,
   unpublishedLossReason,
   type GateDecision,
   type GateRefusal,
@@ -183,6 +185,7 @@ import {
   settleLivePublication,
 } from './publication.js';
 import { purposeOf } from './execution.js';
+import { installationCapacity, onAdapter, recordedCapabilities, recordedSandbox, unrecordedUsage } from './adapters.js';
 import type { SessionRef } from '../types.js';
 import {
   bootCapacityWait,
@@ -195,7 +198,14 @@ import {
 import { recordEnvironmentEnd } from './environment-end.js';
 import { asksChannelReport, channelLossRecorded, channelLossReason, channelUnrecoverableCode, failureCodeAfter } from '../rules/channel-report.js';
 import { recordChannelReport, recordChannelReportUnread } from './channel-report.js';
-import { budgetExhaustedCode, builderBudgetPolicy, stateSummary, type AnsweredQuestion, type SummaryInput } from '../rules/budget-continuation.js';
+import {
+  budgetExhaustedCode,
+  builderBudgetPolicy,
+  reviewerBudgetPolicy,
+  stateSummary,
+  type AnsweredQuestion,
+  type SummaryInput,
+} from '../rules/budget-continuation.js';
 import { reconcileExecution } from './recovery.js';
 import type { WorkerCompletion, WorkerQuestion } from '../../workers/index.js';
 import type { Session } from './store.js';
@@ -220,6 +230,8 @@ const publishOnly = (policies: ExecutionPorts['builder']): ExecutionPorts['build
   const { editSourceMaxBytes: _edit, ...rest } = policies;
   return rest;
 };
+/** The Reviewer budget adjustment reserved with an Execution, for each of its Reviewer attempts (absent: the release's). */
+const recordedReviewerBudget = (request: ExecutionView['request']) => (request.reviewerBudget ? { reviewerBudget: { ...request.reviewerBudget } } : {});
 /** The MCP sources of an Execution's Builder: only for the one that does the work, never for the activation that publishes. */
 const workingMcp = (request: { policies: { mcp?: ExecutionView['request']['policies']['mcp'] | undefined }; publication?: unknown }) =>
   request.policies.mcp && !request.publication ? { mcp: request.policies.mcp } : {};
@@ -277,6 +289,25 @@ const sessionRefusal = (code: string) => /^(WORKER_)?SESSION_/.test(code);
  * 2026-11-21: `replace`/`SESSION_INCOMPATIBLE`, differences `tools`, after a correction the gate then accepted).
  */
 const continuedBy = (working: SessionRef, latest: SessionRef): SessionRef => ({ ...latest, profile: working.profile });
+/** The adapter the Work's Execution `executionId` ran on. */
+const adapterOfExecution = (work: WorkRecord, executionId: string) =>
+  [...work.previousExecutions, work.execution].find(item => item?.executionId === executionId)?.adapter;
+/**
+ * What a dropped tool channel left on a boot, as its adapter reports it; null when that adapter is not asked. A boot whose adapter is not
+ * recorded cannot be asked: what its channel left is unknown, never an empty report.
+ */
+async function channelReportOf(
+  sandbox: ExecutionPorts['sandbox'] | null,
+  environment: EnvironmentRef,
+  boot: BootRef,
+): Promise<{ report: ChannelReport | null; unread: string | null } | null> {
+  if (!sandbox) return { report: null, unread: 'SANDBOX_ADAPTER_NOT_RECORDED' };
+  if (!asksChannelReport(sandbox.capabilities) || !sandbox.channelReport) return null;
+  return sandbox.channelReport({ environment, boot }).then(
+    report => ({ report, unread: null }),
+    () => ({ report: null, unread: 'CHANNEL_REPORT_UNREADABLE' }),
+  );
+}
 const codeOf = (error: unknown, fallback: string) => (error instanceof Error && /^[A-Z_]{1,64}$/.test(error.message) ? error.message : fallback);
 // Executions whose grants are held in THIS process's memory: boot reconciliation of another run/Control in-process never relabels them.
 const liveExecutions = new Set<string>();
@@ -517,7 +548,7 @@ function observedRemoteFacts(read: ObservedPublicationRead, branch: string) {
 export function createDispatcher(deps: {
   session: Session;
   access: AccessDependencies;
-  ports: ExecutionPorts;
+  ports: AdapterExecutionPorts;
   /** Current polling round of the Work's evaluation source (GitHub: destination repository; Jira: origin source). */
   currentAttempt(work: WorkRecord): string | null;
   readWorks(): Promise<WorkRecord[]>;
@@ -533,6 +564,8 @@ export function createDispatcher(deps: {
   /** Ticket 26: boot facts of this run and the persisted recovery wait, blocking a Work's start beyond its durable impediments; from all the
    * Works, the Harness quota wait of the Builder's credential. */
   runBlockers?(work: WorkRecord, works: readonly WorkRecord[]): string[];
+  /** The adapters whose inventory is unknown this run; admission never reserves their Slots. */
+  unavailableAdapters?: readonly string[];
 }) {
   const { session, ports } = deps;
   // Live duration/timeout clock (spec §5.7): local monotonic, separate from the polling cadence and from Pi Durable's own timers.
@@ -618,23 +651,26 @@ export function createDispatcher(deps: {
    */
   async function checkPreservation(
     work: WorkRecord,
-    at: { environment: EnvironmentRef; boot: BootRef; branch: string },
+    at: { environment: EnvironmentRef; boot: BootRef; branch: string; adapter: string | undefined },
     /** The origin tip a refusal of the same return of control recorded (`leaseDivergence`). */ lease: string | null = null,
   ): Promise<{ observation: PreservationObservation; decision: GateDecision; origin: OriginObservation | null }> {
     const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
+    const sandbox = recordedSandbox(ports, at);
     const observation: PreservationObservation = !configured
       ? { status: 'unavailable', code: 'REPOSITORY_NOT_CONFIGURED' }
-      : !ports.sandbox.preservationGate
-        ? { status: 'unavailable', code: 'PRESERVATION_GATE_NOT_COMPOSED' }
-        : await ports.sandbox
-            .preservationGate({
-              environment: at.environment,
-              boot: at.boot,
-              repository: work.repository.repository,
-              installationId: configured.installationId,
-              branch: at.branch,
-            })
-            .catch(() => ({ status: 'unavailable' as const, code: 'PRESERVATION_OBSERVATION_FAILED' }));
+      : !sandbox
+        ? { status: 'unavailable', code: 'SANDBOX_ADAPTER_NOT_RECORDED' }
+        : !sandbox.preservationGate
+          ? { status: 'unavailable', code: 'PRESERVATION_GATE_NOT_COMPOSED' }
+          : await sandbox
+              .preservationGate({
+                environment: at.environment,
+                boot: at.boot,
+                repository: work.repository.repository,
+                installationId: configured.installationId,
+                branch: at.branch,
+              })
+              .catch(() => ({ status: 'unavailable' as const, code: 'PRESERVATION_OBSERVATION_FAILED' }));
     const unread = gateDecision({ observation, origin: { state: 'unknown', code: 'ORIGIN_NOT_READ' } });
     // Everything the guest itself reports as not preserved is refused without spending a read of `origin`, except an unpublished HEAD:
     // its correction push is leased on the tip Control itself reads here.
@@ -695,9 +731,10 @@ export function createDispatcher(deps: {
       return false;
     };
     const credentialOf = (role: ReviewerRole) => reviewerCredential(ports.reviewerCredentials, role);
+    const { sandbox } = onAdapter(ports, execution.adapter);
     const observeProposal = async () =>
-      ports.sandbox.observeProposal
-        ? ports.sandbox.observeProposal({ environment, round }).catch(() => unavailable('PROPOSAL_IDENTITY_UNAVAILABLE'))
+      sandbox.observeProposal
+        ? sandbox.observeProposal({ environment, round }).catch(() => unavailable('PROPOSAL_IDENTITY_UNAVAILABLE'))
         : unavailable('PROPOSAL_IDENTITY_NOT_COMPOSED');
     let failure: string | null = event.status === 'failure' ? 'HANDOFF_UNAVAILABLE' : null;
     checkStop();
@@ -844,6 +881,7 @@ export function createDispatcher(deps: {
           signal: scope.signal,
           review: plan.review,
           ...reviews.reviewer,
+          ...recordedReviewerBudget(execution.request),
         });
       } catch (error) {
         if (stopping.signal.aborted || scope.interrupted()) throw error;
@@ -941,7 +979,7 @@ export function createDispatcher(deps: {
         authorizedChanges: await authorizedChangesOf(work.work_id, execution),
         developerRequests: await developerRequestsOf(work.work_id),
         ...(await reviewContextOf(work.work_id, execution)),
-        previousFailures: { [plan.role]: reviewerFailure(reviewer) },
+        previousFailures: { [plan.role]: refusedFailure(reviewer) },
         ...continuedSession(plan, decision),
       }).find(item => item.role === plan.role)!;
       const retried = await recordReviewerRetry(session, work.work_id, executionId, round, plan.role, {
@@ -1427,6 +1465,24 @@ export function createDispatcher(deps: {
   }
 
   /**
+   * What the boots of each environment consumed, each read from the adapter its Execution ran on (the same Work's environment may exist
+   * on two adapters), unavailable for an Execution that names no adapter; null when no adapter of the list reports usage.
+   */
+  async function environmentsUsage(owners: readonly { environment: string | null; adapter: string | undefined }[]) {
+    const environments = new Map<string, { environment: EnvironmentRef; sandbox: ExecutionPorts['sandbox'] | null }>();
+    for (const owner of owners)
+      if (owner.environment)
+        environments.set(`${owner.adapter}:${owner.environment}`, {
+          environment: owner.environment as EnvironmentRef,
+          sandbox: recordedSandbox(ports, owner),
+        });
+    const reading = [...environments.values()].filter(item => !item.sandbox || item.sandbox.usage);
+    const reports = await Promise.all(
+      reading.map(item => (item.sandbox ? item.sandbox.usage!({ environment: item.environment }).catch(() => null) : unrecordedUsage)),
+    );
+    return ports.sandboxes.some(item => item.sandbox.usage) ? bootConsumption(reports, 1000) : null;
+  }
+  /**
    * v2 ticket 11 (V2-21): reads what a dropped tool channel left unconfirmed on a boot and records it durably (idempotent). Only a sandbox
    * that declares channel recovery is asked. `unread`: the code of a read or a record that FAILED: visible on the Work's history, and
    * never the same as an empty report.
@@ -1436,15 +1492,12 @@ export function createDispatcher(deps: {
     executionId: string,
     environment: EnvironmentRef,
     boot: BootRef,
+    /** The adapter the boot ran on. */ adapter: string | undefined,
   ): Promise<{ report: ChannelReport | null; unread: string | null }> {
-    if (!asksChannelReport(ports.sandbox.capabilities) || !ports.sandbox.channelReport) return { report: null, unread: null };
-    let report: ChannelReport | null = null;
-    let unread: string | null = null;
-    try {
-      report = await ports.sandbox.channelReport({ environment, boot });
-    } catch {
-      unread = 'CHANNEL_REPORT_UNREADABLE';
-    }
+    const read = await channelReportOf(recordedSandbox(ports, { adapter }), environment, boot);
+    if (!read) return { report: null, unread: null };
+    const { report } = read;
+    let { unread } = read;
     if (report) {
       const recorded = await recordChannelReport(session, work_id, executionId, boot, report).catch(() => 'failed' as const);
       if (recorded === 'failed' || recorded === 'stale') unread = 'CHANNEL_REPORT_NOT_RECORDED';
@@ -1471,17 +1524,20 @@ export function createDispatcher(deps: {
   ): Promise<string> {
     // Final review, standards 4: a report that cannot be read or recorded is never taken for "no uncertain effect". The package says so.
     const effectsUnread = loss.environment
-      ? await readChannelReport(current.work_id, loss.executionId, loss.environment as EnvironmentRef, loss.boot as BootRef).then(read => read.unread)
+      ? await readChannelReport(
+          current.work_id,
+          loss.executionId,
+          loss.environment as EnvironmentRef,
+          loss.boot as BootRef,
+          adapterOfExecution(current, loss.executionId),
+        ).then(read => read.unread)
       : null;
     const fresh = (await readWork(session, current.work_id)) ?? current;
     const earlier = [...fresh.previousExecutions, ...(fresh.execution && fresh.execution.executionId !== execution.executionId ? [fresh.execution] : [])];
-    const environments = [
-      ...new Set(
-        [...earlier.map(item => item.dispatch.environment), prepared.recreated?.environment ?? null].filter((item): item is EnvironmentRef => Boolean(item)),
-      ),
-    ];
-    const reports = ports.sandbox.usage ? await Promise.all(environments.map(environment => ports.sandbox.usage!({ environment }).catch(() => null))) : [];
-    const usage = ports.sandbox.usage ? bootConsumption(reports, 1000) : null;
+    const usage = await environmentsUsage([
+      ...earlier.map(item => ({ environment: item.dispatch.environment, adapter: item.adapter })),
+      { environment: prepared.recreated?.environment ?? null, adapter: execution.adapter },
+    ]);
     // Without a usage report, the boots are the ones Control itself recorded, with the reason it knows.
     const boots: SubstituteBoot[] =
       usage && usage.items.length
@@ -1783,7 +1839,7 @@ export function createDispatcher(deps: {
       prOnlyRecovery: prOnlyRecovery(publication),
       known,
       preservedHeads: preserved,
-      wipPushes: ports.sandbox.capabilities?.persistentDisk === false,
+      wipPushes: preservesOnBranch(recordedCapabilities(ports, basis)),
       refsBefore: publication.refsBefore ?? null,
       observation,
       // Ticket 61: the other Works' own publication expectations (Control state): their own branch at a recorded head is not unexpected.
@@ -1998,15 +2054,17 @@ export function createDispatcher(deps: {
 
   async function execute(work: WorkRecord, execution: ExecutionView) {
     const { executionId } = execution;
+    // Every Sandbox operation of this Execution goes to the adapter it was admitted on.
+    const ports = onAdapter(deps.ports, execution.adapter);
     const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase())!;
     let phase = 'prepare';
-    // v2 (V2-03): decided from the declared capability only. Absent declaration = the MVP sandbox (persistent disk).
-    const diskless = ports.sandbox.capabilities?.persistentDisk === false;
+    // ADR 0011: decided from the declaration only, never from the persistent disk (only cache). Absent declaration = the MVP sandbox.
+    const fromBranch = preservesOnBranch(ports.sandbox.capabilities);
     let environment: EnvironmentRef | undefined;
     let boot: BootRef | undefined;
     // v2 ticket 09 (V2-12): the clock of the CURRENT boot, from the declared capability only (absent = the sandbox never rotates). It is
     // not the Execution timeout: that clock keeps running across a swap.
-    const schedule = diskless ? bootSchedule(ports.sandbox.capabilities?.bootDuration) : null;
+    const schedule = bootSchedule(ports.sandbox.capabilities?.bootDuration);
     let bootMono = 0;
     let bootBegin: 'start' | 'planned-swap' = 'start';
     let bootStartTip: OriginObservation = { state: 'unknown', code: 'ORIGIN_NOT_READ' };
@@ -2083,7 +2141,7 @@ export function createDispatcher(deps: {
       if (!refusedWithoutActivity({ phase: phaseOf, status: result.status, code: result.code })) return;
       const shown = await readWork(session, work.work_id);
       if (shown?.execution?.executionId !== executionId || shown.execution.state !== 'held') return;
-      await reconcileExecution({ session, ports, controllerRunId: deps.controllerRunId ?? 'unknown', inventory: 'empty' }, shown, 'start-refused', {
+      await reconcileExecution({ session, ports: deps.ports, controllerRunId: deps.controllerRunId ?? 'unknown', inventory: 'empty' }, shown, 'start-refused', {
         result: 'confirmed',
         basis: `${phaseOf}-refused:${result.code}`.slice(0, 160),
         environment: phaseOf === 'start' ? (environment ?? null) : null,
@@ -2170,7 +2228,7 @@ export function createDispatcher(deps: {
       }
       if (forced) return false; // held below; the next boot reconciles it with the failure treatment
       const { decision } = await reconcileExecution(
-        { session, ports, controllerRunId: deps.controllerRunId ?? 'unknown', inventory: 'empty' },
+        { session, ports: deps.ports, controllerRunId: deps.controllerRunId ?? 'unknown', inventory: 'empty' },
         shown,
         'administrative-stop',
         { result: 'confirmed', basis: 'sandbox-stop', environment: env, boot: ownBoot },
@@ -2185,7 +2243,7 @@ export function createDispatcher(deps: {
     let gateLoss: { occasion: PreservationOccasion; refusal: GateRefusal; refusals: number } | null = null;
     // v2 ticket 13 (V2-05 item 3, V2-19): this Execution starts the SUBSTITUTE session of a loss: the gate precedes the end of its activation.
     const substitute =
-      diskless && Boolean(execution.interruption && (work.losses ?? []).some(loss => loss.executionId === execution.interruption!.previousExecutionId));
+      fromBranch && Boolean(execution.interruption && (work.losses ?? []).some(loss => loss.executionId === execution.interruption!.previousExecutionId));
     /** Operator decision 6: set when this Execution failed because its tool channel could not be recovered with the environment alive. */
     let channelLost: { at: string; attempts: number } | null = null;
     /**
@@ -2199,9 +2257,9 @@ export function createDispatcher(deps: {
     /** The boot `boot` names already ceased with its work confirmed on `origin` (a planned swap between its two boots): nothing is left to check or lose. */
     let bootCeased = false;
     const checkBeforeStop = async (why: string) => {
-      if (!diskless || !environment || !boot || !activated || unpublished || gateLoss || channelLost || bootCeased) return;
+      if (!fromBranch || !environment || !boot || !activated || unpublished || gateLoss || channelLost || bootCeased) return;
       const branch = execution.request.branch;
-      const { observation, decision } = await checkPreservation(work, { environment, boot, branch });
+      const { observation, decision } = await checkPreservation(work, { environment, boot, branch, adapter: execution.adapter });
       // A clean workspace at the very commit this boot cloned holds nothing the Builder made: nothing to confirm and nothing to lose.
       if (
         decision.outcome === 'refused' &&
@@ -2390,7 +2448,9 @@ export function createDispatcher(deps: {
       let attempt = 1;
       for (; attempt <= gateRefusalLimit; attempt += 1) {
         checkStop();
-        const checked: Awaited<ReturnType<typeof checkPreservation>> = await wait(checkPreservation(work, { environment, boot, branch }, gateState.lease));
+        const checked: Awaited<ReturnType<typeof checkPreservation>> = await wait(
+          checkPreservation(work, { environment, boot, branch, adapter: execution.adapter }, gateState.lease),
+        );
         const { observation, decision } = checked;
         const discarded = await wait(discardedBy(decision, gateState.refused));
         carryCheck(gateState, checked);
@@ -2523,7 +2583,8 @@ export function createDispatcher(deps: {
     };
     // v2 ticket 11 (V2-21): what a dropped tool channel left unconfirmed on this boot, recorded durably before the end and before the stop
     // (idempotent). Only a sandbox that declares channel recovery is asked; a report that cannot be read is retried at the stop.
-    const channelReport = async () => (environment && boot ? (await readChannelReport(work.work_id, executionId, environment, boot)).report : null);
+    const channelReport = async () =>
+      environment && boot ? (await readChannelReport(work.work_id, executionId, environment, boot, execution.adapter)).report : null;
     /**
      * v2 ticket 09 (V2-13): the working Builder is told that the swap is due. Nothing is interrupted: its Host lets the call in flight
      * return and then ends the activation `boot-swap` with the session preserved. A delivery that fails changes nothing here: the boot
@@ -2604,7 +2665,7 @@ export function createDispatcher(deps: {
      * reads the Work branch tip on `origin` itself (Control's own read); an ordinary end is never counted, so nothing is read for it.
      */
     const noteBootEnd = async (end: 'loss' | 'end', code: string = environmentEndedCode) => {
-      if (!diskless || !boot) return;
+      if (!fromBranch || !boot) return;
       const endTip: OriginObservation =
         end === 'end'
           ? { state: 'unknown', code: 'ORIGIN_NOT_READ' }
@@ -2655,8 +2716,8 @@ export function createDispatcher(deps: {
         ...(pinned ? { environment: { ...pinned, repository: work.repository.repository, repositoryId: work.repository.repositoryId } } : {}),
         ...(environmentRetry ? { retryEnvironmentBase: true } : {}),
       });
-      // A sandbox WITH a persistent disk prepares the checkout on the host (MVP §7.3); only one that declares none may return without it.
-      if (prepared.status === 'success' && !('checkout' in prepared) && !diskless) {
+      // The MVP sandbox prepares the checkout on the host (MVP §7.3); one that starts from the branch may return without it.
+      if (prepared.status === 'success' && !('checkout' in prepared) && !fromBranch) {
         await hold(
           'PREPARE_CHECKOUT_MISSING',
           'Preparation did not complete; it is never retried automatically. Inspect the environment (ticket 26 recovery).',
@@ -2683,7 +2744,7 @@ export function createDispatcher(deps: {
         | { outcome: 'rewritten'; startCommit: string; confirmed: string; current: string }
         | { outcome: 'restarted'; startCommit: string; confirmed: string }
         | null = null;
-      if ('checkout' in prepared) checkout = prepared.checkout;
+      if (!fromBranch && 'checkout' in prepared) checkout = prepared.checkout;
       else {
         // v2 ticket 08 (V2-11): continuity is a fact of `origin`. With a commit the preservation gate confirmed, the Work branch tip must be
         // that commit or descend from it (whoever pushed on top of it); the boot then starts at the tip.
@@ -2774,7 +2835,7 @@ export function createDispatcher(deps: {
       // Ticket 48: the Host fingerprint of the checkout BEFORE any boot of this Execution (progress at a budget end is measured from it).
       // v2 ticket 06 (decision 2a): a sandbox without a persistent disk has no checkout on the host; progress is measured on `origin`.
       const atStart =
-        !diskless && ports.sandbox.observeCheckout
+        !fromBranch && ports.sandbox.observeCheckout
           ? await ports.sandbox
               .observeCheckout({ environment: prepared.environment })
               .catch(() => ({ status: 'unavailable' as const, code: 'CHECKOUT_OBSERVATION_FAILED' }))
@@ -3110,17 +3171,17 @@ export function createDispatcher(deps: {
         await activity('question-recorded');
         deps.questionRecorded?.();
         // The activity now waits for an external answer: its credentials are withdrawn (no renewal) and revoked, independently of the ACK.
-        // v2 ticket 07: without a persistent disk the grant stays until the preservation gate accepted (a refusal returns to the Builder, which
+        // On a sandbox that starts from the branch the grant stays until the preservation gate accepted (a refusal returns to the Builder, which
         // publishes with it); it is withdrawn when the Execution ends or is held.
-        if (!diskless) void lifecycle!.withdraw('external-wait', { notifyWorker: true }).catch(() => {});
+        if (!fromBranch) void lifecycle!.withdraw('external-wait', { notifyWorker: true }).catch(() => {});
         return { status: 'recorded' as const };
       };
       // The Host policies of the Builder activation that does the work, and of the one that continues it after a planned swap.
-      // Final review, must-fix 2 (V2-07): without a persistent disk the working Builder may publish work in progress at ANY time, with the
-      // one push of ticket 07 (HEAD to the Work branch, no force); the head named here is unused by that policy. With a persistent disk a
-      // working Builder gets no push policy, as in the MVP.
+      // ADR 0011: on a sandbox that starts from the branch the working Builder may publish work in progress
+      // at ANY time, with its one push (HEAD to the Work branch, no force); the head named here is unused by that policy. On
+      // the MVP sandbox a working Builder gets no push policy.
       const wipPolicy =
-        diskless && !execution.request.publication
+        fromBranch && !execution.request.publication
           ? {
               pushPolicy: {
                 branch: execution.request.branch,
@@ -3569,7 +3630,7 @@ export function createDispatcher(deps: {
                 await checkBeforeStop(stopped.why);
                 const stop = await stopOwnBoot(stopReasonOf(`${stopped.code}: waiting for ${stopped.waiting}`));
                 const { decision } = await reconcileExecution(
-                  { session, ports, controllerRunId: deps.controllerRunId ?? 'unknown', inventory: 'empty' },
+                  { session, ports: deps.ports, controllerRunId: deps.controllerRunId ?? 'unknown', inventory: 'empty' },
                   shown!,
                   'review-retry-limit',
                   {
@@ -3607,10 +3668,10 @@ export function createDispatcher(deps: {
           handle = swapped.handle;
           firstRound = swapped.firstRound;
         }
-        // The activity ended: its clock stops (also before an external wait). v2 ticket 06: an Execution that publishes in this boot keeps its
+        // The activity ended: its clock stops (also before an external wait). An Execution that publishes in this boot keeps its
         // clock until the publication activation ended too (stopped by the `finally` below).
-        // v2 ticket 07: so does one that returns control on a sandbox without a persistent disk, until its preservation gate ended.
-        if (completed.status === 'failure' || !(diskless || execution.request.publishInBoot)) timerStop.abort();
+        // So does one that returns control on a sandbox that starts from the branch, until its preservation gate ended.
+        if (completed.status === 'failure' || !(fromBranch || execution.request.publishInBoot)) timerStop.abort();
         // The session that returned control: the preservation gate returns a refusal to it, and the end records it as the gate left it.
         const returned = { session: completed.status === 'failure' ? null : (completed.session ?? null) };
         if (completed.status === 'question') {
@@ -3648,7 +3709,7 @@ export function createDispatcher(deps: {
             await recordContentLost(session, work.work_id, executionId, request.questionId);
           }
           // v2 ticket 07 (V2-05): the Question is recorded; before the boot ends for the wait, the workspace must be on `origin`.
-          if (diskless) {
+          if (fromBranch) {
             const gated = await preservationGate(substitute ? 'substitute-end' : 'question', returned);
             // Decision 7: the Question stays recorded and pending; the unpublished work is lost and the substitute waits for the answer.
             if (gated === 'lost') await endAsLoss(gateRefusedCode);
@@ -3699,7 +3760,7 @@ export function createDispatcher(deps: {
             }
           }
           // v2 ticket 07 (V2-05): a completed Execution returns control to the waits on GitHub (CI, readiness) and its boot ends: gate first.
-          if (diskless && completed.status === 'success') {
+          if (fromBranch && completed.status === 'success') {
             const gated = await preservationGate(substitute ? 'substitute-end' : 'ci-wait', returned);
             if (gated === 'lost') await endAsLoss(gateRefusedCode);
             if (gated !== 'accepted') return;
@@ -3712,7 +3773,7 @@ export function createDispatcher(deps: {
           // to correct a refusal (the Builder is what failed), so an unpreserved workspace is a loss, visible, under the failure's own code.
           // (A channel that could not be recovered is already a loss of its own, recorded below: Operator decision 6.)
           if (substitute && completed.status === 'failure' && !channelLost && environment && boot && !interrupted()) {
-            const { decision } = await wait(checkPreservation(work, { environment, boot, branch: execution.request.branch }));
+            const { decision } = await wait(checkPreservation(work, { environment, boot, branch: execution.request.branch, adapter: execution.adapter }));
             if (
               (await recordGateCheck(session, work.work_id, executionId, { occasion: 'substitute-end', boot, branch: execution.request.branch, decision })) ===
               'stale'
@@ -3775,7 +3836,7 @@ export function createDispatcher(deps: {
       // Ticket 48: after a budget end whose boot ceased, the Host fingerprints the checkout again; progress decides continuation vs recovery.
       const budgetEnd =
         endCode === budgetExhaustedCode && stop?.cessationConfirmed && environment && !unpublished
-          ? diskless
+          ? fromBranch
             ? {
                 // v2 ticket 06 (decision 2a): the boot left nothing on the host; progress is the Work branch tip on `origin` having advanced.
                 // (A budget end that left unpublished work is a loss: V2-10, one operational recovery and a substitute session.)
@@ -3848,7 +3909,7 @@ export function createDispatcher(deps: {
         // v2 ticket 12 (V2-17): without a persistent disk the death is a LOSS, recorded on the Work before the Slot is released (so before
         // any substitute can start): what Control itself reads on `origin` now (the Work branch tip and whether the terminate hook left a
         // marker ref), never the guest's word. The old session stays where it was recorded, as evidence; nothing continues it.
-        if (diskless && boot && observed && ended.kind === 'advanced')
+        if (fromBranch && boot && observed && ended.kind === 'advanced')
           await recordLossOf(work, execution, { environment: environment ?? null, boot }, observed, elapsed()).catch(() => {});
         if (ended.kind === 'advanced')
           await releaseAfterCessation(session, work.work_id, executionId, stop?.cessationConfirmed ? 'confirmed' : 'unconfirmed').catch(() => {});
@@ -4098,7 +4159,7 @@ export function createDispatcher(deps: {
           return;
         }
         // The first observation of the pass is kept when a later step merely finds nothing more to do.
-        if ((await deps.heldSlots()) >= ports.capacity) {
+        if ((await deps.heldSlots()) >= installationCapacity(ports)) {
           if (!tried.size) observe(null, 'no-slot-available');
           return;
         }
@@ -4119,6 +4180,11 @@ export function createDispatcher(deps: {
   /** Ticket 48: the repository's Builder budget adjustment, under the `builder-v1` model budget only (throws above the maximum). */
   function builderBudgetOf(configuredScope: AccessDependencies['repositories'][number] | undefined) {
     return ports.builder.modelBudget === 'builder-v1' ? builderBudgetPolicy(configuredScope?.builderBudget) : null;
+  }
+  /** The Builder budget adjustment and, under `reviewer-v1` only, the Reviewers' (absent: the release's); throws above either maximum. */
+  function budgetsOf(configuredScope: AccessDependencies['repositories'][number] | undefined) {
+    const reviewerBudget = ports.reviews?.reviewer.modelBudget === 'reviewer-v1' ? reviewerBudgetPolicy(configuredScope?.reviewerBudget) : null;
+    return { builderBudget: builderBudgetOf(configuredScope), ...(reviewerBudget ? { reviewerBudget } : {}) };
   }
   /**
    * The Builder policies of an Execution: publish-only for a publication activation, with the repository's budget adjustment and, except
@@ -4299,23 +4365,31 @@ export function createDispatcher(deps: {
       return true;
     }
     const configuredScope = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
-    // Ticket 48: the repository's Builder budget adjustment (validated by the configuration: at most 2x) travels with the Execution's policies.
-    let builderBudget: ReturnType<typeof builderBudgetPolicy>;
+    // The repository's Builder budget adjustment (validated by the configuration: at most 8x) travels with the Execution's policies,
+    // and its Reviewer budget adjustment with the Execution, under `reviewer-v1` only: a later configuration change never alters them.
+    let budgets: ReturnType<typeof budgetsOf>;
     try {
-      builderBudget = builderBudgetOf(configuredScope);
-    } catch {
-      observe(work.work_id, 'refused', ['BUILDER_BUDGET_ABOVE_MAXIMUM']);
+      budgets = budgetsOf(configuredScope);
+    } catch (error) {
+      observe(work.work_id, 'refused', [(error as Error).message]);
       return true;
     }
+    const { builderBudget, ...reviewerBudget } = budgets;
     const policies = executionPolicies(publication, builderBudget, configuredScope);
-    // v2 ticket 06 (decision 1A): without a persistent disk the Execution publishes its verified commit in its own boot.
-    const publishInBoot = ports.sandbox.capabilities?.persistentDisk === false && !publication && Boolean(ports.reviews?.rounds);
+    // Without a persistent disk the Execution publishes its verified commit in its own boot; admission keeps
+    // this only when the adapter it takes declares no persistent disk.
+    const publishInBoot = !publication && Boolean(ports.reviews?.rounds);
     const admission = await admitExecution(session, {
       ...(interruption ? { interruption } : {}),
       now: (ports.calendar ?? Date).now(),
       work_id: work.work_id,
       attemptId,
-      capacity: ports.capacity,
+      // An unavailable adapter stays eligible by what it declares, with its Slots closed: a Work only it can run waits for them.
+      adapters: ports.sandboxes.map(item => ({
+        adapter: item.adapter,
+        capacity: deps.unavailableAdapters?.includes(item.adapter) ? 0 : item.capacity,
+        capabilities: item.sandbox.capabilities,
+      })),
       authorizationObservedAt: authorization.observedAt,
       request: {
         ticket: work.ticket.url,
@@ -4323,6 +4397,7 @@ export function createDispatcher(deps: {
         base: startBranch(work),
         branch: workBranchName(work.ticket, work.work_id),
         policies,
+        ...reviewerBudget,
         ...ticketText.request,
         ...(publication ? { publication } : {}),
         ...(reconciliation ? { reconciliation } : {}),

@@ -144,6 +144,8 @@ const mcpOf = (execution: ExecutionView): ChainExecutionView['mcp'] => ({
   calls: execution.end?.mcpCalls ?? {},
 });
 
+/** The adapter an Execution names, null in the view for one recorded before storage format 5. */
+const adapterView = (execution: ExecutionView) => execution.adapter ?? null;
 function chainExecution(execution: ExecutionView): ChainExecutionView {
   return {
     executionId: execution.executionId,
@@ -153,6 +155,7 @@ function chainExecution(execution: ExecutionView): ChainExecutionView {
     purpose: purposeOf(execution),
     outcome: execution.end?.outcome ?? null,
     code: execution.end?.code ?? execution.held?.code ?? null,
+    adapter: adapterView(execution),
     environment: execution.dispatch.environment,
     boot: execution.dispatch.boot,
     startedAt: execution.start?.confirmedAt ?? null,

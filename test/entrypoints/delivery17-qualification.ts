@@ -117,7 +117,7 @@ export function plan() {
     ],
     execution: {
       capacity: 0,
-      note: 'deliver/retry compose cleanup ports only through ExecutionPorts; capacity 0 means no reservation, hold or activation of any Work',
+      note: 'deliver/retry compose cleanup ports only through AdapterExecutionPorts; capacity 0 means no reservation, hold or activation of any Work',
     },
     guards: [
       'one-shot intent tombstones',
@@ -329,19 +329,24 @@ async function owner(phase: 'deliver' | 'retry') {
     polling: { intervalSeconds: pollingSeconds },
     // Capacity 0: the dispatcher never reserves a Slot or holds any Work in these phases (only the delivery desk acts).
     execution: {
-      configuration,
-      capacity: 0,
       builder: { skillPack: 'factory-skills-v6' as never, modelBudget: 'builder-v1', copyOutput: true },
       credentials: { issue: refused('issue'), revoke: async () => ({ kind: 'not-attempted', nextStep: 'nothing issued' }) },
-      sandbox: {
-        prepare: refused('prepare'),
-        start: refused('start'),
-        async stop(input) {
-          const result = await sandbox.stop(input);
-          log({ call: 'stop', input, result });
-          return result;
+      sandboxes: [
+        {
+          adapter: 'sandbox',
+          capacity: 0,
+          configuration: configuration,
+          sandbox: {
+            prepare: refused('prepare'),
+            start: refused('start'),
+            async stop(input) {
+              const result = await sandbox.stop(input);
+              log({ call: 'stop', input, result });
+              return result;
+            },
+          },
         },
-      },
+      ],
       workers: { activate: refused('activate'), deliver: async () => ({ status: 'failure', code: 'RECIPE_NO_ACTIVATION' }) },
       cleanup: {
         async remove(input) {

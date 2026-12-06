@@ -23,11 +23,16 @@ async function harness(t: { after(fn: () => Promise<void>): void }, refusals: Re
   const doubles = recoveryDoubles(dir, [], { startRefusal: () => start.shift() });
   const execution = {
     ...doubles.ports,
-    sandbox: {
-      ...doubles.ports.sandbox,
-      ...(reports.usage ? { usage: async (input: { environment: string }) => reports.usage!(input.environment) } : {}),
-      ...(reports.builds ? { environmentBuilds: async () => reports.builds!() } : {}),
-    },
+    sandboxes: [
+      {
+        ...doubles.ports.sandboxes[0]!,
+        sandbox: {
+          ...doubles.sandbox,
+          ...(reports.usage ? { usage: async (input: { environment: string }) => reports.usage!(input.environment) } : {}),
+          ...(reports.builds ? { environmentBuilds: async () => reports.builds!() } : {}),
+        },
+      },
+    ],
   };
   const time = manualClock();
   const control: Control = await openControl({
@@ -162,20 +167,24 @@ test('the usage of a Work shows every boot the sandbox reports and their accumul
   const view = (await h.control.inspect({ kind: 'usage', work_id: work.work_id })) as UsageView;
   const usage = view.works[0]!;
   assert.deepEqual(asked, [work.execution!.dispatch.environment]);
-  assert.deepEqual(usage.boots, {
-    sandboxes: ['Some sandbox'],
-    unit: 'sandbox-seconds',
-    seconds: 690.5,
-    measured: 2,
-    running: 0,
-    unknown: 0,
-    notRun: 1,
-    lowerBound: false,
-    measurement: 'complete',
-    code: null,
-    omitted: 0,
-    items: boots,
-  });
+  // The single `sandbox` form is a list of one adapter, named `sandbox`.
+  assert.deepEqual(usage.boots, [
+    {
+      adapter: 'sandbox',
+      sandboxes: ['Some sandbox'],
+      unit: 'sandbox-seconds',
+      seconds: 690.5,
+      measured: 2,
+      running: 0,
+      unknown: 0,
+      notRun: 1,
+      lowerBound: false,
+      measurement: 'complete',
+      code: null,
+      omitted: 0,
+      items: boots,
+    },
+  ]);
   // The existing consumption stays where it was.
   assert.equal(usage.time.executions, 1);
   assert.ok(usage.budget.recoveries);
@@ -190,21 +199,18 @@ test('a boot with unknown seconds makes the Work total a lower bound: unknown is
   ];
   const h = await harness(t, [], { usage: () => ({ status: 'reported', name: 'Some sandbox', unit: 'sandbox-seconds', boots }) });
   await h.completed();
-  const usage = ((await h.control.inspect({ kind: 'usage' })) as UsageView).works[0]!;
-  assert.deepEqual(
-    [usage.boots!.seconds, usage.boots!.measured, usage.boots!.unknown, usage.boots!.running, usage.boots!.lowerBound, usage.boots!.measurement],
-    [600, 1, 1, 1, true, 'partial'],
-  );
+  const usage = ((await h.control.inspect({ kind: 'usage' })) as UsageView).works[0]!.boots![0]!;
+  assert.deepEqual([usage.seconds, usage.measured, usage.unknown, usage.running, usage.lowerBound, usage.measurement], [600, 1, 1, 1, true, 'partial']);
   const only = await harness(t, [], { usage: () => ({ status: 'reported', name: 'Some sandbox', unit: 'sandbox-seconds', boots: [boots[1]!] }) });
   await only.completed();
-  const none = ((await only.control.inspect({ kind: 'usage' })) as UsageView).works[0]!.boots!;
+  const none = ((await only.control.inspect({ kind: 'usage' })) as UsageView).works[0]!.boots![0]!;
   assert.deepEqual([none.seconds, none.lowerBound, none.measurement], [null, true, 'unavailable'], 'nothing measured is not zero seconds');
 });
 
 test('a sandbox that does not measure boots, or whose report fails, shows boot usage as unavailable with the reason; one that has no such report shows nothing new', async t => {
   const unavailable = await harness(t, [], { usage: () => ({ status: 'unavailable', code: 'BOOT_USAGE_NOT_MEASURED' }) });
   await unavailable.completed();
-  const first = ((await unavailable.control.inspect({ kind: 'usage' })) as UsageView).works[0]!.boots!;
+  const first = ((await unavailable.control.inspect({ kind: 'usage' })) as UsageView).works[0]!.boots![0]!;
   assert.deepEqual([first.measurement, first.code, first.seconds, first.items], ['unavailable', 'BOOT_USAGE_NOT_MEASURED', null, []]);
   const failing = await harness(t, [], {
     usage: () => {
@@ -212,7 +218,7 @@ test('a sandbox that does not measure boots, or whose report fails, shows boot u
     },
   });
   await failing.completed();
-  const second = ((await failing.control.inspect({ kind: 'usage' })) as UsageView).works[0]!.boots!;
+  const second = ((await failing.control.inspect({ kind: 'usage' })) as UsageView).works[0]!.boots![0]!;
   assert.deepEqual([second.measurement, second.code, second.seconds], ['unavailable', 'BOOT_USAGE_OBSERVATION_FAILED', null]);
   const absent = await harness(t);
   await absent.completed();
@@ -234,7 +240,7 @@ test('the installation usage shows the environment builds per key as the sandbox
   const h = await harness(t, [], { builds: () => ({ status: 'reported', keys }) });
   await h.completed();
   const installation = (await h.control.inspect({ kind: 'usage' })) as UsageView;
-  assert.deepEqual(installation.environmentBuilds, { status: 'reported', builds: 2, omitted: 0, keys });
+  assert.deepEqual(installation.environmentBuilds, [{ adapter: 'sandbox', status: 'reported', builds: 2, omitted: 0, keys }]);
   // One Work's usage is about that Work: builds are shared by key across Works and belong to the installation view.
   const work = await h.work();
   assert.equal('environmentBuilds' in ((await h.control.inspect({ kind: 'usage', work_id: work.work_id })) as UsageView), false);
