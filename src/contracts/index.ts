@@ -335,6 +335,7 @@ export const reviewVerdictLimits = {
   'coverage.examined': { max: 120, unit: 'items' },
   'coverage.examined[]': { max: 1024, unit: 'characters' },
   findings: { max: 40, unit: 'items' },
+  'findings[].id': { max: 32, unit: 'characters' },
   'findings[].reference': { max: 512, unit: 'characters' },
   'findings[].location.path': { max: 1024, unit: 'characters' },
   'findings[].summary': { max: 800, unit: 'characters' },
