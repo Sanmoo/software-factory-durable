@@ -221,6 +221,7 @@ test('MANDATORY (V2-17..V2-19): loss with a recorded uncertain effect: the subst
   // V2-18: the package. A new session (nothing continued), the notice first, then the explicit recovery instruction from Control's records.
   const [, package_, correction] = h.activations() as [Activation, Activation, Activation];
   assert.deepEqual([package_.phaseId, package_.continuation, package_.executionId], ['builder-recovery', null, substitute.executionId]);
+  assert.deepEqual([substitute.request.session?.mode, substitute.request.session?.reason], ['replace', 'ENVIRONMENT_LOST'], 'a loss replaces the session');
   assert.ok(package_.prompt.startsWith('Factory notice (new boot): this environment was RECREATED'), package_.prompt.slice(0, 120));
   assert.ok(package_.prompt.includes('Factory substitute-session package (recovery after a LOSS) for Ticket https://github.com/acme/project/issues/3.'));
   assert.ok(package_.prompt.includes(`work=${asked.work_id} execution=${substitute.executionId} lost-execution=${first.executionId}`));

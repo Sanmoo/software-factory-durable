@@ -179,7 +179,7 @@ import {
 } from './publication.js';
 import { purposeOf } from './execution.js';
 import { installationCapacity, onAdapter, recordedCapabilities, recordedSandbox, unrecordedUsage } from './adapters.js';
-import type { SessionObservation, SessionRef } from '../types.js';
+import type { SessionRef } from '../types.js';
 import {
   bootCapacityWait,
   environmentEndedCode,
@@ -1182,58 +1182,66 @@ export function createDispatcher(deps: {
         decision: ExecutionView['request']['session'];
         continuation: SessionRef | null;
         /** A recovery that resumes the preserved session: the new-session plan used when the Workers refuse that session. */
-        fallback?: { prompt: string; decision: NonNullable<ExecutionView['request']['session']> } | null;
+        fallback?: { prompt: string; decision: NonNullable<ExecutionView['request']['session']> };
       }
     | { kind: 'refused'; reasons: string[] }
     | { kind: 'insufficient'; reasons: string[] };
   /** A recovery resumes the session when its prompt fits, with the new-session plan as its fallback; otherwise it starts the new session. */
-  function recoveryPlan(decision: NonNullable<ExecutionView['request']['session']>, resumed: string | null, fresh: string | null): Plan {
-    if (decision.mode === 'continue' && resumed)
+  function recoveryPlan(decision: NonNullable<ExecutionView['request']['session']>, resumedPrompt: string | null, freshPrompt: string | null): Plan {
+    if (decision.mode === 'continue' && resumedPrompt)
       return {
         kind: 'ready',
-        prompt: resumed,
+        prompt: resumedPrompt,
         resume: null,
         decision,
         continuation: decision.previous,
-        fallback: fresh ? { prompt: fresh, decision: { ...decision, mode: 'replace' } } : null,
+        ...(freshPrompt ? { fallback: { prompt: freshPrompt, decision: { ...decision, mode: 'replace' as const } } } : {}),
       };
-    if (!fresh) return { kind: 'insufficient', reasons: ['PROMPT_TOO_LARGE'] };
+    if (!freshPrompt) return { kind: 'insufficient', reasons: ['PROMPT_TOO_LARGE'] };
     const replaced = decision.mode === 'continue' ? { ...decision, mode: 'replace' as const, reason: 'CONTINUATION_TOO_LARGE' } : decision;
-    return { kind: 'ready', prompt: fresh, resume: null, decision: replaced, continuation: null };
+    return { kind: 'ready', prompt: freshPrompt, resume: null, decision: replaced, continuation: null };
   }
-  /** What Control knows of the session `previous` recorded: whether its environment was lost decides before any observation. */
-  const sessionFactsOf = (previous: ExecutionView, current: WorkRecord | null | undefined) => ({
-    session: previous.end?.session ?? null,
-    skillPack: previous.request.skillPack,
-    policies: previous.request.policies,
-    environmentLost: Boolean(previous.environmentEnd) || Boolean(current?.losses?.some(loss => loss.executionId === previous.executionId)),
-  });
-  /** The Host's observation of the session `previous` recorded; none when there is no session or it would describe a lost workspace. */
-  async function observedSession(
+  /**
+   * Whether the next activation continues the session `previous` recorded or replaces it (`sessionDecision`). A lost environment or a branch
+   * that no longer continues what that session knew replaces it before any observation; otherwise the Host observes the session.
+   */
+  async function decideSession(
     work: WorkRecord,
     execution: ExecutionView,
     previous: ExecutionView,
     current: WorkRecord | null | undefined,
     prepared: Prepared,
-  ): Promise<SessionObservation | null> {
-    const facts = sessionFactsOf(previous, current);
-    if (!facts.session || !ports.workers.observe || facts.environmentLost || originChangeOf(prepared.recreated?.continuity)) return null;
-    return (
-      await ports.workers
-        .observe({
-          workId: work.work_id,
-          executionId: previous.executionId,
-          invocationId: previous.invocationId,
-          session: facts.session,
-          next: { ...observedSessionPolicies(execution.request.policies), handoff: Boolean(ports.reviews) },
-        })
-        .catch(() => ({ session: { state: 'unavailable' as const, code: 'SESSION_OBSERVATION_FAILED', differences: [] }, limitations: [] }))
-    ).session;
+    pack: ExecutionView['request']['skillPack'],
+  ): Promise<NonNullable<ExecutionView['request']['session']>> {
+    const recorded = previous.end?.session ?? null;
+    const facts: Parameters<typeof sessionDecision>[0]['previous'] = {
+      session: recorded,
+      skillPack: previous.request.skillPack,
+      policies: previous.request.policies,
+      environmentLost: Boolean(previous.environmentEnd) || Boolean(current?.losses?.some(loss => loss.executionId === previous.executionId)),
+      originChanged: originChangeOf(prepared.recreated?.continuity),
+    };
+    const observation =
+      recorded && ports.workers.observe && !facts.environmentLost && !facts.originChanged
+        ? (
+            await ports.workers
+              .observe({
+                workId: work.work_id,
+                executionId: previous.executionId,
+                invocationId: previous.invocationId,
+                session: recorded,
+                next: { ...observedSessionPolicies(execution.request.policies), handoff: Boolean(ports.reviews) },
+              })
+              .catch(() => ({ session: { state: 'unavailable' as const, code: 'SESSION_OBSERVATION_FAILED', differences: [] }, limitations: [] }))
+          ).session
+        : null;
+    const decided = sessionDecision({ previous: facts, next: { skillPack: pack, policies: execution.request.policies }, observation });
+    return { mode: decided.mode, reason: decided.reason, previousExecutionId: previous.executionId, previous: recorded, decidedAt: new Date().toISOString() };
   }
   /**
-   * First prompt of a Builder activation (spec §5.5/§6.1/§6.2): `/implement <ticket>` at the start (with any authorized scope change);
-   * after an answer or an authorized scope change, `continue` in the previous session when it is recorded, intact and compatible, or an
-   * explicit recovery instruction with the replacement reason and the recoverable context. Insufficient context blocks.
+   * First prompt of a Builder activation: `/implement <ticket>` at the start (with any authorized scope change); after an answer, an
+   * authorized scope change or a recovery on a preserved environment, `continue` in the previous session when it is recorded, intact and
+   * compatible, or an explicit recovery instruction with the replacement reason and the recoverable context. Insufficient context blocks.
    */
   async function activationPlan(work: WorkRecord, execution: ExecutionView, prepared: Prepared, pack: ExecutionView['request']['skillPack']): Promise<Plan> {
     const recreated = prepared.recreated?.notice ?? null;
@@ -1348,21 +1356,9 @@ export function createDispatcher(deps: {
         return new TextEncoder().encode(text).length <= promptBudgetBytes ? text : null;
       };
       // A preserved environment resumes the session the interrupted Execution recorded; a loss or a diverged `origin` replaces it.
-      const recorded = previous.end?.session ?? null;
-      const decided = sessionDecision({
-        previous: { ...sessionFactsOf(previous, current), originChanged: originChangeOf(prepared.recreated?.continuity) },
-        next: { skillPack: pack, policies: execution.request.policies },
-        observation: await observedSession(work, execution, previous, current, prepared),
-      });
-      const decision = {
-        mode: decided.mode,
-        reason: decided.reason,
-        previousExecutionId: previous.executionId,
-        previous: recorded,
-        decidedAt: new Date().toISOString(),
-      };
-      const resumed =
-        decided.mode === 'continue'
+      const decision = await decideSession(work, execution, previous, current, prepared, pack);
+      const resumedPrompt =
+        decision.mode === 'continue'
           ? bounded(
               framed(
                 interruptionResumptionPrompt({
@@ -1377,7 +1373,7 @@ export function createDispatcher(deps: {
               ),
             )
           : null;
-      return recoveryPlan(decision, resumed, bounded(prompt));
+      return recoveryPlan(decision, resumedPrompt, bounded(prompt));
     }
     if (!resume) {
       // Bounded like every resumption prompt: an over-large initial prompt blocks explicitly instead of being truncated.
@@ -1423,24 +1419,12 @@ export function createDispatcher(deps: {
       trigger: { answer: Boolean(answered?.answer), scopeUpdates: updates.length, repair: resume.reason === 'REPAIR_REQUESTED' },
     });
     if (!context.sufficient) return { kind: 'insufficient', reasons: context.reasons };
-    const recorded = previous.end?.session ?? null;
-    const decided = sessionDecision({
-      // v2 ticket 13 (Operator decision 8): a branch that no longer continues what that session knew gets a substitute session.
-      previous: { ...sessionFactsOf(previous, current), originChanged: originChangeOf(prepared.recreated?.continuity) },
-      next: { skillPack: pack, policies: execution.request.policies },
-      observation: await observedSession(work, execution, previous, current, prepared),
-    });
-    const decision = {
-      mode: decided.mode,
-      reason: decided.reason,
-      previousExecutionId: previous.executionId,
-      previous: recorded,
-      decidedAt: new Date().toISOString(),
-    };
+    const decision = await decideSession(work, execution, previous, current, prepared, pack);
+    const recorded = decision.previous;
     const answer = answered?.answer
       ? { text: answered.answer.text, author: answerAuthorLabel(answered.answer.author), origin: answered.answer.origin.kind }
       : null;
-    if (decided.mode === 'continue') {
+    if (decision.mode === 'continue') {
       const continued = continuationPrompt({
         executionId: execution.executionId,
         previousExecutionId: previous.executionId,
@@ -1496,7 +1480,7 @@ export function createDispatcher(deps: {
       previousExecutionId: previous.executionId,
       question: answered ? { questionId: answered.questionId, question: answered.content.question, context: answered.content.context } : null,
       answer,
-      replacement: { reason: decided.reason },
+      replacement: { reason: decision.reason },
       known,
       reviewRounds: Boolean(ports.reviews?.rounds),
       ...(repair ? { repair } : {}),

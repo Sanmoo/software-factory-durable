@@ -371,7 +371,8 @@ o serviço confirma o fim de um ambiente em uso, a Factory registra uma **perda*
 boot, o motivo informado pelo serviço, o último commit confirmado (a ponta da branch do Trabalho lida
 pela própria Factory no `origin` naquele momento), o tempo da Execução e a sessão antiga, que fica
 guardada como evidência. Depois de uma perda essa sessão não é continuada: a Recuperação abre uma
-sessão substituta. Quando o ambiente foi preservado, a Recuperação retoma a sessão anterior
+sessão substituta. Quando o ambiente foi preservado depois de uma interrupção ou de um orçamento
+esgotado, a Recuperação retoma a sessão anterior
 ([ADR 0016](adr/0016-recovery-resumes-the-preserved-session.md)); o campo `session` de cada Execução
 em `factory show` diz se ela foi retomada (`continue`) ou substituída (`replace`) e por quê.
 
