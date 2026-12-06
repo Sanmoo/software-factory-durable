@@ -67,6 +67,12 @@ test('build: one exclusive archive with checksum and manifest declaring the Node
   // Identity and pins only, without the entry lists of the release or of its guest assets.
   assert.deepEqual([manifest.files, manifest.guestAssets.files, manifest.guestAssets.manifestSha256], [undefined, undefined, manifestSha256]);
   assert.deepEqual(manifest.node, { version: '24.21.0', major: 24, minimum: '24.21.0' });
+  // The Factory's static binary ships for each Sandbox architecture, pinned by its hash.
+  for (const platform of ['linux-amd64', 'linux-arm64']) {
+    const pin = manifest.agent[platform];
+    assert.equal(pin.path, `agent/${platform}/factory-agent`);
+    assert.equal(pin.sha256, sha(await readFile(join(root, 'releases', id, pin.path))), platform);
+  }
   const { metadata } = manifest;
   // The SQLite that runs is the host Node's: the release declares none (the running storage records it).
   assert.deepEqual([metadata.sqlite, metadata.node.versions.sqlite], [undefined, undefined]);

@@ -210,6 +210,13 @@ const manifestSchema = z
       .strictObject({ version: nodeVersion, major: z.number().int().positive(), minimum: nodeVersion })
       .refine(value => Number(value.minimum.split('.')[0]) === value.major),
     launcher: z.strictObject({ path: z.literal('factory'), sha256 }),
+    /** The Factory's static binary per Sandbox architecture; absent in a release built before it existed. */
+    agent: z
+      .strictObject({
+        'linux-amd64': z.strictObject({ path: z.literal('agent/linux-amd64/factory-agent'), sha256 }),
+        'linux-arm64': z.strictObject({ path: z.literal('agent/linux-arm64/factory-agent'), sha256 }),
+      })
+      .optional(),
     /** #62: absent in a release built without guest assets; only the Lambda adapter, which never boots them, can run it. */
     guestAssets: z
       .strictObject({
