@@ -99,10 +99,27 @@ function containedFailureText(code: string, native: Error, elapsedMs: number): s
   return `${native.message}; it ran ${(elapsedMs / 1000).toFixed(1)} s and was ended with everything it started, except processes isolated with setsid. The session goes on.`;
 }
 
-// Private optional capability extension only: upstream SDK types remain truthful.
-type DrainAwareOptions = Parameters<BashOperations['exec']>[2] & {
-  onDataAsync?: (data: Buffer) => Promise<void>;
-};
+type ExecOptions = Parameters<BashOperations['exec']>[2];
+
+/**
+ * The most output of one command the Factory passes to the native tool, which holds it in memory while the host disk is held: the worker's
+ * memory bound per command. The Sandbox records keep the whole output.
+ */
+export const bashOutputCapBytes = 64 * 1024 * 1024;
+const capNotice = `\n\n[Output cut at ${bashOutputCapBytes / 1024 / 1024}MB: only the first ${bashOutputCapBytes / 1024 / 1024}MB of this command reached this result; the command ran to its end.]`;
+/** The native tool's output callback, passed at most the cap of the command's bytes; `onCut` hears every byte past it. */
+function capped(onData: ExecOptions['onData'], onCut: () => void): (data: Buffer) => void {
+  let passed = 0;
+  return data => {
+    const room = bashOutputCapBytes - passed;
+    passed += data.length;
+    if (room >= data.length) return onData(data);
+    if (room > 0) onData(data.subarray(0, room));
+    onCut();
+  };
+}
+/** The native result with the cap notice, which the model reads, after its text. */
+const withCapNotice = <T extends { content: unknown[] }>(result: T): T => ({ ...result, content: [...result.content, { type: 'text', text: capNotice }] });
 
 /** Native Bash with COMPLETE remote operations. Only explicit trusted Host policy
  * copies completed native-truncated output. Host spill remains private SDK state. */
@@ -136,15 +153,14 @@ export function builderBash(
     timeoutFailure
       ? { kind: 'command-timeout', command: input.command, timeoutSeconds: input.timeout!, durationMs: Math.round(performance.now() - startedAt) }
       : undefined;
-  const native = (completed?: (result: Extract<ReadResult, { status: 'success' }>) => void, contained?: (code: string) => void) =>
+  const native = (completed?: (result: Extract<ReadResult, { status: 'success' }>) => void, contained?: (code: string) => void, cut?: () => void) =>
     createBashTool('/workspace', {
       exposeSessionEnvironment: false,
       // Replace, never inherit the SDK's parent environment clone. Owner independently
       // selects its fixed guest env (no parent variable) and /workspace, regardless of this untrusted callback input.
       spawnHook: ({ command }) => ({ command, cwd: bashCwd, env: {} }),
       operations: {
-        async exec(command, _cwd, options: DrainAwareOptions) {
-          if (typeof options.onDataAsync !== 'function') throw new Error('BASH_ASYNC_CAPTURE_REQUIRED');
+        async exec(command, _cwd, options) {
           if (failed) throw new Error('BASH_INVOCATION_REVOKED');
           if (options.signal?.aborted) {
             critical();
@@ -153,7 +169,7 @@ export function builderBash(
           const result = await sandbox.executeTool(
             context,
             { name: 'bash', command, callId: randomUUID(), ...(options.timeout === undefined ? {} : { timeout: options.timeout }) },
-            options.onDataAsync,
+            capped(options.onData, () => cut?.()),
             options.signal,
           );
           if (result.status === 'failure') {
@@ -212,6 +228,7 @@ export function builderBash(
       // The code of a failure of THIS command that ends only this call (never critical). An indeterminate result (v2 ticket 11) takes no
       // "after" probe as its evidence; a command ended for its timeout does, as its whole process group is confirmed ended.
       let containedCode: string | undefined;
+      let cut = false;
       const probe = async () => (snapshot && !signal?.aborted ? snapshot().catch(() => null) : null);
       const record = (code: string | null) => {
         if (observed || !observe) return;
@@ -234,6 +251,9 @@ export function builderBash(
           },
           code => {
             containedCode = code;
+          },
+          () => {
+            cut = true;
           },
         ).execute(callId, input, signal, onUpdate);
         if (copyEnabled && presented.details?.truncation?.truncated === true) {
@@ -261,7 +281,7 @@ export function builderBash(
         }
         afterSha = await probe();
         record(null);
-        return presented;
+        return cut ? withCapNotice(presented) : presented;
       } catch (error) {
         if (containedCode !== undefined && !failed && !signal?.aborted) {
           if (containedCode === timeoutTerminated) afterSha = await probe();
@@ -284,7 +304,7 @@ export function builderBash(
 /** What the model reads in place of the native "Full output" path of a truncated reviewer output (no copy exists, and a host path means nothing). */
 const reviewerTruncationNotice = 'Output truncated and not recoverable: repeat the command with a smaller selection (head, a narrower search, one file)]';
 /** The error a failed reviewer command answers with: the timeout, the abort or the Sandbox's own code. It ends nothing else. */
-function reviewerFailure(code: string, options: DrainAwareOptions): Error {
+function reviewerFailure(code: string, options: ExecOptions): Error {
   if (code === 'BASH_TIMEOUT_EFFECTS_UNKNOWN' || code === 'BASH_TIMEOUT_TERMINATED') return new Error(`timeout: ${options.timeout}`);
   return new Error(options.signal?.aborted ? 'aborted' : code);
 }
@@ -294,16 +314,18 @@ function reviewerFailure(code: string, options: DrainAwareOptions): Error {
  * No output copy (a truncated output is repeated with a smaller selection), no gate evidence and no push policy.
  */
 export function reviewerBash(context: ToolContext, sandbox: ToolProjection): ToolDefinition {
+  let cut = false;
   const definition = createBashTool('/workspace', {
     exposeSessionEnvironment: false,
     spawnHook: ({ command }) => ({ command, cwd: bashCwd, env: {} }),
     operations: {
-      async exec(command, _cwd, options: DrainAwareOptions) {
-        if (typeof options.onDataAsync !== 'function') throw new Error('BASH_ASYNC_CAPTURE_REQUIRED');
+      async exec(command, _cwd, options) {
         const result = await sandbox.executeTool(
           context,
           { name: 'bash', command, callId: randomUUID(), ...(options.timeout === undefined ? {} : { timeout: options.timeout }) },
-          options.onDataAsync,
+          capped(options.onData, () => {
+            cut = true;
+          }),
           options.signal,
         );
         if (result.status === 'failure') throw reviewerFailure(result.code, options);
@@ -327,8 +349,10 @@ export function reviewerBash(context: ToolContext, sandbox: ToolProjection): Too
       if (context.role === 'builder') throw new Error('BASH_ROLE_DENIED');
       if (running) throw new Error('BASH_IN_PROGRESS');
       running = true;
+      cut = false;
       try {
-        const result = await definition.execute(callId, args as { command: string; timeout?: number }, signal, onUpdate);
+        const executed = await definition.execute(callId, args as { command: string; timeout?: number }, signal, onUpdate);
+        const result = cut ? withCapNotice(executed) : executed;
         const host = result.details?.fullOutputPath;
         if (host === undefined) return result;
         const { fullOutputPath: _path, ...details } = result.details ?? {};
