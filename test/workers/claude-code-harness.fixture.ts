@@ -16,9 +16,12 @@ import { attemptShell, triagerAttempt, type TriagerAttemptOptions } from './clau
 // transport and Records. The binary's own behaviour (its inventory, resume, retries, process lifetime) is proved against the binary itself
 // in the process tests; the double runs no hook and resumes no session.
 
-/** A scripted response, a request the binary retries with this error class until the session ends (ten attempts at most), or a request that
- * takes this long before answering. */
-export type HarnessTurn = ScriptedTurn | { retry: string } | { waitMs: number };
+/**
+ * A scripted response, a request the binary retries with this error class until the session ends (ten attempts at most), or a request that
+ * takes this long before answering. As the first turn only, `announce` replaces the inventory the binary announces, or with `null` ends the
+ * binary before it announces a session.
+ */
+export type HarnessTurn = ScriptedTurn | { retry: string } | { waitMs: number } | { announce: string[] | null };
 type SdkTool = { name: string; handler(args: unknown, extra: unknown): Promise<{ content: unknown[]; isError?: boolean }> };
 
 /** What the doubled Harness saw: the session options, each request to the model, and each tool call with its result. */
@@ -38,7 +41,9 @@ function doubledQuery(turns: HarnessTurn[], log: HarnessLog) {
       const input = prompt[Symbol.asyncIterator]();
       // The prompt is appended without inference: the binary announces its inventory and writes its session file.
       await input.next();
-      yield message({ type: 'system', subtype: 'init', tools: options.allowedTools, model: options.model, session_id: sessionId });
+      const announced = turns[0] && 'announce' in turns[0] ? (turns.shift() as { announce: string[] | null }).announce : options.allowedTools;
+      if (announced === null) return;
+      yield message({ type: 'system', subtype: 'init', tools: announced, model: options.model, session_id: sessionId });
       const native = join(options.env!.CLAUDE_CONFIG_DIR!, 'projects', 'double');
       await mkdir(native, { recursive: true });
       await writeFile(join(native, `${sessionId}.jsonl`), `${JSON.stringify({ sessionId })}\n`);
@@ -46,6 +51,7 @@ function doubledQuery(turns: HarnessTurn[], log: HarnessLog) {
       if ((await input.next()).done) return;
       for (let turn = turns.shift(); turn; turn = turns.shift()) {
         if (signal.aborted) return;
+        assert.ok(!('announce' in turn), 'only the first turn announces');
         if ('retry' in turn) {
           for (let attempt = 1; attempt <= 10 && !signal.aborted; attempt++) {
             log.requests++;

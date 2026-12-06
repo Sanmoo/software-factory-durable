@@ -47,7 +47,7 @@
     },
     "test/workers/claude-code-triager-process.test.ts": {
       "slow": true,
-      "reason": "Launches the real Claude Code binary under a Triager agent process in each of its 2 tests, one of them a real SIGKILL of the agent (testing.md: real crashes stay out of fast). 1.8 s alone (2026-12-06). The Triager's policies run in fast on the doubled Harness in claude-code-triager-session.test.ts."
+      "reason": "Launches the real Claude Code binary under a Triager agent process in each of its 2 tests, one of them a real SIGKILL of the agent (docs/guides/testing-strategy.md: real crashes stay out of fast). 1.8 s alone (2026-12-06). The Triager's policies run in fast on the doubled Harness in claude-code-triager-session.test.ts."
     },
     "test/workers/claude-code-triager-failures.test.ts": {
       "slow": true,
@@ -55,7 +55,7 @@
     },
     "test/workers/claude-code-triager-mcp.test.ts": {
       "slow": true,
-      "reason": "Launches the real Claude Code binary under a Triager agent process, with local MCP server doubles, in each of its 3 tests: 3.3 s alone (2026-12-06). The ticket asks for the agent process boundary: only it proves the binary never gets a server's address or token."
+      "reason": "Launches the real Claude Code binary under a Triager agent process, with local MCP server doubles, in each of its 3 tests: 3.3 s alone (2026-12-06). Only the agent process boundary proves the binary never gets a server's address or token: the doubled Harness runs the MCP client and the tools in the test process."
     },
     "test/workers/sdk-profile.test.ts": {
       "full": true,
@@ -123,7 +123,7 @@
     },
     "test/control/recovery-crash.test.ts": {
       "slow": true,
-      "reason": "The one real SIGKILL of a controller child process with a tool call in flight, then a new Control on the same storage through the recovery Execution and a restart (testing.md: real crashes stay out of fast)."
+      "reason": "The one real SIGKILL of a controller child process with a tool call in flight, then a new Control on the same storage through the recovery Execution and a restart (docs/guides/testing-strategy.md: real crashes stay out of fast)."
     },
     "test/entrypoints/triager-agent.test.ts": {
       "slow": true,
@@ -133,7 +133,7 @@
     "test/entrypoints/triage-crash.test.ts": {
       "slow": true,
       "requires": ["systemd-user"],
-      "reason": "The one real SIGKILL of a controller child during an investigation, with the real Investigation Environment (transient unit of the user manager, production Triager agent inside it), then a new Control on the same storage that stops the unit and investigates again in a second unit. Fails, never skips, without bwrap (testing.md: real crashes stay out of fast). Requires the systemd user manager (transient units): a host without one, like the Factory's Alpine guest, runs it in no tier and the report lists it."
+      "reason": "The one real SIGKILL of a controller child during an investigation, with the real Investigation Environment (transient unit of the user manager, production Triager agent inside it), then a new Control on the same storage that stops the unit and investigates again in a second unit. Fails, never skips, without bwrap (docs/guides/testing-strategy.md: real crashes stay out of fast). Requires the systemd user manager (transient units): a host without one, like the Factory's Alpine guest, runs it in no tier and the report lists it."
     },
     "test/sandbox/investigation-environment.test.ts": {
       "slow": true,
@@ -150,7 +150,7 @@
     },
     "test/control/credential-lifecycle.test.ts": {
       "slow": true,
-      "reason": "Real SIGKILL of a controller child holding a grant (the lost grant, and a crash during its revocation request) and a sweep of twelve Controls withdrawing around the renewal deadline; renewal waits end only when the test jumps the calendar. ~3.5 s alone (testing.md: real crashes stay out of fast)."
+      "reason": "Real SIGKILL of a controller child holding a grant (the lost grant, and a crash during its revocation request) and a sweep of twelve Controls withdrawing around the renewal deadline; renewal waits end only when the test jumps the calendar. ~3.5 s alone (docs/guides/testing-strategy.md: real crashes stay out of fast)."
     },
     "test/control/timeout-flow.test.ts": {
       "slow": true,
