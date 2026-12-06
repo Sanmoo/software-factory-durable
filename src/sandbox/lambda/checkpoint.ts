@@ -22,6 +22,8 @@ const commitPattern = /^[0-9a-f]{40}$/;
 /** The push must end inside the bound the host puts on the whole program. */
 const pushSeconds = 60;
 export const checkpointSeconds = 180;
+/** The longest detail a refusal gives: what it names (the files that hold a secret) is cut to it, so that no refusal is too long to be read as the refusal it is. */
+const detailLimit = 300;
 
 /** What may precede the `sk-` of a key: `sk-` also ends words ("task-", "risk-"), and a long hyphenated name is no key. */
 const keyStart = '(^|[^A-Za-z0-9_-])';
@@ -55,12 +57,16 @@ const helper = '!f() { test "$1" = get && printf "username=x-access-token\\npass
 const body =
   'Made by the Factory, not by the Builder: the Builder session ended while its environment was still alive. The work in this commit may be incomplete.';
 
-/** The staged files whose added lines hold a secret, or the push credential itself: counted and named, never quoted. */
+/**
+ * The staged files whose added lines hold a secret, or the push credential itself: counted and named, never quoted. The diff marks an
+ * added line with `>` instead of `+`: the header of a diff begins with `+++`, and so does an added line whose text begins with `++ `
+ * (the nested commands of a shell trace), so filtering the header out by its look would let that line, and the secret in it, through.
+ */
 const scan = [
   'scan() {',
   '  found=0; names=',
   '  while IFS= read -r -d "" file; do',
-  '    added=$(g diff --cached -U0 --text --no-color -- "$file" | grep -a "^+" | grep -a -v "^+++ ")',
+  '    added=$(g diff --cached -U0 --text --no-color --output-indicator-new=">" -- "$file" | grep -a "^>")',
   '    if printf "%s\\n" "$added" | grep -a -E -q -e "$secrets" || printf "%s\\n" "$added" | grep -a -F -q -e "$FACTORY_GIT_TOKEN"; then',
   '      found=$((found + 1))',
   '      [ "$found" -gt 5 ] || names="$names $(printf "%s" "$file" | tr -c "A-Za-z0-9._/@+-" "?")"',
@@ -93,7 +99,7 @@ export function checkpointProgram({ remote, branch, lease, token, directory = gu
       `subject=${quote(checkpointCommitSubject)}`,
       `body=${quote(body)}`,
       'g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false "$@"; }',
-      'refuse() { printf \'CHECKPOINT refused %s %s\\n\' "$1" "$2"; exit 0; }',
+      `refuse() { printf 'CHECKPOINT refused %s %.${detailLimit}s\\n' "$1" "$2"; exit 0; }`,
       // Back to what the Builder left: nothing staged, nothing half applied.
       'undo() { g reset -q --hard; g clean -fdq; }',
       ...scan,
@@ -127,7 +133,7 @@ export function checkpointProgram({ remote, branch, lease, token, directory = gu
 }
 
 const refusals: readonly CheckpointRefusalCode[] = ['SECRET_FOUND', 'STASH_CONFLICT', 'COMMIT_FAILED', 'PUSH_REJECTED'];
-const answer = /^CHECKPOINT (?:pushed ([0-9a-f]{40,64})|refused ([A-Z_]{1,40}) ([^\n]{0,300}))$/m;
+const answer = new RegExp(`^CHECKPOINT (?:pushed ([0-9a-f]{40,64})|refused ([A-Z_]{1,40}) ([^\\n]{0,${detailLimit}}))$`, 'm');
 /** What the program did in the boot behind `channel`. Anything but its one answer line is no answer (never a guessed one). */
 export async function runLambdaCheckpoint(channel: LambdaChannel, request: CheckpointRequest): Promise<CheckpointOutcome> {
   const program = checkpointProgram(request);

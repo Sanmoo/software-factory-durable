@@ -114,6 +114,21 @@ test('a secret in what the checkpoint would add refuses it, names the file and n
   );
 });
 
+test('secrets in many files with long paths are still refused as secrets, with the names cut to the bound of the detail', async t => {
+  const g = await guest(t);
+  const published = g.tip();
+  const directory = join('src', 'configuration', 'environments', 'deployment-targets');
+  await mkdir(join(g.checkout, directory), { recursive: true });
+  const names = ['development-local', 'integration-sandbox', 'production-eu-west-1', 'production-us-east-1', 'staging-eu-west-1', 'staging-us-east-1'];
+  for (const name of names) await writeFile(join(g.checkout, directory, `${name}.env`), `TOKEN=${tokenLike}\n`);
+  const outcome = await g.checkpoint();
+  assert.ok(outcome.status === 'refused' && outcome.code === 'SECRET_FOUND', `answered: ${JSON.stringify(outcome)}`);
+  assert.ok(outcome.detail.startsWith(`6 file(s) with a possible secret: ${directory}/development-local.env`), outcome.detail);
+  assert.equal(outcome.detail.length, 300, 'the names are cut where the bound of the detail is');
+  assert.ok(!JSON.stringify(outcome).includes(tokenLike));
+  assert.equal(g.tip(), published);
+});
+
 test('the push credential itself and a private key block are never versioned either', async t => {
   const g = await guest(t);
   const published = g.tip();
@@ -141,6 +156,16 @@ test('a long hyphenated word that merely contains `sk-` is no secret, while a ke
     await writeFile(join(g.checkout, file), `${line}\n`);
     assert.deepEqual(await g.checkpoint(), { status: 'refused', code: 'SECRET_FOUND', detail: `1 file(s) with a possible secret: ${file}` });
     await rm(join(g.checkout, file));
+  }
+  assert.equal(g.tip(), published);
+});
+
+test('a secret on a line that begins with plus signs, as the nested commands of a shell trace do, is refused like any other', async t => {
+  const g = await guest(t);
+  const published = g.tip();
+  for (const signs of ['+', '++', '+++', '++++']) {
+    await writeFile(join(g.checkout, 'trace.txt'), `${signs} curl -H 'Authorization: token ${tokenLike}' https://example.invalid\n`);
+    assert.deepEqual(await g.checkpoint(), { status: 'refused', code: 'SECRET_FOUND', detail: '1 file(s) with a possible secret: trace.txt' }, signs);
   }
   assert.equal(g.tip(), published);
 });
