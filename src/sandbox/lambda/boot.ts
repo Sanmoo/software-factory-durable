@@ -17,24 +17,14 @@ import { lambdaBootSize, type LambdaProfile } from './profile.js';
 import type { LambdaMicrovm, LambdaService, LambdaServiceFactory, LambdaServiceFailure } from './service.js';
 import { generateSessionKey, guestKeepaliveSeconds, guestSshPort, openChannel, type GuestTransport, type GuestUser, type LambdaChannel } from './transport.js';
 
+import { lambdaBootWaits, terminateAndConfirm, type LambdaBootClock } from './cessation.js';
+export { defaultLambdaBootClock, lambdaBootWaits, terminateAndConfirm, type LambdaBootClock } from './cessation.js';
+
 /**
  * v2 ticket 04 (V2-02 Iniciar/Observar/Parar, V2-09, V2-10, V2-22, V2-24, V2-28, V2-34): the life of ONE boot under the Lambda adapter.
  * Start is always a new MicroVM (never the adoption of a survivor), Observe is the service's own answer and Stop is confirmed only by
  * the service. Everything a later process needs is in the boot's record on the host, so nothing depends on the process that started it.
  */
-
-/** Time as the boot waits see it. Injected so tests move a fake clock; production uses the wall clock. */
-export type LambdaBootClock = { now(): number; sleep(milliseconds: number): Promise<void> };
-export const defaultLambdaBootClock: LambdaBootClock = Object.freeze({
-  now: () => Date.now(),
-  sleep: (milliseconds: number) =>
-    new Promise<void>(resolve => {
-      setTimeout(resolve, milliseconds);
-    }),
-});
-
-/** Bounded waits of a boot (observed: Run to SSH usable about 7 s; Terminate to `TERMINATED` 4 to 8 s). One service read per interval. */
-export const lambdaBootWaits = Object.freeze({ intervalSeconds: 2, runningSeconds: 120, channelSeconds: 90, cessationSeconds: 120 });
 
 /**
  * v2 ticket 10 (V2-15): the wait between two observations of a boot's environment. It resolves when the interval elapsed OR `signal`
@@ -237,22 +227,6 @@ function ended(record: LambdaBootRecord, reason: BootEndReason, clock: LambdaBoo
       ...(seconds === null ? {} : { seconds }),
     },
   };
-}
-
-/** TerminateMicrovm only asks; cessation is a later GetMicrovm saying `TERMINATED`. Not seen within the wait: NOT confirmed. */
-export async function terminateAndConfirm(
-  service: LambdaService,
-  microvmId: string,
-  clock: LambdaBootClock,
-): Promise<{ confirmed: true; microvm: LambdaMicrovm } | { confirmed: false }> {
-  await service.terminateMicrovm(microvmId);
-  const deadline = clock.now() + lambdaBootWaits.cessationSeconds * 1000;
-  for (;;) {
-    const read = await service.microvm(microvmId);
-    if (read.ok && read.value.state === 'TERMINATED') return { confirmed: true, microvm: read.value };
-    if (clock.now() >= deadline) return { confirmed: false };
-    await clock.sleep(lambdaBootWaits.intervalSeconds * 1000);
-  }
 }
 
 const evidenceLimit = 512 * 1024;

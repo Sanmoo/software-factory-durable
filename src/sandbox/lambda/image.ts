@@ -3,7 +3,7 @@ import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promis
 import { join } from 'node:path';
 import { z } from 'zod';
 import { imageReferenceParts, validateEnvironmentDeclaration, type EnvironmentBaseIdentity, type EnvironmentFileDeclaration } from '../../contracts/index.js';
-import { terminateAndConfirm, type LambdaBootClock } from './boot.js';
+import { terminateAndConfirm, type LambdaBootClock } from './cessation.js';
 import type { EnvironmentRequest } from '../environment-base.js';
 import type { EnvironmentRef, PrepareResult } from '../prepare.js';
 import {
