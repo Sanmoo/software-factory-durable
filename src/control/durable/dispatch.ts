@@ -131,6 +131,7 @@ import {
   baseMergeRefs,
   decideDiscovery,
   otherPublications,
+  otherWorkBranches,
   publicationAttempted,
   publicationPrompt,
   publicationResumes,
@@ -543,6 +544,7 @@ function observedRemoteFacts(read: ObservedPublicationRead, branch: string) {
     ...(read.comparison ? { comparison: read.comparison } : {}),
     ...(read.activity ? { activity: read.activity } : {}),
     ...(read.ancestry ? { ancestry: read.ancestry } : {}),
+    ...(read.refActivity ? { refActivity: read.refActivity } : {}),
   };
 }
 
@@ -1865,6 +1867,8 @@ export function createDispatcher(deps: {
           base: work.repository.base,
           ...(compareFrom ? { compareFrom } : {}),
           preserve: preservationTips(known),
+          // Who moved each ref changed since the request's snapshot: only a change the guest may have made blocks.
+          ...(attempted && publication.refsBefore ? { refsSince: publication.refsBefore } : {}),
         });
         observedAt = read.observedAt;
         observation = discoveryObservation(read, work.ticket, publication.branch, jira);
@@ -1892,6 +1896,7 @@ export function createDispatcher(deps: {
       observation,
       // Ticket 61: the other Works' own publication expectations (Control state): their own branch at a recorded head is not unexpected.
       others: otherPublications(listing, { workId: work.work_id, repositoryId: work.repository.repositoryId }),
+      otherBranches: otherWorkBranches(listing, { workId: work.work_id, repositoryId: work.repository.repositoryId }),
       baseMerge: baseMergeRefs(publication.baseMerge),
     });
     return { observation, observedAt, decision };

@@ -140,6 +140,8 @@ export type DiscoveryObservation =
           }
         | { state: 'unknown'; code: string };
       ancestry?: Record<string, DivergenceComparison>;
+      /** The push activity of each ref that differs from the request's refs snapshot (bounded; a ref beyond the bound is absent). */
+      refActivity?: Record<string, PushActivity>;
     };
 /**
  * Ticket 21: what Control knows of its own remote history. `heads`: every head the Factory linked or pushed (attributable); `expected`:
@@ -269,6 +271,14 @@ export function otherPublications(works: readonly ListedWork[], self: { workId: 
   return result;
 }
 
+/** The own branches of the other Works of this installation in the same repository, whatever their state. */
+export const otherWorkBranches = (works: readonly ListedWork[], self: { workId: string; repositoryId: number }): string[] => [
+  ...new Set(
+    works
+      .filter(work => work.work_id !== self.workId && work.repository.repositoryId === self.repositoryId)
+      .flatMap(work => ownBranchOf(work) ?? []),
+  ),
+];
 const ownBranchOf = (work: ListedWork) => work.publication?.branch ?? work.preservation?.branch ?? work.branch;
 /** The heads Control recorded for a Work's publication: attempted, linked, and the verified head it requested. */
 const recordedHeads = (publication: ListedWork['publication']) => [
@@ -294,6 +304,16 @@ export function unexpectedRefChanges(
   others: readonly OtherPublication[] = [],
   baseMerge?: BaseMergeRefs | null,
 ): string[] {
+  return changedRefs(before, now, ownBranch, others, baseMerge).slice(0, 16);
+}
+/** Every ref change `unexpectedRefChanges` reports, unbounded. */
+function changedRefs(
+  before: Record<string, string>,
+  now: Record<string, string>,
+  ownBranch: string,
+  others: readonly OtherPublication[],
+  baseMerge: BaseMergeRefs | null | undefined,
+): string[] {
   const own = `refs/heads/${ownBranch}`;
   const attributable = (ref: string) => others.some(other => other.heads.includes(now[ref]!) && `refs/heads/${other.branch}` === ref);
   // The merge of the Base moved the trunk to its merge commit, and the Base's branch may be gone after it.
@@ -303,8 +323,7 @@ export function unexpectedRefChanges(
       (ref === `refs/heads/${baseMerge.baseBranch}` && now[ref] === undefined));
   return [...new Set([...Object.keys(before), ...Object.keys(now)])]
     .filter(ref => ref !== own && before[ref] !== now[ref] && !attributable(ref) && !merged(ref))
-    .sort()
-    .slice(0, 16);
+    .sort();
 }
 /** The ref changes an adopted merge of the Base explains: the trunk moved to its merge commit, the Base's branch deleted. */
 export type BaseMergeRefs = { trunk: string; mergeCommit: string; baseBranch: string };
@@ -318,6 +337,57 @@ export const baseMergeRefs = (adopted: PublicationView['baseMerge']): BaseMergeR
 export function unsettledConcurrentPushes(changed: readonly string[], now: Record<string, string>, others: readonly OtherPublication[]): boolean {
   const live = new Set(others.filter(other => other.live).map(other => `refs/heads/${other.branch}`));
   return changed.length > 0 && changed.every(ref => live.has(ref) && now[ref] !== undefined);
+}
+
+/** A branch's push activity as GitHub reports it, newest first: who moved it from which tip to which (a deletion ends at the zero tip). */
+export type PushActivity = NonNullable<Extract<DiscoveryObservation, { kind: 'observed' }>['activity']>;
+type Push = Extract<PushActivity, { state: 'complete' }>['entries'][number];
+const absentTip = '0'.repeat(40);
+/**
+ * The pushes that took a ref from its snapshot tip to its current one, newest first, or null when the activity cannot tell (unknown,
+ * truncated before reaching the snapshot tip, or a gap). Pushes newer than the current tip (made after the refs were read) are skipped.
+ */
+function pushesSince(activity: PushActivity | undefined, from: string | undefined, to: string | undefined) {
+  if (activity?.state !== 'complete') return null;
+  const start = from ?? absentTip;
+  let tip = to ?? absentTip;
+  const first = activity.entries.findIndex(entry => entry.after === tip);
+  if (first < 0) return null;
+  const pushes: Push[] = [];
+  for (const entry of activity.entries.slice(first)) {
+    if (entry.after !== tip) return null;
+    pushes.push(entry);
+    tip = entry.before;
+    if (tip === start) return pushes;
+  }
+  return null;
+}
+/**
+ * Which of `changed` (the result of `unexpectedRefChanges`) may be an effect of the guest. The publication token writes to the whole
+ * repository and GitHub does not separate push from merge, so the push activity of each ref names who moved it since the snapshot: a ref
+ * every one of whose pushes someone other than the Factory App made is a person's work, never the guest's; another Work's own branch the
+ * Factory App created or moved is that Work's publication. A push of the Factory App anywhere else, a deletion of another Work's branch by
+ * it, and a ref whose pushes cannot be read in full or whose author is not named still count.
+ */
+export function guestReachableRefChanges(
+  changed: readonly string[],
+  facts: {
+    before: Record<string, string>;
+    now: Record<string, string>;
+    activity: Record<string, PushActivity> | undefined;
+    app: FactoryAppIdentity;
+    otherBranches: readonly string[];
+  },
+): string[] {
+  const byApp = (actor: { login: string; id: number }) => actor.id === facts.app.id && actor.login.toLowerCase() === facts.app.login.toLowerCase();
+  const otherWork = new Set(facts.otherBranches.map(branch => `refs/heads/${branch}`));
+  const explained = (ref: string) => {
+    const pushes = pushesSince(facts.activity?.[ref], facts.before[ref], facts.now[ref]);
+    if (!pushes || pushes.some(push => !push.actor)) return false;
+    const fromApp = pushes.some(push => byApp(push.actor!));
+    return !fromApp || (otherWork.has(ref) && facts.now[ref] !== undefined);
+  };
+  return changed.filter(ref => !explained(ref));
 }
 
 const refChange = /^UNEXPECTED_REF_CHANGE:/;
@@ -440,6 +510,8 @@ export function decideDiscovery(input: {
   others?: readonly OtherPublication[];
   /** The adopted merge of the Base, whose ref changes are expected. */
   baseMerge?: BaseMergeRefs | null;
+  /** The own branches of the other Works of this installation in this repository (Control state). */
+  otherBranches?: readonly string[];
   /** The only attempt of this head expected the own branch ABSENT (it pushed); no PR-only continuation ran yet. */
   prOnlyRecovery?: boolean;
   known?: KnownRemote;
@@ -501,7 +573,13 @@ export function decideDiscovery(input: {
   // Contents W is repository-wide: after an attempt, any other branch/tag changed since the request's snapshot blocks (explicit refs).
   if (input.attempted && input.refsBefore) {
     if (observation.refs.state !== 'complete') return { outcome: 'incomplete', reasons: [`REFS_UNKNOWN:${observation.refs.code}`], candidates };
-    const changed = unexpectedRefChanges(input.refsBefore, observation.refs.refs, expect.branch, input.others ?? [], input.baseMerge);
+    const changed = guestReachableRefChanges(changedRefs(input.refsBefore, observation.refs.refs, expect.branch, input.others ?? [], input.baseMerge), {
+      before: input.refsBefore,
+      now: observation.refs.refs,
+      activity: observation.refActivity,
+      app: expect.app,
+      otherBranches: input.otherBranches ?? [],
+    }).slice(0, 16);
     if (input.wipPushes === true && unsettledConcurrentPushes(changed, observation.refs.refs, input.others ?? []))
       return { outcome: 'incomplete', reasons: [`CONCURRENT_WORK_PUSH_UNSETTLED:${changed.join(',')}`], candidates };
     if (changed.length) return blocked([`UNEXPECTED_REF_CHANGE:${changed.join(',')}`], own[0] ?? null);

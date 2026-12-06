@@ -63,6 +63,9 @@ export type PublicationCorrelation = {
   /** Review HIGH: also list the push activity of the FIRST known branch and compare each of these tips, and every tip that activity
    * reports, with its current tip (ancestry + files changed since). */
   preserve?: string[];
+  /** With `refs`: also list the push activity of each ref whose tip differs from this snapshot, other than the known branches (bounded:
+   * 16 refs, in name order; a ref beyond the bound is absent). Who moved a ref is a fact; Control decides. */
+  refsSince?: Record<string, string>;
 };
 /** Review HIGH: push activity of a branch as GitHub reports it (who moved it from which tip to which). */
 export type BranchActivity =
@@ -94,6 +97,7 @@ export type PublicationObservation =
       comparison?: BranchComparison;
       activity?: BranchActivity;
       ancestry?: Record<string, BranchComparison>;
+      refActivity?: Record<string, BranchActivity>;
     }
   | {
       kind: 'unavailable';
@@ -253,8 +257,8 @@ export function createCodeRepository(options: { github: GitHubAccess; factoryDir
     });
     return read.ok ? read.value : { state: 'unknown', code: read.code };
   }
-  /** Review HIGH: push activity of one branch (bounded: 100 entries; more = truncated). */
-  async function activityOf(repo: GitHubScope, branch: string): Promise<BranchActivity> {
+  /** Review HIGH: push activity of one ref (`refs/heads/x`; bounded: 100 entries; more = truncated). */
+  async function activityOf(repo: GitHubScope, ref: string): Promise<BranchActivity> {
     const entry = z.object({
       before: z.string().regex(/^[0-9a-f]{40}$/),
       after: z.string().regex(/^[0-9a-f]{40}$/),
@@ -268,7 +272,7 @@ export function createCodeRepository(options: { github: GitHubAccess; factoryDir
     const read = await options.github.read(repo, 'publication-read', async session => {
       const parsed = z
         .array(entry)
-        .safeParse(await session.list(`/repos/${repo.repository}/activity?ref=${encodeURIComponent(`refs/heads/${branch}`)}`, { maxPages: 1 }));
+        .safeParse(await session.list(`/repos/${repo.repository}/activity?ref=${encodeURIComponent(ref)}`, { maxPages: 1 }));
       if (!parsed.success) throw new InvalidGitHubObservation();
       return parsed.data;
     });
@@ -284,6 +288,15 @@ export function createCodeRepository(options: { github: GitHubAccess; factoryDir
         at: item.timestamp,
       })),
     };
+  }
+  /** The push activity of each ref changed since `correlation.refsSince`, other than the known branches (bounded: 16 refs). */
+  async function changedActivity(repo: GitHubScope, correlation: PublicationCorrelation, now: Record<string, string>) {
+    const since = correlation.refsSince ?? {};
+    const known = new Set(correlation.knownBranches.map(branch => `refs/heads/${branch}`));
+    const changed = [...new Set([...Object.keys(since), ...Object.keys(now)])].filter(ref => since[ref] !== now[ref] && !known.has(ref)).sort();
+    const activity: Record<string, BranchActivity> = {};
+    for (const ref of changed.slice(0, 16)) activity[ref] = await activityOf(repo, ref);
+    return activity;
   }
   /** Remote tip of one own branch: a complete matching-refs listing filtered to the exact ref (absence only from a complete listing). */
   async function branchRef(repo: GitHubScope, branch: string, repositoryId: number): Promise<BranchRef> {
@@ -403,7 +416,7 @@ export function createCodeRepository(options: { github: GitHubAccess; factoryDir
       let activity: BranchActivity | undefined;
       let ancestry: Record<string, BranchComparison> | undefined;
       if (correlation.preserve && correlation.knownBranches[0] !== undefined) {
-        activity = await activityOf(repo, correlation.knownBranches[0]);
+        activity = await activityOf(repo, `refs/heads/${correlation.knownBranches[0]}`);
         if (first?.state === 'present') {
           const tips = preservedTips(correlation.preserve, activity, first.sha);
           ancestry = {};
@@ -411,6 +424,7 @@ export function createCodeRepository(options: { github: GitHubAccess; factoryDir
           for (const tip of tips.slice(0, 16)) ancestry[tip] = await compare(repo, tip, first.sha);
         }
       }
+      const refActivity = refs?.state === 'complete' && correlation.refsSince ? await changedActivity(repo, correlation, refs.refs) : undefined;
       const baseProtection = correlation.base !== undefined ? await protection(repo, correlation.base) : undefined;
       return {
         kind: 'observed',
@@ -426,6 +440,7 @@ export function createCodeRepository(options: { github: GitHubAccess; factoryDir
         ...(comparison ? { comparison } : {}),
         ...(activity ? { activity } : {}),
         ...(ancestry ? { ancestry } : {}),
+        ...(refActivity ? { refActivity } : {}),
         limitations: [
           ...(correlation.knownBranches.length
             ? ['Own branch tips are read from the remote refs (Contents read) separately from the pull request listing.']
