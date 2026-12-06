@@ -2,41 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
 import { readConfiguration } from '../../src/entrypoints/configuration.js';
 import { setup } from '../../src/entrypoints/setup.js';
+import { configuration } from './configuration.fixture.js';
 
-// The schema variations are unit tests (configuration-schema.test.ts); here the file is read, the Sandbox block composed and the exit code set.
-const configuration = `schemaVersion: 4
-models:
-  builder: {provider: example, model: builder-model}
-  standards: {provider: example, model: standards-model}
-  spec: {provider: example, model: spec-model}
-  triager: {provider: example, model: triager-model}
-githubApp: {appId: 123, privateKeyFile: credentials/app.pem}
-sandboxes:
-  - {adapter: gondolin, concurrency: 1, schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
-ticketSources:
-  - {tracker: github, repository: owner/project, discover: true}
-repositories:
-  - repository: owner/project
-    base: main
-    installationId: 456
-    workflows: false
-`;
-
-async function diagnose(yaml: string) {
-  const root = await mkdtemp(join(tmpdir(), 'factory-config-'));
-  try {
-    await writeFile(join(root, 'config.yaml'), yaml);
-    const result = spawnSync(process.execPath, [resolve('dist/src/entrypoints/cli.js'), 'doctor', '--root', root, '--json'], { encoding: 'utf8' });
-    assert.ok(result.stdout, result.stderr);
-    return { ...result, report: JSON.parse(result.stdout) };
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-}
+// The schema variations are unit tests (configuration-schema.test.ts); here the file is read and the Sandbox block composed; the exit code
+// the doctor sets is in configuration-doctor.test.ts.
 
 async function readWritten(yaml: string) {
   const root = await mkdtemp(join(tmpdir(), 'factory-config-'));
@@ -47,38 +19,6 @@ async function readWritten(yaml: string) {
     await rm(root, { recursive: true, force: true });
   }
 }
-
-test('doctor reads config.yaml: the effective settings with the Sandbox profile, or exit 2 for an unreadable file without echoing it', async () => {
-  const referenced = configuration
-    .replace('provider: example, model: builder-model', 'provider: example, model: builder-model, credentialFile: credentials/model.json')
-    .replace('profile: gondolin-qemu-alpine-dev-v1}', 'profile: gondolin-qemu-alpine-dev-v1, memoryMiB: 4096, vcpus: 4}');
-  const { report } = await diagnose(referenced);
-  assert.equal(report.configuration.valid, true);
-  const effective = report.configuration.effective;
-  assert.deepEqual(effective.recoveryBackoffSeconds, [5, 15, 45]);
-  assert.deepEqual(effective.models.triager, { provider: 'example', model: 'triager-model', thinkingLevel: 'max' });
-  assert.deepEqual(effective.sandboxes, [
-    {
-      adapter: 'gondolin',
-      concurrency: 1,
-      configuration: {
-        schemaVersion: 1,
-        profile: 'gondolin-qemu-alpine-dev-v1',
-        memoryMiB: 4096,
-        vcpus: 4,
-        diskGiB: 40,
-        shutdownGraceSeconds: 30,
-        minFreeSpaceGiB: 4,
-      },
-    },
-  ]);
-  assert.equal(report.checks.find((check: { id: string }) => check.id === 'credential-file:models.builder').status, 'blocked');
-
-  const unreadable = await diagnose(configuration + 'bad: [ghp_SYNTHETIC_SECRET\n');
-  assert.equal(unreadable.status, 2);
-  assert.deepEqual(unreadable.report.configuration, { valid: false, errors: [{ code: 'CONFIGURATION_UNREADABLE', path: 'config.yaml' }] });
-  assert.doesNotMatch(unreadable.stdout + unreadable.stderr, /ghp_SYNTHETIC_SECRET/);
-});
 
 test('the schema errors and the Sandbox errors are reported together, with no effective settings', async () => {
   const both = await readWritten(

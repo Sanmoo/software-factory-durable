@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { planWorkerLaunch } from '../../src/platform/host/index.js';
 
@@ -22,7 +23,8 @@ test('closed host launch plan inherits only the already correlated boot, fixed r
   const plan = planWorkerLaunch(host, request);
   assert.equal(plan.executionEnabled, false);
   assert.equal(plan.executable, process.execPath);
-  assert.deepEqual(plan.argv, [fileURLToPath(new URL('../../src/entrypoints/worker.js', import.meta.url))]);
+  // The path in parts: this test proves the plan by import and runs no root (a compiled entrypoint path would make it a composition test).
+  assert.deepEqual(plan.argv, [join(fileURLToPath(new URL('../..', import.meta.url)), 'src', 'entrypoints', 'worker.js')]);
   assert.deepEqual(plan.stdio, ['ignore', 'ignore', 'ignore', 'ipc']);
   assert.deepEqual(plan.env, {
     PATH: '',

@@ -10,19 +10,8 @@ import { sdkProfile } from '../../src/workers/sdk-profile.js';
 import { skillPacks } from '../../src/workers/skill-pack.js';
 import { remainingMs, untilHolds } from '../runner/budget.js';
 import type { ScriptedTurn } from './anthropic-api.fixture.js';
-import {
-  baseCommit,
-  booted,
-  claudeCodeConfiguration,
-  claudeCodeProcesses,
-  context,
-  installation,
-  launch,
-  modelId,
-  pack,
-  skill,
-  summaryOf,
-} from './claude-code-worker.fixture.js';
+import { baseCommit, context, installation, modelId, pack, skill, summaryOf } from './claude-code-guest.fixture.js';
+import { booted, claudeCodeConfiguration, claudeCodeProcesses, launch } from './claude-code-worker.fixture.js';
 
 /** Every file under `root` holding `value`. */
 async function filesHolding(root: string, value: string) {

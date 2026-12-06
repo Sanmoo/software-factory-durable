@@ -8,7 +8,7 @@ import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
 import { skillPackGuestFiles } from '../../src/workers/skill-pack.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import type { ScriptedTurn } from './anthropic-api.fixture.js';
-import { context, guestDisk, modelId, pack } from './claude-code-worker.fixture.js';
+import { context, guestDisk, modelId, pack } from './claude-code-guest.fixture.js';
 
 // The Claude Code Harness doubled in this process: the Agent SDK's `query` streams the messages the pinned binary streams for each scripted
 // response, and runs the Factory's MCP tools in this process. The Factory's session code runs as is, by import, against the real owner

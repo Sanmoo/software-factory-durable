@@ -7,17 +7,9 @@ import { join } from 'node:path';
 import { inspectStorage, openControl, type StorageInspection } from '../../src/control/index.js';
 import { readJournal, upgrade, upgradeBlocksStart, type UpgradeReport } from '../../src/entrypoints/controller/upgrade.js';
 import { verifyReleaseTree } from '../../src/entrypoints/release.js';
-import {
-  crashAfterStart,
-  reconcilingRun,
-  storageWithPendingQuestion,
-  storedBytesExceptInstallation,
-  writeFormatFour,
-  writeFormatOne,
-  writeFormatThree,
-  writeFormatTwo,
-} from '../control/upgrade-fixture.js';
+import { crashAfterStart, reconcilingRun, storageWithPendingQuestion, storedBytesExceptInstallation, writeFormatOne } from '../control/upgrade-fixture.js';
 import { configuration, installation, storageDeclarations } from './upgrade-fixture.js';
+import { frozenAt, fromOne, fromTwo, rootWithFormatOne } from './upgrade-storage.fixture.js';
 import { remainingMs, untilHolds } from '../runner/budget.js';
 
 // I-local (ticket 33): the real upgrade logic against an installation root with real manifests/launchers of synthetic release trees and a
@@ -26,27 +18,7 @@ import { remainingMs, untilHolds } from '../runner/budget.js';
 const sha = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 const node = process.execPath;
 const child = 'dist/test/entrypoints/upgrade-crash-child.js';
-/** Format 1 reaches the current format only through the existing 1→2 step, then 2→3, 3→4 and 4→5 (one commit, requested explicitly as this path). */
-const fromOne = 'factory-storage-1-to-2,factory-storage-2-to-3,factory-storage-3-to-4,factory-storage-4-to-5';
-const fromTwo = 'factory-storage-2-to-3,factory-storage-3-to-4,factory-storage-4-to-5';
 const fromThree = 'factory-storage-3-to-4,factory-storage-4-to-5';
-async function rootWithFormatOne(
-  t: { after(fn: () => Promise<void>): void },
-  options: Parameters<typeof installation>[0] = {},
-  format: 1 | 2 | 3 | 4 = 1,
-  pendingOptions: Parameters<typeof storageWithPendingQuestion>[1] = {},
-) {
-  const fixture = await installation(options);
-  t.after(() => rm(fixture.root, { recursive: true, force: true }));
-  const source = join(fixture.root, 'run', 'source.sqlite');
-  const pending = await storageWithPendingQuestion(source, pendingOptions);
-  await { 1: writeFormatOne, 2: writeFormatTwo, 3: writeFormatThree, 4: writeFormatFour }[format](source, fixture.context.storagePath);
-  await rm(source);
-  await rm(`${source}-wal`, { force: true });
-  await rm(`${source}-shm`, { force: true });
-  await chmod(fixture.context.storagePath, 0o600); // As the controller creates it (umask 077).
-  return { ...fixture, pending };
-}
 /** A format-2 storage (pending published Question) under a previous release of the format-2 era. */
 const rootWithFormatTwo = (t: { after(fn: () => Promise<void>): void }, options: Parameters<typeof installation>[0] = {}) =>
   rootWithFormatOne(t, { previousStorage: storageDeclarations.formatTwo, ...options }, 2);
@@ -188,27 +160,6 @@ test('a role on the Claude Code Harness, accepted and not yet proven, does not b
   assert.equal(configurationCheck.status, 'ok', configurationCheck.message);
 });
 
-/**
- * Ticket 37 P5 (approved): the upgrade stopped right after `cut` without a second process. Its observe hook never returns at that step,
- * so the call stays frozen there (as a killed process, it does nothing more) and what is durable is exactly what that step left.
- */
-function frozenAt(context: Parameters<typeof upgrade>[0], cut: 'journal' | 'migrated' | 'selected', migrate = fromTwo): Promise<void> {
-  return new Promise(reached => {
-    void upgrade(
-      {
-        ...context,
-        observe: step => {
-          if (step !== cut) return;
-          reached();
-          return new Promise<never>(() => {});
-        },
-      },
-      'apply',
-      { migrate },
-    );
-  });
-}
-
 test('interruption after each durable step of 2→5 (a real SIGKILL at the migration commit; journal and selection frozen at their step): the interruption is detected, the controller refuses to start, resume completes it or rollback reselects while possible', async t => {
   for (const cut of ['journal', 'migrated', 'selected'] as const) {
     const { root, context, previous, target, pending } = await rootWithFormatTwo(t);
@@ -280,31 +231,6 @@ test('interruption after each durable step of 2→5 (a real SIGKILL at the migra
     );
     assert.equal(await upgradeBlocksStart(root), null);
   }
-});
-
-test('the controller owner refuses an incomplete upgrade and an unmigrated storage before opening it; the upgrade shares the controller lock', async t => {
-  const { root, context } = await rootWithFormatOne(t);
-  const controller = 'dist/src/entrypoints/controller.js';
-  const ownerRun = () => spawnSync(node, [controller, root], { encoding: 'utf8', timeout: remainingMs() });
-  const migrationRequired = ownerRun();
-  assert.equal(migrationRequired.status, 2, migrationRequired.stderr);
-  assert.equal(JSON.parse(migrationRequired.stderr.trim().split('\n').at(-1)!).code, 'STORAGE_MIGRATION_REQUIRED');
-  await frozenAt(context, 'journal', fromOne);
-  const before = await inspectStorage(context.storagePath);
-  const incomplete = ownerRun();
-  assert.equal(incomplete.status, 2);
-  assert.equal(JSON.parse(incomplete.stderr.trim().split('\n').at(-1)!).code, 'UPGRADE_INCOMPLETE');
-  assert.deepEqual(await inspectStorage(context.storagePath), before, 'storage not opened');
-  // The upgrade owner of a development checkout refuses: it is not a release (nothing changed).
-  const development = spawnSync(node, [controller, root, 'upgrade', 'status'], { encoding: 'utf8', timeout: remainingMs() });
-  assert.equal(development.status, 2);
-  assert.equal(JSON.parse(development.stderr.trim().split('\n').at(-1)!).code, 'UPGRADE_TARGET_INVALID');
-  // While another owner holds the canonical lock, the upgrade cannot run (no takeover).
-  const holder = spawnSync('flock', ['--exclusive', '--nonblock', join(root, 'data', 'control.lock'), node, controller, root, 'upgrade', 'status'], {
-    encoding: 'utf8',
-    timeout: remainingMs(),
-  });
-  assert.equal(holder.status, 73, holder.stderr);
 });
 
 test('resume re-verifies the migrated storage against the journal: a changed state blocks the selection with an explicit exit', async t => {
