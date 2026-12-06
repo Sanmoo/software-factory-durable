@@ -244,6 +244,7 @@ test('the label back on an ended cycle that cannot start another is noticed once
   assert.deepEqual(noticesDue({ ...refused(['PREDECESSOR_PUBLICATION_NOT_RECONCILED', 'PREDECESSOR_CESSATION_UNCONFIRMED']), told: [notice!.key] }), []);
   assert.deepEqual(noticesDue(work({ result: 'delivered', newCycleRefusal: null })), []);
   assert.deepEqual(noticesDue({ ...refused(['PREDECESSOR_PULL_REQUEST_OPEN']), result: 'open' }), [], 'an open cycle owns its label');
+  assert.match(noticesDue(refused(['PREDECESSOR_PULL_REQUEST_OPEN']))[0]!.body, /\n- The pull request of the previous cycle may still be open: close it\.\n/);
 });
 
 const closed = impediment({ code: 'PULL_REQUEST_CLOSED_UNMERGED', scope: 'work', since: at, nextStep: 'run `factory reopen`' });

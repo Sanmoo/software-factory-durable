@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  baseMergeRefs,
+  correctableOnGitHub,
   decideDiscovery,
   liveBasisRecoverable,
   otherPublications,
@@ -159,6 +161,11 @@ test('ticket 61: only a publication blocked ONLY by unexpected ref changes after
   const work = (publication: PublicationView) => ({ result: 'open', execution: execution(), publication });
   const discover = { kind: 'discover', trigger: 'after-publication', attempted: true };
   assert.deepEqual(publicationStep(work(blocked())), discover);
+  assert.deepEqual(publicationStep(work(blocked({ attempts: [] }))), { kind: 'discover', trigger: 'verified', attempted: false }, 'a head never attempted');
+  assert.equal(correctableOnGitHub(blocked()), true);
+  assert.equal(correctableOnGitHub(blocked({ state: 'awaiting-discovery' })), false, 'only a block');
+  assert.equal(correctableOnGitHub(null), false);
+  assert.equal(correctableOnGitHub(undefined), false);
   const settled = { reasons: ['MULTIPLE_OWN_PULL_REQUESTS:7,8'] };
   assert.deepEqual(publicationStep(work(blocked(settled))), { kind: 'none' });
   assert.deepEqual(
@@ -463,6 +470,22 @@ test("with the Base's merge adopted, the trunk at its merge commit and the Base'
     ['refs/heads/factory/1-a', 'refs/heads/main'],
     'the trunk past the merge commit, the Base branch moved',
   );
+  assert.deepEqual(
+    unexpectedRefChanges(before, { ...now, 'refs/heads/factory/1-a': 'a'.repeat(40), 'refs/heads/other': 'm'.repeat(40) }, 'factory/x', [], merge),
+    ['refs/heads/other'],
+    'another branch at the merge commit',
+  );
+  assert.deepEqual(unexpectedRefChanges(before, { 'refs/heads/main': 'm'.repeat(40) }, 'factory/x', [], merge), ['refs/heads/other'], 'another branch deleted');
+  const adopted = {
+    baseWork: 'w-1',
+    mergeCommit: 'm'.repeat(40),
+    from: { branch: 'factory/1-a', head: 'a'.repeat(40) },
+    to: { branch: 'main', head: 'b'.repeat(40) },
+    at: 'x',
+  };
+  assert.deepEqual(baseMergeRefs(adopted), merge);
+  assert.equal(baseMergeRefs(null), null);
+  assert.equal(baseMergeRefs(undefined), null);
 });
 
 test('only reasons that start with a re-evaluable code are re-evaluable, and the re-evaluation wording is exact', () => {

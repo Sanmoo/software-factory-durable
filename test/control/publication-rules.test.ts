@@ -239,6 +239,16 @@ test('a foreign PR closed without merge that mentions the Ticket never holds the
   assert.deepEqual([reopened.outcome, reopened.reasons], ['held', ['UNKNOWN_PULL_REQUEST:64']]);
   const merged = decideDiscovery({ expect, attempted: false, observation: observed([{ ...foreign, state: 'closed', merged: true }]) });
   assert.deepEqual([merged.outcome, merged.reasons], ['held', ['UNKNOWN_PULL_REQUEST:64']]);
+  const other = { ...foreign, number: 9, pullRequestId: 9009 };
+  for (const candidates of [
+    [foreign, other],
+    [other, foreign],
+  ])
+    assert.deepEqual(
+      decideDiscovery({ expect, attempted: false, observation: observed(candidates) }).reasons,
+      ['UNKNOWN_PULL_REQUEST:9,64'],
+      'in numeric order',
+    );
 });
 
 test('AC4/AC6: the expected branch name is not authorship; unknown PRs, several candidates, unknown changes and incomplete reads block repetition', () => {

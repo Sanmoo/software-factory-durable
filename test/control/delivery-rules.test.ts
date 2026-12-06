@@ -11,6 +11,7 @@ import {
   explicitCancelledCleanup,
   explicitPending,
   markersOutcome,
+  mergeExpectation,
   mergePlan,
   mergeReads,
   ownEnvironments,
@@ -386,6 +387,18 @@ test('each identity field of the own pull request is compared on its own, and a 
   assert.deepEqual(decideMerge({ ...own, headRef: 'factory/other' }, expect, facts()), { outcome: 'identity-mismatch', reasons: ['HEAD_BRANCH_MISMATCH'] });
   assert.deepEqual(decideMerge({ ...own, base: 'dev' }, expect, facts()), { outcome: 'identity-mismatch', reasons: ['BASE_MISMATCH'] });
   assert.deepEqual(decideMerge(own, expect, facts({ state: 'open' })), { outcome: 'merge-unconfirmed', reasons: ['MERGE_EVIDENCE_INCOMPLETE'] });
+});
+
+test("a Stacked Work's merge expects its pull request recorded on the trunk or on its Base's branch, and on no other base", () => {
+  const work = { repository: { repositoryId: 3, base: 'main' }, branch: own.headRef };
+  const stacked = mergeExpectation({ ...work, stack: {}, publication: { base: 'factory/2-base' } });
+  assert.deepEqual(stacked, { ...expect, stackedOn: 'factory/2-base' });
+  assert.deepEqual(mergeExpectation({ ...work, publication: { base: 'factory/2-base' } }), { ...expect, stackedOn: null }, 'not stacked');
+  assert.deepEqual(mergeExpectation({ ...work, stack: {}, publication: null }), { ...expect, stackedOn: null }, 'stacked, never published');
+  assert.deepEqual(mergeExpectation({ ...work, stack: {} }), { ...expect, stackedOn: null }, 'stacked, without a publication record');
+  assert.equal(decideMerge({ ...own, base: 'factory/2-base' }, stacked, facts()).outcome, 'merged');
+  assert.equal(decideMerge(own, stacked, facts()).outcome, 'merged');
+  assert.deepEqual(decideMerge({ ...own, base: 'dev' }, stacked, facts()), { outcome: 'identity-mismatch', reasons: ['BASE_MISMATCH'] });
 });
 
 const explicitPlan = (consumed: boolean) => ({ explicit: { request_id: 'r', planId: 'p', at: 't', consumed, resources: [] } });
