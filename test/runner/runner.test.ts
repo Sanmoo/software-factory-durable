@@ -288,6 +288,47 @@ test('an interruption (the nightly unit ceiling SIGTERM) stops the run and still
   assert.ok(!fake.events.includes('timings'), 'an interrupted run does not overwrite the timing history');
 });
 
+test('a file that stops progressing is killed at its per-file limit and reported naming it; the lane goes on and the lock is released', async t => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  t.after(() => mock.timers.reset());
+  let hung!: () => void;
+  const hanging = new Promise<void>(resolve => {
+    hung = resolve;
+  });
+  const fake = fakeSteps();
+  const saved: Record<string, number>[] = [];
+  const ran: string[] = [];
+  const outcome = runTier(
+    { tier: 'full', filters: [] },
+    {
+      ...fake.steps,
+      // a.test.ts last took 10 ms: its limit is 60.03 s; slow.test.ts has no recorded time.
+      loadTimings: async () => ({ 'test/a.test.ts': 10 }),
+      saveTimings: async timings => {
+        saved.push({ ...timings });
+      },
+      runFile: (file, run, signal) => {
+        ran.push(file);
+        if (file !== 'test/a.test.ts' || ran.filter(item => item === file).length > 1) return fake.steps.runFile(file, run, signal);
+        hung();
+        return new Promise(resolve => signal.addEventListener('abort', () => resolve({ file, ms: 60_030, ok: false, counts })));
+      },
+    },
+  );
+  await hanging;
+  mock.timers.tick(60_029);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ran.filter(item => item === 'test/a.test.ts').length, 1, 'not stopped before its limit');
+  mock.timers.tick(1);
+  const result = await outcome;
+  assert.equal(result.exitCode, 1);
+  assert.match(result.report, /FAILURE: quality gate .*: test\/a\.test\.ts: stopped after 60\.0 s, over its per-file limit of 60\.0 s/);
+  assert.doesNotMatch(result.report, /INTERRUPTED|BUDGET_EXCEEDED/);
+  for (const file of ['test/slow.test.ts', 'test/serial.test.ts']) assert.equal(ran.filter(item => item === file).length, 2, `${file}: both passes`);
+  assert.equal(fake.events.at(-1), 'release', 'the run ends and releases the machine lock');
+  assert.equal(saved[0]?.['test/a.test.ts'], 10, 'a time cut by the limit is not a measurement: the recorded one stays');
+});
+
 test('budget overrun detected at the end (no abort) still fails the gate', async () => {
   const fake = fakeSteps();
   const outcome = await runTier(

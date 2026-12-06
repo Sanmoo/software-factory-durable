@@ -1,6 +1,7 @@
 import {
   budgetExceeded,
   budgetsMs,
+  fileLimitMs,
   formatReport,
   planLanes,
   shuffle,
@@ -128,6 +129,7 @@ async function lane(
   steps: Steps,
   signal: AbortSignal,
   progress: Progress,
+  timings: Readonly<Record<string, number>>,
 ): Promise<LaneResult> {
   const started = steps.now(),
     results: FileResult[] = [],
@@ -142,7 +144,20 @@ async function lane(
         continue;
       }
       progress.running.add(file);
-      const result = await steps.runFile(file, run, signal);
+      const remainingMs = run.deadline === undefined ? undefined : run.deadline - steps.now();
+      const limitMs = fileLimitMs(timings[file], remainingMs);
+      // At the tier budget's end the tier's own abort stops the file; only a tighter limit needs a timer of its own.
+      const own = new AbortController();
+      const timer = remainingMs !== undefined && limitMs >= remainingMs ? undefined : setTimeout(() => own.abort(), limitMs);
+      let result = await steps.runFile(file, run, AbortSignal.any([signal, own.signal]));
+      clearTimeout(timer);
+      if (own.signal.aborted && !signal.aborted)
+        result = {
+          ...result,
+          ok: false,
+          overLimit: true,
+          output: `${file}: stopped after ${(result.ms / 1000).toFixed(1)} s, over its per-file limit of ${(limitMs / 1000).toFixed(1)} s`,
+        };
       progress.running.delete(file);
       results.push(result);
       steps.log(`${result.ok ? 'ok  ' : 'FAIL'} ${(result.ms / 1000).toFixed(1).padStart(6)} s ${file}`);
@@ -337,8 +352,8 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
           parallel.splice(at === -1 ? parallel.length : at, 0, unit);
         }
         const first = [
-          await lane('parallel', parallel, lanePlan.concurrency, run, steps, controller.signal, progress),
-          await lane('serial', lanePlan.serial, 1, run, steps, controller.signal, progress),
+          await lane('parallel', parallel, lanePlan.concurrency, run, steps, controller.signal, progress, timings),
+          await lane('serial', lanePlan.serial, 1, run, steps, controller.signal, progress, timings),
         ];
         summary.lanes.push(...first);
         const firstOk = first.every(item => item.files.every(file => file.ok));
@@ -357,8 +372,8 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
           summary.seed = seed;
           const random = { ...run, randomSeed: seed };
           const second = [
-            await lane('random-parallel', shuffle(lanePlan.parallel, seed), lanePlan.concurrency, random, steps, controller.signal, progress),
-            await lane('random-serial', shuffle(lanePlan.serial, seed), 1, random, steps, controller.signal, progress),
+            await lane('random-parallel', shuffle(lanePlan.parallel, seed), lanePlan.concurrency, random, steps, controller.signal, progress, timings),
+            await lane('random-serial', shuffle(lanePlan.serial, seed), 1, random, steps, controller.signal, progress, timings),
           ];
           summary.lanes.push(...second);
           outcomes['random-order'] = second.every(item => item.files.every(file => file.ok)) ? 'passed' : 'failed';
@@ -367,10 +382,11 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
         const levelCheck = (file: string) => policy.checks.find(check => check.scope === 'affected-tests' && check.level === levelOf(file));
         for (const item of summary.lanes)
           for (const result of item.files) {
-            timings[result.file] = result.ms;
+            if (!result.overLimit) timings[result.file] = result.ms;
             if (result.ok) continue;
             const check = item.name.startsWith('random') ? policy.checks.find(entry => entry.id === 'random-order') : levelCheck(result.file);
-            summary.failures.push(check ? `quality gate ${check.gate} (${check.id}): ${result.file} failed` : `${result.file} failed`);
+            const failure = (result.overLimit && result.output) || `${result.file} failed`;
+            summary.failures.push(check ? `quality gate ${check.gate} (${check.id}): ${failure}` : failure);
           }
         if (!summary.filtered && !controller.signal.aborted) await steps.saveTimings(timings);
         // Only tonight's first pass: never the times of a validation by change, measured under the day's load.
