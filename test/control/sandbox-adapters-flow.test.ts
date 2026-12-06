@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { untilHolds } from '../runner/budget.js';
 import { openControl } from '../../src/control/index.js';
-import type { Control, ControlStatus, ListView, ShowView, UsageView, WorkView } from '../../src/control/types.js';
+import type { Control, ControlStatus, ListView, ShowView, UsageView, RuntimeInventory, WorkView } from '../../src/control/types.js';
 import type { BootUsage, BootUsageReport, EnvironmentBuildReport, SandboxCapabilities } from '../../src/contracts/index.js';
 import { declaredEnvironmentSha256, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { publishedGate, readHost, recoveryDoubles, updateHost, type RecoveryScript } from './recovery-doubles.js';
@@ -117,7 +117,7 @@ async function twoAdapters(t: { after(fn: () => Promise<void>): void }, issues: 
   const github = githubDoubles(world);
   let current: { control: Control; stop: AbortController; running: Promise<{ kind: string }>; time: ReturnType<typeof manualClock> } | undefined;
   let builder: ReturnType<typeof recoveryDoubles> | undefined;
-  async function start(scripts: RecoveryScript[], order: AdapterName[], options: AdapterOptions = {}) {
+  async function start(scripts: RecoveryScript[], order: AdapterName[], options: AdapterOptions = {}, runtimeInventory: RuntimeInventory | 'empty' = 'empty') {
     builder = recoveryDoubles(dirs.first, scripts);
     const { sandbox: _sandbox, configuration: _configuration, capacity: _capacity, ...common } = builder.ports;
     const sandboxOf = { first: builder.ports.sandbox, second: recoveryDoubles(dirs.second, []).ports.sandbox };
@@ -133,7 +133,7 @@ async function twoAdapters(t: { after(fn: () => Promise<void>): void }, issues: 
     const time = manualClock();
     const control = await openControl({
       storagePath: join(root, 'control.sqlite'),
-      runtimeInventory: 'empty',
+      runtimeInventory,
       execution: {
         ...common,
         sandboxes: order.map(adapter => ({ adapter, capacity: options[adapter]?.capacity ?? 1, configuration: { adapter }, sandbox: port(adapter) })),
@@ -393,4 +393,75 @@ test('#459: the Recovery of an Execution goes to the port of its registered adap
   assert.equal(substitute.adapter, 'first');
   assert.deepEqual([h.calls('first', 'start').length, readHost(h.dirs.second).log], [2, []]);
   assert.ok(h.calls('first', 'stop').some(item => (item.detail as { boot: string }).boot === substitute.dispatch.boot));
+});
+
+test('#464: an adapter whose inventory is unknown admits nothing this run; the other adapter admits, and a Work that preferred it migrates', async t => {
+  const h = await twoAdapters(t, [3]);
+  const both = { first: { capabilities: declares(true) }, second: { capabilities: declares(true) } };
+  await h.start([{ kind: 'ask', questionId: 'q-unavailable', question: 'May I?' }], ['first', 'second'], both);
+  await h.until('the Question is asked', async () => (await h.work(3))?.execution?.slot.held === false);
+  assert.equal((await h.work(3)).execution!.adapter, 'first');
+  await h.halt();
+
+  // The first adapter's account could not be listed this time: its inventory is unknown, the second's is listed.
+  const inventory: RuntimeInventory = {
+    kind: 'listed',
+    observedAt: new Date().toISOString(),
+    environments: [],
+    cache: [],
+    unknown: [],
+    unavailable: ['first'],
+  };
+  await h.start([{ kind: 'hang' }], ['first', 'second'], both, inventory);
+  assert.equal((await h.list()).dispatch, 'open', 'one unknown adapter never closes the whole installation');
+  await h.answer('q-unavailable');
+  await h.until('resumed', async () => (await h.work(3)).execution?.state === 'started');
+  assert.equal((await h.work(3)).execution!.adapter, 'second', 'a Migration instead of waiting for the unavailable adapter');
+  assert.equal(h.calls('first', 'start').length, 1, 'the unavailable adapter boots nothing in this run');
+});
+
+test('#464: an adapter retired from the list while an Execution registered on it is still in progress refuses the start, naming both', async t => {
+  const h = await twoAdapters(t, [3]);
+  await h.start([{ kind: 'hang' }], ['first', 'second']);
+  await h.until('started', async () => (await h.work(3))?.execution?.state === 'started');
+  const interrupted = (await h.work(3)).execution!;
+  assert.equal(interrupted.adapter, 'first');
+  // Its boot does not confirm the stop: the Execution stays in progress across the restart.
+  updateHost(h.dirs.first, state => {
+    state.stuck.push(interrupted.dispatch.boot!);
+  });
+  assert.deepEqual(await h.halt(), { kind: 'uncertain' });
+
+  await assert.rejects(h.start([], ['second']), (error: Error & { detail?: string }) => {
+    assert.equal(error.message, 'SANDBOX_ADAPTER_RETIRED_IN_USE');
+    assert.match(error.detail ?? '', new RegExp(`first.*${interrupted.executionId}`));
+    return true;
+  });
+  assert.deepEqual(h.calls('second', 'observe'), [], 'nothing of the retired adapter is reconciled through another one');
+});
+
+test('#464: a survivor the inventory lists in an adapter is stopped through that adapter, whatever the order of the list', async t => {
+  const h = await twoAdapters(t, [3]);
+  await h.start([{ kind: 'complete' }], ['second', 'first']);
+  await h.until('the Execution ended', async () => (await h.work(3))?.execution?.end?.outcome === 'completed');
+  const { work_id, execution } = await h.work(3);
+  const ended = execution!;
+  assert.equal(ended.adapter, 'second');
+  await h.halt();
+  // The boot of the ended Execution is found still running in the second adapter: a survivor without an Execution.
+  updateHost(h.dirs.second, state => {
+    state.boots[ended.dispatch.boot!] = 'active';
+  });
+
+  const inventory: RuntimeInventory = {
+    kind: 'listed',
+    observedAt: new Date().toISOString(),
+    environments: [{ environment: ended.dispatch.environment!, workId: work_id, adapter: 'second' }],
+    cache: [],
+    unknown: [],
+  };
+  await h.start([], ['first', 'second'], {}, inventory);
+  await h.until('dispatch opens', async () => (await h.list()).dispatch === 'open');
+  assert.ok(h.calls('second', 'stop').some(item => (item.detail as { boot: string }).boot === ended.dispatch.boot));
+  assert.deepEqual([h.calls('first', 'observe'), h.calls('first', 'stop')], [[], []], 'the first adapter never sees the survivor of the second');
 });

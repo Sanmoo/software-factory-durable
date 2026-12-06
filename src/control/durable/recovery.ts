@@ -629,16 +629,18 @@ export async function reconcileBoot(deps: RecoveryDeps): Promise<RecoveryView> {
     }
     const current = (await readWork(deps.session, owner.work_id)) ?? owner;
     if (unsettled(current.execution)) continue; // its reconciliation above kept the Work's Slot/impediment
-    if (!deps.ports.sandbox.observe) {
+    // #464: the survivor is observed and stopped by the adapter whose storage the inventory found it in.
+    const { sandbox } = onAdapter(deps.ports, entry.adapter);
+    if (!sandbox.observe) {
       global.push(`ENVIRONMENT_OBSERVATION_NOT_COMPOSED:${entry.environment}`);
       continue;
     }
     const environment = entry.environment as EnvironmentRef;
-    const observed = await deps.ports.sandbox.observe({ environment }).catch(() => null);
+    const observed = await sandbox.observe({ environment }).catch(() => null);
     if (observed?.cessationConfirmed) continue;
     // An active own boot without a current Execution is a survivor: stopped, never adopted. Unconfirmed activity is never free capacity.
     const stopped = observed?.boot
-      ? await deps.ports.sandbox.stop({ environment, boot: observed.boot, reason: 'controller recovery: survivor without Execution stopped' }).catch(() => null)
+      ? await sandbox.stop({ environment, boot: observed.boot, reason: 'controller recovery: survivor without Execution stopped' }).catch(() => null)
       : null;
     if (stopped?.cessationConfirmed) {
       ceased++;

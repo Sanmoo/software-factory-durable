@@ -352,9 +352,13 @@ export type DispatchReason = 'RECONCILIATION_REQUIRED' | 'EXECUTION_NOT_ENABLED'
 export type RuntimeInventory = {
   kind: 'listed';
   observedAt: string;
-  environments: { environment: string; workId: string | null }[];
+  /** `adapter` (#464): the Sandbox adapter whose storage holds the environment; absent = the first adapter of the list. */
+  environments: { environment: string; workId: string | null; adapter?: string }[];
   cache: { repositoryId: number | null; state: 'idle' | 'preparing' | 'unknown'; nextStep?: string | null }[];
   unknown: string[];
+  /** #464 (ADR 0011): the configured adapters whose inventory is unknown (e.g. an unreachable Lambda account): their Slots admit nothing
+   * this run; the other adapters go on. */
+  unavailable?: string[];
 };
 /** Ticket 26 Q6 `observe` facet: the complete synchronized start receipt of one invocation in the protected Records, if any. */
 export type StartObservation =
