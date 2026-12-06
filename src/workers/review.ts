@@ -27,20 +27,24 @@ export type ReviewInput = {
 
 const text = (max: number) => z.string().min(1).max(max);
 // A checkout-relative path (as models write them) is read as /workspace/checkout/<path>; `..` is never accepted.
-const guestPath = z.preprocess(
-  value => (typeof value === 'string' && !value.startsWith('/') ? `/workspace/checkout/${value}` : value),
-  z
-    .string()
-    .max(limits['coverage.examined[]'].max)
-    .regex(/^\/(workspace|artifacts)\//)
-    .refine(path => !path.split('/').some(part => part === '..' || part === '.'))
-    .transform(path => posix.normalize(path)),
-);
+const guestPath = (max: number) =>
+  z.preprocess(
+    value => (typeof value === 'string' && !value.startsWith('/') ? `/workspace/checkout/${value}` : value),
+    z
+      .string()
+      .max(max)
+      .regex(/^\/(workspace|artifacts)\//)
+      .refine(path => !path.split('/').some(part => part === '..' || part === '.'))
+      .transform(path => posix.normalize(path)),
+  );
 const finding = z.strictObject({
-  id: z.string().regex(/^[A-Za-z0-9_.-]{1,32}$/),
+  id: z
+    .string()
+    .max(limits['findings[].id'].max)
+    .regex(/^[A-Za-z0-9_.-]+$/),
   basis: z.enum(['rule', 'requirement', 'heuristic']),
   reference: text(limits['findings[].reference'].max),
-  location: z.strictObject({ path: guestPath, line: z.number().int().positive().max(10_000_000).optional() }),
+  location: z.strictObject({ path: guestPath(limits['findings[].location.path'].max), line: z.number().int().positive().max(10_000_000).optional() }),
   summary: text(limits['findings[].summary'].max),
 });
 const verdictSchema = z.strictObject({
@@ -49,7 +53,7 @@ const verdictSchema = z.strictObject({
   coverage: z.strictObject({
     scope: z.enum(['incremental', 'broad']),
     justification: text(limits['coverage.justification'].max),
-    examined: z.array(guestPath).max(limits['coverage.examined'].max),
+    examined: z.array(guestPath(limits['coverage.examined[]'].max)).max(limits['coverage.examined'].max),
   }),
   findings: z.array(finding).max(limits.findings.max),
   limitations: z
@@ -61,6 +65,7 @@ const verdictSchema = z.strictObject({
     )
     .max(limits.limitations.max),
 });
+const overLimitMax = 8;
 /** The verdict fields the schema refused for passing their limit, as `findings[0].summary`, with the size received; never their content. */
 function overLimit(issues: readonly z.core.$ZodIssue[]): { overLimit?: VerdictFieldOverLimit[] } {
   const fields = issues.flatMap(issue => {
@@ -70,7 +75,7 @@ function overLimit(issues: readonly z.core.$ZodIssue[]): { overLimit?: VerdictFi
     const path = issue.path.map((key, at) => (typeof key === 'number' ? `[${key}]` : at ? `.${String(key)}` : String(key))).join('');
     return [{ path, limit: issue.maximum, size, unit: typeof issue.input === 'string' ? ('characters' as const) : ('items' as const) }];
   });
-  return fields.length ? { overLimit: fields.slice(0, 8) } : {};
+  return fields.length ? { overLimit: fields.slice(0, overLimitMax) } : {};
 }
 /** The verdict of the WHOLE final message: a bare JSON object, or exactly one fenced block holding it; never extracted from prose. */
 function parseVerdict(
@@ -389,7 +394,7 @@ export const opinionSchema = z.strictObject({
         unit: z.enum(['characters', 'items']),
       }),
     )
-    .max(8)
+    .max(overLimitMax)
     .optional(),
   quotaResetsAt: z.iso.datetime().optional(),
   recordedAt: z.iso.datetime(),
