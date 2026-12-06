@@ -2,6 +2,7 @@
 //
 //	factory-agent doctor [--root DIR]   verifies the Environment contract; exit 0 met, 1 unmet, 2 usage
 //	factory-agent contract              prints the contract as the documentation's Markdown table
+//	factory-agent hooks                 the lifecycle hook agent and init of a Lambda MicroVM guest
 package main
 
 import (
@@ -13,9 +14,10 @@ import (
 
 	"softwarefactory/agent/contract"
 	"softwarefactory/agent/doctor"
+	"softwarefactory/agent/hooks"
 )
 
-const usage = "usage: factory-agent doctor [--root DIR] | factory-agent contract"
+const usage = "usage: factory-agent doctor [--root DIR] | factory-agent contract | factory-agent hooks"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -43,6 +45,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return 0
+	case "hooks":
+		code := hooks.Main(args[1:], stdout, stderr)
+		if code == 2 {
+			fmt.Fprintln(stderr, usage)
+		}
+		return code
 	case "contract":
 		fmt.Fprint(stdout, contract.Load().Markdown())
 		return 0
