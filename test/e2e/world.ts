@@ -8,7 +8,16 @@ import { serveDashboard } from '../../src/dashboard/index.js';
 import { composeProductionTriage } from '../../src/entrypoints/controller/composition.js';
 import { createJiraHttpTransport } from '../../src/issue-tracker/index.js';
 import { executionClock } from '../control/budget-doubles.js';
-import { checkRun, crossReferenced, defaultEnvironmentFile, issue, pull, type World, type WorldIssue, type WorldPull } from '../entrypoints/github-world-fixture.js';
+import {
+  checkRun,
+  crossReferenced,
+  defaultEnvironmentFile,
+  issue,
+  pull,
+  type World,
+  type WorldIssue,
+  type WorldPull,
+} from '../entrypoints/github-world-fixture.js';
 import { jiraHttpWorld, jiraOrigin, type HttpCard } from '../entrypoints/jira-http-world.js';
 import { effective, lambdaWorld, remoteUrl, runComposedControl, tip, type RepositoryChange } from '../entrypoints/lambda-composed-fixture.js';
 import { inProcessOperator } from '../entrypoints/triage-cli-fixture.js';
