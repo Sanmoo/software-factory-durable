@@ -61,10 +61,7 @@ test(
     const bodies = run.api.messages();
     assert.equal(bodies.length, 4);
     for (const body of bodies) {
-      assert.deepEqual(
-        body.tools?.map(item => item.name).sort(),
-        ['mcp__factory__bash', 'mcp__factory__read'],
-      );
+      assert.deepEqual(body.tools?.map(item => item.name).sort(), ['mcp__factory__bash', 'mcp__factory__read']);
       assert.equal(body.model, modelId);
     }
     assert.match(JSON.stringify(bodies[2]!.messages.at(-1)), /No such tool available: Bash/);

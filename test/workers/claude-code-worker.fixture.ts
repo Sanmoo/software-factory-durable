@@ -129,11 +129,7 @@ export async function launch(t: TestContext, turns: ScriptedTurn[], owner: Owner
   for (const [path, content] of Object.entries(owner.files ?? {})) disk.files.set(path, Buffer.from(content));
   const bound: ToolContext = { ...context, role: owner.role ?? 'builder' };
   const builder = owner.role === undefined;
-  const f = await nativeOwner(
-    bound,
-    disk.vm,
-    builder ? { skillPackFiles: await skillPackGuestFiles(pack), editSourceMaxBytes: 8192 } : { reviewerBash: true },
-  );
+  const f = await nativeOwner(bound, disk.vm, builder ? { skillPackFiles: await skillPackGuestFiles(pack), editSourceMaxBytes: 8192 } : { reviewerBash: true });
   t.after(() => f.close());
   const shared = await holdDecoyEnvironment(t);
   // The project's personal configuration, beside the worker's directories, leaves its mark where the launcher's does.

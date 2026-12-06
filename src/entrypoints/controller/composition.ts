@@ -463,7 +463,6 @@ function lambdaOptions({ service, transport, clock, imageWait, workerLauncher, o
   };
 }
 
-
 type SelectedAdapter = Extract<ReturnType<typeof selectSandboxAdapter>, { status: 'selected' }>;
 /** What refuses the whole composition before anything is composed, or the installation's selected adapters in their order. */
 function compositionRefusal(
