@@ -44,8 +44,8 @@ function fail(code: string): never {
 const environment = { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C', LC_ALL: 'C' };
 
 /**
- * The Factory's static binary (agent/: the doctor of the Environment contract), compiled for each Sandbox architecture with the go
- * mise.toml pins: never a downloaded toolchain (GOTOOLCHAIN=local) nor module (GOPROXY=off).
+ * The Factory's static binary (agent/: the doctor of the Environment contract and the hook agent of the Lambda guest), compiled for
+ * each Sandbox architecture with the go mise.toml pins: never a downloaded toolchain (GOTOOLCHAIN=local) nor module (GOPROXY=off).
  */
 const agentTargets = ['linux-amd64', 'linux-arm64'] as const;
 export type AgentPins = Record<(typeof agentTargets)[number], { path: string; sha256: string }>;

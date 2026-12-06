@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createRecords } from '../../src/records/index.js';
 import { createSandbox, type BootRef, type EnvironmentRef, type ReadResult, type ToolCall, type ToolContext } from '../../src/sandbox/index.js';
 import { accountClock, lambdaAccountFake } from './lambda-service-fake.js';
-import { lambdaGuestFake } from './lambda-guest-fake.js';
+import { lambdaGuestFake, testGuestAgentSource } from './lambda-guest-fake.js';
 import { manualObservationTimer } from './lambda-observation-timer.js';
 import { readLambdaChannelLog } from '../../src/sandbox/lambda/boot.js';
 
@@ -43,6 +43,7 @@ async function watchedBoot(t: TestContext) {
     root,
     adapter: 'lambda',
     lambdaService: fake.service,
+    lambdaAgent: testGuestAgentSource,
     lambdaTransport: guests.transport,
     lambdaBootClock: clock,
     lambdaObservationTimer: watch.timer,

@@ -6,10 +6,18 @@ import {
   type GuestExecResult,
   type GuestRefusal,
   type GuestTarget,
+  type GuestAgent,
   type GuestTransport,
 } from '../../src/sandbox/index.js';
 import { generateSessionKey } from '../../src/sandbox/lambda/transport.js';
 import type { lambdaAccountFake } from './lambda-service-fake.js';
+
+/** Stand-in bytes for the Factory agent a MicroVM image is built with: the fake guest knows an image by its command, never runs them. */
+export const testGuestAgent: GuestAgent = Object.freeze({
+  bytes: Buffer.from('stand-in of factory-agent'),
+  sha256: createHash('sha256').update('stand-in of factory-agent').digest('hex'),
+});
+export const testGuestAgentSource = async () => testGuestAgent;
 
 /**
  * v2 Lambda tickets (04 onwards): the in-process guest and channel behind the `GuestTransport` seam, bound to the MicroVMs of the fake
@@ -25,8 +33,8 @@ import type { lambdaAccountFake } from './lambda-service-fake.js';
  * `drop()` cuts open connections the way a network failure does (the client gets no exit status, the program keeps running), `end-call`
  * kills the process group a marker names, and `world.channelDown` refuses new connections while the MicroVM stays alive.
  *
- * Ticket 05: the guest has the Unix users its IMAGE creates (read from the Dockerfile and `sshd_config` of the build artifact): who may
- * log in, who is in the `docker` group, who owns the workspace. The `tool` program is what the tool backends send (a quoted argument
+ * The guest has the Unix users the Factory agent writes at the run hook when the image's command is the agent (read from the Dockerfile of
+ * the build artifact): both may log in, only `builder` is in the `docker` group and owns the workspace; an image without the agent has none. The `tool` program is what the tool backends send (a quoted argument
  * vector): the fake recognises the fixed guest programs (read, write, edit, stream copy, Bash) and applies them to `files` AS THE USER of
  * the connection. Shell commands are handlers by exact command text (`commands`); `docker ps` is built in.
  */
@@ -383,17 +391,10 @@ export function lambdaGuestFake(fake: ReturnType<typeof lambdaAccountFake>) {
     const [, bucket, key] = /^s3:\/\/([^/]+)\/(.+)$/.exec(image?.request?.artifactUri ?? '') ?? [];
     const artifact = bucket && key ? fake.account.objects[bucket]?.[key]?.body : undefined;
     const declared = artifactFile(artifact, 'declared-images').split('\n').filter(Boolean);
-    // The users are the image's: created by its Dockerfile, admitted by its sshd_config; the hook agent authorizes the session key for them.
-    const dockerfile = artifactFile(artifact, 'Dockerfile'),
-      sshd = artifactFile(artifact, 'sshd_config');
-    const admitted = (/^AllowUsers (.+)$/m.exec(sshd)?.[1] ?? '').split(/\s+/);
-    const users = Object.fromEntries(
-      [...dockerfile.matchAll(/adduser -D -s \/bin\/bash ([a-z]+)/g)].map(([, name]) => [
-        name!,
-        { login: admitted.includes(name!), docker: new RegExp(`addgroup ${name} docker\\b`).test(dockerfile) },
-      ]),
-    );
-    const owner = /chown ([a-z]+):[a-z]+ \/workspace/.exec(dockerfile)?.[1] ?? 'root';
+    // The users are the agent's: written at the run hook, admitted by its sshd configuration, authorized with the session key.
+    const agent = /^CMD \["\/opt\/factory\/factory-agent", "hooks"\]$/m.test(artifactFile(artifact, 'Dockerfile'));
+    const users: FakeGuest['users'] = agent ? { builder: { login: true, docker: true }, reviewer: { login: true, docker: false } } : {};
+    const owner = agent ? 'builder' : 'root';
     const dockerImages = declared.filter(reference => !world.pullFailures.includes(reference));
     const pullFailed = dockerImages.length !== declared.length;
     const guest: FakeGuest = {

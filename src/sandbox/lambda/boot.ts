@@ -477,7 +477,7 @@ export async function startLambdaBoot(
       hostKey = contact.hostKey;
       break;
     }
-    // `sshd` is born in the start script, a few seconds after the MicroVM runs: nothing answering yet is expected.
+    // `sshd` is born in the agent's boot at the run hook, a few seconds after the MicroVM runs: nothing answering yet is expected.
     if (contact.status === 'refused' && contact.code !== 'UNREACHABLE') return fail(`CHANNEL_${contact.code}`, contact.detail);
     if (clock.now() >= deadline) return fail('CHANNEL_UNREACHABLE', contact.detail);
     await clock.sleep(interval);

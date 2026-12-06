@@ -13,7 +13,7 @@ import {
   type EnvironmentRef,
 } from '../../src/sandbox/index.js';
 import { accountClock, lambdaAccountFake } from './lambda-service-fake.js';
-import { lambdaGuestFake } from './lambda-guest-fake.js';
+import { lambdaGuestFake, testGuestAgentSource } from './lambda-guest-fake.js';
 
 // v2 ticket 15 (V2-33, V2-34): the inventory of the installation's MicroVMs taken when the controller starts, over the in-memory account
 // and the in-process guest. No AWS call, no ssh, no socket; time is the account's fake clock. The crash itself (a real SIGKILL of a
@@ -40,7 +40,7 @@ async function installation(t: TestContext) {
   const guest = lambdaGuestFake(fake);
   guest.world.origins[remote] = { commits: [startingCommit], token: checkout.credential.token };
   const clock = accountClock(fake);
-  const lambda = { lambdaService: fake.service, lambdaBootClock: clock };
+  const lambda = { lambdaService: fake.service, lambdaBootClock: clock, lambdaAgent: testGuestAgentSource };
   const sandbox = createSandbox({
     root,
     adapter: 'lambda',

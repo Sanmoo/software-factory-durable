@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { main } from '../../src/entrypoints/cli.js';
 import { cleanupImages, imageCleanupExitCode, imageCleanupText } from '../../src/entrypoints/image-cleanup.js';
 import { createSandbox, type EnvironmentRef } from '../../src/sandbox/index.js';
+import { testGuestAgentSource } from '../sandbox/lambda-guest-fake.js';
 import { accountClock, lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 
 // v2 ticket 15: `factory cleanup-images`, composed in-process over the in-memory account (the CLI itself would run `aws`).
@@ -69,6 +70,7 @@ test("cleanup-images shows the plan, refuses an image a Work still holds, and de
     root,
     adapter: 'lambda',
     lambdaService: fake.service,
+    lambdaAgent: testGuestAgentSource,
     lambdaBootClock: clock,
     lambdaImageWait: { intervalSeconds: 10, maxSeconds: 900, sleep: clock.sleep },
   });

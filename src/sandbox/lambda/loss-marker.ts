@@ -17,10 +17,10 @@ import type { GuestExecRequest, LambdaChannel } from './transport.js';
  * Best effort by construction. Not covered, and never treated as a failure of anything: files without a commit, a push slower than the
  * hook's wait, an unreachable remote, an expired or revoked token, a death the service does not announce through the hook. The marker
  * never counts as preservation: only Control's own read of the Work BRANCH on `origin` does (ticket 07).
- * Not run in a real guest yet: exercised with the local bash, git and python3.
+ * Not run in a real guest yet: exercised with the local bash and git, and the agent's trigger in its own tests.
  */
 const quote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
-/** The guest paths the start script creates: the trigger (root writes, anyone reads) and the `builder` user's state directory. */
+/** The guest paths the agent's boot creates: the trigger (root writes, anyone reads) and the `builder` user's state directory. */
 export const lossMarkerPaths = Object.freeze({ fifo: '/run/factory/terminate', state: '/run/factory/marker' });
 export type LossMarkerPaths = { fifo: string; state: string };
 /** The push must end inside the terminate hook's wait (45 s of the service's 60 s). */

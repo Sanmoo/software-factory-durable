@@ -14,7 +14,7 @@ import { productionProfile } from '../../src/entrypoints/release.js';
 import type { LambdaServiceFactory, LambdaWorkerLauncher } from '../../src/sandbox/index.js';
 import { manualClock } from '../control/doubles.js';
 import { accountClock, accountImageWait, lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
-import { lambdaGuestFake } from '../sandbox/lambda-guest-fake.js';
+import { lambdaGuestFake, testGuestAgentSource } from '../sandbox/lambda-guest-fake.js';
 import { manualObservationTimer } from '../sandbox/lambda-observation-timer.js';
 import { githubWorld, issue, worldScope, type ChecksWorld, type WorldIssue } from './github-world-fixture.js';
 
@@ -154,6 +154,7 @@ export async function runComposedControl(
       imageWait: accountImageWait(clock),
       workerLauncher: input.launcher,
       observationTimer: watch.timer,
+      agent: testGuestAgentSource,
     },
   });
   if (composed.status !== 'composed') throw new Error(`not composed: ${JSON.stringify(composed)}`);

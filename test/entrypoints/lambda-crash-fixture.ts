@@ -5,7 +5,7 @@ import { composeProductionExecution } from '../../src/entrypoints/controller/com
 import { productionProfile } from '../../src/entrypoints/release.js';
 import type { LambdaWorkerLauncher } from '../../src/sandbox/index.js';
 import { accountClock, accountImageWait, lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
-import { lambdaGuestFake } from '../sandbox/lambda-guest-fake.js';
+import { lambdaGuestFake, testGuestAgentSource } from '../sandbox/lambda-guest-fake.js';
 import { worldScope } from './github-world-fixture.js';
 
 // What the crashing controller child and its successor both compose (`lambda-crash-reconciliation.test.ts`): the PRODUCTION
@@ -42,7 +42,7 @@ export async function composeCrashInstallation(input: { root: string; executable
       deliver: async () => false,
     };
   };
-  const lambda = { service: fake.service, transport: guests.transport, clock, imageWait: accountImageWait(clock), workerLauncher };
+  const lambda = { service: fake.service, transport: guests.transport, clock, imageWait: accountImageWait(clock), workerLauncher, agent: testGuestAgentSource };
   const composed = await composeProductionExecution({
     root: input.root,
     effective,

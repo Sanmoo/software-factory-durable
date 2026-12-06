@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cleanupLambdaImages, createSandbox, installationTagKey, planImageCleanup, type EnvironmentRef } from '../../src/sandbox/index.js';
 import { accountClock, lambdaAccountFake } from './lambda-service-fake.js';
-import { lambdaGuestFake } from './lambda-guest-fake.js';
+import { lambdaGuestFake, testGuestAgentSource } from './lambda-guest-fake.js';
 
 // v2 ticket 15 (V2-33): MicroVM images stay while a Work holds them and leave only by the explicit cleanup, which refuses an image in
 // use. Over the in-memory account; no AWS call.
@@ -35,6 +35,7 @@ async function installation(t: TestContext) {
     root,
     adapter: 'lambda',
     lambdaService: fake.service,
+    lambdaAgent: testGuestAgentSource,
     lambdaTransport: guest.transport,
     lambdaBootClock: clock,
     lambdaImageWait: { intervalSeconds: 10, maxSeconds: 900, sleep: clock.sleep },

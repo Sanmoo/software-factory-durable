@@ -143,6 +143,10 @@ func TestReadyIsAnsweredWithoutBootingAnything(t *testing.T) {
 	if entry := g.post(t, "ready", ""); entry["hook"] != "ready" {
 		t.Fatalf("log %v", entry)
 	}
+	// Only the hooks are served: nothing answers a read.
+	if response, err := http.Get(g.hooks + "/"); err != nil || response.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("GET answered %v %v", response, err)
+	}
 	if g.read(t, "etc/passwd") != hostilePasswd {
 		t.Error("ready changed the users")
 	}
@@ -193,7 +197,7 @@ func TestRunWritesTheGuestUsersOverWhateverTheImageDefined(t *testing.T) {
 	}
 }
 
-func TestADocumentWithoutADockerGroupGetsOneForTheBuilderAlone(t *testing.T) {
+func TestAnImageWithoutADockerGroupGetsOneForTheBuilderAlone(t *testing.T) {
 	g := newGuest(t)
 	g.write(t, "etc/group", "root:x:0:\n", 0o644)
 	g.start(t)

@@ -53,8 +53,8 @@ export const toolScript = (argv: readonly string[], cwd = '/', call?: string) =>
  * It reads nothing the orphan wrote: there is no reattachment to its output.
  *
  * "Still runs" is read from `/proc`, never from `kill -0`. When the connection drops, the `sshd` session process ends and the orphan is
- * adopted by PID 1 of the guest. The `tini` init reaps it, but a guest whose PID 1 is the hook agent itself reaps nothing: the killed
- * members stay as zombies for the rest of the boot, and a signal to a zombie succeeds. A zombie runs nothing and holds nothing, so only
+ * adopted by PID 1 of the guest. The Factory agent, the guest's init, reaps it, but a guest whose PID 1 reaps nothing keeps the killed
+ * members as zombies for the rest of the boot, and a signal to a zombie succeeds. A zombie runs nothing and holds nothing, so only
  * members in another state count, in either guest. `kill -0` remains the fallback of a guest without `/proc`.
  */
 export const endCallProgram = (call: string): GuestExecRequest => ({

@@ -29,6 +29,8 @@ export { createLambdaCliService, type AwsCliRunner } from './lambda/cli-service.
 // v2 ticket 03: Prepare under the Lambda adapter guarantees the MicroVM image of the environment key (`lambda/image.ts`).
 import { prepareLambdaImage, type LambdaImageWait } from './lambda/image.js';
 export type { LambdaImageWait } from './lambda/image.js';
+import type { GuestAgentSource } from './lambda/guest-image.js';
+export type { GuestAgent, GuestAgentSource } from './lambda/guest-image.js';
 export type { LambdaImage, LambdaImageRequest, LambdaListedMicrovm, LambdaMicrovm, LambdaMicrovmRequest } from './lambda/service.js';
 // v2 ticket 15: the inventory of the installation's MicroVMs at controller start (`lambda/reconciliation.ts`).
 import { reconcileLambdaInstallation, type LambdaRuntimeReconciliation } from './lambda/reconciliation.js';
@@ -305,6 +307,7 @@ export function createSandbox({
   lambdaService = createLambdaCliService,
   lambdaHostTool = createHostToolProbe(),
   lambdaImageWait,
+  lambdaAgent,
   lambdaTransport,
   lambdaBootClock = defaultLambdaBootClock,
   lambdaObservationTimer,
@@ -325,6 +328,8 @@ export function createSandbox({
   lambdaService?: LambdaServiceFactory;
   /** Whether a host tool of the Lambda channel (`ssh`, `websocat`) can be run, for `validate`; the real PATH of the process by default. */ lambdaHostTool?: HostToolProbe;
   /** v2 ticket 03: how Prepare waits for a MicroVM image build (tests inject a fake clock). */ lambdaImageWait?: LambdaImageWait;
+  /** The Factory agent a new MicroVM image is built with: the running release's by default; tests give stand-in bytes. */
+  lambdaAgent?: GuestAgentSource;
   /** v2 ticket 04: the transport to the guest (SSH over WebSocket with the host's `ssh` and `websocat` by default) and the clock of the boot waits. */
   lambdaTransport?: GuestTransport;
   lambdaBootClock?: LambdaBootClock;
@@ -841,6 +846,7 @@ export function createSandbox({
             service: lambdaService({ awsProfile: profile.awsProfile, region: profile.region }),
             wait: lambdaImageWait,
             now: lambdaBootClock.now,
+            agent: lambdaAgent,
           });
         } catch {
           return { status: 'indeterminate', code: 'ENVIRONMENT_PREPARATION_UNAVAILABLE' };

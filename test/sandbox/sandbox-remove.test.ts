@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createSandbox, removeFromEveryAdapter, retiredAdapterActivity, type BootRef, type EnvironmentRef } from '../../src/sandbox/index.js';
 import { accountClock, lambdaAccountFake } from './lambda-service-fake.js';
-import { lambdaGuestFake } from './lambda-guest-fake.js';
+import { lambdaGuestFake, testGuestAgentSource } from './lambda-guest-fake.js';
 
 const workId = 'remove-work';
 const environment = `env-${createHash('sha256').update(workId).digest('hex')}` as EnvironmentRef;
@@ -490,6 +490,7 @@ async function lambdaEnvironment(root: string) {
     root,
     adapter: 'lambda',
     lambdaService: fake.service,
+    lambdaAgent: testGuestAgentSource,
     lambdaTransport: guest.transport,
     lambdaBootClock: clock,
     lambdaImageWait: { intervalSeconds: 10, maxSeconds: 900, sleep: clock.sleep },

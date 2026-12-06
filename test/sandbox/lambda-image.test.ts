@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createSandbox, installationTagKey, workTagKey } from '../../src/sandbox/index.js';
+import { createSandbox, installationTagKey, workTagKey, type GuestAgentSource } from '../../src/sandbox/index.js';
 import { buildFailureCause, readWorkImage } from '../../src/sandbox/lambda/image.js';
+import { testGuestAgentSource } from './lambda-guest-fake.js';
 import { lambdaAccountFake } from './lambda-service-fake.js';
 
 // v2 ticket 03 (V2-27, V2-02 Preparar, V2-33): Prepare under the Lambda adapter, over the in-memory account. No AWS call, no MicroVM.
@@ -43,7 +44,7 @@ const failedBuildLog = [
   'error: failed to solve: process "/bin/sh -c apk add --no-cache \'maven=3.9.11-r99\'" did not complete successfully: exit code: 1\n',
 ];
 
-async function installation(t: TestContext, wait: { maxSeconds?: number } = {}) {
+async function installation(t: TestContext, wait: { maxSeconds?: number } = {}, agent: GuestAgentSource = testGuestAgentSource) {
   const root = await mkdtemp(join(tmpdir(), 'factory-lambda-image-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const fake = lambdaAccountFake();
@@ -51,7 +52,12 @@ async function installation(t: TestContext, wait: { maxSeconds?: number } = {}) 
   const sleep = async (milliseconds: number) => {
     fake.account.clock.now += milliseconds;
   };
-  const sandbox = createSandbox({ root, lambdaService: fake.service, lambdaImageWait: { intervalSeconds: 10, maxSeconds: wait.maxSeconds ?? 900, sleep } });
+  const sandbox = createSandbox({
+    root,
+    lambdaService: fake.service,
+    lambdaAgent: agent,
+    lambdaImageWait: { intervalSeconds: 10, maxSeconds: wait.maxSeconds ?? 900, sleep },
+  });
   const prepare = (
     workId: string,
     environment: ReturnType<typeof pinned> | null = pinned(),
@@ -116,7 +122,33 @@ test('the image request is the adapter profile and the release pin; nothing of i
   });
   const artifact = Buffer.from(fake.account.objects['factory-acme-build-123456789012-us-east-1']![`${name}.zip`]!.body).toString('latin1');
   assert.match(artifact, /'maven=3\.9\.11-r0'/);
-  assert.match(artifact, /adduser -D -s \/bin\/bash builder/);
+  // The agent of the release, for the image's architecture, is copied in and is the image's command.
+  assert.match(artifact, /stand-in of factory-agent/);
+  assert.match(artifact, /CMD \["\/opt\/factory\/factory-agent", "hooks"\]/);
+});
+
+test('another agent in the release is another release pin: a new key and a new image', async t => {
+  const first = await installation(t);
+  const other = async () => ({ bytes: Buffer.from('another factory-agent'), sha256: sha('9') });
+  const second = await installation(t, {}, other);
+  const before = await first.prepare(works.first);
+  const after = await second.prepare(works.second);
+  assert.ok(before.status === 'success' && after.status === 'success');
+  assert.notEqual(after.base!.base, before.base!.base);
+});
+
+test('without the Factory agent for the image architecture no image is built, and the refusal says why', async t => {
+  const asked: string[] = [];
+  const { fake, prepare } = await installation(t, {}, async architecture => {
+    asked.push(architecture);
+    return null;
+  });
+  const result = await prepare(works.first);
+  assert.equal(result.status, 'failure');
+  assert.ok(result.status === 'failure' && result.code === 'ENVIRONMENT_BASE_PREPARATION_FAILED');
+  assert.match(result.detail ?? '', /Factory agent for arm64/);
+  assert.deepEqual(asked, ['arm64']);
+  assert.deepEqual(fake.mutations, []);
 });
 
 test('the image and its build artifact carry the installation tag and the Work tag', async t => {

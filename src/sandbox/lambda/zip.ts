@@ -3,15 +3,15 @@ import { crc32 } from 'node:zlib';
 /**
  * v2 ticket 03: the build artifact of a MicroVM image is a zip with the `Dockerfile` at its root. A minimal STORED (uncompressed) archive
  * written here, so the release needs no archive dependency and the same files always give the same bytes (fixed 1980-01-01 timestamp, the
- * given order). The files are a few kilobytes of text.
+ * given order). Each file keeps its Unix mode (0644 unless given), so an executable stays one.
  */
-export function storedZip(files: readonly { name: string; content: string }[]): Uint8Array {
+export function storedZip(files: readonly { name: string; content: string | Uint8Array; mode?: number }[]): Uint8Array {
   const locals: Buffer[] = [];
   const central: Buffer[] = [];
   let offset = 0;
   for (const file of files) {
     const name = Buffer.from(file.name, 'utf8');
-    const data = Buffer.from(file.content, 'utf8');
+    const data = typeof file.content === 'string' ? Buffer.from(file.content, 'utf8') : Buffer.from(file.content);
     const crc = crc32(data);
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
@@ -28,7 +28,7 @@ export function storedZip(files: readonly { name: string; content: string }[]): 
     entry.writeUInt32LE(0x02014b50, 0);
     entry.writeUInt16LE(0x0314, 4); // made on Unix, so the mode below is honoured
     local.copy(entry, 6, 4, 30); // version needed .. name length (extra length stays 0)
-    entry.writeUInt32LE((0o100644 << 16) >>> 0, 38);
+    entry.writeUInt32LE(((0o100000 | (file.mode ?? 0o644)) << 16) >>> 0, 38);
     entry.writeUInt32LE(offset, 42);
     locals.push(local, name, data);
     central.push(entry, name);
