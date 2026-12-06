@@ -7,6 +7,8 @@ import { isatty } from 'node:tty';
 import { createRecords } from '../records/index.js';
 import { spawn } from 'node:child_process';
 import { claudeCodeEnvironment, claudeCodeExecutable, firstFactoryOAuthLogin, saveClaudeCodeCredential, type ClaudeCodeCredential } from '../workers/index.js';
+// The CLI reaches Workers only through setup: the pi SDK check of setup and doctor.
+export { resolvePiSdk } from '../workers/index.js';
 
 const directories = ['releases', 'assets', 'credentials', 'data', 'environments', 'run'];
 const initialConfiguration = `# Complete explicit models and GitHub App references before operation.
