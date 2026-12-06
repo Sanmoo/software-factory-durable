@@ -595,8 +595,9 @@ export async function composeProductionExecution(input: ProductionInput): Promis
     return { port, service };
   });
   const services = sandboxes.map(item => item.service);
-  // #464 (ADR 0011): the Limpeza removes the Work's environments from every adapter, the retired ones included: what a Work left in an
-  // adapter it migrated from, or in one the configuration no longer lists, stays as cache (or an orphan) until then.
+  // ADR 0011: the Limpeza removes the Work's environments from every adapter, the configured ones and, beyond them, the retired ones: no
+  // inventory reconciles a retired adapter any more, so the Limpeza of their Work is the only thing that removes its stopped orphans.
+  // What a Work left in an adapter it migrated from stays as cache until then.
   const configuredAdapters = adapters.map(item => item.selected.adapter);
   const retired = sandboxAdapters.filter(adapter => !configuredAdapters.includes(adapter)).map(adapter => createSandbox({ root: input.root, adapter }));
   const everyAdapter = [...services, ...retired];
