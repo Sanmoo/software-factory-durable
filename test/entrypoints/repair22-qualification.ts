@@ -219,7 +219,7 @@ export function plan() {
       'advance: main tip B1 observed; work.correction null, corrections [], no activation, budget corrections consumed 0; checks explanation of H1 with notes ⊇ LOOSE_BRANCH_BEHIND_BASE ' +
         '(or conflict none); history without correction-opened',
       'conflict: correction reasons [MERGE_CONFLICT main @H1 base-tip B2]; repair Execution request.resume.reason REPAIR_REQUESTED, request.repair.correctionId = that correction, ' +
-        'charge {correction, consumed}; prompt contains "Factory repair (correction" and "FETCH_HEAD is exactly B2"; handoff.baseCommit B2; builder-start grant only; publication prompt ' +
+        'charge {correction, consumed}; prompt contains "Factory repair (correction" and "merge-base --is-ancestor <tip> FETCH_HEAD succeeds for B2"; handoff.baseCommit B2; builder-start grant only; publication prompt ' +
         '--force-with-lease=refs/heads/<branch>:H1 origin H2; linked head H2 on the SAME PR number; corrections [{outcome published, charged true, head H2}]; budget corrections consumed 1; ' +
         `correction-opened 1, repair-revalidated 1, correction-closed 1; after ${quietCycles} cycles still one correction and no new activation`,
       'inspect: B2 is an ancestor of H2 (compare ahead/identical), docs/FACTORY_REPAIR.md at H2 keeps the operator line and has ## Steps; every session push names its exact lease; ' +

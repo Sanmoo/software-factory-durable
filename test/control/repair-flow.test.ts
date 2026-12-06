@@ -196,8 +196,8 @@ test('AC1/AC2/AC3/AC5/AC6/AC7: a confirmed conflict opens ONE correction charged
       builder!.prompt.includes(`Factory repair (correction ${closed.correctionId})`) &&
       builder!.prompt.includes('MERGE_CONFLICT (main)'),
   );
-  assert.ok(builder!.prompt.includes(`FETCH_HEAD is exactly ${advanced}`) && builder!.prompt.includes('NEVER push in this activation'));
-  assert.ok(builder!.prompt.includes('rebase every commit of your branch onto it') && !builder!.prompt.includes('merge --no-ff'), 'rebase by default');
+  assert.ok(builder!.prompt.includes(`FETCH_HEAD succeeds for ${advanced}.`) && builder!.prompt.includes('NEVER push in this activation'));
+  assert.ok(builder!.prompt.includes(`rebase every commit of your branch onto ${advanced}`) && !builder!.prompt.includes('merge --no-ff'), 'rebase by default');
   assert.equal((builder!.handoff as { preserve?: string }).preserve, undefined);
   assert.equal((builder!.handoff as { baseCommit: string }).baseCommit, advanced, 'reviewed against the current base tip it is updated onto');
   assert.match(builder!.token, /Start/, 'the repair never holds a write grant');
@@ -231,6 +231,40 @@ test('AC1/AC2/AC3/AC5/AC6/AC7: a confirmed conflict opens ONE correction charged
   );
   assert.deepEqual((await h.list()).queues.repair, [blocked.work_id]);
   assert.equal(blocked.budget!.corrections.consumed, 1);
+});
+
+test('a conflict repair whose base only advanced after the conflict was recorded updates onto the newer tip without asking, and publishes over it', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const newest = '8'.repeat(40);
+  const publishRepair = (target: Remote, activation: Activation) => {
+    leasedPublish(target, activation);
+    observe(target, repaired, { mergeable: true, baseTip: newest });
+  };
+  const h = await harness(t, remote, [
+    { kind: 'implement', head: first },
+    { kind: 'publish', publish: leasedPublish, end: 'success' },
+    { kind: 'implement', head: repaired },
+    { kind: 'publish', publish: publishRepair, end: 'success' },
+  ]);
+  await h.settle(work => work.publication?.state === 'published', 'first publication');
+  // The conflict is recorded at one tip while nothing starts; the base then advances before the repair gets its start.
+  await h.pause('pause', 1);
+  remote.main = advanced;
+  observe(remote, first, { mergeable: false, baseTip: advanced });
+  await h.settle(work => work.correction?.reasons?.[0]?.baseTip === advanced, 'conflict recorded at the first tip');
+  remote.main = newest;
+  observe(remote, first, { mergeable: false, baseTip: newest });
+  await h.pause('unpause', 2);
+  await h.settle(work => work.correction === null && (work.corrections ?? []).length === 1, 'correction closed');
+  const work = await h.work();
+  assert.deepEqual([work.corrections![0]!.outcome, work.questions.length], ['published', 0], 'published, never asking a person');
+  const repair = executionsOf(work).find(item => item.request.resume?.reason === 'REPAIR_REQUESTED')!;
+  assert.equal(repair.request.repair!.baseTip, newest, 'the tip the repair used is recorded with it');
+  const builder = h.activations().find(item => item.executionId === repair.executionId)!;
+  assert.ok(builder.prompt.includes(`merge-base --is-ancestor <tip> FETCH_HEAD succeeds for ${newest}.`) && builder.prompt.includes(`update onto ${newest}`));
+  assert.ok(builder.prompt.includes('If it fails, the base was rewritten: stop and report it'));
+  assert.equal((builder.handoff as { baseCommit: string }).baseCommit, newest, 'reviewed against the tip it was updated onto');
+  assert.equal(remote.refs![work.branch!], repaired);
 });
 
 test('AC4: reasons that disappear before the start withdraw the correction without charge, by the fresh read right before admission', async t => {
@@ -327,7 +361,7 @@ test('a conflict repair over a human commit rebases by default, without asking, 
   const work = await h.work();
   assert.deepEqual([work.corrections![0]!.outcome, work.corrections![0]!.head], ['published', merged]);
   const repairActivation = h.activations().find(item => item.prompt.includes('Factory repair (correction'))!;
-  assert.ok(repairActivation.prompt.includes('rebase every commit of your branch onto it, whoever authored it'));
+  assert.ok(repairActivation.prompt.includes(`rebase every commit of your branch onto ${advanced}, whoever authored it`));
   assert.ok(!repairActivation.prompt.includes('merge --no-ff') && !repairActivation.prompt.includes('AGENTS.md'));
   assert.equal((repairActivation.handoff as { preserve?: string }).preserve, undefined, 'no capture must prove the human tip an ancestor');
   const repair = executionsOf(work).find(item => item.request.resume?.reason === 'REPAIR_REQUESTED')!;
@@ -348,7 +382,7 @@ test('a repository configured to update repairs by merge gets the merge instruct
   assert.deepEqual(work.corrections![0]!.outcome, 'published');
   assert.equal(executionsOf(work).find(item => item.request.resume?.reason === 'REPAIR_REQUESTED')!.request.repair!.update, 'merge');
   const repairActivation = h.activations().find(item => item.prompt.includes('Factory repair (correction'))!;
-  assert.ok(repairActivation.prompt.includes('git -C') && repairActivation.prompt.includes('merge --no-ff FETCH_HEAD'));
+  assert.ok(repairActivation.prompt.includes('git -C') && repairActivation.prompt.includes(`merge --no-ff ${advanced}`));
   assert.ok(repairActivation.prompt.includes('NEVER rebase') && !repairActivation.prompt.includes('rebase every commit'));
 });
 
@@ -418,7 +452,7 @@ test('review MED: an interrupted charged repair recovers WITH its repair request
   assert.ok(
     activation.prompt.includes('Factory repair (correction') &&
       activation.prompt.includes('REQUIRED_CHECK_FAILED (ci)') &&
-      activation.prompt.includes(`FETCH_HEAD is exactly ${advanced}`),
+      activation.prompt.includes(`update onto ${advanced}`),
   );
   assert.equal((activation.handoff as { baseCommit: string }).baseCommit, advanced, 'the recovery is still reviewed against the base tip');
   assert.deepEqual(

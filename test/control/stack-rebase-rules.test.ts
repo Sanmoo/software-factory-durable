@@ -103,8 +103,12 @@ const reason = (code: 'BASE_UPDATE_REQUIRED' | 'MERGE_CONFLICT') => ({
 });
 
 test('the base update repair rebases onto the branch it names, also another than the Execution base, whatever the configured method', () => {
-  assert.deepEqual(updateTarget([reason('MERGE_CONFLICT'), reason('BASE_UPDATE_REQUIRED')]), { tip: baseHead, branch: 'factory/9-z' });
-  assert.deepEqual(updateTarget([reason('MERGE_CONFLICT')]), { tip: '7'.repeat(40), branch: null });
+  assert.deepEqual(updateTarget([reason('MERGE_CONFLICT'), reason('BASE_UPDATE_REQUIRED')], '8'.repeat(40)), {
+    tip: baseHead,
+    branch: 'factory/9-z',
+    recorded: [baseHead],
+  });
+  assert.deepEqual(updateTarget([reason('MERGE_CONFLICT')]), { tip: '7'.repeat(40), branch: null, recorded: ['7'.repeat(40)] });
   assert.equal(updateStrategy([reason('BASE_UPDATE_REQUIRED')]), 'rebase');
   assert.equal(updateStrategy([reason('BASE_UPDATE_REQUIRED')], 'merge'), 'rebase');
   const section = repairSection({
@@ -114,8 +118,8 @@ test('the base update repair rebases onto the branch it names, also another than
     checkout: '/w',
     reasons: [reason('BASE_UPDATE_REQUIRED')],
   }).join('\n');
-  assert.match(section, /git -C \/w fetch origin factory\/9-z and check that FETCH_HEAD is exactly 2{40}/);
-  assert.match(section, /rebase every commit of your branch onto it/);
+  assert.match(section, /git -C \/w fetch origin factory\/9-z and check that git -C \/w merge-base --is-ancestor <tip> FETCH_HEAD succeeds for 2{40}\./);
+  assert.match(section, /rebase every commit of your branch onto 2{40}/);
   assert.match(
     section,
     /1\. BASE_UPDATE_REQUIRED \(factory\/9-z\): the Base below your pull request in the stack is ready for human review at a head that is not an ancestor of yours; head /,
