@@ -84,15 +84,18 @@ export type Entry =
   | { check: Check; decision: 'periodic'; last: LastIntegral; blocking: boolean }
   | { check: Check; decision: 'covered'; by: string };
 /**
- * Why a composition test was selected: the entrypoint whose closure holds a changed file under src/entrypoints/ (`unresolved`: any
- * source; `test`: the test or a test module it imports or runs changed); or, when not selected, the changed file in an entrypoint's
- * closure (`imports`: in the test's own import closure) it was left to integral validation for.
+ * Why a composition test was selected: a changed file under src/entrypoints/ in the closure of an entrypoint it runs (`root`), any
+ * changed source when it runs an entrypoint it cannot resolve (`unresolved`), or a change to the test or a test module it imports or
+ * runs (`own-test`). When not selected, the changed file it was left to integral validation for: in the closure of an entrypoint it
+ * runs, outside src/entrypoints/ (`root-closure`), or in its own import closure (`imports`).
  */
+export type CompositionTrigger = { reason: 'root'; entrypoint: string; file: string } | { reason: 'unresolved' | 'own-test'; file: string };
+export type CompositionDeferral = { reason: 'root-closure'; entrypoint: string; file: string } | { reason: 'imports'; file: string };
 export interface CompositionDecision {
   test: string;
   entrypoints: string[] | 'unresolved';
-  trigger?: { entrypoint: string; file: string };
-  deferred?: { entrypoint: string; file: string };
+  trigger?: CompositionTrigger;
+  deferred?: CompositionDeferral;
   /** When its own test code changed: its cases that run no root (casesWithoutRoot), a warning that never fails. */
   casesWithoutRoot?: string[];
 }
@@ -287,6 +290,10 @@ function closure(files: readonly string[], edges: ReadonlyMap<string, readonly s
   return [...seen];
 }
 
+/** The test and the local modules (in `sources`, not src/) it imports or runs, transitively. */
+const localClosure = (test: string, sources: ReadonlyMap<string, string>, edges: ReadonlyMap<string, readonly string[]>) =>
+  closure([test], edges, target => sources.has(target));
+
 /** What a test runs as a process: entrypoints it executes, whether a mention cannot be resolved, entrypoint sources it reads as data. */
 export interface Composition {
   entrypoints: string[];
@@ -328,9 +335,14 @@ export function withExecutedModules(edges: ReadonlyMap<string, readonly string[]
  * running, and are left out (the graph already sees them); a compiled path (`.js`) is run, a source path (`.ts`) is read as data.
  * `edges` is the import graph with the executed test modules (withExecutedModules).
  */
-export function classifyComposition(test: string, sources: ReadonlyMap<string, string>, edges: ReadonlyMap<string, readonly string[]>): Composition {
+export function classifyComposition(
+  test: string,
+  sources: ReadonlyMap<string, string>,
+  edges: ReadonlyMap<string, readonly string[]>,
+  local = localClosure(test, sources, edges),
+): Composition {
   const found: Composition = { entrypoints: [], unresolved: false, reads: [] };
-  for (const file of closure([test], edges, target => sources.has(target))) {
+  for (const file of local) {
     const text = (sources.get(file) ?? '').replace(importSpecifier, '');
     for (const mention of text.matchAll(/src\/entrypoints(?:\/([\w/.-]*?)\.(js|ts)\b)?/g)) {
       const module = `src/entrypoints/${mention[1]}.ts`;
@@ -362,16 +374,17 @@ function block(lines: readonly string[], start: number): number {
   return last;
 }
 
-/**
- * The cases of a composition test that run no root: their body, the hooks of the file and the helpers and fixtures they call (by name,
- * through the test's local modules) never name an entrypoint it runs. A heuristic of the source's text: a case it names proves
- * something by import, which belongs in a test that runs no root; it never fails a validation.
- */
-export function casesWithoutRoot(test: string, sources: ReadonlyMap<string, string>, edges: ReadonlyMap<string, readonly string[]>): string[] {
-  const cases: { name: string; text: string }[] = [];
-  const declarations: { name: string; text: string }[] = [];
+interface Statement {
+  name: string;
+  text: string;
+}
+
+/** The cases and hooks of `test`, and the declarations of every file in its local closure, each with the text of its statement. */
+function statements(test: string, sources: ReadonlyMap<string, string>, local: readonly string[]) {
+  const cases: Statement[] = [],
+    declarations: Statement[] = [];
   let hooks = '';
-  for (const file of closure([test], edges, target => sources.has(target))) {
+  for (const file of local) {
     const lines = (sources.get(file) ?? '').replace(importSpecifier, '').split('\n');
     for (let i = 0; i < lines.length; i++) {
       const isCase = file === test && /^\s*(?:test|it)(?:\.\w+)?\(/.test(lines[i]!);
@@ -386,6 +399,11 @@ export function casesWithoutRoot(test: string, sources: ReadonlyMap<string, stri
       i = end;
     }
   }
+  return { cases, declarations, hooks };
+}
+
+/** Whether a text runs a root: it names one, or calls a declaration that does, transitively (to a fixed point). */
+function runsRootThrough(declarations: readonly Statement[]): (text: string) => boolean {
   const runners = new Set<string>();
   const runs = (text: string) => runsRoot.test(text) || [...runners].some(name => new RegExp(`\\b${name}\\b`).test(text));
   for (let grew = true; grew;) {
@@ -396,6 +414,22 @@ export function casesWithoutRoot(test: string, sources: ReadonlyMap<string, stri
         grew = true;
       }
   }
+  return runs;
+}
+
+/**
+ * The cases of a composition test that run no root: their body, the hooks of the file and the helpers and fixtures they call (by name,
+ * through the test's local modules) never name an entrypoint it runs. A heuristic of the source's text: a case it names proves
+ * something by import, which belongs in a test that runs no root; it never fails a validation.
+ */
+export function casesWithoutRoot(
+  test: string,
+  sources: ReadonlyMap<string, string>,
+  edges: ReadonlyMap<string, readonly string[]>,
+  local = localClosure(test, sources, edges),
+): string[] {
+  const { cases, declarations, hooks } = statements(test, sources, local);
+  const runs = runsRootThrough(declarations);
   if (runs(hooks)) return [];
   return cases.filter(item => !runs(item.text)).map(item => item.name);
 }
@@ -414,28 +448,34 @@ function compositionDecisions(
   const selected: string[] = [],
     decisions: CompositionDecision[] = [];
   for (const test of tests) {
-    const found = classifyComposition(test, sources, edges);
+    const local = localClosure(test, sources, edges);
+    const found = classifyComposition(test, sources, edges, local);
     if (found.reads.some(file => files.includes(file))) selected.push(test);
     if (!found.unresolved && !found.entrypoints.length) continue;
-    const changes = found.unresolved
-      ? files.filter(file => file.startsWith('src/')).map(file => ({ entrypoint: 'unresolved', file }))
-      : found.entrypoints.flatMap(entrypoint =>
-          closure([entrypoint], edges)
-            .filter(file => files.includes(file))
-            .map(file => ({ entrypoint, file })),
-        );
     const decision: CompositionDecision = { test, entrypoints: found.unresolved ? 'unresolved' : found.entrypoints };
-    const own = closure([test], edges, target => sources.has(target)).find(file => files.includes(file));
-    const imported = closure([test], edges).find(file => files.includes(file));
-    const trigger =
-      changes.find(change => found.unresolved || change.file.startsWith('src/entrypoints/')) ?? (own ? { entrypoint: 'test', file: own } : undefined);
+    // An entrypoint it cannot resolve makes any source its root: no closure narrows it.
+    const reached = (found.unresolved ? [] : found.entrypoints).flatMap(entrypoint =>
+      closure([entrypoint], edges)
+        .filter(file => files.includes(file))
+        .map(file => ({ entrypoint, file })),
+    );
+    const source = found.unresolved ? files.find(file => file.startsWith('src/')) : undefined;
+    const root = reached.find(change => change.file.startsWith('src/entrypoints/'));
+    const own = local.find(file => files.includes(file));
+    let trigger: CompositionTrigger | undefined;
+    if (source) trigger = { reason: 'unresolved', file: source };
+    else if (root) trigger = { reason: 'root', ...root };
+    else if (own) trigger = { reason: 'own-test', file: own };
     if (trigger) {
       decision.trigger = trigger;
       selected.push(test);
-      const byImport = own && !found.unresolved ? casesWithoutRoot(test, sources, edges) : [];
+      const byImport = own && !found.unresolved ? casesWithoutRoot(test, sources, edges, local) : [];
       if (byImport.length) decision.casesWithoutRoot = byImport;
-    } else if (changes[0]) decision.deferred = changes[0];
-    else if (imported) decision.deferred = { entrypoint: 'imports', file: imported };
+    } else if (reached[0]) decision.deferred = { reason: 'root-closure', ...reached[0] };
+    else {
+      const imported = closure([test], edges).find(file => files.includes(file));
+      if (imported) decision.deferred = { reason: 'imports', file: imported };
+    }
     decisions.push(decision);
   }
   return { selected, decisions };
