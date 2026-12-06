@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { until } from '../runner/budget.js';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createGitHubAccess } from '../../src/platform/github/index.js';
 import { openControl, type AdapterExecutionPorts, type SandboxPort, type ListView, type ShowView, type WorkView } from '../../src/control/index.js';
 import { composeProductionAccess, composeProductionExecution } from '../../src/entrypoints/controller/composition.js';
@@ -64,8 +64,16 @@ function journeyDoubles(executable: string) {
     receipt: { workId: invocation.context.workId, id: '99999999-2222-4333-8444-555555555555' },
     invocation: { executionId: invocation.context.executionId, invocationId: invocation.context.invocationId },
   });
+  // The Work branch tips of the gh world: what the guest's `ls-remote` would answer.
+  const tipOf = async (branch: string) =>
+    (JSON.parse(await readFile(join(dirname(executable), 'world.json'), 'utf8')) as { refs?: Record<string, string> }).refs?.[branch];
   const sandbox: SandboxPort = {
     bootDuration,
+    // The guest is clean at `head`; it is preserved once the Builder pushed it to the Work branch.
+    async preservationGate({ branch }) {
+      const tip = await tipOf(branch);
+      return { status: 'observed', head, modified: 0, untracked: 0, stashes: 0, remote: tip ? { state: 'present', sha: tip } : { state: 'absent' } };
+    },
     async prepare(input) {
       calls.push({ kind: 'prepare' });
       return {
@@ -178,10 +186,11 @@ function journeyDoubles(executable: string) {
           'Low.',
         ].join('\n');
         const completed = (async () => {
-          calls.push({
-            kind: 'push',
-            detail: await builderGh(executable, token, '/repos/acme/project/git/refs', { ref: `refs/heads/${branch}`, sha: verified }),
-          });
+          if ((await tipOf(branch)) !== verified)
+            calls.push({
+              kind: 'push',
+              detail: await builderGh(executable, token, '/repos/acme/project/git/refs', { ref: `refs/heads/${branch}`, sha: verified }),
+            });
           calls.push({
             kind: 'pr',
             detail: await builderGh(executable, token, '/repos/acme/project/pulls', { title: 'Factory smoke', head: branch, base: 'main', body, draft: true }),
@@ -228,6 +237,12 @@ function journeyDoubles(executable: string) {
       });
       let waiting: Promise<BuilderDirective> | null = null;
       const completed = done.then(async outcome => {
+        // ADR 0011: before it returns control the Builder publishes its work in progress on the Work branch.
+        if (!(await tipOf(branch)))
+          calls.push({
+            kind: 'push',
+            detail: await builderGh(executable, delivery?.credential?.token ?? '', '/repos/acme/project/git/refs', { ref: `refs/heads/${branch}`, sha: head }),
+          });
         if (outcome === 'done') return { status: 'success' as const, receipt: receipt(invocation).receipt, session };
         const text = 'Spec finding S1 asks for a Rollback section; is it a requirement of the Ticket?';
         const question: WorkerQuestion = {
@@ -496,7 +511,8 @@ test('composed: one owner run of the production composition carries ONE Ticket f
     ['factory-app[bot]', true, head],
     'author is the pinned App bot',
   );
-  assert.deepEqual(explained.publication!.refsBefore, { 'refs/heads/main': tip });
+  // The Work branch already holds the work in progress the Builder pushed before it asked (ADR 0011).
+  assert.deepEqual(explained.publication!.refsBefore, { [`refs/heads/${explained.branch}`]: head, 'refs/heads/main': tip });
   const latest = explained.checks!.latest;
   assert.deepEqual(
     [latest.pullRequest.number, latest.pullRequest.headSha],
@@ -572,7 +588,7 @@ test('composed: one owner run of the production composition carries ONE Ticket f
   assert.deepEqual([ready.queue.pending, ready.impediments], [false, []]);
   const readyTrace = await world.trace();
   const grants = readyTrace.filter(entry => entry.endpoint.endsWith('/access_tokens'));
-  assert.equal(grants.filter(entry => entry.permissions?.contents === 'write').length, 1, 'only the publication activation held Contents W');
+  assert.equal(grants.filter(entry => entry.permissions?.contents === 'write').length, 2, 'each Execution publishes in its boot with its own grant');
   const conversion = grants.filter(entry => JSON.stringify(entry.permissions) === JSON.stringify({ metadata: 'read', pull_requests: 'write' }));
   assert.equal(conversion.length, 1, 'one fresh readiness grant');
   assert.deepEqual(
@@ -589,21 +605,20 @@ test('composed: one owner run of the production composition carries ONE Ticket f
     [
       ['initial', 'question', 'confirmed', null],
       ['recovery', 'completed', 'confirmed', 'QUESTION_ANSWERED'],
-      ['recovery', 'completed', 'confirmed', 'PUBLICATION_REQUESTED'],
     ],
+    'the recovery implements and publishes in its boot',
   );
   const implementation = executions[1]!;
   assert.deepEqual(
     [implementation.review!.verification!.status, implementation.review!.verification!.treatments],
     ['verified', [{ round: 2, role: 'spec', findingId: 'S1', outcome: 'not-adopted' }]],
   );
-  assert.equal(executions[2]!.credential?.purpose, 'builder-publish');
+  assert.equal(implementation.credentialIssuance?.metadata?.purpose, 'builder-publish');
   // Ticket 18 real run q18-v3: the publish-only activation never relies on the guest-writable checkout's `origin` (it had none there):
   // Control's instruction names the CONFIGURED repository URL, authenticated by the delivered builder-publish grant only.
   const publishing = doubles.builders.find(item => item.context.phaseId === 'builder-publication')!;
-  assert.ok(
-    publishing.prompt.includes(`push --force-with-lease=refs/heads/${ready.branch}: https://github.com/acme/project.git ${head}:refs/heads/${ready.branch}`),
-  );
+  // The verified commit is already the Work branch tip: the publication only opens the pull request.
+  assert.ok(publishing.prompt.includes(`remote branch before this activation: ${head}.`));
   assert.match(publishing.prompt, /git ls-remote https:\/\/github\.com\/acme\/project\.git/);
   assert.doesNotMatch(publishing.prompt, /\borigin\b/);
   assert.deepEqual(
@@ -623,6 +638,7 @@ test('composed: one owner run of the production composition carries ONE Ticket f
     ['checkout', 'removed'],
     ['environment', 'removed'],
     ['local-branch', 'removed'],
+    ['lost-markers', 'absent'],
     ['remote-branch', 'removed'],
     ['temporaries', 'removed'],
   ]);
@@ -641,7 +657,8 @@ test('composed: one owner run of the production composition carries ONE Ticket f
   const writes = trace.filter(entry => entry.method !== 'GET' && !entry.endpoint.includes('access_tokens') && entry.endpoint !== '/installation/token');
   assert.deepEqual(
     writes.map(entry => entry.endpoint),
-    ['/repos/acme/project/issues/3/comments', '/repos/acme/project/git/refs', '/repos/acme/project/pulls', 'graphql', '/graphql'],
+    // The work in progress is pushed before the Question; the publication then only opens the pull request.
+    ['/repos/acme/project/git/refs', '/repos/acme/project/issues/3/comments', '/repos/acme/project/pulls', 'graphql', '/graphql'],
   );
   assert.match(writes[3]!.body!, /markPullRequestReadyForReview/);
   assert.match(writes[4]!.body!, /updateRefs/);

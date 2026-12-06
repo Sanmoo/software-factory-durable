@@ -304,7 +304,7 @@ test('GitHub acme/tickets#42 and Jira PAG-42 routed to acme/project: two Works w
     remote,
     cards: [pag('81042', 'PAG-42')],
     scripts: [
-      { kind: 'ask', head: 'd'.repeat(40), question: 'Preservo a API v1?', questionId: qid },
+      { kind: 'ask', head: 'd'.repeat(40), question: 'Preservo a API v1?', questionId: qid, pushes: true },
       { kind: 'implement', head: 'd'.repeat(40) },
       { kind: 'publish', publish: publishJira, end: 'success' },
     ],
@@ -366,7 +366,7 @@ test('discover: false admits no new Card of the source, yet the existing Work ke
     remote: { pulls: {}, issues: [] },
     cards,
     scripts: [
-      { kind: 'ask', head: 'd'.repeat(40), question: 'Preservo a API v1?', questionId: qid },
+      { kind: 'ask', head: 'd'.repeat(40), question: 'Preservo a API v1?', questionId: qid, pushes: true },
       { kind: 'implement', head: 'd'.repeat(40) },
       { kind: 'publish', publish: publishJira, end: 'success' },
     ],

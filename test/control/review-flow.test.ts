@@ -407,7 +407,9 @@ test('AC1/AC3/AC4/AC5: handoff -> durable round -> Standards and Spec in paralle
       'reviewer-ended',
       'review-concluded',
       'review-delivered',
+      'preservation-accepted',
       'execution-ended',
+      'boot-ended',
       'slot-released',
     ],
   );
