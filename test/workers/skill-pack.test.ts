@@ -169,7 +169,9 @@ test('AC4/AC6: the Builder starts with /implement resolved by the SDK from the F
 });
 
 const names = (entries: readonly { name: string }[]) => entries.map(entry => entry.name).sort();
-const builderSkills = ['alpine-diagnostics', 'code-review', 'codebase-design', 'implement', 'pr', 'tdd'];
+const builderSkills = ['code-review', 'codebase-design', 'environment-diagnostics', 'implement', 'pr', 'tdd'];
+// Packs published before the distro-neutral environment named their diagnostics skill after the Alpine guest.
+const alpineBuilderSkills = ['alpine-diagnostics', 'code-review', 'codebase-design', 'implement', 'pr', 'tdd'];
 
 test('a Triager session gets only `triage`, its support document and its prompt; Builder and Reviewers never get it', async () => {
   const pack = await loadSkillPack(skillPacks[current].directory, current);
@@ -190,7 +192,7 @@ test('a Triager session gets only `triage`, its support document and its prompt;
 
 test('packs published before the roles belong to the Builder alone, with the Read authority they always had, and have no Triager prompt', async () => {
   const v12 = await loadSkillPack(skillPacks['factory-skills-v12'].directory, 'factory-skills-v12');
-  assert.deepEqual([names(skillPackForRole(v12, 'builder').skills), names(skillPackForRole(v12, 'builder').prompts)], [builderSkills, ['implement', 'pr']]);
+  assert.deepEqual([names(skillPackForRole(v12, 'builder').skills), names(skillPackForRole(v12, 'builder').prompts)], [alpineBuilderSkills, ['implement', 'pr']]);
   assert.deepEqual(Object.values(skillPackForRole(v12, 'triager')), [[], [], []]);
   assert.deepEqual(
     await skillPackGuestFiles('factory-skills-v12', 'builder'),
