@@ -213,6 +213,18 @@ permissões mínimas), suspensão com `discover: false` e recuperação de acess
 [Jira Cloud como origem de Tickets](jira-installation.md). Sem fonte Jira, nenhuma credencial Jira é
 aberta.
 
+Um PR que não é da fábrica só impede a admissão de um Ticket do GitHub com a label quando **reivindica** o Ticket: o fecha
+por uma palavra de fechamento no título ou no corpo, ou o vincula em Development, e não foi abandonado (fechado sem
+merge; reaberto, volta a contar). Um PR que só cita o Ticket (`#123` no corpo) não segura nada, aberto, fechado ou
+mergeado, porque a citação fica na timeline do Ticket para sempre. Um PR mergeado que reivindica o Ticket continua
+segurando: o Ticket deveria ter fechado com ele, e o que fazer é decisão de uma pessoa. Essa recusa é dita no Ticket por
+um Aviso, uma vez por motivo, com o motivo, os PRs com link e o ato que destrava; se o motivo some antes de o Aviso ser
+enviado, ele nunca é enviado, e o que já foi enviado fica no Ticket. A pausa, a suspensão pela Triagem e a configuração
+da fonte seguem sem Aviso: são da instalação. `./factory status --json` lista, em `polling.repositories[].refusals`, os
+Tickets recusados por um PR, com o código (`FOREIGN_PULL_REQUEST`), o próximo passo e o estado do Aviso de cada um
+(`total` conta todos; a lista mostra até 20 no conjunto das fontes). Uma leitura incompleta das associações não admite
+nada e não vira Aviso.
+
 ## Triagem
 
 A Triagem é ligada por fonte, com o bloco `triage`. O upgrade nunca edita o `config.yaml`.
