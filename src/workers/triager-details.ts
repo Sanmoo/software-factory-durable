@@ -1,12 +1,13 @@
-// The local details a Triager attempt leaves under `<root>/triage/a/<attempt>`: its bootstrap (which holds the
-// activation prompt, so the Ticket text) and its session file. Read only for the explicit transcript command and for usage; removed whole
-// by the retention or an explicit cleanup. An attempt is named by its reference, never by a path: a session an attempt left without
+// The local details a Triager attempt leaves under `<root>/triage/a/<attempt>`: its bootstrap (which holds the activation prompt, so the
+// Ticket text), its session file and, on Claude Code, its usage record. Read only for the explicit transcript command and for usage; removed
+// whole by the retention or an explicit cleanup. An attempt is named by its reference, never by a path: a session an attempt left without
 // reporting it (the agent was killed) is found all the same.
 import { constants } from 'node:fs';
 import { lstat, open, readdir, rm } from 'node:fs/promises';
 import { triageAttemptPattern } from '../contracts/index.js';
 import { join } from 'node:path';
-import { sessionUsage, type SessionUsage } from './session-usage.js';
+import { claudeCodeUsageFile } from '../platform/host/index.js';
+import { claudeCodeUsage, sessionUsage, type SessionUsage } from './session-usage.js';
 import { triagerAttemptDirectory } from './triager.js';
 
 const maxUsageBytes = 64 * 1024 * 1024;
@@ -27,6 +28,22 @@ async function sessionsOf(root: string, attempt: string): Promise<Found> {
   } catch (error) {
     return missing(error) ? { state: 'absent' } : { state: 'unavailable', code: 'TRIAGE_SESSION_UNREADABLE' };
   }
+}
+/**
+ * The file an attempt's usage is read from: the usage record an attempt on Claude Code keeps beside its session, never that native session;
+ * otherwise its latest Pi session, which carries its own usage.
+ */
+async function usageSource(root: string, attempt: string): Promise<{ path: string; bytes: number; claudeCode: boolean } | SessionUsage> {
+  const found = await sessionsOf(root, attempt);
+  if (found.state === 'unavailable') return found;
+  const record = join(triagerAttemptDirectory(root, attempt), 'profile', claudeCodeUsageFile);
+  try {
+    const info = await lstat(record);
+    return info.isFile() ? { path: record, bytes: info.size, claudeCode: true } : { state: 'unavailable', code: 'TRIAGE_SESSION_UNREADABLE' };
+  } catch (error) {
+    if (!missing(error)) return { state: 'unavailable', code: 'TRIAGE_SESSION_UNREADABLE' };
+  }
+  return found.state === 'found' ? { ...found.files.at(-1)!, claudeCode: false } : { state: 'lost', code: 'TRIAGE_SESSION_ABSENT' };
 }
 /** `length` bytes of `path` from `offset`, without following a link. */
 async function readRange(path: string, offset: number, length: number): Promise<Buffer> {
@@ -71,14 +88,14 @@ export function createTriagerDetails(root: string) {
       }
     },
     async usage(attempt: string): Promise<SessionUsage> {
-      const found = await sessionsOf(root, attempt);
-      if (found.state === 'absent') return { state: 'lost', code: 'TRIAGE_SESSION_ABSENT' };
-      if (found.state !== 'found') return { state: 'unavailable', code: found.code };
-      const file = found.files.at(-1)!;
+      const file = await usageSource(root, attempt);
+      if ('state' in file) return file;
       if (file.bytes > maxUsageBytes) return { state: 'unavailable', code: 'TRIAGE_SESSION_TOO_LARGE' };
       try {
-        // No hash was ever recorded for a Triager session: it is read as it is, never as verified.
-        return { ...sessionUsage(await readRange(file.path, 0, file.bytes), attempt), integrity: 'unverified' };
+        const data = await readRange(file.path, 0, file.bytes);
+        const usage = file.claudeCode ? claudeCodeUsage(data) : sessionUsage(data, attempt);
+        // No hash was ever recorded for a Triager session or record: it is read as it is, never as verified.
+        return usage.state === 'read' ? { ...usage, integrity: 'unverified' } : usage;
       } catch {
         return { state: 'unavailable', code: 'TRIAGE_SESSION_UNREADABLE' };
       }
