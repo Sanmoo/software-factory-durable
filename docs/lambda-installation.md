@@ -18,10 +18,8 @@ base exige pull request (senão bloqueia com `BASE_PROTECTION_NOT_VERIFIED`) e c
 branch no `origin` antes de vincular o PR. (Decisão 10 do Operador, 2026-11-21.) O `doctor` não
 confere a proteção da base.
 
-**Release sem guest assets.** O adapter `lambda` não usa os guest assets do Gondolin. Construa a release sem
-`--guest-assets`/`--guest-manifest-sha256` ([release](local-installation.md#release-incremento-32)):
-ela não distribui `assets/guest/` e roda com `adapter: lambda`; com `gondolin`, `doctor` e controlador a recusam com
-`RELEASE_GUEST_ASSETS_ABSENT`. Uma release com assets continua servindo a uma instalação Lambda.
+O `lambda` é o único adapter de Sandbox ([ADR 0017](adr/0017-gondolin-removed-lambda-only-adapter.md)); a release se
+constrói e se instala como descrito em [release](local-installation.md#release-incremento-32).
 
 ## 1. Preparar a conta (uma vez por instalação)
 
@@ -94,8 +92,7 @@ sandboxes:
     installation: acme      # nome usado no template, obrigatório
 ```
 
-A entrada pode vir depois de uma entrada `gondolin`: a ordem é a preferência para Trabalhos novos, e a
-capacidade da instalação é a soma dos Slots (ver [`config.yaml`](local-installation.md#configyaml)).
+A capacidade da instalação é a soma dos Slots (ver [`config.yaml`](local-installation.md#configyaml)).
 
 Perfil do adapter (defaults = perfil de aceite), visível em `doctor --json`:
 
@@ -109,9 +106,8 @@ Perfil do adapter (defaults = perfil de aceite), visível em `doctor --json`:
 | `rotationMarginSeconds` | 600 | Menor que a duração. |
 | `observationIntervalSeconds` | 30 | |
 
-Região, tamanho e os demais campos ficam no adapter. O Controle recebe só as capacidades
-declaradas: Docker, sem disco que sobrevive ao boot, duração e margem do boot, saída TCP pública
-sem mediação.
+Região, tamanho e os demais campos ficam no adapter. O Controle recebe do perfil só a duração e a
+margem do boot, com que planeja a rotação.
 
 ## 4. `factory doctor`
 
@@ -145,7 +141,7 @@ permissão. As demais ações continuam bloqueando quando a simulação as nega.
 
 ## 5. Imagens de MicroVM (Preparar)
 
-Cada repositório declara o ambiente em `.factory/environment.yaml` (mesmo esquema do Gondolin). No
+Cada repositório declara o ambiente em `.factory/environment.yaml`. No
 Preparar, o adapter garante uma imagem de MicroVM por **chave de ambiente**: repositório, hash do
 arquivo e pin da release (o perfil da imagem, arquitetura e memória baseline, entra junto).
 
