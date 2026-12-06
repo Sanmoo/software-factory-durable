@@ -8,7 +8,7 @@ const lambda = { adapter: 'lambda', concurrency: 3, schemaVersion: 1, awsProfile
 const gondolin = { adapter: 'gondolin', concurrency: 2, schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' };
 const refused = (...errors: { code: string; path: string }[]) => ({ status: 'refused', errors });
 
-test('the list selects its Lambda adapter with its Slots, declared capabilities and effective profile', () => {
+test('the list selects its Lambda adapter with its Slots, boot duration and effective profile', () => {
   const selection = selectSandboxAdapters({ sandboxes: [lambda] });
   assert.equal(selection.status, 'selected');
   if (selection.status !== 'selected') return;
