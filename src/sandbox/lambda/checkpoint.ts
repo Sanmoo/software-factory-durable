@@ -23,6 +23,8 @@ const commitPattern = /^[0-9a-f]{40}$/;
 const pushSeconds = 60;
 export const checkpointSeconds = 180;
 
+/** What may precede the `sk-` of a key: `sk-` also ends words ("task-", "risk-"), and a long hyphenated name is no key. */
+const keyStart = '(^|[^A-Za-z0-9_-])';
 /**
  * Extended regular expression of what must never be versioned: the token formats of the providers the Factory works with and private
  * key blocks. Deliberately not a generic "looks like a password" rule: a false finding costs the work a checkpoint would have saved.
@@ -33,8 +35,8 @@ export const secretPattern = [
   '(AKIA|ASIA)[0-9A-Z]{16}',
   '-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY-----',
   'xox[abprs]-[A-Za-z0-9-]{10,}',
-  'sk-ant-[A-Za-z0-9_-]{20,}',
-  'sk-(proj-)?[A-Za-z0-9_-]{40,}',
+  `${keyStart}sk-ant-[A-Za-z0-9_-]{20,}`,
+  `${keyStart}sk-(proj-)?[A-Za-z0-9_-]{40,}`,
   'AIza[0-9A-Za-z_-]{35}',
   'glpat-[A-Za-z0-9_-]{20,}',
   'npm_[A-Za-z0-9]{36}',

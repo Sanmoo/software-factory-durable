@@ -126,6 +126,25 @@ test('the push credential itself and a private key block are never versioned eit
   assert.equal(g.tip(), published);
 });
 
+test('a long hyphenated word that merely contains `sk-` is no secret, while a key of that format after any other character still is', async t => {
+  const g = await guest(t);
+  await writeFile(join(g.checkout, 'notes.md'), 'see docs/task-force-for-the-improvement-of-continuous-integration-pipelines.md\n');
+  assert.equal((await g.checkpoint()).status, 'pushed');
+  const published = g.tip();
+  const key = ['sk', 'A'.repeat(48)].join('-');
+  for (const [file, line] of [
+    ['quoted.txt', `key="${key}"`],
+    ['assigned.txt', `OPENAI_API_KEY=${key}`],
+    ['bearer.txt', `Authorization: Bearer ${key}`],
+    ['first.txt', key],
+  ] as const) {
+    await writeFile(join(g.checkout, file), `${line}\n`);
+    assert.deepEqual(await g.checkpoint(), { status: 'refused', code: 'SECRET_FOUND', detail: `1 file(s) with a possible secret: ${file}` });
+    await rm(join(g.checkout, file));
+  }
+  assert.equal(g.tip(), published);
+});
+
 test('a secret in a stash entry refuses the checkpoint as well', async t => {
   const g = await guest(t);
   await writeFile(join(g.checkout, 'config.txt'), `token=${tokenLike}\n`);
