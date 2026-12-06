@@ -147,6 +147,7 @@ test('a `resume` decision (override, new review round or retry of a refused star
     ['resume', work, '--retry-blocked-start', 'START_PRESERVED_DISK_CHECK_REQUIRED'],
     ['resume', work, '--retry-blocked-start', 'WORKER_INTERRUPTED', '--request-id', 'r-bad'],
     ['resume', work, '--retry-blocked-start', 'PREPARE_ARTIFACT_SEED_VERSION_CONFLICT', '--remedy', 'wipe', '--request-id', 'r-bad'],
+    ['resume', work, '--retry-blocked-start', 'START_PRESERVED_DISK_CHECK_REQUIRED', '--remedy', 'repair-disk', '--request-id', 'r-bad'],
     ['resume', work, '--remedy', 'recreate-artifact-seed', '--request-id', 'r-bad'],
     ['resume', work, '--retry-blocked-start', 'START_PRESERVED_DISK_CHECK_REQUIRED', '--override-blocked-recovery', blocked, '--request-id', 'r-bad'],
     ['resume', work, '--retry-blocked-start', 'START_PRESERVED_DISK_CHECK_REQUIRED', '--new-review-round', '--request-id', 'r-bad'],
@@ -164,13 +165,10 @@ test('a `resume` decision (override, new review round or retry of a refused star
     retry_blocked_start: 'START_PRESERVED_DISK_CHECK_REQUIRED',
     origin: 'local-cli',
   });
-  for (const remedy of ['recreate-artifact-seed', 'repair-disk', 'replace-disk'])
-    assert.deepEqual(payload('resume', work, '--retry-blocked-start', 'PREPARE_ARTIFACT_SEED_VERSION_CONFLICT', '--remedy', remedy, '--request-id', 'r-1'), {
-      ...resume,
-      retry_blocked_start: 'PREPARE_ARTIFACT_SEED_VERSION_CONFLICT',
-      remedy,
-      origin: 'local-cli',
-    });
+  assert.deepEqual(
+    payload('resume', work, '--retry-blocked-start', 'PREPARE_ARTIFACT_SEED_VERSION_CONFLICT', '--remedy', 'recreate-artifact-seed', '--request-id', 'r-1'),
+    { ...resume, retry_blocked_start: 'PREPARE_ARTIFACT_SEED_VERSION_CONFLICT', remedy: 'recreate-artifact-seed', origin: 'local-cli' },
+  );
 });
 
 test('`cleanup` selects up to the four kinds, `forget` selects nothing, and a confirmation names a plan; `--yes` keeps a valid `<id>-confirm`', () => {

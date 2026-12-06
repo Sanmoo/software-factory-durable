@@ -102,9 +102,9 @@ export const triageReferencePattern =
 export const triageAttemptPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /**
  * Ticket 50: explicit operator remedies applied together with a retry of a blocked start (`--remedy <name>`), each valid for exactly the
- * refusal codes Control maps it to. Ticket 47 adds its disk remedies for `START_PRESERVED_DISK_CHECK_REQUIRED` here.
+ * refusal codes Control maps it to.
  */
-export const startRetryRemedies = ['recreate-artifact-seed', /* ticket 47 */ 'repair-disk', 'replace-disk'] as const;
+export const startRetryRemedies = ['recreate-artifact-seed'] as const;
 export type StartRetryRemedy = (typeof startRetryRemedies)[number];
 
 /**

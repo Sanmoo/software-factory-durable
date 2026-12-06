@@ -689,7 +689,7 @@ type AutomaticStart = ReturnType<typeof automaticStartRemedy>;
 /** The automatic retry of a start refused with `code` on an open Work that is not being cancelled; null for any other end. */
 function automaticStartOf(work: WorkRecord, code: string | null): AutomaticStart {
   if (!blockingStartRefusal(code) || work.result !== 'open' || work.cancellation) return null;
-  return automaticStartRemedy(code, work.startRemedy?.remedy ?? null);
+  return automaticStartRemedy(code);
 }
 
 /** A refused automatic attempt still spends its recovery unit (the budget, not the operator, bounds the retries); any other is released. */
@@ -699,8 +699,7 @@ function settleRefusedCharge(work: WorkRecord, execution: ExecutionView, automat
 }
 
 /**
- * A refused start that blocks: retried by the Factory through ONE operational recovery when it can (the base prepared again, or the next
- * disk remedy for the next boot only); otherwise it keeps its code and the Sandbox's detail, with the explicit operator retry as its exit.
+ * A refused start that blocks: retried by the Factory through ONE operational recovery when it can (the base prepared again); otherwise it keeps its code and the Sandbox's detail, with the explicit operator retry as its exit.
  */
 function settleRefusedStart(
   work: WorkRecord,
@@ -712,13 +711,12 @@ function settleRefusedStart(
 ): 'requeued' | 'blocked' {
   if (automatic?.kind === 'retry') {
     const request_id = `automatic:${execution.executionId}`;
-    if (automatic.remedy) work.startRemedy = { remedy: automatic.remedy, request_id, executionId: execution.executionId, at, seeds: [] };
-    else work.environmentRetry = { request_id, executionId: execution.executionId, at };
+    work.environmentRetry = { request_id, executionId: execution.executionId, at };
     applyRecoveryRequest(work, {
       executionId: execution.executionId,
       code: blocked,
       at,
-      reason: `start-remedy:${blocked}:${automatic.remedy ?? 'prepare-again'}`,
+      reason: `start-remedy:${blocked}:prepare-again`,
     });
     return 'requeued';
   }

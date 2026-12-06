@@ -70,39 +70,15 @@ test('AC2: the impediment names the refusal, its detail and the exact retry comm
   assert.ok(seed.nextStep.includes('factory/skill-pack/v8/skills/tdd/SKILL.md'), 'the divergent file is shown');
   assert.ok(seed.nextStep.includes(`factory resume w-1 --retry-blocked-start ${code} --request-id <id>`), seed.nextStep);
   assert.ok(seed.nextStep.includes('--remedy recreate-artifact-seed'), 'recreating the seed is offered');
-  const disk = blockedStartImpediment('w-1', 'START_PRESERVED_DISK_CHECK_REQUIRED', null, '2026-11-19T10:00:00.000Z');
-  // Ticket 47: the preserved disk check offers its two disk remedies (the plain retry still applies).
-  assert.ok(
-    disk.nextStep.includes('--remedy repair-disk|replace-disk') && disk.nextStep.includes('--retry-blocked-start START_PRESERVED_DISK_CHECK_REQUIRED'),
-    disk.nextStep,
-  );
-  assert.match(disk.nextStep, /e2fsck -p.*NEW root disk.*\/workspace and \/artifacts are kept and the old disk is set aside, never deleted/);
   const mismatch = blockedStartImpediment('w-1', 'PREPARE_ENVIRONMENT_CONFIGURATION_MISMATCH', 'sandbox.diskGiB 40 -> 60', '2026-11-19T10:00:00.000Z');
   assert.match(mismatch.nextStep, /sandbox\.diskGiB 40 -> 60.*memory\/vCPU never do.*NEW environment/);
-  assert.deepEqual([remediesFor(code), remediesFor('START_PRESERVED_DISK_CHECK_REQUIRED')], [['recreate-artifact-seed'], ['repair-disk', 'replace-disk']]);
+  assert.deepEqual([remediesFor(code), remediesFor('START_PRESERVED_DISK_CHECK_REQUIRED')], [['recreate-artifact-seed'], []]);
   assert.equal(blockedStartImpediment('w-1', 'START_GUEST_ASSETS_INVALID', null, '2026-11-19T10:00:00.000Z').nextStep.includes('--remedy'), false);
 });
 
 test('AC2: accepted only for exactly the blocking refusal of a current open Work, ceased, released, without Slot; remedy only where it applies', () => {
   assert.deepEqual(retryBlockedStartDecision(facts()), { kind: 'accept', code });
   assert.equal(outcome(facts({ remedy: 'recreate-artifact-seed' })), 'accept');
-  // Ticket 47: the disk remedies only for the preserved disk check.
-  assert.equal(outcome(facts({ remedy: 'repair-disk' })), 'REMEDY_NOT_APPLICABLE');
-  assert.equal(
-    outcome(
-      facts({
-        code: 'START_PRESERVED_DISK_CHECK_REQUIRED',
-        remedy: 'replace-disk',
-        execution: {
-          state: 'released',
-          started: false,
-          slotHeld: false,
-          blockedStart: { code: 'START_PRESERVED_DISK_CHECK_REQUIRED', cessation: 'confirmed', retry: null },
-        },
-      }),
-    ),
-    'accept',
-  );
   assert.equal(outcome(facts({ work: null })), 'WORK_NOT_FOUND');
   assert.equal(outcome(facts({ work: { result: 'open', current: false, impediments: [{ code: 'RECOVERY_BLOCKED' }] } })), 'WORK_NOT_CURRENT');
   assert.equal(outcome(facts({ work: { result: 'cancelled', current: true, impediments: [{ code: 'RECOVERY_BLOCKED' }] } })), 'WORK_CANCELLED');
@@ -145,15 +121,14 @@ test('a Work closed otherwise is not open, another impediment is no block, and a
   assert.equal(outcome(facts({ remedy: 'rebuild-everything' as never })), 'REMEDY_NOT_APPLICABLE');
 });
 
-test('the Factory retries a refused start by itself: the environment base is prepared again, a failing preserved disk is repaired, then replaced', () => {
-  assert.deepEqual(automaticStartRemedy('PREPARE_ENVIRONMENT_BASE_PREPARATION_FAILED', null), { kind: 'retry', remedy: null });
-  assert.deepEqual(automaticStartRemedy('PREPARE_ENVIRONMENT_BASE_PREPARATION_INCOMPLETE', null), { kind: 'retry', remedy: null });
-  const disk = 'START_PRESERVED_DISK_CHECK_REQUIRED';
-  assert.deepEqual(
-    [automaticStartRemedy(disk, null), automaticStartRemedy(disk, 'repair-disk'), automaticStartRemedy(disk, 'replace-disk')],
-    [{ kind: 'retry', remedy: 'repair-disk' }, { kind: 'retry', remedy: 'replace-disk' }, { kind: 'exhausted' }],
-    'a replaced disk that still fails is the operator decision',
-  );
-  for (const other of ['START_ENVIRONMENT_CONFIGURATION_MISMATCH', 'PREPARE_ENVIRONMENT_CONFIGURATION_MISMATCH', 'START_GUEST_ASSETS_INVALID'])
-    assert.equal(automaticStartRemedy(other, null), null, `${other} stays an operator block`);
+test('the Factory retries a refused start by itself only by preparing the environment base again', () => {
+  assert.deepEqual(automaticStartRemedy('PREPARE_ENVIRONMENT_BASE_PREPARATION_FAILED'), { kind: 'retry' });
+  assert.deepEqual(automaticStartRemedy('PREPARE_ENVIRONMENT_BASE_PREPARATION_INCOMPLETE'), { kind: 'retry' });
+  for (const other of [
+    'START_PRESERVED_DISK_CHECK_REQUIRED',
+    'START_ENVIRONMENT_CONFIGURATION_MISMATCH',
+    'PREPARE_ENVIRONMENT_CONFIGURATION_MISMATCH',
+    'START_GUEST_ASSETS_INVALID',
+  ])
+    assert.equal(automaticStartRemedy(other), null, `${other} stays an operator block`);
 });

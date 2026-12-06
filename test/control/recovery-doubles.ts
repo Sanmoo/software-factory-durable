@@ -135,8 +135,8 @@ export function recoveryDoubles(
     /** Ticket 50: a Sandbox refusal returned by `prepare`/`start` instead of success (undefined = the ordinary success). */
     prepareRefusal?: () => { status: 'failure' | 'indeterminate'; code: string; detail?: string } | undefined;
     startRefusal?: () => { status: 'failure' | 'indeterminate'; code: string; detail?: string } | undefined;
-    /** Ticket 47: what a successful start reports besides its boot (previous stop result, applied disk remedy). */
-    startReport?: (input: { diskRemedy?: string }) => Record<string, unknown>;
+    /** Ticket 47: what a successful start reports besides its boot (previous stop result). */
+    startReport?: () => Record<string, unknown>;
     /** Ticket 48: the Host's checkout fingerprint (absent = the port is not composed). */
     observeCheckout?: (environment: string) => CheckoutFingerprint;
     /** Ticket 48: what a confirmed stop reports about the guest shutdown (ticket 47). */
@@ -332,16 +332,16 @@ export function recoveryDoubles(
           async start(input) {
             const refusal = options.startRefusal?.();
             if (refusal) {
-              log('start-refused', { ...refusal, diskRemedy: input.diskRemedy ?? null });
+              log('start-refused', refusal);
               return refusal;
             }
             const boot = `boot-${randomUUID()}`;
             updateHost(dir, state => {
               state.boots[boot] = 'active';
               state.current[input.environment] = boot;
-              state.log.push({ kind: 'start', detail: { boot, pass: (input as { pass?: string }).pass ?? null, diskRemedy: input.diskRemedy ?? null } });
+              state.log.push({ kind: 'start', detail: { boot, pass: (input as { pass?: string }).pass ?? null } });
             });
-            return { status: 'success', boot: boot as never, ...options.startReport?.(input) };
+            return { status: 'success', boot: boot as never, ...options.startReport?.() };
           },
           async stop(input) {
             const stuck = readHost(dir).stuck.includes(input.boot);

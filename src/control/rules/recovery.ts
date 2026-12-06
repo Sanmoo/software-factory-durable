@@ -523,19 +523,12 @@ export function overrideBlockedRecoveryDecision(
   return { kind: 'accept', code: request.code };
 }
 
-/** Ticket 50: which refusal codes each explicit remedy applies to; ticket 47: the disk remedies of a preserved disk that fails its check. */
+/** Ticket 50: which refusal codes each explicit remedy applies to. */
 export const startRetryRemedyCodes: Record<StartRetryRemedy, readonly string[]> = {
   'recreate-artifact-seed': ['PREPARE_ARTIFACT_SEED_VERSION_CONFLICT'],
-  'repair-disk': ['START_PRESERVED_DISK_CHECK_REQUIRED'],
-  'replace-disk': ['START_PRESERVED_DISK_CHECK_REQUIRED'],
 };
-/** Ticket 47: the remedies applied by the boot (`Sandbox.start`), not by the preparation. */
-export const isDiskRemedy = (remedy: StartRetryRemedy | null | undefined): remedy is 'repair-disk' | 'replace-disk' =>
-  remedy === 'repair-disk' || remedy === 'replace-disk';
 const remedyEffects: Record<StartRetryRemedy, string> = {
   'recreate-artifact-seed': 'recreate-artifact-seed to set the divergent /artifacts copy aside and write a fresh seed',
-  'repair-disk': 'repair-disk to run `e2fsck -p` on a copy of the preserved root disk and boot the repaired copy',
-  'replace-disk': 'replace-disk to boot a NEW root disk from the pinned template (JDK, caches and Docker images on the old root are lost)',
 };
 
 /** Ticket 50: the remedies the operator may name for a refusal code (shown in the impediment). */
@@ -543,19 +536,12 @@ export const remediesFor = (code: string) =>
   (Object.keys(startRetryRemedyCodes) as StartRetryRemedy[]).filter(remedy => startRetryRemedyCodes[remedy].includes(code));
 
 /**
- * A refused start the Factory retries by itself, each attempt one recovery unit: the environment base is prepared again; a preserved disk
- * that fails its check is first repaired on a copy, then replaced. `tried`: the disk remedy the refused start carried. A replaced disk that
- * still fails spends its unit and is the operator's decision (`exhausted`); null: not a refusal the Factory retries.
+ * A refused start the Factory retries by itself, each attempt one recovery unit: the environment base is prepared again. Null: not a
+ * refusal the Factory retries.
  */
-export function automaticStartRemedy(
-  code: string,
-  tried: StartRetryRemedy | null,
-): { kind: 'retry'; remedy: 'repair-disk' | 'replace-disk' | null } | { kind: 'exhausted' } | null {
+export function automaticStartRemedy(code: string): { kind: 'retry' } | null {
   if (isEnvironmentBuildRefusal(code)) return null;
-  if (retriesEnvironmentBase(code)) return { kind: 'retry', remedy: null };
-  if (code !== 'START_PRESERVED_DISK_CHECK_REQUIRED') return null;
-  if (tried === 'replace-disk') return { kind: 'exhausted' };
-  return { kind: 'retry', remedy: tried === 'repair-disk' ? 'replace-disk' : 'repair-disk' };
+  return retriesEnvironmentBase(code) ? { kind: 'retry' } : null;
 }
 
 /** `RECOVERY_BLOCKED` by a boot/preparation refusal (ticket 50), with its explicit exit (operator retry through one operational recovery). */
@@ -584,11 +570,7 @@ export function blockedStartImpediment(workId: string, code: string, detail: str
         `The Execution's boot/preparation was refused with ${code}${detail ? ` (${detail})` : ''}; ` +
         `nothing started and nothing is retried automatically.${why} After inspecting/fixing the cause, retry it explicitly: ` +
         `\`factory resume ${workId} --retry-blocked-start ${code} --request-id <id>\`` +
-        (remedies.length
-          ? ` (or with \`--remedy ${remedies.join('|')}\`: ${remedies.map(remedy => remedyEffects[remedy]).join('; ')}${
-              remedies.some(isDiskRemedy) ? '; /workspace and /artifacts are kept and the old disk is set aside, never deleted' : ''
-            })`
-          : '') +
+        (remedies.length ? ` (or with \`--remedy ${remedies.join('|')}\`: ${remedies.map(remedy => remedyEffects[remedy]).join('; ')})` : '') +
         `, one operational recovery unit; or \`factory cancel ${workId}\`.`,
     },
     blockedRecoveryOwner(retriesEnvironmentBase(code) ? null : code),
@@ -612,7 +594,7 @@ export type StartRetryFacts = {
 };
 
 /**
- * Ticket 50 (generic operator retry of a refused boot/preparation; ticket 47 reuses it for START_PRESERVED_DISK_CHECK_REQUIRED): accepted
+ * Ticket 50 (generic operator retry of a refused boot/preparation): accepted
  * only for EXACTLY the refusal that blocked the Work, after confirmed cessation (the refused Execution was released: no activity, no Slot,
  * nothing started), and with a remedy only where it applies. Accepting lifts only that block; the Work returns through ONE operational recovery.
  */

@@ -14,7 +14,6 @@ import {
   interruptionRecoveryPrompt,
   interruptionResumptionPrompt,
   interruptionSettlement,
-  isDiskRemedy,
   observedCessation,
   positiveResolution,
   preparationCessation,
@@ -641,13 +640,6 @@ test('another impediment of the Work does not answer a returned failure', () => 
   );
 });
 
-test('only the repair and replace remedies act on the disk', () => {
-  assert.deepEqual(
-    (['repair-disk', 'replace-disk', 'recreate-artifact-seed', null, undefined] as const).map(remedy => isDiskRemedy(remedy)),
-    [true, true, false, false, false],
-  );
-});
-
 test('a refused boot or preparation names its cause, the exact retry command and the remedies that apply', () => {
   const since = '2026-11-19T10:00:00.000Z';
   const step = (code: string, detail: string | null = null) => blockedStartImpediment('w-1', code, detail, since).nextStep;
@@ -687,13 +679,6 @@ test('a refused boot or preparation names its cause, the exact retry command and
     `${head('PREPARE_ARTIFACT_SEED_VERSION_CONFLICT')} (SKILL.md); nothing started and nothing is retried automatically.` +
       `${retry('PREPARE_ARTIFACT_SEED_VERSION_CONFLICT')} (or with \`--remedy recreate-artifact-seed\`: recreate-artifact-seed to set the divergent ` +
       `/artifacts copy aside and write a fresh seed)${end}`,
-  );
-  assert.equal(
-    step('START_PRESERVED_DISK_CHECK_REQUIRED'),
-    `${head('START_PRESERVED_DISK_CHECK_REQUIRED')}; nothing started and nothing is retried automatically.${retry('START_PRESERVED_DISK_CHECK_REQUIRED')}` +
-      ' (or with `--remedy repair-disk|replace-disk`: repair-disk to run `e2fsck -p` on a copy of the preserved root disk and boot the repaired ' +
-      'copy; replace-disk to boot a NEW root disk from the pinned template (JDK, caches and Docker images on the old root are lost); /workspace and ' +
-      `/artifacts are kept and the old disk is set aside, never deleted)${end}`,
   );
 });
 
