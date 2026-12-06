@@ -118,8 +118,9 @@ function capped(onData: ExecOptions['onData'], onCut: () => void): (data: Buffer
     onCut();
   };
 }
-/** The native result with the cap notice, which the model reads, after its text. */
-const withCapNotice = <T extends { content: unknown[] }>(result: T): T => ({ ...result, content: [...result.content, { type: 'text', text: capNotice }] });
+/** The native result with, when its command passed the cap, the cap notice after its text, which the model reads. */
+const withCapNotice = <T extends { content: unknown[] }>(result: T, cut: boolean): T =>
+  cut ? { ...result, content: [...result.content, { type: 'text', text: capNotice }] } : result;
 
 /** Native Bash with COMPLETE remote operations. Only explicit trusted Host policy
  * copies completed native-truncated output. Host spill remains private SDK state. */
@@ -281,7 +282,7 @@ export function builderBash(
         }
         afterSha = await probe();
         record(null);
-        return cut ? withCapNotice(presented) : presented;
+        return withCapNotice(presented, cut);
       } catch (error) {
         if (containedCode !== undefined && !failed && !signal?.aborted) {
           if (containedCode === timeoutTerminated) afterSha = await probe();
@@ -351,8 +352,7 @@ export function reviewerBash(context: ToolContext, sandbox: ToolProjection): Too
       running = true;
       cut = false;
       try {
-        const executed = await definition.execute(callId, args as { command: string; timeout?: number }, signal, onUpdate);
-        const result = cut ? withCapNotice(executed) : executed;
+        const result = withCapNotice(await definition.execute(callId, args as { command: string; timeout?: number }, signal, onUpdate), cut);
         const host = result.details?.fullOutputPath;
         if (host === undefined) return result;
         const { fullOutputPath: _path, ...details } = result.details ?? {};
