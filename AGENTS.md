@@ -31,6 +31,16 @@ Ao interpretar registros migrados, ler `docs/migrations/software-factory-from-pk
 ## Testes
 
 `npm run test:ci` uma vez antes de entregar e de novo após rebase; `npm run test:fast` no ciclo de TDD.
+
+No guest da Software Factory, o Node, o gitleaks e o Go fixados são instalados em `$HOME/.local` pelas receitas de
+`.factory/environment.yaml`, e cada chamada de `bash` começa com um `PATH` fixo que não guarda `export`. Ali, os gates
+documentados são estes comandos, exatamente, e rodá-los assim é rodar o gate (não é dispensa nem configuração de ambiente):
+
+```sh
+cd /workspace/checkout && PATH="$HOME/.local/node/bin:$HOME/.local/go/bin:$HOME/.local/bin:$PATH" TMPDIR=/tmp npm run test:ci
+cd /workspace/checkout && PATH="$HOME/.local/node/bin:$HOME/.local/go/bin:$HOME/.local/bin:$PATH" TMPDIR=/tmp npm run test:fast
+```
+
 As regras para quem escreve teste estão em [docs/guides/testing-strategy.md](docs/guides/testing-strategy.md).
 
 Se um Entry Point falhar com `Disk quota exceeded` (o `/tmp` desta máquina tem limite de uso por usuário, e os testes de
