@@ -17,7 +17,7 @@ import {
   pointerFindings,
   tscFindings,
 } from '../../scripts/test-runner/steps.ts';
-import type { Change, IntegralRecord } from '../../scripts/test-runner/selection.ts';
+import { parsePolicy, type Change, type IntegralRecord } from '../../scripts/test-runner/selection.ts';
 import { fixturePolicy } from './policy-fixture.ts';
 
 const counts = { tests: 1, pass: 1, fail: 0, cancelled: 0, skipped: 0, todo: 0 };
@@ -327,6 +327,42 @@ test('a file that stops progressing is killed at its per-file deadline and repor
   for (const file of ['test/slow.test.ts', 'test/serial.test.ts']) assert.equal(ran.filter(item => item === file).length, 2, `${file}: both passes`);
   assert.equal(fake.events.at(-1), 'release', 'the run ends and releases the machine lock');
   assert.equal(saved[0]?.['test/a.test.ts'], 10, 'a time cut by the limit is not a measurement: the recorded one stays');
+});
+
+test('validation by change takes its 300 s budget from the policy and aborts a hung run there with BUDGET_EXCEEDED', async t => {
+  const text = readFileSync('scripts/test-runner/policy.json', 'utf8');
+  const policy = parsePolicy(JSON.parse(text), text);
+  assert.equal(policy.budgetSeconds, 300);
+  mock.timers.enable({ apis: ['setTimeout'] });
+  t.after(() => mock.timers.reset());
+  let started!: () => void;
+  const running = new Promise<void>(resolve => {
+    started = resolve;
+  });
+  let aborted = false;
+  const fake = fakeSteps({ ...allUnit, loadPolicy: async () => fixturePolicy({ budgetSeconds: policy.budgetSeconds }) });
+  const outcome = runTier(
+    { tier: 'ci', filters: [] },
+    {
+      ...fake.steps,
+      runFile: (file, _run, signal) =>
+        new Promise(resolve => {
+          started();
+          signal.addEventListener('abort', () => {
+            if (!aborted) fake.advance(299_001);
+            aborted = true;
+            resolve({ file, ms: 299_000, ok: false, counts });
+          });
+        }),
+    },
+  );
+  await running;
+  mock.timers.tick(299_999);
+  assert.equal(aborted, false, 'still running just before the budget');
+  mock.timers.tick(1);
+  const result = await outcome;
+  assert.equal(result.exitCode, 1);
+  assert.match(result.report, /FAILURE: BUDGET_EXCEEDED: tier ci took 300\.0 s, over its 300 s ceiling \(lock wait excluded\)/);
 });
 
 test('budget overrun detected at the end (no abort) still fails the gate', async () => {
