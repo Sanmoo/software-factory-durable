@@ -281,8 +281,8 @@
     {
       "file": "src/control/durable/dispatch.ts",
       "function": "createDispatcher > execute > checkBeforeStop",
-      "complexity": 19,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 19."
+      "complexity": 18,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 19. Baixou para 18 com a conferência antes da parada também depois de um canal de ferramentas irrecuperável, que deixou de ser uma exceção do guarda."
     },
     {
       "file": "src/control/durable/dispatch.ts",
@@ -565,12 +565,6 @@
       "function": "recordGateCheck > arrow#1",
       "complexity": 13,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 13."
-    },
-    {
-      "file": "src/control/durable/preservation.ts",
-      "function": "recordGateCorrection > arrow#1",
-      "complexity": 12,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 12."
     },
     {
       "file": "src/control/durable/publication.ts",

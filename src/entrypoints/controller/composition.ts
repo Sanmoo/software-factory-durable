@@ -583,6 +583,8 @@ export async function composeProductionExecution(input: ProductionInput): Promis
         observe: input => service.observe(input),
         // The preservation gate's observation in the guest.
         preservationGate: input => service.preservationGate(input),
+        // The Factory's own checkpoint of the work a Builder left uncommitted when no session is left to commit it; the adapter runs the fixed program.
+        checkpoint: input => service.checkpoint(input),
         // Asked only of a sandbox that declares channel recovery; the boot's own host record answers.
         channelReport: input => service.channelReport(input),
         // The boot owner of this process watches the environment; Control only waits for its confirmed end.

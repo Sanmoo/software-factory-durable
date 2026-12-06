@@ -62,6 +62,18 @@ test('only a channel that reached its reconnection limit renames a failure; that
   );
 });
 
+test('the loss of a channel that could not be recovered says what the Factory found in the workspace, within the bound of a reason', () => {
+  const unrecoverable = { at: '2026-11-21T10:01:00.000Z', attempts: 5 };
+  const base = channelLossReason(unrecoverable);
+  assert.equal(channelLossReason(unrecoverable, null), base);
+  assert.equal(
+    channelLossReason(unrecoverable, "the Factory's checkpoint saved the workspace as abc"),
+    `${base}; the Factory's checkpoint saved the workspace as abc`,
+  );
+  assert.equal(channelLossReason(unrecoverable, 'x'.repeat(900)).length, 512);
+  assert.ok(channelLossReason(unrecoverable, 'x'.repeat(900)).startsWith(`${base}; xxx`));
+});
+
 test('only a sandbox that declares channel recovery is asked for a report', () => {
   assert.equal(asksChannelReport({ channelRecovery: true }), true);
   for (const capabilities of [{ channelRecovery: false }, {}, undefined]) assert.equal(asksChannelReport(capabilities), false, JSON.stringify(capabilities));

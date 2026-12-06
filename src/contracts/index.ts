@@ -334,6 +334,21 @@ export type PreservationObservation =
       remote: { state: 'present'; sha: string } | { state: 'absent' } | { state: 'unavailable' };
     }
   | { status: 'unavailable'; code: string };
+/** The subject of every commit the Factory makes itself to save the work of an environment that is still alive: it marks the commit as an automatic checkpoint. */
+export const checkpointCommitSubject = 'WIP: automatic Factory checkpoint';
+/** Why the Factory's checkpoint was refused by the guest: a secret in what would be versioned, a stash that does not apply when nothing else was committed, or a push the Work branch did not take. */
+export type CheckpointRefusalCode = 'SECRET_FOUND' | 'STASH_CONFLICT' | 'COMMIT_FAILED' | 'PUSH_REJECTED';
+/**
+ * What the fixed checkpoint program did IN the guest: it committed the uncommitted work under the Factory's own identity and pushed that
+ * commit to the Work branch (`pushed`), refused to (`refused`, with a detail that never carries the secret itself) or could not run at
+ * all (`unavailable`). `unkept` says what a pushed checkpoint could not keep: the stash entries that do not apply on top of it, which the
+ * guest dropped after the push and which are therefore lost. Guest-attested: the caller runs the preservation check again before it counts
+ * anything as preserved.
+ */
+export type CheckpointOutcome =
+  | { status: 'pushed'; commit: string; unkept?: string }
+  | { status: 'refused'; code: CheckpointRefusalCode; detail: string }
+  | { status: 'unavailable'; code: string };
 export type ProposalIdentity =
   | { status: 'observed'; sha256: string; indexSha256: string; entries: number; consistent: boolean; observedAt: string }
   | { status: 'unavailable' | 'refused'; code: string };

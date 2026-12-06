@@ -94,6 +94,11 @@ test('a Question on a sandbox without a persistent disk: the dirty workspace is 
   assert.deepEqual([execution.end?.outcome, execution.end?.cessation, execution.slot.held], ['question', 'confirmed', false]);
   // Refused, returned to the Builder in the same boot, checked again, and only after the acceptance the boot stops.
   assert.deepEqual(h.kinds(), ['prepare', 'start', 'issue', 'activate', 'gate', 'activate', 'gate', 'stop']);
+  // A Builder session is left to be asked: the Factory commits nothing of its own.
+  assert.equal(
+    h.execution.calls.some(call => call.kind === 'checkpoint'),
+    false,
+  );
   assert.deepEqual(
     execution.preservationGate?.attempts.map(item => [item.outcome, item.code, item.commit ?? null, item.correction?.status ?? null]),
     [
@@ -220,6 +225,11 @@ test('three refusals in a row in the same return of control end the boot at once
   );
   // Two corrections were requested; the third refusal ends the boot instead of asking again or waiting for the Operator.
   assert.deepEqual(h.kinds(), ['prepare', 'start', 'issue', 'activate', 'gate', 'activate', 'gate', 'activate', 'gate', 'stop']);
+  // The Builder was asked each time and its session never ended: the loss is recorded without a checkpoint of the Factory.
+  assert.equal(
+    h.execution.calls.some(call => call.kind === 'checkpoint'),
+    false,
+  );
   assert.deepEqual(
     [execution.end?.outcome, execution.end?.code, execution.held, execution.slot.held, execution.credentialLifecycle?.state],
     ['failure', 'PRESERVATION_GATE_REFUSED', null, false, 'withdrawn'],

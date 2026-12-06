@@ -221,6 +221,8 @@ export function lambdaGuestFake(fake: ReturnType<typeof lambdaAccountFake>) {
         token: string | ((token: string) => boolean);
         tip?: (branch: string) => string | null | Promise<string | null>;
         push?: (ref: string, sha: string) => void;
+        /** What a push of `sha` to a BRANCH does on this remote, finished before the push answers (absent, or a throw: the remote does not take it). */
+        advance?: (branch: string, sha: string) => Promise<void>;
       }
     >,
     /** Seconds after the MicroVM runs until its `sshd` answers (observed: about 7 s). */
@@ -290,6 +292,36 @@ export function lambdaGuestFake(fake: ReturnType<typeof lambdaAccountFake>) {
       }
       const { modified, untracked, stashes } = guest.worktree;
       return { exitCode: 0, stdout: `GATE head=${guest.repository.commit} modified=${modified} untracked=${untracked} stashes=${stashes} remote=${remote}\n` };
+    },
+    // The fixed checkpoint program (`src/sandbox/lambda/checkpoint.ts`): the real one runs with the local bash and git in
+    // `lambda-checkpoint.test.ts`; here only its contract is modelled. What the checkout holds uncommitted becomes ONE commit on top of HEAD that
+    // the remote takes when it accepts the credential and the push is a creation, a fast-forward of HEAD or on the lease the command names.
+    checkpoint: async (guest, request) => {
+      const pushed = /push --quiet (?:--force-with-lease=refs\/heads\/\S+?:([0-9a-f]{40}) )?-- '([^']+)' "HEAD:refs\/heads\/([^"]+)"/.exec(request.script);
+      if (!guest.repository || !pushed) return { exitCode: 3 };
+      const [, lease, remote, branch] = pushed;
+      const refused = (code: string, detail: string): FakeProgramResult => ({ exitCode: 0, stdout: `CHECKPOINT refused ${code} ${detail}\n` });
+      const origin = world.origins[remote!];
+      const presented = request.environment?.FACTORY_GIT_TOKEN ?? '';
+      const taken = typeof origin?.token === 'string' ? presented === origin.token : (origin?.token(presented) ?? false);
+      let tip: string | null = null;
+      try {
+        tip = (await origin?.tip?.(branch!)) ?? null;
+      } catch {
+        return refused('PUSH_REJECTED', 'the Work branch did not take the checkpoint');
+      }
+      const onLease = lease ? tip === lease : tip === null || tip === guest.repository.commit;
+      if (!origin?.advance || !taken || !onLease) return refused('PUSH_REJECTED', 'the Work branch did not take the checkpoint');
+      const commit = sha256(`checkpoint ${guest.repository.commit} ${JSON.stringify(guest.worktree)}`).slice(0, 40);
+      try {
+        await origin.advance(branch!, commit);
+      } catch {
+        return refused('PUSH_REJECTED', 'the Work branch did not take the checkpoint');
+      }
+      origin.commits.push(commit);
+      guest.repository = { ...guest.repository, commit };
+      guest.worktree = { modified: 0, untracked: 0, stashes: 0 };
+      return { exitCode: 0, stdout: `CHECKPOINT pushed ${commit}\n` };
     },
     // v2 ticket 12: the loss marker holder (`src/sandbox/lambda/loss-marker.ts`); the real programs run with the local bash and git in
     // `lambda-loss-marker.test.ts`. Here: who holds what, so `terminateHook` can do what the guest's hook would.

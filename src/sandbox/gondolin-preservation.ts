@@ -1,4 +1,5 @@
-import type { PreservationObservation } from '../contracts/index.js';
+import type { CheckpointOutcome, PreservationObservation } from '../contracts/index.js';
+import { runLambdaCheckpoint, type CheckpointRequest } from './lambda/checkpoint.js';
 import { guestPath } from './bash-tools.js';
 import { checkoutSyncProgram, clonedHead, type CloneRequest } from './lambda/guest-programs.js';
 import { observeLambdaPreservation, type PreservationRequest } from './lambda/preservation.js';
@@ -45,6 +46,10 @@ function gondolinChannel(vm: GuestOwner) {
 /** The preservation gate's observation in the guest of this Gondolin boot (the Lambda program and answer, `lambda/preservation.ts`). */
 export const observeGondolinPreservation = (vm: GuestOwner, request: PreservationRequest): Promise<PreservationObservation> =>
   observeLambdaPreservation(gondolinChannel(vm), request);
+
+/** The Factory's own checkpoint in the guest of this Gondolin boot (the Lambda program and answer, `lambda/checkpoint.ts`). */
+export const runGondolinCheckpoint = (vm: GuestOwner, request: CheckpointRequest): Promise<CheckpointOutcome> =>
+  runLambdaCheckpoint(gondolinChannel(vm), request);
 
 export type CheckoutSync = { status: 'synced'; head: string } | { status: 'failure'; code: string };
 /** The start from the branch: the disk's checkout brought to the starting commit Control named (`checkoutSyncProgram`). */

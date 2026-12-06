@@ -87,6 +87,15 @@ const control = /[\u0000-\u001f\u007f`]/g;
 const line = (text: string, max: number) => text.replace(control, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 export const noticeCommitLimit = 30;
 
+/** Whether the commit a boot starts from is the last one the gate confirmed AND that commit is the Factory's own automatic checkpoint. */
+export const startsFromCheckpoint = (preserved: { commit: string; checkpoint?: true } | null | undefined, startCommit: string): boolean =>
+  preserved?.checkpoint === true && preserved.commit === startCommit;
+/** What the notice says when the starting commit is a checkpoint the Factory made: automatic, and the work in it possibly incomplete. */
+export const checkpointNotice =
+  'CHECKPOINT: the starting commit is an AUTOMATIC checkpoint. The previous session ended while its environment was still alive and with work it had not committed, ' +
+  'so the Factory committed and published that work itself (the commit message says so). The work in it is possibly incomplete: read what it changed and run what ' +
+  'the Ticket asks before you continue, and never assume it is finished.';
+
 /**
  * The fixed notice (V2-11, decision 3D): environment recreated, starting commit, what no longer exists (ignored files, packages, caches,
  * Docker data), the commits that are new since the commit the gate confirmed, and which artifacts were restored and which were lost.
@@ -99,6 +108,8 @@ export function newBootNotice(input: {
   confirmed: string | null;
   commits: readonly NewCommit[];
   truncated: boolean;
+  /** The starting commit is the Factory's own automatic checkpoint of work the previous session left uncommitted. */
+  checkpoint?: boolean;
   artifacts: RestoredArtifacts;
   /**
    * v2 ticket 13 (Operator decision 8): the Work branch no longer continues the confirmed commit. `rewritten`: its history changed and the
@@ -131,6 +142,7 @@ export function newBootNotice(input: {
     'Ignored files, installed packages, caches and Docker data (images, containers, volumes) of the earlier environment no longer exist: rebuild what you need. ' +
       'Uncommitted or unpushed changes do not exist either.',
     ...commits,
+    ...(input.checkpoint ? [checkpointNotice] : []),
     restored.length
       ? `Restored into /artifacts (as collected before the previous boot stopped; returned as received): ${restored.join(', ')}.`
       : 'Nothing was restored into /artifacts/spec or /artifacts/instructions.',
