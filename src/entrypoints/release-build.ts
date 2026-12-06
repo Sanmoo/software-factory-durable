@@ -24,7 +24,7 @@ import {
 /**
  * DEVELOPMENT BUILD TOOL, never run on the operator host. Assembles a self-contained release from an already built and
  * prepared development checkout (`tsc` output and verified private SDK profiles): emitted JavaScript only, the runtime dependency
- * closure of the lockfile, the private Node, the private SDK profiles, the Factory skill packs and the pinned guest assets, plus a manifest
+ * closure of the lockfile, the private SDK profiles, the Factory skill packs and the pinned guest assets, plus a manifest
  * of its identity and pins. No bundler, TypeScript runner, `npm install` or download: everything is copied from pinned, verified local inputs.
  * The archive is produced by the host `tar` (POSIX format, sorted, normalized owner/mtime). Output is an exclusive new directory.
  */
@@ -90,7 +90,7 @@ export async function inventoryTree(directory: string): Promise<TreeEntry[]> {
     return parts.flat();
   }
   const entries = await visit('');
-  // Bounded parallel reads. Files up to 256 MiB (the private Node) are digested off the main thread (WebCrypto thread pool); larger ones are streamed.
+  // Bounded parallel reads. Files up to 256 MiB are digested off the main thread (WebCrypto thread pool); larger ones are streamed.
   let next = 0;
   await Promise.all(
     Array.from({ length: 32 }, async () => {
@@ -373,7 +373,7 @@ const launcher = releaseLauncher;
 const privateSdk = '.scratch/factory-development-sdk-v3',
   privateSdkSdk = `${privateSdk}/sdk`;
 /** #62: `guestAssets` absent builds a release that distributes none (only the Lambda adapter can run it). */
-export type BuildInput = { release: string; output: string; guestAssets?: GuestAssetPin; nodeHome?: string };
+export type BuildInput = { release: string; output: string; guestAssets?: GuestAssetPin };
 type GuestAssetPin = { directory: string; manifestSha256: string };
 
 /** The explicit guest asset pin, verified BEFORE any output (#62: none to verify when the release distributes no guest assets). */
@@ -473,8 +473,6 @@ export async function buildRelease(input: BuildInput) {
     imports: Record<string, unknown>;
   };
   if (process.versions.node !== packageJson.engines.node) fail('RELEASE_NODE_NOT_PINNED');
-  const nodeHome = await realpath(input.nodeHome ?? dirname(dirname(process.execPath)));
-  if ((await realpath(join(nodeHome, 'bin/node'))) !== (await realpath(process.execPath))) fail('RELEASE_NODE_HOME_MISMATCH');
   // Inputs verified BEFORE any output: private SDK profiles (closed verifiers) and the explicit guest asset pin.
   const sdkEvidence = JSON.parse(
     (
@@ -586,10 +584,6 @@ export async function buildRelease(input: BuildInput) {
     imports: packageJson.imports,
   };
   await writeFile(join(releaseDirectory, 'package.json'), JSON.stringify(releasePackage, null, 2) + '\n', { mode: 0o644, flag: 'wx' });
-  await mkdir(join(releaseDirectory, 'node'), { mode: 0o755 });
-  await mkdir(join(releaseDirectory, 'node/bin'), { mode: 0o755 });
-  await copyTree(join(nodeHome, 'bin/node'), join(releaseDirectory, 'node/bin/node'));
-  await copyTree(join(nodeHome, 'LICENSE'), join(releaseDirectory, 'node/LICENSE'));
   // The SAME pinned Gondolin profile, prepared by its closed preparation inside the release (relative dependency link).
   const gondolinRelease = await prepareReleaseGondolinSdk(releaseDirectory);
   const sdkProfileBytes = await readFile(join(releaseDirectory, privateSdk, 'profile.json'));
@@ -633,7 +627,8 @@ export async function buildRelease(input: BuildInput) {
     kind: 'software-factory-release',
     release: id,
     builtAt: new Date().toISOString(),
-    node: { version: process.versions.node, path: 'node/bin/node', sha256: await hashFile(join(releaseDirectory, 'node/bin/node')), license: 'node/LICENSE' },
+    // ADR 0015: the release runs on the host Node of the build's major, from the build's exact version up.
+    node: { version: process.versions.node, major: Number(process.versions.node.split('.')[0]), minimum: process.versions.node },
     launcher: { path: 'factory', sha256: sha(launcherBytes) },
     ...guest.manifest,
     production: {
@@ -656,12 +651,9 @@ export async function buildRelease(input: BuildInput) {
           node: process.versions.node,
           v8: process.versions.v8,
           openssl: process.versions.openssl,
-          sqlite: process.versions.sqlite,
           modules: process.versions.modules,
         },
-        provenance: `Copied from the pinned local installation ${nodeHome} (bin/node, LICENSE only); upstream release checksums were not re-verified offline.`,
       },
-      sqlite: { implementation: 'node:sqlite built into the private Node (no separate native binding)', version: process.versions.sqlite },
       runtime: {
         lockfileSha256: closure.lockfileSha256,
         lockfileVersion: 3,
@@ -720,7 +712,7 @@ export async function buildRelease(input: BuildInput) {
             .sort(compare)
             .map(async name => ({ path: `test/architecture/${name}`, sha256: await hashFile(join(project, 'test/architecture', name)) })),
         ),
-        operatorHostRequires: 'None of these development instruments; the release runs with its private Node only.',
+        operatorHostRequires: 'None of these development instruments; the release runs on the host Node, in the range `node` declares.',
       },
       buildHost: {
         kernel: kernelRelease(),
@@ -732,7 +724,7 @@ export async function buildRelease(input: BuildInput) {
         note: 'Build host observation; the qualification host is recorded by the qualification evidence.',
       },
       credits:
-        'Third-party packages keep their own license files inside node_modules; Node.js license at node/LICENSE; Gondolin license and provenance at ' +
+        'Third-party packages keep their own license files inside node_modules; Gondolin license and provenance at ' +
         'docs/evidence/gondolin-sdk-v1; skill pack credits/licenses in each assets/skill-pack/<id>/manifest.json.',
     },
   };
@@ -794,8 +786,7 @@ async function main(args: string[]) {
   for (let index = 0; index < args.length; index += 2) {
     const key = args[index],
       value = args[index + 1];
-    if (!key || !value || !['--release', '--output', '--guest-assets', '--guest-manifest-sha256', '--node-home'].includes(key) || options.has(key))
-      fail('INVALID_ARGUMENTS');
+    if (!key || !value || !['--release', '--output', '--guest-assets', '--guest-manifest-sha256'].includes(key) || options.has(key)) fail('INVALID_ARGUMENTS');
     options.set(key, value);
   }
   const release = options.get('--release'),
@@ -803,8 +794,7 @@ async function main(args: string[]) {
     directory = options.get('--guest-assets'),
     manifestSha256 = options.get('--guest-manifest-sha256');
   if (!release || !output || !isAbsolute(output)) fail('INVALID_ARGUMENTS');
-  const nodeHome = options.get('--node-home');
-  return buildRelease({ release, output, ...guestAssetsArguments(directory, manifestSha256), ...(nodeHome ? { nodeHome } : {}) });
+  return buildRelease({ release, output, ...guestAssetsArguments(directory, manifestSha256) });
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {

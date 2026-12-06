@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import {
   guestAssetsRequirement,
   inspectRelease,
+  nodeSupported,
   productionProfile,
   releaseLauncher,
   releaseManifestName,
@@ -14,21 +15,17 @@ import {
 } from '../../src/entrypoints/release.js';
 import { inventoryTree } from '../../src/entrypoints/release-build.js';
 
-// The release verification a launcher runs before storage, over a small synthetic release tree (no build, no extraction, no private Node).
+// The release verification a launcher runs before storage, over a small synthetic release tree (no build, no extraction).
 const sha = (bytes: string) => createHash('sha256').update(bytes).digest('hex');
 const id = 'r-synthetic';
-const privateNode = 'not a node\n';
 
 /**
  * `<root>/releases/<id>` with a manifest, the launcher selecting it and, unless `assetless`, pinned guest assets. `legacy` writes the entry
  * lists an older release still carries.
  */
-async function installation(root: string, { assetless = false, legacy = false } = {}) {
+async function installation(root: string, { assetless = false, legacy = false, minimum = process.versions.node } = {}) {
   const application = join(root, 'releases', id);
-  await mkdir(join(application, 'node', 'bin'), { recursive: true });
-  await mkdir(join(application, 'dist'));
-  await writeFile(join(application, 'node', 'bin', 'node'), privateNode, { mode: 0o755 });
-  await writeFile(join(application, 'node', 'LICENSE'), 'license\n');
+  await mkdir(join(application, 'dist'), { recursive: true });
   await writeFile(join(application, 'dist', 'cli.js'), 'export {};\n');
   const guestManifest = '{"guest":"fixture"}\n';
   const guest = join(root, 'assets', 'guest', sha(guestManifest));
@@ -46,7 +43,7 @@ async function installation(root: string, { assetless = false, legacy = false } 
     kind: 'software-factory-release',
     release: id,
     builtAt: '2026-12-01T00:00:00.000Z',
-    node: { version: '24.21.0', path: 'node/bin/node', sha256: sha(privateNode), license: 'node/LICENSE' },
+    node: { version: minimum, major: Number(minimum.split('.')[0]), minimum },
     launcher: { path: 'factory', sha256: sha(launcher) },
     ...(assetless
       ? {}
@@ -84,8 +81,7 @@ test('a release at its own root reports its manifest, location, selection, priva
       'release:manifest': 'ok',
       'release:location': 'ok',
       'release:selected': 'ok',
-      // The test runs on the host Node, never the release's private one.
-      'release:node': 'blocked',
+      'release:node': 'ok',
       'permissions:releases': 'ok',
       'permissions:assets': 'ok',
       'release:assets': 'ok',
@@ -138,7 +134,7 @@ test('a release serves only its own root: a foreign root, a launcher that select
       'release:manifest': 'ok',
       'release:location': 'blocked',
       'release:selected': 'blocked',
-      'release:node': 'blocked',
+      'release:node': 'ok',
       'permissions:releases': 'blocked',
       'permissions:assets': 'blocked',
       'release:assets': 'ok',
@@ -169,5 +165,26 @@ test('release:assets names the pin of the guest assets a release distributes; a 
     const required = guestAssetsRequirement(inspected, true);
     assert.deepEqual(statuses(required), { 'release:assets-required': 'blocked' });
     assert.match(required[0]!.message, /^RELEASE_GUEST_ASSETS_ABSENT: release r-synthetic distributes no guest assets/);
+  });
+});
+
+test('a Node runs a release from the declared minimum up, within the declared major', () => {
+  const range = { major: 24, minimum: '24.21.0' };
+  assert.deepEqual(
+    ['24.21.0', '24.21.1', '24.22.0', '24.20.9', '24.9.0', '25.0.0', '23.99.0'].map(version => nodeSupported(version, range)),
+    [true, true, true, false, false, false, false],
+  );
+});
+
+test('release:node blocks a running Node below the declared minimum and names the version found and the range required', async () => {
+  await workspace(async root => {
+    const [major] = process.versions.node.split('.');
+    const { application } = await installation(root, { minimum: `${major}.999.0` });
+    const node = (await inspectRelease(root, application)).checks.find(check => check.id === 'release:node')!;
+    assert.equal(node.status, 'blocked');
+    assert.equal(
+      node.message,
+      `RELEASE_NODE_UNSUPPORTED: Node ${process.versions.node} is running; the release requires Node >= ${major}.999.0 < ${Number(major) + 1}.`,
+    );
   });
 });

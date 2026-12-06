@@ -21,7 +21,7 @@ after(async () => {
   if (work) await rm(work, { recursive: true, force: true });
 });
 
-test('build: one exclusive archive with checksum and manifest pinning Node/SDKs/SQLite/Gondolin/assets/profile/tooling, and nothing of development', async () => {
+test('build: one exclusive archive with checksum and manifest declaring the Node range and pinning SDKs/Gondolin/assets/profile/tooling, and no Node nor anything of development', async () => {
   assert.deepEqual((await readdir(output)).sort(), [
     'build-report.json',
     'release-manifest.json',
@@ -37,7 +37,8 @@ test('build: one exclusive archive with checksum and manifest pinning Node/SDKs/
     listing.every(path => path === 'factory' || path.startsWith(`releases/`) || path.startsWith('assets/')),
     'only launcher, release and assets',
   );
-  assert.ok(listing.includes(`releases/${id}/node/bin/node`) && listing.includes(`releases/${id}/dist/src/entrypoints/cli.js`));
+  assert.ok(listing.includes(`releases/${id}/dist/src/entrypoints/cli.js`));
+  assert.ok(!listing.some(path => path.startsWith(`releases/${id}/node/`)), 'the release carries no Node');
   for (const pack of factorySkillPackIds) assert.ok(listing.includes(`releases/${id}/assets/skill-pack/${pack}/manifest.json`), pack);
   // v2 ticket 02 (V2-31): the release carries the Lambda account template and the Operator's instructions for it.
   assert.ok(listing.includes(`releases/${id}/assets/lambda/account-template.yaml`) && listing.includes(`releases/${id}/docs/lambda-installation.md`));
@@ -65,10 +66,10 @@ test('build: one exclusive archive with checksum and manifest pinning Node/SDKs/
   assert.equal(sha(await readFile(join(output, 'release-manifest.json'))), report.manifestSha256);
   // Identity and pins only, without the entry lists of the release or of its guest assets.
   assert.deepEqual([manifest.files, manifest.guestAssets.files, manifest.guestAssets.manifestSha256], [undefined, undefined, manifestSha256]);
-  assert.equal(manifest.node.version, '24.21.0');
-  assert.equal(manifest.node.sha256, sha(await readFile(process.execPath)));
+  assert.deepEqual(manifest.node, { version: '24.21.0', major: 24, minimum: '24.21.0' });
   const { metadata } = manifest;
-  assert.equal(metadata.sqlite.version, process.versions.sqlite);
+  // The SQLite that runs is the host Node's: the release declares none (the running storage records it).
+  assert.deepEqual([metadata.sqlite, metadata.node.versions.sqlite], [undefined, undefined]);
   assert.equal(metadata.pi.durable.version, '1.5.0');
   assert.equal(metadata.pi.codingAgent.version, '1.5.2');
   assert.equal(metadata.pi.codingAgent.profile.id, 'factory-development-pi-1.5.2-read-async-bash-lexical-v3');
@@ -106,8 +107,7 @@ test('build: one exclusive archive with checksum and manifest pinning Node/SDKs/
 test('a release serves only its own canonical root; an extraction without -p and a changed distributed file are not refused', async () => {
   const other = join(work, 'other-root');
   const cli = join(root, 'releases', id, 'dist/src/entrypoints/cli.js');
-  const node = join(root, 'releases', id, 'node/bin/node');
-  const elsewhere = spawnSync(node, [cli, 'setup', '--root', other, '--json'], { encoding: 'utf8' });
+  const elsewhere = spawnSync(process.execPath, [cli, 'setup', '--root', other, '--json'], { encoding: 'utf8' });
   assert.equal(elsewhere.status, 2);
   assert.match(elsewhere.stderr, /RELEASE_ROOT_MISMATCH/);
   await assert.rejects(stat(other), { code: 'ENOENT' });
@@ -180,8 +180,7 @@ test('a changed guest asset is refused by the Sandbox, not the release; a releas
   await assert.rejects(stat(join(manifestless, 'data', 'control.sqlite')), { code: 'ENOENT' });
   const foreign = join(work, 'manifestless-foreign');
   const cli = join(manifestless, 'releases', id, 'dist/src/entrypoints/cli.js');
-  const node = join(manifestless, 'releases', id, 'node/bin/node');
-  const elsewhere = spawnSync(node, [cli, 'setup', '--root', foreign, '--json'], { encoding: 'utf8' });
+  const elsewhere = spawnSync(process.execPath, [cli, 'setup', '--root', foreign, '--json'], { encoding: 'utf8' });
   assert.equal(elsewhere.status, 2);
   assert.match(elsewhere.stderr, /RELEASE_ROOT_MISMATCH/);
   await assert.rejects(stat(foreign), { code: 'ENOENT' });

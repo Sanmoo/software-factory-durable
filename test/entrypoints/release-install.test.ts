@@ -1,7 +1,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { buildRelease } from '../../src/entrypoints/release-build.js';
 import { inventoryTree } from '../../src/entrypoints/release-build.js';
@@ -9,7 +9,7 @@ import { builtRelease, canaryPath, check, id, type Check } from './release-fixtu
 import { remainingMs } from '../runner/budget.js';
 
 // I-local (ticket 32): clean and repeated installation from the extracted release, offline diagnostics, foreground/service lock and the
-// production composition refusal, all with the release's private Node.
+// production composition refusal and the refusal of a Node outside the declared range, all with the host Node of the PATH.
 let work: string, root: string, output: string, report: Awaited<ReturnType<typeof buildRelease>>, factory: Awaited<ReturnType<typeof builtRelease>>['factory'];
 before(async () => ({ work, root, output, report, factory } = await builtRelease()));
 
@@ -34,7 +34,7 @@ after(async () => {
   if (work) await rm(work, { recursive: true, force: true });
 });
 
-test('extracted release: repeated setup and offline doctor recognize the release with the private Node, preserve everything and never install or escalate', async () => {
+test('extracted release: repeated setup and offline doctor recognize the release on the host Node, preserve everything and never install or escalate', async () => {
   const canaries = join(work, 'canaries');
   const PATH = await canaryPath(canaries);
   const before = JSON.stringify(await inventoryTree(join(root, 'releases'))) + JSON.stringify(await inventoryTree(join(root, 'assets')));
@@ -61,7 +61,7 @@ test('extracted release: repeated setup and offline doctor recognize the release
   assert.equal(check(checks, 'kvm-functional')?.status, 'unverified');
   assert.equal(prepared.diagnostics.release.release, id);
   assert.equal(prepared.diagnostics.release.manifestSha256, report.manifestSha256);
-  assert.equal(prepared.diagnostics.versions.node, '24.21.0');
+  assert.equal(prepared.diagnostics.versions.node, process.versions.node);
   // Complete configuration with the release's single supported worker profile, then setup again: nothing created or overwritten.
   const configuration = (await readFile(join(root, 'config.yaml'), 'utf8'))
     .replaceAll('{ provider: null, model: null }', '{ provider: openai, model: gpt-6-luna }')
@@ -82,15 +82,15 @@ test('extracted release: repeated setup and offline doctor recognize the release
   assert.deepEqual(await readdir(join(root, 'environments')), []);
   assert.deepEqual(await readdir(join(root, 'run')), []);
   assert.doesNotMatch(first.stdout + second.stdout + first.stderr + second.stderr, /synthetic-never-read/);
-  await assert.rejects(stat(join(canaries, 'canary')), { code: 'ENOENT' }, 'no installer, package manager, host Node or escalation was invoked');
+  await assert.rejects(stat(join(canaries, 'canary')), { code: 'ENOENT' }, 'no installer, package manager or escalation was invoked');
   assert.equal(JSON.stringify(await inventoryTree(join(root, 'releases'))) + JSON.stringify(await inventoryTree(join(root, 'assets'))), before);
 });
 
 test('the installed release loads, from its own tree, the pi SDK that only a session loads on demand: the main file and the tool subpaths', async () => {
   const release = await realpath(join(root, 'releases', id));
-  // What a Pi session and a worker on Claude Code import by dynamic or static alias, resolved and loaded by the release's private Node.
+  // What a Pi session and a worker on Claude Code import by dynamic or static alias, resolved and loaded by the host Node.
   const script = "for (const s of ['#factory-pi', '#factory-pi-core/tools/read.js']) { await import(s); console.log(import.meta.resolve(s)); }";
-  const loaded = spawnSync(join(release, 'node/bin/node'), ['--input-type=module', '-e', script], {
+  const loaded = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
     cwd: release,
     encoding: 'utf8',
     timeout: remainingMs(),
@@ -147,6 +147,8 @@ test('foreground run and the explicitly requested user service use the same stab
   const text = await readFile(unit, 'utf8');
   assert.match(text, new RegExp(`^ExecStart=${root}/factory run$`, 'm'));
   assert.match(text, /^Restart=no$/m);
+  // The service finds the Node that ran the setup, whatever PATH systemd gives it.
+  assert.match(text, new RegExp(`^Environment=PATH=${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin$`, 'm'));
   assert.match(text, /^NoNewPrivileges=yes$/m);
   assert.doesNotMatch(text, /^(User|Group|AmbientCapabilities|CapabilityBoundingSet|ExecStartPre)=/m);
   assert.doesNotMatch(text, /sudo|--root/);
@@ -173,4 +175,33 @@ test('foreground run and the explicitly requested user service use the same stab
   assert.match(conflict.stderr, /SERVICE_UNIT_CONFLICT/);
   assert.equal(await readFile(unit, 'utf8'), '# operator edited\n');
   assert.equal(resolve(root), root);
+});
+
+test('a Node outside the range the release declares: every command refuses with RELEASE_NODE_UNSUPPORTED, and doctor runs and shows release:node blocked', async () => {
+  const installation = join(work, 'installation-node-range');
+  await mkdir(installation, { mode: 0o700 });
+  const extracted = spawnSync('tar', ['-xpkf', join(output, report.archive), '-C', installation], { encoding: 'utf8' });
+  assert.equal(extracted.status, 0, extracted.stderr);
+  // The copy's manifest asks for a minimum above the running Node.
+  const [major] = process.versions.node.split('.');
+  const manifestPath = join(installation, 'releases', id, 'release-manifest.json');
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  await writeFile(manifestPath, JSON.stringify({ ...manifest, node: { ...manifest.node, minimum: `${major}.999.0` } }));
+  const required = `>= ${major}.999.0 < ${Number(major) + 1}`;
+  for (const args of [['setup'], ['status'], ['run'], ['upgrade', 'check']]) {
+    const refused = factory(installation, args);
+    assert.equal(refused.status, 3, `${args.join(' ')}: ${refused.stderr}`);
+    assert.deepEqual(
+      [JSON.parse(refused.stderr).code, JSON.parse(refused.stderr).found, JSON.parse(refused.stderr).required],
+      ['RELEASE_NODE_UNSUPPORTED', process.versions.node, required],
+    );
+  }
+  await assert.rejects(stat(join(installation, 'config.yaml')), { code: 'ENOENT' }, 'the refused setup prepared nothing');
+  const doctor = factory(installation, ['doctor']);
+  assert.equal(doctor.status, 3, doctor.stderr);
+  assert.match(doctor.stdout, new RegExp(`^Node: ${process.versions.node}$`, 'm'));
+  assert.match(
+    doctor.stdout,
+    new RegExp(`^release:node: blocked — RELEASE_NODE_UNSUPPORTED: Node ${process.versions.node} is running; the release requires Node ${required}\\.`, 'm'),
+  );
 });
