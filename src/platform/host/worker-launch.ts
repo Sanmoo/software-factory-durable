@@ -500,15 +500,6 @@ function superviseWorker(
           question => relay.question(question),
         )
       : undefined;
-  const tickets = relay
-    ? serveTicketRelay(
-        child,
-        request.context,
-        signal,
-        () => startReference !== undefined,
-        offset => relay.ticket(offset),
-      )
-    : undefined;
   child.on('message', message => {
     if (!message || typeof message !== 'object') return;
     if ('kind' in message && message.kind === 'worker-started' && 'receipt' in message) {
@@ -600,6 +591,16 @@ function superviseWorker(
       }
     }
   });
+  // `read_ticket` of every role: each page of the Ticket text comes from the Control through the owner.
+  const tickets = relay
+    ? serveTicketRelay(
+        child,
+        request.context,
+        signal,
+        () => startReference !== undefined,
+        offset => relay.ticket(offset),
+      )
+    : undefined;
   // Ticket 12: a started Builder with a handoff policy may notify its suspended handoff; the Host directive goes back on the same IPC.
   child.on('message', message => {
     const parsed = z.strictObject({ kind: z.literal('worker-handoff'), event: z.record(z.string(), z.json()) }).safeParse(message);

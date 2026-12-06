@@ -13,6 +13,7 @@ import {
   workerLaunchSchema,
   workerOwnerEndpoint,
   workerQuestionSchema,
+  type WorkerContext,
   type WorkerLaunch,
 } from '../platform/host/index.js';
 import { builderToolNames, compareSessionProfile } from './session-ref.js';
@@ -134,6 +135,41 @@ export type ActivationEvents = {
   question?(question: WorkerQuestion): Promise<QuestionAck>;
   ticket?(request: { offset: number }): Promise<TicketPageAnswer>;
 };
+
+/** The Control's page for one request of the Ticket text; none when the handler gives none (the owner's wait ends, the worker reports the Ticket unavailable). */
+async function ticketPageOf(events: ActivationEvents | undefined, offset: number): Promise<TicketPageAnswer | undefined> {
+  if (!events?.ticket) return { status: 'refused', code: 'TICKETS_NOT_ENABLED' };
+  return events.ticket({ offset }).catch(() => undefined);
+}
+
+/**
+ * The next frame of a launch for the activation's pump. A request for a page of the Ticket text (`read_ticket`, any role) is answered here with
+ * the Control's page and is no event of the launch; one before the worker started, or naming another invocation, leaves the execution uncertain.
+ */
+async function nextOfLaunch(
+  inbox: ReturnType<typeof mailbox>,
+  channel: Channel,
+  launch: { id: string; context: WorkerContext; started: boolean },
+  events: ActivationEvents | undefined,
+): Promise<Envelope | undefined> {
+  for (;;) {
+    const message = await inbox.next(frame => frame.reply_to === launch.id);
+    if (message?.kind !== 'worker-ticket') return message;
+    const parsed = ticketPageRequestSchema.safeParse(message.payload);
+    if (message.controller_run_id !== null || !launch.started || !parsed.success || !sameContext(parsed.data.context, launch.context))
+      throw new Error('WORKER_EXECUTION_UNCERTAIN');
+    const answer = await ticketPageOf(events, parsed.data.offset);
+    if (answer)
+      await channel.send({
+        protocol_version: protocolVersion,
+        controller_run_id: null,
+        message_id: randomUUID(),
+        reply_to: message.message_id,
+        kind: 'ticket-page',
+        payload: answer,
+      });
+  }
+}
 export type { SessionProfile, WorkerSessionRef, SessionObservation } from './session-ref.js';
 import type { SessionObservation, WorkerSessionRef } from './session-ref.js';
 /** `question`: the activation ended after asking; `acknowledged` says whether the worker saw a `recorded` ACK (lost ACK => false).
@@ -680,8 +716,8 @@ export function createWorkers(configuration?: Configuration) {
           waiting?.(null);
           waiting = undefined;
         };
-        // One ordered pump: start receipt, then at most one ask_user notification (answered with the Control's ACK) and any number of Ticket
-        // page requests (answered with the Control's page), then completion.
+        // One ordered pump: start receipt, then at most one ask_user notification (answered with the Control's ACK), then completion. Requests
+        // for a page of the Ticket text come in between, as often as the session asks, and are answered by `nextOfLaunch`.
         let startedResolve!: (value: Started) => void, startedReject!: (error: unknown) => void;
         let completedResolve!: (value: z.infer<typeof completionSchema>) => void, completedReject!: (error: unknown) => void;
         const started = new Promise<Started>((resolve, reject) => {
@@ -701,7 +737,7 @@ export function createWorkers(configuration?: Configuration) {
           try {
             while (true) {
               // Frames of this launch (start, ask_user notification, completion) share its reply_to; deliver replies have their own.
-              const message = await inbox.next(frame => frame.reply_to === id);
+              const message = await nextOfLaunch(inbox, channel, { id, context, started: start !== undefined }, events);
               if (!message || message.controller_run_id !== null) throw new Error('WORKER_EXECUTION_UNCERTAIN');
               if (message.kind === 'worker-question') {
                 const parsed = questionSchema.safeParse(message.payload);
@@ -729,24 +765,6 @@ export function createWorkers(configuration?: Configuration) {
                     reply_to: message.message_id,
                     kind: 'question-ack',
                     payload: ack.status === 'recorded' ? { status: 'recorded' } : { status: 'refused', code: ack.code },
-                  });
-                continue;
-              }
-              if (message.kind === 'worker-ticket') {
-                const parsed = ticketPageRequestSchema.safeParse(message.payload);
-                if (!start || !parsed.success || !sameContext(parsed.data.context, context)) throw new Error('WORKER_EXECUTION_UNCERTAIN');
-                // No answer unless the handler gives one: the owner's wait ends and the worker reports the Ticket unavailable.
-                const answer = events?.ticket
-                  ? await events.ticket({ offset: parsed.data.offset }).catch(() => undefined)
-                  : { status: 'refused' as const, code: 'TICKETS_NOT_ENABLED' };
-                if (answer)
-                  await channel.send({
-                    protocol_version: protocolVersion,
-                    controller_run_id: null,
-                    message_id: randomUUID(),
-                    reply_to: message.message_id,
-                    kind: 'ticket-page',
-                    payload: answer,
                   });
                 continue;
               }

@@ -33,6 +33,8 @@ const denied = () => Object.freeze({ code: 'SECRET_SYNC_DENIED' as const });
 const same = (left: Context, right: Context) => Object.keys(left).every(key => left[key as keyof Context] === right[key as keyof Context]);
 const withinBudget = (value: unknown) => Buffer.byteLength(JSON.stringify(value) ?? '') <= 49152;
 const receipt = z.strictObject({ workId: identifier, id: z.uuid() });
+/** Messages of the other seams of the same channel (`ask_user`, `read_ticket`): this demultiplexer ignores them instead of failing closed. */
+const isOtherSeamMessage = (value: unknown) => isQuestionMessage(value) || isTicketMessage(value);
 /** The cause an interrupted Builder's worker knew (`InterruptionCause`), bounded on every hop to Control. */
 export const interruptionCauseSchema = z.strictObject({
   kind: z.literal('command-timeout'),
@@ -153,8 +155,8 @@ export function createSecretPublisher(wire: Wire, input: Context, signal: AbortS
     current.resolve();
   }
   function message(value: unknown) {
-    // Keep the fixed entrypoint's abort/lifecycle and the question and ticket seams' demultiplexers independent.
-    if (abortSchema.safeParse(value).success || isQuestionMessage(value) || isTicketMessage(value) || deliverSchema.safeParse(value).success) return;
+    // Keep the fixed entrypoint's abort/lifecycle and the other seams' demultiplexers independent.
+    if (abortSchema.safeParse(value).success || isOtherSeamMessage(value) || deliverSchema.safeParse(value).success) return;
     try {
       const parsed = responseSchema.safeParse(value);
       if (
@@ -309,7 +311,7 @@ export function createOwnerSecretReceiver(
     return null;
   }
   function message(value: unknown) {
-    if (ownerLifecycleSchema.safeParse(value).success || isQuestionMessage(value) || isTicketMessage(value)) return;
+    if (ownerLifecycleSchema.safeParse(value).success || isOtherSeamMessage(value)) return;
     try {
       const refused = refusal(value);
       if (refused) {

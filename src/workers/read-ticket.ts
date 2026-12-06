@@ -47,3 +47,8 @@ export function readTicket(channel: TicketChannel): ToolDefinition {
     },
   };
 }
+
+/** What a session offers of `read_ticket`: the tool and its name for the session's tool set, or nothing when the worker cannot read the Ticket through the host. */
+export function ticketOffer(channel: TicketChannel | undefined): { tools: ToolDefinition[]; names: string[] } {
+  return channel ? { tools: [readTicket(channel)], names: ['read_ticket'] } : { tools: [], names: [] };
+}

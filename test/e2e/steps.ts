@@ -438,8 +438,7 @@ When('o Builder começa o comando {string}', async function (this: FactoryWorld,
   await (await this.factory()).agents.builderStarts(this.until.bind(this), command);
 });
 /** The Builder reads the whole Ticket with the factory tool, whose prompt carried only a reference and a summary of it. */
-const builderReadsTicket = async (world: FactoryWorld) =>
-  (await world.factory()).agents.builderReadsTicket(world.until.bind(world), world.specificationEnd);
+const builderReadsTicket = async (world: FactoryWorld) => (await world.factory()).agents.builderReadsTicket(world.until.bind(world), world.specificationEnd);
 When('o Builder lê o Ticket inteiro e começa o comando {string}', async function (this: FactoryWorld, command: string) {
   await builderReadsTicket(this);
   await (await this.factory()).agents.builderStarts(this.until.bind(this), command);

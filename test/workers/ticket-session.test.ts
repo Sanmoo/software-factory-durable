@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { SessionManager } from '#factory-pi';
-import { ticketPage } from '../../src/control/rules/ticket-reading.js';
+import { pageOf } from './ticket-pages.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 import { containsSecret } from '../../src/workers/secret-scan.js';
 import type { TicketChannel } from '../../src/workers/read-ticket.js';
@@ -25,7 +25,7 @@ const reading = `Ticket content: GitHub issue acme/project#3.\n${'The spec line,
 const hostGives = (reads: number[]): TicketChannel => ({
   async read(offset) {
     reads.push(offset);
-    return { status: 'page', ...ticketPage(reading, offset) };
+    return { status: 'page', ...pageOf(reading, offset) };
   },
   containsSecret: text => containsSecret(text, secrets),
 });
@@ -47,8 +47,8 @@ for (const role of ['builder', 'standards', 'spec'] as const)
       },
     });
     t.after(() => f.close());
-    const first = ticketPage(reading, 0);
-    const second = ticketPage(reading, first.next!);
+    const first = pageOf(reading, 0);
+    const second = pageOf(reading, first.next!);
     const provider = offlineProvider(t, (body, request) => {
       assert.match(body, /"name":"read_ticket"/);
       if (request === 1) return { toolCalls: [{ id: 'ticket-1', name: 'read_ticket', arguments: {} }] };

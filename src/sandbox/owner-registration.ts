@@ -26,6 +26,26 @@ function frame(id: string, kind: string, payload: Envelope['payload'], replyTo: 
   return { protocol_version: protocolVersion, controller_run_id: null, message_id: id, reply_to: replyTo, kind, payload };
 }
 
+/** A relay of the boot waiting for the Control's reply on the SAME channel that sent the request (bounded wait, no retry). */
+type RelayWait<Reply> = { channel: Channel; resolve(reply: Reply): void; reject(error: Error): void };
+
+/** The Control's reply to a relay: it settles only the wait of that channel, while its lifetime is open, and once; a malformed one rejects it. */
+function settleRelayReply<Reply>(
+  waits: Map<string, RelayWait<Reply>>,
+  request: Envelope,
+  channel: Channel,
+  open: boolean,
+  schema: z.ZodType<Reply>,
+  invalid: string,
+) {
+  const pending = request.reply_to ? waits.get(request.reply_to) : undefined;
+  const parsed = schema.safeParse(request.payload);
+  if (!pending || pending.channel !== channel || !open) return;
+  waits.delete(request.reply_to!);
+  if (parsed.success) pending.resolve(parsed.data);
+  else pending.reject(new Error(invalid));
+}
+
 /** Private same-account host endpoint. Only this endpoint accepts registration;
  * worker projections get only a separately bound tool endpoint. Not admission. */
 export async function serveOwnerRegistration(
@@ -90,9 +110,9 @@ export async function serveBootOwner(root: string, identity: { workId: string; e
   // invocation may receive renewals (new commands only) and a final withdrawal (ticket 20). Memory only; one mutable holder per channel.
   const credentials = new Map<Channel, { token: string | undefined; readonly invocationId: string; withdrawn: boolean }>();
   // ask_user relays awaiting the Control's ACK on the SAME host-boot channel that launched the worker (bounded wait, no retry).
-  const questionAcks = new Map<string, { channel: Channel; resolve(ack: z.infer<typeof questionAckSchema>): void; reject(error: Error): void }>();
-  // read_ticket pages awaiting the Control's answer on the SAME channel (bounded wait, no retry; a page is asked for again only by a new read).
-  const ticketPages = new Map<string, { channel: Channel; resolve(answer: TicketPageAnswer): void; reject(error: Error): void }>();
+  const questionAcks = new Map<string, RelayWait<z.infer<typeof questionAckSchema>>>();
+  // read_ticket pages awaiting the Control's answer on the SAME channel (a page is asked for again only by a new read).
+  const ticketPages = new Map<string, RelayWait<TicketPageAnswer>>();
   // Ticket 12: the launched worker of each host-boot channel, for Host directives to a suspended Builder (Q6 deliver).
   const launched = new Map<Channel, { launchId: string; deliver(directive: Record<string, unknown>): Promise<boolean> }>();
   let sequence = 0;
@@ -118,21 +138,11 @@ export async function serveBootOwner(root: string, identity: { workId: string; e
           return;
         }
         if (request.kind === 'question-ack') {
-          const pending = request.reply_to ? questionAcks.get(request.reply_to) : undefined;
-          const parsed = questionAckSchema.safeParse(request.payload);
-          if (!pending || pending.channel !== channel || !lifetimes.has(channel)) return;
-          questionAcks.delete(request.reply_to!);
-          if (parsed.success) pending.resolve(parsed.data);
-          else pending.reject(new Error('QUESTION_ACK_INVALID'));
+          settleRelayReply(questionAcks, request, channel, lifetimes.has(channel), questionAckSchema, 'QUESTION_ACK_INVALID');
           return;
         }
         if (request.kind === 'ticket-page') {
-          const pending = request.reply_to ? ticketPages.get(request.reply_to) : undefined;
-          const parsed = ticketPageAnswerSchema.safeParse(request.payload);
-          if (!pending || pending.channel !== channel || !lifetimes.has(channel)) return;
-          ticketPages.delete(request.reply_to!);
-          if (parsed.success) pending.resolve(parsed.data);
-          else pending.reject(new Error('TICKET_PAGE_INVALID'));
+          settleRelayReply(ticketPages, request, channel, lifetimes.has(channel), ticketPageAnswerSchema, 'TICKET_PAGE_INVALID');
           return;
         }
         if (request.kind === 'deliver-credential' || request.kind === 'withdraw-credential') {

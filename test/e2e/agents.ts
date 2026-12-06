@@ -438,10 +438,11 @@ export function narratedAgents(input: {
     async builderReadsTicket(until: Until, end: string, workId?: string) {
       const call = await take(until, 'o Builder', workId);
       const { prompt } = call.request;
-      if (prompt.includes(end)) throw new Error(`a chamada da fábrica ao Builder (${call.phaseId}) traz a spec inteira; ela deve levar só a referência e um resumo do Ticket`);
+      if (prompt.includes(end))
+        throw new Error(`a chamada da fábrica ao Builder (${call.phaseId}) traz a spec inteira; ela deve levar só a referência e um resumo do Ticket`);
       if (!/^Ticket: /m.test(prompt)) throw new Error(`a chamada da fábrica ao Builder (${call.phaseId}) não traz a referência do Ticket`);
       let reading = '';
-      for (let offset: number | null = 0; offset !== null; ) {
+      for (let offset: number | null = 0; offset !== null;) {
         const page = await call.tools.relay!.ticket(offset);
         if (page.status !== 'page') throw new Error(`a fábrica recusou a leitura do Ticket: ${page.code}`);
         reading += page.text;

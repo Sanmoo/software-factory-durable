@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { claudeCodeProfileId } from '../../src/contracts/index.js';
 import { claudeCodeUsageFile, copyPreservedSession, observePreservedSession, recordWorkerLaunch } from '../../src/platform/host/index.js';
-import { ticketPage } from '../../src/control/rules/ticket-reading.js';
+import { pageOf } from './ticket-pages.js';
 import { createWorkers } from '../../src/workers/index.js';
 import { sdkProfile } from '../../src/workers/sdk-profile.js';
 import { skillPacks } from '../../src/workers/skill-pack.js';
@@ -414,8 +414,7 @@ const ticketAnswers =
   (reading: string | { code: string }): NonNullable<Owner['answer']> =>
   (message, child) => {
     if (message.kind !== 'worker-ticket-read') return;
-    const answer =
-      typeof reading === 'string' ? { status: 'page', ...ticketPage(reading, message.offset as number) } : { status: 'refused', code: reading.code };
+    const answer = typeof reading === 'string' ? { status: 'page', ...pageOf(reading, message.offset as number) } : { status: 'refused', code: reading.code };
     child.send({ kind: 'worker-ticket-text', version: 1, id: message.id, context, answer });
   };
 
@@ -424,12 +423,12 @@ test(
   { timeout: remainingMs() },
   async t => {
     const reading = `Ticket content: GitHub issue acme/project#3.\n${'The spec line, kept whole. '.repeat(2000)}END-OF-THE-TICKET`;
-    const [first, second] = [ticketPage(reading, 0), ticketPage(reading, ticketPage(reading, 0).next!)];
+    const [first, second] = [pageOf(reading, 0), pageOf(reading, pageOf(reading, 0).next!)];
     const run = await launch(
       t,
       [
         { toolUse: { name: 'mcp__factory__read_ticket', input: {} } },
-        { toolUse: { name: 'mcp__factory__read_ticket', input: { offset: ticketPage(reading, 0).next } } },
+        { toolUse: { name: 'mcp__factory__read_ticket', input: { offset: pageOf(reading, 0).next } } },
         { toolUse: { name: 'mcp__factory__read_ticket', input: { offset: second.next } } },
         { text: 'done' },
       ],

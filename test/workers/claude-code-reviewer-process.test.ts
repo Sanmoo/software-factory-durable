@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { reviewerBudgetV1 } from '../../src/contracts/index.js';
 import { remainingMs, untilHolds } from '../runner/budget.js';
-import { ticketPage } from '../../src/control/rules/ticket-reading.js';
+import { pageOf } from './ticket-pages.js';
 import { prepareReviewerContinuation } from '../../src/platform/host/index.js';
 import { booted, claudeCodeConfiguration, claudeCodeProcesses, context, installation, launch, modelId } from './claude-code-worker.fixture.js';
 
@@ -87,8 +87,8 @@ test(
   { timeout: remainingMs() },
   async t => {
     const reading = `Ticket content: GitHub issue acme/project#3.\n${'The spec line, kept whole. '.repeat(2000)}END-OF-THE-TICKET`;
-    const first = ticketPage(reading, 0);
-    const second = ticketPage(reading, first.next!);
+    const first = pageOf(reading, 0);
+    const second = pageOf(reading, first.next!);
     const tool = (input: Record<string, unknown>) => ({ toolUse: { name: 'mcp__factory__read_ticket', input } });
     const run = await launch(t, [tool({}), tool({ offset: first.next }), tool({ offset: second.next }), read(index), { text: verdict('clean') }], {
       role: 'spec',
@@ -101,7 +101,7 @@ test(
           version: 1,
           id: message.id,
           context: { ...context, role: 'spec' },
-          answer: { status: 'page', ...ticketPage(reading, message.offset as number) },
+          answer: { status: 'page', ...pageOf(reading, message.offset as number) },
         });
       },
     });
