@@ -32,6 +32,7 @@ import type {
   ReviewFact,
 } from '../../src/code-repository/index.js';
 import type { PollingClock } from '../../src/control/types.js';
+import { remainingMs } from '../runner/budget.js';
 import type { EnvironmentDeclarationObservation } from '../../src/contracts/index.js';
 
 /** Ticket 44: the declaration every double repository reports by default (JDK 25 at the base tip 'b'*40). */
@@ -869,11 +870,18 @@ export function manualClock() {
   };
   return {
     clock,
-    /** Resolves with the requested delay once the poller has finished a cycle and is sleeping. */
+    /**
+     * Resolves with the requested delay once the poller has finished a cycle and is sleeping. A poller that never sleeps again (a
+     * controller stopped by a storage failure) fails the wait at the end of the budget, never hangs it.
+     */
     sleeping(): Promise<number> {
       if (pending) return Promise.resolve(pending.ms);
-      return new Promise(resolve => {
-        waiter = resolve;
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('TEST_BUDGET_EXCEEDED waiting for the poller to sleep')), remainingMs());
+        waiter = ms => {
+          clearTimeout(timer);
+          resolve(ms);
+        };
       });
     },
     isSleeping: () => pending !== undefined,
