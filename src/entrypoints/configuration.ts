@@ -59,14 +59,13 @@ export function triageSources<Source extends { triage?: unknown }>(effective: {
 }
 
 /**
- * ADR 0011: each adapter of the list validated by the Sandbox with its own Slots (V2-30: the Lambda adapter compares them with its account
- * quota). A list that selects nothing is diagnosed like an absent configuration: the host checks of the Gondolin adapter.
+ * Each adapter of the list validated by the Sandbox with its own Slots (the Lambda adapter compares them with its account quota). A refused
+ * list is still diagnosed by the adapters it names, each once, and never by the host checks of an adapter it does not name.
  */
-async function validateSandboxes(selection: ReturnType<typeof selectSandboxAdapters>, sandbox: () => ReturnType<typeof createSandbox>) {
-  const validated =
-    selection.status === 'selected'
-      ? await Promise.all(selection.adapters.map(adapter => sandbox().validate(adapter.configuration, { concurrency: adapter.concurrency })))
-      : [await sandbox().validate(undefined)];
+async function validateSandboxes(input: unknown, selection: ReturnType<typeof selectSandboxAdapters>, sandbox: () => ReturnType<typeof createSandbox>) {
+  const validated = await Promise.all(
+    (selection.status === 'selected' ? selection.adapters : listedAdapters(input)).map(adapter => sandbox().validate(adapter.configuration, adapter)),
+  );
   const errors: { code: string; path: string; message?: string }[] =
     selection.status === 'selected' ? validated.flatMap(item => (item.configuration.valid ? [] : [...item.configuration.errors])) : selection.errors;
   return {
@@ -75,6 +74,18 @@ async function validateSandboxes(selection: ReturnType<typeof selectSandboxAdapt
     errors,
   };
 }
+/** The entries of a refused list that name a Sandbox adapter, the first of each type: its profile and its Slots when they are a number. */
+function listedAdapters(input: unknown): { configuration: unknown; concurrency?: number }[] {
+  const list = isRecord(input) && Array.isArray(input['sandboxes']) ? input['sandboxes'] : [];
+  const named = new Set<unknown>();
+  return list.flatMap(entry => {
+    if (!isRecord(entry) || !['gondolin', 'lambda'].includes(entry['adapter'] as string) || named.has(entry['adapter'])) return [];
+    named.add(entry['adapter']);
+    const { concurrency, ...configuration } = entry;
+    return [{ configuration, ...(typeof concurrency === 'number' ? { concurrency } : {}) }];
+  });
+}
+const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
 /** `guestAssets`: the pin of a verified release (trusted composition data), never read from the YAML. */
 /** `triageHost`: what the Host lacks to triage; the real PATH and user systemd by default, a double in tests. */
@@ -113,7 +124,7 @@ export async function readConfiguration(
   }
   const parsed = parseConfiguration(input);
   const selection = selectSandboxAdapters(input);
-  const { checks, versions, errors } = await validateSandboxes(selection, sandboxOf);
+  const { checks, versions, errors } = await validateSandboxes(input, selection, sandboxOf);
   if (!parsed.valid || selection.status !== 'selected' || errors.length > 0) {
     return { checks, versions, configuration: { valid: false as const, errors: [...(parsed.valid ? [] : parsed.errors), ...errors] } };
   }
