@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { createEditTool, type ToolDefinition } from '#factory-pi';
 import { createSandbox, type ToolContext, type ToolProjection } from '../../src/sandbox/index.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
@@ -193,12 +195,31 @@ test('cancelled queued commit is not spent and releases its unused capture', asy
   });
   const cancelled = new AbortController();
   let blocker: Promise<void> | undefined;
+  // The Pi's mutation queue keys a path by its host realpath (ADR 0017): the blocker reaches its capture only after that lookup settles.
+  let keyed!: () => void;
+  const blockerKeyed = new Promise<void>(resolve => {
+    keyed = resolve;
+  });
+  const realpath = fs.promises.realpath;
+  const lookup = mock.method(fs.promises, 'realpath', async (...input: Parameters<typeof realpath>) => {
+    try {
+      return await realpath(...input);
+    } finally {
+      if (String(input[0]).endsWith('/blocker')) keyed();
+    }
+  });
+  syncBuiltinESMExports();
+  t.after(async () => {
+    lookup.mock.restore();
+    syncBuiltinESMExports();
+  });
   const tool: ToolDefinition = builderEdit(context, {
     async executeTool(ctx, call, onData, signal) {
       const result = await f.sandbox.executeTool(ctx, call, onData, signal);
       if (call.name === 'edit-source' && call.operation === 'page' && call.path.endsWith('/first')) {
         // Queue another path's capture ahead of this path's upcoming commit.
         blocker = assert.rejects(run(tool, 'blocker', args('missing', 'new', 'blocker')), /REVOKED/);
+        await blockerKeyed;
         await new Promise<void>(resolve => setImmediate(resolve));
       }
       return result;
@@ -262,8 +283,7 @@ test('actual Native Edit schema/diff, multiple edits, BOM/mixed EOL/multibyte an
     ],
   };
   let expected = original;
-  const options: NonNullable<Parameters<typeof createEditTool>[1]> & { mutationQueueMode: 'lexical' } = {
-    mutationQueueMode: 'lexical',
+  const options: NonNullable<Parameters<typeof createEditTool>[1]> = {
     operations: {
       access: async () => {},
       readFile: async () => Buffer.from(original),
@@ -725,75 +745,10 @@ test('full replacement encoded frame bound rejects before commit and ignores mod
   assert.deepEqual(Object.keys(commit).sort(), ['callId', 'name', 'operation', 'path', 'reference', 'replacement', 'sourceVersion']);
 });
 
-test('fixed lexical native Edit routes host-owned EACCES path to guest double only, not owner confinement', async () => {
-  const { mkdtemp, mkdir, chmod, realpath, writeFile, readFile, rm } = await import('node:fs/promises');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
-  const root = await mkdtemp(join(tmpdir(), 'e110-'));
-  const blocked = join(root, 'blocked');
-  const sentinel = join(blocked, 'sentinel');
-  try {
-    await chmod(root, 0o700);
-    await mkdir(blocked, { mode: 0o700 });
-    await writeFile(sentinel, 'HOST_UNTOUCHED', { mode: 0o600 });
-    await chmod(blocked, 0);
-    await assert.rejects(realpath(sentinel), { code: 'EACCES' });
-    const legacy = createEditTool(root, {
-      operations: {
-        access: async () => {
-          assert.fail('legacy callback before EACCES');
-        },
-        readFile: async () => {
-          assert.fail();
-        },
-        writeFile: async () => {
-          assert.fail();
-        },
-      },
-    });
-    await assert.rejects(legacy.execute('legacy', args('old', 'new', sentinel)), { code: 'EACCES' });
-    const reference = { workId: context.workId, id: '00000000-0000-4000-8000-000000000001' };
-    const sourceVersion = '00000000-0000-4000-8000-000000000002';
-    const calls: string[] = [];
-    // Projection double deliberately allows an owned path OUTSIDE guestRoot.
-    // This proves routing/no host realpath, NOT owner confinement or FD checks.
-    const tool = builderEdit(context, {
-      async executeTool(_ctx, call) {
-        assert.equal(call.name, 'edit-source');
-        if (call.name !== 'edit-source') assert.fail();
-        assert.equal(call.path, sentinel);
-        calls.push(call.operation);
-        if (call.operation === 'commit') assert.equal(call.replacement, 'new');
-        return {
-          status: 'success',
-          format: 'text',
-          reference,
-          sourceVersion,
-          bytes: call.operation === 'commit' ? 0 : 3,
-          encoding: 'base64',
-          data: call.operation === 'page' ? Buffer.from('old').toString('base64') : '',
-          nextOffset: call.operation === 'page' ? 3 : 0,
-        };
-      },
-    });
-    assert.doesNotMatch(JSON.stringify(tool.parameters), /mutationQueueMode/);
-    await run(tool, 'lexical', { ...args('old', 'new', sentinel), mutationQueueMode: 'host-realpath' });
-    assert.deepEqual(calls, ['capture', 'page', 'commit']);
-  } finally {
-    try {
-      await chmod(blocked, 0o700);
-      assert.equal(await readFile(sentinel, 'utf8'), 'HOST_UNTOUCHED');
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  }
-});
-
 test('private fixed typed native adapter has no host implementation backend or bootstrap SDK construction', async () => {
   const { readFile } = await import('node:fs/promises');
   const source = sourceShape(await readFile('src/workers/edit.ts', 'utf8'));
-  assert.match(source, /type LexicalEditOptions = NonNullable<Parameters<typeof createEditTool>\[1\]> &/);
-  assert.match(source, /const options: LexicalEditOptions = \{ mutationQueueMode: 'lexical', operations:/);
+  assert.match(source, /const options: EditOptions = \{ operations:/);
   assert.doesNotMatch(source, /\bany\b|process\.env|node:fs|realpath|generateEditDiff|normalizeToLF|Buffer\.concat/);
   // Host-gated normal composition is exercised through the real new Node in
   // entrypoints/normal-edit.test.ts; no longer assert universal non-enablement.

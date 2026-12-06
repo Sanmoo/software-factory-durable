@@ -147,7 +147,12 @@ export type SessionFormat = (typeof sessionFormats)[Harness];
  * A test keeps it equal to the installed package.
  */
 export const claudeCodeProfileId = 'claude-code-2.1.335';
-/** The runtime profile a session of this profile runs on: the Pi's SDK profile, or the Claude Code binary of this release. */
+/**
+ * The runtime profile of a Pi session: the version of the installed Pi package, as published (ADR 0017); its integrity is the lockfile's.
+ * A test keeps it equal to the installed package.
+ */
+export const piProfileId = 'pi-1.5.2' as const;
+/** The runtime profile a session of this profile runs on: the Pi package of this release, or its Claude Code binary. */
 export const runtimeProfileOf = (profile: { harness?: Harness | undefined; id?: string | undefined }) =>
   harnessOf(profile.harness) === 'claude-code' ? claudeCodeProfileId : String(profile.id);
 /** What `show` says of the profile an Execution ran: its runtime (`runtimeProfileOf`), its model id and the kind of its credential (null: unknown). */

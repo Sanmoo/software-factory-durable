@@ -6,7 +6,7 @@ import { suite, test } from 'node:test';
 import { claudeCodeProfileId } from '../../src/contracts/index.js';
 import { claudeCodeUsageFile, copyPreservedSession, observePreservedSession, recordWorkerLaunch } from '../../src/platform/host/index.js';
 import { createWorkers } from '../../src/workers/index.js';
-import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import { piProfileId } from '../../src/contracts/index.js';
 import { skillPacks } from '../../src/workers/skill-pack.js';
 import { remainingMs, untilHolds } from '../runner/budget.js';
 import type { ScriptedTurn } from './anthropic-api.fixture.js';
@@ -434,7 +434,7 @@ suite('a Builder on Claude Code at the worker process boundary', { concurrency: 
         root,
         knownSecrets: [],
         profile: {
-          id: sdkProfile.id,
+          id: piProfileId,
           systemPrompt: 's',
           providerId: 'openai',
           modelId: 'm',

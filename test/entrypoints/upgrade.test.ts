@@ -55,6 +55,9 @@ test('check verifies every compatibility point read-only; apply refuses a requir
       'upgrade:environments',
     ],
   );
+  const profiles = checked.checks.find(item => item.id === 'upgrade:profiles')!;
+  assert.equal(profiles.status, 'ok', 'a previous manifest with the patched Pi SDK fields is read, not refused');
+  assert.match(profiles.message, /Worker profile changes to pi-1\.5\.2;/);
   const stop = checked.checks.find(item => item.id === 'upgrade:stop')!;
   assert.equal(stop.status, 'ok', 'format 1 records no run end: the evidence is the durably settled activity');
   assert.match(stop.message, /no unsettled Execution and no held Slot/);

@@ -119,7 +119,7 @@ export interface StaticParts {
 
 /**
  * The linters do not read dist/, so they run alongside the compiler. dependency-cruiser waits for the compile stage: it
- * resolves the #factory-* imports to the SDK prepare-sdk stages, and some tests import the build output in dist/ itself.
+ * resolves the #factory-* imports, and some tests import the build output in dist/ itself.
  */
 export async function composeStatic(parts: StaticParts): Promise<StepResult[]> {
   const compiling = parts.compile();
@@ -211,16 +211,9 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
   const timingsPath = join(root, 'node_modules/.cache/software-factory-test-runner/timings.json');
   const tsc = (tier: Tier, signal: AbortSignal) => tool('tsc', tscArguments(tier), signal);
   const prepare = async (signal: AbortSignal): Promise<StepResult> => {
-    const steps = [await tool('prepare-sdk', ['src/workers/sdk-profile.ts'], signal)];
-    if (steps[0]!.ok) steps.push(await tool('prepare-sdk', ['src/sandbox/gondolin-sdk-profile.ts'], signal));
-    return {
-      name: 'prepare-sdk',
-      ms: steps.reduce((sum, step) => sum + step.ms, 0),
-      ok: steps.every(step => step.ok),
-      output: steps.map(step => step.output).join(''),
-    };
+    return tool('prepare-sdk', ['src/sandbox/gondolin-sdk-profile.ts'], signal);
   };
-  /** Compile once: the SDK is staged from source first (the #factory-pi types live in the staged SDK), then tsc. */
+  /** Compile once: the Gondolin SDK is staged from source first, then tsc. */
   const compile = async (tier: Tier, signal: AbortSignal): Promise<StepResult[]> => {
     // The skill packs the Workers and the release build read are built from git before anything else (scripts/skill-pack/materialize.ts).
     const packs = await tool('prepare-skill-packs', ['scripts/skill-pack/materialize.ts'], signal);

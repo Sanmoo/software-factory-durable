@@ -57,10 +57,6 @@
       "slow": true,
       "reason": "Launches the real Claude Code binary under a Triager agent process, with local MCP server doubles, in each of its 3 tests: 3.3 s alone (2026-12-06). Only the agent process boundary proves the binary never gets a server's address or token: the doubled Harness runs the MCP client and the tools in the test process."
     },
-    "test/workers/sdk-profile.test.ts": {
-      "full": true,
-      "reason": "Copies the 40 MB pinned SDK into two private projects and prepares them six times (92 s for four) in the ci lane (2026-12-01). Every ci run prepares and verifies the real profile in the prepare-sdk step. Nightly only: the SDK_STAGING_DRIFT and SDK_FACADE_DRIFT refusals, which need the pinned SDK copy."
-    },
     "test/sandbox/gondolin-sdk-profile.test.ts": {
       "full": true,
       "reason": "Copies and hashes the pinned Gondolin distribution (407 files) in eleven private fixtures (107 s for nine) in the ci lane (2026-12-01). Every ci run prepares and verifies the real profile in the prepare-sdk step. Cheap coverage in ci: gondolin-sdk-profile-paths (GONDOLIN_UNSAFE_PATH before anything is read). Nightly only: the other GONDOLIN_* refusals, which need the pinned distribution copy."

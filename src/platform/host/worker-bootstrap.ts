@@ -3,6 +3,7 @@ import {
   builderBudgetMaximumFactor,
   builderBudgetV1,
   factorySkillPackIds,
+  piProfileId,
   reviewerBudgetMaximumFactor,
   reviewerBudgetV1,
   workerThinkingLevels,
@@ -17,7 +18,7 @@ const deliveredFindingId = z.string().regex(/^[A-Za-z0-9_.-]{1,32}$/);
 // The profile is discriminated by its Harness (absent: the Pi, the only one this release runs); the worker runs that Harness's session.
 const publicProfile = {
   harness: z.literal('pi').exactOptional(),
-  id: z.literal('factory-development-pi-1.5.2-read-async-bash-lexical-v3'),
+  id: z.literal(piProfileId),
   systemPrompt: text,
 };
 const oauthProfile = z.strictObject({

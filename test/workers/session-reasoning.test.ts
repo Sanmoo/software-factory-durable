@@ -6,7 +6,7 @@ import type { ModelRuntime } from '#factory-pi';
 import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { createWorkerSession } from '../../src/workers/worker-session.js';
-import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import { piProfileId } from '../../src/contracts/index.js';
 import { qualifyOAuth, reviewerBudget } from '../../src/workers/oauth-qualification.js';
 import { defaultWorkerThinkingLevel } from '../../src/contracts/index.js';
 import { remainingMs } from '../runner/budget.js';
@@ -82,7 +82,7 @@ test('#48: a session asks the provider for reasoning (the highest level its mode
   await mkdir(join(directory, 'sessions'), { recursive: true, mode: 0o700 });
   const session = createWorkerSession({
     profile: {
-      id: sdkProfile.id,
+      id: piProfileId,
       directory,
       systemPrompt: 'Factory reviewer fixture. No personal resources.',
       providerId: 'offline-fixture',

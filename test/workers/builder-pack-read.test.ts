@@ -6,7 +6,7 @@ import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { createWorkerSession } from '../../src/workers/worker-session.js';
 import { skillPackGuestFiles, skillPacks } from '../../src/workers/skill-pack.js';
-import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import { piProfileId } from '../../src/contracts/index.js';
 
 // I-local: real Pi SDK session + real owner Read binding/Records/Protocol; only the provider HTTP boundary and the VM are doubled. The VM
 // double reproduces the guest program's own Builder rule (exact path in the Host-selected list, no symlink resolution difference) and serves
@@ -81,7 +81,7 @@ async function run(t: { after(fn: () => Promise<void>): void }, pack: Id, paths:
   });
   const session = createWorkerSession({
     profile: {
-      id: sdkProfile.id,
+      id: piProfileId,
       directory,
       systemPrompt: 'Builder pack read fixture.',
       providerId: 'fixture',

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { SessionManager } from '#factory-pi';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
-import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import { piProfileId } from '../../src/contracts/index.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 
 const context: ToolContext = {
@@ -53,7 +53,7 @@ test('fixed worker entrypoint runs native SDK in a new Node process; private rec
     knownSecrets: ['synthetic-secret', 'synthetic-key'],
     prompt: 'Read source.txt at offset 5001, limit 2.',
     profile: {
-      id: sdkProfile.id,
+      id: piProfileId,
       directory,
       systemPrompt: 'Private read-only fixture. No personal resources.',
       providerId: 'offline-fixture',
@@ -154,7 +154,7 @@ test('fixed worker entrypoint runs native SDK in a new Node process; private rec
   assert.equal(recorded.event.observedProcess.parentPid, process.pid);
   assert.equal(recorded.event.observedProcess.nodeVersion.split('.')[0], '24');
   assert.equal(recorded.event.suppliedContext.role, 'standards');
-  assert.equal(recorded.event.profile.id, sdkProfile.id);
+  assert.equal(recorded.event.profile.id, piProfileId);
   assert.ok(Date.parse(recorded.event.observedProcess.observedAt) >= recorded.event.observedProcess.timeOrigin);
   assert.doesNotMatch(JSON.stringify(recorded), /synthetic-key|synthetic-secret/);
 

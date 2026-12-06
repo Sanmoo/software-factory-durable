@@ -5,8 +5,7 @@ import type { ToolContext, ToolProjection, ReadResult } from '../sandbox/index.j
 import { indeterminateResultText, isIndeterminateResult } from './indeterminate.js';
 import { captureRefusal } from './capture-refusal.js';
 
-// Optional private SDK capability, fixed at host construction, never model-selected.
-type LexicalEditOptions = NonNullable<Parameters<typeof createEditTool>[1]> & { mutationQueueMode: 'lexical' };
+type EditOptions = NonNullable<Parameters<typeof createEditTool>[1]>;
 type TextResult = Extract<ReadResult, { status: 'success'; format: 'text' }>;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -40,7 +39,7 @@ function boundedInput(input: unknown) {
 }
 
 /** Private adapter; normal Builder sessions require explicit trusted Host policy.
- * The SDK owns schema, lexical queue, matching, BOM/EOL engine and diff. Q5 owns
+ * The SDK owns schema, mutation queue, matching, BOM/EOL engine and diff. Q5 owns
  * source identity, confined existing-FD comparison and mutation evidence. */
 export function builderEdit(
   context: ToolContext,
@@ -81,7 +80,7 @@ export function builderEdit(
   const inactive = async (): Promise<never> => {
     throw new Error('EDIT_OPERATIONS_UNBOUND');
   };
-  const metadataOptions: LexicalEditOptions = { mutationQueueMode: 'lexical', operations: { access: inactive, readFile: inactive, writeFile: inactive } };
+  const metadataOptions: EditOptions = { operations: { access: inactive, readFile: inactive, writeFile: inactive } };
   const definition = createEditTool('/workspace', metadataOptions);
   // Fixed host composition: the shared channel admits one tool at a time.
   return {
@@ -132,8 +131,7 @@ export function builderEdit(
         if (!capture || path !== capture.path || spent) return unavailable();
         return { name: 'edit-source' as const, path: capture.path, reference: capture.result.reference, sourceVersion: capture.result.sourceVersion };
       };
-      const options: LexicalEditOptions = {
-        mutationQueueMode: 'lexical',
+      const options: EditOptions = {
         operations: {
           async access(path) {
             if (path.length > 4096) throw new Error('EDIT_PAYLOAD_TOO_LARGE');

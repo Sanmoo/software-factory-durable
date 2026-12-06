@@ -510,60 +510,6 @@ test('canonical excluded roots cannot disguise a source intersection behind a sy
   await assert.rejects(openFactoryOAuth({ ...f.options, excludedRoots: { ...f.options.excludedRoots, source: alias } }), closed);
 });
 
-test('four selected OAuth module pins reject same-size byte drift before native operation without modifying SDK files', async () => {
-  const before = attempts.fetch;
-  for (const name of ['auth-storage.js', 'auth-storage.d.ts', 'model-runtime.js', 'model-runtime.d.ts']) {
-    const f = await fixture();
-    const original = fs.readFileSync;
-    const stub = mock.method(fs, 'readFileSync', (...args: unknown[]) => {
-      const result = Reflect.apply(original, fs, args);
-      if (String(args[0]).endsWith(`/sdk/dist/core/${name}`)) {
-        const bytes = Buffer.from(result as Buffer);
-        bytes[0] = bytes[0] === 65 ? 66 : 65;
-        return bytes;
-      }
-      return result;
-    });
-    syncBuiltinESMExports();
-    try {
-      await assert.rejects(openFactoryOAuth(f.options), closed);
-    } finally {
-      stub.mock.restore();
-      syncBuiltinESMExports();
-    }
-  }
-  assert.equal(attempts.fetch, before);
-});
-
-test('profile identity and literal private runtime/type selections reject metadata drift with no SDK/profile edits', async () => {
-  const before = attempts.fetch;
-  for (const variant of ['profile', 'runtime-alias', 'types-alias'] as const) {
-    const f = await fixture();
-    const original = fs.readFileSync;
-    const stub = mock.method(fs, 'readFileSync', (...args: unknown[]) => {
-      const result = Reflect.apply(original, fs, args);
-      const path = String(args[0]);
-      if (variant === 'profile' && path.endsWith('/factory-development-sdk-v3/profile.json')) {
-        return JSON.stringify({ ...JSON.parse(String(result)), id: 'unapproved-profile' });
-      }
-      if (variant !== 'profile' && path === new URL('../../../package.json', import.meta.url).href) {
-        const manifest = JSON.parse(String(result));
-        manifest.imports['#factory-pi-model-runtime'][variant === 'runtime-alias' ? 'default' : 'types'] = './unapproved-model-runtime.js';
-        return JSON.stringify(manifest);
-      }
-      return result;
-    });
-    syncBuiltinESMExports();
-    try {
-      await assert.rejects(openFactoryOAuth(f.options), closed);
-    } finally {
-      stub.mock.restore();
-      syncBuiltinESMExports();
-    }
-  }
-  assert.equal(attempts.fetch, before);
-});
-
 test('native raw key/command replacement is rejected before resolver dispatch; failure latches against stale fallback', async () => {
   const f = await fixture();
   const auth = await openFactoryOAuth(f.options);

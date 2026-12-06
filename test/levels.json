@@ -99,7 +99,6 @@
     "test/workers/gate-evidence.test.ts",
     "test/workers/handoff-gate-documented.test.ts",
     "test/workers/handoff-gate-observed.test.ts",
-    "test/workers/push-policy.test.ts",
     "test/workers/read-observer.test.ts",
     "test/workers/reviewer-budget.test.ts",
     "test/workers/secret-scan.test.ts",

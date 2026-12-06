@@ -18,7 +18,7 @@
     "test:ci": "scripts/test-runner/run ci",
     "test:full": "scripts/test-runner/run full",
     "clean": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true })\"",
-    "prepare:sdk": "node src/workers/sdk-profile.ts && node src/sandbox/gondolin-sdk-profile.ts",
+    "prepare:sdk": "node src/sandbox/gondolin-sdk-profile.ts",
     "prepare:gondolin-sdk": "node src/sandbox/gondolin-sdk-profile.ts",
     "prepare:skill-packs": "node scripts/skill-pack/materialize.ts"
   },
@@ -51,29 +51,10 @@
     "ws": "8.23.1"
   },
   "imports": {
-    "#factory-pi": {
-      "types": "@earendil-works/pi-coding-agent",
-      "default": "./.scratch/factory-development-sdk-v3/sdk/dist/index.js"
-    },
-    "#factory-pi-auth-storage": {
-      "types": "./.scratch/factory-development-sdk-v3/sdk/dist/core/auth-storage.d.ts",
-      "default": "./.scratch/factory-development-sdk-v3/sdk/dist/core/auth-storage.js"
-    },
-    "#factory-pi-model-runtime": {
-      "types": "./.scratch/factory-development-sdk-v3/sdk/dist/core/model-runtime.d.ts",
-      "default": "./.scratch/factory-development-sdk-v3/sdk/dist/core/model-runtime.js"
-    },
-    "#factory-pi-prompt-templates": {
-      "types": "./.scratch/factory-development-sdk-v3/sdk/dist/core/prompt-templates.d.ts",
-      "default": "./.scratch/factory-development-sdk-v3/sdk/dist/core/prompt-templates.js"
-    },
-    "#factory-image-mime": {
-      "types": "./src/workers/image-mime.d.ts",
-      "default": "./.scratch/factory-development-sdk-v3/image-mime.js"
-    },
-    "#factory-pi-core/*": {
-      "types": "./.scratch/factory-development-sdk-v3/sdk/dist/core/*",
-      "default": "./.scratch/factory-development-sdk-v3/sdk/dist/core/*"
-    }
+    "#factory-pi": "@earendil-works/pi-coding-agent",
+    "#factory-pi-auth-storage": "./pi-sdk/dist/core/auth-storage.js",
+    "#factory-pi-model-runtime": "./pi-sdk/dist/core/model-runtime.js",
+    "#factory-pi-prompt-templates": "./pi-sdk/dist/core/prompt-templates.js",
+    "#factory-pi-core/*": "./pi-sdk/dist/core/*"
   }
 }

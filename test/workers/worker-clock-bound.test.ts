@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { workerBootstrapSchema, workerLaunchSchema } from '../../src/platform/host/index.js';
-import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import { piProfileId } from '../../src/contracts/index.js';
 
 // Static guard of the ticket 19 decision (spec §4.4): the worker has NO implicit clock cut. Only an explicit Host `deadlineMs`
 // policy may bound an OAuth activation; the model budget (`modelBudget`/`budgetFor`) still governs requests/tools/bytes, never time.
@@ -40,7 +40,7 @@ const context = {
   phaseId: 'builder-initial',
 };
 const profile = {
-  id: sdkProfile.id,
+  id: piProfileId,
   directory: '/private/profile',
   systemPrompt: 'Factory worker.',
   auth: 'factory-oauth' as const,

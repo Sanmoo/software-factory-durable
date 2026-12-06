@@ -88,7 +88,7 @@ module.exports = {
     { name: 'worker-sandbox-types-only', severity: 'error', from: { path: '^src/workers/' }, to: { path: '^src/sandbox/', dependencyTypesNot: ['type-only'] } },
     { name: 'classified-source', severity: 'error', from: { pathNot: classified, orphan: true }, to: {} },
     { name: 'classified-source-origin', severity: 'error', from: { pathNot: classified }, to: {} },
-    // The private SDK prepare-sdk stages under .scratch/factory-development-* is third-party code reached through #factory-* imports.
+    // The private Gondolin SDK prepare-sdk stages under .scratch/factory-development-* is third-party code reached through its own imports.
     {
       name: 'classified-source-target',
       severity: 'error',
@@ -124,9 +124,10 @@ module.exports = {
   ],
   options: {
     // Third-party code (node_modules, the staged SDK in .scratch) is not traversed but stays visible as a rule target; only the
-    // project's own build output, VCS data, worktrees and .claude are excluded, anchored at the root so no package's dist/ is hidden.
+    // project's own build output, VCS data, worktrees, .claude and the pi-sdk link (the installed Pi package, which the #factory-pi
+    // imports resolve to by its real path under node_modules) are excluded, anchored at the root so no package's dist/ is hidden.
     doNotFollow: { path: ['(^|/)node_modules/', '^\\.scratch/'] },
-    exclude: { path: '^(dist|\\.git|\\.worktrees|\\.claude)(/|$)' },
+    exclude: { path: '^(dist|\\.git|\\.worktrees|\\.claude|pi-sdk)(/|$)' },
     tsConfig: { fileName: 'tsconfig.json' },
     tsPreCompilationDeps: true,
     enhancedResolveOptions: { exportsFields: ['exports'], conditionNames: ['import', 'node', 'default'] },

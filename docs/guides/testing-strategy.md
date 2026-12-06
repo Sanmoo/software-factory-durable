@@ -136,8 +136,7 @@ Lista **apenas exceções** de tempo e paralelismo. Arquivo sem entrada é paral
   checar o uid.
 - Sem caminho ou porta fixos: `mkdtemp` para tudo, porta 0 quando houver servidor; nunca escrever no
   estado compartilhado do checkout (`.scratch/factory-development-*`, `dist/`). Quem precisa mutar uma
-  preparação usa uma cópia privada do projeto (padrão de `test/workers/sdk-profile.test.ts` e
-  `test/sandbox/gondolin-sdk-profile.test.ts`).
+  preparação usa uma cópia privada do projeto (padrão de `test/sandbox/gondolin-sdk-profile.test.ts`).
 - Nunca usar `$HOME/software-factory-test`; os testes de sandbox recebem `FACTORY_SANDBOX_TEST_ROOT`
   apenas do `full`, numa raiz privada nova.
 - Crash/SIGKILL reais só fora de `fast` (arquivo `slow`), com **um** cenário representativo por mecanismo;

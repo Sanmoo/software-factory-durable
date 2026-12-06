@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext } from 'node:test';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
-import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import { piProfileId } from '../../src/contracts/index.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 import { createRecords } from '../../src/records/index.js';
 import { createSandbox } from '../../src/sandbox/index.js';
@@ -72,7 +72,7 @@ export async function askBuilder(t: TestContext, paths: { directory: string; pro
   const records = await createRecords({ root: recordsRoot });
   for (const secret of ['synthetic-secret', 'synthetic-key']) records.registerSecret(secret);
   const session = createWorkerSession({
-    profile: { id: sdkProfile.id, directory: paths.profile, systemPrompt: 'Builder continuation fixture.', ...provider },
+    profile: { id: piProfileId, directory: paths.profile, systemPrompt: 'Builder continuation fixture.', ...provider },
     records,
     sandbox: createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }),
     questions: { send: async () => ({ status: 'recorded' }), containsSecret: text => containsSecret(text, ['synthetic-secret', 'synthetic-key']) },

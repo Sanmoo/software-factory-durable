@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { mkdtemp, mkdir, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import { piProfileId } from '../../src/contracts/index.js';
 import { remainingMs } from '../runner/budget.js';
 
 // Actual production fixed entrypoint phase-only proof. No SDK preload/hooks or
@@ -32,7 +32,7 @@ test(
       knownSecrets: [] as string[],
       prompt: 'offline phase proof',
       profile: {
-        id: sdkProfile.id,
+        id: piProfileId,
         directory: join(root, 'profile'),
         systemPrompt: 'offline phase proof',
         providerId: 'offline',

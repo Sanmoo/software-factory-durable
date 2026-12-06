@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { realSteps } from '../../scripts/test-runner/steps.ts';
 
-// A throwaway detached worktree of HEAD (no .scratch/factory-development-*, no dist/) with a copy of this
+// A throwaway detached worktree of HEAD (no .scratch/factory-development-gondolin-v1, no dist/) with a copy of this
 // checkout's node_modules: the ci static stage must pass on its first run there. Never touches this checkout's
 // shared state (.scratch, dist/); the temp worktree is removed even on failure.
 test('ci static analysis passes on the first run of a fresh tree with a single compilation, the SDK prepared before it', async () => {
@@ -20,7 +20,7 @@ test('ci static analysis passes on the first run of a fresh tree with a single c
       verbatimSymlinks: true,
       filter: source => !source.startsWith(join('node_modules', '.cache')),
     });
-    assert.equal(existsSync(join(root, '.scratch/factory-development-sdk-v3')), false);
+    assert.equal(existsSync(join(root, '.scratch/factory-development-gondolin-v1')), false);
     const steps = await realSteps(root, process.env, () => {}).staticAnalysis('ci', new AbortController().signal);
     const failed = steps.filter(step => !step.ok);
     assert.deepEqual(

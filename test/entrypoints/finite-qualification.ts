@@ -22,21 +22,8 @@ const guestAssets = {
   manifestSha256: '4b6e90d356b2f93a2f7ec014f2778c1ce2fea8cfd8a19894fdb8112aa95038c1',
 };
 const syntheticSource = 'Qualification synthetic source only.\n';
-// Fixed identity emitted by the accepted startWorker sdkProfile, not an SDK import.
-const expectedSdkProfile = Object.freeze({
-  id: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3',
-  version: '1.5.2',
-  integrity: 'sha512-mUWI04rqF1Vd/m1q+Ps1XeWsTXEVvRUnsmRa83I3Dzua0Tx5bYS93imeqtIfrXf7PkkaR6ERz+AuQhIJlom5yA==',
-  upstreamSHA256: 'e6159de5e4d94ae22968b6524237ef3d4f0374a107e2321ed5c29e93d66c8efc',
-  upstreamTreeSHA256: '4f5db7d599b8e2c1a8dc6f5fc23394ca4642a3414ea8268ac3dc00aa5e0cd32b',
-  patchSHA256: '5e45a7c2953db293a14db0138bb31f8ac9e95eb13512afd42f1f49b77c98e066',
-  resultSHA256: '06867a067ebbadca2e06f75ccb4e682cd7e37b9683d41a71562f770b3105a209',
-  asyncPatchSHA256: '1ee38f2bdb71480b5b6206e72dbed32ac9214acbe0afe9b7e5137ea8f63cdc1e',
-  candidatePatchSHA256: 'fd85bbd3c22fff3cb90dd990cb2608f18884d15dcd3820fb2f790b6e42a4dd01',
-  candidateManifestSHA256: 'b6aaa5391d251867e41e8fc80973a1da79c7df3e38cdd18d11e705d939809b69',
-  lexicalPatchSHA256: 'e3e88f8e6a53c9b58164c85c9866cfcf5a31b9fd415fdad7ce136976d8fd96d0',
-  lexicalCandidateManifestSHA256: '923d916bae558e6d21978593b2effb716dec80398bb5b0a66271fefcfc0f42a2',
-});
+// Fixed identity the start receipt carries: the runtime id of the Pi package, not an SDK import.
+const expectedSdkProfile = Object.freeze({ id: 'pi-1.5.2' });
 function matchesSdkProfile(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const profile = value as Record<string, unknown>;

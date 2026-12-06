@@ -6,7 +6,7 @@ import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
 type GuestOwner = Parameters<typeof nativeOwner>[1];
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { createWorkerSession } from '../../src/workers/worker-session.js';
-import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import { piProfileId } from '../../src/contracts/index.js';
 import type { ProposalHandoff } from '../../src/contracts/index.js';
 import { remainingMs } from '../runner/budget.js';
 
@@ -68,7 +68,7 @@ const vm: GuestOwner = {
   },
 };
 const profile = (directory: string) => ({
-  id: sdkProfile.id,
+  id: piProfileId,
   directory,
   systemPrompt: 'Factory reviewer fixture. No personal resources.',
   providerId: 'offline-fixture',
@@ -182,7 +182,7 @@ test(
     const opinion = result.opinion;
     assert.deepEqual([opinion.role, opinion.round, opinion.attempt, opinion.conclusion, opinion.code], ['spec', 1, 1, 'clean', null]);
     assert.deepEqual(opinion.model, { providerId: 'offline-fixture', modelId: 'reader' });
-    assert.equal(opinion.profile.id, sdkProfile.id);
+    assert.equal(opinion.profile.id, piProfileId);
     assert.deepEqual(opinion.input, { handoffIndexSha256: 'e'.repeat(64), required, missing: [] });
     assert.equal(opinion.coverage!.scope, 'broad');
     assert.deepEqual(opinion.hostChecks, { reads: 3, failedReads: [], requiredNotFullyRead: [], downgraded: [] });

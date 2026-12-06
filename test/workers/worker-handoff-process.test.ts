@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
-import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import { piProfileId } from '../../src/contracts/index.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 import { remainingMs } from '../runner/budget.js';
 
@@ -93,7 +93,7 @@ test(
       prompt: 'Implement then hand off.',
       handoff: { baseCommit: 'a'.repeat(40) },
       profile: {
-        id: sdkProfile.id,
+        id: piProfileId,
         directory,
         systemPrompt: 'Builder fixture.',
         providerId: 'offline-fixture',

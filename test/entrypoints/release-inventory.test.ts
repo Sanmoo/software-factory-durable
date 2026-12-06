@@ -101,44 +101,6 @@ test('copyTree: a link whose resolved target escapes the source is refused even 
   });
 });
 
-test('runtime closure: every present package is visited, but a nested or disguised upstream SDK is refused by package identity', async () => {
-  await workspace(async root => {
-    const sdk = 'node_modules/@earendil-works/pi-coding-agent',
-      nested = `node_modules/a/node_modules/@earendil-works/pi-coding-agent`;
-    await project(
-      root,
-      {
-        'node_modules/a': { version: '1.0.0', dependencies: { b: '1.0.0' }, optionalDependencies: { '@earendil-works/pi-coding-agent': '1.5.2' } },
-        [nested]: { version: '1.5.2', optional: true },
-        'node_modules/b': { version: '1.0.0' },
-        [sdk]: { version: '1.5.2' },
-      },
-      { a: '1.0.0' },
-    );
-    await packageAt(root, 'node_modules/a', { name: 'a', version: '1.0.0' });
-    await packageAt(root, nested, { name: '@earendil-works/pi-coding-agent', version: '1.5.2' });
-    await packageAt(root, 'node_modules/b', { name: 'b', version: '1.0.0' });
-    await packageAt(root, sdk, { name: '@earendil-works/pi-coding-agent', version: '1.5.2' });
-    await assert.rejects(runtimeClosure(root), /RELEASE_SDK_UPSTREAM_REQUIRED/);
-    await rm(join(root, nested), { recursive: true });
-    // A package that merely RENAMES its entry (declares the SDK identity at another path) is the same refusal.
-    await rm(join(root, 'node_modules/a/node_modules'), { recursive: true });
-    await project(
-      root,
-      {
-        'node_modules/a': { version: '1.0.0', dependencies: { b: '1.0.0', disguised: '1.5.2' } },
-        'node_modules/b': { version: '1.0.0' },
-        [sdk]: { version: '1.5.2' },
-        'node_modules/disguised': { version: '1.5.2' },
-      },
-      { a: '1.0.0' },
-    );
-    await packageAt(root, 'node_modules/a', { name: 'a', version: '1.0.0', dependencies: { disguised: '1.5.2' } });
-    await packageAt(root, 'node_modules/disguised', { name: '@earendil-works/pi-coding-agent', version: '1.5.2' });
-    await assert.rejects(runtimeClosure(root), /RELEASE_SDK_UPSTREAM_REQUIRED/);
-  });
-});
-
 test('runtime closure: optional edges are refused when they would need shipping and recorded when genuinely omitted', async () => {
   await workspace(async root => {
     // Platform-excluded optional dependency: recorded, not shipped.
@@ -154,7 +116,7 @@ test('runtime closure: optional edges are refused when they would need shipping 
     await packageAt(root, 'node_modules/a', { name: 'a', version: '1.0.0' });
     await packageAt(root, 'node_modules/@earendil-works/pi-coding-agent', { name: '@earendil-works/pi-coding-agent', version: '1.5.2' });
     const closure = await runtimeClosure(root);
-    assert.deepEqual(closure.keys, ['node_modules/a']);
+    assert.deepEqual(closure.keys, ['node_modules/@earendil-works/pi-coding-agent', 'node_modules/a']);
     assert.deepEqual(closure.omitted, [{ from: 'node_modules/a', dependency: 'darwinOnly', reason: 'platform-excluded' }]);
     // A native package for the other C library of this OS and CPU is excluded too (npm `libc` gate), as for the Claude Code binary.
     const report = process.report.getReport() as { header: { glibcVersionRuntime?: string } };
@@ -212,7 +174,7 @@ test('runtime closure: optional edges are refused when they would need shipping 
     );
     await packageAt(root, 'node_modules/a', { name: 'a', version: '1.0.0' });
     const peers = await runtimeClosure(root);
-    assert.deepEqual(peers.keys, ['node_modules/a']);
+    assert.deepEqual(peers.keys, ['node_modules/@earendil-works/pi-coding-agent', 'node_modules/a']);
     assert.deepEqual(peers.omitted, [{ from: 'node_modules/a', dependency: 'peer', reason: 'optional-peer' }]);
     // An optional peer that exists in the lock but is NOT installed is also genuinely omitted, never a shipping requirement.
     await project(
@@ -227,7 +189,7 @@ test('runtime closure: optional edges are refused when they would need shipping 
     await packageAt(root, 'node_modules/a', { name: 'a', version: '1.0.0' });
     await packageAt(root, 'node_modules/@earendil-works/pi-coding-agent', { name: '@earendil-works/pi-coding-agent', version: '1.5.2' });
     const absentPeers = await runtimeClosure(root);
-    assert.deepEqual(absentPeers.keys, ['node_modules/a']);
+    assert.deepEqual(absentPeers.keys, ['node_modules/@earendil-works/pi-coding-agent', 'node_modules/a']);
     assert.deepEqual(absentPeers.omitted, [{ from: 'node_modules/a', dependency: 'peer', reason: 'optional-peer' }]);
   });
 });
@@ -248,13 +210,13 @@ test('runtime closure: an optional package with an install script that npm dropp
     };
     await project(root, optional, { a: '1.0.0' });
     const dropped = await runtimeClosure(root);
-    assert.deepEqual(dropped.keys, ['node_modules/a']);
+    assert.deepEqual(dropped.keys, ['node_modules/@earendil-works/pi-coding-agent', 'node_modules/a']);
     assert.deepEqual(dropped.omitted, [{ from: 'node_modules/a', dependency: 'addon', reason: 'optional-install-script' }]);
     // Installed, it is part of the release with what it needs, and nothing is recorded as omitted.
     await packageAt(root, 'node_modules/addon', { name: 'addon', version: '1.0.0' });
     await packageAt(root, 'node_modules/helper', { name: 'helper', version: '1.0.0' });
     const built = await runtimeClosure(root);
-    assert.deepEqual(built.keys, ['node_modules/a', 'node_modules/addon', 'node_modules/helper']);
+    assert.deepEqual(built.keys, ['node_modules/@earendil-works/pi-coding-agent', 'node_modules/a', 'node_modules/addon', 'node_modules/helper']);
     assert.deepEqual(built.omitted, []);
     // The same package that a release cannot do without is an incomplete closure, as is an optional one with no install script.
     await rm(join(root, 'node_modules/addon'), { recursive: true });
@@ -321,26 +283,12 @@ test('shipped packages must be exactly the computed closures: unaccounted, neste
     ),
     ['node_modules/.bin/x'],
   );
-  await workspace(async root => {
-    await mkdir(join(root, 'node_modules/a/vendor'), { recursive: true });
-    await writeFile(join(root, 'node_modules/a/package.json'), JSON.stringify({ name: 'a' }));
-    const entries: TreeEntry[] = [dir('node_modules'), dir('node_modules/a'), file('node_modules/a/package.json')];
-    await verifyShippedPackages(root, entries, [{ root: '', keys: ['node_modules/a'] }]);
-    await assert.rejects(
-      verifyShippedPackages(root, [...entries, file('node_modules/rogue/x.js')], [{ root: '', keys: ['node_modules/a'] }]),
-      /RELEASE_UNACCOUNTED_PACKAGE node_modules\/rogue\/x.js/,
-    );
-    // A vendored copy that declares the upstream SDK identity inside an accounted package is refused by package identity.
-    await writeFile(join(root, 'node_modules/a/vendor/package.json'), JSON.stringify({ name: '@earendil-works/pi-coding-agent' }));
-    await assert.rejects(
-      verifyShippedPackages(
-        root,
-        [...entries, dir('node_modules/a/vendor'), file('node_modules/a/vendor/package.json')],
-        [{ root: '', keys: ['node_modules/a'] }],
-      ),
-      /RELEASE_SDK_UPSTREAM_REQUIRED/,
-    );
-  });
+  const entries: TreeEntry[] = [dir('node_modules'), dir('node_modules/a'), file('node_modules/a/package.json')];
+  verifyShippedPackages(entries, [{ root: '', keys: ['node_modules/a'] }]);
+  assert.throws(
+    () => verifyShippedPackages([...entries, file('node_modules/rogue/x.js')], [{ root: '', keys: ['node_modules/a'] }]),
+    /RELEASE_UNACCOUNTED_PACKAGE node_modules\/rogue\/x.js/,
+  );
 });
 
 test('build refuses an existing output directory explicitly and never adopts it', async () => {

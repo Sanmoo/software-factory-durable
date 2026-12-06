@@ -215,7 +215,7 @@ export async function runPhase(phase: Phase) {
         root,
         knownSecrets: [],
         profile: {
-          id: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3',
+          id: 'pi-1.5.2',
           systemPrompt: 'Ticket 20 credential qualification. Follow the scripted tool schedule.',
           providerId: 'q20-qualification-fixture',
           modelId: 'q20-model',

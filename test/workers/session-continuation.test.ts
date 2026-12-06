@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { SessionManager } from '#factory-pi';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
-import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import { piProfileId } from '../../src/contracts/index.js';
 import { createWorkers, type WorkerQuestion } from '../../src/workers/index.js';
 import { builderToolNames } from '../../src/workers/session-ref.js';
 import { copyPreservedSession, launchToolNames, observePreservedSession } from '../../src/platform/host/index.js';
@@ -47,7 +47,7 @@ async function runWorker(
     knownSecrets: ['synthetic-secret'],
     prompt,
     skillPack: 'factory-skills-v4' as const,
-    profile: { id: sdkProfile.id, directory: paths.profile, systemPrompt: 'Builder continuation fixture.', ...provider },
+    profile: { id: piProfileId, directory: paths.profile, systemPrompt: 'Builder continuation fixture.', ...provider },
     ...extra,
   };
   const child = fork(fileURLToPath(new URL('../../src/entrypoints/worker.js', import.meta.url)), [], {
@@ -88,7 +88,7 @@ test(
     // Owner observation of the preserved session (Host path, not guest; identity/hash from the file itself).
     const launch = {
       context: { role: 'builder' },
-      profile: { id: sdkProfile.id, providerId: 'offline-fixture', modelId: 'reader' },
+      profile: { id: piProfileId, providerId: 'offline-fixture', modelId: 'reader' },
       skillPack: 'factory-skills-v4',
     };
     const planned = { skillPack: 'factory-skills-v4' as const, handoff: false };
@@ -104,7 +104,7 @@ test(
         'pi-session-jsonl-v3',
         {
           harness: 'pi',
-          sdkProfile: sdkProfile.id,
+          sdkProfile: piProfileId,
           providerId: 'offline-fixture',
           modelId: 'reader',
           skillPack: 'factory-skills-v4',
@@ -114,7 +114,7 @@ test(
     );
     assert.deepEqual(builderToolNames(planned), ref.profile.tools, 'the facade predicts the very tool set the SDK session had');
     // Workers.observe (Q6): compatible for the same policies; incompatible when the planned tools differ; never a guest read.
-    const workers = createWorkers({ root, knownSecrets: [], profile: { id: sdkProfile.id, systemPrompt: 's', ...provider } });
+    const workers = createWorkers({ root, knownSecrets: [], profile: { id: piProfileId, systemPrompt: 's', ...provider } });
     const observed = await workers.observe({ workId: 'continue-work', executionId: 'exec-1', invocationId: 'builder-1', session: ref, next: planned });
     assert.deepEqual(observed.session, { state: 'compatible', session: ref });
     assert.ok(observed.limitations[0]!.includes('not proof of consumption'));
@@ -137,6 +137,12 @@ test(
       state: 'incompatible',
       code: 'SESSION_PROFILE_CHANGED',
       differences: ['harness'],
+    });
+    // A session recorded on the patched Pi SDK of a release before ADR 0017 goes on in a substitute session: no equivalence between the ids.
+    assert.deepEqual(await observeSession({ ...ref, profile: { ...ref.profile, sdkProfile: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3' } }), {
+      state: 'incompatible',
+      code: 'SESSION_PROFILE_CHANGED',
+      differences: ['sdkProfile'],
     });
     // A Work that crosses to Claude Code goes on in a substitute session: the Pi's is not converted, and stays as a record.
     const claudeCode = createWorkers({

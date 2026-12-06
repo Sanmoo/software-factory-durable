@@ -4,7 +4,7 @@ import { mkdir, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { SessionManager } from '#factory-pi';
 import { createWorkerSession } from '../../src/workers/worker-session.js';
-import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import { piProfileId } from '../../src/contracts/index.js';
 import { workerLaunchSchema } from '../../src/platform/host/index.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { reviewerRead } from '../../src/workers/read.js';
@@ -328,7 +328,7 @@ for (const [name, source, mime, role] of [
           );
         });
         const profile = {
-          id: sdkProfile.id,
+          id: piProfileId,
           directory,
           systemPrompt: 'Read-only local image fixture.',
           providerId: 'offline-fixture',

@@ -262,7 +262,7 @@ async function runControl(phase: 'ask' | 'resume', save: (name: string, data: un
     root,
     knownSecrets: [],
     profile: {
-      id: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3',
+      id: 'pi-1.5.2',
       systemPrompt,
       auth: 'factory-oauth',
       providerId: 'openai',

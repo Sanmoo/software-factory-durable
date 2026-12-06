@@ -73,7 +73,7 @@ const quietCycles = 3;
 export const stallMinutes = 20;
 const rounds = { max: 4 } as const;
 const pollingSeconds = 120;
-const sdkProfileId = 'factory-development-pi-1.5.2-read-async-bash-lexical-v3' as const;
+const sdkProfileId = 'pi-1.5.2' as const;
 const model = { auth: 'factory-oauth' as const, providerId: 'openai' as const, modelId: 'gpt-6-luna' as const, api: 'openai-responses' as const };
 /** v7 (82d6faf): an already-satisfied finding is `not-adopted`, never `fixed` (the pack the release mvp-34.4 composes). */
 const skillPack = 'factory-skills-v7' as const;

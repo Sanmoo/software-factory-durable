@@ -9,7 +9,7 @@ import { createWorkers, builderSkillPacks } from '../../src/workers/index.js';
 import { listen, protocolVersion, type Envelope } from '../../src/protocol/index.js';
 import { workerRuntimeDirectory } from '../../src/platform/host/index.js';
 import { loadSkillPack } from '../../src/workers/skill-pack.js';
-import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import { piProfileId } from '../../src/contracts/index.js';
 import { remainingMs } from '../runner/budget.js';
 
 // Ticket 12 (v3 pack) counterpart of builder-pack-read (ticket 10); real-run q12-review-v3 regression: the Builder could not read its own seeded skill pack (READ_PATH_DENIED) and stopped.
@@ -83,7 +83,7 @@ test(
     const directory = join(f.root, 'profile');
     await mkdir(join(directory, 'sessions'), { recursive: true, mode: 0o700 });
     const profile = {
-      id: sdkProfile.id,
+      id: piProfileId,
       directory,
       systemPrompt: 'Builder fixture.',
       providerId: 'fixture',
@@ -151,7 +151,7 @@ test('real-run v3 fix: the Host facade sends the verified pack file list only fo
   );
   t.after(() => server.close());
   const oauth = {
-    id: sdkProfile.id,
+    id: piProfileId,
     systemPrompt: 'b',
     auth: 'factory-oauth' as const,
     providerId: 'openai' as const,

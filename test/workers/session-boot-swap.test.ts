@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { SessionManager } from '#factory-pi';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
-import { sdkProfile } from '../../src/workers/sdk-profile.js';
+import { piProfileId } from '../../src/contracts/index.js';
 import { copyPreservedSession, observePreservedSession } from '../../src/platform/host/index.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 import { remainingMs } from '../runner/budget.js';
@@ -40,7 +40,7 @@ async function runWorker(
     knownSecrets: ['synthetic-secret'],
     prompt,
     skillPack: 'factory-skills-v4' as const,
-    profile: { id: sdkProfile.id, directory: paths.profile, systemPrompt: 'Builder swap fixture.', ...provider },
+    profile: { id: piProfileId, directory: paths.profile, systemPrompt: 'Builder swap fixture.', ...provider },
   };
   const child = fork(fileURLToPath(new URL('../../src/entrypoints/worker.js', import.meta.url)), [], {
     execPath: process.execPath,
@@ -93,7 +93,7 @@ test(
     // The owner observes the preserved session, and the result of the call that returned is in it.
     const launch = {
       context: { role: 'builder' },
-      profile: { id: sdkProfile.id, providerId: 'offline-fixture', modelId: 'reader' },
+      profile: { id: piProfileId, providerId: 'offline-fixture', modelId: 'reader' },
       skillPack: 'factory-skills-v4',
     };
     const ref = (await observePreservedSession(root, first.sessions, yielded.result!.sessionFile, yielded.result!.sessionTools, launch))!;

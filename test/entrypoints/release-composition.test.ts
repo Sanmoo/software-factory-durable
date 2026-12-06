@@ -124,7 +124,7 @@ test('production composition: the release profile for all three roles, the deriv
       { ...summary.profiles[role], systemPromptSha256: undefined },
       {
         harness: 'pi',
-        id: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3',
+        id: 'pi-1.5.2',
         auth: 'factory-oauth',
         providerId: 'openai',
         modelId: 'gpt-6-luna',

@@ -11,7 +11,7 @@ const boot = 'boot-77777777-2222-4333-8444-555555555555';
 const environmentRef = `env-${'b'.repeat(64)}`;
 const workId = 'work-10';
 const profile = {
-  id: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3' as const,
+  id: 'pi-1.5.2' as const,
   systemPrompt: 'p',
   auth: 'factory-oauth' as const,
   providerId: 'openai' as const,

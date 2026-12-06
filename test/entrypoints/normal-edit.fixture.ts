@@ -10,7 +10,7 @@ export async function normalEdit(root: string, context: { workId: string; enviro
     root,
     knownSecrets: ['synthetic-secret'],
     profile: {
-      id: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3',
+      id: 'pi-1.5.2',
       systemPrompt: 'Private Edit fixture.',
       providerId: 'offline-fixture',
       modelId: 'reader',

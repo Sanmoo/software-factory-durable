@@ -8,7 +8,7 @@ const launch = {
   knownSecrets: [],
   prompt: 'read',
   profile: {
-    id: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3',
+    id: 'pi-1.5.2',
     systemPrompt: 'test',
     providerId: 'offline',
     modelId: 'test',

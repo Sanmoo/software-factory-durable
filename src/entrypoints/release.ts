@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import {
   claudeCodeProfileId,
+  piProfileId,
   builderBudgetMaximumFactor,
   builderBudgetV1,
   continuationsPerWork,
@@ -20,7 +21,7 @@ import {
 
 /**
  * Release: the release tree `releases/<id>/` of a canonical installation root carries `release-manifest.json` with its identity, the
- * Node range it runs on (the host's `node`) and the pins of its runtime dependencies, private SDK profiles, skill packs
+ * Node range it runs on (the host's `node`) and the pins of its runtime dependencies, SDK profiles, skill packs
  * and the guest assets kept under `assets/guest/<manifest-sha256>/`. The Factory does not check the content of an installed release
  * after extraction: the operator checks the archive's `.sha256` before extracting it. The manifest's own SHA-256 is reported so the
  * operator can compare it with the published build report; it is neither authenticity nor functional qualification.
@@ -37,7 +38,7 @@ const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 export const productionProfile = Object.freeze({
   id: 'factory-production-v1',
   sandboxProfile: 'gondolin-qemu-alpine-dev-v1',
-  sdkProfileId: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3',
+  sdkProfileId: piProfileId,
   gondolinSdkProfileId: 'factory-development-gondolin-0.14.0-stdin-capacity-v1',
   model: Object.freeze({
     auth: 'factory-oauth',
