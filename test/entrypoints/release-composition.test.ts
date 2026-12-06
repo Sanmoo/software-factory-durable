@@ -1,9 +1,16 @@
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { composeProductionExecution, latestContinuationPack, productionSkillPack } from '../../src/entrypoints/controller/composition.js';
+import {
+  composeProductionExecution,
+  composeProductionTriage,
+  latestContinuationPack,
+  productionSkillPack,
+} from '../../src/entrypoints/controller/composition.js';
 import { factorySkillPackIds } from '../../src/contracts/index.js';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { productionProfile } from '../../src/entrypoints/release.js';
 import { createGitHubAccess } from '../../src/platform/github/index.js';
 
@@ -216,6 +223,65 @@ test("each Reviewer on the Claude Code Harness runs its own configured model and
   assert.equal('builderCredential' in composed.ports, false);
   const pi = await composeProductionExecution({ root: '/installation', effective, guestAssets, github });
   assert.equal(pi.status === 'composed' && 'reviewerCredentials' in pi.ports, false);
+});
+
+/** The model profile the production Triage composition hands to the agent of an attempt: the one its bootstrap file carries. */
+async function triagerProfile(
+  t: { after(fn: () => Promise<void>): void },
+  triager: Parameters<typeof composeProductionTriage>[0]['effective']['models']['triager'],
+) {
+  const root = await mkdtemp(join(tmpdir(), 'fc-triage-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const composed = await composeProductionTriage({
+    root,
+    release: 'release-under-test',
+    effective: {
+      triage: { status: 'on' },
+      triager: { capacity: 1, investigationMinutes: 15, attempts: 2, environment: { memoryGiB: 2, processes: 512, commandSeconds: 120 }, mcpProfiles: [] },
+      mcpServers: [],
+      mcpProfiles: [],
+      models: { triager },
+      repositories: [repository],
+    },
+    github,
+  });
+  assert.equal(composed.status, 'composed', JSON.stringify(composed));
+  if (composed.status !== 'composed') throw new Error('unreachable');
+  const activated = await composed.ports.triager.activate({
+    attempt: 'composition-1',
+    activation: {
+      ticket: 'owner/repo#7',
+      origin: 'GitHub issue owner/repo#7',
+      candidateRepositories: '- owner/repo',
+      openBlockers: 'None observed.',
+      builderReach: 'The repository.',
+      remainingInvestigationTime: '15 minutes',
+    },
+    host: { requestClone: async () => ({ status: 'refused', code: 'CLONE_NOT_A_CANDIDATE', message: '' }), conclude: async () => ({ status: 'recorded' }) },
+  });
+  await activated.close();
+  return (JSON.parse(await readFile(activated.agent.argv.at(-1)!, 'utf8')) as { profile: Record<string, unknown> }).profile;
+}
+
+test("a Triager on the Claude Code Harness runs its configured model with its entry's credential and the Factory's prompt; without a Harness it stays on the Pi", async t => {
+  const profile = await triagerProfile(t, {
+    provider: 'anthropic',
+    model: 'claude-triager',
+    harness: 'claude-code',
+    credentialFile: 'credentials/claude-code.json',
+  });
+  const root = String(profile.directory).split('/triage/')[0]!;
+  assert.deepEqual(profile, {
+    harness: 'claude-code',
+    systemPrompt: productionProfile.prompts.triager,
+    providerId: 'anthropic',
+    modelId: 'claude-triager',
+    thinkingLevel: 'max',
+    credentialFile: join(root, 'credentials/claude-code.json'),
+    directory: join(root, 'triage/a/composition-1/profile'),
+  });
+  const pi = await triagerProfile(t, { provider: productionProfile.model.providerId, model: productionProfile.model.modelId });
+  assert.deepEqual([pi.harness, pi.modelId], ['pi', productionProfile.model.modelId]);
 });
 
 test('production composition refuses any role whose configured provider/model is not the release profile; no fallback, no partial ports', async () => {

@@ -142,7 +142,7 @@
     },
     "test/entrypoints/triage-journey-composed.test.ts": {
       "slow": true,
-      "reason": "The composed journey from needs-triage to the admitted Work and its linked PR, one case per origin. The GitHub case runs the production composition over the gh world fixture (each GitHub request a gh shell that forwards it to the stand-in one process serves per world, two Controls on the same storage). The GitHub case stops at the publication request (linking the PR is journey-composed). 10.6 s alone at load ~3 (2026-12-02); a Control stopped between the Card edit and its read-back is a scenario of triage-publication-jira-flow."
+      "reason": "The composed journey from needs-triage to the admitted Work and its linked PR, one case per origin. The GitHub case runs the production composition over the gh world fixture (each GitHub request a gh shell that forwards it to the stand-in one process serves per world, two Controls on the same storage). The GitHub case stops at the publication request (linking the PR is journey-composed). The Jira case runs the Triager on the pinned Claude Code binary against the Anthropic API scripted on loopback. 4.4 s alone (2026-12-06); a Control stopped between the Card edit and its read-back is a scenario of triage-publication-jira-flow."
     },
     "test/control/triage-publication-crash.test.ts": {
       "slow": true,

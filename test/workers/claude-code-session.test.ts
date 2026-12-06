@@ -5,10 +5,10 @@ import { access, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createSdkMcpServer, query, tool, type SDKMessage, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
+import { createSdkMcpServer, query, tool, type Options, type SDKMessage, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { claudeCodeProfileId } from '../../src/contracts/index.js';
-import { claudeCodeEnvironment, claudeCodeExecutable } from '../../src/workers/index.js';
+import { claudeCodeEnvironment, claudeCodeExecutable, triagerToolNames } from '../../src/workers/index.js';
 import { remainingMs } from '../runner/budget.js';
 import { anthropicApi } from './anthropic-api.fixture.js';
 
@@ -25,6 +25,48 @@ const traced =
       signal,
       stdio: ['pipe', 'pipe', 'inherit'],
     });
+
+/** One session of the pinned binary against the API double, with no native tool and the tools of `factory` only, until its result. */
+async function pinnedSession(input: {
+  root: string;
+  api: Awaited<ReturnType<typeof anthropicApi>>;
+  factory: ReturnType<typeof createSdkMcpServer>;
+  allowedTools: string[];
+  path?: string;
+  spawn?: Options['spawnClaudeCodeProcess'];
+}) {
+  const messages: SDKMessage[] = [];
+  for await (const message of query({
+    prompt: 'Call echo with ping.',
+    options: {
+      pathToClaudeCodeExecutable: claudeCodeExecutable(),
+      ...(input.spawn && { spawnClaudeCodeProcess: input.spawn }),
+      cwd: join(input.root, 'work'),
+      env: {
+        ...claudeCodeEnvironment,
+        PATH: input.path ?? '/usr/bin:/bin',
+        HOME: join(input.root, 'home'),
+        CLAUDE_CONFIG_DIR: join(input.root, 'config'),
+        ANTHROPIC_BASE_URL: input.api.baseUrl,
+        ANTHROPIC_API_KEY: input.api.apiKey,
+      },
+      tools: [],
+      mcpServers: { factory: input.factory },
+      strictMcpConfig: true,
+      settingSources: [],
+      systemPrompt: 'You are a test agent.',
+      model: 'claude-factory-test',
+      permissionMode: 'dontAsk',
+      allowedTools: input.allowedTools,
+    },
+  }))
+    messages.push(message);
+  return messages;
+}
+const announced = (messages: SDKMessage[]) => {
+  const init = messages.find(message => message.type === 'system' && message.subtype === 'init');
+  return init?.type === 'system' && init.subtype === 'init' ? init.tools : undefined;
+};
 
 /** The IP socket addresses in a strace log that are not the double's (DNS to a resolver included). */
 function foreignDestinations(trace: string, port: number): string[] {
@@ -70,40 +112,10 @@ test(
     await mkdir(join(root, 'work'));
     const log = join(root, 'trace');
     const started = performance.now();
-    let firstMessageMs: number | undefined;
-    const messages: SDKMessage[] = [];
-    for await (const message of query({
-      prompt: 'Call echo with ping.',
-      options: {
-        pathToClaudeCodeExecutable: claudeCodeExecutable(),
-        spawnClaudeCodeProcess: traced(log),
-        cwd: join(root, 'work'),
-        env: {
-          ...claudeCodeEnvironment,
-          PATH: `${bin}:/usr/bin:/bin`,
-          HOME: join(root, 'home'),
-          CLAUDE_CONFIG_DIR: join(root, 'config'),
-          ANTHROPIC_BASE_URL: api.baseUrl,
-          ANTHROPIC_API_KEY: api.apiKey,
-        },
-        tools: [],
-        mcpServers: { factory },
-        strictMcpConfig: true,
-        settingSources: [],
-        systemPrompt: 'You are a test agent.',
-        model: 'claude-factory-test',
-        permissionMode: 'dontAsk',
-        allowedTools: ['mcp__factory__echo'],
-      },
-    })) {
-      firstMessageMs ??= performance.now() - started;
-      messages.push(message);
-    }
-    t.diagnostic(`binary start until the first message: ${Math.round(firstMessageMs!)} ms; whole session: ${Math.round(performance.now() - started)} ms`);
+    const messages = await pinnedSession({ root, api, factory, allowedTools: ['mcp__factory__echo'], path: `${bin}:/usr/bin:/bin`, spawn: traced(log) });
+    t.diagnostic(`whole session: ${Math.round(performance.now() - started)} ms`);
 
-    const init = messages.find(message => message.type === 'system' && message.subtype === 'init');
-    assert.ok(init && init.type === 'system' && init.subtype === 'init');
-    assert.deepEqual(init.tools, ['mcp__factory__echo'], 'the announced inventory has no native tool');
+    assert.deepEqual(announced(messages), ['mcp__factory__echo'], 'the announced inventory has no native tool');
     const bodies = api.messages();
     assert.equal(bodies.length, 2);
     for (const body of bodies)
@@ -122,6 +134,30 @@ test(
     );
     assert.deepEqual(foreignDestinations(await readFile(log, 'utf8'), api.port), []);
     await assert.rejects(access(mark), 'the claude on PATH never runs');
+  },
+);
+
+test(
+  "the pinned binary announces a Triager's tools and no native tool, in the inventory and in the request to the model",
+  { timeout: remainingMs() },
+  async t => {
+    const root = await mkdtemp(join(tmpdir(), 'claude-code-triager-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    await mkdir(join(root, 'work'));
+    const api = await anthropicApi([{ text: 'done' }]);
+    t.after(() => api.close());
+    const factory = createSdkMcpServer({
+      name: 'factory',
+      version: '1.0.0',
+      tools: triagerToolNames.map(name => tool(name, `The Triager's ${name}.`, {}, async () => ({ content: [] }))),
+    });
+    const names = triagerToolNames.map(name => `mcp__factory__${name}`);
+    const messages = await pinnedSession({ root, api, factory, allowedTools: names });
+    assert.deepEqual(announced(messages)?.toSorted(), names.toSorted(), 'the announced inventory has no native tool');
+    assert.deepEqual(
+      api.messages().map(body => body.tools?.map(item => item.name).sort()),
+      [names.toSorted()],
+    );
   },
 );
 

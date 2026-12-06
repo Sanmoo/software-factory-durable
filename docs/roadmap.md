@@ -47,7 +47,7 @@ Issue: #254.
 ## 5. Claude Code como Harness
 
 **Hoje:** o Builder roda no Claude Code pela assinatura da Anthropic, provado por um aceite real na Lambda (#291). Os
-Revisores também podem rodar nele, ainda sem aceite real (#362). O Triager roda só no Pi.
+Revisores e o Triager também podem rodar nele, ainda sem aceite real (#362, #279).
 
 **Desejado:** Claude Code como Harness alternativo, com suporte à assinatura da Anthropic, escolhido por papel (Builder,
 Revisores, Triager).
