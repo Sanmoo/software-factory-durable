@@ -257,7 +257,7 @@ export function createCodeRepository(options: { github: GitHubAccess; factoryDir
     });
     return read.ok ? read.value : { state: 'unknown', code: read.code };
   }
-  /** Review HIGH: push activity of one ref (`refs/heads/x`; bounded: 100 entries; more = truncated). */
+  /** The push activity of one ref (`refs/heads/x`; bounded: 100 entries; more = truncated). */
   async function activityOf(repo: GitHubScope, ref: string): Promise<BranchActivity> {
     const entry = z.object({
       before: z.string().regex(/^[0-9a-f]{40}$/),
