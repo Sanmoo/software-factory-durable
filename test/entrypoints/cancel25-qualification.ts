@@ -1,5 +1,5 @@
 import type { GitHubTicketRef } from '../../src/issue-tracker/index.js';
-import type { ExecutionPorts, ListView, ShowView, WorkView } from '../../src/control/index.js';
+import type { AdapterExecutionPorts, ListView, ShowView, WorkView } from '../../src/control/index.js';
 import type { CodeRepository } from '../../src/code-repository/index.js';
 import type { DependencyReads, IssueTracker } from '../../src/issue-tracker/index.js';
 import { holdStorageLock, needsStop, openStorageCopy } from './question10-qualification.js';
@@ -377,32 +377,37 @@ async function controlFor(phase: 'run' | 'new', events: { call: string; [key: st
   let prepared = 0,
     activated = 0;
   const event = (call: string, data: Record<string, unknown> = {}) => events.push({ at: new Date().toISOString(), call, ...data });
-  const execution: ExecutionPorts = {
-    configuration,
-    capacity: 1,
+  const execution: AdapterExecutionPorts = {
     credentials: createBuilderCredentials({ github, repositories: [repository] }),
     builder: { skillPack: 'factory-skills-v2', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
-    sandbox: {
-      async prepare(input) {
-        event('prepare', { workId: input.workId });
-        if (++prepared > allowance) return { status: 'failure', code: 'RECIPE_ONE_SHOT_GUARD' };
-        const result = await sandbox.prepare(input);
-        event('prepare-result', { status: result.status });
-        return result;
+    sandboxes: [
+      {
+        adapter: 'sandbox',
+        capacity: 1,
+        configuration: configuration,
+        sandbox: {
+          async prepare(input) {
+            event('prepare', { workId: input.workId });
+            if (++prepared > allowance) return { status: 'failure', code: 'RECIPE_ONE_SHOT_GUARD' };
+            const result = await sandbox.prepare(input);
+            event('prepare-result', { status: result.status });
+            return result;
+          },
+          async start(input) {
+            const result = await sandbox.start(input);
+            event('start', { result });
+            return result;
+          },
+          async stop(input) {
+            event('stop', { boot: input.boot, reason: input.reason });
+            const result = await sandbox.stop(input);
+            event('stop-result', { result });
+            return result;
+          },
+          observe: input => sandbox.observe(input),
+        },
       },
-      async start(input) {
-        const result = await sandbox.start(input);
-        event('start', { result });
-        return result;
-      },
-      async stop(input) {
-        event('stop', { boot: input.boot, reason: input.reason });
-        const result = await sandbox.stop(input);
-        event('stop-result', { result });
-        return result;
-      },
-      observe: input => sandbox.observe(input),
-    },
+    ],
     workers: {
       async activate(invocation, delivery, handlers) {
         event('activate', { context: invocation.context, credentialDelivered: delivery?.credential !== undefined });

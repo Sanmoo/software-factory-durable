@@ -6,12 +6,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { openControl } from '../../src/control/index.js';
-import type { ExecutionPorts, HistoryView, LogPageView, LogsView, ShowView, UsageView, ControlStatus } from '../../src/control/types.js';
+import type { AdapterExecutionPorts, HistoryView, LogPageView, LogsView, ShowView, UsageView, ControlStatus } from '../../src/control/types.js';
 import { createRecords } from '../../src/records/index.js';
 import { createWorkers } from '../../src/workers/index.js';
 import { boot, seedInspectedWork } from './inspection-fixture.js';
 
-function ports(root: string, overrides: Partial<ExecutionPorts> = {}): ExecutionPorts {
+function ports(root: string, overrides: Partial<AdapterExecutionPorts> = {}): AdapterExecutionPorts {
   const fail = async () => {
     throw new Error('not used by inspection');
   };
@@ -21,11 +21,9 @@ function ports(root: string, overrides: Partial<ExecutionPorts> = {}): Execution
     profile: { id: 'p', systemPrompt: 'x', auth: 'oauth', providerId: 'openai-codex', modelId: 'gpt-5.5', api: 'x' } as never,
   });
   return {
-    sandbox: { prepare: fail, start: fail, stop: fail },
+    sandboxes: [{ adapter: 'sandbox', capacity: 2, configuration: {}, sandbox: { prepare: fail, start: fail, stop: fail } }],
     workers: { activate: fail, deliver: fail, observeUsage: input => workers.observeUsage(input) },
     credentials: {} as never,
-    configuration: {},
-    capacity: 2,
     builder: {},
     records: {
       async find(selection) {

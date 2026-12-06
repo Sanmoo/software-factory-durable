@@ -43,16 +43,21 @@ async function harness(
     execution: {
       ...execution.ports,
       calendar: { now: () => Date.now() + calendar },
-      sandbox: {
-        ...execution.ports.sandbox,
-        capabilities: { ...execution.ports.sandbox.capabilities!, environmentWatch: true, ...(channel ? { channelRecovery: true } : {}) },
-        ...(channel ? { channelReport: async (input: { environment: string; boot: string }) => (asked.push(input), channel(input.boot)) } : {}),
-        awaitEnvironmentEnd: input =>
-          new Promise(resolve => {
-            watched.push({ boot: input.boot, end: reason => resolve({ reason, terminatedAt: '2026-11-21T10:00:00.000Z' }) });
-            input.signal.addEventListener('abort', () => resolve(null), { once: true });
-          }),
-      },
+      sandboxes: [
+        {
+          ...execution.ports.sandboxes[0]!,
+          sandbox: {
+            ...execution.sandbox,
+            capabilities: { ...execution.sandbox.capabilities!, environmentWatch: true, ...(channel ? { channelRecovery: true } : {}) },
+            ...(channel ? { channelReport: async (input: { environment: string; boot: string }) => (asked.push(input), channel(input.boot)) } : {}),
+            awaitEnvironmentEnd: input =>
+              new Promise(resolve => {
+                watched.push({ boot: input.boot, end: reason => resolve({ reason, terminatedAt: '2026-11-21T10:00:00.000Z' }) });
+                input.signal.addEventListener('abort', () => resolve(null), { once: true });
+              }),
+          },
+        },
+      ],
     },
     access: {
       tracker: github.tracker,

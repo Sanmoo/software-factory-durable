@@ -19,7 +19,6 @@ export type {
   TicketSource,
   ConfiguredRepository,
   ExecutionView,
-  ExecutionPorts,
   AdapterExecutionPorts,
   SandboxAdapterPort,
   SandboxPort,

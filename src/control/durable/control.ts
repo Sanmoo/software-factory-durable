@@ -400,7 +400,7 @@ export async function openControl(input: {
   access?: AccessDependencies;
   polling?: PollingOptions;
   /** Execution boundaries (sandbox lifecycle, Workers activation, Builder credentials). Absent: dispatch stays closed (EXECUTION_NOT_ENABLED). */
-  execution?: ExecutionPorts | AdapterExecutionPorts;
+  execution?: AdapterExecutionPorts;
   /** What composes a Triager attempt. Absent: Triage requests are created and queued, never investigated. */
   triage?: TriagePorts;
   /** The session files of the Triager attempts, for the explicit transcript command, usage and retention.

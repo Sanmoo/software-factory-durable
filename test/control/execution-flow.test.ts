@@ -4,7 +4,7 @@ import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
-import type { Control, ControlStatus, ExecutionPorts, ListView, ShowView, WorkView } from '../../src/control/types.js';
+import type { Control, ControlStatus, AdapterExecutionPorts, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
@@ -34,45 +34,50 @@ function executionDoubles(
   });
   const firstWork = async () =>
     ((await control().inspect({ kind: 'list' })) as ListView).works.find(work => work.execution && work.execution.state !== 'released');
-  const ports: ExecutionPorts = {
-    configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
-    capacity: 1,
+  const ports: AdapterExecutionPorts = {
     builder: { skillPack: 'factory-skills-v1', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
-    sandbox: {
-      async prepare(input) {
-        calls.push({ kind: 'prepare', at: calls.length, detail: input });
-        snapshots.prepare = await firstWork();
-        if (options.prepareGate) await options.prepareGate;
-        if (options.prepare === 'fail') return { status: 'indeterminate', code: 'ENVIRONMENT_PREPARATION_INCOMPLETE' };
-        return {
-          status: 'success',
-          environment: `env-${'c'.repeat(64)}` as never,
-          seeds: [{ name: 'factory/skill-pack/factory-skills-v1', manifestSha256: 'f'.repeat(64), reused: false }],
-          checkout: {
-            path: '/workspace/checkout',
-            repository: input.checkout.repository,
-            repositoryId: input.checkout.repositoryId,
-            base: 'main',
-            branch: input.checkout.branch,
-            baseCommit: 'a'.repeat(40),
-            origin: 'https://github.com/acme/project.git',
-            reused: false,
-            preparedAt: new Date().toISOString(),
+    sandboxes: [
+      {
+        adapter: 'sandbox',
+        capacity: 1,
+        configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
+        sandbox: {
+          async prepare(input) {
+            calls.push({ kind: 'prepare', at: calls.length, detail: input });
+            snapshots.prepare = await firstWork();
+            if (options.prepareGate) await options.prepareGate;
+            if (options.prepare === 'fail') return { status: 'indeterminate', code: 'ENVIRONMENT_PREPARATION_INCOMPLETE' };
+            return {
+              status: 'success',
+              environment: `env-${'c'.repeat(64)}` as never,
+              seeds: [{ name: 'factory/skill-pack/factory-skills-v1', manifestSha256: 'f'.repeat(64), reused: false }],
+              checkout: {
+                path: '/workspace/checkout',
+                repository: input.checkout.repository,
+                repositoryId: input.checkout.repositoryId,
+                base: 'main',
+                branch: input.checkout.branch,
+                baseCommit: 'a'.repeat(40),
+                origin: 'https://github.com/acme/project.git',
+                reused: false,
+                preparedAt: new Date().toISOString(),
+              },
+            };
           },
-        };
+          async start(input) {
+            calls.push({ kind: 'start', at: calls.length, detail: input });
+            options.onBoot?.();
+            return { status: 'success', boot: 'boot-11111111-2222-4333-8444-555555555555' as never };
+          },
+          async stop(input) {
+            calls.push({ kind: 'stop', at: calls.length, detail: input });
+            return options.stopCessation === false
+              ? { status: 'indeterminate', code: 'X', cessationConfirmed: false }
+              : { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
+          },
+        },
       },
-      async start(input) {
-        calls.push({ kind: 'start', at: calls.length, detail: input });
-        options.onBoot?.();
-        return { status: 'success', boot: 'boot-11111111-2222-4333-8444-555555555555' as never };
-      },
-      async stop(input) {
-        calls.push({ kind: 'stop', at: calls.length, detail: input });
-        return options.stopCessation === false
-          ? { status: 'indeterminate', code: 'X', cessationConfirmed: false }
-          : { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
-      },
-    },
+    ],
     credentials: {
       async issue(context) {
         calls.push({ kind: 'issue', at: calls.length, detail: context });

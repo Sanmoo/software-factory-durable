@@ -23,11 +23,16 @@ async function harness(t: { after(fn: () => Promise<void>): void }, refusals: Re
   const doubles = recoveryDoubles(dir, [], { startRefusal: () => start.shift() });
   const execution = {
     ...doubles.ports,
-    sandbox: {
-      ...doubles.ports.sandbox,
-      ...(reports.usage ? { usage: async (input: { environment: string }) => reports.usage!(input.environment) } : {}),
-      ...(reports.builds ? { environmentBuilds: async () => reports.builds!() } : {}),
-    },
+    sandboxes: [
+      {
+        ...doubles.ports.sandboxes[0]!,
+        sandbox: {
+          ...doubles.sandbox,
+          ...(reports.usage ? { usage: async (input: { environment: string }) => reports.usage!(input.environment) } : {}),
+          ...(reports.builds ? { environmentBuilds: async () => reports.builds!() } : {}),
+        },
+      },
+    ],
   };
   const time = manualClock();
   const control: Control = await openControl({

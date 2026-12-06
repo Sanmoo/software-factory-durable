@@ -36,69 +36,74 @@ async function harness(
   const time = manualClock();
   let calendar = 0;
   const boots: string[] = [];
-  const start = execution.ports.sandbox.start;
+  const start = execution.sandbox.start;
   const control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
     runtimeInventory: 'empty',
     execution: {
       ...execution.ports,
       calendar: { now: () => Date.now() + calendar },
-      sandbox: {
-        ...execution.ports.sandbox,
-        capabilities: { ...execution.ports.sandbox.capabilities!, environmentWatch: true, channelRecovery: true },
-        start: async input => {
-          const started = await start(input);
-          if (started.status === 'success') boots.push(started.boot);
-          return started;
-        },
-        awaitEnvironmentEnd: input =>
-          new Promise(resolve => {
-            watched.push({ boot: input.boot, end: reason => resolve({ reason, terminatedAt: '2026-11-21T10:00:00.000Z' }) });
-            input.signal.addEventListener('abort', () => resolve(null), { once: true });
-          }),
-        // The call in flight when the first environment died: recorded by the sandbox, reported per boot.
-        channelReport: async (input): Promise<ChannelReport> => {
-          reports.push(input);
-          if (options.reportUnreadable) throw new Error('unreadable line');
-          return {
-            unrecoverable: null,
-            indeterminateEffects:
-              input.boot !== boots[0]
-                ? []
-                : [
-                    {
-                      at: '2026-11-21T09:59:00.000Z',
-                      executionId: 'as-the-sandbox-wrote-it',
-                      invocationId: 'invocation-1',
-                      role: 'builder',
-                      tool: 'bash',
-                      callId: 'call-7',
-                      description: 'mvn deploy -DskipTests',
-                      outcome: 'environment-ended',
+      sandboxes: [
+        {
+          ...execution.ports.sandboxes[0]!,
+          sandbox: {
+            ...execution.sandbox,
+            capabilities: { ...execution.sandbox.capabilities!, environmentWatch: true, channelRecovery: true },
+            start: async input => {
+              const started = await start(input);
+              if (started.status === 'success') boots.push(started.boot);
+              return started;
+            },
+            awaitEnvironmentEnd: input =>
+              new Promise(resolve => {
+                watched.push({ boot: input.boot, end: reason => resolve({ reason, terminatedAt: '2026-11-21T10:00:00.000Z' }) });
+                input.signal.addEventListener('abort', () => resolve(null), { once: true });
+              }),
+            // The call in flight when the first environment died: recorded by the sandbox, reported per boot.
+            channelReport: async (input): Promise<ChannelReport> => {
+              reports.push(input);
+              if (options.reportUnreadable) throw new Error('unreadable line');
+              return {
+                unrecoverable: null,
+                indeterminateEffects:
+                  input.boot !== boots[0]
+                    ? []
+                    : [
+                        {
+                          at: '2026-11-21T09:59:00.000Z',
+                          executionId: 'as-the-sandbox-wrote-it',
+                          invocationId: 'invocation-1',
+                          role: 'builder',
+                          tool: 'bash',
+                          callId: 'call-7',
+                          description: 'mvn deploy -DskipTests',
+                          outcome: 'environment-ended',
+                        },
+                      ],
+              };
+            },
+            usage: async () => ({
+              status: 'reported',
+              name: 'Some sandbox',
+              unit: 'MicroVM-seconds',
+              boots: boots.map((boot, index) =>
+                index === boots.length - 1
+                  ? { boot, begin: 'start', end: null, size: 's', startedAt: null, endedAt: null, seconds: null, state: 'running' as const }
+                  : {
+                      boot,
+                      begin: 'start',
+                      end: index === 0 ? 'loss' : 'end',
+                      size: 's',
+                      startedAt: null,
+                      endedAt: null,
+                      seconds: 120,
+                      state: 'measured' as const,
                     },
-                  ],
-          };
+              ),
+            }),
+          },
         },
-        usage: async () => ({
-          status: 'reported',
-          name: 'Some sandbox',
-          unit: 'MicroVM-seconds',
-          boots: boots.map((boot, index) =>
-            index === boots.length - 1
-              ? { boot, begin: 'start', end: null, size: 's', startedAt: null, endedAt: null, seconds: null, state: 'running' as const }
-              : {
-                  boot,
-                  begin: 'start',
-                  end: index === 0 ? 'loss' : 'end',
-                  size: 's',
-                  startedAt: null,
-                  endedAt: null,
-                  seconds: 120,
-                  state: 'measured' as const,
-                },
-          ),
-        }),
-      },
+      ],
     },
     access: {
       tracker: github.tracker,

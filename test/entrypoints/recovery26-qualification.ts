@@ -1,4 +1,4 @@
-import type { ExecutionPorts, ExecutionView, ListView, RuntimeInventory, WorkView } from '../../src/control/index.js';
+import type { AdapterExecutionPorts, ExecutionView, ListView, RuntimeInventory, WorkView } from '../../src/control/index.js';
 
 // TEST ONLY. Ticket 26 one-shot real recovery qualification recipe. Import and `--plan` are inert. Every other phase is a REAL effect requiring
 // an explicit operator grant: real GitHub App installation tokens (read-only grants: issuance and self-revocation), real Gondolin/KVM VMs under
@@ -304,9 +304,7 @@ async function child(step: Step) {
     log({ call: 'cut', cut });
     process.kill(process.pid, 'SIGKILL');
   };
-  const ports: ExecutionPorts = {
-    configuration,
-    capacity: 1,
+  const ports: AdapterExecutionPorts = {
     builder: {},
     credentials: {
       async issue(context) {
@@ -322,32 +320,39 @@ async function child(step: Step) {
         return result;
       },
     },
-    sandbox: {
-      async prepare(input) {
-        log({ call: 'prepare', workId: input.workId });
-        if (step === 'b-reservation') kill('reservation');
-        if (++prepared !== 1 || !(await allowed(input.workId))) return { status: 'failure', code: 'RECIPE_ONE_SHOT_GUARD' };
-        const result = await sandbox.prepare(input);
-        log({ call: 'prepare-result', result });
-        return result;
+    sandboxes: [
+      {
+        adapter: 'sandbox',
+        capacity: 1,
+        configuration: configuration,
+        sandbox: {
+          async prepare(input) {
+            log({ call: 'prepare', workId: input.workId });
+            if (step === 'b-reservation') kill('reservation');
+            if (++prepared !== 1 || !(await allowed(input.workId))) return { status: 'failure', code: 'RECIPE_ONE_SHOT_GUARD' };
+            const result = await sandbox.prepare(input);
+            log({ call: 'prepare-result', result });
+            return result;
+          },
+          async start(input) {
+            const result = await sandbox.start(input);
+            log({ call: 'start', result });
+            return result;
+          },
+          async stop(input) {
+            const result = await sandbox.stop(input);
+            log({ call: 'stop', input, result });
+            return result;
+          },
+          async observe(input) {
+            const result = await sandbox.observe(input);
+            const { storage: _storage, ...lifecycle } = result;
+            log({ call: 'observe', input, result: lifecycle });
+            return result;
+          },
+        },
       },
-      async start(input) {
-        const result = await sandbox.start(input);
-        log({ call: 'start', result });
-        return result;
-      },
-      async stop(input) {
-        const result = await sandbox.stop(input);
-        log({ call: 'stop', input, result });
-        return result;
-      },
-      async observe(input) {
-        const result = await sandbox.observe(input);
-        const { storage: _storage, ...lifecycle } = result;
-        log({ call: 'observe', input, result: lifecycle });
-        return result;
-      },
-    },
+    ],
     workers: {
       async activate(invocation, delivery, handlers) {
         log({ call: 'activate', context: invocation.context, credentialDelivered: delivery?.credential !== undefined });

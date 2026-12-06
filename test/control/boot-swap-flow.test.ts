@@ -34,8 +34,8 @@ async function harness(
   const execution = executionDoubles(remote, queue, { diskless: true, clock: mono.clock });
   queue.push(...scripts(execution.guest));
   let quotaRefusals = options.swapQuotaRefusals ?? 0;
-  const start = execution.ports.sandbox.start;
-  execution.ports.sandbox.start = async input => {
+  const start = execution.sandbox.start;
+  execution.sandbox.start = async input => {
     if (input.reason === 'planned-swap' && quotaRefusals > 0) {
       quotaRefusals -= 1;
       execution.calls.push({ kind: 'start-refused' });

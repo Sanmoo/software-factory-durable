@@ -510,8 +510,6 @@ export async function runPhase(phase: Phase) {
         },
         polling: { intervalSeconds: pollingSeconds },
         execution: {
-          configuration,
-          capacity: 1,
           builder: { skillPack, modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
           // Ticket 13 composition (multi-round reviews + end-of-Execution verification).
           reviews: { reviewer, rounds },
@@ -537,35 +535,42 @@ export async function runPhase(phase: Phase) {
               return result;
             },
           },
-          sandbox: {
-            async prepare(input) {
-              log({ call: 'prepare', workId: input.workId, checkout: input.checkout });
-              const work = await shown();
-              const ok =
-                work?.work_id === input.workId &&
-                work.ticket.number === expectedTicket.number &&
-                (discovering ? recovery.prepare(work.publication) : ++prepared <= 2);
-              if (!ok) return { status: 'failure', code: 'RECIPE_ONE_SHOT_GUARD' };
-              const result = await sandbox.prepare(input);
-              log({ call: 'prepare-result', result });
-              return result;
+          sandboxes: [
+            {
+              adapter: 'sandbox',
+              capacity: 1,
+              configuration: configuration,
+              sandbox: {
+                async prepare(input) {
+                  log({ call: 'prepare', workId: input.workId, checkout: input.checkout });
+                  const work = await shown();
+                  const ok =
+                    work?.work_id === input.workId &&
+                    work.ticket.number === expectedTicket.number &&
+                    (discovering ? recovery.prepare(work.publication) : ++prepared <= 2);
+                  if (!ok) return { status: 'failure', code: 'RECIPE_ONE_SHOT_GUARD' };
+                  const result = await sandbox.prepare(input);
+                  log({ call: 'prepare-result', result });
+                  return result;
+                },
+                async start(input) {
+                  const result = await sandbox.start(input);
+                  log({ call: 'start', result });
+                  return result;
+                },
+                async stop(input) {
+                  const result = await sandbox.stop(input);
+                  log({ call: 'stop', input, result });
+                  return result;
+                },
+                async observeProposal(input) {
+                  const result = await sandbox.observeProposal(input);
+                  log({ call: 'observe-proposal', round: input.round, result });
+                  return result;
+                },
+              },
             },
-            async start(input) {
-              const result = await sandbox.start(input);
-              log({ call: 'start', result });
-              return result;
-            },
-            async stop(input) {
-              const result = await sandbox.stop(input);
-              log({ call: 'stop', input, result });
-              return result;
-            },
-            async observeProposal(input) {
-              const result = await sandbox.observeProposal(input);
-              log({ call: 'observe-proposal', round: input.round, result });
-              return result;
-            },
-          },
+          ],
           workers: {
             async deliver(worker, directive) {
               log({

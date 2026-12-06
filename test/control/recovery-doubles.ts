@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CheckoutFingerprint, ProposalHandoff, ReviewOpinion } from '../../src/contracts/index.js';
-import type { ExecutionPorts, SandboxPort } from '../../src/control/types.js';
+import type { AdapterExecutionPorts, SandboxPort } from '../../src/control/types.js';
 import { createRecords } from '../../src/records/index.js';
 import { createWorkers, type Invocation, type WorkerQuestion, type WorkerSessionRef } from '../../src/workers/index.js';
 import type { Remote } from './doubles.js';
@@ -231,9 +231,7 @@ export function recoveryDoubles(
   const writeOpinion = (invocation: Invocation) => tracked(writeOpinionNow(invocation));
   const preserveQuestion = (invocation: Invocation, script: Extract<RecoveryScript, { kind: 'ask-preserved' }>) =>
     tracked(preserveQuestionNow(invocation, script));
-  const ports: ExecutionPorts = {
-    configuration: { schemaVersion: 1 },
-    capacity: options.capacity ?? 1,
+  const ports: AdapterExecutionPorts = {
     calendar: { now: () => Date.now() + readHost(dir).calendarOffsetMs },
     ...(options.reviews ? { reviews: { reviewer: { modelBudget: 'reviewer-v1' as const, imageSourceMaxBytes: 5242880 } } } : {}),
     ...(options.review28
@@ -254,122 +252,136 @@ export function recoveryDoubles(
         }
       : {}),
     builder: { skillPack: 'factory-skills-v4', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
-    sandbox: {
-      async observeProposal() {
-        return { status: 'observed', sha256: '1'.repeat(64), indexSha256: 'e'.repeat(64), entries: 1, consistent: true, observedAt: new Date().toISOString() };
-      },
-      async prepare(input) {
-        const environment = `env-${createHash('sha256').update(input.workId).digest('hex')}`;
-        const reused = readHost(dir).prepared.includes(environment);
-        log('prepare', {
-          environment,
-          reused,
-          recreateSeeds: input.recreateSeeds ?? null,
-          // Ticket 44: the pinned declaration handed to the Sandbox and the operator's base retry.
-          declaration: input.environment
-            ? {
-                sha256: input.environment.sha256,
-                commit: input.environment.commit,
-                repositoryId: input.environment.repositoryId,
-                packages: input.environment.declaration.apk.map(item => `${item.name}=${item.version}`),
-              }
-            : null,
-          retryEnvironmentBase: input.retryEnvironmentBase ?? false,
-        });
-        await options.onPrepare?.();
-        const refusal = options.prepareRefusal?.();
-        if (refusal) return refusal;
-        updateHost(dir, state => {
-          if (!state.prepared.includes(environment)) state.prepared.push(environment);
-          state.current[environment] ??= null;
-        });
-        const replaced = input.recreateSeeds?.includes('factory/skill-pack/factory-skills-v4')
-          ? { replaced: 'factory/skill-pack/factory-skills-v4.divergent-20261119t100000z' }
-          : {};
-        const base = input.environment
-          ? {
-              base: 'c'.repeat(64),
-              declarationSha256: input.environment.sha256,
-              manifestSha256: 'd'.repeat(64),
-              reused,
-              packages: Object.fromEntries(input.environment.declaration.apk.map(item => [item.name, item.version])),
-              images: [],
-            }
-          : undefined;
-        return {
-          status: 'success',
-          environment: environment as never,
-          ...(base ? { base } : {}),
-          seeds: [{ name: 'factory/skill-pack/factory-skills-v4', manifestSha256: 'f'.repeat(64), reused, ...replaced }],
-          checkout: {
-            path: '/workspace/checkout',
-            repository: input.checkout.repository,
-            repositoryId: input.checkout.repositoryId,
-            base: 'main',
-            branch: input.checkout.branch,
-            baseCommit: 'a'.repeat(40),
-            origin: 'https://github.com/acme/project.git',
-            reused,
-            preparedAt: new Date().toISOString(),
-          },
-        };
-      },
-      async start(input) {
-        const refusal = options.startRefusal?.();
-        if (refusal) {
-          log('start-refused', { ...refusal, diskRemedy: input.diskRemedy ?? null });
-          return refusal;
-        }
-        const boot = `boot-${randomUUID()}`;
-        updateHost(dir, state => {
-          state.boots[boot] = 'active';
-          state.current[input.environment] = boot;
-          state.log.push({ kind: 'start', detail: { boot, pass: (input as { pass?: string }).pass ?? null, diskRemedy: input.diskRemedy ?? null } });
-        });
-        return { status: 'success', boot: boot as never, ...options.startReport?.(input) };
-      },
-      async stop(input) {
-        const stuck = readHost(dir).stuck.includes(input.boot);
-        updateHost(dir, state => {
-          state.log.push({ kind: 'stop', detail: { boot: input.boot, reason: input.reason, stuck } });
-          if (!stuck) state.boots[input.boot] = 'stopped';
-        });
-        return stuck
-          ? { status: 'indeterminate', code: 'ENVIRONMENT_STOP_UNCONFIRMED', cessationConfirmed: false }
-          : {
-              status: 'success',
-              cessationConfirmed: true,
-              termination: readHost(dir).forced ? 'forced' : 'unconfirmed',
-              guestFinalization: 'observed',
-              ...(options.guestShutdown ? { guestShutdown: options.guestShutdown as never } : {}),
+    sandboxes: [
+      {
+        adapter: 'sandbox',
+        capacity: options.capacity ?? 1,
+        configuration: { schemaVersion: 1 },
+        sandbox: {
+          async observeProposal() {
+            return {
+              status: 'observed',
+              sha256: '1'.repeat(64),
+              indexSha256: 'e'.repeat(64),
+              entries: 1,
+              consistent: true,
+              observedAt: new Date().toISOString(),
             };
+          },
+          async prepare(input) {
+            const environment = `env-${createHash('sha256').update(input.workId).digest('hex')}`;
+            const reused = readHost(dir).prepared.includes(environment);
+            log('prepare', {
+              environment,
+              reused,
+              recreateSeeds: input.recreateSeeds ?? null,
+              // Ticket 44: the pinned declaration handed to the Sandbox and the operator's base retry.
+              declaration: input.environment
+                ? {
+                    sha256: input.environment.sha256,
+                    commit: input.environment.commit,
+                    repositoryId: input.environment.repositoryId,
+                    packages: input.environment.declaration.apk.map(item => `${item.name}=${item.version}`),
+                  }
+                : null,
+              retryEnvironmentBase: input.retryEnvironmentBase ?? false,
+            });
+            await options.onPrepare?.();
+            const refusal = options.prepareRefusal?.();
+            if (refusal) return refusal;
+            updateHost(dir, state => {
+              if (!state.prepared.includes(environment)) state.prepared.push(environment);
+              state.current[environment] ??= null;
+            });
+            const replaced = input.recreateSeeds?.includes('factory/skill-pack/factory-skills-v4')
+              ? { replaced: 'factory/skill-pack/factory-skills-v4.divergent-20261119t100000z' }
+              : {};
+            const base = input.environment
+              ? {
+                  base: 'c'.repeat(64),
+                  declarationSha256: input.environment.sha256,
+                  manifestSha256: 'd'.repeat(64),
+                  reused,
+                  packages: Object.fromEntries(input.environment.declaration.apk.map(item => [item.name, item.version])),
+                  images: [],
+                }
+              : undefined;
+            return {
+              status: 'success',
+              environment: environment as never,
+              ...(base ? { base } : {}),
+              seeds: [{ name: 'factory/skill-pack/factory-skills-v4', manifestSha256: 'f'.repeat(64), reused, ...replaced }],
+              checkout: {
+                path: '/workspace/checkout',
+                repository: input.checkout.repository,
+                repositoryId: input.checkout.repositoryId,
+                base: 'main',
+                branch: input.checkout.branch,
+                baseCommit: 'a'.repeat(40),
+                origin: 'https://github.com/acme/project.git',
+                reused,
+                preparedAt: new Date().toISOString(),
+              },
+            };
+          },
+          async start(input) {
+            const refusal = options.startRefusal?.();
+            if (refusal) {
+              log('start-refused', { ...refusal, diskRemedy: input.diskRemedy ?? null });
+              return refusal;
+            }
+            const boot = `boot-${randomUUID()}`;
+            updateHost(dir, state => {
+              state.boots[boot] = 'active';
+              state.current[input.environment] = boot;
+              state.log.push({ kind: 'start', detail: { boot, pass: (input as { pass?: string }).pass ?? null, diskRemedy: input.diskRemedy ?? null } });
+            });
+            return { status: 'success', boot: boot as never, ...options.startReport?.(input) };
+          },
+          async stop(input) {
+            const stuck = readHost(dir).stuck.includes(input.boot);
+            updateHost(dir, state => {
+              state.log.push({ kind: 'stop', detail: { boot: input.boot, reason: input.reason, stuck } });
+              if (!stuck) state.boots[input.boot] = 'stopped';
+            });
+            return stuck
+              ? { status: 'indeterminate', code: 'ENVIRONMENT_STOP_UNCONFIRMED', cessationConfirmed: false }
+              : {
+                  status: 'success',
+                  cessationConfirmed: true,
+                  termination: readHost(dir).forced ? 'forced' : 'unconfirmed',
+                  guestFinalization: 'observed',
+                  ...(options.guestShutdown ? { guestShutdown: options.guestShutdown as never } : {}),
+                };
+          },
+          ...(options.observeCheckout
+            ? {
+                async observeCheckout(input: { environment: string }) {
+                  log('observe-checkout', input);
+                  return options.observeCheckout!(input.environment);
+                },
+              }
+            : {}),
+          ...(options.observe === false
+            ? {}
+            : {
+                async observe(input: { environment: string; boot?: string }) {
+                  const state = readHost(dir);
+                  log('observe', input);
+                  const boot = input.boot ?? state.current[input.environment] ?? null;
+                  if (!boot)
+                    return state.prepared.includes(input.environment)
+                      ? { condition: 'not-booted', cessationConfirmed: true, boot: null }
+                      : { condition: 'indeterminate', cessationConfirmed: false };
+                  if (state.stuck.includes(boot)) return { condition: 'indeterminate', cessationConfirmed: false };
+                  return state.boots[boot] === 'active'
+                    ? { condition: 'active', cessationConfirmed: false, boot: boot as never }
+                    : { condition: 'stopped', cessationConfirmed: true, boot: boot as never };
+                },
+              }),
+        } as SandboxPort,
       },
-      ...(options.observeCheckout
-        ? {
-            async observeCheckout(input: { environment: string }) {
-              log('observe-checkout', input);
-              return options.observeCheckout!(input.environment);
-            },
-          }
-        : {}),
-      ...(options.observe === false
-        ? {}
-        : {
-            async observe(input: { environment: string; boot?: string }) {
-              const state = readHost(dir);
-              log('observe', input);
-              const boot = input.boot ?? state.current[input.environment] ?? null;
-              if (!boot)
-                return state.prepared.includes(input.environment)
-                  ? { condition: 'not-booted', cessationConfirmed: true, boot: null }
-                  : { condition: 'indeterminate', cessationConfirmed: false };
-              if (state.stuck.includes(boot)) return { condition: 'indeterminate', cessationConfirmed: false };
-              return state.boots[boot] === 'active'
-                ? { condition: 'active', cessationConfirmed: false, boot: boot as never }
-                : { condition: 'stopped', cessationConfirmed: true, boot: boot as never };
-            },
-          }),
-    } as ExecutionPorts['sandbox'],
+    ],
     credentials: {
       async issue() {
         log('issue');
@@ -558,6 +570,8 @@ export function recoveryDoubles(
   };
   return {
     ports,
+    /** The Sandbox port of the single adapter of `ports` (the same object). */
+    sandbox: ports.sandboxes[0]!.sandbox,
     prompts,
     finish: (index = finishers.length - 1) => finishers[index]?.(),
     finishExecution: (executionId: string) => byExecution.get(executionId)?.(),

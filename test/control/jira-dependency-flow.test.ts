@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
-import type { Control, ExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
+import type { Control, AdapterExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
 import { openStore } from '../../src/control/durable/store.js';
 import { observedPull, seedReady } from './readiness-seed.js';
 import { executionDoubles } from './publication-doubles.js';
@@ -14,7 +14,7 @@ import { blockedBy, blocksType, card, jiraDoubles, jiraSource, type JiraRemote }
 // A Jira Work's Dependencies go through the Dependency port and the single rule of every tracker: Done (the Done category) satisfies, and an
 // own Dependency Done while its cycle is still open holds its dependent, which stacks on the Base's ready pull request. Flow level: real
 // Control + Pi Durable + temporary SQLite; GitHub, Jira, the clock and the execution are doubled.
-async function harness(t: { after(fn: () => Promise<void>): void }, jira: JiraRemote, execution?: (remote: Remote) => ExecutionPorts) {
+async function harness(t: { after(fn: () => Promise<void>): void }, jira: JiraRemote, execution?: (remote: Remote) => AdapterExecutionPorts) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-jira-dependency-'));
   const remote: Remote = { issues: [], pulls: {}, pullRequests: { 7: observedPull() } };
   const github = githubDoubles(remote);

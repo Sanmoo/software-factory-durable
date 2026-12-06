@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
-import type { Control, ExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
+import type { Control, AdapterExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, scope } from './doubles.js';
 import { blockedBy, card, jiraDoubles, jiraSource, refOf, type JiraRemote } from './jira-doubles.js';
 import { untilHolds } from '../runner/budget.js';
@@ -13,40 +13,45 @@ import { untilHolds } from '../runner/budget.js';
 // entry label and visible blockers re-read by ID), on a branch named by the immutable issue ID, with the Card's text handed to the Builder
 // by the controller (no Jira client, no token, no `gh issue view`). Doubled: GitHub, Jira, clock and the execution boundaries.
 type Call = { kind: string; detail?: unknown };
-function ports(calls: Call[]): ExecutionPorts {
+function ports(calls: Call[]): AdapterExecutionPorts {
   return {
-    configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
-    capacity: 1,
     builder: { skillPack: 'factory-skills-v1', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
-    sandbox: {
-      async prepare(input) {
-        calls.push({ kind: 'prepare', detail: input });
-        return {
-          status: 'success',
-          environment: `env-${'c'.repeat(64)}` as never,
-          seeds: [{ name: 'factory/skill-pack/factory-skills-v1', manifestSha256: 'f'.repeat(64), reused: false }],
-          checkout: {
-            path: '/workspace/checkout',
-            repository: input.checkout.repository,
-            repositoryId: input.checkout.repositoryId,
-            base: 'main',
-            branch: input.checkout.branch,
-            baseCommit: 'a'.repeat(40),
-            origin: 'https://github.com/acme/project.git',
-            reused: false,
-            preparedAt: new Date().toISOString(),
+    sandboxes: [
+      {
+        adapter: 'sandbox',
+        capacity: 1,
+        configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
+        sandbox: {
+          async prepare(input) {
+            calls.push({ kind: 'prepare', detail: input });
+            return {
+              status: 'success',
+              environment: `env-${'c'.repeat(64)}` as never,
+              seeds: [{ name: 'factory/skill-pack/factory-skills-v1', manifestSha256: 'f'.repeat(64), reused: false }],
+              checkout: {
+                path: '/workspace/checkout',
+                repository: input.checkout.repository,
+                repositoryId: input.checkout.repositoryId,
+                base: 'main',
+                branch: input.checkout.branch,
+                baseCommit: 'a'.repeat(40),
+                origin: 'https://github.com/acme/project.git',
+                reused: false,
+                preparedAt: new Date().toISOString(),
+              },
+            };
           },
-        };
+          async start(input) {
+            calls.push({ kind: 'start', detail: input });
+            return { status: 'success', boot: 'boot-11111111-2222-4333-8444-555555555555' as never };
+          },
+          async stop(input) {
+            calls.push({ kind: 'stop', detail: input });
+            return { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
+          },
+        },
       },
-      async start(input) {
-        calls.push({ kind: 'start', detail: input });
-        return { status: 'success', boot: 'boot-11111111-2222-4333-8444-555555555555' as never };
-      },
-      async stop(input) {
-        calls.push({ kind: 'stop', detail: input });
-        return { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
-      },
-    },
+    ],
     credentials: {
       async issue(context) {
         calls.push({ kind: 'issue', detail: context });

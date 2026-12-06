@@ -285,30 +285,35 @@ export async function runPhase(phase: Phase) {
           },
           polling: { intervalSeconds: 30 },
           execution: {
-            configuration,
-            capacity: 1,
             credentials,
             builder: {},
             credentialRenewal: { beforeExpirySeconds },
-            sandbox: {
-              async prepare(input) {
-                events.push({ at: new Date().toISOString(), call: 'prepare', workId: input.workId, checkout: input.checkout });
-                if (++prepared !== 1 || !(await allowed(input.workId))) return { status: 'failure', code: 'RECIPE_ONE_SHOT_GUARD' };
-                const result = await sandbox.prepare(input);
-                events.push({ at: new Date().toISOString(), call: 'prepare-result', result });
-                return result;
+            sandboxes: [
+              {
+                adapter: 'sandbox',
+                capacity: 1,
+                configuration: configuration,
+                sandbox: {
+                  async prepare(input) {
+                    events.push({ at: new Date().toISOString(), call: 'prepare', workId: input.workId, checkout: input.checkout });
+                    if (++prepared !== 1 || !(await allowed(input.workId))) return { status: 'failure', code: 'RECIPE_ONE_SHOT_GUARD' };
+                    const result = await sandbox.prepare(input);
+                    events.push({ at: new Date().toISOString(), call: 'prepare-result', result });
+                    return result;
+                  },
+                  async start(input) {
+                    const result = await sandbox.start(input);
+                    events.push({ at: new Date().toISOString(), call: 'start', result });
+                    return result;
+                  },
+                  async stop(input) {
+                    const result = await sandbox.stop(input);
+                    events.push({ at: new Date().toISOString(), call: 'stop', input, result });
+                    return result;
+                  },
+                },
               },
-              async start(input) {
-                const result = await sandbox.start(input);
-                events.push({ at: new Date().toISOString(), call: 'start', result });
-                return result;
-              },
-              async stop(input) {
-                const result = await sandbox.stop(input);
-                events.push({ at: new Date().toISOString(), call: 'stop', input, result });
-                return result;
-              },
-            },
+            ],
             workers: {
               async activate(invocation, delivery) {
                 events.push({

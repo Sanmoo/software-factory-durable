@@ -2,7 +2,7 @@
 // (Builder, reviewers) and the Builder credentials are doubled, and so is the local monotonic clock. Not evidence of a VM/worker/model/GitHub.
 import { createHash } from 'node:crypto';
 import type { ProposalHandoff } from '../../src/contracts/index.js';
-import type { ExecutionPorts, PollingClock } from '../../src/control/types.js';
+import type { AdapterExecutionPorts, PollingClock } from '../../src/control/types.js';
 import type { Invocation, WorkerQuestion } from '../../src/workers/index.js';
 
 /** Controlled monotonic clock with any number of sleepers: `advance` wakes the due ones; `jump` moves time without waking (late timer). */
@@ -108,52 +108,64 @@ export function budgetDoubles(
     return result;
   };
   let calendarOffset = 0;
-  const ports: ExecutionPorts = {
-    configuration: { schemaVersion: 1 },
-    capacity: 1,
+  const ports: AdapterExecutionPorts = {
     calendar: { now: () => Date.now() + calendarOffset },
     builder: { skillPack: 'factory-skills-v2', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
     ...(options.clock ? { clock: options.clock } : {}),
     ...(options.reviews ? { reviews: { reviewer: { modelBudget: 'reviewer-v1' as const, imageSourceMaxBytes: 5242880 } } } : {}),
-    sandbox: {
-      async prepare(input) {
-        calls.push({ kind: 'prepare', detail: input });
-        await options.onPrepare?.();
-        if (options.prepareFailure?.()) return { status: 'failure' as const, code: 'SYNTHETIC_PREPARE_FAILED' };
-        // Ticket 11: a resumed activation (after an accepted answer or an authorized scope change) must reuse the preserved
-        // environment/checkout; the double models that resumption by reusing the same checkout from the second prepare on.
-        const resumed = calls.filter(call => call.kind === 'prepare').length > 1;
-        return {
-          status: 'success',
-          environment: `env-${'c'.repeat(64)}` as never,
-          seeds: [{ name: 'factory/skill-pack/factory-skills-v2', manifestSha256: 'f'.repeat(64), reused: resumed }],
-          checkout: {
-            path: '/workspace/checkout',
-            repository: input.checkout.repository,
-            repositoryId: input.checkout.repositoryId,
-            base: 'main',
-            branch: input.checkout.branch,
-            baseCommit: 'a'.repeat(40),
-            origin: 'https://github.com/acme/project.git',
-            reused: resumed,
-            preparedAt: new Date().toISOString(),
+    sandboxes: [
+      {
+        adapter: 'sandbox',
+        capacity: 1,
+        configuration: { schemaVersion: 1 },
+        sandbox: {
+          async prepare(input) {
+            calls.push({ kind: 'prepare', detail: input });
+            await options.onPrepare?.();
+            if (options.prepareFailure?.()) return { status: 'failure' as const, code: 'SYNTHETIC_PREPARE_FAILED' };
+            // Ticket 11: a resumed activation (after an accepted answer or an authorized scope change) must reuse the preserved
+            // environment/checkout; the double models that resumption by reusing the same checkout from the second prepare on.
+            const resumed = calls.filter(call => call.kind === 'prepare').length > 1;
+            return {
+              status: 'success',
+              environment: `env-${'c'.repeat(64)}` as never,
+              seeds: [{ name: 'factory/skill-pack/factory-skills-v2', manifestSha256: 'f'.repeat(64), reused: resumed }],
+              checkout: {
+                path: '/workspace/checkout',
+                repository: input.checkout.repository,
+                repositoryId: input.checkout.repositoryId,
+                base: 'main',
+                branch: input.checkout.branch,
+                baseCommit: 'a'.repeat(40),
+                origin: 'https://github.com/acme/project.git',
+                reused: resumed,
+                preparedAt: new Date().toISOString(),
+              },
+            };
           },
-        };
+          async start() {
+            calls.push({ kind: 'start' });
+            return { status: 'success', boot: `boot-11111111-2222-4333-8444-${String(calls.length).padStart(12, '5')}` as never };
+          },
+          async stop(input) {
+            calls.push({ kind: 'stop', detail: input });
+            return options.cessation === false
+              ? { status: 'indeterminate', code: 'STOP_UNCONFIRMED', cessationConfirmed: false }
+              : { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
+          },
+          async observeProposal() {
+            return {
+              status: 'observed',
+              sha256: '1'.repeat(64),
+              indexSha256: 'e'.repeat(64),
+              entries: 1,
+              consistent: true,
+              observedAt: new Date().toISOString(),
+            };
+          },
+        },
       },
-      async start() {
-        calls.push({ kind: 'start' });
-        return { status: 'success', boot: `boot-11111111-2222-4333-8444-${String(calls.length).padStart(12, '5')}` as never };
-      },
-      async stop(input) {
-        calls.push({ kind: 'stop', detail: input });
-        return options.cessation === false
-          ? { status: 'indeterminate', code: 'STOP_UNCONFIRMED', cessationConfirmed: false }
-          : { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' };
-      },
-      async observeProposal() {
-        return { status: 'observed', sha256: '1'.repeat(64), indexSha256: 'e'.repeat(64), entries: 1, consistent: true, observedAt: new Date().toISOString() };
-      },
-    },
+    ],
     credentials: {
       async issue() {
         calls.push({ kind: 'issue' });

@@ -23,7 +23,7 @@ import {
   ticketBody,
 } from './journey18-qualification.js';
 import { draftMutations } from '../../src/platform/github/index.js';
-import type { AccessDependencies, ExecutionPorts, QuestionView, WorkView } from '../../src/control/index.js';
+import type { AccessDependencies, AdapterExecutionPorts, QuestionView, WorkView } from '../../src/control/index.js';
 
 // Recipe safety on controlled data and temporary fixtures only (never the real root, never a real gh, VM or model).
 const intents = (...names: string[]) => new Set(names.map(name => `${name}-intent`));
@@ -314,17 +314,22 @@ test('gh guard: GET; the App token issuance for this installation/repository; co
 
 const portsDouble = (sent: string[]) =>
   ({
-    capacity: 1,
-    configuration: {},
     builder: {} as never,
-    sandbox: {
-      prepare: async () => {
-        sent.push('prepare');
-        return { status: 'failure', code: 'X' };
+    sandboxes: [
+      {
+        adapter: 'sandbox',
+        capacity: 1,
+        configuration: {},
+        sandbox: {
+          prepare: async () => {
+            sent.push('prepare');
+            return { status: 'failure', code: 'X' };
+          },
+          start: async () => ({}) as never,
+          stop: async () => ({}) as never,
+        },
       },
-      start: async () => ({}) as never,
-      stop: async () => ({}) as never,
-    },
+    ],
     workers: {
       activate: async () => {
         sent.push('activate');
@@ -349,7 +354,7 @@ const portsDouble = (sent: string[]) =>
         return { status: 'absent' };
       },
     },
-  }) as unknown as ExecutionPorts;
+  }) as unknown as AdapterExecutionPorts;
 
 test("port guards: run/resume bound activities to the pinned Ticket's Work; ready/deliver start no agent; cleanup only in deliver", async () => {
   const sent: string[] = [];
@@ -358,9 +363,9 @@ test("port guards: run/resume bound activities to the pinned Ticket's Work; read
   const invocation = (role: string, workId = 'own') => ({ context: { role, workId, phaseId: 'p', executionId: 'e' } }) as never;
   for (const phase of ['run', 'resume'] as const) {
     const guarded = guardPorts(ports, phase, async id => id === 'own', log);
-    assert.deepEqual(await guarded.sandbox.prepare({ workId: 'foreign' } as never), { status: 'failure', code: 'RECIPE_PREPARE_GUARD' });
-    for (let i = 0; i < bounds.prepares; i++) await guarded.sandbox.prepare({ workId: 'own' } as never);
-    assert.deepEqual(await guarded.sandbox.prepare({ workId: 'own' } as never), { status: 'failure', code: 'RECIPE_PREPARE_GUARD' }, 'bounded');
+    assert.deepEqual(await guarded.sandboxes[0]!.sandbox.prepare({ workId: 'foreign' } as never), { status: 'failure', code: 'RECIPE_PREPARE_GUARD' });
+    for (let i = 0; i < bounds.prepares; i++) await guarded.sandboxes[0]!.sandbox.prepare({ workId: 'own' } as never);
+    assert.deepEqual(await guarded.sandboxes[0]!.sandbox.prepare({ workId: 'own' } as never), { status: 'failure', code: 'RECIPE_PREPARE_GUARD' }, 'bounded');
     for (let i = 0; i < bounds.builders; i++) await guarded.workers.activate(invocation('builder'));
     await assert.rejects(guarded.workers.activate(invocation('builder')), /RECIPE_ACTIVATION_GUARD/);
     await assert.rejects(guarded.workers.activate(invocation('spec', 'foreign')), /RECIPE_ACTIVATION_GUARD/);
@@ -372,7 +377,7 @@ test("port guards: run/resume bound activities to the pinned Ticket's Work; read
   const before = sent.length;
   for (const phase of ['ready', 'deliver'] as const) {
     const guarded = guardPorts(ports, phase, async () => true, log);
-    assert.deepEqual(await guarded.sandbox.prepare({ workId: 'own' } as never), { status: 'failure', code: 'RECIPE_PREPARE_GUARD' });
+    assert.deepEqual(await guarded.sandboxes[0]!.sandbox.prepare({ workId: 'own' } as never), { status: 'failure', code: 'RECIPE_PREPARE_GUARD' });
     await assert.rejects(guarded.workers.activate(invocation('builder')), /RECIPE_ACTIVATION_GUARD/);
     await assert.rejects(guarded.credentials.issue({ purpose: 'builder-start' } as never), /RECIPE_GRANT_GUARD/);
   }

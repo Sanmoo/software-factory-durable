@@ -151,7 +151,6 @@ export type SourceTriage = { needsTriage: string; needsInfo: string; readyForHum
 /** Monotonic local clock for live polling cadence; calendar time is only used for observation instants. Tests substitute it. */
 export type PollingClock = { monotonic(): number; sleep(ms: number, signal: AbortSignal): Promise<void> };
 export type PollingOptions = { intervalSeconds: number; clock?: PollingClock };
-export type ExecutionOptions = ExecutionPorts;
 export type ControlInput =
   | { request_id: string; operation: 'pause' | 'unpause'; origin: 'local-cli' }
   | { request_id: string; operation: 'answer'; question_id: string; text: string; origin: 'local-cli' }
@@ -388,7 +387,7 @@ export type RecoveryRecord = {
 /** The public Sandbox lifecycle of one adapter, as Control calls it. */
 export type SandboxPort = {
   /**
-   * v2 (V2-03): what the installation's single sandbox declares about itself. Control decides from these values only (never from which
+   * v2 (V2-03): what a Sandbox adapter of the installation declares about itself. Control decides from these values only (never from which
    * sandbox or service is behind them): a repository requiring a capability that is not declared never starts (V2-04). With a declaration
    * the Work branch is the source of truth (ADR 0011): preservation gate, work-in-progress push and start from the branch commit, with or
    * without `persistentDisk`. Absent = composed without a declaration (before v2): no capability gate and the MVP workspace on the disk.
@@ -477,7 +476,10 @@ export type SandboxAdapterPort = { adapter: string; capacity: number; configurat
 export type AdapterExecutionPorts = Omit<ExecutionPorts, 'sandbox' | 'configuration' | 'capacity'> & {
   sandboxes: readonly SandboxAdapterPort[];
 };
-/** Injected execution boundaries (spec §2.4/Q11): public Sandbox lifecycle, Workers activation and the Builder credential projection. */
+/**
+ * Injected execution boundaries (spec §2.4/Q11): public Sandbox lifecycle, Workers activation and the Builder credential projection, bound to
+ * ONE Sandbox adapter. Internal to Control (`adapterPorts`, `onAdapter`): the composition hands `AdapterExecutionPorts`, the only form.
+ */
 export type ExecutionPorts = {
   sandbox: SandboxPort;
   workers: {

@@ -38,16 +38,21 @@ async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Rec
     runtimeInventory: 'empty',
     execution: {
       ...doubles.ports,
-      sandbox: {
-        ...doubles.ports.sandbox,
-        capabilities,
-        preservationGate: publishedGate(world),
-        awaitEnvironmentEnd: input =>
-          new Promise(resolve => {
-            watched.push({ ...input, end: reason => resolve({ reason, terminatedAt: null }) });
-            input.signal.addEventListener('abort', () => resolve(null), { once: true });
-          }),
-      },
+      sandboxes: [
+        {
+          ...doubles.ports.sandboxes[0]!,
+          sandbox: {
+            ...doubles.sandbox,
+            capabilities,
+            preservationGate: publishedGate(world),
+            awaitEnvironmentEnd: input =>
+              new Promise(resolve => {
+                watched.push({ ...input, end: reason => resolve({ reason, terminatedAt: null }) });
+                input.signal.addEventListener('abort', () => resolve(null), { once: true });
+              }),
+          },
+        },
+      ],
     },
     access: {
       tracker: github.tracker,

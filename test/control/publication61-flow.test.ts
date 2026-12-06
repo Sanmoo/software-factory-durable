@@ -75,14 +75,14 @@ async function harness(t: { after(fn: () => Promise<void>): void }) {
     { kind: 'publish', publish, end: 'success' },
   ]);
   // Two Slots: Work 3's publication activation and Work 4's implementation run at the same time.
-  execution.ports.capacity = 2;
+  const ports = { ...execution.ports, sandboxes: [{ ...execution.ports.sandboxes[0]!, capacity: 2 }] };
   let current: { control: Control; stop: AbortController; running: Promise<{ kind: string }>; time: ReturnType<typeof manualClock> } | undefined;
   async function start() {
     const time = manualClock();
     const control = await openControl({
       storagePath,
       runtimeInventory: 'empty',
-      execution: execution.ports,
+      execution: ports,
       access: {
         tracker: github.tracker,
         repository: github.repository,
