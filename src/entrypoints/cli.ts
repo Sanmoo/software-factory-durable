@@ -139,12 +139,6 @@ async function login(args: string[], installation: string | undefined): Promise<
 }
 
 export async function main(args: string[]): Promise<number> {
-  // ADR 0015: a release runs only on a Node in its declared range; `doctor` is exempt, so it can show `release:node` blocked.
-  const refusal = args[0] === 'doctor' ? undefined : await releaseNodeRefusal();
-  if (refusal) {
-    console.error(JSON.stringify(refusal));
-    return 3;
-  }
   if (args.length === 1 && args[0] === '--help') {
     console.log(usage);
     return 0;
@@ -274,6 +268,14 @@ export async function main(args: string[]): Promise<number> {
   }
 }
 
+/** A release runs only on a Node in its declared range, before any command; `doctor` is exempt, so it can show `release:node` blocked. */
+async function entry(args: string[]): Promise<number> {
+  const refusal = args[0] === 'doctor' ? undefined : await releaseNodeRefusal();
+  if (!refusal) return main(args);
+  console.error(JSON.stringify(refusal));
+  return 3;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  process.exitCode = await main(process.argv.slice(2));
+  process.exitCode = await entry(process.argv.slice(2));
 }
