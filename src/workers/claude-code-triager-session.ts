@@ -56,8 +56,15 @@ function resultOf(state: SessionState, ended: boolean, failure: HarnessFailure |
   return { status: 'interrupted', concluded: false, closedBy: closedByFailure(failure) };
 }
 
-/** A failed request to the model closes the session as the provider's failure, as any provider error does on the Pi. */
-const closedByFailure = (failure: HarnessFailure | undefined) => (failure ? ('provider' as const) : null);
+/**
+ * A failed request to the model closes the session as the provider's failure, as any provider error does on the Pi: the Triage has no
+ * credential Block nor wait, so a refused credential and a quota limit are only a failed attempt. A model the provider does not know fails
+ * the attempt with the code the other roles record, since another attempt with the same profile cannot succeed.
+ */
+function closedByFailure(failure: HarnessFailure | undefined) {
+  if (failure === 'model-not-found') throw new Error('WORKER_MODEL_NOT_FOUND');
+  return failure ? ('provider' as const) : null;
+}
 
 /**
  * The first turn, in which the binary announces its inventory and appends the prompt without inference, then the Triager's one turn.
