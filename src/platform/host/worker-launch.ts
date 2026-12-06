@@ -369,8 +369,8 @@ export async function launchWorker(
   signal: AbortSignal,
   secrets: { registerSecret(value: string): void; revoke(): void },
   /**
-   * What the owner forwards to the Control for the worker: a Builder's preserved ask_user request, answered with its ACK (spec §5.5), and, for
-   * every role, the pages of its Ticket's text that `read_ticket` joins.
+   * What the owner forwards to the Control for the worker: a Builder's preserved ask_user request, answered with its ACK, and, for every role,
+   * the pages of the Ticket's text that `read_ticket` reads.
    */
   relay?: OwnerRelay,
   /** Ticket 12: the suspended Builder's handoff notice, forwarded by the owner on the host-boot channel. */
