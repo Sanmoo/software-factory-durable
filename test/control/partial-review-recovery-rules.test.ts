@@ -323,6 +323,19 @@ test('AC6: the substitute session gets the preserved review state as context onl
   assert.equal(preservedReviewContext([]), null);
 });
 
+test('an opinion recorded when the changed files were required inputs is carried with the list it was recorded with', () => {
+  const former = ['/artifacts/review/r4/index.json', '/artifacts/review/r4/committed.patch', '/workspace/checkout/a.ts'];
+  const recorded = opinion('standards', 4, { input: { handoffIndexSha256: '4'.repeat(64), required: former, missing: [] } });
+  const source = carrySource({
+    executionId: 'e1',
+    review: { rounds: [round(4, { standards: { opinion: recorded, input: { required: former, missing: [] } } })] },
+    end: { at: 'now', outcome: 'failure', code: 'CONTROLLER_CRASH', cessation: 'confirmed' },
+    request: {} as ExecutionView['request'],
+  });
+  const plan = carryPlan({ source, summary: summary(5), identity: observed(), profile });
+  assert.deepEqual(plan.standards?.opinion.input.required, former);
+});
+
 test('review LOW: an INCOMPLETE opinion is never carried as valid; the role is reviewed again', () => {
   const source = carrySource({
     executionId: 'e1',

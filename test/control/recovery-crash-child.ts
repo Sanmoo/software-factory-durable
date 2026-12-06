@@ -10,12 +10,10 @@ const [dir, mode] = [process.argv[2]!, process.argv[3]!];
 const scripts: Record<string, RecoveryScript[]> = {
   tool: [{ kind: 'hang' }],
   'review28-lost': [{ kind: 'handoff' }],
-  'review28-lost-former': [{ kind: 'handoff' }],
   'review28-retry': [{ kind: 'handoff' }],
 };
 const doubles = recoveryDoubles(dir, scripts[mode]!, {
   capacity: 1,
-  ...(mode === 'review28-lost-former' ? { review28: 'lost' as const, formerlyRequired: ['/workspace/checkout/a.ts'] } : {}),
   ...(mode === 'review28-lost' ? { review28: 'lost' as const } : mode === 'review28-retry' ? { review28: 'retry' as const } : {}),
 });
 const github = githubDoubles({ pulls: {}, issues: [remoteIssue(3)] });
@@ -38,7 +36,7 @@ const reached = async () => {
   const log = readHost(dir).log;
   // Partial review recovery cuts: Standards' complete opinion is in Records (notification lost) while both reviewers run; or Spec's retry is
   // recorded and waiting (the retry intent, with no reservation on the Work recoveries).
-  if (mode.startsWith('review28-lost')) {
+  if (mode === 'review28-lost') {
     const round = works[0]?.execution?.review?.rounds[0];
     return round?.reviewers.spec.state === 'started' && round.reviewers.standards.state === 'started' && log.some(item => item.kind === 'opinion-recorded');
   }

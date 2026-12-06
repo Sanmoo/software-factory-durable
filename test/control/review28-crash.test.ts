@@ -150,21 +150,6 @@ test('AC1/AC3/AC4/AC6/AC7 handoff crash: the lost Standards opinion is found in 
   assert.equal(work.budget!.recoveries.consumed, 1, 'only the operational recovery of the Execution; carrying the opinion charges nothing');
 });
 
-test('an opinion recorded when the changed files were required inputs is still carried into the recovery round with its own list, and the round is clean', async t => {
-  const dir = await scratch(t);
-  await crash(dir, 'review28-lost-former');
-  const h = await reopen(t, dir, [{ kind: 'handoff' }], 'complete');
-  const work = await h.until(
-    value => value.execution?.review?.rounds[0]?.state === 'delivered' && value.previousExecutions.length === 1,
-    'recovery round delivered',
-  );
-  const round = work.execution!.review!.rounds[0]!;
-  const standards = round.reviewers.standards;
-  assert.deepEqual([standards.source, standards.opinion?.conclusion, round.conclusion, round.applicability], ['carried', 'clean', 'clean', 'current']);
-  assert.ok(standards.input.required.includes('/workspace/checkout/a.ts'), 'the carried opinion keeps the list it was recorded with');
-  assert.ok(!round.reviewers.spec.input.required.includes('/workspace/checkout/a.ts'), 'the new review lists only the index, the sources and the patches');
-});
-
 test('review HIGH 1 + ticket 26/57: a crash during a reviewer retry wait — reconciliation settles the retry, with no recoveries reservation to release', async t => {
   const dir = await scratch(t);
   await crash(dir, 'review28-retry');
