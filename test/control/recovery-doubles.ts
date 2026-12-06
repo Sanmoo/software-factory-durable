@@ -128,8 +128,6 @@ export function recoveryDoubles(
     observeStart?: boolean;
     reviews?: boolean;
     review28?: Review28;
-    /** Paths the recorded opinion lists as required beyond its invocation's: an opinion recorded when the changed files were required inputs. */
-    formerlyRequired?: string[];
     onPrepare?: () => Promise<void>;
     onActivate?: (invocation: Invocation) => void | Promise<void>;
     /** Ticket 50: a Sandbox refusal returned by `prepare`/`start` instead of success (undefined = the ordinary success). */
@@ -177,11 +175,7 @@ export function recoveryDoubles(
       session: { file: null },
       model: { providerId: 'openai', modelId: 'gpt-6-luna' },
       profile: { id: 'p', modelBudget: 'reviewer-v1' },
-      input: {
-        handoffIndexSha256: review.handoffIndexSha256,
-        required: [...review.required, ...(options.formerlyRequired ?? [])],
-        missing: [...review.missing],
-      },
+      input: { handoffIndexSha256: review.handoffIndexSha256, required: [...review.required], missing: [...review.missing] },
       finalMessageSha256: null,
       conclusion: 'clean' as const,
       code: null,
