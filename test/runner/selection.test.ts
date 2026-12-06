@@ -522,7 +522,7 @@ test('a composition test is not selected by its own imports: what it reaches onl
   const plan = planValidation('change', policy, change(['src/other.ts']), roots, rootTests, undefined, undefined, sources);
   assert.deepEqual(
     plan.composition?.find(item => item.test === 'test/workers/via-fixture.test.ts'),
-    { test: 'test/workers/via-fixture.test.ts', entrypoints: ['src/entrypoints/cli.ts'], deferred: { entrypoint: 'imports', file: 'src/other.ts' } },
+    { test: 'test/workers/via-fixture.test.ts', entrypoints: ['src/entrypoints/cli.ts'], deferred: { reason: 'imports', file: 'src/other.ts' } },
   );
 });
 
@@ -531,7 +531,7 @@ test('a change to a composition test or to a test module it imports or runs sele
   assert.ok(selected(['test/workers/cli.test.ts']).includes('test/workers/cli.test.ts'));
   const plan = planValidation('change', policy, change(['test/workers/cli-fixture.ts']), roots, rootTests, undefined, undefined, sources);
   assert.deepEqual(plan.composition?.find(item => item.test === 'test/workers/via-fixture.test.ts')?.trigger, {
-    entrypoint: 'test',
+    reason: 'own-test',
     file: 'test/workers/cli-fixture.ts',
   });
 });
@@ -645,14 +645,18 @@ test('the plan says, per composition test, which change under src/entrypoints/ s
     {
       test: 'test/workers/both.test.ts',
       entrypoints: ['src/entrypoints/cli.ts', 'src/entrypoints/worker.ts'],
-      trigger: { entrypoint: 'src/entrypoints/worker.ts', file: 'src/entrypoints/wiring.ts' },
+      trigger: { reason: 'root', entrypoint: 'src/entrypoints/worker.ts', file: 'src/entrypoints/wiring.ts' },
     },
-    { test: 'test/workers/cli.test.ts', entrypoints: ['src/entrypoints/cli.ts'], deferred: { entrypoint: 'src/entrypoints/cli.ts', file: 'src/control/b.ts' } },
-    { test: 'test/workers/dynamic.test.ts', entrypoints: 'unresolved', trigger: { entrypoint: 'unresolved', file: 'src/control/b.ts' } },
+    {
+      test: 'test/workers/cli.test.ts',
+      entrypoints: ['src/entrypoints/cli.ts'],
+      deferred: { reason: 'root-closure', entrypoint: 'src/entrypoints/cli.ts', file: 'src/control/b.ts' },
+    },
+    { test: 'test/workers/dynamic.test.ts', entrypoints: 'unresolved', trigger: { reason: 'unresolved', file: 'src/control/b.ts' } },
     {
       test: 'test/workers/via-fixture.test.ts',
       entrypoints: ['src/entrypoints/cli.ts'],
-      deferred: { entrypoint: 'src/entrypoints/cli.ts', file: 'src/control/b.ts' },
+      deferred: { reason: 'root-closure', entrypoint: 'src/entrypoints/cli.ts', file: 'src/control/b.ts' },
     },
   ]);
   const untouched = planValidation('change', policy, change(['src/other.ts']), roots, rootTests, undefined, undefined, sources);

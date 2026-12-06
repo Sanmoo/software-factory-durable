@@ -1,6 +1,6 @@
 // Pure test-runner rules: tiers, the exceptions manifest, lane planning, budgets and the report.
 // Runs directly under Node type stripping (no compilation step), so only erasable TypeScript syntax.
-import type { Graph, ValidationPlan } from './selection.ts';
+import type { CompositionDeferral, CompositionTrigger, Graph, ValidationPlan } from './selection.ts';
 
 export type Tier = 'fast' | 'ci' | 'full';
 export const tierNames: readonly Tier[] = ['fast', 'ci', 'full'];
@@ -282,6 +282,23 @@ export function formatReport(summary: RunSummary): string {
   return lines.join('\n');
 }
 
+function selectedBy(trigger: CompositionTrigger): string {
+  switch (trigger.reason) {
+    case 'root':
+      return `${trigger.file} changed under src/entrypoints/ in the closure of ${trigger.entrypoint}`;
+    case 'unresolved':
+      return `${trigger.file} changed under src/`;
+    case 'own-test':
+      return `${trigger.file}, its own test code, changed`;
+  }
+}
+
+function deferredBy(deferred: CompositionDeferral): string {
+  return deferred.reason === 'imports'
+    ? `${deferred.file} changed in its own import closure`
+    : `${deferred.file} changed in its closure outside src/entrypoints/`;
+}
+
 function validationLines(validation: ValidationSummary): string[] {
   const { plan } = validation;
   const lines = [
@@ -296,15 +313,9 @@ function validationLines(validation: ValidationSummary): string[] {
     lines.push(`  configuration scope ${item.name} selected: ${item.files.join(', ')} (its declared checks and tests, without widening)`);
   for (const item of plan.composition ?? []) {
     const runs = item.entrypoints === 'unresolved' ? 'an entrypoint it cannot resolve (any source)' : item.entrypoints.join(', ');
-    const why = item.trigger
-      ? `selected: runs ${runs}; ${item.trigger.file}${
-          item.trigger.entrypoint === 'test'
-            ? ', its own test code, changed'
-            : ` changed ${item.entrypoints === 'unresolved' ? 'under src/' : `under src/entrypoints/ in the closure of ${item.trigger.entrypoint}`}`
-        }`
-      : item.deferred
-        ? `not selected: runs ${runs}; ${item.deferred.file} changed in its ${item.deferred.entrypoint === 'imports' ? 'own import closure' : 'closure outside src/entrypoints/'}, left to integral validation`
-        : `not selected: runs ${runs}; no changed file in its closure`;
+    let why = `not selected: runs ${runs}; no changed file in its closure`;
+    if (item.trigger) why = `selected: runs ${runs}; ${selectedBy(item.trigger)}`;
+    else if (item.deferred) why = `not selected: runs ${runs}; ${deferredBy(item.deferred)}, left to integral validation`;
     lines.push(`  composition test ${item.test} ${why}`);
     if (item.casesWithoutRoot)
       lines.push(

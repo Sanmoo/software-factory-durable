@@ -170,7 +170,11 @@ export function judgeCanonicalChanges(input: SentinelInput): { findings: { rule:
         ` (static ${seconds(staticMs)} s, tests ${seconds(testsMs)} s over ${selected.length} files${scenarios ? ` and ${input.scenariosMs.length} scenario features` : ''}` +
         `${plan.widened ? `; widened: ${plan.widened}` : ''})`,
     );
-    const roots = new Map(plan.composition?.flatMap(decision => (decision.trigger ? [[decision.test, decision.trigger.entrypoint]] : [])));
+    const roots = new Map(
+      plan.composition?.flatMap(decision =>
+        decision.trigger ? [[decision.test, decision.trigger.reason === 'root' ? decision.trigger.entrypoint : decision.trigger.reason]] : [],
+      ),
+    );
     const why = (file: string) => (plan.widened ? 'widened' : roots.has(file) ? `composition root ${roots.get(file)}` : 'import graph');
     for (const file of [...selected].sort((a, b) => (measured[b] ?? 0) - (measured[a] ?? 0)).slice(0, costliest))
       rows.push(`    ${seconds(measured[file] ?? 0)} s ${file} (${why(file)})`);
