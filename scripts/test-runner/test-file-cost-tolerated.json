@@ -1,7 +1,5 @@
 {
   "$comment": "Tolerance policy of the per-file limit (check test-file-cost, Validation cost quality gate): the test files validation by change can select that cost more than its fileLimitSeconds on the night of adoption (first pass of the integral validation of 2026-12-05), each with the ticket that will reduce it. A list that only shrinks: a tolerated file that fits the limit again, or is no longer judged, fails until its entry is removed in the same change. Changed only by a reviewed change; a run never rewrites it. Read by scripts/test-runner/cost-sentinel.ts.",
   "schemaVersion": 1,
-  "files": [
-    { "file": "test/entrypoints/controller-ownership.test.ts", "ticket": "#473", "reason": "17.1 s alone at load 3.5, ~50 s at load 13–17, on 2026-12-06" }
-  ]
+  "files": []
 }
