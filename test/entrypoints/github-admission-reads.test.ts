@@ -318,3 +318,47 @@ test('ticket 44: a missing file is `missing` at a known commit; an invalid one n
   const unavailable = await failing.repository.readEnvironmentDeclaration!({ repo: worldScope, base: 'main' });
   assert.equal(unavailable.kind, 'unavailable');
 });
+
+test('with the directory switch on, the .factory/ directory is read at the base tip commit, every file with its content and hash', async t => {
+  const dockerfile = 'FROM debian:bookworm\nCOPY setup/install.sh /tmp/\n';
+  const install = '#!/bin/sh\napt-get install -y git\n';
+  const fixture = await githubWorld(t, {
+    issues: [],
+    pulls: [],
+    refs: { main: 'a'.repeat(40) },
+    factoryDirectories: { 'acme/project': { Dockerfile: dockerfile, 'setup/install.sh': install } },
+  });
+  const github = createGitHubAccess({ root: fixture.root, executable: fixture.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const read = await createCodeRepository({ github, factoryDirectory: true }).readEnvironmentDeclaration!({ repo: worldScope, base: 'main' });
+  const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+  assert.deepEqual(read.kind === 'listed' && [read.commit, read.entries], [
+    'a'.repeat(40),
+    [
+      { path: 'Dockerfile', type: 'file', size: dockerfile.length, content: Buffer.from(dockerfile).toString('base64'), sha256: sha256(dockerfile) },
+      { path: 'setup/install.sh', type: 'file', size: install.length, content: Buffer.from(install).toString('base64'), sha256: sha256(install) },
+    ],
+  ]);
+  const reads = (await fixture.trace()).filter(entry => entry.endpoint.includes('/contents/')).map(entry => entry.endpoint);
+  assert.ok(reads.length > 0 && reads.every(endpoint => endpoint.endsWith(`?ref=${'a'.repeat(40)}`)), 'only the pinned commit, never a moving branch name');
+  assert.ok(!reads.some(endpoint => endpoint.includes('environment.yaml')), 'the file declaration is not read');
+});
+
+test('with the directory switch on, an absent .factory/ is missing; symlinks and submodules are reported as such; a directory past the bounds is not downloaded', async t => {
+  const read = async (directory: NonNullable<World['factoryDirectories']>) => {
+    const fixture = await githubWorld(t, { issues: [], pulls: [], factoryDirectories: directory });
+    const github = createGitHubAccess({ root: fixture.root, executable: fixture.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
+    const observed = await createCodeRepository({ github, factoryDirectory: true }).readEnvironmentDeclaration!({ repo: worldScope, base: 'main' });
+    return { observed, contents: (await fixture.trace()).filter(entry => entry.endpoint.includes('/contents/')).length };
+  };
+  const { observedAt: _observedAt, ...absent } = (await read({ 'acme/project': null })).observed;
+  assert.deepEqual(absent, { kind: 'missing', commit: 'b'.repeat(40), layout: 'directory' });
+  const odd = (await read({ 'acme/project': { Dockerfile: 'FROM alpine\n', link: { symlink: '../secrets' }, vendor: { submodule: true } } })).observed;
+  assert.deepEqual(odd.kind === 'listed' && odd.entries.map(entry => [entry.path, entry.type]), [
+    ['Dockerfile', 'file'],
+    ['link', 'symlink'],
+    ['vendor', 'other'],
+  ]);
+  const large = await read({ 'acme/project': Object.fromEntries(Array.from({ length: 70 }, (_, index) => [`f${index}`, 'x'])) });
+  assert.equal(large.observed.kind === 'listed' && large.observed.entries.length, 70);
+  assert.equal(large.contents, 1, 'one listing, no file content fetched');
+});

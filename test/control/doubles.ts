@@ -33,7 +33,7 @@ import type {
 } from '../../src/code-repository/index.js';
 import type { PollingClock } from '../../src/control/types.js';
 import { remainingMs } from '../runner/budget.js';
-import type { EnvironmentDeclarationObservation } from '../../src/contracts/index.js';
+import type { EnvironmentDeclarationRead } from '../../src/contracts/index.js';
 
 /** Ticket 44: the declaration every double repository reports by default (JDK 25 at the base tip 'b'*40). */
 export const declaredEnvironment = { schemaVersion: 1 as const, apk: [{ name: 'openjdk25-jdk', version: '25.0.5.1_p2-r0' }], images: [] };
@@ -134,8 +134,8 @@ export type Remote = {
   >;
   /** Ticket 21: tip of the base `main` in the refs listing (default 'b'*40); changing it models the base merely advancing. */
   main?: string;
-  /** Ticket 44: what readEnvironmentDeclaration observes (default: `declaredEnvironment` at the base tip); not tracked in `calls`. */
-  environment?: EnvironmentDeclarationObservation extends infer O ? (O extends unknown ? Omit<O, 'observedAt'> : never) : never;
+  /** What readEnvironmentDeclaration observes or lists (default: `declaredEnvironment` at the base tip); not tracked in `calls`. */
+  environment?: EnvironmentDeclarationRead extends infer O ? (O extends unknown ? Omit<O, 'observedAt'> : never) : never;
   environmentReads?: number;
   /** The stacks API per repository: absent = native stacks offered; `unsupported` = its 404; `unavailable` = a failed read. */
   stacks?: Record<string, 'unsupported' | Unavailable>;
@@ -655,7 +655,7 @@ export function githubDoubles(remote: Remote) {
           sha256: declaredEnvironmentSha256,
           declaration: declaredEnvironment,
         }),
-      } as EnvironmentDeclarationObservation;
+      } as EnvironmentDeclarationRead;
     },
     findPublication: correlation =>
       track(
