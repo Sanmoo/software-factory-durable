@@ -48,7 +48,7 @@ async function builder(
   guest: Parameters<typeof fileGuest>[0] = {},
 ) {
   const disk = fileGuest(guest);
-  const f = await nativeOwner(context, disk.vm, { profileOrigin: 'factory-development-gondolin-0.14.0-stdin-capacity-v1' });
+  const f = await nativeOwner(context, disk.vm, { profileOrigin: 'factory-lambda-ssh-channel-v1' });
   t.after(() => f.close());
   const tokenFile = join(f.root, 'fonte-token');
   await writeFile(tokenFile, `${sourceToken}\n`, { mode: 0o600 });

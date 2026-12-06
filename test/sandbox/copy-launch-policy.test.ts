@@ -2,10 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { serveOwnerRegistration } from '../../src/sandbox/owner-registration.js';
-import { bootRuntimePaths } from '../../src/sandbox/start.js';
+import { serveBootOwnerOn } from './boot-owner.fixture.js';
 import { connectReadTools } from '../../src/sandbox/read-tools.js';
-import type { WorkerBootHost, WorkerLaunch } from '../../src/platform/host/index.js';
+import { workerRuntimeDirectory, type HostedWorkerBoot, type WorkerLaunch } from '../../src/platform/host/index.js';
 import { connect, protocolVersion } from '../../src/protocol/index.js';
 import type { BootRef } from '../../src/sandbox/lifecycle.js';
 
@@ -33,7 +32,7 @@ const profile: WorkerLaunch['profile'] = {
     ],
   },
 };
-const qualified = { copyOutput: true, profileOrigin: 'factory-development-gondolin-0.14.0-stdin-capacity-v1' as const };
+const qualified = { copyOutput: true, profileOrigin: 'factory-lambda-ssh-channel-v1' as const };
 for (const [capabilities, role] of [
   [undefined, 'builder'],
   [{ copyOutput: true }, 'builder'],
@@ -45,14 +44,14 @@ for (const [capabilities, role] of [
   test(`owner rejects opted-in ${role} launch before ANY worker/guest effect: ${JSON.stringify(capabilities)}`, async () => {
     const root = await mkdtemp('/tmp/lp-');
     try {
-      const runtime = bootRuntimePaths(root, boot).directory;
+      const runtime = workerRuntimeDirectory(root, boot);
       await mkdir(runtime, { recursive: true, mode: 0o700 });
-      const host = new Proxy({} as WorkerBootHost, {
+      const host = new Proxy({} as HostedWorkerBoot, {
         get() {
           assert.fail('must reject before Host launch');
         },
       });
-      const owner = await serveOwnerRegistration(
+      const owner = await serveBootOwnerOn(
         root,
         { workId: context.workId, environmentRef: context.environmentRef, bootRef: boot },
         {
@@ -93,10 +92,10 @@ for (const [capabilities, role] of [
 test('boot availability alone does NOT grant copy to context-only direct registration', async () => {
   const root = await mkdtemp('/tmp/lp-');
   try {
-    const runtime = bootRuntimePaths(root, boot).directory;
+    const runtime = workerRuntimeDirectory(root, boot);
     await mkdir(runtime, { recursive: true, mode: 0o700 });
     let commands = 0;
-    const owner = await serveOwnerRegistration(
+    const owner = await serveBootOwnerOn(
       root,
       { workId: context.workId, environmentRef: context.environmentRef, bootRef: boot },
       {
@@ -105,7 +104,7 @@ test('boot availability alone does NOT grant copy to context-only direct registr
           return { async *output() {}, result: Promise.resolve({ exitCode: 0 }) };
         },
       },
-      {} as WorkerBootHost,
+      {} as HostedWorkerBoot,
       qualified,
     );
     const channel = await connect(join(runtime, 'owner'), {

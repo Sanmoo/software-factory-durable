@@ -29,7 +29,7 @@ async function privateTemporary(t: TestContext) {
     await rm(root, { recursive: true, force: true });
   });
 }
-const qualified = { copyOutput: true, profileOrigin: 'factory-development-gondolin-0.14.0-stdin-capacity-v1' as const };
+const qualified = { copyOutput: true, profileOrigin: 'factory-lambda-ssh-channel-v1' as const };
 const path = `/artifacts/factory-output-${randomUUID()}.txt`;
 function metadata(text = JSON.stringify({ path, bytes: 400000, sha256: 'a'.repeat(64) })): ReadResult {
   const data = Buffer.from(text);

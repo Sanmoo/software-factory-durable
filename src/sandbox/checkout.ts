@@ -1,7 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { z } from 'zod';
 import type { RepositoryFetchCredentials } from '../contracts/index.js';
 
 /** Work-owned checkout request: one repository, its configured base and the Work's own branch. */
@@ -17,7 +16,6 @@ export type CheckoutView = {
   reused: boolean;
   preparedAt: string;
 };
-export type CheckoutResult = { status: 'success'; checkout: CheckoutView } | { status: 'failure' | 'indeterminate'; code: string };
 
 const repositoryName = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/;
 const branchName = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,200}(?<![./])$/;
@@ -28,22 +26,6 @@ const validCacheRequest = (request: CacheRequest) =>
   Number.isSafeInteger(request.repositoryId) &&
   request.repositoryId > 0 &&
   branchName.test(request.base);
-const metadataSchema = z.strictObject({
-  version: z.literal(1),
-  path: z.literal('/workspace/checkout'),
-  repository: z.string(),
-  repositoryId: z.number().int().positive(),
-  base: z.string(),
-  branch: z.string(),
-  baseCommit: z.string().regex(/^[0-9a-f]{40,64}$/),
-  origin: z.string(),
-  preparedAt: z.iso.datetime(),
-  cache: z.literal('factory-exclusive-bare'),
-  clone: z.literal('no-hardlinks'),
-  // Outcome kind of the self-revocation of the one-fetch host credential (absent in metadata written before ticket 20).
-  fetchCredentialRevocation: z.enum(['revoked', 'already-invalid', 'failed', 'unknown', 'impossible', 'not-attempted']).optional(),
-});
-
 /** What a mutation of the bare cache needs to know of a repository: its identity, its fetch grant and the branch fetched. */
 type CacheRequest = Pick<CheckoutRequest, 'repository' | 'repositoryId' | 'installationId' | 'base'>;
 type FetchedBase = { cache: string; home: string; gitLock: string; baseCommit: string; fetchCredentialRevocation: string };
@@ -66,21 +48,6 @@ async function privateDirectory(path: string) {
   if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== process.getuid?.() || info.mode & 0o077)
     throw new CheckoutFailure('failure', 'CHECKOUT_PATH_UNSAFE');
 }
-async function durableJson(path: string, value: unknown) {
-  const file = await open(path, 'wx', 0o600);
-  try {
-    await file.writeFile(JSON.stringify(value));
-    await file.sync();
-  } finally {
-    await file.close();
-  }
-  const directory = await open(join(path, '..'), 'r');
-  try {
-    await directory.sync();
-  } finally {
-    await directory.close();
-  }
-}
 const exists = (path: string) =>
   lstat(path).then(
     () => true,
@@ -90,13 +57,6 @@ const exists = (path: string) =>
     },
   );
 
-/**
- * Host preparation of a Work's own Git checkout (spec §7.3). Factory-exclusive bare cache per repository at <root>/cache/git/<id>.git,
- * never under environments/ (never mounted). Per repository, fetch -> completed local clone -> next preparation are sequenced in THIS
- * owner (an in-memory chain, not a lock service); distinct repositories proceed in parallel. Git runs with an empty template, no hooks
- * path, no system/global/personal config and filters/LFS disabled, so no repository or personal hook/script/plugin executes on the host.
- * A continuation reuses the recorded checkout WITHOUT running git in the guest-writable tree.
- */
 /**
  * Cross-process exclusive lock on <cache>/<id>.lock held by a `flock` child for the whole fetch -> clone sequence (released on exit or if
  * this process dies: the child sees EOF). Bounded wait; never a takeover.
@@ -149,11 +109,17 @@ export function gitEnvironment(home: string, token?: string): Record<string, str
   };
 }
 
+/**
+ * Host copies of a repository from the Factory-exclusive bare cache per repository at <root>/cache/git/<id>.git (never mounted into a
+ * guest). Per repository, fetch -> completed local clone -> next copy are sequenced in THIS owner (an in-memory chain, not a lock service);
+ * distinct repositories proceed in parallel. Git runs with an empty template, no hooks path, no system/global/personal config and
+ * filters/LFS disabled, so no repository or personal hook/script/plugin executes on the host.
+ */
 export function createCheckouts(options: {
   root: string;
   fetch: RepositoryFetchCredentials;
   lockWaitSeconds?: number;
-  /** Upstream fetch URL; GitHub by default. Tests substitute a local file:// fixture. The checkout's origin is ALWAYS the GitHub URL. */
+  /** Upstream fetch URL; GitHub by default. Tests substitute a local file:// fixture. */
   remoteUrl?: (scope: { repository: string }) => string;
 }) {
   const chains = new Map<number, Promise<unknown>>();
@@ -161,9 +127,8 @@ export function createCheckouts(options: {
 
   /**
    * `lock`: the repository's git lock, held by `flock` for the lifetime of THIS git process (it survives a controller crash with it).
-   * `shared`: git creates with the umask `022` instead of the controller's `077`, so the guest's reviewer user reads what it writes.
    */
-  async function run(args: string[], cwd: string, home: string, token?: string, timeout = 600000, lock?: string, shared = false) {
+  async function run(args: string[], cwd: string, home: string, token?: string, timeout = 600000, lock?: string) {
     // Fixed argv/env; output never recorded (it could echo remote text). Exit code is the observation.
     const env = gitEnvironment(home, token);
     const fixed = [
@@ -188,11 +153,10 @@ export function createCheckouts(options: {
       '-c',
       'init.templateDir=',
     ];
-    const git = shared ? ['/bin/sh', '-c', 'umask 022 && exec /usr/bin/git "$@"', 'git'] : ['/usr/bin/git'];
     return new Promise<string>((resolve, reject) => {
       execFile(
-        lock ? '/usr/bin/flock' : git[0]!,
-        [...(lock ? ['--exclusive', lock, ...git] : git.slice(1)), ...fixed, ...args],
+        lock ? '/usr/bin/flock' : '/usr/bin/git',
+        [...(lock ? ['--exclusive', lock, '/usr/bin/git'] : []), ...fixed, ...args],
         { cwd, env, timeout, maxBuffer: 1024 * 1024, shell: false, encoding: 'utf8' },
         (error, stdout) => (error ? reject(new CheckoutFailure('indeterminate', 'CHECKOUT_GIT_FAILED')) : resolve(stdout.trim())),
       );
@@ -283,57 +247,6 @@ export function createCheckouts(options: {
     return { cache, home, gitLock, baseCommit, fetchCredentialRevocation };
   }
 
-  async function workCheckout(environment: string, request: CheckoutRequest, fetched: FetchedBase): Promise<CheckoutView> {
-    const { cache, home, gitLock, baseCommit, fetchCredentialRevocation } = fetched;
-    const checkout = join(environment, 'workspace', 'checkout');
-    // cwd is the Factory-owned home, never the workspace: no repository discovery above the new checkout. Only this never-booted,
-    // Factory-created clone is touched by host git, and only now (never on continuation).
-    await run(
-      ['clone', '--quiet', '--no-hardlinks', '--template=', '--no-checkout', '--single-branch', '--branch', request.base, '--', cache, checkout],
-      home,
-      home,
-      undefined,
-      600000,
-      gitLock,
-      true,
-    );
-    const origin = github(request.repository);
-    await run(['-C', checkout, 'remote', 'set-url', 'origin', origin], home, home, undefined, 600000, gitLock, true);
-    await run(['-C', checkout, 'checkout', '--quiet', '--no-track', '-b', request.branch, baseCommit], home, home, undefined, 600000, gitLock, true);
-    if (
-      (await exists(join(checkout, '.git', 'objects', 'info', 'alternates'))) ||
-      (await run(['-C', checkout, 'config', '--get', 'remote.origin.url'], home, home, undefined, 600000, gitLock)) !== origin ||
-      (await readdir(join(checkout, '.git', 'hooks')).catch(() => [])).length
-    )
-      throw new CheckoutFailure('indeterminate', 'CHECKOUT_VERIFICATION_FAILED');
-    const preparedAt = new Date().toISOString();
-    await durableJson(join(environment, 'checkout.json'), {
-      version: 1,
-      path: '/workspace/checkout',
-      repository: request.repository,
-      repositoryId: request.repositoryId,
-      base: request.base,
-      branch: request.branch,
-      baseCommit,
-      origin,
-      preparedAt,
-      cache: 'factory-exclusive-bare',
-      clone: 'no-hardlinks',
-      fetchCredentialRevocation,
-    });
-    return {
-      path: '/workspace/checkout',
-      repository: request.repository,
-      repositoryId: request.repositoryId,
-      base: request.base,
-      branch: request.branch,
-      baseCommit,
-      origin,
-      reused: false,
-      preparedAt,
-    };
-  }
-
   /** Per repository, one cache mutation at a time in this owner; each gets its own throwaway git home. */
   function sequenced<T>(repositoryId: number, mutation: (home: string) => Promise<T>): Promise<T> {
     const previous = chains.get(repositoryId) ?? Promise.resolve();
@@ -381,59 +294,6 @@ export function createCheckouts(options: {
         // Refused before the cache is touched: a name is one copy of one attempt, never refreshed in place.
         if (await exists(join(request.directory, request.name))) return { status: 'failure', code: 'INVESTIGATION_CLONE_EXISTS' };
         return await sequenced(request.repositoryId, home => first(request, home, fetched => investigationClone(request, fetched)));
-      } catch (error) {
-        return error instanceof CheckoutFailure
-          ? { status: error.status, code: error.code }
-          : { status: 'indeterminate', code: 'CHECKOUT_PREPARATION_UNAVAILABLE' };
-      }
-    },
-    /** `environment` is the prepared environment directory (adapter-owned); only `workspace/checkout` is guest-visible. */
-    async prepare(environment: string, request: CheckoutRequest): Promise<CheckoutResult> {
-      if (!validCacheRequest(request) || !branchName.test(request.branch)) {
-        return { status: 'failure', code: 'CHECKOUT_REQUEST_INVALID' };
-      }
-      try {
-        const recorded = join(environment, 'checkout.json');
-        if (await exists(recorded)) {
-          const metadata = metadataSchema.safeParse(JSON.parse(await readFile(recorded, 'utf8')));
-          if (!metadata.success) return { status: 'indeterminate', code: 'CHECKOUT_METADATA_INVALID' };
-          const value = metadata.data;
-          if (
-            value.repository !== request.repository ||
-            value.repositoryId !== request.repositoryId ||
-            value.base !== request.base ||
-            value.branch !== request.branch
-          ) {
-            return { status: 'failure', code: 'CHECKOUT_IDENTITY_MISMATCH' };
-          }
-          if (!(await lstat(join(environment, 'workspace', 'checkout'))).isDirectory()) return { status: 'indeterminate', code: 'CHECKOUT_WORKSPACE_MISSING' };
-          return {
-            status: 'success',
-            checkout: {
-              path: value.path,
-              repository: value.repository,
-              repositoryId: value.repositoryId,
-              base: value.base,
-              branch: value.branch,
-              baseCommit: value.baseCommit,
-              origin: value.origin,
-              reused: true,
-              preparedAt: value.preparedAt,
-            },
-          };
-        }
-        // One-shot intent before any effect: an earlier partial preparation is never retried nor adopted.
-        try {
-          await durableJson(join(environment, 'checkout-intent.json'), { version: 1, ...request, at: new Date().toISOString() });
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === 'EEXIST') return { status: 'indeterminate', code: 'CHECKOUT_PREPARATION_INCOMPLETE' };
-          throw error;
-        }
-        if (await exists(join(environment, 'workspace', 'checkout'))) return { status: 'indeterminate', code: 'CHECKOUT_PREPARATION_INCOMPLETE' };
-        // Host git may only create the checkout before ANY guest could have written the workspace (spec §7.3).
-        if ((await readdir(environment)).some(name => name.startsWith('boot-'))) return { status: 'failure', code: 'CHECKOUT_REQUIRES_UNBOOTED_ENVIRONMENT' };
-        const checkout = await sequenced(request.repositoryId, home => first(request, home, fetched => workCheckout(environment, request, fetched)));
-        return { status: 'success', checkout };
       } catch (error) {
         return error instanceof CheckoutFailure
           ? { status: error.status, code: error.code }

@@ -1,7 +1,7 @@
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { constants } from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
-import { lstat, mkdir, mkdtemp, open, readFile, readlink, realpath, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, readFile, realpath, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { workerLaunchSchema, type WorkerLaunch } from './worker-bootstrap.js';
 import { fileURLToPath } from 'node:url';
@@ -28,71 +28,6 @@ const bindingSchema = z.strictObject({
   invocationId: z.string().min(1).max(128),
   role: z.enum(['standards', 'spec', 'builder']),
 });
-const hostSchema = z.strictObject({
-  workId: z.string().min(1).max(512),
-  environmentRef: z.string().regex(/^env-[a-f0-9]{64}$/),
-  bootRef,
-  unit: z.string(),
-  invocation: z.string().regex(/^[a-f0-9]{32}$/),
-  cgroup: z.string(),
-  cgroupNamespace: z.string().regex(/^cgroup:\[[0-9]+\]$/),
-  mountNamespace: z.string().regex(/^mnt:\[[0-9]+\]$/),
-  runtimeDirectory: z.string().min(1),
-});
-
-/** Technical input from the boot owner's existing supervision/runtime gates.
- * This DTO is not authorization, an independent observation, or a new group. */
-export type WorkerBootHost = z.infer<typeof hostSchema>;
-
-/** Pure technical projection, not a spawn/start observation or Control authority.
- * Only launchWorker below executes it inside the already bound boot owner. */
-export function planWorkerLaunch(hostInput: unknown, bindingInput: unknown) {
-  const host = hostSchema.safeParse(hostInput);
-  const binding = bindingSchema.safeParse(bindingInput);
-  if (!host.success || !binding.success) throw new Error('WORKER_LAUNCH_INVALID');
-  const boot = host.data;
-  const request = binding.data;
-  const unit = `factory-sandbox-${boot.bootRef}.service`;
-  const uid = process.getuid?.();
-  const cgroup = `/user.slice/user-${uid}.slice/user@${uid}.service/app.slice/${unit}`;
-  if (
-    boot.workId !== request.workId ||
-    boot.environmentRef !== request.environmentRef ||
-    boot.bootRef !== request.bootRef ||
-    boot.unit !== unit ||
-    boot.cgroup !== cgroup ||
-    !isAbsolute(boot.runtimeDirectory) ||
-    resolve(boot.runtimeDirectory) !== boot.runtimeDirectory
-  )
-    throw new Error('WORKER_BOOT_MISMATCH');
-  if (process.versions.node.split('.')[0] !== '24' || !isAbsolute(process.execPath)) throw new Error('WORKER_NODE24_REQUIRED');
-  return {
-    executionEnabled: false as const,
-    executable: process.execPath,
-    argv: [fileURLToPath(new URL('../../entrypoints/worker.js', import.meta.url))],
-    // A future launcher must use this closed FD projection, not inherited stdio
-    // or the controller's lock FD. Planning alone does not prove FD isolation.
-    stdio: ['ignore', 'ignore', 'ignore', 'ipc'] as const,
-    detached: false as const,
-    env: {
-      PATH: '',
-      LANG: 'C',
-      LC_ALL: 'C',
-      NODE_DISABLE_COMPILE_CACHE: '1',
-      TMPDIR: join(boot.runtimeDirectory, 't'),
-      XDG_CACHE_HOME: join(boot.runtimeDirectory, 'c'),
-    },
-    binding: request,
-    supervision: {
-      unit: boot.unit,
-      invocation: boot.invocation,
-      cgroup: boot.cgroup,
-      cgroupNamespace: boot.cgroupNamespace,
-      mountNamespace: boot.mountNamespace,
-    },
-  };
-}
-
 /**
  * v2 ticket 06: a boot whose guest is NOT a process of this host (no systemd unit owns it). Its workers are children of the trusted host
  * process that owns the boot's tool channel and its owner endpoint (the controller owner process); the boot identity and the private
@@ -358,7 +293,7 @@ export function secretChannelEndCode(reason: SecretChannelFailure): string {
 /** Spawn only inside the existing correlated boot owner. Failures after claiming
  * remain uncertain: caller retains its invocation tombstone and must not retry. */
 export async function launchWorker(
-  host: WorkerBootHost | HostedWorkerBoot,
+  host: HostedWorkerBoot,
   input: WorkerLaunch,
   endpoint: string,
   root: string,
@@ -377,8 +312,7 @@ export async function launchWorker(
     invocationId: request.context.invocationId,
     role: request.context.role,
   };
-  const hosted = 'supervision' in host ? host : null;
-  const plan = hosted ? planHostedLaunch(hosted, binding) : planWorkerLaunch(host, binding);
+  const plan = planHostedLaunch(host, binding);
   // Ticket 59: derived before any effect, so an invalid budget never leaves a spawned child without its receiver.
   const secretSyncs = secretSyncLimit(sessionRequestBudget(request));
   await privatePath(host.runtimeDirectory);
@@ -412,10 +346,8 @@ export async function launchWorker(
     recordsRoot: root,
   };
   if (Buffer.byteLength(JSON.stringify(bootstrap)) > 65536 || signal.aborted) throw new Error('WORKER_BOOTSTRAP_INVALID');
-  if (hosted) {
-    // The owner endpoint this process serves for the boot must be the one of the runtime directory the worker is created in.
-    if ((await hosted.ownerEndpoint(request.context)) !== join(host.runtimeDirectory, 'owner') || signal.aborted) throw new Error('WORKER_BOOT_MISMATCH');
-  } else await supervisedByUnit(host as WorkerBootHost, request, root, signal);
+  // The owner endpoint this process serves for the boot must be the one of the runtime directory the worker is created in.
+  if ((await host.ownerEndpoint(request.context)) !== join(host.runtimeDirectory, 'owner') || signal.aborted) throw new Error('WORKER_BOOT_MISMATCH');
   // A hosted boot has no cgroup to end what the worker leaves, so its Claude Code binary dies with it (`spawnClaudeCode` in Workers).
   const child = spawn(plan.executable, plan.argv, {
     stdio: [...plan.stdio],
@@ -423,21 +355,6 @@ export async function launchWorker(
     env: { ...plan.env, TMPDIR: join(directory, 't'), XDG_CACHE_HOME: join(directory, 'c') },
   });
   return superviseWorker(child, request, root, sessionsDirectory, signal, secrets, secretSyncs, relay, onHandoff, bootstrap);
-}
-async function supervisedByUnit(host: WorkerBootHost, request: WorkerLaunch, root: string, signal: AbortSignal) {
-  const state = await unitState(host.unit);
-  if (
-    state.ActiveState !== 'active' ||
-    state.MainPID !== String(process.pid) ||
-    state.InvocationID !== host.invocation ||
-    state.ControlGroup !== host.cgroup ||
-    (await readFile('/proc/self/cgroup', 'utf8')).trim() !== `0::${host.cgroup}` ||
-    (await readlink('/proc/self/ns/cgroup')) !== host.cgroupNamespace ||
-    (await readlink('/proc/self/ns/mnt')) !== host.mountNamespace ||
-    (await workerOwnerEndpoint(root, request.context)) !== join(host.runtimeDirectory, 'owner') ||
-    signal.aborted
-  )
-    throw new Error('WORKER_BOOT_MISMATCH');
 }
 /** The launched child's protocol (start receipt, result, handoff, secrets, questions): the same whatever supervises the boot. */
 function superviseWorker(

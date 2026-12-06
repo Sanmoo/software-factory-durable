@@ -3,12 +3,11 @@ import { spawnSync } from 'node:child_process';
 import { parser } from './write-source-guard.fixture.js';
 import { boundBashTools } from '../../src/sandbox/bash-tools.js';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { test } from 'node:test';
 import { createRecords } from '../../src/records/index.js';
 import { serveReadTools, connectReadTools, type GuestOwner, type ToolContext } from '../../src/sandbox/read-tools.js';
 import { remainingMs } from '../runner/budget.js';
-import { sourceShape } from '../architecture/source-text.js';
 
 const context: ToolContext = {
   workId: 'work',
@@ -26,7 +25,7 @@ function deferred() {
   });
   return { promise, resolve };
 }
-const qualified = { profileOrigin: 'factory-development-gondolin-0.14.0-stdin-capacity-v1' as const, copyOutput: true };
+const qualified = { profileOrigin: 'factory-lambda-ssh-channel-v1' as const, copyOutput: true };
 // Trusted, explicitly qualified VM receipt DOUBLE. This does NOT prove native
 // SDK execution, kernel FD behavior, backpressure, physical cessation or durability.
 async function fixture(
@@ -48,7 +47,7 @@ async function fixture(
     vm: GuestOwner;
     direct: ReturnType<typeof boundBashTools>;
   }) => Promise<void>,
-  caps: { profileOrigin?: 'factory-development-gondolin-0.14.0-stdin-capacity-v1'; copyOutput?: boolean } = qualified,
+  caps: { profileOrigin?: 'factory-lambda-ssh-channel-v1'; copyOutput?: boolean } = qualified,
   mode:
     | 'ok'
     | 'mismatch'
@@ -478,22 +477,4 @@ test('trusted policy is snapshotted, not a mutable caller claim', async () => {
     if (bash.status !== 'success') return;
     assert.equal((await tools.executeTool({ name: 'bash', operation: 'copy-output', reference: bash.reference, callId: 'copy' })).status, 'success');
   }, caps);
-});
-
-test('actual adapter SOURCE stamps verified private SDK origin into same VM owner seam only', async () => {
-  // Source inspection only. Never imports/evaluates the SDK, invokes adapter boot,
-  // or treats the test receipt DOUBLE as native qualification evidence.
-  const source = sourceShape(await readFile(new URL('../../../src/sandbox/adapter.ts', import.meta.url), 'utf8'));
-  const selected = source.indexOf('await loadDevelopmentGondolinSdk()');
-  const stamped = source.indexOf("const profileOrigin = 'factory-development-gondolin-0.14.0-stdin-capacity-v1' as const");
-  const created = source.indexOf('vm = await VM.create(');
-  const registered = source.indexOf('readTools = await serveOwnerRegistration(');
-  assert.ok(selected > 0 && selected < stamped && stamped < created && created < registered);
-  assert.match(
-    source.slice(registered),
-    /bootRef: boot }, vm,\s*\{[^;]+runtimeDirectory: runtime.directory }, \{ profileOrigin, copyOutput: true, reviewerBash: true }\)/,
-  );
-  // Boot availability alone is not per-invocation selection. Executable launch
-  // policy tests separately prove absent/false and context-only default deny.
-  assert.equal(source.match(/copyOutput: true/g)?.length, 1);
 });

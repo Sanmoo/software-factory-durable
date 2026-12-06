@@ -14,7 +14,7 @@ import { serveLambdaTools, type LambdaEnvironmentEnd } from './tools.js';
 /**
  * v2 ticket 06: the boot owner of a Lambda boot. The guest is not a process of this host, so no per-boot systemd unit exists: the owner
  * endpoint, the tool bindings of every invocation and the worker processes all live in the trusted host process that started the boot
- * (the controller owner). The endpoint protocol and the worker launch contract are the ones of the Gondolin boot owner; the adapter
+ * (the controller owner). The endpoint protocol and the worker launch contract are the shared boot owner's (`serveBootOwner`); the adapter
  * supplies only its parts (`BootOwnerParts`): the boot's SSH channel bound per role, and a hosted worker launch.
  */
 export type LambdaWorkerLauncher = BootOwnerParts['launch'];

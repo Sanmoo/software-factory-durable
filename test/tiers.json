@@ -5,18 +5,6 @@
       "slow": true,
       "reason": "Starts the real factory web seven times (four refusals, two release guards, one SIGTERM) over real HTTP; the refresh period runs on a clock the test advances (dashboard-refresh-clock), never waited. 6.4 s alone at load ~2 (2026-12-02)."
     },
-    "test/entrypoints/normal-activations.test.ts": {
-      "slow": true,
-      "reason": "4 public normal activations (Read, Edit, OAuth success and http500), each a new Node24 worker, on one shared adapter→owner boot. 7 to 9.5 s alone at load ~2 (2026-12-02)."
-    },
-    "test/entrypoints/normal-oauth.test.ts": {
-      "slow": true,
-      "reason": "2 modes (deadline, abort), each forking a whole adapter→owner→Node24 worker chain; the deadline elapses when the held request arrives. ~5 s alone."
-    },
-    "test/entrypoints/normal-edit.test.ts": {
-      "slow": true,
-      "reason": "1 mode (eof), forking a whole adapter→owner→Node24 worker chain. ~4 s alone."
-    },
     "test/entrypoints/release-install.test.ts": {
       "slow": true,
       "reason": "Extracts the run's real release build and runs its launcher with the private Node: 178 s in the ci lane (2026-12-01). Cheap coverage in ci: release-verification (release:* and permissions:* checks), release-composition (WORKER_PROFILE_UNSUPPORTED), release-inventory (service unit), controller-ownership (lock). Only the real build proves: release:node ok with the private Node and the worker profile refusal reaching the CLI as CONFIGURATION_UNSUPPORTED before the storage opens. The private directories setup creates, the absence of a service definition and a doctor that expects no guest assets are the @release scenarios' (e2e-release). Only the integral validation runs it, with the release family (release-family in scripts/test-runner/policy.json); validation by change never does."
@@ -57,14 +45,6 @@
       "slow": true,
       "reason": "Launches the real Claude Code binary under a Triager agent process, with local MCP server doubles, in each of its 3 tests: 3.3 s alone (2026-12-06). Only the agent process boundary proves the binary never gets a server's address or token: the doubled Harness runs the MCP client and the tools in the test process."
     },
-    "test/sandbox/gondolin-sdk-profile.test.ts": {
-      "full": true,
-      "reason": "Copies and hashes the pinned Gondolin distribution (407 files) in eleven private fixtures (107 s for nine) in the ci lane (2026-12-01). Every ci run prepares and verifies the real profile in the prepare-sdk step. Cheap coverage in ci: gondolin-sdk-profile-paths (GONDOLIN_UNSAFE_PATH before anything is read). Nightly only: the other GONDOLIN_* refusals, which need the pinned distribution copy."
-    },
-    "test/workers/public-bash-copy.test.ts": {
-      "slow": true,
-      "reason": "Two full adapter→owner→Node24 native Bash forks (copy ok, copy failed). ~5 s alone (2026-12-02)."
-    },
     "test/workers/worker-image-process.test.ts": {
       "slow": true,
       "reason": "Two fixed-worker Node spawns (a clean and a secret image). ~4 s alone."
@@ -100,10 +80,6 @@
     "test/control/review28-crash.test.ts": {
       "slow": true,
       "reason": "Real SIGKILL of a controller child process at two review handoff cuts (lost opinion carried; retry wait reservation released), then a new Control on the same storage. One scenario per mechanism; variations are pure rule tests."
-    },
-    "test/workers/public-copy-read.test.ts": {
-      "slow": true,
-      "reason": "One adapter→owner→Node24 chain with two worker spawns (Builder copy/Read, a selecting reviewer). ~4 s alone (2026-12-02)."
     },
     "test/entrypoints/triage-intervention.test.ts": {
       "slow": true,
@@ -163,10 +139,6 @@
     "test/runner/fresh-tree.test.ts": {
       "full": true,
       "reason": "Nightly only: 143 s in the ci lane is too expensive for the per-integration gate (supervisor, 2026-11-15); the ordering rule is covered in fast by runner.test.ts. Detached temp worktree of HEAD plus a 273 MB node_modules copy, then the whole ci static stage (prepare-sdk, tsc once, ESLint, dependency-cruiser) in it. ~40 s alone, 143 s in the ci lane at load ~15 (2026-11-15)."
-    },
-    "test/workers/claude-code-unit-kill.test.ts": {
-      "requires": ["systemd-user"],
-      "reason": "Runs a Builder worker in a transient unit of the user manager (systemd-run --scope) and kills it. Requires the systemd user manager: a host without one, like the Factory's Alpine guest, runs it in no tier and the report lists it."
     }
   }
 }

@@ -20,7 +20,7 @@ import type { GuestExecRequest, GuestExecResult, GuestUser, LambdaChannel } from
 /**
  * v2 ticket 05 (V2-02 Executar ferramenta, V2-20, V2-23, V2-24, V2-26): the role tools of the MVP over a Lambda boot. Nothing of the
  * tool contract is forked: the same owner transport (`serveReadTools`), the same guest programs and the same result codes run, with the
- * boot's SSH channel standing where the Gondolin VM stands (`GuestOwner`).
+ * boot's SSH channel standing as the guest (`GuestOwner`).
  *
  * Authenticating the tunnel authorizes nothing. Each invocation is bound by the HOST to one role on one boot, and the role decides two
  * independent layers: the tools the binding accepts (reviewers: `read` and `bash`) and the guest Unix user its programs run as (`reviewer`:
@@ -174,7 +174,7 @@ async function gather(stdin: string | AsyncIterable<Buffer> | undefined): Promis
 
 /**
  * What a channel outcome means to the tool backends. ONLY an exit status of the program is a result; a connection that was refused, lost
- * or closed gives none, and the backends then answer with their own "effects unknown" codes, as for a Gondolin exec that did not settle.
+ * or closed gives none, and the backends then answer with their own "effects unknown" codes, as for an exec that did not settle.
  * A drop under a program that STARTED carries how the adapter left it (v2 ticket 11): the backends report the uncertain effect and, when
  * the orphan was ended, answer "indeterminate" instead of ending the invocation.
  */

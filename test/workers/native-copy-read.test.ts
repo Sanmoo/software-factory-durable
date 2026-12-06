@@ -17,7 +17,7 @@ const context: ToolContext = {
   bootRef: 'boot',
   phaseId: 'phase',
 };
-const qualified = { copyOutput: true, profileOrigin: 'factory-development-gondolin-0.14.0-stdin-capacity-v1' as const };
+const qualified = { copyOutput: true, profileOrigin: 'factory-lambda-ssh-channel-v1' as const };
 const source = Buffer.from('\ufeffGIF89a synthetic-secret\n' + 'prefix\n'.repeat(9000) + 'target\nlast');
 function guest(data = source) {
   const files = new Map<string, Buffer>();

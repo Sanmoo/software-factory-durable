@@ -83,8 +83,6 @@ export type Owner = {
   role?: 'standards' | 'spec';
   /** Files the guest disk holds when the worker starts, by guest path. */
   files?: Record<string, string>;
-  /** The worker runs in a transient systemd unit of its own, as under the Gondolin boot owner; absent, a plain child, as on the Lambda. */
-  unit?: true;
 };
 
 const launcherEnvironment = { ...process.env };
@@ -152,26 +150,10 @@ export async function launch(t: TestContext, turns: ScriptedTurn[], owner: Owner
     mode: 0o600,
   });
   // The launcher's own environment holds the decoy while the worker runs; the worker's environment is closed.
-  // A scope keeps the forked worker this process's child, with its IPC, inside a unit cgroup of the user manager. The manager's
-  // address is for systemd-run only, and the scope's invocation id is dropped: the worker's environment stays the closed one.
-  const scope = [
-    '--user',
-    '--scope',
-    '--quiet',
-    '--collect',
-    `--unit=factory-test-worker-${randomUUID()}`,
-    '/usr/bin/env',
-    '-u',
-    'XDG_RUNTIME_DIR',
-    '-u',
-    'INVOCATION_ID',
-    process.execPath,
-  ];
   // The worker on Claude Code never opens a Pi session: the main file of the pi SDK is absent for it.
   const absentPiSdk = ['--import', fileURLToPath(new URL('./pi-sdk-index-absent.js', import.meta.url))];
   const child = fork(fileURLToPath(new URL('../../src/entrypoints/worker.js', import.meta.url)), [], {
-    execPath: owner.unit ? '/usr/bin/systemd-run' : process.execPath,
-    execArgv: [...(owner.unit ? scope : process.execArgv), ...absentPiSdk],
+    execArgv: [...process.execArgv, ...absentPiSdk],
     env: {
       PATH: '',
       LANG: 'C',
@@ -179,7 +161,6 @@ export async function launch(t: TestContext, turns: ScriptedTurn[], owner: Owner
       NODE_DISABLE_COMPILE_CACHE: '1',
       TMPDIR: join(f.root, 't'),
       XDG_CACHE_HOME: join(f.root, 'c'),
-      ...(owner.unit ? { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid!()}` } : {}),
     },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });

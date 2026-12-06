@@ -59,7 +59,7 @@ test('a correctly installed account validates: identity, operation role, region,
     'simulatePermissions',
   ]);
   assert.ok(fake.calls.every(call => call.awsProfile === 'factory' && call.region === 'us-east-1'));
-  // No Gondolin host diagnostics for a Lambda installation.
+  // No host VM diagnostics for a Lambda installation.
   assert.equal(check('kvm-access'), undefined);
   assert.equal(check('lambda-runtime')?.status, 'unverified');
 });

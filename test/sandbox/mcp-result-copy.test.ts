@@ -5,7 +5,7 @@ import { createRecords } from '../../src/records/index.js';
 import type { ReadBinding, ToolContext } from '../../src/sandbox/read-tools.js';
 import { fileGuest, nativeOwner } from './native-owner.fixture.js';
 
-// The copy of a Builder's MCP result at the owner the Gondolin adapter serves: the worker recorded the whole text in the Records of the
+// The copy of a Builder's MCP result at the boot owner: the worker recorded the whole text in the Records of the
 // installation, and the owner streams that capture into a new file of the guest. The guest is a double of the fixed programs.
 const builder: ToolContext = {
   workId: 'mcp-work',
@@ -16,7 +16,7 @@ const builder: ToolContext = {
   bootRef: 'mcp-boot',
   phaseId: 'mcp-phase',
 };
-const qualified = { profileOrigin: 'factory-development-gondolin-0.14.0-stdin-capacity-v1' as const };
+const qualified = { profileOrigin: 'factory-lambda-ssh-channel-v1' as const };
 
 async function owner(t: TestContext, context: ToolContext, options: Pick<ReadBinding, 'profileOrigin' | 'copyOutput'> = qualified) {
   const disk = fileGuest();

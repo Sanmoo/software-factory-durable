@@ -13,7 +13,6 @@ import {
   verifyLambdaPreservedSource,
   type GuestRoots,
 } from '../../src/sandbox/lambda/artifacts.js';
-import { observeProposal } from '../../src/sandbox/proposal-identity.js';
 import type { LambdaChannel } from '../../src/sandbox/index.js';
 import { remainingMs } from '../runner/budget.js';
 
@@ -61,17 +60,13 @@ async function guestDisk(t: TestContext) {
   return { environment, checkout, artifacts, roots, index };
 }
 
-test('the proposal identity computed in the guest answers like the host read: same index hash, consistent, and it changes when an indexed file changes', async t => {
+test('the proposal identity computed in the guest: the index hash, its entries, consistent, and it changes when an indexed file changes', async t => {
   const disk = await guestDisk(t);
   const channel = localChannel();
   const before = await observeLambdaProposal(channel, 1, disk.roots);
-  const host = await observeProposal(disk.environment, 1);
   assert.equal(before.status, 'observed', JSON.stringify(before));
-  assert.equal(host.status, 'observed');
-  if (before.status !== 'observed' || host.status !== 'observed') return;
-  assert.deepEqual([before.indexSha256, before.entries, before.consistent], [host.indexSha256, host.entries, host.consistent]);
-  assert.equal(before.indexSha256, sha(disk.index));
-  assert.equal(before.consistent, true);
+  if (before.status !== 'observed') return;
+  assert.deepEqual([before.indexSha256, before.entries, before.consistent], [sha(disk.index), 3, true]);
   // Unchanged proposal: the same identity twice.
   const again = await observeLambdaProposal(channel, 1, disk.roots);
   assert.equal(again.status === 'observed' && again.sha256, before.sha256);

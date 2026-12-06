@@ -455,7 +455,7 @@ test('read and edit-source capture drain both pipes required by native ExecProce
           return {
             async *output() {
               outputAttempts++;
-              // Actual pinned ExecProcess.output contract (gondolin dist/src/exec.js:298–303), not VM execution.
+              // The GuestOwner exec output contract, not VM execution.
               if (options?.stdout !== 'pipe' || options.stderr !== 'pipe') throw new Error('stdout/stderr are not piped');
               yield { stream: 'stdout', data: Buffer.from('alpha\n') };
               stderrDrained++;

@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { mock, test } from 'node:test';
-import type { WorkerBootHost } from '../../src/platform/host/index.js';
+import type { HostedWorkerBoot } from '../../src/platform/host/index.js';
 import type { BootRef } from '../../src/sandbox/lifecycle.js';
 
-// Real owner registration + Protocol; only the systemd-bound worker spawn (launchWorker) and the VM are doubled.
+// Real owner registration + Protocol; only the worker spawn (launchWorker) and the VM are doubled.
 const actual = await import('../../src/platform/host/index.js');
 const delivered: unknown[] = [];
 let notify: ((event: Record<string, unknown>) => void) | undefined;
@@ -31,7 +31,7 @@ mock.module(new URL('../../src/platform/host/index.js', import.meta.url).href, {
     },
   },
 });
-const { serveOwnerRegistration } = await import('../../src/sandbox/owner-registration.js');
+const { serveBootOwnerOn } = await import('./boot-owner.fixture.js');
 const { connect, protocolVersion } = await import('../../src/protocol/index.js');
 
 const boot = 'boot-66666666-2222-4333-8444-555555555555' as const;
@@ -70,11 +70,11 @@ test('AC3: the owner forwards the suspended Builder handoff to the host-boot cha
       throw new Error('no guest command in this test');
     },
   };
-  const server = await serveOwnerRegistration(
+  const server = await serveBootOwnerOn(
     root,
     { workId, environmentRef, bootRef: boot as BootRef },
     vm as never,
-    { workId, environmentRef, bootRef: boot } as unknown as WorkerBootHost,
+    { workId, environmentRef, bootRef: boot } as unknown as HostedWorkerBoot,
   );
   t.after(() => server.close());
   const channel = await connect(join(actual.workerRuntimeDirectory(root, boot), 'owner'), {
@@ -123,7 +123,7 @@ test('review fix 8: the owner forwards a reviewer opinion only after redaction w
   const root = await mkdtemp('/tmp/ohand-');
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(actual.workerRuntimeDirectory(root, boot), { recursive: true, mode: 0o700 });
-  const server = await serveOwnerRegistration(
+  const server = await serveBootOwnerOn(
     root,
     { workId, environmentRef, bootRef: boot as BootRef },
     {
@@ -131,7 +131,7 @@ test('review fix 8: the owner forwards a reviewer opinion only after redaction w
         throw new Error('none');
       },
     } as never,
-    { workId, environmentRef, bootRef: boot } as unknown as WorkerBootHost,
+    { workId, environmentRef, bootRef: boot } as unknown as HostedWorkerBoot,
   );
   t.after(() => server.close());
   const connectChannel = async () => {

@@ -72,38 +72,10 @@ export const reviewerEnvironment = Object.freeze([
   'GIT_CONFIG_KEY_0=safe.directory',
   'GIT_CONFIG_VALUE_0=/workspace/checkout',
 ]);
-/** Without a credential: create HOME, then the command alone (`$0` stays /bin/bash, as with the credential prelude). The Gondolin
- * guest daemon hands commands the umask `077`; a Builder command creates with `022`, so that the reviewer user reads what it made (the Builder's
+/** Without a credential: create HOME, then the command alone (`$0` stays /bin/bash, as with the credential prelude). A guest exec
+ * may hand commands the umask `077`; a Builder command creates with `022`, so that the reviewer user reads what it made (the Builder's
  * HOME stays its own). */
 const homePrelude = 'umask 022; mkdir -p -m 700 "$HOME"; exec /bin/bash -c "$1"';
-/** The unprivileged guest user a Gondolin reviewer command switches to (Alpine `nobody`: no group, not in `docker`). */
-export const gondolinReviewerUid = 65534;
-/** HOME of a Gondolin reviewer command: the guest has no `reviewer` account, and `nobody` creates and owns this one itself. */
-export const gondolinReviewerHome = '/tmp/factory-reviewer-home';
-/**
- * The fixed prelude of a reviewer command on Gondolin, where every guest program runs as the Builder's user. Guest-only,
- * never run on the host. It drops every group and switches to `gondolinReviewerUid` (the model never chooses the user), checks that no id of
- * the Builder survived, creates its own private HOME (refusing one it does not own), and replaces itself with Bash under the reviewer's
- * fixed environment: the `reviewerEnvironment` rules with this HOME. The command is its last argument, data and never part of the program. Busybox `su` is not used: it keeps groups.
- */
-export const gondolinReviewerPrelude = `import os, stat, sys
-os.setgroups([])
-os.setgid(${gondolinReviewerUid})
-os.setuid(${gondolinReviewerUid})
-if os.getresuid() != (${gondolinReviewerUid},) * 3 or os.getresgid() != (${gondolinReviewerUid},) * 3 or os.getgroups():
-    os._exit(125)
-os.umask(0o077)
-try:
-    os.mkdir(${JSON.stringify(gondolinReviewerHome)}, 0o700)
-except FileExistsError:
-    pass
-info = os.lstat(${JSON.stringify(gondolinReviewerHome)})
-if not stat.S_ISDIR(info.st_mode) or info.st_uid != ${gondolinReviewerUid} or info.st_mode & 0o077:
-    os._exit(125)
-os.execve("/bin/bash", ["/bin/bash", "-c", sys.argv[2]], ${JSON.stringify({
-  ...Object.fromEntries(reviewerEnvironment.map(entry => entry.split('=', 2))),
-  HOME: gondolinReviewerHome,
-})})`;
 const identityPart = /^[A-Za-z0-9 ._@+-]{1,128}$/;
 export function commitIdentityEnv(identity: Readonly<{ name: string; email: string }> = factoryCommitIdentity): string[] {
   if (!identityPart.test(identity.name) || !identityPart.test(identity.email) || !identity.email.includes('@')) throw new Error('COMMIT_IDENTITY_INVALID');
@@ -178,11 +150,10 @@ function commandEnvironment(reviewer: boolean, identity: readonly string[]) {
     : { name: 'factory-builder', fixed: [...identity, `PATH=${guestPath}`, `HOME=${guestHome}`] };
 }
 
-/** The guest argv of one command: the channel prelude (Lambda), the reviewer's user switch (Gondolin) or the Builder's own preludes. */
+/** The guest argv of one command: the channel prelude (Lambda) or the Builder's own preludes. */
 function commandArgv(channel: boolean, reviewer: boolean, credential: string | undefined, identity: readonly string[], command: string) {
   const { name, fixed } = commandEnvironment(reviewer, identity);
   if (channel) return ['/bin/bash', '-c', channelPrelude, name, command, ...fixed];
-  if (reviewer) return ['/usr/bin/env', '-i', '/usr/bin/python3', '-I', '-S', '-c', gondolinReviewerPrelude, name, command];
   if (credential === undefined) return ['/usr/bin/env', '-i', ...fixed, '/bin/bash', '-c', homePrelude, name, command];
   return ['/usr/bin/env', '-i', ...fixed, '/bin/bash', '-c', credentialPrelude, 'factory-builder-credential', command];
 }
@@ -280,8 +251,7 @@ export function boundBashTools(options: ReadBinding & { vm: GuestOwner }, valid:
       if (!valid()) throw new Error('STALE_TOOL_CONTEXT');
       const sink = output;
       attempted = true;
-      // Gondolin merges env:{} with its VM default and omits an empty wire env;
-      // the guest daemon may retain gEnv. Clear it at the fixed guest exec boundary.
+      // The guest exec may keep a default environment: clear it at the fixed guest exec boundary.
       // Both guest executables are profile prerequisites, never host fallbacks.
       // A fixed, EXPORTED guest PATH (ticket 14 real run): with `env -i` bash only has an unexported default PATH, so child programs that
       // resolve executables from their environment (gh resolving git) found none. Never the host's PATH.

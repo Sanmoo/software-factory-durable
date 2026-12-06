@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { mock, test } from 'node:test';
-import type { WorkerBootHost } from '../../src/platform/host/index.js';
+import type { HostedWorkerBoot } from '../../src/platform/host/index.js';
 import type { BootRef } from '../../src/sandbox/lifecycle.js';
 
-// Real owner registration + Protocol + Records + tool binding; only the worker spawn (systemd-bound) and the VM are doubled.
+// Real owner registration + Protocol + Records + tool binding; only the worker spawn and the VM are doubled.
 const actual = await import('../../src/platform/host/index.js');
 const launches: unknown[][] = [];
 mock.module(new URL('../../src/platform/host/index.js', import.meta.url).href, {
@@ -17,7 +17,7 @@ mock.module(new URL('../../src/platform/host/index.js', import.meta.url).href, {
     },
   },
 });
-const { serveOwnerRegistration } = await import('../../src/sandbox/owner-registration.js');
+const { serveBootOwnerOn } = await import('./boot-owner.fixture.js');
 const { connect, protocolVersion } = await import('../../src/protocol/index.js');
 const { connectReadTools } = await import('../../src/sandbox/read-tools.js');
 
@@ -76,8 +76,8 @@ async function owner(t: { after(fn: () => Promise<void>): void }) {
       };
     },
   };
-  const host = { workId, environmentRef, bootRef: boot } as unknown as WorkerBootHost;
-  const server = await serveOwnerRegistration(root, { workId, environmentRef, bootRef: boot as BootRef }, vm, host);
+  const host = { workId, environmentRef, bootRef: boot } as unknown as HostedWorkerBoot;
+  const server = await serveBootOwnerOn(root, { workId, environmentRef, bootRef: boot as BootRef }, vm, host);
   t.after(() => server.close());
   const channel = await connect(join(runtime, 'owner'), { kind: 'host-boot', binding: { workId, environmentRef, bootRef: boot } });
   t.after(async () => channel.close());

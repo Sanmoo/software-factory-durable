@@ -369,8 +369,8 @@ const guestConditionalProgram = guestWriteProgram
   .replace('except BaseException:', 'except SourceMismatch:\n    sys.exit(42)\nexcept BaseException:');
 
 /**
- * The reviewers read as their OWN guest Unix user on both adapters, so what the Builder's tools create must stay
- * readable by that user: the programs run with the umask `022` (Gondolin's guest daemon hands them `077`) and create with the modes
+ * The reviewers read as their OWN guest Unix user, so what the Builder's tools create must stay
+ * readable by that user: the programs run with the umask `022` (a guest exec may hand them `077`) and create with the modes
  * `0o644`/`0o755` instead of owner-only. An existing file keeps its mode, as before. Never run on the host.
  */
 const guestProgram = (program: string) =>

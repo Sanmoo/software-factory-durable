@@ -750,7 +750,5 @@ test('private fixed typed native adapter has no host implementation backend or b
   const source = sourceShape(await readFile('src/workers/edit.ts', 'utf8'));
   assert.match(source, /const options: EditOptions = \{ operations:/);
   assert.doesNotMatch(source, /\bany\b|process\.env|node:fs|realpath|generateEditDiff|normalizeToLF|Buffer\.concat/);
-  // Host-gated normal composition is exercised through the real new Node in
-  // entrypoints/normal-edit.test.ts; no longer assert universal non-enablement.
   assert.doesNotMatch(await readFile('src/workers/worker-process.ts', 'utf8'), /builderEdit|createEditTool/);
 });

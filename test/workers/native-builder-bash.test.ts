@@ -206,7 +206,7 @@ for (const mode of ['null-exit', 'timeout', 'abort', 'callback-failure'] as cons
   });
 
 test('ticket 46: a timeout stays critical (no guest cessation exists) but the session abort it causes does not mask the timeout', async t => {
-  // Gondolin exec abort only rejects the host session: the guest process is never signalled, so cessation cannot be confirmed.
+  // An exec without `terminate` only rejects the host session on abort: the guest process is never signalled, so cessation cannot be confirmed.
   const f = await nativeOwner(context, {
     exec(_argv, options) {
       const stopped = new Promise<void>(resolve => options.signal.addEventListener('abort', () => resolve(), { once: true }));

@@ -94,7 +94,6 @@
     "test/sandbox/investigation-prerequisite-rules.test.ts",
     "test/sandbox/investigation-stop-rules.test.ts",
     "test/sandbox/lambda-guest-image.test.ts",
-    "test/sandbox/sandbox-boot-markers.test.ts",
     "test/workers/capture-refusal.test.ts",
     "test/workers/gate-evidence.test.ts",
     "test/workers/handoff-gate-documented.test.ts",
