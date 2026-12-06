@@ -6,10 +6,11 @@ import { join } from 'node:path';
 import { inspectStorage, openControl, type StorageInspection } from '../../src/control/index.js';
 import { viewBudgetBytes } from '../../src/control/durable/inspection.js';
 import type { Control, ListView, ShowView, ControlStatus, PollingOptions } from '../../src/control/types.js';
-import { githubDoubles, manualClock, remoteIssue, foreignPull, ticket, scope, withoutClaims, type Remote } from './doubles.js';
+import { githubConsumption, githubDoubles, manualClock, remoteIssue, foreignPull, ticket, scope, withoutClaims, type Remote } from './doubles.js';
+import type { GitHubConsumption } from '../../src/contracts/index.js';
 
 // Flow level (Q11): real Control + Pi Durable + temporary SQLite; only GitHub (tracker/code repository) and the clock are doubled.
-async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote, polling: Partial<PollingOptions> = {}) {
+async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote, polling: Partial<PollingOptions> = {}, consumption?: GitHubConsumption) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-admission-'));
   const github = githubDoubles(remote);
   const storagePath = join(dir, 'control.sqlite');
@@ -24,6 +25,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
         repository: github.repository,
         repositories: [scope],
         sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+        ...(consumption ? { github: consumption } : {}),
       },
       polling: { intervalSeconds: 60, clock: time.clock, ...polling },
     });
@@ -673,4 +675,31 @@ test('AC5: unexpected per-candidate evaluation failures feed the same bounded ba
   time.advance();
   assert.equal(await time.sleeping(), 60000, 'success restores the configured interval');
   assert.equal((await h.list()).works.length, 1);
+});
+
+test('with the GitHub rate limit in its reserve, a repository without an open Work waits for the window to end; with one it is still polled', async t => {
+  const remote: Remote = { issues: [], pulls: {} };
+  const github = githubConsumption({ limit: 5000, remaining: 999, resetInSeconds: 600 });
+  const h = await harness(t, remote, {}, github.port);
+  const { time } = await h.start();
+  assert.equal(await time.sleeping(), 600000, 'the next poll is when the window ends');
+  assert.equal(h.github.calls.filter(call => call.method === 'listCandidates').length, 0);
+  const status = await h.status();
+  assert.deepEqual(status.github, github.usage, 'status shows the consumption the GitHub access measured');
+  const [repository] = status.polling.repositories;
+  assert.deepEqual([repository!.code, repository!.waitSeconds, repository!.nextPollInSeconds], ['GITHUB_QUOTA_RESERVED', 600, 600]);
+  assert.match(repository!.nextStep!, /999 of 5000 GitHub requests are left/);
+  assert.ok(github.state.origins.includes('questions') && github.state.origins.includes('readiness'), 'the passes count their requests by origin');
+  // The window ended: the repository is polled and its Ticket admitted.
+  github.state.quota = undefined;
+  remote.issues.push(remoteIssue(1));
+  time.advance();
+  await time.sleeping();
+  assert.equal((await h.list()).works.length, 1);
+  // Back in the reserve, a repository with an open Work keeps being polled: its Works are tracked there.
+  github.state.quota = { limit: 5000, remaining: 10, resetInSeconds: 600 };
+  const polled = h.github.calls.filter(call => call.method === 'listCandidates').length;
+  time.advance();
+  assert.equal(await time.sleeping(), 60000);
+  assert.equal(h.github.calls.filter(call => call.method === 'listCandidates').length, polled + 1);
 });

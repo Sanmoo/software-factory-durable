@@ -1,4 +1,5 @@
 import type { TriageImpediment, TriageRequestState } from './rules/triage.js';
+import type { GitHubConsumption, GitHubUsage } from '../contracts/index.js';
 import type {
   AccessDiagnostic,
   Harness,
@@ -126,6 +127,8 @@ export type AccessDependencies = {
   sources: TicketSource[];
   /** Jira ticket 01: adapters of the other origins, selected by the Ticket's persisted `tracker` (`tracker` above stays the GitHub one). */
   trackers?: { jira?: JiraOriginTracker };
+  /** The controller's GitHub consumption (absent: not measured, and no pass is held back for the rate limit). */
+  github?: GitHubConsumption;
 };
 /** The Jira adapter as the Control uses it: the common contract, the Dependency port, remote links and the reads behind visible blockers. */
 export type JiraOriginTracker = IssueTracker<'jira'> & DependencyReads<'jira'> & JiraRemoteLinks & JiraBlockerReads & JiraContentReads & JiraComments;
@@ -2455,6 +2458,8 @@ export type ControlStatus = {
   /** The held Executions, each occupying one of the Slots counted in `slots.held`. */
   heldExecutions: HeldExecutionView[];
   historyLength: number;
+  /** The controller's GitHub requests by origin and the rate limit GitHub last reported per installation (absent: not measured). */
+  github?: GitHubUsage;
   works: {
     total: number;
     open: number;

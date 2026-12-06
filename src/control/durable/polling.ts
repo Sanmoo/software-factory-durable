@@ -19,6 +19,7 @@ import { evaluateDependencies, type DependencyConclusion, type OwnCycleFacts, ty
 import { suspendsAdmission } from '../rules/triage.js';
 import { environmentCommit } from '../rules/environment.js';
 import { readEnvironmentAt } from './environment-read.js';
+import { pollingReserve } from '../rules/github-quota.js';
 import type { TriageDiscovery } from './triage-discovery.js';
 import type { AdmissionEvidence, AdmissionResult, WorkRecord } from './admission.js';
 import { evaluateJiraTicket, type JiraCandidateEvaluation } from './jira-evaluation.js';
@@ -155,6 +156,8 @@ export function createPoller(deps: {
   indexed(ticket: TicketRef): Promise<{ work_id: string; relabeled: boolean } | undefined>;
   admit(evidence: AdmissionEvidence): Promise<AdmissionResult>;
   pending(repositoryId: number): Promise<PendingWork[]>;
+  /** Whether the repository has an open Work (read only when the GitHub rate limit is in its reserve). */
+  openWorks?(repository: string): Promise<boolean>;
   /** Jira ticket 04: open pending Works admitted from one Jira source; and the presentation update of a Work whose Card key changed. */
   pendingJira?(source: { siteId: string; projectId: string }): Promise<(PendingWork & { repository: { repository: string } })[]>;
   presentation?(work_id: string, fresh: JiraTicketRef): Promise<unknown>;
@@ -451,6 +454,35 @@ export function createPoller(deps: {
 
   /** What the views of a round that observed the repository's listing say of the admission refusals of its Tickets (recorded before any Notice is sent). */
   const recordRefusals = (scope: ConfiguredRepository, views: CandidateView[]) => deps.refusals?.({ repository: scope.repository, label: scope.label, views });
+
+  /**
+   * With the GitHub rate limit in its reserve, a repository without an open Work waits for the window to end: what is left goes to the
+   * Works. Its last observation stays, with the reason; nothing is listed and no Ticket is admitted meanwhile.
+   */
+  async function reserved(entry_: RepositoryState): Promise<boolean> {
+    const quota = deps.access.github?.quota(entry_.scope.installationId);
+    if (!pollingReserve({ quota, openWorks: false })) return false;
+    const reserve = pollingReserve({ quota, openWorks: (await deps.openWorks?.(entry_.scope.repository)) ?? true });
+    if (!reserve) return false;
+    entry_.view = {
+      ...entry_.view,
+      // Never observed yet: it is not read, as a repository whose listing is unavailable.
+      ...(entry_.view.state === 'pending' ? { state: 'unavailable' as const, completeness: 'incomplete' as const } : {}),
+      code: 'GITHUB_QUOTA_RESERVED',
+      waitSeconds: reserve.waitSeconds,
+      nextStep:
+        `${reserve.remaining} of ${reserve.limit} GitHub requests are left until the window ends; they go to the open Works. ` +
+        'This repository has none, so it is polled again when the window ends.',
+      nextPollInSeconds: reserve.waitSeconds,
+    };
+    entry_.dueAt = deps.clock.monotonic() + reserve.waitSeconds * 1000;
+    return true;
+  }
+
+  /** One repository's round, unless the rate limit's reserve holds it back. */
+  async function pollRepository(entry_: RepositoryState) {
+    if (!(await reserved(entry_))) await cycle(entry_);
+  }
 
   async function cycle(entry_: RepositoryState) {
     const attemptId = randomUUID();
@@ -858,7 +890,7 @@ export function createPoller(deps: {
         while (!signal.aborted) {
           state = 'polling';
           await deps.triage?.sweep();
-          await pollDue(repositories, signal, cycle);
+          await pollDue(repositories, signal, pollRepository);
           // Jira sources after the GitHub repositories: a destination's GitHub identity is then observed in this iteration.
           await pollDue(sources, signal, jiraCycle);
           cycles++;

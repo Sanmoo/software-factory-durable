@@ -223,3 +223,33 @@ test('the active MCP Profiles of the repository reach the Builder that implement
     'the active Profiles and the calls per server of the Execution; the publication activation had no Profile',
   );
 });
+
+test('a discovery of the own publication that keeps ending the same is read again after a growing number of polling cycles', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const h = await harness(t, remote, [
+    { kind: 'implement', head: 'd'.repeat(40) },
+    { kind: 'publish', publish: publishOwn(), end: 'success' },
+  ]);
+  await h.start();
+  // Admitted with its publication read; from now on GitHub fails the discovery reads, always the same way.
+  await untilHolds('admitted', async () => Boolean(await h.work()), 5);
+  remote.publicationFailure = { code: 'GITHUB_QUERY_FAILED' };
+  await untilHolds('implementation ended', async () => (await h.work()).execution?.end?.cessation === 'confirmed' && !(await h.work()).execution!.slot.held, 5);
+  const discoveries = () =>
+    h.github.calls.filter(call => call.method === 'findPublication' && (call.args as { knownBranches: string[] }).knownBranches.length).length;
+  const read: boolean[] = [];
+  for (let cycle = 0; cycle < 12; cycle++) {
+    const before = discoveries();
+    await h.cycles(1);
+    read.push(discoveries() > before);
+  }
+  // The first read and its first repetition follow each other; then 1, 3 and 7 polling cycles pass without a read.
+  assert.deepEqual(
+    read.map(item => (item ? 'read' : '-')),
+    ['read', 'read', 'read', '-', 'read', '-', '-', '-', 'read', '-', '-', '-'],
+  );
+  assert.equal(publicationOf(await h.work()).state, 'awaiting-discovery');
+  // Once GitHub answers, the next read (at most 16 cycles later) goes on with the publication.
+  delete remote.publicationFailure;
+  await h.settle(async () => publicationOf(await h.work()).state === 'published', 'published after the failures');
+});
