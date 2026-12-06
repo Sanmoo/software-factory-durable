@@ -86,12 +86,16 @@ sem herdar `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `A
 ## 3. `config.yaml`
 
 ```yaml
-sandbox:
-  schemaVersion: 1
-  adapter: lambda
-  awsProfile: factory     # NOME do perfil AWS, obrigatório
-  installation: acme      # nome usado no template, obrigatório
+sandboxes:
+  - adapter: lambda
+    concurrency: 2          # Slots do Lambda, obrigatório
+    schemaVersion: 1
+    awsProfile: factory     # NOME do perfil AWS, obrigatório
+    installation: acme      # nome usado no template, obrigatório
 ```
+
+A entrada pode vir depois de uma entrada `gondolin`: a ordem é a preferência para Trabalhos novos, e a
+capacidade da instalação é a soma dos Slots (ver [`config.yaml`](local-installation.md#configyaml)).
 
 Perfil do adapter (defaults = perfil de aceite), visível em `doctor --json`:
 

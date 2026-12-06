@@ -1251,18 +1251,6 @@
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 90."
     },
     {
-      "file": "src/entrypoints/configuration.ts",
-      "function": "readConfiguration",
-      "complexity": 11,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 15."
-    },
-    {
-      "file": "src/entrypoints/controller/composition.ts",
-      "function": "composeProductionExecution",
-      "complexity": 20,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 21."
-    },
-    {
       "file": "src/entrypoints/controller/inspection.ts",
       "function": "answerInspection",
       "complexity": 16,
@@ -1319,7 +1307,7 @@
     {
       "file": "src/entrypoints/doctor.ts",
       "function": "doctor",
-      "complexity": 43,
+      "complexity": 38,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 45."
     },
     {

@@ -13,10 +13,10 @@ import { prepareController } from './controller-configuration.js';
 // with the owner's own runtime inventory, against real SQLite and files. The owner as a process (flock, signals, exit codes, resource
 // limits): controller-ownership.test.ts.
 type Status = Record<string, unknown>;
-const sandbox = { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' };
+const sandboxes = [{ adapter: 'gondolin', concurrency: 1, configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' } }];
 
 async function boot(t: { after(fn: () => Promise<void>): void }, root: string) {
-  const { runtimeInventory } = await composeRuntimeInventory({ root, effective: { sandbox } });
+  const { runtimeInventory } = await composeRuntimeInventory({ root, effective: { sandboxes } });
   const control = await openControl({ storagePath: join(root, 'data/control.sqlite'), runtimeInventory });
   const stop = new AbortController();
   const running = control.run(stop.signal);
@@ -89,7 +89,7 @@ test('a restarted controller ends the Claude Code binary an earlier worker left 
   const survivor = spawn('sleep', ['600'], { cwd: work, stdio: 'ignore' });
   t.after(() => survivor.kill('SIGKILL'));
   const ended = once(survivor, 'exit');
-  const { runtimeInventory } = await composeRuntimeInventory({ root, effective: { sandbox } });
+  const { runtimeInventory } = await composeRuntimeInventory({ root, effective: { sandboxes } });
   assert.deepEqual(await ended, [null, 'SIGKILL']);
   assert.ok(runtimeInventory !== 'unknown');
   assert.deepEqual(runtimeInventory.unknown, [], 'nothing is left to keep dispatch closed');

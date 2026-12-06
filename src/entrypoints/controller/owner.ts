@@ -1,5 +1,5 @@
 import { lstat, unlink } from 'node:fs/promises';
-import { inspectStorage, openControl, type ExecutionPorts, type TriagePorts } from '../../control/index.js';
+import { inspectStorage, openControl, type AdapterExecutionPorts, type TriagePorts } from '../../control/index.js';
 import { upgradeBlocksStart } from './upgrade.js';
 import { serveControl } from './serve.js';
 import { controllerPaths, onParentLost, startFailureCause, verifyControllerLock } from '../../platform/host/index.js';
@@ -27,7 +27,7 @@ async function composePorts(
   effective: Effective,
   github: ReturnType<typeof createGitHubAccess>,
   compose: { composeProductionExecution: typeof composeProductionExecution; composeProductionTriage: typeof composeProductionTriage },
-): Promise<{ ports: { execution?: ExecutionPorts; triage?: TriagePorts } } | { refusal: Record<string, unknown> }> {
+): Promise<{ ports: { execution?: AdapterExecutionPorts; triage?: TriagePorts } } | { refusal: Record<string, unknown> }> {
   if (!release.release) return { ports: {} };
   const { composeProductionExecution, composeProductionTriage } = compose;
   // #62: a release without guest assets is composed too; the composition refuses the adapter that needs them.

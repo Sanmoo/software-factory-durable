@@ -14,7 +14,8 @@ models:
   spec: {provider: synthetic, model: unused}
   triager: {provider: synthetic, model: unused}
 githubApp: {appId: 1, privateKeyFile: credentials/unused.pem}
-sandbox: {schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
+sandboxes:
+  - {adapter: gondolin, concurrency: 1, schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}
 repositories: []
 ticketSources: []
 `,

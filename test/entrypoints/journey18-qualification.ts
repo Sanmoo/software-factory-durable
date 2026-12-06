@@ -1,5 +1,5 @@
 import type { GitHubTicketRef } from '../../src/issue-tracker/index.js';
-import type { ExecutionPorts, ListView, QuestionView, RuntimeInventory, ShowView, WorkView } from '../../src/control/index.js';
+import type { AdapterExecutionPorts, ExecutionPorts, ListView, QuestionView, RuntimeInventory, ShowView, WorkView } from '../../src/control/index.js';
 import type { AccessDependencies } from '../../src/control/index.js';
 import type { DependencyReads, IssueTracker } from '../../src/issue-tracker/index.js';
 import type { CodeRepository } from '../../src/code-repository/index.js';
@@ -428,6 +428,11 @@ type OwnerPhase = 'run' | 'resume' | 'ready' | 'deliver';
  * Bounds of the production ports for one phase (observation + refusal only; allowed calls are delegated unchanged). `run`/`resume` allow the
  * journey's activities for the pinned Ticket's Work; `ready`/`deliver` allow no prepare/activation/Builder grant; cleanup only in `deliver`.
  */
+/** The recipe guards one Sandbox port: the configuration's only adapter, in the single form. */
+function singleAdapter({ sandboxes: [adapter], ...ports }: AdapterExecutionPorts): ExecutionPorts {
+  if (!adapter) throw new Error('SANDBOX_ADAPTERS_EMPTY');
+  return { ...ports, sandbox: adapter.sandbox, configuration: adapter.configuration, capacity: adapter.capacity };
+}
 export function guardPorts(
   ports: ExecutionPorts,
   phase: OwnerPhase,
@@ -789,7 +794,7 @@ async function runOwner(phase: OwnerPhase, issue: number, settled: (work: WorkVi
   const control = (holder.control = await openControl({
     storagePath: `${observations}/control.sqlite`,
     runtimeInventory: inventory,
-    execution: guardPorts(composed.ports, phase, owns, log),
+    execution: guardPorts(singleAdapter(composed.ports), phase, owns, log),
     access: guardAccess(access, phase, issue, log),
     polling: { intervalSeconds: effective.pollingSeconds },
   }));
@@ -1047,11 +1052,10 @@ async function preflight(issue: number, save: (name: string, data: unknown) => P
     schemaVersion: 4,
     models: { builder: model, standards: model, spec: model, triager: model },
     githubApp,
-    sandbox,
+    sandboxes: [{ adapter: 'gondolin', concurrency: 1, ...sandbox }],
     repositories: [{ ...repository, correctionLimit: 3, recoveryLimit: 3 }],
     ticketSources: [{ tracker: 'github', repository: repository.repository, discover: true }],
     dependencyRepositories: [],
-    concurrency: 1,
     pollingSeconds,
   };
   // JSON is YAML: the production reader parses and validates it like any config.yaml.

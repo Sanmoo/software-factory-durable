@@ -29,7 +29,7 @@ nulos), com `repositories: []` e `ticketSources: []`; seu diagnóstico não é v
 ## `config.yaml`
 
 A release lê um único schema, `schemaVersion: 4`. Qualquer outro valor, ou a ausência dele, é recusado
-com `CONFIGURATION_SCHEMA_VERSION_NOT_4` em `schemaVersion`; do resto do documento, só a seção `sandbox` ainda é avaliada.
+com `CONFIGURATION_SCHEMA_VERSION_NOT_4` em `schemaVersion`; do resto do documento, só a lista `sandboxes` ainda é avaliada.
 Um arquivo da versão 3 é recusado com a instrução de remover `operators` e declarar a versão 4: a versão 4 não tem lista de
 contas autorizadas. No GitHub, responde Perguntas, pede Reparos e abre um Reparo com review pedindo mudanças o desenvolvedor,
 a conta de usuário com associação `OWNER`, `MEMBER` ou `COLLABORATOR` com o repositório. Bots e comentários feitos por Apps
@@ -50,9 +50,11 @@ models:
 githubApp:
   appId: 123
   privateKeyFile: credentials/github-app.pem
-sandbox:
-  schemaVersion: 1
-  profile: gondolin-qemu-alpine-dev-v1
+sandboxes: # ordem de preferência para Trabalhos novos
+  - adapter: gondolin
+    concurrency: 1 # Slots deste adapter, obrigatório
+    schemaVersion: 1
+    profile: gondolin-qemu-alpine-dev-v1
 repositories:
   - repository: owner/repo
     base: main
@@ -79,11 +81,16 @@ ou release homologados. A factory pública `createSandbox({root}).validate(confi
 possui a validação/probes do adapter; bootstrap delega os campos de sandbox, não
 mantém flags QEMU/modelo paralelo. Não existem prepare/start stubs neste incremento.
 
-`sandbox.adapter` (v2, opcional) escolhe o **único** adapter da instalação, para todos os
-repositórios: `gondolin` (default quando ausente; configurações anteriores continuam válidas
-sem edição e com a mesma configuração efetiva) ou `lambda`, que tem perfil próprio e conta AWS preparada pelo Operador: ver
-[instalação Lambda](lambda-installation.md). Não há escolha por
-repositório ou por Trabalho, seleção automática nem fallback. Cada adapter declara suas
+`sandboxes` (ADR 0011) lista os adapters da instalação, em ordem de preferência para Trabalhos novos. Cada
+entrada tem `adapter` (`gondolin` ou `lambda`), `concurrency` (inteiro positivo, obrigatório: os Slots daquele
+adapter) e o perfil do adapter. A capacidade da instalação é a soma dos Slots. O `lambda` tem perfil próprio e
+conta AWS preparada pelo Operador: ver [instalação Lambda](lambda-installation.md). `adapter` e `concurrency`
+não fazem parte do perfil, então os ambientes que o Gondolin já preparou continuam utilizáveis. São recusados,
+com o caminho da entrada: lista vazia ou ausente (`SANDBOXES_EMPTY`), o mesmo tipo de adapter repetido
+(`SANDBOX_ADAPTER_REPEATED`), `concurrency` ausente ou inválido e perfil inválido (`SANDBOX_CONFIGURATION_INVALID`).
+A forma anterior, o bloco `sandbox` e `concurrency` no topo, é recusada com
+`SANDBOX_CONFIGURATION_FORM_REPLACED` e uma mensagem que nomeia `sandboxes`, sem conversão: mova o perfil para
+uma entrada da lista, com `adapter` e `concurrency`. Não há escolha por repositório ou por Trabalho. Cada adapter declara suas
 capacidades (Docker, disco que sobrevive ao boot, duração máxima do boot, saída de rede); um
 repositório cuja declaração de ambiente exige capacidade não declarada (por exemplo `images`
 sem Docker) não inicia e mostra o impedimento `SANDBOX_CAPABILITY_MISSING`. Os Revisores
@@ -104,19 +111,18 @@ usuários, as cópias de saída do Builder e o que os comandos dele deixam em `/
 
 Defaults aprovados, visíveis em `doctor --json` (`configuration.effective`):
 
-| Campo                                             | Default                                         |
-| ------------------------------------------------- | ----------------------------------------------- |
-| `concurrency`                                     | 1                                               |
-| `pollingSeconds`                                  | 60                                              |
-| `retentionDays`                                   | 30                                              |
-| `repositories[].label`                            | `ready-for-agent`                               |
-| `repositories[].correctionLimit`, `recoveryLimit` | 3 / 3 (inteiros >= 0)                           |
-| `repositories[].timeoutSeconds`                   | ausente; se presente, inteiro positivo          |
-| `repositories[].mcpProfiles`                      | `[]` (nenhum Perfil MCP ativo para o Builder)   |
-| `repositories[].stackedPullRequests`              | `false` (booleano; ver Stacked Work, #273)      |
-| `recoveryBackoffSeconds`                          | saída fixa `[5,15,45]`, não override arbitrário |
-| `sandbox.memoryMiB`, `vcpus`, `diskGiB`           | 2048 MiB, 2, 40 GiB                             |
-| `sandbox.shutdownGraceSeconds`, `minFreeSpaceGiB` | 30 s, 4 GiB                                     |
+| Campo                                                             | Default                                         |
+| ----------------------------------------------------------------- | ----------------------------------------------- |
+| `pollingSeconds`                                                  | 60                                              |
+| `retentionDays`                                                   | 30                                              |
+| `repositories[].label`                                            | `ready-for-agent`                               |
+| `repositories[].correctionLimit`, `recoveryLimit`                 | 3 / 3 (inteiros >= 0)                           |
+| `repositories[].timeoutSeconds`                                   | ausente; se presente, inteiro positivo          |
+| `repositories[].mcpProfiles`                                      | `[]` (nenhum Perfil MCP ativo para o Builder)   |
+| `repositories[].stackedPullRequests`                              | `false` (booleano; ver Stacked Work, #273)      |
+| `recoveryBackoffSeconds`                                          | saída fixa `[5,15,45]`, não override arbitrário |
+| `sandboxes[]` Gondolin: `memoryMiB`, `vcpus`, `diskGiB`           | 2048 MiB, 2, 40 GiB                             |
+| `sandboxes[]` Gondolin: `shutdownGraceSeconds`, `minFreeSpaceGiB` | 30 s, 4 GiB                                     |
 
 Recursos/prazos da sandbox são inteiros positivos, sem coerção; MiB/GiB são
 binários. Capacidade virtual não é reserva física, vCPUs não são núcleos exclusivos,

@@ -19,7 +19,8 @@ models:
   spec: { provider: openai, model: gpt-6-luna }
   triager: { provider: openai, model: gpt-6-luna }
 githubApp: { appId: 123, privateKeyFile: credentials/github-app.pem }
-sandbox: { schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1 }
+sandboxes:
+  - { adapter: gondolin, concurrency: 1, schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1 }
 repositories: []
 ticketSources: []
 `;

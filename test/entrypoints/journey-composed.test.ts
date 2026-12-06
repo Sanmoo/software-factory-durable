@@ -6,7 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createGitHubAccess } from '../../src/platform/github/index.js';
-import { openControl, type ExecutionPorts, type ListView, type ShowView, type WorkView } from '../../src/control/index.js';
+import { openControl, type AdapterExecutionPorts, type ExecutionPorts, type ListView, type ShowView, type WorkView } from '../../src/control/index.js';
 import { composeProductionAccess, composeProductionExecution } from '../../src/entrypoints/controller/composition.js';
 import { productionBuilderPrompt, productionProfile } from '../../src/entrypoints/release.js';
 import type { ReviewOpinion } from '../../src/contracts/index.js';
@@ -42,10 +42,9 @@ const effective = {
   models: { builder: model, standards: model, spec: model },
   repositories: [repository],
   dependencyRepositories: [],
-  concurrency: 1,
   ticketSources: [{ tracker: 'github' as const, repository: repository.repository, discover: true }],
   triage: { status: 'off' as const },
-  sandbox: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
+  sandboxes: [{ adapter: 'gondolin', concurrency: 1, configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' } }],
 };
 
 /** Scripted Builder (three activations) and reviewers; Sandbox lifecycle and own-environment removal. Never a VM, worker process or model. */
@@ -386,9 +385,9 @@ test('composed: one owner run of the production composition carries ONE Ticket f
   if (composed.status !== 'composed') return;
   const doubles = journeyDoubles(world.executable);
   // Substituted boundaries ONLY: VM lifecycle and agents. Credentials, reviews policy, builder policy, capacity and evidence preservation stay production.
-  const ports: ExecutionPorts = {
+  const ports: AdapterExecutionPorts = {
     ...composed.ports,
-    sandbox: doubles.sandbox,
+    sandboxes: composed.ports.sandboxes.map(item => ({ ...item, sandbox: doubles.sandbox })),
     workers: doubles.workers,
     cleanup: { ...composed.ports.cleanup!, remove: doubles.remove },
   };

@@ -25,7 +25,8 @@ export async function cleanupImages(
   if (!configuration.valid) return { status: 'refused', code: 'CONFIGURATION_INVALID', root: canonicalRoot, images: [] };
   const result = await cleanupLambdaImages({
     root: canonicalRoot,
-    configuration: configuration.effective.sandbox,
+    // Only the Lambda entry of the list keeps MicroVM images in an account.
+    configuration: configuration.effective.sandboxes.find(item => item.adapter === 'lambda')?.configuration,
     image: options.image,
     confirm: options.confirm,
     ...(options.lambdaService ? { lambdaService: options.lambdaService } : {}),

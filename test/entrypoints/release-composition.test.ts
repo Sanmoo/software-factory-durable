@@ -23,9 +23,23 @@ const effective = {
   models: { builder: model, standards: model, spec: model },
   githubApp: { appId: 123, privateKeyFile: 'credentials/github-app.pem' },
   repositories: [repository],
-  concurrency: 2,
-  sandbox: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1', memoryMiB: 4096, vcpus: 2, diskGiB: 40, shutdownGraceSeconds: 30, minFreeSpaceGiB: 4 },
+  sandboxes: [
+    {
+      adapter: 'gondolin',
+      concurrency: 2,
+      configuration: {
+        schemaVersion: 1,
+        profile: 'gondolin-qemu-alpine-dev-v1',
+        memoryMiB: 4096,
+        vcpus: 2,
+        diskGiB: 40,
+        shutdownGraceSeconds: 30,
+        minFreeSpaceGiB: 4,
+      },
+    },
+  ],
 };
+const lambda = { adapter: 'lambda', concurrency: 3, configuration: { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' } };
 const guestAssets = { directory: '/installation/assets/guest/' + 'a'.repeat(64), manifestSha256: 'a'.repeat(64) };
 const github = createGitHubAccess({ root: '/installation', appId: 123, privateKeyFile: 'credentials/github-app.pem' });
 
@@ -58,9 +72,12 @@ test('production composition: the release profile for all three roles, the deriv
   const composed = await composeProductionExecution({ root: '/installation', effective, guestAssets, github });
   assert.equal(composed.status, 'composed');
   if (composed.status !== 'composed') return;
-  const { ports, summary } = composed;
-  assert.equal(ports.capacity, 2);
-  assert.equal(ports.configuration, effective.sandbox);
+  const { ports: composedPorts, summary } = composed;
+  const [adapter] = composedPorts.sandboxes;
+  assert.ok(adapter);
+  assert.deepEqual([composedPorts.sandboxes.length, adapter.adapter, adapter.capacity], [1, 'gondolin', 2]);
+  assert.equal(adapter.configuration, effective.sandboxes[0]?.configuration);
+  const ports = { ...composedPorts, sandbox: adapter.sandbox };
   // Control receives the capabilities the configured adapter declares (Gondolin: Docker, persistent disk, no boot limit, mediated egress,
   // the reviewers' Bash), never the adapter itself.
   assert.deepEqual(ports.sandbox.capabilities, {
@@ -215,32 +232,57 @@ test('production composition refuses any role whose configured provider/model is
 });
 
 test('v2 ticket 06: the Lambda adapter is composed with its declared capabilities and its profile never reaches Control; an invalid profile refuses the whole composition', async () => {
-  const lambda = { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' };
-  const composed = await composeProductionExecution({ root: '/installation', effective: { ...effective, sandbox: lambda }, guestAssets, github });
+  const composed = await composeProductionExecution({ root: '/installation', effective: { ...effective, sandboxes: [lambda] }, guestAssets, github });
   assert.equal(composed.status, 'composed');
   if (composed.status !== 'composed') return;
+  const [port] = composed.ports.sandboxes;
   assert.deepEqual(
-    [composed.ports.sandbox.capabilities?.persistentDisk, composed.ports.sandbox.capabilities?.docker, composed.ports.configuration],
-    [false, true, null],
+    [port?.adapter, port?.sandbox.capabilities?.persistentDisk, port?.sandbox.capabilities?.docker, port?.configuration],
+    ['lambda', false, true, null],
   );
   // No fallback to another sandbox: a selection that cannot be composed refuses everything.
-  const refused = await composeProductionExecution({
+  for (const sandboxes of [[{ ...lambda, configuration: { adapter: 'lambda', schemaVersion: 1 } }], [{ ...lambda, adapter: 'gondolin' }], []]) {
+    const refused = await composeProductionExecution({ root: '/installation', effective: { ...effective, sandboxes }, guestAssets, github });
+    assert.deepEqual(refused, { status: 'refused', code: 'SANDBOX_CONFIGURATION_INVALID', roles: [] }, JSON.stringify(sandboxes));
+  }
+});
+
+test('ADR 0011: Gondolin and Lambda in the list compose two adapters in that order, and the installation capacity is the sum of their Slots', async () => {
+  const composed = await composeProductionExecution({
     root: '/installation',
-    effective: { ...effective, sandbox: { adapter: 'lambda', schemaVersion: 1 } },
+    effective: { ...effective, sandboxes: [...effective.sandboxes, lambda] },
     guestAssets,
     github,
   });
-  assert.deepEqual(refused, { status: 'refused', code: 'SANDBOX_CONFIGURATION_INVALID', roles: [] });
+  assert.equal(composed.status, 'composed');
+  if (composed.status !== 'composed') return;
+  const { sandboxes } = composed.ports;
+  assert.deepEqual(
+    sandboxes.map(item => [item.adapter, item.capacity, item.sandbox.capabilities?.persistentDisk]),
+    [
+      ['gondolin', 2, true],
+      ['lambda', 3, false],
+    ],
+  );
+  assert.equal(
+    sandboxes.reduce((sum, item) => sum + item.capacity, 0),
+    5,
+  );
+  // Each port is its adapter's: only the Lambda one reports boot usage and environment builds.
+  assert.deepEqual(
+    sandboxes.map(item => typeof item.sandbox.usage),
+    ['undefined', 'function'],
+  );
+  assert.equal(composed.ports.reviews?.reviewer.reviewerBash, true, "both adapters declare the reviewers' Bash");
 });
 
 test('#62: a release without guest assets composes the Lambda adapter; the Gondolin adapter is refused with RELEASE_GUEST_ASSETS_ABSENT', async () => {
-  const lambda = { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' };
-  const composed = await composeProductionExecution({ root: '/installation', effective: { ...effective, sandbox: lambda }, github });
+  const composed = await composeProductionExecution({ root: '/installation', effective: { ...effective, sandboxes: [lambda] }, github });
   assert.equal(composed.status, 'composed');
   if (composed.status === 'composed') assert.equal(composed.summary.guestAssets, null);
-  // Gondolin boots the release's guest assets: without them nothing is composed (no fallback, no partial ports).
-  for (const sandbox of [effective.sandbox, { ...effective.sandbox, adapter: 'gondolin' }]) {
-    const refused = await composeProductionExecution({ root: '/installation', effective: { ...effective, sandbox }, github });
+  // Gondolin boots the release's guest assets: without them nothing is composed (no fallback, no partial ports), even beside Lambda.
+  for (const sandboxes of [effective.sandboxes, [lambda, ...effective.sandboxes]]) {
+    const refused = await composeProductionExecution({ root: '/installation', effective: { ...effective, sandboxes }, github });
     assert.deepEqual(refused, { status: 'refused', code: 'RELEASE_GUEST_ASSETS_ABSENT', roles: [] });
   }
 });

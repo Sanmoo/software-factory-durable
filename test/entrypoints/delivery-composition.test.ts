@@ -17,8 +17,7 @@ const effective = {
     spec: { provider: 'openai', model: 'gpt-6-luna' },
   },
   repositories: [{ repository: 'acme/project', installationId: 2, workflows: false }],
-  concurrency: 1,
-  sandbox: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
+  sandboxes: [{ adapter: 'gondolin', concurrency: 1, configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' } }],
 };
 const github = { appId: 1 } as unknown as GitHubAccess;
 const guestAssets = { directory: '/release/guest', manifestSha256: 'a'.repeat(64) };

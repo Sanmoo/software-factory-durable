@@ -38,10 +38,15 @@ export const effective = {
   models: { builder: model, standards: model, spec: model },
   repositories: [repository],
   dependencyRepositories: [],
-  concurrency: 1,
   ticketSources: [{ tracker: 'github' as const, repository: repository.repository, discover: true }],
   triage: { status: 'off' as const },
-  sandbox: { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme', observationIntervalSeconds },
+  sandboxes: [
+    {
+      adapter: 'lambda',
+      concurrency: 1,
+      configuration: { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme', observationIntervalSeconds },
+    },
+  ],
 };
 
 /** The world of one Ticket (#3) on a protected `main` at `tip`, the in-memory account, its guests and the manual watch of the boots. */
@@ -127,7 +132,7 @@ export async function runComposedControl(
   const { world, github, fake, guests, clock, watch } = lambda;
   const configured = {
     ...effective,
-    concurrency: input.concurrency ?? effective.concurrency,
+    sandboxes: effective.sandboxes.map(item => ({ ...item, concurrency: input.concurrency ?? item.concurrency })),
     repositories: [{ ...repository, ...input.repository }],
     ticketSources: input.sources?.ticketSources ?? effective.ticketSources,
     triage: input.triage ? ({ status: 'on' } as const) : effective.triage,
