@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inspectStorage, migrateStorage, openControl, type StorageInspection } from '../../src/control/index.js';
-import type { ControlReceipt, ListView, WorkView } from '../../src/control/types.js';
+import type { ControlReceipt, ListView, UsageView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, scope } from './doubles.js';
 import { recoveryDoubles } from './recovery-doubles.js';
 import { questionId, storageWithPendingQuestion, storedDocuments, writeFormatFour } from './upgrade-fixture.js';
@@ -39,7 +39,7 @@ test('factory-storage-4-to-5 is refused while a Slot is held, with its diagnosti
   assert.deepEqual([after.format, after.stateDigest], [4, before.stateDigest], 'nothing was written');
 });
 
-test('without a held Slot factory-storage-4-to-5 retires the single Slots record, infers no adapter, and a Work waiting on a Question resumes on the first adapter', async t => {
+test('without a held Slot factory-storage-4-to-5 retires the single Slots record, infers no adapter, and a Work waiting on a Question resumes on the first adapter; what its old Execution consumed is unavailable', async t => {
   const dir = await directory(t);
   const source = join(dir, 'source.sqlite'),
     path = join(dir, 'control.sqlite');
@@ -74,7 +74,12 @@ test('without a held Slot factory-storage-4-to-5 retires the single Slots record
     execution: {
       ...common,
       sandboxes: [
-        { adapter: 'first', capacity: 1, configuration: {}, sandbox },
+        {
+          adapter: 'first',
+          capacity: 1,
+          configuration: {},
+          sandbox: { ...sandbox, usage: async () => ({ status: 'reported' as const, name: 'Disk sandbox', unit: 'disk-seconds', boots: [] }) },
+        },
         { adapter: 'second', capacity: 1, configuration: {}, sandbox: recoveryDoubles(await directory(t), []).sandbox },
       ],
     },
@@ -115,4 +120,13 @@ test('without a held Slot factory-storage-4-to-5 retires the single Slots record
   const resumed = await work();
   assert.equal(resumed.execution!.adapter, 'first');
   assert.equal(resumed.previousExecutions.at(-1)!.adapter, undefined);
+  const usage = ((await control.inspect({ kind: 'usage', work_id: waiting.work_id })) as UsageView).works[0]!;
+  assert.deepEqual(
+    usage.boots?.map(item => [item.adapter, item.seconds, item.code]),
+    [
+      ['first', 0, null],
+      [null, null, 'SANDBOX_ADAPTER_NOT_RECORDED'],
+    ],
+    "the boots of the Execution that names no adapter are never counted as the first adapter's",
+  );
 });

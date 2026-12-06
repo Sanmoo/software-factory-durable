@@ -9,6 +9,7 @@ import type {
   RecoveryView,
   RuntimeInventory,
   StartObservation,
+  AdapterExecutionPorts,
 } from '../types.js';
 import { recordLossFrom } from './loss.js';
 import { preservesOnBranch } from '../rules/preservation.js';
@@ -51,7 +52,7 @@ import {
   slotsOf,
   spendRefusedAttempt,
 } from './execution.js';
-import { onAdapter, type AdapterPorts } from './adapters.js';
+import { onAdapter, recordedCapabilities, recordedSandbox } from './adapters.js';
 import { intactRequest, questions, recordQuestionDocument } from './questions.js';
 import { pendingReviewerReservations, settleReviewerReservations } from './review-recovery.js';
 import { recoverInternalLosses } from './self-recovery.js';
@@ -66,7 +67,7 @@ const questionObservationAttempts = 3;
 type Cessation = RecoveryRecord['cessation'];
 export type RecoveryDeps = {
   session: Session;
-  ports: AdapterPorts;
+  ports: AdapterExecutionPorts;
   controllerRunId: string;
   inventory: Inventory;
   live(executionId: string): boolean;
@@ -81,13 +82,13 @@ export type RecoveryDeps = {
  * sandbox without a declaration; no activation was requested; the gate accepted there).
  */
 export function unconfirmedBoot(
-  ports: ExecutionPorts['sandbox'],
+  /** What the Execution's adapter declares; nothing when it names none, and what its boot held is never claimed lost. */
+  capabilities: ExecutionPorts['sandbox']['capabilities'],
   work: Pick<WorkRecord, 'preservation' | 'losses'>,
   execution: ExecutionView,
 ): { boot: string; environment: string | null; /** What the live check before the stop had found, when one was made. */ checked: string | null } | null {
   const boot = execution.dispatch.boot;
-  if (!preservesOnBranch(ports.capabilities) || !boot || (['reserved', 'prepared', 'booted'].includes(execution.dispatch.phase) && !execution.start))
-    return null;
+  if (!preservesOnBranch(capabilities) || !boot || (['reserved', 'prepared', 'booted'].includes(execution.dispatch.phase) && !execution.start)) return null;
   const preserved =
     work.preservation?.boot === boot &&
     work.preservation.executionId === execution.executionId &&
@@ -149,10 +150,19 @@ export async function ceaseOwn(
   return boot ? stopBoot(ports, environment, boot, reason) : observeCurrent(ports, environment, reason, '');
 }
 
+/** Cessation through the adapter the Execution names; one that names none is never stopped through a guessed one: unconfirmed. */
+async function ceaseOnRecorded(deps: Omit<RecoveryDeps, 'live'>, execution: ExecutionView, work: WorkRecord, reason: string): Promise<Cessation> {
+  const sandbox = recordedSandbox(deps.ports, execution);
+  if (sandbox) return ceaseOwn(sandbox, execution, deps.inventory, work, reason);
+  return { result: 'unconfirmed', basis: 'adapter-not-recorded', environment: execution.dispatch.environment, boot: execution.dispatch.boot };
+}
+/** The adapter whose storage holds an inventoried environment: an entry that names none is the first adapter's. */
+const inventoriedAdapter = (ports: AdapterExecutionPorts, entry: { adapter?: string }) => entry.adapter ?? ports.sandboxes[0]!.adapter;
+
 /** Whether the start decision needs the receipt facet of Workers.observe (activation was requested, no start confirmed). */
 const needsReceipt = (execution: ExecutionView) => !execution.start && !['reserved', 'prepared', 'booted'].includes(execution.dispatch.phase);
 
-export async function observeReceipt(ports: ExecutionPorts, workId: string, execution: ExecutionView): Promise<StartObservation | null> {
+export async function observeReceipt(ports: Pick<ExecutionPorts, 'workers'>, workId: string, execution: ExecutionView): Promise<StartObservation | null> {
   if (!ports.workers.observeStart) return null;
   return ports.workers
     .observeStart({ workId, executionId: execution.executionId, invocationId: execution.invocationId })
@@ -512,7 +522,7 @@ export async function reconcileExecution(
   /** The reason given to the sandbox when the own survivor is stopped (`loss`: its record of the boot then agrees with Control's). */ stopReason = 'controller recovery: own survivor stopped, not adopted',
 ) {
   const execution = work.execution!;
-  const ceased = cessation ?? (await ceaseOwn(onAdapter(deps.ports, execution.adapter).sandbox, execution, deps.inventory, work, stopReason));
+  const ceased = cessation ?? (await ceaseOnRecorded(deps, execution, work, stopReason));
   const observation = ceased.result === 'confirmed' && needsReceipt(execution) ? await observeReceipt(deps.ports, work.work_id, execution) : null;
   // Ticket 28: the start receipt of each reviewer retry still holding a recoveries reservation (only after confirmed cessation).
   const reviewerReceipts: Record<string, StartObservation> = {};
@@ -612,7 +622,7 @@ export async function reconcileBoot(deps: RecoveryDeps): Promise<RecoveryView> {
     if (!work) continue;
     known.set(id, work);
     if (!unsettled(work.execution) || deps.live(work.execution.executionId)) continue;
-    const lost = unconfirmedBoot(onAdapter(deps.ports, work.execution.adapter).sandbox, work, work.execution);
+    const lost = unconfirmedBoot(recordedCapabilities(deps.ports, work.execution), work, work.execution);
     const { cessation, decision } = await reconcileExecution(deps, work, 'boot', undefined, lost ? 'loss' : undefined);
     if (lost && cessation.result === 'confirmed' && decision !== 'stale') await recordUninspectedLoss(deps, work, work.execution, lost).catch(() => {});
     reconciled++;
@@ -630,7 +640,7 @@ export async function reconcileBoot(deps: RecoveryDeps): Promise<RecoveryView> {
     const current = (await readWork(deps.session, owner.work_id)) ?? owner;
     if (unsettled(current.execution)) continue; // its reconciliation above kept the Work's Slot/impediment
     // #464: the survivor is observed and stopped by the adapter whose storage the inventory found it in.
-    const { sandbox } = onAdapter(deps.ports, entry.adapter);
+    const { sandbox } = onAdapter(deps.ports, inventoriedAdapter(deps.ports, entry));
     if (!sandbox.observe) {
       global.push(`ENVIRONMENT_OBSERVATION_NOT_COMPOSED:${entry.environment}`);
       continue;

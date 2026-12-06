@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { z } from 'zod';
 import type {
-  AdapterExecutionPorts,
   AccessDependencies,
   AccessView,
   ConfiguredRepository,
@@ -11,7 +10,6 @@ import type {
   DetailInventory,
   ShowView,
   DispatchReason,
-  ExecutionPorts,
   Impediment,
   LimitsView,
   ListView,
@@ -26,8 +24,9 @@ import type {
   RuntimeInventory,
   SlotsView,
   WorkView,
+  AdapterExecutionPorts,
 } from '../types.js';
-import { adapterNames, adapterPorts, installationCapacity, type AdapterPorts } from './adapters.js';
+import { adapterNames, adapterPorts, installationCapacity } from './adapters.js';
 import { heldSlots, heldSlotsOf, reconcileDurations, reconcileLostCredentials } from './execution.js';
 import { createDispatcher, isLiveCredentialExecution, isLiveExecution } from './dispatch.js';
 import { createChecksTracker } from './checks.js';
@@ -245,7 +244,7 @@ const triggers = new WeakMap<
 /** Opens a correction of a Work (charged once at its confirmed start); `refused` while an Execution is active or the Work is not current. */
 type QuotaHold = ReturnType<typeof harnessQuotaHold>;
 /** The Harness credentials an Execution uses: its Builder's and, with reviews, each Reviewer's (null: the unnamed one). */
-const executionCredentials = (execution: ExecutionPorts | undefined) => [
+const executionCredentials = (execution: AdapterExecutionPorts | undefined) => [
   execution?.builderCredential ?? null,
   ...(execution?.reviews ? reviewerRoles.map(role => reviewerCredential(execution.reviewerCredentials, role)) : []),
 ];
@@ -313,7 +312,7 @@ function triageInvestigations(
  * Triage ports' when this Control investigates; the details follow the retention term of the Work details, on the same calendar.
  */
 function triageOperator(
-  options: { triage?: TriagePorts | undefined; triageDetails?: TriageDetailPorts | undefined; execution?: ExecutionPorts | undefined },
+  options: { triage?: TriagePorts | undefined; triageDetails?: TriageDetailPorts | undefined; execution?: AdapterExecutionPorts | undefined },
   session: Session,
   polled: () => TriageSourcePollView[],
   stopped: () => boolean,
@@ -359,7 +358,7 @@ async function jiraAccessResults(access: AccessDependencies) {
   return jiraResults;
 }
 /** The retention desk reads the injected calendar when one is composed (its own clock otherwise). */
-const retentionClock = (options: { execution?: ExecutionPorts | undefined }) =>
+const retentionClock = (options: { execution?: AdapterExecutionPorts | undefined }) =>
   options.execution?.calendar ? { now: () => options.execution!.calendar!.now() } : {};
 
 /** #464: the adapters whose inventory this run could not take; their Slots admit nothing. */
@@ -369,7 +368,7 @@ const unavailableAdapters = (inventory: RuntimeInventory | 'empty' | 'unknown') 
  * #464 (ADR 0011): an Execution still in progress on an adapter the configuration no longer lists may have a boot the Factory cannot see
  * nor stop: the start is refused, naming the adapter and the Execution. An Execution of a retired adapter that has settled is history.
  */
-async function refuseRetiredAdapters(state: Session, ports: AdapterPorts | undefined) {
+async function refuseRetiredAdapters(state: Session, ports: AdapterExecutionPorts | undefined) {
   if (!ports) return;
   const configured = adapterNames(ports);
   const retired = (await readWorks(state)).flatMap(({ execution }) =>
