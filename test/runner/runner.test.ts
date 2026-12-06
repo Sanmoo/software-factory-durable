@@ -466,7 +466,8 @@ test('the report says which configuration scope a change selected, and why a cha
 
 test('the report of validation by change says why each composition test was selected or not', async () => {
   const { steps, events } = fakeSteps({
-    changedSet: async () => changed(['src/entrypoints/wiring.ts', 'src/control/b.ts']),
+    changedSet: async () => changed(['src/entrypoints/wiring.ts', 'src/control/b.ts', 'test/own.test.ts']),
+    listTests: async () => ['test/a.test.ts', 'test/slow.test.ts', 'test/serial.test.ts', 'test/imports.test.ts', 'test/own.test.ts'],
     staticAnalysis: async () => [
       {
         name: 'depcruise',
@@ -477,11 +478,14 @@ test('the report of validation by change says why each composition test was sele
           'src/entrypoints/cli.ts': ['src/control/b.ts'],
           'src/entrypoints/worker.ts': ['src/workers/w.ts', 'src/entrypoints/wiring.ts'],
           'src/entrypoints/wiring.ts': [],
+          'src/entrypoints/other.ts': [],
           'src/control/b.ts': [],
           'src/workers/w.ts': [],
           'test/a.test.ts': [],
           'test/slow.test.ts': [],
           'test/serial.test.ts': [],
+          'test/imports.test.ts': ['src/control/b.ts'],
+          'test/own.test.ts': [],
         }),
       },
     ],
@@ -490,14 +494,21 @@ test('the report of validation by change says why each composition test was sele
         ['test/a.test.ts', "fork('dist/src/entrypoints/worker.js');"],
         ['test/slow.test.ts', "spawn(process.execPath, ['dist/src/entrypoints/cli.js']);"],
         ['test/serial.test.ts', ''],
+        ['test/imports.test.ts', "fork('dist/src/entrypoints/other.js');"],
+        ['test/own.test.ts', "fork('dist/src/entrypoints/other.js');"],
       ]),
   });
   const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
   assert.equal(outcome.exitCode, 0, outcome.report);
   assert.deepEqual(
-    events.filter(event => event.startsWith('run ')),
-    ['run test/a.test.ts'],
+    events.filter(event => event.startsWith('run ')).sort(),
+    ['run test/a.test.ts', 'run test/own.test.ts'],
   );
+  assert.match(
+    outcome.report,
+    /composition test test\/imports\.test\.ts not selected: runs src\/entrypoints\/other\.ts; src\/control\/b\.ts changed in its own import closure, left to integral validation/,
+  );
+  assert.match(outcome.report, /composition test test\/own\.test\.ts selected: runs src\/entrypoints\/other\.ts; test\/own\.test\.ts, its own test code, changed/);
   assert.match(
     outcome.report,
     /composition test test\/a\.test\.ts selected: runs src\/entrypoints\/worker\.ts; src\/entrypoints\/wiring\.ts changed under src\/entrypoints\/ in the closure of src\/entrypoints\/worker\.ts/,
