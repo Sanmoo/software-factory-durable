@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { builderBudgetMaximumFactor, builderBudgetV1, factorySkillPackIds, workerThinkingLevels } from '../../contracts/index.js';
 import { mcpSourcesSchema } from './mcp-sources.js';
+import { workerContextSchema } from './worker-context.js';
 import { sessionRefSchema } from './worker-session-ref.js';
 
 const identifier = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/);
@@ -200,15 +201,7 @@ const bootstrap = z.strictObject({
     .optional(),
   editSourceMaxBytes: z.number().int().nonnegative().max(8192).optional(),
   imageSourceMaxBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
-  context: z.strictObject({
-    workId: identifier,
-    executionId: identifier,
-    invocationId: identifier,
-    role: z.enum(['standards', 'spec', 'builder']),
-    environmentRef: identifier,
-    bootRef: identifier,
-    phaseId: identifier,
-  }),
+  context: workerContextSchema,
   endpoint: text,
   recordsRoot: text,
   knownSecrets: z.array(text).max(128),

@@ -1,15 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import type { EventEmitter } from 'node:events';
 import { z } from 'zod';
+import { exchange, notify, type Wire } from './worker-channel.js';
 import { sameContext, workerContextSchema, type WorkerContext } from './worker-context.js';
 
 // Private technical host/worker seam over the already inherited child channel for `read_ticket`: the worker asks for the page of the text of its
 // Ticket that starts at an offset, and the owner has the Control answer it. Read-only, for every role, as often as the session asks; the worker
 // holds no tracker credential and the owner none either: what answers is the text the Control kept with the Execution's request.
-type Wire = Pick<EventEmitter, 'on' | 'removeListener'> & {
-  readonly connected?: boolean;
-  send?: (message: Record<string, unknown>, callback: (error: Error | null) => void) => boolean;
-};
 const code = z.string().regex(/^[A-Z_]{1,64}$/);
 const offset = z.number().int().min(0).max(1048576);
 /** What the Control answers: the page and where the next starts (null: the end), or why it delivers none. */
@@ -38,32 +34,12 @@ export function createTicketReader(wire: Wire, input: WorkerContext, signal: Abo
   return {
     read(from: number): Promise<TicketPageAnswer | { status: 'unavailable' }> {
       const asked = readSchema.safeParse({ kind: 'worker-ticket-read', version: 1, id: randomUUID(), context, offset: from });
-      if (!asked.success || signal.aborted || wire.connected !== true || !wire.send) return Promise.resolve({ status: 'unavailable' });
-      return new Promise(resolve => {
-        const finish = (value: TicketPageAnswer | { status: 'unavailable' }) => {
-          clearTimeout(timer);
-          wire.removeListener('message', message);
-          signal.removeEventListener('abort', lost);
-          for (const event of ['disconnect', 'exit', 'error', 'close']) wire.removeListener(event, lost);
-          resolve(value);
-        };
-        const lost = () => finish({ status: 'unavailable' });
-        const message = (value: unknown) => {
-          const parsed = textSchema.safeParse(value);
-          if (parsed.success && parsed.data.id === asked.data.id && sameContext(parsed.data.context, context)) finish(parsed.data.answer);
-        };
-        const timer = setTimeout(lost, timeoutMs);
-        wire.on('message', message);
-        for (const event of ['disconnect', 'exit', 'error', 'close']) wire.on(event, lost);
-        signal.addEventListener('abort', lost, { once: true });
-        try {
-          wire.send!(asked.data, error => {
-            if (error) lost();
-          });
-        } catch {
-          lost();
-        }
-      });
+      if (!asked.success) return Promise.resolve({ status: 'unavailable' });
+      const answerOf = (value: unknown) => {
+        const parsed = textSchema.safeParse(value);
+        return parsed.success && parsed.data.id === asked.data.id && sameContext(parsed.data.context, context) ? parsed.data.answer : undefined;
+      };
+      return exchange<TicketPageAnswer, { status: 'unavailable' }>(wire, signal, asked.data, answerOf, { status: 'unavailable' }, timeoutMs);
     },
   };
 }
@@ -80,14 +56,8 @@ export function serveTicketRelay(
   page: (from: number) => Promise<TicketPageAnswer>,
 ) {
   const context = Object.freeze(workerContextSchema.parse(input));
-  const reply = (id: string, answer: TicketPageAnswer) => {
-    if (wire.connected !== true || !wire.send) return;
-    try {
-      wire.send({ kind: 'worker-ticket-text', version: 1, id, context, answer }, () => {});
-    } catch {
-      /* lost answer: the worker reports the Ticket unavailable */
-    }
-  };
+  // A lost answer is not reported: the worker reports the Ticket unavailable.
+  const reply = (id: string, answer: TicketPageAnswer) => notify(wire, { kind: 'worker-ticket-text', version: 1, id, context, answer });
   const message = (value: unknown) => {
     const parsed = readSchema.safeParse(value);
     if (!parsed.success) return;

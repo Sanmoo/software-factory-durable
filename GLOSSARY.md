@@ -93,7 +93,7 @@ Agente principal que implementa e decide como tratar os achados dos Reviewers.
 Sessão nova do Builder que continua um Work depois de uma Perda; recebe da fábrica o que se perdeu e os Efeitos incertos, e não recebe a conversa da sessão anterior.
 
 **Reviewers** (Revisores):
-Subagentes paralelos de Standards e Spec, sem escrita na worktree do Builder. Têm `read` e, num adapter que declara, `bash` como um usuário que só lê.
+Subagentes paralelos de Standards e Spec, sem escrita na worktree do Builder. Têm `read`, `read_ticket` (o Ticket inteiro, lido pelo Host) e, num adapter que declara, `bash` como um usuário que só lê.
 
 **Proposal** (Proposta):
 Conteúdo que o Builder entrega para revisão numa Execution; um conteúdo diferente é outra Proposta.

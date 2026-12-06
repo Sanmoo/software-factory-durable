@@ -1,9 +1,10 @@
 import { fenced, ticketReference, type GitHubTicketText, type JiraTicketText, type TicketText } from './continuation.js';
 import { beginning, ticketCommentsLines } from './ticket-comments.js';
 
-// The whole Ticket as the Factory tool `read_ticket` delivers it to the Builder and to the Reviewers: the text the controller read and
-// persisted with the Work's first Execution (version v1 of the Ticket). Pure presentation: every text a person wrote is quoted as data,
-// and what was cut at a bound is said, never silent.
+// The whole Ticket as the Factory tool `read_ticket` delivers it to the Builder and to the Reviewers: the text the controller read and kept
+// with the Execution's request. The comments, and the title and body of a GitHub issue, are those of the Work's first Execution (version v1
+// of the Ticket); the summary and description of a Jira Card are read again when each Execution starts. Pure presentation: every text a
+// person wrote is quoted as data, and what was cut at a bound is said, never silent.
 
 const selection = "only the Factory's own comments and those of authors with write access to the repository (OWNER, MEMBER, COLLABORATOR) are delivered";
 const cutNote = (what: string) =>
@@ -53,7 +54,7 @@ function githubCommentLines(content: GitHubTicketText): string[] {
   return ['', heading, ...(comments.selected ? ticketCommentsLines(comments, fenced) : ['None of the comments of the issue is part of the Ticket.'])];
 }
 
-/** The whole text of a Ticket the controller delivered with the Work's first Execution, as the text `read_ticket` answers. */
+/** The whole text of a Ticket the controller kept with an Execution's request, as the text `read_ticket` answers. */
 export function ticketReading(content: TicketText): string {
   return ('tracker' in content ? [...githubIssueLines(content), ...githubCommentLines(content)] : jiraReading(content)).join('\n');
 }

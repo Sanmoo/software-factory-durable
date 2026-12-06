@@ -87,7 +87,7 @@ repositório ou por Trabalho, seleção automática nem fallback. Cada adapter d
 capacidades (Docker, disco que sobrevive ao boot, duração máxima do boot, saída de rede); um
 repositório cuja declaração de ambiente exige capacidade não declarada (por exemplo `images`
 sem Docker) não inicia e mostra o impedimento `SANDBOX_CAPABILITY_MISSING`. Os Revisores
-têm `read` e `bash` nos dois adapters, que declaram que oferecem o `bash` do Revisor. O `bash` do Revisor
+têm `read`, `read_ticket` e `bash` nos dois adapters, que declaram que oferecem o `bash` do Revisor. O `bash` do Revisor
 roda como um usuário do guest que só lê, com um ambiente fixo, sem token do GitHub nem identidade de
 commit, e serve para busca, listagem e git. No `lambda` é o usuário `reviewer` do guest (ver
 [instalação Lambda](lambda-installation.md)). No `gondolin`, onde todos os programas rodam como o usuário
@@ -157,7 +157,7 @@ models:
   spec: { provider: openai, model: gpt-6-luna } # este Revisor fica no Pi
 ```
 
-Um Revisor no Claude Code tem as mesmas ferramentas que teria no Pi (`read`, e `bash` de leitura onde o
+Um Revisor no Claude Code tem as mesmas ferramentas que teria no Pi (`read`, `read_ticket`, e `bash` de leitura onde o
 adapter de Sandbox o oferece), o prompt da fábrica para o seu papel, o orçamento `reviewer-v1` e o
 mesmo formato de parecer.
 
@@ -218,9 +218,11 @@ aberta.
 O prompt do Builder e o dos Revisores levam do Ticket só a referência (o repositório e o número, ou a chave do Card, com a URL)
 e um resumo de até 1500 bytes, o título e o começo do corpo, citado como dado. O texto inteiro, comentários inclusive, vem pela
 ferramenta `read_ticket`, que a fábrica dá ao Builder e aos dois Revisores, nos dois Harnesses e nos dois trackers. Ela só lê e
-responde pelo Host, com o texto que o controlador leu na primeira Execução do Trabalho (a versão v1 do Ticket), a mesma em toda
-Execução do Trabalho: uma edição ou um comentário posterior não entra. Um Ticket longo vem em páginas de 24 000 bytes, e cada página
-diz de onde começa a seguinte. Nenhuma credencial de tracker entra no guest, e o `bash` do Revisor continua sem token do GitHub
+responde pelo Host, com o texto que o controlador guardou com a requisição da Execução. Os comentários, e o título e o corpo de
+uma issue do GitHub, são os que ele leu na primeira Execução do Trabalho (a versão v1 do Ticket), os mesmos em toda Execução: uma
+edição ou um comentário posterior não entra. O resumo e a descrição de um Card do Jira ele lê de novo quando cada Execução
+começa. Um Ticket longo vem em páginas de 24 000 bytes, e cada página diz de onde começa a seguinte. Nenhuma credencial de
+tracker entra no guest, e o `bash` do Revisor continua sem token do GitHub
 ([ADR 0013](adr/0013-prompts-carry-the-ticket-reference-and-read-ticket-reads-it.md)).
 
 - O Builder de um Ticket do GitHub também pode ler a issue com o `gh`, pela credencial `builder-start` (`issues: read`), num

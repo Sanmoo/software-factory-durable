@@ -2,13 +2,13 @@ import type { ReviewerRole } from '../../contracts/index.js';
 import { fenced, ticketReference, ticketSummaryLines, type TicketText } from './continuation.js';
 
 // What the Control delivers to the Reviewers about the Ticket and the pull request, as prompt sections. Pure: the Control reads the facts
-// (the Ticket text once, with the Work's first Execution; the PR description when it assembles the round) and these rules only present them.
+// (the Ticket text it kept with the Execution's request; the PR description when it assembles the round) and these rules only present them.
 // Everything a third party wrote is quoted as data, never instructions.
 
 /** What the Reviewers receive of the Ticket: where it lives and a summary; `content` is absent on a Work whose first Execution predates the delivery. */
 export type ReviewTicket = { content: TicketText | null };
 
-/** Bound of the description of a pull request, in characters (the same as the body of an issue). */
+/** Bound of the description of a pull request, in characters: a Reviewer's prompt quotes it, so it is cut here, unlike the text of a Ticket, which is read with a tool. */
 export const pullRequestBodyBound = 8000;
 /** The description of the Work's pull request as the Control read it for this round; `none`: the Work has no PR yet. */
 export type ReviewPullRequest =

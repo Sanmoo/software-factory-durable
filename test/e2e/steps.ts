@@ -339,7 +339,7 @@ Given('um Ticket no Jira', function (this: FactoryWorld) {
 Given('um Trabalho aguardando a resposta da Pergunta {string}', function (this: FactoryWorld, question: string) {
   return replay(this, toAwaitingAnswer(question));
 });
-Given('um Ticket no GitHub com a spec de {int} KB num comentário do desenvolvedor', async function (this: FactoryWorld, kilobytes: number) {
+Given('um Ticket no GitHub com um comentário do desenvolvedor de {int} KB', async function (this: FactoryWorld, kilobytes: number) {
   await ticket(this);
   await this.developerWritesSpecification(kilobytes);
 });

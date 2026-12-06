@@ -1,36 +1,21 @@
 import { randomUUID } from 'node:crypto';
-import type { EventEmitter } from 'node:events';
 import { z } from 'zod';
-import { workerBootstrapSchema } from './worker-bootstrap.js';
+import type { Wire } from './worker-channel.js';
+import { sameContext, workerContextSchema, type WorkerContext } from './worker-context.js';
 import { isQuestionMessage, workerQuestionSchema } from './worker-question-ipc.js';
 import { isTicketMessage } from './worker-ticket-ipc.js';
 import { effectDescriptionLimit } from '../../contracts/index.js';
 
 // Private technical host/worker seam over the already inherited child channel.
 // Not a tool, reader, WorkAdmission grant, transaction or credential producer.
-type Context = z.infer<typeof workerBootstrapSchema>['context'];
-type Wire = Pick<EventEmitter, 'on' | 'removeListener'> & {
-  readonly connected?: boolean;
-  send?: (message: Record<string, unknown>, callback: (error: Error | null) => void) => boolean;
-};
 const identifier = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/);
-const contextSchema = z.strictObject({
-  workId: identifier,
-  executionId: identifier,
-  invocationId: identifier,
-  role: z.enum(['standards', 'spec', 'builder']),
-  environmentRef: identifier,
-  bootRef: identifier,
-  phaseId: identifier,
-});
-const correlation = { version: z.literal(1), id: z.uuid(), context: contextSchema };
+const correlation = { version: z.literal(1), id: z.uuid(), context: workerContextSchema };
 const requestSchema = z.strictObject({ kind: z.literal('worker-secret-register'), ...correlation, values: z.array(z.string().min(1).max(4096)).min(1).max(3) });
 const responseSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('worker-secret-ack'), ...correlation }),
   z.strictObject({ kind: z.literal('worker-secret-error'), ...correlation, code: z.literal('SECRET_SYNC_DENIED') }),
 ]);
 const denied = () => Object.freeze({ code: 'SECRET_SYNC_DENIED' as const });
-const same = (left: Context, right: Context) => Object.keys(left).every(key => left[key as keyof Context] === right[key as keyof Context]);
 const withinBudget = (value: unknown) => Buffer.byteLength(JSON.stringify(value) ?? '') <= 49152;
 const receipt = z.strictObject({ workId: identifier, id: z.uuid() });
 /** Messages of the other seams of the same channel (`ask_user`, `read_ticket`): this demultiplexer ignores them instead of failing closed. */
@@ -113,8 +98,8 @@ export const deliverSchema = z.strictObject({
 
 /** Pure construction is allowed before durable start; publication is not. The
  * callback is usable by the future OAuth observer, but no producer is activated. */
-export function createSecretPublisher(wire: Wire, input: Context, signal: AbortSignal, timeoutMs = 5000, revoke: () => void = () => {}) {
-  const context = Object.freeze(contextSchema.parse(input));
+export function createSecretPublisher(wire: Wire, input: WorkerContext, signal: AbortSignal, timeoutMs = 5000, revoke: () => void = () => {}) {
+  const context = Object.freeze(workerContextSchema.parse(input));
   let ready = false,
     failed = false;
   // Ticket 59: values the owner of THIS session already acknowledged (registered in its Records). Re-sending them would spend the owner's
@@ -166,7 +151,7 @@ export function createSecretPublisher(wire: Wire, input: Context, signal: AbortS
         pending.ack ||
         !active() ||
         parsed.data.id !== pending.id ||
-        !same(parsed.data.context, context) ||
+        !sameContext(parsed.data.context, context) ||
         parsed.data.kind !== 'worker-secret-ack'
       ) {
         fail();
@@ -264,7 +249,7 @@ export function secretSyncLimit(maxRequests: number): number {
  * Ticket 59: `revoke` receives the closed reason; `syncLimit` comes from `secretSyncLimit` of the launch's budget. */
 export function createOwnerSecretReceiver(
   wire: Wire,
-  input: Context,
+  input: WorkerContext,
   signal: AbortSignal,
   started: () => boolean,
   registerSecret: (value: string) => void,
@@ -272,7 +257,7 @@ export function createOwnerSecretReceiver(
   syncLimit: number,
   timeoutMs = 5000,
 ) {
-  const context = Object.freeze(contextSchema.parse(input));
+  const context = Object.freeze(workerContextSchema.parse(input));
   if (!Number.isSafeInteger(syncLimit) || syncLimit < 1) throw new Error('WORKER_BUDGET_INVALID');
   const seen = new Set<string>(); // bounded replay tombstones (by id), no queue/retries
   let failed = false,
@@ -305,7 +290,7 @@ export function createOwnerSecretReceiver(
     if (!active()) return inactive();
     if (!wire.send) return 'disconnect';
     if (pending) return 'busy';
-    if (!same(parsed.data.context, context)) return 'context';
+    if (!sameContext(parsed.data.context, context)) return 'context';
     if (seen.has(parsed.data.id)) return 'replay';
     if (seen.size >= syncLimit) return 'limit';
     return null;

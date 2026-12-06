@@ -142,6 +142,26 @@ test('silence or channel loss is UNAVAILABLE, never an empty text; an aborted in
   assert.deepEqual(await createTicketReader(worker, context, aborted.signal, 1000).read(0), { status: 'unavailable' });
 });
 
+test('a read the channel cannot send is UNAVAILABLE at once, whether the send fails or throws; an answer the owner cannot send is no error', async () => {
+  const failing = pair();
+  failing.worker.send = (_message, callback) => {
+    callback(new Error('EPIPE'));
+    return false;
+  };
+  assert.deepEqual(await createTicketReader(failing.worker, context, noAbort(), 600000).read(0), { status: 'unavailable' });
+  const throwing = pair();
+  throwing.worker.send = () => {
+    throw new Error('ERR_IPC_CHANNEL_CLOSED');
+  };
+  assert.deepEqual(await createTicketReader(throwing.worker, context, noAbort(), 600000).read(0), { status: 'unavailable' });
+  const mute = pair();
+  mute.owner.send = () => {
+    throw new Error('ERR_IPC_CHANNEL_CLOSED');
+  };
+  serveTicketRelay(mute.owner, context, noAbort(), () => true, pagesOf('the Ticket'));
+  assert.deepEqual(await createTicketReader(mute.worker, context, noAbort(), 50).read(0), { status: 'unavailable' });
+});
+
 test('the secret seams on the same channel ignore ticket messages instead of revoking the invocation', async () => {
   const { worker, owner } = pair();
   let ownerRevoked = false,

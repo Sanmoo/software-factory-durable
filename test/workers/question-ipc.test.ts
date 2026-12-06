@@ -111,6 +111,20 @@ test('AC5: silence or channel loss is UNACKNOWLEDGED, never recorded; a refusal 
   );
 });
 
+test('a question the channel cannot send is UNACKNOWLEDGED at once, whether the send fails or throws', async () => {
+  const failing = pair();
+  failing.worker.send = (_message, callback) => {
+    callback(new Error('EPIPE'));
+    return false;
+  };
+  assert.deepEqual(await createQuestionSender(failing.worker, context, new AbortController().signal, 600000).ask(question), { status: 'unacknowledged' });
+  const throwing = pair();
+  throwing.worker.send = () => {
+    throw new Error('ERR_IPC_CHANNEL_CLOSED');
+  };
+  assert.deepEqual(await createQuestionSender(throwing.worker, context, new AbortController().signal, 600000).ask(question), { status: 'unacknowledged' });
+});
+
 test('the secret seams on the same channel ignore question messages instead of revoking the invocation', async () => {
   const { worker, owner } = pair();
   let ownerRevoked = false,

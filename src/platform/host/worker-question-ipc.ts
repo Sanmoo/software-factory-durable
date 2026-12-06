@@ -1,14 +1,10 @@
-import type { EventEmitter } from 'node:events';
 import { z } from 'zod';
+import { exchange, notify, type Wire } from './worker-channel.js';
 import { sameContext, workerContextSchema, type WorkerContext } from './worker-context.js';
 
 // Private technical host/worker seam over the already inherited child channel for `ask_user` (spec §5.5). The worker preserves the
 // request BEFORE sending it; the owner relays it and returns the Control's answer. Not a tool, an authority, a queue or a retry path:
 // one notification per activation, one bounded wait, and silence/loss is reported as `unacknowledged`, never as recorded.
-type Wire = Pick<EventEmitter, 'on' | 'removeListener'> & {
-  readonly connected?: boolean;
-  send?: (message: Record<string, unknown>, callback: (error: Error | null) => void) => boolean;
-};
 const identifier = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/);
 const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 /** Complete ask_user request as preserved by the worker: identity, bounded text, canonical hash and the protected evidence reference. */
@@ -38,6 +34,7 @@ const ackSchema = z.strictObject({
     .optional(),
 });
 export type QuestionRelayAck = { status: 'recorded' } | { status: 'refused'; code: string };
+export type QuestionAsked = QuestionRelayAck | { status: 'unacknowledged' };
 /** Messages of this seam, so the other demultiplexers on the same channel ignore them instead of failing closed. */
 export const isQuestionMessage = (value: unknown) => requestSchema.safeParse(value).success || ackSchema.safeParse(value).success;
 
@@ -46,40 +43,16 @@ export function createQuestionSender(wire: Wire, input: WorkerContext, signal: A
   const context = Object.freeze(workerContextSchema.parse(input));
   let used = false;
   return {
-    ask(question: WorkerQuestionRequest): Promise<{ status: 'recorded' } | { status: 'refused'; code: string } | { status: 'unacknowledged' }> {
+    ask(question: WorkerQuestionRequest): Promise<QuestionAsked> {
       const parsed = requestSchema.safeParse({ kind: 'worker-question', version: 1, context, question });
-      if (used || !parsed.success || signal.aborted || wire.connected !== true || !wire.send || context.role !== 'builder')
-        return Promise.resolve({ status: 'unacknowledged' });
+      if (used || !parsed.success || context.role !== 'builder') return Promise.resolve({ status: 'unacknowledged' });
       used = true;
-      return new Promise(resolve => {
-        let settled = false;
-        const finish = (value: { status: 'recorded' } | { status: 'refused'; code: string } | { status: 'unacknowledged' }) => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          wire.removeListener('message', message);
-          signal.removeEventListener('abort', lost);
-          for (const event of ['disconnect', 'exit', 'error', 'close']) wire.removeListener(event, lost);
-          resolve(value);
-        };
-        const lost = () => finish({ status: 'unacknowledged' });
-        const message = (value: unknown) => {
-          const ack = ackSchema.safeParse(value);
-          if (!ack.success || ack.data.questionId !== question.questionId || !sameContext(ack.data.context, context)) return;
-          finish(ack.data.status === 'recorded' ? { status: 'recorded' } : { status: 'refused', code: ack.data.code ?? 'QUESTION_REFUSED' });
-        };
-        const timer = setTimeout(lost, timeoutMs);
-        wire.on('message', message);
-        for (const event of ['disconnect', 'exit', 'error', 'close']) wire.on(event, lost);
-        signal.addEventListener('abort', lost, { once: true });
-        try {
-          wire.send!(parsed.data, error => {
-            if (error) lost();
-          });
-        } catch {
-          lost();
-        }
-      });
+      const ackOf = (value: unknown): QuestionRelayAck | undefined => {
+        const ack = ackSchema.safeParse(value);
+        if (!ack.success || ack.data.questionId !== question.questionId || !sameContext(ack.data.context, context)) return undefined;
+        return ack.data.status === 'recorded' ? { status: 'recorded' } : { status: 'refused', code: ack.data.code ?? 'QUESTION_REFUSED' };
+      };
+      return exchange<QuestionRelayAck, QuestionAsked>(wire, signal, parsed.data, ackOf, { status: 'unacknowledged' }, timeoutMs);
     },
   };
 }
@@ -97,14 +70,8 @@ export function serveQuestionRelay(
 ) {
   const context = Object.freeze(workerContextSchema.parse(input));
   let seen: string | undefined;
-  const reply = (questionId: string, ack: QuestionRelayAck) => {
-    if (wire.connected !== true || !wire.send) return;
-    try {
-      wire.send({ kind: 'worker-question-ack', version: 1, context, questionId, ...ack }, () => {});
-    } catch {
-      /* lost ACK: the completion repeats the request */
-    }
-  };
+  // A lost ACK is not reported: the completion repeats the request.
+  const reply = (questionId: string, ack: QuestionRelayAck) => notify(wire, { kind: 'worker-question-ack', version: 1, context, questionId, ...ack });
   const message = (value: unknown) => {
     const parsed = requestSchema.safeParse(value);
     if (!parsed.success) return;

@@ -34,7 +34,7 @@ const jiraDeveloper = 'acc-developer';
 /** The tip of `main` after the developer merges another PR. */
 const movedBase = '4'.repeat(40);
 const body = 'Add docs/FACTORY_SMOKE.md. Validation: test -f docs/FACTORY_SMOKE.md';
-/** One line of the long specification a developer writes in a comment: the Ticket's body is short and the spec is in the comment. */
+/** One line of the long specification a developer writes in a comment: the Ticket's body is short and the specification is in the comment. */
 const specificationLine = 'O comportamento esperado da página de smoke está descrito aqui, linha a linha.\n';
 /** The `triage` block of every Ticket source of the world: the default label names. */
 export const triageLabels = { needsTriage: 'needs-triage', needsInfo: 'needs-info', readyForHuman: 'ready-for-human', wontfix: 'wontfix' };
@@ -188,7 +188,7 @@ export class FactoryWorld {
   }
 
   /** The last line of the specification the developer wrote in a comment of the Ticket: what a reading that stops short never reaches. */
-  readonly specificationEnd = 'FIM DA SPEC';
+  readonly specificationEnd = 'FIM DO COMENTÁRIO';
 
   /** The developer writes the specification of the Ticket in a comment of about `kilobytes` KB, before the Ticket is ready for agent. */
   async developerWritesSpecification(kilobytes: number) {
