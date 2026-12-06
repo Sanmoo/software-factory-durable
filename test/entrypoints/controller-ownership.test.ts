@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { mkdtemp, rm, readFile, symlink, lstat, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, readdir, symlink, lstat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { connect } from 'node:net';
 import { join, resolve } from 'node:path';
@@ -66,12 +66,20 @@ async function status(root: string, launcher: ChildProcess) {
     10,
   );
 }
-async function launcherPid(cliPid: number): Promise<number> {
-  return Number((await readFile(`/proc/${cliPid}/task/${cliPid}/children`, 'utf8')).trim());
+/** The only child of `pid`, from each process's PPID: `/proc/<pid>/task/<pid>/children` needs CONFIG_PROC_CHILDREN, which some kernels lack. */
+async function childPid(pid: number): Promise<number> {
+  const children: string[] = [];
+  for (const entry of await readdir('/proc')) {
+    if (!/^\d+$/.test(entry)) continue;
+    const stat = await readFile(`/proc/${entry}/stat`, 'utf8').catch(() => '');
+    // The fields after the command name, which may hold spaces and parentheses: state, then PPID.
+    if (stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1] === String(pid)) children.push(entry);
+  }
+  return Number(children.join(' '));
 }
 async function ownerPid(cliPid: number): Promise<number> {
-  const launcher = await launcherPid(cliPid);
-  const owner = Number((await readFile(`/proc/${launcher}/task/${launcher}/children`, 'utf8')).trim());
+  const launcher = await childPid(cliPid);
+  const owner = await childPid(launcher);
   assert.ok(Number.isSafeInteger(owner) && owner > 0, 'real no-fork flock owner PID');
   return owner;
 }
@@ -161,7 +169,7 @@ test(
     assert.equal(previousRunEnd(restarted), 'clean');
     // The intermediate launcher process dies: the owner says why and stops on its own.
     pid = await ownerPid(owner.child.pid!);
-    process.kill(await launcherPid(owner.child.pid!), 'SIGKILL');
+    process.kill(await childPid(owner.child.pid!), 'SIGKILL');
     assert.equal(await owner.ended, 1);
     await untilHolds('the owner exited', () => gone(pid)); // its descriptors close just before it becomes a zombie
     assert.match(owner.stderr(), /CONTROLLER_PARENT_LOST/);
