@@ -7,8 +7,10 @@ import type {
   ReadinessView,
   RepairReason,
   RepairRequest,
+  RepairUpdate,
   WorkCorrection,
 } from '../types.js';
+import type { KnownRemote } from './publication.js';
 import { fenced } from './continuation.js';
 import { feedbackSection, isHumanReason, retryOrCancelStep } from './feedback.js';
 import { notPublishableImpediment } from './dependencies.js';
@@ -251,14 +253,28 @@ export const freeCorrection = (reasons: readonly RepairReason[] | undefined) =>
   Boolean(reasons?.length) && reasons!.every(item => item.code === 'BASE_UPDATE_REQUIRED');
 
 /**
- * A repair NEVER rewrites human commits. With human commits on the branch the current base is merged into
- * it (merge commit, every SHA kept); a rebase only when the Factory AUTHORED every commit since the base, whoever committed or pushed it
- * (`humanTips`). Null: no base update needed.
+ * How a repair updates the branch: the repository's configured method (`rebase` by default) on a conflict or a strict rule, whoever authored
+ * the commits; always a rebase onto a Stacked Work's Base, as GitHub's native stack requires. Null: no base update needed.
  */
-export const updateStrategy = (reasons: readonly RepairReason[], tips: readonly string[]): 'rebase' | 'merge' | null =>
-  updateTarget(reasons) ? (tips.length ? 'merge' : 'rebase') : null;
-/** The human tip the Host capture of a repair must prove to be an ancestor of HEAD (the latest incorporated one), or null. */
-export const repairPreserve = (request: RepairRequest | null | undefined) => request?.humanTips?.at(-1) ?? null;
+export const updateStrategy = (reasons: readonly RepairReason[], configured: RepairUpdate = 'rebase'): RepairUpdate | null => {
+  const target = updateTarget(reasons);
+  if (!target) return null;
+  return target.branch ? 'rebase' : configured;
+};
+/**
+ * A repair that rebased the branch may rewrite the commits a linked own head already incorporated (resolved divergences): the lease still
+ * refuses any commit the Factory never saw, and a divergence awaiting its answer stays required.
+ */
+export function rebasedRepairWaiver(
+  known: KnownRemote,
+  publication: PublicationView,
+  basis: { request: { repair?: RepairRequest | null } } | undefined,
+): KnownRemote {
+  const repair = basis?.request.repair;
+  if (!repair || updateStrategy(repair.reasons, repair.update) !== 'rebase') return known;
+  const incorporated = (publication.divergences ?? []).filter(item => item.state === 'resolved').map(item => item.current);
+  return { ...known, waived: [...new Set([...(known.waived ?? []), ...incorporated])] };
+}
 const available = (counter: BudgetCounter) => Math.max(0, counter.limit + counter.granted - counter.consumed - (counter.reserved ? 1 : 0));
 /** The Work's next step for its correction; under strict (supervisor decision) it states that every base advance costs a correction. */
 export function correctionNextStep(reasons: readonly RepairReason[], counter: BudgetCounter | null | undefined): string {
@@ -301,26 +317,24 @@ export function repairSection(input: {
   branch: string;
   checkout: string;
   reasons: readonly RepairReason[];
-  humanTips?: readonly string[];
+  /** The repository's configured update method (`rebase` when absent). */
+  repairUpdate?: RepairUpdate | undefined;
 }): string[] {
   const update = updateTarget(input.reasons);
-  const tips = input.humanTips ?? [];
   const fetch = update
     ? `Update your branch ${input.branch} with the current base: git -C ${input.checkout} fetch origin ${update.branch ?? input.base}` +
       `${update.tip ? ` and check that FETCH_HEAD is exactly ${update.tip} (otherwise stop and report it)` : ''}; `
     : '';
+  const unresolvable = 'a conflict you cannot resolve without changing the request goes to ask_user.';
   const strategy = !update
     ? []
-    : tips.length
+    : updateStrategy(input.reasons, input.repairUpdate) === 'merge'
       ? [
-          `${fetch}your branch contains human commits the operator authorized (${tips.join(', ')}): MERGE the base into it with ` +
-            `git -C ${input.checkout} merge --no-ff FETCH_HEAD and resolve the conflicts in that merge commit. NEVER rebase, amend, reset, squash or drop any commit: ` +
-            'every existing SHA must stay an ancestor of your new head and the human file content must be kept (the Factory verifies it). If the repository AGENTS.md mandates ' +
-            'rebasing, do not rebase: use ask_user to ask the operator.',
+          `${fetch}this repository updates a repair by merge: MERGE the base into your branch with git -C ${input.checkout} merge --no-ff FETCH_HEAD and ` +
+            `resolve the conflicts in that merge commit keeping the intent of both sides; ${unresolvable} NEVER rebase, amend, reset or squash any commit.`,
         ]
       : [
-          `${fetch}rebase your commits onto it by default, or follow the update strategy the repository AGENTS.md documents; resolve conflicts keeping the intent of ` +
-            'both sides; a conflict you cannot resolve without changing the request goes to ask_user. A rebase rewrites the published branch: if the preservation ' +
+          `${fetch}rebase every commit of your branch onto it, whoever authored it; resolve conflicts keeping the intent of both sides; ${unresolvable} A rebase rewrites the published branch: if the preservation ` +
             'gate at the end of the boot refuses your rebased HEAD, publish it only with the leased push the preservation gate gives you, and never reset to the ' +
             'published tip to satisfy the gate (that discards the repair).',
         ];

@@ -136,15 +136,7 @@ import {
   type DiscoveryDecision,
   type DiscoveryObservation,
 } from '../rules/publication.js';
-import {
-  humanTips,
-  authorizationInForce,
-  comparisonBase,
-  knownRemote,
-  preservationTips,
-  reconciliationNotice,
-  reconciliationPrompt,
-} from '../rules/divergence.js';
+import { authorizationInForce, comparisonBase, knownRemote, preservationTips, reconciliationNotice, reconciliationPrompt } from '../rules/divergence.js';
 import { recordBootEndCheck, recordGateCheck, recordGateCorrection } from './preservation.js';
 import { beginSwap, completeSwap, endSwap, recordBootEnd, recordSwapContinuation, recordSwapNotice, recordSwapStartWait } from './boot-swap.js';
 import { bootSchedule, noProgressCode, swapContinuationPrompt, swapNoticePrompt } from '../rules/boot-rotation.js';
@@ -209,7 +201,7 @@ import {
 import { reconcileExecution } from './recovery.js';
 import type { WorkerCompletion, WorkerQuestion } from '../../workers/index.js';
 import type { Session } from './store.js';
-import { fingerprint, queueOrder, repairPreserve, repairSection, repairTriggers, observationDriven, updateTarget } from '../rules/repair.js';
+import { fingerprint, queueOrder, rebasedRepairWaiver, repairSection, repairTriggers, observationDriven, updateTarget } from '../rules/repair.js';
 import { baseHeadOf, observeRepair, recordRepairRevalidation } from './repair.js';
 import { retargetedJoin } from '../rules/stack-rebase.js';
 import { arrangedByPerson, pileStop, rightAbove, sameStop } from '../rules/stack-stops.js';
@@ -1214,7 +1206,7 @@ export function createDispatcher(deps: {
           branch: execution.request.branch,
           checkout: prepared.checkout.path,
           reasons: repairRequest.reasons,
-          humanTips: repairRequest.humanTips ?? [],
+          repairUpdate: repairRequest.update,
         })
       : undefined;
     // Ticket 23: a continuation of a CHARGED correction (human requests that entered during its activity) runs under its preserved charge.
@@ -1793,11 +1785,10 @@ export function createDispatcher(deps: {
     // v2 ticket 13 (Operator decision 8): a rewritten tip the Factory FOLLOWED at a resume is the history the Work now builds on, by that
     // decision: it is published on top of (lease on it), never taken for an unknown change.
     const preserved = [...preservedHeads(work), ...(work.originDivergence?.kind === 'history-rewritten' ? [work.originDivergence.current] : [])];
-    const known = knownRemote(
+    const known = rebasedRepairWaiver(
+      knownRemote(publication, attempted, Boolean(authorization && basis?.request.reconciliation?.divergenceId === authorization.divergenceId), preserved),
       publication,
-      attempted,
-      Boolean(authorization && basis?.request.reconciliation?.divergenceId === authorization.divergenceId),
-      preserved,
+      basis,
     );
     const compareFrom = comparisonBase(known);
     let observation: DiscoveryObservation;
@@ -3220,12 +3211,7 @@ export function createDispatcher(deps: {
                 baseCommit: (execution.request.repair && updateTarget(execution.request.repair.reasons)?.tip) || checkout.baseCommit,
                 ...(ports.reviews.rounds ? { rounds: { first, max: ports.reviews.rounds.max, ...(findings.length ? { delivered: findings } : {}) } } : {}),
                 // Ticket 21: every capture of a reconciliation Execution checks that the authorized remote tip is still an ancestor of HEAD.
-                ...(execution.request.reconciliation
-                  ? { preserve: execution.request.reconciliation.authorizedRemote }
-                  : // Ticket 22: a repair over human commits — every capture proves the latest incorporated tip is still an ancestor of HEAD.
-                    repairPreserve(execution.request.repair)
-                    ? { preserve: repairPreserve(execution.request.repair)! }
-                    : {}),
+                ...(execution.request.reconciliation ? { preserve: execution.request.reconciliation.authorizedRemote } : {}),
               },
             }
           : {};
@@ -4095,7 +4081,7 @@ export function createDispatcher(deps: {
         reasons: structuredClone(reasons),
         headSha: reasons[0]!.headSha,
         baseTip: evaluation.pullRequest.baseTip,
-        ...(humanTips(fresh.publication).length ? { humanTips: humanTips(fresh.publication) } : {}),
+        ...(configured.repairUpdate ? { update: configured.repairUpdate } : {}),
       },
     };
   }

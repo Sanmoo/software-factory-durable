@@ -14,7 +14,6 @@ import {
   authorizationInForce,
   comparisonBase,
   divergenceQuestion,
-  humanTips,
   knownRemote,
   preservationTips,
   reconciliationAnswer,
@@ -1080,7 +1079,6 @@ test('the known remote of a bare publication is empty: no heads, no expectation,
   delete bare.attempts;
   delete bare.linkedHeads;
   assert.deepEqual(knownRemote(bare, true, true), { heads: [], pullRequestId: null, expected: null, authorized: null, required: [], waived: [] });
-  assert.deepEqual(humanTips(bare), []);
 });
 
 test('an attempted write expects the lease of the last attempt of the verified head; every observed foreign tip is required', () => {
@@ -1190,9 +1188,6 @@ test('with no verified head, or no attempt of it, the expectation is the last li
   const verifiedDiscovered = publication({ discoveries: [discovery({ state: 'present', sha: local })] });
   assert.deepEqual(knownRemote(verifiedDiscovered, true, false).expected, lease(factory));
   assert.deepEqual(knownRemote(verifiedDiscovered, true, false).required, []);
-  assert.deepEqual(humanTips(unverified), [tip('5')]);
-  assert.deepEqual(humanTips(null), []);
-  assert.deepEqual(humanTips(undefined), []);
 });
 
 test('the preservation tips are the distinct required tips nobody waived, at most twelve; the comparison base is the expected commit', () => {

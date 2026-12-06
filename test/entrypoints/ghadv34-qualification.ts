@@ -545,7 +545,12 @@ export function humanCommitSettled(facts: Facts, steps: boolean): Settle {
   if (outcome === 'published') {
     const kept =
       humanTipRecorded(publication, tip) ||
-      executions.some(item => (item.request.repair?.humanTips ?? []).includes(tip) || item.request.reconciliation?.authorizedRemote === tip);
+      executions.some(
+        // Repair requests recorded before the configurable update method carried the human tips they merged over.
+        item =>
+          ((item.request.repair as { humanTips?: string[] } | undefined)?.humanTips ?? []).includes(tip) ||
+          item.request.reconciliation?.authorizedRemote === tip,
+      );
     return kept && head !== tip ? { done: true, success: true } : fail(kept ? 'HEAD_IS_ONLY_THE_HUMAN_COMMIT' : 'HUMAN_TIP_NOT_PRESERVED');
   }
   if (outcome !== 'publication-diverged') return fail(`CORRECTION_${outcome.toUpperCase().replaceAll('-', '_')}`);
