@@ -7,7 +7,17 @@ import { openControl } from '../../src/control/index.js';
 import type { ControlReceipt, ExecutionView, ListView, WorkView } from '../../src/control/types.js';
 import type { ChannelReport } from '../../src/contracts/index.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import { app, executionDoubles, publishOwn, pushWip, sessionRef, type Activation, type GuestWorkspace, type Script } from './publication-doubles.js';
+import {
+  app,
+  checkpointCommit,
+  executionDoubles,
+  publishOwn,
+  pushWip,
+  sessionRef,
+  type Activation,
+  type GuestWorkspace,
+  type Script,
+} from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // v2 ticket 13 (V2-10, V2-18, V2-19: MANDATORY gate of the spec, the continuity proof failed it: P2), flow level: real Control + Pi Durable
@@ -311,4 +321,43 @@ test('final review, standards 4: a channel record that cannot be read never beco
   assert.ok(prompt.includes('1. NEVER repeat an effect of uncertain result'));
   // Visible to the Operator too, on the Work's history.
   assert.ok((await h.work())!.history.some(item => item.event === 'channel-report-unread' && item.executionId === first.executionId));
+});
+
+test('a substitute session interrupted with its environment alive and files left uncommitted has them saved by a checkpoint: the first environment stays the only loss, and the next session starts from it', async t => {
+  const h = await harness(t, guest => [
+    { kind: 'hang', head: lost },
+    // The substitute edits files and its worker is interrupted before it commits anything.
+    { kind: 'implement', head: lost, failure: 'WORKER_INTERRUPTED', during: () => void Object.assign(guest, { modified: 3, untracked: 1 }) },
+    { kind: 'hang', head: checkpointCommit },
+  ]);
+  const first = await lose(h);
+  await h.settle(
+    'substitute ended',
+    value => value?.execution?.executionId !== first.executionId && value?.execution?.end?.code === 'WORKER_INTERRUPTED' && !value.execution.slot.held,
+  );
+  const work = (await h.work())!;
+  const substitute = work.execution!;
+  assert.equal(substitute.preservationGate?.occasion, 'substitute-end');
+  assert.deepEqual(
+    substitute.preservationGate?.attempts.map(item => [item.outcome, item.code, item.checkpoint?.status ?? null, item.commit ?? null]),
+    [
+      ['refused', 'WORKSPACE_MODIFIED', 'pushed', null],
+      ['accepted', null, null, checkpointCommit],
+    ],
+  );
+  assert.deepEqual(
+    [
+      work.losses!.length,
+      work.preservation?.commit,
+      work.preservation?.checkpoint,
+      h.remote.refs![work.branch!],
+      h.calls.filter(call => call.kind === 'checkpoint').length,
+    ],
+    [1, checkpointCommit, true, checkpointCommit, 1],
+  );
+  // The next session is told what its starting commit is.
+  await h.settle('next session started', value => value?.execution?.executionId !== substitute.executionId && value?.execution?.state === 'started');
+  const prompt = h.activations().at(-1)!.prompt;
+  assert.ok(prompt.includes('CHECKPOINT: the starting commit is an AUTOMATIC checkpoint') && prompt.includes('possibly incomplete'), prompt);
+  assert.equal((await h.recoveries())?.consumed, 2);
 });

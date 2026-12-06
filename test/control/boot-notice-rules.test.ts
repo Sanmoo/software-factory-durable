@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bootNoticeDue, lastSessionBoot, newBootNotice, originContinuity, recreatedContext, withNotice } from '../../src/control/rules/boot-notice.js';
+import {
+  bootNoticeDue,
+  checkpointNotice,
+  lastSessionBoot,
+  newBootNotice,
+  originContinuity,
+  recreatedContext,
+  startsFromCheckpoint,
+  withNotice,
+} from '../../src/control/rules/boot-notice.js';
 import { continuationPrompt, recoveryContext } from '../../src/control/rules/continuation.js';
 import { recoveryPrompt } from '../../src/control/rules/questions.js';
 import { interruptionRecoveryPrompt } from '../../src/control/rules/recovery.js';
@@ -385,4 +394,28 @@ test('the notice of a Work branch that no longer continues the confirmed commit 
 test('a recreated environment starts the prompt with its notice and a blank line; any other prompt is unchanged', () => {
   assert.deepEqual(withNotice(recreatedContext('NOTICE'), ['a', 'b']), ['NOTICE', '', 'a', 'b']);
   assert.deepEqual(withNotice(null, ['a', 'b']), ['a', 'b']);
+});
+
+test("the notice of a boot that starts from the Factory's own checkpoint says it is automatic and possibly incomplete; any other start says nothing of it", () => {
+  const text = notice({ checkpoint: true });
+  const lines = text.split('\n');
+  assert.equal(lines.filter(line => line.startsWith('CHECKPOINT: ')).length, 1);
+  assert.match(text, /CHECKPOINT: the starting commit is an AUTOMATIC checkpoint\./);
+  assert.match(text, /with work it had not committed, so the Factory committed and published that work itself/);
+  assert.match(text, /The work in it is possibly incomplete: read what it changed and run what the Ticket asks before you continue/);
+  // It comes after what the starting commit holds and before what was restored.
+  assert.ok(lines.findIndex(line => line.startsWith('CHECKPOINT: ')) < lines.findIndex(line => line.startsWith('Restored into /artifacts')));
+  assert.ok(lines.findIndex(line => line.startsWith('CHECKPOINT: ')) > lines.findIndex(line => line.startsWith('- ')));
+  assert.equal(notice({ checkpoint: false }), notice());
+  assert.doesNotMatch(notice(), /CHECKPOINT|checkpoint/);
+  assert.equal(notice({ checkpoint: true }).replace(`${checkpointNotice}\n`, ''), notice());
+});
+
+test('a boot starts from a checkpoint only when the commit the gate confirmed last is the checkpoint the Factory made and is the commit the boot starts from', () => {
+  const made = { commit: confirmed, checkpoint: true as const };
+  assert.equal(startsFromCheckpoint(made, confirmed), true);
+  assert.equal(startsFromCheckpoint(made, third), false, 'a commit of someone else on top of it is no longer the checkpoint');
+  assert.equal(startsFromCheckpoint({ commit: confirmed }, confirmed), false, 'a commit the Builder published is not a checkpoint');
+  assert.equal(startsFromCheckpoint(null, confirmed), false);
+  assert.equal(startsFromCheckpoint(undefined, confirmed), false);
 });

@@ -401,6 +401,21 @@ export function narratedAgents(input: {
       await call.act(async () => ({ status: 'failure', code, ...(quotaResetsAt ? { quotaResetsAt } : {}) }));
     },
 
+    /**
+     * The Builder edits a file of its checkout and creates another one, and its call ends interrupted before it commits anything while its
+     * Sandbox is still alive: what it did lives only in that Sandbox.
+     */
+    async builderInterruptedWithUncommittedWork(until: Until) {
+      const call = await take(until, 'o Builder');
+      await call.act(async tools => {
+        await tools.bash('edit docs/FACTORY_SMOKE.md and create docs/notes.md', guest => {
+          guest.worktree = { modified: 1, untracked: 1, stashes: 0 };
+          return 0;
+        });
+        return { status: 'failure', code: 'WORKER_INTERRUPTED' };
+      });
+    },
+
     /** The Builder asks `question` through the relay and ends its activation with the Question. */
     async builderAsks(until: Until, question: string) {
       const call = await take(until, 'o Builder');
@@ -452,6 +467,13 @@ export function narratedAgents(input: {
         throw new Error(`a chamada da fábrica ao Builder (${call.phaseId}) não é de uma sessão substituta`);
       if (!prompt.split('\n').some(line => line.startsWith('- ') && line.includes(' (call ') && line.endsWith(`): ${command}`)))
         throw new Error(`a sessão substituta não sabe que "${command}" ficou incerto`);
+    },
+
+    /** The Builder's call says the last commit of its branch is an automatic checkpoint, possibly incomplete; the step fails when it does not. */
+    async builderResumesFromCheckpoint(until: Until) {
+      const call = await take(until, 'o Builder');
+      if (!/AUTOMATIC checkpoint[^]*possibly incomplete/.test(call.request.prompt))
+        throw new Error(`a chamada da fábrica ao Builder (${call.phaseId}) não avisa que o último commit é um checkpoint automático, possivelmente incompleto`);
     },
 
     /** The Builder's call continues the Work; the step fails when it is the Work's initial call, as if nothing had been done. */

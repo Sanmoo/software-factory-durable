@@ -83,6 +83,11 @@ export async function lambdaWorld(t: Cleanup, input: { body: string; labels?: Wo
       }),
     );
   };
+  /** What a push of a branch does on `origin`: the branch moves in the gh world Control reads, before the push answers. */
+  const advance = (branch: string, sha: string) =>
+    world.update(state => {
+      (state.refs ??= {})[branch] = sha;
+    });
   /** `ls-remote` from the guest answers what the gh world holds for the branch at that instant. */
   const branchTip = async (branch: string) => {
     let sha: string | null = null;
@@ -91,7 +96,7 @@ export async function lambdaWorld(t: Cleanup, input: { body: string; labels?: Wo
     });
     return sha;
   };
-  return { world, gh, github, fake, guests, clock, watch, pushes, markerPush, branchTip };
+  return { world, gh, github, fake, guests, clock, watch, pushes, markerPush, branchTip, advance };
 }
 
 /**

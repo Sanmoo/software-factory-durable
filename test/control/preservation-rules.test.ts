@@ -3,6 +3,9 @@ import { test } from 'node:test';
 import { classifyInterruption } from '../../src/control/rules/recovery.js';
 import type { PreservationObservation } from '../../src/contracts/index.js';
 import {
+  checkpointLease,
+  checkpointRefusal,
+  checkpointable,
   discardDetail,
   gateAttempt,
   gateCorrectionPrompt,
@@ -333,4 +336,50 @@ test('without a lease, an observation of origin or an unpublished HEAD, the gate
   assert.equal(leaseDivergence(stash, moved, other), stash);
   assert.equal(gateLease(null, unpublished, null), null);
   assert.deepEqual(gateAttempt('t', { outcome: 'accepted', commit: head }, {}), { at: 't', outcome: 'accepted', code: null, commit: head });
+});
+
+test('only a workspace that holds uncommitted work is one the Factory commits itself; no other refusal has a workspace to save', () => {
+  const decision = (observation: PreservationObservation, control: Parameters<typeof gateDecision>[0]['origin'] = origin) =>
+    gateDecision({ observation, origin: control });
+  assert.deepEqual(
+    [guest({ modified: 2 }), guest({ untracked: 1 }), guest({ stashes: 1 })].map(observation => checkpointable(decision(observation))),
+    [true, true, true],
+  );
+  assert.deepEqual(
+    [
+      decision(guest()),
+      decision(guest({ remote: { state: 'present', sha: other } })),
+      decision(guest({ remote: { state: 'absent' } })),
+      decision(guest({ remote: { state: 'unavailable' } })),
+      decision(guest(), { state: 'present', sha: other }),
+      decision({ status: 'unavailable', code: 'CHANNEL_CLOSED' }),
+    ].map(checkpointable),
+    [false, false, false, false, false, false],
+  );
+});
+
+test('the checkpoint is leased on the origin tip Control read when the HEAD is not on origin; a published HEAD, a new branch or a failed read push without force', () => {
+  const tip = { state: 'present' as const, sha: other };
+  assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'present', sha: other } }), tip), other);
+  assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'unavailable' } }), tip), other);
+  assert.equal(checkpointLease(guest({ modified: 1 }), origin), null, 'the HEAD is the origin tip: a fast-forward needs no lease');
+  assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'absent' } }), { state: 'absent' }), null);
+  assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'absent' } }), { state: 'unknown', code: 'ORIGIN_NOT_READ' }), null);
+  assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'absent' } }), null), null);
+  assert.equal(checkpointLease({ status: 'unavailable', code: 'CHANNEL_CLOSED' }, tip), null);
+});
+
+test('a loss that follows a checkpoint that was not made keeps the gate code and says why the Factory could not commit the work', () => {
+  const refusal = { code: 'WORKSPACE_MODIFIED' as const, detail: '2 modified file(s) in the workspace' };
+  assert.deepEqual(checkpointRefusal(refusal, { status: 'refused', code: 'SECRET_FOUND', detail: '1 file(s) with a possible secret: config.txt' }), {
+    code: 'WORKSPACE_MODIFIED',
+    detail: "2 modified file(s) in the workspace; the Factory's checkpoint of it was refused (SECRET_FOUND): 1 file(s) with a possible secret: config.txt",
+  });
+  assert.deepEqual(checkpointRefusal(refusal, { status: 'unavailable', code: 'CHECKPOINT_CHANNEL_FAILED' }), {
+    code: 'WORKSPACE_MODIFIED',
+    detail: "2 modified file(s) in the workspace; the Factory's checkpoint of it was not made (CHECKPOINT_CHANNEL_FAILED)",
+  });
+  const long = checkpointRefusal({ code: 'STASH_PRESENT', detail: 'd'.repeat(500) }, { status: 'refused', code: 'PUSH_REJECTED', detail: 'p'.repeat(300) });
+  assert.equal(long.detail.length, 400, 'the reason of a refusal stays within its bound');
+  assert.ok(long.detail.startsWith(`${'d'.repeat(120)}; the Factory's checkpoint`));
 });
