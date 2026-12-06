@@ -18,7 +18,7 @@ import {
 import { releaseInstallationRoot, verifyReleaseTree } from '../../src/entrypoints/release.js';
 import { setupService, standardServiceDirectory } from '../../src/entrypoints/setup.js';
 
-// R-level regression tests of the release build (ticket 32 static review): every shipped package must be accounted for; symlink containment
+// R-level regression tests of the release build: every shipped package must be accounted for; symlink containment
 // is resolved, not lexical; case-colliding entries fail.
 async function workspace(run: (root: string) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), 'release-units-'));

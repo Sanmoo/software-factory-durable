@@ -19,10 +19,10 @@ import {
 } from '../contracts/index.js';
 
 /**
- * Self-contained release (spec §11.1/§14, ticket 32): the release tree `releases/<id>/` of a canonical installation root carries
+ * Self-contained release: the release tree `releases/<id>/` of a canonical installation root carries
  * `release-manifest.json` with its identity and the pins of its private Node, runtime dependencies, private SDK profiles, skill packs
  * and the guest assets kept under `assets/guest/<manifest-sha256>/`. The Factory does not check the content of an installed release
- * (ADR 0014): the operator checks the archive's `.sha256` before extracting it. The manifest's own SHA-256 is reported so the
+ * after extraction: the operator checks the archive's `.sha256` before extracting it. The manifest's own SHA-256 is reported so the
  * operator can compare it with the published build report; it is neither authenticity nor functional qualification.
  */
 export const releaseManifestName = 'release-manifest.json';
@@ -167,7 +167,7 @@ export async function latestContinuationPack<T extends string>(ids: readonly T[]
   throw new Error('PRODUCTION_SKILL_PACK_UNAVAILABLE');
 }
 
-/** The entry lists of a release built before ADR 0014: accepted and ignored, so an upgrade still recognizes the selected release. */
+/** The entry lists that older releases still carry: accepted and ignored, so an upgrade still recognizes the selected release. */
 const ignoredList = z.unknown().optional();
 const manifestSchema = z
   .strictObject({
@@ -439,7 +439,7 @@ const assetsNextStep = 'Assets are preserved while dependent disks exist; never 
 
 /**
  * Whether a release distributes guest assets and their pin; the Sandbox checks them against the pin (`guest-assets:*`, every VM start).
- * #62: a release built without them pins none, and only the Lambda adapter can run it (`guestAssetsRequirement`).
+ * A release built without them pins none, and only the Lambda adapter can run it (`guestAssetsRequirement`).
  */
 function releaseAssets(
   root: string,

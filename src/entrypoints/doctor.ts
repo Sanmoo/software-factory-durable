@@ -82,7 +82,7 @@ export async function doctor(
   options: { lambdaService?: LambdaServiceFactory; lambdaHostTool?: HostToolProbe; triageHost?: InvestigationHostProbe } = {},
 ) {
   const canonicalRoot = await realpath(root).catch(() => resolve(root));
-  // Release first: only a recognized release contributes its guest asset pin and production worker profile (ticket 32).
+  // Release first: only a recognized release contributes its guest asset pin and production worker profile.
   const release = await inspectRelease(canonicalRoot, applicationRoot());
   const { configuration, checks: configurationChecks, versions } = await readConfiguration(canonicalRoot, release.guestAssets, options);
   const checks: Diagnostic[] = [...release.checks, ...configurationChecks];

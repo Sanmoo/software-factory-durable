@@ -236,7 +236,7 @@ function summary(inspection: StorageInspection): StorageSummary {
   };
 }
 
-/** The guest asset pin of a recognized release of this root, as an upgrade target field (#62: none when it distributes no guest assets). */
+/** The guest asset pin of a recognized release of this root, as an upgrade target field (none when it distributes no guest assets). */
 function releaseAssetsPin(root: string, manifest: ReleaseManifest): Pick<UpgradeTarget, 'guestAssets'> {
   const declared = manifest.guestAssets;
   return declared ? { guestAssets: { directory: join(root, declared.path), manifestSha256: declared.manifestSha256 } } : {};
@@ -606,7 +606,7 @@ export async function upgrade(context: UpgradeContext, command: UpgradeCommand, 
     ) {
       return report(command, 'ROLLBACK_PREVIOUS_RELEASE_INVALID', context, {
         journal,
-        nextStep: 'The manifest or the launcher of the previous release is not the one this upgrade recorded; reselecting it is refused.',
+        nextStep: 'The manifest of the previous release is not the one this upgrade recorded; reselecting it is refused.',
       });
     }
     // Data AND configuration are pre-checked against the previous release before anything is reselected; both verdicts are reported.
