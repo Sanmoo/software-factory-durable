@@ -1,7 +1,7 @@
 import {
   budgetExceeded,
   budgetsMs,
-  fileLimitMs,
+  fileDeadlineMs,
   formatReport,
   planLanes,
   shuffle,
@@ -145,18 +145,22 @@ async function lane(
       }
       progress.running.add(file);
       const remainingMs = run.deadline === undefined ? undefined : run.deadline - steps.now();
-      const limitMs = fileLimitMs(timings[file], remainingMs);
+      const deadlineMs = fileDeadlineMs(timings[file], remainingMs);
       // At the tier budget's end the tier's own abort stops the file; only a tighter limit needs a timer of its own.
       const own = new AbortController();
-      const timer = remainingMs !== undefined && limitMs >= remainingMs ? undefined : setTimeout(() => own.abort(), limitMs);
-      let result = await steps.runFile(file, run, AbortSignal.any([signal, own.signal]));
-      clearTimeout(timer);
+      const timer = remainingMs !== undefined && deadlineMs >= remainingMs ? undefined : setTimeout(() => own.abort(), deadlineMs);
+      let result: FileResult;
+      try {
+        result = await steps.runFile(file, run, AbortSignal.any([signal, own.signal]));
+      } finally {
+        clearTimeout(timer);
+      }
       if (own.signal.aborted && !signal.aborted)
         result = {
           ...result,
           ok: false,
-          overLimit: true,
-          output: `${file}: stopped after ${(result.ms / 1000).toFixed(1)} s, over its per-file limit of ${(limitMs / 1000).toFixed(1)} s`,
+          pastDeadline: true,
+          output: `${file}: stopped after ${(result.ms / 1000).toFixed(1)} s, over its per-file deadline of ${(deadlineMs / 1000).toFixed(1)} s`,
         };
       progress.running.delete(file);
       results.push(result);
@@ -382,10 +386,10 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
         const levelCheck = (file: string) => policy.checks.find(check => check.scope === 'affected-tests' && check.level === levelOf(file));
         for (const item of summary.lanes)
           for (const result of item.files) {
-            if (!result.overLimit) timings[result.file] = result.ms;
+            if (!result.pastDeadline) timings[result.file] = result.ms;
             if (result.ok) continue;
             const check = item.name.startsWith('random') ? policy.checks.find(entry => entry.id === 'random-order') : levelCheck(result.file);
-            const failure = (result.overLimit && result.output) || `${result.file} failed`;
+            const failure = (result.pastDeadline && result.output) || `${result.file} failed`;
             summary.failures.push(check ? `quality gate ${check.gate} (${check.id}): ${failure}` : failure);
           }
         if (!summary.filtered && !controller.signal.aborted) await steps.saveTimings(timings);

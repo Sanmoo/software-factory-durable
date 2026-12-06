@@ -12,11 +12,11 @@ export const tierNames: readonly Tier[] = ['fast', 'ci', 'full'];
 export const budgetsMs: Readonly<Record<Tier, number | undefined>> = Object.freeze({ fast: 180_000, ci: undefined, full: undefined });
 
 /**
- * A test file that stops progressing would hold its lane and the machine lock until the tier's ceiling. Each file gets its own limit:
+ * A test file that stops progressing would hold its lane and the machine lock until the tier's ceiling. Each file gets its own deadline:
  * three times its recorded time plus a minute (room for the day's load and the random pass), or 15 minutes without a recorded time
  * (over four times the slowest file measured, a release test at about 200 s), never past the tier budget's end (`remainingMs`).
  */
-export function fileLimitMs(recordedMs: number | undefined, remainingMs: number | undefined): number {
+export function fileDeadlineMs(recordedMs: number | undefined, remainingMs: number | undefined): number {
   const own = recordedMs === undefined ? 15 * 60_000 : 3 * recordedMs + 60_000;
   return remainingMs === undefined ? own : Math.min(own, remainingMs);
 }
@@ -189,8 +189,8 @@ export interface FileResult {
   ok: boolean;
   counts: Counts;
   output?: string;
-  /** Stopped at its per-file limit (fileLimitMs): its time is not a measurement. */
-  overLimit?: boolean;
+  /** Stopped at its per-file deadline (fileDeadlineMs): its time is not a measurement. */
+  pastDeadline?: boolean;
 }
 /** A static step: the policy check it realizes, the findings that failed it (rule and location) and, for the cruise, the graph. */
 export interface StepResult {
