@@ -729,6 +729,7 @@ export function githubDoubles(remote: Remote) {
                   : {}),
                 ...comparisonOf(remote, correlation.compareFrom, correlation.knownBranches[0]),
                 ...preservationOf(remote, correlation.preserve, correlation.knownBranches[0]),
+                ...changedActivityOf(remote, correlation),
               },
         correlation,
       ),
@@ -953,6 +954,25 @@ function comparisonOf(remote: Remote, from: string | undefined, branch: string |
   };
 }
 
+/** The push activity of each branch changed since `refsSince` (the known branches excluded), as the adapter reports it with `refs`. */
+function changedActivityOf(remote: Remote, correlation: { refs?: boolean; refsSince?: Record<string, string>; knownBranches: string[] }) {
+  if (!correlation.refs || !correlation.refsSince || remote.refsUnknown) return {};
+  const since = correlation.refsSince;
+  const now: Record<string, string> = Object.fromEntries(
+    Object.entries(remote.refs ?? {})
+      .filter(([, sha]) => sha !== 'unknown')
+      .map(([name, sha]) => [`refs/heads/${name}`, sha]),
+  );
+  const known = new Set(correlation.knownBranches.map(branch => `refs/heads/${branch}`));
+  const changed = [...new Set([...Object.keys(since), ...Object.keys(now)])].filter(
+    ref => ref.startsWith('refs/heads/') && since[ref] !== now[ref] && !known.has(ref),
+  );
+  const activity = (ref: string) =>
+    remote.activityUnknown
+      ? { state: 'unknown' as const, code: 'GITHUB_QUERY_FAILED' }
+      : { state: 'complete' as const, entries: structuredClone(remote.activity?.[ref.slice('refs/heads/'.length)] ?? []), truncated: false };
+  return { refActivity: Object.fromEntries(changed.map(ref => [ref, activity(ref)])) };
+}
 /** Review HIGH: whether `ancestor` is reachable from `head` in the synthetic graph. */
 export function reachable(remote: Remote, ancestor: string, head: string): boolean {
   const seen = new Set<string>();

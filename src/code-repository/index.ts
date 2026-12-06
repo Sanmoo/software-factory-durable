@@ -269,9 +269,7 @@ export function createCodeRepository(options: { github: GitHubAccess; factoryDir
         .optional(),
     });
     const read = await options.github.read(repo, 'publication-read', async session => {
-      const parsed = z
-        .array(entry)
-        .safeParse(await session.list(`/repos/${repo.repository}/activity?ref=${encodeURIComponent(ref)}`, { maxPages: 1 }));
+      const parsed = z.array(entry).safeParse(await session.list(`/repos/${repo.repository}/activity?ref=${encodeURIComponent(ref)}`, { maxPages: 1 }));
       if (!parsed.success) throw new InvalidGitHubObservation();
       return parsed.data;
     });
@@ -288,14 +286,21 @@ export function createCodeRepository(options: { github: GitHubAccess; factoryDir
       })),
     };
   }
-  /** The push activity of each ref changed since `correlation.refsSince`, other than the known branches (bounded: 16 refs). */
-  async function changedActivity(repo: GitHubScope, correlation: PublicationCorrelation, now: Record<string, string>) {
-    const since = correlation.refsSince ?? {};
+  /** The push activity of each ref changed since `correlation.refsSince`, other than the known branches (bounded: 16 refs); nothing
+   * without a snapshot or a complete listing. */
+  async function changedActivity(
+    repo: GitHubScope,
+    correlation: PublicationCorrelation,
+    refs: RefsListing | undefined,
+  ): Promise<{ refActivity?: Record<string, BranchActivity> }> {
+    const since = correlation.refsSince;
+    if (refs?.state !== 'complete' || !since) return {};
+    const now = refs.refs;
     const known = new Set(correlation.knownBranches.map(branch => `refs/heads/${branch}`));
     const changed = [...new Set([...Object.keys(since), ...Object.keys(now)])].filter(ref => since[ref] !== now[ref] && !known.has(ref)).sort();
     const activity: Record<string, BranchActivity> = {};
     for (const ref of changed.slice(0, 16)) activity[ref] = await activityOf(repo, ref);
-    return activity;
+    return { refActivity: activity };
   }
   /** Remote tip of one own branch: a complete matching-refs listing filtered to the exact ref (absence only from a complete listing). */
   async function branchRef(repo: GitHubScope, branch: string, repositoryId: number): Promise<BranchRef> {
@@ -423,7 +428,6 @@ export function createCodeRepository(options: { github: GitHubAccess; factoryDir
           for (const tip of tips.slice(0, 16)) ancestry[tip] = await compare(repo, tip, first.sha);
         }
       }
-      const refActivity = refs?.state === 'complete' && correlation.refsSince ? await changedActivity(repo, correlation, refs.refs) : undefined;
       const baseProtection = correlation.base !== undefined ? await protection(repo, correlation.base) : undefined;
       return {
         kind: 'observed',
@@ -439,7 +443,7 @@ export function createCodeRepository(options: { github: GitHubAccess; factoryDir
         ...(comparison ? { comparison } : {}),
         ...(activity ? { activity } : {}),
         ...(ancestry ? { ancestry } : {}),
-        ...(refActivity ? { refActivity } : {}),
+        ...(await changedActivity(repo, correlation, refs)),
         limitations: [
           ...(correlation.knownBranches.length
             ? ['Own branch tips are read from the remote refs (Contents read) separately from the pull request listing.']

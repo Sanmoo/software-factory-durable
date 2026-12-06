@@ -9,7 +9,7 @@ import { openStore } from '../../src/control/durable/store.js';
 import { works, type WorkRecord } from '../../src/control/durable/admission.js';
 import type { Control, ControlInput, ListView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import { app, executionDoubles, facts, ownPull, type Activation } from './publication-doubles.js';
+import { app, executionDoubles, facts, ownPull, pushAs, type Activation } from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow level (S), ticket 61: real Control + Pi Durable + temporary SQLite with ticket 13's real review rounds; GitHub, Sandbox, Workers and
@@ -38,8 +38,11 @@ async function harness(t: { after(fn: () => Promise<void>): void }) {
   const publish = async (target: Remote, activation: Activation) => {
     const { workId, branch, head } = facts(activation.prompt);
     const ticket = ticketOf(activation);
-    if (ticket === 3) await active4.promise;
-    else active4.resolve();
+    if (ticket === 3) {
+      await active4.promise;
+      // A person pushes their own branch inside both publication windows: GitHub's push activity names them, not the Factory App.
+      pushAs(target, 'feature/people', '7'.repeat(40), { login: 'operator-one', id: 5 });
+    } else active4.resolve();
     (target.refs ??= {})[branch] = head;
     target.pulls[ticket] = [
       ownPull(
@@ -138,7 +141,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }) {
   return { remote, start, stop, work, settle, cycles, activations, seed, accept };
 }
 
-test('ticket 61: two concurrent own publications of the same installation — neither blocks; the pilot block is re-evaluated by the operator', async t => {
+test("concurrent own publications of the same installation and a person's push to another branch block neither; the pilot block is re-evaluated by the operator", async t => {
   const h = await harness(t);
   await h.start();
   await h.settle(async () => h.activations().length >= 2, 'Work 3 publication activation running');
@@ -158,6 +161,7 @@ test('ticket 61: two concurrent own publications of the same installation — ne
     assert.ok(!item.history.some(entry => entry.event === 'publication-blocked'), `Work ${item.ticket.number} was never blocked`);
   }
   assert.equal(h.activations().length, 4, 'one implementation and one publication activation per Work');
+  assert.equal(h.remote.refs!['feature/people'], '7'.repeat(40), "the person's push landed inside both windows");
 
   // The pilot record, as the earlier rule left it: Work 3 blocked by Work 4's own branch, own PR linked but not published.
   await h.stop();
