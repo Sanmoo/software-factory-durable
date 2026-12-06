@@ -142,7 +142,8 @@ strict. `rebase` reaplica todos os commits da branch sobre a base atual, humanos
 com lease; use-o num repositório que integra por rebase-merge. `merge` faz `merge --no-ff` da base e resolve os
 conflitos no commit de merge, sem reescrever commit nenhum. Qualquer outro valor recusa a configuração. O método é
 gravado no pedido de Reparo quando ele começa. A atualização de um Trabalho empilhado sobre a nova ponta da Base é
-sempre por rebase.
+sempre por rebase. Uma release anterior a este campo recusa uma configuração que o declare: antes de um `upgrade
+rollback` para ela, remova `repairUpdate`.
 
 Recursos/prazos da sandbox são inteiros positivos, sem coerção; MiB/GiB são
 binários. Capacidade virtual não é reserva física, vCPUs não são núcleos exclusivos,

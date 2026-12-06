@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
-import type { Control, ExecutionView, ListView, WorkView } from '../../src/control/types.js';
+import type { Control, ExecutionView, ListView, RepairUpdate, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { app, executionDoubles, humanPush, leasedPublish, type Activation, type Script } from './publication-doubles.js';
 import { comment } from './doubles.js';
@@ -23,7 +23,7 @@ async function harness(
   t: { after(fn: () => Promise<void>): void },
   remote: Remote,
   scripts: Script[],
-  limits: { correctionLimit?: number; repairUpdate?: 'rebase' | 'merge' } = {},
+  limits: { correctionLimit?: number; repairUpdate?: RepairUpdate } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-repair-'));
   const github = githubDoubles(remote);
@@ -272,7 +272,7 @@ const updated = '2'.repeat(40),
   reconciled = '3'.repeat(40),
   merged = '4'.repeat(40);
 /** Ticket 21 path: published H1 → a human commit on the branch + scope update → divergence → `incorporate` → reconciliation → published. */
-async function withHumanCommit(t: { after(fn: () => Promise<void>): void }, repairScript: Script, repository: { repairUpdate?: 'rebase' | 'merge' } = {}) {
+async function withHumanCommit(t: { after(fn: () => Promise<void>): void }, repairScript: Script, repository: { repairUpdate?: RepairUpdate } = {}) {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const publishRepair = (target: Remote, activation: Activation) => {
     leasedPublish(target, activation);
@@ -292,7 +292,7 @@ async function withHumanCommit(t: { after(fn: () => Promise<void>): void }, repa
     ],
     repository,
   );
-  // Ancestry as GitHub would compare it (ticket 21's Control-side check): the reconciliation rebased onto the human commit, a merging repair keeps the human commit; a rebasing one does not.
+  // Ancestry as GitHub would compare it for the Control-side check: the reconciliation rebased onto the human commit, a merging repair keeps the human commit; a rebasing one does not.
   remote.graph = { [reconciled]: [human], ...(repairScript.kind === 'implement' && repairScript.preserves !== false ? { [merged]: [reconciled, human] } : {}) };
   await h.settle(work => work.publication?.state === 'published', 'first publication');
   const { work_id, branch } = await h.work();
