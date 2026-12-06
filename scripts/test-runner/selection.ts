@@ -388,7 +388,7 @@ export function casesWithoutRoot(test: string, sources: ReadonlyMap<string, stri
   }
   const runners = new Set<string>();
   const runs = (text: string) => runsRoot.test(text) || [...runners].some(name => new RegExp(`\\b${name}\\b`).test(text));
-  for (let grew = true; grew; ) {
+  for (let grew = true; grew;) {
     grew = false;
     for (const declaration of declarations)
       if (!runners.has(declaration.name) && runs(declaration.text)) {

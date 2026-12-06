@@ -500,15 +500,15 @@ test('the report of validation by change says why each composition test was sele
   });
   const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
   assert.equal(outcome.exitCode, 0, outcome.report);
-  assert.deepEqual(
-    events.filter(event => event.startsWith('run ')).sort(),
-    ['run test/a.test.ts', 'run test/own.test.ts'],
-  );
+  assert.deepEqual(events.filter(event => event.startsWith('run ')).sort(), ['run test/a.test.ts', 'run test/own.test.ts']);
   assert.match(
     outcome.report,
     /composition test test\/imports\.test\.ts not selected: runs src\/entrypoints\/other\.ts; src\/control\/b\.ts changed in its own import closure, left to integral validation/,
   );
-  assert.match(outcome.report, /composition test test\/own\.test\.ts selected: runs src\/entrypoints\/other\.ts; test\/own\.test\.ts, its own test code, changed/);
+  assert.match(
+    outcome.report,
+    /composition test test\/own\.test\.ts selected: runs src\/entrypoints\/other\.ts; test\/own\.test\.ts, its own test code, changed/,
+  );
   assert.match(
     outcome.report,
     /warning: composition test test\/own\.test\.ts has cases that run no root \(by import, selected by no change to what they import\): by import/,
