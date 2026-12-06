@@ -106,8 +106,9 @@ type ExecOptions = Parameters<BashOperations['exec']>[2];
  * memory bound per command. The Sandbox records keep the whole output.
  */
 export const bashOutputCapBytes = 64 * 1024 * 1024;
-const capNotice = `\n\n[Output cut at ${bashOutputCapBytes / 1024 / 1024}MB: only the first ${bashOutputCapBytes / 1024 / 1024}MB of this command reached this result; the command ran to its end.]`;
-/** The native tool's output callback, passed at most the cap of the command's bytes; `onCut` hears every byte past it. */
+const capMegabytes = bashOutputCapBytes / 1024 / 1024;
+const capNotice = `\n\n[Output cut at ${capMegabytes}MB: only the first ${capMegabytes}MB of this command reached this result; the command ran to its end.]`;
+/** The native tool's output callback, passed at most the cap of the command's bytes; `onCut` is called for each chunk with bytes past it. */
 function capped(onData: ExecOptions['onData'], onCut: () => void): (data: Buffer) => void {
   let passed = 0;
   return data => {
@@ -122,18 +123,24 @@ function capped(onData: ExecOptions['onData'], onCut: () => void): (data: Buffer
 const withCapNotice = <T extends { content: unknown[] }>(result: T, cut: boolean): T =>
   cut ? { ...result, content: [...result.content, { type: 'text', text: capNotice }] } : result;
 
+/** How the model is told to get a truncated output it cannot recover. */
+const smallerSelection = 'repeat the command with a smaller selection (head, a narrower search, one file)]';
 /** What the model reads in place of the native "Could not save the full output" footer, whose error names a host path. */
-const unsavedNotice = 'The full output was not saved: repeat the command with a smaller selection (head, a narrower search, one file)]';
+const unsavedNotice = `The full output was not saved: ${smallerSelection}`;
 type NativeResult = Awaited<ReturnType<ReturnType<typeof createBashTool>['execute']>>;
-/** The native result, with the footer of a full output that could not be saved told without its host error. */
-function withUnsavedNotice(result: NativeResult) {
+/**
+ * The native result, with the footer of a full output that could not be saved told without its host error. Fails closed: when the
+ * footer is not the one expected or the error is still in the text, the result is refused, so the host error never reaches the model.
+ */
+export function withUnsavedNotice(result: NativeResult): NativeResult {
   const error = result.details?.fullOutputError;
   if (error === undefined) return result;
   const footer = `. Could not save the full output: ${error}]`;
-  return {
-    ...result,
-    content: result.content.map(block => (block.type === 'text' ? { ...block, text: block.text.replace(footer, `. ${unsavedNotice}`) } : block)),
-  };
+  const content = result.content.map(block => (block.type === 'text' ? { ...block, text: block.text.replace(footer, `. ${unsavedNotice}`) } : block));
+  const texts = content.flatMap(block => (block.type === 'text' ? [block.text] : []));
+  if (!texts.some(text => text.includes(unsavedNotice)) || (error !== '' && texts.some(text => text.includes(error))))
+    throw new Error('BASH_NATIVE_FOOTER_UNAVAILABLE');
+  return { ...result, content };
 }
 
 /** A truncated native result whose full output was saved: one that could not be saved has nothing to copy. */
@@ -241,7 +248,7 @@ export function builderBash(
       let beforeSha: string | null = null;
       let afterSha: string | null = null;
       const startedAt = performance.now();
-      // Ticket 60: the closed code of a failed copy of THIS command's completed capture (recorded and thrown instead of "Command aborted").
+      // Ticket 60: the closed code of a failed copy of THIS command's completed capture, or of its native footer (recorded and thrown instead of "Command aborted").
       let copyFailure: string | undefined;
       // The code of a failure of THIS command that ends only this call (never critical). An indeterminate result (v2 ticket 11) takes no
       // "after" probe as its evidence; a command ended for its timeout does, as its whole process group is confirmed ended.
@@ -274,6 +281,9 @@ export function builderBash(
             cut = true;
           },
         ).execute(callId, input, signal, onUpdate);
+        copyFailure = 'BASH_NATIVE_FOOTER_UNAVAILABLE';
+        presented = withUnsavedNotice(presented);
+        copyFailure = undefined;
         if (copyEnabled && copyable(presented)) {
           // Ticket 60: the copy runs BEFORE the "after" content probe. The probe is itself a Bash command through this binding, and every new
           // command spends the owner's latest capture, so a later copy was always BASH_COPY_DENIED. The copy writes only a new
@@ -299,7 +309,7 @@ export function builderBash(
         }
         afterSha = await probe();
         record(null);
-        return withCapNotice(withUnsavedNotice(presented), cut);
+        return withCapNotice(presented, cut);
       } catch (error) {
         if (containedCode !== undefined && !failed && !signal?.aborted) {
           if (containedCode === timeoutTerminated) afterSha = await probe();
@@ -320,7 +330,7 @@ export function builderBash(
 }
 
 /** What the model reads in place of the native "Full output" path of a truncated reviewer output (no copy exists, and a host path means nothing). */
-const reviewerTruncationNotice = 'Output truncated and not recoverable: repeat the command with a smaller selection (head, a narrower search, one file)]';
+const reviewerTruncationNotice = `Output truncated and not recoverable: ${smallerSelection}`;
 /** The error a failed reviewer command answers with: the timeout, the abort or the Sandbox's own code. It ends nothing else. */
 function reviewerFailure(code: string, options: ExecOptions): Error {
   if (code === 'BASH_TIMEOUT_EFFECTS_UNKNOWN' || code === 'BASH_TIMEOUT_TERMINATED') return new Error(`timeout: ${options.timeout}`);
