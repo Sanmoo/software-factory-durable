@@ -2,12 +2,12 @@ import { once } from 'node:events';
 import { mkdir } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import type { Control, ListView, QuestionView, ShowView, TriageDetailView, TriagePorts } from '../../src/control/index.js';
+import type { Control, ControlStatus, ListView, QuestionView, RefusedTicketView, ShowView, TriageDetailView, TriagePorts } from '../../src/control/index.js';
 import { serveDashboard } from '../../src/dashboard/index.js';
 import { composeProductionTriage } from '../../src/entrypoints/controller/composition.js';
 import { createJiraHttpTransport } from '../../src/issue-tracker/index.js';
 import { executionClock } from '../control/budget-doubles.js';
-import { checkRun, issue, type World, type WorldIssue, type WorldPull } from '../entrypoints/github-world-fixture.js';
+import { checkRun, crossReferenced, issue, pull, type World, type WorldIssue, type WorldPull } from '../entrypoints/github-world-fixture.js';
 import { jiraHttpWorld, jiraOrigin, type HttpCard } from '../entrypoints/jira-http-world.js';
 import { effective, lambdaWorld, remoteUrl, runComposedControl, tip, type RepositoryChange } from '../entrypoints/lambda-composed-fixture.js';
 import { inProcessOperator } from '../entrypoints/triage-cli-fixture.js';
@@ -63,6 +63,8 @@ const claudeCodeBuilder = {
 };
 /** The number of the scenario's first Ticket, the one a scenario with a single Ticket calls "o Ticket". */
 const firstTicket = 3;
+/** The number of the first PR of another person: above the Tickets, which share their numbers with the PRs of the repository. */
+const firstOtherPull = 40;
 const readyForAgent = { id: 55, name: 'ready-for-agent' };
 const needsTriage = { id: 56, name: triageLabels.needsTriage };
 /** The id of a Ticket's timeline event: each Ticket number has its own block of ids, numbered in the order of its events. */
@@ -114,6 +116,8 @@ export class FactoryWorld {
   readonly executionClock = executionClock();
   /** The scenario's Tickets named by a letter, with their numbers on GitHub. */
   private readonly tickets = new Map<string, number>();
+  /** The numbers of the PRs other people opened in the scenario, in the order they were opened. */
+  private readonly otherPulls: number[] = [];
   private started: Awaited<ReturnType<FactoryWorld['start']>> | undefined;
   /** The operator stopped the factory: no polling cycle runs any more. */
   stopped = false;
@@ -503,14 +507,15 @@ export class FactoryWorld {
     );
   }
 
-  /** The comments on the Ticket. */
-  async ticketComments(): Promise<string[]> {
+  /** The comments on the Ticket `name` (without a name, the scenario's only Ticket). */
+  async ticketComments(name?: string): Promise<string[]> {
     const { world, jira, jiraCard } = await this.factory();
+    const number = name === undefined ? firstTicket : this.ticketNumber(name);
     // On a Card, the comments the factory's account wrote.
     if (this.tracker === 'jira') return (jira.comments[jiraCard.id] ?? []).filter(comment => comment.accountId === 'acc-factory').map(comment => comment.text);
     let comments: string[] = [];
     await world.update(state => {
-      comments = (state.comments ?? []).filter(comment => comment.issue === firstTicket).map(comment => comment.body ?? '');
+      comments = (state.comments ?? []).filter(comment => comment.issue === number).map(comment => comment.body ?? '');
     });
     return comments;
   }
@@ -661,6 +666,58 @@ export class FactoryWorld {
     const { jiraCard } = await this.factory();
     if (this.tracker === 'jira') return [...jiraCard.labels];
     return (await this.ticket()).labels.map(label => label.name);
+  }
+
+  /**
+   * A PR of another person on GitHub that names the Ticket `name`. With a closing keyword it claims the Ticket; without one it only mentions
+   * it, and the mention stays on the Ticket's timeline whatever becomes of the PR. It is open, or already merged.
+   */
+  async otherPersonOpensPullRequest(input: { claims: boolean; merged: boolean }, name?: string) {
+    const { world } = await this.factory();
+    const ticketNumber = this.ticketNumber(name);
+    const number = firstOtherPull + this.otherPulls.length;
+    this.otherPulls.push(number);
+    const at = new Date().toISOString();
+    await world.update(state => {
+      state.pulls.push(
+        pull(number, {
+          title: `Change ${number}`,
+          body: input.claims ? `Fixes #${ticketNumber}` : `The cause is in #${ticketNumber}`,
+          state: input.merged ? 'closed' : 'open',
+          merged_at: input.merged ? at : null,
+        }),
+      );
+      const ticket = state.issues.find(item => item.number === ticketNumber)!;
+      if (!input.claims)
+        ticket.timeline = [
+          ...(ticket.timeline ?? []),
+          { id: timelineEventId(ticketNumber, ticket.timeline?.length ?? 0), ...crossReferenced(number), actor: otherPerson, created_at: at },
+        ];
+    });
+  }
+
+  /** The number of the PR another person opened in the scenario (the first one when several). */
+  otherPullRequestNumber(): number {
+    const [number] = this.otherPulls;
+    if (number === undefined) throw new Error('o cenário não tem PR de outra pessoa');
+    return number;
+  }
+
+  /** Another person closes their PR without merging it. */
+  async otherPersonClosesPullRequest() {
+    const { world } = await this.factory();
+    const number = this.otherPullRequestNumber();
+    await world.update(state => {
+      state.pulls.find(item => item.number === number)!.state = 'closed';
+    });
+  }
+
+  /** `factory status`: the Tickets whose admission it shows refused, with the code and the next step of each. */
+  async refusedTickets(): Promise<RefusedTicketView[]> {
+    const { cli } = await this.factory();
+    const result = await cli('status');
+    if (result.code !== 0) throw new Error(`factory status saiu com ${result.code}: ${result.stderr}`);
+    return (result.json as ControlStatus).polling.repositories.flatMap(repository => repository.refusals?.tickets ?? []);
   }
 
   /** The Ticket on GitHub as it is now. */
