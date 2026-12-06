@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { realpath } from 'node:fs/promises';
+import { lstat, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { platform, arch } from 'node:os';
 import type { Diagnostic } from '../contracts/index.js';
@@ -44,6 +44,7 @@ import {
   currentLambdaBoot,
   defaultLambdaBootClock,
   listLambdaBoots,
+  listLambdaEnvironments,
   observeLambdaBoot,
   openLambdaBootChannel,
   readLambdaBoot,
@@ -103,6 +104,7 @@ import { readConfined } from './confined.js';
 export { inspectCheckout, type CheckoutInspection } from './checkout-inspection.js';
 // Ticket 26: read-only host inventory of own runtime resources for the controller boot (composition only, never a worker tool).
 export { inventoryRuntime, type RuntimeListing } from './inventory.js';
+import { inventoryRuntime } from './inventory.js';
 export { environmentIdentityDiagnostic } from './environment-identity.js';
 export { reconcileInterruptedCaches, type CacheReconciliation } from './checkout.js';
 import { observeProposal } from './proposal-identity.js';
@@ -155,7 +157,8 @@ import { removeEnvironment } from './remove.js';
 import { exportEvidence } from './evidence-export.js';
 export type { EvidenceExport } from './evidence-export.js';
 import type { EvidenceExport } from './evidence-export.js';
-import type { RemoveResult } from './remove.js';
+import type { RemoveResult, ResourceRemoval } from './remove.js';
+import { cleanupAuthorizationSchema } from './cleanup-records.js';
 export type { RemoveResult, ResourceRemoval } from './remove.js';
 // Trusted process composition only; never projected as a worker tool.
 export { runSandboxAdapter } from './adapter.js';
@@ -187,6 +190,58 @@ export type { WriteCall } from './write-tools.js';
  */
 /** `preparationVm`/`alpine` (ticket 44): the port that runs environment preparation VMs (absent: a declared environment is refused, never
  * replaced by the generic guest) and the Alpine repositories of the release guest assets. */
+/** Whether the adapter's storage has the environment at all: the Gondolin environment's host tree, the Lambda Work's host records. */
+async function holds(root: string, adapter: SandboxAdapter, environment: EnvironmentRef): Promise<boolean> {
+  if (adapter === 'lambda') return (await listLambdaEnvironments(root)).includes(environment);
+  return lstat(join(await realpath(root), 'environments', environment)).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return false;
+      throw error;
+    },
+  );
+}
+const neverHeld: ResourceRemoval[] = (['disk', 'workspace', 'artifacts', 'runtime'] as const).map(resource => ({ resource, status: 'absent' }));
+const removalOrder: RemoveResult['status'][] = ['failure', 'partial', 'indeterminate', 'success'];
+const resourceOrder: ResourceRemoval['status'][] = ['failed', 'refused', 'removed', 'absent'];
+/**
+ * #464 (ADR 0011): the Limpeza of a Work removes its environment from the storage of every adapter given (an adapter that never held it
+ * answers `absent`). One answer: the least concluded status, with its code, and each resource as the least concluded of its removals.
+ */
+export async function removeFromEveryAdapter(
+  sandboxes: readonly { remove(input: { environment: EnvironmentRef; cleanup: unknown }): Promise<RemoveResult> }[],
+  input: { environment: EnvironmentRef; cleanup: unknown },
+): Promise<RemoveResult> {
+  const results: RemoveResult[] = [];
+  for (const sandbox of sandboxes) results.push(await sandbox.remove(input));
+  const worst = results.reduce((left, right) => (removalOrder.indexOf(right.status) < removalOrder.indexOf(left.status) ? right : left));
+  const removals = results.flatMap(result => result.resources);
+  const resources = [...new Set(removals.map(item => item.resource))].map(resource => ({
+    resource,
+    status: resourceOrder.find(status => removals.some(item => item.resource === resource && item.status === status))!,
+  }));
+  return { ...worst, resources };
+}
+
+/**
+ * #464 (ADR 0011): the environments of an adapter the configuration no longer lists where a boot may still run: a Lambda boot record that
+ * has not ended, an attributed Gondolin environment whose boot has no confirmed cessation. While any is left the installation refuses to
+ * start. Its other environments are stopped orphans: no inventory reconciles them, and the Limpeza of their Work removes them.
+ */
+export async function retiredAdapterActivity(root: string, adapter: SandboxAdapter): Promise<EnvironmentRef[]> {
+  const live: EnvironmentRef[] = [];
+  if (adapter === 'lambda') {
+    for (const environment of await listLambdaEnvironments(root))
+      if ((await listLambdaBoots(root, environment)).some(record => record.phase !== 'ended')) live.push(environment);
+    return live;
+  }
+  const gondolin = createSandbox({ root });
+  for (const { environment, workId } of (await inventoryRuntime(root)).environments)
+    if (workId !== null && !(await gondolin.observe({ environment: environment as EnvironmentRef })).cessationConfirmed)
+      live.push(environment as EnvironmentRef);
+  return live;
+}
+
 /**
  * v2 ticket 15 (V2-33): the Operator's explicit cleanup of MicroVM images. Without `confirm` it only plans (reads); an image in use is
  * never deleted, and naming one is refused (`IMAGE_IN_USE`). `null`: the installation's adapter has no MicroVM images.
@@ -601,6 +656,9 @@ export function createSandbox({
       return exportEvidence(root, environment, destination);
     },
     async remove({ environment, cleanup }: { environment: EnvironmentRef; cleanup: unknown }): Promise<RemoveResult> {
+      // #464: the Limpeza goes to every adapter; one that never held the Work's environment has nothing of it to remove.
+      if (cleanupAuthorizationSchema.safeParse(cleanup).success && !(await holds(root, adapter, environment)))
+        return { status: 'success', resources: neverHeld };
       if (lambda) {
         for (const [key, owner] of lambdaOwners)
           if (key.startsWith(`${environment}/`)) {

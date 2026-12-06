@@ -61,6 +61,8 @@ export class InstallationPathError extends Error {
     super(code);
   }
 }
+/** #464: the diagnostic a start refusal carries besides its code (e.g. the adapter and Execution that refused it). */
+const detailOf = (error: unknown) => (error instanceof Error && 'detail' in error && typeof error.detail === 'string' ? { detail: error.detail } : {});
 /** Stable cause of a start refusal for operator diagnostics: an upper-case code from this codebase, and the relative path or the
  * diagnostic detail (#464) when known. */
 export function startFailureCause(error: unknown): { cause: string; path?: string; detail?: string } {
@@ -70,8 +72,7 @@ export function startFailureCause(error: unknown): { cause: string; path?: strin
       : error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' && /^E[A-Z]+$/.test(error.code)
         ? `FS_${error.code}`
         : 'UNEXPECTED';
-  const detail = error instanceof Error && 'detail' in error && typeof error.detail === 'string' ? { detail: error.detail } : {};
-  return { cause: message, ...(error instanceof InstallationPathError ? { path: error.path } : {}), ...detail };
+  return { cause: message, ...(error instanceof InstallationPathError ? { path: error.path } : {}), ...detailOf(error) };
 }
 export async function controllerPaths(root: string) {
   const canonicalRoot = await realpath(root);

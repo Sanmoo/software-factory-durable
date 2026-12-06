@@ -362,7 +362,9 @@ async function jiraAccessResults(access: AccessDependencies) {
 const retentionClock = (options: { execution?: ExecutionPorts | undefined }) =>
   options.execution?.calendar ? { now: () => options.execution!.calendar!.now() } : {};
 
-/** Bootstrap must already hold the stable canonical-storage flock for this owner's entire lifetime. */
+/** #464: the adapters whose inventory this run could not take; their Slots admit nothing. */
+const unavailableAdapters = (inventory: RuntimeInventory | 'empty' | 'unknown') => (typeof inventory === 'object' ? (inventory.unavailable ?? []) : []);
+
 /**
  * #464 (ADR 0011): an Execution still in progress on an adapter the configuration no longer lists may have a boot the Factory cannot see
  * nor stop: the start is refused, naming the adapter and the Execution. An Execution of a retired adapter that has settled is history.
@@ -381,6 +383,7 @@ async function refuseRetiredAdapters(state: Session, ports: AdapterPorts | undef
     });
 }
 
+/** Bootstrap must already hold the stable canonical-storage flock for this owner's entire lifetime. */
 /**
  * A Question wait whose boot ceased occupies nothing: the Work shows its queue blockers (QUESTION_PENDING...), not "executing". Likewise
  * an ended, ceased Execution whose Work is pending again (correction/recovery/timeout) or blocked: its blockers are shown.
@@ -642,9 +645,7 @@ export async function openControl(input: {
       questionRecorded: () => desk?.kick(),
       controllerRunId: controller_run_id,
       runBlockers: (work, works) => runBlockers(work, quotaHold(works)),
-      ...(typeof options.runtimeInventory === 'object' && options.runtimeInventory.unavailable
-        ? { unavailableAdapters: options.runtimeInventory.unavailable }
-        : {}),
+      unavailableAdapters: unavailableAdapters(options.runtimeInventory),
     });
   // Authorization reads of open Works and the reopen effects, before the dispatcher tick. A Work its reads cancel is interrupted like after
   // `cancel` (credentials first, then stop), after the commit.

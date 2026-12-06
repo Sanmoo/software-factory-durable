@@ -39,6 +39,9 @@ import {
   inventoryRuntime,
   reconcileInterruptedCaches,
   reconcileLambdaRuntime,
+  removeFromEveryAdapter,
+  retiredAdapterActivity,
+  sandboxAdapters,
   selectSandboxAdapter,
   type GuestAssetPin,
   type InvestigationAgent,
@@ -152,38 +155,75 @@ export type ProductionInput = {
 /**
  * The runtime inventory the controller owner takes after the exclusive lock and BEFORE the storage opens (ticket 26, spec §5.2 boot step
  * 3): the host's own runtime resources, attributed and never ignored, with the repair-free reconciliation of host Git caches a dead owner
- * left in preparation. v2 ticket 15 (V2-33): under the Lambda adapter the installation's MicroVMs come from the account, by the
- * installation tag (`reconcileLambdaRuntime`): what a boot record still holds is listed like any own environment, so Control stops the
- * survivors of Executions that are not alive; what the adapter could not end or attribute is an unknown resource. An account that could
- * not be listed makes the WHOLE inventory `unknown` (dispatch stays closed), never an empty one. One function for the controller owner
- * and the crash scenario test.
+ * left in preparation. #464 (ADR 0011): each configured adapter is inventoried by its own means and each environment names its adapter. The
+ * Gondolin adapter's environments are the host's; the Lambda adapter's MicroVMs come from its account, by the installation tag
+ * (`reconcileLambdaRuntime`, v2 ticket 15): what a boot record still holds is listed, so Control stops the survivors of Executions that are
+ * not alive; what it could not end or attribute is an unknown resource. An account that could not be listed makes THAT adapter's inventory
+ * unknown (`unavailable`: its Slots stay closed); only when every adapter is unknown is the whole inventory (dispatch stays closed). An
+ * adapter the configuration no longer lists refuses the start while a boot of it may run (`refused`); its stopped environments are orphans,
+ * left to the Limpeza of their Work. One function for the controller owner and the crash scenario test.
  */
 export async function composeRuntimeInventory(input: {
   root: string;
   effective: { sandboxes: readonly ConfiguredSandbox[] };
   lambda?: Pick<NonNullable<ProductionInput['lambda']>, 'service' | 'clock'>;
-}): Promise<{ runtimeInventory: RuntimeInventory | 'unknown'; unavailable?: { code: string; detail: string } }> {
+}): Promise<{
+  runtimeInventory: RuntimeInventory | 'unknown';
+  unavailable?: { adapter: string; code: string; detail: string }[];
+  refused?: { code: 'SANDBOX_ADAPTER_RETIRED_ACTIVE'; adapter: string; environments: string[] };
+}> {
+  const configured = input.effective.sandboxes.map(item => item.adapter);
+  const refused = await retiredActivity(input.root, configured);
+  if (refused) return { runtimeInventory: 'unknown', refused };
   const caches = await reconcileInterruptedCaches(input.root);
   const listed = await inventoryRuntime(input.root);
   const claudeCode = await endSurvivingClaudeCode(input.root);
-  const account = await reconcileLambdaRuntime({
-    root: input.root,
-    // shortcut: only the Lambda entry of the list is inventoried by its account, until the inventory runs per adapter (#464).
-    configuration: input.effective.sandboxes.find(item => item.adapter === 'lambda')?.configuration,
-    ...(input.lambda?.service ? { lambdaService: input.lambda.service } : {}),
-    ...(input.lambda?.clock ? { lambdaBootClock: input.lambda.clock } : {}),
-  });
-  if (account.status === 'unavailable') return { runtimeInventory: 'unknown', unavailable: { code: account.code, detail: account.detail } };
-  const own = account.status === 'reconciled' ? account : { environments: [], unknown: [] };
+  // A retired Gondolin adapter's attributed environments are stopped orphans (checked above); an unattributed one stays unknown.
+  const host: RuntimeInventory['environments'] = configured.includes('gondolin')
+    ? listed.environments.map(item => ({ ...item, adapter: 'gondolin' }))
+    : listed.environments.filter(item => item.workId === null);
+  const account = await lambdaInventory(input);
+  if (account.unavailable.length === configured.length) return { runtimeInventory: 'unknown', unavailable: account.unavailable };
   return {
     runtimeInventory: {
       kind: 'listed',
       observedAt: new Date().toISOString(),
-      environments: [...listed.environments, ...own.environments],
+      environments: [...host, ...account.environments],
       cache: listed.cache.map(item => ({ ...item, nextStep: caches.find(entry => entry.repositoryId === item.repositoryId)?.nextStep ?? null })),
-      unknown: [...listed.unknown, ...own.unknown, ...claudeCode.map(pid => `claude-code/${pid}`)],
+      unknown: [...listed.unknown, ...account.unknown, ...claudeCode.map(pid => `claude-code/${pid}`)],
+      ...(account.unavailable.length ? { unavailable: account.unavailable.map(item => item.adapter) } : {}),
     },
+    ...(account.unavailable.length ? { unavailable: account.unavailable } : {}),
   };
+}
+
+/** #464: the first adapter the configuration no longer lists with a boot that may still run, refusing the start. */
+async function retiredActivity(root: string, configured: readonly string[]) {
+  for (const adapter of sandboxAdapters.filter(item => !configured.includes(item))) {
+    const environments = await retiredAdapterActivity(root, adapter);
+    if (environments.length) return { code: 'SANDBOX_ADAPTER_RETIRED_ACTIVE' as const, adapter, environments };
+  }
+  return undefined;
+}
+
+/** The Lambda adapter's part of the inventory, by its account (none when the list has no Lambda adapter). */
+async function lambdaInventory(input: Parameters<typeof composeRuntimeInventory>[0]) {
+  const none = {
+    environments: [] as RuntimeInventory['environments'],
+    unknown: [] as string[],
+    unavailable: [] as { adapter: string; code: string; detail: string }[],
+  };
+  const entry = input.effective.sandboxes.find(item => item.adapter === 'lambda');
+  if (!entry) return none;
+  const account = await reconcileLambdaRuntime({
+    root: input.root,
+    configuration: entry.configuration,
+    ...(input.lambda?.service ? { lambdaService: input.lambda.service } : {}),
+    ...(input.lambda?.clock ? { lambdaBootClock: input.lambda.clock } : {}),
+  });
+  if (account.status === 'unavailable') return { ...none, unavailable: [{ adapter: 'lambda', code: account.code, detail: account.detail }] };
+  if (account.status !== 'reconciled') return none;
+  return { ...none, environments: account.environments.map(item => ({ ...item, adapter: 'lambda' })), unknown: account.unknown };
 }
 
 /**
@@ -556,8 +596,11 @@ export async function composeProductionExecution(input: ProductionInput): Promis
     return { port, service };
   });
   const services = sandboxes.map(item => item.service);
-  // shortcut: the cleanup removes through the first adapter only, until the Limpeza goes to every configured adapter (#464).
-  const [cleanupSandbox] = services as [ReturnType<typeof createSandbox>];
+  // #464 (ADR 0011): the Limpeza removes the Work's environments from every adapter, the retired ones included: what a Work left in an
+  // adapter it migrated from, or in one the configuration no longer lists, stays as cache (or an orphan) until then.
+  const configuredAdapters = adapters.map(item => item.selected.adapter);
+  const retired = sandboxAdapters.filter(adapter => !configuredAdapters.includes(adapter)).map(adapter => createSandbox({ root: input.root, adapter }));
+  const everyAdapter = [...services, ...retired];
   // v2 ticket 06: a Lambda boot's owner is served by this process, found by the Sandbox port that started it. The workers' launch context
   // names no adapter, so each port is asked in the list's order: only the one holding the boot as its current one answers.
   const ownerEndpoint = async (context: Parameters<(typeof services)[number]['workerOwnerEndpoint']>[0]) => {
@@ -613,17 +656,20 @@ export async function composeProductionExecution(input: ProductionInput): Promis
     // Ticket 17: after a confirmed delivery, Control removes only OWN environments (the Sandbox re-proves ownership and cessation) once
     // their review/request/instruction evidence is preserved in the protected records area (the installation root, never mounted).
     cleanup: {
-      remove: input => cleanupSandbox.remove(input),
+      remove: request => removeFromEveryAdapter(everyAdapter, request),
       async preserve({ workId, environment }) {
-        let absent = false;
+        let absent = true;
         const result = await preserveEvidence({
           root: input.root,
           workId,
           label: environment,
+          // The evidence leaves whichever adapter holds it (only the Gondolin adapter keeps any) before the Limpeza removes anything.
           stage: async destination => {
-            const exported = await cleanupSandbox.exportEvidence({ environment, destination });
-            if (exported.status === 'absent') absent = true;
-            else if (exported.status === 'failure') throw new Error(exported.code);
+            for (const sandbox of everyAdapter) {
+              const exported = await sandbox.exportEvidence({ environment, destination });
+              if (exported.status === 'failure') throw new Error(exported.code);
+              if (exported.status !== 'absent') absent = false;
+            }
           },
         });
         return absent && result.status === 'preserved' ? { status: 'absent' } : result;
