@@ -53,6 +53,8 @@ export const channelPrelude = [
 
 /** v2 ticket 11 (V2-21): the command started, its channel dropped and its process group was ended. Effects may have happened. */
 export const bashResultIndeterminate = 'BASH_RESULT_INDETERMINATE';
+/** The command outlived its timeout and the guest confirmed the end of its process group: nothing of it runs any more, the binding stays. */
+export const bashTimeoutTerminated = 'BASH_TIMEOUT_TERMINATED';
 
 /** Fixed guest PATH exported to every Builder/guest command (Alpine guest profile directories). */
 export const guestPath = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
@@ -144,6 +146,32 @@ function commandArgv(channel: boolean, reviewer: boolean, credential: string | u
   return ['/usr/bin/env', '-i', ...fixed, '/bin/bash', '-c', credentialPrelude, 'factory-builder-credential', command];
 }
 
+/**
+ * The timeout of one command. When it expires, an adapter that can end the program ends its process group; without that, or when the end
+ * is not confirmed, only the host side of the command is abandoned (`lifetime`) and its effects stay unknown.
+ */
+function commandDeadline(seconds: number | undefined, lifetime: ReturnType<typeof commandLifetime>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let ending: Promise<boolean> | undefined;
+  return {
+    expired: () => ending !== undefined,
+    arm(process: ReturnType<GuestOwner['exec']>) {
+      if (seconds === undefined) return;
+      timer = setTimeout(() => {
+        ending = process.terminate ? process.terminate().catch(() => false) : Promise.resolve(false);
+        void ending.then(confirmed => confirmed || lifetime.abort());
+      }, seconds * 1000);
+    },
+    disarm: () => clearTimeout(timer),
+    /** Whether a program that gave no exit status was ended for the timeout with the end confirmed; unconfirmed, its effects are unknown. */
+    async terminated(exitCode: number | null, valid: () => boolean) {
+      if (ending === undefined || exitCode !== null) return false;
+      if (!(await ending) || !valid() || lifetime.signal.aborted) throw new Error('BASH_EFFECTS_UNKNOWN');
+      return true;
+    },
+  };
+}
+
 /** Existing owner only. The callback's cwd/env never crosses this authority boundary.
  * UTF-8 is intentionally fatal (Records default): arbitrary binary Bash is OPEN.
  */
@@ -189,8 +217,7 @@ export function boundBashTools(options: ReadBinding & { vm: GuestOwner }, valid:
     const credential = holder?.current();
     latest = undefined; // Every new command invalidates its predecessor before effects.
     const lifetime = commandLifetime(options.signal);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let timedOut = false;
+    const deadline = commandDeadline(call.timeout, lifetime);
     let attempted = false;
     let output: Awaited<ReturnType<typeof options.records.openOutput>> | undefined;
     let completed = false;
@@ -210,11 +237,6 @@ export function boundBashTools(options: ReadBinding & { vm: GuestOwner }, valid:
       const { phaseId: _phase, ...captureContext } = bound;
       output = await options.records.openOutput({ ...captureContext, callId: call.callId });
       if (!valid()) throw new Error('STALE_TOOL_CONTEXT');
-      if (call.timeout !== undefined)
-        timer = setTimeout(() => {
-          timedOut = true;
-          lifetime.abort();
-        }, call.timeout * 1000);
       attempted = true;
       // Gondolin merges env:{} with its VM default and omits an empty wire env;
       // the guest daemon may retain gEnv. Clear it at the fixed guest exec boundary.
@@ -233,6 +255,7 @@ export function boundBashTools(options: ReadBinding & { vm: GuestOwner }, valid:
         stdin: channel || credential === undefined ? '' : `${credential}\n`,
       });
       void process.result.catch(() => {});
+      deadline.arm(process);
       // SDK's ordered output stream preserves stdout/stderr arrival order. Every
       // release awaits protected Records.write BEFORE awaited native capture admission.
       // Capture completion, not each progress frame, establishes synced evidence.
@@ -243,6 +266,12 @@ export function boundBashTools(options: ReadBinding & { vm: GuestOwner }, valid:
         }
       }
       const result = await process.result;
+      if (await deadline.terminated(result.exitCode, valid)) {
+        // The partial output the filter still held back reaches the session, as at a normal exit.
+        await emit((await output.finish()).tail);
+        completed = true;
+        return failure(bashTimeoutTerminated);
+      }
       // v2 ticket 11: the channel dropped under a command that had started. The host records the effect as uncertain; when the adapter
       // ended the orphan, the session gets "indeterminate" and keeps this binding (nothing more can come from that command).
       if (result.channel !== undefined && valid() && !lifetime.signal.aborted) {
@@ -251,10 +280,7 @@ export function boundBashTools(options: ReadBinding & { vm: GuestOwner }, valid:
       }
       if (!valid() || lifetime.signal.aborted || !Number.isInteger(result.exitCode) || result.exitCode === null || result.exitCode < 0 || result.exitCode > 255)
         throw new Error('BASH_EFFECTS_UNKNOWN');
-      if (timer !== undefined) {
-        clearTimeout(timer);
-        timer = undefined;
-      }
+      deadline.disarm();
       const capture = await output.finish();
       await emit(capture.tail);
       if (!valid()) throw new Error('STALE_TOOL_CONTEXT');
@@ -276,11 +302,11 @@ export function boundBashTools(options: ReadBinding & { vm: GuestOwner }, valid:
       // known non-effect after transport/capture failure or null exit.
       invalidate();
       lifetime.abort();
-      if (timedOut) return failure('BASH_TIMEOUT_EFFECTS_UNKNOWN');
+      if (deadline.expired()) return failure('BASH_TIMEOUT_EFFECTS_UNKNOWN');
       return failure(attempted ? 'BASH_EFFECTS_OR_CAPTURE_UNKNOWN' : 'PROTECTED_BASH_UNAVAILABLE');
     } finally {
       running = false;
-      if (timer !== undefined) clearTimeout(timer);
+      deadline.disarm();
       lifetime.abort();
       if (output && !completed) {
         try {

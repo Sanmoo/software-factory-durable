@@ -47,7 +47,8 @@ export const toolScript = (argv: readonly string[], cwd = '/', call?: string) =>
   `${call === undefined ? '' : `echo $$ > ${quote(callMarker(call))} && `}cd ${quote(cwd)} && exec ${argv.map(quote).join(' ')}`;
 /**
  * v2 ticket 11 (V2-21): ends the process group of a call whose connection dropped, over a NEW connection as the same guest user (the
- * proof showed a closed connection does not end the process). Prints `call-ended`, or `call-not-started` when the call never
+ * proof showed a closed connection does not end the process). The group gets TERM, up to two seconds to stop, then KILL; a process the
+ * call isolated with `setsid` left the group and is not ended. Prints `call-ended`, or `call-not-started` when the call never
  * registered; exit 5 (`call-alive`) when a member of the group still runs after the kill, exit 6 when the marker holds no usable PID.
  * It reads nothing the orphan wrote: there is no reattachment to its output.
  *
@@ -74,6 +75,8 @@ export const endCallProgram = (call: string): GuestExecRequest => ({
     '  done',
     '  return 1',
     '}',
+    'kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true',
+    'for attempt in 1 2; do alive || break; sleep 1; done',
     'kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true',
     'for attempt in 1 2 3 4 5; do alive || break; sleep 1; done',
     'if alive; then echo call-alive; exit 5; fi',
@@ -190,6 +193,7 @@ const settled = (outcome: GuestExecResult | Dropped): { exitCode: number | null;
  * `interrupts` (v2 ticket 09, V2-13) registers each call in flight so the adapter can interrupt it when half the rotation margin of
  * the boot is left: its connection is closed, its process group is ended over a new connection (a closed connection does not end the
  * program) and the call answers as one whose result is not known (`orphan-ended`: "indeterminate", the invocation goes on).
+ * `terminate` (a command that outlived its timeout) ends the call the same way and confirms it when `end-call` answered `call-ended`.
  */
 export function lambdaGuestOwner(channel: LambdaChannel, recovery?: ChannelRecovery, gone?: AbortSignal, interrupts?: Set<() => void>): GuestOwner {
   return {
@@ -197,12 +201,15 @@ export function lambdaGuestOwner(channel: LambdaChannel, recovery?: ChannelRecov
       const pending: Buffer[] = [];
       let wake: (() => void) | null = null;
       let finished = false;
+      const cut = new AbortController();
+      // Why the adapter cut the call, and whether end-call then confirmed the end of its group.
+      let cause: 'interrupt' | 'timeout' = 'interrupt';
+      let groupEnded = false;
       const outcome = (async (): Promise<GuestExecResult | Dropped> => {
         const stdin = await gather(options.stdin);
         if (options.signal.aborted) return { status: 'lost' };
         if (gone?.aborted) return { status: 'dropped', outcome: 'environment-ended', started: false };
         const call = randomUUID();
-        const cut = new AbortController();
         const interrupt = () => cut.abort();
         const signal = AbortSignal.any([options.signal, cut.signal, ...(gone ? [gone] : [])]);
         const run = () =>
@@ -223,12 +230,14 @@ export function lambdaGuestOwner(channel: LambdaChannel, recovery?: ChannelRecov
         } finally {
           interrupts?.delete(interrupt);
         }
-        // v2 ticket 09: interrupted by the adapter (not by the host of the invocation, not by the end of the environment). Nothing is
-        // reconnected for it: its process group is ended and the call has no result. It may have started; it is never "not executed".
+        // v2 ticket 09: interrupted by the adapter (not by the host of the invocation, not by the end of the environment), or ended for
+        // its timeout. Nothing is reconnected for it: its process group is ended and the call has no result. It may have started; it is
+        // never "not executed".
         if (cut.signal.aborted && !options.signal.aborted && !gone?.aborted && first.status !== 'exited') {
           const ended = await channel.exec(endCallProgram(call));
-          await noted(recovery, { cause: 'interrupt', call, attempt: 1, ...stepEnd('end-call', ended) });
-          return { status: 'dropped', outcome: ended.status === 'exited' && ended.exitCode === 0 ? 'orphan-ended' : 'channel-unrecoverable', started: true };
+          await noted(recovery, { cause, call, attempt: 1, ...stepEnd('end-call', ended) });
+          groupEnded = ended.status === 'exited' && ended.exitCode === 0;
+          return { status: 'dropped', outcome: groupEnded ? 'orphan-ended' : 'channel-unrecoverable', started: true };
         }
         const outcome = recovery && !gone?.aborted ? await recovered(first, run, channel, call, options.signal, recovery) : first;
         // The environment ended under this call: whatever the connection reported, the program may have started and has no result.
@@ -243,6 +252,12 @@ export function lambdaGuestOwner(channel: LambdaChannel, recovery?: ChannelRecov
           wake?.();
         });
       return {
+        async terminate() {
+          cause = 'timeout';
+          cut.abort();
+          await outcome;
+          return groupEnded;
+        },
         result: outcome.then(settled),
         async *output() {
           for (;;) {

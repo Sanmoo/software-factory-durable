@@ -42,7 +42,7 @@ const processState = (pid: number): { state: string; group: number } | null => {
  * A dropped call in a stand-in of the guest: the call is the leader of its own session (what `sshd` gives a command), child of `init`,
  * a bash text that starts it with `"$1" < "$2" &` and then either waits for it or never does.
  */
-async function droppedCall(t: TestContext, init: string) {
+async function droppedCall(t: TestContext, init: string, command = (_directory: string) => 'echo started; sleep 100000 & wait') {
   const directory = await mkdtemp(join(tmpdir(), 'factory-lambda-guest-scripts-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const call = randomUUID();
@@ -51,7 +51,7 @@ async function droppedCall(t: TestContext, init: string) {
   const tool = delivered({
     program: 'tool',
     script: toolScript(
-      ['/bin/bash', '-c', channelPrelude, 'factory-builder', 'echo started; sleep 100000 & wait', `PATH=${guestPath}`, `HOME=${join(directory, 'home')}`],
+      ['/bin/bash', '-c', channelPrelude, 'factory-builder', command(directory), `PATH=${guestPath}`, `HOME=${join(directory, 'home')}`],
       directory,
       call,
     ),
@@ -78,7 +78,7 @@ async function droppedCall(t: TestContext, init: string) {
     before && before.group === leader && before.state !== 'Z',
     `the marker names the living leader of the call's own process group: ${JSON.stringify(before)}`,
   );
-  return { call, leader, parent, parentEnd };
+  return { call, leader, parent, parentEnd, directory };
 }
 
 test('end-call ends the group of a dropped call whose members nobody reaps: zombies are not a living call', async t => {
@@ -107,6 +107,34 @@ test('end-call ends the group of a dropped call whose parent reaps it, as the in
   await parentEnd;
   assert.equal(processState(leader), null);
   assert.equal(existsSync(callMarker(call)), false);
+});
+
+test('end-call asks the call to stop before killing it, ends what it started in the background and leaves alive only what it isolated with setsid', async t => {
+  const { call, leader, directory, parentEnd } = await droppedCall(
+    t,
+    'setsid /bin/bash -c "$1" < "$2" & wait',
+    directory =>
+      `trap 'echo cleaned > ${directory}/cleaned; exit 0' TERM; sleep 100001 & echo $! > ${directory}/background; setsid sleep 100002 > /dev/null 2>&1 < /dev/null & echo $! > ${directory}/isolated; ` +
+      'echo started; wait',
+  );
+  const background = Number(await readFile(join(directory, 'background'), 'utf8'));
+  const isolated = Number(await readFile(join(directory, 'isolated'), 'utf8'));
+  t.after(() => {
+    try {
+      process.kill(isolated, 'SIGKILL');
+    } catch {
+      /* already gone */
+    }
+  });
+  assert.equal(processState(background)?.group, leader);
+  assert.notEqual(processState(isolated)?.group, leader);
+
+  const end = runProgram(endCallProgram(call));
+  assert.deepEqual([end.status, end.stdout], [0, 'call-ended\n']);
+  await parentEnd;
+  assert.equal(existsSync(join(directory, 'cleaned')), true, 'the call cleaned up on TERM before any KILL');
+  assert.ok([undefined, 'Z'].includes(processState(background)?.state), 'the background process of the call no longer runs');
+  assert.ok(!['Z', 'X', undefined].includes(processState(isolated)?.state), 'the process isolated with setsid still runs');
 });
 
 test('end-call answers for a call that never registered and refuses a marker that names no process group', async t => {
