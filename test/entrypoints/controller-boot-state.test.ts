@@ -1,17 +1,19 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { openControl, type Control } from '../../src/control/index.js';
 import { composeRuntimeInventory } from '../../src/entrypoints/controller/composition.js';
+import { serveControl } from '../../src/entrypoints/controller/serve.js';
 import { prepareController } from './controller-configuration.js';
+import { runMain } from './cli-main.fixture.js';
 
 // What a controller boot sees over the storage and the runtime directories of a prepared installation: the Control opened by import
-// with the owner's own runtime inventory, against real SQLite and files. The owner as a process (flock, signals, exit codes, resource
-// limits): controller-ownership.test.ts.
+// with the owner's own runtime inventory, against real SQLite and files, and the CLI's `main` over the owner's own socket. The owner as
+// a process (flock, signals, exit codes): controller-ownership.test.ts.
 type Status = Record<string, unknown>;
 const sandboxes = [{ adapter: 'gondolin', concurrency: 1, configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' } }];
 
@@ -63,6 +65,58 @@ test('an acknowledged pause survives a restart: the same request returns its rec
   assert.equal((await status()).historyLength, 1);
   assert.equal((await accept(control, 'after-restart', 'unpause')).paused, false);
   assert.equal((await status()).dispatch, 'closed', 'unpause is not reconciliation or dispatch authority');
+});
+
+test('a control commit that fails on a real file-size limit produces no durable ACK nor a half transition, and ends the run uncleanly', async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'factory-boot-commit-failure-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await prepareController(root);
+  const { runtimeInventory } = await composeRuntimeInventory({ root, effective: { sandboxes } });
+  const storagePath = join(root, 'data/control.sqlite');
+  const control = await openControl({ storagePath, runtimeInventory });
+  const status = (await control.inspect({ kind: 'status' })) as Status;
+  const stop = new AbortController();
+  const running = control.run(stop.signal);
+  // The owner's own wiring: the operator socket, whose failed commit stops the run.
+  const server = await serveControl(join(root, 'run/control.sock'), control, status.controller_run_id as string, () => stop.abort());
+  t.after(async () => {
+    stop.abort();
+    await server.close();
+    await running;
+  });
+  // RLIMIT_FSIZE on this very process (soft only, so it can be raised back): every growth of the storage files fails with EFBIG.
+  const limit = (value: string) => assert.equal(spawnSync('prlimit', ['--pid', String(process.pid), `--fsize=${value}:`]).status, 0);
+  // Handled by this test alone, SIGXFSZ does not kill this process (a loaded library's exit hook would re-raise it): the write fails.
+  const hooks = process.listeners('SIGXFSZ');
+  const survive = () => {};
+  process.removeAllListeners('SIGXFSZ').on('SIGXFSZ', survive);
+  limit('0');
+  let failed;
+  try {
+    failed = await runMain(['pause', '--request-id', 'failed-commit', '--root', root, '--json']);
+  } finally {
+    limit('unlimited');
+    process.off('SIGXFSZ', survive);
+    for (const hook of hooks) process.on('SIGXFSZ', hook);
+  }
+  assert.equal(failed.code, 4, failed.stdout + failed.stderr);
+  assert.doesNotMatch(failed.stdout, /"kind":"durable"/);
+  assert.notEqual((await running).kind, 'clean', 'storage failure is not clean administrative stop');
+
+  const restarted = await boot(t, root);
+  const recovered = await restarted.status();
+  assert.deepEqual([recovered.paused, recovered.historyLength], [false, 0]);
+  assert.deepEqual(await restarted.control.inspect({ kind: 'request', request_id: 'failed-commit' }), { kind: 'request', receipt: null });
+});
+
+test('an offline query is an explicit error, never an empty answer', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'factory-boot-offline-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await prepareController(root);
+  const offline = await runMain(['status', '--root', root, '--json']);
+  assert.equal(offline.code, 3);
+  assert.match(offline.stderr, /CONTROLLER_UNAVAILABLE/);
+  assert.equal(offline.stdout, '');
 });
 
 for (const directory of ['environments', 'run'])
