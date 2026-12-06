@@ -413,8 +413,9 @@ da Factory e a mensagem `WIP: automatic Factory checkpoint`, aplica os stashes s
 commit à branch do Trabalho com o mesmo lease da correção do gate, com a credencial do Builder que a
 Factory ainda guarda. O gate roda de novo e, aceito, o checkpoint passa a ser o commit confirmado
 (`preservation.checkpoint` no `factory show`), sem perda. O cuidado da correção vale aqui também:
-antes de commitar, o programa procura nas linhas adicionadas segredos conhecidos (tokens de
-provedores, blocos de chave privada) e a própria credencial do envio; se acha, o checkpoint é
+antes de commitar, o programa procura segredos conhecidos (tokens de provedores, blocos de chave
+privada) e a própria credencial do envio nas linhas que o workspace adiciona e nas dos commits locais
+que o `origin` ainda não tem, que o envio também publicaria; se acha, o checkpoint é
 recusado, nada é versionado nem chega ao `origin`, e a perda registra esse motivo. Um commit ou um
 envio recusados também terminam em perda, com o motivo. Um stash que não se aplica sobre o
 checkpoint fica de fora dele, nunca versionado pela metade: o resto é enviado e aceito, e só o que

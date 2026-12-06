@@ -630,6 +630,7 @@ export function createSandbox({
       repository,
       branch,
       lease,
+      published,
       credential,
     }: {
       environment: EnvironmentRef;
@@ -637,10 +638,11 @@ export function createSandbox({
       repository: string;
       branch: string;
       lease: string | null;
+      published: string | null;
       credential: { readonly token: string };
     }): Promise<CheckpointOutcome> {
       if (!/^env-[a-f0-9]{64}$/.test(environment)) return { status: 'unavailable', code: 'ENVIRONMENT_REF_INVALID' };
-      const request = { remote: remoteOf(repository), branch, lease, token: credential.token };
+      const request = { remote: remoteOf(repository), branch, lease, published, token: credential.token };
       try {
         if (!lambda) return await askCheckpoint(root, environment, boot, request);
         const opened = await openLambdaBootChannel(lambdaBoots(), { environment, boot });

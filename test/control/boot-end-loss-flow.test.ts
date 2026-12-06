@@ -326,6 +326,7 @@ test('a Builder interrupted with its environment alive and files left uncommitte
   // One checkpoint, published with the grant the Builder held, without force: the commit the guest started from is the one origin has.
   const [call, ...others] = h.checkpoints();
   assert.deepEqual([others.length, call!.lease, call!.credential.token === h.activations()[0]!.token, call!.repository], [0, null, true, 'acme/project']);
+  assert.equal(call!.published, null, 'the Work branch is not on origin yet: the guest scans what it knows on no remote');
   assert.deepEqual([h.stopReasons(), work.bootLedger?.map(item => item.end)], [['builder execution ended'], ['end']]);
   assert.ok(work.history.some(item => item.event === 'preservation-checkpoint'));
   // The recovery is an ordinary one, not a substitute session, and it is told what its starting commit is.
@@ -404,7 +405,8 @@ test('a workspace dirty on top of a commit origin does not have is published lea
     { kind: 'hang', head: checkpointCommit },
   );
   await firstEnded(h);
-  assert.deepEqual([h.checkpoints().map(call => call.lease), (await h.work())!.losses ?? []], [[main], []]);
+  // The commits HEAD holds beyond that tip are the ones the push would publish: the checkpoint scans them from there.
+  assert.deepEqual([h.checkpoints().map(call => [call.lease, call.published]), (await h.work())!.losses ?? []], [[[main, main]], []]);
 });
 
 test('a refusal of the checkpoint ends the boot as a loss that records why, and nothing reaches the Work branch', async t => {
