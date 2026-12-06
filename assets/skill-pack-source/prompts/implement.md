@@ -1,8 +1,7 @@
 ---
 description: "Factory Builder start: preserve the Ticket request, then implement it in the Work's own checkout."
-argument-hint: '<ticket-link> key=value...'
+argument-hint: "<ticket-link> key=value..."
 ---
-
 Start the Factory `implement` skill now for Ticket $1.
 
 Execution context (from the Factory, authoritative): ${@:2}
