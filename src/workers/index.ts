@@ -159,6 +159,7 @@ type Configuration = {
   ownerEndpoint?: (context: WorkerLaunch['context']) => Promise<string>;
 };
 export { builderToolNames, compareSessionProfile } from './session-ref.js';
+export { readTicketTool } from './read-ticket.js';
 /** The MCP sources of a launch, only when there are any (the launch payload is JSON: no undefined field). */
 const presentMcp = (invocation: Pick<Invocation, 'mcp'>) => (invocation.mcp ? { mcp: invocation.mcp } : {});
 const reference = z.strictObject({ workId: z.string(), id: z.uuid() });

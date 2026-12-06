@@ -446,6 +446,32 @@ When(
     return builderProposes(this);
   },
 );
+/** The specification the developer writes in a comment of a long Ticket: well above the budget of a Builder's prompt. */
+const longSpecification = `## Especificação\n${Array.from({ length: 240 }, (_, line) => `- Regra ${line + 1}: o upload repete com espera crescente.`).join('\n')}`;
+/** The budget of a Builder's prompt, in bytes. */
+const promptBudgetBytes = 15000;
+/** The Builder reads the whole long Ticket with read_ticket, while its prompt carries only the Ticket's reference and summary. */
+const builderReadsLongSpecification: Step = async world => {
+  const read = await (await world.factory()).agents.builderReadsTicket(world.until.bind(world));
+  assert.ok(read.ticket.includes(longSpecification), 'o Builder não leu a especificação inteira do Ticket');
+  assert.ok(!read.prompt.includes(longSpecification), 'o prompt do Builder traz a especificação inteira');
+  assert.ok(Buffer.byteLength(read.prompt) <= promptBudgetBytes, 'o prompt do Builder passa do orçamento');
+};
+Given('um Ticket no GitHub com uma especificação longa num comentário do desenvolvedor', async function (this: FactoryWorld) {
+  await ticket(this);
+  await this.developerCommentsOnTicket(longSpecification);
+});
+When('o Builder lê a especificação longa inteira do Ticket', function (this: FactoryWorld) {
+  return builderReadsLongSpecification(this);
+});
+When(
+  'o Builder retoma numa sessão substituta, que sabe que {string} ficou incerto, e lê a especificação longa inteira do Ticket',
+  async function (this: FactoryWorld, command: string) {
+    await this.recoveryWaitPasses();
+    await (await this.factory()).agents.builderSubstitutes(this.until.bind(this), command);
+    return builderReadsLongSpecification(this);
+  },
+);
 When('o operador reinicia a fábrica', function (this: FactoryWorld) {
   return this.operatorRestarts();
 });

@@ -3,6 +3,8 @@ import type { TriagePorts } from '../../src/control/index.js';
 import type { ReviewOpinion } from '../../src/contracts/index.js';
 import type { GhPort } from '../../src/platform/github/index.js';
 import { createSandbox, type InvestigationAgent, type LambdaWorkerLauncher, type ReadResult, type ToolCall } from '../../src/sandbox/index.js';
+import { createRecords } from '../../src/records/index.js';
+import { readTicketTool } from '../../src/workers/index.js';
 import { gate, summary } from '../control/publication-doubles.js';
 import { builderGh } from '../entrypoints/lambda-composed-fixture.js';
 import type { FakeGuest, lambdaGuestFake } from '../sandbox/lambda-guest-fake.js';
@@ -452,6 +454,25 @@ export function narratedAgents(input: {
         throw new Error(`a chamada da fábrica ao Builder (${call.phaseId}) não é de uma sessão substituta`);
       if (!prompt.split('\n').some(line => line.startsWith('- ') && line.includes(' (call ') && line.endsWith(`): ${command}`)))
         throw new Error(`a sessão substituta não sabe que "${command}" ficou incerto`);
+    },
+
+    /**
+     * The Builder reads the whole Ticket with `read_ticket`, page by page, as its session does, from the capture its launch names; its
+     * prompt and the Ticket it read. The step fails when the factory's call serves no Ticket.
+     */
+    async builderReadsTicket(until: Until): Promise<{ prompt: string; ticket: string }> {
+      const call = await take(until, 'o Builder');
+      if (!call.request.ticket) throw new Error(`a chamada da fábrica ao Builder (${call.phaseId}) não serve o Ticket inteiro`);
+      const tool = readTicketTool(await createRecords({ root: input.root }), call.request.ticket);
+      let ticket = '';
+      for (let offset: number | undefined = 0; offset !== undefined;) {
+        const page = await tool.execute(`read-ticket-${offset}`, { offset }, undefined, undefined, undefined as never);
+        const text = (page.content[0] as { text: string }).text;
+        const next = /\[characters \d+ to (\d+) of \d+; the Ticket continues/.exec(text);
+        ticket += text.slice(0, text.lastIndexOf('\n['));
+        offset = next ? Number(next[1]) : undefined;
+      }
+      return { prompt: call.request.prompt, ticket };
     },
 
     /** The Builder's call continues the Work; the step fails when it is the Work's initial call, as if nothing had been done. */

@@ -27,3 +27,17 @@ Funcionalidade: Perda do Sandbox e sessão substituta
     Quando os Revisores não apontam achados
     E o Builder publica a proposta num PR rascunho
     Então a CLI mostra o Trabalho como Pronto para revisão humana
+
+  Cenário: Um Ticket com uma especificação longa num comentário passa pela perda do Sandbox e o Builder o lê inteiro nas duas sessões
+    Dado um Ticket no GitHub com uma especificação longa num comentário do desenvolvedor
+    Quando o desenvolvedor marca o Ticket como pronto para agente
+    E o Builder lê a especificação longa inteira do Ticket
+    E o Builder começa o comando "mvn deploy"
+    E o Sandbox do Builder morre
+    Então a CLI mostra a perda do Sandbox do Trabalho
+    Quando o Builder retoma numa sessão substituta, que sabe que "mvn deploy" ficou incerto, e lê a especificação longa inteira do Ticket
+    E o Builder entrega uma proposta
+    Então a CLI mostra uma recuperação gasta
+    Quando os Revisores não apontam achados
+    E o Builder publica a proposta num PR rascunho
+    Então a CLI mostra o Trabalho como Pronto para revisão humana
