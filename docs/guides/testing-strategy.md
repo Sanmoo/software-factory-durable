@@ -61,7 +61,7 @@ Um cenário é a especificação que o mantenedor aprova: o texto de um `.featur
 
 Quais checks cada modo roda, sobre qual escopo, com qual custo, cadência e orçamento está na política versionada [scripts/test-runner/policy.json](../../scripts/test-runner/policy.json), não aqui. Receitas reais `*-qualification` (GitHub/VM/modelo) ficam fora dos Entry Points e continuam exigindo autorização do operador por execução.
 
-Ambiente: rode os Entry Points com um `TMPDIR` curto (o `/tmp` padrão serve). Os testes de Sandbox derivam caminhos de socket de `os.tmpdir()`, e um caminho acima do limite do kernel falha como `SANDBOX_RUNTIME_PATH_TOO_LONG` ([src/sandbox/start.ts](../../src/sandbox/start.ts)). Nesta máquina o `/tmp` é um tmpfs com cota por usuário: uma execução que a estoura falha por ambiente, não por achado.
+Ambiente: rode os Entry Points com um `TMPDIR` curto (o `/tmp` padrão serve). Os testes derivam caminhos de socket de `os.tmpdir()`, e um caminho acima do limite do kernel (107 bytes) não abre o socket. Nesta máquina o `/tmp` é um tmpfs com cota por usuário: uma execução que a estoura falha por ambiente, não por achado.
 
 ## Julgamento
 
@@ -95,8 +95,7 @@ Lista **apenas exceções** de tempo e paralelismo. Arquivo sem entrada é paral
   usuário do systemd (o guest Alpine da fábrica não tem systemd). O runner detecta a capacidade
   (`systemctl --user`), nunca pelo nome ou tipo da máquina; num host sem ela, o arquivo não roda em camada
   nenhuma e o relatório o lista como **não cobertura** (`excluded, this host lacks …`). Nenhum teste de `ci`
-  precisa de KVM nem do runner nativo do Gondolin: o teste de VM real está pulado e os de disco real só rodam
-  em `full`. Uma falha por outra falta do host se corrige (declarando a peça no `.factory/environment.yaml`
+  precisa de KVM. Uma falha por outra falta do host se corrige (declarando a peça no `.factory/environment.yaml`
   ou tornando o teste portável), não se exclui.
 - `quarantine`: o arquivo não roda em camada nenhuma e o relatório o lista como **não cobertura**;
   exige ticket. Não há retry automático.
@@ -136,7 +135,5 @@ Lista **apenas exceções** de tempo e paralelismo. Arquivo sem entrada é paral
   checar o uid.
 - Sem caminho ou porta fixos: `mkdtemp` para tudo, porta 0 quando houver servidor; nunca escrever no
   estado compartilhado do checkout (`dist/`).
-- Nunca usar `$HOME/software-factory-test`; os testes de sandbox recebem `FACTORY_SANDBOX_TEST_ROOT`
-  apenas do `full`, numa raiz privada nova.
 - Crash/SIGKILL reais só fora de `fast` (arquivo `slow`), com **um** cenário representativo por mecanismo;
   as variações viram testes de regra pura.
