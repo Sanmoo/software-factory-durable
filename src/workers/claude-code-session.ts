@@ -255,31 +255,70 @@ async function registeredCredential(options: Options, invocation: Invocation) {
 }
 
 /**
- * One abort ends the subprocess: the owner's, the explicit Host deadline, or a critical tool failure. The first cause a tool knew is kept;
- * its command leaves this worker only through the Records secret filter, bounded.
+ * One abort ends the subprocess, and the first path that fires is the cause kept: the owner's signal, the explicit Host deadline, a model
+ * request after the turns halted, a critical tool failure (or the timeout a tool knew). A budget or Harness closure ends the session
+ * without a cause: its own code says why. The command of a known cause leaves this worker only through the Records secret filter, bounded;
+ * the call in flight is named with its elapsed time, never its text.
  */
 function interruption(invocation: Invocation, records: Options['records']) {
   const abort = new AbortController();
-  const outside = AbortSignal.any([invocation.signal, ...(invocation.deadlineMs === undefined ? [] : [AbortSignal.timeout(invocation.deadlineMs)])]);
-  const stop = () => abort.abort();
-  outside.addEventListener('abort', stop, { once: true });
-  if (outside.aborted) stop();
   let cause: InterruptionCause | undefined;
+  // The calls running now, oldest first: a session may have more than one in flight, and the latest names the interruption.
+  const running: { tool: string; startedAt: number }[] = [];
+  const observed = () => {
+    const call = running.at(-1);
+    return call === undefined ? {} : { inFlight: { tool: call.tool, elapsedMs: Math.round(performance.now() - call.startedAt) } };
+  };
+  const record = (next: InterruptionCause) => {
+    cause ??= { ...next, ...observed() };
+    abort.abort();
+  };
+  const owner = () => record({ kind: 'owner-abort' });
+  const deadline = () => record({ kind: 'deadline' });
+  invocation.signal.addEventListener('abort', owner, { once: true });
+  const timer = invocation.deadlineMs === undefined ? undefined : AbortSignal.timeout(invocation.deadlineMs);
+  timer?.addEventListener('abort', deadline, { once: true });
+  if (invocation.signal.aborted) owner();
+  else if (timer?.aborted === true) deadline();
   return {
     abort,
     cause: () => cause,
-    release: () => outside.removeEventListener('abort', stop),
+    release: () => {
+      invocation.signal.removeEventListener('abort', owner);
+      timer?.removeEventListener('abort', deadline);
+    },
+    /** A budget or Harness closure: the session ends and its own code says why, so no cause is invented. */
+    close: () => abort.abort(),
+    /** A tool failure ended the session; a timeout it knew is filtered and bounded before it leaves this worker. */
     critical(known?: InterruptionCause) {
-      if (known && !cause) {
+      if (known?.kind === 'command-timeout') {
         let command = effectTextWithheld;
         try {
           command = records.filterText(known.command).slice(0, effectDescriptionLimit);
         } catch {
           /* withheld, never the raw text */
         }
-        cause = { ...known, command };
+        record({ ...known, command });
+        return;
       }
-      abort.abort();
+      record(known ?? { kind: 'tool-failure' });
+    },
+    /** A model request arrived while the turns were halted (after the Question, or after the handoff). */
+    halt: () => record({ kind: 'halt' }),
+    /** Wraps a tool so the cause of an interruption names the call in flight and how long it had been running. */
+    track<T extends ToolDefinition>(definition: T): T {
+      return {
+        ...definition,
+        async execute(...args: Parameters<ToolDefinition['execute']>) {
+          const call = { tool: definition.name, startedAt: performance.now() };
+          running.push(call);
+          try {
+            return await definition.execute(...args);
+          } finally {
+            running.splice(running.indexOf(call), 1);
+          }
+        },
+      };
     },
   };
 }
@@ -624,11 +663,12 @@ export async function executeSession(options: Options, invocation: Invocation, r
   const limits = invocationBudget(invocation);
   const ending = interruption(invocation, options.records);
   const { signal } = ending.abort;
-  const budget = sessionBudget(limits, () => ending.critical());
+  const budget = sessionBudget(limits, () => ending.close());
   const usage = usageRecord(profile.directory);
   const observer = createReadObserver({ bash: reviewerBashOffered(invocation) });
   const verdict = lastAssistantText();
-  const roleTools = toolsOf(options, invocation, signal, observer, ending.critical);
+  const allowed = toolsOf(options, invocation, signal, observer, ending.critical);
+  const roleTools = { ...allowed, tools: allowed.tools.map(definition => ending.track(definition)) };
   const announced = roleTools.tools.map(definition => announcedToolName(definition.name));
   const halted = () => roleTools.gate?.suspended() === true || roleTools.asked() !== undefined || roleTools.yielded();
   const stop = () => roleTools.swap() || halted();
@@ -672,10 +712,10 @@ export async function executeSession(options: Options, invocation: Invocation, r
       announced,
       profile.modelId,
       halted,
-      () => ending.critical(),
+      () => ending.halt(),
       found => {
         failure ??= found;
-        ending.critical();
+        ending.close();
       },
       message => {
         budget.observe(message);

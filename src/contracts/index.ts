@@ -306,8 +306,16 @@ export type GateEvidence = {
   authorization: ConcreteAuthorization | null;
 };
 /** Why a Builder activation was interrupted, when its worker Host knows it (the end code stays the same). Bounded data for the recovery
- * prompt, never an instruction: the command is secret-filtered and cut at `effectDescriptionLimit`. */
-export type InterruptionCause = { kind: 'command-timeout'; command: string; timeoutSeconds: number; durationMs: number };
+ * prompt, never an instruction: the command is secret-filtered and cut at `effectDescriptionLimit`, and the call in flight carries only
+ * its logical name and elapsed time. The kind says which path ended the session: the owner's signal, the invocation deadline, a model request
+ * after the turns halted, a Factory tool failure, or a command timeout. */
+export type InterruptionCause = (
+  | { kind: 'command-timeout'; command: string; timeoutSeconds: number; durationMs: number }
+  | { kind: 'owner-abort' }
+  | { kind: 'deadline' }
+  | { kind: 'halt' }
+  | { kind: 'tool-failure' }
+) & { inFlight?: { tool: string; elapsedMs: number } };
 /** Treatments and gate evidence attached by the Builder host to one capture (handoff or closing). */
 export type HandoffDeclarations = { treatments: FindingTreatment[]; gates: GateEvidence[] };
 /** Host-side identity of a handed-off proposal (hashes of every indexed path plus Git metadata), computed with confined reads. */
