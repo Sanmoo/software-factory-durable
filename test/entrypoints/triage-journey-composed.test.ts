@@ -204,10 +204,30 @@ test('GitHub: a needs-triage issue is investigated, its Verdict published, and a
     { kind: 'publish', publish, end: 'success' },
   ];
   const builders = executionDoubles({ issues: [], pulls: {} }, scripts);
+  // The guest is clean at the verified commit; the preservation gate reads the Work branch of the world's GitHub.
+  const tipOf = async (branch: string) => {
+    let tip: string | undefined;
+    await world.update(current => void (tip = current.refs?.[branch]));
+    return tip;
+  };
+  const sandbox = {
+    ...builders.sandbox,
+    preservationGate: async ({ branch }: { branch: string }) => {
+      const tip = await tipOf(branch);
+      return {
+        status: 'observed' as const,
+        head: sha,
+        modified: 0,
+        untracked: 0,
+        stashes: 0,
+        remote: tip ? { state: 'present' as const, sha: tip } : { state: 'absent' as const },
+      };
+    },
+  };
   // Substituted in the execution: the Sandbox lifecycle and the agents. Credentials, policies and capacity stay the production composition's.
   const execution: AdapterExecutionPorts = {
     ...composed.ports,
-    sandboxes: composed.ports.sandboxes.map(item => ({ ...item, sandbox: builders.sandbox })),
+    sandboxes: composed.ports.sandboxes.map(item => ({ ...item, sandbox })),
     workers: builders.ports.workers,
   };
   const w = await triageWorld(t, {
