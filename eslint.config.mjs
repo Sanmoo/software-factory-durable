@@ -20,11 +20,11 @@ const htmlByTemplateOnly = [
   "TSTypeAssertion[typeAnnotation.typeName.name='Html']",
   "NewExpression[callee.name='Html']",
 ].map(selector => ({ selector, message: 'Html is built only by the html template of src/dashboard/html.ts, which escapes every interpolation.' }));
-// v2 (V2-03): Control decides by the capabilities the sandbox declares; it never names an adapter or its service (comments are not code).
+// Control never names a sandbox adapter or its service (comments are not code): what it needs of the sandbox reaches it through its port.
 const sandboxNames = '/gondolin|lambda|microvm|qemu/i';
-const capabilitiesOnly = [`Identifier[name=${sandboxNames}]`, `Literal[value=${sandboxNames}]`, `TemplateElement[value.raw=${sandboxNames}]`].map(selector => ({
+const noAdapterNames = [`Identifier[name=${sandboxNames}]`, `Literal[value=${sandboxNames}]`, `TemplateElement[value.raw=${sandboxNames}]`].map(selector => ({
   selector,
-  message: 'Control reads the declared capabilities of the sandbox, never the name of an adapter or a detail of its service.',
+  message: 'Control reaches the sandbox through its port, never by the name of an adapter or a detail of its service.',
 }));
 
 export default [
@@ -57,7 +57,7 @@ export default [
   },
   {
     files: ['src/control/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'],
-    rules: { 'no-restricted-syntax': ['error', ...loadingRestrictions, privateSdkAlias, ...capabilitiesOnly, ...htmlByTemplateOnly] },
+    rules: { 'no-restricted-syntax': ['error', ...loadingRestrictions, privateSdkAlias, ...noAdapterNames, ...htmlByTemplateOnly] },
   },
   {
     files: ['src/control/rules/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'],
@@ -66,7 +66,7 @@ export default [
         'error',
         ...loadingRestrictions,
         privateSdkAlias,
-        ...capabilitiesOnly,
+        ...noAdapterNames,
         ...htmlByTemplateOnly,
         {
           selector: 'Identifier[name=/^(Date|performance|process|global|globalThis|setTimeout|setInterval|setImmediate)$/]',

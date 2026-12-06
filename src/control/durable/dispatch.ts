@@ -2852,9 +2852,6 @@ export function createDispatcher(deps: {
       let pack = seeds.find(seed => seed.name.startsWith('factory/skill-pack/'));
       // v2 ticket 06 (V2-02/V2-08): without a host checkout the clone happens in the guest, from `origin`. Control names the commit from its
       // OWN read of `origin`: the Work branch tip when the branch exists, else the tip of the base. An unread origin starts nothing.
-      let checkout: { baseCommit: string; branch: string; path: string; reused: boolean };
-      let clone: { repository: string; installationId: number; commit: string; branch: string };
-      let originAtStart: OriginObservation;
       // v2 ticket 13 (Operator decision 8): `rewritten` = the history changed and the remote is followed; `restarted` = the branch was gone and
       // the accepted answer restarts the Work from the base.
       let continuity:
@@ -2934,14 +2931,14 @@ export function createDispatcher(deps: {
       // (decision 8) is reviewed against the base it restarted from, from then on.
       const before = [...(work.previousExecutions ?? []), ...(work.execution && work.execution.executionId !== executionId ? [work.execution] : [])];
       const firstBase = continuity.outcome === 'restarted' ? startBase : startedBase(before);
-      checkout = { baseCommit: firstBase ?? startBase, branch: execution.request.branch, path: guestCheckoutPath, reused: false };
-      clone = {
+      const checkout = { baseCommit: firstBase ?? startBase, branch: execution.request.branch, path: guestCheckoutPath, reused: false };
+      const clone = {
         repository: work.repository.repository,
         installationId: configured.installationId,
         commit: continuity.startCommit ?? startBase,
         branch: execution.request.branch,
       };
-      originAtStart = origin.branch;
+      const originAtStart: OriginObservation = origin.branch;
       if (
         (
           await recordPhase(
