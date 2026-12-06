@@ -278,6 +278,18 @@ test('Prepare refuses, before touching the account, a Work without a pinned decl
   assert.equal(fake.calls.length, 0);
 });
 
+test('a declaration that requires sandbox capabilities is refused at Prepare: the closed schema knows no such key', async t => {
+  const { fake, prepare } = await installation(t);
+  for (const key of ['requires', 'capabilities']) {
+    const declaring = pinned();
+    (declaring.declaration as unknown as Record<string, unknown>)[key] = ['persistent-disk'];
+    const refused = await prepare(works.first, declaring);
+    assert.ok(refused.status === 'failure' && refused.code === 'ENVIRONMENT_DECLARATION_INVALID', JSON.stringify(refused));
+    assert.match(refused.detail ?? '', new RegExp(key), 'the refusal names the key');
+  }
+  assert.equal(fake.calls.length, 0, 'nothing is built');
+});
+
 test('an account that cannot be reached or refuses a permission leaves Prepare incomplete with the cause, and nothing recorded for the Work', async t => {
   const { root, fake, prepare } = await installation(t);
   fake.account.denied.push('lambda:CreateMicrovmImage');
