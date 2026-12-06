@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { boundTicketComments, jiraTicketComments } from '../../src/control/rules/ticket-comments.js';
-import { ticketReading } from '../../src/control/rules/ticket-reading.js';
+import { ticketNotDelivered, ticketPage, ticketPageBytes, ticketReading, type TicketPage } from '../../src/control/rules/ticket-reading.js';
 import type { GitHubTicketText, JiraTicketText } from '../../src/control/rules/continuation.js';
 
 // What the Factory tool `read_ticket` answers: the whole Ticket the controller delivered with the Work's first Execution, quoted as data.
@@ -86,4 +86,41 @@ test('what the controller did not deliver for a Work is said, never left silent'
   const none = ticketReading(github({ comments: { ...delivered(''), comments: [], selected: 0 } }));
   assert.match(none, /None of the comments of the issue is part of the Ticket\./);
   assert.doesNotMatch(none, /Comment 1 of/);
+});
+
+const bytes = (text: string) => new TextEncoder().encode(text).length;
+const pagesOf = (reading: string) => {
+  const pages: string[] = [];
+  let offset: number | null = 0;
+  while (offset !== null) {
+    const page: TicketPage = ticketPage(reading, offset);
+    pages.push(page.text);
+    assert.ok(page.next === null || page.next > offset, 'every page moves forward');
+    offset = page.next;
+  }
+  return pages;
+};
+
+test('a reading larger than a page is delivered in consecutive pages that join into exactly the reading, each cut between characters', () => {
+  const reading = `Início ${'ação, é ✓ '.repeat(9000)}fim`;
+  const pages = pagesOf(reading);
+  assert.ok(pages.length > 2);
+  assert.equal(pages.join(''), reading);
+  for (const page of pages) assert.ok(bytes(page) <= ticketPageBytes && !page.includes('\uFFFD') && !/[\uD800-\uDBFF]$/.test(page));
+  assert.deepEqual(pagesOf('short'), ['short']);
+  assert.deepEqual(ticketPage('short', 5), { text: '', next: null });
+  assert.deepEqual(ticketPage('short', 99), { text: '', next: null });
+});
+
+test('a page never splits a character written with two UTF-16 units', () => {
+  const emoji = '😀'.repeat(ticketPageBytes);
+  const pages = pagesOf(emoji);
+  assert.equal(pages.join(''), emoji);
+  assert.ok(pages.every(page => [...page].every(character => character === '😀')));
+});
+
+test('a Work whose first Execution delivered no text of the Ticket says so and names where the Ticket lives', () => {
+  const text = ticketNotDelivered('https://github.com/equipe/payments-api/issues/450');
+  assert.match(text, /delivered no text of this Ticket for this Work/);
+  assert.match(text, /https:\/\/github\.com\/equipe\/payments-api\/issues\/450/);
 });

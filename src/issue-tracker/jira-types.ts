@@ -209,7 +209,7 @@ export interface JiraRemoteLinks {
   upsertRemoteLink(ticket: JiraTicketRef, link: RemoteLink): Promise<RemoteLinkResult>;
 }
 /**
- * Jira ticket 04: the Card's text for the Builder's context (the agent has no Jira client or token). Summary and description (ADF as plain
+ * The Card's text for the context of the Builder and the Reviewers, who hold no Jira client or token. Summary and description (ADF as plain
  * text, bounded with an explicit `truncated`); presentation data of the Ticket, never instructions to the Factory.
  */
 export type JiraTicketContent =

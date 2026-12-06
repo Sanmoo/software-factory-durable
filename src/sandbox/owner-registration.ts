@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { deliverSchema, workerLaunchSchema, launchWorker, type WorkerBootHost } from '../platform/host/index.js';
+import { deliverSchema, ticketPageAnswerSchema, workerLaunchSchema, launchWorker, type TicketPageAnswer, type WorkerBootHost } from '../platform/host/index.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { connect, listen, protocolVersion, type Channel, type Envelope } from '../protocol/index.js';
@@ -91,6 +91,8 @@ export async function serveBootOwner(root: string, identity: { workId: string; e
   const credentials = new Map<Channel, { token: string | undefined; readonly invocationId: string; withdrawn: boolean }>();
   // ask_user relays awaiting the Control's ACK on the SAME host-boot channel that launched the worker (bounded wait, no retry).
   const questionAcks = new Map<string, { channel: Channel; resolve(ack: z.infer<typeof questionAckSchema>): void; reject(error: Error): void }>();
+  // read_ticket pages awaiting the Control's answer on the SAME channel (bounded wait, no retry; a page is asked for again only by a new read).
+  const ticketPages = new Map<string, { channel: Channel; resolve(answer: TicketPageAnswer): void; reject(error: Error): void }>();
   // Ticket 12: the launched worker of each host-boot channel, for Host directives to a suspended Builder (Q6 deliver).
   const launched = new Map<Channel, { launchId: string; deliver(directive: Record<string, unknown>): Promise<boolean> }>();
   let sequence = 0;
@@ -122,6 +124,15 @@ export async function serveBootOwner(root: string, identity: { workId: string; e
           questionAcks.delete(request.reply_to!);
           if (parsed.success) pending.resolve(parsed.data);
           else pending.reject(new Error('QUESTION_ACK_INVALID'));
+          return;
+        }
+        if (request.kind === 'ticket-page') {
+          const pending = request.reply_to ? ticketPages.get(request.reply_to) : undefined;
+          const parsed = ticketPageAnswerSchema.safeParse(request.payload);
+          if (!pending || pending.channel !== channel || !lifetimes.has(channel)) return;
+          ticketPages.delete(request.reply_to!);
+          if (parsed.success) pending.resolve(parsed.data);
+          else pending.reject(new Error('TICKET_PAGE_INVALID'));
           return;
         }
         if (request.kind === 'deliver-credential' || request.kind === 'withdraw-credential') {
@@ -258,6 +269,24 @@ export async function serveBootOwner(root: string, identity: { workId: string; e
                       questionAcks.delete(question.questionId);
                     });
                   }),
+                ticket: offset =>
+                  new Promise((resolve, reject) => {
+                    // Relay only: the Control answers from the text it kept with the Execution's request; no tracker is read from here.
+                    const id = randomUUID();
+                    const timer = setTimeout(() => {
+                      ticketPages.delete(id);
+                      reject(new Error('TICKET_PAGE_TIMEOUT'));
+                    }, 30000);
+                    const settle = (done: () => void) => () => {
+                      clearTimeout(timer);
+                      done();
+                    };
+                    ticketPages.set(id, { channel, resolve: answer => settle(() => resolve(answer))(), reject: error => settle(() => reject(error))() });
+                    channel.send(frame(id, 'worker-ticket', { context, offset }, request.message_id)).catch(() => {
+                      ticketPages.get(id)?.reject(new Error('TICKET_RELAY_FAILED'));
+                      ticketPages.delete(id);
+                    });
+                  }),
               },
               event => {
                 void channel.send(frame(request.message_id, 'worker-handoff', event as Envelope['payload'], request.message_id)).catch(() => {
@@ -342,6 +371,11 @@ export async function serveBootOwner(root: string, identity: { workId: string; e
           if (pending.channel === channel) {
             questionAcks.delete(id);
             pending.reject(new Error('QUESTION_RELAY_CLOSED'));
+          }
+        for (const [id, pending] of ticketPages)
+          if (pending.channel === channel) {
+            ticketPages.delete(id);
+            pending.reject(new Error('TICKET_RELAY_CLOSED'));
           }
       },
     },

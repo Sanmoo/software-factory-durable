@@ -286,7 +286,7 @@ test('ticket 18: the Builder system prompt is chosen per session from its phase 
   await handle.started;
   const launch = o.received.find(message => message.kind === 'launch-worker')!;
   assert.equal((launch.payload.profile as { systemPrompt: string }).systemPrompt, 'publication prompt');
-  assert.deepEqual(seen, [{ phaseId: 'builder-publication', tools: ['ask_user', 'bash', 'read', 'write'] }]);
+  assert.deepEqual(seen, [{ phaseId: 'builder-publication', tools: ['ask_user', 'bash', 'read', 'read_ticket', 'write'] }]);
   const launches = o.received.filter(message => message.kind === 'launch-worker').length;
   await assert.rejects(
     workers.activate({ context: { ...context('builder', 'builder-r'), phaseId: 'refused' }, prompt: 'x', signal: new AbortController().signal }),

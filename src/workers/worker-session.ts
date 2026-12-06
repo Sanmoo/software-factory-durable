@@ -26,6 +26,7 @@ import { builderBash, copyReceipt } from './bash.js';
 import { builderEdit } from './edit.js';
 import { bootSwapRefusal, startWorker, verifyContinuedCopy, type ReviewerProfile, type Invocation } from './worker-start.js';
 import { recordedAskUser, type AskedQuestion, type QuestionChannel } from './ask-user.js';
+import { readTicket, type TicketChannel } from './read-ticket.js';
 import {
   builderHandoff,
   dueRound,
@@ -58,6 +59,8 @@ type Options = {
     publicInputIsSafe(): boolean;
   };
   questions?: QuestionChannel;
+  /** Every role: the text of the Ticket, read through the host (`read_ticket`). */
+  tickets?: TicketChannel;
   /** Builder with a `handoff` policy: notifies the suspended handoff and waits for the Host directive (review results). */
   onHandoff?: (event: HandoffEvent) => Promise<BuilderDirective>;
   /**
@@ -391,6 +394,10 @@ export async function executeSession(options: Options, invocation: Invocation, r
       // Reviewer with a review input: the SAME native read, observed by the Host (reads, failures, truncation) for the opinion checks.
       if (invocation.context.role !== 'builder' && invocation.review) customTools[0] = observedRead(customTools[0]!, observer);
 
+      if (options.tickets) {
+        customTools.push(readTicket(options.tickets));
+        tools.push('read_ticket');
+      }
       if (invocation.context.role === 'builder' && options.questions) {
         customTools.push(
           recordedAskUser(

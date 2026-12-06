@@ -97,7 +97,7 @@ import {
   withdrawCredentials,
 } from './execution.js';
 import { systemClock } from './polling.js';
-import { reviewTicketOf, ticketOf, ticketTextOf } from './ticket-comments.js';
+import { reviewTicketOf, ticketOf, ticketReader, ticketTextOf } from './ticket-comments.js';
 import { timeoutReached } from '../rules/budget.js';
 import { intactRequest, readQuestion, readQuestions, recordContentLost, registerQuestion } from './questions.js';
 import { pendingScope } from './scope.js';
@@ -830,21 +830,25 @@ export function createDispatcher(deps: {
       let reviewer: Handle;
       try {
         checkStop();
-        reviewer = await ports.workers.activate({
-          context: {
-            workId: work.work_id,
-            executionId,
-            invocationId: plan.invocationId,
-            role: plan.role,
-            environmentRef: environment,
-            bootRef: boot,
-            phaseId: plan.phaseId,
+        reviewer = await ports.workers.activate(
+          {
+            context: {
+              workId: work.work_id,
+              executionId,
+              invocationId: plan.invocationId,
+              role: plan.role,
+              environmentRef: environment,
+              bootRef: boot,
+              phaseId: plan.phaseId,
+            },
+            prompt: plan.prompt,
+            signal: scope.signal,
+            review: plan.review,
+            ...reviews.reviewer,
           },
-          prompt: plan.prompt,
-          signal: scope.signal,
-          review: plan.review,
-          ...reviews.reviewer,
-        });
+          undefined,
+          { ticket: ticketReader(execution.request) },
+        );
       } catch (error) {
         if (stopping.signal.aborted || scope.interrupted()) throw error;
         // Only a refusal known to precede any launch proves the reviewer never ran; anything else may have launched it.
@@ -2329,6 +2333,7 @@ export function createDispatcher(deps: {
             },
           },
           { credential: grant.delivery },
+          { ticket: ticketReader(execution.request) },
         );
       } catch (error) {
         if (interrupted() || stopping.signal.aborted) throw error;
@@ -2449,6 +2454,7 @@ export function createDispatcher(deps: {
               ...(session ? { continuation: { session } } : {}),
             },
             { credential: grant.delivery },
+            { ticket: ticketReader(execution.request) },
           );
         let corrector: Handle;
         let continuing = returned.session;
@@ -2983,7 +2989,7 @@ export function createDispatcher(deps: {
       if (plan.kind === 'insufficient') {
         // Spec §5.5/§6.1: insufficient recovery context blocks explicitly (before any credential), never a `continue`/recovery without context.
         const stop = await stopOwnBoot('recovery context insufficient');
-        const nextStep = `The resumption context is insufficient (${plan.reasons.join(', ')}); no Builder was activated. The Factory asks on the Ticket whether to try again after the Ticket is shortened (\`continue\`) or end the Work (\`end\`).`;
+        const nextStep = `The resumption context is insufficient (${plan.reasons.join(', ')}); no Builder was activated. The Factory asks on the Ticket whether to try again (\`continue\`) or end the Work (\`end\`).`;
         const code = plan.reasons.some(reason => reason.includes('TOO_LARGE')) ? 'PROMPT_TOO_LARGE' : 'RECOVERY_CONTEXT_INSUFFICIENT';
         if (stop?.cessationConfirmed) await blockBeforeStart(session, work.work_id, executionId, code, nextStep);
         // Still a proven non-start (refused before any credential or worker request): the reservation is released; the Slot is kept.
@@ -3115,6 +3121,8 @@ export function createDispatcher(deps: {
         if (!diskless) void lifecycle!.withdraw('external-wait', { notifyWorker: true }).catch(() => {});
         return { status: 'recorded' as const };
       };
+      // read_ticket: every session of this Execution reads the Ticket text its request carries, as often as it asks.
+      const onTicket = ticketReader(execution.request);
       // The Host policies of the Builder activation that does the work, and of the one that continues it after a planned swap.
       // Final review, must-fix 2 (V2-07): without a persistent disk the working Builder may publish work in progress at ANY time, with the
       // one push of ticket 07 (HEAD to the Work branch, no force); the head named here is unused by that policy. With a persistent disk a
@@ -3194,7 +3202,7 @@ export function createDispatcher(deps: {
           ...(plan.continuation ? { continuation: { session: plan.continuation } } : {}),
         },
         { credential: grant.delivery },
-        { question: onQuestion },
+        { question: onQuestion, ticket: onTicket },
       );
       /**
        * v2 ticket 09 (V2-10, V2-13, V2-14): the planned swap of this Execution's boot. The working session yielded; the swap notice is its
@@ -3265,6 +3273,7 @@ export function createDispatcher(deps: {
                   continuation: { session: continued },
                 },
                 { credential: credential.delivery },
+                { ticket: onTicket },
               );
             } catch (error) {
               if (interrupted() || stopping.signal.aborted) throw error;
@@ -3484,7 +3493,7 @@ export function createDispatcher(deps: {
             continuation: { session: continued },
           },
           { credential: credential.delivery },
-          { question: onQuestion },
+          { question: onQuestion, ticket: onTicket },
         );
         await lifecycle!.attach(successor.worker);
         try {
@@ -4290,9 +4299,9 @@ export function createDispatcher(deps: {
     // Ticket 26: after an interrupted Execution, its basis (operational recovery or clean-stop continuation), re-checked in the commit.
     const interruption = interruptionBasis(work);
     const { attemptId } = await freshEvaluation(work);
-    // Jira ticket 04 (agent context): the Builder has no Jira client or token; the controller reads the Card's text now and hands it over
-    // with the request. An unreadable Card never starts on a guess.
-    // So are the comments of the Ticket, read with the Work's first Execution (v1); later Executions carry the same.
+    // The Builder and the Reviewers hold no tracker credential: the controller reads the Ticket's text now and keeps it with the request, and
+    // `read_ticket` delivers it to them. An unreadable Ticket never starts on a guess. The comments are read with the Work's first Execution
+    // (v1); later Executions carry the same.
     const ticketText = await ticketOf(deps.access, work);
     if (ticketText.kind !== 'observed') {
       observe(work.work_id, 'refused', ticketText.reasons);

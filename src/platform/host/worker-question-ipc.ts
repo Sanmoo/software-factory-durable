@@ -1,5 +1,6 @@
 import type { EventEmitter } from 'node:events';
 import { z } from 'zod';
+import { sameContext, workerContextSchema, type WorkerContext } from './worker-context.js';
 
 // Private technical host/worker seam over the already inherited child channel for `ask_user` (spec §5.5). The worker preserves the
 // request BEFORE sending it; the owner relays it and returns the Control's answer. Not a tool, an authority, a queue or a retry path:
@@ -9,16 +10,6 @@ type Wire = Pick<EventEmitter, 'on' | 'removeListener'> & {
   send?: (message: Record<string, unknown>, callback: (error: Error | null) => void) => boolean;
 };
 const identifier = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/);
-const contextSchema = z.strictObject({
-  workId: identifier,
-  executionId: identifier,
-  invocationId: identifier,
-  role: z.enum(['standards', 'spec', 'builder']),
-  environmentRef: identifier,
-  bootRef: identifier,
-  phaseId: identifier,
-});
-type Context = z.infer<typeof contextSchema>;
 const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 /** Complete ask_user request as preserved by the worker: identity, bounded text, canonical hash and the protected evidence reference. */
 export const workerQuestionSchema = z.strictObject({
@@ -29,11 +20,11 @@ export const workerQuestionSchema = z.strictObject({
   reference: z.strictObject({ workId: identifier, id: z.uuid() }),
 });
 export type WorkerQuestionRequest = z.infer<typeof workerQuestionSchema>;
-const requestSchema = z.strictObject({ kind: z.literal('worker-question'), version: z.literal(1), context: contextSchema, question: workerQuestionSchema });
+const requestSchema = z.strictObject({ kind: z.literal('worker-question'), version: z.literal(1), context: workerContextSchema, question: workerQuestionSchema });
 const ackSchema = z.strictObject({
   kind: z.literal('worker-question-ack'),
   version: z.literal(1),
-  context: contextSchema,
+  context: workerContextSchema,
   questionId: uuid,
   status: z.enum(['recorded', 'refused']),
   code: z
@@ -42,13 +33,12 @@ const ackSchema = z.strictObject({
     .optional(),
 });
 export type QuestionRelayAck = { status: 'recorded' } | { status: 'refused'; code: string };
-const same = (left: Context, right: Context) => Object.keys(left).every(key => left[key as keyof Context] === right[key as keyof Context]);
 /** Messages of this seam, so the other demultiplexers on the same channel ignore them instead of failing closed. */
 export const isQuestionMessage = (value: unknown) => requestSchema.safeParse(value).success || ackSchema.safeParse(value).success;
 
 /** Worker half: `ask` sends the already-preserved request once and resolves with the Control's ACK, or `unacknowledged` on silence/loss. */
-export function createQuestionSender(wire: Wire, input: Context, signal: AbortSignal, timeoutMs = 30000) {
-  const context = Object.freeze(contextSchema.parse(input));
+export function createQuestionSender(wire: Wire, input: WorkerContext, signal: AbortSignal, timeoutMs = 30000) {
+  const context = Object.freeze(workerContextSchema.parse(input));
   let used = false;
   return {
     ask(question: WorkerQuestionRequest): Promise<{ status: 'recorded' } | { status: 'refused'; code: string } | { status: 'unacknowledged' }> {
@@ -70,7 +60,7 @@ export function createQuestionSender(wire: Wire, input: Context, signal: AbortSi
         const lost = () => finish({ status: 'unacknowledged' });
         const message = (value: unknown) => {
           const ack = ackSchema.safeParse(value);
-          if (!ack.success || ack.data.questionId !== question.questionId || !same(ack.data.context, context)) return;
+          if (!ack.success || ack.data.questionId !== question.questionId || !sameContext(ack.data.context, context)) return;
           finish(ack.data.status === 'recorded' ? { status: 'recorded' } : { status: 'refused', code: ack.data.code ?? 'QUESTION_REFUSED' });
         };
         const timer = setTimeout(lost, timeoutMs);
@@ -95,12 +85,12 @@ export function createQuestionSender(wire: Wire, input: Context, signal: AbortSi
  */
 export function serveQuestionRelay(
   wire: Wire,
-  input: Context,
+  input: WorkerContext,
   signal: AbortSignal,
   started: () => boolean,
   onQuestion: (question: WorkerQuestionRequest) => Promise<QuestionRelayAck>,
 ) {
-  const context = Object.freeze(contextSchema.parse(input));
+  const context = Object.freeze(workerContextSchema.parse(input));
   let seen: string | undefined;
   const reply = (questionId: string, ack: QuestionRelayAck) => {
     if (wire.connected !== true || !wire.send) return;
@@ -114,7 +104,7 @@ export function serveQuestionRelay(
     const parsed = requestSchema.safeParse(value);
     if (!parsed.success) return;
     const { question } = parsed.data;
-    if (!same(parsed.data.context, context) || context.role !== 'builder' || !started() || signal.aborted || question.reference.workId !== context.workId) {
+    if (!sameContext(parsed.data.context, context) || context.role !== 'builder' || !started() || signal.aborted || question.reference.workId !== context.workId) {
       reply(question.questionId, { status: 'refused', code: 'QUESTION_CONTEXT_INVALID' });
       return;
     }

@@ -36,6 +36,16 @@ export {
   type WorkerLaunchRecord,
 } from './worker-session-file.js';
 export { createQuestionSender, serveQuestionRelay, workerQuestionSchema, type WorkerQuestionRequest, type QuestionRelayAck } from './worker-question-ipc.js';
+// Same fixed child channel: `read_ticket` reads of every role, answered with the pages the owner fetches from the Control.
+export {
+  createTicketReader,
+  serveTicketRelay,
+  ticketPageAnswerSchema,
+  ticketPageRequestSchema,
+  type TicketPageAnswer,
+  type TicketPageRequest,
+} from './worker-ticket-ipc.js';
+export { sameContext, workerContextSchema, type WorkerContext } from './worker-context.js';
 import { access, constants, statfs, stat, lstat, realpath, open, readdir, readFile } from 'node:fs/promises';
 import type { BigIntStats } from 'node:fs';
 import { join } from 'node:path';

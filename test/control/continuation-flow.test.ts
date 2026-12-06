@@ -27,7 +27,7 @@ const sessionRef = (n: number, profile: Partial<WorkerSessionRef['profile']> = {
     providerId: 'openai',
     modelId: 'gpt-6-luna',
     skillPack: 'factory-skills-v4',
-    tools: ['ask_user', 'bash', 'edit', 'read', 'write'],
+    tools: ['ask_user', 'bash', 'edit', 'read', 'read_ticket', 'write'],
     ...profile,
   },
 });

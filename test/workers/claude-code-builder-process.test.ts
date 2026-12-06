@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { claudeCodeProfileId } from '../../src/contracts/index.js';
 import { claudeCodeUsageFile, copyPreservedSession, observePreservedSession, recordWorkerLaunch } from '../../src/platform/host/index.js';
+import { ticketPage } from '../../src/control/rules/ticket-reading.js';
 import { createWorkers } from '../../src/workers/index.js';
 import { sdkProfile } from '../../src/workers/sdk-profile.js';
 import { skillPacks } from '../../src/workers/skill-pack.js';
@@ -52,7 +53,7 @@ test(
     // The same result the Pi's Builder gives its owner.
     assert.deepEqual(Object.keys(result).sort(), ['kind', 'receipt', 'sessionFile', 'sessionTools', 'status']);
     assert.equal(result.status, 'completed');
-    assert.deepEqual(result.sessionTools, ['ask_user', 'bash', 'edit', 'read', 'write']);
+    assert.deepEqual(result.sessionTools, ['ask_user', 'bash', 'edit', 'read', 'read_ticket', 'write']);
 
     // The tools reached the Sandbox, the native one did not exist, and each result went back to the model.
     assert.deepEqual(run.disk.calls, [
@@ -80,6 +81,7 @@ test(
         'mcp__factory__bash',
         'mcp__factory__edit',
         'mcp__factory__read',
+        'mcp__factory__read_ticket',
         'mcp__factory__write',
       ]);
       assert.equal(body.model, modelId);
@@ -342,7 +344,7 @@ test(
     const result = run.messages.find(message => message.kind === 'worker-result');
     assert.ok(result, JSON.stringify(run.messages));
     assert.equal(result.status, 'completed');
-    assert.deepEqual(result.sessionTools, ['ask_user', 'bash', 'edit', 'handoff', 'read', 'write']);
+    assert.deepEqual(result.sessionTools, ['ask_user', 'bash', 'edit', 'handoff', 'read', 'read_ticket', 'write']);
 
     // Two handoffs and the Host's closing capture after the final answer, each captured by the Host before its results.
     const events = run.messages.filter(message => message.kind === 'worker-handoff').map(message => message.event);
@@ -407,6 +409,52 @@ test('a Question from a Builder on Claude Code is preserved, sent to Control and
   assert.deepEqual(run.disk.calls, []);
 });
 
+/** The boot owner's answer to the worker's reads of the Ticket: the pages the Control gives of `reading`, or a refusal. */
+const ticketAnswers =
+  (reading: string | { code: string }): NonNullable<Owner['answer']> =>
+  (message, child) => {
+    if (message.kind !== 'worker-ticket-read') return;
+    const answer = typeof reading === 'string' ? { status: 'page', ...ticketPage(reading, message.offset as number) } : { status: 'refused', code: reading.code };
+    child.send({ kind: 'worker-ticket-text', version: 1, id: message.id, context, answer });
+  };
+
+test(
+  'a Builder on Claude Code reads its whole Ticket with the Factory tool, part by part, from the text its boot owner hands over',
+  { timeout: remainingMs() },
+  async t => {
+    const reading = `Ticket content: GitHub issue acme/project#3.\n${'The spec line, kept whole. '.repeat(2000)}END-OF-THE-TICKET`;
+    const [first, second] = [ticketPage(reading, 0), ticketPage(reading, ticketPage(reading, 0).next!)];
+    const run = await launch(
+      t,
+      [
+        { toolUse: { name: 'mcp__factory__read_ticket', input: {} } },
+        { toolUse: { name: 'mcp__factory__read_ticket', input: { offset: ticketPage(reading, 0).next } } },
+        { toolUse: { name: 'mcp__factory__read_ticket', input: { offset: second.next } } },
+        { text: 'done' },
+      ],
+      { answer: ticketAnswers(reading) },
+    );
+    assert.equal(run.output, '');
+    assert.equal(run.code, 0);
+    const results = run.api.messages().map(body => JSON.stringify(body.messages.at(-1)));
+    assert.equal(results.length, 4);
+    assert.ok(results[1]!.includes('The spec line') && results[1]!.includes(`Call read_ticket with offset ${first.next} to read the next part.`), results[1]!.slice(0, 400));
+    assert.ok(results[2]!.includes(`Call read_ticket with offset ${second.next} to read the next part.`));
+    assert.ok(results[3]!.includes('END-OF-THE-TICKET') && results[3]!.includes('[read_ticket: end of the Ticket.]'), 'the last part ends the Ticket');
+    assert.ok(!results.some(result => result.includes('persisted-output')), 'no part is so large that the Harness keeps it apart from the model');
+    assert.deepEqual(run.disk.calls, [], 'the Ticket is read through the host, never in the Sandbox');
+  },
+);
+
+test('a Ticket the host does not hand over is an error of the tool, never an empty Ticket', { timeout: remainingMs() }, async t => {
+  const run = await launch(t, [{ toolUse: { name: 'mcp__factory__read_ticket', input: {} } }, { text: 'done' }], {
+    answer: ticketAnswers({ code: 'TICKETS_NOT_ENABLED' }),
+  });
+  assert.equal(run.code, 0);
+  assert.match(JSON.stringify(run.api.messages().at(-1)!.messages.at(-1)), /TICKET_REFUSED_TICKETS_NOT_ENABLED/);
+  assert.match(JSON.stringify(run.api.messages().at(-1)!.messages.at(-1)), /"is_error":true/);
+});
+
 const sha = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 /** The launch the owner observes a session of: a Builder on Claude Code with the pack and an edit bound, as `launch` starts it. */
 const launched = {
@@ -457,7 +505,7 @@ test(
         providerId: 'anthropic',
         modelId,
         skillPack: pack,
-        tools: ['ask_user', 'bash', 'edit', 'read', 'write'],
+        tools: ['ask_user', 'bash', 'edit', 'read', 'read_ticket', 'write'],
       },
     });
     const next = { skillPack: pack, editSourceMaxBytes: 8192, handoff: false } as const;

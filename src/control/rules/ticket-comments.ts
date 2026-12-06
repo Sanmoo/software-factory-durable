@@ -127,8 +127,11 @@ export function ticketCommentsLines(bounded: BoundedComments, fenced: (text: str
   ];
 }
 
-/** Bound of the body of a GitHub issue, in characters: the same as the description of a Jira Card (`maxDescriptionChars` of the Jira adapter). */
-export const ticketBodyBound = 8000;
+/**
+ * Bound of the body of a GitHub issue, in characters: the same as the description of a Jira Card (`maxDescriptionChars` of the Jira adapter). It
+ * holds what a Jira description can hold (32,767 characters) almost whole: the Builder and the Reviewers read the text with `read_ticket`, never in a prompt.
+ */
+export const ticketBodyBound = 32000;
 /** The body within the bound; `truncated` says the end was cut. */
 export function boundTicketBody(body: string | null): { body: string | null; truncated: boolean } {
   if (body === null || body.length <= ticketBodyBound) return { body, truncated: false };

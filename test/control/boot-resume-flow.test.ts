@@ -132,6 +132,7 @@ test('the answered Question resumes in a NEW boot cloned from the branch tip on 
     'bash',
     'edit',
     'read',
+    'read_ticket',
     'write',
   ]);
   assert.deepEqual(h.asked.execution!.end?.session, sessionRef(2));

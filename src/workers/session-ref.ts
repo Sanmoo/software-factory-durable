@@ -22,7 +22,8 @@ export type SessionObservation =
 
 /**
  * The exact tool set of a Factory Builder session for its Host policies (the same rule `worker-session` applies): write and bash; read with
- * copied outputs or its pack; edit with an edit bound; ask_user (questions); handoff with the review policy. Sorted.
+ * copied outputs or its pack; edit with an edit bound; ask_user (questions); read_ticket (the Ticket text, through the host); handoff with
+ * the review policy. Sorted.
  */
 export function builderToolNames(policies: {
   skillPack?: string | undefined;
@@ -34,6 +35,7 @@ export function builderToolNames(policies: {
     'write',
     'bash',
     'ask_user',
+    'read_ticket',
     ...(policies.copyOutput === true || policies.skillPack !== undefined ? ['read'] : []),
     ...(editOffered('builder', policies.editSourceMaxBytes) ? ['edit'] : []),
     ...(policies.handoff ? ['handoff'] : []),

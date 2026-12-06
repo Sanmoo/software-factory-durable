@@ -19,6 +19,7 @@ import { claudeCodeUsageFile } from '../platform/host/index.js';
 import type { createRecords, OutputReference } from '../records/index.js';
 import type { ToolProjection } from '../sandbox/index.js';
 import { recordedAskUser, type AskedQuestion, type QuestionChannel } from './ask-user.js';
+import { readTicket, type TicketChannel } from './read-ticket.js';
 import { builderBash } from './bash.js';
 import {
   builderHandoff,
@@ -55,6 +56,8 @@ type Options = {
   records: Awaited<ReturnType<typeof createRecords>>;
   oauth: { acknowledgeSecrets(values: readonly string[]): Promise<void>; registerSecret(value: string): void; publicInputIsSafe(): boolean };
   questions?: QuestionChannel;
+  /** Every role: the text of the Ticket, read through the host (`read_ticket`). */
+  tickets?: TicketChannel;
   /** Notifies the suspended handoff and waits for the Host directive (the review results). */
   onHandoff?: (event: HandoffEvent) => Promise<BuilderDirective>;
   /** Aborts when the Host says the boot crossed its rotation margin: the Builder stops at its next tool boundary, its session preserved. */
@@ -310,6 +313,7 @@ function builderTools(options: Options, invocation: Invocation, signal: AbortSig
     read: () => reviewerRead(context, sandbox, critical),
     edit: () => builderEdit(context, sandbox, critical, invocation.editSourceMaxBytes),
     ...(options.questions && { ask_user: () => recordedAskUser(context, options.records, options.questions!, question => (asked = question), critical) }),
+    ...(options.tickets && { read_ticket: () => readTicket(options.tickets!) }),
   };
   const gate = handoff && builderHandoff(handoff.rounds, ledger, handoff.rounds && (path => readGateSource(context, sandbox, path, signal)));
   // The binary runs a batch's calls in order and every call after an accepted handoff is refused, so the capture sees exactly the effects
@@ -329,7 +333,7 @@ function reviewerSessionTools(options: Options, invocation: Invocation, observer
   if (!invocation.review) throw new Error('WORKER_POLICY_ROLE_DENIED');
   const [read, ...bash] = reviewerTools(invocation.context, options.sandbox, critical, observer, reviewerBashOffered(invocation));
   return {
-    tools: [observedRead(read!, observer), ...bash],
+    tools: [observedRead(read!, observer), ...bash, ...(options.tickets ? [readTicket(options.tickets)] : [])],
     gate: undefined,
     ledger: undefined,
     asked: () => undefined,

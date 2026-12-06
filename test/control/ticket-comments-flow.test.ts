@@ -334,12 +334,20 @@ test('GitHub: the title and body of the issue are read with the first Execution,
   assert.doesNotMatch(h.prompts().join('\n'), /Retry the upload|EDITED-LATER/, 'the Builder prompt does not carry the issue text');
 });
 
-test('GitHub: the body is cut at the bound of a Card description and the record says so', async t => {
-  const remote: Remote = { pulls: {}, issues: [{ ...remoteIssue(3), title: 'Long', body: 'x'.repeat(9000) }], associations };
+test('GitHub: a body of many thousand characters is recorded whole, and one past the bound of a Card description is cut and the record says so', async t => {
+  const remote: Remote = {
+    pulls: {},
+    issues: [
+      { ...remoteIssue(3), title: 'Long', body: 'x'.repeat(12000) },
+      { ...remoteIssue(4), title: 'Longer', body: 'y'.repeat(40000) },
+    ],
+    associations,
+  };
   const h = await harness(t, remote, null);
-  await h.settle('dispatched', async () => h.prompts().length === 1);
-  const issue = (await h.works())[0]!.execution!.request.ticketIssue!;
-  assert.deepEqual([issue.body!.length, issue.truncated], [8000, true]);
+  await h.settle('both dispatched', async () => h.prompts().length === 2);
+  const issues = Object.fromEntries((await h.works()).map(work => [work.ticket.number, work.execution!.request.ticketIssue!]));
+  assert.deepEqual([issues[3]!.body!.length, issues[3]!.truncated], [12000, false]);
+  assert.deepEqual([issues[4]!.body!.length, issues[4]!.truncated], [32000, true]);
 });
 
 test('GitHub: an issue whose text cannot be read does not start the Work', async t => {

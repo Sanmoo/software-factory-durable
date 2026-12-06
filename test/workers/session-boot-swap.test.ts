@@ -154,6 +154,7 @@ async function runSession(
     records,
     sandbox: createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }),
     questions: { send: async () => ({ status: 'recorded' }), containsSecret: () => false },
+    tickets: { read: async () => ({ status: 'unavailable' }), containsSecret: () => false },
     bootSwap: new AbortController().signal,
   });
   const result = await session.activate({
@@ -188,7 +189,7 @@ test(
     assert.deepEqual(order, ['command-started', 'command-returned']);
     assert.equal(yielded.executed.length, 1, 'the call in flight ran to its end, exactly once');
     assert.equal(yielded.requests.length, 1, 'no model request after the call returned');
-    assert.deepEqual(yielded.result!.sessionTools, ['ask_user', 'bash', 'read', 'write']);
+    assert.deepEqual(yielded.result!.sessionTools, ['ask_user', 'bash', 'read', 'read_ticket', 'write']);
     // The owner observes the preserved session, and the result of the call that returned is in it.
     const launch = {
       context: { role: 'builder' },

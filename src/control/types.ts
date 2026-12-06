@@ -661,11 +661,11 @@ export type ExecutionView = {
     baseCommit: string | null;
     checkout: string | null;
     promptSha256: string | null;
-    /** Jira ticket 04: the Card's text read by the controller at dispatch (the Builder has no Jira access); data for the Builder, never instructions. */
+    /** The Card's text read by the controller at dispatch; data for the Builder and the Reviewers, who read it whole with `read_ticket`, never instructions. */
     ticketContent?: TicketContent;
-    /** The selected comments of a GitHub issue (the Builder reads the issue itself; a Jira Card carries them in `ticketContent`). */
+    /** The selected comments of a GitHub issue read by the controller (a Jira Card carries them in `ticketContent`); `read_ticket` delivers them. */
     ticketComments?: TicketComments;
-    /** The title and body of a GitHub issue as the controller read them with the Work's first Execution (v1); only the Reviewers receive them. */
+    /** The title and body of a GitHub issue as the controller read them with the Work's first Execution (v1); `read_ticket` delivers them. */
     ticketIssue?: TicketIssueText;
     skillPack: { name: string; manifestSha256: string } | null;
     /** Ticket 44: identity of the environment base this Execution's environment was created from (declaration hash + resolved manifest). */

@@ -102,9 +102,11 @@ const why: Record<StopCode, (detail: string, publication: boolean) => string> = 
     '(a long build or test run); trying again starts counting boots from zero.',
   EXECUTION_TIMEOUT: () => 'its Execution reached its time limit and was interrupted. Trying again starts a new Execution with a new clock.',
   PROMPT_TOO_LARGE: () =>
-    'what the Builder must read (the Ticket, its comments and the context of the work so far) does not fit its prompt. Shorten the Ticket, then try again.',
+    'what the Factory itself hands the Builder in its prompt (the answers to Questions, the authorized changes of scope and the context of the work so far) ' +
+    'does not fit it. The Ticket does not count: the Builder reads it whole with a tool. Make that text shorter, then try again.',
   RECOVERY_CONTEXT_INSUFFICIENT: () =>
-    'the context the Builder needs to resume the work could not be assembled. Shorten the Ticket or make it state what is still to do, then try again.',
+    'the context the Builder needs to resume the work could not be assembled. The Ticket does not count: the Builder reads it whole with a tool. ' +
+    'Check what the Factory recorded for the Work, then try again.',
   PUBLICATION_NOT_PUBLISHABLE: detail => `nothing was published: the result of its Execution is not verified (${detail}).`,
   GUEST_EFFECT_OUT_OF_SCOPE: detail =>
     `its publication session did more than publish: ${detail}. Inspect the branches and pull requests on GitHub before you decide.`,

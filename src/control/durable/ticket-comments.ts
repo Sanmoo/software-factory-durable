@@ -5,6 +5,7 @@ import { readJiraContent } from './jira-evaluation.js';
 import type { TicketRef } from '../../issue-tracker/index.js';
 import type { TicketText } from '../rules/continuation.js';
 import type { ReviewTicket } from '../rules/review-context.js';
+import { ticketNotDelivered, ticketPage, ticketReading } from '../rules/ticket-reading.js';
 import {
   boundTicketBody,
   boundTicketComments,
@@ -14,8 +15,8 @@ import {
   type SelectedComment,
 } from '../rules/ticket-comments.js';
 
-// The Control reads the comments of the Ticket with its own adapters, selects and bounds them, and hands them to
-// the Builder with the request. The Builder never fetches comments: what is not delivered here is not part of the Ticket.
+// The Control reads the text of the Ticket and its comments with its own adapters, selects and bounds them, and keeps them with the request:
+// `read_ticket` delivers them to the Builder and to the Reviewers. What is not delivered here is not part of the Ticket.
 
 type Access = Pick<AccessDependencies, 'tracker' | 'trackers'>;
 type Unavailable = { kind: 'unavailable'; code: string };
@@ -90,9 +91,8 @@ async function ticketIssueFor(
 }
 const refused = (reason: string, read: Unavailable) => ({ kind: 'unavailable' as const, reasons: [reason, read.code] });
 /**
- * The Ticket text the Control hands to the Builder with a new Execution's request. A Jira Card: its text, read now (the Builder has no
- * Jira access), with its comments inside. A GitHub issue: its selected comments (the Builder reads the issue itself) and, for the
- * Reviewers only, its title and body. An unreadable Card, listing or issue never starts a Work on a guess.
+ * The Ticket text the Control keeps with a new Execution's request, for `read_ticket`. A Jira Card: its text, read now, with its comments
+ * inside. A GitHub issue: its selected comments and its title and body. An unreadable Card, listing or issue never starts a Work on a guess.
  */
 export async function ticketOf(
   access: Access,
@@ -129,3 +129,15 @@ export function ticketTextOf(request: TicketRequest): TicketText | null {
 
 /** What the Reviewers receive of the Ticket: the same text as the Builder, absent on a Work that predates it. */
 export const reviewTicketOf = (request: TicketRequest): ReviewTicket => ({ content: ticketTextOf(request) });
+
+/** The whole text of the Ticket an Execution's request carries, as `read_ticket` answers it: the same on every call, never an empty answer. */
+export const ticketReadingOf = (request: TicketRequest): string => {
+  const text = ticketTextOf(request);
+  return text ? ticketReading(text) : ticketNotDelivered(request.ticket);
+};
+
+/** The handler of `read_ticket` for one Execution: the pages of the reading of its request, from the character the page asked for. */
+export function ticketReader(request: TicketRequest) {
+  const reading = ticketReadingOf(request);
+  return async ({ offset }: { offset: number }) => ({ status: 'page' as const, ...ticketPage(reading, offset) });
+}

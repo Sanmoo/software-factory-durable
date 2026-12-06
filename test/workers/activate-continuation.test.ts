@@ -36,7 +36,7 @@ const session: WorkerSessionRef = {
     providerId: 'openai',
     modelId: 'gpt-6-luna',
     skillPack: 'factory-skills-v4',
-    tools: ['ask_user', 'bash', 'read', 'write'],
+    tools: ['ask_user', 'bash', 'read', 'read_ticket', 'write'],
   },
 };
 

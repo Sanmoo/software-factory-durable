@@ -283,7 +283,7 @@ export function initialPrompt(input: {
   scopeUpdates: readonly ScopeText[];
   /** Ticket 13: the composition repeats review rounds inside the Execution (`review-rounds=multi`). */
   reviewRounds?: boolean;
-  /** Jira ticket 04: the Card's text read by the controller (a Jira Work); the Builder has no Jira access and preserves exactly this text. */
+  /** The text of the Ticket the controller read: the prompt carries only its reference and a bounded summary; the Builder reads the rest with `read_ticket`. */
   ticketContent?: TicketText | null;
 }): { kind: 'prompt'; prompt: string } | { kind: 'too-large'; bytes: number } {
   const prompt = [

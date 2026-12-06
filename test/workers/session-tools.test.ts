@@ -11,18 +11,19 @@ test('the native Edit is offered only to a Builder with an edit source bound, a 
   assert.equal(editOffered('spec', 8192), false);
 });
 
-test('a Builder session has write, bash and ask_user; read with copies or a pack, edit with a bound, handoff with the review policy', () => {
-  assert.deepEqual(builderToolNames({ handoff: false }), ['ask_user', 'bash', 'write']);
-  assert.deepEqual(builderToolNames({ editSourceMaxBytes: 8192, handoff: false }), ['ask_user', 'bash', 'edit', 'write']);
-  assert.deepEqual(builderToolNames({ editSourceMaxBytes: 0, handoff: false }), ['ask_user', 'bash', 'edit', 'write']);
-  assert.deepEqual(builderToolNames({ copyOutput: true, handoff: false }), ['ask_user', 'bash', 'read', 'write']);
-  assert.deepEqual(builderToolNames({ copyOutput: false, handoff: false }), ['ask_user', 'bash', 'write']);
+test('a Builder session has write, bash, ask_user and read_ticket; read with copies or a pack, edit with a bound, handoff with the review policy', () => {
+  assert.deepEqual(builderToolNames({ handoff: false }), ['ask_user', 'bash', 'read_ticket', 'write']);
+  assert.deepEqual(builderToolNames({ editSourceMaxBytes: 8192, handoff: false }), ['ask_user', 'bash', 'edit', 'read_ticket', 'write']);
+  assert.deepEqual(builderToolNames({ editSourceMaxBytes: 0, handoff: false }), ['ask_user', 'bash', 'edit', 'read_ticket', 'write']);
+  assert.deepEqual(builderToolNames({ copyOutput: true, handoff: false }), ['ask_user', 'bash', 'read', 'read_ticket', 'write']);
+  assert.deepEqual(builderToolNames({ copyOutput: false, handoff: false }), ['ask_user', 'bash', 'read_ticket', 'write']);
   assert.deepEqual(builderToolNames({ skillPack: 'factory-skills-v2', editSourceMaxBytes: 1, handoff: true }), [
     'ask_user',
     'bash',
     'edit',
     'handoff',
     'read',
+    'read_ticket',
     'write',
   ]);
 });

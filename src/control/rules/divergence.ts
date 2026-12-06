@@ -241,7 +241,7 @@ export function reconciliationPrompt(input: {
   commits: { sha: string; label: string }[];
   /** v2 ticket 08 (V2-11): the environment was recreated (no persistent disk); the prompt starts with the fixed notice and claims no preservation. */
   recreated?: RecreatedContext | null;
-  /** A Jira Work: the Card's text persisted with the request (never dropped under the size bound). */
+  /** The text of the Ticket persisted with the request, of which the prompt carries only the reference and a bounded summary (never dropped under the size bound). */
   ticketContent?: TicketText | null;
 }): { kind: 'prompt'; prompt: string } | { kind: 'too-large'; bytes: number } {
   const build = (commits: number) =>

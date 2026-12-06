@@ -122,6 +122,7 @@ export function launchToolNames(launch: {
     'write',
     'bash',
     'ask_user',
+    'read_ticket',
     ...(launch.copyOutput === true || launch.skillPack !== undefined ? ['read'] : []),
     ...(launch.editSourceMaxBytes !== undefined ? ['edit'] : []),
     ...(launch.handoff ? ['handoff'] : []),

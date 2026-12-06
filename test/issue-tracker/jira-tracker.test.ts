@@ -252,6 +252,20 @@ test('Jira ticket 04: readTicketContent reads summary and description by ID and 
   }
 });
 
+test('readTicketContent delivers a description of many thousand characters whole, and flags one past its bound as cut', async () => {
+  const document = (text: string) => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
+  const read = async (text: string) => {
+    const { transport } = recording(() => ok({ id: '81017', key: 'FIN-18', fields: { summary: 'Cobrança', description: document(text) } }));
+    const observed = await createJiraTracker({ scopes: [scope], transport: () => transport }).readTicketContent(ref);
+    assert.equal(observed.kind, 'observed');
+    return observed.kind === 'observed' ? observed : assert.fail('not observed');
+  };
+  const long = await read('ação '.repeat(2400));
+  assert.deepEqual([long.description!.length, long.truncated], [12000, false]);
+  const past = await read('x'.repeat(40000));
+  assert.deepEqual([past.description!.length, past.truncated], [32000, true]);
+});
+
 // The Card's label changes, from its changelog, are the origin's evidence of a re-application.
 test('readLabelHistory reads every changelog page and reports what each entry added and removed, oldest first', async () => {
   const entry = (id: string, fromString: string | null, toString: string | null, accountId: string | undefined = 'acc-1') => ({

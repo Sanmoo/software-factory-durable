@@ -16,6 +16,7 @@ import {
   type SecretChannelFailure,
 } from './worker-secret-ipc.js';
 import { serveQuestionRelay, workerQuestionSchema, type QuestionRelayAck, type WorkerQuestionRequest } from './worker-question-ipc.js';
+import { serveTicketRelay, type TicketPageAnswer } from './worker-ticket-ipc.js';
 import { copyPreservedSession, observePreservedSession, recordWorkerLaunch, sessionNeverWritten, type HostSessionRef } from './worker-session-file.js';
 
 const run = promisify(execFile);
@@ -355,6 +356,9 @@ export function secretChannelEndCode(reason: SecretChannelFailure): string {
     : `WORKER_SECRET_SYNC_${reason.toUpperCase().replace('-', '_')}`;
 }
 
+/** What the boot owner forwards to the Control for one launched worker. */
+export type OwnerRelay = { question(question: WorkerQuestionRequest): Promise<QuestionRelayAck>; ticket(offset: number): Promise<TicketPageAnswer> };
+
 /** Spawn only inside the existing correlated boot owner. Failures after claiming
  * remain uncertain: caller retains its invocation tombstone and must not retry. */
 export async function launchWorker(
@@ -364,8 +368,11 @@ export async function launchWorker(
   root: string,
   signal: AbortSignal,
   secrets: { registerSecret(value: string): void; revoke(): void },
-  /** Builder ask_user relay: the owner forwards the preserved request to the Control and returns its ACK (spec §5.5). */
-  relay?: { question(question: WorkerQuestionRequest): Promise<QuestionRelayAck> },
+  /**
+   * What the owner forwards to the Control for the worker: a Builder's preserved ask_user request, answered with its ACK (spec §5.5), and, for
+   * every role, the pages of its Ticket's text that `read_ticket` joins.
+   */
+  relay?: OwnerRelay,
   /** Ticket 12: the suspended Builder's handoff notice, forwarded by the owner on the host-boot channel. */
   onHandoff: (event: Record<string, unknown>) => void = () => {},
 ) {
@@ -448,7 +455,7 @@ function superviseWorker(
   signal: AbortSignal,
   secrets: { registerSecret(value: string): void; revoke(): void },
   secretSyncs: number,
-  relay: { question(question: WorkerQuestionRequest): Promise<QuestionRelayAck> } | undefined,
+  relay: OwnerRelay | undefined,
   onHandoff: (event: Record<string, unknown>) => void,
   bootstrap: object,
 ) {
@@ -493,6 +500,7 @@ function superviseWorker(
           question => relay.question(question),
         )
       : undefined;
+  const tickets = relay ? serveTicketRelay(child, request.context, signal, () => startReference !== undefined, offset => relay.ticket(offset)) : undefined;
   child.on('message', message => {
     if (!message || typeof message !== 'object') return;
     if ('kind' in message && message.kind === 'worker-started' && 'receipt' in message) {
@@ -599,6 +607,7 @@ function superviseWorker(
   });
   const lost = () => {
     questions?.close();
+    tickets?.close();
     secretReceiver.close();
     startReject(new Error('WORKER_START_UNCERTAIN'));
     if (!resulted) completeResolve({ status: 'failure', code: 'WORKER_EXECUTION_UNCERTAIN' });

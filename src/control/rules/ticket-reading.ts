@@ -1,5 +1,5 @@
 import { fenced, ticketReference, type GitHubTicketText, type JiraTicketText, type TicketText } from './continuation.js';
-import { ticketCommentsLines } from './ticket-comments.js';
+import { beginning, ticketCommentsLines } from './ticket-comments.js';
 
 // The whole Ticket as the Factory tool `read_ticket` delivers it to the Builder and to the Reviewers: the text the controller read and
 // persisted with the Work's first Execution (version v1 of the Ticket). Pure presentation: every text a person wrote is quoted as data,
@@ -56,4 +56,26 @@ function githubCommentLines(content: GitHubTicketText): string[] {
 /** The whole text of a Ticket the controller delivered with the Work's first Execution, as the text `read_ticket` answers. */
 export function ticketReading(content: TicketText): string {
   return ('tracker' in content ? [...githubIssueLines(content), ...githubCommentLines(content)] : jiraReading(content)).join('\n');
+}
+
+/**
+ * What one page of the reading holds, in UTF-8 bytes. The reading crosses the owner endpoint, whose frame holds 64 KiB with the text escaped
+ * inside it, so a long Ticket travels in pages and is joined again by the one that asked.
+ */
+export const ticketPageBytes = 24000;
+export type TicketPage = { text: string; next: number | null };
+
+/** The page of `reading` that starts at character `offset`: the longest beginning within `ticketPageBytes`. `next` is where the following page starts; null is the end. */
+export function ticketPage(reading: string, offset: number): TicketPage {
+  const text = beginning(reading.slice(offset), ticketPageBytes);
+  const next = offset + text.length;
+  return { text, next: next < reading.length ? next : null };
+}
+
+/** What `read_ticket` answers for a Work whose first Execution delivered no text of its Ticket: it says so, never an empty answer. */
+export function ticketNotDelivered(url: string): string {
+  return (
+    `Ticket content: ${url}. The Factory controller delivered no text of this Ticket for this Work (its first Execution predates that delivery). ` +
+    'The Ticket lives at that address; the preserved request of the Work is the text you have of it.'
+  );
 }

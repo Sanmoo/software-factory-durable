@@ -6,7 +6,7 @@ import { connect, protocolVersion } from '../protocol/index.js';
 import { createRecords } from '../records/index.js';
 import type { ReadResult, ToolContext, ToolProjection } from '../sandbox/index.js';
 import { startWorker } from './worker-start.js';
-import { createQuestionSender, createSecretPublisher, deliverSchema, workerBootstrapSchema } from '../platform/host/index.js';
+import { createQuestionSender, createSecretPublisher, createTicketReader, deliverSchema, workerBootstrapSchema } from '../platform/host/index.js';
 import { containsSecret } from './secret-scan.js';
 import type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
 
@@ -153,8 +153,17 @@ async function executeHarnessSession(
   receipt: Awaited<ReturnType<typeof startWorker>>,
 ) {
   if (profile.harness !== 'claude-code') return (await import('./worker-session.js')).executeSession({ ...options, profile }, invocation, receipt);
-  const { records, sandbox, oauth, questions, onHandoff, bootSwap } = options;
-  const session = { profile, records, sandbox, oauth, ...(questions && { questions }), ...(onHandoff && { onHandoff }), ...(bootSwap && { bootSwap }) };
+  const { records, sandbox, oauth, questions, tickets, onHandoff, bootSwap } = options;
+  const session = {
+    profile,
+    records,
+    sandbox,
+    oauth,
+    ...(questions && { questions }),
+    ...(tickets && { tickets }),
+    ...(onHandoff && { onHandoff }),
+    ...(bootSwap && { bootSwap }),
+  };
   return (await import('./claude-code-session.js')).executeSession(session, invocation, receipt);
 }
 
@@ -279,12 +288,14 @@ export async function run(input: unknown, parentSignal: AbortSignal, ipc?: Worke
         },
       };
       const questions = bootstrap.context.role === 'builder' ? createQuestionSender(process, bootstrap.context, signal) : undefined;
+      const tickets = createTicketReader(process, bootstrap.context, signal);
       return await executeHarnessSession(
         bootstrap.profile,
         {
           records,
           sandbox: tools.sandbox,
           ...(questions ? { questions: { send: question => questions.ask(question), containsSecret: text => containsSecret(text, secrets) } } : {}),
+          tickets: { read: offset => tickets.read(offset), containsSecret: text => containsSecret(text, secrets) },
           oauth,
           ...(onHandoff ? { onHandoff } : {}),
           ...(stopSwap ? { bootSwap: swap.signal } : {}),

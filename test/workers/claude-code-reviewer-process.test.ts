@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { reviewerBudgetV1 } from '../../src/contracts/index.js';
 import { remainingMs, untilHolds } from '../runner/budget.js';
+import { ticketPage } from '../../src/control/rules/ticket-reading.js';
 import { prepareReviewerContinuation } from '../../src/platform/host/index.js';
 import { booted, claudeCodeConfiguration, claudeCodeProcesses, context, installation, launch, modelId } from './claude-code-worker.fixture.js';
 
@@ -52,13 +53,13 @@ test(
     assert.equal(result.status, 'completed');
     assert.deepEqual(run.disk.calls, [`read ${index}`, `read ${sources}`, 'read /workspace/checkout/src/a.ts']);
 
-    // The inventory is exactly the Factory read; the native call was never a tool; the Factory prompt is the system prompt.
+    // The inventory is exactly the Factory read and the Ticket tool; the native call was never a tool; the Factory prompt is the system prompt.
     const bodies = run.api.messages();
     assert.equal(bodies.length, 4);
     for (const body of bodies) {
       assert.deepEqual(
         body.tools?.map(item => item.name),
-        ['mcp__factory__read'],
+        ['mcp__factory__read', 'mcp__factory__read_ticket'],
       );
       assert.equal(body.model, modelId);
     }
@@ -78,6 +79,37 @@ test(
     assert.deepEqual([stored.event.kind, stored.context.callId, stored.context.role], ['review-opinion', 'review-opinion', 'spec']);
     const receipt = JSON.parse(await readFile(join(recorded((result.receipt as { id: string }).id), 'output'), 'utf8'));
     assert.deepEqual([receipt.event.harness, receipt.event.suppliedContext.role], ['claude-code', 'spec']);
+  },
+);
+
+test(
+  'a Spec Reviewer on Claude Code reads the whole Ticket with the Factory tool, which no read of the Sandbox could give it',
+  { timeout: remainingMs() },
+  async t => {
+    const reading = `Ticket content: GitHub issue acme/project#3.\n${'The spec line, kept whole. '.repeat(2000)}END-OF-THE-TICKET`;
+    const first = ticketPage(reading, 0);
+    const second = ticketPage(reading, first.next!);
+    const tool = (input: Record<string, unknown>) => ({ toolUse: { name: 'mcp__factory__read_ticket', input } });
+    const run = await launch(t, [tool({}), tool({ offset: first.next }), tool({ offset: second.next }), read(index), { text: verdict('clean') }], {
+      role: 'spec',
+      files,
+      bootstrap: review([index]),
+      answer(message, child) {
+        if (message.kind !== 'worker-ticket-read') return;
+        child.send({
+          kind: 'worker-ticket-text',
+          version: 1,
+          id: message.id,
+          context: { ...context, role: 'spec' },
+          answer: { status: 'page', ...ticketPage(reading, message.offset as number) },
+        });
+      },
+    });
+    assert.equal(run.code, 0, run.output);
+    assert.equal(resultOf(run).opinion.conclusion, 'clean');
+    const results = run.api.messages().map(body => JSON.stringify(body.messages.at(-1)));
+    assert.ok(results[3]!.includes('END-OF-THE-TICKET') && results[3]!.includes('end of the Ticket.'), 'the last part ends the Ticket');
+    assert.deepEqual(run.disk.calls, [`read ${index}`], 'the Ticket is read through the host, never in the Sandbox');
   },
 );
 
@@ -226,7 +258,7 @@ test(
     for (const body of bodies)
       assert.deepEqual(
         body.tools?.map(item => item.name),
-        ['mcp__factory__bash', 'mcp__factory__read'],
+        ['mcp__factory__bash', 'mcp__factory__read', 'mcp__factory__read_ticket'],
       );
     assert.match(JSON.stringify(bodies[1]!.messages.at(-1)), /bash-ran/);
     assert.match(JSON.stringify(bodies[2]!.messages.at(-1)), /"is_error":true/);

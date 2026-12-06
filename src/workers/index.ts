@@ -7,7 +7,9 @@ import {
   mcpCallsSchema,
   overageSchema,
   readPreservedSession,
+  sameContext,
   sessionRefSchema,
+  ticketPageRequestSchema,
   workerLaunchSchema,
   workerOwnerEndpoint,
   workerQuestionSchema,
@@ -122,8 +124,16 @@ function mailbox(channel: Channel) {
 export type WorkerQuestion = { questionId: string; question: string; context: string; sha256: string; reference: { workId: string; id: string } };
 /** Control's answer to a notification: `recorded` only after the durable commit of Question + impediment + publication intent. */
 export type QuestionAck = { status: 'recorded' } | { status: 'refused'; code: string };
-/** Host-side handlers of worker events during one activation (no Promise waits for a human: the handler only commits). */
-export type ActivationEvents = { question?(question: WorkerQuestion): Promise<QuestionAck> };
+/** The Control's answer to one request for a page of the Ticket text (`read_ticket`): the page and where the next starts, or why there is none. */
+export type TicketPageAnswer = { status: 'page'; text: string; next: number | null } | { status: 'refused'; code: string };
+/**
+ * Host-side handlers of worker events during one activation (no Promise waits for a human: the handler only commits). `ticket` answers the
+ * reads of the Ticket text of any role, as often as the session asks; it reads nothing from a tracker, only what the Execution's request carries.
+ */
+export type ActivationEvents = {
+  question?(question: WorkerQuestion): Promise<QuestionAck>;
+  ticket?(request: { offset: number }): Promise<TicketPageAnswer>;
+};
 export type { SessionProfile, WorkerSessionRef, SessionObservation } from './session-ref.js';
 import type { SessionObservation, WorkerSessionRef } from './session-ref.js';
 /** `question`: the activation ended after asking; `acknowledged` says whether the worker saw a `recorded` ACK (lost ACK => false).
@@ -670,7 +680,8 @@ export function createWorkers(configuration?: Configuration) {
           waiting?.(null);
           waiting = undefined;
         };
-        // One ordered pump: start receipt, then at most one ask_user notification (answered with the Control's ACK), then completion.
+        // One ordered pump: start receipt, then at most one ask_user notification (answered with the Control's ACK) and any number of Ticket
+        // page requests (answered with the Control's page), then completion.
         let startedResolve!: (value: Started) => void, startedReject!: (error: unknown) => void;
         let completedResolve!: (value: z.infer<typeof completionSchema>) => void, completedReject!: (error: unknown) => void;
         const started = new Promise<Started>((resolve, reject) => {
@@ -718,6 +729,24 @@ export function createWorkers(configuration?: Configuration) {
                     reply_to: message.message_id,
                     kind: 'question-ack',
                     payload: ack.status === 'recorded' ? { status: 'recorded' } : { status: 'refused', code: ack.code },
+                  });
+                continue;
+              }
+              if (message.kind === 'worker-ticket') {
+                const parsed = ticketPageRequestSchema.safeParse(message.payload);
+                if (!start || !parsed.success || !sameContext(parsed.data.context, context)) throw new Error('WORKER_EXECUTION_UNCERTAIN');
+                // No answer unless the handler gives one: the owner's wait ends and the worker reports the Ticket unavailable.
+                const answer = events?.ticket
+                  ? await events.ticket({ offset: parsed.data.offset }).catch(() => undefined)
+                  : { status: 'refused' as const, code: 'TICKETS_NOT_ENABLED' };
+                if (answer)
+                  await channel.send({
+                    protocol_version: protocolVersion,
+                    controller_run_id: null,
+                    message_id: randomUUID(),
+                    reply_to: message.message_id,
+                    kind: 'ticket-page',
+                    payload: answer,
                   });
                 continue;
               }

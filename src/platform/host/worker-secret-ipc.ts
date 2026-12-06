@@ -3,6 +3,7 @@ import type { EventEmitter } from 'node:events';
 import { z } from 'zod';
 import { workerBootstrapSchema } from './worker-bootstrap.js';
 import { isQuestionMessage, workerQuestionSchema } from './worker-question-ipc.js';
+import { isTicketMessage } from './worker-ticket-ipc.js';
 import { effectDescriptionLimit } from '../../contracts/index.js';
 
 // Private technical host/worker seam over the already inherited child channel.
@@ -152,8 +153,8 @@ export function createSecretPublisher(wire: Wire, input: Context, signal: AbortS
     current.resolve();
   }
   function message(value: unknown) {
-    // Keep the fixed entrypoint's abort/lifecycle and the question seam's demultiplexers independent.
-    if (abortSchema.safeParse(value).success || isQuestionMessage(value) || deliverSchema.safeParse(value).success) return;
+    // Keep the fixed entrypoint's abort/lifecycle and the question and ticket seams' demultiplexers independent.
+    if (abortSchema.safeParse(value).success || isQuestionMessage(value) || isTicketMessage(value) || deliverSchema.safeParse(value).success) return;
     try {
       const parsed = responseSchema.safeParse(value);
       if (
@@ -308,7 +309,7 @@ export function createOwnerSecretReceiver(
     return null;
   }
   function message(value: unknown) {
-    if (ownerLifecycleSchema.safeParse(value).success || isQuestionMessage(value)) return;
+    if (ownerLifecycleSchema.safeParse(value).success || isQuestionMessage(value) || isTicketMessage(value)) return;
     try {
       const refused = refusal(value);
       if (refused) {

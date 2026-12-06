@@ -16,7 +16,7 @@ globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => 
   const tools = JSON.parse(body)
     .tools.map((t: { function: { name: string } }) => t.function.name)
     .sort();
-  assert.deepEqual(tools, ['ask_user', 'bash', 'edit', 'write']);
+  assert.deepEqual(tools, ['ask_user', 'bash', 'edit', 'read_ticket', 'write']);
   assert.ok(requests <= (mode === 'eof' ? 1 : 2), 'no provider continuation after critical Edit');
   process.send?.({ kind: 'provider-validated', count: requests });
   const edit = (id: string, oldText: string) => ({
