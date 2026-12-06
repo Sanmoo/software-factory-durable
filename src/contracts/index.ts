@@ -404,6 +404,7 @@ export const factorySkillPackIds = [
   'factory-skills-v15',
   'factory-skills-v16',
   'factory-skills-v17',
+  'factory-skills-v18',
 ] as const;
 export type FactorySkillPackId = (typeof factorySkillPackIds)[number];
 
@@ -452,20 +453,33 @@ export const controlStorageCompatibility = Object.freeze({
   }),
 });
 
-// Ticket 44: the per-repository environment declaration (`.factory/environment.yaml`), its observation, pin and prepared identity.
+// The per-repository environment declaration (`.factory/environment.yaml`, or the `.factory/` directory behind the switch), its
+// observation, pin and prepared identity.
 export {
   apkPackageNamePattern,
   apkVersionPattern,
   environmentDeclarationLimits,
   environmentDeclarationMaxBytes,
   environmentDeclarationPath,
+  factoryDirectoryDeclarationSwitch,
+  factoryDirectoryLimits,
+  factoryDirectoryPath,
+  factoryDirectoryReservedName,
+  factoryDockerfilePath,
   imageReferencePattern,
   imageReferenceParts,
+  isFactoryDirectoryDeclaration,
   validateEnvironmentDeclaration,
   type EnvironmentBaseIdentity,
   type EnvironmentDeclaration,
   type EnvironmentDeclarationError,
   type EnvironmentDeclarationObservation,
+  type EnvironmentDeclarationRead,
+  type EnvironmentFileDeclaration,
+  type FactoryDirectoryDeclaration,
+  type FactoryDirectoryEntry,
+  type FactoryDirectoryFile,
+  type FactoryDirectoryListing,
   type PinnedEnvironment,
 } from './environment.js';
 // v2 ticket 01 (V2-03/V2-04): the capabilities a sandbox adapter declares; Control reads these, never the adapter or its service.

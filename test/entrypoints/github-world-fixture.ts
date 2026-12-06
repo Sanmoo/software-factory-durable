@@ -74,7 +74,12 @@ export type WorldComment = {
 };
 /** Ticket 44: the `.factory/environment.yaml` every fixture repository serves unless `environmentFiles` says otherwise. */
 export const defaultEnvironmentFile = 'schemaVersion: 1\napk:\n  - name: openjdk25-jdk\n    version: 25.0.5.1_p2-r0\n';
+/** One entry of a fixture `.factory/` directory: a file's text, a symlink to a target, or a submodule. */
+export type WorldFactoryEntry = string | { symlink: string } | { submodule: true };
 export type World = {
+  /** The `.factory/` directory per repository name (path relative to it → entry; null = absent: 404), served by the contents API at
+   * ?ref=<commit>. A repository not named here has no `.factory/` directory beyond its `.factory/environment.yaml`. */
+  factoryDirectories?: Record<string, Record<string, WorldFactoryEntry> | null>;
   /** Ticket 44: `.factory/environment.yaml` content per repository name (null = absent: 404); default `defaultEnvironmentFile`. */
   environmentFiles?: Record<string, string | null>;
   issues: WorldIssue[];
@@ -582,6 +587,32 @@ exit "\${response%%"
   else {
     const compared = checks.compare?.[rest.slice('/compare/'.length)];
     if (compared) body = compared; else notFound();
+  }
+  } else if ((rest === '/contents/.factory' || rest.startsWith('/contents/.factory/')) && Object.hasOwn(world.factoryDirectories ?? {}, repo.name)) {
+  // The .factory/ directory as GitHub's contents API serves it: a listing per directory (a submodule listed as a file, as GitHub does),
+  // and each file, symlink or submodule on its own.
+  const tree = world.factoryDirectories[repo.name];
+  // rest is lowercased (case-insensitive names); file names are not.
+  const path = decodeURIComponent(url.pathname.slice(url.pathname.indexOf('/contents/') + '/contents/'.length));
+  const relative = path === '.factory' ? '' : path.slice('.factory/'.length);
+  if (!/^[0-9a-f]{40}$/.test(url.searchParams.get('ref') ?? '')) process.exit(21);
+  const size = entry => typeof entry === 'string' ? Buffer.byteLength(entry) : entry.symlink ? entry.symlink.length : 0;
+  const entry = tree?.[relative];
+  if (!tree) { status = 404; body = { message: 'Not Found' }; }
+  else if (typeof entry === 'string') body = { type: 'file', encoding: 'base64', content: Buffer.from(entry).toString('base64'), size: size(entry), path, sha: 'f'.repeat(40) };
+  else if (entry?.symlink) body = { type: 'symlink', target: entry.symlink, size: size(entry), path, sha: 'f'.repeat(40) };
+  else if (entry?.submodule) body = { type: 'submodule', submodule_git_url: 'https://github.com/acme/other.git', size: 0, path, sha: 'f'.repeat(40) };
+  else {
+    const prefix = relative ? relative + '/' : '';
+    const children = new Map();
+    for (const [key, value] of Object.entries(tree)) {
+      if (!key.startsWith(prefix)) continue;
+      const name = key.slice(prefix.length).split('/')[0];
+      const nested = key.slice(prefix.length).includes('/');
+      children.set(name, nested ? { type: 'dir', size: 0 } : { type: typeof value === 'string' || value.submodule ? 'file' : 'symlink', size: size(value) });
+    }
+    if (children.size === 0) { status = 404; body = { message: 'Not Found' }; }
+    else body = [...children].map(([name, item]) => ({ name, path: path + '/' + name, sha: 'f'.repeat(40), ...item }));
   }
   } else if (rest === '/contents/.factory/environment.yaml') {
   // Ticket 44: the repository's environment declaration at ?ref=<commit> (default: a valid JDK 25 declaration; null = absent, 404).

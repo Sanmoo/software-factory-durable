@@ -12,7 +12,29 @@ export const environmentDeclarationPath = '.factory/environment.yaml';
 export const environmentDeclarationMaxBytes = 65536;
 export const environmentDeclarationLimits = Object.freeze({ packages: 64, images: 16 });
 
-export type EnvironmentDeclaration = {
+/**
+ * Internal switch of the cutover to the `.factory/` directory: off, the declaration is `.factory/environment.yaml`; on, it is the
+ * `.factory/` directory with its `Dockerfile`. Composition roots pass it to the adapters (tests set it per instance). Removed at the cutover.
+ */
+export const factoryDirectoryDeclarationSwitch = false;
+/** The directory that is the environment declaration when the switch is on; it must contain `Dockerfile`. */
+export const factoryDirectoryPath = '.factory';
+export const factoryDockerfilePath = '.factory/Dockerfile';
+/** Bounds of the whole directory: number of files and total bytes of their contents. */
+export const factoryDirectoryLimits = Object.freeze({ files: 64, bytes: 262144 });
+/** Top-level name the Factory adds to the build context (the agent it injects); the repository's directory may not use it. */
+export const factoryDirectoryReservedName = '.factory-agent';
+
+/** One regular file of `.factory/`: its path relative to the directory, the sha256 of its bytes and the bytes in base64. */
+export type FactoryDirectoryFile = { path: string; sha256: string; content: string };
+/** The `.factory/` directory as pinned: every file, sorted by path, with its content, so the Sandbox rebuilds it byte for byte. */
+export type FactoryDirectoryDeclaration = { files: FactoryDirectoryFile[] };
+
+/** The declaration of `.factory/environment.yaml` (before the cutover) or of the `.factory/` directory. */
+export type EnvironmentDeclaration = EnvironmentFileDeclaration | FactoryDirectoryDeclaration;
+export const isFactoryDirectoryDeclaration = (declaration: EnvironmentDeclaration): declaration is FactoryDirectoryDeclaration => 'files' in declaration;
+
+export type EnvironmentFileDeclaration = {
   schemaVersion: 1;
   /** Alpine packages installed with `apk add <name>=<version>`; the version is the full Alpine version, release suffix included (`-rN`). */
   apk: { name: string; version: string }[];
@@ -34,7 +56,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 /** Closed validation: unknown keys, wrong types, inexact versions, duplicates and implicit registries are errors, each with its path. */
 export function validateEnvironmentDeclaration(
   value: unknown,
-): { valid: true; declaration: EnvironmentDeclaration } | { valid: false; errors: EnvironmentDeclarationError[] } {
+): { valid: true; declaration: EnvironmentFileDeclaration } | { valid: false; errors: EnvironmentDeclarationError[] } {
   const errors: EnvironmentDeclarationError[] = [];
   const error = (path: string, message: string) => {
     if (errors.length < 32) errors.push({ path, message });
@@ -44,7 +66,7 @@ export function validateEnvironmentDeclaration(
   for (const key of Object.keys(value))
     if (!['schemaVersion', 'apk', 'images'].includes(key)) error(key, 'unknown key (allowed: schemaVersion, apk, images; no scripts or commands)');
   if (value.schemaVersion !== 1) error('schemaVersion', 'must be 1');
-  const apk: EnvironmentDeclaration['apk'] = [];
+  const apk: EnvironmentFileDeclaration['apk'] = [];
   if (!Array.isArray(value.apk)) error('apk', 'required list of { name, version } (may be empty)');
   else {
     if (value.apk.length > environmentDeclarationLimits.packages) error('apk', `at most ${environmentDeclarationLimits.packages} packages`);
@@ -66,7 +88,7 @@ export function validateEnvironmentDeclaration(
       if (typeof name === 'string' && typeof version === 'string') apk.push({ name, version });
     });
   }
-  const images: EnvironmentDeclaration['images'] = [];
+  const images: EnvironmentFileDeclaration['images'] = [];
   if (value.images !== undefined) {
     if (!Array.isArray(value.images)) error('images', 'must be a list of { reference }');
     else {
@@ -109,9 +131,19 @@ export function imageReferenceParts(reference: string): { registry: string; path
  */
 export type EnvironmentDeclarationObservation =
   | { kind: 'declared'; observedAt: string; commit: string; sha256: string; declaration: EnvironmentDeclaration }
-  | { kind: 'missing'; observedAt: string; commit: string }
-  | { kind: 'invalid'; observedAt: string; commit: string; sha256: string | null; errors: EnvironmentDeclarationError[] }
+  | { kind: 'missing'; observedAt: string; commit: string; layout?: 'directory' }
+  | { kind: 'invalid'; observedAt: string; commit: string; sha256: string | null; errors: EnvironmentDeclarationError[]; layout?: 'directory' }
   | { kind: 'unavailable'; observedAt: string; code: string; waitSeconds?: number; nextStep: string };
+
+/**
+ * One entry of `.factory/` at a commit, as the repository reports it (path relative to the directory). A regular file within the bounds
+ * carries its bytes (base64) and their sha256; a symlink, a submodule or anything else carries none.
+ */
+export type FactoryDirectoryEntry = { path: string; type: 'file' | 'symlink' | 'other'; size: number; content?: string; sha256?: string };
+/** The `.factory/` directory listed at `commit`, not evaluated yet: Control decides whether it is a valid declaration. */
+export type FactoryDirectoryListing = { kind: 'listed'; observedAt: string; commit: string; entries: FactoryDirectoryEntry[] };
+/** What a repository read of the declaration returns: an observation, or (switch on) the listing Control evaluates. */
+export type EnvironmentDeclarationRead = EnvironmentDeclarationObservation | FactoryDirectoryListing;
 
 /**
  * The declaration pinned in a Work (ticket 44): read once from the base commit, by hash; a later change of the file only affects later Works.

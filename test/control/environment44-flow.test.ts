@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -143,4 +144,58 @@ test('an environment base that keeps failing spends the recovery budget, one uni
     [['RECOVERY_LIMIT_REACHED'], 3, 4],
     'the first refusal plus three attempts, no RECOVERY_BLOCKED',
   );
+});
+
+test('a .factory/ directory listed at the base tip pins the Work with the content of its files, is never read again for it, and prepares with it', async t => {
+  const file = (path: string, text: string) => ({
+    path,
+    type: 'file' as const,
+    size: text.length,
+    content: Buffer.from(text).toString('base64'),
+    sha256: createHash('sha256').update(text).digest('hex'),
+  });
+  const dockerfile = file('Dockerfile', 'FROM debian:bookworm\nCOPY install.sh /tmp/\n');
+  const install = file('install.sh', '#!/bin/sh\napt-get install -y git\n');
+  const h = await harness(t, { environment: { kind: 'listed', commit: 'a'.repeat(40), entries: [install, dockerfile] } });
+  await h.until(async () => (await h.work())?.execution?.end?.outcome === 'completed', 'started with the pinned directory');
+  // The manifest: one `<sha256>  <path>` line per file, sorted by path.
+  const manifest = `${dockerfile.sha256}  Dockerfile\n${install.sha256}  install.sh\n`;
+  const pinned = {
+    path: '.factory',
+    commit: 'a'.repeat(40),
+    sha256: createHash('sha256').update(manifest).digest('hex'),
+    declaration: {
+      files: [
+        { path: 'Dockerfile', sha256: dockerfile.sha256, content: dockerfile.content },
+        { path: 'install.sh', sha256: install.sha256, content: install.content },
+      ],
+    },
+  };
+  const work = await h.work();
+  assert.deepEqual(work.environment?.state === 'pinned' && work.environment.pin, pinned);
+  const prepared = h.doubles.calls('prepare')[0]!.detail as { declaration: { sha256: string; files: unknown } };
+  assert.deepEqual([prepared.declaration.sha256, prepared.declaration.files], [pinned.sha256, pinned.declaration.files], 'the Sandbox gets the content');
+
+  // A later change of .factory/ never reaches this Work: it is not re-read and its pin stays.
+  const reads = h.github.remote.environmentReads;
+  h.github.remote.environment = { kind: 'listed', commit: 'c'.repeat(40), entries: [file('install.sh', 'changed'), dockerfile] };
+  for (let i = 0; i < 3; i++) {
+    h.time.advance();
+    await h.time.sleeping();
+  }
+  assert.equal(h.github.remote.environmentReads, reads, 'no read for a pinned Work');
+  const later = await h.work();
+  assert.deepEqual(later.environment?.state === 'pinned' && later.environment.pin, pinned);
+});
+
+test('a repository without .factory/ never starts its Work: the impediment and the Notice on its Ticket say to create .factory/Dockerfile', async t => {
+  const h = await harness(t, { environment: { kind: 'missing', commit: 'b'.repeat(40), layout: 'directory' } });
+  const notice = () => (h.github.remote.comments?.[3] ?? []).find(item => item.body.startsWith('<!-- software-factory:notice:'));
+  await h.until(async () => notice() !== undefined, 'the Notice is published');
+  const work = await h.work();
+  assert.equal(work.environment?.state, 'not-declared');
+  assert.match(work.impediments.find(item => item.code === 'ENVIRONMENT_NOT_DECLARED')!.nextStep, /has no \.factory\/Dockerfile;/);
+  assert.match(notice()!.body, /has no `\.factory\/Dockerfile` on `main`\./);
+  assert.match(notice()!.body, /Commit `\.factory\/Dockerfile`, a Dockerfile of the development environment the Work runs in/);
+  assert.equal(h.doubles.calls('prepare').length, 0, 'no preparation without a declaration');
 });
