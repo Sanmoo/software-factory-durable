@@ -61,15 +61,17 @@ export class InstallationPathError extends Error {
     super(code);
   }
 }
-/** Stable cause of a start refusal for operator diagnostics: an upper-case code from this codebase, and the relative path when known. */
-export function startFailureCause(error: unknown): { cause: string; path?: string } {
+/** Stable cause of a start refusal for operator diagnostics: an upper-case code from this codebase, and the relative path or the
+ * diagnostic detail (#464) when known. */
+export function startFailureCause(error: unknown): { cause: string; path?: string; detail?: string } {
   const message =
     error instanceof Error && /^[A-Z][A-Z0-9_]{2,63}$/.test(error.message)
       ? error.message
       : error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' && /^E[A-Z]+$/.test(error.code)
         ? `FS_${error.code}`
         : 'UNEXPECTED';
-  return { cause: message, ...(error instanceof InstallationPathError ? { path: error.path } : {}) };
+  const detail = error instanceof Error && 'detail' in error && typeof error.detail === 'string' ? { detail: error.detail } : {};
+  return { cause: message, ...(error instanceof InstallationPathError ? { path: error.path } : {}), ...detail };
 }
 export async function controllerPaths(root: string) {
   const canonicalRoot = await realpath(root);

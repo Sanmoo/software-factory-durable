@@ -27,7 +27,7 @@ import type {
   SlotsView,
   WorkView,
 } from '../types.js';
-import { adapterNames, adapterPorts, installationCapacity } from './adapters.js';
+import { adapterNames, adapterPorts, installationCapacity, type AdapterPorts } from './adapters.js';
 import { heldSlots, heldSlotsOf, reconcileDurations, reconcileLostCredentials } from './execution.js';
 import { createDispatcher, isLiveCredentialExecution, isLiveExecution } from './dispatch.js';
 import { createChecksTracker } from './checks.js';
@@ -83,7 +83,7 @@ import { acceptPublicationReevaluation } from './publication.js';
 import { dispatchBlockers, selectNext, type StackDependencies } from '../rules/dependencies.js';
 import { counterView, defaultLimits, durationView, maxGrantAmount } from '../rules/budget.js';
 import { grantBudget, openCorrection, requestOperationalRecovery } from './budget.js';
-import { reconcileBoot } from './recovery.js';
+import { reconcileBoot, unsettled } from './recovery.js';
 import { dispatchGate, harnessQuotaHold } from '../rules/recovery.js';
 import { reviewerRoles } from '../rules/review.js';
 import { reviewerCredential } from '../rules/review-recovery.js';
@@ -364,6 +364,24 @@ const retentionClock = (options: { execution?: ExecutionPorts | undefined }) =>
 
 /** Bootstrap must already hold the stable canonical-storage flock for this owner's entire lifetime. */
 /**
+ * #464 (ADR 0011): an Execution still in progress on an adapter the configuration no longer lists may have a boot the Factory cannot see
+ * nor stop: the start is refused, naming the adapter and the Execution. An Execution of a retired adapter that has settled is history.
+ */
+async function refuseRetiredAdapters(state: Session, ports: AdapterPorts | undefined) {
+  if (!ports) return;
+  const configured = adapterNames(ports);
+  const retired = (await readWorks(state)).flatMap(({ execution }) =>
+    unsettled(execution) && execution.adapter !== undefined && !configured.includes(execution.adapter)
+      ? [`${execution.adapter}: Execution ${execution.executionId}`]
+      : [],
+  );
+  if (retired.length)
+    throw Object.assign(new Error('SANDBOX_ADAPTER_RETIRED_IN_USE'), {
+      detail: `in progress on an adapter no longer configured (${retired.join(', ')}); configure the adapter again to reconcile it`,
+    });
+}
+
+/**
  * A Question wait whose boot ceased occupies nothing: the Work shows its queue blockers (QUESTION_PENDING...), not "executing". Likewise
  * an ended, ceased Execution whose Work is pending again (correction/recovery/timeout) or blocked: its blockers are shown.
  */
@@ -404,6 +422,7 @@ export async function openControl(input: {
   const state = store.session;
   try {
     await initialize(state);
+    await refuseRetiredAdapters(state, options.execution);
   } catch (error) {
     await store.close().catch(() => {});
     throw error;
@@ -623,6 +642,9 @@ export async function openControl(input: {
       questionRecorded: () => desk?.kick(),
       controllerRunId: controller_run_id,
       runBlockers: (work, works) => runBlockers(work, quotaHold(works)),
+      ...(typeof options.runtimeInventory === 'object' && options.runtimeInventory.unavailable
+        ? { unavailableAdapters: options.runtimeInventory.unavailable }
+        : {}),
     });
   // Authorization reads of open Works and the reopen effects, before the dispatcher tick. A Work its reads cancel is interrupted like after
   // `cancel` (credentials first, then stop), after the commit.

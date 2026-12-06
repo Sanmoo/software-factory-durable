@@ -538,6 +538,8 @@ export function createDispatcher(deps: {
   /** Ticket 26: boot facts of this run and the persisted recovery wait, blocking a Work's start beyond its durable impediments; from all the
    * Works, the Harness quota wait of the Builder's credential. */
   runBlockers?(work: WorkRecord, works: readonly WorkRecord[]): string[];
+  /** #464: the adapters whose inventory is unknown this run; admission never reserves their Slots. */
+  unavailableAdapters?: readonly string[];
 }) {
   const { session, ports } = deps;
   /** The Sandbox port of the adapter an Execution runs on (ADR 0011): every Sandbox operation of that Execution goes to it. */
@@ -4348,7 +4350,9 @@ export function createDispatcher(deps: {
       now: (ports.calendar ?? Date).now(),
       work_id: work.work_id,
       attemptId,
-      adapters: ports.sandboxes.map(item => ({ adapter: item.adapter, capacity: item.capacity, capabilities: item.sandbox.capabilities })),
+      adapters: ports.sandboxes
+        .filter(item => !deps.unavailableAdapters?.includes(item.adapter))
+        .map(item => ({ adapter: item.adapter, capacity: item.capacity, capabilities: item.sandbox.capabilities })),
       authorizationObservedAt: authorization.observedAt,
       request: {
         ticket: work.ticket.url,
