@@ -145,6 +145,12 @@ Mecanismo que cria e opera Sandboxes: `gondolin` ou `lambda`. Uma Installation c
 **Guest assets** (Assets de guest):
 Imagens de sistema com que o adapter `gondolin` inicia a máquina virtual de um Sandbox. Uma Release pode distribuí-las ou não.
 
+**Environment declaration** (Declaração de ambiente):
+O diretório `.factory/` de um repositório, que descreve o ambiente em que os Trabalhos dele rodam.
+
+**Environment contract** (Contrato de ambiente):
+O que toda Declaração de ambiente precisa prover para servir de Sandbox, verificado no preparo.
+
 ## issue-tracker
 
 Dono da leitura de tickets e de suas dependências nativas no GitHub e no Jira.
