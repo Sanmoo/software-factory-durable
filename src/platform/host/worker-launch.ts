@@ -337,12 +337,12 @@ export async function prepareReviewerContinuation(
 
 /**
  * Ticket 59: the maximum model requests of the session this launch starts, from the same Host policy the worker turns into its limits
- * (`budgetFor`): the repository's Builder override, `builder-v1`, `reviewer-v1`, else the bounded qualification.
+ * (`budgetFor`): the repository's Builder or Reviewer override, `builder-v1`, `reviewer-v1`, else the bounded qualification.
  */
-export function sessionRequestBudget(request: Pick<WorkerLaunch, 'context' | 'modelBudget' | 'builderBudget'>): number {
+export function sessionRequestBudget(request: Pick<WorkerLaunch, 'context' | 'modelBudget' | 'builderBudget' | 'reviewerBudget'>): number {
   const role = request.context.role;
   if (request.modelBudget === 'builder-v1' && role === 'builder') return request.builderBudget?.requests ?? builderBudgetV1.requests;
-  if (request.modelBudget === 'reviewer-v1' && role !== 'builder') return reviewerBudgetV1.requests;
+  if (request.modelBudget === 'reviewer-v1' && role !== 'builder') return request.reviewerBudget?.requests ?? reviewerBudgetV1.requests;
   return qualificationRequestsV1;
 }
 /**

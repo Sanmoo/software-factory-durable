@@ -9,6 +9,7 @@ import {
   builderBudgetMaximumFactor,
   builderBudgetV1,
   continuationsPerWork,
+  reviewerBudgetMaximumFactor,
   reviewerBudgetV1,
   reviewerRetriesPerRound,
   defaultWorkerThinkingLevel,
@@ -86,8 +87,9 @@ export const productionProfile = Object.freeze({
     // `modelBudget` governs request/tool/byte limits only. Ticket 51: reviewer-v1 (per reviewer attempt of a round) is 48 requests, 160 tool
     // calls and 30 minutes, which bound each model request (the SDK request timeout); it is not a worker clock cut (spec §4.4, below).
     // Ticket 48: builder-v1 (per Builder Execution) is 150 requests, 300 tool calls and 60 minutes (same per-request meaning); a repository
-    // may adjust it up to `repositoryMaximum` (2x; above it the configuration is refused). A budget end WITH Host-observed progress continues
-    // in a new Execution charged to the Work's own `continuationsPerWork` counter, not to recoveries.
+    // may adjust it up to `repositoryMaximum` (8x; above it the configuration is refused). A budget end WITH Host-observed progress continues
+    // in a new Execution charged to the Work's own `continuationsPerWork` counter, not to recoveries. A repository may adjust reviewer-v1 the
+    // same way, up to its own `repositoryMaximum` (8x).
     modelBudget: Object.freeze({
       builderV1: Object.freeze({
         ...builderBudgetV1,
@@ -98,7 +100,14 @@ export const productionProfile = Object.freeze({
         }),
         continuationsPerWork,
       }),
-      reviewerV1: reviewerBudgetV1,
+      reviewerV1: Object.freeze({
+        ...reviewerBudgetV1,
+        repositoryMaximum: Object.freeze({
+          requests: reviewerBudgetV1.requests * reviewerBudgetMaximumFactor,
+          toolCalls: reviewerBudgetV1.toolCalls * reviewerBudgetMaximumFactor,
+          requestTimeoutMinutes: reviewerBudgetV1.requestTimeoutMinutes * reviewerBudgetMaximumFactor,
+        }),
+      }),
     }),
     // Ticket 57: automatic retries of one reviewer role per review round, the reviewers' OWN limit (never the Work's recoveries); the next
     // failure stops the Execution REVIEWER_RETRY_LIMIT for the operator (ticket 51). No retry happens inside a session (below).

@@ -5,6 +5,8 @@ import {
   builderBudgetV1,
   type BudgetEndProgress,
   type BuilderBudgetConfiguration,
+  reviewerBudgetMaximumFactor,
+  reviewerBudgetV1,
   type CheckoutFingerprint,
   type GateEvidence,
 } from '../../contracts/index.js';
@@ -49,19 +51,29 @@ export function originProgress(
   return start.state === 'absent' || start.sha !== end.sha ? { kind: 'progress', commits: true, checkout: false } : { kind: 'none' };
 }
 
-/** Ticket 48: the Builder budget override a repository configured, in the worker's terms; absent = the release values (no override sent). */
-export function builderBudgetPolicy(configured: BuilderBudgetConfiguration | null | undefined): { requests: number; tools: number; deadlineMs: number } | null {
-  if (!configured || (configured.requests === undefined && configured.toolCalls === undefined && configured.requestTimeoutMinutes === undefined)) return null;
-  const requests = configured.requests ?? builderBudgetV1.requests;
-  const tools = configured.toolCalls ?? builderBudgetV1.toolCalls;
-  const minutes = configured.requestTimeoutMinutes ?? builderBudgetV1.requestTimeoutMinutes;
-  // The configuration already refused anything above 2x; a value that still does not fit is never sent silently clamped.
-  const within = (value: number, release: number) => Number.isSafeInteger(value) && value >= 1 && value <= release * builderBudgetMaximumFactor;
-  if (!within(requests, builderBudgetV1.requests) || !within(tools, builderBudgetV1.toolCalls) || !within(minutes, builderBudgetV1.requestTimeoutMinutes)) {
-    throw new Error('BUILDER_BUDGET_ABOVE_MAXIMUM');
-  }
-  return { requests, tools, deadlineMs: minutes * 60_000 };
+type BudgetOverride = { requests: number; tools: number; deadlineMs: number };
+type ReleaseBudget = { requests: number; toolCalls: number; requestTimeoutMinutes: number };
+/** A budget override a repository configured, in the worker's terms; absent = the release values (no override sent). */
+function budgetPolicy(
+  configured: BuilderBudgetConfiguration | null | undefined,
+  release: ReleaseBudget,
+  factor: number,
+  refusal: string,
+): BudgetOverride | null {
+  const set = Object.entries(configured ?? {}).filter(([, value]) => value !== undefined);
+  if (!set.length) return null;
+  const chosen: ReleaseBudget = { ...release, ...Object.fromEntries(set) };
+  // The configuration already refused anything above the maximum; a value that still does not fit is never sent silently clamped.
+  const within = (key: keyof ReleaseBudget) => Number.isSafeInteger(chosen[key]) && chosen[key] >= 1 && chosen[key] <= release[key] * factor;
+  if (!within('requests') || !within('toolCalls') || !within('requestTimeoutMinutes')) throw new Error(refusal);
+  return { requests: chosen.requests, tools: chosen.toolCalls, deadlineMs: chosen.requestTimeoutMinutes * 60_000 };
 }
+/** Ticket 48: the Builder budget override a repository configured (throws BUILDER_BUDGET_ABOVE_MAXIMUM above 8x). */
+export const builderBudgetPolicy = (configured: BuilderBudgetConfiguration | null | undefined) =>
+  budgetPolicy(configured, builderBudgetV1, builderBudgetMaximumFactor, 'BUILDER_BUDGET_ABOVE_MAXIMUM');
+/** The Reviewers' budget override a repository configured (throws REVIEWER_BUDGET_ABOVE_MAXIMUM above 8x). */
+export const reviewerBudgetPolicy = (configured: BuilderBudgetConfiguration | null | undefined) =>
+  budgetPolicy(configured, reviewerBudgetV1, reviewerBudgetMaximumFactor, 'REVIEWER_BUDGET_ABOVE_MAXIMUM');
 
 /** Bounds of the summary in UTF-8 bytes: it must always fit next to the recovery instruction inside the prompt budget. Gates get at most
  * `gatesBytes` so the answered Questions (what must never be asked again) keep the larger share. */

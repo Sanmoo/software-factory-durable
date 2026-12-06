@@ -2,6 +2,7 @@ import type { ModelRuntime, ToolDefinition } from '#factory-pi';
 import {
   builderBudgetMaximumFactor,
   builderBudgetV1,
+  reviewerBudgetMaximumFactor,
   qualificationRequestsV1,
   reviewerBudgetV1,
   triagerBudgetV1,
@@ -48,16 +49,18 @@ export const builderBudget = Object.freeze({
 export { builderBudgetMaximumFactor };
 /** Ticket 48: the per-repository Builder budget override (requests, tool calls, per-request timeout), as the Host passes it to the worker. */
 export type BuilderBudgetOverride = { requests: number; tools: number; deadlineMs: number };
-/** Whether an override stays inside [1, 2x] of the release values (whole numbers; the timeout in whole minutes). */
-export function builderBudgetOverrideValid(value: BuilderBudgetOverride): boolean {
+/** Whether an override stays inside [1, factor] of the release limits (whole numbers; the timeout in whole minutes). */
+function overrideValid(value: BuilderBudgetOverride, release: QualificationLimits, factor: number): boolean {
   const within = (n: number, max: number) => Number.isSafeInteger(n) && n >= 1 && n <= max;
   return (
-    within(value.requests, builderBudget.requests * builderBudgetMaximumFactor) &&
-    within(value.tools, builderBudget.tools * builderBudgetMaximumFactor) &&
-    within(value.deadlineMs, builderBudget.deadlineMs * builderBudgetMaximumFactor) &&
+    within(value.requests, release.requests * factor) &&
+    within(value.tools, release.tools * factor) &&
+    within(value.deadlineMs, release.deadlineMs * factor) &&
     value.deadlineMs % 60000 === 0
   );
 }
+/** Whether a Builder override stays inside [1, 8x] of the release values. */
+export const builderBudgetOverrideValid = (value: BuilderBudgetOverride) => overrideValid(value, builderBudget, builderBudgetMaximumFactor);
 /** Host-selected reviewer budget: one bounded Standards or Spec opinion over a handed-off proposal, read-only tools. Same native
  * SDK/no-retry path; observation limits, NOT a billing cap. The reviewers share the Execution and its Slot (no own budget/Slot).
  * 48 requests, 160 tool calls and 30 minutes, fixed by the operator and recorded in the release
@@ -98,14 +101,30 @@ export const promptWithinLimits = (prompt: string, limits: QualificationLimits) 
 /** Budgets of the roles added after the Builder and the Reviewers, by `role:budget`. */
 const roleBudgets: Readonly<Record<string, QualificationLimits>> = { 'triager:triager-v1': triagerBudget };
 const laterRoleBudget = (role: string, modelBudget: string | undefined) => roleBudgets[`${role}:${modelBudget}`] ?? oauthQualification;
-/** Host policy -> limits; a budget never applies to a role it was not made for. Ticket 48: a Builder override (per repository, validated
- * again here: never above 2x) replaces only requests/tools/request timeout of `builder-v1`; an invalid one refuses the activation. */
+/** Host policy -> limits; a budget never applies to a role it was not made for. A repository override (validated again here: never above
+ * 8x) replaces only requests/tools/request timeout of `builder-v1` for the Builder or of `reviewer-v1` for Standards/Spec; an override
+ * anywhere else, or an invalid one, refuses the activation. */
 export function budgetFor(role: string, modelBudget: string | undefined, override?: BuilderBudgetOverride): QualificationLimits {
-  if (override !== undefined && (modelBudget !== 'builder-v1' || role !== 'builder' || !builderBudgetOverrideValid(override)))
-    throw new Error('WORKER_BUDGET_INVALID');
-  if (modelBudget === 'builder-v1' && role === 'builder') return override ? Object.freeze({ ...builderBudget, ...override }) : builderBudget;
-  if (modelBudget === 'reviewer-v1' && (role === 'standards' || role === 'spec')) return reviewerBudget;
-  return laterRoleBudget(role, modelBudget);
+  const release =
+    modelBudget === 'builder-v1' && role === 'builder'
+      ? { limits: builderBudget, factor: builderBudgetMaximumFactor }
+      : modelBudget === 'reviewer-v1' && (role === 'standards' || role === 'spec')
+        ? { limits: reviewerBudget, factor: reviewerBudgetMaximumFactor }
+        : null;
+  if (override !== undefined && (!release || !overrideValid(override, release.limits, release.factor))) throw new Error('WORKER_BUDGET_INVALID');
+  if (!release) return laterRoleBudget(role, modelBudget);
+  return override ? Object.freeze({ ...release.limits, ...override }) : release.limits;
+}
+/** The limits of one activation: its Host policy with the repository override of its own role; an override of the other role refuses it. */
+export function invocationBudget(invocation: {
+  context: { role: string };
+  modelBudget?: string | undefined;
+  builderBudget?: BuilderBudgetOverride | undefined;
+  reviewerBudget?: BuilderBudgetOverride | undefined;
+}): QualificationLimits {
+  const builder = invocation.context.role === 'builder';
+  if ((builder ? invocation.reviewerBudget : invocation.builderBudget) !== undefined) throw new Error('WORKER_BUDGET_INVALID');
+  return budgetFor(invocation.context.role, invocation.modelBudget, builder ? invocation.builderBudget : invocation.reviewerBudget);
 }
 /** #109: the byte limit that closed a qualified session. */
 export type QualificationLimit = 'tool-bytes' | 'context' | 'provider-bytes';

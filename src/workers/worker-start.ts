@@ -9,6 +9,7 @@ import type { ReviewInput } from './review.js';
 import type { WorkerSessionRef } from './session-ref.js';
 import type { McpSources } from './mcp-selection.js';
 import type { BuilderBudgetOverride } from './oauth-qualification.js';
+import { present } from './optional-field.js';
 import { defaultWorkerThinkingLevel, harnessOf, type WorkerThinkingLevel } from '../contracts/index.js';
 
 type ReviewerModel = {
@@ -73,8 +74,10 @@ export type Invocation = {
   skillPack?: SkillPackId;
   /** Bounded OAuth budget instead of the 05 qualification envelope: `builder-v1` for the Builder, `reviewer-v1` for Standards/Spec. */
   modelBudget?: 'builder-v1' | 'reviewer-v1';
-  /** Ticket 48, Builder only: the repository's adjustment of `builder-v1` (requests, tool calls, per-request timeout; at most 2x). */
+  /** Ticket 48, Builder only: the repository's adjustment of `builder-v1` (requests, tool calls, per-request timeout; at most 8x). */
   builderBudget?: BuilderBudgetOverride;
+  /** Standards/Spec only: the repository's adjustment of `reviewer-v1`, in the same form (at most 8x). */
+  reviewerBudget?: BuilderBudgetOverride;
   /** Builder only: the sources of the repository's active MCP Profiles. Their client runs in this process; each token stays in its file. */
   mcp?: McpSources | undefined;
   /** Explicit invocational clock bound (ticket 19): only a Host policy may set it. Absent means NO implicit cut (spec §4.4);
@@ -182,6 +185,7 @@ export async function startWorker(profile: ReviewerProfile | ClaudeCodeProfile, 
       skillPack: pack ? { id: pack.id, version: pack.version, manifestSha256: pack.manifestSha256 } : null,
       modelBudget: invocation.modelBudget ?? null,
       ...(invocation.builderBudget ? { builderBudget: invocation.builderBudget } : {}),
+      ...present('reviewerBudget', invocation.reviewerBudget),
       deadlineMs: invocation.deadlineMs ?? null,
       handoff: invocation.handoff
         ? { baseCommit: invocation.handoff.baseCommit, ...(invocation.handoff.preserve ? { preserve: invocation.handoff.preserve } : {}) }

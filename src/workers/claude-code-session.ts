@@ -40,7 +40,7 @@ import {
 } from './claude-code.js';
 import { builderEdit } from './edit.js';
 import { createToolLedger } from './gates.js';
-import { budgetFor, size, type QualificationLimit, type QualificationLimits } from './oauth-qualification.js';
+import { invocationBudget, size, type QualificationLimit, type QualificationLimits } from './oauth-qualification.js';
 import { reviewerRead } from './read.js';
 import { composeOpinion, createReadObserver, type SessionMode, observedRead, recordOpinion, reviewerBashOffered, reviewerTools } from './review.js';
 import { builderToolNames } from './session-ref.js';
@@ -618,7 +618,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
   const { systemPrompt, prompt } = await factoryPrompts(invocation, profile.systemPrompt);
   const resumed = await sessionToResume(profile, invocation);
   const directories = await privateDirectories(profile.directory);
-  const limits = budgetFor(invocation.context.role, invocation.modelBudget, invocation.builderBudget);
+  const limits = invocationBudget(invocation);
   const ending = interruption(invocation, options.records);
   const { signal } = ending.abort;
   const budget = sessionBudget(limits, () => ending.critical());

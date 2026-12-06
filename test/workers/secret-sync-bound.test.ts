@@ -83,6 +83,13 @@ test('the bound is derived from the launch budget: builder-v1, the repository ma
   const maximum = builderBudgetV1.requests * builderBudgetMaximumFactor;
   assert.equal(sessionRequestBudget({ ...builder, builderBudget: { requests: maximum, tools: 1, deadlineMs: 60_000 } }), maximum);
   assert.equal(sessionRequestBudget({ context: { ...context, role: 'spec' }, modelBudget: 'reviewer-v1' }), reviewerBudgetV1.requests);
+  const reviewer = {
+    context: { ...context, role: 'spec' as const },
+    modelBudget: 'reviewer-v1' as const,
+    reviewerBudget: { requests: 384, tools: 1, deadlineMs: 60_000 },
+  };
+  assert.equal(sessionRequestBudget(reviewer), 384, 'the repository Reviewer override');
+  assert.equal(sessionRequestBudget(reviewer), budgetFor('spec', 'reviewer-v1', reviewer.reviewerBudget).requests);
   assert.equal(sessionRequestBudget({ context }), qualificationRequestsV1);
   // Same requests the worker enforces for that policy (`budgetFor`), so the owner never refuses a request the worker's budget allows.
   assert.equal(sessionRequestBudget(builder), budgetFor('builder', 'builder-v1').requests);
