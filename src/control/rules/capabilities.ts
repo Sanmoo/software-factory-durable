@@ -3,6 +3,7 @@ import {
   declaresCapability,
   environmentDeclarationPath,
   type EnvironmentDeclaration,
+  type EnvironmentFileDeclaration,
   type SandboxCapabilities,
   type SandboxCapabilityName,
 } from '../../contracts/index.js';
@@ -11,9 +12,12 @@ import type { Impediment } from '../types.js';
 /** v2 (V2-04): the Work-scoped reason of a repository that requires a capability the installation's sandbox does not declare. */
 export const sandboxCapabilityImpediment = 'SANDBOX_CAPABILITY_MISSING';
 
-/** V2-04 (pure): the sandbox capabilities a repository's environment declaration requires. Declared container images need Docker. */
-export function requiredCapabilities(declaration: Pick<EnvironmentDeclaration, 'images'>): SandboxCapabilityName[] {
-  return declaration.images.length > 0 ? ['docker'] : [];
+/**
+ * V2-04 (pure): the sandbox capabilities a repository's environment declaration requires. Declared container images need Docker; the
+ * Dockerfile of a `.factory/` directory is not interpreted, so it requires none.
+ */
+export function requiredCapabilities(declaration: EnvironmentDeclaration | Pick<EnvironmentFileDeclaration, 'images'>): SandboxCapabilityName[] {
+  return 'images' in declaration && declaration.images.length > 0 ? ['docker'] : [];
 }
 
 /**
@@ -21,7 +25,7 @@ export function requiredCapabilities(declaration: Pick<EnvironmentDeclaration, '
  * declaration (a composition from before v2): nothing is gated on a guess.
  */
 export function missingCapabilities(
-  declaration: Pick<EnvironmentDeclaration, 'images'>,
+  declaration: EnvironmentDeclaration | Pick<EnvironmentFileDeclaration, 'images'>,
   capabilities: SandboxCapabilities | undefined,
 ): SandboxCapabilityName[] {
   if (!capabilities) return [];

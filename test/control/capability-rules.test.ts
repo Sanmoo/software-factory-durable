@@ -21,6 +21,10 @@ test('a declaration with container images requires Docker; without images it req
   assert.deepEqual(requiredCapabilities(withoutImages), []);
 });
 
+test('a .factory/ directory requires no capability: its Dockerfile is not interpreted', () => {
+  assert.deepEqual(requiredCapabilities({ files: [{ path: 'Dockerfile', sha256: '1'.repeat(64), content: 'RlJPTQ==' }] }), []);
+});
+
 test('only capabilities that are required AND not declared are missing; a sandbox composed without a declaration is not gated', () => {
   assert.deepEqual(missingCapabilities(withImages, noDocker), ['docker']);
   assert.deepEqual(missingCapabilities(withImages, full), []);
