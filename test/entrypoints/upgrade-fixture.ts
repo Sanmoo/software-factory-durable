@@ -44,7 +44,7 @@ export type StorageDeclaration = false | { format: number; migratesFrom: number[
  * entry lists an older release still carries; `legacyPi`, the patched Pi SDK profile it ran (before ADR 0017) and its fields in the manifest.
  */
 /** The patched Pi SDK profile a release before ADR 0017 ran and recorded in its manifest. */
-const legacyPiProfile = { id: 'factory-development-pi-1.8.0-read-async-bash-lexical-v3', version: '1.5.2', resultSHA256: 'b'.repeat(64) };
+const legacyPiProfile = { id: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3', version: '1.5.2', resultSHA256: 'b'.repeat(64) };
 export async function fakeRelease(
   root: string,
   id: string,
