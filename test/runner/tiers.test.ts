@@ -4,7 +4,7 @@ import {
   budgetExceeded,
   budgetsMs,
   concurrencyFor,
-  fileLimitMs,
+  fileDeadlineMs,
   formatReport,
   parseManifest,
   planLanes,
@@ -204,12 +204,12 @@ test('budgets are fixed per tier and the overrun message is explicit; full has n
 });
 
 test("a file's limit is its recorded time with a margin, a fixed reserve without one, and never past the tier budget's end", () => {
-  assert.equal(fileLimitMs(200_000, undefined), 660_000, 'three times the recorded time plus a minute');
-  assert.equal(fileLimitMs(10, undefined), 60_030);
-  assert.equal(fileLimitMs(undefined, undefined), 900_000, 'no recorded time: 15 minutes');
-  assert.equal(fileLimitMs(200_000, 300_000), 300_000, 'the tier budget ends first');
-  assert.equal(fileLimitMs(undefined, 120_000), 120_000);
-  assert.equal(fileLimitMs(10, 300_000), 60_030, 'the own limit ends first');
+  assert.equal(fileDeadlineMs(200_000, undefined), 660_000, 'three times the recorded time plus a minute');
+  assert.equal(fileDeadlineMs(10, undefined), 60_030);
+  assert.equal(fileDeadlineMs(undefined, undefined), 900_000, 'no recorded time: 15 minutes');
+  assert.equal(fileDeadlineMs(200_000, 300_000), 300_000, 'the tier budget ends first');
+  assert.equal(fileDeadlineMs(undefined, 120_000), 120_000);
+  assert.equal(fileDeadlineMs(10, 300_000), 60_030, 'the own limit ends first');
 });
 
 test('shuffle is a seeded permutation, reproducible from the reported seed', () => {

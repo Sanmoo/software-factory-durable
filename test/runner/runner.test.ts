@@ -288,7 +288,7 @@ test('an interruption (the nightly unit ceiling SIGTERM) stops the run and still
   assert.ok(!fake.events.includes('timings'), 'an interrupted run does not overwrite the timing history');
 });
 
-test('a file that stops progressing is killed at its per-file limit and reported naming it; the lane goes on and the lock is released', async t => {
+test('a file that stops progressing is killed at its per-file deadline and reported naming it; the lane goes on and the lock is released', async t => {
   mock.timers.enable({ apis: ['setTimeout'] });
   t.after(() => mock.timers.reset());
   let hung!: () => void;
@@ -322,7 +322,7 @@ test('a file that stops progressing is killed at its per-file limit and reported
   mock.timers.tick(1);
   const result = await outcome;
   assert.equal(result.exitCode, 1);
-  assert.match(result.report, /FAILURE: quality gate .*: test\/a\.test\.ts: stopped after 60\.0 s, over its per-file limit of 60\.0 s/);
+  assert.match(result.report, /FAILURE: quality gate .*: test\/a\.test\.ts: stopped after 60\.0 s, over its per-file deadline of 60\.0 s/);
   assert.doesNotMatch(result.report, /INTERRUPTED|BUDGET_EXCEEDED/);
   for (const file of ['test/slow.test.ts', 'test/serial.test.ts']) assert.equal(ran.filter(item => item === file).length, 2, `${file}: both passes`);
   assert.equal(fake.events.at(-1), 'release', 'the run ends and releases the machine lock');
