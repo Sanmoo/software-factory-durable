@@ -115,9 +115,11 @@ test(
       [works[3]!.dependencies.latest!.conclusion, works[3]!.dependencies.latest!.reasons.map(r => r.code)],
       ['inconclusive', ['DEPENDENCY_REPOSITORY_NOT_CONFIGURED', 'DEPENDENCY_STATUS_UNKNOWN']],
     );
-    assert.deepEqual(works[1]!.dispatch.reasons, ['DEPENDENCY_PENDING', 'EXECUTION_NOT_ENABLED']);
-    assert.deepEqual(works[3]!.dispatch.reasons, ['DEPENDENCY_EVALUATION_INCONCLUSIVE', 'EXECUTION_NOT_ENABLED']);
-    assert.deepEqual(works[2]!.dispatch.reasons, ['EXECUTION_NOT_ENABLED']);
+    // The Lambda account of the configuration cannot be reached (its AWS profile does not exist), so the runtime inventory is unknown and
+    // dispatch stays closed for reconciliation behind the dependency reasons.
+    assert.deepEqual(works[1]!.dispatch.reasons, ['DEPENDENCY_PENDING', 'RECONCILIATION_REQUIRED']);
+    assert.deepEqual(works[3]!.dispatch.reasons, ['DEPENDENCY_EVALUATION_INCONCLUSIVE', 'RECONCILIATION_REQUIRED']);
+    assert.deepEqual(works[2]!.dispatch.reasons, ['RECONCILIATION_REQUIRED']);
     assert.equal(view.selection.next, works[2]!.work_id, 'impeded #1 does not block independent #2');
     assert.deepEqual(
       works[1]!.dependencies.latest!.principals.map(p => [p.installationId, p.repository, p.repositoryId, p.role, p.purpose, p.permissions]),
