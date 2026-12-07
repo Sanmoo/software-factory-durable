@@ -19,7 +19,7 @@ async function installation(t: TestContext, content: string | null = key) {
   return root;
 }
 async function validate(root: string, fake: ReturnType<typeof daytonaAccountFake>, configuration: object = profile) {
-  const report = await createSandbox({ root, adapter: 'daytona', daytonaService: fake.service }).validate(configuration);
+  const report = await createSandbox({ root, adapter: 'daytona', daytonaService: fake.service, hostTool: async () => true }).validate(configuration);
   assert.doesNotMatch(JSON.stringify(report), new RegExp(key), 'the key never appears in a diagnostic');
   return Object.fromEntries(report.checks.map(check => [check.id, check]));
 }
@@ -31,6 +31,8 @@ test('a reachable organization with an amd64 region passes, with the long boot d
   assert.deepEqual(
     Object.entries(checks).map(([id, check]) => [id, check.status]),
     [
+      ['host-ssh', 'ok'],
+      ['host-websocat', 'ok'],
       ['daytona-api-key-file', 'ok'],
       ['daytona-api', 'ok'],
       ['daytona-region', 'ok'],
@@ -88,7 +90,7 @@ test('a refused key, an API that does not answer and a catalog without amd64 eac
 test('an invalid Daytona profile is refused without reading the key or contacting the organization', async t => {
   const fake = daytonaAccountFake();
   const root = await installation(t);
-  const report = await createSandbox({ root, adapter: 'daytona', daytonaService: fake.service }).validate({ ...profile, cpu: 0 });
+  const report = await createSandbox({ root, adapter: 'daytona', daytonaService: fake.service, hostTool: async () => true }).validate({ ...profile, cpu: 0 });
   assert.equal(report.configuration.valid, false);
   assert.deepEqual(report.checks, []);
   assert.deepEqual(fake.calls, []);

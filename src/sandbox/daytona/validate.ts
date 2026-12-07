@@ -2,6 +2,7 @@ import { constants } from 'node:fs';
 import { access, lstat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Diagnostic } from '../../contracts/index.js';
+import { hostToolChecks, type HostToolProbe } from '../host-tools.js';
 import { bootDurationCheck } from '../profile-fields.js';
 import type { DaytonaProfile } from './profile.js';
 import type { DaytonaCpuCatalog, DaytonaServiceFactory, DaytonaServiceFailure } from './service.js';
@@ -33,19 +34,22 @@ export function amd64Region(catalog: DaytonaCpuCatalog): string | null {
 }
 
 /**
- * "Validar" for a Daytona entry: the key file, the API with that key, an amd64 region in the CPU catalog and the boot duration, each with
- * its own cause. Read-only: nothing is created or started, and what could not be read is `unverified`, never presumed.
+ * "Validar" for a Daytona entry: the host tools of the channel, the key file, the API with that key, an amd64 region in the CPU catalog and
+ * the boot duration, each with its own cause. Read-only: nothing is created or started, and what could not be read is `unverified`, never
+ * presumed.
  */
 export async function validateDaytonaInstallation({
   root,
   profile,
   service,
+  hostTool,
 }: {
   root: string;
   profile: DaytonaProfile;
   service: DaytonaServiceFactory;
+  hostTool: HostToolProbe;
 }): Promise<Diagnostic[]> {
-  return [...(await organizationChecks(root, profile, service)), bootDurationCheck('daytona', profile)];
+  return [...(await hostToolChecks(hostTool)), ...(await organizationChecks(root, profile, service)), bootDurationCheck('daytona', profile)];
 }
 
 async function organizationChecks(root: string, profile: DaytonaProfile, factory: DaytonaServiceFactory): Promise<Diagnostic[]> {

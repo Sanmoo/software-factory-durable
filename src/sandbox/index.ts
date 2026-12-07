@@ -32,7 +32,7 @@ export {
 } from './configuration.js';
 // v2 ticket 02: the Lambda adapter's profile, the installation's account resources and the narrow port to the AWS account (CLI-backed in
 // production; tests compose the in-memory account of `test/sandbox/lambda-service-fake.ts` through `lambdaService`).
-export type { HostToolProbe, LambdaHostTool } from './lambda/host-tools.js';
+export type { ChannelHostTool, HostToolProbe } from './host-tools.js';
 export { createLambdaCliService, type AwsCliRunner } from './lambda/cli-service.js';
 // v2 ticket 03: Prepare under the Lambda adapter guarantees the MicroVM image of the environment key (`lambda/image.ts`).
 export type { LambdaImageWait } from './lambda/image.js';

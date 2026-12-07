@@ -41,7 +41,7 @@ import {
 import { runLambdaCheckpoint } from './checkpoint.js';
 import { createLambdaCliService } from './cli-service.js';
 import type { GuestAgentSource } from './guest-image.js';
-import { createHostToolProbe, type HostToolProbe } from './host-tools.js';
+import { createHostToolProbe, type HostToolProbe } from '../host-tools.js';
 import { cleanupInstallationImages, type ImageCleanupResult } from './image-cleanup.js';
 import { prepareLambdaImage, type LambdaImageWait } from './image.js';
 import { lambdaLaunch, lambdaMachine } from './machine.js';
@@ -62,7 +62,7 @@ export type LambdaSandboxOptions = {
   remoteUrl?: (scope: { repository: string }) => string;
   artifactSeeds?: readonly ArtifactSeed[];
   lambdaService?: LambdaServiceFactory;
-  /** Whether a host tool of the Lambda channel (`ssh`, `websocat`) can be run, for `validate`; the real PATH of the process by default. */ lambdaHostTool?: HostToolProbe;
+  /** Whether a host tool of the channel (`ssh`, `websocat`) can be run, for `validate`; the real PATH of the process by default. */ hostTool?: HostToolProbe;
   /** v2 ticket 03: how Prepare waits for a MicroVM image build (tests inject a fake clock). */ lambdaImageWait?: LambdaImageWait;
   /** The Factory agent a new MicroVM image is built with: the running release's by default; tests give stand-in bytes. */
   lambdaAgent?: GuestAgentSource;
@@ -506,7 +506,7 @@ export function createLambdaSandbox({
   remoteUrl,
   artifactSeeds = [],
   lambdaService = createLambdaCliService,
-  lambdaHostTool = createHostToolProbe(),
+  hostTool = createHostToolProbe(),
   lambdaImageWait,
   lambdaAgent,
   lambdaTransport,
@@ -611,7 +611,7 @@ export function createLambdaSandbox({
             profile,
             concurrency,
             service: lambdaService({ awsProfile: profile.awsProfile, region: profile.region }),
-            hostTool: lambdaHostTool,
+            hostTool,
           })),
         ],
       };

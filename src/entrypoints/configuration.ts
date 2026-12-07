@@ -76,7 +76,8 @@ async function validateSandboxes(
   const errors: { code: string; path: string; message?: string }[] =
     selection.status === 'selected' ? validated.flatMap(item => (item.configuration.valid ? [] : [...item.configuration.errors])) : selection.errors;
   return {
-    checks: validated.flatMap(item => item.checks),
+    // The checks every adapter shares (the host tools of the channel) are shown once.
+    checks: [...new Map(validated.flatMap(item => item.checks).map(check => [check.id, check])).values()],
     versions: Object.assign({}, ...validated.map(item => item.versions)) as Record<string, string | null>,
     errors,
   };
@@ -97,23 +98,23 @@ const isRecord = (value: unknown): value is Record<string, unknown> => !!value &
 
 /** `triageHost`: what the Host lacks to triage; the real PATH and user systemd by default, a double in tests. */
 /** `lambdaService` (v2 ticket 02): how a Lambda installation's AWS account is reached; the `aws` CLI by default, a double in tests.
- * `lambdaHostTool`: whether a host tool of the Lambda channel can be run; the real PATH by default, a double in tests.
+ * `hostTool`: whether a host tool of the SSH channel can be run; the real PATH by default, a double in tests.
  * `daytonaService`: how a Daytona entry's organization is reached; the Daytona SDK by default, a double in tests. */
 export async function readConfiguration(
   root: string,
   {
     lambdaService,
-    lambdaHostTool,
+    hostTool,
     daytonaService,
     triageHost,
-  }: { lambdaService?: LambdaServiceFactory; lambdaHostTool?: HostToolProbe; daytonaService?: DaytonaServiceFactory; triageHost?: InvestigationHostProbe } = {},
+  }: { lambdaService?: LambdaServiceFactory; hostTool?: HostToolProbe; daytonaService?: DaytonaServiceFactory; triageHost?: InvestigationHostProbe } = {},
 ) {
   const composeSandbox = (adapter: SandboxAdapter) =>
     createSandbox({
       root,
       adapter,
       ...(lambdaService ? { lambdaService } : {}),
-      ...(lambdaHostTool ? { lambdaHostTool } : {}),
+      ...(hostTool ? { hostTool } : {}),
       ...(daytonaService ? { daytonaService } : {}),
     });
   let input: unknown;

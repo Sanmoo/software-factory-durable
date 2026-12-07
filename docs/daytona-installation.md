@@ -21,8 +21,8 @@ proteção do repositório.
   `gh`, gerenciadores de pacotes). O adapter não define limite de rede: vale o padrão da organização, e nos tiers menores
   a saída é restrita, o que faz builds e comandos falharem por rede. O `doctor` não testa a saída; um build que falha por
   rede aparece como `ENVIRONMENT_BUILD_FAILED`, com a causa lida do log do build.
-- No host, `ssh` (cliente OpenSSH) e `websocat` no `PATH`: o canal das ferramentas é o mesmo do Lambda. Numa instalação só
-  com o Daytona o `doctor` ainda não os confere.
+- No host, `ssh` (cliente OpenSSH) e `websocat` no `PATH`: o canal das ferramentas é o mesmo do Lambda. O `doctor` confere
+  se os dois podem ser executados (`host-ssh`, `host-websocat`), uma vez só mesmo quando a instalação também usa o Lambda.
 
 ## 2. Arquivo da API key
 
@@ -67,6 +67,8 @@ Não cria nada no Daytona. Checks:
 
 | Check | Bloqueia quando |
 | --- | --- |
+| `host-ssh` | `ssh` (cliente OpenSSH) não pode ser executado a partir do `PATH` do processo. |
+| `host-websocat` | `websocat` não pode ser executado a partir do `PATH` do processo. |
 | `daytona-api-key-file` | O arquivo da key não existe, não é legível, está vazio ou não é privado. |
 | `daytona-api` | A API não responde com a key (key recusada ou API inalcançável). |
 | `daytona-region` | O catálogo de CPU não tem região que rode amd64. |

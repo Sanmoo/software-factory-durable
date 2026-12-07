@@ -28,7 +28,7 @@ async function diagnose(t: { after(fn: () => unknown): void }, yaml: string, fak
   const root = await mkdtemp(join(tmpdir(), 'factory-lambda-doctor-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await writeFile(join(root, 'config.yaml'), yaml, { mode: 0o600 });
-  const report = await doctor(root, { lambdaService: fake.service, lambdaHostTool: async executable => hostTools.includes(executable) });
+  const report = await doctor(root, { lambdaService: fake.service, hostTool: async executable => hostTools.includes(executable) });
   assert.deepEqual(await readdir(root), ['config.yaml'], 'doctor writes nothing: no AWS credential or cache enters the installation');
   return { report, fake, check: (id: string) => report.checks.find(item => item.id === id) };
 }
@@ -55,8 +55,8 @@ test("doctor accepts a Lambda installation, shows its effective profile and diag
     observationIntervalSeconds: 30,
   });
   for (const id of [
-    'lambda-ssh',
-    'lambda-websocat',
+    'host-ssh',
+    'host-websocat',
     'lambda-identity',
     'lambda-region',
     'lambda-permissions',
@@ -84,8 +84,8 @@ test('doctor diagnoses the configured Builder concurrency against the account qu
 test('doctor blocks a Lambda installation whose host lacks a tool of the channel, before any boot is tried', async t => {
   const { report, check, fake } = await diagnose(t, configuration(lambda()), lambdaAccountFake(), ['ssh']);
   assert.equal(report.code, 'PREREQUISITES_MISSING');
-  assert.equal(check('lambda-ssh')?.status, 'ok');
-  assert.equal(check('lambda-websocat')?.status, 'blocked');
+  assert.equal(check('host-ssh')?.status, 'ok');
+  assert.equal(check('host-websocat')?.status, 'blocked');
   assert.deepEqual(fake.mutations, []);
 });
 

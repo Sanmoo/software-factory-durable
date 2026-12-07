@@ -8,7 +8,7 @@ import { setup } from '../../src/entrypoints/setup.js';
 import { configuration, lambdaEntry } from './configuration.fixture.js';
 import { lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 
-const lambdaOffline = { lambdaService: lambdaAccountFake().service, lambdaHostTool: async () => true };
+const lambdaOffline = { lambdaService: lambdaAccountFake().service, hostTool: async () => true };
 
 // The schema variations are unit tests (configuration-schema.test.ts); here the file is read and the Sandbox block composed; the exit code
 // the doctor sets is in configuration-doctor.test.ts.
