@@ -485,7 +485,7 @@ export function createIssueTracker(options: {
       const observedAt = new Date().toISOString();
       if (!scope) return { kind: 'failed', observedAt, code: 'REPOSITORY_NOT_CONFIGURED', nextStep: 'Only configured repositories receive reports.' };
       if (!uuid.test(report.reportId) || effect.reportId !== report.reportId || markerPrefixes.some(prefix => report.body.includes(prefix)))
-        return { kind: 'failed', observedAt, code: 'INVALID_QUESTION_COMMENT', nextStep: 'Rejected locally; nothing was sent.' };
+        return { kind: 'failed', observedAt, code: 'INVALID_REPORT_COMMENT', nextStep: 'Rejected locally; nothing was sent.' };
       return postOn(scope, on, reportMarker(report.reportId), report.body, 'notice-publish');
     },
     async findReport(target, reportId) {
