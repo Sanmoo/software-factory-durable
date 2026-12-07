@@ -13,7 +13,7 @@ import {
   branchCandidatesOf,
   classicSources,
   comparedTips,
-  unavailableOnPlan,
+  protectionUnavailableOnPlan,
   comparisonOf,
   pullRequestRulesets,
   rulesetSources,
@@ -231,7 +231,7 @@ export function createCodeRepository(options: { github: GitHubAccess }): CodeRep
       try {
         return await protectionRules(repo, base, session);
       } catch (error) {
-        if (planUnavailable(error)) return unavailableOnPlan;
+        if (planUnavailable(error)) return protectionUnavailableOnPlan;
         throw error;
       }
     });

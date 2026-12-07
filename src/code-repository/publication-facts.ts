@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { protectionUnavailableOnPlanCode } from '../contracts/index.js';
 
 // The pure reading of a publication discovery's GitHub payloads into facts: which pull requests are associated with a Ticket or sit on a
 // known own branch, whether the base requires pull requests without App bypass, and the comparison of two tips. No request, no decision.
@@ -23,7 +24,7 @@ export type BranchComparison =
 export type BaseProtection =
   | { state: 'pull-request-required'; sources: string[] }
   | { state: 'not-required'; reason: string }
-  | { state: 'unavailable-on-plan'; code: 'BASE_PROTECTION_UNAVAILABLE_ON_PLAN' }
+  | { state: 'unavailable-on-plan'; code: typeof protectionUnavailableOnPlanCode }
   | { state: 'unknown'; code: string };
 export type PullRequestCandidate = {
   pullRequestId: number;
@@ -238,10 +239,10 @@ export function classicSources(classic: unknown): string[] | null {
   return reviews && !reviews.bypass_pull_request_allowances?.apps.length ? ['classic'] : [];
 }
 
-/** Whether the base requires a pull request with no bypass for the reading App, from the sources of the rulesets and classic protection. */
-/** GitHub refused the read of the rules of `base` because the owner's plan does not offer them for this repository. */
-export const unavailableOnPlan: BaseProtection = { state: 'unavailable-on-plan', code: 'BASE_PROTECTION_UNAVAILABLE_ON_PLAN' };
+/** The protection fact when GitHub refused the read of the rules of `base` because the owner's plan does not offer them for this repository. */
+export const protectionUnavailableOnPlan: BaseProtection = { state: 'unavailable-on-plan', code: protectionUnavailableOnPlanCode };
 
+/** Whether the base requires a pull request with no bypass for the reading App, from the sources of the rulesets and classic protection. */
 export const baseProtectionOf = (sources: string[]): BaseProtection =>
   sources.length ? { state: 'pull-request-required', sources } : { state: 'not-required', reason: 'NO_PULL_REQUEST_RULE_WITHOUT_APP_BYPASS' };
 

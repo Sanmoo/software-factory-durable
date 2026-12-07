@@ -188,6 +188,8 @@ export type CheckoutFingerprint =
 export type BudgetEndProgress = { kind: 'progress'; commits: boolean; checkout: boolean } | { kind: 'none' } | { kind: 'unknown'; code: string };
 /** Stable correlation marker of a Work's own pull request (spec §9.1, ticket 14): first line of its body `<!-- software-factory:work:<work-id> -->`. */
 export const publicationMarkerPrefix = 'software-factory:work:';
+/** The code of a protection of the branch `base` that GitHub does not offer on the owner's plan for the repository (a 403 asking to upgrade). */
+export const protectionUnavailableOnPlanCode = 'BASE_PROTECTION_UNAVAILABLE_ON_PLAN';
 /** Reviewer roles bound by the Host (spec §5.6/§6.4); never chosen by a model. */
 export type ReviewerRole = 'standards' | 'spec';
 /** One finding identifiable by its basis: a documented rule (preserved instruction), a requirement (preserved request) or a heuristic. */
