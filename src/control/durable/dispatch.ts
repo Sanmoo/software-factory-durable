@@ -145,7 +145,7 @@ import {
   type DiscoveryObservation,
   type PushActivity,
 } from '../rules/publication.js';
-import { awaitingExecution, reconciliationInForce } from '../rules/reconciliation.js';
+import { awaitingExecution, lostCommit, reconciliationDivergence, reconciliationInForce } from '../rules/reconciliation.js';
 import {
   comparisonBase,
   knownRemote,
@@ -154,7 +154,6 @@ import {
   reconciliationPrompt,
   incorporatedChanges,
   reconciliationTip,
-  lostCommit,
 } from '../rules/divergence.js';
 import { recordBootEndCheck, recordGateCheck, recordGateCheckpoint, recordGateCorrection } from './preservation.js';
 import { beginSwap, completeSwap, endSwap, recordBootEnd, recordSwapContinuation, recordSwapNotice, recordSwapStartWait } from './boot-swap.js';
@@ -294,7 +293,7 @@ const reconciliationInterrupted = (work: WorkRecord, previous: ExecutionView) =>
 };
 /** The divergence a reconciliation incorporates, as the Work records it. */
 const divergenceOf = (work: WorkRecord | null | undefined, request: NonNullable<ExecutionView['request']['reconciliation']>) =>
-  work?.publication?.divergences?.find(item => item.divergenceId === request.divergenceId);
+  reconciliationDivergence(work?.publication, request);
 /** The tip a reconciliation finds on origin (`reconciliationTip`); the human tip itself when the Work does not record its divergence. */
 const originTipOf = (work: WorkRecord | null | undefined, request: NonNullable<ExecutionView['request']['reconciliation']>) =>
   reconciliationTip(divergenceOf(work, request), work?.preservation) ?? request.authorizedRemote;

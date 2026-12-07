@@ -12,7 +12,15 @@ import type {
   StackStop,
 } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
-import { failingReconciliation, lostCommitBlock, queueIncorporation, reconciliationImpediment, reconciliationInForce } from '../rules/reconciliation.js';
+import {
+  failingReconciliation,
+  lostCommit,
+  lostCommitBlock,
+  queueIncorporation,
+  reconciliationDivergence,
+  reconciliationImpediment,
+  reconciliationInForce,
+} from '../rules/reconciliation.js';
 import {
   descriptionCheck,
   type DescriptionTicket,
@@ -133,9 +141,9 @@ function concludeReconciliation(work: WorkRecord, publication: Publication, head
   const inForce = reconciliationInForce(publication);
   if (!inForce) return null;
   inForce.state = 'consumed';
-  const divergence = publication.divergences?.find(item => item.divergenceId === inForce.divergenceId);
+  const divergence = reconciliationDivergence(publication, inForce);
   if (divergence) Object.assign(divergence, { state: 'resolved', resolvedAt: divergence.resolvedAt ?? at });
-  if (divergence?.kind === 'lost') history(work, 'human-commit-reincorporated', executionId, `${divergence.current}->${head}`);
+  if (lostCommit(divergence)) history(work, 'human-commit-reincorporated', executionId, `${divergence.current}->${head}`);
   return inForce;
 }
 /** The history of a block: the block itself (a re-evaluation records its own), and each lost human commit it names as impossible to fetch. */
