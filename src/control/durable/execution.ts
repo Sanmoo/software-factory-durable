@@ -24,7 +24,7 @@ import { fingerprint } from '../rules/repair.js';
 import { pendingScope } from './scope.js';
 import { markPublicationAttempt, markReconciliationExecution } from './publication.js';
 import { attemptsOf, publicationResumes } from '../rules/publication.js';
-import { awaitingExecution, reconciliationInForce } from '../rules/divergence.js';
+import { awaitingExecution, reconciliationInForce } from '../rules/reconciliation.js';
 import type { Session } from './store.js';
 import {
   blockedFailureImpediment,

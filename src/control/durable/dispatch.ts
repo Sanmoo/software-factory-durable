@@ -143,9 +143,8 @@ import {
   type DiscoveryDecision,
   type DiscoveryObservation,
 } from '../rules/publication.js';
+import { awaitingExecution, reconciliationInForce } from '../rules/reconciliation.js';
 import {
-  awaitingExecution,
-  reconciliationInForce,
   comparisonBase,
   knownRemote,
   preservationTips,

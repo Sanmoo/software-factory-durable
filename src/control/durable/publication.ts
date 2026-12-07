@@ -12,7 +12,8 @@ import type {
   StackStop,
 } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
-import { awaitingExecution, reconciliationInForce, divergenceQuestion, reconciliationAnswer } from '../rules/divergence.js';
+import { divergenceQuestion, reconciliationAnswer } from '../rules/divergence.js';
+import { awaitingExecution, reconciliationInForce } from '../rules/reconciliation.js';
 import {
   descriptionCheck,
   type DescriptionTicket,

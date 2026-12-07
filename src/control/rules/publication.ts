@@ -11,7 +11,7 @@ import type {
 import { fenced } from './continuation.js';
 import { preservationClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import { closesOrLinks } from './admission.js';
-import { reconciliationInForce } from './divergence.js';
+import { reconciliationInForce } from './reconciliation.js';
 
 // Pure rules of ticket 14 (spec §2.1/§9.1): what may be published, which pull request is the Work's own, the discovery decision, the
 // shape of the description, the publication request and the next step of a Work. No I/O, clock or randomness.
