@@ -1227,12 +1227,6 @@
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 90."
     },
     {
-      "file": "src/entrypoints/controller/inspection.ts",
-      "function": "answerInspection",
-      "complexity": 16,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 16."
-    },
-    {
       "file": "src/entrypoints/controller/owner.ts",
       "function": "own",
       "complexity": 20,

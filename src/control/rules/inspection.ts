@@ -16,6 +16,7 @@ import type {
   HistoryEntryView,
   InspectionFilter,
   InspectionRole,
+  ListWorkSummary,
   ObservationView,
   PageView,
   QuestionView,
@@ -84,17 +85,17 @@ export function historyEntries(work: Work, filter: InspectionFilter): HistoryEnt
 
 /** Cut a page from its end until its serialization fits `maxBytes` (one protocol frame); at least one item, else nothing. */
 /** A pager always makes progress: a single item larger than the budget is returned through `trim` (a marked, bounded form of it). */
-export function fitPage<T>(
+export function fitPage<T, Trimmed = T>(
   items: T[],
   pageView: PageView,
   size: (items: T[]) => number,
   maxBytes: number,
-  trim?: (item: T) => T,
-): { items: T[]; page: PageView } {
-  let kept = items;
-  while (kept.length > 0 && size(kept) > maxBytes) kept = kept.slice(0, Math.max(0, Math.floor(kept.length * 0.7)));
-  const trimmed = kept.length === 0 && items.length > 0 && trim !== undefined;
-  if (trimmed) kept = [trim(items[0]!)];
+  trim?: (item: T) => Trimmed,
+): { items: (T | Trimmed)[]; page: PageView } {
+  let fitting = items;
+  while (fitting.length > 0 && size(fitting) > maxBytes) fitting = fitting.slice(0, Math.max(0, Math.floor(fitting.length * 0.7)));
+  const trimmed = fitting.length === 0 && items.length > 0 && trim !== undefined;
+  const kept: (T | Trimmed)[] = trimmed ? [trim(items[0]!)] : fitting;
   if (kept.length === items.length && !trimmed) return { items, page: pageView };
   const next = pageView.cursor + kept.length;
   return { items: kept, page: { ...pageView, returned: kept.length, nextCursor: next < pageView.filtered ? next : null, fitted: true } };
@@ -816,6 +817,35 @@ export function compactWork<T extends WorkView>(work: T): T {
       previousExecutions: work.previousExecutions.length,
       nextStep: `factory history ${work.work_id} (history), factory show ${work.work_id} --limit <n> (executions)`,
     },
+  };
+}
+
+/** #567: a Work's bounded `list` form; nothing that grows with its history, Questions or rounds (that stays in `show`/`history`). */
+export function listSummary(work: WorkView): ListWorkSummary {
+  const { execution, dependencies, readiness, stack, bootDeferral } = work;
+  return {
+    work_id: work.work_id,
+    cycle: work.cycle,
+    predecessor: work.predecessor,
+    ticket: work.ticket,
+    repository: work.repository,
+    result: work.result,
+    queue: work.queue,
+    dispatch: work.dispatch,
+    branch: work.branch,
+    pullRequest: work.pullRequest,
+    pendingRecovery: work.pendingRecovery,
+    impediments: work.impediments.map(({ code, nextStep }) => ({ code, nextStep })),
+    execution: execution ? { executionId: execution.executionId, state: execution.state, dispatch: { phase: execution.dispatch.phase } } : null,
+    dependencies: {
+      latest: dependencies.latest
+        ? { conclusion: dependencies.latest.conclusion, ...(dependencies.latest.stackedOn ? { stackedOn: dependencies.latest.stackedOn } : {}) }
+        : null,
+    },
+    ...(readiness ? { readiness: { internal: readiness.internal, flag: { observed: readiness.flag.observed } } } : {}),
+    ...(stack ? { stack: stack.ticket === undefined ? {} : { ticket: stack.ticket } } : {}),
+    ...(bootDeferral ? { bootDeferral: { code: bootDeferral.code } } : {}),
+    omitted: { nextStep: `factory show ${work.work_id}, factory history ${work.work_id}` },
   };
 }
 

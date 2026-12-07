@@ -29,6 +29,7 @@ export type {
   ControlStatus,
   RefusedTicketView,
   ListView,
+  ListWorkSummary,
   LogsView,
   ShowView,
   WorkView,

@@ -6,11 +6,11 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { openControl } from '../../src/control/index.js';
-import type { ListView } from '../../src/control/types.js';
+import type { ListView, WorkNotice } from '../../src/control/types.js';
 import { works } from '../../src/control/durable/admission.js';
 import { seedPublishedWork, store } from './delivery-fixture.js';
 
-async function installation(t: { after(fn: () => Promise<void> | void): void }, count: number, historyEntries = 0) {
+async function installation(t: { after(fn: () => Promise<void> | void): void }, count: number, historyEntries = 0, notices = 0) {
   const root = await mkdtemp(join(tmpdir(), 'factory-list29-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const opened = await store(t, root);
@@ -22,6 +22,8 @@ async function installation(t: { after(fn: () => Promise<void> | void): void }, 
         const document = await tx.doc(works, id, null);
         for (let i = 0; i < historyEntries; i++)
           document.work!.history.push({ at: 'now', event: 'checks-evaluated', origin: 'controller-checks', detail: 'x'.repeat(200) });
+        // Notices accumulate with the Work's rounds and Questions, outside the history.
+        document.work!.notices = Array.from({ length: notices }, (_, i) => ({ noticeId: `n${i}`, body: 'y'.repeat(2048) }) as unknown as WorkNotice);
       }, BACKGROUND_CONTEXT);
     ids.push(id);
   }
@@ -42,6 +44,19 @@ test('list pages by cursor/limit in admission order; queues and selection stay i
   assert.deepEqual([second.works.map(work => work.work_id), second.page.nextCursor], [ids.slice(2), null]);
   const all = (await control.inspect({ kind: 'list' })) as ListView;
   assert.deepEqual([all.works.length, all.page.nextCursor], [3, null]);
+  const stopped = new AbortController();
+  stopped.abort();
+  await control.run(stopped.signal);
+});
+
+test('#567: `list --limit 1` answers a Work that outgrew a frame as its bounded summary, with a cursor', async t => {
+  const { path, ids } = await installation(t, 2, 60, 40);
+  const control = await openControl({ storagePath: path, runtimeInventory: 'unknown' });
+  const view = (await control.inspect({ kind: 'list', limit: 1 })) as ListView;
+  assert.ok(Buffer.byteLength(JSON.stringify(view)) < 63 * 1024, 'fits one frame');
+  assert.deepEqual([view.works.map(work => work.work_id), view.page.nextCursor], [ids.slice(0, 1), 1]);
+  assert.ok(!('history' in view.works[0]!) && !('notices' in view.works[0]!), 'the summary leaves the history to show/history');
+  assert.equal((view.works[0] as unknown as { omitted?: { nextStep: string } }).omitted?.nextStep, `factory show ${ids[0]}, factory history ${ids[0]}`);
   const stopped = new AbortController();
   stopped.abort();
   await control.run(stopped.signal);
