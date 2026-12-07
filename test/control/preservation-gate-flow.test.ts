@@ -6,7 +6,18 @@ import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { AdapterExecutionPorts, ExecutionView, ListView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import { sessionRef, app, executionDoubles, publishOwn, pushWip, type Activation, type GuestWorkspace, type Script } from './publication-doubles.js';
+import {
+  sessionRef,
+  app,
+  executionDoubles,
+  humanPush,
+  leasedPublish,
+  publishOwn,
+  pushWip,
+  type Activation,
+  type GuestWorkspace,
+  type Script,
+} from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // v2 ticket 07 (V2-05..V2-09), flow level: real Control + Pi Durable + temporary SQLite. Doubled: GitHub, clock, the Sandbox (no disk
@@ -458,4 +469,114 @@ test('a lease that fails because origin moved after the Factory read it ends the
   assert.equal(correctionsOf(h).length, 1, 'no second correction, so no second lease');
   assert.match(work.losses![0]!.reason ?? '', new RegExp(`REMOTE_DIVERGED: origin moved to ${human} after the Factory read ${wip}`));
   assert.equal(remote.refs![work.branch!], human);
+});
+
+const human = '1'.repeat(40),
+  integrated = '2'.repeat(40),
+  updated = '3'.repeat(40);
+/**
+ * A first publication of `head`, then a scope update whose Execution sees a human push to the Work branch while it runs (Control's
+ * discovery detects it as a divergence before the boot ends) and leaves `updated` checked out; `correction` is the Builder's answer to the
+ * gate's refusal.
+ */
+async function humanPushDuringUpdate(t: { after(fn: () => Promise<void>): void }, correction: (guest: GuestWorkspace) => Script) {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
+  const work = { branch: '' };
+  const h = await harness(t, remote, guest => [
+    { kind: 'implement', head },
+    { kind: 'publish', publish: leasedPublish, end: 'success' },
+    { kind: 'implement', head: updated, during: world => humanPush(world, work.branch, human) },
+    correction(guest),
+  ]);
+  await h.settle('published', value => value?.publication?.state === 'published' && !value.execution?.slot.held);
+  const { work_id, branch } = (await h.work())!;
+  work.branch = branch!;
+  const accepted = await h.control.accept({
+    request_id: 'scope-1',
+    operation: 'update-scope',
+    work_id,
+    reason: 'Also mention the rollback owner in the smoke page (only that).',
+    origin: 'local-cli',
+  });
+  assert.equal((accepted as { outcome?: string }).outcome, 'accepted');
+  return { ...h, remote };
+}
+const executionsOf = (work: WorkView) => [...work.previousExecutions, ...(work.execution ? [work.execution] : [])];
+const updateOf = (work: WorkView) => executionsOf(work).at(-1)!;
+/** The Builder's correction under the remote's lease semantics: origin moves only while it is still at the expected tip. */
+const leasedCorrection = (guest: GuestWorkspace, result: string, parents: string[]): Script => ({
+  kind: 'publish',
+  publish: (world, activation) => {
+    const policy = activation.pushPolicy as { branch: string; expected: string };
+    Object.assign(guest, { head: result });
+    (world.graph ??= {})[result] = parents;
+    if (world.refs![policy.branch] === policy.expected) world.refs![policy.branch] = result;
+  },
+  end: 'success',
+});
+
+test('a human push during the Execution is integrated by the gate correction, published over exactly the human tip, and stays an ancestor of the origin tip', async t => {
+  const h = await humanPushDuringUpdate(t, guest => leasedCorrection(guest, integrated, [human]));
+  await h.settle(
+    'update ended',
+    value =>
+      executionsOf(value!).length > 1 && updateOf(value!).preservationGate?.attempts.some(item => item.outcome === 'accepted') && !value!.execution?.slot.held,
+  );
+  const work = (await h.work())!;
+  assert.ok(
+    work.publication?.divergences?.some(item => item.current === human),
+    'the human push was detected as a divergence',
+  );
+  assert.deepEqual(
+    updateOf(work).preservationGate?.attempts.map(item => [item.outcome, item.code, item.lease ?? null, item.commit ?? null]),
+    [
+      ['refused', 'HEAD_NOT_PUBLISHED', human, null],
+      ['accepted', null, null, integrated],
+    ],
+  );
+  const [correction] = correctionsOf(h);
+  const remote = 'https://github.com/acme/project.git';
+  assert.deepEqual(correction!.pushPolicy, { branch: work.branch, head: updated, expected: human, remote, wip: true, ancestor: human });
+  assert.ok(
+    correction!.prompt.includes(
+      `git -C /workspace/checkout merge-base --is-ancestor ${human} HEAD && git -C /workspace/checkout push --force-with-lease=refs/heads/${work.branch}:${human} ${remote} HEAD:refs/heads/${work.branch}`,
+    ),
+  );
+  assert.ok(correction!.prompt.includes(`git -C /workspace/checkout fetch ${remote} refs/heads/${work.branch}`));
+  assert.match(correction!.prompt, new RegExp(`rebase your own commits onto ${human}`));
+  // The human commit is still on the Work branch: the origin tip descends from it.
+  assert.equal(h.remote.refs![work.branch!], integrated);
+  assert.deepEqual(h.remote.graph![integrated], [human]);
+  assert.equal(work.preservation?.commit, integrated);
+});
+
+test('a gate correction whose result does not contain the human tip is refused and ends the return of control, never accepted as preservation', async t => {
+  const replaced = '4'.repeat(40);
+  const h = await humanPushDuringUpdate(t, guest => leasedCorrection(guest, replaced, [head]));
+  // GitHub's comparison of the human tip with the result: the human commit is not in it.
+  h.remote.comparisons = {
+    [`${human}...${replaced}`]: {
+      state: 'complete',
+      from: human,
+      to: replaced,
+      status: 'diverged',
+      aheadBy: 1,
+      behindBy: 1,
+      commits: [],
+      files: [],
+      truncated: false,
+    },
+  };
+  await h.settle('loss recorded', value => (value?.losses?.length ?? 0) > 0 && !value!.execution?.slot.held);
+  const work = (await h.work())!;
+  assert.deepEqual(
+    updateOf(work).preservationGate?.attempts.map(item => [item.outcome, item.code]),
+    [
+      ['refused', 'HEAD_NOT_PUBLISHED'],
+      ['refused', 'HUMAN_TIP_REPLACED'],
+    ],
+  );
+  assert.equal(correctionsOf(h).length, 1, 'no further correction under the human lease');
+  assert.notEqual(work.preservation?.commit, replaced, 'the replacing commit is never confirmed as preservation');
+  assert.match(work.losses!.at(-1)!.reason ?? '', new RegExp(`HUMAN_TIP_REPLACED: ${replaced} does not contain ${human}`));
 });

@@ -1,5 +1,6 @@
 import type { CheckpointOutcome, PreservationObservation } from '../../contracts/index.js';
-import type { OriginObservation, PreservationOccasion, PreservationView } from '../types.js';
+import type { OriginObservation, PreservationOccasion, PreservationView, PublicationView } from '../types.js';
+import type { OriginComparison } from './boot-notice.js';
 import { githubWaitDefaultSeconds, isGitHubWait } from './github-wait.js';
 
 // Pure rules of the preservation gate: what it accepts, why it refuses, the instruction that returns a refusal to
@@ -16,6 +17,7 @@ export type GateRefusalCode =
   | 'REMOTE_UNAVAILABLE'
   | 'REMOTE_UNCONFIRMED'
   | 'REMOTE_DIVERGED'
+  | 'HUMAN_TIP_REPLACED'
   | 'GATE_OBSERVATION_UNAVAILABLE';
 export type GateRefusal = { code: GateRefusalCode; detail: string };
 export type GateDecision = { outcome: 'accepted'; commit: string } | ({ outcome: 'refused' } & GateRefusal);
@@ -59,9 +61,56 @@ export function leaseDivergence(decision: GateDecision, origin: OriginObservatio
     detail: `origin moved to ${origin.sha} after the Factory read ${lease}: the lease is never captured again`,
   };
 }
-/** The lease of a return of control: kept once taken; else the origin tip Control read for an unpublished HEAD. */
-export const gateLease = (current: string | null, decision: GateDecision, origin: OriginObservation | null): string | null =>
-  current ?? (unpublishedRefusal(decision) && origin?.state === 'present' ? origin.sha : null);
+/**
+ * The origin tip the corrections of a return of control are leased on. `human`: someone else pushed it to the Work branch, so the
+ * correction integrates it under the Builder's work and publishes over exactly it; the lease never authorizes replacing it.
+ */
+export type GateLease = { sha: string; human: boolean };
+/**
+ * The tips someone else pushed to the Work branch, as far as the Factory knows them: the current tip of every divergence it detected and
+ * the remote a pending reconciliation incorporates. A divergence whose discard the operator authorized is excluded: discarding it is
+ * that answer's decision.
+ */
+export function humanTips(publication: Pick<PublicationView, 'divergences' | 'reconciliation'> | null | undefined): string[] {
+  const detected = (publication?.divergences ?? []).filter(item => item.state !== 'discard-authorized').map(item => item.current);
+  const reconciliation = publication?.reconciliation;
+  const pending =
+    reconciliation?.mode === 'incorporate' && (reconciliation.state === 'authorized' || reconciliation.state === 'executing')
+      ? [reconciliation.authorizedRemote]
+      : [];
+  return [...new Set([...detected, ...pending])];
+}
+/**
+ * The lease of a return of control: kept once taken; else the origin tip Control read for an unpublished HEAD, marked human when it is one
+ * of `human` (`humanTips`).
+ */
+export const gateLease = (
+  current: GateLease | null,
+  decision: GateDecision,
+  origin: OriginObservation | null,
+  human: readonly string[] = [],
+): GateLease | null => current ?? (unpublishedRefusal(decision) && origin?.state === 'present' ? { sha: origin.sha, human: human.includes(origin.sha) } : null);
+/**
+ * An acceptance over a human lease stands only when Control's own comparison of the human tip with the accepted commit shows the tip is
+ * an ancestor of it. A comparison that shows otherwise is a replaced human tip; one that is missing or did not conclude confirms nothing.
+ */
+export function humanTipCheck(decision: GateDecision, lease: GateLease | null, comparison: OriginComparison | null): GateDecision {
+  if (decision.outcome !== 'accepted' || !lease?.human || decision.commit === lease.sha) return decision;
+  const { commit } = decision;
+  if (comparison?.state === 'complete' && comparison.from === lease.sha && comparison.to === commit) {
+    if (comparison.behindBy === 0) return decision;
+    return {
+      outcome: 'refused',
+      code: 'HUMAN_TIP_REPLACED',
+      detail: `${commit} does not contain ${lease.sha}, the commit someone else pushed to the Work branch: a correction never replaces it`,
+    };
+  }
+  return {
+    outcome: 'refused',
+    code: 'REMOTE_UNCONFIRMED',
+    detail: `the Factory's own comparison does not confirm that ${commit} contains ${lease.sha}, the commit someone else pushed to the Work branch`,
+  };
+}
 /**
  * The seconds a refusal waits before the gate reads `origin` again, when it is only Control's own read of `origin` that GitHub refused for
  * a while (its rate limit, its transport): the window GitHub gave, a minute when it gave none. Nothing is wrong with the workspace, so the
@@ -72,6 +121,8 @@ export function gateWaitSeconds(decision: GateDecision, origin: OriginObservatio
   if (!isGitHubWait(origin.cause)) return null;
   return origin.waitSeconds ?? githubWaitDefaultSeconds;
 }
+/** Refusals no correction under the lease can resolve: origin left the leased tip, or a human tip was already replaced. */
+const endingRefusals: readonly GateRefusalCode[] = ['REMOTE_DIVERGED', 'HUMAN_TIP_REPLACED'];
 /**
  * After a refusal: wait for GitHub and read `origin` again (never counted), correct it, check again (nothing observed to correct), or end
  * the boot as a loss (the last refusal, or a divergence).
@@ -83,7 +134,7 @@ export function gateNext(
   origin: OriginObservation | null = null,
 ): 'wait' | 'correct' | 'check-again' | 'end' {
   if (gateWaitSeconds(decision, origin) !== null) return 'wait';
-  if (attempt >= gateRefusalLimit || (decision.outcome === 'refused' && decision.code === 'REMOTE_DIVERGED')) return 'end';
+  if (attempt >= gateRefusalLimit || (decision.outcome === 'refused' && endingRefusals.includes(decision.code))) return 'end';
   return observation.status === 'observed' ? 'correct' : 'check-again';
 }
 /** The HEAD a refusal saw outside origin (local commits, or a branch not yet on origin), if any. */
@@ -98,10 +149,11 @@ const uncommittedRefusals: readonly GateRefusalCode[] = ['WORKSPACE_MODIFIED', '
 export const checkpointable = (decision: GateDecision): boolean => decision.outcome === 'refused' && uncommittedRefusals.includes(decision.code);
 /**
  * The origin tip the checkpoint is published over, like the correction push: only a HEAD that origin does not have is leased, on the tip
- * Control read; a published HEAD, a branch that does not exist yet or a read that failed push without force.
+ * Control read; a published HEAD, a branch that does not exist yet or a read that failed push without force. So does a tip someone else
+ * pushed (`human`): no lease replaces it, and the checkpoint is published only if it already contains that tip.
  */
-export const checkpointLease = (observation: PreservationObservation, origin: OriginObservation | null): string | null =>
-  unpublishedHeads(observation).length > 0 && origin?.state === 'present' ? origin.sha : null;
+export const checkpointLease = (observation: PreservationObservation, origin: OriginObservation | null, human: readonly string[] = []): string | null =>
+  unpublishedHeads(observation).length > 0 && origin?.state === 'present' && !human.includes(origin.sha) ? origin.sha : null;
 /**
  * A commit known on origin, from which the checkpoint scans the commits of HEAD its push would publish: the tip Control read, else the tip
  * the guest saw there. Null when neither is known: the guest then scans what it knows on no remote.
@@ -132,10 +184,10 @@ export function channelWorkspaceNote({ saved, refusal }: { saved: string | null;
 }
 
 /** One check as the Execution records it; a refusal names the lease its correction carries, an acceptance the refused HEADs it discarded. */
-export function gateAttempt(at: string, decision: GateDecision, facts: { lease?: string | null; discarded?: string[] }) {
+export function gateAttempt(at: string, decision: GateDecision, facts: { lease?: GateLease | null; discarded?: string[] }) {
   if (decision.outcome === 'accepted')
     return { at, outcome: 'accepted' as const, code: null, commit: decision.commit, ...(facts.discarded?.length ? { discarded: facts.discarded } : {}) };
-  const leased = unpublishedRefusal(decision) && facts.lease;
+  const leased = unpublishedRefusal(decision) && facts.lease?.sha;
   return { at, outcome: 'refused' as const, code: decision.code, detail: decision.detail, ...(leased ? { lease: leased } : {}) };
 }
 /** The history detail of an acceptance that does not contain HEADs refused earlier: their commits are lost, never silently. */
@@ -144,12 +196,43 @@ export const discardDetail = (occasion: PreservationOccasion, commit: string, di
 
 /**
  * The ONE push of a correction activation: HEAD to the Work branch, with a lease on the origin tip Control read (`lease`), else without
- * force. The Builder Host allows exactly this text (`allowedWipPush`).
+ * force. Over a human tip it first checks in the guest that the tip is an ancestor of HEAD, so a result that dropped it never leaves.
+ * The Builder Host allows exactly this text (`allowedWipPush`).
  */
-export const gateCorrectionPush = (branch: string, remote: string, lease: string | null = null) =>
-  lease
-    ? `git -C /workspace/checkout push --force-with-lease=refs/heads/${branch}:${lease} ${remote} HEAD:refs/heads/${branch}`
+export function gateCorrectionPush(branch: string, remote: string, lease: GateLease | null = null) {
+  const push = lease
+    ? `git -C /workspace/checkout push --force-with-lease=refs/heads/${branch}:${lease.sha} ${remote} HEAD:refs/heads/${branch}`
     : `git -C /workspace/checkout push ${remote} HEAD:refs/heads/${branch}`;
+  return lease?.human ? `git -C /workspace/checkout merge-base --is-ancestor ${lease.sha} HEAD && ${push}` : push;
+}
+/**
+ * What the Builder Host allows in a correction activation (`pushPolicy`): HEAD to the Work branch, leased on the tip Control read; over a
+ * human tip, also the ancestor the push checks first. `head` is the HEAD the refusal saw.
+ */
+export const correctionPushPolicy = (input: { branch: string; head: string; remote: string; lease: GateLease | null }) => ({
+  branch: input.branch,
+  head: input.head,
+  expected: input.lease?.sha ?? null,
+  remote: input.remote,
+  wip: true as const,
+  ...(input.lease?.human ? { ancestor: input.lease.sha } : {}),
+});
+/** The lines of the instruction about the lease: integrate a human tip, never replace it; else publish only while origin is at the tip read. */
+function leaseLines(input: { branch: string; remote: string; lease?: GateLease | null | undefined }): string[] {
+  const { lease } = input;
+  if (!lease)
+    return ['- If origin moved (the push is rejected as non-fast-forward), fetch and integrate the remote tip first, then push again with the same command.'];
+  const rejected = 'If it is rejected, never fetch to retry with another lease: end your turn; the Factory decides.';
+  if (!lease.human) return [`- The push replaces the Work branch only while origin is still at ${lease.sha}, the tip the Factory read. ${rejected}`];
+  return [
+    `- origin holds ${lease.sha}, a commit someone else pushed to the Work branch: it is never replaced. Before you publish, fetch it ` +
+      `(git -C /workspace/checkout fetch ${input.remote} refs/heads/${input.branch}) and integrate it under your work: rebase your own commits onto ` +
+      `${lease.sha} by default, or use the update strategy documented in the repository AGENTS.md. Never drop, squash, reorder or amend its commits ` +
+      `and resolve any conflict yourself; ${lease.sha} must be an ancestor of your HEAD (the push checks it).`,
+    '- The integrated commit enters as work in progress: the gates and the reviews cover it later, not in this activation.',
+    `- The push publishes over exactly ${lease.sha}; a result that does not contain it is refused. ${rejected}`,
+  ];
+}
 
 const occasionText: Record<PreservationOccasion, string> = {
   question: 'your Question is recorded and the environment is about to be shut down while the answer is awaited',
@@ -169,8 +252,9 @@ export function gateCorrectionPrompt(input: {
   refusal: GateRefusal;
   attempt: number;
   branch: string;
+  /** The remote token of the push, for the fetch of a human tip; `origin` when absent. */ remote?: string;
   push: string;
-  /** The origin tip the push is leased on, when Control read one. */ lease?: string | null;
+  /** The origin tip the push is leased on, when Control read one. */ lease?: GateLease | null;
   pullRequest: boolean;
 }): string {
   return [
@@ -180,9 +264,7 @@ export function gateCorrectionPrompt(input: {
       'file that is not ignored, no stash, and HEAD equal to the tip of the Work branch on origin.',
     '- Commit what belongs to the work as work in progress (a WIP commit is fine), delete or ignore what is disposable, and apply or drop every stash.',
     `- Then publish with exactly this command, ALONE as its own bash call (any other push is refused): ${input.push}`,
-    input.lease
-      ? `- The push replaces the Work branch only while origin is still at ${input.lease}, the tip the Factory read. If it is rejected, never fetch to retry with another lease: end your turn; the Factory decides.`
-      : '- If origin moved (the push is rejected as non-fast-forward), fetch and integrate the remote tip first, then push again with the same command.',
+    ...leaseLines({ branch: input.branch, remote: input.remote ?? 'origin', lease: input.lease }),
     input.pullRequest ? '- Do not open, close or edit pull requests here.' : '- No pull request is needed to publish work in progress; do not open one here.',
     'This procedure does not authorize committing secrets, credentials or data that must not be versioned. If the work cannot be published safely, do not commit it: ' +
       'report the impediment instead of forcing the commit (say what blocks it as your final message) and end your turn.',

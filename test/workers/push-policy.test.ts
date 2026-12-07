@@ -101,3 +101,21 @@ test('a gate correction that names the origin tip Control read publishes HEAD wi
     assert.match(pushDenied(command, policy) ?? '', /^PUSH_POLICY_DENIED/, command);
   }
 });
+
+test('a gate correction over a tip someone else pushed publishes only after the guest checked that tip is an ancestor of HEAD, with exactly its lease', () => {
+  const policy = { branch, expected: human, head: local, remote: 'https://github.com/acme/project.git', wip: true as const, ancestor: human };
+  const allowed = allowedWipPush(policy);
+  const leased = `git -C /workspace/checkout push --force-with-lease=refs/heads/${branch}:${human} https://github.com/acme/project.git HEAD:refs/heads/${branch}`;
+  assert.equal(allowed, `git -C /workspace/checkout merge-base --is-ancestor ${human} HEAD && ${leased}`);
+  assert.equal(pushDenied(allowed, policy), null);
+  for (const command of [
+    leased,
+    `git -C /workspace/checkout merge-base --is-ancestor ${factory} HEAD && ${leased}`,
+    `git -C /workspace/checkout merge-base --is-ancestor ${human} HEAD; ${leased}`,
+    `git -C /workspace/checkout merge-base --is-ancestor ${human} HEAD || ${leased}`,
+  ]) {
+    assert.match(pushDenied(command, policy) ?? '', /^PUSH_POLICY_DENIED/, command);
+  }
+  // A malformed ancestor is never part of an allowed command.
+  assert.equal(allowedWipPush({ ...policy, ancestor: 'HEAD' }), leased);
+});

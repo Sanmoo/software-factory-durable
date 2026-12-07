@@ -3,7 +3,7 @@ import type { CheckpointOutcome } from '../../contracts/index.js';
 import type { Session } from './store.js';
 import { works, type WorkRecord } from './admission.js';
 import { liftLiveBlock } from './publication.js';
-import { discardDetail, gateAttempt, recordPreserved, type GateDecision } from '../rules/preservation.js';
+import { discardDetail, gateAttempt, recordPreserved, type GateDecision, type GateLease } from '../rules/preservation.js';
 import type { ExecutionView, PreservationOccasion } from '../types.js';
 
 // v2 ticket 07 (V2-05..V2-08): the durable trace of a preservation gate. Every check Control made is recorded with the Execution it
@@ -40,7 +40,7 @@ export async function recordGateCheck(
     boot: string;
     branch: string;
     decision: GateDecision;
-    /** See the attempt's `lease` and `discarded`. */ lease?: string | null;
+    /** See the attempt's `lease` and `discarded`. */ lease?: GateLease | null;
     discarded?: string[];
     /** An acceptance of the commit the Factory's own checkpoint published: the Work records it as such. */
     checkpoint?: boolean;

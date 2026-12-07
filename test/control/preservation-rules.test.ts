@@ -19,6 +19,8 @@ import {
   gateLossReason,
   gateWaitSeconds,
   gateRefusalLimit,
+  humanTipCheck,
+  humanTips,
   gateRefusedCode,
   leaseDivergence,
   preservedHeads,
@@ -168,7 +170,7 @@ test('the push the instruction names is exactly the one the Builder Host allows 
 });
 
 test('the correction push carries the lease Control read when it has one, and the instruction forbids recapturing it', () => {
-  const push = gateCorrectionPush('factory/3-0b9c6a52', 'origin', other);
+  const push = gateCorrectionPush('factory/3-0b9c6a52', 'origin', { sha: other, human: false });
   assert.equal(push, `git -C /workspace/checkout push --force-with-lease=refs/heads/factory/3-0b9c6a52:${other} origin HEAD:refs/heads/factory/3-0b9c6a52`);
   const prompt = gateCorrectionPrompt({
     occasion: 'ci-wait',
@@ -176,7 +178,7 @@ test('the correction push carries the lease Control read when it has one, and th
     attempt: 1,
     branch: 'factory/3-0b9c6a52',
     push,
-    lease: other,
+    lease: { sha: other, human: false },
     pullRequest: true,
   });
   assert.ok(prompt.includes(push));
@@ -203,8 +205,9 @@ test('after the lease was recorded, an origin that moved away from it is a diver
 test('the lease is the origin tip Control read for the first unpublished HEAD, and is kept for the rest of the return of control', () => {
   const unpublished = gateDecision({ observation: guest({ remote: { state: 'present', sha: other } }), origin });
   const tip = { state: 'present' as const, sha: other };
-  assert.equal(gateLease(null, unpublished, tip), other);
-  assert.equal(gateLease(head, unpublished, tip), head, 'never captured again');
+  assert.deepEqual(gateLease(null, unpublished, tip), { sha: other, human: false });
+  const kept = { sha: head, human: false };
+  assert.equal(gateLease(kept, unpublished, tip, [other]), kept, 'never captured again');
   assert.equal(gateLease(null, unpublished, { state: 'unknown', code: 'ORIGIN_NOT_READ' }), null, 'no read, no lease: the push stays without force');
   assert.equal(gateLease(null, gateDecision({ observation: guest({ modified: 1 }), origin }), tip), null, 'only an unpublished HEAD is leased');
 });
@@ -247,14 +250,14 @@ test('a HEAD outside origin is remembered as refused; one equal to the origin ti
 
 test('the recorded attempt names the lease of an unpublished HEAD and the HEADs an acceptance discarded', () => {
   const unpublished = gateDecision({ observation: guest({ remote: { state: 'present', sha: other } }), origin });
-  assert.deepEqual(gateAttempt('t', unpublished, { lease: other }), {
+  assert.deepEqual(gateAttempt('t', unpublished, { lease: { sha: other, human: true } }), {
     at: 't',
     outcome: 'refused',
     code: 'HEAD_NOT_PUBLISHED',
     detail: `HEAD ${head} is not the tip of the Work branch on origin (${other})`,
     lease: other,
   });
-  assert.equal('lease' in gateAttempt('t', gateDecision({ observation: guest({ stashes: 1 }), origin }), { lease: other }), false);
+  assert.equal('lease' in gateAttempt('t', gateDecision({ observation: guest({ stashes: 1 }), origin }), { lease: { sha: other, human: false } }), false);
   assert.deepEqual(gateAttempt('t', { outcome: 'accepted', commit: head }, { discarded: [other] }), {
     at: 't',
     outcome: 'accepted',
@@ -436,4 +439,85 @@ test("what a published checkpoint left out is a refusal of its own, a stash that
   const left = 'stash entry 0 does not apply on top of the checkpoint and was left out of it';
   assert.deepEqual(checkpointUnkept(left), { code: 'STASH_PRESENT', detail: left });
   assert.equal(checkpointUnkept('u'.repeat(500)).detail.length, 400);
+});
+
+const human = '8'.repeat(40);
+const humanDivergence = (state: string, current = human) => ({ current, state }) as unknown as NonNullable<PublicationView['divergences']>[number];
+
+test('the tips someone else pushed are those of a divergence the Factory detected or of a reconciliation pending, never one whose discard was authorized', () => {
+  const pending = '6'.repeat(40);
+  const dropped = '5'.repeat(40);
+  const publication = {
+    divergences: [humanDivergence('awaiting-answer'), humanDivergence('discard-authorized', dropped), humanDivergence('superseded', '4'.repeat(40))],
+    reconciliation: { mode: 'incorporate', state: 'executing', authorizedRemote: pending },
+  } as unknown as PublicationView;
+  assert.deepEqual(humanTips(publication), [human, '4'.repeat(40), pending]);
+  assert.deepEqual(humanTips({ divergences: [], reconciliation: { mode: 'incorporate', state: 'consumed', authorizedRemote: pending } } as never), []);
+  assert.deepEqual(humanTips(null), []);
+});
+
+test('an unpublished HEAD over a human tip on origin is leased on exactly that tip, marked as one to integrate, never to replace', () => {
+  const tip = { state: 'present' as const, sha: human };
+  const unpublished = gateDecision({ observation: guest({ remote: tip }), origin });
+  assert.deepEqual(gateLease(null, unpublished, tip, [human]), { sha: human, human: true });
+  assert.deepEqual(gateLease(null, unpublished, tip, [other]), { sha: human, human: false }, 'a tip nobody detected as human is the ordinary lease');
+});
+
+test('the correction of a human tip fetches and integrates it, and its one push checks that the tip is an ancestor of HEAD before it publishes over it', () => {
+  const branch = 'factory/3-0b9c6a52';
+  const lease = { sha: human, human: true };
+  const push = gateCorrectionPush(branch, 'https://github.com/acme/project.git', lease);
+  assert.equal(
+    push,
+    `git -C /workspace/checkout merge-base --is-ancestor ${human} HEAD && git -C /workspace/checkout push --force-with-lease=refs/heads/${branch}:${human} https://github.com/acme/project.git HEAD:refs/heads/${branch}`,
+  );
+  const prompt = gateCorrectionPrompt({
+    occasion: 'ci-wait',
+    refusal: { code: 'HEAD_NOT_PUBLISHED', detail: 'x' },
+    attempt: 1,
+    branch,
+    remote: 'https://github.com/acme/project.git',
+    push,
+    lease,
+    pullRequest: true,
+  });
+  assert.ok(prompt.includes(push));
+  assert.ok(prompt.includes(`git -C /workspace/checkout fetch https://github.com/acme/project.git refs/heads/${branch}`));
+  assert.match(prompt, new RegExp(`${human}, a commit someone else pushed to the Work branch: it is never replaced`));
+  assert.match(prompt, new RegExp(`rebase your own commits onto ${human}`));
+  assert.match(prompt, /update strategy documented in the repository AGENTS\.md/);
+  assert.match(prompt, /never drop, squash, reorder or amend/i);
+  assert.match(prompt, /work in progress: the gates and the reviews cover it later/);
+  assert.match(prompt, /never fetch to retry with another lease/i);
+  assert.doesNotMatch(prompt, /The push replaces the Work branch/);
+});
+
+test("an acceptance over a human lease stands only when the accepted commit contains the human tip by Control's own comparison", () => {
+  const lease = { sha: human, human: true };
+  const accepted = { outcome: 'accepted' as const, commit: head };
+  const compared = (behindBy: number) => ({ state: 'complete' as const, from: human, to: head, behindBy, truncated: false, commits: [] });
+  assert.equal(humanTipCheck(accepted, lease, compared(0)), accepted);
+  assert.deepEqual(humanTipCheck(accepted, lease, compared(1)), {
+    outcome: 'refused',
+    code: 'HUMAN_TIP_REPLACED',
+    detail: `${head} does not contain ${human}, the commit someone else pushed to the Work branch: a correction never replaces it`,
+  });
+  const unknown = humanTipCheck(accepted, lease, { state: 'unknown', code: 'GITHUB_QUERY_FAILED' });
+  assert.equal(unknown.outcome === 'refused' && unknown.code, 'REMOTE_UNCONFIRMED');
+  assert.equal(humanTipCheck(accepted, lease, null).outcome, 'refused', 'no comparison confirms nothing');
+  assert.equal(humanTipCheck(accepted, lease, { ...compared(0), from: other }).outcome, 'refused', 'a comparison of other commits proves nothing');
+  // Nothing to check: no human lease, the human tip itself, or a refusal.
+  assert.equal(humanTipCheck(accepted, { sha: human, human: false }, null), accepted);
+  assert.equal(humanTipCheck({ outcome: 'accepted', commit: human }, lease, null).outcome, 'accepted');
+  const refused = gateDecision({ observation: guest({ stashes: 1 }), origin });
+  assert.equal(humanTipCheck(refused, lease, null), refused);
+  // A replaced human tip ends the return of control: no push under its lease can bring it back.
+  assert.equal(gateNext(1, guest(), humanTipCheck(accepted, lease, compared(1))), 'end');
+});
+
+test("the Factory's own checkpoint is never leased on a human tip: its push then only fast-forwards over it", () => {
+  const observation = guest({ modified: 1, remote: { state: 'present', sha: human } });
+  const tip = { state: 'present' as const, sha: human };
+  assert.equal(checkpointLease(observation, tip), human);
+  assert.equal(checkpointLease(observation, tip, [human]), null);
 });

@@ -176,6 +176,11 @@ const bootstrap = z.strictObject({
         .optional(),
       // v2 ticket 07: the fast-forward push of HEAD an activation gets after a preservation gate refusal (`head`/`expected` unused).
       wip: z.literal(true).optional(),
+      // The commit someone else pushed that a `wip` push checks as an ancestor of HEAD before it publishes over it.
+      ancestor: z
+        .string()
+        .regex(/^[0-9a-f]{40}$/)
+        .optional(),
     })
     .optional(),
   review: z
