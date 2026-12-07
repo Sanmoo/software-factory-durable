@@ -89,10 +89,13 @@ function developerRequestsNote(requests: readonly AuthorizedRequest[]) {
   ].join('\n');
 }
 
-/** The own review subject of a reconciliation capture (present only with the incorporated tip an ancestor of HEAD), or null. */
-function reconciliationSubject(handoff: ProposalHandoff) {
+/**
+ * The own review subject of a reconciliation capture (present only with the incorporated tip an ancestor of HEAD), or null. Only a
+ * reconciliation has `incorporated` changes: a repair over a human commit also captures it as an ancestor, but its subject stays base-relative.
+ */
+function reconciliationSubject(handoff: ProposalHandoff, incorporated: unknown) {
   const patch = handoff.patches.own;
-  if (!patch || !handoff.ownChanged || handoff.preserved?.ancestor !== true) return null;
+  if (!incorporated || !patch || !handoff.ownChanged || handoff.preserved?.ancestor !== true) return null;
   return { patch, tip: handoff.preserved.commit, changed: handoff.ownChanged, truncated: handoff.ownChangedTruncated === true };
 }
 
@@ -144,9 +147,8 @@ export function planReviews(input: {
     // Required = must be read COMPLETELY (truncation continued) for a clean conclusion: index, preserved sources, non-empty patches. The patches
     // already show every changed line, so the changed files are context the reviewer reads as its judgement needs.
     // A reconciliation review judges the Builder's OWN patch (incorporated remote tip..HEAD) and own changed files; the
-    // base-relative patch and the incorporated human files are context only, never required changes to judge. A repair over a human commit
-    // also captures it as an ancestor, but its subject stays the base-relative patch (the merged base is not the Builder's own work).
-    const own = input.incorporatedChanges ? reconciliationSubject(handoff) : null;
+    // base-relative patch and the incorporated human files are context only, never required changes to judge.
+    const own = reconciliationSubject(handoff, input.incorporatedChanges);
     const patches = (
       own ? [own.patch, handoff.patches.staged, handoff.patches.unstaged] : (['committed', 'staged', 'unstaged'] as const).map(name => handoff.patches[name])
     )

@@ -6,12 +6,14 @@ import type {
   PublicationView,
   ReadinessView,
   RepairReason,
+  RepairRequest,
   RepairUpdate,
   WorkCorrection,
 } from '../types.js';
 import { fenced } from './continuation.js';
 import { feedbackSection, isHumanReason, retryOrCancelStep } from './feedback.js';
 import { notPublishableImpediment } from './dependencies.js';
+import { humanTips } from './preservation.js';
 
 // Pure rules of ticket 22 (spec §4.3, §9.2, §9.3, §10): which observed facts of the Work's OWN pull request are EFFECTIVE impediments the
 // Builder can repair (confirmed conflict, a current required check that failed, a strict requirement that effectively demands updating
@@ -253,6 +255,11 @@ export function updateTarget(
   const tip = (base ? null : baseTip) ?? tips[0] ?? null;
   return { tip, branch: base?.subject ?? null, ancestors: [...new Set(tip ? [...tips, tip] : tips)] };
 }
+/** The latest commit someone else pushed to the Work branch, recorded with the repair request so it updates by merge and keeps it. */
+export function repairHumanTip(publication: Parameters<typeof humanTips>[0]): Pick<RepairRequest, 'humanTip'> {
+  const tip = humanTips(publication).at(-1);
+  return tip ? { humanTip: tip } : {};
+}
 /** A correction that only rebases a Stacked Work onto its Base's new head: required for the merge, so never charged to the budget. */
 export const freeCorrection = (reasons: readonly RepairReason[] | undefined) =>
   Boolean(reasons?.length) && reasons!.every(item => item.code === 'BASE_UPDATE_REQUIRED');
@@ -309,12 +316,7 @@ function fetchStep(update: NonNullable<ReturnType<typeof updateTarget>>, input: 
     'for this repair, never onto a newer FETCH_HEAD. If it fails, the base was rewritten: stop and report it; '
   );
 }
-/**
- * The repair section of the Builder's first prompt (continue or replacement): the effective reasons with their evidence (fenced data,
- * never instructions), what to do and what never to do. The push happens only in the publication activation the Factory requests after
- * the verification, with an explicit lease (ticket 14/21).
- */
-export function repairSection(input: {
+type RepairSectionInput = {
   correctionId: string;
   base: string;
   branch: string;
@@ -326,28 +328,35 @@ export function repairSection(input: {
   baseTip?: string | null | undefined;
   /** The latest commit someone else pushed to the branch (`RepairRequest.humanTip`): it must stay an ancestor of HEAD. */
   humanTip?: string | undefined;
-}): string[] {
+};
+/** How to update the branch with the base, when the reasons require it: merge (configured, or over a human commit) or rebase. */
+function updateStep(input: RepairSectionInput): string[] {
   const update = updateTarget(input.reasons, input.baseTip ?? null);
-  const onto = update?.tip ?? 'FETCH_HEAD';
-  const fetch = update ? fetchStep(update, input) : '';
+  if (!update) return [];
+  const fetch = fetchStep(update, input);
   const unresolvable = 'a conflict you cannot resolve without changing the request goes to ask_user.';
-  const strategy = !update
-    ? []
-    : updateStrategy(input.reasons, input.repairUpdate, Boolean(input.humanTip)) === 'merge'
-      ? [
-          `${fetch}${
-            input.humanTip
-              ? `your branch holds ${input.humanTip}, a commit someone else pushed to this branch, and it is never rewritten: `
-              : 'this repository updates a repair by merge: '
-          }MERGE the base into your branch with git -C ${input.checkout} merge --no-ff ${onto} and ` +
-            `resolve the conflicts in that merge commit keeping the intent of both sides; ${unresolvable} NEVER rebase, amend, reset or squash any commit.` +
-            (input.humanTip ? ` git -C ${input.checkout} merge-base --is-ancestor ${input.humanTip} HEAD must succeed (the Factory checks it).` : ''),
-        ]
-      : [
-          `${fetch}rebase every commit of your branch onto ${update.tip ?? 'it'}, whoever authored it; resolve conflicts keeping the intent of both sides; ${unresolvable} A rebase rewrites the published branch: if the preservation ` +
-            'gate at the end of the boot refuses your rebased HEAD, publish it only with the leased push the preservation gate gives you, and never reset to the ' +
-            'published tip to satisfy the gate (that discards the repair).',
-        ];
+  if (updateStrategy(input.reasons, input.repairUpdate, Boolean(input.humanTip)) === 'rebase')
+    return [
+      `${fetch}rebase every commit of your branch onto ${update.tip ?? 'it'}, whoever authored it; resolve conflicts keeping the intent of both sides; ${unresolvable} A rebase rewrites the published branch: if the preservation ` +
+        'gate at the end of the boot refuses your rebased HEAD, publish it only with the leased push the preservation gate gives you, and never reset to the ' +
+        'published tip to satisfy the gate (that discards the repair).',
+    ];
+  const why = input.humanTip
+    ? `your branch holds ${input.humanTip}, a commit someone else pushed to this branch, and it is never rewritten: `
+    : 'this repository updates a repair by merge: ';
+  const kept = input.humanTip ? ` git -C ${input.checkout} merge-base --is-ancestor ${input.humanTip} HEAD must succeed (the Factory checks it).` : '';
+  return [
+    `${fetch}${why}MERGE the base into your branch with git -C ${input.checkout} merge --no-ff ${update.tip ?? 'FETCH_HEAD'} and ` +
+      `resolve the conflicts in that merge commit keeping the intent of both sides; ${unresolvable} NEVER rebase, amend, reset or squash any commit.${kept}`,
+  ];
+}
+/**
+ * The repair section of the Builder's first prompt (continue or replacement): the effective reasons with their evidence (fenced data,
+ * never instructions), what to do and what never to do. The push happens only in the publication activation the Factory requests after
+ * the verification, with an explicit lease (ticket 14/21).
+ */
+export function repairSection(input: RepairSectionInput): string[] {
+  const strategy = updateStep(input);
   const lines = input.reasons
     .slice(0, 16)
     .map(

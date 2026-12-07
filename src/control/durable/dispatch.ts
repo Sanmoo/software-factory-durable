@@ -233,7 +233,7 @@ import {
 import { reconcileExecution } from './recovery.js';
 import type { WorkerCompletion, WorkerQuestion } from '../../workers/index.js';
 import type { Session } from './store.js';
-import { fingerprint, queueOrder, repairSection, repairTriggers, observationDriven, updateTarget } from '../rules/repair.js';
+import { fingerprint, queueOrder, repairHumanTip, repairSection, repairTriggers, observationDriven, updateTarget } from '../rules/repair.js';
 import { baseHeadOf, observeRepair, recordRepairRevalidation } from './repair.js';
 import { retargetedJoin } from '../rules/stack-rebase.js';
 import { arrangedByPerson, pileStop, rightAbove, sameStop } from '../rules/stack-stops.js';
@@ -4257,7 +4257,7 @@ export function createDispatcher(deps: {
         headSha: reasons[0]!.headSha,
         baseTip: evaluation.pullRequest.baseTip,
         ...(configured.repairUpdate ? { update: configured.repairUpdate } : {}),
-        ...(humanTips(fresh.publication).length ? { humanTip: humanTips(fresh.publication).at(-1)! } : {}),
+        ...repairHumanTip(fresh.publication),
       },
     };
   }
