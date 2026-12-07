@@ -179,7 +179,12 @@ export async function reconcileLambdaInstallation(
   for (const start of planned.unansweredStarts) {
     const closed =
       allEnded &&
-      (await closeUnansweredLambdaStart(dependencies, { environment: start.environment as EnvironmentRef, boot: start.boot as BootRef }).catch(() => false));
+      (await closeUnansweredLambdaStart(
+        dependencies,
+        { environment: start.environment as EnvironmentRef, boot: start.boot as BootRef },
+        'lambda',
+        'MICROVM_START_UNCONFIRMED',
+      ).catch(() => false));
     boots.push({ ...start, action: closed ? 'closed' : 'left-open' });
   }
   // An inventory that found nothing of the installation running and nothing open leaves no record: there is nothing to account for.

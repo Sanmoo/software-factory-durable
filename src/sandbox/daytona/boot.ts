@@ -1,6 +1,7 @@
 import type { EnvironmentRef } from '../prepare.js';
 import type { BootLaunch, BootMachine, BootMachineView, BootRecord } from '../lambda/boot.js';
 import { installationTagKey, workTagKey } from '../lambda/installation.js';
+import { ingressHost, type GuestIngress } from '../lambda/ssh-transport.js';
 import { guestSshPort, type IngressToken } from '../lambda/transport.js';
 import { readDaytonaWorkImage } from './image.js';
 import type { DaytonaProfile } from './profile.js';
@@ -34,6 +35,15 @@ const conditions: Record<string, BootMachineView['condition']> = {
   error: 'failed',
   build_failed: 'failed',
 };
+
+/**
+ * The Daytona ingress: the preview URL of the bridge port (its host names the port and the Sandbox), the short preview token of that port in
+ * `X-Daytona-Preview-Token`, and the header that skips Daytona's browser warning page. NOT PROVEN against Daytona.
+ */
+export const daytonaIngress: GuestIngress = ({ endpoint }) =>
+  ingressHost.test(endpoint)
+    ? { url: `wss://${endpoint}/`, tokenHeader: 'X-Daytona-Preview-Token', headers: { 'X-Daytona-Skip-Preview-Warning': 'true' } }
+    : null;
 
 /** The host of a preview URL (`https://<port>-<sandbox>.<proxy domain>`); `null` when it is not an https URL. */
 function previewHost(url: string): string | null {
