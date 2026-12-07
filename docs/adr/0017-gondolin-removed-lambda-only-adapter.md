@@ -36,3 +36,5 @@ construir. Manter a lista, em vez de voltar ao objeto `sandbox` único, deixa o 
 
 - O Daytona reintroduz só o que de fato variar entre os adapters.
 - Uma instalação ou Release antiga com Gondolin não sobe nem é convertida; o Operador reconfigura com `lambda`.
+- O manifesto de uma Release anterior que traz `guestAssets` continua sendo lido, com o campo ignorado, para que upgrade e rollback entre
+  Releases sigam funcionando: é mecânica de Release, não compatibilidade com o Gondolin.
