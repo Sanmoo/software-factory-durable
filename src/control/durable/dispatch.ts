@@ -492,6 +492,25 @@ function credentialLifecycle(deps: {
   };
 }
 
+/** How long an administrative stop waits for the session its Builder left (a local read) before ending without it. */
+const leftSessionWaitMs = 2000;
+/**
+ * The session the Builder of `execution` left in its ceased `boot`. The stop closed the worker's channel before its completion could come
+ * back, so the Host looks it up in the boot. Bounded: a lookup that fails or does not answer only leaves the end without a session.
+ */
+const leftSessionOf = async (ports: Pick<ExecutionPorts, 'workers' | 'reviews'>, workId: string, boot: string, execution: ExecutionView) =>
+  (await Promise.race([
+    ports.workers
+      .observeLeftSession?.({
+        workId,
+        boot,
+        executionId: execution.executionId,
+        invocationId: execution.invocationId,
+        launch: { ...observedSessionPolicies(execution.request.policies), handoff: Boolean(ports.reviews) },
+      })
+      .catch(() => null),
+    new Promise<null>(resolve => setTimeout(resolve, leftSessionWaitMs, null).unref()),
+  ])) ?? null;
 /** The policies of the next session a recorded session is checked against (only those the request sets). */
 function observedSessionPolicies(policies: ExecutionView['request']['policies']) {
   return {
@@ -2282,9 +2301,10 @@ export function createDispatcher(deps: {
       const shown = await readWork(session, current.work_id);
       if (shown?.execution?.executionId !== id) return false;
       if (shown.execution.state === 'started') {
+        const left = await leftSessionOf(ports, current.work_id, ownBoot, shown.execution);
         const ended = forced
-          ? await recordEnd(session, current.work_id, id, 'failure', 'ADMINISTRATIVE_STOP_FORCED', null, elapsed())
-          : await recordEnd(session, current.work_id, id, 'stopped', 'ADMINISTRATIVE_STOP', null, elapsed());
+          ? await recordEnd(session, current.work_id, id, 'failure', 'ADMINISTRATIVE_STOP_FORCED', null, elapsed(), left)
+          : await recordEnd(session, current.work_id, id, 'stopped', 'ADMINISTRATIVE_STOP', null, elapsed(), left);
         if (ended.kind !== 'advanced') return false;
         if (forced) {
           await releaseAfterCessation(session, current.work_id, id, 'confirmed');

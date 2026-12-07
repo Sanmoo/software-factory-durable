@@ -117,6 +117,8 @@ export function recoveryDoubles(
     observeStart?: boolean;
     /** The Workers observe every recorded Builder session as intact and compatible (absent: no session observation is composed). */
     observeSession?: boolean;
+    /** The session the Host finds a stopped Builder invocation left in its boot (`hang`: the lookup never answers). Absent: not composed. */
+    leftSession?: WorkerSessionRef | null | 'hang';
     reviews?: boolean;
     review28?: Review28;
     onPrepare?: () => Promise<void>;
@@ -533,6 +535,23 @@ export function recoveryDoubles(
       ...(options.observeSession
         ? { observe: async (input: { session: WorkerSessionRef }) => ({ session: { state: 'compatible' as const, session: input.session }, limitations: [] }) }
         : {}),
+      ...(options.leftSession === undefined
+        ? {}
+        : {
+            observeLeftSession: ({
+              launch: _launch,
+              ...input
+            }: {
+              workId: string;
+              boot: string;
+              executionId: string;
+              invocationId: string;
+              launch: unknown;
+            }) => {
+              log('observe-left-session', input);
+              return options.leftSession === 'hang' ? new Promise<never>(() => {}) : Promise.resolve(options.leftSession ?? null);
+            },
+          }),
       ...(options.observeStart === false
         ? {}
         : { observeStart: (input: { workId: string; executionId: string; invocationId: string }) => workers.observeStart(input) }),

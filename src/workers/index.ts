@@ -9,9 +9,11 @@ import {
   mcpCallsSchema,
   overageSchema,
   readPreservedSession,
+  sessionRefOfInvocation,
   sessionRefSchema,
   workerLaunchSchema,
   workerOwnerEndpoint,
+  workerRuntimeDirectory,
   workerQuestionSchema,
   type WorkerLaunch,
 } from '../platform/host/index.js';
@@ -29,7 +31,16 @@ export type { QuestionObservation } from './question-observation.js';
 import { observeInvocationSessionUsage, observeSessionCopyUsage, observeSessionUsage, type SessionUsage, type SessionUsageCache } from './session-usage.js';
 export { claudeCodeUsage, sessionUsage, type SessionUsage, type SessionUsageEntry } from './session-usage.js';
 import { readClaudeCodeCredential } from './claude-code.js';
-import { harnessOf, runtimeProfileOf, harnesses, type Harness, type InterruptionCause, type ReviewOpinion, type StartProfile } from '../contracts/index.js';
+import {
+  harnessOf,
+  runtimeProfileOf,
+  harnesses,
+  sessionFormats,
+  type Harness,
+  type InterruptionCause,
+  type ReviewOpinion,
+  type StartProfile,
+} from '../contracts/index.js';
 import type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
 export type { ReviewerProfile, Invocation } from './worker-start.js';
 export type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
@@ -257,6 +268,21 @@ const handoffEventSchema = z.union([
   }),
 ]);
 
+/** The profile of a Builder session this facade launches under `launch`: what a continued session must have been recorded with. */
+const builderSessionProfile = (
+  configuration: Configuration,
+  launch: Pick<Invocation, 'skillPack' | 'copyOutput' | 'editSourceMaxBytes'> & { handoff: boolean },
+) => {
+  const profile = configuration.profiles?.builder ?? configuration.profile;
+  return {
+    harness: harnessOf(profile.harness),
+    sdkProfile: runtimeProfileOf(profile),
+    providerId: profile.providerId,
+    modelId: profile.modelId,
+    skillPack: launch.skillPack ?? null,
+    tools: builderToolNames(launch),
+  };
+};
 /** Trusted Control caller must have confirmed admission/reservation BEFORE this
  * operation. This Host facade neither grants authority nor runs a caller SDK. */
 export function createWorkers(configuration?: Configuration) {
@@ -400,17 +426,37 @@ export function createWorkers(configuration?: Configuration) {
       if (read.sha256 !== recorded.data.sha256 || read.sessionId !== recorded.data.sessionId || read.data.length !== recorded.data.bytes) {
         return { session: { state: 'altered', code: 'SESSION_HASH_MISMATCH', differences: [] }, limitations };
       }
-      const profile = configuration.profiles?.builder ?? configuration.profile;
-      const differences = compareSessionProfile(recorded.data.profile, {
-        harness: harnessOf(profile.harness),
-        sdkProfile: runtimeProfileOf(profile),
-        providerId: profile.providerId,
-        modelId: profile.modelId,
-        skillPack: input.next.skillPack ?? null,
-        tools: builderToolNames(input.next),
-      });
+      const differences = compareSessionProfile(recorded.data.profile, builderSessionProfile(configuration, input.next));
       if (differences.length) return { session: { state: 'incompatible', code: 'SESSION_PROFILE_CHANGED', differences }, limitations };
       return { session: { state: 'compatible', session: recorded.data }, limitations };
+    },
+    /**
+     * `observe`, left-session facet: the session a Builder invocation left in the runtime tree of `boot` when an administrative stop
+     * ended it before its completion came back, found by its worker's launch record (never a guess: none or more than one names nothing). Its
+     * profile is the one this facade launches Builders with, under the `launch` policies of that invocation. Read-only and confined.
+     */
+    async observeLeftSession(input: {
+      workId: string;
+      boot: string;
+      executionId: string;
+      invocationId: string;
+      launch: Pick<Invocation, 'skillPack' | 'copyOutput' | 'editSourceMaxBytes'> & { handoff: boolean };
+    }): Promise<WorkerSessionRef | null> {
+      if (!configuration) return null;
+      const { root } = configuration;
+      const found = await sessionRefOfInvocation(root, workerRuntimeDirectory(root, input.boot), input);
+      if (found.state !== 'found') return null;
+      const profile = builderSessionProfile(configuration, input.launch);
+      const read = await readPreservedSession(root, found.ref, sessionFormats[profile.harness]);
+      if (read.state !== 'read') return null;
+      return sessionRefSchema.parse({
+        ref: found.ref,
+        sessionId: read.sessionId,
+        sha256: read.sha256,
+        bytes: read.data.length,
+        format: sessionFormats[profile.harness],
+        profile,
+      });
     },
     async deliver(worker: string, directive: WorkerDirective): Promise<DeliveryResult> {
       const entry = live.get(worker);

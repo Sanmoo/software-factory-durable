@@ -611,6 +611,8 @@ export async function composeProductionExecution(input: ProductionInput): Promis
       // Ticket 28: a reviewer's complete opinion record located without its notification (partial review recovery).
       observeOpinion: input => workers.observeOpinion(input),
       observeQuestion: input => workers.observeQuestion(input),
+      // The session a Builder left in its boot when an administrative stop ended it before its completion.
+      observeLeftSession: input => workers.observeLeftSession(input),
 
       // Ticket 29: model usage of preserved sessions, for `factory usage` (read-only).
       observeUsage: input => workers.observeUsage(input),
