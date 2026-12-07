@@ -56,8 +56,17 @@ async function effectiveDiagnostics(root: string, released: boolean, configurati
       claudeCode.map(async ({ role, file }) => ({ ...(await claudeCodeCredentialDiagnostic(join(root, file))), id: `claude-code-credential:models.${role}` })),
     )),
     ...(await dashboardDiagnostics(root, configuration.effective.dashboard)),
+    ...configuration.effective.repositories.filter(repository => !repository.requireBaseProtection).map(unverifiedBaseDiagnostic),
   ];
 }
+/** A risk the Operator accepted for one repository: a warning that never blocks; the doctor does not check the real protection. */
+const unverifiedBaseDiagnostic = (repository: { repository: string; base: string }): Diagnostic => ({
+  id: `base-protection:${repository.repository}`,
+  status: 'unverified',
+  message: `The base branch \`${repository.base}\` of ${repository.repository} is not verified: the Operator set requireBaseProtection: false and accepted the risk. The Factory App's publication token and the Builder, in any Sandbox adapter, can push or merge directly to it.`,
+  nextStep:
+    'None required. To require again that the base branch requires a pull request by a rule the Factory App cannot bypass, remove requireBaseProtection (or set it to true) and restart the controller.',
+});
 /** `lambdaService` (v2 ticket 02): composition input for a Lambda installation's account diagnosis (the `aws` CLI by default).
  * `hostTool`: composition input for the host tool diagnosis of the SSH channel (`ssh`, `websocat`; the real PATH by default).
  * `daytonaService`: composition input for a Daytona entry's organization diagnosis (the Daytona SDK by default). */

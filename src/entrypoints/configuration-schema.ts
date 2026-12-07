@@ -126,6 +126,8 @@ const repository = z.strictObject({
   stackedPullRequests: z.boolean().default(false),
   /** How a repair updates the branch with the base on a conflict or a strict rule: `rebase` (default) or `merge`. */
   repairUpdate: z.enum(['rebase', 'merge']).default('rebase'),
+  /** Publication requires the base branch to require a pull request by a rule the Factory App cannot bypass; `false` accepts the risk. */
+  requireBaseProtection: z.boolean().default(true),
 });
 // Readable ONLY for native dependency reads (a blocker in another repository): never a Ticket origin, never executable, no base/label/limits.
 const dependencyRepository = z.strictObject({

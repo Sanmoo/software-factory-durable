@@ -62,3 +62,25 @@ test('ADR 0017: doctor refuses a configuration naming the Gondolin adapter with 
   assert.equal(gondolin.status, 2);
   assert.deepEqual(gondolin.report.configuration, { valid: false, errors: [{ code: 'SANDBOX_CONFIGURATION_INVALID', path: 'sandboxes.0.adapter' }] });
 });
+
+test('doctor warns, without changing its exit code, for each repository whose base branch publication does not verify', async () => {
+  const required = await diagnose(configuration);
+  const optedOut = await diagnose(
+    configuration.replace('workflows: false', 'workflows: false\n    requireBaseProtection: false') +
+      '  - {repository: owner/other, base: trunk, installationId: 456, workflows: false, requireBaseProtection: true}\n',
+  );
+  assert.equal(optedOut.report.configuration.valid, true);
+  assert.deepEqual([optedOut.status, optedOut.report.code], [required.status, required.report.code]);
+  const warnings = (report: { checks: { id: string }[] }) => report.checks.filter(check => check.id.startsWith('base-protection:'));
+  assert.deepEqual(warnings(required.report), []);
+  assert.deepEqual(warnings(optedOut.report), [
+    {
+      id: 'base-protection:owner/project',
+      status: 'unverified',
+      message:
+        "The base branch `main` of owner/project is not verified: the Operator set requireBaseProtection: false and accepted the risk. The Factory App's publication token and the Builder, in any Sandbox adapter, can push or merge directly to it.",
+      nextStep:
+        'None required. To require again that the base branch requires a pull request by a rule the Factory App cannot bypass, remove requireBaseProtection (or set it to true) and restart the controller.',
+    },
+  ]);
+});

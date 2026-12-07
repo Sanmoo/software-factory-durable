@@ -11,7 +11,9 @@ Para o Developer nada muda: a mesma Declaração de ambiente (`.factory/Dockerfi
 
 Os mesmos requisitos de repositório da [instalação Lambda](lambda-installation.md) valem aqui, a começar pela branch base
 protegida: o Builder tem o token de escrita durante a Execução, e quem impede escrita fora da branch do Trabalho é a
-proteção do repositório.
+proteção do repositório. O opt-out por repositório também vale aqui: com `requireBaseProtection: false`
+([configuração](local-installation.md)), o Operador aceita que a branch base fique sem barreira, e o Builder no Daytona
+consegue fazer push ou merge direto nela, como o token de publicação da App.
 
 ## 1. Pré-requisitos
 

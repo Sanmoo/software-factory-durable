@@ -102,6 +102,7 @@ import { createRepairDesk } from './repair.js';
 import { acceptRepairRequest, createFeedbackDesk } from './feedback.js';
 import { queueOrder } from '../rules/repair.js';
 import { unpublishedClaim } from '../rules/claims.js';
+import { unverifiedBaseOf } from '../rules/publication.js';
 import {
   boundedListWork,
   chainOf,
@@ -771,7 +772,13 @@ export async function openControl(input: {
       },
       limits: limitsOf(work, impediments),
       unpublishedClaim: unpublishedClaim(work.claim),
+      ...unverifiedBaseView(work),
     };
+  };
+  /** The configuration in force, read on each view: the base branch a Work's publication does not verify, by the Operator's decision. */
+  const unverifiedBaseView = (work: WorkRecord) => {
+    const unverifiedBase = unverifiedBaseOf(work.repository.base, configuredRepository(work.repository.repository)?.requireBaseProtection);
+    return unverifiedBase ? { unverifiedBase } : {};
   };
   // Presentation of limits/reservations/consumption, timeout, duration (live monotonic when THIS process runs it) and the action required.
   const limitsOf = (work: WorkRecord, impediments: Impediment[]): LimitsView => {

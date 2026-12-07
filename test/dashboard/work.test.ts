@@ -184,6 +184,15 @@ test('a Stacked Work shows the Base it is stacked over in the Dependency dimensi
   assert.match(jira.text, /<dt>Dependência<\/dt>\s*<dd><b>empilhado sobre PAG-6<\/b>/, 'a Card Base is named by its key');
 });
 
+test("a Work of a repository that does not require base protection says its base branch was not verified by the Operator's decision", async () => {
+  const work = show as Extract<ShowView, { kind: 'work' }>;
+  const unverifiedBase = { code: 'BASE_PROTECTION_NOT_REQUIRED' as const, branch: 'main', message: 'The base branch is not verified.' };
+  const { text } = await rendered('/works/w-1', { show: { ...work, work: { ...work.work, unverifiedBase } } });
+  assert.ok(text.includes('A branch base do repositório, <code>main</code>, não foi verificada por decisão do Operador'), text);
+  assert.ok(text.includes('BASE_PROTECTION_NOT_REQUIRED') && text.includes('The base branch is not verified.'));
+  assert.ok(!(await rendered('/works/w-1', { show })).text.includes('não foi verificada'));
+});
+
 test('a Work held by the Harness quota waits for it until its reset', async () => {
   const work = show as Extract<ShowView, { kind: 'work' }>;
   const quota = {
