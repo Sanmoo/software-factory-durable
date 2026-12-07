@@ -20,6 +20,8 @@ confere a proteção da base.
 
 O outro adapter de Sandbox é o `daytona` ([instalação Daytona](daytona-installation.md)); a release se
 constrói e se instala como descrito em [release](local-installation.md#release-incremento-32).
+A unidade de serviço do controlador é a mesma; como a Instalação avisa o time e como alertar sobre o controlador
+parado está em [Avisos e alertas](local-installation.md#avisos-e-alertas-quem-fica-sabendo-do-quê).
 
 ## 1. Preparar a conta (uma vez por instalação)
 

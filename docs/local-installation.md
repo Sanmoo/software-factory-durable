@@ -563,6 +563,107 @@ recusa a partida, não imprime o aviso e o `doctor` não reporta. Ligar `auth` n
    `RELEASE_REPLACED`, e
    `journalctl --user -u software-factory-web-<hash>.service` mostra o reinício pela release nova.
 
+## Avisos e alertas: quem fica sabendo do quê
+
+A fábrica não tem canal de alertas próprio (Slack, e-mail, webhook). Ela fala com as pessoas pelo Ticket, e quem
+acompanha o tracker é notificado por ele: o time é o próprio Operador ou fala com ele. O alerta sobre a máquina, como um
+controlador parado, fica na ferramenta de observabilidade do Operador.
+
+### O que chega pelo Ticket
+
+- **Perguntas.** Um Trabalho que espera uma decisão (inclusive um Tempo limite alcançado ou um orçamento esgotado)
+  publica uma Pergunta no Ticket.
+- **Avisos.** Um Trabalho que para à espera de uma pessoa, sem nada a responder, publica um Aviso que diz o que aconteceu,
+  quem resolve e qual é o ato. Isso inclui o Bloqueio cujo dono é o Operador: uma recuperação bloqueada por falha da
+  instalação (configuração, credencial ou login; `RECOVERY_BLOCKED`) vira um Aviso que diz "the operator of the Software
+  Factory installation" e "The operator fixes the installation". Sai um Aviso por motivo.
+- **O que não vira Aviso.** A Pausa global, que é um ato do próprio Operador, e o Bloqueio
+  `RECOVERY_CESSATION_UNCONFIRMED` (o host não confirmou que os processos de uma Execução cessaram) aparecem só em
+  `factory status`, `factory show` e no Painel. O mesmo vale para o que a fábrica resolve sozinha.
+
+### Controlador parado
+
+O controlador parado ou recusando partir **não gera Aviso**: sem ele, nenhum Trabalho avança e ninguém publica nada no
+Ticket. O Painel mostra "Controlador indisponível" (ver [Estados do controlador](#estados-do-controlador)) só para quem
+abre a página. Por isso o alerta sobre o controlador mora fora da fábrica.
+
+A unidade do controlador que o `setup --service` grava (`software-factory-<hash>.service`) tem `Restart=no`: ela **não
+reinicia sozinha**. A do Painel (`software-factory-web-<hash>.service`) tem `Restart=on-failure` e reinicia 5 s depois
+de sair com erro; não espere do controlador o comportamento do Painel.
+
+Quando o controlador cai ou recusa partir, o processo sai com código diferente de 0 e a unidade fica **`failed`**:
+
+- recusa de partida: exit 2 (por exemplo `CONFIGURATION_INVALID`, `RELEASE_INVALID`, `STORAGE_MIGRATION_REQUIRED`,
+  `CONFIGURATION_UNSUPPORTED`) ou exit 3 (`CONTROLLER_START_FAILED`, `RELEASE_NODE_UNSUPPORTED`); um segundo controlador
+  sobre a mesma raiz sai com 73 e `CONTROLLER_ALREADY_RUNNING`;
+- queda depois da partida (por exemplo uma falha da autoridade durável): exit 1.
+
+Cada recusa escreve em stderr **uma linha JSON** com pelo menos `code` e `message` (algumas trazem mais campos, como
+`checks` ou `errors`). Sob o systemd, stderr vai para o journal:
+
+```sh
+systemctl --user status software-factory-<hash>.service   # Active: failed (Result: exit-code)
+journalctl --user -u software-factory-<hash>.service -n 20 -o cat
+# {"code":"CONFIGURATION_INVALID","errors":[...],"message":"Complete the explicit configuration before starting the controller; storage was not opened."}
+```
+
+Três formas de alertar, da mais simples à mais completa:
+
+1. **`OnFailure=` numa unidade drop-in.** O systemd inicia outra unidade quando a do controlador entra em `failed`. A
+   drop-in é do Operador: o `setup --service` não a grava nem a sobrescreve. Troque o comando do exemplo pelo seu
+   (e-mail, `curl` para um webhook, ntfy):
+
+   ```ini
+   # ~/.config/systemd/user/software-factory-<hash>.service.d/alerta.conf
+   [Unit]
+   OnFailure=alerta-unidade@%n.service
+   ```
+
+   ```ini
+   # ~/.config/systemd/user/alerta-unidade@.service
+   [Unit]
+   Description=Alerta: %i falhou
+
+   [Service]
+   Type=oneshot
+   ExecStart=/bin/sh -c 'journalctl --user -u "$1" -n 20 -o cat | /usr/local/bin/meu-alerta "$1 falhou"' _ %i
+   ```
+
+   Depois, `systemctl --user daemon-reload`. O alerta leva as últimas linhas do journal, inclusive a linha JSON da
+   recusa, que diz o motivo.
+
+2. **Estado `failed` numa ferramenta que lê o systemd.** Aponte a ferramenta para o gerenciador de usuário da conta da
+   instalação (a unidade é `--user`) e alerte quando `software-factory-<hash>.service` estiver `failed`. Na linha de
+   comando, `systemctl --user is-failed software-factory-<hash>.service` responde `failed` e sai com 0 nesse caso.
+
+3. **Busca pelo `code` no journal.** Uma ferramenta que lê o journal alerta pelas linhas JSON da unidade com `code`
+   (`CONTROLLER_START_FAILED`, `CONFIGURATION_INVALID`, `RELEASE_INVALID` e as demais recusas acima) e usa a `message`
+   no texto do alerta. Nem toda linha com `code` é recusa: `RUNTIME_INVENTORY_UNKNOWN` avisa que um adapter não pôde
+   ser listado, e o controlador segue de pé.
+
+**O que não é falha.** `systemctl --user stop` manda `SIGTERM` (`KillSignal=SIGTERM`, `KillMode=mixed`) ao
+`factory run`, que repassa a parada ao controlador. A parada administrativa espera a cessação confirmada de tudo o que
+ele começou; confirmada, o controlador sai com 0 e a unidade fica **`inactive`**, sem disparar `OnFailure=`. A unidade
+fica `failed` numa parada intencional só quando a cessação não se confirma (exit 1) ou quando a parada passa de
+`TimeoutStopSec=120` e o systemd mata o resto com `SIGKILL`; nesses casos o alerta é legítimo, e o próximo boot
+reconcilia o que ficou.
+
+### Execução longa
+
+Uma Execução que se arrasta não gera nada quando o repositório não configura o
+[Tempo limite](../GLOSSARY.md): `repositories[].timeoutSeconds` vem **ausente** por padrão (ver
+[`config.yaml`](#configyaml)), e sem ele não há corte implícito. Configure-o de propósito em cada repositório:
+
+```yaml
+repositories:
+  - repository: dono/repo
+    timeoutSeconds: 7200 # 2 h por Execução
+```
+
+Uma Execução que passa do Tempo limite é interrompida e ganha o Bloqueio `EXECUTION_TIMEOUT`, do desenvolvedor; a
+fábrica pergunta no Ticket se tenta de novo numa Execução nova, com relógio novo (`continue`), ou encerra o Trabalho
+(`end`). O time fica sabendo pelo tracker. Nada é repetido sozinho.
+
 ## Diagnóstico autenticado pelo proprietário (incremento 04)
 
 Com o controlador disponível, `factory doctor --authenticated --root <raiz>
