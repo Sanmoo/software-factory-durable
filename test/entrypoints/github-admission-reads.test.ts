@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { createGitHubAccess } from '../../src/platform/github/index.js';
 import { createIssueTracker } from '../../src/issue-tracker/index.js';
 import { createCodeRepository } from '../../src/code-repository/index.js';
-import { defaultEnvironmentFile, githubWorld, issue, pull, worldScope, crossReferenced, connected, type World } from './github-world-fixture.js';
+import { githubWorld, issue, pull, worldScope, crossReferenced, connected, type World } from './github-world-fixture.js';
 
 const code = (observation: object) => ('code' in observation ? observation.code : undefined);
 // Real adapters/issuer/transport; only gh/GitHub (and App HTTPS) are substituted by the local world fixture.
@@ -306,61 +306,28 @@ test('configured owner/repository casing differs from GitHub canonical URLs with
   ]);
 });
 
-test('ticket 44: readEnvironmentDeclaration reads .factory/environment.yaml AT the base tip commit (narrow Contents grant), hashes its bytes and validates it closed', async t => {
-  const world = await compose(t, { issues: [issue(1)], pulls: [], refs: { main: 'a'.repeat(40) } });
-  const declared = await world.repository.readEnvironmentDeclaration!({ repo: worldScope, base: 'main' });
-  assert.equal(declared.kind, 'declared');
-  if (declared.kind !== 'declared') return;
-  assert.equal(declared.commit, 'a'.repeat(40));
-  assert.equal(declared.sha256, createHash('sha256').update(defaultEnvironmentFile).digest('hex'));
-  assert.deepEqual(declared.declaration, { schemaVersion: 1, apk: [{ name: 'openjdk25-jdk', version: '25.0.5.1_p2-r0' }], images: [] });
-  const trace = await world.trace();
-  const read = trace.find(entry => entry.endpoint.includes('/contents/'));
-  assert.ok(
-    read && read.endpoint.endsWith(`/contents/.factory/environment.yaml?ref=${'a'.repeat(40)}`),
-    'the file of the pinned commit, never of a moving branch name',
-  );
-});
-
 test('readEnvironmentDeclaration with a commit reads the declaration AT that commit, without reading the tip of the base', async t => {
   const started = 'c'.repeat(40);
   const world = await compose(t, {
     issues: [],
     pulls: [],
     refs: { main: 'a'.repeat(40) },
-    environmentFilesAt: { 'acme/project': { [started]: 'schemaVersion: 1\napk:\n  - name: libstdc++\n    version: 15.2.0-r2\n' } },
+    factoryDirectoriesAt: { 'acme/project': { [started]: { Dockerfile: 'FROM docker.io/library/debian:trixie-slim\n' } } },
   });
-  const declared = await world.repository.readEnvironmentDeclaration!({ repo: worldScope, base: 'main', commit: started });
-  assert.equal(declared.kind, 'declared');
-  assert.equal('commit' in declared && declared.commit, started);
-  assert.deepEqual(declared.kind === 'declared' && declared.declaration, { schemaVersion: 1, apk: [{ name: 'libstdc++', version: '15.2.0-r2' }], images: [] });
+  const listed = await world.repository.readEnvironmentDeclaration!({ repo: worldScope, base: 'main', commit: started });
+  assert.equal(listed.kind, 'listed');
+  assert.equal('commit' in listed && listed.commit, started);
+  assert.deepEqual(listed.kind === 'listed' && listed.entries.map(entry => Buffer.from(entry.content!, 'base64').toString()), [
+    'FROM docker.io/library/debian:trixie-slim\n',
+  ]);
   const endpoints = (await world.trace()).map(entry => entry.endpoint);
   assert.ok(!endpoints.some(endpoint => endpoint.includes('/git/matching-refs/')), 'no read of the tip of the base');
-  assert.ok(endpoints.some(endpoint => endpoint.endsWith(`/contents/.factory/environment.yaml?ref=${started}`)));
+  assert.ok(endpoints.some(endpoint => endpoint.endsWith(`/contents/.factory/Dockerfile?ref=${started}`)));
   const invalid = await world.repository.readEnvironmentDeclaration!({ repo: worldScope, base: 'main', commit: 'not a commit' });
   assert.equal(invalid.kind === 'unavailable' && invalid.code, 'INVALID_COMMIT');
 });
 
-test('ticket 44: a missing file is `missing` at a known commit; an invalid one names the error paths; a transport failure is never absence', async t => {
-  const absent = await compose(t, { issues: [], pulls: [], environmentFiles: { 'acme/project': null } });
-  assert.deepEqual(
-    await absent.repository.readEnvironmentDeclaration!({ repo: worldScope, base: 'main' }).then(o => [o.kind, 'commit' in o ? o.commit : null]),
-    ['missing', 'b'.repeat(40)],
-  );
-  const invalid = await compose(t, {
-    issues: [],
-    pulls: [],
-    environmentFiles: { 'acme/project': 'schemaVersion: 1\napk:\n  - name: openjdk25-jdk\n    version: "25"\nrun: ./install.sh\n' },
-  });
-  const observed = await invalid.repository.readEnvironmentDeclaration!({ repo: worldScope, base: 'main' });
-  assert.equal(observed.kind, 'invalid');
-  assert.deepEqual(observed.kind === 'invalid' ? observed.errors.map(error => error.path) : [], ['run', 'apk[0].version']);
-  const failing = await compose(t, { issues: [], pulls: [], faults: { '/contents/': { status: 503 } } });
-  const unavailable = await failing.repository.readEnvironmentDeclaration!({ repo: worldScope, base: 'main' });
-  assert.equal(unavailable.kind, 'unavailable');
-});
-
-test('with the directory switch on, the .factory/ directory is read at the base tip commit, every file with its content and hash', async t => {
+test('the .factory/ directory is read at the base tip commit through the narrow Contents grant, every file with its content and hash', async t => {
   const dockerfile = 'FROM debian:bookworm\nCOPY setup/install.sh /tmp/\n';
   const install = '#!/bin/sh\napt-get install -y git\n';
   const fixture = await githubWorld(t, {
@@ -370,7 +337,7 @@ test('with the directory switch on, the .factory/ directory is read at the base 
     factoryDirectories: { 'acme/project': { Dockerfile: dockerfile, 'setup/install.sh': install } },
   });
   const github = createGitHubAccess({ root: fixture.root, executable: fixture.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
-  const read = await createCodeRepository({ github, factoryDirectory: true }).readEnvironmentDeclaration!({ repo: worldScope, base: 'main' });
+  const read = await createCodeRepository({ github }).readEnvironmentDeclaration!({ repo: worldScope, base: 'main' });
   const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
   assert.deepEqual(read.kind === 'listed' && [read.commit, read.entries], [
     'a'.repeat(40),
@@ -381,18 +348,20 @@ test('with the directory switch on, the .factory/ directory is read at the base 
   ]);
   const reads = (await fixture.trace()).filter(entry => entry.endpoint.includes('/contents/')).map(entry => entry.endpoint);
   assert.ok(reads.length > 0 && reads.every(endpoint => endpoint.endsWith(`?ref=${'a'.repeat(40)}`)), 'only the pinned commit, never a moving branch name');
-  assert.ok(!reads.some(endpoint => endpoint.includes('environment.yaml')), 'the file declaration is not read');
 });
 
-test('with the directory switch on, an absent .factory/ is missing; symlinks and submodules are reported as such; a directory past the bounds is not downloaded', async t => {
+test('an absent .factory/ is missing, a transport failure is never absence; symlinks and submodules are reported as such; a directory past the bounds is not downloaded', async t => {
   const read = async (directory: NonNullable<World['factoryDirectories']>) => {
     const fixture = await githubWorld(t, { issues: [], pulls: [], factoryDirectories: directory });
     const github = createGitHubAccess({ root: fixture.root, executable: fixture.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
-    const observed = await createCodeRepository({ github, factoryDirectory: true }).readEnvironmentDeclaration!({ repo: worldScope, base: 'main' });
+    const observed = await createCodeRepository({ github }).readEnvironmentDeclaration!({ repo: worldScope, base: 'main' });
     return { observed, contents: (await fixture.trace()).filter(entry => entry.endpoint.includes('/contents/')).length };
   };
   const { observedAt: _observedAt, ...absent } = (await read({ 'acme/project': null })).observed;
-  assert.deepEqual(absent, { kind: 'missing', commit: 'b'.repeat(40), layout: 'directory' });
+  assert.deepEqual(absent, { kind: 'missing', commit: 'b'.repeat(40) });
+  const failing = await githubWorld(t, { issues: [], pulls: [], faults: { '/contents/': { status: 503 } } });
+  const failingAccess = createGitHubAccess({ root: failing.root, executable: failing.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  assert.equal((await createCodeRepository({ github: failingAccess }).readEnvironmentDeclaration!({ repo: worldScope, base: 'main' })).kind, 'unavailable');
   const odd = (await read({ 'acme/project': { Dockerfile: 'FROM alpine\n', link: { symlink: '../secrets' }, vendor: { submodule: true } } })).observed;
   assert.deepEqual(odd.kind === 'listed' && odd.entries.map(entry => [entry.path, entry.type]), [
     ['Dockerfile', 'file'],

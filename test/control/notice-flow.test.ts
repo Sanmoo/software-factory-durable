@@ -80,7 +80,7 @@ test('a Work without its environment declaration gets one Notice on its Ticket, 
   const h = await harness(t, remote);
   await h.until(async () => published(await h.work(), 'ENVIRONMENT_NOT_DECLARED'), 'the Notice is discovered after the unknown outcome');
   const [notice] = h.notices();
-  assert.match(notice!.body, /has no `\.factory\/environment\.yaml` on `main`/);
+  assert.match(notice!.body, /has no `\.factory\/Dockerfile` on `main`/);
   assert.match(notice!.body, /Who resolves it: you, on GitHub\./);
   assert.doesNotMatch(notice!.body, /\bfactory (new|resume|cancel)\b|\/factory/, 'only an act on GitHub is named');
 
@@ -103,7 +103,7 @@ test('a Notice whose Impediment left before it could be sent is withdrawn, never
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], environment: missing, postOutcomes: ['failed'] };
   const h = await harness(t, remote);
   await h.until(async () => (await h.work()).notices?.[0]?.publication.state === 'failed', 'the first POST failed');
-  remote.environment = { kind: 'invalid', commit: 'c'.repeat(40), sha256: '1'.repeat(64), errors: [{ path: 'apk', message: 'unknown key' }] };
+  remote.environment = { kind: 'invalid', commit: 'c'.repeat(40), sha256: '1'.repeat(64), errors: [{ path: '.factory/Dockerfile', message: 'required' }] };
   await h.until(async () => published(await h.work(), 'ENVIRONMENT_DECLARATION_INVALID'), 'the invalid declaration is told');
   assert.equal((await h.work()).notices?.[0]?.publication.state, 'withdrawn');
   assert.equal(h.notices().length, 1, 'the withdrawn Notice was never sent');

@@ -13,21 +13,14 @@ import {
   type EnvironmentRef,
 } from '../../src/sandbox/index.js';
 import { accountClock, lambdaAccountFake } from './lambda-service-fake.js';
-import { lambdaGuestFake, testGuestAgentSource } from './lambda-guest-fake.js';
+import { lambdaGuestFake, pinnedFactoryDirectory, testGuestAgentSource } from './lambda-guest-fake.js';
 
 // v2 ticket 15 (V2-33, V2-34): the inventory of the installation's MicroVMs taken when the controller starts, over the in-memory account
 // and the in-process guest. No AWS call, no ssh, no socket; time is the account's fake clock. The crash itself (a real SIGKILL of a
 // controller with a boot in progress) is `test/entrypoints/lambda-crash-reconciliation.test.ts`; these are its variations.
 const configuration = { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' };
 const sha = (letter: string) => letter.repeat(64);
-const pinned = {
-  path: '.factory/environment.yaml',
-  commit: 'c'.repeat(40),
-  sha256: sha('d'),
-  repository: 'acme/shop',
-  repositoryId: 42,
-  declaration: { schemaVersion: 1 as const, apk: [{ name: 'maven', version: '3.9.11-r0' }], images: [] },
-};
+const pinned = pinnedFactoryDirectory();
 const workId = '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1a01';
 const remote = 'https://github.com/acme/shop.git';
 const startingCommit = '1'.repeat(40);
@@ -50,6 +43,9 @@ async function installation(t: TestContext) {
   });
   const prepared = await sandbox.prepare({ workId, configuration, environment: pinned });
   assert.equal(prepared.status, 'success', JSON.stringify(prepared));
+  // What the tests observe begins after Prepare: its verification MicroVM (the doctor's, proved apart) stays first in the account, ended.
+  fake.mutations.length = 0;
+  fake.calls.length = 0;
   const environment = (prepared as { environment: EnvironmentRef }).environment;
   const start = () => sandbox.start({ environment, configuration, checkout });
   /** The controller start's reconciliation, as a NEW process would run it: same root, same account, nothing shared in memory. */
@@ -90,13 +86,14 @@ async function installation(t: TestContext) {
   return { root, fake, guest, sandbox, environment, start, reconcile, terminations, records, unrecordedStart };
 }
 
-test('AC1: the MicroVM, its image and the build artifact all carry the installation tag and the Work tag', async t => {
+test('AC1: the MicroVMs, the image and the build artifact all carry the installation tag and the Work tag', async t => {
   const { fake, start } = await installation(t);
   assert.equal((await start()).status, 'success');
   const tags = { [installationTagKey]: 'acme', [workTagKey]: workId };
+  // The verification MicroVM of the image and the MicroVM of the boot.
   assert.deepEqual(
     fake.account.microvms.map(microvm => microvm.request.tags),
-    [tags],
+    [tags, tags],
   );
   assert.deepEqual(
     fake.account.images.map(image => image.tags),
@@ -176,7 +173,7 @@ test('AC4: a MicroVM held by a boot that has not ended is not terminated by the 
   const result = await reconcile();
   assert.deepEqual(result, { status: 'reconciled', at: new Date(fake.account.clock.now).toISOString(), environments: [{ environment, workId }], unknown: [] });
   assert.deepEqual(terminations(), []);
-  assert.equal(fake.account.microvms[0]!.state, 'RUNNING');
+  assert.equal(fake.account.microvms.at(-1)!.state, 'RUNNING');
   assert.deepEqual(
     (await records())[0]!.microvms.map(item => [item.action, item.cessation]),
     [['listed', 'not-requested']],
@@ -186,14 +183,14 @@ test('AC4: a MicroVM held by a boot that has not ended is not terminated by the 
   assert.deepEqual(
     [
       (await sandbox.stop({ environment, boot, reason: 'controller recovery: own survivor stopped, not adopted' })).cessationConfirmed,
-      fake.account.microvms[0]!.state,
+      fake.account.microvms.at(-1)!.state,
     ],
     [true, 'TERMINATED'],
   );
   assert.deepEqual(await reconcile().then(next => next.status === 'reconciled' && next.environments), []);
   assert.equal((await records()).length, 1, 'an inventory that finds nothing running leaves no record');
   // Ticket 14: the boot the recovery ended is measured like any other, by the service's own instants (terminatedAt - startedAt).
-  const microvm = fake.account.microvms[0]!,
+  const microvm = fake.account.microvms.at(-1)!,
     record = await sandbox.bootRecord({ environment, boot });
   assert.equal(record?.end?.seconds, (microvm.terminatedAt! - microvm.startedAt) / 1000);
   const usage = await sandbox.usage({ environment });

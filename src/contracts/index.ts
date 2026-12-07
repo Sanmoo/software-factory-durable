@@ -489,30 +489,17 @@ export const controlStorageCompatibility = Object.freeze({
   }),
 });
 
-// The per-repository environment declaration (`.factory/environment.yaml`, or the `.factory/` directory behind the switch), its
-// observation, pin and prepared identity.
+// The per-repository environment declaration (the `.factory/` directory), its observation, pin and prepared identity.
 export {
-  apkPackageNamePattern,
-  apkVersionPattern,
-  environmentDeclarationLimits,
-  environmentDeclarationMaxBytes,
-  environmentDeclarationPath,
-  factoryDirectoryDeclarationSwitch,
   factoryDirectoryLimits,
   factoryDirectoryPath,
   factoryDirectoryReservedName,
   factoryDockerfilePath,
-  imageReferencePattern,
-  imageReferenceParts,
-  isFactoryDirectoryDeclaration,
-  validateEnvironmentDeclaration,
   type EnvironmentBaseIdentity,
   type EnvironmentDeclaration,
   type EnvironmentDeclarationError,
   type EnvironmentDeclarationObservation,
   type EnvironmentDeclarationRead,
-  type EnvironmentFileDeclaration,
-  type FactoryDirectoryDeclaration,
   type FactoryDirectoryEntry,
   type FactoryDirectoryFile,
   type FactoryDirectoryListing,

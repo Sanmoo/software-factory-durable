@@ -1,4 +1,4 @@
-import { environmentDeclarationPath, factoryDirectoryPath, factoryDockerfilePath } from '../../contracts/index.js';
+import { factoryDirectoryPath, factoryDockerfilePath } from '../../contracts/index.js';
 import type { Impediment, ImpedimentOwner, StackStop, WorkView } from '../types.js';
 import { fenced } from './continuation.js';
 import { newCycleRefusalSteps } from './new-cycle.js';
@@ -43,15 +43,11 @@ const reread = 'The Software Factory reads it again on each pass';
 function undeclared(work: NoticeFacts): Told | null {
   const { base, repository } = work.repository;
   if (work.environment?.state !== 'not-declared') return null;
-  const directory = work.environment.layout === 'directory';
-  const path = directory ? factoryDockerfilePath : environmentDeclarationPath;
-  const what = directory
-    ? `a Dockerfile of the development environment the Work runs in (the files it COPYs go in ${quoted(`${factoryDirectoryPath}/`)} too)`
-    : 'declaring the environment the Work runs in';
+  const what = `a Dockerfile of the development environment the Work runs in (the files it COPYs go in ${quoted(`${factoryDirectoryPath}/`)} too)`;
   return {
     reasons: [],
-    happened: [`This Work cannot start: ${quoted(repository)} has no ${quoted(path)} on ${quoted(base)}.`],
-    act: `Commit ${quoted(path)}, ${what}, to ${quoted(base)}. ${reread} and starts the Work.`,
+    happened: [`This Work cannot start: ${quoted(repository)} has no ${quoted(factoryDockerfilePath)} on ${quoted(base)}.`],
+    act: `Commit ${quoted(factoryDockerfilePath)}, ${what}, to ${quoted(base)}. ${reread} and starts the Work.`,
   };
 }
 
@@ -59,7 +55,7 @@ function invalidDeclaration(work: NoticeFacts): Told | null {
   const { base } = work.repository;
   const environment = work.environment;
   if (environment?.state !== 'invalid') return null;
-  const path = environment.layout === 'directory' ? `${factoryDirectoryPath}/` : environmentDeclarationPath;
+  const path = `${factoryDirectoryPath}/`;
   return {
     reasons: [environment.sha256 ?? environment.commit],
     happened: [

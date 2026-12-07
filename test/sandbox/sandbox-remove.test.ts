@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSandbox, removeFromEveryAdapter, retiredAdapterActivity, type BootRef, type EnvironmentRef } from '../../src/sandbox/index.js';
 import { accountClock, lambdaAccountFake } from './lambda-service-fake.js';
-import { lambdaGuestFake, testGuestAgentSource } from './lambda-guest-fake.js';
+import { lambdaGuestFake, pinnedFactoryDirectory, testGuestAgentSource } from './lambda-guest-fake.js';
 
 const workId = 'remove-work';
 const environment = `env-${createHash('sha256').update(workId).digest('hex')}` as EnvironmentRef;
@@ -54,14 +54,7 @@ async function lambdaEnvironment(root: string) {
     lambdaImageWait: { intervalSeconds: 10, maxSeconds: 900, sleep: clock.sleep },
   });
   const configuration = { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' };
-  const pinned = {
-    path: '.factory/environment.yaml',
-    commit: 'c'.repeat(40),
-    sha256: 'd'.repeat(64),
-    repository: 'acme/shop',
-    repositoryId: 42,
-    declaration: { schemaVersion: 1 as const, apk: [], images: [] },
-  };
+  const pinned = pinnedFactoryDirectory();
   const prepared = await sandbox.prepare({ workId, configuration, environment: pinned });
   assert.equal(prepared.status, 'success', JSON.stringify(prepared));
   assert.equal((prepared as { environment: string }).environment, environment, 'the Work environment ref');

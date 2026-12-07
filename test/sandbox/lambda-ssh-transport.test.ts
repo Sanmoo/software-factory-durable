@@ -220,9 +220,8 @@ test('the host places only validated values in a guest script', () => {
   assert.equal(cloneProgram({ ...valid, branch: 'a..b' }), null);
   assert.equal(cloneProgram({ ...valid, remote: '--upload-pack=x' }), null);
   assert.equal(cloneProgram({ ...valid, remote: 'https://x/\n' }), null);
-  assert.deepEqual(bootReady('boot-done pull=0\n'), { pulled: true });
-  assert.deepEqual(bootReady('boot-done pull=1\n'), { pulled: false });
-  assert.equal(bootReady('boot-not-done\n'), null);
+  assert.equal(bootReady('boot-done\n'), true);
+  assert.equal(bootReady('boot-not-done\n'), false);
   assert.match(bootReadyProgram().script, /factory-done/);
 });
 

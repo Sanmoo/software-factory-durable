@@ -52,7 +52,6 @@ test('a directory without a regular Dockerfile is invalid and says what to creat
     kind: 'invalid',
     observedAt,
     commit,
-    layout: 'directory',
     sha256: `H(${'1'.repeat(64)}  environment.yaml\n)`,
     errors: [{ path: '.factory/Dockerfile', message: 'required: a regular file describing the development environment the Work runs in' }],
   });
@@ -129,8 +128,8 @@ test('a declared directory pins the Work at .factory by commit and manifest hash
 });
 
 test('without .factory/ the Work does not start: the impediment and the Notice name .factory/Dockerfile and what to put in it', () => {
-  const outcome = environmentOutcome(notEvaluated, { kind: 'missing', observedAt, commit, layout: 'directory' }, context)!;
-  assert.deepEqual(outcome.environment, { state: 'not-declared', commit, observedAt, layout: 'directory' });
+  const outcome = environmentOutcome(notEvaluated, { kind: 'missing', observedAt, commit }, context)!;
+  assert.deepEqual(outcome.environment, { state: 'not-declared', commit, observedAt });
   assert.deepEqual([outcome.impediment?.code, outcome.impediment?.owner], ['ENVIRONMENT_NOT_DECLARED', 'developer']);
   assert.equal(
     outcome.impediment?.nextStep,
@@ -151,8 +150,8 @@ test('without .factory/ the Work does not start: the impediment and the Notice n
 
 test('an invalid directory keeps the Work from starting: the impediment and the Notice name .factory/ and its errors', () => {
   const errors = [{ path: '.factory/link', message: 'a symlink; only regular files are allowed' }];
-  const outcome = environmentOutcome(notEvaluated, { kind: 'invalid', observedAt, commit, sha256: null, errors, layout: 'directory' }, context)!;
-  assert.deepEqual(outcome.environment, { state: 'invalid', commit, sha256: null, errors, observedAt, layout: 'directory' });
+  const outcome = environmentOutcome(notEvaluated, { kind: 'invalid', observedAt, commit, sha256: null, errors }, context)!;
+  assert.deepEqual(outcome.environment, { state: 'invalid', commit, sha256: null, errors, observedAt });
   assert.equal(outcome.impediment?.code, 'ENVIRONMENT_DECLARATION_INVALID');
   assert.equal(
     outcome.impediment?.nextStep,

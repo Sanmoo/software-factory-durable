@@ -8,7 +8,7 @@ import type { ReviewOpinion } from '../../src/contracts/index.js';
 import { createSandbox, type LambdaWorkerLauncher, type ReadResult, type ToolCall } from '../../src/sandbox/index.js';
 import type { GhPort } from '../../src/platform/github/index.js';
 import { gate, summary } from '../control/publication-doubles.js';
-import type { lambdaGuestFake, FakeGuest } from '../sandbox/lambda-guest-fake.js';
+import { bootMicrovms, type lambdaGuestFake, type FakeGuest } from '../sandbox/lambda-guest-fake.js';
 import { builderGh, childProcesses, lambdaWorld, remoteUrl, runComposedControl, tip } from './lambda-composed-fixture.js';
 
 // The Lambda journey, over the shared composed setup (`lambda-composed-fixture.ts`): a Work without external waits goes from its Ticket to
@@ -277,7 +277,7 @@ test('with the Lambda adapter, a Work without external waits goes from the Ticke
   // Stop confirmed cessation BEFORE the Slot was released.
   assert.deepEqual([execution.end?.outcome, execution.end?.cessation, execution.slot.held], ['completed', 'confirmed', false]);
   assert.deepEqual(
-    fake.account.microvms.map(microvm => microvm.state),
+    bootMicrovms(fake).map(microvm => microvm.state),
     ['TERMINATED'],
     'one MicroVM for the whole journey, ended by the service',
   );
@@ -301,7 +301,7 @@ test('with the Lambda adapter, a Work without external waits goes from the Ticke
     ['verified', [{ round: 1, role: 'spec', findingId: 'S1', outcome: 'fixed' }]],
   );
   // The review identity was computed in the guest by the fixed host-run program, before and after each round.
-  const guest = guests.guestOf(fake.account.microvms[0]!.microvmId)!;
+  const guest = guests.guestOf(bootMicrovms(fake)[0]!.microvmId)!;
   const programs = guest.executions.map(item => item.program);
   assert.equal(programs.filter(name => name === 'proposal-identity').length >= 4, true, programs.join(','));
   assert.deepEqual([...new Set(guest.executions.filter(item => item.program === 'proposal-identity').map(item => item.user))], ['builder']);
@@ -454,7 +454,7 @@ test('with the Lambda adapter, a Work without external waits goes from the Ticke
   });
   assert.deepEqual(refs, { [published.branch!]: head }, 'the Work branch stays where the Builder pushed it');
   // The Work's consumption is the service's own seconds of its boot, still shown after Remove, next to tokens and budgets.
-  const microvm = fake.account.microvms[0]!;
+  const microvm = bootMicrovms(fake)[0]!;
   const usage = (await control.inspect({ kind: 'usage' })) as UsageView;
   const consumed = usage.works[0]!.boots![0]!;
   assert.deepEqual(

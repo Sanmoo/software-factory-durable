@@ -1,83 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { imageReferenceParts, validateEnvironmentDeclaration } from '../../src/contracts/index.js';
 import { environmentCommit, environmentNotEvaluated, environmentOutcome } from '../../src/control/rules/environment.js';
 import { automaticStartRemedy, blockedStartImpediment, refusedWithoutActivity, retriesEnvironmentBase } from '../../src/control/rules/recovery.js';
 
-const digest = `sha256:${'a'.repeat(64)}`;
-
-test('ticket 44: the declaration schema is closed: exact apk versions, images by digest with an explicit registry, nothing else', () => {
-  assert.deepEqual(
-    validateEnvironmentDeclaration({
-      schemaVersion: 1,
-      apk: [{ name: 'openjdk25-jdk', version: '25.0.5.1_p2-r0' }],
-      images: [{ reference: `docker.io/testcontainers/ryuk@${digest}` }],
-    }),
-    {
-      valid: true,
-      declaration: {
-        schemaVersion: 1,
-        apk: [{ name: 'openjdk25-jdk', version: '25.0.5.1_p2-r0' }],
-        images: [{ reference: `docker.io/testcontainers/ryuk@${digest}` }],
-      },
-    },
-  );
-  assert.deepEqual(validateEnvironmentDeclaration({ schemaVersion: 1, apk: [] }), { valid: true, declaration: { schemaVersion: 1, apk: [], images: [] } });
-  const paths = (value: unknown) => {
-    const result = validateEnvironmentDeclaration(value);
-    return result.valid ? [] : result.errors.map(error => error.path);
-  };
-  assert.deepEqual(paths(null), ['$']);
-  assert.deepEqual(paths({ schemaVersion: 2, apk: [] }), ['schemaVersion']);
-  assert.deepEqual(paths({ schemaVersion: 1 }), ['apk'], 'apk is required (every repository declares, even an empty list)');
-  assert.deepEqual(paths({ schemaVersion: 1, apk: [], scripts: ['./setup.sh'], run: 'x' }), ['scripts', 'run'], 'no scripts or free commands');
-  for (const version of ['25', '25.0.5', '~25.0', '>=25.0.5-r0', '25.0.5.1_p2', 'latest', '25.0.5.1_p2-r0 ; rm -rf /']) {
-    assert.deepEqual(paths({ schemaVersion: 1, apk: [{ name: 'openjdk25-jdk', version }] }), ['apk[0].version'], `inexact version ${version}`);
-  }
-  assert.deepEqual(
-    paths({
-      schemaVersion: 1,
-      apk: [
-        { name: 'OpenJDK', version: '1-r0' },
-        { name: 'a', version: '1-r0', post: 'x' },
-      ],
-    }),
-    ['apk[0].name', 'apk[1].post'],
-  );
-  assert.deepEqual(
-    paths({
-      schemaVersion: 1,
-      apk: [
-        { name: 'a', version: '1-r0' },
-        { name: 'a', version: '2-r0' },
-      ],
-    }),
-    ['apk[1].name'],
-    'duplicate package',
-  );
-  for (const reference of [
-    'eclipse-temurin:25-jdk',
-    `eclipse-temurin@${digest}`,
-    'docker.io/library/eclipse-temurin:25-jdk',
-    `docker.io/library/eclipse-temurin:25@${digest}`,
-    `docker.io/library/x@sha256:${'a'.repeat(63)}`,
-  ]) {
-    assert.deepEqual(
-      paths({ schemaVersion: 1, apk: [], images: [{ reference }] }),
-      ['images[0].reference'],
-      `not pinned by digest with a registry: ${reference}`,
-    );
-  }
-  assert.deepEqual(paths({ schemaVersion: 1, apk: Array.from({ length: 65 }, (_, i) => ({ name: `p${i}`, version: '1-r0' })) }), ['apk']);
-  assert.deepEqual(imageReferenceParts(`ghcr.io:443/acme/tool@${digest}`), { registry: 'ghcr.io:443', path: 'acme/tool', digest });
-});
-
-test('a declared file pins the declaration by commit and hash; missing/invalid/unread keep the Work from starting with the impediment that says why', () => {
+test('a declared directory pins the declaration by commit and hash; missing/invalid/unread keep the Work from starting with the impediment that says why', () => {
   const at = '2026-11-19T10:00:00.000Z';
   const context = { workId: 'w', repository: 'acme/project', base: 'main', at };
   const initial = environmentNotEvaluated(at);
   assert.equal(initial.impediment.code, 'ENVIRONMENT_NOT_EVALUATED');
-  const declaration = { schemaVersion: 1 as const, apk: [{ name: 'openjdk25-jdk', version: '25.0.5.1_p2-r0' }], images: [] };
+  const declaration = { files: [{ path: 'Dockerfile', sha256: 'd'.repeat(64), content: Buffer.from('FROM eclipse-temurin:25-jdk\n').toString('base64') }] };
   const pinned = environmentOutcome(
     initial.environment,
     { kind: 'declared', observedAt: at, commit: 'a'.repeat(40), sha256: 'e'.repeat(64), declaration },
@@ -91,7 +22,7 @@ test('a declared file pins the declaration by commit and hash; missing/invalid/u
   );
   const missing = environmentOutcome(initial.environment, { kind: 'missing', observedAt: at, commit: 'b'.repeat(40) }, context)!;
   assert.equal(missing.impediment?.code, 'ENVIRONMENT_NOT_DECLARED');
-  assert.match(missing.impediment!.nextStep, /acme\/project \(main at bbbbbbbbbbbb\) has no \.factory\/environment\.yaml/);
+  assert.match(missing.impediment!.nextStep, /acme\/project \(main at bbbbbbbbbbbb\) has no \.factory\/Dockerfile/);
   assert.equal(
     environmentOutcome(missing.environment, { kind: 'missing', observedAt: at, commit: 'b'.repeat(40) }, context)!.event,
     null,
@@ -99,11 +30,11 @@ test('a declared file pins the declaration by commit and hash; missing/invalid/u
   );
   const invalid = environmentOutcome(
     initial.environment,
-    { kind: 'invalid', observedAt: at, commit: 'b'.repeat(40), sha256: '1'.repeat(64), errors: [{ path: 'apk[0].version', message: 'inexact' }] },
+    { kind: 'invalid', observedAt: at, commit: 'b'.repeat(40), sha256: '1'.repeat(64), errors: [{ path: '.factory/Dockerfile', message: 'required' }] },
     context,
   )!;
   assert.equal(invalid.impediment?.code, 'ENVIRONMENT_DECLARATION_INVALID');
-  assert.match(invalid.impediment!.nextStep, /apk\[0\]\.version: inexact/);
+  assert.match(invalid.impediment!.nextStep, /\.factory\/Dockerfile: required/);
   const unread = environmentOutcome(initial.environment, { kind: 'unavailable', observedAt: at, code: 'GITHUB_RATE_LIMITED', nextStep: 'wait' }, context)!;
   assert.deepEqual([unread.environment.state, unread.impediment?.code], ['not-evaluated', 'ENVIRONMENT_NOT_EVALUATED']);
 });
@@ -111,8 +42,8 @@ test('a declared file pins the declaration by commit and hash; missing/invalid/u
 test('a pinned declaration read again: a change re-pins it and the history names both, a missing or invalid one blocks without going back to the old one, an unread one keeps it', () => {
   const at = '2026-12-05T13:44:00.000Z';
   const context = { workId: 'w', repository: 'acme/project', base: 'main', at };
-  const old = { schemaVersion: 1 as const, apk: [{ name: 'libstdc++', version: '15.2.0-r2' }], images: [] };
-  const fresh = { schemaVersion: 1 as const, apk: [...old.apk, { name: 'flock', version: '2.41.6-r1' }], images: [] };
+  const old = { files: [{ path: 'Dockerfile', sha256: '3'.repeat(64), content: Buffer.from('FROM debian:trixie-slim\n').toString('base64') }] };
+  const fresh = { files: [...old.files, { path: 'setup.sh', sha256: '4'.repeat(64), content: Buffer.from('apt-get install -y flock\n').toString('base64') }] };
   const pinned = environmentOutcome(
     environmentNotEvaluated(at).environment,
     { kind: 'declared', observedAt: at, commit: 'a'.repeat(40), sha256: '1'.repeat(64), declaration: old },
@@ -143,7 +74,7 @@ test('a pinned declaration read again: a change re-pins it and the history names
   );
   const invalid = environmentOutcome(
     pinned,
-    { kind: 'invalid', observedAt: at, commit: 'c'.repeat(40), sha256: '3'.repeat(64), errors: [{ path: 'apk[0].version', message: 'inexact' }] },
+    { kind: 'invalid', observedAt: at, commit: 'c'.repeat(40), sha256: '3'.repeat(64), errors: [{ path: '.factory/Dockerfile', message: 'required' }] },
     context,
   )!;
   assert.deepEqual([invalid.environment.state, invalid.impediment?.code], ['invalid', 'ENVIRONMENT_DECLARATION_INVALID']);
@@ -173,13 +104,13 @@ const divergence = (state: 'awaiting-answer' | 'restart-authorized' | 'end-autho
 });
 
 test('a pinned declaration keeps the time it was pinned while the base moves under it, and a new hash at the same commit is a change', () => {
-  const declaration = { schemaVersion: 1 as const, apk: [{ name: 'flock', version: '2.41.6-r1' }], images: [] };
+  const declaration = { files: [{ path: 'Dockerfile', sha256: '5'.repeat(64), content: Buffer.from('FROM fedora:43\n').toString('base64') }] };
   const context = { workId: 'w', repository: 'acme/project', base: 'main', at: '2026-12-06T10:00:00.000Z' };
   const pinned = {
     state: 'pinned' as const,
     pinnedAt: '2026-12-05T13:44:00.000Z',
     observedAt: '2026-12-05T13:44:00.000Z',
-    pin: { path: '.factory/environment.yaml', commit: 'a'.repeat(40), sha256: '1'.repeat(64), declaration },
+    pin: { path: '.factory', commit: 'a'.repeat(40), sha256: '1'.repeat(64), declaration },
   };
   const read = (commit: string, sha256: string) =>
     environmentOutcome(pinned, { kind: 'declared', observedAt: context.at, commit, sha256, declaration }, context)!;
@@ -241,7 +172,7 @@ test('an Execution after the asked one that did not restart from the base leaves
   );
 });
 
-test('ticket 44: environment base refusals settle at once and only their operator retry retries the base, with the cause shown', () => {
+test('environment base refusals settle at once and only their operator retry retries the base, with the cause shown', () => {
   for (const code of [
     'ENVIRONMENT_BASE_PREPARATION_FAILED',
     'ENVIRONMENT_BASE_PREPARATION_INCOMPLETE',
@@ -257,9 +188,14 @@ test('ticket 44: environment base refusals settle at once and only their operato
   );
   assert.equal(retriesEnvironmentBase('PREPARE_ENVIRONMENT_BASE_PREPARATION_FAILED'), true);
   assert.equal(retriesEnvironmentBase('PREPARE_ARTIFACT_SEED_VERSION_CONFLICT'), false);
-  const impediment = blockedStartImpediment('w', 'PREPARE_ENVIRONMENT_BASE_PREPARATION_FAILED', 'apk: unable to select packages', '2026-11-19T10:00:00.000Z');
-  assert.match(impediment.nextStep, /apk: unable to select packages/);
-  assert.match(impediment.nextStep, /no other version or image/);
+  const impediment = blockedStartImpediment(
+    'w',
+    'PREPARE_ENVIRONMENT_BASE_PREPARATION_FAILED',
+    'the MicroVM image this Work started with no longer exists',
+    '2026-11-19T10:00:00.000Z',
+  );
+  assert.match(impediment.nextStep, /the MicroVM image this Work started with no longer exists/);
+  assert.match(impediment.nextStep, /no other image/);
   assert.match(impediment.nextStep, /factory resume w --retry-blocked-start PREPARE_ENVIRONMENT_BASE_PREPARATION_FAILED --request-id <id>/);
 });
 

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { main } from '../../src/entrypoints/cli.js';
 import { cleanupImages, imageCleanupExitCode, imageCleanupText } from '../../src/entrypoints/image-cleanup.js';
 import { createSandbox, type EnvironmentRef } from '../../src/sandbox/index.js';
-import { testGuestAgentSource } from '../sandbox/lambda-guest-fake.js';
+import { lambdaGuestFake, pinnedFactoryDirectory, testGuestAgentSource } from '../sandbox/lambda-guest-fake.js';
 import { accountClock, lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 
 // v2 ticket 15: `factory cleanup-images`, composed in-process over the in-memory account (the CLI itself would run `aws`).
@@ -28,14 +28,7 @@ ticketSources:
   - {tracker: github, repository: owner/project, discover: true}
 `;
 const lambda = { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' };
-const pinned = {
-  path: '.factory/environment.yaml',
-  commit: 'c'.repeat(40),
-  sha256: 'd'.repeat(64),
-  repository: 'acme/shop',
-  repositoryId: 42,
-  declaration: { schemaVersion: 1 as const, apk: [{ name: 'maven', version: '3.9.11-r0' }], images: [] },
-};
+const pinned = pinnedFactoryDirectory();
 const workId = '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1a01';
 
 async function installed(t: { after(fn: () => unknown): void }, sandbox: string) {
@@ -71,6 +64,7 @@ test("cleanup-images shows the plan, refuses an image a Work still holds, and de
     adapter: 'lambda',
     lambdaService: fake.service,
     lambdaAgent: testGuestAgentSource,
+    lambdaTransport: lambdaGuestFake(fake).transport,
     lambdaBootClock: clock,
     lambdaImageWait: { intervalSeconds: 10, maxSeconds: 900, sleep: clock.sleep },
   });

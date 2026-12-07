@@ -6,21 +6,13 @@ import { join } from 'node:path';
 import { createSandbox, installationTagKey, workTagKey, type BootRef, type EnvironmentRef, type GuestExecResult } from '../../src/sandbox/index.js';
 import { connect, protocolVersion } from '../../src/protocol/index.js';
 import { accountClock, lambdaAccountFake } from './lambda-service-fake.js';
-import { lambdaGuestFake, testGuestAgentSource } from './lambda-guest-fake.js';
+import { lambdaGuestFake, pinnedFactoryDirectory, testGuestAgentSource } from './lambda-guest-fake.js';
 
 // v2 ticket 04 (V2-02 Iniciar/Observar/Parar, V2-09, V2-10, V2-20, V2-22, V2-24, V2-25, V2-28, V2-34): a whole boot under the Lambda adapter,
 // without an agent, over the in-memory account and the in-process guest. No AWS call, no ssh, no socket; time is the account's fake clock.
 const baseConfiguration = { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' };
 const sha = (letter: string) => letter.repeat(64);
-const ryuk = `docker.io/testcontainers/ryuk@sha256:${sha('a')}`;
-const pinned = {
-  path: '.factory/environment.yaml',
-  commit: 'c'.repeat(40),
-  sha256: sha('d'),
-  repository: 'acme/shop',
-  repositoryId: 42,
-  declaration: { schemaVersion: 1 as const, apk: [{ name: 'maven', version: '3.9.11-r0' }], images: [{ reference: ryuk }] },
-};
+const pinned = pinnedFactoryDirectory();
 const workId = '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1a01';
 const remote = 'https://github.com/acme/shop.git';
 const startingCommit = '1'.repeat(40);
@@ -50,6 +42,9 @@ async function installation(t: TestContext, profile: Record<string, unknown> = {
   const sandbox = compose();
   const prepared = await sandbox.prepare({ workId, configuration, environment: pinned });
   assert.equal(prepared.status, 'success');
+  // What the Start tests observe begins after Prepare: its verification MicroVM (the doctor's, proved apart) stays first in the account.
+  fake.mutations.length = 0;
+  fake.calls.length = 0;
   const environment = (prepared as { environment: EnvironmentRef }).environment;
   const start = (change: Partial<Parameters<typeof sandbox.start>[0]> = {}) => sandbox.start({ environment, configuration, checkout, ...change });
   const started = async () => {
@@ -58,8 +53,10 @@ async function installation(t: TestContext, profile: Record<string, unknown> = {
     return (result as { boot: BootRef }).boot;
   };
   const microvm = (index = -1) => fake.account.microvms.at(index)!;
+  /** The MicroVMs Start ran. */
+  const boots = () => fake.account.microvms.slice(1);
   const operations = () => fake.mutations.map(call => call.operation).filter(operation => operation === 'runMicrovm' || operation === 'terminateMicrovm');
-  return { root, fake, guest, clock, compose, sandbox, environment, start, started, microvm, operations };
+  return { root, fake, guest, clock, compose, sandbox, environment, start, started, microvm, boots, operations };
 }
 const exited = (result: GuestExecResult) => {
   assert.equal(result.status, 'exited', JSON.stringify(result));
@@ -67,10 +64,10 @@ const exited = (result: GuestExecResult) => {
 };
 
 test('Start runs a new MicroVM with installation and Work tags, no execution role and no idle suspension, and succeeds only with the channel up and the starting commit cloned', async t => {
-  const { fake, guest, sandbox, environment, start, microvm } = await installation(t);
+  const { fake, guest, sandbox, environment, start, microvm, boots } = await installation(t);
   const result = await start();
   assert.equal(result.status, 'success', JSON.stringify(result));
-  assert.equal(fake.account.microvms.length, 1);
+  assert.equal(boots().length, 1);
   const run = microvm();
   assert.equal(run.state, 'RUNNING');
   assert.deepEqual(run.request.tags, { [installationTagKey]: 'acme', [workTagKey]: workId });
@@ -108,7 +105,7 @@ test('the run hook payload carries only the session public key; the Git credenti
 });
 
 test('a refused clone fails the start with the cause, ends the MicroVM and never shows the credential', async t => {
-  const { fake, guest, sandbox, environment, start, microvm, operations } = await installation(t);
+  const { fake, guest, sandbox, environment, start, microvm, operations, boots } = await installation(t);
   guest.world.origins[remote]!.token = 'another-credential';
   const result = await start();
   assert.equal(result.status, 'failure');
@@ -121,11 +118,11 @@ test('a refused clone fails the start with the cause, ends the MicroVM and never
   const record = await sandbox.bootRecord({ environment, boot: result.boot });
   assert.equal(record?.end?.reason, 'end');
   assert.equal(record?.end?.code, 'CLONE_FAILED');
-  assert.equal(fake.account.microvms.length, 1);
+  assert.equal(boots().length, 1);
 });
 
 test('a commit that origin does not have, a failed run hook and a refused RunMicrovm are start failures with their own codes', async t => {
-  const { fake, start, microvm } = await installation(t);
+  const { fake, start, microvm, boots } = await installation(t);
   const absent = await start({ checkout: { ...checkout, commit: '9'.repeat(40) } });
   assert.deepEqual([absent.status, absent.status !== 'success' && absent.code], ['failure', 'CLONE_FAILED']);
   assert.equal(microvm().state, 'TERMINATED');
@@ -136,7 +133,7 @@ test('a commit that origin does not have, a failed run hook and a refused RunMic
   fake.account.runRefusal = { kind: 'capacity', detail: 'InsufficientCapacityException' };
   const refused = await start();
   assert.deepEqual([refused.status, refused.status !== 'success' && refused.code], ['failure', 'SERVICE_CAPACITY_REFUSED']);
-  assert.equal(fake.account.microvms.length, 2);
+  assert.equal(boots().length, 2);
   // A usage error of the CLI sent nothing to the account: a definitive refusal, with the CLI's line, and no MicroVM to account for.
   fake.account.runRefusal = { kind: 'usage', detail: 'Unknown options: --tags, {"a":"b"}' };
   const usage = await start();
@@ -144,7 +141,7 @@ test('a commit that origin does not have, a failed run hook and a refused RunMic
     [usage.status, usage.status !== 'success' && usage.code, usage.status !== 'success' && usage.detail],
     ['failure', 'MICROVM_START_REFUSED', 'usage: Unknown options: --tags, {"a":"b"}'],
   );
-  assert.equal(fake.account.microvms.length, 2);
+  assert.equal(boots().length, 2);
   // An answer that does not say whether a MicroVM was created is not a failure: the boot stays unconfirmed.
   fake.account.runRefusal = { kind: 'unknown', detail: 'Unreadable answer' };
   const unknown = await start();
@@ -196,37 +193,30 @@ test('Start without a prepared image, without a checkout or with a value the hos
   );
 });
 
-test('every boot starts empty and pulls the declared Docker images by digest again; a failed pull fails the start', async t => {
-  const { guest, sandbox, environment, started, start, microvm } = await installation(t);
+test('every boot starts empty: nothing of an earlier boot is on the disk of the next one', async t => {
+  const { guest, sandbox, environment, started, microvm } = await installation(t);
   const first = await started();
   const one = guest.guestOf(microvm().microvmId)!;
-  assert.deepEqual(one.dockerImages, [ryuk]);
   one.files.set('/home/builder/.m2/cache', 'left by the first boot');
   assert.equal((await sandbox.stop({ environment, boot: first, reason: 'end' })).status, 'success');
   await started();
   const two = guest.guestOf(microvm().microvmId)!;
   assert.notEqual(two.microvmId, one.microvmId);
   assert.deepEqual([...two.files.keys()], []);
-  assert.deepEqual(two.dockerImages, [ryuk]);
   assert.deepEqual(two.repository, { remote, commit: startingCommit, branch: 'factory/work-1' });
-  assert.equal((await sandbox.stop({ environment, boot: (await sandbox.observe({ environment })).boot!, reason: 'end' })).status, 'success');
-  guest.world.pullFailures.push(ryuk);
-  const failed = await start();
-  assert.deepEqual([failed.status, failed.status !== 'success' && failed.code], ['failure', 'DECLARED_IMAGE_PULL_FAILED']);
-  assert.equal(microvm().state, 'TERMINATED');
 });
 
 test('Start is always a new boot: a previous boot the service still reports running is never adopted nor silently replaced', async t => {
-  const { fake, sandbox, environment, started, start } = await installation(t);
+  const { fake, sandbox, environment, started, start, boots } = await installation(t);
   const first = await started();
   const second = await start();
   assert.deepEqual(second, { status: 'failure', code: 'PREVIOUS_BOOT_NOT_CEASED', boot: first });
-  assert.equal(fake.account.microvms.length, 1);
+  assert.equal(boots().length, 1);
   assert.equal((await sandbox.stop({ environment, boot: first, reason: 'planned-swap' })).status, 'success');
   const swapped = await start({ reason: 'planned-swap' });
   assert.equal(swapped.status, 'success');
   assert.ok(swapped.status === 'success' && swapped.boot !== first);
-  assert.equal(fake.account.microvms.length, 2);
+  assert.equal(boots().length, 2);
 });
 
 test('each boot has its own session key and its own pinned host key; a guest presenting another host key is refused before anything runs', async t => {
@@ -342,7 +332,7 @@ test('a MicroVM that died by itself is observed as stopped and recorded as a los
   assert.match(record.evidence.lost ?? '', /guest evidence after the collection of .* is lost/);
   assert.match(
     await readFile(join(root, 'lambda', 'works', environment, 'boots', boot, 'evidence', 'start.log'), 'utf8'),
-    /===== \/var\/log\/factory-done\nboot-done pull=0/,
+    /===== \/var\/log\/factory-done\nboot-done/,
   );
   assert.equal((await sandbox.openChannel({ environment, boot })).status, 'unavailable');
   assert.deepEqual((await readdir(join(root, 'lambda', 'works', environment, 'boots', boot))).sort(), ['boot.json', 'evidence']);

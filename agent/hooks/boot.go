@@ -1,7 +1,6 @@
 package hooks
 
 import (
-	"bufio"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -42,8 +41,6 @@ Match User reviewer
 const (
 	sshdConfigPath = "/etc/ssh/factory_sshd_config"
 	hostKeyPath    = "/etc/ssh/factory_host_ed25519"
-	// declaredImages lists the Docker images pulled by digest at every boot, one reference per line; absent means none.
-	declaredImages = "/opt/factory/declared-images"
 )
 
 // boot brings up what the guest serves after run: never at build time, so no process and no key comes from the image snapshot. Each step
@@ -90,8 +87,7 @@ func (a *Agent) boot(accounts map[string]account) {
 		time.Sleep(time.Second)
 	}
 	fmt.Fprintf(log, "docker-info rc=%d\n", info)
-	pull := a.pullDeclaredImages(c, env)
-	step("done", os.WriteFile(a.path(bootDone), []byte(fmt.Sprintf("boot-done pull=%d\n", pull)), 0o644))
+	step("done", os.WriteFile(a.path(bootDone), []byte("boot-done\n"), 0o644))
 }
 
 // command runs name from the contract's search path of the guest with the given environment.
@@ -145,29 +141,6 @@ func (a *Agent) nestCgroups() error {
 		enable = append(enable, "+"+controller)
 	}
 	return os.WriteFile(filepath.Join(cgroup, "cgroup.subtree_control"), []byte(strings.Join(enable, " ")), 0o644)
-}
-
-// pullDeclaredImages pulls each declared image by digest into the daemon of this boot: 0 when every pull worked, 1 otherwise.
-func (a *Agent) pullDeclaredImages(c contract.Contract, env []string) int {
-	list, err := os.Open(a.path(declaredImages))
-	if err != nil {
-		return 0
-	}
-	defer list.Close()
-	log, err := os.OpenFile(a.path("/var/log/factory-pull.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-	if err != nil {
-		return 1
-	}
-	defer log.Close()
-	status := 0
-	for lines := bufio.NewScanner(list); lines.Scan(); {
-		if reference := strings.TrimSpace(lines.Text()); reference != "" {
-			if a.command(c, env, log, "docker", "pull", reference).Run() != nil {
-				status = 1
-			}
-		}
-	}
-	return status
 }
 
 // writeHostKey replaces the guest's host key with a new ed25519 key in OpenSSH's format, so no image carries one.

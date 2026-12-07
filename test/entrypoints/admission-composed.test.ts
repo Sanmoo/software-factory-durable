@@ -146,7 +146,7 @@ test('the production access admits one durable Work per eligible Ticket across r
     'grants are reused across polls of one owner (tracker, repository, association, dependency and environment reads per owner)',
   );
   // The environment declaration is read at the base tip commit, never at a moving branch name.
-  assert.ok(trace.some(entry => /\/contents\/\.factory\/environment\.yaml\?ref=[0-9a-f]{40}$/.test(entry.endpoint)));
+  assert.ok(trace.some(entry => /\/contents\/\.factory\/Dockerfile\?ref=[0-9a-f]{40}$/.test(entry.endpoint)));
   const database = Buffer.concat(
     await Promise.all(['control.sqlite', 'control.sqlite-wal'].map(name => readFile(join(root, 'data', name)).catch(() => Buffer.alloc(0)))),
   );

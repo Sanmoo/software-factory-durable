@@ -10,6 +10,7 @@ import { openControl, type ControlStatus, type ListView, type WorkView } from '.
 import { composeProductionAccess, composeRuntimeInventory } from '../../src/entrypoints/controller/composition.js';
 import { installationTagKey, workTagKey } from '../../src/sandbox/index.js';
 import { manualClock } from '../control/doubles.js';
+import { bootMicrovms } from '../sandbox/lambda-guest-fake.js';
 import { lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 import { githubWorld, issue } from './github-world-fixture.js';
 import { composeCrashInstallation, effective, tip } from './lambda-crash-fixture.js';
@@ -60,10 +61,10 @@ test("after a SIGKILL of the controller with a boot in progress, the next owner 
   const left = lambdaAccountFake({ stateFile: accountFile });
   left.settle();
   assert.deepEqual(
-    left.account.microvms.map(microvm => microvm.state),
+    bootMicrovms(left).map(microvm => microvm.state),
     ['RUNNING'],
   );
-  const survivor = left.account.microvms[0]!;
+  const survivor = bootMicrovms(left)[0]!;
   assert.equal(survivor.request.tags[installationTagKey], 'acme');
   const workId = survivor.request.tags[workTagKey]!;
   // Another installation runs a MicroVM in the same account and region.

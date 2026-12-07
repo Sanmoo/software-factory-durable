@@ -1,89 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { guestPinSha256, lambdaGuestPin, lambdaImageKey, lambdaImageName, renderGuestImage } from '../../src/sandbox/lambda/guest-image.js';
+import { directoryPinSha256, lambdaGuestPin, lambdaImageKey, lambdaImageName } from '../../src/sandbox/lambda/guest-image.js';
 import { storedZip } from '../../src/sandbox/lambda/zip.js';
 
-// v2 ticket 03 (V2-27): the fixed MicroVM image recipe, mounted by the host from validated values only. Pure; nothing is built here.
-const declaration = {
-  schemaVersion: 1 as const,
-  apk: [
-    { name: 'openjdk21-jdk', version: '21.0.13.1_p2-r0' },
-    { name: 'maven', version: '3.9.11-r0' },
-  ],
-  images: [{ reference: 'docker.io/testcontainers/ryuk@sha256:' + 'a'.repeat(64) }],
-};
-const apk =
-  'apk add --no-cache --repositories-file /dev/null --repository https://dl-cdn.alpinelinux.org/alpine/v3.23/main --repository https://dl-cdn.alpinelinux.org/alpine/v3.23/community';
-const file = (rendered: ReturnType<typeof renderGuestImage>, name: string) => {
-  assert.equal(rendered.ok, true);
-  return rendered.ok ? rendered.files.find(entry => entry.name === name)!.content : '';
-};
-
+// The MicroVM image key and the build artifact. Pure; nothing is built here.
 const agent = { bytes: Buffer.from('\x7fELF stand-in of the factory agent'), sha256: 'a'.repeat(64) };
-const text = (rendered: ReturnType<typeof renderGuestImage>, name: string) => String(file(rendered, name));
-
-test('the Dockerfile installs the template and the declared packages at exact versions, copies the agent and makes it the command; it runs nothing of the Factory', () => {
-  const rendered = renderGuestImage(declaration, agent);
-  assert.deepEqual(text(rendered, 'Dockerfile').split('\n'), [
-    'FROM public.ecr.aws/docker/library/alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2',
-    `RUN ${apk} 'docker=29.5.2-r0' 'docker-cli-compose=2.40.3-r6' 'docker-cli-buildx=0.30.1-r6' 'openssh=10.2_p1-r1' 'git=2.52.1-r0' 'python3=3.12.16-r0' 'bash=5.3.3-r1' 'iptables=1.8.11-r1' 'curl=8.23.0-r0' 'github-cli=2.83.0-r6'`,
-    `RUN ${apk} 'openjdk21-jdk=21.0.13.1_p2-r0' 'maven=3.9.11-r0'`,
-    'COPY factory-agent declared-images /opt/factory/',
-    'CMD ["/opt/factory/factory-agent", "hooks"]',
-    '',
-  ]);
-  // Users, keys, sshd and dockerd are the agent's, at the run hook: none of them is created or started at build time.
-  assert.doesNotMatch(text(rendered, 'Dockerfile'), /adduser|addgroup|chown|sshd|dockerd|ssh-keygen|ENTRYPOINT/);
-});
-
-test('the agent enters the build context byte for byte and executable', () => {
-  const rendered = renderGuestImage(declaration, agent);
-  assert.ok(rendered.ok);
-  const copied = rendered.files.find(entry => entry.name === 'factory-agent')!;
-  assert.deepEqual(Buffer.from(copied.content), agent.bytes);
-  assert.equal(copied.mode, 0o755);
-});
-
-test('declared Docker images are a data file read at boot, never embedded in the image', () => {
-  const rendered = renderGuestImage(declaration, agent);
-  assert.equal(text(rendered, 'declared-images'), `${declaration.images[0]!.reference}\n`);
-  assert.doesNotMatch(text(rendered, 'Dockerfile'), /ryuk|docker pull|docker load/);
-  assert.deepEqual(rendered.ok && rendered.files.map(entry => entry.name), ['Dockerfile', 'declared-images', 'factory-agent']);
-});
-
-test('a declaration without packages has no second install step', () => {
-  const lines = text(renderGuestImage({ schemaVersion: 1, apk: [] }, agent), 'Dockerfile').split('\n');
-  assert.equal(lines.filter(line => line.startsWith('RUN apk add')).length, 1);
-  assert.equal(text(renderGuestImage({ schemaVersion: 1, apk: [] }, agent), 'declared-images'), '');
-});
-
-test('no free text of the repository reaches the Dockerfile: anything outside the closed schema is refused before rendering', () => {
-  for (const hostile of [
-    { schemaVersion: 1, apk: [{ name: 'curl && rm -rf /', version: '8.23.0-r0' }] },
-    { schemaVersion: 1, apk: [{ name: 'maven', version: "3.9.11-r0' && wget evil" }] },
-    { schemaVersion: 1, apk: [{ name: 'maven', version: '3.9.11-r0\nRUN id' }] },
-    { schemaVersion: 1, apk: [{ name: 'maven', version: '>=3' }] },
-    { schemaVersion: 1, apk: [], images: [{ reference: 'docker.io/a/b@sha256:' + 'a'.repeat(64) + '\nRUN id' }] },
-    { schemaVersion: 1, apk: [], run: ['id'] },
-    null,
-  ]) {
-    const rendered = renderGuestImage(hostile, agent);
-    assert.equal(rendered.ok, false, JSON.stringify(hostile));
-    assert.ok(!rendered.ok && rendered.errors.length > 0);
-  }
-});
-
-test('the template packages are pinned to exact Alpine versions in the release pin', () => {
-  assert.deepEqual(
-    lambdaGuestPin.packages.map(entry => entry.name),
-    ['docker', 'docker-cli-compose', 'docker-cli-buildx', 'openssh', 'git', 'python3', 'bash', 'iptables', 'curl', 'github-cli'],
-  );
-  for (const entry of lambdaGuestPin.packages) assert.match(entry.version, /^[0-9][0-9a-z._]*-r[0-9]+$/, entry.name);
-});
 
 const profile = { installation: 'acme', architecture: 'arm64' as const, baselineMemoryMiB: 1024, additionalOsCapabilities: ['ALL'] };
 const keyOf = (change: Partial<Parameters<typeof lambdaImageKey>[0]> = {}) =>
-  lambdaImageKey({ repositoryId: 42, declarationSha256: 'd'.repeat(64), profile, pinSha256: guestPinSha256(agent.sha256), ...change });
+  lambdaImageKey({ repositoryId: 42, declarationSha256: 'd'.repeat(64), profile, pinSha256: directoryPinSha256(agent.sha256), ...change });
 
 test('the image key is (repository, declaration hash, release pin): the same inputs give the same key, any change gives a new one', () => {
   assert.match(keyOf(), /^[a-f0-9]{64}$/);
@@ -91,17 +16,19 @@ test('the image key is (repository, declaration hash, release pin): the same inp
   assert.notEqual(keyOf({ repositoryId: 43 }), keyOf());
   assert.notEqual(keyOf({ declarationSha256: 'e'.repeat(64) }), keyOf());
   assert.notEqual(keyOf({ pinSha256: 'f'.repeat(64) }), keyOf());
-  assert.equal(keyOf({ pinSha256: guestPinSha256(agent.sha256) }), keyOf());
+  assert.equal(keyOf({ pinSha256: directoryPinSha256(agent.sha256) }), keyOf());
   // The size and architecture are properties of the image, so they are part of what the image is built for.
   assert.notEqual(keyOf({ profile: { ...profile, baselineMemoryMiB: 2048 } }), keyOf());
   assert.notEqual(keyOf({ profile: { ...profile, architecture: 'x86_64' } }), keyOf());
 });
 
-test('the release pin hash covers the template packages and the agent', () => {
-  assert.match(guestPinSha256(agent.sha256), /^[a-f0-9]{64}$/);
-  assert.equal(guestPinSha256(agent.sha256), guestPinSha256(agent.sha256));
-  assert.notEqual(guestPinSha256(agent.sha256, { ...lambdaGuestPin, packages: [{ name: 'docker', version: '29.5.3-r0' }] }), guestPinSha256(agent.sha256));
-  assert.notEqual(guestPinSha256('b'.repeat(64)), guestPinSha256(agent.sha256));
+test('the release pin hash covers the managed base, the hooks, the guest users and the agent', () => {
+  assert.match(directoryPinSha256(agent.sha256), /^[a-f0-9]{64}$/);
+  assert.equal(directoryPinSha256(agent.sha256), directoryPinSha256(agent.sha256));
+  const changed = (change: object) => directoryPinSha256(agent.sha256, { ...lambdaGuestPin, ...change } as typeof lambdaGuestPin);
+  assert.notEqual(changed({ baseImage: { name: 'al2023-1', version: '4' } }), directoryPinSha256(agent.sha256));
+  assert.notEqual(changed({ reviewer: 'other' }), directoryPinSha256(agent.sha256));
+  assert.notEqual(directoryPinSha256('b'.repeat(64)), directoryPinSha256(agent.sha256));
 });
 
 test('images are named under the installation prefix the operation role is scoped to', () => {

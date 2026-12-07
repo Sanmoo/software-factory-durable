@@ -70,7 +70,9 @@ export const lambdaSandbox = (world: Remote) => ({
   channelReport: emptyChannelReport,
   awaitEnvironmentEnd: lastingEnvironment,
 });
-export const declaredEnvironment = { schemaVersion: 1 as const, apk: [{ name: 'openjdk25-jdk', version: '25.0.5.1_p2-r0' }], images: [] };
+export const declaredEnvironment = {
+  files: [{ path: 'Dockerfile', sha256: 'd'.repeat(64), content: Buffer.from('FROM eclipse-temurin:25-jdk\n').toString('base64') }],
+};
 export const declaredEnvironmentSha256 = 'e'.repeat(64);
 
 export type RemoteIssue = {

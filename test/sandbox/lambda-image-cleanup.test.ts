@@ -5,20 +5,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cleanupLambdaImages, createSandbox, installationTagKey, planImageCleanup, type EnvironmentRef } from '../../src/sandbox/index.js';
 import { accountClock, lambdaAccountFake } from './lambda-service-fake.js';
-import { lambdaGuestFake, testGuestAgentSource } from './lambda-guest-fake.js';
+import { lambdaGuestFake, pinnedFactoryDirectory, testGuestAgentSource } from './lambda-guest-fake.js';
 
 // v2 ticket 15 (V2-33): MicroVM images stay while a Work holds them and leave only by the explicit cleanup, which refuses an image in
 // use. Over the in-memory account; no AWS call.
 const configuration = { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' };
 const sha = (letter: string) => letter.repeat(64);
-const declaration = (version: string) => ({
-  path: '.factory/environment.yaml',
-  commit: 'c'.repeat(40),
-  sha256: sha(version),
-  repository: 'acme/shop',
-  repositoryId: 42,
-  declaration: { schemaVersion: 1 as const, apk: [{ name: 'maven', version: `3.9.1${version}-r0` }], images: [] },
-});
+const declaration = (version: string) =>
+  pinnedFactoryDirectory({
+    Dockerfile: `FROM docker.io/library/debian:trixie-slim
+RUN echo ${version}
+`,
+  });
 const first = '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1a01',
   second = '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1a02';
 const remote = 'https://github.com/acme/shop.git';
