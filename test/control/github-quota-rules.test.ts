@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { idleCycles, pollingReserve } from '../../src/control/rules/github-quota.js';
+import { idleCycles, pollingReserve, readSpacing } from '../../src/control/rules/github-quota.js';
 
 test('a Work whose reads keep ending the same is read again after a growing number of polling cycles, never more than 16 apart', () => {
   // The first read, and the first that repeats, follow at once; then 1, 3, 7 and 15 cycles are skipped.
@@ -14,4 +14,30 @@ test('with the remaining below a fifth of the limit, the polling of a repository
   assert.equal(pollingReserve({ quota, openWorks: true }), null);
   assert.equal(pollingReserve({ quota: { ...quota, remaining: 1000 }, openWorks: false }), null, 'a fifth exactly is not below it');
   assert.equal(pollingReserve({ quota: undefined, openWorks: false }), null, 'an unknown or ended window holds nothing back');
+});
+
+test('a read that keeps seeing the same is due after the skipped cycles; something else seen, a forced read or a forgotten key read at once', () => {
+  const spacing = readSpacing();
+  const pattern = (key: string, seen: () => string, cycles: number) =>
+    Array.from({ length: cycles }, () => {
+      if (!spacing.due(key)) return '-';
+      spacing.read(key, seen());
+      return 'read';
+    });
+  assert.deepEqual(
+    pattern('a', () => 'same', 9),
+    ['read', 'read', 'read', '-', 'read', '-', '-', '-', 'read'],
+  );
+  assert.equal(spacing.due('a', true), true, 'a forced read is never held back');
+  assert.equal(spacing.due('a'), false, 'and it does not use up a skipped cycle');
+  spacing.read('a', 'other');
+  assert.equal(spacing.due('a'), true, 'something else seen reads at once');
+  spacing.read('b', 'same');
+  spacing.read('b', 'same');
+  spacing.read('b', 'same');
+  spacing.forget('b');
+  assert.equal(spacing.due('b'), true, 'a forgotten key reads at once');
+  for (const key of ['b', 'c', 'b', 'c', 'b', 'c']) spacing.read(key, 'same');
+  spacing.keepOnly(new Set(['c']));
+  assert.deepEqual([spacing.due('b'), spacing.due('c')], [true, false], 'only the kept keys keep their spacing');
 });
