@@ -50,6 +50,7 @@ const issueSchema = z.object({
 });
 // Without GitHub's own count, a sub-issue is indistinguishable from none: the count is null, never zero.
 const subIssuesSchema = z.object({ total: z.number().int().nonnegative().safe() });
+const ticketSchema = issueSchema.extend({ sub_issues_summary: z.unknown().optional() });
 type Issue = z.infer<typeof issueSchema>;
 const maxGraphNodes = 100;
 const maxCommentPages = 10;
@@ -590,9 +591,7 @@ export function createIssueTracker(options: {
           nextStep: 'Only explicitly configured repositories are read; add it to the configuration and restart if intended.',
         };
       const read = await options.github.read(scope, 'tracker-read', async session => {
-        const parsed = issueSchema
-          .extend({ sub_issues_summary: z.unknown().optional() })
-          .safeParse(await session.get(`/repos/${scope.repository}/issues/${ticket.number}`));
+        const parsed = ticketSchema.safeParse(await session.get(`/repos/${scope.repository}/issues/${ticket.number}`));
         if (!parsed.success) throw new InvalidGitHubObservation();
         return { ref: reference(scope, session.repositoryId, parsed.data), issue: parsed.data };
       });
