@@ -483,6 +483,8 @@ function compositionDecisions(
 
 const code = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const inGraphRoots = (file: string) => /^(src|test|scripts)\//.test(file);
+/** A test file: nothing imports it, so deleting it affects only itself. */
+const isTestFile = (file: string) => /^test\/.+\.test\.ts$/.test(file);
 
 /** The first configuration scope that declares `file`'s reach, if any. */
 const scopeOf = (file: string, policy: Policy) => policy.scopedConfiguration?.find(scope => matchesAny(file, scope.files));
@@ -506,7 +508,8 @@ export function wideningReason(change: Change, policy: Policy, graph: Graph | un
   if (graph === undefined) return 'impact unknown: the dependency graph could not be built';
   const unresolved = placeable.filter(file => graph.unresolved.includes(file));
   if (unresolved.length) return `impact unknown: the graph cannot place an import in ${unresolved.join(', ')}`;
-  const deleted = placeable.filter(file => code.test(file) && inGraphRoots(file) && change.deleted.includes(file));
+  // A deleted test file has no dependents; a deleted module's dependents are unknown, since it no longer has a place in the graph.
+  const deleted = placeable.filter(file => code.test(file) && inGraphRoots(file) && !isTestFile(file) && change.deleted.includes(file));
   if (deleted.length) return `impact unknown: deleted modules have no place in the graph: ${deleted.join(', ')}`;
   const unplaced = placeable.filter(file => !change.deleted.includes(file) && !(code.test(file) && graph.edges.has(file)));
   if (unplaced.length) return `impact unknown: the graph cannot place ${unplaced.join(', ')}`;
