@@ -3,7 +3,7 @@ import type { QuestionView, WorkView } from '../types.js';
 import { fenced, scopeSection, ticketContentSection, type ScopeText, type TicketText } from './continuation.js';
 import { preservationClaim, recreatedClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import { isDeveloperAssociation } from './ticket-comments.js';
-import { isGitHubWait } from './github-wait.js';
+import { githubWaitDefaultSeconds, isGitHubWait } from './github-wait.js';
 
 // Pure rules for durable Questions (spec §5.5/§11.3): command parsing, authorization of the author, answer acceptance, destination,
 // published text and the explicit recovery instruction. No I/O, clock or randomness: callers supply every fact.
@@ -141,15 +141,13 @@ export function questionPublishAllowed(state: QuestionPublicationState, knownFai
 /** The known failures of a publication that count against its bound: a POST GitHub refused for a while (its rate limit) only waits. */
 export const countedFailures = (attempts: readonly { outcome: string; code?: string | undefined }[]): number =>
   attempts.filter(item => item.outcome === 'failed' && !isGitHubWait(item.code)).length;
-/** The default wait of a rate-limited publication when GitHub gave no window. */
-const defaultWaitSeconds = 60;
 /**
  * When (ms) a publication GitHub refused for a while (nothing was sent) is attempted again: after the window GitHub gave, a minute when it
  * gave none. Null for any other failure, which waits for nothing and is bounded instead.
  */
 export function publicationNotBefore(failure: { code: string; waitSeconds?: number | undefined }, nowMs: number): number | null {
   if (!isGitHubWait(failure.code)) return null;
-  return nowMs + (failure.waitSeconds ?? defaultWaitSeconds) * 1000;
+  return nowMs + (failure.waitSeconds ?? githubWaitDefaultSeconds) * 1000;
 }
 /** Whether the wait a publication records for GitHub is over at `nowMs` (no wait recorded: due; an unreadable one: due, never stuck). */
 export const publicationDue = (notBeforeMs: number | null | undefined, nowMs: number): boolean =>

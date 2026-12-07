@@ -1,6 +1,6 @@
 import type { CheckpointOutcome, PreservationObservation } from '../../contracts/index.js';
 import type { OriginObservation, PreservationOccasion, PreservationView } from '../types.js';
-import { isGitHubWait } from './github-wait.js';
+import { githubWaitDefaultSeconds, isGitHubWait } from './github-wait.js';
 
 // Pure rules of the preservation gate: what it accepts, why it refuses, the instruction that returns a refusal to
 // the Builder and the loss after three refusals in a row. No I/O, clock or randomness: callers supply every fact.
@@ -62,8 +62,6 @@ export function leaseDivergence(decision: GateDecision, origin: OriginObservatio
 /** The lease of a return of control: kept once taken; else the origin tip Control read for an unpublished HEAD. */
 export const gateLease = (current: string | null, decision: GateDecision, origin: OriginObservation | null): string | null =>
   current ?? (unpublishedRefusal(decision) && origin?.state === 'present' ? origin.sha : null);
-/** The wait of an origin read GitHub refused for a while when it gave no window. */
-const defaultOriginWaitSeconds = 60;
 /**
  * The seconds a refusal waits before the gate reads `origin` again, when it is only Control's own read of `origin` that GitHub refused for
  * a while (its rate limit, its transport): the window GitHub gave, a minute when it gave none. Nothing is wrong with the workspace, so the
@@ -72,7 +70,7 @@ const defaultOriginWaitSeconds = 60;
 export function gateWaitSeconds(decision: GateDecision, origin: OriginObservation | null): number | null {
   if (decision.outcome !== 'refused' || decision.code !== 'REMOTE_UNCONFIRMED' || origin?.state !== 'unknown') return null;
   if (!isGitHubWait(origin.code.replace(/^ORIGIN_NOT_READ_/, ''))) return null;
-  return origin.waitSeconds ?? defaultOriginWaitSeconds;
+  return origin.waitSeconds ?? githubWaitDefaultSeconds;
 }
 /**
  * After a refusal: wait for GitHub and read `origin` again (never counted), correct it, check again (nothing observed to correct), or end

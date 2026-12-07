@@ -206,10 +206,10 @@ export function retryCause(reviewer: Pick<ReviewerView, 'state' | 'opinion' | 'f
 }
 
 /**
- * Whether ONE failed reviewer is re-obtained alone in the same round (spec §5.6/§6.4): only with its cessation known (completion observed
+ * Whether ONE failed reviewer is re-obtained alone in the same round: only with its cessation known (completion observed
  * or never launched), a transient failure, a retry left in this round's own limit (`maxReviewerRetries`) and the proposal identity
  * re-observed EQUAL to the identity the round started on (same content and index, consistent). A changed or unknown proposal is never
- * retried: the round concludes on what it has and the next capture gets new opinions of BOTH reviewers. Ticket 57: the Work's
+ * retried: the round concludes on what it has and the next capture gets new opinions of BOTH reviewers. The Work's
  * `recoveries` are not consulted (they stay for Builder interruptions). A launch GitHub refused for a while (rate limit, transport) waits the
  * window GitHub gave (else the retry wait) and tries again without counting against that limit: the round never ends on it.
  */

@@ -237,13 +237,13 @@ const publishOnly = (policies: ExecutionPorts['builder']): ExecutionPorts['build
 };
 /** The Reviewer budget adjustment reserved with an Execution, for each of its Reviewer attempts (absent: the release's). */
 const recordedReviewerBudget = (request: ExecutionView['request']) => (request.reviewerBudget ? { reviewerBudget: { ...request.reviewerBudget } } : {});
-/** The MCP sources of an Execution's Builder: only for the one that does the work, never for the activation that publishes. */
 /** The concrete error a refused activation threw (its code, when it names one) and the window a GitHub rate limit gave with it. */
 function launchError(error: unknown): [code: string | null, waitSeconds?: number] {
   const code = error instanceof Error && /^[A-Z_]{1,64}$/.test(error.message) ? error.message : null;
   const wait = error instanceof Error && 'waitSeconds' in error ? error.waitSeconds : undefined;
   return typeof wait === 'number' && Number.isFinite(wait) && wait > 0 ? [code, Math.ceil(wait)] : [code];
 }
+/** The MCP sources of an Execution's Builder: only for the one that does the work, never for the activation that publishes. */
 const workingMcp = (request: { policies: { mcp?: ExecutionView['request']['policies']['mcp'] | undefined }; publication?: unknown }) =>
   request.policies.mcp && !request.publication ? { mcp: request.policies.mcp } : {};
 /** The ids of the Profiles whose sources an Execution's Builder gets, recorded for the operator's audit (none for a publication). */
@@ -2581,6 +2581,12 @@ export function createDispatcher(deps: {
       state.lease = gateLease(state.lease, checked.decision, checked.origin);
       for (const head of unpublishedHeads(checked.observation)) state.refused.add(head);
     };
+    /** The window of a refusal that only waits for GitHub, slept here; 1 when it was one (it gives its attempt back: it is not counted), else 0. */
+    const waitedForGitHub = async (next: ReturnType<typeof gateNext>, decision: GateDecision, origin: OriginObservation | null) => {
+      if (next !== 'wait') return 0;
+      await wait(clock.sleep(gateWaitSeconds(decision, origin)! * 1000, activitySignal));
+      return 1;
+    };
     /**
      * The preservation gate before this Execution returns control with its boot about to end. Imposed by Control, not left to the prompt:
      * a refusal is returned to the Builder with its reason, in an activation of THIS Execution and boot (own invocation, no handoff, the
@@ -2589,12 +2595,6 @@ export function createDispatcher(deps: {
      * refusals in a row, or an origin that moved away from the lease, return `lost` (no hold for the Operator; the caller ends the boot as
      * a loss, `endAsLoss`). The same function serves the planned swap and the substitute session.
      */
-    /** The window of a refusal that only waits for GitHub, slept here; 1 when it was one (it gives its attempt back: it is not counted), else 0. */
-    const waitedForGitHub = async (next: ReturnType<typeof gateNext>, decision: GateDecision, origin: OriginObservation | null) => {
-      if (next !== 'wait') return 0;
-      await wait(clock.sleep(gateWaitSeconds(decision, origin)! * 1000, activitySignal));
-      return 1;
-    };
     const preservationGate = async (
       occasion: PreservationOccasion,
       /** Final review, should-fix 6 (V2-07): the session that returned control; a refusal is returned to IT. Updated to the session as each correction left it. */
