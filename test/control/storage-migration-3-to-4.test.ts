@@ -35,9 +35,9 @@ const jiraDocuments = [
   { kind: 'factory.jira-comment', version: 1, key: 'comment-effect-1', value: { effect: { state: 'settled', body: 'kept as written  ' } } },
   { kind: 'factory.jira-link', version: 1, key: 'link-of-work-1', value: { link: { desired: 'https://github.com/acme/project/pull/90', confirmed: true } } },
 ];
-/** The format table of a release that knows no Triage: this release's without formats 4 to 7. */
+/** The format table of a release that knows no Triage: this release's without formats 4 to 8. */
 const beforeTriage = (() => {
-  const { 4: _four, 5: _five, 6: _six, 7: _seven, ...older } = controlStorageFormats;
+  const { 4: _four, 5: _five, 6: _six, 7: _seven, 8: _eight, ...older } = controlStorageFormats;
   return older;
 })();
 
@@ -79,16 +79,17 @@ test('factory-storage-3-to-4 changes only the format identity; Works, Slots, Que
   assert.deepEqual(await installationOf(path), installationBefore);
 
   // The path goes on to format 5 (factory-storage-4-to-5), which only retires the installation-wide Slots record (no Slot held), and to
-  // format 6 (factory-storage-5-to-6) and format 7 (factory-storage-6-to-7), which rewrite every Work in its current record (compared by the preserved digest below).
-  const slots = ['factory.slots', 'factory.work'];
+  // format 6 (factory-storage-5-to-6), format 7 (factory-storage-6-to-7) and format 8 (factory-storage-7-to-8), which rewrite every Work, and
+  // every Question in format 8, in its current record (compared by the preserved digest below).
+  const slots = ['factory.slots', 'factory.work', 'factory.question'];
   const keptBefore = storedBytesExceptInstallation(path, slots);
   const migrated = await migrateStorage(path, { upgradeId: 'up-4', release: 'triage-1', previousRelease: 'jira-1', expectedDigest: before.preserved!.digest });
   assert.deepEqual(
     [migrated.kind, migrated.kind === 'migrated' && migrated.migration],
-    ['migrated', 'factory-storage-3-to-4,factory-storage-4-to-5,factory-storage-5-to-6,factory-storage-6-to-7'],
+    ['migrated', 'factory-storage-3-to-4,factory-storage-4-to-5,factory-storage-5-to-6,factory-storage-6-to-7,factory-storage-7-to-8'],
   );
   const after = storage(await inspectStorage(path));
-  assert.deepEqual([after.format, after.operational, after.problems], [7, 'ready', []]);
+  assert.deepEqual([after.format, after.operational, after.problems], [8, 'ready', []]);
   // Every other document: the same rows and the same revisions, as stored. Nothing added, nothing rewritten.
   assert.deepEqual(storedBytesExceptInstallation(path, slots), keptBefore);
   assert.deepEqual(after.preserved, before.preserved);
@@ -99,13 +100,13 @@ test('factory-storage-3-to-4 changes only the format identity; Works, Slots, Que
     'no document created: no Triage request, no other record',
   );
   assert.equal(after.documents['factory.triage-request'], undefined);
-  // The installation: version 7, its format identity 7 and this path's records; pause, history, earlier records and lifecycle as they were.
+  // The installation: version 8, its format identity 8 and this path's records; pause, history, earlier records and lifecycle as they were.
   const installationAfter = await installationOf(path);
-  assert.equal(installationAfter.version, 7);
+  assert.equal(installationAfter.version, 8);
   const { storage: identityBefore, ...restBefore } = installationBefore.value;
   const { storage: identityAfter, ...restAfter } = installationAfter.value;
   assert.deepEqual(restAfter, restBefore);
-  const [record, next, sixth, last, ...unexpected] = ((identityAfter as JsonObject).migrations as JsonObject[]).slice(
+  const [record, next, sixth, seventh, last, ...unexpected] = ((identityAfter as JsonObject).migrations as JsonObject[]).slice(
     ((identityBefore as JsonObject).migrations as JsonObject[]).length,
   );
   assert.deepEqual(unexpected, []);
@@ -114,8 +115,9 @@ test('factory-storage-3-to-4 changes only the format identity; Works, Slots, Que
   assert.ok(!Number.isNaN(Date.parse(at as string)));
   assert.deepEqual([next!.migration, next!.from, next!.to], ['factory-storage-4-to-5', 4, 5]);
   assert.deepEqual([sixth!.migration, sixth!.from, sixth!.to], ['factory-storage-5-to-6', 5, 6]);
-  assert.deepEqual([last!.migration, last!.from, last!.to], ['factory-storage-6-to-7', 6, 7]);
-  assert.deepEqual([(identityBefore as JsonObject).format, (identityAfter as JsonObject).format], [3, 7]);
+  assert.deepEqual([seventh!.migration, seventh!.from, seventh!.to], ['factory-storage-6-to-7', 6, 7]);
+  assert.deepEqual([last!.migration, last!.from, last!.to], ['factory-storage-7-to-8', 7, 8]);
+  assert.deepEqual([(identityBefore as JsonObject).format, (identityAfter as JsonObject).format], [3, 8]);
   // Idempotent per upgrade; another upgrade finds nothing to migrate. Neither writes.
   const bytesOfInstallation = JSON.stringify(installationAfter);
   assert.equal(
@@ -145,15 +147,16 @@ test('a release that knows no Triage refuses the storage in format 4, even with 
       null,
       'incompatible',
       [
-        { code: 'STORAGE_DOCUMENT_VERSION_UNSUPPORTED', detail: 'factory.installation version 7 is not part of any known format.' },
-        // Nor does it know the Works rewritten in their current record (format 7).
-        ...[1, 2].map(() => ({ code: 'STORAGE_DOCUMENT_VERSION_UNSUPPORTED', detail: 'factory.work version 3 is not part of any known format.' })),
+        { code: 'STORAGE_DOCUMENT_VERSION_UNSUPPORTED', detail: 'factory.installation version 8 is not part of any known format.' },
+        // Nor does it know the Works and the Question rewritten in their current record (format 8).
+        ...[1, 2].map(() => ({ code: 'STORAGE_DOCUMENT_VERSION_UNSUPPORTED', detail: 'factory.work version 4 is not part of any known format.' })),
+        { code: 'STORAGE_DOCUMENT_VERSION_UNSUPPORTED', detail: 'factory.question version 2 is not part of any known format.' },
       ],
     ],
   );
   assert.equal(refused.documents['factory.triage-request'], undefined, 'refused with no Triage request stored');
   // This release reads the same storage as its own format.
-  assert.deepEqual([storage(await inspectStorage(path)).format, storage(await inspectStorage(path)).operational], [7, 'ready']);
+  assert.deepEqual([storage(await inspectStorage(path)).format, storage(await inspectStorage(path)).operational], [8, 'ready']);
 });
 
 test('after the migration the Control runs on the same Works and Question, publishes nothing and creates no Triage request', async t => {
@@ -185,7 +188,7 @@ test('after the migration the Control runs on the same Works and Question, publi
   }
   await time.sleeping();
   const status = (await control.inspect({ kind: 'status' })) as ControlStatus;
-  assert.deepEqual([status.storage.format, status.paused, status.works.total, status.questions.open], [7, true, list.works.length, 1]);
+  assert.deepEqual([status.storage.format, status.paused, status.works.total, status.questions.open], [8, true, list.works.length, 1]);
   assert.deepEqual(
     ((await control.inspect({ kind: 'list' })) as ListView).works.map(work => [work.work_id, work.queue, work.cycle]),
     list.works.map(work => [work.work_id, work.queue, work.cycle]),

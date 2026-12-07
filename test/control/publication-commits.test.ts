@@ -349,3 +349,114 @@ test('#124: a live-basis block whose read never saw the own branch is read again
   assert.deepEqual(await state(), ['blocked', reasons, ['PUBLICATION_BLOCKED']], 'the commit is not on the own branch: the operator decides');
   assert.equal(await read({ state: 'present', sha: head }), 'stale', 'a settled block is not read again');
 });
+
+test('a lost commit blocks the Work without a Question; the same commit still lost changes nothing; a push back lifts the block and is incorporated', async t => {
+  const { session, work_id, branch, run } = await ready(t);
+  const basis = ((await run('d1')) as { id: string }).id;
+  await confirmStart(session, work_id, basis, { workId: work_id, id: 'r1', executionId: basis, invocationId: `builder-${basis}` });
+  await recordEnd(session, work_id, basis, 'completed', null);
+  await releaseAfterCessation(session, work_id, basis, 'confirmed');
+  const factory = 'e'.repeat(40);
+  const lostCommit = '1'.repeat(40);
+  const pushedBack = '2'.repeat(40);
+  await session.commit(async tx => {
+    const work = (await tx.doc(works, work_id, null)).work!;
+    work.publication = {
+      state: 'awaiting-discovery',
+      basisExecutionId: basis,
+      marker: `<!-- software-factory:work:${work_id} -->`,
+      branch,
+      base: 'main',
+      verified: { executionId: basis, head, contentSha256: 'f'.repeat(64), verifiedAt: null, reviewedRound: 1, gates: [], requiredChecks: [] },
+      expectedRemote: null,
+      requestedAt: null,
+      pullRequest: null,
+      description: null,
+      reasons: [],
+      nextStep: null,
+      updatedAt: 'x',
+      linkedHeads: [factory],
+      discoveries: [],
+    };
+  }, BACKGROUND_CONTEXT);
+  const pull = {
+    pullRequestId: 40,
+    nodeId: 'PR_4',
+    number: 4,
+    url: 'https://github.com/acme/project/pull/4',
+    state: 'open' as const,
+    merged: false,
+    draft: true,
+    headRef: branch,
+    headSha: factory,
+    baseRef: 'main',
+    headRepositoryId: 3,
+    author: { id: 1, login: 'factory-app[bot]', type: 'Bot' },
+    body: null,
+    association: [],
+  };
+  const diverged = (current: string, kind: 'change' | 'lost') => ({
+    outcome: 'diverged' as const,
+    kind,
+    reasons: [kind === 'lost' ? `LOST_HUMAN_CHANGE:${current}` : `HUMAN_CHANGE_NOT_ATTRIBUTABLE:${current}`],
+    pullRequest: { ...pull, headSha: kind === 'lost' ? factory : current },
+    expected: { state: 'present' as const, sha: factory },
+    current,
+    trigger: 'after-publication' as const,
+    comparison: { state: 'unknown' as const, code: 'COMPARISON_NOT_READ' },
+    uncertainties: [],
+    candidates: [],
+  });
+  const read = (decision: Parameters<typeof recordDiscovery>[2]['decision']) =>
+    recordDiscovery(session, work_id, {
+      basisExecutionId: basis,
+      executionId: basis,
+      trigger: 'reconciliation',
+      observedAt: 'y',
+      ticketNumber: 3,
+      branch: { state: 'present', sha: decision.outcome === 'diverged' ? decision.pullRequest.headSha : factory },
+      decision,
+    });
+
+  assert.notEqual(await read(diverged(lostCommit, 'lost')), 'stale');
+  const blocked = (await readWork(session, work_id))!;
+  assert.deepEqual(
+    blocked.publication!.divergences!.map(item => [item.current, item.kind, item.questionId, item.state]),
+    [[lostCommit, 'lost', null, 'blocked']],
+  );
+  assert.deepEqual([blocked.publication!.state, blocked.publication!.reconciliation ?? null, blocked.questions ?? []], ['diverged', null, []], 'no Question');
+  assert.deepEqual(
+    blocked.impediments.map(item => [item.code, item.owner, item.questionId]),
+    [['HUMAN_CHANGE_RECONCILIATION', 'developer', undefined]],
+  );
+  assert.match(blocked.impediments[0]!.nextStep, new RegExp(`does not preserve ${lostCommit}.*push it back onto the branch`));
+  assert.deepEqual(
+    blocked.history.filter(item => item.event.startsWith('publication-') || item.event.startsWith('question-')).map(item => item.event),
+    ['publication-diverged', 'publication-commit-lost'],
+  );
+
+  for (const same of [diverged(lostCommit, 'lost'), { outcome: 'incomplete' as const, reasons: ['GITHUB_RATE_LIMITED'], candidates: [] }]) {
+    assert.notEqual(await read(same), 'stale', 'the branch is read again while the commit is lost');
+    assert.deepEqual((await readWork(session, work_id))!, blocked, `${same.outcome}: nothing recorded again`);
+  }
+
+  // Someone pushes the lost commit back: the block lifts and the new tip is incorporated like any human change.
+  assert.notEqual(await read(diverged(pushedBack, 'change')), 'stale');
+  const incorporating = (await readWork(session, work_id))!;
+  assert.deepEqual(
+    incorporating.publication!.divergences!.map(item => [item.current, item.state]),
+    [
+      [lostCommit, 'superseded'],
+      [pushedBack, 'incorporating'],
+    ],
+  );
+  assert.deepEqual(
+    [incorporating.publication!.state, incorporating.publication!.reconciliation?.authorizedRemote, incorporating.publication!.reconciliation?.state],
+    ['reconciling', pushedBack, 'queued'],
+  );
+  assert.deepEqual(incorporating.impediments, [], 'the block lifted');
+  assert.deepEqual(
+    incorporating.history.filter(item => item.event === 'publication-block-lifted').map(item => (item as { detail: string }).detail),
+    [`lost:${lostCommit}`],
+  );
+});

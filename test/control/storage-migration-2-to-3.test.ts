@@ -12,7 +12,7 @@ import { untilHolds } from '../runner/budget.js';
 
 // Flow level: a REAL Control + Pi Durable + SQLite storage holding a published GitHub Question, re-expressed
 // as format 2 (every release before the Jira origin) through the public Pi Durable API, plus the minimal memory of a forgotten Work. The
-// explicit migration path of a format-2 storage (factory-storage-2-to-3, then factory-storage-3-to-4 since Triage factory-storage-4-to-5 since the Slots per adapter factory-storage-5-to-6 since the current Dependency evaluations and factory-storage-6-to-7 since their neutral access evidence) runs on it; then the current Control answers the same Question twice. GitHub and Jira are doubles
+// explicit migration path of a format-2 storage (factory-storage-2-to-3, then factory-storage-3-to-4 since Triage factory-storage-4-to-5 since the Slots per adapter factory-storage-5-to-6 since the current Dependency evaluations factory-storage-6-to-7 since their neutral access evidence and factory-storage-7-to-8 since no divergence waits for a Question) runs on it; then the current Control answers the same Question twice. GitHub and Jira are doubles
 // that record every call. NOT evidence of a real VM, worker, model, GitHub or Jira.
 async function directory(t: { after(fn: () => Promise<void>): void }) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-format3-'));
@@ -74,7 +74,7 @@ function jiraRecorder() {
   return { calls, tracker: tracker as never };
 }
 
-test('format 2 → 3 → 4 → 5 → 6 → 7: the explicit migration is one commit that preserves everything; the published GitHub Question is answered once, twice delivered', async t => {
+test('format 2 → 3 → 4 → 5 → 6 → 7 → 8: the explicit migration is one commit that preserves everything; the published GitHub Question is answered once, twice delivered', async t => {
   const dir = await directory(t);
   const source = join(dir, 'source.sqlite'),
     path = join(dir, 'control.sqlite');
@@ -93,11 +93,11 @@ test('format 2 → 3 → 4 → 5 → 6 → 7: the explicit migration is one comm
   const migrated = await migrateStorage(path, { upgradeId: 'up-3', release: 'jira-1', previousRelease: 'mvp-44.1', expectedDigest: before.preserved!.digest });
   assert.deepEqual(
     [migrated.kind, migrated.kind === 'migrated' && migrated.migration],
-    ['migrated', 'factory-storage-2-to-3,factory-storage-3-to-4,factory-storage-4-to-5,factory-storage-5-to-6,factory-storage-6-to-7'],
+    ['migrated', 'factory-storage-2-to-3,factory-storage-3-to-4,factory-storage-4-to-5,factory-storage-5-to-6,factory-storage-6-to-7,factory-storage-7-to-8'],
   );
   const after = storage(await inspectStorage(path));
-  assert.deepEqual([after.format, after.operational, after.problems], [7, 'ready', []]);
-  assert.deepEqual(after.documents['factory.installation'], { count: 1, versions: { 7: 1 } });
+  assert.deepEqual([after.format, after.operational, after.problems], [8, 'ready', []]);
+  assert.deepEqual(after.documents['factory.installation'], { count: 1, versions: { 8: 1 } });
   // Counts, every preserved document (ids, GitHub keys, index and cycle memory after forget, FIFO, cursors, receipts, Questions, PRs, effects) and digest.
   assert.deepEqual(after.preserved, before.preserved);
   // The installation-wide Slots record is retired by factory-storage-4-to-5 (each adapter gets its own at its next start).
@@ -124,6 +124,7 @@ test('format 2 → 3 → 4 → 5 → 6 → 7: the explicit migration is one comm
       ['up-3', 'factory-storage-4-to-5', 4, 5],
       ['up-3', 'factory-storage-5-to-6', 5, 6],
       ['up-3', 'factory-storage-6-to-7', 6, 7],
+      ['up-3', 'factory-storage-7-to-8', 7, 8],
     ],
   );
   assert.equal(
@@ -199,7 +200,7 @@ test('format 2 → 3 → 4 → 5 → 6 → 7: the explicit migration is one comm
     assert.equal(shown.work.history.filter(item => item.event === 'question-answered').length, 1, `run ${run}: one transition`);
     assert.equal(shown.questions[0]!.answer!.text, 'Use docs/factory.md');
     const status = (await control.inspect({ kind: 'status' })) as ControlStatus;
-    assert.deepEqual([status.storage.format, status.works.total, status.questions.answered], [7, list.works.length, 1]);
+    assert.deepEqual([status.storage.format, status.works.total, status.questions.answered], [8, list.works.length, 1]);
     const memory = (await control.inspect({ kind: 'show', work_id: forgottenId })) as { kind: string; memory: ForgottenWork };
     assert.deepEqual([memory.kind, memory.memory], ['work-forgotten', forgotten], 'the cycle memory after forget is preserved');
     stop.abort();

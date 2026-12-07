@@ -10,7 +10,7 @@ import { storageWithPendingQuestion, storedBytesExceptInstallation, storedDocume
 
 // Flow level: a REAL Control + Pi Durable + SQLite storage re-expressed as format 5, its Works carrying a Dependency evaluation recorded
 // before the neutral observation (the whole GitHub graph, the Base by issue number); the explicit factory-storage-5-to-6 migration runs on it,
-// followed by factory-storage-6-to-7 into the current format.
+// followed by factory-storage-6-to-7 and factory-storage-7-to-8 into the current format.
 const directory = () => mkdtemp(join(tmpdir(), 'factory-format6-'));
 const storage = (inspection: StorageInspection) => {
   assert.equal(inspection.kind, 'storage');
@@ -66,7 +66,7 @@ test('factory-storage-5-to-6 rewrites every Work with its Dependency evaluation 
   await writeFormatFive(source, path, { patch: { 'factory.work': recordedBefore } });
   const before = storage(await inspectStorage(path));
   assert.deepEqual([before.format, before.operational, before.documents['factory.work']], [5, 'migration-required', { count: 2, versions: { 1: 2 } }]);
-  const bytes = storedBytesExceptInstallation(path, ['factory.work']);
+  const bytes = storedBytesExceptInstallation(path, ['factory.work', 'factory.question']);
 
   const migrated = await migrateStorage(path, {
     upgradeId: 'up-6',
@@ -74,11 +74,14 @@ test('factory-storage-5-to-6 rewrites every Work with its Dependency evaluation 
     previousRelease: 'adapters-1',
     expectedDigest: before.preserved!.digest,
   });
-  assert.deepEqual([migrated.kind, migrated.kind === 'migrated' && migrated.migration], ['migrated', 'factory-storage-5-to-6,factory-storage-6-to-7']);
+  assert.deepEqual(
+    [migrated.kind, migrated.kind === 'migrated' && migrated.migration],
+    ['migrated', 'factory-storage-5-to-6,factory-storage-6-to-7,factory-storage-7-to-8'],
+  );
   const after = storage(await inspectStorage(path));
-  assert.deepEqual([after.format, after.operational, after.problems, after.documents['factory.work']], [7, 'ready', [], { count: 2, versions: { 3: 2 } }]);
+  assert.deepEqual([after.format, after.operational, after.problems, after.documents['factory.work']], [8, 'ready', [], { count: 2, versions: { 4: 2 } }]);
   assert.deepEqual(after.preserved, before.preserved, 'the Works compared in their current record, and everything else, are kept');
-  assert.deepEqual(storedBytesExceptInstallation(path, ['factory.work']), bytes, 'Questions, receipts and the Ticket index as stored');
+  assert.deepEqual(storedBytesExceptInstallation(path, ['factory.work', 'factory.question']), bytes, 'receipts and the Ticket index as stored');
 
   const { cycles: _cycles, shared: _shared, principals: _principals, ...kept } = graphEvaluation;
   const works = (await storedDocuments(path)).filter(item => item.kind === 'factory.work').map(item => item.value.work as WorkView);

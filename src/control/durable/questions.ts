@@ -15,18 +15,26 @@ import {
   validateQuestionRequest,
   withShortCommands,
 } from '../rules/questions.js';
+import { currentQuestion } from '../rules/divergence-records.js';
 import { nextSequencedRef } from './jira-comments.js';
 import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './admission.js';
 import type { Session } from './store.js';
 
-/** Durable Question records (spec §3.2), one document per worker-assigned identity. */
+/**
+ * Durable Question records (spec §3.2), one document per worker-assigned identity. Version 2 = storage format 8: no divergence Question is open. An older Question is converted only by the explicitly requested
+ * factory-storage-7-to-8, which rewrites every Question in its commit.
+ */
 export const questions = defineDocFamily<{ question: QuestionView | null }, null>({
   kind: 'factory.question',
-  version: 1,
+  version: 2,
   scope: 'session',
   family: true,
   initial: () => ({ question: null }),
   checkpointWhen: () => true,
+  migrate: (value, fromVersion) => {
+    if (fromVersion !== 1) throw new Error('STORAGE_FORMAT_UNSUPPORTED');
+    return currentQuestion(fromVersion, value) as unknown as { question: QuestionView | null };
+  },
 });
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');

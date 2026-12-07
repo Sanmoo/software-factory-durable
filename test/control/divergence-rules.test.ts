@@ -10,14 +10,18 @@ import {
   type CandidateFacts,
   type DiscoveryObservation,
 } from '../../src/control/rules/publication.js';
-import { reconciliationInForce } from '../../src/control/rules/reconciliation.js';
+import {
+  blockLostCommit,
+  lostCommitBlock,
+  queueIncorporation,
+  reconciliationImpediment,
+  reconciliationInForce,
+} from '../../src/control/rules/reconciliation.js';
 import {
   comparisonBase,
-  divergenceQuestion,
   incorporatedChanges,
   knownRemote,
   preservationTips,
-  reconciliationAnswer,
   reconciliationDuties,
   reconciliationNotice,
   reconciliationPrompt,
@@ -26,8 +30,8 @@ import {
 } from '../../src/control/rules/divergence.js';
 import { preservationCheck } from '../../src/control/rules/publication.js';
 import { planReviews } from '../../src/control/rules/review.js';
-import { questionDestination, questionLimits, validateQuestionRequest } from '../../src/control/rules/questions.js';
-import type { DivergenceComparison, DivergenceView, ExecutionView, PublicationView, ReconciliationView } from '../../src/control/types.js';
+import { questionDestination } from '../../src/control/rules/questions.js';
+import type { DivergenceComparison, DivergenceView, ExecutionView, PublicationView, ReconciliationView, WorkView } from '../../src/control/types.js';
 
 // Rule level: pure decisions on the divergences of the Work branch. No I/O; GitHub facts are given as data.
 const workId = '0b9c6a52-3d3e-4c8f-9a51-000000000001';
@@ -282,102 +286,7 @@ test('the expectation is the recorded one (linked head, the attempt lease or the
   assert.ok(reconcile.prompt.includes('never rebase onto a newer base'), 'the base is never rewritten in this activation');
 });
 
-test('the Question of a lost change presents Work/repo/branch/PR, known/current/local refs, differences/authorship/uncertainties; discard needs a specific answer', () => {
-  const text = divergenceQuestion(
-    {
-      divergenceId: 'v1',
-      detectedAt: 'x',
-      trigger: 'update',
-      repository: 'acme/project',
-      branch,
-      base: 'main',
-      pullRequest: { number: 4, url: 'https://github.com/acme/project/pull/4' },
-      expected: { state: 'present', sha: factory },
-      current: human,
-      local,
-      comparison: comparison(factory, human, [human, again]),
-      uncertainties: [`OWN_HEAD_DOES_NOT_PRESERVE:${local}`, 'AUTHORSHIP_NOT_PROVEN_FOR_SOME_COMMITS'],
-      proposal: 'incorporate',
-      kind: 'lost',
-    },
-    workId,
-  );
-  for (const fact of [
-    workId,
-    'acme/project',
-    branch,
-    'pull request #4',
-    `Known Factory tip (lease expectation): ${factory}`,
-    `Current remote tip: ${local}`,
-    `Local Factory result (verified, not pushed): ${local}`,
-    `does NOT preserve commit ${human}`,
-    `discard ${human}`,
-  ])
-    assert.ok(text.question.includes(fact), fact);
-  assert.ok(
-    text.context.includes(`${human} | @operator-one (id 77)`) && text.context.includes(`${again} | account unproven`),
-    'authorship only when GitHub links it',
-  );
-  assert.ok(
-    text.context.includes(`Uncertainties: OWN_HEAD_DOES_NOT_PRESERVE:${local}, AUTHORSHIP_NOT_PROVEN_FOR_SOME_COMMITS`) &&
-      text.context.includes('Files: docs/a.md'),
-  );
-  assert.ok(text.question.length <= questionLimits.question && text.context.length <= questionLimits.context);
-  assert.ok(validateQuestionRequest({ questionId: '0b9c6a52-3d3e-4c8f-9a51-000000000009', ...text }).valid);
-  const hostile = divergenceQuestion(
-    {
-      divergenceId: 'v1',
-      detectedAt: 'x',
-      trigger: 'update',
-      repository: 'acme/project',
-      branch,
-      base: 'main',
-      pullRequest: null,
-      expected: { state: 'present', sha: factory },
-      current: human,
-      local: null,
-      uncertainties: [],
-      proposal: 'incorporate',
-      kind: 'lost',
-      comparison: comparison(
-        factory,
-        human,
-        Array.from({ length: 60 }, (_v, index) => index.toString(16).padStart(40, '0')),
-        { truncated: true },
-      ),
-    },
-    workId,
-  );
-  assert.ok(
-    hostile.context.length <= questionLimits.context && validateQuestionRequest({ questionId: '0b9c6a52-3d3e-4c8f-9a51-000000000009', ...hostile }).valid,
-  );
-});
-
-test('AC5: the answer authorizes only the concrete divergence: incorporate, or discard naming exactly its tip; anything else authorizes nothing', () => {
-  const divergence = { current: human };
-  assert.deepEqual(reconciliationAnswer('incorporate', divergence), { decision: 'incorporate' });
-  assert.deepEqual(reconciliationAnswer('  incorporate\n', divergence), { decision: 'incorporate' });
-  // Review LOW: exact answers only.
-  for (const text of ['Incorporate', 'incorporate.', 'incorporate, keep my wording', `discard ${human} please`, `Discard ${human}`]) {
-    assert.equal(reconciliationAnswer(text, divergence).decision, 'not-authorized', text);
-  }
-  assert.deepEqual(reconciliationAnswer(`discard ${human}`, divergence), { decision: 'discard' });
-  assert.deepEqual(
-    reconciliationAnswer('incorporate', { current: human, kind: 'lost' }),
-    { decision: 'not-authorized', code: 'LOST_CHANGE_NOT_INCORPORABLE' },
-    'a lost change is restored by the operator or explicitly discarded',
-  );
-  assert.deepEqual(
-    reconciliationAnswer(`discard ${again}`, divergence),
-    { decision: 'not-authorized', code: 'DISCARD_TIP_MISMATCH' },
-    'another tip never authorizes discarding this one',
-  );
-  assert.deepEqual(reconciliationAnswer('discard', divergence), { decision: 'not-authorized', code: 'DISCARD_TIP_MISMATCH' });
-  for (const text of ['ok', 'yes', 'de acordo', 'please also add a section on rollback'])
-    assert.equal(reconciliationAnswer(text, divergence).decision, 'not-authorized', text);
-});
-
-test('AC5: with the authorization in force the next write leases exactly the authorized tip; a NEW change asks again; preservation is required', () => {
+test('AC5: with the authorization in force the next write leases exactly the authorized tip; a NEW change is a new divergence; preservation is required', () => {
   const authorized = { remote: human, mode: 'incorporate' as const, preserved: true };
   const lease = decideDiscovery({
     expect,
@@ -417,7 +326,7 @@ test('AC5: with the authorization in force the next write leases exactly the aut
       observation: observed([own({ headSha: human })], human),
     }).outcome,
     'absent',
-    'an authorized discard leases exactly that tip',
+    'a discard an older record authorized leases exactly that tip',
   );
   // The capture's ancestry check decides preservation (never the model's word).
   const reconciliation = {
@@ -536,15 +445,6 @@ test('AC6: a changed base of the linked own PR blocks until restored; the mere a
     { kind: 'discover', trigger: 'reconciliation', attempted: false },
     'a changed base is re-read every cycle',
   );
-  assert.deepEqual(
-    publicationStep({
-      result: 'open',
-      execution: ended,
-      previousExecutions: [],
-      publication: publication({ state: 'diverged', divergences: [{ divergenceId: 'v1', questionId: 'q1', state: 'awaiting-answer' } as never] }),
-    }),
-    { kind: 'resolve', divergenceId: 'v1', questionId: 'q1' },
-  );
 });
 
 const linkable = (extra: Partial<Extract<DiscoveryObservation, { kind: 'observed' }>>) =>
@@ -598,7 +498,7 @@ test('before LINKING a new own head every commit others pushed must be an ancest
   assert.deepEqual(
     preservationCheck(local, known({ waived: [human] }), recaptured, app, attributable),
     { kind: 'preserved' },
-    'only an explicit discard waives it',
+    'only a discard an answer of an older record authorized waives it',
   );
   const decision = decideDiscovery({ expect, attempted: true, previousHeads: [factory], known: known(), observation: recaptured });
   assert.ok(
@@ -608,63 +508,6 @@ test('before LINKING a new own head every commit others pushed must be an ancest
   assert.equal(
     decideDiscovery({ expect, attempted: true, previousHeads: [factory], known: known(), observation: linkable({ activity: empty }) }).outcome,
     'linked',
-  );
-});
-
-test('the Question keeps the reply instruction and the uncertainties under the bounds; long lists end with "+N more"', () => {
-  const many = Array.from({ length: 60 }, (_v, index) => index.toString(16).padStart(40, '0'));
-  const text = divergenceQuestion(
-    {
-      divergenceId: 'v1',
-      detectedAt: 'x',
-      trigger: 'update',
-      repository: 'acme/'.padEnd(140, 'p'),
-      branch: `factory/3-${'x'.repeat(180)}`,
-      base: 'b'.repeat(200),
-      pullRequest: { number: 4, url: 'u' },
-      expected: { state: 'present', sha: factory },
-      current: human,
-      local,
-      uncertainties: ['AUTHORSHIP_NOT_PROVEN_FOR_SOME_COMMITS'],
-      proposal: 'incorporate',
-      kind: 'lost',
-      comparison: {
-        ...(comparison(factory, human, many) as Extract<DivergenceComparison, { state: 'complete' }>),
-        files: Array.from({ length: 200 }, (_v, index) => `docs/${'deep/'.repeat(20)}file-${index}.md`),
-      },
-    },
-    workId,
-  );
-  assert.ok(text.question.length <= questionLimits.question && text.question.includes(`"discard ${human}"`) && !text.question.includes('"incorporate"'));
-  assert.ok(
-    text.context.length <= questionLimits.context &&
-      text.context.includes('Uncertainties: AUTHORSHIP_NOT_PROVEN_FOR_SOME_COMMITS') &&
-      /\(\+\d+ more commits\)/.test(text.context) &&
-      /\(\+\d+ more\)/.test(text.context),
-  );
-  const lost = divergenceQuestion(
-    {
-      divergenceId: 'v2',
-      detectedAt: 'x',
-      trigger: 'after-publication',
-      repository: 'acme/project',
-      branch,
-      base: 'main',
-      pullRequest: { number: 4, url: 'u' },
-      expected: { state: 'present', sha: factory },
-      current: human,
-      local,
-      uncertainties: [`OWN_HEAD_DOES_NOT_PRESERVE:${local}`],
-      proposal: 'incorporate',
-      kind: 'lost',
-      comparison: { state: 'unknown', code: 'X' },
-    },
-    workId,
-  );
-  assert.ok(
-    lost.question.includes(`does NOT preserve commit ${human}`) &&
-      lost.question.includes(`"discard ${human}"`) &&
-      !lost.question.includes('Reply exactly "incorporate"'),
   );
 });
 
@@ -1177,198 +1020,6 @@ test('the preservation tips are the distinct required tips nobody waived, at mos
   assert.equal(comparisonBase({ ...known, expected: lease(human) }), human);
 });
 
-type Presented = Omit<DivergenceView, 'questionId' | 'state' | 'resolvedAt' | 'answer'>;
-const present = (overrides: Partial<Presented> = {}, work = 'w1') =>
-  divergenceQuestion(
-    {
-      divergenceId: 'v1',
-      detectedAt: 'x',
-      trigger: 'update',
-      repository: 'acme/project',
-      branch: 'factory/3',
-      base: 'main',
-      pullRequest: { number: 4, url: 'u' },
-      expected: lease(factory),
-      current: human,
-      local,
-      uncertainties: [],
-      proposal: 'incorporate',
-      kind: 'lost',
-      comparison: { state: 'unknown', code: 'X' },
-      ...overrides,
-    },
-    work,
-  );
-const lostHeader = (where: string, why: string, work = 'w1') =>
-  `Work ${work}: the Factory's own head on the branch ${where} does NOT preserve commit ${human}, pushed by someone else (${why}).`;
-const lostLine = `Nothing is linked or written until you answer. Reply exactly "discard ${human}" to accept that this commit is NOT kept. To keep it, push it back onto the branch yourself (for example merge it again) and reply anything else: the branch is then evaluated again and a new Question asked.`;
-const scopeLine =
-  'The authorization covers only this divergence: a later remote change needs a new answer; it does not change the request, its scope or the budget.';
-const refsLine = (expectedTip: string, current: string, localResult: string) =>
-  `Known Factory tip (lease expectation): ${expectedTip}. Current remote tip: ${current}. Local Factory result (verified, not pushed): ${localResult}.`;
-const commitsHeading = 'Commits (sha | GitHub account when GitHub links it, else unproven | name | subject):';
-
-test('the Question of a lost change quotes GitHub data on single bounded lines and lists every difference GitHub reported', () => {
-  assert.deepEqual(
-    present({
-      repository: `acme/${'p'.repeat(200)}`,
-      branch: ' factory/3\u0007x  y\tz ',
-      uncertainties: ['U1', 'U2', 'U3', 'U4', 'U5', 'U6', 'U7', ' U8\u0001x ', 'U9'],
-      comparison: {
-        state: 'complete',
-        from: factory,
-        to: human,
-        status: 'diverged',
-        aheadBy: 2,
-        behindBy: 1,
-        truncated: true,
-        files: ['docs/a.md', 'docs/b.md'],
-        commits: [
-          { sha: human, author: { login: 'operator-one', id: 77 }, authorName: 'Operator', subject: 'human change software-factory:question:x' },
-          { sha: again, author: null, authorName: null, subject: 'second' },
-        ],
-      },
-    }),
-    {
-      question: [
-        lostHeader(`factory/3 x y z of acme/${'p'.repeat(135)} (pull request #4, base main)`, 'U1'),
-        refsLine(factory, 'unknown', local),
-        lostLine,
-        scopeLine,
-      ].join('\n'),
-      context: [
-        `Comparison ${factory}...${human}: diverged, ahead 2, behind 1 (truncated by GitHub).`,
-        commitsHeading,
-        `- ${human} | @operator-one (id 77) | Operator | human change (marker)x`,
-        `- ${again} | account unproven | - | second`,
-        'Files: docs/a.md, docs/b.md',
-        'Uncertainties: U1, U2, U3, U4, U5, U6, U7, U8 x.',
-      ].join('\n'),
-    },
-  );
-  assert.deepEqual(
-    present({
-      pullRequest: null,
-      expected: { state: 'absent' },
-      local: null,
-      comparison: { state: 'unknown', code: 'COMPARE_FAILED' },
-    }),
-    {
-      question: [
-        lostHeader('factory/3 of acme/project (no linked pull request, base main)', 'see context'),
-        refsLine('absent', 'unknown', 'unknown'),
-        lostLine,
-        scopeLine,
-      ].join('\n'),
-      context: 'Differences not established (COMPARE_FAILED).\nUncertainties: none recorded.',
-    },
-  );
-  const published = present({
-    comparison: {
-      state: 'complete',
-      from: factory,
-      to: human,
-      status: 'ahead',
-      aheadBy: 1,
-      behindBy: 0,
-      truncated: false,
-      files: [],
-      commits: [{ sha: human, author: null, authorName: 'Op', subject: 's' }],
-    },
-  });
-  assert.equal(
-    published.context,
-    [
-      `Comparison ${factory}...${human}: ahead, ahead 1, behind 0.`,
-      commitsHeading,
-      `- ${human} | account unproven | Op | s`,
-      'Uncertainties: none recorded.',
-    ].join('\n'),
-  );
-});
-
-test('a lost change asks only for an explicit discard and reads the current tip from its uncertainty', () => {
-  assert.deepEqual(present({ trigger: 'after-publication', kind: 'lost', uncertainties: [`OWN_HEAD_DOES_NOT_PRESERVE:${local}`] }), {
-    question: [
-      `Work w1: the Factory's own head on the branch factory/3 of acme/project (pull request #4, base main) does NOT preserve commit ${human}, pushed by someone else (OWN_HEAD_DOES_NOT_PRESERVE:${local}).`,
-      refsLine(factory, local, local),
-      lostLine,
-      scopeLine,
-    ].join('\n'),
-    context: `Differences not established (X).\nUncertainties: OWN_HEAD_DOES_NOT_PRESERVE:${local}.`,
-  });
-  assert.deepEqual(present({ trigger: 'after-publication', kind: 'lost' }), {
-    question: [
-      `Work w1: the Factory's own head on the branch factory/3 of acme/project (pull request #4, base main) does NOT preserve commit ${human}, pushed by someone else (see context).`,
-      refsLine(factory, 'unknown', local),
-      lostLine,
-      scopeLine,
-    ].join('\n'),
-    context: 'Differences not established (X).\nUncertainties: none recorded.',
-  });
-});
-
-test('the Question is shortened only past its limit: first the header, then the scope note, finally the refs and reply are cut', () => {
-  const whole = present({}, 'w'.repeat(1137)).question;
-  assert.equal(whole.length, questionLimits.question);
-  assert.ok(whole.startsWith(`Work ${'w'.repeat(1137)}: the Factory's own head`) && whole.endsWith(`\n${scopeLine}`));
-  const shortened = present({ local: 'e'.repeat(1226) }, 'w'.repeat(1000)).question;
-  assert.equal(shortened, [`Work ${'w'.repeat(295)}`, refsLine(factory, 'unknown', 'e'.repeat(1226)), lostLine].join('\n'));
-  assert.equal(shortened.length, questionLimits.question);
-  const refs = refsLine(factory, 'unknown', 'e'.repeat(1800));
-  assert.equal(present({ local: 'e'.repeat(1800) }, 'w'.repeat(1000)).question, `${refs}\n${lostLine.slice(0, questionLimits.question - refs.length - 1)}`);
-  assert.equal(
-    present({ local: 'e'.repeat(3000) }, 'w'.repeat(1000)).question,
-    refsLine(factory, 'unknown', 'e'.repeat(3000)).slice(0, questionLimits.question),
-  );
-});
-
-test('a context past its limit lists fewer commits and files with "+N more", keeps the uncertainties, and is cut only when nothing else fits', () => {
-  const shas = Array.from({ length: 21 }, (_v, index) => index.toString(16).padStart(40, '0'));
-  const context = (from: string, subject: string, files: string[]) =>
-    present({
-      comparison: {
-        state: 'complete',
-        from,
-        to: human,
-        status: 'ahead',
-        aheadBy: 21,
-        behindBy: 0,
-        truncated: false,
-        files,
-        commits: shas.map(sha => ({ sha, author: null, authorName: 'Op', subject })),
-      },
-    }).context;
-  const listed = (text: string) => text.match(/^- [0-9a-f]{40} \|/gm)?.length ?? 0;
-  const exact = context(
-    'a'.repeat(2207),
-    's',
-    Array.from({ length: 31 }, (_v, index) => `f${index}`),
-  );
-  assert.equal(exact.length, questionLimits.context);
-  assert.equal(listed(exact), 20);
-  assert.ok(exact.includes('\n- (+1 more commits)\n') && exact.endsWith(' f29 (+1 more)\nUncertainties: none recorded.'));
-  const wide = Array.from({ length: 31 }, (_v, index) => `docs/${'d'.repeat(100)}/f${index}.md`);
-  for (const [fromLength, commits, moreCommits, moreFiles] of [
-    [0, 10, 11, 16],
-    [1000, 5, 16, 23],
-    [3000, 2, 19, 28],
-    [3500, 0, 21, 31],
-  ] as const) {
-    const text = context('a'.repeat(fromLength), 's'.repeat(100), wide);
-    assert.ok(text.length <= questionLimits.context, `${fromLength}`);
-    assert.equal(listed(text), commits, `${fromLength}`);
-    assert.ok(text.includes(`\n- (+${moreCommits} more commits)\n`), `${fromLength}`);
-    assert.ok(text.endsWith(` (+${moreFiles} more)\nUncertainties: none recorded.`), `${fromLength}`);
-  }
-  assert.equal(context('a'.repeat(5000), 's', []), `Comparison ${'a'.repeat(3989)}`);
-});
-
-test('a discard is recognized only at the start of the answer', () => {
-  assert.deepEqual(reconciliationAnswer(`xdiscard ${human}`, { current: human }), { decision: 'not-authorized', code: 'ANSWER_NOT_AN_AUTHORIZATION' });
-  assert.deepEqual(reconciliationAnswer('ok', { current: human }), { decision: 'not-authorized', code: 'ANSWER_NOT_AN_AUTHORIZATION' });
-});
-
 const dutyLines = [
   'Gates: re-run and declare EVERY documented Validation gate of the request with your handoff, exactly as in an implementation (the reconciled content needs its own passed gate; an earlier result never counts).',
   'Findings: treat every review finding as in any implementation, also a finding about the remote commits you incorporated: fix it in a new commit of your own on top of them, never by rewriting, reordering, squashing or removing a remote commit; a finding you cannot fix: ask_user — never a silent non-adoption.',
@@ -1534,4 +1185,42 @@ test('a reconciliation prompt over its byte budget drops commits to five, then a
   const atBudget = reconcile({ ticketUrl: `https://t/3${'u'.repeat(12173)}` });
   assert.ok(atBudget.kind === 'prompt' && new TextEncoder().encode(atBudget.prompt).length === reconciliationPromptBudgetBytes);
   assert.deepEqual(reconcile({ ticketUrl: 'u'.repeat(20000) }), { kind: 'too-large', bytes: 22816 });
+});
+
+test('a human change detected now queues its incorporation; a lost commit blocks the Work, which waits for nothing else', () => {
+  const at = '2026-12-07T10:00:00.000Z';
+  const work = () => ({
+    queue: { category: 'normal' as const, sequence: 1, pending: false },
+    impediments: [{ code: 'PUBLICATION_BLOCKED', scope: 'work' as const, since: 'x', nextStep: 'other', owner: 'developer' as const }],
+    history: [] as WorkView['history'],
+  });
+  const detected: DivergenceView = { ...divergence(again, 'change', { state: 'unknown', code: 'X' }), questionId: null, state: 'incorporating' };
+  const changed = work();
+  const queued = publication({ state: 'awaiting-discovery', updatedAt: '2026-12-01T00:00:00.000Z', divergences: [detected] });
+  queueIncorporation(changed, queued, detected, at, 'e9');
+  assert.deepEqual(
+    [queued.state, queued.updatedAt, queued.reconciliation?.state, queued.reconciliation?.authorizedRemote],
+    ['reconciling', at, 'queued', again],
+  );
+  assert.deepEqual([changed.queue.pending, changed.history.map(item => [item.event, item.at])], [true, [['reconciliation-queued', at]]]);
+  assert.equal(lostCommitBlock(queued), null);
+
+  const lost = work();
+  const blocked = publication({ state: 'awaiting-discovery', updatedAt: at, divergences: [{ ...detected, kind: 'lost' }] });
+  blockLostCommit(lost, blocked, blocked.divergences![0]!, '2026-12-08T00:00:00.000Z', 'e9');
+  assert.deepEqual([blocked.state, blocked.updatedAt, blocked.reconciliation ?? null], ['diverged', '2026-12-08T00:00:00.000Z', null]);
+  assert.equal(lostCommitBlock(blocked), blocked.divergences![0]);
+  assert.deepEqual(
+    lost.impediments.map(item => [item.code, item.since]),
+    [
+      ['PUBLICATION_BLOCKED', 'x'],
+      [reconciliationImpediment, '2026-12-08T00:00:00.000Z'],
+    ],
+    'one block per lost commit, beside the others',
+  );
+  assert.equal(lost.impediments[1]!.nextStep, blocked.nextStep);
+  assert.deepEqual([lost.queue.pending, lost.history.map(item => item.event)], [false, ['publication-commit-lost']]);
+  assert.equal(lostCommitBlock({ ...blocked, state: 'published' }), null, 'only while the publication is diverged');
+  assert.equal(lostCommitBlock({ ...blocked, divergences: [{ ...detected, state: 'superseded' }] }), null);
+  assert.equal(lostCommitBlock(null), null);
 });

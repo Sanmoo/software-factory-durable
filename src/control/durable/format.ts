@@ -9,7 +9,7 @@ import { CURRENT_SQLITE_SCHEMA_VERSION, SqliteStorage } from '@earendil-works/pi
 import { controlStorageCompatibility } from '../../contracts/index.js';
 import { unsettledExecutions, type SettlementFacts } from '../rules/quiescence.js';
 import { triageSettlement, type TriageSettlement, type TriageSettlementFacts } from '../rules/triage-settlement.js';
-import { workOneToTwo, workTwoToThree } from '../rules/dependency-records.js';
+import { currentQuestion, currentWork } from '../rules/divergence-records.js';
 
 /**
  * Ticket 33 (spec §11.4): the Control storage FORMATS this release knows, read through the public Pi Durable Storage contract.
@@ -27,6 +27,7 @@ export const currentFormat = controlStorageCompatibility.format;
  * storage mixed.
  */
 export type FormatTable = Record<number, Record<string, number>>;
+const questionOne = { 'factory.question': 1 };
 const original = { 'factory.request': 1, 'factory.ticket-index': 1, 'factory.work': 1, 'factory.slots': 1, 'factory.question': 1 };
 const formats: FormatTable = {
   1: { 'factory.installation': 1, ...original },
@@ -34,10 +35,12 @@ const formats: FormatTable = {
   3: { 'factory.installation': 3, ...original, 'factory.jira-impediment': 1, 'factory.jira-comment': 1, 'factory.jira-link': 1 },
   // Format 5 differs from format 4 only by `factory.installation` v5 and the Slots as one record per Sandbox adapter (`factory.slots` v2);
   // format 6 differs from format 5 only by `factory.installation` v6 and `factory.work` v2 (Dependency evaluations in the current record);
-  // format 7 differs from format 6 only by `factory.installation` v7 and `factory.work` v3 (access evidence as neutral text).
-  4: { ...controlStorageCompatibility.documents, 'factory.installation': 4, 'factory.slots': 1, 'factory.work': 1 },
-  5: { ...controlStorageCompatibility.documents, 'factory.installation': 5, 'factory.work': 1 },
-  6: { ...controlStorageCompatibility.documents, 'factory.installation': 6, 'factory.work': 2 },
+  // format 7 differs from format 6 only by `factory.installation` v7 and `factory.work` v3 (access evidence as neutral text); format 8 differs
+  // from format 7 only by `factory.installation` v8, `factory.work` v4 and `factory.question` v2 (no divergence waits for a Question).
+  4: { ...controlStorageCompatibility.documents, ...questionOne, 'factory.installation': 4, 'factory.slots': 1, 'factory.work': 1 },
+  5: { ...controlStorageCompatibility.documents, ...questionOne, 'factory.installation': 5, 'factory.work': 1 },
+  6: { ...controlStorageCompatibility.documents, ...questionOne, 'factory.installation': 6, 'factory.work': 2 },
+  7: { ...controlStorageCompatibility.documents, ...questionOne, 'factory.installation': 7, 'factory.work': 3 },
   // The current format's matrix is declared once, in the contract the release manifest publishes.
   [currentFormat]: { ...controlStorageCompatibility.documents },
 };
@@ -86,6 +89,13 @@ export const supportedMigrations = [
     to: 7,
     changes:
       'factory.installation v6 → v7 and factory.work v2 → v3: the storage format identity becomes 7; every Work is rewritten with the GitHub principals of its Dependency evaluation as access evidence (a label and a description in text); every other document is kept byte-for-byte.',
+  },
+  {
+    id: 'factory-storage-7-to-8',
+    from: 7,
+    to: 8,
+    changes:
+      'factory.installation v7 → v8, factory.work v3 → v4 and factory.question v1 → v2: the storage format identity becomes 8; every open divergence Question is withdrawn and its Work goes on without the answer (a human change is incorporated, a lost commit blocks the Work until it is pushed back); a discard already authorized is honoured until it ends; answers, authorizations and history are kept; every other document is kept byte-for-byte.',
   },
 ] as const;
 export type SupportedMigration = (typeof supportedMigrations)[number];
@@ -168,7 +178,7 @@ export type StorageInspection =
       } | null;
       /**
        * Domain counts kept by any migration (ids, queues, Questions, reservations), and the digest of every preserved document; a Work is
-       * digested in its current record, so the rewrites of factory-storage-5-to-6 and factory-storage-6-to-7 keep it.
+       * digested and counted in its current record, and so is a Question, so the rewrites of factory-storage-5-to-6, 6-to-7 and 7-to-8 keep them.
        */
       preserved: { works: number; questions: { open: number; answered: number }; heldSlots: number; requests: number; sessions: number; digest: string } | null;
       /** Digest of EVERY document in full (lifecycle and migration records included): any write changes it. */
@@ -213,14 +223,13 @@ async function durableSchema(database: SqliteDatabase): Promise<number | 'fresh'
   }
 }
 
-/** A Work in its current record (v3), whatever version stores it. */
-const currentWork = (version: number, value: JsonObject) => {
-  const two = version === 1 ? workOneToTwo(value) : value;
-  return version <= 2 ? workTwoToThree(two) : two;
-};
-/** A preserved document as the digest reads it; a Work in its current record (factory-storage-5-to-6 and 6-to-7 rewrite it). */
+/** A preserved document as the digest reads it; a Work and a Question in their current record (the migrations that rewrite them keep it). */
 const preservedLine = (kind: string, key: string | undefined, version: number, value: JsonObject) =>
-  kind === 'factory.work' ? `${kind}:${key ?? ''}:${canonical(currentWork(version, value))}\n` : `${kind}:${key ?? ''}:${version}:${canonical(value)}\n`;
+  kind === 'factory.work'
+    ? `${kind}:${key ?? ''}:${canonical(currentWork(version, value))}\n`
+    : kind === 'factory.question'
+      ? `${kind}:${key ?? ''}:${canonical(currentQuestion(version, value))}\n`
+      : `${kind}:${key ?? ''}:${version}:${canonical(value)}\n`;
 
 const empty = {
   format: null,
@@ -338,7 +347,8 @@ export async function examine(
       if (record.kind === 'factory.request' && value.receipt) counts.requests++;
       triageFacts.push(...triageRequestFacts(record.kind, value));
       if (record.kind === 'factory.question') {
-        const state = (value.question as JsonObject | null)?.state;
+        // Counted in its current record, as the digest reads it: a divergence Question factory-storage-7-to-8 withdraws is not open.
+        const state = (currentQuestion(stored.version, value).question as JsonObject | null)?.state;
         if (state === 'open') counts.open++;
         if (state === 'answered') counts.answered++;
       }
