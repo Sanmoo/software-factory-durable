@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -8,11 +8,14 @@ import { composeRuntimeInventory } from '../../src/entrypoints/controller/compos
 import { createSandbox, type BootRef, type EnvironmentRef } from '../../src/sandbox/index.js';
 import { accountClock, lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 import { lambdaGuestFake, pinnedFactoryDirectory, testGuestAgentSource } from '../sandbox/lambda-guest-fake.js';
+import { daytonaAccountFake } from '../sandbox/daytona-service-fake.js';
+import { daytonaGuestFake } from '../sandbox/daytona-guest-fake.js';
 
-// ADR 0011: the controller start's runtime inventory, taken for each configured Sandbox adapter (ADR 0017: only Lambda), over the in-memory
-// Lambda account. No AWS call, no VM.
+// ADR 0011: the controller start's runtime inventory, taken for each configured Sandbox adapter, over the in-memory Lambda account and
+// Daytona organization. No AWS or Daytona call, no VM.
 const lambdaProfile = { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' };
 const lambda = { adapter: 'lambda', concurrency: 1, configuration: lambdaProfile };
+const daytonaProfile = { adapter: 'daytona', schemaVersion: 1, installation: 'acme', apiKeyFile: 'credentials/daytona-api-key' };
 const workId = '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1a01';
 const environment = `env-${createHash('sha256').update(workId).digest('hex')}` as EnvironmentRef;
 
@@ -49,8 +52,37 @@ async function installation(t: TestContext) {
     assert.equal(started.status, 'success', JSON.stringify(started));
     return { stop: () => sandbox.stop({ environment, boot: (started as { boot: BootRef }).boot, reason: 'end' }) };
   }
-  const inventory = (sandboxes: (typeof lambda)[]) => composeRuntimeInventory({ root, effective: { sandboxes }, lambda: { service: fake.service, clock } });
-  return { fake, lambdaBoot, inventory };
+  /** The Work's environment in the Daytona adapter's storage, with its boot running in a Sandbox of the organization. */
+  async function daytonaBoot() {
+    await mkdir(join(root, 'credentials'), { recursive: true, mode: 0o700 });
+    await writeFile(join(root, daytonaProfile.apiKeyFile), 'dtn_' + 'test-key', { mode: 0o600 });
+    const met = { exitCode: 0, output: JSON.stringify({ contract: 'met', root: '/', items: [{ id: 'git', status: 'ok' }] }) };
+    const organization = daytonaAccountFake({ commands: { '/opt/factory/factory-agent': met } });
+    const guest = daytonaGuestFake(organization);
+    const commit = '1'.repeat(40);
+    guest.world.origins['https://github.com/acme/shop.git'] = { commits: [commit], token: 'ghs_builderTokenOfThisExecution' };
+    const daytonaClock = { now: () => organization.account.clock.now, sleep: async (milliseconds: number) => organization.advance(milliseconds / 1000) };
+    const sandbox = createSandbox({
+      root,
+      adapter: 'daytona',
+      daytonaService: organization.service,
+      daytonaAgent: testGuestAgentSource,
+      daytonaTransport: guest.transport,
+      daytonaBootClock: daytonaClock,
+      daytonaImageWait: { intervalSeconds: 10, buildTimeoutSeconds: 1800, ...daytonaClock },
+    });
+    assert.equal((await sandbox.prepare({ workId, configuration: daytonaProfile, environment: pinnedFactoryDirectory() })).status, 'success');
+    const started = await sandbox.start({
+      environment,
+      configuration: daytonaProfile,
+      checkout: { repository: 'acme/shop', commit, branch: 'factory/work-1', credential: { token: 'ghs_builderTokenOfThisExecution' } },
+    });
+    assert.equal(started.status, 'success', JSON.stringify(started));
+    return { stop: () => sandbox.stop({ environment, boot: (started as { boot: BootRef }).boot, reason: 'end' }) };
+  }
+  const inventory = (sandboxes: { adapter: string; concurrency: number; configuration: object }[]) =>
+    composeRuntimeInventory({ root, effective: { sandboxes }, lambda: { service: fake.service, clock } });
+  return { fake, lambdaBoot, daytonaBoot, inventory };
 }
 
 test('#464: the Lambda adapter is inventoried by its account, and each listed environment names its adapter', async t => {
@@ -83,4 +115,14 @@ test("each configured adapter is reconciled with its own entry's profile", async
   assert.deepEqual(typeof other.runtimeInventory === 'object' && other.runtimeInventory.environments, []);
   const own = await h.inventory([lambda]);
   assert.deepEqual(typeof own.runtimeInventory === 'object' && own.runtimeInventory.environments, [{ environment, workId, adapter: 'lambda' }]);
+});
+
+test('an adapter taken out of the configuration while a boot of it lives refuses the start, naming it; once the boot ended, the start goes on', async t => {
+  const h = await installation(t);
+  const boot = await h.daytonaBoot();
+
+  assert.deepEqual((await h.inventory([lambda])).refused, { code: 'SANDBOX_ADAPTER_RETIRED_ACTIVE', adapter: 'daytona', environments: [environment] });
+  assert.equal((await boot.stop()).cessationConfirmed, true);
+  const { runtimeInventory, refused } = await h.inventory([lambda]);
+  assert.deepEqual([refused, typeof runtimeInventory === 'object' && runtimeInventory.environments], [undefined, []]);
 });

@@ -14,10 +14,10 @@ import { productionProfile } from '../../src/entrypoints/release.js';
 import type { LambdaServiceFactory, LambdaWorkerLauncher } from '../../src/sandbox/index.js';
 import { manualClock } from '../control/doubles.js';
 import { accountClock, accountImageWait, lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
-import { lambdaGuestFake, testGuestAgentSource } from '../sandbox/lambda-guest-fake.js';
+import { guestFake, lambdaGuestFake, lambdaGuestHost, testGuestAgentSource, type FakeGuestHost } from '../sandbox/lambda-guest-fake.js';
 import { manualObservationTimer } from '../sandbox/lambda-observation-timer.js';
 import { daytonaAccountFake } from '../sandbox/daytona-service-fake.js';
-import { daytonaGuestFake } from '../sandbox/daytona-guest-fake.js';
+import { daytonaGuestFake, daytonaGuestHost } from '../sandbox/daytona-guest-fake.js';
 import { githubWorld, issue, worldScope, type ChecksWorld, type WorldIssue } from './github-world-fixture.js';
 
 /** What a scenario registers to run when it ends: a `node:test` context, or the world of an E2E scenario. */
@@ -65,18 +65,66 @@ export async function lambdaWorld(t: Cleanup, input: WorldInput) {
   /** What the composition is given: the fixture's Lambda entry and what stands under the adapter, with the scenario's worker launch. */
   const composition = (launcher: LambdaWorkerLauncher, service?: LambdaServiceFactory) => ({
     sandboxes: effective.sandboxes,
-    lambda: {
-      service: service ?? fake.service,
-      transport: guests.transport,
-      clock,
-      imageWait: accountImageWait(clock),
-      workerLauncher: launcher,
-      observationTimer: watch.timer,
-      agent: testGuestAgentSource,
-    },
+    lambda: lambdaParts({ service: service ?? fake.service, guests, clock, watch }, launcher),
   });
   return { ...ticket, fake, guests, clock, watch, composition };
 }
+
+/** What stands under the Lambda adapter of a world, with the scenario's worker launch. */
+const lambdaParts = (
+  under: {
+    service: LambdaServiceFactory;
+    guests: ReturnType<typeof guestFake>;
+    clock: ReturnType<typeof accountClock>;
+    watch: ReturnType<typeof manualObservationTimer>;
+  },
+  launcher: LambdaWorkerLauncher,
+) => ({
+  service: under.service,
+  transport: under.guests.transport,
+  clock: under.clock,
+  imageWait: accountImageWait(under.clock),
+  workerLauncher: launcher,
+  observationTimer: under.watch.timer,
+  agent: testGuestAgentSource,
+});
+
+/** The `daytona` entry of the installation's `sandboxes`, with one Slot. */
+const daytonaEntry = {
+  adapter: 'daytona',
+  concurrency: 1,
+  configuration: { adapter: 'daytona', schemaVersion: 1, installation: 'acme', apiKeyFile: 'credentials/daytona-api-key', observationIntervalSeconds },
+};
+
+/**
+ * The in-memory Daytona organization of a world (on `clock` when given, the time of another account) with the Environment contract met
+ * in every image, and the key file of its profile under the installation `root`.
+ */
+async function daytonaOrganization(root: string, clock?: { now: number }) {
+  const met = { exitCode: 0, output: JSON.stringify({ contract: 'met', root: '/', items: [{ id: 'git', status: 'ok' }] }) };
+  const fake = daytonaAccountFake({ commands: { '/opt/factory/factory-agent': met }, ...(clock ? { clock } : {}) });
+  await mkdir(join(root, 'credentials'), { recursive: true, mode: 0o700 });
+  await writeFile(join(root, 'credentials', 'daytona-api-key'), 'dtn_' + 'test-key', { mode: 0o600 });
+  return fake;
+}
+
+/** What stands under the Daytona adapter of a world, with the scenario's worker launch. */
+const daytonaParts = (
+  fake: ReturnType<typeof daytonaAccountFake>,
+  under: { guests: ReturnType<typeof guestFake>; watch: ReturnType<typeof manualObservationTimer> },
+  launcher: LambdaWorkerLauncher,
+) => {
+  const clock = { now: () => fake.account.clock.now, sleep: async (milliseconds: number) => fake.advance(milliseconds / 1000) };
+  return {
+    service: fake.service,
+    transport: under.guests.transport,
+    clock,
+    imageWait: { intervalSeconds: 10, buildTimeoutSeconds: 1800, ...clock },
+    workerLauncher: launcher,
+    observationTimer: under.watch.timer,
+    agent: testGuestAgentSource,
+  };
+};
 
 /**
  * The same world with the installation's one Sandbox adapter the `daytona` one: the in-memory Daytona organization, the key file of its
@@ -84,39 +132,52 @@ export async function lambdaWorld(t: Cleanup, input: WorldInput) {
  */
 export async function daytonaWorld(t: Cleanup, input: WorldInput, profile: { maxBootSeconds?: number; rotationMarginSeconds?: number } = {}) {
   const ticket = await ticketWorld(t, input);
-  const met = { exitCode: 0, output: JSON.stringify({ contract: 'met', root: '/', items: [{ id: 'git', status: 'ok' }] }) };
-  const fake = daytonaAccountFake({ commands: { '/opt/factory/factory-agent': met } });
+  const fake = await daytonaOrganization(ticket.world.root);
   const guests = daytonaGuestFake(fake);
   const clock = { now: () => fake.account.clock.now, sleep: async (milliseconds: number) => fake.advance(milliseconds / 1000) };
   const watch = manualObservationTimer(milliseconds => fake.advance(milliseconds / 1000));
-  await mkdir(join(ticket.world.root, 'credentials'), { recursive: true, mode: 0o700 });
-  await writeFile(join(ticket.world.root, 'credentials', 'daytona-api-key'), 'dtn_' + 'test-key', { mode: 0o600 });
   const composition = (launcher: LambdaWorkerLauncher) => ({
-    sandboxes: [
-      {
-        adapter: 'daytona',
-        concurrency: 1,
-        configuration: {
-          adapter: 'daytona',
-          schemaVersion: 1,
-          installation: 'acme',
-          apiKeyFile: 'credentials/daytona-api-key',
-          observationIntervalSeconds,
-          ...profile,
-        },
-      },
-    ],
-    daytona: {
-      service: fake.service,
-      transport: guests.transport,
-      clock,
-      imageWait: { intervalSeconds: 10, buildTimeoutSeconds: 1800, ...clock },
-      workerLauncher: launcher,
-      observationTimer: watch.timer,
-      agent: testGuestAgentSource,
-    },
+    sandboxes: [{ ...daytonaEntry, configuration: { ...daytonaEntry.configuration, ...profile } }],
+    daytona: daytonaParts(fake, { guests, watch }, launcher),
   });
   return { ...ticket, fake, guests, clock, watch, composition };
+}
+
+/**
+ * The world of an installation that combines both adapters, one Slot each, `lambda` first: the in-memory AWS account and Daytona
+ * organization on ONE account time, and one guest world (the same `origin`, the same commands) whether a boot runs on a MicroVM or on a
+ * Sandbox. `fake` is the AWS account, as in `lambdaWorld`; `daytona`, the organization.
+ */
+export async function combinedWorld(t: Cleanup, input: WorldInput) {
+  const ticket = await ticketWorld(t, input);
+  const fake = lambdaAccountFake();
+  const daytona = await daytonaOrganization(ticket.world.root, fake.account.clock);
+  const guests = guestFake(eitherGuestHost(lambdaGuestHost(fake), daytonaGuestHost(daytona)));
+  const clock = accountClock(fake);
+  const watch = manualObservationTimer(milliseconds => {
+    fake.account.clock.now += milliseconds;
+  });
+  const composition = (launcher: LambdaWorkerLauncher, service?: LambdaServiceFactory) => ({
+    sandboxes: [...effective.sandboxes, daytonaEntry],
+    lambda: lambdaParts({ service: service ?? fake.service, guests, clock, watch }, launcher),
+    daytona: daytonaParts(daytona, { guests, watch }, launcher),
+  });
+  return { ...ticket, fake, daytona, guests, clock, watch, composition };
+}
+
+/** Two guest hosts as one: each endpoint belongs to the host that knows its machine. Both run on the same account time. */
+function eitherGuestHost(first: FakeGuestHost, second: FakeGuestHost): FakeGuestHost {
+  const hostOf = (endpoint: string) => (second.machine(endpoint) ? second : first);
+  return {
+    machine: endpoint => first.machine(endpoint) ?? second.machine(endpoint),
+    alive: id => first.alive(id) || second.alive(id),
+    admits: target => hostOf(target.endpoint).admits(target),
+    now: () => first.now(),
+    settle() {
+      first.settle();
+      second.settle();
+    },
+  };
 }
 
 /** The GitHub side of the world: one Ticket (#3) on a protected `main` at `tip`, and how a guest's push or `ls-remote` reaches it. */
