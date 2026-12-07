@@ -192,10 +192,10 @@ deste usuário (`credential-file:models.<papel>`, como toda credencial) e que ex
 do seu tipo (`claude-code-credential:models.<papel>`). O token de assinatura vale um ano: a partir de
 335 dias da data gravada, o `doctor` avisa para renová-lo. O perfil do Builder no Claude Code
 (`worker-profile:builder`) sai `ok`: ele foi provado por um aceite real, com um Trabalho entregue na
-Lambda (#291). O perfil de cada Revisor no Claude Code continua `unverified`: **os Revisores no Claude
-Code são aceitos e ainda não foram provados** por um aceite real (#362). O mesmo vale para o Triager
-(`worker-profile:triager`): **o Triager no Claude Code é aceito e ainda não foi provado** numa
-instalação real.
+Lambda (#291). Os perfis dos Revisores no Claude Code (`worker-profile:standards` e `worker-profile:spec`)
+também saem `ok`: eles foram provados por Trabalhos entregues na Lambda, com rodadas que continuam a
+sessão da anterior (#362). O do Triager (`worker-profile:triager`) continua `unverified`: **o Triager no
+Claude Code é aceito e ainda não foi provado** numa instalação real.
 
 Uma credencial recusada pelo Harness bloqueia o Trabalho com `WORKER_CREDENTIAL_REFUSED` e indica
 `factory login --harness claude-code`. O limite de quota da assinatura faz o Trabalho esperar até o

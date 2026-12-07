@@ -28,28 +28,37 @@ test('a Builder on the Claude Code Harness is accepted with any Anthropic model 
   );
 });
 
-test('the Reviewers and the Triager on the Claude Code Harness are accepted with any Anthropic model id and marked as not yet proven, each on its own', () => {
+test('the Reviewers on the Claude Code Harness are accepted with any Anthropic model id, and proven by their real acceptance', () => {
   const claudeCode = (model: string) => ({ provider: 'anthropic', model, harness: 'claude-code' as const });
   const checks = productionModelChecks({ builder: pi, standards: claudeCode('claude-standards'), spec: claudeCode('claude-spec'), triager: pi });
   assert.deepEqual(
     checks.map(check => [check.id, check.status]),
     [
       ['worker-profile:builder', 'ok'],
-      ['worker-profile:standards', 'unverified'],
-      ['worker-profile:spec', 'unverified'],
+      ['worker-profile:standards', 'ok'],
+      ['worker-profile:spec', 'ok'],
       ['worker-profile:triager', 'ok'],
     ],
   );
-  const names = { standards: 'Standards Reviewer', spec: 'Spec Reviewer', triager: 'Triager' };
-  const triager = productionModelChecks({ builder: pi, standards: pi, spec: pi, triager: claudeCode('claude-triager') });
+  for (const [role, name] of Object.entries({ standards: 'Standards Reviewer', spec: 'Spec Reviewer' }))
+    assert.match(
+      checks.find(check => check.id === `worker-profile:${role}`)?.message ?? '',
+      new RegExp(`runs the ${name} with claude-${role}: proven by a real acceptance; model access not tested offline`),
+    );
+});
+
+test('the Triager on the Claude Code Harness is accepted with any Anthropic model id and marked as not yet proven', () => {
+  const triager = productionModelChecks({
+    builder: pi,
+    standards: pi,
+    spec: pi,
+    triager: { provider: 'anthropic', model: 'claude-triager', harness: 'claude-code' },
+  });
   assert.deepEqual(
     triager.map(check => check.status),
     ['ok', 'ok', 'ok', 'unverified'],
   );
-  for (const [role, name] of Object.entries(names)) {
-    const message = [...checks, ...triager].find(check => check.id === `worker-profile:${role}` && check.status === 'unverified')?.message ?? '';
-    assert.match(message, new RegExp(`runs the ${name} with claude-${role}: accepted and not yet proven`));
-  }
+  assert.match(triager[3]?.message ?? '', /runs the Triager with claude-triager: accepted and not yet proven/);
 });
 
 async function credential(t: { after(fn: () => Promise<void>): void }, content: string, mode = 0o600) {
