@@ -12,8 +12,19 @@ O estado de triagem é uma label da issue no GitHub. Cada issue aberta tem no m�
 
 Quando uma skill pedir uma label de triagem, usar a label correspondente desta tabela.
 
-`ready-for-agent` tem o mesmo nome da etiqueta de admissão padrão da Factory (`repositories[].label`).
-Enquanto a Factory não estiver configurada para este repositório, a label não autoriza a entrada de nada.
+## Labels da Factory
+
+As labels que fazem a Factory agir têm o prefixo `factory:`, para que a triagem do tracker de
+desenvolvimento não admita nem peça triagem na Factory por engano.
+
+| Label | Campo da configuração da Factory | Efeito |
+| --- | --- | --- |
+| `factory:ready-for-agent` | `repositories[].label` | Admite o Ticket |
+| `factory:needs-triage` | `triage.needsTriage` da fonte | Pede uma Triage |
+
+`needs-info`, `ready-for-human` e `wontfix` não ganham prefixo: só descrevem estado, e uma Triage da
+Factory os publica com o mesmo significado da tabela acima. Enquanto a Factory não estiver configurada
+para este repositório, as labels `factory:` não fazem nada.
 
 Estados que antes ficavam na linha `Status:` do tracker local: `claimed` virou assignee, e `resolved`
 virou issue fechada. `bug` e `enhancement` continuam disponíveis como categoria, fora da triagem.
