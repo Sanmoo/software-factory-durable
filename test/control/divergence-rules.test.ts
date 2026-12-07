@@ -14,6 +14,7 @@ import {
   authorizationInForce,
   comparisonBase,
   divergenceQuestion,
+  incorporatedChanges,
   knownRemote,
   preservationTips,
   reconciliationAnswer,
@@ -1473,6 +1474,25 @@ test('the tip a reconciliation finds on origin is the human tip, or the commit a
   assert.equal(reconciliationTip(divergence, confirmed('2026-12-07T09:59:59.999Z')), human, 'a confirmation before the change is older than it');
   assert.equal(reconciliationTip(divergence, confirmed('2026-12-07T10:00:00.000Z')), wip);
   assert.equal(reconciliationTip(divergence, confirmed('2026-12-07T11:00:00.000Z', 'factory/other')), human, 'only the Work branch');
+});
+
+test("the changes a reconciliation incorporates are its divergence's complete comparison plus its tip, nothing without a complete comparison", () => {
+  const other = '4'.repeat(40);
+  const commit = (sha: string) => ({ sha, subject: 's', author: null });
+  const complete = { state: 'complete' as const, commits: [commit(other), commit(human)], files: ['src/a.ts'] };
+  const request = { divergenceId: 'd1', authorizedRemote: human };
+  assert.deepEqual(
+    incorporatedChanges(request, [
+      { divergenceId: 'd0', comparison: complete },
+      { divergenceId: 'd1', comparison: complete },
+    ] as never),
+    { commits: [other, human], files: ['src/a.ts'] },
+  );
+  assert.deepEqual(incorporatedChanges(request, [{ divergenceId: 'd0', comparison: complete }] as never), { commits: [human], files: [] });
+  assert.deepEqual(incorporatedChanges(request, [{ divergenceId: 'd1', comparison: { state: 'unknown', code: 'x' } }] as never), {
+    commits: [human],
+    files: [],
+  });
 });
 
 test("the Factory App's own push on top of a human tip it incorporates is never another change; a pull request still at the human tip is read again", () => {

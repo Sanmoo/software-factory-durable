@@ -47,7 +47,6 @@ import type {
   CredentialWithdrawal,
   LossRecord,
   DependencyEvaluation,
-  DivergenceView,
   ExecutionPorts,
   ExecutionView,
   FactoryAppIdentity,
@@ -151,6 +150,7 @@ import {
   preservationTips,
   reconciliationNotice,
   reconciliationPrompt,
+  incorporatedChanges,
   reconciliationTip,
 } from '../rules/divergence.js';
 import { recordBootEndCheck, recordGateCheck, recordGateCheckpoint, recordGateCorrection } from './preservation.js';
@@ -288,15 +288,6 @@ const reconciliationInterrupted = (work: WorkRecord, previous: ExecutionView) =>
     previous.request.reconciliation?.divergenceId === authorization.divergenceId,
   );
 };
-/** The human commits and files a reconciliation incorporates, as its reviewers receive them (data). */
-function incorporatedChanges(request: NonNullable<ExecutionView['request']['reconciliation']>, divergences: readonly DivergenceView[]) {
-  const divergence = divergences.find(item => item.divergenceId === request.divergenceId);
-  const comparison = divergence?.comparison.state === 'complete' ? divergence.comparison : null;
-  return {
-    commits: [...new Set([...(comparison?.commits.map(item => item.sha) ?? []), request.authorizedRemote])],
-    files: comparison?.files ?? [],
-  };
-}
 /** The tip a reconciliation finds on origin (`reconciliationTip`); the human tip itself when the Work does not record its divergence. */
 const originTipOf = (work: WorkRecord | null | undefined, request: NonNullable<ExecutionView['request']['reconciliation']>) =>
   reconciliationTip(
@@ -1842,7 +1833,7 @@ export function createDispatcher(deps: {
       pullRequest: current?.pullRequest ?? null,
       expected: request.expected,
       authorizedRemote: request.authorizedRemote,
-      originTip: reconciliationTip(divergence, current?.preservation) ?? request.authorizedRemote,
+      originTip: originTipOf(current, request),
       localHead: request.localHead,
       commits,
       recreated: prepared.recreated?.notice ?? null,
