@@ -1,5 +1,5 @@
 // Package hooks is the lifecycle hook agent of a Lambda MicroVM: it answers ready, honours run once (the boot of the guest) and makes
-// terminate the trigger of the loss marker. It reads no request but run's, serves no diagnostics but the contract report of a verification
+// terminate the trigger of the loss marker. Its boot role does the same boot where there are no hooks, triggered by its own start. It reads no request but run's, serves no diagnostics but the contract report of a verification
 // run, and executes nothing it is sent.
 package hooks
 
@@ -84,7 +84,12 @@ func (a *Agent) run(body io.Reader, entry map[string]any) {
 		go a.verify()
 		return
 	}
-	key := sessionKey(request.Builder)
+	a.start(sessionKey(request.Builder), entry)
+}
+
+// start boots the guest for the session key: users and the key, then (in the background) sshd and dockerd. The run hook and the boot role
+// share it; only what triggers it differs.
+func (a *Agent) start(key string, entry map[string]any) {
 	accounts, err := writeAccounts(a.Root)
 	if err != nil {
 		entry["error"] = "accounts: " + err.Error()
@@ -125,6 +130,7 @@ func (a *Agent) serveVerification(w http.ResponseWriter) {
 type payload struct {
 	Builder string `json:"builder"`
 	Doctor  bool   `json:"doctor"`
+	Boot    string `json:"boot"`
 }
 
 // runPayload is the run hook's payload; empty when the request does not carry one.
@@ -246,15 +252,19 @@ func (a *Agent) print(entry map[string]any) {
 func (a *Agent) Serve(hooksListener, sshListener net.Listener, sshd string) error {
 	failed := make(chan error, 2)
 	go func() { failed <- http.Serve(hooksListener, a) }()
-	bridge := Bridge(sshd)
-	go func() {
-		failed <- http.Serve(sshListener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodGet && r.URL.Path == "/doctor" && r.Header.Get("Upgrade") == "" {
-				a.serveVerification(w)
-				return
-			}
-			bridge.ServeHTTP(w, r)
-		}))
-	}()
+	go func() { failed <- a.serveIngress(sshListener, sshd) }()
 	return <-failed
+}
+
+// serveIngress carries SSH-over-WebSocket connections from listener to sshd; a plain GET of /doctor is the contract report of a
+// verification run.
+func (a *Agent) serveIngress(listener net.Listener, sshd string) error {
+	bridge := Bridge(sshd)
+	return http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/doctor" && r.Header.Get("Upgrade") == "" {
+			a.serveVerification(w)
+			return
+		}
+		bridge.ServeHTTP(w, r)
+	}))
 }

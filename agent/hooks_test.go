@@ -48,10 +48,21 @@ func newGuest(t *testing.T) *guest {
 	return g
 }
 
-// start runs the agent on the guest, on free loopback ports; the whole process group is ended with the test.
+// start runs the hooks role on the guest, on free loopback ports.
 func (g *guest) start(t *testing.T) {
 	t.Helper()
-	command := exec.Command(agentBinary, "hooks", "--root", string(g.rootfs), "--hooks-listen", "127.0.0.1:0", "--ssh-listen", "127.0.0.1:0")
+	g.launch(t, nil, "hooks", "--hooks-listen", "127.0.0.1:0")
+	listening := g.next(t)["listening"].(map[string]any)
+	g.hooks = "http://" + listening["hooks"].(string)
+	g.ssh = "http://" + listening["ssh"].(string)
+}
+
+// launch runs one role of the agent on the guest with env added to the test's, its SSH bridge on a free loopback port; the whole process
+// group is ended with the test.
+func (g *guest) launch(t *testing.T, env []string, role string, args ...string) *exec.Cmd {
+	t.Helper()
+	command := exec.Command(agentBinary, append([]string{role, "--root", string(g.rootfs), "--ssh-listen", "127.0.0.1:0"}, args...)...)
+	command.Env = append(os.Environ(), env...)
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdout, err := command.StdoutPipe()
 	if err != nil {
@@ -75,9 +86,7 @@ func (g *guest) start(t *testing.T) {
 		}
 		close(g.output)
 	}()
-	listening := g.next(t)["listening"].(map[string]any)
-	g.hooks = "http://" + listening["hooks"].(string)
-	g.ssh = "http://" + listening["ssh"].(string)
+	return command
 }
 
 // next is the agent's next log line.
