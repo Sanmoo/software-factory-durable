@@ -23,7 +23,7 @@ export type FactoryCommand =
 /**
  * Strict prefix: the comment body must START with `/factory ` (no leading space, quote or prose). Anything else is prose and grants nothing.
  * `/factory answer <question-id> <text>`: the text is the rest of the body (multi-line allowed), trailing whitespace trimmed.
- * Ticket 23: `/factory repair <reason>`: the reason is the rest of the body (its concreteness is decided by the repair commit).
+ * `/factory repair <reason>`: the reason is the rest of the body (its concreteness is decided by the repair commit).
  * `/factory q<n>: <text>` (the Jira form, `q-<n>` too): the Question's short reference `Q-<n>`, then the answer. A comment without a reference
  * never answers, not even when a single Question is open.
  */
