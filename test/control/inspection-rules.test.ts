@@ -300,6 +300,13 @@ test('AC1 phase/wait is derived in priority order and always names the next step
   );
 });
 
+test('the chain tells whether a resumed Builder continued the earlier session or replaced it, and why', () => {
+  const session = { mode: 'replace', reason: 'SESSION_UNREADABLE', previousExecutionId: 'e-1', previous: null, decidedAt: at };
+  const resumed = basisExecution('e-2', { request: { policies: null, session } });
+  const chain = chainOf(work({ execution: resumed }), [], { ageSeconds: () => null, timeoutSeconds: null, lastPolledAt: null });
+  assert.deepEqual(chain.executions[0]!.session, { mode: 'replace', reason: 'SESSION_UNREADABLE' });
+});
+
 test('review LOW: a pager always makes progress — a single oversized entry is returned trimmed with a marker', () => {
   const big = historyEntries(work({ history: [{ at, event: 'checks-evaluated', origin: 'controller-checks', detail: 'z'.repeat(10_000) }] }), {});
   const paged = page(big, 1, {});
