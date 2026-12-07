@@ -43,14 +43,14 @@ export function knownRemote(
   preserved: readonly string[] = [],
 ): KnownRemote {
   const heads = [...new Set([...(publication.linkedHeads ?? []), ...(publication.attempts ?? []).map(item => item.head), ...preserved])];
-  const authorization = reconciliationInForce(publication);
+  const inForce = reconciliationInForce(publication);
   const lastAttempt = (publication.attempts ?? []).filter(item => item.head === publication.verified?.head).at(-1) ?? null;
   // The expectation of the next write: the lease the last attempt used, else the authorized remote, else the last linked head.
   const expected: BranchObservation | null =
     attempted && lastAttempt?.expectedRemote
       ? lastAttempt.expectedRemote
-      : authorization
-        ? { state: 'present', sha: authorization.authorizedRemote }
+      : inForce
+        ? { state: 'present', sha: inForce.authorizedRemote }
         : publication.linkedHeads?.length
           ? { state: 'present', sha: publication.linkedHeads.at(-1)! }
           : null;
@@ -67,8 +67,8 @@ export function knownRemote(
     heads,
     pullRequestId: publication.pullRequest?.pullRequestId ?? null,
     expected,
-    authorized: authorization
-      ? { remote: authorization.authorizedRemote, mode: authorization.mode, preserved: authorization.mode === 'discard' || verifiedBasisReconciles }
+    authorized: inForce
+      ? { remote: inForce.authorizedRemote, mode: inForce.mode, preserved: inForce.mode === 'discard' || verifiedBasisReconciles }
       : null,
     required,
     waived: [...new Set([...(publication.waived ?? []), ...factoryAuthoredTips(publication)])],
@@ -243,7 +243,8 @@ export function reconciliationPrompt(input: {
   checkout: string;
   pullRequest: { number: number; url: string } | null;
   expected: BranchObservation;
-  authorizedRemote: string;
+  /** The tip of the human change to incorporate. */
+  humanTip: string;
   /** The tip origin holds (`reconciliationTip`): the human tip, or the Factory's own work in progress on top of it. */
   originTip: string;
   localHead: string;
@@ -253,7 +254,7 @@ export function reconciliationPrompt(input: {
   /** The Ticket's reference and summary (the Builder reads the whole Ticket with `read_ticket`). */
   ticket?: TicketBrief | null;
 }): { kind: 'prompt'; prompt: string } | { kind: 'too-large'; bytes: number } {
-  const human = input.authorizedRemote;
+  const human = input.humanTip;
   const tip = input.originTip;
   const build = (commits: number) =>
     withNotice(input.recreated, [

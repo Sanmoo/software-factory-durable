@@ -218,7 +218,7 @@ test('every resume prompt of this profile starts with the notice and no longer c
         ...common,
         pullRequest: null,
         expected: { state: 'present', sha: confirmed },
-        authorizedRemote: third,
+        humanTip: third,
         originTip: third,
         localHead: confirmed,
         commits: [],

@@ -230,30 +230,30 @@ export async function admitExecution(
         reasons.push('RESUME_BASIS_CHANGED');
     } else if (previous && work.publication?.state === 'reconciling' && !input.resume && input.interruption && input.request.reconciliation) {
       // Real run q21-human-v4: ticket 26's recovery of the interrupted reconciliation carries exactly its reconciliation request, bound to it.
-      const authorization = reconciliationInForce(work.publication);
+      const inForce = reconciliationInForce(work.publication);
       if (
-        !authorization ||
-        authorization.state !== 'executing' ||
-        authorization.executionId !== previous.executionId ||
+        !inForce ||
+        inForce.state !== 'executing' ||
+        inForce.executionId !== previous.executionId ||
         input.interruption.previousExecutionId !== previous.executionId ||
         JSON.stringify(previous.request.reconciliation ?? null) !== JSON.stringify(input.request.reconciliation)
       )
         reasons.push('RESUME_BASIS_CHANGED');
     } else if (previous && work.publication?.state === 'reconciling') {
       // Exactly the ONE divergence the reconciliation in force incorporates (its expectation and remote tip), with no scope update.
-      const authorization = reconciliationInForce(work.publication);
+      const inForce = reconciliationInForce(work.publication);
       const asked = input.request.reconciliation;
       if (
         !input.resume ||
         input.resume.reason !== 'HUMAN_CHANGE_INCORPORATION' ||
         input.resume.previousExecutionId !== previous.executionId ||
-        !authorization ||
-        authorization.mode !== 'incorporate' ||
-        !awaitingExecution(authorization) ||
+        !inForce ||
+        inForce.mode !== 'incorporate' ||
+        !awaitingExecution(inForce) ||
         !asked ||
-        asked.divergenceId !== authorization.divergenceId ||
-        asked.authorizedRemote !== authorization.authorizedRemote ||
-        JSON.stringify(asked.expected) !== JSON.stringify(authorization.expected) ||
+        asked.divergenceId !== inForce.divergenceId ||
+        asked.authorizedRemote !== inForce.authorizedRemote ||
+        JSON.stringify(asked.expected) !== JSON.stringify(inForce.expected) ||
         (input.resume.scopeUpdateIds ?? []).length
       )
         reasons.push('RESUME_BASIS_CHANGED');

@@ -11,6 +11,7 @@ import type {
 import { fenced } from './continuation.js';
 import { preservationClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import { closesOrLinks } from './admission.js';
+import { reconciliationInForce } from './divergence.js';
 
 // Pure rules of ticket 14 (spec §2.1/§9.1): what may be published, which pull request is the Work's own, the discovery decision, the
 // shape of the description, the publication request and the next step of a Work. No I/O, clock or randomness.
@@ -936,15 +937,12 @@ export const publicationAttempted = (work: Pick<WorkFacts, 'publication'>) => {
   return publication?.verified ? attemptsOf(publication, publication.verified.head).length > 0 : false;
 };
 /**
- * Attempts of `head` that count: all of them, or — while an operator authorization of ONE concrete divergence is in force (ticket 21) —
- * only those that leased exactly the authorized remote tip (an attempt refused by a lease before the authorization is not repeated
- * blindly: the authorization is what allows a new attempt with the new, explicit expectation).
+ * Attempts of `head` that count: all of them, or — while a reconciliation of ONE concrete divergence is in force (`reconciliationInForce`)
+ * — only those that leased exactly its remote tip (an attempt refused by a lease before that reconciliation is not repeated blindly: the
+ * reconciliation is what allows a new attempt with the new, explicit expectation).
  */
 export function attemptsOf(publication: Pick<PublicationView, 'attempts' | 'reconciliation'>, head: string) {
-  const lease =
-    publication.reconciliation && ['queued', 'authorized', 'executing'].includes(publication.reconciliation.state)
-      ? publication.reconciliation.authorizedRemote
-      : null;
+  const lease = reconciliationInForce(publication)?.authorizedRemote ?? null;
   return (publication.attempts ?? []).filter(
     item => item.head === head && (lease === null || (item.expectedRemote?.state === 'present' && item.expectedRemote.sha === lease)),
   );

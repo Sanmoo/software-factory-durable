@@ -190,7 +190,7 @@ test('AC3: a failed lease is never retried with the new tip: the attempt is a di
   assert.ok(unclear.outcome === 'diverged' && unclear.trigger === 'after-publication' && unclear.uncertainties.includes('LEASE_OUTCOME_UNKNOWN'));
 });
 
-test('AC1/AC2: the expectation is the recorded one (linked head, the attempt lease or the authorized tip); prompts use only an explicit lease on the own branch', () => {
+test('the expectation is the recorded one (linked head, the attempt lease or the authorized tip); prompts use only an explicit lease on the own branch', () => {
   assert.deepEqual(knownRemote(publication(), false, false), {
     heads: [factory],
     pullRequestId: null,
@@ -261,7 +261,7 @@ test('AC1/AC2: the expectation is the recorded one (linked head, the attempt lea
     checkout: '/workspace/checkout',
     pullRequest: { number: 4, url: 'u' },
     expected: { state: 'present', sha: factory },
-    authorizedRemote: human,
+    humanTip: human,
     originTip: human,
     localHead: local,
     commits: [{ sha: human, label: '@operator-one human change' }],
@@ -611,7 +611,7 @@ test('before LINKING a new own head every commit others pushed must be an ancest
   );
 });
 
-test('review LOW: the Question keeps the reply instruction and the uncertainties under the bounds; long lists end with "+N more"', () => {
+test('the Question keeps the reply instruction and the uncertainties under the bounds; long lists end with "+N more"', () => {
   const many = Array.from({ length: 60 }, (_v, index) => index.toString(16).padStart(40, '0'));
   const text = divergenceQuestion(
     {
@@ -706,7 +706,7 @@ test('the reconciliation instructions carry the gate-declaration and findings-tr
     checkout: '/workspace/checkout',
     pullRequest: { number: 4, url: 'u' },
     expected: { state: 'present', sha: factory },
-    authorizedRemote: human,
+    humanTip: human,
     originTip: human,
     localHead: local,
     commits: [],
@@ -1387,7 +1387,7 @@ const reconcile = (overrides: Partial<Parameters<typeof reconciliationPrompt>[0]
     checkout: '/c',
     pullRequest: null,
     expected: { state: 'absent' },
-    authorizedRemote: human,
+    humanTip: human,
     originTip: human,
     localHead: local,
     commits: [],

@@ -1,6 +1,7 @@
 import type { CheckpointOutcome, PreservationObservation } from '../../contracts/index.js';
 import type { OriginObservation, PreservationOccasion, PreservationView, PublicationView } from '../types.js';
 import type { OriginComparison } from './boot-notice.js';
+import { reconciliationInForce } from './divergence.js';
 import { githubWaitDefaultSeconds, isGitHubWait } from './github-wait.js';
 
 // Pure rules of the preservation gate: what it accepts, why it refuses, the instruction that returns a refusal to
@@ -73,9 +74,8 @@ export type GateLease = { sha: string; human: boolean };
  */
 export function humanTips(publication: Pick<PublicationView, 'divergences' | 'reconciliation'> | null | undefined): string[] {
   const detected = (publication?.divergences ?? []).filter(item => item.state !== 'discard-authorized').map(item => item.current);
-  const reconciliation = publication?.reconciliation;
-  const pending =
-    reconciliation?.mode === 'incorporate' && ['queued', 'authorized', 'executing'].includes(reconciliation.state) ? [reconciliation.authorizedRemote] : [];
+  const inForce = publication ? reconciliationInForce(publication) : null;
+  const pending = inForce?.mode === 'incorporate' ? [inForce.authorizedRemote] : [];
   return [...new Set([...detected, ...pending])];
 }
 /**

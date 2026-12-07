@@ -683,10 +683,10 @@ export async function recordDiscovery(
         publication.nextStep = 'Own draft pull request linked. Opening it does not end the Ticket or the Work; readiness and human merge are separate.';
         history(work, 'publication-linked', input.executionId, `#${decision.pullRequest.number}:${decision.pullRequest.headSha}`);
         // Ticket 21: the authorization covered exactly this publication; it is consumed (a later change needs a new evaluation).
-        const authorization = reconciliationInForce(publication);
-        if (authorization) {
-          authorization.state = 'consumed';
-          const divergence = publication.divergences?.find(item => item.divergenceId === authorization.divergenceId);
+        const inForce = reconciliationInForce(publication);
+        if (inForce) {
+          inForce.state = 'consumed';
+          const divergence = publication.divergences?.find(item => item.divergenceId === inForce.divergenceId);
           if (divergence) Object.assign(divergence, { state: 'resolved', resolvedAt: divergence.resolvedAt ?? at });
         }
       } else if (decision.outcome === 'absent' && work.result !== 'open') {

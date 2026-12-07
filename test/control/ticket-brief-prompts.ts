@@ -45,7 +45,7 @@ export const promptsOf = (ticket: TicketBrief) => {
     ticketUrl: ticket.url,
     pullRequest: null,
     expected: { state: 'present', sha: 'c'.repeat(40) },
-    authorizedRemote: 'd'.repeat(40),
+    humanTip: 'd'.repeat(40),
     originTip: 'd'.repeat(40),
     localHead: 'c'.repeat(40),
     commits: [],
