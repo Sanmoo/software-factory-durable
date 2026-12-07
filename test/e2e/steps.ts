@@ -80,6 +80,11 @@ export const terms = {
     /^<!-- software-factory:claim:[0-9a-f-]+ -->\n/.test(comment) &&
     comment.includes('The Software Factory took this Ticket and works on it while it has the label `ready-for-agent`.') &&
     comment.includes('To take it away from the Software Factory, remove the label.'),
+  // The same Claim on a Card: the reserved header first, with the label of the Jira Ticket source.
+  'Reivindicação no card': (comment: string) =>
+    /^\[Software Factory · Reivindicação [^\]]+\]\n/.test(comment) &&
+    comment.includes('The Software Factory took this Ticket and works on it while it has the label `factory-ready`.') &&
+    comment.includes('To take it away from the Software Factory, remove the label.'),
   // Any Notice of the factory on the Ticket (its marker first).
   'Aviso da fábrica': (comment: string) => /^<!-- software-factory:notice:[0-9a-f-]+ -->\n/.test(comment),
   // The factory's Notice on the Ticket that tells why it was not admitted: the PR that claims it, with its link, and who resolves it.
@@ -152,15 +157,14 @@ async function cyclesShown(world: FactoryWorld, term: string, holds: (works: Lis
   return world.until(
     () => `a CLI não mostra ${term}: ${JSON.stringify(last)}`,
     async () => {
-      const number = world.ticketNumber();
-      const works = (await world.works()).filter(work => work.ticket.number === number).sort((a, b) => a.cycle - b.cycle);
+      const works = (await worksOf(world)).sort((a, b) => a.cycle - b.cycle);
       last = works.map(work => ({ cycle: work.cycle, result: work.result, phase: work.phase.code }));
       return holds(works) ? works : undefined;
     },
   );
 }
 
-/** The Works the CLI shows for the Ticket `name`; without a name, every Work. */
+/** The Works the CLI shows for the Ticket `name`; without a name, every Work (an unnamed Ticket or Card is the scenario's only one). */
 async function worksOf(world: FactoryWorld, name?: string) {
   const works = await world.works();
   if (name === undefined) return works;
@@ -372,6 +376,10 @@ Given('um repositório cuja Ticket source é um projeto do Jira', function (this
 Given('um card nesse projeto', function (this: FactoryWorld) {
   return ticket(this);
 });
+Given('um card nesse projeto, bloqueado por outro card ainda não concluído', function (this: FactoryWorld) {
+  this.cardIsBlocked();
+  return ticket(this);
+});
 Given('um repositório que exige o check {string} para o merge', function (this: FactoryWorld, check: string) {
   this.requireCheck(check);
 });
@@ -500,7 +508,7 @@ When('o Builder retoma o Trabalho e entrega uma proposta', async function (this:
   await (await this.factory()).agents.builderResumes(this.until.bind(this));
   return builderProposes(this);
 });
-When('o desenvolvedor tira a label do Ticket', function (this: FactoryWorld) {
+When('o desenvolvedor tira a label do Ticket/card', function (this: FactoryWorld) {
   return developerRemovesLabel(this);
 });
 When('o operador cancela o Trabalho pela CLI', function (this: FactoryWorld) {
@@ -561,6 +569,9 @@ Then('a CLI mostra o Trabalho do Ticket {string} como Pronto para revisão human
 Then('a CLI mostra o Trabalho do Ticket {string} esperando a Dependência', function (this: FactoryWorld, name: string) {
   return shown(this, 'esperando a Dependência', terms['esperando a Dependência'], name);
 });
+Then('a CLI mostra o Trabalho do card esperando a Dependência', function (this: FactoryWorld) {
+  return shown(this, 'esperando a Dependência', terms['esperando a Dependência']);
+});
 Then('a CLI mostra o Trabalho preparado com a Declaração de ambiente nova', async function (this: FactoryWorld) {
   const change = this.environmentChange!;
   let last: unknown;
@@ -597,30 +608,34 @@ Then('a CLI continua sem mostrar Trabalho', async function (this: FactoryWorld) 
   );
 });
 /** The Claims on the Ticket `name` (without a name, the scenario's only Ticket). */
-const claimsOf = async (world: FactoryWorld, name?: string) => (await world.ticketComments(name)).filter(terms.Reivindicação);
+const claimsOf = async (world: FactoryWorld, name?: string) =>
+  (await world.ticketComments(name)).filter(world.inJira ? terms['Reivindicação no card'] : terms.Reivindicação);
 /** The Works the CLI shows for the Ticket `name` (without a name, the scenario's only Ticket). */
-const cyclesOf = async (world: FactoryWorld, name?: string) => {
-  const number = world.ticketNumber(name);
-  return (await world.works()).filter(work => work.ticket.number === number);
-};
+const cyclesOf = worksOf;
 const ticketGetsClaim = (world: FactoryWorld, name?: string) =>
   world.until(
     () => `o Ticket${name === undefined ? '' : ` "${name}"`} não recebeu um comentário com a Reivindicação`,
     async () => ((await claimsOf(world, name)).length > 0 ? true : undefined),
   );
+Given('o Jira recusa os comentários da fábrica', function (this: FactoryWorld) {
+  return this.jiraRefusesComments();
+});
+When('o Jira volta a aceitar os comentários da fábrica', function (this: FactoryWorld) {
+  return this.jiraRefusesComments(false);
+});
 Given('o GitHub recusa os comentários da fábrica', function (this: FactoryWorld) {
   return this.githubRefusesComments();
 });
 When('o GitHub volta a aceitar os comentários da fábrica', function (this: FactoryWorld) {
   return this.githubRefusesComments(false);
 });
-Then('o Ticket recebe um comentário com a Reivindicação', function (this: FactoryWorld) {
+Then('o Ticket/card recebe um comentário com a Reivindicação', function (this: FactoryWorld) {
   return ticketGetsClaim(this);
 });
 Then('o Ticket {string} recebe um comentário com a Reivindicação', function (this: FactoryWorld, name: string) {
   return ticketGetsClaim(this, name);
 });
-Then('o Ticket recebe uma Reivindicação para cada Trabalho', function (this: FactoryWorld) {
+Then('o Ticket/card recebe uma Reivindicação para cada Trabalho', function (this: FactoryWorld) {
   let last = { claims: 0, works: 0 };
   return this.until(
     () => `o Ticket não recebeu uma Reivindicação para cada Trabalho: ${JSON.stringify(last)}`,
@@ -630,13 +645,13 @@ Then('o Ticket recebe uma Reivindicação para cada Trabalho', function (this: F
     },
   );
 });
-Then('o Ticket continua com uma Reivindicação para cada Trabalho', async function (this: FactoryWorld) {
+Then('o Ticket/card continua com uma Reivindicação para cada Trabalho', async function (this: FactoryWorld) {
   await this.fullCycle();
   const claims = (await claimsOf(this)).length;
   const works = (await cyclesOf(this)).length;
   assert.equal(claims, works, `o Ticket tem ${claims} Reivindicações para ${works} Trabalhos`);
 });
-Then('o Ticket continua sem Reivindicação', async function (this: FactoryWorld) {
+Then('o Ticket/card continua sem Reivindicação', async function (this: FactoryWorld) {
   await this.fullCycle();
   assert.deepEqual(await claimsOf(this), [], 'o Ticket recebeu uma Reivindicação');
 });
@@ -692,8 +707,13 @@ Then('a CLI mostra o Trabalho como Cancelado', function (this: FactoryWorld) {
 Then('a CLI mostra o Trabalho como Cancelado, sem Execução em curso', function (this: FactoryWorld) {
   return showsCancelledWithoutExecution(this);
 });
+const showsTwoCycles: Step = world =>
+  cyclesShown(world, 'dois Trabalhos para o Ticket, o novo em execução', works => works.length === 2 && terms['em execução'](works[1]!));
 Then('a CLI mostra dois Trabalhos para o Ticket, o novo em execução', function (this: FactoryWorld) {
-  return cyclesShown(this, 'dois Trabalhos para o Ticket, o novo em execução', works => works.length === 2 && terms['em execução'](works[1]!));
+  return showsTwoCycles(this);
+});
+Then('a CLI mostra dois Trabalhos para o card, o novo em execução', function (this: FactoryWorld) {
+  return showsTwoCycles(this);
 });
 Then('a CLI mostra o novo Trabalho como Pronto para revisão humana', function (this: FactoryWorld) {
   return cyclesShown(this, 'o novo Trabalho como Pronto para revisão humana', works => works.length > 1 && terms['Pronto para revisão humana'](works.at(-1)!));

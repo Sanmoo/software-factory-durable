@@ -98,6 +98,10 @@ pede nem amplia acesso por conta própria.
 
 ## 4. Usar pelo Card
 
+- **Reivindicação**: ao admitir o Card num Trabalho, a Factory comenta `[Software Factory · Reivindicação R-n]`,
+  dizendo que trabalha no Card enquanto ele tiver a label de admissão. Uma por Trabalho; tirar a label
+  tira o Card da Factory. A Factory não lê esse comentário de volta, e ele não entra no texto do Card
+  que o Builder recebe.
 - **Pergunta**: a Factory comenta `[Software Factory · Pergunta Q-n]`. Responda num comentário **novo**
   que comece por `/factory <resposta>` (se for a única pergunta aberta do Card), `/factory qN: <resposta>`
   ou `/factory answer Q-N <resposta>`. Comentário editado, restrito ou sem o prefixo não é instrução.

@@ -77,6 +77,7 @@ import { createJiraInputDesk } from './jira-inputs.js';
 import { createJiraLinkDesk, jiraLinkStatus } from './jira-links.js';
 import { jiraDeliveryOwner } from './jira-deliveries.js';
 import { jiraNoticeOwner, prepareJiraNotices } from './notices.js';
+import { jiraClaimOwner, prepareJiraClaims } from './claims.js';
 import { acceptAnswer, readQuestion, readQuestions } from './questions.js';
 import { acceptScopeUpdate } from './scope.js';
 import { acceptPublicationReevaluation } from './publication.js';
@@ -497,6 +498,8 @@ export async function openControl(input: {
             await prepareJiraQuestions(state, () => readWorks(state));
             // The Notices of Jira Works, by the rule of GitHub's, share the same pass.
             await prepareJiraNotices(state, () => readWorks(state));
+            // The Claims of Jira Works, as GitHub's, share the same pass.
+            await prepareJiraClaims(state, () => readWorks(state));
             await noticeJiraImpediments({
               session: state,
               tracker,
@@ -504,7 +507,7 @@ export async function openControl(input: {
               evaluation: { kind: 'candidates', candidates },
               stopped: () => stopped,
               // Jira ticket 09: delivery notices share the single comment desk pass (posted/reconciled whatever the Work's result or cleanup).
-              owners: { ...jiraConversationOwners, delivery: jiraDeliveryOwner, notice: jiraNoticeOwner() },
+              owners: { ...jiraConversationOwners, delivery: jiraDeliveryOwner, notice: jiraNoticeOwner(), claim: jiraClaimOwner },
             });
           },
           presentation: async (work_id, fresh) => {

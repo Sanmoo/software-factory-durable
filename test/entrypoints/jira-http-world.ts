@@ -7,7 +7,18 @@ import type { AddressInfo } from 'node:net';
 import type { JiraHttpExchange, JiraHttpResult } from '../../src/issue-tracker/index.js';
 
 export const jiraOrigin = 'https://equipe.atlassian.net';
-export type HttpCard = { id: string; key: string; projectId: string; labels: string[]; components: string[]; summary: string; description?: string };
+/** `blockedBy`: the IDs of the world's Cards linked to it as "is blocked by" (standard `Blocks`); `done`: its status is in the Done category. */
+export type HttpCard = {
+  id: string;
+  key: string;
+  projectId: string;
+  labels: string[];
+  components: string[];
+  summary: string;
+  description?: string;
+  blockedBy?: string[];
+  done?: boolean;
+};
 export type HttpComment = { id: string; accountId: string; text: string; created: string; updated: string };
 type ChangelogItem = { field: string; fieldId: string; from: string | null; fromString: string | null; to: string | null; toString: string | null };
 /** One changelog entry as Jira lists it; `author` and `historyMetadata` are absent when the edit carried none. */
@@ -32,6 +43,8 @@ export function jiraHttpWorld(cards: HttpCard[]) {
   const changelog: Record<string, HttpChange[]> = {};
   /** HTTP statuses of the next issue edits (`PUT`), one each; a refused edit changes nothing. Absent = applied, `204`. */
   const editFaults: number[] = [];
+  /** HTTP status of every comment POST while set: a known refusal, nothing is created. Absent = created, `201`. */
+  const commentFault: { status?: number } = {};
   let commentSequence = 10040;
   let linkSequence = 20000;
   let changeSequence = 60000;
@@ -67,6 +80,8 @@ export function jiraHttpWorld(cards: HttpCard[]) {
     body: JSON.stringify(body),
   });
   const find = (id: string) => cards.find(item => item.id === id);
+  const statusOf = (card: HttpCard) => ({ statusCategory: { key: card.done ? 'done' : 'new' } });
+  const blocksType = { id: '10000', name: 'Blocks', inward: 'is blocked by', outward: 'blocks' };
   const send = async (exchange: JiraHttpExchange): Promise<JiraHttpResult> => {
     exchanges.push(exchange);
     const url = new URL(exchange.url);
@@ -81,8 +96,7 @@ export function jiraHttpWorld(cards: HttpCard[]) {
       const listed = cards.filter(item => jql.includes(`project = ${item.projectId} `) && item.labels.some(label => jql.includes(`labels = "${label}"`)));
       return json({ issues: listed.map(item => ({ id: item.id, key: item.key, fields: { project: { id: item.projectId } } })), isLast: true });
     }
-    if (exchange.method === 'GET' && path === '/rest/api/3/issueLinkType')
-      return json({ issueLinkTypes: [{ id: '10000', name: 'Blocks', inward: 'is blocked by', outward: 'blocks' }] });
+    if (exchange.method === 'GET' && path === '/rest/api/3/issueLinkType') return json({ issueLinkTypes: [blocksType] });
     if (exchange.method === 'GET' && path === '/rest/api/3/myself') return json({ accountId: 'acc-factory' });
     if (exchange.method === 'GET' && path === '/rest/api/3/mypermissions' && url.searchParams.get('projectId') === '10010') {
       return json({ permissions: Object.fromEntries((url.searchParams.get('permissions') ?? '').split(',').map(key => [key, { key, havePermission: true }])) });
@@ -113,17 +127,21 @@ export function jiraHttpWorld(cards: HttpCard[]) {
       const fields = url.searchParams.get('fields');
       if (fields === 'summary,description')
         return json({ id: card.id, key: card.key, fields: { summary: card.summary, description: card.description ? adf(card.description) : null } });
-      if (fields === 'status') return json({ id: card.id, key: card.key, fields: { status: { statusCategory: { key: 'new' } } } });
+      if (fields === 'status') return json({ id: card.id, key: card.key, fields: { status: statusOf(card) } });
       return json({
         id: card.id,
         key: card.key,
         fields: {
           labels: card.labels,
           components: card.components.map(id => ({ id, name: `c${id}` })),
-          issuelinks: [],
+          issuelinks: (card.blockedBy ?? []).map((id, index) => ({
+            id: String(30000 + index),
+            type: blocksType,
+            inwardIssue: { id, key: find(id)!.key },
+          })),
           summary: card.summary,
           project: { id: card.projectId },
-          status: { statusCategory: { key: 'new' } },
+          status: statusOf(card),
         },
       });
     }
@@ -136,6 +154,7 @@ export function jiraHttpWorld(cards: HttpCard[]) {
       });
     }
     if (issue && card && issue[2] === '/comment' && exchange.method === 'POST') {
+      if (commentFault.status) return json({ errorMessages: ['synthetic refusal'] }, commentFault.status);
       const id = String((commentSequence += 1)),
         created = new Date().toISOString();
       (comments[card.id] ??= []).push({ id, accountId: 'acc-factory', text: textOf(body.body), created, updated: created });
@@ -160,7 +179,7 @@ export function jiraHttpWorld(cards: HttpCard[]) {
   };
   const posted = (issueId: string) => (comments[issueId] ?? []).filter(item => item.text.startsWith('[Software Factory · ')).map(item => item.text);
   const requests = () => exchanges.map(exchange => `${exchange.method} ${new URL(exchange.url).pathname}`);
-  return { send, exchanges, unexpected, comments, links, changelog, editFaults, edit, write, posted, requests };
+  return { send, exchanges, unexpected, comments, links, changelog, editFaults, commentFault, edit, write, posted, requests };
 }
 
 /**

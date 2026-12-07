@@ -68,6 +68,15 @@ export function workNoticeComment(input: { ref: string; body: string }): Factory
   return { header, lines: [header, ...input.body.split('\n')] };
 }
 
+/** The Claim of an admitted Work on its Card: the reserved header, then the Claim's text. */
+export function claimComment(input: { ref: string; body: string }): FactoryCommentContent {
+  const header = reservedHeader(claimKind, input.ref);
+  return { header, lines: [header, input.body] };
+}
+const claimKind = 'Reivindicação';
+/** Whether a Card comment is a Claim of the Factory: led by the Claim's reserved header, which only the Factory writes (spec §4). */
+export const isClaimComment = (text: string) => text.startsWith(`[Software Factory · ${claimKind} `);
+
 /**
  * Jira ticket 09 (spec §5): the delivery notice, one line led by the reserved header, e.g.
  * `[Software Factory · Entrega T-17] O PR foi integrado a main: <URL>`. Its header names the Work, so it is told once per Work.
