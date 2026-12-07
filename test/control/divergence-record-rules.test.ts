@@ -132,6 +132,72 @@ test('a discard an answer authorized, an answered or settled divergence and a Wo
   for (const value of [{ work: null }, { work: { work_id: 'w2', publication: null } }]) assert.equal(workThreeToFour(value), value);
 });
 
+const answeredAt = '2026-12-03T08:00:00.000Z';
+const answered = (text: string) => (id: string) =>
+  id === questionId
+    ? {
+        state: 'answered' as const,
+        answer: {
+          text,
+          sha256: 'a'.repeat(64),
+          author: { kind: 'github' as const, id: 7, login: 'dev' },
+          acceptedAt: answeredAt,
+          origin: { kind: 'github-comment' as const, commentId: 9, url: 'u' },
+        },
+      }
+    : null;
+const discarded = { sha256: 'a'.repeat(64), author: '@dev', decision: 'discard', code: null };
+
+test('a discard of exactly that tip answered before the upgrade is honoured as the authorization it gave, dated at its answer', () => {
+  const change = workThreeToFour(stored(asked('change')), answered(`discard ${human}\n`)) as unknown as ReturnType<typeof stored>;
+  assert.deepEqual(change.work.publication.divergences, [{ ...asked('change'), state: 'discard-authorized', resolvedAt: answeredAt, answer: discarded }]);
+  assert.deepEqual(change.work.publication.reconciliation, {
+    divergenceId: 'v1',
+    questionId,
+    answerSha256: 'a'.repeat(64),
+    mode: 'discard',
+    authorizedRemote: human,
+    expected: { state: 'present', sha: factory },
+    authorizedAt: answeredAt,
+    author: '@dev',
+    state: 'authorized',
+    executionId: null,
+  });
+  assert.deepEqual(
+    [change.work.publication.state, change.work.publication.updatedAt, (change.work.publication as { waived?: string[] }).waived, change.work.queue.pending],
+    ['awaiting-discovery', answeredAt, [human], false],
+  );
+  assert.deepEqual(change.work.impediments, [builderQuestion]);
+  assert.deepEqual(change.work.history.slice(1), [
+    { at: answeredAt, event: 'reconciliation-authorized', origin: 'controller-publication', executionId: null, detail: `discard:${human}` },
+  ]);
+  const lost = workThreeToFour(stored(asked('lost')), answered(`discard ${human}`)) as unknown as ReturnType<typeof stored>;
+  assert.deepEqual(lost.work.publication.divergences, [{ ...asked('lost'), state: 'discard-authorized', resolvedAt: answeredAt, answer: discarded }]);
+  assert.deepEqual(
+    [
+      lost.work.publication.state,
+      lost.work.publication.reconciliation,
+      (lost.work.publication as { waived?: string[] }).waived,
+      lost.work.publication.nextStep,
+    ],
+    ['awaiting-discovery', null, [human], `Loss of ${human} explicitly authorized: the own head is evaluated again.`],
+    'the lost commit stops being required; nothing is published with a lease',
+  );
+  assert.deepEqual(lost.work.impediments, [builderQuestion]);
+  assert.equal(lost.work.history.at(-1)!.detail, `discard-lost:${human}`);
+});
+
+test('an answer that authorized nothing no longer decides anything: the divergence goes on as if its Question were open', () => {
+  const other = '2'.repeat(40);
+  for (const text of ['incorporate', `discard ${other}`, 'discard', 'yes']) {
+    assert.deepEqual(workThreeToFour(stored(asked('change')), answered(text)), workThreeToFour(stored(asked('change'))), text);
+    assert.deepEqual(workThreeToFour(stored(asked('lost')), answered(text)), workThreeToFour(stored(asked('lost'))), text);
+  }
+  const open = () => ({ state: 'open' as const, answer: null });
+  assert.deepEqual(workThreeToFour(stored(asked('change')), open), workThreeToFour(stored(asked('change'))));
+  assert.deepEqual(currentWork(3, stored(asked('change')), answered(`discard ${human}`)).work.publication.state, 'awaiting-discovery');
+});
+
 test('a Work of any older version reaches its current record once; a current one is kept', () => {
   const converted = currentWork(3, stored(asked('change')));
   assert.equal(converted.work.publication.state, 'reconciling');

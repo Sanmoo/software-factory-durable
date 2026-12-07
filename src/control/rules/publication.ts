@@ -153,7 +153,7 @@ export type DiscoveryObservation =
       refActivity?: Record<string, PushActivity>;
     };
 /**
- * Ticket 21: what Control knows of its own remote history. `heads`: every head the Factory linked or pushed (attributable); `expected`:
+ * What Control knows of its own remote history. `heads`: every head the Factory linked or pushed (attributable); `expected`:
  * the expectation of the next write (lease of the last attempt, the authorized remote, or the last linked head); `authorized`: the ONE
  * concrete divergence in reconciliation (`preserved`: the verified basis contains it, as its capture established).
  */
@@ -994,7 +994,7 @@ export function publicationStep(work: WorkFacts): PublicationStep {
   // Nothing runs while the block's Impediment stands; once the developer's `continue` lifts it for a recovery, that recovery's completed
   // Execution is a new basis.
   if (publication?.state === 'blocked' && !newBasis) return blockedStep(work, publication);
-  // A changed base is re-read every cycle until restored (spec §10.1: no continuation before that); a lost commit, until it is pushed back.
+  // A changed base is re-read every cycle until restored (nothing continues before that); a lost commit, until it is pushed back.
   if (publication?.state === 'base-changed' || lostCommitBlock(publication))
     return { kind: 'discover', trigger: 'reconciliation', attempted: publicationAttempted(work) };
   if (publication?.state === 'diverged') return { kind: 'none' };

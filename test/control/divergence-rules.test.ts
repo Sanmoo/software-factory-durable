@@ -286,7 +286,7 @@ test('the expectation is the recorded one (linked head, the attempt lease or the
   assert.ok(reconcile.prompt.includes('never rebase onto a newer base'), 'the base is never rewritten in this activation');
 });
 
-test('AC5: with the authorization in force the next write leases exactly the authorized tip; a NEW change is a new divergence; preservation is required', () => {
+test('with the authorization in force the next write leases exactly the authorized tip; a NEW change is a new divergence; preservation is required', () => {
   const authorized = { remote: human, mode: 'incorporate' as const, preserved: true };
   const lease = decideDiscovery({
     expect,
