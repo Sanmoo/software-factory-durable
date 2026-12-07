@@ -3,13 +3,14 @@ import type { Impediment, ImpedimentOwner, StackStop, WorkView } from '../types.
 import { fenced } from './continuation.js';
 import { newCycleRefusalSteps } from './new-cycle.js';
 import { reevaluableReasons } from './publication.js';
-import { subIssuesStep } from './admission.js';
+import { ticketWithdrawnRequest } from './cycles.js';
 
 // Pure rules of the Notice on a Ticket (a GitHub issue or a Jira Card): which Impediments of a Work wait for a native act of the developer or
 // for the operator, the identity that keeps one Notice per Impediment, and its text. No I/O, clock or storage.
 
 export type NoticeFacts = Pick<WorkView, 'result' | 'repository' | 'impediments' | 'environment' | 'authorization' | 'newCycleRefusal'> & {
   closure?: { observedAt: string; pullRequest: number } | null | undefined;
+  cancellation?: { request_id: string } | null | undefined;
   /** The Ticket's tracker (GitHub when absent): it names where the label is and how the text is laid out. */
   ticket?: Pick<WorkView['ticket'], 'tracker'>;
   stackStop?: StackStop | null | undefined;
@@ -290,10 +291,19 @@ function noticeOf(impediment: Impediment, work: NoticeFacts): DueNotice | null {
   return { key: [impediment.code, ...told.reasons].join(':'), code: impediment.code, owner: kind.owner, body: body(work, kind.owner, told) };
 }
 
+const subIssuesCode = 'TICKET_HAS_SUB_ISSUES';
+/** A cycle the reads of its Ticket cancelled (their withdrawal says why) because they found sub-issues; an operator's cancellation is not one. */
+export const cancelledForSubIssues = (work: Pick<NoticeFacts, 'result' | 'cancellation' | 'authorization'>) =>
+  work.result === 'cancelled' &&
+  work.cancellation?.request_id.startsWith(ticketWithdrawnRequest) === true &&
+  (work.authorization.withdrawal?.codes.includes(subIssuesCode) ?? false);
+
 /** The Notice of a cycle cancelled because the reads of its Ticket found sub-issues: the Factory works on them, not on the Ticket. */
 function subIssuesNotice(work: NoticeFacts): DueNotice[] {
-  const code = 'TICKET_HAS_SUB_ISSUES';
-  if (work.result !== 'cancelled' || !work.authorization.withdrawal?.codes.includes(code) || work.told.includes(code)) return [];
+  const code = subIssuesCode;
+  if (!cancelledForSubIssues(work) || work.told.includes(code)) return [];
+  const label = labelOf(work);
+  const named = label ? `label ${quoted(label)}` : 'admission label';
   const body = [
     '**Software Factory notice**',
     '',
@@ -301,7 +311,8 @@ function subIssuesNotice(work: NoticeFacts): DueNotice[] {
     '',
     'Who resolves it: you, on GitHub.',
     '',
-    subIssuesStep,
+    `Put the ${named} on the sub-issues to be worked on; the Software Factory took it off this issue. ` +
+      `If this issue is meant to be worked on as a whole, unlink every sub-issue and put the ${named} back on it.`,
   ].join('\n');
   return [{ key: code, code, owner: 'developer', body }];
 }

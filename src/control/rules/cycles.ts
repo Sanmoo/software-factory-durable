@@ -58,6 +58,9 @@ export function confirmedWithdrawal(codes: string[]): { kind: 'withdrawn'; codes
   return confirmed.length ? { kind: 'withdrawn', codes: confirmed } : { kind: 'unknown', code: codes[0] ?? 'AUTHORIZATION_UNKNOWN' };
 }
 
+/** The request by which the Ticket reads cancel a Work: `<prefix><work_id>`. */
+export const ticketWithdrawnRequest = 'ticket-withdrawn-';
+
 /** Complete reads in a row without authorization that cancel an open Work: one alone may be a mistaken click, undone by the next read. */
 const readsToCancel = 2;
 /** The suspension recorded before the label decided the Work: the next complete read lifts it, and the label decides from then on. */

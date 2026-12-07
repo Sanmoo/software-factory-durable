@@ -5,7 +5,6 @@ import { noticesDue, type NoticeFacts } from '../../src/control/rules/notices.js
 import { blockedFailureImpediment, blockedStartImpediment } from '../../src/control/rules/recovery.js';
 import type { WorkEnvironment } from '../../src/control/types.js';
 import type { NewCycleRefusalCode } from '../../src/control/rules/new-cycle.js';
-import { subIssuesStep } from '../../src/control/rules/admission.js';
 
 const at = '2026-12-04T10:00:00.000Z';
 const work = (facts: Partial<NoticeFacts> = {}): NoticeFacts => ({
@@ -230,7 +229,11 @@ test('the label back on an ended cycle that cannot start another is noticed once
 
 test('a Work cancelled because its Ticket has sub-issues is noticed once: the Factory works on the sub-issues, not on the Ticket', () => {
   const withdrawn = (codes: string[]) =>
-    work({ result: 'cancelled', authorization: { ...work().authorization, state: 'withdrawn', withdrawal: { observedAt: at, codes, reads: 2 } } });
+    work({
+      result: 'cancelled',
+      cancellation: { request_id: 'ticket-withdrawn-w1' },
+      authorization: { ...work().authorization, state: 'withdrawn', withdrawal: { observedAt: at, codes, reads: 2 } },
+    });
   const [notice, ...rest] = noticesDue(withdrawn(['TICKET_HAS_SUB_ISSUES']));
   assert.deepEqual(rest, []);
   assert.deepEqual(notice, {
@@ -244,11 +247,17 @@ test('a Work cancelled because its Ticket has sub-issues is noticed once: the Fa
       '',
       'Who resolves it: you, on GitHub.',
       '',
-      subIssuesStep,
+      'Put the label `ready-for-agent` on the sub-issues to be worked on; the Software Factory took it off this issue. ' +
+        'If this issue is meant to be worked on as a whole, unlink every sub-issue and put the label `ready-for-agent` back on it.',
     ].join('\n'),
   });
   assert.deepEqual(noticesDue({ ...withdrawn(['TICKET_HAS_SUB_ISSUES']), told: [notice!.key] }), [], 'told once');
   assert.deepEqual(noticesDue(withdrawn(['LABEL_NOT_PRESENT'])), [], 'a label taken off is not noticed');
+  assert.deepEqual(
+    noticesDue({ ...withdrawn(['TICKET_HAS_SUB_ISSUES']), cancellation: { request_id: 'operator-1' } }),
+    [],
+    "the operator's cancellation is not noticed, whatever a read counted before it",
+  );
   assert.deepEqual(noticesDue({ ...withdrawn(['TICKET_HAS_SUB_ISSUES']), result: 'open' }), [], 'an open cycle is not cancelled yet');
 });
 

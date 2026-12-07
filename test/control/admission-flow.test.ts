@@ -298,6 +298,26 @@ test('a Ticket with sub-issues, open or closed, is not admitted: it is told once
   assert.equal(notices(remote, 1).length, 1);
 });
 
+test('an admitted Ticket that gains sub-issues has its Work cancelled by two reads, and the Ticket is told once on GitHub', async t => {
+  const remote: Remote = { issues: [remoteIssue(1)], pulls: {} };
+  const h = await harness(t, remote);
+  const { time } = await h.start();
+  await time.sleeping();
+  assert.equal((await h.list()).works[0]?.result, 'open');
+  remote.issues[0]!.subIssues = 1;
+  for (let cycle = 0; cycle < 3; cycle++) {
+    time.advance();
+    await time.sleeping();
+  }
+  assert.equal((await h.list()).works[0]?.result, 'cancelled');
+  const told = notices(remote, 1);
+  assert.equal(told.length, 1);
+  assert.match(told[0]!.body, /cancelled its Work on this issue: the issue has sub-issues/);
+  time.advance();
+  await time.sleeping();
+  assert.equal(notices(remote, 1).length, 1, 'told once');
+});
+
 test('a Ticket whose sub-issues could not be read is neither admitted nor told anything', async t => {
   const remote: Remote = { issues: [remoteIssue(1, { subIssues: null })], pulls: {} };
   const h = await harness(t, remote);
