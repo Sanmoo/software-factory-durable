@@ -143,6 +143,17 @@ decisão do Operador (`unverifiedBaseBranch`). O valor é lido da configuração
 partir do primeiro ciclo depois de reiniciar o controlador, inclusive para um Trabalho que já esperava a leitura da
 proteção em `awaiting-discovery`, e voltar a `true` (ou remover o campo) e reiniciar volta a exigir a proteção.
 
+O mesmo `false` também vale para a prontidão do PR: a fábrica não depende das regras (rulesets) da branch `base` para
+saber quais checks são obrigatórios. A leitura dessas regras continua sendo feita a cada avaliação, mas o resultado é
+ignorado por decisão do Operador, e não fica indeterminado (`REQUIREMENTS_UNKNOWN:rules`), mesmo quando o GitHub a nega
+com 403. Os checks obrigatórios vêm só da proteção clássica da branch, que continua sendo lida e, se exigir um check,
+continua segurando a prontidão; num repositório privado de conta gratuita ela não existe, o conjunto obrigatório fica
+vazio (`empty-without-base-rules`, com a nota `BASE_RULES_NOT_READ_BY_OPERATOR_DECISION`) e o PR sai de rascunho assim
+que o resto da evidência de prontidão está completo. Um check que o GitHub não exige não segura o PR: nesse repositório,
+um CI vermelho não mantém o PR em rascunho nem abre um Reparo, e o resultado dele fica para o revisor humano ver no
+próprio PR. A marca `unverifiedBaseBranch` do `show` e do Painel diz também que os checks obrigatórios das regras da
+branch `base` não são lidos.
+
 Model/provider por papel, operadores (inclusive lista vazia explícita), repo/base, App/installation e Workflows
 não têm fallback.
 

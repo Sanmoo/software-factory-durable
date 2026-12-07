@@ -367,9 +367,9 @@ export function createReadinessDesk(deps: ReadinessDeskOptions) {
       let remote = 0;
       for (const work of await deps.readWorks()) {
         if (signal.aborted) return;
-        const target = checksTarget(work);
-        if (!target || remote >= perPass) continue;
         const configured = deps.access.repositories.find(item => item.repository.toLowerCase() === work.repository.repository.toLowerCase());
+        const target = checksTarget(work, configured);
+        if (!target || remote >= perPass) continue;
         if (!configured) continue;
         const now = clock.monotonic();
         const read = async (): Promise<ChecksEvaluation> => {

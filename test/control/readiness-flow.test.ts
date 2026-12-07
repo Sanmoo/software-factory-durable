@@ -23,7 +23,7 @@ const dependencies = (session: Session) => ({
   ownCycles: (tickets: string[]) => ownCycles(session, tickets),
   record: (work_id: string, evaluation: Parameters<typeof recordDependencies>[2]) => recordDependencies(session, work_id, evaluation, { published: true }),
 });
-async function world(t: { after(fn: () => Promise<void>): void }, remote: Partial<Remote> = {}) {
+async function world(t: { after(fn: () => Promise<void>): void }, remote: Partial<Remote> = {}, repository: { requireBaseProtection?: boolean } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-readiness-flow-'));
   const opened = await openStore(join(dir, 'c.sqlite'));
   t.after(async () => {
@@ -37,7 +37,7 @@ async function world(t: { after(fn: () => Promise<void>): void }, remote: Partia
   const access = {
     tracker: github.tracker,
     repository: github.repository,
-    repositories: [scope],
+    repositories: [{ ...scope, ...repository }],
     sources: [{ tracker: 'github' as const, repository: scope.repository, discover: true }],
   };
   const clock = { monotonic: () => now };
@@ -368,6 +368,41 @@ test('ticket 39 AC2/AC3: a merge-blocking base rule never converts to ready; app
   const g = await world(t, { pullRequests: { 7: observedPull({ draft: false, rules: rules(true) }) } });
   await g.cycle();
   assert.deepEqual([(await g.work()).readiness!.internal, (await g.work()).readiness!.humanReady !== null, g.calls('setDraft').length], ['not-ready', true, 0]);
+});
+
+test('requireBaseProtection: false: base rules the plan does not let the Factory read never hold readiness; with the requirement on, the PR stays in draft', async t => {
+  const plan403 = () => {
+    const pull = observedPull();
+    const denied = { state: 'unknown' as const, code: 'GITHUB_ACCESS_DENIED', nextStep: 'Upgrade to GitHub Pro or make this repository public' };
+    return { ...pull, rules: denied, final: { ...pull.final, rules: denied } };
+  };
+  const waived = await world(t, { pullRequests: { 7: plan403() } }, { requireBaseProtection: false });
+  await waived.until(async () => (await waived.work()).readiness?.flag.factory === 'ready');
+  const ready = await waived.work();
+  assert.deepEqual(
+    waived.calls('setDraft').map(call => (call.args as { draft: boolean }).draft),
+    [false],
+    'the published PR is taken out of draft',
+  );
+  assert.deepEqual(
+    [ready.readiness!.internal, ready.checks!.latest.outcome, ready.checks!.latest.requiredSet],
+    ['ready', 'satisfied', 'empty-without-base-rules'],
+  );
+  assert.ok(ready.checks!.latest.notes.includes('BASE_RULES_NOT_READ_BY_OPERATOR_DECISION'));
+  const required = await world(t, { pullRequests: { 7: plan403() } });
+  await required.cycle();
+  await required.cycle();
+  const held = await required.work();
+  assert.deepEqual(
+    [
+      held.readiness?.internal,
+      held.checks!.latest.outcome,
+      held.checks!.latest.reasons.map(item => `${item.code}:${item.subject}`),
+      required.calls('setDraft').length,
+    ],
+    ['unknown', 'indeterminate', ['REQUIREMENTS_UNKNOWN:rules'], 0],
+    'an incomplete rules read is never a waiver: the PR stays in draft',
+  );
 });
 
 test('AC5: a draft a person puts back is taken out of draft on the next cycle, with nothing to authorize; the ready flag alone certifies nothing', async t => {

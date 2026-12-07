@@ -4184,8 +4184,8 @@ export function createDispatcher(deps: {
     | { kind: 'repair'; basisExecutionId: string; request: NonNullable<ExecutionView['request']['repair']> }
     | { kind: 'repair-withdrawn' | 'repair-not-revalidated'; reasons: string[] }
   > {
-    const target = checksTarget(work);
     const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
+    const target = checksTarget(work, configured);
     if (!target || !configured) return { kind: 'repair-not-revalidated', reasons: [target ? 'REPOSITORY_NOT_CONFIGURED' : 'OWN_PULL_REQUEST_NOT_PUBLISHED'] };
     // Ticket 23: the human feedback is read again too — a review approved/dismissed just before the start withdraws ITS reason (no charge
     // when nothing remains); an unreadable feedback never confirms a review request that is still relevant.
