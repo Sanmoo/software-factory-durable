@@ -88,7 +88,7 @@ const status = {
   storage: { state: 'healthy', path: 'data/control.sqlite' },
   github: {
     since: '2026-12-06T21:00:00.000Z',
-    byOrigin: { polling: { requests: 1200, notModified: 900 }, publication: { requests: 300, notModified: 0 } },
+    byOrigin: { polling: { requests: 1200, notModified: 900 }, publication: { requests: 300, notModified: 0 }, reviewers: { requests: 4, notModified: 0 } },
     quotas: [
       {
         installationId: 2,
@@ -183,7 +183,16 @@ test('every field of status and list appears on the main screen, except the othe
 test('the GitHub section shows the requests by origin and, per installation, the rate limit left and when its window ends', async () => {
   const { text } = await rendered(() => list([blocked]));
   const github = section(text, 'GitHub');
-  for (const shown of ['Polling', '1200', '900', 'Publicação', 'Restam <b>3999</b> de 5000', '900 delas fora do controlador', '2026-12-06T22:50:00.000Z'])
+  for (const shown of [
+    'Polling',
+    '1200',
+    '900',
+    'Publicação',
+    'Revisores',
+    'Restam <b>3999</b> de 5000',
+    '900 delas fora do controlador',
+    '2026-12-06T22:50:00.000Z',
+  ])
     assert.ok(github.includes(shown), shown);
   assert.ok(!text.split('<summary>Instalação</summary>')[1]!.includes('status.github'), 'shown in its place, not again in the Installation block');
   const without = await rendered(() => list([blocked]), { ...status, github: undefined } as unknown as ControlStatus);

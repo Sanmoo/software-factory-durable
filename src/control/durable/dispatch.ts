@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { BuilderGrant, ChannelReport, GitHubScope, PinnedEnvironment } from '../../contracts/index.js';
+import { attributed } from '../../contracts/index.js';
 import type { BootRef, EnvironmentRef } from '../../sandbox/index.js';
 import type { CheckpointOutcome, PreservationObservation, ProposalIdentity, ReviewerRole, ReviewOpinion } from '../../contracts/index.js';
 import type { HandoffEvent } from '../../workers/index.js';
@@ -1129,8 +1130,12 @@ export function createDispatcher(deps: {
         content: item.feedback.content,
       }));
   }
-  /** The Ticket text of the request and the description of the Work's PR (read now; a failed read never stops the round), for both reviewers. */
-  async function reviewContextOf(work_id: string, execution: ExecutionView) {
+  /** The Ticket text of the request and the description of the Work's PR (read now; a failed read never stops the round), for both reviewers.
+   * Its GitHub requests are the Reviewers'. */
+  function reviewContextOf(work_id: string, execution: ExecutionView) {
+    return attributed(deps.access.github, 'reviewers', () => readReviewContext(work_id, execution));
+  }
+  async function readReviewContext(work_id: string, execution: ExecutionView) {
     const ticket = reviewTicketOf(execution.request);
     try {
       const work = await readWork(session, work_id);
@@ -1829,7 +1834,7 @@ export function createDispatcher(deps: {
   /** At most this many discovery reads (each a few GitHub requests) per tick; the rest wait for a later cycle. */
   const discoveriesPerTick = 4;
   /** The discovery pass, its GitHub requests counted as the publication's. */
-  const attributedPublications = () => (deps.access.github ? deps.access.github.attribute('publication', reconcilePublications) : reconcilePublications());
+  const attributedPublications = () => attributed(deps.access.github, 'publication', reconcilePublications);
   /**
    * Per Work, in memory: the outcome of its latest discovery, how many discoveries in a row repeated it and the passes still skipped before
    * the next one. A Work waiting for a person or an external event is read less and less often; another outcome or a new basis reads at once.

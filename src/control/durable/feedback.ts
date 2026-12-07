@@ -3,6 +3,7 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { CodeRepository, FeedbackObservation } from '../../code-repository/index.js';
 import type { ControlReceipt, ConversationCommentFact, FeedbackReply, FeedbackRequest, FeedbackView, HumanFeedback, WorkCorrection } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
+import { idleCycles } from '../rules/github-quota.js';
 import {
   commentCommand,
   feedbackLimits,
@@ -339,34 +340,67 @@ async function recordPullRequestCursor(session: Session, work_id: string, cursor
  * the single ingestion). Runs whatever the Work is doing: recording is not delivery and never interrupts or launches anything. A failed or
  * partial read decides nothing (no withdrawal, cursor unchanged).
  */
-export async function observeFeedback(
-  deps: {
-    session: Session;
-    repository: Pick<CodeRepository, 'readFeedback'>;
-    repo(repository: string): Parameters<NonNullable<CodeRepository['readFeedback']>>[0]['repo'] | undefined;
-  },
-  work: WorkRecord,
-): Promise<'observed' | 'unavailable' | 'skipped'> {
-  const repo = deps.repo(work.repository.repository);
-  if (!deps.repository.readFeedback || !repo || !work.pullRequest || work.result !== 'open') return 'skipped';
-  const observation = await deps.repository.readFeedback({ repo, number: work.pullRequest.number }).catch(() => null);
-  if (!observation || observation.kind !== 'observed') return 'unavailable';
-  if ((await recordReviewFeedback(deps.session, work.work_id, observation)) === 'stale') return 'skipped';
-  const cursor = work.feedback?.pullRequestCursor ?? null;
-  const fresh = observation.comments.filter(item => cursor === null || item.commentId > cursor);
-  for (const comment of fresh) await ingestComment(deps.session, work, comment);
-  if (fresh.length) await recordPullRequestCursor(deps.session, work.work_id, fresh.at(-1)!.commentId);
-  return 'observed';
+export async function observeFeedback(deps: FeedbackDependencies, work: WorkRecord): Promise<'observed' | 'unavailable' | 'skipped'> {
+  return (await readFeedbackOf(deps, work)).outcome;
 }
 
-/** The feedback pass of the owner loop (before the dispatcher tick): every open Work with a linked own PR, one at a time. */
-export function createFeedbackDesk(deps: Parameters<typeof observeFeedback>[0] & { readWorks(): Promise<WorkRecord[]>; stopped(): boolean }) {
+type FeedbackDependencies = {
+  session: Session;
+  repository: Pick<CodeRepository, 'readFeedback'>;
+  repo(repository: string): Parameters<NonNullable<CodeRepository['readFeedback']>>[0]['repo'] | undefined;
+};
+
+/** Records an observed feedback: its reviews, then each conversation comment past the cursor. False when the Work moved on (stale). */
+async function recordObserved(session: Session, work: WorkRecord, observation: Extract<FeedbackObservation, { kind: 'observed' }>) {
+  if ((await recordReviewFeedback(session, work.work_id, observation)) === 'stale') return false;
+  const cursor = work.feedback?.pullRequestCursor ?? null;
+  const fresh = observation.comments.filter(item => cursor === null || item.commentId > cursor);
+  for (const comment of fresh) await ingestComment(session, work, comment);
+  if (fresh.length) await recordPullRequestCursor(session, work.work_id, fresh.at(-1)!.commentId);
+  return true;
+}
+
+/** The feedback read and recorded, with what the read saw (`seen`: the same text for the same reviews and comments, or the failure). */
+async function readFeedbackOf(deps: FeedbackDependencies, work: WorkRecord): Promise<{ outcome: 'observed' | 'unavailable' | 'skipped'; seen?: string }> {
+  const repo = deps.repo(work.repository.repository);
+  if (!deps.repository.readFeedback || !repo || !work.pullRequest || work.result !== 'open') return { outcome: 'skipped' };
+  const observation = await deps.repository.readFeedback({ repo, number: work.pullRequest.number }).catch(() => null);
+  if (!observation || observation.kind !== 'observed') return { outcome: 'unavailable', seen: `unavailable:${observation?.code ?? 'READ_FAILED'}` };
+  if (!(await recordObserved(deps.session, work, observation))) return { outcome: 'skipped' };
+  const { reviews, reviewComments, comments } = observation;
+  return { outcome: 'observed', seen: createHash('sha256').update(JSON.stringify({ reviews, reviewComments, comments })).digest('hex') };
+}
+
+/**
+ * The feedback pass of the owner loop (before the dispatcher tick): every open Work with a linked own PR, one at a time. A pull request
+ * whose reads keep seeing the same feedback waits for a person: it is read after a growing number of passes (in memory, per Work and
+ * pull request), and anything else it sees reads it again at once.
+ */
+export function createFeedbackDesk(deps: FeedbackDependencies & { readWorks(): Promise<WorkRecord[]>; stopped(): boolean }) {
+  const spacing = new Map<string, { seen: string; unchanged: number; skip: number }>();
+  const due = (key: string) => {
+    const current = spacing.get(key);
+    if (!current || current.skip <= 0) return true;
+    current.skip--;
+    return false;
+  };
+  const space = (key: string, seen: string | undefined) => {
+    if (seen === undefined) return void spacing.delete(key);
+    const previous = spacing.get(key);
+    const unchanged = previous?.seen === seen ? previous.unchanged + 1 : 0;
+    spacing.set(key, { seen, unchanged, skip: idleCycles(unchanged) });
+  };
   return {
     async pass() {
+      const read = new Set<string>();
       for (const work of await deps.readWorks()) {
         if (deps.stopped()) return;
-        if (work.result === 'open' && work.pullRequest) await observeFeedback(deps, work);
+        if (work.result !== 'open' || !work.pullRequest) continue;
+        const key = `${work.work_id}#${work.pullRequest.number}`;
+        read.add(key);
+        if (due(key)) space(key, (await readFeedbackOf(deps, work)).seen);
       }
+      for (const key of spacing.keys()) if (!read.has(key)) spacing.delete(key);
     },
   };
 }

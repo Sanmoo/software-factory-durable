@@ -187,6 +187,8 @@ export interface GitHubSession {
 /** Read outcome for controller polling: an observation or a typed failure, never a fabricated empty result. */
 export type GitHubRead<T> =
   { ok: true; observedAt: string; repositoryId: number; value: T } | { ok: false; observedAt: string; code: string; waitSeconds?: number; nextStep: string };
+/** Every operation of the access that may send a request (the consumption and the App id send none). */
+type GitHubOperation = Exclude<keyof GitHubAccess, keyof GitHubConsumption | 'appId'>;
 export interface GitHubAccess extends GitHubConsumption {
   diagnose(scope: GitHubScope, purpose: DiagnosticPurpose, inspect: (session: GitHubSession) => Promise<void | string[]>): Promise<AccessDiagnostic>;
   /** GET-only reads under a reduced in-memory grant reused until near expiry; honours rate-limit windows without sending requests. */
@@ -1353,9 +1355,9 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
       }
     },
   };
-  // Each operation counts its requests under its installation and the origin its purpose serves, unless a pass attributed them.
-  return {
-    ...access,
+  // Each operation counts its requests under its installation and the origin its purpose serves, unless a pass attributed them. Typed as
+  // every operation of the access: a new one does not compile until it is counted here too.
+  const counted: Pick<GitHubAccess, GitHubOperation> = {
     // A self-revocation names no installation: the token alone authenticates it.
     revoke: token => within(undefined, 'builder-start', () => access.revoke(token)),
     appIdentity: (scope, purpose = 'publication-read') => within(scope, purpose, () => access.appIdentity(scope, purpose)),
@@ -1372,6 +1374,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
     diagnose: (scope, purpose, inspect) => within(scope, purpose, () => access.diagnose(scope, purpose, inspect)),
     read: (scope, purpose, inspect) => within(scope, purpose, () => access.read(scope, purpose, inspect)),
   };
+  return { ...access, ...counted };
 }
 
 /**
