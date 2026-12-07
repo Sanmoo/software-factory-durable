@@ -7,7 +7,7 @@ import { openControl } from '../../src/control/index.js';
 import type { Control, AdapterExecutionPorts, ExecutionView, ListView, ReviewerView, WorkView } from '../../src/control/types.js';
 import { pendingReviewerReservations, settleReviewerReservations } from '../../src/control/durable/review-recovery.js';
 import type { WorkRecord } from '../../src/control/durable/admission.js';
-import type { ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
+import { workerPromptMaxCharacters, type ProposalHandoff, type ProposalIdentity, type ReviewOpinion } from '../../src/contracts/index.js';
 import type { BuilderDirective, HandoffEvent, Invocation, OpinionObservation } from '../../src/workers/index.js';
 import { lambdaSandbox, comment, foreignPull, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { until } from '../runner/budget.js';
@@ -609,8 +609,8 @@ test("a launch GitHub's rate limit refused waits the window and launches again i
   ]);
 });
 
-test('a review prompt over the launch bound is never launched nor retried: its own failure, with the next step on the Ticket text', async t => {
-  // The issue body at its own bound and two comments of the repository's owner all go into the review prompt.
+test('a long Ticket never makes the review prompt too large: both reviewers are launched with its summary, within the launch bound', async t => {
+  // The issue body at its own bound and two comments of the repository's owner: the reviewers read them whole with read_ticket.
   const remote: Remote = {
     pulls: {},
     issues: [remoteIssue(3, { title: 'A long Ticket', body: 'x'.repeat(8000) })],
@@ -619,18 +619,13 @@ test('a review prompt over the launch bound is never launched nor retried: its o
   };
   const h = await harness(t, { captures: [capture(1, '1', true)], behaviour: () => 'clean' }, {}, { remote });
   const round = h.work.execution!.review!.rounds[0]!;
-  for (const role of ['standards', 'spec'] as const) {
-    const reviewer = round.reviewers[role];
-    assert.deepEqual(
-      [reviewer.failure?.code, reviewer.cessation, reviewer.notRetried?.code],
-      ['REVIEWER_PROMPT_TOO_LARGE', 'never-started', 'REVIEWER_FAILURE_NOT_TRANSIENT'],
-    );
-    assert.match(reviewer.failure?.nextStep ?? '', /^The Ticket text with its comments is too large for the review prompt \(\d+ of 16384 characters\)/);
+  for (const role of ['standards', 'spec'] as const) assert.equal(round.reviewers[role].failure ?? null, null, role);
+  assert.deepEqual(activations(h.execution.kinds).sort(), ['activate-builder', 'activate-spec-r1a1', 'activate-standards-r1a1']);
+  for (const invocation of h.execution.invocations.filter(item => item.context.role !== 'builder')) {
+    assert.ok(invocation.prompt.length <= workerPromptMaxCharacters, invocation.context.role);
+    assert.doesNotMatch(invocation.prompt, /y{1001}|z{1001}/, 'no comment text in the prompt');
   }
-  assert.deepEqual(activations(h.execution.kinds), ['activate-builder'], 'no reviewer is launched');
-  assert.equal(round.conclusion, 'incomplete');
-  assert.match(h.execution.directives[0]!.prompt, /"code": "REVIEWER_PROMPT_TOO_LARGE"/);
-  assert.match(h.execution.directives[0]!.prompt, /"nextStep": "The Ticket text with its comments is too large for the review prompt/);
+  assert.equal(round.conclusion, 'clean');
 });
 
 test('the persisted waits follow the retries of the role in the round (5 then 15 s); a second failure of the same role is retried again within the limit', async t => {

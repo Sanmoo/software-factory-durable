@@ -10,6 +10,7 @@ import {
   notRetriedReasons,
   packIdentity,
   preservedReviewContext,
+  promptTooLarge,
   retryCause,
   retryDecision,
   reviewerFailure,
@@ -21,7 +22,13 @@ import {
   settleInterruptedReviews,
   undiscovered,
 } from '../../src/control/rules/review-recovery.js';
-import { reviewerRetriesPerRound, type ProposalHandoff, type ProposalIdentity, type ReviewOpinion } from '../../src/contracts/index.js';
+import {
+  reviewerRetriesPerRound,
+  workerPromptMaxCharacters,
+  type ProposalHandoff,
+  type ProposalIdentity,
+  type ReviewOpinion,
+} from '../../src/contracts/index.js';
 import type { ExecutionView, ReviewerAttemptView, ReviewerView, ReviewRoundView } from '../../src/control/types.js';
 
 // Rules level (R): pure ticket 28 partial review recovery rules over canonical types. Not evidence of any real reviewer, Records or crash.
@@ -225,6 +232,15 @@ test('a launch GitHub refused for a while (rate limit, transport) waits its wind
     kind: 'not-retried',
     code: 'REVIEWER_FAILURE_NOT_TRANSIENT',
   });
+});
+
+test('a review prompt over the launch bound is its own failure, whose next step names the context the Factory adds, never the Ticket', () => {
+  assert.equal(promptTooLarge('p'.repeat(workerPromptMaxCharacters)), null);
+  const oversized = promptTooLarge('p'.repeat(workerPromptMaxCharacters + 1));
+  assert.equal(oversized?.failure, 'REVIEWER_PROMPT_TOO_LARGE');
+  assert.match(oversized!.nextStep, /^The review prompt is too large for a launch \(16385 of 16384 characters\)/);
+  assert.match(oversized!.nextStep, /reference and a summary/);
+  assert.doesNotMatch(oversized!.nextStep, /Shorten the Ticket/);
 });
 
 test('AC1/AC2: a discovered record is incorporated only as the complete opinion of exactly that request', () => {

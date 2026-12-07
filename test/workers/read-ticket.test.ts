@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { piProfileId } from '../../src/contracts/index.js';
 import { workerBootstrapSchema } from '../../src/platform/host/index.js';
 import { createRecords } from '../../src/records/index.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
@@ -106,7 +107,7 @@ test('the worker bootstrap carries the Ticket capture of its own Work, for the B
     knownSecrets: [],
     prompt: 'p',
     profile: {
-      id: 'factory-development-pi-1.5.2-read-async-bash-lexical-v3',
+      id: piProfileId,
       systemPrompt: 's',
       auth: 'factory-oauth',
       providerId: 'openai',

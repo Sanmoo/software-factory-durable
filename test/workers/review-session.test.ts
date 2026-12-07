@@ -265,9 +265,9 @@ test(
     assert.deepEqual(
       bodies.map(body => body.tools),
       [
-        ['read', 'read_ticket'],
-        ['read', 'read_ticket'],
-        ['read', 'read_ticket'],
+        ['bash', 'read', 'read_ticket'],
+        ['bash', 'read', 'read_ticket'],
+        ['bash', 'read', 'read_ticket'],
       ],
     );
     assert.ok(bodies[1]!.text.includes(JSON.stringify(document.slice(0, 200)).slice(1, -1)) && bodies[1]!.text.includes('Use five attempts.'));
