@@ -138,6 +138,12 @@ async function login(args: string[], installation: string | undefined): Promise<
   return claudeCode ? claudeCodeLogin(root, apiKey ? 'api-key' : 'subscription-token') : firstHumanLogin(root);
 }
 
+/** The doctor's line of the Slots of each adapter of a valid configuration, in the Operator's order. */
+function sandboxSlots(configuration: { valid: false } | { valid: true; effective: { sandboxes: readonly { adapter: string; concurrency: number }[] } }) {
+  if (!configuration.valid) return '';
+  return `Sandboxes: ${configuration.effective.sandboxes.map(item => `${item.adapter} ${item.concurrency} Slot${item.concurrency === 1 ? '' : 's'}`).join(', ')}\n`;
+}
+
 export async function main(args: string[]): Promise<number> {
   if (args.length === 1 && args[0] === '--help') {
     console.log(usage);
@@ -222,7 +228,7 @@ export async function main(args: string[]): Promise<number> {
       console.log(
         json
           ? JSON.stringify(report)
-          : `${report.code} (${report.scope})\nRoot: ${report.paths.root}\nNode: ${report.versions.node}\n${errors}` +
+          : `${report.code} (${report.scope})\nRoot: ${report.paths.root}\nNode: ${report.versions.node}\n${sandboxSlots(report.configuration)}${errors}` +
               report.checks.map(check => `${check.id}: ${check.status} — ${check.message} Next: ${check.nextStep}`).join('\n'),
       );
       if (report.code === 'RELEASE_INVALID') return 3;

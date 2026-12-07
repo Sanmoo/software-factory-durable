@@ -22,6 +22,16 @@ Funcionalidade: Instalação e diagnóstico
     Quando o operador roda `factory doctor`
     Então o doctor recusa o adapter de Sandbox da configuração
 
+  Cenário: Com o adapter de Sandbox `daytona` sem o arquivo da API key, o doctor diz onde gravá-la
+    Dado uma instalação configurada com o adapter de Sandbox `daytona`, sem o arquivo da API key
+    Quando o operador roda `factory doctor`
+    Então o doctor bloqueia o adapter `daytona` pela falta do arquivo da API key, com o próximo passo
+
+  Cenário: Com os adapters de Sandbox `lambda` e `daytona`, o doctor aceita a configuração e mostra os Slots de cada um
+    Dado uma instalação configurada com 1 Slot no adapter de Sandbox `lambda` e 2 Slots no `daytona`
+    Quando o operador roda `factory doctor`
+    Então o doctor aceita a configuração com 1 Slot no `lambda` e 2 Slots no `daytona`
+
   Cenário: O doctor dá o Builder no Harness Claude Code como provado
     Dado uma instalação configurada com o Builder no Harness Claude Code
     Quando o operador roda `factory doctor`

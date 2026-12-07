@@ -1,31 +1,47 @@
-import { lambdaBootDuration, lambdaProfileSchema, type LambdaProfile } from './lambda/profile.js';
+import { daytonaProfileRefusals, daytonaProfileSchema, type DaytonaProfile } from './daytona/profile.js';
+import { lambdaProfileSchema, type LambdaProfile } from './lambda/profile.js';
+import { bootDuration, type BootDuration } from './profile-fields.js';
 
-/** The sandbox adapters an entry of the installation's `sandboxes` list can name in `adapter`: only `lambda` (ADR 0017). */
-export const sandboxAdapters = ['lambda'] as const;
+/** The sandbox adapters an entry of the installation's `sandboxes` list can name in `adapter` (ADR 0017: Gondolin is gone). */
+export const sandboxAdapters = ['lambda', 'daytona'] as const;
 export type SandboxAdapter = (typeof sandboxAdapters)[number];
 
 export type SandboxAdapterSelection =
-  /** The effective Lambda profile keeps `adapter: 'lambda'`. */
-  | { status: 'selected'; adapter: 'lambda'; bootDuration: ReturnType<typeof lambdaBootDuration>; configuration: LambdaProfile }
+  /** The effective profile keeps its `adapter`. */
+  | { status: 'selected'; adapter: 'lambda'; bootDuration: BootDuration; configuration: LambdaProfile }
+  | { status: 'selected'; adapter: 'daytona'; bootDuration: BootDuration; configuration: DaytonaProfile }
   | {
       status: 'refused';
       /** The adapter the configuration names (`null`: it names none that exists). */ adapter: SandboxAdapter | null;
-      errors: { code: 'SANDBOX_CONFIGURATION_INVALID'; path: string }[];
+      /** `message`: the next step, for the adapters whose profile says it (Daytona). */
+      errors: { code: 'SANDBOX_CONFIGURATION_INVALID'; path: string; message?: string }[];
     };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
 /**
  * Pure: the adapter ONE profile selects, with its boot duration and its own effective profile. A profile must name its adapter;
- * any adapter but `lambda` (ADR 0017), or none, is refused at `${path}.adapter`. `path` prefixes the refused paths. The installation's
+ * any adapter but `lambda` and `daytona`, or none, is refused at `${path}.adapter`. `path` prefixes the refused paths. The installation's
  * list is `selectSandboxAdapters`. There is never a fallback from one adapter to another.
  */
 export function selectSandboxAdapter(configuration: unknown, path = 'sandbox'): SandboxAdapterSelection {
-  if (!isRecord(configuration) || configuration['adapter'] !== 'lambda')
-    return { status: 'refused', adapter: null, errors: [{ code: 'SANDBOX_CONFIGURATION_INVALID', path: `${path}.adapter` }] };
-  const parsed = lambdaProfileSchema.safeParse(configuration);
-  if (!parsed.success) return { status: 'refused', adapter: 'lambda', errors: invalid(path, parsed.error.issues) };
-  return { status: 'selected', adapter: 'lambda', bootDuration: lambdaBootDuration(parsed.data), configuration: parsed.data };
+  const adapter = isRecord(configuration) ? configuration['adapter'] : undefined;
+  if (adapter === 'lambda') {
+    const parsed = lambdaProfileSchema.safeParse(configuration);
+    if (!parsed.success) return { status: 'refused', adapter, errors: invalid(path, parsed.error.issues) };
+    return { status: 'selected', adapter, bootDuration: bootDuration(parsed.data), configuration: parsed.data };
+  }
+  if (adapter === 'daytona') {
+    const parsed = daytonaProfileSchema.safeParse(configuration);
+    if (!parsed.success)
+      return {
+        status: 'refused',
+        adapter,
+        errors: daytonaProfileRefusals(path, parsed.error.issues).map(refusal => ({ code: 'SANDBOX_CONFIGURATION_INVALID' as const, ...refusal })),
+      };
+    return { status: 'selected', adapter, bootDuration: bootDuration(parsed.data), configuration: parsed.data };
+  }
+  return { status: 'refused', adapter: null, errors: [{ code: 'SANDBOX_CONFIGURATION_INVALID', path: `${path}.adapter` }] };
 }
 function invalid(path: string, issues: readonly { path: PropertyKey[] }[]) {
   return issues.map(issue => ({ code: 'SANDBOX_CONFIGURATION_INVALID' as const, path: [path, ...issue.path.map(String)].join('.') }));

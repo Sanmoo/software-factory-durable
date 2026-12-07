@@ -430,7 +430,7 @@ export function createLambdaSandbox({
       reason?: BootBeginReason;
     }): Promise<StartResult> {
       const selection = selectSandboxAdapter(configuration);
-      if (selection.status !== 'selected') return { status: 'failure', code: selection.errors[0]?.code ?? 'SANDBOX_CONFIGURATION_INVALID' };
+      if (selection.status !== 'selected' || selection.adapter !== 'lambda') return { status: 'failure', code: 'SANDBOX_CONFIGURATION_INVALID' };
       // v2 ticket 06 (V2-24): without a credential given, the clone uses the host's one-fetch reduced credential (Contents:read), delivered
       // as process environment of that one `git` in the guest and revoked right after (one attempt), never kept anywhere.
       let fetched: { readonly token: string } | null = null;
@@ -509,7 +509,7 @@ export function createLambdaSandbox({
       // v2 ticket 03 (V2-02 Preparar): under the Lambda adapter Prepare guarantees the MicroVM image of the environment key. There is no host
       // checkout, disk or artifact seed (the clone happens in the guest at start, ticket 04): the result carries the environment and its base.
       const selection = selectSandboxAdapter(configuration);
-      if (selection.status !== 'selected') return { status: 'failure', code: selection.errors[0]?.code ?? 'SANDBOX_CONFIGURATION_INVALID' };
+      if (selection.status !== 'selected' || selection.adapter !== 'lambda') return { status: 'failure', code: 'SANDBOX_CONFIGURATION_INVALID' };
       const profile = selection.configuration;
       try {
         return await prepareLambdaImage({
@@ -534,9 +534,12 @@ export function createLambdaSandbox({
       const selection = selectSandboxAdapter(configuration);
       // A Lambda installation is diagnosed against its AWS account. An
       // invalid profile names no account, so nothing is contacted. Nothing is created or started.
-      if (selection.status !== 'selected')
+      if (selection.status !== 'selected' || selection.adapter !== 'lambda')
         return {
-          configuration: { valid: false as const, errors: selection.errors },
+          configuration: {
+            valid: false as const,
+            errors: selection.status === 'refused' ? selection.errors : [{ code: 'SANDBOX_CONFIGURATION_INVALID' as const, path: 'sandbox.adapter' }],
+          },
           checks: [] as Diagnostic[],
           versions: {} as Record<string, string | null>,
         };

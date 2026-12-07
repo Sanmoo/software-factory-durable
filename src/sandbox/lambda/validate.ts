@@ -1,6 +1,7 @@
 import type { Diagnostic } from '../../contracts/index.js';
 import { actionsTheIamSimulatorDoesNotEvaluate, installationResources, operationPolicy } from './installation.js';
-import { acceptanceProfile, lambdaBootSize, provenMaxBootSeconds, type LambdaProfile } from './profile.js';
+import { bootDurationCheck } from '../profile-fields.js';
+import { acceptanceProfile, lambdaBootSize, type LambdaProfile } from './profile.js';
 import type { LambdaService, LambdaServiceFailure } from './service.js';
 import { lambdaHostTools, type HostToolProbe } from './host-tools.js';
 
@@ -317,19 +318,7 @@ function profileProof(profile: LambdaProfile): Diagnostic[] {
     profile.baselineMemoryMiB !== acceptanceProfile.baselineMemoryMiB ? `baseline memory ${profile.baselineMemoryMiB} MiB` : '',
   ].filter(Boolean);
   return [
-    profile.maxBootSeconds > provenMaxBootSeconds
-      ? {
-          id: 'lambda-boot-duration',
-          status: 'unverified',
-          message: `Maximum boot duration ${profile.maxBootSeconds} s is accepted but not proven: boots were proven up to ${provenMaxBootSeconds} s.`,
-          nextStep: 'Keep sandbox.maxBootSeconds at 3600 or below until the long-boot gate is run.',
-        }
-      : {
-          id: 'lambda-boot-duration',
-          status: 'ok',
-          message: `Maximum boot duration ${profile.maxBootSeconds} s with a rotation margin of ${profile.rotationMarginSeconds} s (proven up to ${provenMaxBootSeconds} s).`,
-          nextStep: 'None.',
-        },
+    bootDurationCheck('lambda', profile),
     ...(outside.length > 0
       ? [
           {

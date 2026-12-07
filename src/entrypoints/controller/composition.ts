@@ -446,7 +446,9 @@ type ProfileSummary =
 type CompositionRefusal =
   | { status: 'refused'; code: 'WORKER_PROFILE_UNSUPPORTED'; roles: Role[] }
   /** v2 ticket 01 (V2-01/V2-04): the sandbox section selects no adapter this release can compose (never replaced by another one). */
-  | { status: 'refused'; code: 'SANDBOX_CONFIGURATION_INVALID'; roles: [] };
+  | { status: 'refused'; code: 'SANDBOX_CONFIGURATION_INVALID'; roles: [] }
+  /** The configuration lists an adapter that runs no Work yet (Daytona): the whole start is refused, never composed without it. */
+  | { status: 'refused'; code: 'SANDBOX_ADAPTER_NOT_RUNNABLE'; roles: [] };
 
 /** What stands under the Lambda adapter, as the Sandbox takes it (production passes none). */
 function lambdaOptions({ service, transport, clock, imageWait, workerLauncher, observationTimer, agent }: NonNullable<ProductionInput['lambda']> = {}) {
@@ -478,6 +480,7 @@ function compositionRefusal(
   const adapters = input.effective.sandboxes.map(entry => ({ entry, selection: selectSandboxAdapter(entry.configuration) }));
   const invalid = adapters.find(({ entry, selection }) => selection.status !== 'selected' || selection.adapter !== entry.adapter);
   if (adapters.length === 0 || invalid) return { status: 'refused', code: 'SANDBOX_CONFIGURATION_INVALID', roles: [] };
+  if (adapters.some(({ entry }) => entry.adapter === 'daytona')) return { status: 'refused', code: 'SANDBOX_ADAPTER_NOT_RUNNABLE', roles: [] };
   return { status: 'selected', adapters: adapters.map(({ entry, selection }) => ({ entry, selected: selection as SelectedAdapter })) };
 }
 
