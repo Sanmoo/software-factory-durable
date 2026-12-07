@@ -299,7 +299,7 @@ test('failed, lost, unverified, stale, not run and unauthorized gates are distin
   );
 });
 
-test('content changed after the reviewed round, gates bound to other content, a missing closing capture, a failed reviewer or no gates never verify', () => {
+test('content changed after the reviewed round, gates bound to other content, a missing closing capture or a failed reviewer never verify; no declared gate is no reason', () => {
   const gates = { gates: [gate('docs', 'passed')] };
   assert.deepEqual(verify([round(1, { declarations: gates }), round(2, { kind: 'exemption', content: '8', closing: true })]).reasons, [
     'REVIEW_NOT_CURRENT',
@@ -310,7 +310,11 @@ test('content changed after the reviewed round, gates bound to other content, a 
   const failed = round(1, { declarations: gates, closing: true, conclusion: 'incomplete' });
   failed.reviewers.spec = reviewer('spec', 1, null);
   assert.deepEqual(verify([failed]).reasons, ['SPEC_OPINION_MISSING', 'REVIEW_INCOMPLETE']);
-  assert.deepEqual(verify([round(1, { closing: true })]).reasons, ['GATES_NOT_DECLARED'], 'absence of gate evidence is never success');
+  assert.deepEqual(
+    verify([round(1, { closing: true })]).reasons,
+    [],
+    'a delivery without declared gates verifies: quality is the project quality gate and the human review of the PR (#636)',
+  );
   assert.deepEqual(verify([]).reasons, ['NO_REVIEW_ROUND']);
   const foreign = round(1, { declarations: gates, closing: true });
   foreign.reviewers.standards.opinion = {

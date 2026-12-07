@@ -937,7 +937,7 @@ test('the final capture must be captured with content; gates are never bound to 
   const stale = verify([round(1, { declarations: gates }), round(2, { kind: 'exemption', closing: true })]);
   assert.deepEqual([stale.reasons, stale.applicability], [['REVIEW_NOT_CURRENT'], { kind: 'none', head: null, reviewedHead: null }]);
   const undeclared = verify([round(1, { closing: true })]);
-  assert.deepEqual([undeclared.reasons, undeclared.gates, undeclared.requiredChecks], [['GATES_NOT_DECLARED'], [], []]);
+  assert.deepEqual([undeclared.status, undeclared.reasons, undeclared.gates, undeclared.requiredChecks], ['verified', [], [], []]);
   assert.deepEqual(verify([round(1, { closing: true, declarations: { gates: [gate('lint', 'failed', { current: false })] } })]).reasons, ['GATE_FAILED:lint']);
 });
 
