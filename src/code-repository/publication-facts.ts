@@ -21,7 +21,10 @@ export type BranchComparison =
 /** `pull-request-required`: an active pull_request rule the App cannot bypass (ruleset `current_user_can_bypass: never`) or classic
  * required reviews without App bypass allowances. Never a certification of the team's barriers. */
 export type BaseProtection =
-  { state: 'pull-request-required'; sources: string[] } | { state: 'not-required'; reason: string } | { state: 'unknown'; code: string };
+  | { state: 'pull-request-required'; sources: string[] }
+  | { state: 'not-required'; reason: string }
+  | { state: 'unavailable-on-plan'; code: 'BASE_PROTECTION_UNAVAILABLE_ON_PLAN' }
+  | { state: 'unknown'; code: string };
 export type PullRequestCandidate = {
   pullRequestId: number;
   nodeId: string;
@@ -236,6 +239,9 @@ export function classicSources(classic: unknown): string[] | null {
 }
 
 /** Whether the base requires a pull request with no bypass for the reading App, from the sources of the rulesets and classic protection. */
+/** GitHub refused the read of the rules of `base` because the owner's plan does not offer them for this repository. */
+export const unavailableOnPlan: BaseProtection = { state: 'unavailable-on-plan', code: 'BASE_PROTECTION_UNAVAILABLE_ON_PLAN' };
+
 export const baseProtectionOf = (sources: string[]): BaseProtection =>
   sources.length ? { state: 'pull-request-required', sources } : { state: 'not-required', reason: 'NO_PULL_REQUEST_RULE_WITHOUT_APP_BYPASS' };
 

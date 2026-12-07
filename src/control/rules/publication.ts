@@ -129,7 +129,11 @@ export function classifyCandidate(
 export type RefsFacts = { state: 'complete'; refs: Record<string, string> } | { state: 'unknown'; code: string };
 /** Whether the base requires a pull request for every update with NO bypass for the Factory App (rulesets/classic protection), or not. */
 export type ProtectionFacts =
-  { state: 'pull-request-required'; sources: string[] } | { state: 'not-required'; reason: string } | { state: 'unknown'; code: string };
+  | { state: 'pull-request-required'; sources: string[] }
+  | { state: 'not-required'; reason: string }
+  /** GitHub does not offer the rules on the owner's plan for this repository: reading again by itself never changes that. */
+  | { state: 'unavailable-on-plan'; code: 'BASE_PROTECTION_UNAVAILABLE_ON_PLAN' }
+  | { state: 'unknown'; code: string };
 export type DiscoveryObservation =
   | { kind: 'incomplete'; code: string }
   | {
@@ -615,6 +619,7 @@ export function decideDiscovery(input: {
     const protection = observation.baseProtection;
     if (requiresBaseProtection(input.requireBaseProtection)) {
       if (protection.state === 'unknown') return { outcome: 'incomplete', reasons: [`BASE_PROTECTION_UNKNOWN:${protection.code}`], candidates };
+      if (protection.state === 'unavailable-on-plan') return blocked([`BASE_PROTECTION_NOT_VERIFIED:${protection.code}`], update);
       if (protection.state !== 'pull-request-required') return blocked([`BASE_PROTECTION_NOT_VERIFIED:${protection.reason}`], update);
     }
     return { outcome: 'absent', expectedRemote, update, refs: { ...observation.refs.refs }, reasons: [], candidates };

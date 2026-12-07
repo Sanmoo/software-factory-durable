@@ -25,6 +25,7 @@ import {
   mutationOutcome,
   nextPage,
   permissionSchema,
+  planUnavailable,
   repositorySchema,
   responseBody,
   responseDeferral,
@@ -34,7 +35,7 @@ import {
   type Grant,
 } from './responses.js';
 import { createUsageLedger } from './usage.js';
-export { InvalidGitHubObservation };
+export { InvalidGitHubObservation, planUnavailable };
 
 const permissions = {
   tracker: { metadata: 'read', issues: 'write' },

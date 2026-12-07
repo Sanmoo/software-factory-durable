@@ -3,7 +3,7 @@ import type { AccessDiagnostic, EnvironmentDeclarationRead, GitHubScope } from '
 import { environmentOperations } from './environment.js';
 import { stackOperations, type BaseMergeObservation, type BaseMergeQuery, type PullBaseChange, type StackJoin, type StackRead } from './stacks.js';
 export type { BaseMergeObservation, BaseMergeQuery, PatchRead, PullBaseChange, StackJoin, StackRead } from './stacks.js';
-import { InvalidGitHubObservation, type GitHubAccess } from '../platform/github/index.js';
+import { InvalidGitHubObservation, planUnavailable, type GitHubAccess, type GitHubSession } from '../platform/github/index.js';
 import { createPullRequestReader, type PullRequestObservation, type PullRequestQuery } from './pull-request.js';
 import type { BaseProtection, BranchComparison, BranchRef, IssuePublication, PullRequestCandidate } from './publication-facts.js';
 export type { BaseProtection, BranchComparison, BranchRef, IssuePublication, PullRequestCandidate } from './publication-facts.js';
@@ -13,6 +13,7 @@ import {
   branchCandidatesOf,
   classicSources,
   comparedTips,
+  unavailableOnPlan,
   comparisonOf,
   pullRequestRulesets,
   rulesetSources,
@@ -220,30 +221,40 @@ export function createCodeRepository(options: { github: GitHubAccess }): CodeRep
     });
     return read.ok ? { state: 'complete', refs: read.value } : { state: 'unknown', code: read.code };
   }
-  /** Whether `base` requires a pull request for every update with no bypass for THIS App (the reading installation token is the App). */
+  /** Whether `base` requires a pull request for every update with no bypass for THIS App (the reading installation token is the App). A
+   * 403 of these reads that GitHub explains by the owner's plan is the protection being unavailable there, never a denied read. */
   async function protection(repo: GitHubScope, base: string): Promise<BaseProtection> {
     if (!/^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,200}$/.test(base)) return { state: 'unknown', code: 'INVALID_BRANCH' };
     const read = await options.github.read(repo, 'publication-read', async session => {
-      const path = base.split('/').map(encodeURIComponent).join('/');
-      const ids = pullRequestRulesets(await session.list(`/repos/${repo.repository}/rules/branches/${path}`));
-      if (!ids) throw new InvalidGitHubObservation();
-      const sources: string[] = [];
-      for (const id of ids) {
-        const ruleset = rulesetSources(id, await session.get(`/repos/${repo.repository}/rulesets/${id}`));
-        if (!ruleset) throw new InvalidGitHubObservation();
-        sources.push(...ruleset);
-      }
-      let classic: unknown = null;
       try {
-        classic = await session.get(`/repos/${repo.repository}/branches/${path}/protection`);
+        return await protectionRules(repo, base, session);
       } catch (error) {
-        if (!(error instanceof Error && error.message === 'GITHUB_NOT_FOUND_OR_HIDDEN')) throw error;
+        if (planUnavailable(error)) return unavailableOnPlan;
+        throw error;
       }
-      const classicSource = classicSources(classic);
-      if (!classicSource) throw new InvalidGitHubObservation();
-      return baseProtectionOf([...sources, ...classicSource]);
     });
     return read.ok ? read.value : { state: 'unknown', code: read.code };
+  }
+  /** The rulesets and classic protection of `base`, read in one session. */
+  async function protectionRules(repo: GitHubScope, base: string, session: GitHubSession): Promise<BaseProtection> {
+    const path = base.split('/').map(encodeURIComponent).join('/');
+    const ids = pullRequestRulesets(await session.list(`/repos/${repo.repository}/rules/branches/${path}`));
+    if (!ids) throw new InvalidGitHubObservation();
+    const sources: string[] = [];
+    for (const id of ids) {
+      const ruleset = rulesetSources(id, await session.get(`/repos/${repo.repository}/rulesets/${id}`));
+      if (!ruleset) throw new InvalidGitHubObservation();
+      sources.push(...ruleset);
+    }
+    let classic: unknown = null;
+    try {
+      classic = await session.get(`/repos/${repo.repository}/branches/${path}/protection`);
+    } catch (error) {
+      if (!(error instanceof Error && error.message === 'GITHUB_NOT_FOUND_OR_HIDDEN')) throw error;
+    }
+    const classicSource = classicSources(classic);
+    if (!classicSource) throw new InvalidGitHubObservation();
+    return baseProtectionOf([...sources, ...classicSource]);
   }
   /** Ticket 21: `from...to` comparison (Contents read). Commits are reported oldest first, at most 50; files at most 100. */
   async function compare(repo: GitHubScope, from: string, to: string): Promise<BranchComparison> {
