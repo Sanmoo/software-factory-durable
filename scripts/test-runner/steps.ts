@@ -21,17 +21,8 @@ import { judgeTestNames, parseTestNamingTolerance } from './test-naming.ts';
 /** The handoff's Node prefix, applied to every child: no inherited NODE_OPTIONS/compile cache. */
 export function childEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const result: NodeJS.ProcessEnv = { ...env, NODE_DISABLE_COMPILE_CACHE: '1' };
-  // Real-disk sandbox tests run only in full, against a fresh private root (never an inherited one).
   // The run's deadline and shared directory come only from this run (fileEnvironment), never from an enclosing one.
-  for (const name of [
-    'NODE_OPTIONS',
-    'NODE_COMPILE_CACHE',
-    'FACTORY_SANDBOX_TEST_ROOT',
-    'FACTORY_TEST_ROOT',
-    'FACTORY_TEST_DEADLINE',
-    'FACTORY_TEST_RUN_DIRECTORY',
-  ])
-    delete result[name];
+  for (const name of ['NODE_OPTIONS', 'NODE_COMPILE_CACHE', 'FACTORY_TEST_ROOT', 'FACTORY_TEST_DEADLINE', 'FACTORY_TEST_RUN_DIRECTORY']) delete result[name];
   return result;
 }
 
@@ -39,7 +30,6 @@ export function childEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 export function fileEnvironment(childEnv: NodeJS.ProcessEnv, run: FileRun): NodeJS.ProcessEnv {
   return {
     ...childEnv,
-    ...(run.sandboxRoot ? { FACTORY_SANDBOX_TEST_ROOT: run.sandboxRoot } : {}),
     ...(run.deadline === undefined ? {} : { FACTORY_TEST_DEADLINE: String(run.deadline) }),
     ...(run.shared ? { FACTORY_TEST_RUN_DIRECTORY: run.shared } : {}),
   };
@@ -473,17 +463,6 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
     saveTimings: async timings => {
       await mkdir(dirname(timingsPath), { recursive: true });
       await writeFile(timingsPath, JSON.stringify(timings, null, 1) + '\n');
-    },
-    sandboxRoot: async () => {
-      // A short private parent (the sandbox tests derive socket roots from its dirname) and a fresh root under it,
-      // on a disk filesystem: Sandbox storage admission refuses tmpfs (/tmp), so not os.tmpdir(). Kept short because
-      // the adapter's runtime sockets live under it (a long parent overflows sun_path).
-      const base = env.FACTORY_TEST_RUNNER_SANDBOX_PARENT || join(env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'sft');
-      await mkdir(base, { recursive: true, mode: 0o700 });
-      const parent = await mkdtemp(join(base, 's-'));
-      const path = join(parent, 'r');
-      await mkdir(path, { mode: 0o700 });
-      return { path, cleanup: () => rm(parent, { recursive: true, force: true }) };
     },
     runDirectory: async () => {
       const path = await mkdtemp(join(tmpdir(), 'sf-test-run-'));

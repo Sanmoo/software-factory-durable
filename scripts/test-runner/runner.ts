@@ -41,7 +41,6 @@ export interface RunOptions {
  * expensive read-only preparations several files reuse (e.g. one release build).
  */
 export interface FileRun {
-  sandboxRoot?: string;
   randomSeed?: number;
   deadline?: number;
   shared?: string;
@@ -87,7 +86,6 @@ export interface Steps {
   /** scripts/test-runner/test-file-cost-tolerated.json: the test files tolerated over the per-file limit. */
   loadFileCostTolerance(): Promise<ToleratedFileCost[]>;
   saveTimings(timings: Record<string, number>): Promise<void>;
-  sandboxRoot(): Promise<{ path: string; cleanup(): Promise<void> }>;
   runDirectory(): Promise<{ path: string; cleanup(): Promise<void> }>;
   runFile(file: string, run: FileRun, signal: AbortSignal): Promise<FileResult>;
   /** The Dependency vulnerabilities check (npm audit over the lockfile), run when the plan selects it. */
@@ -248,7 +246,7 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
       filtered: options.filters.length > 0,
       failures: [],
     };
-    let sandbox: { path: string; cleanup(): Promise<void> } | undefined, shared: { path: string; cleanup(): Promise<void> } | undefined;
+    let shared: { path: string; cleanup(): Promise<void> } | undefined;
     let plan: ValidationPlan | undefined;
     const outcomes: Record<string, 'passed' | 'failed' | 'not run'> = {};
     const selects = (id: string) => !controller.signal.aborted && plan?.entries.some(entry => entry.check.id === id && entry.decision === 'run') === true;
@@ -336,10 +334,6 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
         summary.skippedFull = lanePlan.skippedFull;
         shared = await steps.runDirectory();
         const run: FileRun = { shared: shared.path, ...(budgetMs === undefined ? {} : { deadline: started + budgetMs }) };
-        if (tier === 'full') {
-          sandbox = await steps.sandboxRoot();
-          run.sandboxRoot = sandbox.path;
-        }
         // Each feature of in-process scenarios is one more unit of the parallel lane, placed by its last time as the costliest files (first
         // without one); its time is saved under its path, beside the test files'.
         const parallel: (string | CheckUnit)[] = [...lanePlan.parallel];
@@ -446,7 +440,6 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
     } finally {
       if (timer) clearTimeout(timer);
       options.interrupt?.removeEventListener('abort', interrupt);
-      await sandbox?.cleanup();
       await shared?.cleanup();
     }
     summary.totalMs = steps.now() - started;
