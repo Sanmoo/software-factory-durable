@@ -10,7 +10,6 @@ import {
   ownCycleFor,
   selectNext,
   stackBase,
-  stackBaseLabel,
   stackedBase,
   startable,
   startBranch,
@@ -457,10 +456,4 @@ test('with several pending Dependencies in the same pile, a Work stacks over the
   assert.equal(stacking({ result, bases: { ...bases, 'w-299': { ...bases['w-299'], ready: false } } }), null, 'the highest not ready: it waits');
   const between = { ...bases, 'w-299': { ...ready, below: 'w-300' }, 'w-300': { ...ready, below: 'w-298' } };
   assert.equal(stacking({ result, bases: between })?.work_id, 'w-299', 'a sibling between them in the pile still makes one pile');
-});
-
-test('a Base is named by its label: a Card by its key; one recorded before its label, by its issue number or Card key', () => {
-  assert.equal(stackBaseLabel({ label: 'PAG-299' }), 'PAG-299');
-  assert.equal(stackBaseLabel({ number: 299 } as never), '#299');
-  assert.equal(stackBaseLabel({ key: 'PAG-299', number: 70299 } as never), 'PAG-299');
 });

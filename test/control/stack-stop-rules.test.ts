@@ -46,7 +46,6 @@ test('the Work right above a pull request closed without merge stops, naming tha
     stopped: { work_id: 'w2', ticket: '#2', pullRequest: 8 },
     dependency: true,
   });
-  assert.equal(pileStop(records[2]!, records, [{ issueId: 7002 }])?.dependency, true, 'an evaluation recorded before the index key names it by its issue');
 });
 
 test('a closed pull request stops every Work above it, also one that only sits above it by the linearization', () => {
@@ -80,16 +79,16 @@ test('a Work not yet on a stack stops on the Base its last Execution started ove
   assert.equal(pileStop(records[1]!, [...records, next], dependencyOf(1))?.stopped.work_id, 'w1', 'a new cycle of the Base does not take its place');
 });
 
-test('a Jira Card below is a Dependency when a reason of the evaluation names its Card', () => {
+test('a Jira Card below is a Dependency when the evaluation names its Card by index key', () => {
   const card = (n: number): Partial<PileWork> => ({ ticket: { tracker: 'jira', siteId: 'site-A', issueId: `${70000 + n}`, key: `PAG-${n}` } });
   const records = [work(1, { ...card(1), result: 'cancelled' }), work(2, { ...card(2), over: 1 })];
-  const named = [{ url: 'https://acme.atlassian.net/browse/PAG-1' }];
+  const named = [{ ticket: 'jira:site:site-A:issue:70001' }];
   assert.deepEqual(pileStop(records[1]!, records, named), {
     cause: 'base-cancelled',
     stopped: { work_id: 'w1', ticket: 'PAG-1', pullRequest: 7 },
     dependency: true,
   });
-  assert.equal(pileStop(records[1]!, records, [{ url: 'https://acme.atlassian.net/browse/PAG-10' }])?.dependency, false);
+  assert.equal(pileStop(records[1]!, records, [{ ticket: 'jira:site:site-A:issue:70010' }])?.dependency, false);
 });
 
 test('a pile that loops on itself ends without a stop', () => {
@@ -151,7 +150,7 @@ test('the stopped Work names no pull request when it has none, and is a Dependen
   assert.equal(pileStop(records[1]!, records, [...dependencyOf(5), ...dependencyOf(1)])?.dependency, true);
   const jira: Partial<PileWork> = { ticket: { tracker: 'jira', siteId: 'site-A', issueId: '70001', key: 'PAG-1' }, result: 'cancelled' };
   const cards = [work(1, jira), work(2, { over: 1 })];
-  assert.equal(pileStop(cards[1]!, cards, dependencyOf(5))?.dependency, false, 'a Dependency without a URL does not name the Card');
+  assert.equal(pileStop(cards[1]!, cards, dependencyOf(5))?.dependency, false, 'a GitHub Dependency does not name the Card');
 });
 
 test('the stops of a stack taken apart or of a refused join are the same only with the same pull requests, code and top', () => {

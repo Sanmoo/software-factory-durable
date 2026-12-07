@@ -1478,7 +1478,7 @@ export type Impediment = {
 };
 /**
  * Durable record of one Dependency evaluation, the evidence of a release: origin, token-free principals/scopes, instants, completeness, the direct
- * Dependencies with classification/satisfaction and reasons. One recorded earlier may also carry the whole graph, its cycles and shared nodes. `attemptId` ties it to the polling round that
+ * Dependencies with classification/satisfaction and reasons. `attemptId` ties it to the polling round that
  * produced it: only an evaluation of the current round may release a start/resume/repair.
  */
 export type DependencyEvaluation = {
