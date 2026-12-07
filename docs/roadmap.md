@@ -59,7 +59,7 @@ Issue: #258.
 
 **Hoje:** só há o adapter `lambda` (Lambda MicroVMs na conta AWS do Operador). O próximo é o Daytona.
 
-**Desejado:** o Daytona; depois, um adapter Docker local em duas modalidades, com socket do host montado (mais arriscada) ou isolada (menos
-arriscada), e outros providers em nuvem quando servirem, a começar pela investigação do lizard.build.
+**Desejado:** o Daytona; depois, outros providers em nuvem quando servirem, a começar pela investigação do lizard.build. Um adapter
+Docker local está fora do escopo ([.out-of-scope/local-docker-sandbox-adapter.md](../.out-of-scope/local-docker-sandbox-adapter.md)).
 
-Issues: #255 (Docker local) e #256 (lizard.build).
+Issue: #256 (lizard.build).
