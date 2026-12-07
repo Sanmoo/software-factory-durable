@@ -64,7 +64,7 @@ const exited = (result: GuestExecResult) => {
 };
 
 test('Start runs a new MicroVM with installation and Work tags, no execution role and no idle suspension, and succeeds only with the channel up and the starting commit cloned', async t => {
-  const { fake, guest, sandbox, environment, start, microvm, boots } = await installation(t);
+  const { guest, sandbox, environment, start, microvm, boots } = await installation(t);
   const result = await start();
   assert.equal(result.status, 'success', JSON.stringify(result));
   assert.equal(boots().length, 1);
@@ -105,7 +105,7 @@ test('the run hook payload carries only the session public key; the Git credenti
 });
 
 test('a refused clone fails the start with the cause, ends the MicroVM and never shows the credential', async t => {
-  const { fake, guest, sandbox, environment, start, microvm, operations, boots } = await installation(t);
+  const { guest, sandbox, environment, start, microvm, operations, boots } = await installation(t);
   guest.world.origins[remote]!.token = 'another-credential';
   const result = await start();
   assert.equal(result.status, 'failure');
@@ -207,7 +207,7 @@ test('every boot starts empty: nothing of an earlier boot is on the disk of the 
 });
 
 test('Start is always a new boot: a previous boot the service still reports running is never adopted nor silently replaced', async t => {
-  const { fake, sandbox, environment, started, start, boots } = await installation(t);
+  const { sandbox, environment, started, start, boots } = await installation(t);
   const first = await started();
   const second = await start();
   assert.deepEqual(second, { status: 'failure', code: 'PREVIOUS_BOOT_NOT_CEASED', boot: first });

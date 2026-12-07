@@ -19,7 +19,6 @@ import { lambdaGuestFake, pinnedFactoryDirectory, testGuestAgentSource } from '.
 // and the in-process guest. No AWS call, no ssh, no socket; time is the account's fake clock. The crash itself (a real SIGKILL of a
 // controller with a boot in progress) is `test/entrypoints/lambda-crash-reconciliation.test.ts`; these are its variations.
 const configuration = { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' };
-const sha = (letter: string) => letter.repeat(64);
 const pinned = pinnedFactoryDirectory();
 const workId = '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1a01';
 const remote = 'https://github.com/acme/shop.git';
