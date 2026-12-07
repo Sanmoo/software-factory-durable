@@ -151,3 +151,41 @@ test('a Question without a detail names a failure and gives the stop alone as it
     /^Work w1 stopped: its publication could not be decided \(PUBLICATION_OUTCOME_UNCONFIRMED\), and a publication is never repeated by itself\. Inspect the branch and pull requests on GitHub before you decide\. Nothing runs until you decide\.\n/,
   );
 });
+
+test("a publication blocked because GitHub's plan does not offer the protection of the branch `base` names the Operator's act before continue", () => {
+  const ask = (detail: string) =>
+    stopQuestion({ questionId, workId: 'w1', code: 'PUBLICATION_BLOCKED', detail, publication: false, repository: 'acme/project' });
+  const text = ask('BASE_PROTECTION_NOT_VERIFIED:BASE_PROTECTION_UNAVAILABLE_ON_PLAN');
+  assert.match(
+    text.question,
+    /^Work w1 stopped: GitHub does not offer, on the plan of acme\/project, the protection of the branch `base` that the publication requires \(BASE_PROTECTION_NOT_VERIFIED:BASE_PROTECTION_UNAVAILABLE_ON_PLAN\), so nothing was published\. /,
+  );
+  const operator = text.question.search(
+    /The Operator sets `requireBaseProtection: false` in the `repositories\[\]` entry of acme\/project and restarts the controller/,
+  );
+  const developer = text.question.search(/then you reply continue/);
+  const command = text.question.indexOf(`/factory answer ${questionId} continue`);
+  assert.ok(operator > 0 && developer > operator && command > developer, text.question);
+  assert.match(text.question, /continue\n  the Factory reads the repository again in full and decides the publication from that read/);
+  assert.doesNotMatch(text.question, /\bthe Base\b|\ba Base\b/);
+  assert.equal(text.context, 'Stopped by PUBLICATION_BLOCKED (BASE_PROTECTION_NOT_VERIFIED:BASE_PROTECTION_UNAVAILABLE_ON_PLAN).');
+  assert.ok(validateQuestionRequest({ questionId, ...text }).valid);
+  assert.match(
+    ask('BASE_PROTECTION_NOT_VERIFIED:NO_PULL_REQUEST_RULE_WITHOUT_APP_BYPASS').question,
+    /^Work w1 stopped: its publication could not be decided \(BASE_PROTECTION_NOT_VERIFIED:NO_PULL_REQUEST_RULE_WITHOUT_APP_BYPASS\)/,
+    'any other block keeps its Question',
+  );
+  const unnamed = stopQuestion({
+    questionId,
+    workId: 'w1',
+    code: 'PUBLICATION_BLOCKED',
+    detail: 'BASE_PROTECTION_NOT_VERIFIED:BASE_PROTECTION_UNAVAILABLE_ON_PLAN',
+    publication: false,
+  });
+  assert.match(unnamed.question, /on the plan of this Work's repository, .* entry of this Work's repository and restarts/);
+  assert.match(
+    stopQuestion({ questionId, workId: 'w1', code: 'GUEST_EFFECT_OUT_OF_SCOPE', detail: 'BASE_PROTECTION_UNAVAILABLE_ON_PLAN', publication: true }).question,
+    /^Work w1 stopped: its publication session did more than publish/,
+    'only the block of the publication names the Operator',
+  );
+});

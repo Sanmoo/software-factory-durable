@@ -8,6 +8,7 @@ import {
   knownWriteFailure,
   mutationOutcome,
   nextPage,
+  planUnavailable,
   responseBody,
   responseDeferral,
   revocationOf,
@@ -52,6 +53,32 @@ test('a denied, hidden or failed response is never a result; a different API ver
   assert.equal(deferral(200, { 'x-github-api-version-selected': '2022-11-28' }).code, 'GITHUB_API_VERSION_MISMATCH');
   const graphql = httpResponse('HTTP/2.0 200 OK\r\ncontent-type: application/json\r\n\r\n{"errors":[]}');
   assert.equal(responseDeferral(graphql, true, true, now), undefined, 'GraphQL reports its errors in a 200 body, without a REST version');
+});
+
+test("a 403 keeps GitHub's message, bounded; only a 403 whose message asks for GitHub Pro is a feature the plan does not offer", () => {
+  const denied = (status: number, body: string) => {
+    try {
+      responseDeferral(response(status, {}, body), true, false, now);
+    } catch (error) {
+      return error;
+    }
+    assert.fail('expected an access failure');
+  };
+  const plan = JSON.stringify({ message: 'Upgrade to GitHub Pro or make this repository public to enable this feature.', status: '403' });
+  const refused = denied(403, plan);
+  assert.ok(refused instanceof AccessFailure);
+  assert.deepEqual([refused.code, refused.status, refused.githubMessage], ['GITHUB_ACCESS_DENIED', 403, JSON.parse(plan).message]);
+  assert.equal(planUnavailable(refused), true);
+  assert.equal(planUnavailable(denied(403, JSON.stringify({ message: 'Resource not accessible by integration' }))), false);
+  assert.equal(planUnavailable(denied(403, 'Upgrade to GitHub Pro')), false, 'a body that is not GitHub JSON');
+  assert.equal(planUnavailable(denied(401, plan)), false, 'a 401 is never the plan');
+  assert.equal(planUnavailable(denied(404, plan)), false);
+  assert.equal(planUnavailable(new Error('Upgrade to GitHub Pro')), false);
+  assert.equal((denied(401, plan) as AccessFailure).githubMessage, undefined, 'only a 403 keeps it');
+  const long = denied(403, JSON.stringify({ message: 'x'.repeat(2000) + ' Upgrade to GitHub Pro' })) as AccessFailure;
+  assert.equal(long.githubMessage?.length, 512);
+  assert.equal(planUnavailable(long), false, 'beyond the bound the message is not read');
+  assert.equal(long.message, 'GITHUB_ACCESS_DENIED', "the error's own message stays its code");
 });
 
 test('a successful response that exhausts the quota is valid and defers the next request until the reset', () => {
