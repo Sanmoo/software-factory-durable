@@ -1065,7 +1065,15 @@ test('the next publication step reads the latest ended Execution, only on an ope
     publicationStep(
       work('open', execution(), { state: 'diverged', basisExecutionId: 'e1', divergences: [{ state: 'awaiting-answer', divergenceId: 'd', questionId: 'q' }] }),
     ),
-    { kind: 'resolve', divergenceId: 'd', questionId: 'q' },
+    { kind: 'none' },
+    'no Question is resolved any more',
+  );
+  assert.deepEqual(
+    publicationStep(
+      work('open', execution(), { state: 'diverged', basisExecutionId: 'e1', divergences: [{ state: 'blocked', divergenceId: 'd', questionId: null }] }),
+    ),
+    { kind: 'discover', trigger: 'reconciliation', attempted: false },
+    'a lost commit is read again until it is pushed back',
   );
 });
 

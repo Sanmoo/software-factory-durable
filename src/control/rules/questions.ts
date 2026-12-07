@@ -228,7 +228,7 @@ export type QuestionDestination<T> = { kind: 'issue'; ticket: T } | { kind: 'pul
 /** Own pull request when the Work has one (questions then belong to that surface); otherwise the Ticket issue. */
 export function questionDestination<T>(work: { ticket: T; pullRequest: { number: number; url: string } | null }): QuestionDestination<T> {
   // Real run q21-human-v5: the PR surface is not enabled in this version, so a Question asked after the own PR is linked goes to the Ticket
-  // issue (where its answers are read), like the divergence Questions — never refused (a refused ask_user left a finding untreated).
+  // issue (where its answers are read) — never refused (a refused ask_user left a finding untreated).
   void work.pullRequest;
   return { kind: 'issue', ticket: work.ticket };
 }

@@ -471,9 +471,10 @@ export function jiraInputOrder(a: { createdAt: string; commentId: string }, b: {
 // Format 5 (installation v5, ADR 0011): the Slots are one record per Sandbox adapter (`factory.slots` v2) and an Execution names its adapter.
 // Format 6 (installation v6, `factory.work` v2): every Work's Dependency evaluation is in the record of the neutral observation.
 // Format 7 (installation v7, `factory.work` v3): a Dependency evaluation's access evidence is the adapter's neutral text, no GitHub principal.
+// Format 8 (installation v8, `factory.work` v4, `factory.question` v2): no divergence waits for a Question; none is asked any more.
 export const controlStorageCompatibility = Object.freeze({
-  format: 7,
-  migratesFrom: Object.freeze([1, 2, 3, 4, 5, 6]),
+  format: 8,
+  migratesFrom: Object.freeze([1, 2, 3, 4, 5, 6, 7]),
   migrations: Object.freeze([
     'factory-storage-1-to-2',
     'factory-storage-2-to-3',
@@ -481,15 +482,17 @@ export const controlStorageCompatibility = Object.freeze({
     'factory-storage-4-to-5',
     'factory-storage-5-to-6',
     'factory-storage-6-to-7',
+    'factory-storage-7-to-8',
   ]),
   documents: Object.freeze({
-    'factory.installation': 7,
+    'factory.installation': 8,
     'factory.request': 1,
     'factory.ticket-index': 1,
-    'factory.work': 3,
+    'factory.work': 4,
     // One record per Sandbox adapter, keyed by the adapter's name (format 5).
     'factory.slots': 2,
-    'factory.question': 1,
+    // Format 8: no divergence Question is open.
+    'factory.question': 2,
     // Jira ticket 05: pre-admission impediments by Jira Ticket and the recoverable Jira comment effects.
     'factory.jira-impediment': 1,
     'factory.jira-comment': 1,

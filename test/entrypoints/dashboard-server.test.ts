@@ -6,13 +6,15 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { serveDashboard, type DashboardOptions } from '../../src/dashboard/index.js';
-import { openControl } from '../../src/control/index.js';
+import { migrateStorage, openControl } from '../../src/control/index.js';
 import { serveControl } from '../../src/entrypoints/controller/serve.js';
 import { githubDoubles, manualClock } from '../control/doubles.js';
+import { storageWithPendingQuestion } from '../control/upgrade-fixture.js';
+import { divergenceQuestion, human, writeDivergenceFormatSeven, type Case } from '../control/divergence-upgrade-fixture.js';
 import { untilHolds } from '../runner/budget.js';
 
 // The Painel's HTTP server by import, on real HTTP at port 0, against no controller, a raw socket that only counts connections, and the
-// real Control served on its protocol socket by the owner's own handler. The process (`factory web`: configuration, refusals, signals,
+// real Control served on its protocol socket by the owner's own handler (on a fresh storage, and on one an older format left). The process (`factory web`: configuration, refusals, signals,
 // release guard, the started line) is dashboard-web.test.ts.
 const policy = "default-src 'none'; style-src 'self'";
 const password = 'correct-horse-battery-staple';
@@ -163,4 +165,46 @@ test('the real controller observed available, then unavailable with its last sta
   );
   // The directory hook of `painel` runs first: the controller writing in it stops here, before the test ends.
   await stopSecond();
+});
+
+test('after factory-storage-7-to-8 the Painel shows the divergence records of the older format: the Work, its Questions and its history', async t => {
+  const { base, endpoint, root } = await painel(t);
+  const source = join(root, 'source.sqlite'),
+    storagePath = join(root, 'control.sqlite');
+  const { waiting } = await storageWithPendingQuestion(source);
+  const pages: Record<Case, { detail: string; history: string }> = {} as never;
+  for (const kind of ['change', 'lost', 'discard'] as const) {
+    await rm(storagePath, { force: true });
+    await writeDivergenceFormatSeven(kind, source, storagePath, waiting);
+    assert.equal((await migrateStorage(storagePath, { upgradeId: `up-${kind}`, release: 'r-8', previousRelease: 'r-7' })).kind, 'migrated');
+    const control = await openControl({ storagePath, runtimeInventory: 'unknown' });
+    const status = await control.inspect({ kind: 'status' });
+    assert.ok('controller_run_id' in status);
+    const stop = new AbortController();
+    const running = control.run(stop.signal);
+    const server = await serveControl(endpoint, control, status.controller_run_id, () => stop.abort());
+    try {
+      const page = async (path: string) => {
+        let text = '';
+        await untilHolds(`${kind}: ${path}`, async () => {
+          text = await (await fetch(`${base}${path}?refresh=off`)).text();
+          return text.includes(waiting.work_id);
+        });
+        return text;
+      };
+      pages[kind] = { detail: await page(`/works/${waiting.work_id}`), history: await page(`/works/${waiting.work_id}/history`) };
+    } finally {
+      await server.close();
+      stop.abort();
+      await running;
+    }
+  }
+  for (const [kind, { detail, history }] of Object.entries(pages)) {
+    for (const text of [detail, history]) assert.doesNotMatch(text, /Controlador indisponível|Trabalho não encontrado|DIAGNOSTIC_UNAVAILABLE/, kind);
+    assert.ok(detail.includes(divergenceQuestion) && detail.includes(human), `${kind}: the divergence and its Question are shown`);
+  }
+  assert.match(pages.change.detail, new RegExp(`${divergenceQuestion}</b> withdrawn`));
+  assert.match(pages.discard.detail, new RegExp(`${divergenceQuestion}</b> answered`));
+  assert.ok(pages.lost.detail.includes('HUMAN_CHANGE_RECONCILIATION'), 'the lost commit blocks the Work');
+  for (const kind of ['change', 'lost'] as const) assert.ok(pages[kind].history.includes('storage-migration'), `${kind}: the withdrawal is in the history`);
 });

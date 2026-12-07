@@ -20,6 +20,7 @@
     "test/control/delivery-rules.test.ts",
     "test/control/dependency-record-rules.test.ts",
     "test/control/dependency-rules.test.ts",
+    "test/control/divergence-record-rules.test.ts",
     "test/control/divergence-rules.test.ts",
     "test/control/environment-declaration-rules.test.ts",
     "test/control/factory-directory-rules.test.ts",

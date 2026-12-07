@@ -2,7 +2,6 @@ import { publicationMarkerPrefix } from '../../contracts/index.js';
 import type {
   BranchObservation,
   DivergenceComparison,
-  DivergenceView,
   ExecutionView,
   FactoryAppIdentity,
   PublicationDiscovery,
@@ -12,7 +11,7 @@ import type {
 import { fenced } from './continuation.js';
 import { preservationClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import { closesOrLinks } from './admission.js';
-import { reconciliationInForce } from './reconciliation.js';
+import { lostCommitBlock, reconciliationInForce } from './reconciliation.js';
 
 // Pure rules of ticket 14 (spec §2.1/§9.1): what may be published, which pull request is the Work's own, the discovery decision, the
 // shape of the description, the publication request and the next step of a Work. No I/O, clock or randomness.
@@ -156,14 +155,14 @@ export type DiscoveryObservation =
 /**
  * Ticket 21: what Control knows of its own remote history. `heads`: every head the Factory linked or pushed (attributable); `expected`:
  * the expectation of the next write (lease of the last attempt, the authorized remote, or the last linked head); `authorized`: the ONE
- * concrete divergence the operator's answer authorized (`preserved`: the verified basis contains it, as its capture established).
+ * concrete divergence in reconciliation (`preserved`: the verified basis contains it, as its capture established).
  */
 export type KnownRemote = {
   heads: readonly string[];
   pullRequestId: number | null;
   expected: BranchObservation | null;
   authorized: { remote: string; mode: 'incorporate' | 'discard'; preserved: boolean } | null;
-  /** Commits others pushed that Control observed and that no answer waived: every one must stay an ancestor of a new own head before it is
+  /** Commits others pushed that Control observed and that no answer of an older record waived: every one must stay an ancestor of a new own head before it is
    * linked (the Factory may change their files, resolving conflicts or fixing findings, in commits of its own on top of them). */
   required?: readonly { tip: string }[];
   waived?: readonly string[];
@@ -223,7 +222,7 @@ export type DiscoveryDecision =
   | { outcome: 'held'; reasons: string[]; candidates: Summary }
   | { outcome: 'incomplete'; reasons: string[]; candidates: Summary }
   | { outcome: 'blocked'; reasons: string[]; pullRequest: CandidateFacts | null; candidates: Summary }
-  /** The own branch/PR holds a head the Factory never linked or pushed: a `change` is incorporated by the Factory, a `lost` one is asked. */
+  /** The own branch/PR holds a head the Factory never linked or pushed: a `change` is incorporated by the Factory, a `lost` one blocks the Work. */
   | {
       outcome: 'diverged';
       reasons: string[];
@@ -630,7 +629,7 @@ export function decideDiscovery(input: {
     // The remote tip of the own branch (its ref when read, else the PR head).
     const current = tip.state === 'present' ? tip.sha : pull.headSha;
     const authorized = known?.authorized ?? null;
-    // The ONE concrete divergence in reconciliation (incorporated, or a discard an answer authorized): the next write leases exactly that remote tip.
+    // The ONE concrete divergence in reconciliation (incorporated, or a discard an answer of an older record authorized): the next write leases exactly that remote tip.
     if (live && authorized && !input.attempted && pull.headSha === authorized.remote && current === authorized.remote && pull.headSha !== expect.head) {
       if (authorized.mode === 'incorporate' && !authorized.preserved) return blocked(['HUMAN_CHANGE_NOT_PRESERVED'], pull);
       if (!pull.draft) return blocked(['PULL_REQUEST_NOT_DRAFT'], pull);
@@ -969,11 +968,7 @@ export function attemptsOf(publication: Pick<PublicationView, 'attempts' | 'reco
   );
 }
 export type PublicationStep =
-  | { kind: 'none' }
-  | { kind: 'evaluate'; basisExecutionId: string }
-  | { kind: 'discover'; trigger: PublicationDiscovery['trigger']; attempted: boolean }
-  /** Ticket 21: a divergence Question is pending: its accepted answer (if any) is resolved, nothing else happens. */
-  | { kind: 'resolve'; divergenceId: string; questionId: string };
+  { kind: 'none' } | { kind: 'evaluate'; basisExecutionId: string } | { kind: 'discover'; trigger: PublicationDiscovery['trigger']; attempted: boolean };
 /**
  * The next publication step of a Work, from its durable record: nothing while an Execution is active or its cessation is not confirmed;
  * evaluate a NEW completed implementation basis (also after a published one: it may update the own PR); discover when awaiting discovery or
@@ -999,12 +994,10 @@ export function publicationStep(work: WorkFacts): PublicationStep {
   // Nothing runs while the block's Impediment stands; once the developer's `continue` lifts it for a recovery, that recovery's completed
   // Execution is a new basis.
   if (publication?.state === 'blocked' && !newBasis) return blockedStep(work, publication);
-  if (publication?.state === 'diverged') {
-    const divergence = publication.divergences?.at(-1);
-    return divergenceAsked(divergence) ? { kind: 'resolve', divergenceId: divergence.divergenceId, questionId: divergence.questionId } : { kind: 'none' };
-  }
-  // A changed base is re-read every cycle until restored (spec §10.1: no continuation before that).
-  if (publication?.state === 'base-changed') return { kind: 'discover', trigger: 'reconciliation', attempted: publicationAttempted(work) };
+  // A changed base is re-read every cycle until restored (spec §10.1: no continuation before that); a lost commit, until it is pushed back.
+  if (publication?.state === 'base-changed' || lostCommitBlock(publication))
+    return { kind: 'discover', trigger: 'reconciliation', attempted: publicationAttempted(work) };
+  if (publication?.state === 'diverged') return { kind: 'none' };
   if (newBasis) return { kind: 'evaluate', basisExecutionId: last.executionId };
   if (publication?.state === 'awaiting-discovery') {
     const attempted = publicationAttempted(work);
@@ -1012,10 +1005,6 @@ export function publicationStep(work: WorkFacts): PublicationStep {
   }
   return { kind: 'none' };
 }
-
-/** A divergence whose Question waits for its answer (a human change incorporated without a Question has none). */
-const divergenceAsked = (divergence: DivergenceView | undefined): divergence is DivergenceView & { questionId: string } =>
-  divergence?.state === 'awaiting-answer' && typeof divergence.questionId === 'string';
 
 /** A completed implementation Execution the publication was not evaluated for. */
 const isNewBasis = (last: ExecutionView, publication: PublicationView | null) =>

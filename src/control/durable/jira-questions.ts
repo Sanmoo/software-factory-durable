@@ -12,7 +12,7 @@ import type { Session } from './store.js';
 // uncertain POST is reconciled (one exact own copy confirms; none in a complete read reposts the SAME reference; several/partial stay
 // pending). A comment that merely carries a similar header neither confirms the publication nor closes the Question.
 
-/** The impediment's next step in the Card's syntax: every `/factory answer <uuid>` becomes `/factory q<n>:` (keywords of divergence Questions kept). */
+/** The impediment's next step in the Card's syntax: every `/factory answer <uuid>` becomes `/factory q<n>:` (the rest of the text kept). */
 const cardStep = (nextStep: string, ref: string, questionId: string) =>
   withShortCommands(nextStep, questionId, ref)
     .replace(' by a developer of the repository on the Ticket', ' on the Jira Card (any account allowed to comment)')

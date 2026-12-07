@@ -203,7 +203,6 @@ import {
   recordStack,
   recordStackStop,
   retargetStack,
-  resolveDivergence,
   settleLivePublication,
 } from './publication.js';
 import { purposeOf } from './execution.js';
@@ -2157,12 +2156,6 @@ export function createDispatcher(deps: {
       }
       const attempted = publicationAttempted({ publication: evaluated });
       step = { kind: 'discover', trigger: attempted ? 'after-publication' : 'verified', attempted };
-    }
-    if (step.kind === 'resolve') {
-      // Ticket 21: the accepted answer of the divergence Question (a local read; the answer itself arrived by the Question desk).
-      const resolved = await resolveDivergence(session, listed.work_id, step.divergenceId);
-      if (resolved !== 'waiting' && resolved !== 'stale') observe(listed.work_id, `reconciliation-${resolved.decision}`, resolved.code ? [resolved.code] : []);
-      return false;
     }
     if (!discoveryDue(listed, step)) return false;
     const work = await readWork(session, listed.work_id);

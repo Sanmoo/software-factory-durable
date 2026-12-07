@@ -270,7 +270,7 @@ export const updateStrategy = (reasons: readonly RepairReason[], configured: Rep
 };
 /**
  * A repair that rebased the branch may rewrite the commits a linked own head already incorporated (resolved divergences): the lease still
- * refuses any commit the Factory never saw, and a divergence awaiting its answer stays required.
+ * refuses any commit the Factory never saw, and a divergence not resolved (a lost commit, a change still being incorporated) stays required.
  */
 export function rebasedRepairWaiver(
   known: KnownRemote,

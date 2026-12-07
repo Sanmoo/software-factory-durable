@@ -12,8 +12,14 @@ import type {
   StackStop,
 } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
-import { divergenceQuestion, reconciliationAnswer } from '../rules/divergence.js';
-import { awaitingExecution, reconciliationInForce } from '../rules/reconciliation.js';
+import {
+  awaitingExecution,
+  blockLostCommit,
+  lostCommitBlock,
+  queueIncorporation,
+  reconciliationImpediment,
+  reconciliationInForce,
+} from '../rules/reconciliation.js';
 import {
   descriptionCheck,
   type DescriptionTicket,
@@ -34,14 +40,13 @@ import {
   verifiedHeadOnOrigin,
   type DiscoveryDecision,
 } from '../rules/publication.js';
-import { answerAuthorLabel, validateQuestionRequest } from '../rules/questions.js';
 import { retryOrCancelStep } from '../rules/feedback.js';
 import { reviewIncompleteStep, unpublishedIncompleteReview } from '../rules/recovery.js';
 import { notPublishableImpediment } from '../rules/dependencies.js';
 import { sameStop, stackStopImpediment, stackStopStep } from '../rules/stack-stops.js';
 import type { BaseMergeAdoption } from '../rules/base-merge.js';
 import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './admission.js';
-import { questions, questionSha256, withdrawFactoryQuestion } from './questions.js';
+import { withdrawFactoryQuestion } from './questions.js';
 import { applyRecoveryRequest } from './recovery-request.js';
 import { desireJiraLink } from './jira-links.js';
 import { intendIncorporationReport } from './incorporation-reports.js';
@@ -60,8 +65,6 @@ const executions = (work: WorkRecord) => [...(work.previousExecutions ?? []), ..
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 export const publicationImpediment = 'PUBLICATION_BLOCKED';
 export const guestEffectImpediment = 'GUEST_EFFECT_OUT_OF_SCOPE';
-/** A lost remote commit (the Work branch no longer contains the Factory's own work) blocks the next write until the operator decides; a human change is incorporated without it. */
-export const reconciliationImpediment = 'HUMAN_CHANGE_RECONCILIATION';
 /** Ticket 21: the own PR's base was changed outside the Factory: no continuation until it is restored. */
 export const baseChangeImpediment = 'BASE_TARGET_CHANGED';
 /**
@@ -110,6 +113,22 @@ const blockAsItWas = (correcting: boolean, decision: DiscoveryDecision, publicat
   (decision.outcome === 'incomplete' ||
     decision.outcome === 'held' ||
     (decision.outcome === 'blocked' && JSON.stringify(decision.reasons) === JSON.stringify(publication.reasons)));
+/** A read that changes nothing for a lost commit's block: undecided, or the same commit still lost. */
+const lostAsItWas = (lost: DivergenceView | null, decision: DiscoveryDecision) =>
+  lost !== null &&
+  (decision.outcome === 'incomplete' ||
+    decision.outcome === 'held' ||
+    (decision.outcome === 'diverged' && decision.kind === 'lost' && decision.current === lost.current));
+/**
+ * The branch changed since the Factory's own head lost a commit (someone pushed it back, or pushed something else): the block lifts and the
+ * read decides as any other. The lost commit stays required at linking, so a new own head must contain it.
+ */
+function liftLostBlock(work: WorkRecord, publication: Publication, lost: DivergenceView, at: string, executionId: string | null) {
+  Object.assign(lost, { state: 'superseded', resolvedAt: at });
+  work.impediments = work.impediments.filter(item => item.code !== reconciliationImpediment);
+  publication.state = 'awaiting-discovery';
+  history(work, 'publication-block-lifted', executionId, `lost:${lost.current}`);
+}
 /** Who corrects a block and how; where a new read may decide differently (another Work's own publication, a corrected marker) the command is named. */
 const blockedNextStep = (reasons: readonly string[], work: { workId: string; marker: string }) =>
   `Publication is not repeated or adopted automatically (${reasons.join(', ')})` +
@@ -291,7 +310,7 @@ export async function evaluatePublication(session: Session, work_id: string, bas
     const earlier = work.publication ?? null;
     // Review MED-HIGH: a reconciliation that produced nothing publishable (e.g. FETCH_HEAD was another tip, the tip was not preserved)
     // settles its authorization as FAILED with the reasons; the earlier verified result and expectation stay, and the branch is evaluated
-    // again — a new Question when it still diverges. Never a stalled `executing` authorization.
+    // again — a new divergence when it still diverges. Never a stalled `executing` authorization.
     const reconciliation = earlier?.reconciliation ?? null;
     if (
       !decision.ok &&
@@ -309,7 +328,7 @@ export async function evaluatePublication(session: Session, work_id: string, bas
         updatedAt: now,
         nextStep:
           `The reconciliation Execution ${basisExecutionId} produced nothing publishable (${decision.reasons.join(', ')}); the earlier verified result is kept and the ` +
-          'branch is evaluated again (a new Question when it still diverges).',
+          'branch is evaluated again (a new divergence when it still diverges).',
       });
       history(work, 'reconciliation-failed', basisExecutionId, decision.reasons.join(',').slice(0, 400));
       return copy(earlier);
@@ -617,19 +636,21 @@ export async function recordDiscovery(
       // Ticket 61: a blocked publication is discovered again only for the operator's pending re-evaluation.
       const reevaluation = publication?.state === 'blocked' && publication.reevaluation?.state === 'pending' ? publication.reevaluation : null;
       const reread = !!publication && liveBlockUnread(publication);
-      // A block corrected on GitHub is read again on every pass, with no request.
+      // A block corrected on GitHub is read again on every pass, with no request; so is a commit the own head lost, until it is pushed back.
       const correcting = !reevaluation && correctableOnGitHub(publication);
+      const lost = lostCommitBlock(publication);
       if (
         !publication ||
-        (publication.state !== 'awaiting-discovery' && publication.state !== 'base-changed' && !reevaluation && !reread && !correcting) ||
+        (publication.state !== 'awaiting-discovery' && publication.state !== 'base-changed' && !reevaluation && !reread && !correcting && !lost) ||
         publication.basisExecutionId !== input.basisExecutionId ||
         (work.execution?.executionId ?? null) !== input.executionId ||
         (!input.live && publicationStep(work).kind !== 'discover')
       )
         return 'stale' as const;
       const { decision } = input;
-      if (blockAsItWas(correcting, decision, publication)) return copy(publication);
+      if (blockAsItWas(correcting, decision, publication) || lostAsItWas(lost, decision)) return copy(publication);
       const at = new Date().toISOString();
+      if (lost) liftLostBlock(work, publication, lost, at, input.executionId);
       const previous = publication.discoveries.at(-1);
       const repeated = sameIncomplete(previous, decision, input.branch);
       // Bounded: the latest 20 observations (an incomplete read repeated identically is counted once).
@@ -771,54 +792,14 @@ export async function recordDiscovery(
           input.executionId,
           `${decision.trigger}:${decision.expected.state === 'present' ? decision.expected.sha : 'absent'}->${decision.current}`,
         );
-        // A human change is incorporated by the Factory without a Question: a reconciliation Execution is queued at once for this tip.
-        if (facts.kind === 'change') return copy(recordIncorporation(work, publication, facts, at, input.executionId));
-        const questionId = randomUUID();
-        const text = divergenceQuestion(facts, work.work_id);
-        const reference = { workId: work.work_id, id: divergenceId };
-        if (!validateQuestionRequest({ questionId, question: text.question, context: text.context }).valid) throw new Error('DIVERGENCE_QUESTION_INVALID');
-        const basis = work.execution ?? null;
-        const document = await tx.doc(questions, questionId, null);
-        document.question = {
-          questionId,
-          workId: work.work_id,
-          executionId: basis?.executionId ?? input.basisExecutionId,
-          invocationId: basis?.invocationId ?? `builder-${input.basisExecutionId}`,
-          recordedAt: at,
-          recordedFrom: 'controller-divergence',
-          content: { question: text.question, context: text.context, sha256: questionSha256(text.question, text.context), reference },
-          // The PR surface is not enabled in this version: the Ticket issue carries the Question (its answers are read there).
-          destination: { kind: 'issue', ticket: work.ticket },
-          state: 'open',
-          publication: { effectId: randomUUID(), state: 'intended', updatedAt: at, attempts: [], comment: null, nextStep: null },
-          answer: null,
-          ignored: [],
-        };
-        work.questions = [...(work.questions ?? []), questionId];
-        publication.divergences = [
-          ...(publication.divergences ?? []),
-          { ...facts, questionId, state: 'awaiting-answer' as const, resolvedAt: null, answer: null },
-        ].slice(-10);
-        publication.state = 'diverged';
-        publication.nextStep =
-          `The Factory's own head does not preserve ${decision.current}, pushed by someone else; nothing is linked or written until the operator answers ` +
-          `Question ${questionId} (\`discard ${decision.current}\` = accept that it is not kept).`;
-        work.impediments.push(
-          impediment({
-            code: 'QUESTION_PENDING',
-            scope: 'work',
-            since: at,
-            questionId,
-            nextStep: `Answer with \`/factory answer ${questionId} discard ${decision.current}\` on the Ticket, or push the commit back onto the branch.`,
-          }),
-        );
-        if (!work.impediments.some(item => item.code === reconciliationImpediment)) {
-          work.impediments.push(impediment({ code: reconciliationImpediment, scope: 'work', since: at, questionId, nextStep: publication.nextStep }));
-        } else
-          work.impediments = work.impediments.map(item =>
-            item.code === reconciliationImpediment ? { ...item, questionId, nextStep: publication.nextStep! } : item,
-          );
-        work.history.push({ at, event: 'question-recorded', origin: 'controller-publication', questionId, detail: `divergence:${divergenceId}` });
+        // A human change is incorporated by the Factory without a Question: a reconciliation Execution is queued at once for this tip. A
+        // lost commit blocks the Work, without a Question, until someone pushes it back onto the branch.
+        const detected: DivergenceView = { ...facts, questionId: null, state: 'incorporating', resolvedAt: null, answer: null };
+        publication.divergences = [...(publication.divergences ?? []), detected].slice(-10);
+        // The recorded divergence (the document holds a copy of the detected one).
+        const divergence = publication.divergences.at(-1)!;
+        if (facts.kind === 'lost') blockLostCommit(work, publication, divergence, at, input.executionId);
+        else queueIncorporation(work, publication, divergence, at, input.executionId);
       } else if (decision.outcome === 'base-changed') {
         if (publication.state !== 'base-changed') history(work, 'publication-base-changed', input.executionId, `${decision.from}->${decision.to}`);
         publication.state = 'base-changed';
@@ -844,90 +825,6 @@ export async function recordDiscovery(
   );
 }
 
-/**
- * Resolves the ACCEPTED answer of the pending divergence Question: the one about a lost change, or one asked about a change before the
- * Factory incorporated human changes by itself. `incorporate`: the incorporation of that remote tip is queued, as at its detection;
- * `discard <tip>`: the verified result is published with a lease on exactly that tip; anything else authorizes nothing and the divergence is
- * evaluated again (a new Question). Never renews scope or budget. `waiting`: no answer yet.
- */
-export async function resolveDivergence(
-  session: Session,
-  work_id: string,
-  divergenceId: string,
-): Promise<{ decision: 'incorporate' | 'discard' | 'not-authorized'; code: string | null } | 'waiting' | 'stale'> {
-  return onWork(session, work_id, async (work, tx) => {
-    const publication = work.publication;
-    const step = publicationStep(work);
-    if (!publication || step.kind !== 'resolve' || step.divergenceId !== divergenceId) return 'stale' as const;
-    const divergence = publication.divergences!.at(-1)!;
-    const question = (await tx.doc(questions, step.questionId, null)).question;
-    if (!question || question.state !== 'answered' || !question.answer) return 'waiting' as const;
-    const answer = reconciliationAnswer(question.answer.text, divergence);
-    const at = new Date().toISOString();
-    const author = answerAuthorLabel(question.answer.author, true);
-    divergence.resolvedAt = at;
-    divergence.answer = { sha256: question.answer.sha256, author, decision: answer.decision, code: answer.decision === 'not-authorized' ? answer.code : null };
-    work.impediments = work.impediments.filter(item => item.code !== reconciliationImpediment);
-    if (answer.decision === 'not-authorized') {
-      divergence.state = 'not-authorized';
-      Object.assign(publication, {
-        state: 'awaiting-discovery',
-        updatedAt: at,
-        nextStep: `The answer to Question ${divergence.questionId} authorized nothing (${answer.code}); the branch is evaluated again and a new Question is asked if it still diverges.`,
-      });
-      history(work, 'reconciliation-not-authorized', work.execution?.executionId ?? null, `${divergenceId}:${answer.code}`);
-      return { decision: answer.decision, code: answer.code };
-    }
-    divergence.state = answer.decision === 'incorporate' ? 'incorporating' : 'discard-authorized';
-    if (answer.decision === 'discard') {
-      // Exactly the presented commits stop being required at linking (the explicit authorization of their loss).
-      const commits = divergence.comparison.state === 'complete' ? divergence.comparison.commits.map(item => item.sha) : [];
-      publication.waived = [...new Set([...(publication.waived ?? []), divergence.current, ...commits])].slice(-100);
-    }
-    if (divergence.kind === 'lost') {
-      Object.assign(publication, {
-        state: 'awaiting-discovery',
-        updatedAt: at,
-        nextStep: `Loss of ${divergence.current} explicitly authorized: the own head is evaluated again.`,
-      });
-      history(work, 'reconciliation-authorized', work.execution?.executionId ?? null, `discard-lost:${divergence.current}`);
-      return { decision: answer.decision, code: null };
-    }
-    // A divergence Question asked before the Factory incorporated human changes by itself: `incorporate` starts the same incorporation.
-    if (answer.decision === 'incorporate') queueIncorporation(work, publication, divergence, at, work.execution?.executionId);
-    else authorizeDiscard(work, publication, divergence, { questionId: step.questionId, sha256: question.answer.sha256, author }, at);
-    return { decision: answer.decision, code: null };
-  });
-}
-
-/** The discard of exactly one divergence an operator's answer authorized: the verified result is published with a lease on that tip. */
-function authorizeDiscard(
-  work: WorkRecord,
-  publication: NonNullable<WorkRecord['publication']>,
-  divergence: DivergenceView,
-  answer: { questionId: string; sha256: string; author: string },
-  at: string,
-) {
-  publication.reconciliation = {
-    divergenceId: divergence.divergenceId,
-    questionId: answer.questionId,
-    answerSha256: answer.sha256,
-    mode: 'discard',
-    authorizedRemote: divergence.current,
-    expected: copy(divergence.expected),
-    authorizedAt: at,
-    author: answer.author,
-    state: 'authorized',
-    executionId: null,
-  };
-  Object.assign(publication, {
-    state: 'awaiting-discovery',
-    updatedAt: at,
-    nextStep: `Discard authorized: the verified result is published with a lease on exactly ${divergence.current}; a later remote change needs a new answer.`,
-  });
-  history(work, 'reconciliation-authorized', work.execution?.executionId ?? null, `discard:${divergence.current}`);
-}
-
 /** A reconciliation in force for an earlier tip ends as superseded when the branch changes again (the newer tip is incorporated instead). */
 function supersedeReconciliation(work: WorkRecord, publication: NonNullable<WorkRecord['publication']>, current: string, executionId: string | null) {
   const inForce = reconciliationInForce(publication);
@@ -936,51 +833,6 @@ function supersedeReconciliation(work: WorkRecord, publication: NonNullable<Work
   const previous = publication.divergences?.find(item => item.divergenceId === inForce.divergenceId);
   if (previous) previous.state = 'superseded';
   history(work, 'reconciliation-superseded', executionId, `${inForce.authorizedRemote}->${current}`);
-}
-
-/** A human change recorded with its detection, its incorporation queued at once (`queueIncorporation`). */
-function recordIncorporation(
-  work: WorkRecord,
-  publication: NonNullable<WorkRecord['publication']>,
-  facts: Omit<DivergenceView, 'questionId' | 'state' | 'resolvedAt' | 'answer'>,
-  at: string,
-  executionId: string | null,
-) {
-  const divergence: DivergenceView = { ...facts, questionId: null, state: 'incorporating', resolvedAt: null, answer: null };
-  publication.divergences = [...(publication.divergences ?? []), divergence].slice(-10);
-  queueIncorporation(work, publication, divergence, at, executionId);
-  return publication;
-}
-
-/**
- * The incorporation of one human change, recorded with its detection: the reconciliation in force for exactly that remote tip and a
- * reconciliation Execution queued for it. Nothing is asked; the Work's normal Execution budget pays for it.
- */
-function queueIncorporation(
-  work: WorkRecord,
-  publication: NonNullable<WorkRecord['publication']>,
-  divergence: Pick<DivergenceView, 'divergenceId' | 'current' | 'expected'>,
-  at: string,
-  executionId: string | null | undefined,
-) {
-  publication.reconciliation = {
-    divergenceId: divergence.divergenceId,
-    mode: 'incorporate',
-    authorizedRemote: divergence.current,
-    expected: copy(divergence.expected),
-    authorizedAt: at,
-    state: 'queued',
-    executionId: null,
-  };
-  Object.assign(publication, {
-    state: 'reconciling',
-    updatedAt: at,
-    nextStep:
-      `The branch holds commits the Factory did not make (${divergence.current}): a reconciliation Execution incorporates exactly that tip ` +
-      '(human commits preserved, reviewed again), then the result is published with a lease on it. A later remote change is incorporated the same way.',
-  });
-  work.queue = { ...work.queue, pending: true };
-  history(work, 'reconciliation-queued', executionId ?? null, `${divergence.divergenceId}:${divergence.current}`);
 }
 
 /** Binds the reconciliation in force to the reconciliation Execution admitted for it (same commit as the admission). */

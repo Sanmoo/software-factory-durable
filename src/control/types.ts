@@ -1078,9 +1078,10 @@ export type DivergenceComparison =
 /**
  * A remote change of the Work's own branch NOT attributable to the Factory (or a failed lease): identities, the known/current/local refs,
  * differences, provable authorship and uncertainties. A `change` is incorporated by the Factory without a Question (`incorporating`, then
- * `resolved` once the reconciled head is linked); a `lost` change is presented to the operator as a Question. `authorized`/
- * `discard-authorized`: an answer authorized exactly THIS divergence; `not-authorized`: the answer was not an authorization (a new evaluation
- * asks again); `superseded`: the remote changed again before the publication (new divergence).
+ * `resolved` once the reconciled head is linked); a `lost` change (the Factory's own head no longer holds it) blocks the Work without a
+ * Question (`blocked`) until someone pushes it back onto the branch; `superseded`: the remote changed again before the publication (new
+ * divergence). Older records keep what they held: `awaiting-answer` (a divergence Question), `authorized`/`discard-authorized` (an answer
+ * authorized exactly THIS divergence) and `not-authorized` (the answer was not an authorization).
  */
 export type DivergenceView = {
   divergenceId: string;
@@ -1098,15 +1099,16 @@ export type DivergenceView = {
   proposal: 'incorporate';
   /** `lost` (review HIGH): the Factory's own head does NOT preserve a commit someone else pushed (`current` = that commit). */
   kind?: 'change' | 'lost';
-  /** The Question that presents a `lost` change (and, in older records, any divergence); null: nothing was asked. */
+  /** The divergence Question of an older record; null: nothing was asked (every divergence since the Factory incorporates by itself). */
   questionId: string | null;
-  state: 'awaiting-answer' | 'incorporating' | 'authorized' | 'discard-authorized' | 'not-authorized' | 'superseded' | 'resolved';
+  state: 'awaiting-answer' | 'incorporating' | 'blocked' | 'authorized' | 'discard-authorized' | 'not-authorized' | 'superseded' | 'resolved';
   resolvedAt: string | null;
   answer: { sha256: string; author: string; decision: 'incorporate' | 'discard' | 'not-authorized'; code: string | null } | null;
 };
 /**
  * The reconciliation in force for the publication (one concrete divergence), consumed when the reconciled head is linked: the incorporation
- * the Factory started by itself for a human change, or the discard an operator's answer authorized.
+ * the Factory started by itself for a human change, or, in an older record, the discard an operator's answer authorized (honoured until it
+ * ends; no answer authorizes one any more).
  */
 export type ReconciliationView = {
   divergenceId: string;
@@ -1119,11 +1121,11 @@ export type ReconciliationView = {
   authorizedAt: string;
   /** Who answered the Question; absent for an incorporation the Factory started by itself. */
   author?: string;
-  /** `queued`: an incorporation the Factory started by itself, waiting for its Execution; `authorized`: a discard an operator's answer
-   * authorized (and, in older records, an incorporation an answer authorized). */
+  /** `queued`: an incorporation the Factory started by itself, waiting for its Execution; `authorized` (older records only): a discard or
+   * an incorporation an operator's answer authorized. */
   state: 'queued' | 'authorized' | 'executing' | 'consumed' | 'superseded' | 'failed';
   executionId: string | null;
-  /** `failed`: why the reconciliation produced nothing publishable (the branch is evaluated again and a new Question asked). */
+  /** `failed`: why the reconciliation produced nothing publishable (the branch is evaluated again). */
   failure?: string[] | null;
 };
 /** Pinned GitHub identity of the Factory App's bot user (from GET /app and the bot user), the only author an own PR may have. */
@@ -1161,8 +1163,8 @@ export type PublicationDiscovery = {
  * linking would be unsafe (unknown PR/change, several candidates, outcome not confirmed after an attempt...), explicit operator decision.
  */
 export type PublicationView = {
-  /** Ticket 21: `diverged` = a remote change not attributable to the Factory waits for the operator's answer (Question); `reconciling` = the
-   * answer authorized incorporating it and a reconciliation Execution is queued/running; `base-changed` = the own PR's base was changed by
+  /** `diverged` = the Factory's own head lost a commit someone else pushed: blocked until that commit is pushed back (re-read each cycle);
+   * `reconciling` = the Factory incorporates a human change and a reconciliation Execution is queued/running; `base-changed` = the own PR's base was changed by
    * someone else: nothing continues until the base is restored (re-read each cycle). */
   state: 'not-publishable' | 'awaiting-discovery' | 'requested' | 'published' | 'blocked' | 'diverged' | 'reconciling' | 'base-changed';
   basisExecutionId: string;
@@ -1201,7 +1203,7 @@ export type PublicationView = {
   refsBefore?: Record<string, string> | null;
   /** The own PR a requested publication updates (a later verified basis); null = create. */
   update?: number | null;
-  /** Ticket 21: divergences of the own branch presented to the operator (latest last, bounded) and the authorization in force. */
+  /** Divergences of the own branch (latest last, bounded) and the reconciliation in force. */
   divergences?: DivergenceView[];
   reconciliation?: ReconciliationView | null;
   /** Ticket 21: the own PR's base observed changed (from the Work's base), until restored. */
@@ -1214,7 +1216,7 @@ export type PublicationView = {
     to: { branch: string; head: string };
     at: string;
   } | null;
-  /** Review HIGH: commits pushed by others whose loss the operator explicitly authorized (`discard <tip>`): no longer required at linking. */
+  /** Commits pushed by others whose loss an operator's answer authorized in an older record (`discard <tip>`): no longer required at linking. */
   waived?: string[];
   /** Ticket 61: the latest operator re-evaluation of a block (`reevaluate-publication`). `pending`: the next discovery pass re-reads the remote
    * and re-applies the rule to `refsBefore`; `accepted`: the block lifted with the decision `outcome` (acceptance A6: `null` when the request itself returned a
@@ -1360,7 +1362,9 @@ export type QuestionView = {
   executionId: string;
   invocationId: string;
   recordedAt: string;
-  /** `controller-divergence` (ticket 21): asked by Control itself about a concrete remote divergence (no worker; `executionId` is the basis). */
+  /** `controller-divergence`: asked by Control itself about a concrete divergence (no worker; `executionId` is the basis): the Work branch
+   * absent from origin (its reference is the Question itself), or, in older records, a remote change of the publication (its reference is the
+   * divergence; factory-storage-7-to-8 withdrew every one still open, and none is asked any more). */
   /** `records-recovery` (ticket 27): the complete request the worker preserved, recovered from Records at boot after its notification/ACK was lost. */
   /** `controller-budget`: asked by Control itself because a budget counter of the Work is exhausted, or because the Work stopped where trying
    * again by itself is not safe (`executionId` is the Work's latest, if any). */
@@ -1383,7 +1387,8 @@ export type QuestionView = {
   };
   content: { question: string; context: string; sha256: string; reference: { workId: string; id: string } };
   destination: { kind: 'issue'; ticket: TicketRef };
-  /** `withdrawn`: closed unanswered by the cancellation of its Work; it can no longer be answered and protects nothing. */
+  /** `withdrawn`: closed unanswered (the cancellation of its Work, its subject resolved another way, or a publication divergence Question
+   * retired by factory-storage-7-to-8); it can no longer be answered and protects nothing. */
   state: 'open' | 'answered' | 'withdrawn';
   /** Ticket 27: `unconfirmed` = a possibly sent POST whose complete discovery found nothing (never reposted automatically; discovered again). */
   publication: {
@@ -2170,7 +2175,15 @@ export type WorkView = {
     | {
         at: string;
         event: 'question-recorded' | 'question-published' | 'question-answered' | 'question-refused' | 'question-withdrawn';
-        origin: 'controller-dispatch' | 'controller-publication' | 'controller-cycles' | 'github-comment' | 'local-cli' | 'records-recovery' | 'jira-comment';
+        origin:
+          | 'controller-dispatch'
+          | 'controller-publication'
+          | 'controller-cycles'
+          | 'github-comment'
+          | 'local-cli'
+          | 'records-recovery'
+          | 'jira-comment'
+          | 'storage-migration';
         questionId: string;
         detail?: string;
       }
@@ -2233,6 +2246,7 @@ export type WorkView = {
           | 'publication-base-changed'
           | 'publication-base-restored'
           | 'reconciliation-failed'
+          | 'publication-commit-lost'
           | /* ticket 61 */ 'publication-reevaluated'
           | /* acceptance A6 */ 'publication-block-lifted'
           | 'stack-joined'

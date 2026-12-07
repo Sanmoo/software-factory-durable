@@ -1,18 +1,13 @@
-import { factoryCommitIdentity, questionMarkerPrefix } from '../../contracts/index.js';
+import { factoryCommitIdentity } from '../../contracts/index.js';
 import type { BranchObservation, DivergenceComparison, DivergenceView, PreservationView, PublicationView, ReconciliationRequest } from '../types.js';
 import { fenced, ticketBriefSection, type TicketBrief } from './continuation.js';
 import { preservationClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import type { KnownRemote } from './publication.js';
-import { questionLimits } from './questions.js';
 import { reconciliationInForce } from './reconciliation.js';
 
-// Pure rules of the divergences of the Work branch: what the Factory knows of its own remote history, the operator Question that presents
-// a lost human change, the reading of its answer (an authorization of exactly that divergence, or nothing) and the reconciliation
-// instruction with which the Factory incorporates a human change by itself. No I/O, clock or randomness: callers supply every fact.
+// Pure rules of the divergences of the Work branch: what the Factory knows of its own remote history and the reconciliation instruction with
+// which the Factory incorporates a human change by itself. No I/O, clock or randomness: callers supply every fact.
 
-const control = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
-/** Data quoted from GitHub (commit subjects, author names, paths): single line, no control characters, bounded. */
-const line = (text: string, max: number) => text.replace(control, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 const sha = (observation: BranchObservation | null) => (observation?.state === 'present' ? observation.sha : null);
 
 /**
@@ -38,8 +33,8 @@ export function knownRemote(
         : publication.linkedHeads?.length
           ? { state: 'present', sha: publication.linkedHeads.at(-1)! }
           : null;
-  // Every commit someone else pushed that Control observed (divergences; discovery tips) is required at linking unless an explicit answer
-  // waived it or the Factory authored every one of its commits.
+  // Every commit someone else pushed that Control observed (divergences; discovery tips) is required at linking unless an answer of an
+  // older record waived it or the Factory authored every one of its commits.
   const own = new Set(heads);
   const required = [
     ...(publication.divergences ?? []).map(item => ({ tip: item.current })),
@@ -73,95 +68,6 @@ export const preservationTips = (known: KnownRemote) =>
   [...new Set((known.required ?? []).map(item => item.tip).filter(tip => !known.waived?.includes(tip)))].slice(0, 12);
 /** The tip the discovery compares the current remote tip against (the expectation, when it is a commit). */
 export const comparisonBase = (known: KnownRemote) => sha(known.expected);
-
-export const answerKeywords = Object.freeze({ incorporate: 'incorporate', discard: 'discard' });
-/**
- * The Question text Control publishes on the Ticket when the Factory's own head does not preserve a commit someone else pushed (a `lost`
- * divergence; a human `change` is incorporated without a Question). Bounded to the Question limits; GitHub data are quoted on single lines
- * and fenced by the published body.
- */
-export function divergenceQuestion(
-  divergence: Omit<DivergenceView, 'questionId' | 'state' | 'resolvedAt' | 'answer'>,
-  workId: string,
-): { question: string; context: string } {
-  const pr = divergence.pullRequest ? `pull request #${divergence.pullRequest.number}` : 'no linked pull request';
-  const expected = sha(divergence.expected) ?? 'absent';
-  const where = `the branch ${line(divergence.branch, 200)} of ${line(divergence.repository, 140)} (${pr}, base ${line(divergence.base, 200)})`;
-  const reply = [
-    `Nothing is linked or written until you answer. Reply exactly "${answerKeywords.discard} ${divergence.current}" to accept that this commit is NOT kept. To keep it, push it ` +
-      'back onto the branch yourself (for example merge it again) and reply anything else: the branch is then evaluated again and a new Question asked.',
-  ];
-  const header = `Work ${workId}: the Factory's own head on ${where} does NOT preserve commit ${divergence.current}, pushed by someone else (${divergence.uncertainties[0] ?? 'see context'}).`;
-  const refs =
-    `Known Factory tip (lease expectation): ${expected}. Current remote tip: ${divergence.uncertainties[0]?.split(':')[1] ?? 'unknown'}. ` +
-    `Local Factory result (verified, not pushed): ${divergence.local ?? 'unknown'}.`;
-  const scope =
-    'The authorization covers only this divergence: a later remote change needs a new answer; it does not change the request, its scope or the budget.';
-  // Bounded: the reply instruction and the refs are never dropped; the header is shortened first, then the scope note.
-  let question = [header, refs, ...reply, scope].join('\n');
-  if (question.length > questionLimits.question) question = [header.slice(0, 300), refs, ...reply].join('\n');
-  if (question.length > questionLimits.question) question = [refs, ...reply].join('\n').slice(0, questionLimits.question);
-  const comparison = divergence.comparison;
-  const uncertainties = divergence.uncertainties.length
-    ? `Uncertainties: ${divergence.uncertainties
-        .slice(0, 8)
-        .map(item => line(item, 120))
-        .join(', ')}.`
-    : 'Uncertainties: none recorded.';
-  const build = (commits: number, files: number) => {
-    if (comparison.state !== 'complete') return [`Differences not established (${line(comparison.code, 80)}).`, uncertainties].join('\n');
-    const listed = comparison.commits.slice(0, commits);
-    const shown = comparison.files.slice(0, files);
-    return [
-      `Comparison ${comparison.from}...${comparison.to}: ${line(comparison.status, 32)}, ahead ${comparison.aheadBy}, behind ${comparison.behindBy}${comparison.truncated ? ' (truncated by GitHub)' : ''}.`,
-      'Commits (sha | GitHub account when GitHub links it, else unproven | name | subject):',
-      ...listed.map(
-        commit =>
-          `- ${commit.sha} | ${commit.author ? `@${line(commit.author.login, 39)} (id ${commit.author.id})` : 'account unproven'} | ` +
-          `${line(commit.authorName ?? '-', 60)} | ${line(commit.subject, 100)}`,
-      ),
-      ...(comparison.commits.length > listed.length ? [`- (+${comparison.commits.length - listed.length} more commits)`] : []),
-      ...(comparison.files.length
-        ? [
-            `Files: ${shown.map(path => line(path, 120)).join(', ')}${comparison.files.length > shown.length ? ` (+${comparison.files.length - shown.length} more)` : ''}`,
-          ]
-        : []),
-      uncertainties,
-    ].join('\n');
-  };
-  let context = build(20, 30);
-  // Never the uncertainties line: the commit and file lists shrink, with an explicit "+N more".
-  for (const [commits, files] of [
-    [10, 15],
-    [5, 8],
-    [2, 3],
-    [0, 0],
-  ] as const) {
-    if (context.length <= questionLimits.context) break;
-    context = build(commits, files);
-  }
-  context = context.split(questionMarkerPrefix).join('(marker)').slice(0, questionLimits.context);
-  return { question, context };
-}
-
-export type ReconciliationAnswer =
-  | { decision: 'incorporate' }
-  | { decision: 'discard' }
-  | { decision: 'not-authorized'; code: 'ANSWER_NOT_AN_AUTHORIZATION' | 'DISCARD_TIP_MISMATCH' | 'LOST_CHANGE_NOT_INCORPORABLE' };
-/**
- * The answer authorizes ONLY the concrete divergence presented, and only in its EXACT form (review LOW): `incorporate` alone (the default
- * proposal) or `discard <current tip>` alone. Anything else — a generic approval, extra text, another tip — authorizes nothing and the
- * branch is evaluated again (a new Question). A LOST change (the Factory's head no longer holds it) can only be explicitly discarded; to
- * restore it the operator pushes it back, and the next evaluation asks again.
- */
-export function reconciliationAnswer(text: string, divergence: Pick<DivergenceView, 'current' | 'kind'>): ReconciliationAnswer {
-  const answer = text.trim();
-  if (answer === answerKeywords.incorporate)
-    return divergence.kind === 'lost' ? { decision: 'not-authorized', code: 'LOST_CHANGE_NOT_INCORPORABLE' } : { decision: 'incorporate' };
-  const discard = /^discard ([0-9a-f]{40})$/.exec(answer);
-  if (discard) return discard[1] === divergence.current ? { decision: 'discard' } : { decision: 'not-authorized', code: 'DISCARD_TIP_MISMATCH' };
-  return { decision: 'not-authorized', code: /^discard\b/.test(answer) ? 'DISCARD_TIP_MISMATCH' : 'ANSWER_NOT_AN_AUTHORIZATION' };
-}
 
 /**
  * The duties of a reconciliation activation, identical to an implementation's: every documented Validation gate re-run and DECLARED with

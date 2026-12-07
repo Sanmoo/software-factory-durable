@@ -450,13 +450,13 @@ test('the linking keeps no SHA of commits the Factory authored, whoever pushed t
   }
 });
 
-test('a rebasing repair may rewrite the commits a linked own head already incorporated, never a divergence still awaiting its answer', () => {
+test('a rebasing repair may rewrite the commits a linked own head already incorporated, never a lost commit', () => {
   const conflict = [reason('MERGE_CONFLICT', 'main')];
   const branch = {
     ...publication,
     divergences: [
       { current: '5'.repeat(40), state: 'resolved', comparison: { state: 'unknown', code: 'x' } },
-      { current: '6'.repeat(40), state: 'awaiting-answer', comparison: { state: 'unknown', code: 'x' } },
+      { current: '6'.repeat(40), state: 'blocked', comparison: { state: 'unknown', code: 'x' } },
     ],
   } as unknown as PublicationView;
   const known = knownRemote(branch, false, false);

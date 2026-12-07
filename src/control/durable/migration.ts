@@ -2,6 +2,7 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { installation, works, type ControllerRunEnd } from './admission.js';
 import { defineDoc, type JsonObject } from '@earendil-works/pi-durable';
 import { currentFormat, inspectStorage, migrationPath, migrationPathId, preservedCanonical, storedKeys, type StorageInspection } from './format.js';
+import { questions } from './questions.js';
 import { openStore, type Session } from './store.js';
 
 export type MigrationResult =
@@ -28,10 +29,15 @@ const applied = (inspection: StorageInspection, upgradeId: string) =>
   inspection.kind === 'storage' && (inspection.installation?.migrations ?? []).some(item => (item as { upgradeId?: unknown }).upgradeId === upgradeId);
 
 const intoSlotsPerAdapter = (path: readonly { id: string }[]) => path.some(step => step.id === 'factory-storage-4-to-5');
-/** Format 6 holds no Work of version 1, format 7 none of version 2: a path into either reads each one in its commit, which stores it converted. */
-const rewritesWorks = new Set(['factory-storage-5-to-6', 'factory-storage-6-to-7']);
+/**
+ * Format 6 holds no Work of version 1, format 7 none of version 2 and format 8 none of version 3 nor any Question of version 1: a path into
+ * any of them reads each one in its commit, which stores it converted.
+ */
+const rewritesWorks = new Set(['factory-storage-5-to-6', 'factory-storage-6-to-7', 'factory-storage-7-to-8']);
 const worksToRewrite = (storagePath: string, path: readonly { id: string }[]) =>
   path.some(step => rewritesWorks.has(step.id)) ? storedKeys(storagePath, 'factory.work') : Promise.resolve([]);
+const questionsToRewrite = (storagePath: string, path: readonly { id: string }[]) =>
+  path.some(step => step.id === 'factory-storage-7-to-8') ? storedKeys(storagePath, 'factory.question') : Promise.resolve([]);
 /**
  * The supported path from `format` to the current one. Format 5 knows the adapter of every held Slot and an older one names none, so a
  * path into it is refused while a Slot is held: a held Slot is never given an adapter by guess.
@@ -44,7 +50,7 @@ function plannedPath(format: number, heldSlots: number) {
 
 /**
  * The supported migration path from the
- * detected format to the current one (6→7, 5→6 then 6→7, ..., or 1→2 first), executed only when the upgrade explicitly requests it, as ONE Session commit with one record per step (all or
+ * detected format to the current one (7→8, 6→7 then 7→8, ..., or 1→2 first), executed only when the upgrade explicitly requests it, as ONE Session commit with one record per step (all or
  * nothing: an interruption leaves the older format untouched, or the current format complete with this upgrade's records). Idempotent per
  * `upgradeId`, so an interrupted upgrade can complete it. Afterwards the preserved documents (ids, index/cycles, FIFO sequence, Questions and
  * answers, Slots/reservations, limits, effects, history) must be EXACTLY those before (a Work compared in its current record), or the result is an error. The caller holds the flock.
@@ -75,16 +81,18 @@ export async function migrateStorage(
   if (!expected(before)) return { kind: 'refused', code: 'MIGRATION_VERIFICATION_FAILED', inspection: before };
   const unchanged = before.installation?.preservedCanonical;
   const rewritten = await worksToRewrite(storagePath, path);
+  const asked = await questionsToRewrite(storagePath, path);
   const store = await openStore(storagePath, { purpose: 'migration' });
   try {
     try {
       await store.session.commit(async tx => {
         // Read at its stored version and converted in memory by the definition; this commit is the only one that persists the current version.
         const current = await tx.doc(installation);
-        // Verified BEFORE the commit: the converted document keeps exactly the preserved fields (only the Works are written besides it).
+        // Verified BEFORE the commit: the converted document keeps exactly the preserved fields (only the Works and Questions are written besides it).
         if (preservedCanonical(JSON.parse(JSON.stringify(current)) as JsonObject) !== unchanged) throw new Error('MIGRATION_VERIFICATION_FAILED');
         if (intoSlotsPerAdapter(path)) await tx.retireDoc(installationSlots);
         for (const key of rewritten) await tx.doc(works, key, null);
+        for (const key of asked) await tx.doc(questions, key, null);
         const at = new Date().toISOString();
         for (const step of path)
           current.storage.migrations.push({
