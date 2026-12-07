@@ -1,6 +1,6 @@
 import type { BootUsageReport, Diagnostic, EnvironmentBuildReport, RepositoryFetchCredentials } from '../../contracts/index.js';
 import type { ArtifactSeed } from '../artifact-seeds.js';
-import { selectSandboxAdapter } from '../configuration.js';
+import { selectAdapterProfile } from '../configuration.js';
 import type { EnvironmentRef, EnvironmentRequest, PrepareResult } from '../prepare.js';
 import { defaultBootClock, type BootClock, type BootDependencies, type ObservationTimer } from '../boot/life.js';
 import { createLambdaCliService } from './cli-service.js';
@@ -62,9 +62,8 @@ export async function cleanupLambdaImages({
   image?: string | undefined;
   confirm: boolean;
 }): Promise<ImageCleanupResult | null> {
-  const selection = selectSandboxAdapter(configuration);
-  if (selection.status !== 'selected' || selection.adapter !== 'lambda') return null;
-  const profile = selection.configuration;
+  const { profile } = selectAdapterProfile(configuration, 'lambda');
+  if (!profile) return null;
   return cleanupInstallationImages({ root, service: lambdaService({ awsProfile: profile.awsProfile, region: profile.region }), profile, image, confirm });
 }
 
@@ -85,10 +84,10 @@ export async function reconcileLambdaRuntime({
   lambdaService?: LambdaServiceFactory;
   lambdaBootClock?: BootClock;
 }): Promise<LambdaRuntimeReconciliation | { status: 'not-applicable' }> {
-  const selection = selectSandboxAdapter(configuration);
-  if (selection.status !== 'selected' || selection.adapter !== 'lambda') return { status: 'not-applicable' };
+  const { profile } = selectAdapterProfile(configuration, 'lambda');
+  if (!profile) return { status: 'not-applicable' };
   try {
-    return await reconcileLambdaInstallation({ root, service: lambdaService, clock: lambdaBootClock }, selection.configuration);
+    return await reconcileLambdaInstallation({ root, service: lambdaService, clock: lambdaBootClock }, profile);
   } catch {
     return { status: 'unavailable', code: 'MICROVM_INVENTORY_UNAVAILABLE', detail: 'the inventory could not be completed or recorded' };
   }
@@ -128,9 +127,9 @@ export function createLambdaSandbox({
       artifactSeeds,
       boots: lambdaBoots,
       launch: (configuration, environment) => {
-        const selection = selectSandboxAdapter(configuration);
-        if (selection.status !== 'selected' || selection.adapter !== 'lambda') return null;
-        return () => lambdaLaunch(root, environment, selection.configuration, lambdaService);
+        const { profile } = selectAdapterProfile(configuration, 'lambda');
+        if (!profile) return null;
+        return () => lambdaLaunch(root, environment, profile, lambdaService);
       },
       bootOwner: lambdaBootOwner,
       workerLauncher: lambdaWorkerLauncher,
@@ -162,9 +161,8 @@ export function createLambdaSandbox({
     }): Promise<PrepareResult> {
       // Under the Lambda adapter Prepare guarantees the MicroVM image of the environment key. There is no host
       // checkout, disk or artifact seed (the clone happens in the guest at start): the result carries the environment and its base.
-      const selection = selectSandboxAdapter(configuration);
-      if (selection.status !== 'selected' || selection.adapter !== 'lambda') return { status: 'failure', code: 'SANDBOX_CONFIGURATION_INVALID' };
-      const profile = selection.configuration;
+      const { profile } = selectAdapterProfile(configuration, 'lambda');
+      if (!profile) return { status: 'failure', code: 'SANDBOX_CONFIGURATION_INVALID' };
       try {
         return await prepareLambdaImage({
           root,
@@ -185,19 +183,12 @@ export function createLambdaSandbox({
     },
     /** `concurrency`: the installation's Builder concurrency, for the adapter's own capacity diagnostic. */
     async validate(configuration: unknown, { concurrency }: { concurrency?: number } = {}) {
-      const selection = selectSandboxAdapter(configuration);
+      const selected = selectAdapterProfile(configuration, 'lambda');
       // A Lambda installation is diagnosed against its AWS account. An
       // invalid profile names no account, so nothing is contacted. Nothing is created or started.
-      if (selection.status !== 'selected' || selection.adapter !== 'lambda')
-        return {
-          configuration: {
-            valid: false as const,
-            errors: selection.status === 'refused' ? selection.errors : [{ code: 'SANDBOX_CONFIGURATION_INVALID' as const, path: 'sandbox.adapter' }],
-          },
-          checks: [] as Diagnostic[],
-          versions: {} as Record<string, string | null>,
-        };
-      const profile = selection.configuration;
+      if (!selected.profile)
+        return { configuration: { valid: false as const, errors: selected.errors }, checks: [] as Diagnostic[], versions: {} as Record<string, string | null> };
+      const { profile } = selected;
       return {
         configuration: { valid: true as const, effective: profile },
         versions: {} as Record<string, string | null>,
