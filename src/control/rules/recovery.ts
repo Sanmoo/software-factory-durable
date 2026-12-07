@@ -155,7 +155,6 @@ const preparationRefusals = new Set([
   'ARTIFACT_SEED_INVALID',
   'ARTIFACT_SEED_PATH_UNSAFE',
   'INSUFFICIENT_STORAGE_FOR_PREPARATION',
-  'GUEST_ASSETS_INVALID',
   'ENVIRONMENT_CLEANUP_PENDING',
   'SANDBOX_CONFIGURATION_INVALID',
   'CHECKOUT_NOT_COMPOSED',
@@ -547,20 +546,19 @@ export function automaticStartRemedy(code: string): { kind: 'retry' } | null {
 /** `RECOVERY_BLOCKED` by a boot/preparation refusal (ticket 50), with its explicit exit (operator retry through one operational recovery). */
 export function blockedStartImpediment(workId: string, code: string, detail: string | null, since: string): Impediment {
   const remedies = remediesFor(code);
-  const why =
-    code.endsWith('ENVIRONMENT_CONFIGURATION_MISMATCH') || code === 'START_GUEST_ASSET_PIN_MISMATCH'
-      ? ' The configuration changed what identifies the prepared environment (profile, disk size or guest assets; memory/vCPU never do): restore it ' +
-        'and retry, or `factory cancel` + `factory new` for a NEW environment (the current one and its unpublished work are not reused).'
-      : isEnvironmentBuildRefusal(code)
-        ? " The environment could not be built from the Work's pinned .factory/Dockerfile, or the image it built does not meet the Environment " +
-          'contract; the cause is above. Fix .factory/ on the base branch and start a NEW cycle (this Work stays pinned to its declaration), or ' +
-          'retry if the cause was transient (e.g. a moving base tag): the retry builds the same declaration again.'
-        : retriesEnvironmentBase(code)
-          ? " The environment base (the base disk of the repository's declared .factory/environment.yaml) could not be prepared; the cause is above. " +
-            'Nothing else was installed instead (no other version or image). Fix the cause (e.g. a version no longer in the Alpine mirror: update the ' +
-            'declaration on the base branch and start a NEW cycle, since this Work stays pinned to its declaration), or retry if it was transient: the ' +
-            'retry sets the failed attempt aside and prepares the base again.'
-          : '';
+  const why = code.endsWith('ENVIRONMENT_CONFIGURATION_MISMATCH')
+    ? ' The record of the prepared environment does not match this Work: restore it ' +
+      'and retry, or `factory cancel` + `factory new` for a NEW environment (the current one and its unpublished work are not reused).'
+    : isEnvironmentBuildRefusal(code)
+      ? " The environment could not be built from the Work's pinned .factory/Dockerfile, or the image it built does not meet the Environment " +
+        'contract; the cause is above. Fix .factory/ on the base branch and start a NEW cycle (this Work stays pinned to its declaration), or ' +
+        'retry if the cause was transient (e.g. a moving base tag): the retry builds the same declaration again.'
+      : retriesEnvironmentBase(code)
+        ? " The environment base (the base disk of the repository's declared .factory/environment.yaml) could not be prepared; the cause is above. " +
+          'Nothing else was installed instead (no other version or image). Fix the cause (e.g. a version no longer in the Alpine mirror: update the ' +
+          'declaration on the base branch and start a NEW cycle, since this Work stays pinned to its declaration), or retry if it was transient: the ' +
+          'retry sets the failed attempt aside and prepares the base again.'
+        : '';
   return impediment(
     {
       code: 'RECOVERY_BLOCKED',

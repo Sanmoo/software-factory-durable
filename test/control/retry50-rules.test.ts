@@ -44,7 +44,7 @@ test('AC1: lack of memory/disk at boot or preparation is transient (no block), w
     assert.equal(blockingStartRefusal(item), false, `${item} never needs an operator retry`);
   }
   assert.deepEqual([0, 1, 2, 3, 9].map(bootCapacityWait), [15, 60, 300, 300, 300]);
-  for (const item of ['START_PRESERVED_DISK_CHECK_REQUIRED', 'PREPARE_ENVIRONMENT_CONFIGURATION_MISMATCH', code, 'START_GUEST_ASSET_PIN_MISMATCH']) {
+  for (const item of ['START_PRESERVED_DISK_CHECK_REQUIRED', 'PREPARE_ENVIRONMENT_CONFIGURATION_MISMATCH', code]) {
     assert.deepEqual(classifyInterruption(item), { kind: 'blocking', code: item }, item);
     assert.ok(blockingStartRefusal(item) && blockedStartCodePattern.test(item), item);
   }
@@ -70,10 +70,15 @@ test('AC2: the impediment names the refusal, its detail and the exact retry comm
   assert.ok(seed.nextStep.includes('factory/skill-pack/v8/skills/tdd/SKILL.md'), 'the divergent file is shown');
   assert.ok(seed.nextStep.includes(`factory resume w-1 --retry-blocked-start ${code} --request-id <id>`), seed.nextStep);
   assert.ok(seed.nextStep.includes('--remedy recreate-artifact-seed'), 'recreating the seed is offered');
-  const mismatch = blockedStartImpediment('w-1', 'PREPARE_ENVIRONMENT_CONFIGURATION_MISMATCH', 'sandbox.diskGiB 40 -> 60', '2026-11-19T10:00:00.000Z');
-  assert.match(mismatch.nextStep, /sandbox\.diskGiB 40 -> 60.*memory\/vCPU never do.*NEW environment/);
+  const mismatch = blockedStartImpediment(
+    'w-1',
+    'PREPARE_ENVIRONMENT_CONFIGURATION_MISMATCH',
+    'the image record does not belong to this Work',
+    '2026-11-19T10:00:00.000Z',
+  );
+  assert.match(mismatch.nextStep, /does not belong to this Work.*NEW environment/);
   assert.deepEqual([remediesFor(code), remediesFor('START_PRESERVED_DISK_CHECK_REQUIRED')], [['recreate-artifact-seed'], []]);
-  assert.equal(blockedStartImpediment('w-1', 'START_GUEST_ASSETS_INVALID', null, '2026-11-19T10:00:00.000Z').nextStep.includes('--remedy'), false);
+  assert.equal(blockedStartImpediment('w-1', 'START_CHECKOUT_INVALID', null, '2026-11-19T10:00:00.000Z').nextStep.includes('--remedy'), false);
 });
 
 test('AC2: accepted only for exactly the blocking refusal of a current open Work, ceased, released, without Slot; remedy only where it applies', () => {
@@ -128,7 +133,7 @@ test('the Factory retries a refused start by itself only by preparing the enviro
     'START_PRESERVED_DISK_CHECK_REQUIRED',
     'START_ENVIRONMENT_CONFIGURATION_MISMATCH',
     'PREPARE_ENVIRONMENT_CONFIGURATION_MISMATCH',
-    'START_GUEST_ASSETS_INVALID',
+    'START_CHECKOUT_INVALID',
   ])
     assert.equal(automaticStartRemedy(other), null, `${other} stays an operator block`);
 });

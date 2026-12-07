@@ -71,7 +71,7 @@ async function own(root: string): Promise<number> {
   process.umask(0o077);
   const paths = await controllerPaths(root);
   await verifyControllerLock(paths.lockPath);
-  // A distributed release must pass its checks (manifest, location, explicit selection, Node range, private directories, guest asset pin)
+  // A distributed release must pass its checks (manifest, location, explicit selection, Node range, private directories)
   // BEFORE storage; a development checkout carries no release and composes no execution (EXECUTION_NOT_ENABLED).
   const release = await inspectRelease(paths.root, applicationRoot());
   const blocked = release.checks.filter(check => check.status === 'blocked');

@@ -127,8 +127,8 @@ test('AC1: lack of memory at boot returns the Work to its queue behind a capacit
 });
 
 test('AC2: another boot refusal blocks at once (Slot freed); only the exact code is retried, audited and deduplicated, through ONE operational recovery', async t => {
-  const code = 'START_GUEST_ASSETS_INVALID';
-  const h = await harness(t, { start: [{ status: 'failure', code: 'GUEST_ASSETS_INVALID' }] });
+  const code = 'START_CHECKOUT_INVALID';
+  const h = await harness(t, { start: [{ status: 'failure', code: 'CHECKOUT_INVALID' }] });
   const work = await h.blocked();
   const execution = work.execution!;
   assert.deepEqual(
@@ -260,10 +260,10 @@ test('AC1/AC2 after a restart (pilot 35 state): held refusals of an earlier cont
     [['boot', 'requeued']],
   );
 
-  const assets = await harness(t, { start: [{ status: 'indeterminate', code: 'GUEST_ASSETS_INVALID' }] });
+  const assets = await harness(t, { start: [{ status: 'indeterminate', code: 'CHECKOUT_INVALID' }] });
   await assets.until(async () => (await assets.work())?.execution?.state === 'held', 'held');
   await assets.restart();
   work = await assets.work();
-  assert.deepEqual([work.execution!.blockedStart!.code, work.execution!.blockedStart!.cessation], ['START_GUEST_ASSETS_INVALID', 'confirmed']);
-  assert.deepEqual(outcome(await assets.retry(work.work_id, 'START_GUEST_ASSETS_INVALID', 'r50-restart')), ['accepted', null]);
+  assert.deepEqual([work.execution!.blockedStart!.code, work.execution!.blockedStart!.cessation], ['START_CHECKOUT_INVALID', 'confirmed']);
+  assert.deepEqual(outcome(await assets.retry(work.work_id, 'START_CHECKOUT_INVALID', 'r50-restart')), ['accepted', null]);
 });

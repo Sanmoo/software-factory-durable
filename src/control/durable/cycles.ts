@@ -398,11 +398,11 @@ const seedOfDetail = (detail: string | null) => {
 };
 
 /**
- * Ticket 50: `resume <work> --retry-blocked-start <code> [--remedy <name>]` — the GENERIC operator exit of a recovery blocked by a refused
- * boot/preparation (ticket 47 reuses it for START_PRESERVED_DISK_CHECK_REQUIRED). ONE commit (deduplicated by request identity) revalidates the
+ * `resume <work> --retry-blocked-start <code> [--remedy <name>]` — the GENERIC operator exit of a recovery blocked by a refused
+ * boot/preparation. ONE commit (deduplicated by request identity) revalidates the
  * block against the durable facts (exact code, the refused Execution released after confirmed cessation, nothing started, no Slot/activity),
  * records the operator's decision on that Execution with history, lifts ONLY that `RECOVERY_BLOCKED` and requests ONE operational recovery
- * through ticket 26's ordinary path (persisted wait; one `recoveries` unit at the confirmed start; an already pending one is kept, never a
+ * through the ordinary path (persisted wait; one `recoveries` unit at the confirmed start; an already pending one is kept, never a
  * second). A remedy is recorded for the NEXT preparation/boot only. Nothing is launched here.
  */
 async function acceptBlockedStartRetry(
