@@ -41,13 +41,8 @@ function below(work: PileWork, records: readonly PileWork[]): PileWork | null {
 
 const ticketOf = (work: PileWork) => (work.ticket.tracker === 'github' ? `#${work.ticket.number}` : work.ticket.key);
 
-/**
- * A Dependency as the Work's evaluation names it: by its index key; a Jira Card's reason by its URL, and a GitHub blocker recorded before
- * the key by its issue.
- * shortcut: `issueId` and `url` (and the fallback of `names`) only match evaluations recorded before the index key; remove once a storage migration
- * rewrites them or no Work recorded before the neutral observation remains.
- */
-export type NamedDependency = { ticket?: string | null | undefined; issueId?: number | undefined; url?: string | undefined };
+/** A Dependency as the Work's evaluation names it: by its index key. */
+export type NamedDependency = { ticket?: string | null | undefined };
 /**
  * The stop of a Work by its pile: the first Work below it closed without merge or cancelled, before a delivered one ends the pile.
  * `dependencies`: the Work's Dependencies, to tell whether the stopped Work is one of them.
@@ -67,9 +62,7 @@ const stoppedOf = (work: PileWork) => ({
   ticket: ticketOf(work),
   pullRequest: work.closure?.pullRequest ?? work.publication?.pullRequest?.number ?? null,
 });
-const names = (dependency: NamedDependency, work: PileWork) =>
-  dependency.ticket === ticketKey(work.ticket) ||
-  (work.ticket.tracker === 'github' ? dependency.issueId === work.ticket.issueId : Boolean(dependency.url?.endsWith(`/browse/${work.ticket.key}`)));
+const names = (dependency: NamedDependency, work: PileWork) => dependency.ticket === ticketKey(work.ticket);
 
 /**
  * Whether `pullRequest` is right above `basePullRequest` in a stack's pull requests, bottom to top. A pull request missing from the order

@@ -25,15 +25,8 @@ function waiting(work: ListWorkSummary, phase: Phase): string | null {
   return phase.waitingFor ?? work.pendingRecovery?.reason ?? work.bootDeferral?.code ?? work.dispatch.capacityWait?.code ?? null;
 }
 
-/**
- * The Base the Work started over, by its label; one recorded before it, by its Card key or issue number (Control's `stackBaseLabel`).
- * shortcut: `key`/`number` only name a Base recorded before its label; remove once a storage migration
- * rewrites them or no Work recorded before the neutral observation remains.
- */
-function startedOver(work: ListWorkSummary): string | null {
-  const base: { label?: string; key?: string; number?: number } | undefined = work.dependencies.latest?.stackedOn;
-  return base ? (base.label ?? base.key ?? `#${base.number}`) : null;
-}
+/** The Base the Work started over, by its label. */
+const startedOver = (work: ListWorkSummary) => work.dependencies.latest?.stackedOn?.label ?? null;
 
 function dependency(work: ListWorkSummary): Dimension {
   const conclusion = work.dependencies.latest?.conclusion;

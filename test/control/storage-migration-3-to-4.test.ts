@@ -35,9 +35,9 @@ const jiraDocuments = [
   { kind: 'factory.jira-comment', version: 1, key: 'comment-effect-1', value: { effect: { state: 'settled', body: 'kept as written  ' } } },
   { kind: 'factory.jira-link', version: 1, key: 'link-of-work-1', value: { link: { desired: 'https://github.com/acme/project/pull/90', confirmed: true } } },
 ];
-/** The format table of a release that knows no Triage: this release's without formats 4 and 5. */
+/** The format table of a release that knows no Triage: this release's without formats 4 to 6. */
 const beforeTriage = (() => {
-  const { 4: _four, 5: _five, ...older } = controlStorageFormats;
+  const { 4: _four, 5: _five, 6: _six, ...older } = controlStorageFormats;
   return older;
 })();
 
@@ -78,13 +78,17 @@ test('factory-storage-3-to-4 changes only the format identity; Works, Slots, Que
   assert.deepEqual(storedBytesExceptInstallation(path), bytesBefore);
   assert.deepEqual(await installationOf(path), installationBefore);
 
-  // The path goes on to format 5 (factory-storage-4-to-5), which only retires the installation-wide Slots record (no Slot held).
-  const slots = ['factory.slots'];
+  // The path goes on to format 5 (factory-storage-4-to-5), which only retires the installation-wide Slots record (no Slot held), and to
+  // format 6 (factory-storage-5-to-6), which rewrites every Work in its current record (compared by the preserved digest below).
+  const slots = ['factory.slots', 'factory.work'];
   const keptBefore = storedBytesExceptInstallation(path, slots);
   const migrated = await migrateStorage(path, { upgradeId: 'up-4', release: 'triage-1', previousRelease: 'jira-1', expectedDigest: before.preserved!.digest });
-  assert.deepEqual([migrated.kind, migrated.kind === 'migrated' && migrated.migration], ['migrated', 'factory-storage-3-to-4,factory-storage-4-to-5']);
+  assert.deepEqual(
+    [migrated.kind, migrated.kind === 'migrated' && migrated.migration],
+    ['migrated', 'factory-storage-3-to-4,factory-storage-4-to-5,factory-storage-5-to-6'],
+  );
   const after = storage(await inspectStorage(path));
-  assert.deepEqual([after.format, after.operational, after.problems], [5, 'ready', []]);
+  assert.deepEqual([after.format, after.operational, after.problems], [6, 'ready', []]);
   // Every other document: the same rows and the same revisions, as stored. Nothing added, nothing rewritten.
   assert.deepEqual(storedBytesExceptInstallation(path, slots), keptBefore);
   assert.deepEqual(after.preserved, before.preserved);
@@ -95,13 +99,13 @@ test('factory-storage-3-to-4 changes only the format identity; Works, Slots, Que
     'no document created: no Triage request, no other record',
   );
   assert.equal(after.documents['factory.triage-request'], undefined);
-  // The installation: version 5, its format identity 5 and this path's records; pause, history, earlier records and lifecycle as they were.
+  // The installation: version 6, its format identity 6 and this path's records; pause, history, earlier records and lifecycle as they were.
   const installationAfter = await installationOf(path);
-  assert.equal(installationAfter.version, 5);
+  assert.equal(installationAfter.version, 6);
   const { storage: identityBefore, ...restBefore } = installationBefore.value;
   const { storage: identityAfter, ...restAfter } = installationAfter.value;
   assert.deepEqual(restAfter, restBefore);
-  const [record, next, ...unexpected] = ((identityAfter as JsonObject).migrations as JsonObject[]).slice(
+  const [record, next, last, ...unexpected] = ((identityAfter as JsonObject).migrations as JsonObject[]).slice(
     ((identityBefore as JsonObject).migrations as JsonObject[]).length,
   );
   assert.deepEqual(unexpected, []);
@@ -109,7 +113,8 @@ test('factory-storage-3-to-4 changes only the format identity; Works, Slots, Que
   assert.deepEqual(recorded, { upgradeId: 'up-4', migration: 'factory-storage-3-to-4', from: 3, to: 4, release: 'triage-1', previousRelease: 'jira-1' });
   assert.ok(!Number.isNaN(Date.parse(at as string)));
   assert.deepEqual([next!.migration, next!.from, next!.to], ['factory-storage-4-to-5', 4, 5]);
-  assert.deepEqual([(identityBefore as JsonObject).format, (identityAfter as JsonObject).format], [3, 5]);
+  assert.deepEqual([last!.migration, last!.from, last!.to], ['factory-storage-5-to-6', 5, 6]);
+  assert.deepEqual([(identityBefore as JsonObject).format, (identityAfter as JsonObject).format], [3, 6]);
   // Idempotent per upgrade; another upgrade finds nothing to migrate. Neither writes.
   const bytesOfInstallation = JSON.stringify(installationAfter);
   assert.equal(
@@ -135,11 +140,19 @@ test('a release that knows no Triage refuses the storage in format 4, even with 
   const refused = storage(await inspectStorage(path, beforeTriage));
   assert.deepEqual(
     [refused.format, refused.operational, refused.problems],
-    [null, 'incompatible', [{ code: 'STORAGE_DOCUMENT_VERSION_UNSUPPORTED', detail: 'factory.installation version 5 is not part of any known format.' }]],
+    [
+      null,
+      'incompatible',
+      [
+        { code: 'STORAGE_DOCUMENT_VERSION_UNSUPPORTED', detail: 'factory.installation version 6 is not part of any known format.' },
+        // Nor does it know the Works rewritten in their current record (format 6).
+        ...[1, 2].map(() => ({ code: 'STORAGE_DOCUMENT_VERSION_UNSUPPORTED', detail: 'factory.work version 2 is not part of any known format.' })),
+      ],
+    ],
   );
   assert.equal(refused.documents['factory.triage-request'], undefined, 'refused with no Triage request stored');
   // This release reads the same storage as its own format.
-  assert.deepEqual([storage(await inspectStorage(path)).format, storage(await inspectStorage(path)).operational], [5, 'ready']);
+  assert.deepEqual([storage(await inspectStorage(path)).format, storage(await inspectStorage(path)).operational], [6, 'ready']);
 });
 
 test('after the migration the Control runs on the same Works and Question, publishes nothing and creates no Triage request', async t => {
@@ -171,7 +184,7 @@ test('after the migration the Control runs on the same Works and Question, publi
   }
   await time.sleeping();
   const status = (await control.inspect({ kind: 'status' })) as ControlStatus;
-  assert.deepEqual([status.storage.format, status.paused, status.works.total, status.questions.open], [5, true, list.works.length, 1]);
+  assert.deepEqual([status.storage.format, status.paused, status.works.total, status.questions.open], [6, true, list.works.length, 1]);
   assert.deepEqual(
     ((await control.inspect({ kind: 'list' })) as ListView).works.map(work => [work.work_id, work.queue, work.cycle]),
     list.works.map(work => [work.work_id, work.queue, work.cycle]),

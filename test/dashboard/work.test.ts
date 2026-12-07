@@ -182,11 +182,6 @@ test('a Stacked Work shows the Base it is stacked over in the Dependency dimensi
   Object.assign(card.work.dependencies.latest.stackedOn, { label: 'PAG-6' });
   const jira = await rendered('/works/w-1', { show: card });
   assert.match(jira.text, /<dt>Dependência<\/dt>\s*<dd><b>empilhado sobre PAG-6<\/b>/, 'a Card Base is named by its key');
-  const before = structuredClone(stacked) as { work: { dependencies: { latest: { stackedOn: Record<string, unknown> } } } };
-  const { label: _label, ...unlabelled } = before.work.dependencies.latest.stackedOn;
-  before.work.dependencies.latest.stackedOn = { ...unlabelled, number: 6, key: 'PAG-7' };
-  const recorded = await rendered('/works/w-1', { show: before as never });
-  assert.match(recorded.text, /<dt>Dependência<\/dt>\s*<dd><b>empilhado sobre PAG-7<\/b>/, 'a Base recorded before its label, by its key');
 });
 
 test('a Work held by the Harness quota waits for it until its reset', async () => {

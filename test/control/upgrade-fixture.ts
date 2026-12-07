@@ -221,8 +221,8 @@ export function storedBytesExceptInstallation(path: string, except: readonly str
   }
 }
 
-/** The installation document as an older format writes it: format 1 keeps only pause/history; formats 2 to 4 add their storage identity and lifecycle. */
-function olderInstallation(value: JsonObject, format: 1 | 2 | 3 | 4): JsonObject {
+/** The installation document as an older format writes it: format 1 keeps only pause/history; formats 2 to 5 add their storage identity and lifecycle. */
+function olderInstallation(value: JsonObject, format: OlderFormat): JsonObject {
   if (format === 1) return { paused: value.paused, history: value.history } as JsonObject;
   const storage = value.storage as JsonObject | undefined;
   return {
@@ -249,22 +249,25 @@ const olderWork = (value: JsonObject): JsonObject => {
     work: { ...work, execution: withoutAdapter(work.execution as JsonObject | null), previousExecutions: previous.map(withoutAdapter) },
   } as JsonObject;
 };
-/** Before format 5 the Slots are ONE installation-wide record (v1, no key): the held Slots of every adapter record, together. */
-function olderDocuments(documents: { kind: string; key?: string; value: JsonObject; version: number }[]) {
+type OlderFormat = 1 | 2 | 3 | 4 | 5;
+/**
+ * Before format 6 a Work is version 1 (its current value is a valid version-1 one); before format 5 the Slots are ONE installation-wide
+ * record (v1, no key): the held Slots of every adapter record, together.
+ */
+function olderDocuments(documents: { kind: string; key?: string; value: JsonObject; version: number }[], format: OlderFormat) {
+  const older = documents.map(item => (item.kind === 'factory.work' ? { ...item, version: 1, value: format < 5 ? olderWork(item.value) : item.value } : item));
+  if (format === 5) return older;
   const held = Object.assign({}, ...documents.filter(item => item.kind === 'factory.slots').map(item => item.value.held as JsonObject)) as JsonObject;
-  return [
-    ...documents.filter(item => item.kind !== 'factory.slots').map(item => (item.kind === 'factory.work' ? { ...item, value: olderWork(item.value) } : item)),
-    { kind: 'factory.slots', version: 1, value: { held } as JsonObject },
-  ];
+  return [...older.filter(item => item.kind !== 'factory.slots'), { kind: 'factory.slots', version: 1, value: { held } as JsonObject }];
 }
 
 /**
- * Copies `source` (any format) into a NEW storage at `target` as an OLDER format (1 to 4), through the public Pi Durable API with the
- * definitions of that format (every kind except the installation is v1 in formats 1 to 4). `extra` adds documents of the given kind/version
+ * Copies `source` (any format) into a NEW storage at `target` as an OLDER format (1 to 5), through the public Pi Durable API with the
+ * definitions of that format (every kind except the installation is v1 in formats 1 to 4; format 5 differs only by its Slots records). `extra` adds documents of the given kind/version
  * (used to build incompatible storages); `patch` rewrites the value of a copied kind (e.g. a forgotten Work in the Ticket index). Test fixture only.
  */
 export async function writeOlderFormat(
-  format: 1 | 2 | 3 | 4,
+  format: OlderFormat,
   source: string,
   target: string,
   options: {
@@ -274,7 +277,7 @@ export async function writeOlderFormat(
   } = {},
 ) {
   const from = await SqliteStorage.open(await openNodeSqliteDatabase(source));
-  const documents = olderDocuments(await documentsOf(from));
+  const documents = olderDocuments(await documentsOf(from), format);
   await from.close(BACKGROUND_CONTEXT);
   const session = createSession(await SqliteStorage.open(await openNodeSqliteDatabase(target)));
   const all = [
@@ -328,6 +331,9 @@ export const writeFormatThree = (source: string, target: string, options: Parame
 /** `source` re-expressed as a format-4 storage (the format of every release that knows Triage and a single Sandbox adapter). */
 export const writeFormatFour = (source: string, target: string, options: Parameters<typeof writeOlderFormat>[3] = {}) =>
   writeOlderFormat(4, source, target, options);
+/** `source` re-expressed as a format-5 storage (the format of every release whose Works may hold a Dependency evaluation of an older record). */
+export const writeFormatFive = (source: string, target: string, options: Parameters<typeof writeOlderFormat>[3] = {}) =>
+  writeOlderFormat(5, source, target, options);
 
 /** Ticket 33 + 26: the owner is stopped while its Builder still runs and the boot stop cannot be confirmed: the run ends `uncertain`. */
 export async function storageStoppedWithLiveActivity(storagePath: string) {

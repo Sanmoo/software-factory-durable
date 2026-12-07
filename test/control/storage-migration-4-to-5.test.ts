@@ -62,9 +62,9 @@ test('without a held Slot factory-storage-4-to-5 retires the single Slots record
     previousRelease: 'triage-1',
     expectedDigest: before.preserved!.digest,
   });
-  assert.deepEqual([migrated.kind, migrated.kind === 'migrated' && migrated.migration], ['migrated', 'factory-storage-4-to-5']);
+  assert.deepEqual([migrated.kind, migrated.kind === 'migrated' && migrated.migration], ['migrated', 'factory-storage-4-to-5,factory-storage-5-to-6']);
   const after = storage(await inspectStorage(path));
-  assert.deepEqual([after.format, after.operational, after.documents['factory.slots']], [5, 'ready', undefined]);
+  assert.deepEqual([after.format, after.operational, after.documents['factory.slots']], [6, 'ready', undefined]);
   assert.deepEqual(after.preserved, before.preserved, 'Works, Questions, receipts and sessions are kept');
   const asked = (await storedDocuments(path)).find(item => item.kind === 'factory.work' && (item.value.work as WorkView).work_id === waiting.work_id)!;
   assert.equal((asked.value.work as WorkView).execution!.adapter, undefined, 'no adapter is inferred for the Execution of format 4');

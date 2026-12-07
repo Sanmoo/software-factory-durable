@@ -35,6 +35,7 @@ import {
   type StackDependencies,
 } from '../rules/dependencies.js';
 import { readyForHumanReview } from '../rules/readiness.js';
+import { workOneToTwo } from '../rules/dependency-records.js';
 import type { Session } from './store.js';
 
 type History = { request_id: string; operation: 'pause' | 'unpause'; before: boolean; after: boolean; origin: 'local-cli' };
@@ -58,9 +59,9 @@ export type StorageMigration = { upgradeId: string; migration: string; from: num
 type Installation = {
   paused: boolean;
   history: History[];
-  /** Storage format identity (3 since the Jira origin, 4 since Triage, 5 since the Slots per Sandbox adapter) and the record of
-   * every migration applied. */
-  storage: { format: 5; migrations: StorageMigration[] };
+  /** Storage format identity (3 since the Jira origin, 4 since Triage, 5 since the Slots per Sandbox adapter, 6 since every Dependency
+   * evaluation is in the current record) and the record of every migration applied. */
+  storage: { format: 6; migrations: StorageMigration[] };
   /** Storage format 2 (ticket 33): `current` is the run that has not recorded its end (alive, or crashed); `last` the latest recorded end. */
   lifecycle: { current: ControllerRun | null; last: ControllerRunEnd | null };
 };
@@ -76,24 +77,27 @@ const installationTwoToThree = (value: Record<string, unknown>) => ({ ...value, 
 const installationThreeToFour = (value: Record<string, unknown>) => ({ ...value, storage: { ...(value.storage as Record<string, unknown>), format: 4 } });
 /** factory-storage-4-to-5: only the format identity changes in the installation (the Slots record is replaced by the migration itself). */
 const installationFourToFive = (value: Record<string, unknown>) => ({ ...value, storage: { ...(value.storage as Record<string, unknown>), format: 5 } });
+/** factory-storage-5-to-6: only the format identity changes in the installation (the migration itself rewrites every Work). */
+const installationFiveToSix = (value: Record<string, unknown>) => ({ ...value, storage: { ...(value.storage as Record<string, unknown>), format: 6 } });
 /**
- * Version 5 = storage format 5 (Slots per Sandbox adapter; version 4 = format 4, Triage; version 3 = format 3, Jira; version 2 =
+ * Version 6 = storage format 6 (Dependency evaluations in the current record; version 5 = format 5, Slots per Sandbox adapter; version 4 = format 4, Triage; version 3 = format 3, Jira; version 2 =
  * format 2). Older storages are
  * NEVER migrated lazily: the operational open refuses them (STORAGE_MIGRATION_REQUIRED) and only the explicitly requested upgrade migration
  * commits this conversion, all at once. An older installation passes through exactly the conversions of its path, in order.
  */
 export const installation = defineDoc<Installation>({
   kind: 'factory.installation',
-  version: 5,
+  version: 6,
   scope: 'session',
-  initial: () => ({ paused: false, history: [], storage: { format: 5, migrations: [] }, lifecycle: { current: null, last: null } }),
+  initial: () => ({ paused: false, history: [], storage: { format: 6, migrations: [] }, lifecycle: { current: null, last: null } }),
   checkpointWhen: () => true,
   migrate: (value, fromVersion) => {
-    if (fromVersion !== 1 && fromVersion !== 2 && fromVersion !== 3 && fromVersion !== 4) throw new Error('STORAGE_FORMAT_UNSUPPORTED');
+    if (![1, 2, 3, 4, 5].includes(fromVersion)) throw new Error('STORAGE_FORMAT_UNSUPPORTED');
     const two = fromVersion === 1 ? installationOneToTwo(value as Record<string, unknown>) : (value as Record<string, unknown>);
     const three = fromVersion >= 3 ? two : installationTwoToThree(two);
-    const four = fromVersion === 4 ? three : installationThreeToFour(three);
-    return installationFourToFive(four) as unknown as Installation;
+    const four = fromVersion >= 4 ? three : installationThreeToFour(three);
+    const five = fromVersion >= 5 ? four : installationFourToFive(four);
+    return installationFiveToSix(five) as unknown as Installation;
   },
 });
 /** Identified ingresses (CLI request ids, `github-comment-<id>` for comments, `jira-comment-<site>-<issue>-<comment>` for Jira Card comments) with
@@ -157,7 +161,7 @@ export const ticketIndex = defineDoc<TicketIndex>({
 /**
  * Ticket 31 (review MED): every request whose input carries operator text (answer, update-scope, authorize-readiness) is linked to its Work in
  * the SAME commit as the request, whatever its outcome (accepted or not-applied), so `forget` erases all of them. Kept on the Work record (an
- * optional field of `factory.work` v1: no new document kind, the storage format is unchanged).
+ * optional field of `factory.work`: no new document kind, the storage format is unchanged).
  */
 export async function linkRequest(tx: Parameters<Parameters<Session['commit']>[0]>[0], work_id: string, request_id: string) {
   const document = await tx.doc(works, work_id, null);
@@ -166,13 +170,21 @@ export async function linkRequest(tx: Parameters<Parameters<Session['commit']>[0
   if (!linked.includes(request_id)) document.work.contentRequests = [...linked, request_id];
 }
 export type WorkRecord = Omit<WorkView, 'dispatch' | 'limits'>;
+/**
+ * Version 2 = storage format 6: the Dependency evaluation is in the current record. Like the installation, a version-1 Work is converted
+ * only by the explicitly requested factory-storage-5-to-6, which rewrites every Work in its commit.
+ */
 export const works = defineDocFamily<{ work: WorkRecord | null }, null>({
   kind: 'factory.work',
-  version: 1,
+  version: 2,
   scope: 'session',
   family: true,
   initial: () => ({ work: null }),
   checkpointWhen: () => true,
+  migrate: (value, fromVersion) => {
+    if (fromVersion !== 1) throw new Error('STORAGE_FORMAT_UNSUPPORTED');
+    return workOneToTwo(value) as unknown as { work: WorkRecord | null };
+  },
 });
 
 export type AdmissionEvidence = GitHubAdmissionEvidence | JiraAdmissionEvidence;

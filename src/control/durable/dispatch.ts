@@ -59,7 +59,6 @@ import { observeJiraAuthorization } from './jira-evaluation.js';
 import {
   dispatchBlockers,
   selectNext,
-  stackBaseLabel,
   stackedBase,
   startable,
   startBranch,
@@ -1939,7 +1938,7 @@ export function createDispatcher(deps: {
   /** The Base the Work started over, while its pull request still targets that Base's branch. */
   const startedJoin = (work: WorkRecord) => {
     const base = work.dependencies?.latest?.stackedOn;
-    return base && work.publication?.base === base.branch ? { work_id: base.work_id, pullRequest: base.pullRequest, ticket: stackBaseLabel(base) } : null;
+    return base && work.publication?.base === base.branch ? { work_id: base.work_id, pullRequest: base.pullRequest, ticket: base.label } : null;
   };
   /** The scope of the Work's repository, as configured. */
   const configuredScope = (work: WorkRecord) =>

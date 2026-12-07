@@ -9,6 +9,7 @@ import { CURRENT_SQLITE_SCHEMA_VERSION, SqliteStorage } from '@earendil-works/pi
 import { controlStorageCompatibility } from '../../contracts/index.js';
 import { unsettledExecutions, type SettlementFacts } from '../rules/quiescence.js';
 import { triageSettlement, type TriageSettlement, type TriageSettlementFacts } from '../rules/triage-settlement.js';
+import { workOneToTwo } from '../rules/dependency-records.js';
 
 /**
  * Ticket 33 (spec §11.4): the Control storage FORMATS this release knows, read through the public Pi Durable Storage contract.
@@ -31,8 +32,10 @@ const formats: FormatTable = {
   1: { 'factory.installation': 1, ...original },
   2: { 'factory.installation': 2, ...original },
   3: { 'factory.installation': 3, ...original, 'factory.jira-impediment': 1, 'factory.jira-comment': 1, 'factory.jira-link': 1 },
-  // Format 5 differs from format 4 only by `factory.installation` v5 and the Slots as one record per Sandbox adapter (`factory.slots` v2).
-  4: { ...controlStorageCompatibility.documents, 'factory.installation': 4, 'factory.slots': 1 },
+  // Format 5 differs from format 4 only by `factory.installation` v5 and the Slots as one record per Sandbox adapter (`factory.slots` v2);
+  // format 6 differs from format 5 only by `factory.installation` v6 and `factory.work` v2 (Dependency evaluations in the current record).
+  4: { ...controlStorageCompatibility.documents, 'factory.installation': 4, 'factory.slots': 1, 'factory.work': 1 },
+  5: { ...controlStorageCompatibility.documents, 'factory.installation': 5, 'factory.work': 1 },
   // The current format's matrix is declared once, in the contract the release manifest publishes.
   [currentFormat]: { ...controlStorageCompatibility.documents },
 };
@@ -67,6 +70,13 @@ export const supportedMigrations = [
     to: 5,
     changes:
       'factory.installation v4 → v5: the storage format identity becomes 5; the installation-wide factory.slots v1 record is retired (refused while it holds a Slot) and each Sandbox adapter gets its own factory.slots v2 record at its next start; no Execution is given an adapter; every other document is kept byte-for-byte.',
+  },
+  {
+    id: 'factory-storage-5-to-6',
+    from: 5,
+    to: 6,
+    changes:
+      "factory.installation v5 → v6 and factory.work v1 → v2: the storage format identity becomes 6; every Work is rewritten with its Dependency evaluation in the current record (the whole GitHub graph, its cycles and shared nodes dropped; each direct Dependency, reason and Base named by index key and label; a blocker's reason becomes its code); every other document is kept byte-for-byte.",
   },
 ] as const;
 export type SupportedMigration = (typeof supportedMigrations)[number];
@@ -147,7 +157,10 @@ export type StorageInspection =
         /** Canonical form of the installation fields every migration preserves (pause and history). */
         preservedCanonical: string;
       } | null;
-      /** Domain counts kept by any migration (ids, queues, Questions, reservations), and the digest of every preserved document. */
+      /**
+       * Domain counts kept by any migration (ids, queues, Questions, reservations), and the digest of every preserved document; a Work is
+       * digested in its current record, so the rewrite of factory-storage-5-to-6 keeps it.
+       */
       preserved: { works: number; questions: { open: number; answered: number }; heldSlots: number; requests: number; sessions: number; digest: string } | null;
       /** Digest of EVERY document in full (lifecycle and migration records included): any write changes it. */
       stateDigest: string | null;
@@ -190,6 +203,12 @@ async function durableSchema(database: SqliteDatabase): Promise<number | 'fresh'
     return 'unreadable';
   }
 }
+
+/** A preserved document as the digest reads it; a Work in its current record, whatever version stores it (factory-storage-5-to-6 rewrites it). */
+const preservedLine = (kind: string, key: string | undefined, version: number, value: JsonObject) =>
+  kind === 'factory.work'
+    ? `${kind}:${key ?? ''}:${canonical(version === 1 ? workOneToTwo(value) : value)}\n`
+    : `${kind}:${key ?? ''}:${version}:${canonical(value)}\n`;
 
 const empty = {
   format: null,
@@ -297,7 +316,7 @@ export async function examine(
           preservedCanonical: preservedCanonical(value),
         };
         digest.update(`installation:${canonical(preservedInstallation(value))}\n`);
-      } else digest.update(`${record.kind}:${record.key ?? ''}:${stored.version}:${canonical(value)}\n`);
+      } else digest.update(preservedLine(record.kind, record.key, stored.version, value));
       if (record.kind === 'factory.work' && value.work) {
         counts.works++;
         workFacts.push(value.work as SettlementFacts);
@@ -360,6 +379,23 @@ export async function examine(
       operational,
     },
   };
+}
+
+/** The keys of the stored documents of one family kind, read-only: what a migration that rewrites each of them must read. */
+export async function storedKeys(storagePath: string, kind: string): Promise<string[]> {
+  const storage = await SqliteStorage.open(await openNodeSqliteDatabase(storagePath));
+  try {
+    const keys: string[] = [];
+    let cursor: Cursor | undefined;
+    do {
+      const page = await storage.scanDocuments({ scope: { kind: 'session' }, at: 'current', kind }, 200, cursor, BACKGROUND_CONTEXT);
+      keys.push(...(page.items as DocumentRecord[]).flatMap(record => (record.key === undefined ? [] : [record.key])));
+      cursor = page.next;
+    } while (cursor !== undefined);
+    return keys;
+  } finally {
+    await storage.close(BACKGROUND_CONTEXT);
+  }
 }
 
 /**

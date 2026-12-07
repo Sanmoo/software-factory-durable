@@ -6,9 +6,9 @@ import { installation } from './upgrade-fixture.js';
 
 // An installation whose storage an earlier format left, and the upgrade frozen at a durable step: shared by the upgrade proved in this
 // process (upgrade.test.ts) and the controller owner run against it (upgrade-controller.test.ts).
-/** Format 1 reaches the current format only through the existing 1→2 step, then 2→3, 3→4 and 4→5 (one commit, requested explicitly as this path). */
-export const fromOne = 'factory-storage-1-to-2,factory-storage-2-to-3,factory-storage-3-to-4,factory-storage-4-to-5';
-export const fromTwo = 'factory-storage-2-to-3,factory-storage-3-to-4,factory-storage-4-to-5';
+/** Format 1 reaches the current format only through the existing 1→2 step, then 2→3, 3→4, 4→5 and 5→6 (one commit, requested explicitly as this path). */
+export const fromOne = 'factory-storage-1-to-2,factory-storage-2-to-3,factory-storage-3-to-4,factory-storage-4-to-5,factory-storage-5-to-6';
+export const fromTwo = 'factory-storage-2-to-3,factory-storage-3-to-4,factory-storage-4-to-5,factory-storage-5-to-6';
 export async function rootWithFormatOne(
   t: { after(fn: () => Promise<void>): void },
   options: Parameters<typeof installation>[0] = {},

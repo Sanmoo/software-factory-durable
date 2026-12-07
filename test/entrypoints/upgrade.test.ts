@@ -18,7 +18,7 @@ import { remainingMs, untilHolds } from '../runner/budget.js';
 const sha = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 const node = process.execPath;
 const child = 'dist/test/entrypoints/upgrade-crash-child.js';
-const fromThree = 'factory-storage-3-to-4,factory-storage-4-to-5';
+const fromThree = 'factory-storage-3-to-4,factory-storage-4-to-5,factory-storage-5-to-6';
 /** A format-2 storage (pending published Question) under a previous release of the format-2 era. */
 const rootWithFormatTwo = (t: { after(fn: () => Promise<void>): void }, options: Parameters<typeof installation>[0] = {}) =>
   rootWithFormatOne(t, { previousStorage: storageDeclarations.formatTwo, ...options }, 2);
@@ -72,14 +72,14 @@ test('check verifies every compatibility point read-only; apply refuses a requir
     ['completed', ['guarding', 'migrating', 'migrated', 'selecting', 'completed']],
   );
   assert.deepEqual(storageOf(after.storage).preserved, storageOf(before.storage).preserved, 'ids, queues, Questions, Slots and history preserved');
-  assert.equal(storageOf(after.storage).format, 5);
+  assert.equal(storageOf(after.storage).format, 6);
   assert.deepEqual(
     (storageOf(after.storage).installation!.migrations as { migration: string }[]).map(item => item.migration),
     fromOne.split(','),
   );
   assert.equal((await verifyReleaseTree(previous.directory)).kind, 'release', 'previous release still recognized by its manifest');
   assert.equal(await upgradeBlocksStart(root), null);
-  // No universal rollback: the previous release operates format 1 only and this storage is now format 5.
+  // No universal rollback: the previous release operates format 1 only and this storage is now format 6.
   const rollback = await upgrade(context, 'rollback');
   assert.equal(rollback.code, 'ROLLBACK_FORMAT_UNSUPPORTED');
   assert.equal(sha(await readFile(join(root, 'factory'))), target.manifest.launcher.sha256);
@@ -139,7 +139,7 @@ test('a role on the Claude Code Harness, accepted and not yet proven, does not b
   assert.equal(configurationCheck.status, 'ok', configurationCheck.message);
 });
 
-test('interruption after each durable step of 2→5 (a real SIGKILL at the migration commit; journal and selection frozen at their step): the interruption is detected, the controller refuses to start, resume completes it or rollback reselects while possible', async t => {
+test('interruption after each durable step of 2→6 (a real SIGKILL at the migration commit; journal and selection frozen at their step): the interruption is detected, the controller refuses to start, resume completes it or rollback reselects while possible', async t => {
   for (const cut of ['journal', 'migrated', 'selected'] as const) {
     const { root, context, previous, target, pending } = await rootWithFormatTwo(t);
     const before = storageOf(await inspectStorage(context.storagePath));
@@ -152,7 +152,7 @@ test('interruption after each durable step of 2→5 (a real SIGKILL at the migra
     assert.ok(journal && journal !== 'invalid');
     assert.equal(journal.state, { journal: 'migrating', migrated: 'migrated', selected: 'selecting' }[cut]);
     const storage = storageOf(await inspectStorage(context.storagePath));
-    assert.equal(storage.format, cut === 'journal' ? 2 : 5, `${cut}: never a partially migrated storage`);
+    assert.equal(storage.format, cut === 'journal' ? 2 : 6, `${cut}: never a partially migrated storage`);
     assert.deepEqual(storage.preserved, before.preserved);
     const selected = sha(await readFile(join(root, 'factory')));
     if (cut === 'selected') assert.equal(selected, target.manifest.launcher.sha256);
@@ -197,7 +197,7 @@ test('interruption after each durable step of 2→5 (a real SIGKILL at the migra
     assert.equal(resumed.code, 'UPGRADE_COMPLETED', `${cut}: ${JSON.stringify(resumed.checks)}`);
     assert.equal(sha(await readFile(join(root, 'factory'))), target.manifest.launcher.sha256);
     const final = storageOf(await inspectStorage(context.storagePath));
-    assert.deepEqual([final.format, final.preserved], [5, before.preserved]);
+    assert.deepEqual([final.format, final.preserved], [6, before.preserved]);
     assert.deepEqual(
       (final.installation!.migrations as { migration: string }[]).map(item => item.migration),
       fromTwo.split(','),
@@ -300,11 +300,13 @@ test("rollback pre-checks the config.yaml's schema version against what the prev
   assert.deepEqual(await snapshot(fixture.root, fixture.context.storagePath), before, 'nothing changed (selection, journal, storage)');
 });
 
-test('`upgrade apply --migrate factory-storage-3-to-4,factory-storage-4-to-5` keeps every other document but the retired Slots record byte for byte; after the commit the rollback is refused with ROLLBACK_FORMAT_UNSUPPORTED, no Triage request stored', async t => {
+test('`upgrade apply --migrate factory-storage-3-to-4,factory-storage-4-to-5,factory-storage-5-to-6` keeps every other document but the retired Slots record and the rewritten Works byte for byte; after the commit the rollback is refused with ROLLBACK_FORMAT_UNSUPPORTED, no Triage request stored', async t => {
   const { root, context, previous, target } = await rootWithFormatThree(t);
   const before = await snapshot(root, context.storagePath);
-  // factory-storage-4-to-5 retires the installation-wide Slots record (no Slot is held); every other document stays as stored.
-  const bytes = storedBytesExceptInstallation(context.storagePath, ['factory.slots']);
+  // factory-storage-4-to-5 retires the installation-wide Slots record (no Slot is held) and factory-storage-5-to-6 rewrites every Work
+  // (kept by the preserved digest); every other document stays as stored.
+  const rewritten = ['factory.slots', 'factory.work'];
+  const bytes = storedBytesExceptInstallation(context.storagePath, rewritten);
   const checked = await upgrade(context, 'check');
   assert.deepEqual([checked.code, blocked(checked), checked.migration.required, checked.storage!.format], ['UPGRADE_MIGRATION_REQUIRED', [], fromThree, 3]);
   // Never implicit: without the explicit request nothing changes.
@@ -314,8 +316,8 @@ test('`upgrade apply --migrate factory-storage-3-to-4,factory-storage-4-to-5` ke
   assert.equal(applied.code, 'UPGRADE_COMPLETED', JSON.stringify(applied));
   const after = await snapshot(root, context.storagePath);
   assert.equal(after.launcher, target.manifest.launcher.sha256);
-  assert.equal(storageOf(after.storage).format, 5);
-  assert.deepEqual(storedBytesExceptInstallation(context.storagePath, ['factory.slots']), bytes, 'Works, Questions, receipts and the Ticket index as stored');
+  assert.equal(storageOf(after.storage).format, 6);
+  assert.deepEqual(storedBytesExceptInstallation(context.storagePath, rewritten), bytes, 'Questions, receipts and the Ticket index as stored');
   assert.deepEqual(storageOf(after.storage).preserved, storageOf(before.storage).preserved);
   assert.equal(storageOf(after.storage).documents['factory.triage-request'], undefined, 'the migration creates no Triage request');
   assert.deepEqual(
@@ -323,12 +325,13 @@ test('`upgrade apply --migrate factory-storage-3-to-4,factory-storage-4-to-5` ke
     [
       ['factory-storage-3-to-4', 3, 4],
       ['factory-storage-4-to-5', 4, 5],
+      ['factory-storage-5-to-6', 5, 6],
     ],
   );
-  // The previous release validates this config.yaml, so the data alone refuses: it operates format 3 and the storage is format 5 for good.
+  // The previous release validates this config.yaml, so the data alone refuses: it operates format 3 and the storage is format 6 for good.
   const rollback = await upgrade(context, 'rollback');
   assert.deepEqual([rollback.code, blocked(rollback)], ['ROLLBACK_FORMAT_UNSUPPORTED', ['rollback:storage']]);
-  assert.match(rollback.checks.find(item => item.id === 'rollback:storage')!.message, /operates storage format 3 only; this storage is format 5/);
+  assert.match(rollback.checks.find(item => item.id === 'rollback:storage')!.message, /operates storage format 3 only; this storage is format 6/);
   assert.match(rollback.nextStep, /correct forward/);
   assert.deepEqual(await snapshot(root, context.storagePath), after, 'the refused rollback changed nothing (selection, journal, storage)');
   assert.equal((await verifyReleaseTree(previous.directory)).kind, 'release', 'previous release still recognized by its manifest');
@@ -342,7 +345,7 @@ test('#459: a migration into format 5 with a Slot held is refused by `check` and
   // Its stop is not proven either (`upgrade:stop`); the held Slot is refused on its own account, whatever the stop evidence says.
   assert.deepEqual([checked.code, blocked(checked).includes('upgrade:slots')], ['UPGRADE_INCOMPATIBLE', true]);
   assert.match(checked.checks.find(item => item.id === 'upgrade:slots')!.message, /1 Slot\(s\) held/);
-  const applied = await upgrade(context, 'apply', { migrate: 'factory-storage-4-to-5' });
+  const applied = await upgrade(context, 'apply', { migrate: 'factory-storage-4-to-5,factory-storage-5-to-6' });
   assert.deepEqual([applied.code, blocked(applied).includes('upgrade:slots')], ['UPGRADE_INCOMPATIBLE', true]);
   assert.deepEqual(await snapshot(root, context.storagePath), before, 'nothing changed');
 });
