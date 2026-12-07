@@ -105,8 +105,16 @@ export const createDaytonaSdkService: DaytonaServiceFactory = ({ apiKey }) => {
             region: request.region,
             cpuArch: 'amd64',
             persistent: false,
-            // Daytona counts CPU in cores of two vCPUs.
-            resources: { cpu: request.cpu / 2, memory: request.memoryGiB, disk: request.diskGiB },
+            // Daytona counts CPU in cores of two vCPUs and boots with the limits (`*Max`), not the requests: each limit equals its request
+            // so the Sandbox has exactly the profile's size.
+            resources: {
+              cpu: request.cpu / 2,
+              cpuMax: request.cpu / 2,
+              memory: request.memoryGiB,
+              memoryMax: request.memoryGiB,
+              disk: request.diskGiB,
+              diskMax: request.diskGiB,
+            },
             labels: request.labels,
             env: request.env,
             lifecyclePolicy: { timeoutSeconds: request.deleteAfterSeconds, onTimeout: 'delete', idleExpirySeconds: -1 },
