@@ -23,15 +23,11 @@ export type DependencyObservationProblem = {
   nextStep: string;
 };
 
-/** Principal/scope of each read used (installation, repository, purpose, permissions); never a token. Evidence only. */
-export type DependencyPrincipal = {
-  installationId: number;
-  repository: string;
-  repositoryId: number | null;
-  role: 'executable' | 'dependency-only';
-  purpose: 'dependency-read';
-  permissions: Readonly<Record<string, 'read'>>;
-};
+/**
+ * Evidence of one access the read used, as its adapter writes it for the operator to diagnose access: `label` names what was read (a
+ * repository, a site), `description` how (identity, scope, permissions). Never a token. Evidence only: no rule reads it.
+ */
+export type DependencyAccess = { label: string; description: string };
 
 /** A Ticket's direct Dependencies and what kept their read from being whole: any problem makes the evaluation inconclusive. */
 export type DependencyObservation = {
@@ -40,7 +36,7 @@ export type DependencyObservation = {
   completeness: 'complete' | 'incomplete';
   dependencies: ObservedDependency[];
   problems: DependencyObservationProblem[];
-  principals: DependencyPrincipal[];
+  access: DependencyAccess[];
   limitations: string[];
   /** How the tracker names the observed Ticket now, when this read saw it (a Jira key may change): presentation only. */
   root?: { label: string; url: string };

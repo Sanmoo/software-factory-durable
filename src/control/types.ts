@@ -1,5 +1,5 @@
 import type { TriageImpediment, TriageRequestState } from './rules/triage.js';
-import type { GitHubConsumption, GitHubUsage } from '../contracts/index.js';
+import type { DependencyAccess, GitHubConsumption, GitHubUsage } from '../contracts/index.js';
 import type {
   AccessDiagnostic,
   Harness,
@@ -1488,7 +1488,7 @@ export type Impediment = {
   questionId?: string;
 };
 /**
- * Durable record of one Dependency evaluation, the evidence of a release: origin, token-free principals/scopes, instants, completeness, the direct
+ * Durable record of one Dependency evaluation, the evidence of a release: origin, token-free access evidence, instants, completeness, the direct
  * Dependencies with classification/satisfaction and reasons. `attemptId` ties it to the polling round that
  * produced it: only an evaluation of the current round may release a start/resume/repair.
  */
@@ -1498,14 +1498,8 @@ export type DependencyEvaluation = {
   source: 'github-rest' | 'jira-rest';
   observedAt: string;
   evaluatedAt: string;
-  principals: {
-    installationId: number;
-    repository: string;
-    repositoryId: number | null;
-    role: 'executable' | 'dependency-only';
-    purpose: 'dependency-read';
-    permissions: Readonly<Record<string, 'read'>>;
-  }[];
+  /** The access evidence of the observation, as its adapter wrote it (a label and a description each; none for Jira). */
+  access: DependencyAccess[];
   completeness: 'complete' | 'incomplete';
   conclusion: 'satisfied' | 'pending' | 'inconclusive';
   blockers: BlockerView[];

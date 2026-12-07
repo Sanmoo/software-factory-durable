@@ -184,7 +184,7 @@ export function jiraDependencyObservation(input: {
     completeness: problems.some(problem => problem.cause === 'read') ? 'incomplete' : 'complete',
     dependencies,
     problems,
-    principals: [],
+    access: [],
     limitations: blockers.kind === 'observed' ? blockers.limitations : [visibleOnly],
     root: { label: root.key, url: root.url },
   };
@@ -198,7 +198,7 @@ export function unreadCardObservation(ticket: JiraTicketRef, facts: JiraUnavaila
     completeness: 'incomplete',
     dependencies: [],
     problems: [{ ...unread('JIRA_TICKET_UNVERIFIABLE', facts, 'The Card could not be re-read'), url: ticket.url }],
-    principals: [],
+    access: [],
     limitations: [visibleOnly],
   };
 }

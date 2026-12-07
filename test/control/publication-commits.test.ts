@@ -29,7 +29,7 @@ const evaluation = (attemptId: string): DependencyEvaluation => ({
   source: 'github-rest',
   observedAt: 'x',
   evaluatedAt: 'x',
-  principals: [],
+  access: [],
   completeness: 'complete',
   conclusion: 'satisfied',
   blockers: [],

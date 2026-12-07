@@ -121,13 +121,19 @@ test(
     assert.deepEqual(works[3]!.dispatch.reasons, ['DEPENDENCY_EVALUATION_INCONCLUSIVE', 'RECONCILIATION_REQUIRED']);
     assert.deepEqual(works[2]!.dispatch.reasons, ['RECONCILIATION_REQUIRED']);
     assert.equal(view.selection.next, works[2]!.work_id, 'impeded #1 does not block independent #2');
-    assert.deepEqual(
-      works[1]!.dependencies.latest!.principals.map(p => [p.installationId, p.repository, p.repositoryId, p.role, p.purpose, p.permissions]),
-      [
-        [2, 'acme/project', 3, 'executable', 'dependency-read', { metadata: 'read', issues: 'read' }],
-        [2, 'acme/deps', 4, 'dependency-only', 'dependency-read', { metadata: 'read', issues: 'read' }],
-      ],
-    );
+    // The access evidence the operator diagnoses with, as text the adapter wrote: no GitHub field crosses the observation.
+    assert.deepEqual(works[1]!.dependencies.latest!.access, [
+      {
+        label: 'acme/project',
+        description: 'GitHub App installation 2, executable repository (id 3); token-free dependency-read grant: metadata read, issues read.',
+      },
+      {
+        label: 'acme/deps',
+        description: 'GitHub App installation 2, dependency-only repository (id 4); token-free dependency-read grant: metadata read, issues read.',
+      },
+    ]);
+    const pendingShown = (await cli('show', works[1]!.work_id)).json as Extract<ShowView, { kind: 'work' }>;
+    assert.deepEqual(pendingShown.work.dependencies.latest!.access, works[1]!.dependencies.latest!.access, '`show` carries the same access evidence');
     const shown = (await cli('show', works[3]!.work_id)).json as Extract<ShowView, { kind: 'work' }>;
     assert.match(shown.work.impediments[0]!.nextStep, /dependencyRepositories/);
     const current = (await cli('status')).json!;

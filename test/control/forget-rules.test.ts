@@ -175,7 +175,7 @@ test('AC5: from the minimal memory alone an own Done blocker is satisfied once i
     completeness: 'complete' as const,
     dependencies: [{ ticket: key, url: 'u3', label: '#3', done: true }],
     problems: [],
-    principals: [],
+    access: [],
     limitations: [],
   };
   const delivered = { work_id: 'w-1', cycle: 1, result: 'delivered' as const, mergeConfirmed: true };

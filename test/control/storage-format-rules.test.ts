@@ -40,8 +40,14 @@ test('the migration path is the explicit chain of supported steps: 2â†’3, and 1â
       ['factory-storage-3-to-4', 3, 4],
       ['factory-storage-4-to-5', 4, 5],
       ['factory-storage-5-to-6', 5, 6],
+      ['factory-storage-6-to-7', 6, 7],
     ],
   );
+  assert.deepEqual(
+    migrationPath(5, 7)?.map(item => item.id),
+    ['factory-storage-5-to-6', 'factory-storage-6-to-7'],
+  );
+  assert.equal(migrationPath(7, 6), null, 'no way back from format 7');
   assert.deepEqual(
     migrationPath(4, 6)?.map(item => item.id),
     ['factory-storage-4-to-5', 'factory-storage-5-to-6'],
@@ -79,14 +85,14 @@ test('the migration path is the explicit chain of supported steps: 2â†’3, and 1â
 
 test('the release manifest declares exactly the migrations and the document matrix Control enforces', async () => {
   const { controlStorageCompatibility } = await import('../../src/contracts/index.js');
-  assert.deepEqual([controlStorageCompatibility.format, [...controlStorageCompatibility.migratesFrom]], [6, [1, 2, 3, 4, 5]]);
+  assert.deepEqual([controlStorageCompatibility.format, [...controlStorageCompatibility.migratesFrom]], [7, [1, 2, 3, 4, 5, 6]]);
   assert.deepEqual(
     [...controlStorageCompatibility.migrations],
     supportedMigrations.map(item => item.id),
   );
-  const v6 = Object.fromEntries(Object.entries(controlStorageCompatibility.documents).map(([kind, version]) => [kind, { [version]: 1 }]));
-  assert.deepEqual(decideFormat(6, v6), { format: 6, problems: [] });
-  assert.equal(controlStorageCompatibility.documents['factory.installation'], 6);
+  const v7 = Object.fromEntries(Object.entries(controlStorageCompatibility.documents).map(([kind, version]) => [kind, { [version]: 1 }]));
+  assert.deepEqual(decideFormat(7, v7), { format: 7, problems: [] });
+  assert.equal(controlStorageCompatibility.documents['factory.installation'], 7);
 });
 
 test('rules: format 6 is format 5 with another identity and the Works in version 2; a Work of version 1 in it is mixed', () => {
@@ -126,5 +132,14 @@ test('rules: format 4 is format 3 with another identity plus the Triage request 
   // A Triage request inside a storage still identified as format 3 is mixed: the migration is what opens the room for it.
   assert.deepEqual(decideFormat(3, { 'factory.installation': { 3: 1 }, 'factory.triage-request': { 1: 1 } }).problems, [
     { code: 'STORAGE_FORMAT_MIXED', detail: 'factory.triage-request is not part of format 3.' },
+  ]);
+});
+
+test('rules: format 7 is format 6 with another identity and the Works in version 3; a Work of version 2 in it is mixed', () => {
+  assert.deepEqual(knownFormats[7], { ...knownFormats[6], 'factory.installation': 7, 'factory.work': 3 });
+  const questions = { 'factory.question': { 1: 1 } };
+  assert.deepEqual(decideFormat(7, { 'factory.installation': { 7: 1 }, 'factory.work': { 3: 2 }, ...questions }), { format: 7, problems: [] });
+  assert.deepEqual(decideFormat(7, { 'factory.installation': { 7: 1 }, 'factory.work': { 2: 1, 3: 1 }, ...questions }).problems, [
+    { code: 'STORAGE_FORMAT_MIXED', detail: 'factory.work version 2 does not belong to format 7.' },
   ]);
 });

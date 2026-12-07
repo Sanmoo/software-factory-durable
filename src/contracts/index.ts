@@ -463,15 +463,23 @@ export function jiraInputOrder(a: { createdAt: string; commentId: string }, b: {
 // The Triage request document kinds are declared in `documents` below (format 4 only); a later Triage ticket adds its kinds next to them.
 // Format 5 (installation v5, ADR 0011): the Slots are one record per Sandbox adapter (`factory.slots` v2) and an Execution names its adapter.
 // Format 6 (installation v6, `factory.work` v2): every Work's Dependency evaluation is in the record of the neutral observation.
+// Format 7 (installation v7, `factory.work` v3): a Dependency evaluation's access evidence is the adapter's neutral text, no GitHub principal.
 export const controlStorageCompatibility = Object.freeze({
-  format: 6,
-  migratesFrom: Object.freeze([1, 2, 3, 4, 5]),
-  migrations: Object.freeze(['factory-storage-1-to-2', 'factory-storage-2-to-3', 'factory-storage-3-to-4', 'factory-storage-4-to-5', 'factory-storage-5-to-6']),
+  format: 7,
+  migratesFrom: Object.freeze([1, 2, 3, 4, 5, 6]),
+  migrations: Object.freeze([
+    'factory-storage-1-to-2',
+    'factory-storage-2-to-3',
+    'factory-storage-3-to-4',
+    'factory-storage-4-to-5',
+    'factory-storage-5-to-6',
+    'factory-storage-6-to-7',
+  ]),
   documents: Object.freeze({
-    'factory.installation': 6,
+    'factory.installation': 7,
     'factory.request': 1,
     'factory.ticket-index': 1,
-    'factory.work': 2,
+    'factory.work': 3,
     // One record per Sandbox adapter, keyed by the adapter's name (format 5).
     'factory.slots': 2,
     'factory.question': 1,
@@ -512,7 +520,7 @@ export { claudeCodeCredentialFile, claudeCodeCredentialFormats, claudeCodeCreden
 export { githubScratchPattern, githubScratchPrefix } from './github-scratch.js';
 export { factoryCommitIdentity } from './commit-identity.js';
 export type { BootUsage, BootUsageReport, EnvironmentBuildReport, EnvironmentBuilds } from './boot-usage.js';
-export type { DependencyObservation, DependencyObservationProblem, DependencyPrincipal, DependencyProblemCause, ObservedDependency } from './dependencies.js';
+export type { DependencyAccess, DependencyObservation, DependencyObservationProblem, DependencyProblemCause, ObservedDependency } from './dependencies.js';
 export { ticketKey } from './ticket-key.js';
 export type { GitHubConsumption, GitHubOrigin, GitHubQuota, GitHubQuotaView, GitHubRequestCount, GitHubUsage } from './github-usage.js';
 export { attributed } from './github-usage.js';

@@ -28,7 +28,7 @@ export async function seedReady(session: Session, workId: string, change: (work:
           source: 'github-rest',
           observedAt: at,
           evaluatedAt: at,
-          principals: [],
+          access: [],
           completeness: 'complete',
           conclusion: 'satisfied',
           blockers: [],

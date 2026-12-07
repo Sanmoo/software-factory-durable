@@ -9,7 +9,7 @@ import { CURRENT_SQLITE_SCHEMA_VERSION, SqliteStorage } from '@earendil-works/pi
 import { controlStorageCompatibility } from '../../contracts/index.js';
 import { unsettledExecutions, type SettlementFacts } from '../rules/quiescence.js';
 import { triageSettlement, type TriageSettlement, type TriageSettlementFacts } from '../rules/triage-settlement.js';
-import { workOneToTwo } from '../rules/dependency-records.js';
+import { workOneToTwo, workTwoToThree } from '../rules/dependency-records.js';
 
 /**
  * Ticket 33 (spec §11.4): the Control storage FORMATS this release knows, read through the public Pi Durable Storage contract.
@@ -33,9 +33,11 @@ const formats: FormatTable = {
   2: { 'factory.installation': 2, ...original },
   3: { 'factory.installation': 3, ...original, 'factory.jira-impediment': 1, 'factory.jira-comment': 1, 'factory.jira-link': 1 },
   // Format 5 differs from format 4 only by `factory.installation` v5 and the Slots as one record per Sandbox adapter (`factory.slots` v2);
-  // format 6 differs from format 5 only by `factory.installation` v6 and `factory.work` v2 (Dependency evaluations in the current record).
+  // format 6 differs from format 5 only by `factory.installation` v6 and `factory.work` v2 (Dependency evaluations in the current record);
+  // format 7 differs from format 6 only by `factory.installation` v7 and `factory.work` v3 (access evidence as neutral text).
   4: { ...controlStorageCompatibility.documents, 'factory.installation': 4, 'factory.slots': 1, 'factory.work': 1 },
   5: { ...controlStorageCompatibility.documents, 'factory.installation': 5, 'factory.work': 1 },
+  6: { ...controlStorageCompatibility.documents, 'factory.installation': 6, 'factory.work': 2 },
   // The current format's matrix is declared once, in the contract the release manifest publishes.
   [currentFormat]: { ...controlStorageCompatibility.documents },
 };
@@ -77,6 +79,13 @@ export const supportedMigrations = [
     to: 6,
     changes:
       "factory.installation v5 → v6 and factory.work v1 → v2: the storage format identity becomes 6; every Work is rewritten with its Dependency evaluation in the current record (the whole GitHub graph, its cycles and shared nodes dropped; each direct Dependency, reason and Base named by index key and label; a blocker's reason becomes its code); every other document is kept byte-for-byte.",
+  },
+  {
+    id: 'factory-storage-6-to-7',
+    from: 6,
+    to: 7,
+    changes:
+      'factory.installation v6 → v7 and factory.work v2 → v3: the storage format identity becomes 7; every Work is rewritten with the GitHub principals of its Dependency evaluation as access evidence (a label and a description in text); every other document is kept byte-for-byte.',
   },
 ] as const;
 export type SupportedMigration = (typeof supportedMigrations)[number];
@@ -159,7 +168,7 @@ export type StorageInspection =
       } | null;
       /**
        * Domain counts kept by any migration (ids, queues, Questions, reservations), and the digest of every preserved document; a Work is
-       * digested in its current record, so the rewrite of factory-storage-5-to-6 keeps it.
+       * digested in its current record, so the rewrites of factory-storage-5-to-6 and factory-storage-6-to-7 keep it.
        */
       preserved: { works: number; questions: { open: number; answered: number }; heldSlots: number; requests: number; sessions: number; digest: string } | null;
       /** Digest of EVERY document in full (lifecycle and migration records included): any write changes it. */
@@ -204,11 +213,14 @@ async function durableSchema(database: SqliteDatabase): Promise<number | 'fresh'
   }
 }
 
-/** A preserved document as the digest reads it; a Work in its current record, whatever version stores it (factory-storage-5-to-6 rewrites it). */
+/** A Work in its current record (v3), whatever version stores it. */
+const currentWork = (version: number, value: JsonObject) => {
+  const two = version === 1 ? workOneToTwo(value) : value;
+  return version <= 2 ? workTwoToThree(two) : two;
+};
+/** A preserved document as the digest reads it; a Work in its current record (factory-storage-5-to-6 and 6-to-7 rewrite it). */
 const preservedLine = (kind: string, key: string | undefined, version: number, value: JsonObject) =>
-  kind === 'factory.work'
-    ? `${kind}:${key ?? ''}:${canonical(version === 1 ? workOneToTwo(value) : value)}\n`
-    : `${kind}:${key ?? ''}:${version}:${canonical(value)}\n`;
+  kind === 'factory.work' ? `${kind}:${key ?? ''}:${canonical(currentWork(version, value))}\n` : `${kind}:${key ?? ''}:${version}:${canonical(value)}\n`;
 
 const empty = {
   format: null,
