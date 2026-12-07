@@ -43,6 +43,21 @@ export function selectSandboxAdapter(configuration: unknown, path = 'sandbox'): 
   }
   return { status: 'refused', adapter: null, errors: [{ code: 'SANDBOX_CONFIGURATION_INVALID', path: `${path}.adapter` }] };
 }
+type AdapterProfile = { lambda: LambdaProfile; daytona: DaytonaProfile };
+type SandboxConfigurationError = Extract<SandboxAdapterSelection, { status: 'refused' }>['errors'][number];
+/**
+ * The effective profile `configuration` selects for `adapter`; without one (`profile: null`), why: the profile's own refusal, or
+ * `sandbox.adapter` when it is another adapter's.
+ */
+export function selectAdapterProfile<A extends SandboxAdapter>(
+  configuration: unknown,
+  adapter: A,
+): { profile: AdapterProfile[A] } | { profile: null; errors: SandboxConfigurationError[] } {
+  const selection = selectSandboxAdapter(configuration);
+  if (selection.status === 'refused') return { profile: null, errors: selection.errors };
+  if (selection.adapter !== adapter) return { profile: null, errors: [{ code: 'SANDBOX_CONFIGURATION_INVALID', path: 'sandbox.adapter' }] };
+  return { profile: selection.configuration as AdapterProfile[A] };
+}
 function invalid(path: string, issues: readonly { path: PropertyKey[] }[]) {
   return issues.map(issue => ({ code: 'SANDBOX_CONFIGURATION_INVALID' as const, path: [path, ...issue.path.map(String)].join('.') }));
 }

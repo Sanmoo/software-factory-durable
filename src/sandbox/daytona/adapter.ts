@@ -1,6 +1,6 @@
 import type { BootUsageReport, Diagnostic, EnvironmentBuildReport, RepositoryFetchCredentials } from '../../contracts/index.js';
 import type { ArtifactSeed } from '../artifact-seeds.js';
-import { selectSandboxAdapter } from '../configuration.js';
+import { selectAdapterProfile } from '../configuration.js';
 import { createBootSandbox } from '../boot/sandbox.js';
 import { defaultBootClock, type BootClock, type BootDependencies, type ObservationTimer } from '../boot/life.js';
 import type { GuestAgentSource } from '../lambda/guest-image.js';
@@ -33,9 +33,9 @@ export async function cleanupDaytonaImages({
   image?: string | undefined;
   confirm: boolean;
 }): Promise<ImageCleanupResult | null> {
-  const selection = selectSandboxAdapter(configuration);
-  if (selection.status !== 'selected' || selection.adapter !== 'daytona') return null;
-  return cleanupDaytonaInstallationImages({ root, service: daytonaService, profile: selection.configuration, image, confirm });
+  const { profile } = selectAdapterProfile(configuration, 'daytona');
+  if (!profile) return null;
+  return cleanupDaytonaInstallationImages({ root, service: daytonaService, profile, image, confirm });
 }
 
 /**
@@ -53,10 +53,10 @@ export async function reconcileDaytonaRuntime({
   daytonaService?: DaytonaServiceFactory;
   daytonaBootClock?: BootClock;
 }): Promise<DaytonaRuntimeReconciliation | { status: 'not-applicable' }> {
-  const selection = selectSandboxAdapter(configuration);
-  if (selection.status !== 'selected' || selection.adapter !== 'daytona') return { status: 'not-applicable' };
+  const { profile } = selectAdapterProfile(configuration, 'daytona');
+  if (!profile) return { status: 'not-applicable' };
   try {
-    return await reconcileDaytonaInstallation({ root, service: daytonaService, clock: daytonaBootClock }, selection.configuration);
+    return await reconcileDaytonaInstallation({ root, service: daytonaService, clock: daytonaBootClock }, profile);
   } catch {
     return { status: 'unavailable', code: 'SANDBOX_INVENTORY_UNAVAILABLE', detail: 'the inventory could not be completed or recorded' };
   }
@@ -119,9 +119,9 @@ export function createDaytonaSandbox({
       artifactSeeds,
       boots,
       launch: (configuration, environment) => {
-        const selection = selectSandboxAdapter(configuration);
-        if (selection.status !== 'selected' || selection.adapter !== 'daytona') return null;
-        return () => daytonaLaunch(root, environment, selection.configuration, daytonaService);
+        const { profile } = selectAdapterProfile(configuration, 'daytona');
+        if (!profile) return null;
+        return () => daytonaLaunch(root, environment, profile, daytonaService);
       },
       bootOwner: daytonaBootOwner,
       workerLauncher: daytonaWorkerLauncher,
@@ -148,13 +148,13 @@ export function createDaytonaSandbox({
       environment?: EnvironmentRequest;
       retryEnvironmentBase?: boolean;
     }): Promise<PrepareResult> {
-      const selection = selectSandboxAdapter(configuration);
-      if (selection.status !== 'selected' || selection.adapter !== 'daytona') return { status: 'failure', code: 'SANDBOX_CONFIGURATION_INVALID' };
+      const { profile } = selectAdapterProfile(configuration, 'daytona');
+      if (!profile) return { status: 'failure', code: 'SANDBOX_CONFIGURATION_INVALID' };
       try {
         return await prepareDaytonaImage({
           root,
           workId,
-          profile: selection.configuration,
+          profile,
           service: daytonaService,
           environment,
           retry: retryEnvironmentBase,
@@ -166,18 +166,11 @@ export function createDaytonaSandbox({
       }
     },
     async validate(configuration: unknown) {
-      const selection = selectSandboxAdapter(configuration);
+      const selected = selectAdapterProfile(configuration, 'daytona');
       // An invalid profile names no key file, so nothing is read or contacted.
-      if (selection.status !== 'selected' || selection.adapter !== 'daytona')
-        return {
-          configuration: {
-            valid: false as const,
-            errors: selection.status === 'refused' ? selection.errors : [{ code: 'SANDBOX_CONFIGURATION_INVALID' as const, path: 'sandbox.adapter' }],
-          },
-          checks: [] as Diagnostic[],
-          versions: {} as Record<string, string | null>,
-        };
-      const profile = selection.configuration;
+      if (!selected.profile)
+        return { configuration: { valid: false as const, errors: selected.errors }, checks: [] as Diagnostic[], versions: {} as Record<string, string | null> };
+      const { profile } = selected;
       return {
         configuration: { valid: true as const, effective: profile },
         versions: {} as Record<string, string | null>,
