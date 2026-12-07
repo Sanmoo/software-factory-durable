@@ -2390,6 +2390,7 @@ export type ListWorkSummary = Pick<
   readiness?: { internal: ReadinessView['internal']; flag: Pick<ReadinessView['flag'], 'observed'> } | null;
   stack?: Pick<NonNullable<WorkView['stack']>, 'ticket'> | null;
   bootDeferral?: Pick<NonNullable<WorkView['bootDeferral']>, 'code'> | null;
+  unpublishedClaim?: WorkView['unpublishedClaim'];
   omitted?: { nextStep: string };
 };
 /** `Work`: the full WorkView; on a page over the socket, a Work too large for the frame may come as its ListWorkSummary. */
