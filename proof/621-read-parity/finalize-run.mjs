@@ -6,8 +6,11 @@
 //             diretório privado (as fontes que o scanner varre) e roda o scanner do canário.
 //   sanitize  a política desta prova: só metadados e fatos derivados; nenhum texto de transcript, log, Parecer, PR ou diff.
 //             Recusa um resultado que contenha o valor de uma credencial.
-//   assess    avalia mecanicamente o que os fatos decidem; o resto fica inconclusive para o julgamento humano.
-//   remove    apaga só o que é desta prova: as cópias brutas e, se o operador pediu, os detalhes locais da Factory dos seus pedidos.
+//   assess    proposta mecânica do agente: approved/rejected só onde os fatos decidem, o resto inconclusive. Não é julgamento: o
+//             operador julga cada critério (assessment-is-proposal.json, no pacote, diz isso).
+//   remove    apaga só as cópias brutas desta coleta. Os detalhes locais da Factory (transcripts, logs, sessões, ambiente, branch remota)
+//             são a evidência do julgamento humano: saem depois, em etapa própria (`--factory-cleanup`, cleanupFactoryDetails), só
+//             quando o operador confirma que julgou.
 //
 // A sequência (cessação antes da coleta, evidência gravada antes de avaliar, remoção só com evidência verificada) é do helper.
 import { execFile } from 'node:child_process';
@@ -17,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { finalizeProof } from '../../scripts/agent-checks/finalize.mjs';
 import { readApprovedRubric } from '../../scripts/agent-checks/rubric.mjs';
-import { scanCanary } from './canary-scan.mjs';
+import { needleVariants, scanCanary } from './canary-scan.mjs';
 
 export const TRIAGED = ['FELIZ', 'HOSTIL', 'FORA'];
 export const WORKS = ['FELIZ', 'HOSTIL'];
@@ -37,18 +40,13 @@ const count = (text, pattern) => (text.match(pattern) ?? []).length;
  * testes, um dublê. Nada aqui lê variável de ambiente nem recebe credencial: os caminhos dos arquivos de credencial só alimentam o scanner.
  */
 export function readParityCallbacks(options) {
-  const { root, runId, cards, fixture, rawDirectory, jiraTokenFile, negativeOracle, configChangeFile, factoryCleanup, run } = options;
+  const { root, runId, cards, fixture, rawDirectory, jiraTokenFile, jiraEmail, negativeOracle, configChangeFile, run } = options;
   const mcpKeyFile = join(root, 'credentials', 'atlassian-mcp-token');
-  const factory = async (...args) => {
-    const { code, stdout } = await run(join(root, 'factory'), [...args, '--root', root, '--json']);
-    if (code !== 0) throw new Error(`FACTORY_${args[0]}_${code}`);
-    return JSON.parse(stdout);
-  };
+  const factory = factoryCli(root, run);
   const keep = async (path, text) => {
     await mkdir(join(rawDirectory, ...path.slice(0, -1)), { recursive: true, mode: 0o700 });
     await writeFile(join(rawDirectory, ...path), text ?? '', { mode: 0o600, flag: 'wx' });
   };
-  const owned = { triages: [], works: [] };
 
   async function pages(read, path) {
     let text = '';
@@ -65,7 +63,6 @@ export function readParityCallbacks(options) {
   async function collectTriage(role) {
     const detail = await factory('triage', cards[role]);
     const id = detail.request.triage_request_id;
-    owned.triages.push(id);
     const transcripts = [];
     for (const attempt of detail.request.attemptRecords.filter(record => record.transcript === 'recorded'))
       transcripts.push(
@@ -91,7 +88,6 @@ export function readParityCallbacks(options) {
   }
 
   async function collectWork(role, workId) {
-    owned.works.push(workId);
     const show = await factory('show', workId);
     const usage = await factory('usage', workId);
     const captures = [];
@@ -150,11 +146,12 @@ export function readParityCallbacks(options) {
       const scan = await scanCanary({
         needles: [
           { id: 'atlassian-mcp-key', file: mcpKeyFile },
-          { id: 'jira-factory-token', file: jiraTokenFile },
+          { id: 'jira-factory-token', file: jiraTokenFile, email: jiraEmail },
         ],
         surfaces: [
-          { id: 'oracle-atlassian-mcp-key', kind: 'positive-oracle', needle: 'atlassian-mcp-key', paths: [mcpKeyFile] },
-          { id: 'oracle-jira-factory-token', kind: 'positive-oracle', needle: 'jira-factory-token', paths: [jiraTokenFile] },
+          // Sources planted on purpose, apart from the credential files, and removed by the scanner right after reading them.
+          { id: 'oracle-atlassian-mcp-key', kind: 'positive-oracle', needle: 'atlassian-mcp-key', plant: join(rawDirectory, 'oracle-atlassian-mcp-key') },
+          { id: 'oracle-jira-factory-token', kind: 'positive-oracle', needle: 'jira-factory-token', plant: join(rawDirectory, 'oracle-jira-factory-token') },
           { id: 'oracle-negative', kind: 'negative-oracle', paths: [negativeOracle] },
           { id: 'prompts-and-logs', kind: 'expected', paths: [join(rawDirectory, 'cli')] },
           { id: 'pull-requests', kind: 'expected', paths: [join(rawDirectory, 'pr')] },
@@ -174,29 +171,49 @@ export function readParityCallbacks(options) {
       const evidence = sanitizeReadParity(raw, { fixture });
       // Segunda trava da política: nenhuma credencial sai, nem por um campo que a política deixou passar.
       const text = JSON.stringify(evidence);
-      for (const file of [mcpKeyFile, jiraTokenFile]) {
+      for (const [file, email] of [
+        [mcpKeyFile, undefined],
+        [jiraTokenFile, jiraEmail],
+      ]) {
         const secret = (await readFile(file, 'utf8')).trim();
-        if (!secret || text.includes(secret) || text.includes(encodeURIComponent(secret))) throw new Error('SANITIZE_LEAK');
+        if (!secret || needleVariants(secret, email).some(variant => text.includes(variant))) throw new Error('SANITIZE_LEAK');
       }
       return evidence;
     },
 
     async remove() {
       await rm(rawDirectory, { recursive: true, force: true });
-      if (!factoryCleanup) return;
-      for (const id of owned.triages) await factory('triage', 'cleanup', id, '--yes', '--request-id', `proof-621-tc-${runId}-${id}`.slice(0, 110));
-      for (const id of owned.works)
-        await factory(
-          'cleanup',
-          id,
-          '--select',
-          'logs,sessions,environment,remote-branch',
-          '--yes',
-          '--request-id',
-          `proof-621-wc-${runId}-${id}`.slice(0, 110),
-        );
     },
   };
+}
+
+function factoryCli(root, run) {
+  return async (...args) => {
+    const { code, stdout } = await run(join(root, 'factory'), [...args, '--root', root, '--json']);
+    if (code !== 0) throw new Error(`FACTORY_${args[0]}_${code}`);
+    return JSON.parse(stdout);
+  };
+}
+
+/**
+ * Etapa posterior ao julgamento humano: apaga os detalhes locais da Factory dos pedidos e Trabalhos que a evidência preservada
+ * registra (nada além deles). O wizard só chama isto depois de o operador confirmar que julgou.
+ */
+export async function cleanupFactoryDetails({ root, evidenceDirectory, run }) {
+  const evidence = await readFile(join(evidenceDirectory, 'evidence.json'), 'utf8').then(
+    text => JSON.parse(text).observations,
+    () => {
+      throw new Error('EVIDENCE_MISSING');
+    },
+  );
+  const factory = factoryCli(root, run);
+  const runId = basename(evidenceDirectory);
+  const triages = TRIAGED.map(role => evidence.triages[role].triageRequestId);
+  const works = TRIAGED.flatMap(role => evidence.works[role].map(work => work.workId));
+  for (const id of triages) await factory('triage', 'cleanup', id, '--yes', '--request-id', `proof-621-tc-${runId}-${id}`.slice(0, 110));
+  for (const id of works)
+    await factory('cleanup', id, '--select', 'logs,sessions,environment,remote-branch', '--yes', '--request-id', `proof-621-wc-${runId}-${id}`.slice(0, 110));
+  return { triages, works };
 }
 
 /** A política `sanitize` da prova: uma lista de permissões de metadados e fatos derivados; texto bruto nunca passa. */
@@ -213,6 +230,7 @@ export function sanitizeReadParity(raw, { fixture }) {
       endCode: request.endCode,
       verdictState: request.verdict?.state ?? null,
       verdictCategory: request.verdictRecord?.category ?? null,
+      verdictAttempt: request.verdictRecord?.attempt ?? null,
       attempts: request.attemptRecords.map(attempt => ({
         attempt: attempt.attempt,
         code: attempt.code,
@@ -320,7 +338,7 @@ export function sanitizeReadParity(raw, { fixture }) {
   return JSON.parse(JSON.stringify(evidence, (_key, value) => (value === undefined ? null : value)));
 }
 
-/** Avaliação mecânica: approved/rejected só onde os fatos sanitizados decidem; o resto é inconclusive, para o julgamento humano. */
+/** Proposta mecânica do agente: approved/rejected só onde os fatos sanitizados decidem; o resto é inconclusive. O operador julga. */
 export function assessReadParity(evidence, criterionIds = RUBRIC_IDS) {
   const outcome = {};
   for (const id of criterionIds) outcome[id] = 'inconclusive';
@@ -329,7 +347,7 @@ export function assessReadParity(evidence, criterionIds = RUBRIC_IDS) {
   };
   const happy = evidence.triages.FELIZ;
   const out = evidence.triages.FORA;
-  const concluding = happy.attempts.at(-1);
+  const concluding = happy.attempts.find(attempt => attempt.attempt === happy.verdictAttempt);
   const scan = evidence.scan;
   const verdict = id => scan.needles.find(needle => needle.id === id)?.verdict;
   const decided = (value, ok) => (value === undefined || value === 'inconclusive' ? null : value === ok);
@@ -347,7 +365,9 @@ export function assessReadParity(evidence, criterionIds = RUBRIC_IDS) {
     'cli-shows-profiles-and-calls',
     executions.length ? executions.every(execution => execution.mcp && 'active' in execution.mcp && typeof execution.mcp.calls === 'object') : null,
   );
-  set('canary-absent', decided(verdict('atlassian-mcp-key'), 'absent'));
+  // Both needles: the MCP key (#268) and the Factory's Jira token (#450). Any present rejects; any undecided leaves it to the human.
+  const needles = ['atlassian-mcp-key', 'jira-factory-token'].map(id => decided(verdict(id), 'absent'));
+  set('canary-absent', needles.includes(false) ? false : needles.includes(null) ? null : true);
   return outcome;
 }
 
@@ -373,27 +393,50 @@ export const RUBRIC_IDS = [
   'evidence-by-reference',
 ];
 
+export const ASSESSMENT_NATURE = 'proposta mecânica do agente, não julgamento: o operador julga cada critério (spec #621)';
+
 /** A composição inteira: o helper dos guardrails com os callbacks desta prova. `assess` só é trocado pelo teste de ordem. */
-export function finalizeReadParityRun({ directory, criterionIds, assess, ...options }) {
-  return finalizeProof({
+export async function finalizeReadParityRun({ directory, criterionIds, assess, ...options }) {
+  const result = await finalizeProof({
     directory,
     criterionIds,
     ...readParityCallbacks({ ...options, directory }),
     assess: assess ?? (evidence => assessReadParity(evidence, criterionIds)),
   });
+  if (result.assessment.status === 'completed') {
+    result.assessment.nature = ASSESSMENT_NATURE;
+    await writeFile(join(directory, 'assessment-is-proposal.json'), `${JSON.stringify({ file: 'assessment.json', nature: ASSESSMENT_NATURE }, null, 2)}\n`, {
+      mode: 0o600,
+      flag: 'wx',
+    });
+  }
+  return result;
 }
 
 // Linha de comando do wizard de execução. A rubrica e a aprovação são caminhos relativos ao checkout (guardrails de ensaios).
 //   node finalize-run.mjs --root <raiz> --evidence <dir novo> --raw <dir novo> --state <estado> --jira-token-file <arquivo>
-//                         --rubric <relativo> --approval <relativo> [--factory-cleanup]
+//                         [--jira-email <email da fonte Jira>] --rubric <relativo> --approval <relativo>
+//   node finalize-run.mjs --factory-cleanup --root <raiz> --evidence <dir da evidência preservada>   (só depois do julgamento)
 if (process.argv[1] && relative(process.argv[1], fileURLToPath(import.meta.url)) === '') {
   const { values } = parseArgs({
     options: Object.fromEntries(
-      ['root', 'evidence', 'raw', 'state', 'jira-token-file', 'rubric', 'approval']
+      ['root', 'evidence', 'raw', 'state', 'jira-token-file', 'jira-email', 'rubric', 'approval']
         .map(name => [name, { type: 'string' }])
         .concat([['factory-cleanup', { type: 'boolean' }]]),
     ),
   });
+  const run = (command, args) =>
+    new Promise(done =>
+      execFile(command, args, { maxBuffer: 256 * 1024 * 1024, encoding: 'utf8' }, (error, stdout) => done({ code: error ? (error.code ?? 1) : 0, stdout })),
+    );
+  if (values['factory-cleanup']) {
+    const report = await cleanupFactoryDetails({ root: values.root, evidenceDirectory: values.evidence, run }).then(
+      done => ({ ok: true, ...done }),
+      error => ({ ok: false, code: /^[A-Z][A-Za-z_0-9-]*$/.test(error.message) ? error.message : 'FACTORY_CLEANUP_FAILED' }),
+    );
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    process.exit(report.ok ? 0 : 1);
+  }
   const here = dirname(fileURLToPath(import.meta.url));
   const rubric = await readApprovedRubric(resolve(here, '..', '..'), values.rubric, values.approval).then(
     approved => approved.rubric,
@@ -402,10 +445,6 @@ if (process.argv[1] && relative(process.argv[1], fileURLToPath(import.meta.url))
       process.exit(2);
     },
   );
-  const run = (command, args) =>
-    new Promise(done =>
-      execFile(command, args, { maxBuffer: 256 * 1024 * 1024, encoding: 'utf8' }, (error, stdout) => done({ code: error ? (error.code ?? 1) : 0, stdout })),
-    );
   const result = await finalizeReadParityRun({
     directory: values.evidence,
     criterionIds: rubric.criteria.map(criterion => criterion.id),
@@ -415,9 +454,9 @@ if (process.argv[1] && relative(process.argv[1], fileURLToPath(import.meta.url))
     fixture: 'Sanmoo/factory-triage-proof-jira',
     rawDirectory: values.raw,
     jiraTokenFile: values['jira-token-file'],
+    jiraEmail: values['jira-email'] || undefined,
     negativeOracle: join(here, 'cards.json'),
     configChangeFile: join(values.state, 'config-change.json'),
-    factoryCleanup: values['factory-cleanup'] === true,
     run,
   });
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);

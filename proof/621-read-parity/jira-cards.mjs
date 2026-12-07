@@ -31,6 +31,9 @@ export function toAdf(text) {
   };
 }
 
+// Only our own codes, as in step-zero.mjs: a foreign message (JSON.parse, fetch) may quote a response body.
+const ownCode = (error, fallback) => (/^[A-Z][A-Z_0-9]*(?: [\w/{}.-]+)*$/.test(error.message) ? error.message : fallback);
+
 function client(site, email, token) {
   const authorization = `Basic ${Buffer.from(`${email}:${token}`).toString('base64')}`;
   return async (method, path, body) => {
@@ -87,7 +90,7 @@ export async function deleteCards(site, stateDirectory, token, email) {
   for (const key of Object.values(keys))
     report[key] = await call('DELETE', `/rest/api/3/issue/${key}`).then(
       answer => answer.status,
-      error => error.message.split(' ')[0],
+      error => ownCode(error, 'DELETE_FAILED').split(' ')[0],
     );
   return report;
 }
@@ -115,7 +118,7 @@ if (process.argv[1] && relative(process.argv[1], new URL(import.meta.url).pathna
     // A deletion that left any Card behind is a failure: the wizard keeps the list of keys for another try.
     if (command === 'delete' && !Object.values(result).every(status => status === 204)) process.exitCode = 1;
   } catch (error) {
-    process.stdout.write(`${JSON.stringify({ ok: false, code: error.message })}\n`);
+    process.stdout.write(`${JSON.stringify({ ok: false, code: ownCode(error, 'JIRA_CARDS_FAILED') })}\n`);
     process.exitCode = 1;
   }
 }

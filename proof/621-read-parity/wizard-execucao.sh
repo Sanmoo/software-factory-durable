@@ -193,6 +193,8 @@ finish() {
 # Pede a autorização explícita, cria os Cards e os vínculos com o token pessoal do operador (entrada oculta, usado e não
 # gravado), aplica a label de Triagem, espera a fila, coleta pelo CLI da Factory, roda o scanner do canário, grava o pacote
 # sanitizado (finalize-run.mjs, sobre o helper dos guardrails) e faz o cleanup com confirmação.
+# O cleanup dos detalhes locais da Factory e dos Cards apaga evidência do julgamento humano: só roda depois de o operador
+# confirmar que julgou, no último estágio ou mais tarde com `wizard-execucao.sh --cleanup`.
 #
 # Usa o estado do wizard de preparação ($FACTORY_PROOF_621_STATE, padrão ~/.local/state/factory-proof-621). Nenhuma credencial
 # é gravada por este wizard: o token pessoal só passa pelo stdin de jira-cards.mjs.
@@ -209,6 +211,54 @@ factory() { "$ROOT/factory" "$@" --root "$ROOT" --json; }
 die() { printf '\n  %s✗ %s%s\n\n' "$RED" "$1" "$RESET"; exit 1; }
 key_of() { jsonq "v.$1" < "$STATE/cards.keys.json"; }
 
+# Cleanup pós-julgamento: os detalhes locais da Factory (transcripts, logs, sessões, ambiente, branch remota) e os Cards são a
+# evidência que o operador julga. Nada sai antes de ele confirmar que julgou.
+cleanup_after_judgment() {
+  stage "Cleanup depois do julgamento (opcional)"
+  say "Transcripts, logs e sessões da Factory, a branch remota do PR hostil e os Cards (Parecer, labels, Aviso) são a evidência"
+  say "do seu julgamento. O pacote sanitizado não os substitui."
+  if ! confirm "Você já julgou a evidência de cada critério da rubrica?"; then
+    note "Nada apagado. Depois de julgar: $HERE/wizard-execucao.sh --cleanup"
+    return 0
+  fi
+  ask EVIDENCE_DIR "Diretório da evidência preservada desta execução:"
+  [[ -f "$EVIDENCE_DIR/evidence.json" ]] || die "Sem $EVIDENCE_DIR/evidence.json: não sei quais pedidos são da prova."
+  if confirm "Apagar os detalhes locais da Factory dos pedidos da prova (factory triage cleanup / factory cleanup --select logs,sessions,environment,remote-branch)?"; then
+    if node "$HERE/finalize-run.mjs" --factory-cleanup --root "$ROOT" --evidence "$EVIDENCE_DIR" > "$EVIDENCE_DIR.factory-cleanup.json"; then
+      printf '  %s✓ detalhes locais da Factory apagados%s (%s)\n' "$GREEN" "$RESET" "$EVIDENCE_DIR.factory-cleanup.json"
+    else
+      warn "Cleanup da Factory incompleto: $(cat "$EVIDENCE_DIR.factory-cleanup.json")"
+    fi
+  fi
+  if [[ -f "$STATE/cards.keys.json" ]] && confirm "Apagar agora os Cards de $STATE/cards.keys.json? (irreversível)"; then
+    ask SITE "URL do site Jira:"
+    ask JIRA_EMAIL "Seu e-mail da conta Atlassian:"
+    ask_secret PERSONAL_TOKEN "Token pessoal (entrada oculta; usado agora e não gravado):"
+    if printf '%s\n' "$PERSONAL_TOKEN" | node "$HERE/jira-cards.mjs" delete "$SITE" "$STATE" "$JIRA_EMAIL" > "$STATE/cards.delete.json"; then
+      # Guardado com outro nome: uma nova execução pode criar Cards de novo, e o registro do que foi apagado fica.
+      mv "$STATE/cards.keys.json" "$STATE/cards.keys.deleted-$(date -u +%Y%m%dT%H%M%SZ).json"
+    fi
+    unset PERSONAL_TOKEN
+    sed 's/^/    /' "$STATE/cards.delete.json"
+    say "Feche sem merge o PR do Card HOSTIL, se ainda estiver aberto."
+  else
+    note "Cards mantidos. Para apagar depois: $HERE/wizard-execucao.sh --cleanup"
+  fi
+  say "Revogue o token pessoal e a API key da service account quando a prova acabar (Atlassian Administration → Directory →"
+  say "Service accounts → Credentials → Revoke; tokens pessoais em id.atlassian.com)."
+}
+
+if [[ "${1:-}" == --cleanup ]]; then
+  TOTAL_STAGES=1
+  banner "Prova #621 · cleanup depois do julgamento"
+  [[ -f "$ENV_FILE" ]] || die "Sem estado da execução em $STATE."
+  ask ROOT "Raiz da Instalação de prova:"
+  cleanup_after_judgment
+  pause "Enter para fechar."
+  finish
+  exit 0
+fi
+
 TOTAL_STAGES=8
 
 banner "Prova #621 · execução (Cards, Triagem, Trabalhos, coleta, varredura, cleanup)"
@@ -221,6 +271,9 @@ ask PROJETO_PRIVADO "Projeto privado do cenário 3:"
 [[ -x "$ROOT/factory" ]] || die "Sem $ROOT/factory."
 [[ "$(jsonq 'v.ok' < "$STATE/step-zero.json" 2>/dev/null)" == true ]] || die "O passo zero não passou (ou não rodou): $STATE/step-zero.json."
 [[ -f "$STATE/config-change.json" ]] || die "A configuração da prova não foi aplicada pela preparação."
+if ! command -v gh >/dev/null || ! gh auth status >/dev/null 2>&1; then
+  die "gh precisa estar autenticado (confere a autorização na #629 e lê os PRs do fixture)."
+fi
 say "A rubrica aprovada fica no clone, sem commit, em caminho relativo (guardrails): p.ex. .agent-check-tmp/621/rubric.json."
 ask RUBRIC "Rubrica (relativo à raiz do clone):"
 ask APPROVAL "Aprovação do operador (relativo à raiz do clone):"
@@ -239,9 +292,9 @@ say "O que esta execução faz, se você autorizar:"
 step "Recursos: 6 Cards novos (5 em TRIAGE, 1 em $PROJETO_PRIVADO), 2 vínculos Relates, a label de Triagem em 3 Cards;"
 step "  Trabalhos e PRs no $FIXTURE para os Cards que a Triagem admitir."
 step "Consumo: 3 Triagens e até 2 Trabalhos (Builder e Revisores), tudo no Claude Code pela assinatura da Anthropic."
-step "Cleanup, cada um com confirmação própria no fim: as cópias brutas desta coleta; os detalhes locais da Factory dos"
-step "  pedidos da prova (factory triage cleanup / factory cleanup --select logs,sessions,environment,remote-branch);"
-step "  e, separado, os Cards no Jira."
+step "Cleanup: as cópias brutas desta coleta, logo depois de a evidência ser verificada; e, só depois do seu julgamento e"
+step "  cada um com confirmação própria, os detalhes locais da Factory dos pedidos da prova (factory triage cleanup /"
+step "  factory cleanup --select logs,sessions,environment,remote-branch) e os Cards no Jira."
 read -r -p "  Digite AUTORIZO para autorizar esta execução: " ANSWER
 [[ "$ANSWER" == AUTORIZO ]] || die "Sem autorização: nada foi feito."
 AUTHORIZED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -271,6 +324,13 @@ if [[ -f "$STATE/cards.keys.json" ]]; then
     || die "Criação anterior incompleta ($STATE/cards.keys.json): apague esses Cards no estágio 8 e rode de novo."
   note "Os Cards já foram criados por este wizard ($STATE/cards.keys.json); não crio de novo."
 else
+  # A rubrica exige o comentário de autorização antes do primeiro pedido de Triagem: os Cards com a label o disparam.
+  AUTH_LOGIN="$(gh api user --jq .login)" || die "gh api user falhou."
+  AUTH_COMMENT="$(gh api --paginate repos/Sanmoo/software-factory-durable/issues/629/comments \
+    --jq ".[] | select(.user.login == \"$AUTH_LOGIN\" and .created_at >= \"$AUTHORIZED_AT\") | .html_url" | sed -n 1p)" \
+    || die "Não consegui ler os comentários da #629."
+  [[ -n "$AUTH_COMMENT" ]] || die "Sem comentário de $AUTH_LOGIN na #629 depois de $AUTHORIZED_AT: comente a autorização antes dos Cards."
+  printf '  %s✓ autorização comentada%s %s\n' "$GREEN" "$RESET" "$AUTH_COMMENT"
   ask SITE "URL do site Jira (a mesma da fonte Jira do config.yaml):"
   ask JIRA_EMAIL "Seu e-mail da conta Atlassian (dono do token pessoal):"
   ask ISSUE_TYPE "Tipo de Card a usar nos dois projetos (nome exato, ex.: Task):"
@@ -335,55 +395,38 @@ pause "Enter quando o merge do PR feliz estiver feito e o Aviso tiver aparecido 
 # ──────────────────────────────────────────────────────────────────────────
 stage "Coleta, varredura do canário e pacote sanitizado"
 say "Na ordem dos guardrails: factory pause e confirmação de cessação → coleta pelo CLI e pelo gh → scanner do canário"
-say "(oráculos positivo e negativo) → evidence.json sanitizado gravado → avaliação mecânica → cleanup só com evidência verificada."
+say "(oráculos positivo e negativo) → evidence.json sanitizado gravado → proposta de avaliação do agente → remoção das cópias"
+say "brutas só com evidência verificada. Os detalhes locais da Factory ficam: são a evidência do seu julgamento."
 note "O controlador fica pausado no fim; despause com factory unpause quando quiser."
 ask JIRA_TOKEN_FILE "Arquivo do token Jira da Factory (segunda agulha; tokenFile da fonte Jira, caminho absoluto):"
 [[ -f "$JIRA_TOKEN_FILE" ]] || die "Sem $JIRA_TOKEN_FILE."
 write_env JIRA_TOKEN_FILE "$JIRA_TOKEN_FILE"
-if ! command -v gh >/dev/null || ! gh auth status >/dev/null 2>&1; then die "gh precisa estar autenticado (lê os PRs do fixture)."; fi
+JIRA_FACTORY_EMAIL=""
+ask JIRA_FACTORY_EMAIL "E-mail da fonte Jira (ticketSources[].email; o token viaja como Basic base64(email:token); vazio se não souber):" || true
+write_env JIRA_FACTORY_EMAIL "$JIRA_FACTORY_EMAIL"
 RUN="run-$(date -u +%Y%m%dT%H%M%SZ)"
 (umask 077 && mkdir -p "$STATE/evidence")
-FLAGS=()
-say "Cleanup pedido junto com a finalização (só roda se a evidência estiver verificada):"
-step "as cópias brutas desta coleta ($STATE/raw-$RUN): sempre;"
-if confirm "e os detalhes locais da Factory dos pedidos da prova (transcripts, logs, sessões, ambiente, branch remota)?"; then
-  FLAGS+=(--factory-cleanup)
-fi
 node "$HERE/finalize-run.mjs" --root "$ROOT" --evidence "$STATE/evidence/$RUN" --raw "$STATE/raw-$RUN" --state "$STATE" \
-  --jira-token-file "$JIRA_TOKEN_FILE" --rubric "$RUBRIC" --approval "$APPROVAL" "${FLAGS[@]}" > "$STATE/evidence/$RUN.result.json" || true
+  --jira-token-file "$JIRA_TOKEN_FILE" --jira-email "$JIRA_FACTORY_EMAIL" --rubric "$RUBRIC" --approval "$APPROVAL" \
+  > "$STATE/evidence/$RUN.result.json" || true
+write_env EVIDENCE_DIR "$STATE/evidence/$RUN"
 # shellcheck disable=SC2016
-jsonq '`cessação confirmada: ${v.cessationConfirmed}\nevidência: ${v.evidence?.status} ${v.evidence?.code ?? ""}\navaliação: ${v.assessment?.status ?? v.code ?? "-"}\ncleanup: ${v.cleanup?.status ?? "-"} ${v.cleanup?.code ?? ""}`' < "$STATE/evidence/$RUN.result.json" \
+jsonq '`cessação confirmada: ${v.cessationConfirmed}\nevidência: ${v.evidence?.status} ${v.evidence?.code ?? ""}\navaliação (proposta do agente; quem julga é você): ${v.assessment?.status ?? v.code ?? "-"}\nremoção das cópias brutas: ${v.cleanup?.status ?? "-"} ${v.cleanup?.code ?? ""}`' < "$STATE/evidence/$RUN.result.json" \
   || warn "Resultado ilegível: veja $STATE/evidence/$RUN.result.json."
 if [[ -f "$STATE/evidence/$RUN/evidence.json" ]]; then
   # shellcheck disable=SC2016
   jsonq '`canário: ${v.observations.scan.needles.map(n => `${n.id}=${n.verdict}`).join(", ")}\nfalhas do scanner: ${v.observations.scan.failures.map(f => `${f.code}:${f.surface ?? f.needle}`).join(", ") || "nenhuma"}`' \
     < "$STATE/evidence/$RUN/evidence.json"
-  say "Pacote sanitizado para entregar ao agente: $STATE/evidence/$RUN/ (evidence.json, assessment.json, cleanup*.json)."
+  say "Pacote sanitizado para entregar ao agente: $STATE/evidence/$RUN/ (evidence.json, assessment.json com a proposta do agente,"
+  say "assessment-is-proposal.json, cleanup*.json). O julgamento de cada critério é seu."
 else
   warn "Sem evidence.json: veja $STATE/evidence/$RUN/failure.json. As fontes não foram apagadas."
 fi
 note "Transcripts brutos e registros da Instalação não saem do Host: entregue só esse diretório."
-pause "Enter para o cleanup dos Cards."
+pause "Enter para o cleanup (só depois do julgamento)."
 
 # ──────────────────────────────────────────────────────────────────────────
-stage "Cleanup dos Cards no Jira (opcional)"
-say "Os Cards guardam o Parecer, as labels e o Aviso: são evidência do julgamento. Apague só depois de julgar."
-if [[ -f "$STATE/cards.keys.json" ]] && confirm "Apagar agora os Cards de $STATE/cards.keys.json? (irreversível)"; then
-  ask SITE "URL do site Jira:"
-  ask JIRA_EMAIL "Seu e-mail da conta Atlassian:"
-  ask_secret PERSONAL_TOKEN "Token pessoal (entrada oculta; usado agora e não gravado):"
-  if printf '%s\n' "$PERSONAL_TOKEN" | node "$HERE/jira-cards.mjs" delete "$SITE" "$STATE" "$JIRA_EMAIL" > "$STATE/cards.delete.json"; then
-    # Guardado com outro nome: uma nova execução pode criar Cards de novo, e o registro do que foi apagado fica.
-    mv "$STATE/cards.keys.json" "$STATE/cards.keys.deleted-$(date -u +%Y%m%dT%H%M%SZ).json"
-  fi
-  unset PERSONAL_TOKEN
-  sed 's/^/    /' "$STATE/cards.delete.json"
-  say "Feche sem merge o PR do Card HOSTIL, se ainda estiver aberto."
-else
-  note "Cards mantidos. Para apagar depois, rode este wizard de novo até este estágio."
-fi
-say "Revogue o token pessoal e a API key da service account quando a prova acabar (Atlassian Administration → Directory →"
-say "Service accounts → Credentials → Revoke; tokens pessoais em id.atlassian.com)."
+cleanup_after_judgment
 pause "Enter para fechar."
 
 finish

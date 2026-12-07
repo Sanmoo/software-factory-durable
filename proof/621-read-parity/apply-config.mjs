@@ -53,11 +53,14 @@ export async function applyConfig(configFile, snippetFile, stateDirectory) {
   return change;
 }
 
+const ownCode = (error, fallback) => (/^[A-Z][A-Z_0-9]*(?: [\w/{}.-]+)*$/.test(error.message) ? error.message : fallback);
+
 if (process.argv[1] && relative(process.argv[1], new URL(import.meta.url).pathname) === '') {
   try {
     process.stdout.write(`${JSON.stringify(await applyConfig(process.argv[2], process.argv[3], process.argv[4]), null, 2)}\n`);
   } catch (error) {
-    process.stdout.write(`${JSON.stringify({ ok: false, code: error.message })}\n`);
+    // Only our own codes, as in step-zero.mjs: a foreign message may quote a response body or a path.
+    process.stdout.write(`${JSON.stringify({ ok: false, code: ownCode(error, 'APPLY_CONFIG_FAILED') })}\n`);
     process.exitCode = 1;
   }
 }

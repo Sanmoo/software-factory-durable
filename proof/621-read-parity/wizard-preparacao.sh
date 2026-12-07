@@ -285,9 +285,13 @@ fi
 ask_secret MCP_KEY "Cole a API key (entrada oculta):"
 [[ -n "$MCP_KEY" && ! "$MCP_KEY" =~ [[:space:]] && ${#MCP_KEY} -le 4000 ]] || { unset MCP_KEY; die "A key deve ser uma linha, sem espaços, até 4000 caracteres."; }
 TMP_KEY="$(umask 077 && mktemp "$ROOT/credentials/.$KEY_NAME.XXXXXX")"
+# Uma falha (ou Ctrl-C) entre o mktemp e o mv não deixa cópia da key para trás.
+trap 'rm -f -- "$TMP_KEY"' EXIT
+trap 'exit 130' INT TERM
 printf '%s\n' "$MCP_KEY" > "$TMP_KEY"   # printf é builtin: a key não aparece em argv
 unset MCP_KEY
 chmod 600 "$TMP_KEY" && mv -f "$TMP_KEY" "$DEST"
+trap - EXIT INT TERM
 [[ -f "$DEST" && ! -L "$DEST" && "$(stat -c '%a %h %u' "$DEST")" == "600 1 $(id -u)" ]] || die "O arquivo da key não ficou regular, 0600, um link, deste usuário."
 printf '  %s✓ key gravada%s em %s (0600)\n' "$GREEN" "$RESET" "$DEST"
 pause "Enter para o passo zero."

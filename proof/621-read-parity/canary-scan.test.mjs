@@ -1,7 +1,7 @@
 // node --test proof/621-read-parity/canary-scan.test.mjs (sem modelo, sem credencial real: agulhas sintéticas).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm, symlink, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm, symlink, readFile, stat } from 'node:fs/promises';
 import { gzipSync } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
@@ -165,4 +165,47 @@ test('a needle too short to be a credential, or unreadable, is refused', async t
     report.failures.filter(failure => failure.code.startsWith('NEEDLE_')).map(failure => `${failure.code}:${failure.needle}`),
     ['NEEDLE_UNREADABLE:mcp-key', 'NEEDLE_INVALID:jira-token'],
   );
+});
+
+const b64 = text => Buffer.from(text).toString('base64');
+
+test('a needle in base64 is found at each of the three alignments, and as Basic base64(email:token) when the email is known', async t => {
+  const { dir, manifest } = await fixture(t);
+  manifest.needles[1].email = 'factory@example.com';
+  for (const k of [0, 1, 2]) await writeFile(join(dir, 'cli', `b64-${k}.txt`), `payload=${b64(`${'p'.repeat(k)}${KEY}q`)}\n`);
+  await writeFile(join(dir, 'cli', 'basic.txt'), `Authorization: Basic ${b64(`factory@example.com:${JIRA}`)}\n`);
+  const report = await scanCanary(manifest);
+  assert.deepEqual(surface(report, 'prompts-and-logs').matches, {
+    'mcp-key': ['b64-0.txt', 'b64-1.txt', 'b64-2.txt'],
+    'jira-token': ['basic.txt'],
+  });
+  assert.ok(!JSON.stringify(report).includes(b64(KEY).slice(0, 20)), 'the report carries no encoded form either');
+});
+
+test('a planted positive oracle puts the needle in a gzip log and in a SQLite store, names both, and removes them after the scan', async t => {
+  const { dir, manifest } = await fixture(t);
+  manifest.needles[1].email = 'factory@example.com';
+  manifest.surfaces[0] = { id: 'oracle-mcp-key', kind: 'positive-oracle', needle: 'mcp-key', plant: join(dir, 'oracle-mcp-key') };
+  manifest.surfaces[1] = { id: 'oracle-jira-token', kind: 'positive-oracle', needle: 'jira-token', plant: join(dir, 'oracle-jira-token') };
+  const report = await scanCanary(manifest);
+  assert.deepEqual(report.failures, []);
+  assert.deepEqual(surface(report, 'oracle-mcp-key').matches, { 'mcp-key': ['app.log.gz', 'store.sqlite'] });
+  assert.deepEqual(surface(report, 'oracle-jira-token').matches, { 'jira-token': ['app.log.gz', 'store.sqlite'] });
+  for (const id of ['oracle-mcp-key', 'oracle-jira-token'])
+    assert.equal(
+      await stat(join(dir, id)).then(
+        () => true,
+        () => false,
+      ),
+      false,
+      `${id}: no planted copy is left`,
+    );
+});
+
+test('every source of a positive oracle must hold its needle: one that does not is named', async t => {
+  const { dir, manifest } = await fixture(t);
+  manifest.surfaces[0].paths.push(join(dir, 'clean.json'));
+  const report = await scanCanary(manifest);
+  assert.deepEqual(report.failures, [{ code: 'ORACLE_MISSED', surface: 'oracle-mcp-key', needle: 'mcp-key', sources: ['clean.json'] }]);
+  assert.equal(report.needles[0].verdict, 'inconclusive');
 });

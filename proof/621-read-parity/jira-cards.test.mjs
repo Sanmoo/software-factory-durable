@@ -6,13 +6,14 @@ import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFile } from 'node:child_process';
 import { createCards, deleteCards, toAdf } from './jira-cards.mjs';
 
 const cardsFile = join(dirname(fileURLToPath(import.meta.url)), 'cards.json');
 const TOKEN = 'SyntheticPersonalToken-0123456789';
 const EMAIL = 'operator@example.org';
 
-async function jira(t, { failCreateAt = null } = {}) {
+async function jira(t, { failCreateAt = null, createBody = null } = {}) {
   const seen = [];
   let next = { TRIAGE: 100, PRIV: 1 };
   const http = createServer(async (request, response) => {
@@ -22,6 +23,7 @@ async function jira(t, { failCreateAt = null } = {}) {
     if (request.method === 'POST' && request.url === '/rest/api/3/issue') {
       if (failCreateAt !== null && seen.filter(item => item.path === '/rest/api/3/issue').length === failCreateAt)
         return response.writeHead(400).end('{"errors":{}}');
+      if (createBody !== null) return response.writeHead(201).end(createBody);
       const project = JSON.parse(body).fields.project.key;
       const key = `${project}-${next[project]++}`;
       return response.writeHead(201, { 'content-type': 'application/json' }).end(JSON.stringify({ id: '1', key }));
@@ -113,4 +115,17 @@ test('deletion removes every recorded Card and reports each one', async t => {
   const report = await deleteCards(site, state, TOKEN, EMAIL);
   assert.deepEqual(report, { 'TRIAGE-100': 204, 'TRIAGE-101': 204, 'PRIV-1': 204, 'TRIAGE-102': 204, 'TRIAGE-103': 204, 'TRIAGE-104': 204 });
   assert.equal(seen.filter(item => item.method === 'DELETE').length, 6);
+});
+
+test('the command line reports only its own codes: a response body never reaches the output', async t => {
+  const { site } = await jira(t, { createBody: 'SECRET-RESPONSE-BODY not json' });
+  const state = await stateDir(t);
+  const script = join(dirname(fileURLToPath(import.meta.url)), 'jira-cards.mjs');
+  const stdout = await new Promise(resolve => {
+    const child = execFile(process.execPath, [script, 'create', site, cardsFile, state, EMAIL, 'Task', 'PRIV', '10001', 'needs-triage'], (_error, out) =>
+      resolve(out),
+    );
+    child.stdin.end(`${TOKEN}\n`);
+  });
+  assert.deepEqual(JSON.parse(stdout), { ok: false, code: 'JIRA_CARDS_FAILED' });
 });

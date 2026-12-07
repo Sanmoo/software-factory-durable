@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
+import { execFile } from 'node:child_process';
 import { applyConfig } from './apply-config.mjs';
 
 const snippet = join(dirname(fileURLToPath(import.meta.url)), 'config-snippet.yaml');
@@ -65,4 +66,13 @@ test('a config already carrying the server is refused untouched', async t => {
 test('a config without the fixture repository is refused untouched', async t => {
   const { config, state } = await setup(t, base.replace('Sanmoo/factory-triage-proof-jira', 'Other/two'));
   await assert.rejects(applyConfig(config, snippet, state), /FIXTURE_REPOSITORY_ABSENT/);
+});
+
+test('the command line reports only its own codes: a foreign error message (here with a path) never reaches the output', async t => {
+  const { state } = await setup(t);
+  const script = join(dirname(fileURLToPath(import.meta.url)), 'apply-config.mjs');
+  const stdout = await new Promise(resolve =>
+    execFile(process.execPath, [script, join(state, 'SECRET-PATH', 'config.yaml'), snippet, state], (_error, out) => resolve(out)),
+  );
+  assert.deepEqual(JSON.parse(stdout), { ok: false, code: 'APPLY_CONFIG_FAILED' });
 });

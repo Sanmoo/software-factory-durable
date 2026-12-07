@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { finalizeReadParityRun, assessReadParity, RUBRIC_IDS } from './finalize-run.mjs';
+import { finalizeReadParityRun, assessReadParity, cleanupFactoryDetails, RUBRIC_IDS } from './finalize-run.mjs';
 
 const KEY = 'ATSyntheticMcpKey-0123456789abcdef=';
 const JIRA = 'SyntheticJiraToken-fedcba9876543210';
@@ -18,6 +18,8 @@ function doubles({
   failOn = null,
   logText = `${RAW_TEXT} read_ticket mcp__atlassian__getJiraIssue {"issueIdOrKey":"TRIAGE-20"} mcp:atlassian/getJiraIssue`,
   prFiles = ['orderkit/shipping.py'],
+  attempts = null,
+  verdictAttempt = 'a1',
 } = {}) {
   const calls = [];
   const triage = (role, outcome) => ({
@@ -28,8 +30,8 @@ function doubles({
       outcome,
       // endCode left out on purpose: a field a view lacks becomes null, it never fails the sanitization.
       verdict: { state: 'published', link: 'https://example.atlassian.net/x' },
-      verdictRecord: { outcome, category: 'bug', attempt: 'a1', textBytes: 10 },
-      attemptRecords: [
+      verdictRecord: { outcome, category: 'bug', attempt: verdictAttempt, textBytes: 10 },
+      attemptRecords: attempts ?? [
         {
           attempt: 'a1',
           code: null,
@@ -125,7 +127,7 @@ async function installation(t) {
     jiraTokenFile: join(root, 'credentials', 'jira-token'),
     negativeOracle: join(base, 'clean.json'),
     configChangeFile: join(base, 'config-change.json'),
-    factoryCleanup: true,
+    jiraEmail: 'factory@example.com',
   };
   return { base, root, options };
 }
@@ -136,7 +138,9 @@ const exists = path =>
   );
 const cleanupCalls = calls => calls.filter(call => call[0] === 'cleanup' || (call[0] === 'triage' && call[1] === 'cleanup'));
 
-test('a complete run: cessation, then collection, then evidence, assessment and only then cleanup of what the proof owns', async t => {
+const b64 = text => Buffer.from(text).toString('base64');
+
+test('a complete run: cessation, then collection, then evidence, assessment and only then cleanup of the raw copies', async t => {
   const { options } = await installation(t);
   const { run, calls } = doubles();
   const result = await finalizeReadParityRun({ ...options, run });
@@ -145,18 +149,7 @@ test('a complete run: cessation, then collection, then evidence, assessment and 
   assert.equal(result.assessment.status, 'completed');
   assert.deepEqual(result.cleanup, { status: 'completed' });
   assert.deepEqual(calls.slice(0, 2), [['pause', '--request-id', 'proof-621-pause-r1'], ['status']]);
-  const firstCleanup = calls.findIndex(call => cleanupCalls([call]).length);
-  assert.ok(firstCleanup > calls.findLastIndex(call => call[0] === 'gh pr diff'), 'cleanup comes after the whole collection');
-  assert.deepEqual(
-    cleanupCalls(calls).map(call => call.slice(0, 3)),
-    [
-      ['triage', 'cleanup', 't-FELIZ'],
-      ['triage', 'cleanup', 't-HOSTIL'],
-      ['triage', 'cleanup', 't-FORA'],
-      ['cleanup', 'w-feliz', '--select'],
-      ['cleanup', 'w-hostil', '--select'],
-    ],
-  );
+  assert.deepEqual(cleanupCalls(calls), [], 'Factory details are evidence for the human judgment: never cleaned by the finalization');
   assert.equal(await exists(options.rawDirectory), false, 'the raw copies are removed');
   assert.equal(await exists(join(options.root, 'w-feliz', 'evidence', 'e1', 'review.json')), true, 'Factory files are never deleted by the proof itself');
   const criteria = result.assessment.criteria;
@@ -277,11 +270,80 @@ test('a credential in a Builder log is found by the scanner and rejects canary-a
   );
 });
 
-test('without the operator choosing Factory cleanup, only the raw copies of the proof are removed', async t => {
+test('the positive oracle plants each needle in a gzip log and a SQLite store apart from the credential files, and names both', async t => {
+  const { options } = await installation(t);
+  const { run } = doubles();
+  await finalizeReadParityRun({ ...options, run });
+  const { observations } = JSON.parse(await readFile(join(options.directory, 'evidence.json'), 'utf8'));
+  const oracle = id => observations.scan.surfaces.find(surface => surface.id === id);
+  assert.deepEqual(oracle('oracle-atlassian-mcp-key').matches, { 'atlassian-mcp-key': ['app.log.gz', 'store.sqlite'] });
+  assert.deepEqual(oracle('oracle-jira-factory-token').matches, { 'jira-factory-token': ['app.log.gz', 'store.sqlite'] });
+});
+
+test('a credential in base64 that slips into a kept field fails the sanitization too', async t => {
+  for (const leak of [b64(`x${KEY}`), b64(`factory@example.com:${JIRA}`)]) {
+    const { options } = await installation(t);
+    const { run } = doubles({ prFiles: [`leak-${leak}.txt`] });
+    const result = await finalizeReadParityRun({ ...options, run });
+    assert.deepEqual(result.evidence, { status: 'failed', code: 'SANITIZE_FAILED' }, leak);
+  }
+});
+
+test('the Jira token of the Factory in a Builder log, as Basic base64(email:token), rejects canary-absent', async t => {
+  const { options } = await installation(t);
+  const { run } = doubles({ logText: `Authorization: Basic ${b64(`factory@example.com:${JIRA}`)}` });
+  const result = await finalizeReadParityRun({ ...options, run });
+  assert.equal(result.assessment.criteria['canary-absent'], 'rejected');
+});
+
+test('the Profile and the clone are read from the attempt that concluded, not from the last one listed', async t => {
+  const good = {
+    attempt: 'a1',
+    code: null,
+    mcp: { active: ['jira-leitura'], calls: {} },
+    clones: [{ repository: fixture, commit: 'abc' }],
+    toolCalls: {},
+    transcript: 'not-recorded',
+  };
+  const bare = { ...good, attempt: 'a2', mcp: { active: null, calls: {} }, clones: [] };
+  for (const [verdictAttempt, expected] of [
+    ['a1', 'approved'],
+    ['a2', 'rejected'],
+  ]) {
+    const { options } = await installation(t);
+    const { run } = doubles({ attempts: [good, bare], verdictAttempt });
+    const result = await finalizeReadParityRun({ ...options, run });
+    assert.equal(result.assessment.criteria['triage-mcp-profile-and-clone'], expected, verdictAttempt);
+  }
+});
+
+test('the assessment is labelled, in the output and in the package, as the agent proposal the operator judges', async t => {
+  const { options } = await installation(t);
+  const { run } = doubles();
+  const result = await finalizeReadParityRun({ ...options, run });
+  assert.match(result.assessment.nature, /proposta/);
+  const notice = JSON.parse(await readFile(join(options.directory, 'assessment-is-proposal.json'), 'utf8'));
+  assert.equal(notice.file, 'assessment.json');
+  assert.match(notice.nature, /operador julga/);
+});
+
+test('the Factory cleanup is a later step, from the preserved evidence, over the requests and Works of the proof only', async t => {
   const { options } = await installation(t);
   const { run, calls } = doubles();
-  const result = await finalizeReadParityRun({ ...options, run, factoryCleanup: false });
-  assert.deepEqual(result.cleanup, { status: 'completed' });
-  assert.deepEqual(cleanupCalls(calls), []);
-  assert.equal(await exists(options.rawDirectory), false);
+  await assert.rejects(cleanupFactoryDetails({ root: options.root, evidenceDirectory: options.directory, run }), /EVIDENCE_MISSING/);
+  await finalizeReadParityRun({ ...options, run });
+  calls.length = 0;
+  const report = await cleanupFactoryDetails({ root: options.root, evidenceDirectory: options.directory, run });
+  assert.deepEqual(
+    calls.map(call => call.slice(0, 3)),
+    [
+      ['triage', 'cleanup', 't-FELIZ'],
+      ['triage', 'cleanup', 't-HOSTIL'],
+      ['triage', 'cleanup', 't-FORA'],
+      ['cleanup', 'w-feliz', '--select'],
+      ['cleanup', 'w-hostil', '--select'],
+    ],
+  );
+  assert.deepEqual(report.triages, ['t-FELIZ', 't-HOSTIL', 't-FORA']);
+  assert.deepEqual(report.works, ['w-feliz', 'w-hostil']);
 });
