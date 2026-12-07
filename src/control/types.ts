@@ -431,9 +431,8 @@ export type SandboxPort = {
   /** Sandbox `observe`; without `boot`, the environment's current boot. */
   observe?(input: { environment: EnvironmentRef; boot?: BootRef }): Promise<{ condition: string; cessationConfirmed: boolean; boot?: BootRef | null }>;
   /** The preservation gate's observation, made IN the guest of the environment's current boot by a fixed program
-   * the host runs (workspace state, stash, HEAD and `ls-remote` of the Work branch). Absent: nothing is ever treated as
-   * preserved (ADR 0011). */
-  preservationGate?(input: {
+   * the host runs (workspace state, stash, HEAD and `ls-remote` of the Work branch). */
+  preservationGate(input: {
     environment: EnvironmentRef;
     boot: BootRef;
     repository: string;
@@ -459,8 +458,8 @@ export type SandboxPort = {
     credential: { readonly token: string };
   }): Promise<CheckpointOutcome>;
   /** What a dropped tool channel left unconfirmed on one boot. Read before the Execution's end is recorded and again before its boot
-   * is stopped; the result is recorded durably. Absent: there is no report to read. */
-  channelReport?(input: { environment: EnvironmentRef; boot: BootRef }): Promise<ChannelReport>;
+   * is stopped; the result is recorded durably. */
+  channelReport(input: { environment: EnvironmentRef; boot: BootRef }): Promise<ChannelReport>;
   /** What the boots of one environment consumed, as the sandbox reports it (seconds, size label, reasons; its own
    * unit). Read for inspection only; Control sums and shows it and never derives a duration or a price. Absent = the installation's
    * sandbox has no such report and the usage view is unchanged. */
@@ -469,10 +468,10 @@ export type SandboxPort = {
   environmentBuilds?(): Promise<EnvironmentBuildReport>;
   /**
    * Resolves when the sandbox CONFIRMED that the environment of this boot ended on its own (`null` once `signal`
-   * aborts). Asked for the boot of a running Execution; absent = nobody watches the environment. How and how often the
+   * aborts). Asked for the boot of a running Execution. How and how often the
    * sandbox observes is its own business: Control never learns an interval and keeps no watchdog over silent work.
    */
-  awaitEnvironmentEnd?(input: {
+  awaitEnvironmentEnd(input: {
     environment: EnvironmentRef;
     boot: BootRef;
     signal: AbortSignal;

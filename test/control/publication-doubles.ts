@@ -14,7 +14,7 @@ import {
   type WorkerSessionRef,
 } from '../../src/workers/index.js';
 import type { CheckpointOutcome, PreservationObservation } from '../../src/contracts/index.js';
-import { reachable, type Remote } from './doubles.js';
+import { emptyChannelReport, lastingEnvironment, reachable, type Remote } from './doubles.js';
 import { summary } from './readiness-fixtures.js';
 export { summary };
 
@@ -227,6 +227,8 @@ export function executionDoubles(
           },
           preservationGate,
           checkpoint,
+          channelReport: emptyChannelReport,
+          awaitEnvironmentEnd: lastingEnvironment,
           async prepare(input) {
             // The declaration the guest is prepared from, when the Work has one.
             calls.push({ kind: 'prepare', ...(input.environment ? { detail: { commit: input.environment.commit, sha256: input.environment.sha256 } } : {}) });

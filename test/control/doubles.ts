@@ -33,7 +33,7 @@ import type {
 } from '../../src/code-repository/index.js';
 import type { PollingClock, SandboxPort } from '../../src/control/types.js';
 import { remainingMs } from '../runner/budget.js';
-import type { EnvironmentDeclarationRead } from '../../src/contracts/index.js';
+import type { ChannelReport, EnvironmentDeclarationRead } from '../../src/contracts/index.js';
 
 /** Ticket 44: the declaration every double repository reports by default (JDK 25 at the base tip 'b'*40). */
 /** The boot duration of the Sandbox doubles: the Lambda adapter's default profile (one hour, rotated ten minutes before its end). */
@@ -50,8 +50,21 @@ export const publishedGate =
     const tip = (refs[branch] ??= refs.main ?? world.main ?? 'b'.repeat(40));
     return { status: 'observed', head: tip, modified: 0, untracked: 0, stashes: 0, remote: { state: 'present', sha: tip } };
   };
-/** What every Sandbox double shares with the Lambda adapter, the only one (ADR 0017): its boot duration and a preservation gate. */
-export const lambdaSandbox = (world: Remote) => ({ bootDuration, preservationGate: publishedGate(world) });
+/** The channel report of a Sandbox double: no tool channel dropped, so nothing was left unconfirmed. */
+export const emptyChannelReport = async (): Promise<ChannelReport> => ({ indeterminateEffects: [], unrecoverable: null });
+/** The environment watch of a Sandbox double: the environment never ends on its own, so the watch answers `null` once it is aborted. */
+export const lastingEnvironment: SandboxPort['awaitEnvironmentEnd'] = ({ signal }) =>
+  new Promise(resolve => (signal.aborted ? resolve(null) : signal.addEventListener('abort', () => resolve(null), { once: true })));
+/**
+ * What every Sandbox double shares with the Lambda adapter, the only one (ADR 0017): its boot duration, a preservation gate, a channel
+ * report that records nothing and an environment that lasts.
+ */
+export const lambdaSandbox = (world: Remote) => ({
+  bootDuration,
+  preservationGate: publishedGate(world),
+  channelReport: emptyChannelReport,
+  awaitEnvironmentEnd: lastingEnvironment,
+});
 export const declaredEnvironment = { schemaVersion: 1 as const, apk: [{ name: 'openjdk25-jdk', version: '25.0.5.1_p2-r0' }], images: [] };
 export const declaredEnvironmentSha256 = 'e'.repeat(64);
 

@@ -296,16 +296,15 @@ const continuedBy = (working: SessionRef, latest: SessionRef): SessionRef => ({ 
 const adapterOfExecution = (work: WorkRecord, executionId: string) =>
   [...work.previousExecutions, work.execution].find(item => item?.executionId === executionId)?.adapter;
 /**
- * What a dropped tool channel left on a boot, as its adapter reports it; null when that adapter is not asked. A boot whose adapter is not
- * recorded cannot be asked: what its channel left is unknown, never an empty report.
+ * What a dropped tool channel left on a boot, as its adapter reports it. A boot whose adapter is not recorded cannot be asked: what its
+ * channel left is unknown, never an empty report.
  */
 async function channelReportOf(
   sandbox: ExecutionPorts['sandbox'] | null,
   environment: EnvironmentRef,
   boot: BootRef,
-): Promise<{ report: ChannelReport | null; unread: string | null } | null> {
+): Promise<{ report: ChannelReport | null; unread: string | null }> {
   if (!sandbox) return { report: null, unread: 'SANDBOX_ADAPTER_NOT_RECORDED' };
-  if (!sandbox.channelReport) return null;
   return sandbox.channelReport({ environment, boot }).then(
     report => ({ report, unread: null }),
     () => ({ report: null, unread: 'CHANNEL_REPORT_UNREADABLE' }),
@@ -670,17 +669,15 @@ export function createDispatcher(deps: {
       ? { status: 'unavailable', code: 'REPOSITORY_NOT_CONFIGURED' }
       : !sandbox
         ? { status: 'unavailable', code: 'SANDBOX_ADAPTER_NOT_RECORDED' }
-        : !sandbox.preservationGate
-          ? { status: 'unavailable', code: 'PRESERVATION_GATE_NOT_COMPOSED' }
-          : await sandbox
-              .preservationGate({
-                environment: at.environment,
-                boot: at.boot,
-                repository: work.repository.repository,
-                installationId: configured.installationId,
-                branch: at.branch,
-              })
-              .catch(() => ({ status: 'unavailable' as const, code: 'PRESERVATION_OBSERVATION_FAILED' }));
+        : await sandbox
+            .preservationGate({
+              environment: at.environment,
+              boot: at.boot,
+              repository: work.repository.repository,
+              installationId: configured.installationId,
+              branch: at.branch,
+            })
+            .catch(() => ({ status: 'unavailable' as const, code: 'PRESERVATION_OBSERVATION_FAILED' }));
     const unread = gateDecision({ observation, origin: { state: 'unknown', code: 'ORIGIN_NOT_READ' } });
     // Everything the guest itself reports as not preserved is refused without spending a read of `origin`, except an unpublished HEAD:
     // its correction push is leased on the tip Control itself reads here.
@@ -1533,8 +1530,7 @@ export function createDispatcher(deps: {
     return ports.sandboxes.some(item => item.sandbox.usage) ? bootConsumption(reports, 1000) : null;
   }
   /**
-   * v2 ticket 11 (V2-21): reads what a dropped tool channel left unconfirmed on a boot and records it durably (idempotent). Only a sandbox
-   * that declares channel recovery is asked. `unread`: the code of a read or a record that FAILED: visible on the Work's history, and
+   * Reads what a dropped tool channel left unconfirmed on a boot and records it durably (idempotent). `unread`: the code of a read or a record that FAILED: visible on the Work's history, and
    * never the same as an empty report.
    */
   async function readChannelReport(
@@ -1545,7 +1541,6 @@ export function createDispatcher(deps: {
     /** The adapter the boot ran on. */ adapter: string | undefined,
   ): Promise<{ report: ChannelReport | null; unread: string | null }> {
     const read = await channelReportOf(recordedSandbox(ports, { adapter }), environment, boot);
-    if (!read) return { report: null, unread: null };
     const { report } = read;
     let { unread } = read;
     if (report) {
@@ -2714,8 +2709,8 @@ export function createDispatcher(deps: {
         gateLoss!.refusal.code,
       ]);
     };
-    // v2 ticket 11 (V2-21): what a dropped tool channel left unconfirmed on this boot, recorded durably before the end and before the stop
-    // (idempotent). Only a sandbox that declares channel recovery is asked; a report that cannot be read is retried at the stop.
+    // What a dropped tool channel left unconfirmed on this boot, recorded durably before the end and before the stop (idempotent). A report
+    // that cannot be read is retried at the stop.
     const channelReport = async () =>
       environment && boot ? (await readChannelReport(work.work_id, executionId, environment, boot, execution.adapter)).report : null;
     /**
@@ -2781,7 +2776,7 @@ export function createDispatcher(deps: {
     const watchEnvironment = () => {
       environmentWatch.abort();
       const watch = (environmentWatch = new AbortController());
-      if (!environment || !boot || !ports.sandbox.awaitEnvironmentEnd) return;
+      if (!environment || !boot) return;
       void ports.sandbox.awaitEnvironmentEnd({ environment, boot, signal: AbortSignal.any([watch.signal, stopping.signal]) }).then(
         observed => {
           if (!observed || watch.signal.aborted || interrupt.signal.aborted) return;

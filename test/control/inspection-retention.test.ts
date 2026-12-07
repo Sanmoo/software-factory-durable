@@ -22,7 +22,14 @@ function ports(root: string): AdapterExecutionPorts {
   };
   const workers = createWorkers({ root, knownSecrets: [], profile: { id: 'p' } as never });
   return {
-    sandboxes: [{ adapter: 'sandbox', capacity: 1, configuration: {}, sandbox: { bootDuration, prepare: fail, start: fail, stop: fail } }],
+    sandboxes: [
+      {
+        adapter: 'sandbox',
+        capacity: 1,
+        configuration: {},
+        sandbox: { bootDuration, prepare: fail, start: fail, stop: fail, preservationGate: fail, channelReport: fail, awaitEnvironmentEnd: fail },
+      },
+    ],
     workers: { activate: fail, deliver: fail, observeUsage: input => workers.observeUsage(input) },
     credentials: {} as never,
     builder: {},

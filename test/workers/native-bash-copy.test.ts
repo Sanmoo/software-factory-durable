@@ -654,7 +654,6 @@ test('reviewer output past the cap is cut in the result, while the Sandbox Recor
         };
       },
     },
-    { reviewerBash: true },
   );
   t.after(() => f.close());
   const owner = createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint });

@@ -9,7 +9,7 @@ import { createBuilderCredentials, createGitHubAccess } from '../../src/platform
 import { workerRuntimeDirectory } from '../../src/platform/host/index.js';
 import { listen, protocolVersion, type Envelope } from '../../src/protocol/index.js';
 import { createWorkers } from '../../src/workers/index.js';
-import { bootDuration, githubDoubles, manualClock, remoteIssue, scope } from '../control/doubles.js';
+import { githubDoubles, lambdaSandbox, manualClock, remoteIssue, scope, type Remote } from '../control/doubles.js';
 import { githubWorld } from './github-world-fixture.js';
 import { remainingMs } from '../runner/budget.js';
 
@@ -92,7 +92,8 @@ test(
       t.after(() => server.close());
     };
 
-    const tracker = githubDoubles({ pulls: {}, issues: [remoteIssue(3)] });
+    const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+    const tracker = githubDoubles(remote);
     const time = manualClock();
     const storagePath = join(root, 'control.sqlite');
     const control = await openControl({
@@ -116,7 +117,7 @@ test(
             capacity: 1,
             configuration: {},
             sandbox: {
-              bootDuration,
+              ...lambdaSandbox(remote),
               async prepare(input) {
                 workId = input.workId;
                 await writeFile(join(environment, 'owner.json'), JSON.stringify({ workId, environment: environmentRef }), { mode: 0o600 });

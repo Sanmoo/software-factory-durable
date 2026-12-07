@@ -26,7 +26,7 @@ async function harness(
   remote: Remote,
   scripts: Script[],
   markers: { read: (workId: string) => LostMarkersObservation | Promise<LostMarkersObservation> },
-  /** Operator decision 6: the sandbox also declares channel recovery and answers this report for a boot. */ channel?: (boot: string) => ChannelReport,
+  /** The channel report the sandbox answers for a boot; absent, the double's report that records nothing. */ channel?: (boot: string) => ChannelReport,
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-loss-flow-'));
   const github = githubDoubles(remote);
