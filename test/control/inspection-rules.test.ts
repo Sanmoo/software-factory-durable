@@ -648,6 +648,7 @@ test('a chained Execution carries its outcome, charge, duration, recoveries, blo
       charge: 'corrections:charged',
       duration: 'measured',
       verification: 'refused',
+      treatments: [],
       recoveries: 2,
       mcp: { active: null, calls: {} },
       blockedRequest: { reference: 'ref', code: 'REQUEST_LOST', state: 'overridden', override: { request_id: 'o-1', at, operator: 'op' } },
@@ -723,6 +724,7 @@ test('a chained Execution carries its outcome, charge, duration, recoveries, blo
     charge: null,
     duration: 'not-started',
     verification: null,
+    treatments: [],
     recoveries: 0,
     mcp: { active: ['erros', 'traces'], calls: { fonte: 2 } },
     blockedRequest: { reference: 'ref', code: 'REQUEST_LOST', state: 'blocking', override: null },
@@ -745,6 +747,44 @@ test('a chained Execution carries its outcome, charge, duration, recoveries, blo
     ],
     ['unknown', null, null, null, null, null],
   );
+});
+
+test('a chained Execution lists each finding of its verification with its treatment, justification and divergences; an earlier record says what is unknown', () => {
+  const treatments = [
+    {
+      round: 1,
+      role: 'spec',
+      findingId: 'S1',
+      outcome: 'not-adopted',
+      basis: 'requirement',
+      summary: 'A página não cita o Ticket',
+      justification: 'O Ticket não pede a citação',
+      divergences: [],
+    },
+    { round: 1, role: 'standards', findingId: 'H1', outcome: 'fixed', basis: 'heuristic', summary: 's', justification: 'j', divergences: ['fix-not-reviewed'] },
+    { round: 2, role: 'standards', findingId: 'H2', outcome: 'missing', basis: 'rule', summary: 's', justification: null, divergences: [] },
+    { round: 1, role: 'spec', findingId: 'S2', outcome: 'missing' },
+  ];
+  const execution = basisExecution('e-1', { review: { rounds: [], verification: { status: 'not-verified', treatments } } });
+  const chain = chainOf(work({ execution }), [], { ageSeconds: () => null, timeoutSeconds: null, lastPolledAt: null });
+  assert.deepEqual(chain.executions[0]!.treatments, [
+    { ...treatments[0], unknown: [] },
+    { ...treatments[1], unknown: [] },
+    { ...treatments[2], unknown: [] },
+    {
+      round: 1,
+      role: 'spec',
+      findingId: 'S2',
+      outcome: 'missing',
+      basis: null,
+      summary: null,
+      justification: null,
+      divergences: null,
+      unknown: ['basis', 'summary', 'justification', 'divergences'],
+    },
+  ]);
+  const compacted = compactWork({ ...work({ execution }), dispatch: null, limits: null } as unknown as WorkView);
+  assert.deepEqual(compacted.execution!.review!.verification!.treatments, [], 'the compacted Work leaves them to the chain');
 });
 
 test('the chain of a Jira Work correlates its questions, sessions, models, evidence and every side dimension with its freshness', () => {
@@ -1469,7 +1509,7 @@ test('a compacted Work keeps the current Execution without rounds, the last disc
       },
     },
   );
-  assert.deepEqual(compacted.execution, { ...basisExecution('e-1'), review: { rounds: [], verification: { status: 'verified' } } });
+  assert.deepEqual(compacted.execution, { ...basisExecution('e-1'), review: { rounds: [], verification: { status: 'verified', treatments: [] } } });
   const bare = { ...work({ execution: basisExecution('e-1', { review: undefined }) }), dispatch: null, limits: null } as unknown as WorkView;
   const compactBare = compactWork(bare);
   assert.equal(compactBare.execution, bare.execution);

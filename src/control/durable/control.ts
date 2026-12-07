@@ -878,7 +878,7 @@ export async function openControl(input: {
       paged.page,
       items => bytes(items),
       viewBudgetBytes - bytes(base) - 1024,
-      item => ({ ...item, reviews: [] }),
+      item => ({ ...item, reviews: [], treatments: [] }),
     );
     return {
       ...base,

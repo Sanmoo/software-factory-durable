@@ -1,12 +1,14 @@
 import {
   reviewVerdictFormat,
   type ConcreteAuthorization,
+  type FindingTreatment,
   type ProposalHandoff,
   type ProposalIdentity,
   type ReviewerRole,
+  type ReviewFinding,
   type ReviewOpinion,
 } from '../../contracts/index.js';
-import type { ExecutionView, QuestionView, ReviewerFailure, ReviewRoundView, VerificationView } from '../types.js';
+import type { ExecutionView, QuestionView, ReviewerFailure, ReviewRoundView, TreatmentDivergence, VerificationTreatment, VerificationView } from '../types.js';
 import { fenced } from './continuation.js';
 import { freeCorrection } from './repair.js';
 import { reviewContextLines, type ReviewPullRequest, type ReviewTicket } from './review-context.js';
@@ -481,6 +483,86 @@ export function inheritedRounds(
   return inherited;
 }
 
+type AuthorizationFacts = Parameters<typeof authorizationOk>[1];
+/** The size limit of each text of a treatment item (the finding's summary and the declared justification); a longer one ends with "…". */
+export const treatmentTextLimit = 400;
+const bounded = (text: string) => (text.length > treatmentTextLimit ? `${text.slice(0, treatmentTextLimit - 1)}…` : text);
+
+/** The FIRST later capture that declares a treatment of this finding, which fixes WHEN it was treated; later restatements do not move it. */
+function declaredTreatment(later: readonly ReviewRoundView[], round: number, role: ReviewerRole, findingId: string) {
+  for (const declaration of later) {
+    const treatment = (declaration.declarations?.treatments ?? []).find(
+      candidate => candidate.round === round && candidate.role === role && candidate.findingId === findingId,
+    );
+    if (treatment) return { declaration, treatment };
+  }
+  return null;
+}
+
+/** A fix is a content change: a review round at or after the declaring capture (which itself starts the round that reviews the changed
+ * content, so still strictly after the declaration) reviewed content different from the content the finding was raised on. */
+const fixReviewed = (all: readonly ReviewRoundView[], round: ReviewRoundView, declaration: ReviewRoundView) => {
+  const sourceContent = round.handoff.summary?.content?.sha256 ?? null;
+  return (
+    sourceContent !== null &&
+    all.some(
+      item =>
+        item.round >= declaration.round &&
+        (item.kind ?? 'review') === 'review' &&
+        item.handoff.summary?.content?.sha256 &&
+        item.handoff.summary.content.sha256 !== sourceContent,
+    )
+  );
+};
+
+/** Why a declared treatment's authorization does not hold: a requirement not adopted always needs the operator's answered Question (a
+ * preserved source is not an approval of a requirement); any other cited authorization must match. Null when it holds or none is needed. */
+function authorizationReason(treatment: FindingTreatment, basis: ReviewFinding['basis'], facts: AuthorizationFacts) {
+  const authorization = treatment.authorization;
+  const requirement = treatment.outcome === 'not-adopted' && basis === 'requirement';
+  if (requirement && authorization === null) return 'REQUIREMENT_NON_ADOPTION_NOT_AUTHORIZED';
+  if (authorization === null) return null;
+  return authorizationOk(authorization, facts) && (!requirement || authorization.kind === 'question') ? null : 'AUTHORIZATION_NOT_CORRELATED';
+}
+
+/**
+ * One finding's item of the verification (its basis, bounded summary, the declared outcome and justification, and the divergences of that
+ * declaration) and the reasons it makes the verification `not-verified`.
+ */
+function judgeTreatment(input: {
+  round: ReviewRoundView;
+  role: ReviewerRole;
+  finding: ReviewFinding;
+  declared: { declaration: ReviewRoundView; treatment: FindingTreatment } | null;
+  all: readonly ReviewRoundView[];
+  facts: AuthorizationFacts;
+}): { item: VerificationTreatment; reasons: string[] } {
+  const { round, role, finding, declared } = input;
+  const key = `${round.round}/${role}/${finding.id}`;
+  const divergences: TreatmentDivergence[] = [];
+  const item: VerificationTreatment = {
+    round: round.round,
+    role,
+    findingId: finding.id,
+    outcome: declared?.treatment.outcome ?? 'missing',
+    basis: finding.basis,
+    summary: bounded(finding.summary),
+    justification: declared ? bounded(declared.treatment.justification) : null,
+    divergences,
+  };
+  if (!declared) return { item, reasons: [`FINDING_UNTREATED:${key}`] };
+  const { declaration, treatment } = declared;
+  const reasons: string[] = [];
+  const authorization = authorizationReason(treatment, finding.basis, input.facts);
+  if (authorization) reasons.push(`${authorization}:${key}`);
+  if (authorization === 'AUTHORIZATION_NOT_CORRELATED') divergences.push('authorization-not-correlated');
+  if (treatment.outcome === 'fixed' && !fixReviewed(input.all, round, declaration)) {
+    reasons.push(`FIX_NOT_REVIEWED:${key}`);
+    divergences.push('fix-not-reviewed');
+  }
+  return { item, reasons };
+}
+
 /** Pure: the finding ids each role listed in the inherited rounds, as the handoff of the continuing Builder must know them (≤ 16 rounds). */
 export function inheritedFindings(rounds: readonly ReviewRoundView[]): { round: number; standards: string[]; spec: string[] }[] {
   return rounds.slice(-16).map(round => ({
@@ -557,50 +639,15 @@ export function verifyExecution(input: {
   const inheritedCount = input.inherited?.length ?? 0;
   all.forEach((round, position) => {
     if ((round.kind ?? 'review') !== 'review') return;
-    const sourceContent = round.handoff.summary?.content?.sha256 ?? null;
     for (const role of reviewerRoles)
       for (const finding of round.reviewers[role].opinion?.findings ?? []) {
-        const later = all.slice(position + 1);
-        // The FIRST capture that declares a treatment for this finding fixes WHEN it was treated; later restatements do not move it.
-        const declaration = later.find(item =>
-          (item.declarations?.treatments ?? []).some(
-            candidate => candidate.round === round.round && candidate.role === role && candidate.findingId === finding.id,
-          ),
-        );
-        const treatment = declaration?.declarations?.treatments.find(
-          candidate => candidate.round === round.round && candidate.role === role && candidate.findingId === finding.id,
-        );
-        // An inherited finding is not owed here: the continuation's first capture is always reviewed again (tickets 13/28), and that new
-        // round re-raises it if it still applies. A DECLARED treatment of it is still validated like any other.
-        if (position < inheritedCount && (!treatment || !declaration)) continue;
-        treatments.push({ round: round.round, role, findingId: finding.id, outcome: treatment?.outcome ?? 'missing' });
-        const key = `${round.round}/${role}/${finding.id}`;
-        if (!treatment || !declaration) {
-          reasons.push(`FINDING_UNTREATED:${key}`);
-          continue;
-        }
-        const valid = treatment.authorization === null ? null : authorizationOk(treatment.authorization, facts);
-        if (treatment.outcome === 'not-adopted' && finding.basis === 'requirement') {
-          // A requirement decision always needs the operator's answered Question; a preserved source is not an approval of a requirement.
-          if (treatment.authorization === null) reasons.push(`REQUIREMENT_NON_ADOPTION_NOT_AUTHORIZED:${key}`);
-          else if (treatment.authorization.kind !== 'question' || !valid) reasons.push(`AUTHORIZATION_NOT_CORRELATED:${key}`);
-        } else if (treatment.authorization !== null && !valid) reasons.push(`AUTHORIZATION_NOT_CORRELATED:${key}`);
-        // A fix is a content change: it must be reviewed on different content by a round AFTER the treatment was declared.
-        // The declaring capture itself starts the round that reviews the changed content, so `>=` is still strictly after the declaration.
-        if (
-          treatment.outcome === 'fixed' &&
-          !(
-            sourceContent !== null &&
-            all.some(
-              item =>
-                item.round >= declaration.round &&
-                (item.kind ?? 'review') === 'review' &&
-                item.handoff.summary?.content?.sha256 &&
-                item.handoff.summary.content.sha256 !== sourceContent,
-            )
-          )
-        )
-          reasons.push(`FIX_NOT_REVIEWED:${key}`);
+        const declared = declaredTreatment(all.slice(position + 1), round.round, role, finding.id);
+        // An inherited finding is not owed here: the continuation's first capture is always reviewed again, and that new round re-raises
+        // it if it still applies. A DECLARED treatment of it is still validated like any other.
+        if (position < inheritedCount && !declared) continue;
+        const judged = judgeTreatment({ round, role, finding, declared, all, facts });
+        treatments.push(judged.item);
+        reasons.push(...judged.reasons);
       }
   });
   for (const round of all)

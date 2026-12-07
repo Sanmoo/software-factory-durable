@@ -17,8 +17,13 @@ setDefaultTimeout(remainingMs());
 
 type RepairReason = NonNullable<NonNullable<ListedWork['correction']>['reasons']>[number];
 type TriageRequestShown = NonNullable<Awaited<ReturnType<FactoryWorld['triageRequest']>>>;
+/** A finding of an Execution of the Work with its treatment, as `factory show` lists it. */
+type ShownTreatment = Awaited<ReturnType<FactoryWorld['show']>>['chain']['executions'][number]['treatments'][number];
 
-/** How each term reads: one condition per term, over a Work of `factory list`, a Triage request of `factory triage` or a comment on the Ticket. */
+/**
+ * How each term reads: one condition per term, over a Work of `factory list`, a finding of `factory show`, a Triage request of `factory triage`
+ * or a comment on the Ticket.
+ */
 export const terms = {
   'em execução': (work: ListedWork) => work.result === 'open' && work.phase.code === 'executing',
   // The Sandbox adapter the Work's current Execution runs on.
@@ -43,6 +48,9 @@ export const terms = {
     /^<!-- software-factory:question:[0-9a-f-]+ -->\n/.test(comment) && comment.includes(reason) && / continue\n/.test(comment) && / end\n/.test(comment),
   // `factory show` lists, on the Work's Question, the comments that did not apply as answers.
   ignorada: (question: QuestionView) => question.ignored.length > 0,
+  // `factory show` lists, on an Execution of the Work, the finding with what the Builder declared about it.
+  'achado não adotado, com a justificativa': (treatment: ShownTreatment, finding: string, justification: string) =>
+    treatment.summary === finding && treatment.outcome === 'not-adopted' && treatment.justification === justification,
   // The Work's open correction and its reason, not the phase of the queue: with a free Slot the repair queue lasts less than a polling cycle.
   'em Reparo por': (work: ListedWork, reason: Pick<RepairReason, 'code' | 'subject'>) =>
     work.result === 'open' &&
@@ -862,6 +870,17 @@ Then('a CLI continua mostrando o Trabalho aguardando resposta', async function (
   await this.fullCycle();
   const [work] = await this.works();
   assert.ok(work && terms['aguardando resposta'](work), `a CLI não mostra o Trabalho aguardando resposta: ${JSON.stringify(work?.phase)}`);
+});
+Then('a CLI mostra o achado {string} não adotado, com a justificativa {string}', function (this: FactoryWorld, finding: string, justification: string) {
+  let last: unknown;
+  return this.until(
+    () => `a CLI não mostra o achado "${finding}" não adotado, com a justificativa "${justification}": ${JSON.stringify(last)}`,
+    async () => {
+      const treatments = (await this.show()).chain.executions.flatMap(execution => execution.treatments);
+      last = treatments;
+      return treatments.some(item => terms['achado não adotado, com a justificativa'](item, finding, justification)) ? true : undefined;
+    },
+  );
 });
 Then('a CLI mostra a resposta como ignorada', function (this: FactoryWorld) {
   return this.until(
