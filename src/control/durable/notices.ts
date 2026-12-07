@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { workNoticeComment } from '../rules/jira-notices.js';
-import { noticesDue } from '../rules/notices.js';
+import { cancelledForSubIssues, noticesDue } from '../rules/notices.js';
 import type { WorkNotice } from '../types.js';
 import { works, type WorkRecord } from './admission.js';
 import { commentTransition, type ReplyUpdate } from './feedback.js';
@@ -20,7 +20,8 @@ const due = (work: WorkRecord, told = (work.notices ?? []).filter(item => item.p
 const owed = (work: WorkRecord, notice: WorkNotice) => due(work, []).some(item => item.key === notice.key);
 
 /** A Work that may owe a Notice (one in its cycle, or an ended one its label did not restart); the rule decides which. */
-export const mayOweNotices = (work: WorkRecord) => work.result === 'open' || work.result === 'closed-unmerged' || Boolean(work.newCycleRefusal);
+export const mayOweNotices = (work: WorkRecord) =>
+  work.result === 'open' || work.result === 'closed-unmerged' || Boolean(work.newCycleRefusal) || cancelledForSubIssues(work);
 
 /**
  * Records, in ONE commit and before any effect, the intent of every Notice the Work owes as committed. Returns how many were recorded; a

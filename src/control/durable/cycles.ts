@@ -11,6 +11,7 @@ import {
   authorizationFacts,
   cancelDecision,
   closureWithdrawal,
+  ticketWithdrawnRequest,
   cycleImpediments,
   hasImpediment,
   newCycleDecision,
@@ -707,7 +708,11 @@ export async function recordAuthorization(
     for (const event of change.events) history(work, event.event, 'controller-cycles', event.detail, at);
     work.authorization = { ...work.authorization, state: change.state, lastObservedAt: at, withdrawal: change.withdrawal };
     if (!change.cancel) return 'recorded' as const;
-    await cancelIn(tx, { request_id: `ticket-withdrawn-${work_id}`, operation: 'cancel', work_id }, { kind: 'ticket', codes: change.withdrawal!.codes });
+    await cancelIn(
+      tx,
+      { request_id: `${ticketWithdrawnRequest}${work_id}`, operation: 'cancel', work_id },
+      { kind: 'ticket', codes: change.withdrawal!.codes },
+    );
     return 'cancelled' as const;
   }, BACKGROUND_CONTEXT);
 }

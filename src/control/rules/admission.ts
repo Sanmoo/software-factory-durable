@@ -91,7 +91,7 @@ const unavailable = (code: 'TICKET_READ_UNAVAILABLE' | 'PUBLICATION_UNKNOWN', fa
 });
 
 /** What lifts a refusal for sub-issues, told on the Ticket and by `status`. */
-export const subIssuesStep =
+const subIssuesStep =
   'The Software Factory works on the sub-issues of an issue, never on the issue itself: put the admission label on the sub-issues to be worked on ' +
   'and take it off this issue. While a sub-issue stays linked, open or closed, the issue is not admitted; with every one unlinked, it is admitted again.';
 /** A Ticket with sub-issues, open or closed, is never admitted; a count that could not be read concludes nothing. */
