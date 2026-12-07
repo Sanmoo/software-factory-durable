@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { ListView, ShowView, WorkView } from '../../src/control/types.js';
 import { comment, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import { app, executionDoubles, publishOwn, type Script } from './publication-doubles.js';
+import { app, executionDoubles, publishOwn, type Activation, type Script } from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow level: real Control + Pi Durable + temporary SQLite with the real review rounds; GitHub, Sandbox, Workers and credentials doubled.
@@ -68,8 +68,52 @@ async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Scr
   };
   const answer = (questionId: string, word: string) => remote.comments![3]!.push(comment(`/factory answer ${questionId} ${word}`, developer));
   const activations = () => execution.calls.filter(call => call.kind === 'activate').length;
-  return { remote, work, questions, settle, asked, answer, activations };
+  const phases = () => execution.calls.filter(call => call.kind === 'activate').map(call => (call.detail as Activation).phaseId);
+  return { remote, work, questions, settle, asked, answer, activations, phases };
 }
+
+test('a publication in the boot that left nothing on GitHub is refused by the gate, lost with the boot and asked about; continue reads the remote again and, still undecided, brings the Work back as a recovery that publishes', async t => {
+  const nothing: Script = { kind: 'publish', publish: () => {}, end: 'success' };
+  // The implementation, its publication in the boot and the two corrections of the gate's refusals publish nothing; the recovery publishes.
+  const h = await harness(t, [
+    { kind: 'implement', head: 'd'.repeat(40) },
+    nothing,
+    nothing,
+    nothing,
+    { kind: 'implement', head: 'e'.repeat(40) },
+    { kind: 'publish', publish: publishOwn(), end: 'success' },
+  ]);
+  const { question, posted } = await h.asked('PUBLICATION_BLOCKED');
+  assert.match(posted, /its publication could not be decided \(PUBLICATION_OUTCOME_UNCONFIRMED, REMOTE_BRANCH_ABSENT\)/);
+  assert.match(posted, /if that read does not decide either, the Work comes back in a new Execution/);
+  assert.doesNotMatch(posted, /factory reevaluate-publication/);
+  let work = await h.work();
+  // The unpublished HEAD is refused three times in a row (two corrections in the same boot), and the boot ends as a loss.
+  const lost = [...work.previousExecutions, work.execution!][0]!;
+  assert.deepEqual(
+    [lost.preservationGate!.attempts.map(item => [item.outcome, item.code]), lost.end?.code],
+    [Array(3).fill(['refused', 'HEAD_NOT_PUBLISHED']), 'PRESERVATION_GATE_REFUSED'],
+  );
+  assert.deepEqual(
+    [h.phases(), h.remote.refs ?? {}, h.remote.pulls],
+    [['builder-initial', 'builder-publication', 'builder-preservation', 'builder-preservation'], {}, {}],
+    'nothing reached GitHub',
+  );
+  h.answer(question.questionId, 'continue');
+  await h.settle(async () => (await h.work()).publication?.state === 'published', 'published by the recovery');
+  work = await h.work();
+  assert.deepEqual(
+    [work.publication!.linkedHeads, work.impediments, work.budget!.recoveries.granted, h.phases().slice(4)],
+    [['e'.repeat(40)], [], 1, ['builder-recovery', 'builder-publication']],
+    'the read decided nothing, so one recovery implemented and published again in its boot, granted by the same answer',
+  );
+  const reevaluated = work.history.find(item => item.event === 'publication-reevaluated');
+  assert.match(reevaluated && 'detail' in reevaluated ? reevaluated.detail : '', new RegExp(`^factory-question-${question.questionId}:still-blocked:`));
+  assert.deepEqual(
+    (await h.questions()).map(item => [item.state, item.stop!.decision]),
+    [['answered', 'continue']],
+  );
+});
 
 test('a publication session that did more than publish is asked about with what it did; continue reads the remote again and decides from it', async t => {
   const h = await harness(t, [

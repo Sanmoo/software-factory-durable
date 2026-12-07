@@ -372,3 +372,53 @@ test('review fixes: `/factory repair` on the Ticket of a Work without its own PR
   const work = await h.work();
   assert.deepEqual([work.feedback!.requests.length, h.activations().length], [0, 1]);
 });
+
+test('a not-publishable Work whose WIP the Builder pushed is blocked without its own PR, with the reasons and the update-scope/cancel next step; update-scope reactivates the Builder with the instruction, lifts the block and the same boot publishes', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const h = await harness(t, remote, [
+    { kind: 'implement', head: first, gate: 'failed', pushes: true },
+    { kind: 'implement', head: second },
+    { kind: 'publish', publish: leasedPublish, end: 'success' },
+  ]);
+  await h.settle(work => work.publication?.state === 'not-publishable' && !work.pullRequest, 'idle without an own PR');
+  const blocked = (await h.list()).works[0]!;
+  const branch = blocked.branch!;
+  // The Builder's one WIP push, as the Factory App, is what the preservation gate confirmed before the boot ended: no PR exists.
+  assert.deepEqual(
+    [remote.refs![branch], remote.activity![branch]!.map(item => [item.after, item.actor?.login]), remote.pulls],
+    [first, [[first, app.login]], {}],
+  );
+  assert.deepEqual(
+    [blocked.preservation?.commit, blocked.execution!.preservationGate!.attempts.map(item => [item.outcome, item.commit])],
+    [first, [['accepted', first]]],
+  );
+  assert.equal(blocked.execution!.inBootPublication, undefined, 'nothing verified, so nothing is published in the boot');
+  const impediment = blocked.impediments.find(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE');
+  assert.ok(impediment, JSON.stringify(blocked.impediments));
+  assert.deepEqual(blocked.publication!.reasons, ['REVIEW_NOT_VERIFIED', 'VERIFICATION:GATE_FAILED:t1']);
+  for (const reason of blocked.publication!.reasons) assert.ok(impediment.nextStep.includes(reason), reason);
+  assert.match(impediment.nextStep, new RegExp(`factory update-scope ${blocked.work_id} --reason <`));
+  assert.match(impediment.nextStep, new RegExp(`factory cancel ${blocked.work_id}`));
+  assert.notEqual(blocked.dispatch.state, 'executing');
+  assert.deepEqual([blocked.phase.code, blocked.phase.nextStep], ['blocked', impediment.nextStep]);
+  const accepted = (await h.control.accept({
+    request_id: 'scope-1',
+    operation: 'update-scope',
+    work_id: blocked.work_id,
+    reason: 'Make the gate pass: fix the failing test in docs/a.md.',
+    origin: 'local-cli',
+  })) as { outcome: string };
+  assert.equal(accepted.outcome, 'accepted');
+  const queued = (await h.list()).works[0]!;
+  assert.ok(queued.phase.code !== 'blocked', JSON.stringify(queued.phase));
+  await h.settle(work => work.publication?.state === 'published', 'published by the second boot');
+  const work = await h.work();
+  const [, implementation, publication] = h.activations() as [Activation, Activation, Activation];
+  assert.equal(h.activations().length, 3);
+  assert.ok(implementation.prompt.includes('Make the gate pass: fix the failing test in docs/a.md.'));
+  assert.deepEqual([implementation.executionId, publication.phaseId], [work.execution!.executionId, 'builder-publication']);
+  // The publication in the boot leases on the WIP tip the first boot left on the branch.
+  assert.deepEqual(publication.pushPolicy, { branch, head: second, expected: first, remote: 'https://github.com/acme/project.git' });
+  assert.deepEqual([remote.refs![branch], work.publication!.verified!.head, work.pullRequest?.number], [second, second, 4]);
+  assert.ok(!work.impediments.some(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE'), JSON.stringify(work.impediments));
+});
