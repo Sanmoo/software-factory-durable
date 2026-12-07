@@ -52,7 +52,7 @@ export function jiraAuthorizationFacts(input: {
   if (input.observation.projectId !== input.source.projectId) return { kind: 'unknown', code: 'JIRA_PROJECT_CHANGED' };
   return input.observation.labels.includes(input.source.label) ? { kind: 'authorized' } : { kind: 'withdrawn', codes: ['LABEL_NOT_PRESENT'] };
 }
-/** Review MED: only a CONFIRMED observation withdraws (issue closed, label absent, sub-issues counted in a complete read); any other code is transient. */
+/** Only a CONFIRMED observation withdraws (issue closed, label absent, sub-issues counted in a complete read); any other code is transient. */
 export function confirmedWithdrawal(codes: string[]): { kind: 'withdrawn'; codes: string[] } | { kind: 'unknown'; code: string } {
   const confirmed = codes.filter(code => code === 'TICKET_NOT_OPEN' || code === 'LABEL_NOT_PRESENT' || code === 'TICKET_HAS_SUB_ISSUES');
   return confirmed.length ? { kind: 'withdrawn', codes: confirmed } : { kind: 'unknown', code: codes[0] ?? 'AUTHORIZATION_UNKNOWN' };

@@ -191,11 +191,11 @@ const toldHold = (holds: readonly Hold[]) =>
  */
 export function refusalNotice(input: { holds: readonly Hold[]; label: string }): { key: string; body: string } | null {
   const hold = toldHold(input.holds);
-  const label = `The label \`${input.label.replaceAll('`', "'")}\` is on this issue, but the Software Factory did not admit it`;
+  const lead = `The label \`${input.label.replaceAll('`', "'")}\` is on this issue, but the Software Factory did not admit it`;
   if (hold?.code === 'TICKET_HAS_SUB_ISSUES')
     return {
       key: hold.code,
-      body: ['**Software Factory notice**', '', `${label}: the issue has sub-issues.`, '', 'Who resolves it: you, on GitHub.', '', hold.nextStep].join('\n'),
+      body: ['**Software Factory notice**', '', `${lead}: the issue has sub-issues.`, '', 'Who resolves it: you, on GitHub.', '', hold.nextStep].join('\n'),
     };
   if (!hold?.pullRequests) return null;
   const pulls = [...hold.pullRequests].sort((a, b) => a.number - b.number);
@@ -204,7 +204,7 @@ export function refusalNotice(input: { holds: readonly Hold[]; label: string }):
     body: [
       '**Software Factory notice**',
       '',
-      `${label}:`,
+      `${lead}:`,
       '',
       ...pulls.map(pull => `- pull request #${pull.number} (${pullState(pull)}): ${pull.url}`),
       '',
