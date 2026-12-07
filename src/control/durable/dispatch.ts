@@ -275,7 +275,7 @@ const activeProfiles = (policies: { mcp?: unknown }, scope: { mcpProfiles?: read
 /** Ticket 21/18: the ONE remote token of the publish-only instruction and of the Builder push policy (same value, never two forms). */
 /** The configured repository's URL (ticket 18: never the guest-writable `origin`). */
 const publicationRemote = (repository: string) => `https://github.com/${repository}.git`;
-/** Real run q21-human-v4: the reconciliation in force is `executing`, bound to exactly the previous (reconciliation) Execution, interrupted for a recovery. */
+/** The reconciliation in force is `executing`, bound to exactly the previous (reconciliation) Execution, interrupted for a recovery. */
 const reconciliationInterrupted = (work: WorkRecord, previous: ExecutionView) => {
   const inForce = work.publication ? reconciliationInForce(work.publication) : null;
   const interruption = interruptionBasis(work);
@@ -1897,7 +1897,7 @@ export function createDispatcher(deps: {
   ) {
     const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
     const app = await appIdentity();
-    // Ticket 21: the Factory's own remote history and the reconciliation in force (its basis must be the reconciliation Execution).
+    // The Factory's own remote history and the reconciliation in force (its basis must be the reconciliation Execution).
     const inForce = reconciliationInForce(publication);
     const basis = [...(work.previousExecutions ?? []), ...(work.execution ? [work.execution] : [])].find(
       item => item.executionId === publication.basisExecutionId,
