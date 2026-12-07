@@ -3,7 +3,7 @@ import type { BranchObservation, DivergenceComparison, DivergenceView, Preservat
 import { fenced, ticketBriefSection, type TicketBrief } from './continuation.js';
 import { preservationClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import type { KnownRemote } from './publication.js';
-import { reconciliationInForce, reconciliationLease } from './reconciliation.js';
+import { lostCommit, reconciliationDivergence, reconciliationInForce, reconciliationLease } from './reconciliation.js';
 
 // Pure rules of the divergences of the Work branch: what the Factory knows of its own remote history and the reconciliation instruction with
 // which the Factory incorporates by itself a human change, or a human commit its own head lost. No I/O, clock or randomness: callers supply
@@ -105,11 +105,8 @@ export function reconciliationTip(
 ) {
   if (!divergence) return null;
   if (preservation && preservation.branch === divergence.branch && preservation.confirmedAt >= divergence.detectedAt) return preservation.commit;
-  return lostCommit(divergence) ? divergence.local! : divergence.current;
+  return lostCommit(divergence) ? divergence.local : divergence.current;
 }
-/** A human commit the Factory's own head lost (its own head is recorded as the local result): fetched by its SHA, then incorporated. */
-export const lostCommit = (divergence: Partial<Pick<DivergenceView, 'kind' | 'local'>> | null | undefined) =>
-  divergence?.kind === 'lost' && Boolean(divergence.local);
 
 /**
  * The human commits and files a reconciliation incorporates, as its reviewers receive them: its divergence's complete comparison and its
@@ -117,10 +114,10 @@ export const lostCommit = (divergence: Partial<Pick<DivergenceView, 'kind' | 'lo
  */
 export function incorporatedChanges(
   request: Pick<ReconciliationRequest, 'divergenceId' | 'authorizedRemote'>,
-  divergences: readonly (Pick<DivergenceView, 'divergenceId' | 'comparison'> & Partial<Pick<DivergenceView, 'kind'>>)[],
+  divergences: readonly (Pick<DivergenceView, 'divergenceId' | 'comparison'> & Partial<Pick<DivergenceView, 'kind' | 'local'>>)[],
 ) {
-  const divergence = divergences.find(item => item.divergenceId === request.divergenceId);
-  const comparison = divergence?.comparison.state === 'complete' && divergence.kind !== 'lost' ? divergence.comparison : null;
+  const divergence = reconciliationDivergence({ divergences }, request);
+  const comparison = divergence?.comparison.state === 'complete' && !lostCommit(divergence) ? divergence.comparison : null;
   return {
     commits: [...new Set([...(comparison?.commits.map(item => item.sha) ?? []), request.authorizedRemote])],
     files: comparison?.files ?? [],

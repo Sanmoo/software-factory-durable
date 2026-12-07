@@ -84,11 +84,19 @@ export const lostCommitBlock = (publication: Pick<PublicationView, 'state' | 'di
   const divergence = publication?.state === 'diverged' ? publication.divergences?.at(-1) : undefined;
   return divergence?.state === 'blocked' ? divergence : null;
 };
+/** The divergence a reconciliation incorporates, as the publication records it (undefined: no reconciliation, or it is not recorded). */
+export const reconciliationDivergence = <T extends Pick<DivergenceView, 'divergenceId'>>(
+  publication: { divergences?: readonly T[] | null | undefined } | null | undefined,
+  reconciliation: Pick<ReconciliationView, 'divergenceId'> | null | undefined,
+) => (reconciliation ? publication?.divergences?.find(item => item.divergenceId === reconciliation.divergenceId) : undefined);
+/** A human commit the Factory's own head lost (its own head is recorded as the local result): fetched by its SHA, then incorporated. */
+export const lostCommit = <T extends Partial<Pick<DivergenceView, 'kind' | 'local'>>>(
+  divergence: T | null | undefined,
+): divergence is T & { kind: 'lost'; local: string } => divergence?.kind === 'lost' && Boolean(divergence.local);
 /** The lost human commit the reconciliation incorporates again (the Factory's own head no longer contains it), if it is one. */
 export const lostReconciliation = (publication: Pick<PublicationView, 'reconciliation' | 'divergences'>) => {
-  const reconciliation = publication.reconciliation;
-  const divergence = reconciliation && publication.divergences?.find(item => item.divergenceId === reconciliation.divergenceId);
-  return divergence?.kind === 'lost' ? divergence.current : null;
+  const divergence = reconciliationDivergence(publication, publication.reconciliation);
+  return lostCommit(divergence) ? divergence.current : null;
 };
 /** The reconciliation that incorporated a lost human `commit` again failed: nothing it could do brought the commit back. */
 export const reincorporationFailed = (publication: Pick<PublicationView, 'reconciliation' | 'divergences'>, commit: string) =>
@@ -100,8 +108,8 @@ export const reincorporationFailed = (publication: Pick<PublicationView, 'reconc
 export const reconciliationLease = (publication: Pick<PublicationView, 'reconciliation' | 'divergences'>) => {
   const inForce = reconciliationInForce(publication);
   if (!inForce) return null;
-  const divergence = publication.divergences?.find(item => item.divergenceId === inForce.divergenceId);
-  return divergence?.kind === 'lost' && divergence.local ? divergence.local : inForce.authorizedRemote;
+  const divergence = reconciliationDivergence(publication, inForce);
+  return lostCommit(divergence) ? divergence.local : inForce.authorizedRemote;
 };
 /**
  * The reconciliation a basis that produced nothing publishable settles as failed: the one in force (not concluded) for the basis's own
