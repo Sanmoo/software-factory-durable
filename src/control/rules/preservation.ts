@@ -69,7 +69,7 @@ export const gateLease = (current: string | null, decision: GateDecision, origin
  */
 export function gateWaitSeconds(decision: GateDecision, origin: OriginObservation | null): number | null {
   if (decision.outcome !== 'refused' || decision.code !== 'REMOTE_UNCONFIRMED' || origin?.state !== 'unknown') return null;
-  if (!isGitHubWait(origin.code.replace(/^ORIGIN_NOT_READ_/, ''))) return null;
+  if (!isGitHubWait(origin.cause)) return null;
   return origin.waitSeconds ?? githubWaitDefaultSeconds;
 }
 /**
