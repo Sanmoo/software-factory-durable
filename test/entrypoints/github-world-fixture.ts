@@ -122,7 +122,7 @@ export type World = {
   /** GET answers carry an ETag, and a request whose If-None-Match holds it is answered 304 without a body. */
   etags?: boolean;
   /** Repositories and their App installations (default: acme/project id 3, installation 2). Owner = installation account. */
-  repositories?: { name: string; id: number; installation: number }[];
+  repositories?: { name: string; id: number; installation: number; private?: boolean }[];
   /** Synthetic clock offset (seconds) of the fake GitHub, so tests that mock the controller Date see consistent token expiries. */
   clockOffsetSeconds?: number;
   /** Lifetime (seconds) of issued installation tokens (default 3600, like GitHub). */
@@ -432,7 +432,10 @@ exit "\${response%%"
   else { delete refs[branch]; if (marker) world.factoryRefs = refs; else world.refs = refs; saveWorld(world); body = { data: { updateRefs: { clientMutationId: null } } }; }
   } else if (app || (method !== 'GET' && !(method === 'POST' && /^\\/repos\\/[^/]+\\/[^/]+\\/(issues\\/\\d+\\/comments|git\\/refs|pulls)$/.test(path)) && !(method === 'PATCH' && /^\\/pulls\\/\\d+$/.test(rest)) && !triageWrite && !stackWrite)) process.exit(16);
   else if (!repo) process.exit(11);
-  else if (rest === '') body = { id: repo.id, node_id: 'R_' + repo.id, full_name: repo.name, default_branch: 'main', owner: { login: repo.name.split('/')[0] } };
+  // As on GitHub, an installation grant reads the issues (and their comments) of its repository only with the Issues permission.
+  else if (method === 'GET' && known && !['read', 'write'].includes(known.permissions?.issues) && (rest === '/issues' ||
+    (/^\\/issues\\/\\d+(\\/.*)?$/.test(rest) && issuesOf(repo).some(i => i.number === Number(rest.split('/')[2]))))) { status = 403; body = { message: 'Resource not accessible by integration' }; }
+  else if (rest === '') body = { id: repo.id, node_id: 'R_' + repo.id, full_name: repo.name, private: repo.private ?? false, default_branch: 'main', owner: { login: repo.name.split('/')[0] } };
   else if (rest === '/issues') {
   const state = url.searchParams.get('state'); const label = url.searchParams.get('labels');
   body = page(issuesOf(repo).filter(i => (!state || state === 'all' || i.state === state) &&

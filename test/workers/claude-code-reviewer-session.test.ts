@@ -217,3 +217,21 @@ test(
     assert.deepEqual(third.opinion.session, { file: third.sessionFile, mode: 'replaced', from, code: 'SESSION_OPEN_FAILED' });
   },
 );
+
+test(
+  'with the Ticket the Host serves, a Reviewer on Claude Code also has read_ticket: it returns the whole Ticket, which is no read of a required input',
+  { timeout: remainingMs() },
+  async t => {
+    const ticket = `Ticket: Jira Card PAG-42.\nDescription:\n${'Spec line. '.repeat(1500)}\nComment 1 of 1:\nAlso USD.\n`;
+    const run = await reviewInProcess(t, [{ toolUse: { name: 'mcp__factory__read_ticket', input: {} } }, read(index), { text: verdict('clean') }], {
+      files,
+      review: review([index]),
+      ticket,
+    });
+    assert.deepEqual(ended(run), ['completed', 'clean', null]);
+    assert.ok((run.harness.options[0]!.allowedTools ?? []).includes('mcp__factory__read_ticket'));
+    const served = run.harness.calls.find(call => call.name === 'mcp__factory__read_ticket')!;
+    assert.ok(JSON.stringify(served.result.content).includes('Also USD.') && served.result.isError !== true);
+    assert.equal((run.result.opinion.hostChecks as { reads: number }).reads, 1);
+  },
+);

@@ -9,6 +9,7 @@ import { createWorkerSession } from '../../src/workers/worker-session.js';
 import { piProfileId } from '../../src/contracts/index.js';
 import type { ProposalHandoff } from '../../src/contracts/index.js';
 import { remainingMs } from '../runner/budget.js';
+import { recordTicketDocument } from '../../src/workers/read-ticket.js';
 
 // I-local: native Pi SDK loop, real Records, real owner tool transport/confined read programs; doubled ONLY the provider HTTP boundary
 // (scripted offline responses) and the VM exec. Not evidence of a real model, guest or VM.
@@ -239,6 +240,40 @@ test(
     assert.deepEqual([result.opinion.conclusion, result.opinion.code], ['clean', null]);
     assert.deepEqual(result.opinion.hostChecks, { reads: 1, failedReads: [], requiredNotFullyRead: [], downgraded: [], bashCalls: 3 });
     assert.deepEqual(guestReads, [index], 'the read after the failed commands still reached the guest');
+  },
+);
+
+test(
+  'with the Ticket the Host serves, a reviewer also has read_ticket: it returns the whole Ticket, which is no read of a required input',
+  { timeout: remainingMs() },
+  async t => {
+    const document = `Ticket: GitHub issue acme/project#3.\nBody:\n${'Spec line. '.repeat(1500)}\nComment 1 of 1, by dona (OWNER) at t:\nUse five attempts.\n`;
+    const bodies = provider(t, [
+      { tools: [{ name: 'read_ticket', arguments: {} }] },
+      { tools: [{ name: 'read', arguments: { path: index } }] },
+      { text: verdict(clean('standards')) },
+    ]);
+    const { f, session } = await reviewerSession(t, 'standards');
+    const ticket = await recordTicketDocument(f.records, reviewer('standards'), document);
+    const result = await session.activate({
+      context: reviewer('standards'),
+      prompt: 'Review round 1.',
+      signal: f.authority.signal,
+      review: review([index]),
+      ticket,
+    });
+    assert.deepEqual(
+      bodies.map(body => body.tools),
+      [
+        ['read', 'read_ticket'],
+        ['read', 'read_ticket'],
+        ['read', 'read_ticket'],
+      ],
+    );
+    assert.ok(bodies[1]!.text.includes(JSON.stringify(document.slice(0, 200)).slice(1, -1)) && bodies[1]!.text.includes('Use five attempts.'));
+    assert.ok('opinion' in result && result.opinion);
+    assert.deepEqual([result.opinion.conclusion, result.opinion.hostChecks.reads], ['clean', 1]);
+    assert.deepEqual(guestReads, [index], 'the Ticket never came from the guest');
   },
 );
 

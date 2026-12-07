@@ -23,3 +23,17 @@ test('a tool call whose input passes the tool byte bound is refused before it ru
   assert.deepEqual(run.disk.calls, []);
   assert.equal(run.harness.requests, 1);
 });
+
+test(
+  'with the Ticket the Host serves, a Builder on Claude Code has read_ticket, and its call returns the whole Ticket',
+  { timeout: remainingMs() },
+  async t => {
+    const ticket = `Ticket: GitHub issue acme/project#3.\nComment 1 of 1, by dona (OWNER) at t:\n${'Spec of ten kilobytes. '.repeat(500)}\n`;
+    const run = await buildInProcess(t, [{ toolUse: { name: 'mcp__factory__read_ticket', input: {} } }, { text: 'Read the Ticket.' }], { ticket });
+    assert.equal(run.result.status, 'completed', JSON.stringify(run.result));
+    assert.ok((run.harness.options[0]!.allowedTools ?? []).includes('mcp__factory__read_ticket'));
+    const served = run.harness.calls.find(call => call.name === 'mcp__factory__read_ticket')!;
+    assert.ok(JSON.stringify(served.result.content).includes('Spec of ten kilobytes. Spec of ten kilobytes.') && served.result.isError !== true);
+    assert.ok((run.result.sessionTools as string[]).includes('read_ticket'), 'the tool is part of the session a continuation is matched against');
+  },
+);

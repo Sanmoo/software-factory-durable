@@ -1,6 +1,6 @@
 import { factoryCommitIdentity, questionMarkerPrefix } from '../../contracts/index.js';
 import type { BranchObservation, DivergenceComparison, DivergenceView, PublicationView } from '../types.js';
-import { fenced, ticketContentSection, type TicketText } from './continuation.js';
+import { fenced, ticketBriefSection, type TicketBrief } from './continuation.js';
 import { preservationClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import type { KnownRemote } from './publication.js';
 import { questionLimits } from './questions.js';
@@ -235,8 +235,8 @@ export function reconciliationPrompt(input: {
   commits: { sha: string; label: string }[];
   /** v2 ticket 08 (V2-11): the environment was recreated (no persistent disk); the prompt starts with the fixed notice and claims no preservation. */
   recreated?: RecreatedContext | null;
-  /** A Jira Work: the Card's text persisted with the request (never dropped under the size bound). */
-  ticketContent?: TicketText | null;
+  /** The Ticket's reference and summary (the Builder reads the whole Ticket with `read_ticket`). */
+  ticket?: TicketBrief | null;
 }): { kind: 'prompt'; prompt: string } | { kind: 'too-large'; bytes: number } {
   const build = (commits: number) =>
     withNotice(input.recreated, [
@@ -258,7 +258,7 @@ export function reconciliationPrompt(input: {
           ]
         : []),
       ...(input.answer.note ? ['Operator note with the authorization (context only; it never changes the request):', fenced(input.answer.note)] : []),
-      ...ticketContentSection(input.ticketContent),
+      ...ticketBriefSection(input.ticket),
       `1. Read ${input.skillDirectory}/skills/implement/SKILL.md with the read tool and follow it for resuming this Work in a new session.`,
       `2. Fetch the branch: git -C ${input.checkout} fetch origin refs/heads/${input.branch} and check that git -C ${input.checkout} rev-parse FETCH_HEAD prints exactly ` +
         `${input.authorizedRemote}. If it prints anything else the remote changed AGAIN: stop, change nothing and report it (a new change needs a new authorization).`,

@@ -18,6 +18,7 @@ import {
   type WorkerLaunch,
 } from '../platform/host/index.js';
 import { builderToolNames, compareSessionProfile } from './session-ref.js';
+import { recordTicketDocument, type TicketCapture } from './read-ticket.js';
 import { connect, protocolVersion, type Channel, type Envelope } from '../protocol/index.js';
 import type { Invocation } from './worker-start.js';
 import type { WorkerIpc } from './worker-process.js';
@@ -169,6 +170,17 @@ type Configuration = {
   ownerEndpoint?: (context: WorkerLaunch['context']) => Promise<string>;
 };
 export { builderToolNames, compareSessionProfile } from './session-ref.js';
+export { readTicketTool } from './read-ticket.js';
+/**
+ * Adds the Records capture of the Ticket, when there is one, to a launch already parsed, under the same schema and policies; a refusal
+ * refuses the launch.
+ */
+function launchWithTicket(request: { data: WorkerLaunch }, ticket: TicketCapture | undefined) {
+  if (ticket === undefined) return;
+  const parsed = workerLaunchSchema.safeParse({ ...request.data, ticket });
+  if (!parsed.success) throw new Error('WORKER_LAUNCH_INVALID');
+  request.data = parsed.data;
+}
 /** The MCP sources of a launch, only when there are any (the launch payload is JSON: no undefined field). */
 const presentMcp = (invocation: Pick<Invocation, 'mcp'>) => (invocation.mcp ? { mcp: invocation.mcp } : {});
 const reference = z.strictObject({ workId: z.string(), id: z.uuid() });
@@ -302,6 +314,19 @@ export function createWorkers(configuration?: Configuration) {
       return null;
     }
   };
+  /**
+   * Records the whole Ticket of one activation, when it has one (an abort or a Records failure refuses the launch before anything
+   * started). `document` is the caller's text, copied before the launch's first await.
+   */
+  const ticketCaptureOf = async (root: string, invocation: Pick<Invocation, 'context' | 'signal'>, document: string | undefined) => {
+    if (document === undefined) return undefined;
+    if (invocation.signal.aborted) throw new Error('WORKER_LAUNCH_INVALID');
+    const records = await protectedRecords(root);
+    if (!records) throw new Error('WORKER_LAUNCH_INVALID');
+    return recordTicketDocument(records, invocation.context, document).catch(() => {
+      throw new Error('WORKER_LAUNCH_INVALID');
+    });
+  };
   return {
     /**
      * Ticket 26 — Q6 `observe`, receipt facet: the complete synchronized start receipt the worker host wrote in the protected Records BEFORE any
@@ -407,7 +432,7 @@ export function createWorkers(configuration?: Configuration) {
       executionId: string;
       invocationId: string;
       session: WorkerSessionRef;
-      next: Pick<Invocation, 'skillPack' | 'copyOutput' | 'editSourceMaxBytes'> & { handoff: boolean };
+      next: Pick<Invocation, 'skillPack' | 'copyOutput' | 'editSourceMaxBytes'> & { handoff: boolean; ticket?: boolean };
     }): Promise<{ session: SessionObservation; limitations: string[] }> {
       const limitations = [
         'Session availability and compatibility only; the SDK may still refuse it, and delivery of a continuation is not proof of consumption.',
@@ -542,10 +567,12 @@ export function createWorkers(configuration?: Configuration) {
                   copyOutput: invocation.copyOutput,
                   editSourceMaxBytes: invocation.editSourceMaxBytes,
                   handoff: invocation.handoff !== undefined,
+                  ticket: invocation.ticketDocument !== undefined,
                 }),
               }),
             }
           : baseProfile;
+      const ticketDocument = invocation.ticketDocument;
       const request = workerLaunchSchema.safeParse({
         context: invocation.context,
         prompt: invocation.prompt,
@@ -582,6 +609,9 @@ export function createWorkers(configuration?: Configuration) {
         knownSecrets: configuration.knownSecrets,
       });
       if (!request.success || invocation.signal.aborted) throw new Error('WORKER_LAUNCH_INVALID');
+      // Once the parse copied every policy of the caller: the whole Ticket goes to Records and only its capture travels in the launch,
+      // so its size never weighs on the launch frame.
+      launchWithTicket(request, await ticketCaptureOf(configuration.root, invocation, ticketDocument));
       const startProfile = await startProfileOf(request.data.profile);
       if (delivery?.credential !== undefined && (request.data.context.role !== 'builder' || typeof delivery.credential.token !== 'string'))
         throw new Error('WORKER_LAUNCH_INVALID');

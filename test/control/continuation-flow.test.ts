@@ -303,6 +303,7 @@ test('AC1: after an answer the compatible recorded session is CONTINUED with `co
     copyOutput: true,
     editSourceMaxBytes: 8192,
     handoff: false,
+    ticket: true,
   });
   const kinds = h.execution.calls.map(call => call.kind);
   assert.ok(kinds.indexOf('observe') < kinds.lastIndexOf('issue'), 'the session decision precedes the credential of the resumed activation');
