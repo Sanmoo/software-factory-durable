@@ -585,7 +585,9 @@ function discoveryObservation(read: PublicationRead, ticket: WorkRecord['ticket'
 }
 
 /** The base whose protection a discovery reads: none where the Operator turned the requirement off (no call, no denied read on each pass). */
-const baseProtectionRead = (configured: ConfiguredRepository, base: string) => (requiresBaseProtection(configured.requireBaseProtection) ? { base } : {});
+const baseProtectionRead = (configured: ConfiguredRepository, base: string) => (requiredBaseProtection(configured) ? { base } : {});
+/** The requirement of the configuration in force (a repository no longer configured decides nothing: its discovery is incomplete). */
+const requiredBaseProtection = (configured: ConfiguredRepository | undefined) => requiresBaseProtection(configured?.requireBaseProtection);
 
 /** After an attempt, the request's refs snapshot: the push activity of each ref changed since it is read too. */
 const refsSinceOf = (attempted: boolean, publication: PublicationView) => (attempted && publication.refsBefore ? { refsSince: publication.refsBefore } : {});
@@ -1965,7 +1967,7 @@ export function createDispatcher(deps: {
       otherBranches: otherWorkBranches(listing, { workId: work.work_id, repositoryId: work.repository.repositoryId }),
       baseMerge: baseMergeRefs(publication.baseMerge),
       // The configuration in force at each decision: a restart that changes it applies from its first cycle on.
-      requireBaseProtection: requiresBaseProtection(configured?.requireBaseProtection),
+      requireBaseProtection: requiredBaseProtection(configured),
     });
     return { observation, observedAt, decision };
   }
