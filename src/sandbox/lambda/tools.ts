@@ -281,7 +281,7 @@ export function lambdaGuestOwner(channel: LambdaChannel, recovery?: ChannelRecov
 }
 
 /** What the host states for one invocation. The adapter's qualification and guest conventions are the adapter's, never the caller's. */
-export type LambdaToolBinding = Omit<ReadBinding, 'profileOrigin' | 'guestConventions' | 'uncertainEffect' | 'reviewerBash'>;
+export type LambdaToolBinding = Omit<ReadBinding, 'profileOrigin' | 'guestConventions' | 'uncertainEffect'>;
 export type LambdaTools = {
   /**
    * Binds one invocation to its role on THIS boot and serves its tools on `endpoint` (the worker's `connectReadTools` side is unchanged).
@@ -452,7 +452,6 @@ export async function serveLambdaTools(
             vm,
             profileOrigin: lambdaToolOrigin,
             guestConventions: 'ssh-channel',
-            reviewerBash: true,
             uncertainEffect,
             environmentEnded: () => gone.signal.aborted,
           });

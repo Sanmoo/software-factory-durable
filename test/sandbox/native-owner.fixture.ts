@@ -11,14 +11,7 @@ export async function nativeOwner(
   vm: GuestOwner,
   options: Pick<
     ReadBinding,
-    | 'imageSourceMaxBytes'
-    | 'editSourceMaxBytes'
-    | 'copyOutput'
-    | 'reviewerBash'
-    | 'profileOrigin'
-    | 'selectedOutputCopies'
-    | 'skillPackFiles'
-    | 'environmentEnded'
+    'imageSourceMaxBytes' | 'editSourceMaxBytes' | 'copyOutput' | 'profileOrigin' | 'selectedOutputCopies' | 'skillPackFiles' | 'environmentEnded'
   > = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'nr-'));

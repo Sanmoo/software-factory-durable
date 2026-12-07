@@ -129,14 +129,13 @@ async function drainOutput(process: ReturnType<GuestOwner['exec']>, write: (chun
   }
 }
 /**
- * What the role changes in a Bash command. A reviewer has the Bash only where the adapter offers it (Host-only flag), never the output copy
- * and no uncertain effect: it has no write effects to protect, so a failed command answers an error and its `read` goes on (`invalidate`).
+ * What the role changes in a Bash command. A reviewer runs the Bash as its own read-only guest user, never the output copy and no
+ * uncertain effect: it has no write effects to protect, so a failed command answers an error and its `read` goes on (`invalidate`).
  */
 function rolePolicy(options: ReadBinding, role: ToolContext['role'], revoke: () => void) {
   const reviewer = role !== 'builder';
   return {
     reviewer,
-    denied: reviewer && options.reviewerBash !== true,
     copyAllowed: !reviewer && options.copyOutput === true && profileQualified(options.profileOrigin),
     invalidate: reviewer ? noop : revoke,
     uncertainEffect: reviewer ? undefined : options.uncertainEffect,
@@ -191,7 +190,7 @@ export function boundBashTools(options: ReadBinding & { vm: GuestOwner }, valid:
   const bound = Object.freeze({ ...options.context });
   // Trusted host snapshot precedes any await. JSON cannot qualify a VM or
   // select policy. Host must select native-truncated output; no second truncator.
-  const { reviewer, denied, copyAllowed, invalidate, uncertainEffect } = rolePolicy(options, bound.role, revoke);
+  const { reviewer, copyAllowed, invalidate, uncertainEffect } = rolePolicy(options, bound.role, revoke);
   const copy = boundStreamCopyTools(options, valid, revoke, publishedCopies);
   // Builder-only, host-delivered holder; its CURRENT value is snapshotted per command (renewal reaches new commands only).
   const holder = bound.role === 'builder' ? options.credential : undefined;
@@ -202,7 +201,6 @@ export function boundBashTools(options: ReadBinding & { vm: GuestOwner }, valid:
   return async (context: ToolContext, call: BashCall, progress: (frame: BashProgress) => Promise<void>): Promise<ReadResult> => {
     const failure = (code: string): ReadResult => ({ status: 'failure', code });
     if (!valid() || Object.keys(bound).some(key => bound[key as keyof ToolContext] !== context[key as keyof ToolContext])) return failure('STALE_TOOL_CONTEXT');
-    if (denied) return failure('BASH_ROLE_DENIED');
     if ('operation' in call) {
       if (
         !copyAllowed ||
