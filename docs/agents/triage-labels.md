@@ -26,5 +26,9 @@ desenvolvimento não admita nem peça triagem na Factory por engano.
 Factory os publica com o mesmo significado da tabela acima. Enquanto a Factory não estiver configurada
 para este repositório, as labels `factory:` não fazem nada.
 
+Uma issue tem `ready-for-agent` ou `factory:ready-for-agent`, nunca as duas: com as duas, um agente do
+tracker de desenvolvimento e a Factory podem trabalhar no mesmo ticket ao mesmo tempo. Delegar à Factory
+é trocar `ready-for-agent` por `factory:ready-for-agent`; tirar da Factory é a troca inversa.
+
 Estados que antes ficavam na linha `Status:` do tracker local: `claimed` virou assignee, e `resolved`
 virou issue fechada. `bug` e `enhancement` continuam disponíveis como categoria, fora da triagem.
