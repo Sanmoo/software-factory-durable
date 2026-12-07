@@ -820,8 +820,17 @@ export function compactWork<T extends WorkView>(work: T): T {
   };
 }
 
-/** #567: a Work's bounded `list` form; nothing that grows with its history, Questions or rounds (that stays in `show`/`history`). */
-export function listSummary(work: WorkView): ListWorkSummary {
+/** A listed Work that alone outgrew its page: compacted, or, when even that does not `fit`, its bounded summary, so a page always answers. */
+export function boundedListWork<T extends WorkView & { phase: ChainView['phase']; heldExecution: HeldExecutionView | null }>(
+  work: T,
+  fits: (item: unknown) => boolean,
+) {
+  const compact = compactWork(work);
+  return fits(compact) ? compact : { ...listSummary(work), phase: work.phase, heldExecution: work.heldExecution };
+}
+
+/** A Work's bounded `list` form; nothing that grows with its history, Questions or rounds (that stays in `show`/`history`). */
+function listSummary(work: WorkView): ListWorkSummary {
   const { execution, dependencies, readiness, stack, bootDeferral } = work;
   return {
     work_id: work.work_id,

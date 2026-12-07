@@ -2377,7 +2377,7 @@ export type SlotsView = { capacity: number; held: number; adapters: { adapter: s
 /** An Execution with a hold that still occupies its Slot, since its cessation is not confirmed. */
 export type HeldExecutionView = { work_id: string; executionId: string; code: string; since: string; nextStep: string };
 /**
- * #567: the bounded form of a Work too large for one `list` frame: its size never grows with the Work's history, Questions or rounds (the
+ * The bounded form of a Work too large for one `list` frame: its size never grows with the Work's history, Questions or rounds (the
  * detail is in `show`/`history`, which `omitted` names). A full WorkView satisfies it, so the Painel reads both with the same rules.
  */
 export type ListWorkSummary = Pick<

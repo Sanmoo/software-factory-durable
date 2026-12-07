@@ -92,17 +92,18 @@ export async function answerInspection(control: Pick<Control, 'inspect'>, payloa
   return { kind: 'view', payload: result };
 }
 
-/** The narrower command for a view too large for one frame; #567: a page of one is sent to another view, never told to repeat itself. */
+/** The narrower command for a view too large for one frame; a page of one is sent to another view, never told to repeat itself. */
 function tooLargeNextStep(query: z.infer<typeof inspectionQuery>): string {
+  type Steps = Partial<Record<typeof query.kind, string>>;
   const work = 'work_id' in query && query.work_id ? query.work_id : '<work>';
-  const paged: Partial<Record<string, string>> = {
+  const paged: Steps = {
     list: 'factory list --limit 1 (then follow page.nextCursor)',
     show: `factory show ${work} --limit 1, factory history ${work} --limit 10`,
     history: `factory history ${work} --limit 1`,
     logs: `factory logs ${work} --limit 1`,
     usage: work === '<work>' ? 'factory usage <work> for one Work' : `factory history ${work} --limit 10`,
   };
-  const narrower: Partial<Record<string, string>> = {
+  const narrower: Steps = {
     list: 'factory show <work> (one Work at a time)',
     show: `factory history ${work} --limit 10`,
     history: `factory show ${work}`,
