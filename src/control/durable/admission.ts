@@ -12,10 +12,12 @@ import type {
   ForgottenWork,
   Impediment,
   JiraAuthorizationEvidence,
+  WorkClaim,
   WorkEnvironment,
   WorkView,
 } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
+import { claimBody } from '../rules/claims.js';
 import { initialBudget } from '../rules/budget.js';
 import { relabelCycleDecision } from '../rules/cycles.js';
 import type { NewCycleRefusalCode } from '../rules/new-cycle.js';
@@ -299,6 +301,19 @@ function succeeded(predecessor: WorkRecord | null, work_id: string, origin: Poll
 }
 
 /**
+ * The Work's only Claim, intended in the commit that creates the Work: a restart or another polling cycle never records another, and a new
+ * cycle is a new Work with its own.
+ */
+export function newClaim(authorization: WorkRecord['authorization'], at: string): WorkClaim {
+  return {
+    claimId: randomUUID(),
+    body: claimBody({ authorization }),
+    recordedAt: at,
+    publication: { effectId: randomUUID(), state: 'intended', failures: 0, comment: null, code: null, updatedAt: at },
+  };
+}
+
+/**
  * Admit-Work transaction (spec §3.4): absence of a current cycle in the index, the global pause, the Work record, the index entry and the
  * admission sequence are read and written in ONE real Session commit. Concurrent or repeated callers serialise on Pi Durable's commit line.
  */
@@ -330,6 +345,7 @@ export async function admitTicket(
     // Ticket 44: the environment declaration read at the base tip in the same round, pinned with the Work (or the impediment saying why not).
     const outcome = admissionEnvironment(evidence, work_id, admittedAt);
     if (outcome?.impediment) impediments.push(outcome.impediment);
+    const authorization = admissionAuthorization(jira, github);
     document.work = {
       work_id,
       cycle,
@@ -337,7 +353,7 @@ export async function admitTicket(
       ticket: evidence.ticket,
       repository: evidence.repository,
       result: 'open',
-      authorization: admissionAuthorization(jira, github),
+      authorization,
       queue: { category: 'normal', sequence, pending: true },
       impediments,
       dependencies: { latest: null, lastComplete: null },
@@ -356,6 +372,7 @@ export async function admitTicket(
         ...(outcome?.event ? [{ at: admittedAt, event: 'environment-evaluated' as const, origin, detail: outcome.event }] : []),
       ],
       ...(outcome ? { environment: outcome.environment } : {}),
+      claim: newClaim(authorization, admittedAt),
     };
     index.admissionSequence = sequence;
     index.tickets[key] = { current: work_id, previous };

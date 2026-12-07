@@ -10,7 +10,7 @@ import { openControl } from '../../src/control/index.js';
 import type { AccessDependencies, AccessView, Control, ControlStatus, ListView, WorkView } from '../../src/control/index.js';
 import type { GitHubAccess } from '../../src/platform/github/index.js';
 import type { OwnPullRequestObservation } from '../../src/code-repository/index.js';
-import { githubDoubles, manualClock, remoteIssue, ticket, type Remote } from '../control/doubles.js';
+import { githubDoubles, manualClock, remoteIssue, ticket, withoutClaims, type Remote } from '../control/doubles.js';
 import { app, executionDoubles, facts, ownPull, type Activation, type Script } from '../control/publication-doubles.js';
 import { jiraHttpWorld, jiraOrigin, type HttpCard } from './jira-http-world.js';
 import { untilHolds } from '../runner/budget.js';
@@ -344,9 +344,9 @@ test('GitHub acme/tickets#42 and Jira PAG-42 routed to acme/project: two Works w
   const after = (await h.githubWork())!;
   assert.deepEqual([after.result, after.queue.pending, after.dispatch.reasons], ['open', true, ['DEPENDENCY_PENDING']]);
   assert.deepEqual(
-    h.github.calls.filter(call => call.method === 'postComment'),
+    withoutClaims(h.github.calls).filter(call => call.method === 'postComment'),
     [],
-    'the Jira flow wrote no GitHub comment',
+    'the Jira flow wrote no GitHub comment (the GitHub Work has its own Claim)',
   );
   onlyAllowedJira(h.world);
   // Positive control: the host transport did read the token file and send it as basic auth; it reached nothing else.
@@ -427,7 +427,7 @@ test('discover: false admits no new Card of the source, yet the existing Work ke
     ['Trabalho T-1 · Entregue'],
   );
   assert.deepEqual(
-    h.github.calls.filter(call => call.method === 'postComment'),
+    withoutClaims(h.github.calls).filter(call => call.method === 'postComment'),
     [],
     'never redirected to GitHub',
   );
@@ -509,9 +509,9 @@ test("an exact /factory cancel on the Card cancels only that Card's Work, with i
   const github = (await h.githubWork())!;
   assert.deepEqual([github.result, github.queue.pending], ['open', true]);
   assert.deepEqual(
-    h.github.calls.filter(call => call.method === 'postComment'),
+    withoutClaims(h.github.calls).filter(call => call.method === 'postComment'),
     [],
-    'no GitHub write',
+    'no GitHub write but the Claim of the GitHub Work',
   );
   onlyAllowedJira(h.world);
 });

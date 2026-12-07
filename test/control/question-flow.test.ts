@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ControlReceipt, ControlStatus, AdapterExecutionPorts, ListView, QuestionView, ShowView, WorkView } from '../../src/control/types.js';
 import type { QuestionAck, WorkerQuestion } from '../../src/workers/index.js';
-import { lambdaSandbox, comment, factoryAppId, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { lambdaSandbox, comment, factoryAppId, githubDoubles, manualClock, remoteIssue, scope, withoutClaims, type Remote } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow level (Q11): real Control + Pi Durable + temporary SQLite. Doubled: GitHub tracker/repository, clock and the execution boundaries
@@ -442,12 +442,12 @@ test('AC2: ambiguous publication is discovered before any repost; an incomplete 
   await h.cycle();
   await h.cycle();
   assert.equal((await h.show(work.work_id)).questions[0]!.publication.state, 'ambiguous', 'incomplete discovery: no conclusion, no repost');
-  assert.equal(h.github.calls.filter(call => call.method === 'postComment').length, 1);
+  assert.equal(withoutClaims(h.github.calls).filter(call => call.method === 'postComment').length, 1);
   await h.cycle();
   const found = (await h.show(work.work_id)).questions[0]!;
   assert.equal(found.publication.state, 'published');
   assert.equal(found.publication.comment!.commentId, remote.comments![3]![0]!.commentId, 'discovered, not reposted');
-  assert.equal(h.github.calls.filter(call => call.method === 'postComment').length, 1);
+  assert.equal(withoutClaims(h.github.calls).filter(call => call.method === 'postComment').length, 1);
   assert.deepEqual(
     found.publication.attempts.map(item => item.outcome),
     ['attempting', 'unknown', 'discovery-incomplete', 'discovery-incomplete', 'discovered'],
@@ -466,7 +466,7 @@ test('AC2 + ticket 27 AC3/AC4: unknown outcome with a COMPLETE empty discovery i
   await h.cycle();
   const question = (await h.show(work.work_id)).questions[0]!;
   assert.equal(question.publication.state, 'unconfirmed', 'the first (and later) empty listing is not proof of absence after a send');
-  assert.equal(h.github.calls.filter(call => call.method === 'postComment').length, 1, 'never reposted implicitly');
+  assert.equal(withoutClaims(h.github.calls).filter(call => call.method === 'postComment').length, 1, 'never reposted implicitly');
   assert.deepEqual(
     question.publication.attempts.map(item => item.outcome),
     ['attempting', 'unknown', 'absent'],
@@ -497,7 +497,7 @@ test('ticket 27 AC8 + ticket 25: a POST that may have landed before a CANCELLATI
   assert.equal(question.state, 'withdrawn', 'the cancellation withdrew the Question');
   assert.equal(question.publication.state, 'published', 'the late effect of the cancelled Work is reconciled by discovery');
   assert.equal(question.publication.comment!.commentId, remote.comments![3]![0]!.commentId);
-  assert.equal(h.github.calls.filter(call => call.method === 'postComment').length, 1, 'never reposted after the cancellation');
+  assert.equal(withoutClaims(h.github.calls).filter(call => call.method === 'postComment').length, 1, 'never reposted after the cancellation');
   assert.equal(remote.comments![3]!.length, 1);
 });
 
@@ -517,7 +517,7 @@ test('ticket 27 AC3/AC4: an unconfirmed publication whose comment appears in a l
   ];
   await h.cycle();
   await h.until(async () => (await h.show(work.work_id)).questions[0]!.publication.state === 'published');
-  assert.equal(h.github.calls.filter(call => call.method === 'postComment').length, 1);
+  assert.equal(withoutClaims(h.github.calls).filter(call => call.method === 'postComment').length, 1);
   assert.equal(remote.comments![3]!.length, 1);
 });
 

@@ -78,6 +78,8 @@ export const questionMarkerPrefix = 'software-factory:question:';
 export const replyMarkerPrefix = 'software-factory:reply:';
 /** Stable correlation marker of a Notice on the Work's Ticket: `<!-- software-factory:notice:<notice-id> -->`. */
 export const noticeMarkerPrefix = 'software-factory:notice:';
+/** Stable correlation marker of the Claim on the Work's Ticket: `<!-- software-factory:claim:<claim-id> -->`. */
+export const claimMarkerPrefix = 'software-factory:claim:';
 /** Stable correlation marker of a published Verdict: first line `<!-- software-factory:triage:<triage-request-id> -->`. */
 export const triageMarkerPrefix = 'software-factory:triage:';
 /**

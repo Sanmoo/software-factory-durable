@@ -118,6 +118,11 @@ export type Remote = {
   /** Issue comments by issue number (ascending ids). postComment appends App-bot comments here. */
   comments?: Record<number, (TrackerComment & { authorAssociation?: string })[]>;
   /**
+   * The Claims posted on each issue, kept apart from `comments` so a test of the other comments of the Ticket never counts them (the
+   * Factory never reads a Claim back; the Ticket text leaves it out).
+   */
+  claims?: Record<number, TrackerComment[]>;
+  /**
    * GitHub's `author_association` by author login (absent = NONE), as the comment and feedback reads report it unless the fact says its own.
    * `operator-one`, the developer of these tests, is a COLLABORATOR unless this says otherwise.
    */
@@ -134,6 +139,8 @@ export type Remote = {
   afterTriageWrite?: (write: TriageWrite, issue: RemoteIssue) => void;
   /** Consumed one per postComment: unknown outcome (created or not) or known failure; absent = published. */
   postOutcomes?: ('unknown-created' | 'unknown-not-created' | 'failed')[];
+  /** The same, for the Claims only: a Claim's POST never takes an outcome meant for another comment. */
+  claimOutcomes?: ('unknown-created' | 'unknown-not-created' | 'failed')[];
   /** Number of next findQuestion calls that are incomplete (unavailable). */
   incompleteSearches?: number;
   /** Number of next readInputs calls that are incomplete (unavailable). */
@@ -282,6 +289,10 @@ export function foreignPull(number: number, overrides: Partial<PullRequestCandid
   };
 }
 
+/** The calls of the tracker double but the POSTs of Claims: what a test of another comment, or of the reads, looks at. */
+export const withoutClaims = <T extends { method: string; args?: unknown }>(calls: readonly T[]) =>
+  calls.filter(call => !(call.method === 'postComment' && (call.args as { comment: { kind: string } }).comment.kind === 'claim'));
+
 export function githubDoubles(remote: Remote) {
   const calls: { method: string; at: number; args?: unknown }[] = [];
   let active = 0;
@@ -341,12 +352,12 @@ export function githubDoubles(remote: Remote) {
     return { kind: 'accepted', observedAt: observedAt(), ...(created ? { comment: { commentId: created.commentId, url: created.url } } : {}) };
   };
   /** Comments of the Factory's App on issue `number` led by `marker`. */
-  const ownMarked = (number: number, marker: string) => ({
+  const ownMarked = (number: number, marker: string, kept: Remote['comments'] = remote.comments) => ({
     kind: 'observed' as const,
     source: 'github-rest' as const,
     observedAt: observedAt(),
     completeness: 'complete' as const,
-    candidates: (remote.comments?.[number] ?? [])
+    candidates: (kept?.[number] ?? [])
       .filter(item => item.viaApp === factoryAppId && item.body.startsWith(`<!-- ${marker} -->\n`))
       .map(item => ({ commentId: item.commentId, url: item.url, createdAt: item.createdAt })),
     limitations: ['synthetic'],
@@ -552,20 +563,24 @@ export function githubDoubles(remote: Remote) {
     // The controller's replies to `/factory` commands carry their own marker; so do the Notices.
     findReply: (ref, replyId) => track('findReply', () => ownMarked(ref.number, `software-factory:reply:${replyId}`), { number: ref.number, replyId }),
     findNotice: (ref, noticeId) => track('findNotice', () => ownMarked(ref.number, `software-factory:notice:${noticeId}`), { number: ref.number, noticeId }),
+    findClaim: (ref, claimId) =>
+      track('findClaim', () => ownMarked(ref.number, `software-factory:claim:${claimId}`, remote.claims), { number: ref.number, claimId }),
     postComment: (ref, posted, effect) =>
       track(
         'postComment',
         () => {
-          const outcome = remote.postOutcomes?.shift();
+          const outcome = (posted.kind === 'claim' ? remote.claimOutcomes : remote.postOutcomes)?.shift();
           const marker =
             posted.kind === 'question'
               ? `software-factory:question:${posted.questionId}`
               : posted.kind === 'reply'
                 ? `software-factory:reply:${posted.replyId}`
-                : `software-factory:notice:${posted.noticeId}`;
+                : posted.kind === 'notice'
+                  ? `software-factory:notice:${posted.noticeId}`
+                  : `software-factory:claim:${posted.claimId}`;
           const created = comment(`<!-- ${marker} -->\n${posted.body}`, { id: 41898282, login: 'factory-app[bot]', type: 'Bot' }, ref.number, factoryAppId);
-          if (outcome !== 'unknown-not-created' && outcome !== 'failed')
-            (remote.comments ??= {})[ref.number] = [...(remote.comments?.[ref.number] ?? []), created];
+          const kept = posted.kind === 'claim' ? (remote.claims ??= {}) : (remote.comments ??= {});
+          if (outcome !== 'unknown-not-created' && outcome !== 'failed') kept[ref.number] = [...(kept[ref.number] ?? []), created];
           if (outcome === 'failed') return { kind: 'failed' as const, observedAt: observedAt(), code: 'GITHUB_ACCESS_DENIED', nextStep: 'synthetic' };
           if (outcome) return { kind: 'unknown' as const, observedAt: observedAt(), code: 'GITHUB_TRANSPORT_UNAVAILABLE', nextStep: 'synthetic' };
           return { kind: 'published' as const, observedAt: observedAt(), commentId: created.commentId, url: created.url, createdAt: created.createdAt };

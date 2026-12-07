@@ -52,6 +52,19 @@ test('rule: of a GitHub issue only the comments of the Factory and of OWNER, MEM
   );
 });
 
+test('rule: the Claim the Factory published on the issue is not delivered: the Factory never reads it back', () => {
+  const claim = '<!-- software-factory:claim:0b5f8cc1-269e-4200-b775-89aee2626f07 -->\nThe Software Factory took this Ticket and works on it.';
+  const selected = githubTicketComments([
+    github(1, 'factory-app[bot]', 'NONE', claim, true),
+    github(2, 'dona', 'OWNER', claim),
+    github(3, 'factory-app[bot]', 'NONE', 'Verdict of the Factory', true),
+  ]);
+  assert.deepEqual(
+    selected.map(item => item.id),
+    ['2', '3'],
+  );
+});
+
 test('rule: OWNER, MEMBER and COLLABORATOR are developer associations; every other association GitHub sends, or a lower-case one, is not', () => {
   const associations = ['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR', 'FIRST_TIME_CONTRIBUTOR', 'FIRST_TIMER', 'MANNEQUIN', 'NONE', 'owner', ''];
   assert.deepEqual(associations.filter(isDeveloperAssociation), ['OWNER', 'MEMBER', 'COLLABORATOR']);

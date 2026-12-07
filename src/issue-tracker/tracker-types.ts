@@ -180,9 +180,15 @@ export type QuestionComment =
   /** Ticket 23: the controller's reply to a `/factory` command (marker `software-factory:reply:<id>`), on the Work's Ticket. */
   | { kind: 'reply'; replyId: string; body: string }
   /** The Notice of an Impediment of the Work (marker `software-factory:notice:<id>`), on the Work's Ticket. */
-  | { kind: 'notice'; noticeId: string; body: string };
+  | { kind: 'notice'; noticeId: string; body: string }
+  /** The Claim of the Work (marker `software-factory:claim:<id>`), on the Work's Ticket. */
+  | { kind: 'claim'; claimId: string; body: string };
 /** Identity of the publication effect already persisted by the Control (correlation, not external idempotency). */
-export type CommentEffect = { effectId: string; questionId: string } | { effectId: string; replyId: string } | { effectId: string; noticeId: string };
+export type CommentEffect =
+  | { effectId: string; questionId: string }
+  | { effectId: string; replyId: string }
+  | { effectId: string; noticeId: string }
+  | { effectId: string; claimId: string };
 /** Known success, known failure (nothing was created) or unknown outcome (the comment may exist: discover before republishing). */
 /** `revocation`: what happened to the single-use write credential after the attempt (never claimed when not observed). */
 export type CommentResult = (
@@ -309,6 +315,8 @@ export interface IssueTracker<P extends TrackerKind = 'github'> {
   findReply?(ticket: TrackerContracts[P]['ticket'], replyId: string): Promise<TrackerContracts[P]['search']>;
   /** GitHub only: comments of THIS installation's App carrying the Notice marker; several candidates are reported, never chosen. */
   findNotice?(ticket: TrackerContracts[P]['ticket'], noticeId: string): Promise<TrackerContracts[P]['search']>;
+  /** GitHub only: comments of THIS installation's App carrying the Claim marker; several candidates are reported, never chosen. */
+  findClaim?(ticket: TrackerContracts[P]['ticket'], claimId: string): Promise<TrackerContracts[P]['search']>;
   /**
    * Every comment of the Ticket with what the origin says of its author, for whoever composes the Ticket text. GitHub only
    * (the Jira adapter serves it by `JiraComments.listComments`); a tracker without it delivers no Ticket text and no Work starts on it.

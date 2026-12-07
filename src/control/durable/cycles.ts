@@ -33,7 +33,7 @@ import {
   reviewIncompleteCode,
   unpublishedIncompleteReview,
 } from '../rules/recovery.js';
-import { readWork, recordTicketPresentation, requests, ticketIndex, works, type WorkRecord } from './admission.js';
+import { newClaim, readWork, recordTicketPresentation, requests, ticketIndex, works, type WorkRecord } from './admission.js';
 import { observeJiraAuthorization } from './jira-evaluation.js';
 import { questions, withdrawFactoryQuestion } from './questions.js';
 import { desireJiraLink } from './jira-links.js';
@@ -620,6 +620,7 @@ export async function acceptNewCycle(
         },
       ],
     };
+    document.work.claim = newClaim(document.work.authorization, at);
     index.admissionSequence = sequence;
     const entry = index.tickets[key!]!;
     index.tickets[key!] = { current: work_id, previous: [...entry.previous, entry.current] };

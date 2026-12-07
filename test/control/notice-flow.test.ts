@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { untilHolds } from '../runner/budget.js';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ListView, WorkView } from '../../src/control/types.js';
-import { declaredEnvironment, declaredEnvironmentSha256, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { declaredEnvironment, declaredEnvironmentSha256, githubDoubles, manualClock, remoteIssue, scope, withoutClaims, type Remote } from './doubles.js';
 import { recoveryDoubles, workerWritesSettled } from './recovery-doubles.js';
 
 // Flow level: real Control (poller, question desk, dispatcher, Pi Durable + SQLite) over the GitHub tracker double and the file-backed Sandbox
@@ -69,7 +69,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
       await open();
     },
     notices: () => (remote.comments?.[3] ?? []).filter(item => item.body.startsWith('<!-- software-factory:notice:')),
-    posts: () => github.calls.filter(call => call.method === 'postComment'),
+    posts: () => withoutClaims(github.calls).filter(call => call.method === 'postComment'),
   };
 }
 const published = (work: WorkView, code: string) => work.notices?.some(item => item.code === code && item.publication.state === 'published') ?? false;
