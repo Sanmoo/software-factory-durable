@@ -28,7 +28,7 @@ export type DaytonaCpuCatalog = {
 
 /** Image states (`pending`, `building`, `ready`, `failed`); any other value is passed through as text. */
 export type DaytonaImage = { id: string; name: string; status: string; region: string; error?: string };
-/** One amd64 image built from a Dockerfile and its context (a tar of the context directory), in one region. */
+/** One amd64 image built from a Dockerfile and its context (a tar of the context directory), in one region; `dockerfile`: its path in the tar. */
 export type DaytonaImageRequest = { name: string; region: string; dockerfile: string; context: Uint8Array };
 
 /** Sandbox states as Daytona names them (`creating`, `started`, `stopped`, `destroying`, `destroyed`, `error`, ...). */
@@ -53,7 +53,8 @@ export type DaytonaService = {
   apiKey(): Promise<DaytonaServiceResult<{ name: string }>>;
   cpuCatalog(): Promise<DaytonaServiceResult<DaytonaCpuCatalog>>;
   buildImage(request: DaytonaImageRequest): Promise<DaytonaServiceResult<DaytonaImage>>;
-  image(id: string): Promise<DaytonaServiceResult<DaytonaImage>>;
+  /** One image by its id or its name. */
+  image(idOrName: string): Promise<DaytonaServiceResult<DaytonaImage>>;
   /** The images whose name starts with `prefix`. */
   images(prefix: string): Promise<DaytonaServiceResult<DaytonaImage[]>>;
   buildLogs(id: string): Promise<DaytonaServiceResult<string>>;

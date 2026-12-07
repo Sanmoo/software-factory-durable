@@ -27,6 +27,8 @@ export type FakeDaytonaAccount = {
   buildSeconds: number;
   /** When set, every build started from now on fails with this build log. */
   buildFailure: string | null;
+  /** When set, every build started from now on stays `pending`: Daytona cannot allocate it. */
+  buildPending: boolean;
   /** Sandboxes, deleted ones included (`destroyed`), with each change of state in account time. */
   sandboxes: (DaytonaSandbox & { image: string; env: Record<string, string>; deleteAt: number; changedAt: number; previous?: FakeSearchEntry })[];
   searchLagSeconds: number;
@@ -59,6 +61,7 @@ export function daytonaAccountFake(overrides: Partial<FakeDaytonaAccount> = {}) 
     clock: { now: Date.parse('2026-12-01T00:00:00Z') },
     buildSeconds: 120,
     buildFailure: null,
+    buildPending: false,
     sandboxes: [],
     searchLagSeconds: 5,
     creatingSeconds: 3,
@@ -107,7 +110,7 @@ export function daytonaAccountFake(overrides: Partial<FakeDaytonaAccount> = {}) 
         const image = {
           id: `img_${++sequence}`,
           name: request.name,
-          status: 'building',
+          status: account.buildPending ? 'pending' : 'building',
           region: request.region,
           readyAt: account.clock.now + account.buildSeconds * 1000,
           logs: account.buildFailure ?? 'Successfully built\n',
@@ -117,7 +120,7 @@ export function daytonaAccountFake(overrides: Partial<FakeDaytonaAccount> = {}) 
         return { ok: true, value: imageOf(image) };
       }),
       image: call('image', id => {
-        const image = account.images.find(item => item.id === id);
+        const image = account.images.find(item => item.id === id || item.name === id);
         return image ? { ok: true, value: imageOf(image) } : notFound();
       }),
       images: call('images', prefix => ({ ok: true, value: account.images.filter(image => image.name.startsWith(prefix)).map(imageOf) })),

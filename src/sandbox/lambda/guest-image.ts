@@ -101,13 +101,15 @@ export function renderFactoryDirectoryImage(
   context: Extract<FactoryDirectoryContext, { ok: true }>,
   agent: GuestAgent,
   pin: LambdaGuestPin = lambdaGuestPin,
+  /** The agent's role as the image's command: `hooks` on Lambda, `boot` where the platform has no lifecycle hooks (Daytona). */
+  role: 'hooks' | 'boot' = 'hooks',
 ): GuestImageFile[] {
   const agentPath = `${factoryDirectoryReservedName}/factory-agent`;
   const tail = [
     `COPY --chmod=0755 ${agentPath} ${pin.directory}/factory-agent`,
     'USER root',
     'ENTRYPOINT []',
-    `CMD ["${pin.directory}/factory-agent", "hooks"]`,
+    `CMD ["${pin.directory}/factory-agent", "${role}"]`,
     '',
   ].join('\n');
   return [

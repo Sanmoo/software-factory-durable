@@ -8,6 +8,7 @@ import { createDaytonaSandbox, type DaytonaSandboxOptions } from './daytona/adap
 // account of `test/sandbox/daytona-service-fake.ts` through `daytonaService`).
 export { daytonaNotRunnable } from './daytona/adapter.js';
 export type { DaytonaProfile } from './daytona/profile.js';
+export type { DaytonaImageWait } from './daytona/image.js';
 export type {
   DaytonaCpuCatalog,
   DaytonaImage,
