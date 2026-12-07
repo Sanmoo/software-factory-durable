@@ -7,8 +7,8 @@ import type { BootRef, Observation } from '../lifecycle.js';
 import type { EnvironmentRef } from '../prepare.js';
 import type { StartResult } from '../start.js';
 import type { StopResult } from '../stop.js';
-import { bootReady, bootReadyProgram, clonedHead, cloneProgram, evidenceProgram } from './guest-programs.js';
-import { collectLambdaArtifacts, restoreLambdaArtifacts, uploadLambdaSeeds } from './artifacts.js';
+import { bootReady, bootReadyProgram, clonedHead, cloneProgram, evidenceProgram } from '../lambda/guest-programs.js';
+import { collectLambdaArtifacts, restoreLambdaArtifacts, uploadLambdaSeeds } from '../lambda/artifacts.js';
 import type { ArtifactSeed } from '../artifact-seeds.js';
 import { preserveEvidence } from '../../records/index.js';
 import {
@@ -20,12 +20,12 @@ import {
   type GuestUser,
   type IngressToken,
   type LambdaChannel,
-} from './transport.js';
+} from '../lambda/transport.js';
 
-import { lambdaBootWaits, type LambdaBootClock } from './cessation.js';
-import { bootRecordFields, bootRecordSchemas, machineIdOf, type BootAdapter, type BootRecord, type BootRecordOf } from '../boot-records.js';
-export type { BootAdapter, BootRecord, LambdaBootRecord } from '../boot-records.js';
-export { defaultLambdaBootClock, lambdaBootWaits, terminateAndConfirm, type LambdaBootClock } from './cessation.js';
+import { bootWaits, type BootClock } from './cessation.js';
+import { bootRecordFields, bootRecordSchemas, machineIdOf, type BootAdapter, type BootRecord, type BootRecordOf } from './records.js';
+export type { BootAdapter, BootRecord, LambdaBootRecord } from './records.js';
+export { defaultBootClock, bootWaits, type BootClock } from './cessation.js';
 
 /**
  * v2 ticket 04 (V2-02 Iniciar/Observar/Parar, V2-09, V2-10, V2-22, V2-24, V2-28, V2-34): the life of ONE boot, under every adapter whose
@@ -73,8 +73,8 @@ export type BootLaunch = {
  * v2 ticket 10 (V2-15): the wait between two observations of a boot's environment. It resolves when the interval elapsed OR `signal`
  * aborted. Separate from the boot clock because it runs for the whole life of a boot, beside its calls: tests move it by hand.
  */
-export type LambdaObservationTimer = (milliseconds: number, signal: AbortSignal) => Promise<void>;
-export const defaultLambdaObservationTimer: LambdaObservationTimer = (milliseconds, signal) =>
+export type ObservationTimer = (milliseconds: number, signal: AbortSignal) => Promise<void>;
+export const defaultObservationTimer: ObservationTimer = (milliseconds, signal) =>
   new Promise<void>(resolve => {
     if (signal.aborted) {
       resolve();
@@ -91,16 +91,16 @@ export const defaultLambdaObservationTimer: LambdaObservationTimer = (millisecon
     signal.addEventListener('abort', done, { once: true });
   });
 
-export type LambdaBootDependencies = {
+export type BootDependencies = {
   root: string;
   /** Whose boots these are: where their records are. */ adapter: BootAdapter;
   /** The machine a record names; `null` when it names none (the run was never answered). */ machine: (record: BootRecord) => BootMachine | null;
   transport: GuestTransport;
-  clock: LambdaBootClock;
+  clock: BootClock;
   /** v2 ticket 10: how the watch of a boot's environment waits between observations (default: a real, unreferenced timer). */
-  observationTimer?: LambdaObservationTimer;
+  observationTimer?: ObservationTimer;
 };
-export type LambdaStartResult = StartResult;
+export type BootStartResult = StartResult;
 
 /** Why a boot began and why it ended (V2-10). A boot whose start did not complete ends with `end` and the failure code. */
 export type BootBeginReason = 'start' | 'planned-swap';
@@ -135,12 +135,7 @@ const saveRecord = async (root: string, adapter: BootAdapter, record: BootRecord
   writeJson(join(await bootDirectory(root, record.environment, record.boot, adapter), 'boot.json'), record);
 
 /** The record of one boot; `null` when this installation has none under that reference. An unreadable record throws (never guessed). */
-export async function readLambdaBoot<A extends BootAdapter>(
-  root: string,
-  environment: EnvironmentRef,
-  boot: BootRef,
-  adapter: A,
-): Promise<BootRecordOf[A] | null> {
+export async function readBoot<A extends BootAdapter>(root: string, environment: EnvironmentRef, boot: BootRef, adapter: A): Promise<BootRecordOf[A] | null> {
   if (!/^env-[a-f0-9]{64}$/.test(environment) || !bootRef.safeParse(boot).success) return null;
   return readJson(
     join(await bootDirectory(root, environment, boot, adapter), 'boot.json'),
@@ -148,12 +143,12 @@ export async function readLambdaBoot<A extends BootAdapter>(
   );
 }
 /** The latest boot of the environment (the one an observation without an explicit boot means); `null` when it never booted. */
-export async function currentLambdaBoot(root: string, environment: EnvironmentRef, adapter: BootAdapter): Promise<BootRef | null> {
+export async function currentBoot(root: string, environment: EnvironmentRef, adapter: BootAdapter): Promise<BootRef | null> {
   if (!/^env-[a-f0-9]{64}$/.test(environment)) return null;
   return ((await readJson(join(await workDirectory(root, environment, adapter), 'current.json'), currentSchema))?.boot ?? null) as BootRef | null;
 }
 /** Every boot recorded for the environment, oldest first: identity, reasons, size, start and end (V2-10; consumption is ticket 14). */
-export async function listLambdaBoots<A extends BootAdapter>(root: string, environment: EnvironmentRef, adapter: A): Promise<BootRecordOf[A][]> {
+export async function listBoots<A extends BootAdapter>(root: string, environment: EnvironmentRef, adapter: A): Promise<BootRecordOf[A][]> {
   let names: string[];
   try {
     names = await readdir(join(await workDirectory(root, environment, adapter), 'boots'));
@@ -161,14 +156,14 @@ export async function listLambdaBoots<A extends BootAdapter>(root: string, envir
     if (missing(error)) return [];
     throw error;
   }
-  const records = await Promise.all(names.map(name => readLambdaBoot(root, environment, name as BootRef, adapter)));
+  const records = await Promise.all(names.map(name => readBoot(root, environment, name as BootRef, adapter)));
   return records
     .filter((record): record is Awaited<typeof record> & BootRecord => record !== null)
     .sort((left, right) => left.begin.requestedAt.localeCompare(right.begin.requestedAt));
 }
 
 /** Ticket 15: every environment the adapter has host records for in this installation (an image record or boots). */
-export async function listLambdaEnvironments(root: string, adapter: BootAdapter): Promise<EnvironmentRef[]> {
+export async function listBootEnvironments(root: string, adapter: BootAdapter): Promise<EnvironmentRef[]> {
   let names: string[];
   try {
     names = await readdir(join(await realpath(root), adapter, 'works'));
@@ -179,7 +174,7 @@ export async function listLambdaEnvironments(root: string, adapter: BootAdapter)
   return names.filter(name => /^env-[a-f0-9]{64}$/.test(name)).sort() as EnvironmentRef[];
 }
 
-const iso = (clock: LambdaBootClock) => new Date(clock.now()).toISOString();
+const iso = (clock: BootClock) => new Date(clock.now()).toISOString();
 
 /** Seconds between two instants of the SERVICE; `null` when either is missing or they do not form an interval (never a guess, never zero). */
 export function serviceSeconds(startedAt: string | undefined, terminatedAt: string | undefined): number | null {
@@ -190,22 +185,18 @@ export function serviceSeconds(startedAt: string | undefined, terminatedAt: stri
 /**
  * Asks the end of a machine and confirms it ONLY when a later read says it no longer exists. Not seen within the wait: NOT confirmed.
  */
-async function endAndConfirm(
-  machine: BootMachine,
-  clock: LambdaBootClock,
-  ask = true,
-): Promise<{ confirmed: true; view: BootMachineView } | { confirmed: false }> {
+async function endAndConfirm(machine: BootMachine, clock: BootClock, ask = true): Promise<{ confirmed: true; view: BootMachineView } | { confirmed: false }> {
   if (ask) await machine.end();
-  const deadline = clock.now() + lambdaBootWaits.cessationSeconds * 1000;
+  const deadline = clock.now() + bootWaits.cessationSeconds * 1000;
   for (;;) {
     const read = await machine.read();
     if (read.ok && read.value.condition === 'ended') return { confirmed: true, view: read.value };
     if (clock.now() >= deadline) return { confirmed: false };
-    await clock.sleep(lambdaBootWaits.intervalSeconds * 1000);
+    await clock.sleep(bootWaits.intervalSeconds * 1000);
   }
 }
 
-function ended<R extends BootRecord>(record: R, reason: BootEndReason, clock: LambdaBootClock, microvm?: BootMachineView, code?: string): R {
+function ended<R extends BootRecord>(record: R, reason: BootEndReason, clock: BootClock, microvm?: BootMachineView, code?: string): R {
   const last = record.evidence.collected.at(-1);
   // What the host did not read before a death no longer exists anywhere: there are no runtime logs without an execution role (V2-34).
   const lost =
@@ -236,7 +227,7 @@ function ended<R extends BootRecord>(record: R, reason: BootEndReason, clock: La
 
 const evidenceLimit = 512 * 1024;
 /** Reads the guest's boot logs over the channel into the boot's private directory. `false`: nothing was collected this time. */
-async function collectEvidence(dependencies: LambdaBootDependencies, record: BootRecord, channel: LambdaChannel, label: string): Promise<BootRecord | null> {
+async function collectEvidence(dependencies: BootDependencies, record: BootRecord, channel: LambdaChannel, label: string): Promise<BootRecord | null> {
   const result = await channel.exec(evidenceProgram());
   if (result.status !== 'exited' || result.exitCode !== 0) return null;
   const directory = join(await bootDirectory(dependencies.root, record.environment, record.boot, dependencies.adapter), 'evidence');
@@ -256,11 +247,7 @@ async function collectEvidence(dependencies: LambdaBootDependencies, record: Boo
  * Decision 2c: the `/artifacts` evidence trees of a living boot, staged into the protected Records area of its Work. One collection per
  * stop; a boot that already has a preserved collection keeps it when a repeated stop finds nothing more.
  */
-async function collectArtifacts(
-  dependencies: LambdaBootDependencies,
-  record: BootRecord,
-  channel: LambdaChannel,
-): Promise<NonNullable<BootRecord['artifacts']>> {
+async function collectArtifacts(dependencies: BootDependencies, record: BootRecord, channel: LambdaChannel): Promise<NonNullable<BootRecord['artifacts']>> {
   const at = iso(dependencies.clock);
   const earlier = record.artifacts?.status === 'preserved' ? record.artifacts : null;
   // An empty or missing tree leaves no empty Records entry behind: the stage refuses and the incomplete directory is removed.
@@ -285,13 +272,13 @@ async function collectArtifacts(
  * the search with nothing to send; one that ended before its collection is `lost` (what it wrote is gone) and the search goes on to what
  * the host still holds. A boot that never became active (no clone) never had a Builder and is skipped. Null: no earlier boot at all.
  */
-export async function previousLambdaArtifacts(
+export async function previousBootArtifacts(
   root: string,
   environment: EnvironmentRef,
   boot: BootRef,
   adapter: BootAdapter,
 ): Promise<{ from: BootRef | null; source: string | null; lost: BootRef[] } | null> {
-  const earlier = (await listLambdaBoots(root, environment, adapter)).filter(record => record.boot !== boot && record.checkout).reverse();
+  const earlier = (await listBoots(root, environment, adapter)).filter(record => record.boot !== boot && record.checkout).reverse();
   if (!earlier.length) return null;
   const lost: BootRef[] = [];
   for (const record of earlier) {
@@ -309,7 +296,7 @@ export async function previousLambdaArtifacts(
   return { from: null, source: null, lost };
 }
 
-export type LambdaCheckout = {
+export type BootCheckout = {
   repository: string;
   commit: string;
   branch?: string;
@@ -318,7 +305,7 @@ export type LambdaCheckout = {
 };
 
 /** The clone program of a checkout; `null` when the checkout is not a valid one. */
-function checkoutClone(checkout: LambdaCheckout, remoteUrl: (scope: { repository: string }) => string) {
+function checkoutClone(checkout: BootCheckout, remoteUrl: (scope: { repository: string }) => string) {
   const clone = cloneProgram({
     remote: remoteUrl({ repository: checkout.repository }),
     commit: checkout.commit,
@@ -334,8 +321,8 @@ function checkoutClone(checkout: LambdaCheckout, remoteUrl: (scope: { repository
  * after a machine exists ends it; an end the service does not confirm is `indeterminate`, never a plain failure. `launch` is `null` when
  * the Work's image was never prepared.
  */
-export async function startLambdaBoot(
-  dependencies: LambdaBootDependencies,
+export async function startBoot(
+  dependencies: BootDependencies,
   {
     environment,
     launch: prepareLaunch,
@@ -346,12 +333,12 @@ export async function startLambdaBoot(
   }: {
     environment: EnvironmentRef;
     launch: () => Promise<(BootLaunch & { maxBootSeconds: number; observationIntervalSeconds: number }) | null>;
-    checkout?: LambdaCheckout;
+    checkout?: BootCheckout;
     reason?: BootBeginReason;
     remoteUrl: (scope: { repository: string }) => string;
     /** v2 ticket 06: Factory material written into the guest of this boot (a boot starts empty, so it is sent at every start). */ seeds?: readonly ArtifactSeed[];
   },
-): Promise<LambdaStartResult> {
+): Promise<BootStartResult> {
   const { root, clock, transport, adapter } = dependencies;
   if (!/^env-[a-f0-9]{64}$/.test(environment)) return { status: 'failure', code: 'ENVIRONMENT_REF_INVALID' };
   const launch = await prepareLaunch();
@@ -360,9 +347,9 @@ export async function startLambdaBoot(
   const clone = checkoutClone(checkout, remoteUrl);
   if (!clone) return { status: 'failure', code: 'CHECKOUT_INVALID' };
   // Never adopt a survivor: a previous boot that the service does not report ended must be stopped first, not reused.
-  const previous = await currentLambdaBoot(root, environment, adapter);
+  const previous = await currentBoot(root, environment, adapter);
   if (previous) {
-    const observed = await observeLambdaBoot(dependencies, { environment, boot: previous });
+    const observed = await observeBoot(dependencies, { environment, boot: previous });
     if (!observed.cessationConfirmed) return { status: 'failure', code: 'PREVIOUS_BOOT_NOT_CEASED', boot: previous };
   }
   const boot = `boot-${randomUUID()}` as BootRef;
@@ -417,8 +404,8 @@ export async function startLambdaBoot(
   const endpoint = run.endpoint;
   if (!endpoint) return fail('CHANNEL_ENDPOINT_UNKNOWN');
 
-  const interval = lambdaBootWaits.intervalSeconds * 1000;
-  for (const deadline = clock.now() + lambdaBootWaits.runningSeconds * 1000; ;) {
+  const interval = bootWaits.intervalSeconds * 1000;
+  for (const deadline = clock.now() + bootWaits.runningSeconds * 1000; ;) {
     const read = await machine.read();
     if (read.ok && read.value.condition === 'running') {
       await save({ ...record, ...(read.value.startedAt ? { startedAt: read.value.startedAt } : {}) });
@@ -432,7 +419,7 @@ export async function startLambdaBoot(
 
   // First contact: the guest generated its host key in this boot; the host pins what the token-authenticated tunnel shows.
   let hostKey: string | null = null;
-  for (const deadline = clock.now() + lambdaBootWaits.channelSeconds * 1000; hostKey === null;) {
+  for (const deadline = clock.now() + bootWaits.channelSeconds * 1000; hostKey === null;) {
     const token = await machine.ingressToken.issue();
     if (token === null) return fail('CHANNEL_TOKEN_REFUSED');
     const contact = await transport.readHostKey({
@@ -474,7 +461,7 @@ export async function startLambdaBoot(
   if (seeded.status !== 'success') return fail('ARTIFACT_SEED_UPLOAD_FAILED', seeded.code);
   // v2 ticket 08 (decision 3D): only `spec/` and `instructions/` of the latest collection come back; a failed re-send never starts a
   // boot that would silently miss them.
-  const previous3d = await previousLambdaArtifacts(root, environment, boot, adapter).catch(() => 'unreadable' as const);
+  const previous3d = await previousBootArtifacts(root, environment, boot, adapter).catch(() => 'unreadable' as const);
   if (previous3d === 'unreadable') return fail('ARTIFACT_RESTORE_FAILED', 'ARTIFACT_RESTORE_RECORDS_UNREADABLE');
   let artifacts: { restored: string[]; from: BootRef | null; lost: BootRef[] } | null = null;
   if (previous3d) {
@@ -494,7 +481,7 @@ export async function startLambdaBoot(
   return { status: 'success', boot, seeds: seeded.seeds, ...(artifacts ? { artifacts } : {}) };
 }
 
-export type LambdaObservation = Observation & {
+export type BootObservation = Observation & {
   /** What the service said about the machine in this observation (absent: the service was not, or could not be, read). */
   lifecycle?: { state: string; stateReason?: string; startedAt?: string; terminatedAt?: string };
 };
@@ -504,17 +491,17 @@ export type LambdaObservation = Observation & {
  * is recorded as a loss, with its uncollected evidence declared lost; one found `failed` (it will never run again) is a loss too, and is
  * ended and confirmed before the observation says so. An unreadable or in-between answer is `indeterminate`: cessation is never inferred.
  */
-export async function observeLambdaBoot(
-  dependencies: LambdaBootDependencies,
+export async function observeBoot(
+  dependencies: BootDependencies,
   { environment, boot }: { environment: EnvironmentRef; boot?: BootRef },
-): Promise<LambdaObservation> {
+): Promise<BootObservation> {
   const { root, adapter } = dependencies;
-  const reference = boot ?? (await currentLambdaBoot(root, environment, adapter));
+  const reference = boot ?? (await currentBoot(root, environment, adapter));
   const correlated = boot === undefined ? { boot: reference } : {};
   if (!reference) return { condition: 'not-booted', cessationConfirmed: true, consumption: 'unavailable', boot: null };
-  const record = await readLambdaBoot(root, environment, reference, adapter);
+  const record = await readBoot(root, environment, reference, adapter);
   if (!record) return { condition: 'indeterminate', cessationConfirmed: false, consumption: 'unavailable', ...correlated };
-  const stopped = (lifecycle?: LambdaObservation['lifecycle']): LambdaObservation => ({
+  const stopped = (lifecycle?: BootObservation['lifecycle']): BootObservation => ({
     condition: 'stopped',
     cessationConfirmed: true,
     consumption: 'unavailable',
@@ -539,7 +526,7 @@ export async function observeLambdaBoot(
   if (!read.ok) return { condition: 'indeterminate', cessationConfirmed: false, consumption: 'unavailable', ...correlated };
   const { condition, state, stateReason, startedAt, terminatedAt } = read.value;
   const lifecycle = { state, ...(stateReason ? { stateReason } : {}), ...(startedAt ? { startedAt } : {}), ...(terminatedAt ? { terminatedAt } : {}) };
-  const indeterminate: LambdaObservation = { condition: 'indeterminate', cessationConfirmed: false, consumption: 'unavailable', ...correlated, lifecycle };
+  const indeterminate: BootObservation = { condition: 'indeterminate', cessationConfirmed: false, consumption: 'unavailable', ...correlated, lifecycle };
   if (['ended', 'failed', 'removing'].includes(condition))
     return (await endUnasked(dependencies, record, machine, read.value)) ? stopped(lifecycle) : indeterminate;
   if (condition === 'running' || condition === 'pending')
@@ -552,7 +539,7 @@ export async function observeLambdaBoot(
  * is a loss. A `failed` machine is ended first, a `removing` one only awaited; `false`: its end was not confirmed and nothing is recorded as
  * ended.
  */
-async function endUnasked(dependencies: LambdaBootDependencies, record: BootRecord, machine: BootMachine, view: BootMachineView): Promise<boolean> {
+async function endUnasked(dependencies: BootDependencies, record: BootRecord, machine: BootMachine, view: BootMachineView): Promise<boolean> {
   const { root, clock } = dependencies;
   await rm(join(await bootDirectory(root, record.environment, record.boot, dependencies.adapter), identityName), { force: true });
   let last = view;
@@ -573,13 +560,13 @@ async function endUnasked(dependencies: LambdaBootDependencies, record: BootReco
  * installation accounted for every MicroVM that start could have left. Nothing else may close such a record: the host alone cannot
  * tell whether a MicroVM exists. A record that has an id, or already ended, is left as it is.
  */
-export async function closeUnansweredLambdaStart(
-  dependencies: Pick<LambdaBootDependencies, 'root' | 'clock'>,
+export async function closeUnansweredStart(
+  dependencies: Pick<BootDependencies, 'root' | 'clock'>,
   { environment, boot }: { environment: EnvironmentRef; boot: BootRef },
   adapter: BootAdapter,
   /** The adapter's code of a start whose answer never came. */ code: string,
 ): Promise<boolean> {
-  const record = await readLambdaBoot(dependencies.root, environment, boot, adapter);
+  const record = await readBoot(dependencies.root, environment, boot, adapter);
   if (!record || record.phase !== 'requested' || machineIdOf(adapter, record)) return false;
   await rm(join(await bootDirectory(dependencies.root, environment, boot, adapter), identityName), { force: true });
   await saveRecord(dependencies.root, adapter, ended(record, 'end', dependencies.clock, undefined, code));
@@ -593,12 +580,12 @@ const stopReason = (reason: string): BootEndReason => (reason === 'planned-swap'
  * the end of the machine and confirms cessation ONLY when the service reports it ended. Nothing of the disk is kept. `reason` is
  * `planned-swap`, `loss` or anything else for the end of the boot's use.
  */
-export async function stopLambdaBoot(
-  dependencies: LambdaBootDependencies,
+export async function stopBoot(
+  dependencies: BootDependencies,
   { environment, boot, reason }: { environment: EnvironmentRef; boot: BootRef; reason: string },
 ): Promise<StopResult> {
   const { root, clock, adapter } = dependencies;
-  let record: BootRecord | null = await readLambdaBoot(root, environment, boot, adapter);
+  let record: BootRecord | null = await readBoot(root, environment, boot, adapter);
   if (!record) return { status: 'failure', code: 'BOOT_NOT_FOUND', cessationConfirmed: false };
   const confirmed: StopResult = { status: 'success', cessationConfirmed: true, termination: 'forced', guestFinalization: 'unavailable' };
   if (record.phase === 'ended') return confirmed;
@@ -671,8 +658,8 @@ export async function stopLambdaBoot(
  * The channel to an ACTIVE boot, opened by any host process from the boot's record (pinned host key, session key file): what tool calls
  * (ticket 05) and observation programs run over. Closing it, or stopping the boot, withdraws the access.
  */
-export async function openLambdaBootChannel(
-  dependencies: LambdaBootDependencies,
+export async function openBootChannel(
+  dependencies: BootDependencies,
   {
     environment,
     boot,
@@ -684,7 +671,7 @@ export async function openLambdaBootChannel(
   },
 ): Promise<{ status: 'open'; channel: LambdaChannel } | { status: 'unavailable'; code: string }> {
   const { adapter } = dependencies;
-  const record = await readLambdaBoot(dependencies.root, environment, boot, adapter);
+  const record = await readBoot(dependencies.root, environment, boot, adapter);
   if (!record) return { status: 'unavailable', code: 'BOOT_NOT_FOUND' };
   const machine = dependencies.machine(record);
   if (record.phase !== 'active' || !machine || !record.endpoint || !record.hostKey) return { status: 'unavailable', code: 'BOOT_NOT_ACTIVE' };
@@ -743,25 +730,19 @@ const channelEntrySchema = z.union([
     outcome: z.string().max(64).optional(),
   }),
 ]);
-export type LambdaChannelEntry = z.infer<typeof channelEntrySchema>;
+export type ChannelEntry = z.infer<typeof channelEntrySchema>;
 
 /**
  * v2 ticket 11 (V2-21): the boot's durable record of what a dropped channel left unconfirmed, one JSON line per fact, written on the
- * host BEFORE the tool call answers. It outlives the boot and the process that served its tools; Control reads it (`readLambdaChannelReport`).
+ * host BEFORE the tool call answers. It outlives the boot and the process that served its tools; Control reads it (`readChannelReport`).
  */
-export async function recordLambdaChannelEntry(
-  root: string,
-  environment: EnvironmentRef,
-  boot: BootRef,
-  entry: LambdaChannelEntry,
-  adapter: BootAdapter,
-): Promise<void> {
+export async function recordChannelEntry(root: string, environment: EnvironmentRef, boot: BootRef, entry: ChannelEntry, adapter: BootAdapter): Promise<void> {
   await appendFile(join(await bootDirectory(root, environment, boot, adapter), channelFile), `${JSON.stringify(channelEntrySchema.parse(entry))}\n`, {
     mode: 0o600,
   });
 }
 /** Every line of the boot's channel record, in order; empty when nothing was recorded. A line that cannot be read throws. */
-export async function readLambdaChannelLog(root: string, environment: EnvironmentRef, boot: BootRef, adapter: BootAdapter): Promise<LambdaChannelEntry[]> {
+export async function readChannelLog(root: string, environment: EnvironmentRef, boot: BootRef, adapter: BootAdapter): Promise<ChannelEntry[]> {
   if (!/^env-[a-f0-9]{64}$/.test(environment) || !bootRef.safeParse(boot).success) return [];
   let text: string;
   try {
@@ -776,9 +757,9 @@ export async function readLambdaChannelLog(root: string, environment: Environmen
     .map(line => channelEntrySchema.parse(JSON.parse(line)));
 }
 /** The channel report of one boot; empty when nothing was recorded. A line that cannot be read throws: an uncertain effect is never dropped silently. */
-export async function readLambdaChannelReport(root: string, environment: EnvironmentRef, boot: BootRef, adapter: BootAdapter): Promise<ChannelReport> {
+export async function readChannelReport(root: string, environment: EnvironmentRef, boot: BootRef, adapter: BootAdapter): Promise<ChannelReport> {
   const report: ChannelReport = { indeterminateEffects: [], unrecoverable: null };
-  for (const entry of await readLambdaChannelLog(root, environment, boot, adapter)) {
+  for (const entry of await readChannelLog(root, environment, boot, adapter)) {
     if (entry.kind === 'effect') {
       const { kind: _kind, ...effect } = entry;
       report.indeterminateEffects.push(effect satisfies IndeterminateEffect);
@@ -788,7 +769,7 @@ export async function readLambdaChannelReport(root: string, environment: Environ
 }
 
 /** Whether `environment` belongs to the adapter in this installation (it has a recorded image or boots). */
-export async function isLambdaEnvironment(root: string, environment: EnvironmentRef, adapter: BootAdapter): Promise<boolean> {
+export async function isBootEnvironment(root: string, environment: EnvironmentRef, adapter: BootAdapter): Promise<boolean> {
   if (!/^env-[a-f0-9]{64}$/.test(environment)) return false;
   return stat(await workDirectory(root, environment, adapter)).then(
     () => true,

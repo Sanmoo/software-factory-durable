@@ -3,14 +3,8 @@ import { mkdir, realpath, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BootRef } from '../lifecycle.js';
 import type { EnvironmentRef } from '../prepare.js';
-import {
-  closeUnansweredLambdaStart,
-  listLambdaBoots,
-  listLambdaEnvironments,
-  terminateAndConfirm,
-  type LambdaBootClock,
-  type LambdaBootRecord,
-} from './boot.js';
+import { closeUnansweredStart, listBoots, listBootEnvironments, type BootClock, type LambdaBootRecord } from '../boot/life.js';
+import { terminateAndConfirm } from './cessation.js';
 import { installationTagKey, workTagKey } from './installation.js';
 import type { LambdaProfile } from './profile.js';
 import type { LambdaListedMicrovm, LambdaServiceFactory, LambdaServiceFailure } from './service.js';
@@ -106,7 +100,7 @@ export type LambdaRuntimeReconciliation =
 const describe = (failure: LambdaServiceFailure) => [failure.kind, failure.action, failure.detail].filter(Boolean).join(': ').slice(0, 400);
 
 export async function reconcileLambdaInstallation(
-  dependencies: { root: string; service: LambdaServiceFactory; clock: LambdaBootClock },
+  dependencies: { root: string; service: LambdaServiceFactory; clock: BootClock },
   profile: LambdaProfile,
 ): Promise<LambdaRuntimeReconciliation> {
   const { root, clock } = dependencies;
@@ -116,7 +110,7 @@ export async function reconcileLambdaInstallation(
   if (!listed.ok) return unavailable(describe(listed.failure));
   const records: LambdaBootRecord[] = [];
   try {
-    for (const environment of await listLambdaEnvironments(root, 'lambda')) records.push(...(await listLambdaBoots(root, environment, 'lambda')));
+    for (const environment of await listBootEnvironments(root, 'lambda')) records.push(...(await listBoots(root, environment, 'lambda')));
   } catch {
     return unavailable('a boot record of this installation is unreadable');
   }
@@ -179,7 +173,7 @@ export async function reconcileLambdaInstallation(
   for (const start of planned.unansweredStarts) {
     const closed =
       allEnded &&
-      (await closeUnansweredLambdaStart(
+      (await closeUnansweredStart(
         dependencies,
         { environment: start.environment as EnvironmentRef, boot: start.boot as BootRef },
         'lambda',

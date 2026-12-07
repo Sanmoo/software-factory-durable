@@ -11,7 +11,7 @@ import { composeProductionAccess, composeProductionExecution, type JiraSiteAcces
 import type { TicketSourceConfiguration } from '../../src/entrypoints/configuration.js';
 import type { JiraTransport } from '../../src/issue-tracker/index.js';
 import { productionProfile } from '../../src/entrypoints/release.js';
-import type { LambdaServiceFactory, LambdaWorkerLauncher } from '../../src/sandbox/index.js';
+import type { LambdaServiceFactory, BootWorkerLauncher } from '../../src/sandbox/index.js';
 import { manualClock } from '../control/doubles.js';
 import { accountClock, accountImageWait, lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 import { guestFake, lambdaGuestFake, lambdaGuestHost, testGuestAgentSource, type FakeGuestHost } from '../sandbox/lambda-guest-fake.js';
@@ -63,7 +63,7 @@ export async function lambdaWorld(t: Cleanup, input: WorldInput) {
     fake.account.clock.now += milliseconds;
   });
   /** What the composition is given: the fixture's Lambda entry and what stands under the adapter, with the scenario's worker launch. */
-  const composition = (launcher: LambdaWorkerLauncher, service?: LambdaServiceFactory) => ({
+  const composition = (launcher: BootWorkerLauncher, service?: LambdaServiceFactory) => ({
     sandboxes: effective.sandboxes,
     lambda: lambdaParts({ service: service ?? fake.service, guests, clock, watch }, launcher),
   });
@@ -78,7 +78,7 @@ const lambdaParts = (
     clock: ReturnType<typeof accountClock>;
     watch: ReturnType<typeof manualObservationTimer>;
   },
-  launcher: LambdaWorkerLauncher,
+  launcher: BootWorkerLauncher,
 ) => ({
   service: under.service,
   transport: under.guests.transport,
@@ -112,7 +112,7 @@ async function daytonaOrganization(root: string, clock?: { now: number }) {
 const daytonaParts = (
   fake: ReturnType<typeof daytonaAccountFake>,
   under: { guests: ReturnType<typeof guestFake>; watch: ReturnType<typeof manualObservationTimer> },
-  launcher: LambdaWorkerLauncher,
+  launcher: BootWorkerLauncher,
 ) => {
   const clock = { now: () => fake.account.clock.now, sleep: async (milliseconds: number) => fake.advance(milliseconds / 1000) };
   return {
@@ -136,7 +136,7 @@ export async function daytonaWorld(t: Cleanup, input: WorldInput, profile: { max
   const guests = daytonaGuestFake(fake);
   const clock = { now: () => fake.account.clock.now, sleep: async (milliseconds: number) => fake.advance(milliseconds / 1000) };
   const watch = manualObservationTimer(milliseconds => fake.advance(milliseconds / 1000));
-  const composition = (launcher: LambdaWorkerLauncher) => ({
+  const composition = (launcher: BootWorkerLauncher) => ({
     sandboxes: [{ ...daytonaEntry, configuration: { ...daytonaEntry.configuration, ...profile } }],
     daytona: daytonaParts(fake, { guests, watch }, launcher),
   });
@@ -157,7 +157,7 @@ export async function combinedWorld(t: Cleanup, input: WorldInput) {
   const watch = manualObservationTimer(milliseconds => {
     fake.account.clock.now += milliseconds;
   });
-  const composition = (launcher: LambdaWorkerLauncher, service?: LambdaServiceFactory) => ({
+  const composition = (launcher: BootWorkerLauncher, service?: LambdaServiceFactory) => ({
     sandboxes: [...effective.sandboxes, daytonaEntry],
     lambda: lambdaParts({ service: service ?? fake.service, guests, clock, watch }, launcher),
     daytona: daytonaParts(daytona, { guests, watch }, launcher),
@@ -237,10 +237,10 @@ async function ticketWorld(t: Cleanup, input: WorldInput) {
 export async function runComposedControl(
   t: Cleanup,
   lambda: Pick<Awaited<ReturnType<typeof lambdaWorld>>, 'world' | 'github'> & {
-    composition(launcher: LambdaWorkerLauncher, service?: LambdaServiceFactory): { sandboxes: readonly object[] };
+    composition(launcher: BootWorkerLauncher, service?: LambdaServiceFactory): { sandboxes: readonly object[] };
   },
   input: {
-    launcher: LambdaWorkerLauncher;
+    launcher: BootWorkerLauncher;
     service?: LambdaServiceFactory;
     describe: (value: WorkView | undefined) => unknown;
     /** The installation's Ticket sources, and the Jira sites' transport when one of them is Jira; the GitHub source by default. */

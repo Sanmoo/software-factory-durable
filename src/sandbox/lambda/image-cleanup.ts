@@ -1,4 +1,4 @@
-import { listLambdaEnvironments } from './boot.js';
+import { listBootEnvironments } from '../boot/life.js';
 import { readWorkImage } from './image.js';
 import { installationResources, installationTagKey } from './installation.js';
 import type { LambdaProfile } from './profile.js';
@@ -88,7 +88,7 @@ export async function cleanupInstallationImages({
   const resources = installationResources(profile, identity.value.account);
   const works: { workId: string; imageArn: string }[] = [];
   try {
-    for (const environment of await listLambdaEnvironments(root, 'lambda')) {
+    for (const environment of await listBootEnvironments(root, 'lambda')) {
       const record = await readWorkImage(root, environment);
       if (record) works.push({ workId: record.workId, imageArn: record.imageArn });
     }

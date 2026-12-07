@@ -1,5 +1,5 @@
 import type { EnvironmentRef } from '../prepare.js';
-import type { BootLaunch, BootMachine, BootMachineView, BootRecord } from './boot.js';
+import type { BootLaunch, BootMachine, BootMachineView, BootRecord } from '../boot/life.js';
 import { readWorkImage } from './image.js';
 import { installationTagKey, workTagKey } from './installation.js';
 import { lambdaBootSize, type LambdaProfile } from './profile.js';

@@ -43,14 +43,14 @@ import {
   selectSandboxAdapter,
   type InvestigationAgent,
   type GuestTransport,
-  type LambdaBootClock,
+  type BootClock,
   type LambdaImageWait,
   type DaytonaImageWait,
   type DaytonaServiceFactory,
   type GuestAgentSource,
   type LambdaServiceFactory,
-  type LambdaObservationTimer,
-  type LambdaWorkerLauncher,
+  type ObservationTimer,
+  type BootWorkerLauncher,
 } from '../../sandbox/index.js';
 import { lstat, readdir, realpath } from 'node:fs/promises';
 import { join, relative } from 'node:path';
@@ -134,21 +134,21 @@ export type ProductionInput = {
   lambda?: {
     service?: LambdaServiceFactory;
     transport?: GuestTransport;
-    clock?: LambdaBootClock;
+    clock?: BootClock;
     imageWait?: LambdaImageWait;
-    workerLauncher?: LambdaWorkerLauncher;
+    workerLauncher?: BootWorkerLauncher;
     /** The Factory agent new MicroVM images are built with (the release's by default). */ agent?: GuestAgentSource;
-    /** v2 ticket 10: how the watch of a boot's environment waits between observations (tests move it by hand). */ observationTimer?: LambdaObservationTimer;
+    /** v2 ticket 10: how the watch of a boot's environment waits between observations (tests move it by hand). */ observationTimer?: ObservationTimer;
   };
   /** What stands under the Daytona adapter (the organization, the transport to the guest, the clocks, the worker launch); production passes none. */
   daytona?: {
     service?: DaytonaServiceFactory;
     transport?: GuestTransport;
-    clock?: LambdaBootClock;
+    clock?: BootClock;
     imageWait?: DaytonaImageWait;
-    workerLauncher?: LambdaWorkerLauncher;
+    workerLauncher?: BootWorkerLauncher;
     agent?: GuestAgentSource;
-    observationTimer?: LambdaObservationTimer;
+    observationTimer?: ObservationTimer;
   };
 };
 

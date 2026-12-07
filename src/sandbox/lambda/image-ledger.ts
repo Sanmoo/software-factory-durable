@@ -1,7 +1,7 @@
 import { appendFile, mkdir, readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import type { BootAdapter } from './boot.js';
+import type { BootAdapter } from '../boot/life.js';
 
 const instant = z.string().min(1);
 const buildEntrySchema = z.strictObject({

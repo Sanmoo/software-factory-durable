@@ -2,11 +2,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { TriagePorts } from '../../src/control/index.js';
 import type { ReviewOpinion } from '../../src/contracts/index.js';
 import type { GhPort } from '../../src/platform/github/index.js';
-import { createSandbox, type InvestigationAgent, type LambdaWorkerLauncher, type ReadResult, type ToolCall } from '../../src/sandbox/index.js';
+import { createSandbox, type InvestigationAgent, type BootWorkerLauncher, type ReadResult, type ToolCall } from '../../src/sandbox/index.js';
 import { createRecords } from '../../src/records/index.js';
 import { readTicketTool } from '../../src/workers/index.js';
 import { gate, summary } from '../control/publication-doubles.js';
-import { builderGh } from '../entrypoints/lambda-composed-fixture.js';
+import { builderGh } from '../entrypoints/composed-fixture.js';
 import type { FakeGuest, lambdaGuestFake } from '../sandbox/lambda-guest-fake.js';
 
 // The agents of a scenario are narrated: every call the factory makes to an agent is held until a step says what the agent does.
@@ -38,8 +38,8 @@ export type HarnessFailure = { agent: AgentName; code: string; quotaResetsAt?: s
 export type ReviewAnswer = { finding?: string; failure?: Omit<HarnessFailure, 'agent'> };
 /** What the Builder does with the findings of the last review: fixes them in a new commit, or does not adopt them, saying why. */
 export type Treatment = { outcome: 'fixed' } | { outcome: 'not-adopted'; justification: string };
-type Launch = Parameters<LambdaWorkerLauncher>[0];
-type Result = Awaited<ReturnType<LambdaWorkerLauncher>>;
+type Launch = Parameters<BootWorkerLauncher>[0];
+type Result = Awaited<ReturnType<BootWorkerLauncher>>;
 type Completion = Awaited<Result['completed']>;
 /** Lets the factory work until `probe` finds something, or fails with `missing`. */
 type Until = <T>(missing: () => string, probe: () => T | undefined) => Promise<T>;
@@ -63,7 +63,7 @@ interface AgentTools {
   /** The capture of a round: the guest holds the proposal at `commit`, and the Builder waits for the directive the factory delivers after it. */
   capture(round: number, extra: object, commit?: string): Promise<Record<string, unknown>>;
   /** The relay the factory hands the Builder for its Questions. */
-  relay: Parameters<LambdaWorkerLauncher>[4];
+  relay: Parameters<BootWorkerLauncher>[4];
 }
 
 type TriagerActivation = Parameters<TriagePorts['triager']['activate']>[0];
@@ -87,7 +87,7 @@ export function narratedAgents(input: {
   const endedAlone = new Set<string>();
   /** An act that failed after its step returned (the Builder's end of turn): the scenario fails at its end. */
   const failures: unknown[] = [];
-  const launcher: LambdaWorkerLauncher = async (request, endpoint, signal, _secrets, relay, onHandoff = () => {}) => {
+  const launcher: BootWorkerLauncher = async (request, endpoint, signal, _secrets, relay, onHandoff = () => {}) => {
     const context = request.context;
     const receipt = { workId: context.workId, id: randomUUID() };
     const sandbox = createSandbox({ adapter: 'lambda', root: input.root, toolEndpoint: endpoint });

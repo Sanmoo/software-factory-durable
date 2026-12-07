@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { createGitHubAccess } from '../../src/platform/github/index.js';
 import { composeProductionExecution } from '../../src/entrypoints/controller/composition.js';
 import { productionProfile } from '../../src/entrypoints/release.js';
-import type { LambdaWorkerLauncher } from '../../src/sandbox/index.js';
+import type { BootWorkerLauncher } from '../../src/sandbox/index.js';
 import { accountClock, accountImageWait, lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 import { lambdaGuestFake, testGuestAgentSource } from '../sandbox/lambda-guest-fake.js';
 import { daytonaAccountFake } from '../sandbox/daytona-service-fake.js';
@@ -15,7 +15,7 @@ import { worldScope } from './github-world-fixture.js';
 export const tip = 'b'.repeat(40);
 export const remoteUrl = 'https://github.com/acme/project.git';
 const model = { provider: productionProfile.model.providerId, model: productionProfile.model.modelId };
-export const effective = {
+export const lambdaEffective = {
   models: { builder: model, standards: model, spec: model },
   repositories: [{ ...worldScope, correctionLimit: 3, recoveryLimit: 3 }],
   dependencyRepositories: [],
@@ -26,7 +26,7 @@ export const effective = {
 
 /** The same installation with the `daytona` adapter, its API key file under the root (`credentials/daytona-api-key`). */
 export const daytonaEffective = {
-  ...effective,
+  ...lambdaEffective,
   sandboxes: [
     {
       adapter: 'daytona',
@@ -37,7 +37,7 @@ export const daytonaEffective = {
 };
 
 /** The Builder's worker process: it reports its start and then works forever (the boot is in progress when the controller dies). */
-function foreverWorker(launched: string[]): LambdaWorkerLauncher {
+function foreverWorker(launched: string[]): BootWorkerLauncher {
   return async request => {
     launched.push(`${request.context.role}:${request.context.phaseId}`);
     return {
@@ -51,7 +51,7 @@ function foreverWorker(launched: string[]): LambdaWorkerLauncher {
   };
 }
 
-export async function composeCrashInstallation(input: { root: string; executable: string; accountFile: string }) {
+export async function composeLambdaCrashInstallation(input: { root: string; executable: string; accountFile: string }) {
   const github = createGitHubAccess({ root: input.root, executable: input.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const fake = lambdaAccountFake({ stateFile: input.accountFile });
   const guests = lambdaGuestFake(fake);
@@ -62,7 +62,7 @@ export async function composeCrashInstallation(input: { root: string; executable
   const lambda = { service: fake.service, transport: guests.transport, clock, imageWait: accountImageWait(clock), workerLauncher, agent: testGuestAgentSource };
   const composed = await composeProductionExecution({
     root: input.root,
-    effective,
+    effective: lambdaEffective,
     github,
     lambda,
   });

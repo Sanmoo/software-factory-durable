@@ -2,7 +2,7 @@ import { readdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BootUsage, BootUsageReport, EnvironmentBuildReport, EnvironmentBuilds } from '../../contracts/index.js';
 import type { EnvironmentRef } from '../prepare.js';
-import { isLambdaEnvironment, listLambdaBoots, serviceSeconds, type BootAdapter, type LambdaBootRecord } from './boot.js';
+import { isBootEnvironment, listBoots, serviceSeconds, type BootAdapter, type LambdaBootRecord } from '../boot/life.js';
 import { readWorkImage } from './image.js';
 import { readLambdaImageBuilds, type LambdaImageBuildEntry } from './image-ledger.js';
 
@@ -45,14 +45,14 @@ export function lambdaBootUsage(record: LambdaBootRecord): BootUsage {
 
 /** Every boot recorded for the environment, oldest first. Boots of every Execution of the Work are here: the environment is the Work's. */
 export async function lambdaEnvironmentUsage(root: string, environment: EnvironmentRef): Promise<BootUsageReport> {
-  if (!/^env-[a-f0-9]{64}$/.test(environment) || !(await isLambdaEnvironment(root, environment, 'lambda')))
+  if (!/^env-[a-f0-9]{64}$/.test(environment) || !(await isBootEnvironment(root, environment, 'lambda')))
     return { status: 'unavailable', code: 'BOOT_USAGE_NOT_MEASURED' };
   try {
     return {
       status: 'reported',
       name: lambdaSandboxName,
       unit: lambdaUsageUnit,
-      boots: (await listLambdaBoots(root, environment, 'lambda')).map(lambdaBootUsage),
+      boots: (await listBoots(root, environment, 'lambda')).map(lambdaBootUsage),
     };
   } catch {
     // An unreadable boot record is not an empty history.

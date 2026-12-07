@@ -6,19 +6,10 @@ import { serveBootOwner, type BootOwnerParts } from '../owner-registration.js';
 import type { EnvironmentRef } from '../prepare.js';
 import { cleanupAuthorizationSchema } from '../cleanup-records.js';
 import type { RemoveResult } from '../remove.js';
-import {
-  currentLambdaBoot,
-  listLambdaBoots,
-  openLambdaBootChannel,
-  readLambdaBoot,
-  stopLambdaBoot,
-  type BootAdapter,
-  type BootRecord,
-  type LambdaBootDependencies,
-} from './boot.js';
+import { currentBoot, listBoots, openBootChannel, readBoot, stopBoot, type BootAdapter, type BootRecord, type BootDependencies } from './life.js';
 import { lostMarkerRef } from '../../contracts/index.js';
-import { armLossMarker, disarmLossMarker } from './loss-marker.js';
-import { serveLambdaTools, type LambdaEnvironmentEnd } from './tools.js';
+import { armLossMarker, disarmLossMarker } from '../lambda/loss-marker.js';
+import { serveBootTools, type BootEnvironmentEnd } from './tools.js';
 
 /**
  * v2 ticket 06: the boot owner of a Lambda boot. The guest is not a process of this host, so no per-boot systemd unit exists: the owner
@@ -26,7 +17,7 @@ import { serveLambdaTools, type LambdaEnvironmentEnd } from './tools.js';
  * (the controller owner). The endpoint protocol and the worker launch contract are the shared boot owner's (`serveBootOwner`); the adapter
  * supplies only its parts (`BootOwnerParts`): the boot's SSH channel bound per role, and a hosted worker launch.
  */
-export type LambdaWorkerLauncher = BootOwnerParts['launch'];
+export type BootWorkerLauncher = BootOwnerParts['launch'];
 
 async function privateDirectory(path: string) {
   await mkdir(path, { recursive: true, mode: 0o700 });
@@ -37,17 +28,17 @@ async function privateDirectory(path: string) {
  * Where the workers of an ACTIVE Lambda boot connect: the owner endpoint in the boot's private runtime directory. Refused for a context
  * that is not the Work, environment and CURRENT boot the host recorded (never a path built from an unchecked reference).
  */
-export async function lambdaOwnerEndpoint(
+export async function bootOwnerEndpoint(
   root: string,
   context: Pick<WorkerLaunch['context'], 'workId' | 'environmentRef' | 'bootRef'>,
   adapter: BootAdapter,
 ): Promise<string> {
-  const record = await readLambdaBoot(root, context.environmentRef as EnvironmentRef, context.bootRef as BootRef, adapter);
+  const record = await readBoot(root, context.environmentRef as EnvironmentRef, context.bootRef as BootRef, adapter);
   if (
     !record ||
     record.workId !== context.workId ||
     record.phase !== 'active' ||
-    (await currentLambdaBoot(root, context.environmentRef as EnvironmentRef, adapter)) !== context.bootRef
+    (await currentBoot(root, context.environmentRef as EnvironmentRef, adapter)) !== context.bootRef
   )
     throw new Error('WORKER_BOOT_MISMATCH');
   return join(workerRuntimeDirectory(await realpath(root), record.boot), 'owner');
@@ -61,9 +52,9 @@ export async function lambdaOwnerEndpoint(
  * calls in flight answered; this owner then aborts the lifetime of EVERY worker it launched (the signal the worker launch supervises: the
  * worker process is told to abort its session, so it makes no further model request) and resolves `ended` for Control.
  */
-export async function serveLambdaOwner(
-  dependencies: LambdaBootDependencies & {
-    launcher?: LambdaWorkerLauncher;
+export async function serveChannelBootOwner(
+  dependencies: BootDependencies & {
+    launcher?: BootWorkerLauncher;
     /** v2 ticket 12: the URL of `origin` for a repository, as the boot's clone used it: where the loss marker of this boot is pushed. */
     remoteUrl?: (scope: { repository: string }) => string;
     /** Whether the guest has a terminate hook that pushes the loss marker (Lambda); without one (Daytona) no holder is ever armed. */
@@ -74,7 +65,7 @@ export async function serveLambdaOwner(
   | {
       status: 'serving';
       close(options?: { keepMarker?: boolean }): Promise<void>;
-      /** Resolves once, when the service confirmed the end of the environment. */ ended: Promise<LambdaEnvironmentEnd>;
+      /** Resolves once, when the service confirmed the end of the environment. */ ended: Promise<BootEnvironmentEnd>;
       /** v2 ticket 09 (V2-13): interrupts the calls in flight of one invocation of this boot; how many there were. */ interruptCalls(
         invocationId: string,
       ): number;
@@ -82,14 +73,14 @@ export async function serveLambdaOwner(
   | { status: 'unavailable'; code: string }
 > {
   const { adapter } = dependencies;
-  const record = await readLambdaBoot(dependencies.root, environment, boot, adapter);
+  const record = await readBoot(dependencies.root, environment, boot, adapter);
   if (!record) return { status: 'unavailable', code: 'BOOT_NOT_FOUND' };
   const environmentGone = new AbortController();
-  let reportEnd!: (observed: LambdaEnvironmentEnd) => void;
-  const ended = new Promise<LambdaEnvironmentEnd>(resolve => {
+  let reportEnd!: (observed: BootEnvironmentEnd) => void;
+  const ended = new Promise<BootEnvironmentEnd>(resolve => {
     reportEnd = resolve;
   });
-  const served = await serveLambdaTools(
+  const served = await serveBootTools(
     dependencies,
     { environment, boot },
     {
@@ -112,7 +103,7 @@ export async function serveLambdaOwner(
     marker = marker
       .then(async () => {
         if (!dependencies.lossMarker || !markerRef || !remote || environmentGone.signal.aborted || (token === undefined && !armed)) return;
-        const opened = await openLambdaBootChannel(dependencies, { environment, boot });
+        const opened = await openBootChannel(dependencies, { environment, boot });
         if (opened.status !== 'open') return;
         try {
           if (token === undefined) {
@@ -138,7 +129,7 @@ export async function serveLambdaOwner(
       environmentRef: environment,
       bootRef: boot,
       runtimeDirectory,
-      ownerEndpoint: context => lambdaOwnerEndpoint(root, context, adapter),
+      ownerEndpoint: context => bootOwnerEndpoint(root, context, adapter),
     };
     const owner = await serveBootOwner(
       root,
@@ -195,8 +186,8 @@ export async function serveLambdaOwner(
  * deleted only by the explicit image cleanup. The Work's loss marker refs on `origin` (ticket 12) are deleted by Control's cleanup
  * through the code repository (resource `lost-markers`), not here: the adapter holds no GitHub credential.
  */
-export async function removeLambdaEnvironment(
-  dependencies: LambdaBootDependencies,
+export async function removeBootEnvironment(
+  dependencies: BootDependencies,
   { environment, cleanup }: { environment: EnvironmentRef; cleanup: unknown },
 ): Promise<RemoveResult> {
   const none = (status: 'refused' | 'absent') =>
@@ -204,12 +195,12 @@ export async function removeLambdaEnvironment(
   const authorization = cleanupAuthorizationSchema.safeParse(cleanup);
   if (!authorization.success) return { status: 'failure', code: 'CLEANUP_NOT_AUTHORIZED', resources: none('refused') };
   const { adapter } = dependencies;
-  const boots: BootRecord[] = await listLambdaBoots(dependencies.root, environment, adapter);
+  const boots: BootRecord[] = await listBoots(dependencies.root, environment, adapter);
   if (boots.some(record => record.workId !== authorization.data.workId))
     return { status: 'failure', code: 'ENVIRONMENT_NOT_OWNED', resources: none('refused') };
   for (const record of boots) {
     if (record.phase === 'ended') continue;
-    const stopped = await stopLambdaBoot(dependencies, { environment, boot: record.boot as BootRef, reason: 'end' }).catch(() => null);
+    const stopped = await stopBoot(dependencies, { environment, boot: record.boot as BootRef, reason: 'end' }).catch(() => null);
     // Never a removal over something that may still run: the next attempt observes it again.
     if (!stopped?.cessationConfirmed) return { status: 'indeterminate', code: 'CESSATION_NOT_CONFIRMED', resources: none('refused') };
   }

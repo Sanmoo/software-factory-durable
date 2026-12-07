@@ -3,22 +3,22 @@ import { effectDescriptionLimit, effectTextWithheld, type ChannelDropOutcome } f
 import type { BootRef } from '../lifecycle.js';
 import type { EnvironmentRef } from '../prepare.js';
 import { serveReadTools } from '../read-tools.js';
-import { adapterToolBoundaries, contextSchema, type GuestOwner, type QualifiedProfileOrigin, type ReadBinding, type ToolContext } from '../tool-binding.js';
+import { adapterToolBoundaries, contextSchema, type GuestOwner, type ReadBinding, type ToolContext } from '../tool-binding.js';
 import {
-  defaultLambdaObservationTimer,
-  observeLambdaBoot,
-  openLambdaBootChannel,
-  readLambdaBoot,
-  readLambdaChannelReport,
-  recordLambdaChannelEntry,
-  type LambdaBootDependencies,
-  type LambdaChannelEntry,
-  type LambdaObservation,
-} from './boot.js';
-import type { GuestExecRequest, GuestExecResult, GuestUser, LambdaChannel } from './transport.js';
+  defaultObservationTimer,
+  observeBoot,
+  openBootChannel,
+  readBoot,
+  readChannelReport,
+  recordChannelEntry,
+  type BootDependencies,
+  type ChannelEntry,
+  type BootObservation,
+} from './life.js';
+import type { GuestExecRequest, GuestExecResult, GuestUser, LambdaChannel } from '../lambda/transport.js';
 
 /**
- * v2 ticket 05 (V2-02 Executar ferramenta, V2-20, V2-23, V2-24, V2-26): the role tools of the MVP over a Lambda boot. Nothing of the
+ * The role tools of the MVP over a boot of an adapter whose guest is reached by the SSH channel. Nothing of the
  * tool contract is forked: the same owner transport (`serveReadTools`), the same guest programs and the same result codes run, with the
  * boot's SSH channel standing as the guest (`GuestOwner`).
  *
@@ -29,7 +29,6 @@ import type { GuestExecRequest, GuestExecResult, GuestUser, LambdaChannel } from
  * Residual risk, documented: the `reviewer` user can reach the guest's local ports over loopback (the hook agent on 9000, `sshd`,
  * the WebSocket listener, anything a container publishes) and the network of the Sandbox, because its `bash` is an ordinary command of that
  * user. It cannot write, use Docker or reach a credential; it can read whatever the user can read, the Builder's output copies included. */
-export const lambdaToolOrigin: QualifiedProfileOrigin = adapterToolBoundaries.lambda.profileOrigin;
 /** The guest Unix user of a role. Reviewers of either kind share the one read-only user. */
 export const guestUserOfRole = (role: ToolContext['role']): GuestUser => (role === 'builder' ? 'builder' : 'reviewer');
 
@@ -88,7 +87,7 @@ export const endCallProgram = (call: string): GuestExecRequest => ({
 export const endCallOutcome = (stdout: string): string | undefined => /^call-[a-z-]{1,40}$/.exec(stdout.split('\n', 1)[0] ?? '')?.[0];
 
 /** Reconnection of a dropped channel with the environment alive (V2-21): bounded, then the boot serves no more calls. Never a loop. */
-export const lambdaReconnect = Object.freeze({ attempts: 5, intervalSeconds: 5 });
+export const channelReconnect = Object.freeze({ attempts: 5, intervalSeconds: 5 });
 /**
  * What the tool owner of a boot gives each call to recover from a dropped channel. `condition` is the SERVICE's answer about the
  * environment (`unknown`: it could not be read, which is never taken as an end); `exhausted` latches once reconnection reached its limit.
@@ -102,7 +101,7 @@ export type ChannelRecovery = {
   attempted?(step: RecoveryStep): Promise<void>;
 };
 /** One step of a recovery, as recorded in the boot's `channel.jsonl`. It carries no output of a tool and no connection detail. */
-export type RecoveryStep = Omit<Extract<LambdaChannelEntry, { kind: 'recovery' }>, 'kind' | 'at'>;
+export type RecoveryStep = Omit<Extract<ChannelEntry, { kind: 'recovery' }>, 'kind' | 'at'>;
 /** How a program run for a recovery ended. Only `end-call` has an `outcome`: a tool's own output is never part of a record. */
 const stepEnd = (action: 'end-call' | 'rerun', result: GuestExecResult): Pick<RecoveryStep, 'action' | 'status' | 'code' | 'exitCode' | 'outcome'> => {
   const outcome = action === 'end-call' && result.status === 'exited' ? endCallOutcome(result.stdout) : undefined;
@@ -135,7 +134,7 @@ async function recovered(
   if (!down(first) || signal.aborted) return first;
   let started = first.status === 'lost';
   if (recovery.exhausted()) return { status: 'dropped', outcome: 'channel-unrecoverable', started };
-  for (let attempt = 1; attempt <= lambdaReconnect.attempts; attempt += 1) {
+  for (let attempt = 1; attempt <= channelReconnect.attempts; attempt += 1) {
     const condition = await recovery.condition();
     if (signal.aborted) return { status: 'lost' };
     if (condition === 'active' && started) {
@@ -152,9 +151,9 @@ async function recovered(
       await noted(recovery, { cause: 'drop', call, attempt, condition });
       if (condition === 'ended') return { status: 'dropped', outcome: 'environment-ended', started };
     }
-    if (attempt < lambdaReconnect.attempts) await recovery.sleep(lambdaReconnect.intervalSeconds * 1000);
+    if (attempt < channelReconnect.attempts) await recovery.sleep(channelReconnect.intervalSeconds * 1000);
   }
-  await recovery.exhaust(lambdaReconnect.attempts);
+  await recovery.exhaust(channelReconnect.attempts);
   return { status: 'dropped', outcome: 'channel-unrecoverable', started };
 }
 
@@ -195,7 +194,7 @@ const settled = (outcome: GuestExecResult | Dropped): { exitCode: number | null;
  * program) and the call answers as one whose result is not known (`orphan-ended`: "indeterminate", the invocation goes on).
  * `terminate` (a command that outlived its timeout) ends the call the same way and confirms it when `end-call` answered `call-ended`.
  */
-export function lambdaGuestOwner(channel: LambdaChannel, recovery?: ChannelRecovery, gone?: AbortSignal, interrupts?: Set<() => void>): GuestOwner {
+export function channelGuestOwner(channel: LambdaChannel, recovery?: ChannelRecovery, gone?: AbortSignal, interrupts?: Set<() => void>): GuestOwner {
   return {
     exec(argv, options) {
       const pending: Buffer[] = [];
@@ -281,13 +280,13 @@ export function lambdaGuestOwner(channel: LambdaChannel, recovery?: ChannelRecov
 }
 
 /** What the host states for one invocation. The adapter's qualification and guest conventions are the adapter's, never the caller's. */
-export type LambdaToolBinding = Omit<ReadBinding, 'profileOrigin' | 'guestConventions' | 'uncertainEffect'>;
-export type LambdaTools = {
+export type BootToolBinding = Omit<ReadBinding, 'profileOrigin' | 'guestConventions' | 'uncertainEffect'>;
+export type BootTools = {
   /**
    * Binds one invocation to its role on THIS boot and serves its tools on `endpoint` (the worker's `connectReadTools` side is unchanged).
    * Refused: a context of another Work, environment or boot, and an invocation this boot already bound.
    */
-  bind(binding: LambdaToolBinding): Promise<
+  bind(binding: BootToolBinding): Promise<
     | { status: 'bound'; endpoint: string; close(): Promise<void> }
     | {
         status: 'refused';
@@ -307,7 +306,7 @@ export type LambdaTools = {
 };
 
 /** v2 ticket 10: what the service said when it confirmed the end of a boot's environment (the reason is the service's own text). */
-export type LambdaEnvironmentEnd = { reason: string | null; terminatedAt: string | null };
+export type BootEnvironmentEnd = { reason: string | null; terminatedAt: string | null };
 
 /**
  * The tool owner of one ACTIVE Lambda boot, for the host process that launches its workers (ticket 06). Opened from the boot's record, so
@@ -320,17 +319,17 @@ export type LambdaEnvironmentEnd = { reason: string | null; terminatedAt: string
  * `SANDBOX_ENVIRONMENT_ENDED`, every later call and binding is denied without touching the channel, nothing is ever reconnected, and
  * `environmentEnded` is told once the cancelled calls have answered (the owner then ends the workers; Control ends the activation).
  */
-export async function serveLambdaTools(
-  dependencies: LambdaBootDependencies,
+export async function serveBootTools(
+  dependencies: BootDependencies,
   { environment, boot }: { environment: EnvironmentRef; boot: BootRef },
-  { environmentEnded }: { environmentEnded?: (observed: LambdaEnvironmentEnd) => void } = {},
-): Promise<{ status: 'serving'; tools: LambdaTools } | { status: 'unavailable'; code: string }> {
+  { environmentEnded }: { environmentEnded?: (observed: BootEnvironmentEnd) => void } = {},
+): Promise<{ status: 'serving'; tools: BootTools } | { status: 'unavailable'; code: string }> {
   const { adapter } = dependencies;
-  const record = await readLambdaBoot(dependencies.root, environment, boot, adapter);
+  const record = await readBoot(dependencies.root, environment, boot, adapter);
   if (!record) return { status: 'unavailable', code: 'BOOT_NOT_FOUND' };
   const channels = new Map<GuestUser, LambdaChannel>();
   for (const user of ['builder', 'reviewer'] as const) {
-    const opened = await openLambdaBootChannel(dependencies, { environment, boot, user });
+    const opened = await openBootChannel(dependencies, { environment, boot, user });
     if (opened.status !== 'open') {
       for (const channel of channels.values()) channel.close();
       return { status: 'unavailable', code: opened.code };
@@ -344,12 +343,12 @@ export async function serveLambdaTools(
   const inFlight = new Map<string, Set<() => void>>();
   let closing: Promise<void> | undefined;
   // v2 ticket 11: the service's word on the environment, the wait between attempts on the boot's clock, and the latch of the limit.
-  let exhausted = (await readLambdaChannelReport(dependencies.root, environment, boot, adapter)).unrecoverable !== null;
+  let exhausted = (await readChannelReport(dependencies.root, environment, boot, adapter)).unrecoverable !== null;
   // v2 ticket 10: the latch of the confirmed cessation, and the life of the watch.
   const gone = new AbortController();
   const watching = new AbortController();
   let ending: Promise<void> | undefined;
-  const end = (observed: LambdaObservation) =>
+  const end = (observed: BootObservation) =>
     (ending ??= (async () => {
       // Synchronously, before anything else can run: no new call or binding from here on, and the connections in flight are closed.
       gone.abort();
@@ -363,10 +362,10 @@ export async function serveLambdaTools(
         /* The latch stands whatever the listener does. */
       }
     })());
-  /** The service's word on the environment. `observeLambdaBoot` records a death nobody asked for as the boot's end, with its reason. */
+  /** The service's word on the environment. `observeBoot` records a death nobody asked for as the boot's end, with its reason. */
   const condition = async (): Promise<'active' | 'ended' | 'unknown'> => {
     if (gone.signal.aborted) return 'ended';
-    const observed = await observeLambdaBoot(dependencies, { environment, boot }).catch(() => null);
+    const observed = await observeBoot(dependencies, { environment, boot }).catch(() => null);
     if (observed?.condition === 'stopped') {
       void end(observed);
       return 'ended';
@@ -375,7 +374,7 @@ export async function serveLambdaTools(
   };
   if (record.observationIntervalSeconds !== undefined) {
     const milliseconds = record.observationIntervalSeconds * 1000;
-    const timer = dependencies.observationTimer ?? defaultLambdaObservationTimer;
+    const timer = dependencies.observationTimer ?? defaultObservationTimer;
     void (async () => {
       while (!watching.signal.aborted) {
         await timer(milliseconds, watching.signal);
@@ -392,7 +391,7 @@ export async function serveLambdaTools(
     async exhaust(attempts) {
       if (exhausted) return;
       exhausted = true;
-      await recordLambdaChannelEntry(
+      await recordChannelEntry(
         dependencies.root,
         environment,
         boot,
@@ -401,13 +400,7 @@ export async function serveLambdaTools(
       );
     },
     attempted: step =>
-      recordLambdaChannelEntry(
-        dependencies.root,
-        environment,
-        boot,
-        { kind: 'recovery', at: new Date(dependencies.clock.now()).toISOString(), ...step },
-        adapter,
-      ),
+      recordChannelEntry(dependencies.root, environment, boot, { kind: 'recovery', at: new Date(dependencies.clock.now()).toISOString(), ...step }, adapter),
   };
   return {
     status: 'serving',
@@ -430,7 +423,7 @@ export async function serveLambdaTools(
         // The role the host bound picks the guest user; no call, tunnel or guest answer can change it afterwards.
         const calls = new Set<() => void>();
         inFlight.set(context.data.invocationId, calls);
-        const vm = lambdaGuestOwner(channels.get(guestUserOfRole(context.data.role))!, recovery, gone.signal, calls);
+        const vm = channelGuestOwner(channels.get(guestUserOfRole(context.data.role))!, recovery, gone.signal, calls);
         const { executionId, invocationId, role } = context.data;
         // Written on the host before the call answers: the record does not depend on the session, the worker or this process surviving.
         // MVP §12.2: the text of the call (a Bash command, a path) passes the Records secret filter of this binding BEFORE it is written to
@@ -444,7 +437,7 @@ export async function serveLambdaTools(
           }
         };
         const uncertainEffect: ReadBinding['uncertainEffect'] = effect =>
-          recordLambdaChannelEntry(
+          recordChannelEntry(
             dependencies.root,
             environment,
             boot,

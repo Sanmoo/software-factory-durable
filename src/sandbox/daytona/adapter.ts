@@ -1,11 +1,11 @@
 import type { BootUsageReport, Diagnostic, EnvironmentBuildReport, RepositoryFetchCredentials } from '../../contracts/index.js';
 import type { ArtifactSeed } from '../artifact-seeds.js';
 import { selectSandboxAdapter } from '../configuration.js';
-import { createBootSandbox } from '../lambda/adapter.js';
-import { defaultLambdaBootClock, type LambdaBootClock, type LambdaBootDependencies, type LambdaObservationTimer } from '../lambda/boot.js';
+import { createBootSandbox } from '../boot/sandbox.js';
+import { defaultBootClock, type BootClock, type BootDependencies, type ObservationTimer } from '../boot/life.js';
 import type { GuestAgentSource } from '../lambda/guest-image.js';
 import { createHostToolProbe, type HostToolProbe } from '../host-tools.js';
-import type { LambdaWorkerLauncher } from '../lambda/owner.js';
+import type { BootWorkerLauncher } from '../boot/owner.js';
 import { createSshTransport } from '../lambda/ssh-transport.js';
 import type { GuestTransport } from '../lambda/transport.js';
 import type { EnvironmentRef, EnvironmentRequest, PrepareResult } from '../prepare.js';
@@ -46,12 +46,12 @@ export async function reconcileDaytonaRuntime({
   root,
   configuration,
   daytonaService = createDaytonaSdkService,
-  daytonaBootClock = defaultLambdaBootClock,
+  daytonaBootClock = defaultBootClock,
 }: {
   root: string;
   configuration: unknown;
   daytonaService?: DaytonaServiceFactory;
-  daytonaBootClock?: LambdaBootClock;
+  daytonaBootClock?: BootClock;
 }): Promise<DaytonaRuntimeReconciliation | { status: 'not-applicable' }> {
   const selection = selectSandboxAdapter(configuration);
   if (selection.status !== 'selected' || selection.adapter !== 'daytona') return { status: 'not-applicable' };
@@ -79,10 +79,10 @@ export type DaytonaSandboxOptions = {
   daytonaAgent?: GuestAgentSource;
   daytonaImageWait?: DaytonaImageWait;
   daytonaTransport?: GuestTransport;
-  daytonaBootClock?: LambdaBootClock;
-  daytonaObservationTimer?: LambdaObservationTimer;
+  daytonaBootClock?: BootClock;
+  daytonaObservationTimer?: ObservationTimer;
   daytonaBootOwner?: boolean;
-  daytonaWorkerLauncher?: LambdaWorkerLauncher;
+  daytonaWorkerLauncher?: BootWorkerLauncher;
 };
 
 /** The operations of a Sandbox port on the Daytona adapter's environments: each boot a new Sandbox, reached over the SSH channel. */
@@ -96,13 +96,13 @@ export function createDaytonaSandbox({
   daytonaAgent,
   daytonaImageWait,
   daytonaTransport,
-  daytonaBootClock = defaultLambdaBootClock,
+  daytonaBootClock = defaultBootClock,
   daytonaObservationTimer,
   daytonaBootOwner = false,
   daytonaWorkerLauncher,
 }: DaytonaSandboxOptions) {
   let sshTransport: GuestTransport | undefined;
-  const boots = (): LambdaBootDependencies => ({
+  const boots = (): BootDependencies => ({
     root,
     adapter: 'daytona',
     machine: daytonaMachine(root, daytonaService),

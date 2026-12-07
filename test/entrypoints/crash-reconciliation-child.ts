@@ -1,4 +1,4 @@
-// Child controller of lambda-crash-reconciliation.test.ts (and daytona-crash-reconciliation.test.ts, with `daytona` as last argument):
+// Child controller of lambda-crash-reconciliation.test.ts and daytona-crash-reconciliation.test.ts (with `daytona` as last argument):
 // real Control + Pi Durable/SQLite over the production execution composition with the Lambda (or Daytona) adapter and the file-backed
 // fake account. It runs until the Work's Execution has started in a boot
 // (a MicroVM running, the Builder at work), prints CUT and waits to be SIGKILLed: the boot owner dies with the process and the MicroVM
@@ -7,19 +7,19 @@ import { openControl, type ListView } from '../../src/control/index.js';
 import { composeProductionAccess } from '../../src/entrypoints/controller/composition.js';
 import { manualClock } from '../control/doubles.js';
 import { untilHolds } from '../runner/budget.js';
-import { composeCrashInstallation, composeDaytonaCrashInstallation, daytonaEffective, effective } from './lambda-crash-fixture.js';
+import { composeLambdaCrashInstallation, composeDaytonaCrashInstallation, daytonaEffective, lambdaEffective } from './crash-reconciliation-fixture.js';
 import { installNativeAppFixture } from './native-app-fixture.js';
 
 const [root, executable, accountFile, storagePath, adapter] = process.argv.slice(2) as [string, string, string, string, string | undefined];
 installNativeAppFixture(executable, 'world');
 const daytona = adapter === 'daytona';
-const installation = await (daytona ? composeDaytonaCrashInstallation : composeCrashInstallation)({ root, executable, accountFile });
+const installation = await (daytona ? composeDaytonaCrashInstallation : composeLambdaCrashInstallation)({ root, executable, accountFile });
 const time = manualClock();
 const control = await openControl({
   storagePath,
   runtimeInventory: 'empty',
   execution: installation.ports,
-  access: composeProductionAccess({ github: installation.github, effective: daytona ? daytonaEffective : effective }),
+  access: composeProductionAccess({ github: installation.github, effective: daytona ? daytonaEffective : lambdaEffective }),
   polling: { intervalSeconds: 60, clock: time.clock },
 });
 void control.run(new AbortController().signal);

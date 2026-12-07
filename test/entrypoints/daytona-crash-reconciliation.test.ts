@@ -12,7 +12,7 @@ import { installationTagKey, workTagKey } from '../../src/sandbox/index.js';
 import { manualClock } from '../control/doubles.js';
 import { daytonaAccountFake } from '../sandbox/daytona-service-fake.js';
 import { githubWorld, issue } from './github-world-fixture.js';
-import { composeDaytonaCrashInstallation, daytonaEffective as effective, tip } from './lambda-crash-fixture.js';
+import { composeDaytonaCrashInstallation, daytonaEffective as effective, tip } from './crash-reconciliation-fixture.js';
 
 // The crash scenario of `lambda-crash-reconciliation.test.ts` with the Daytona adapter: a REAL controller child process is SIGKILLed with a
 // boot in progress, and its Sandbox keeps running in the organization with nobody. A NEW owner on the same root, storage and organization
@@ -46,7 +46,7 @@ test("after a SIGKILL of the controller with a Daytona boot in progress, the nex
   // The controller dies with its boot in progress.
   const child = spawn(
     process.execPath,
-    [fileURLToPath(new URL('./lambda-crash-child.js', import.meta.url)), world.root, world.executable, accountFile, storagePath, 'daytona'],
+    [fileURLToPath(new URL('./crash-reconciliation-child.js', import.meta.url)), world.root, world.executable, accountFile, storagePath, 'daytona'],
     { stdio: ['ignore', 'pipe', 'inherit'], detached: true },
   );
   let output = '';

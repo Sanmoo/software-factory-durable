@@ -5,12 +5,12 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { WorkView } from '../../src/control/index.js';
 import { launchToolNames, observePreservedSession, workerRuntimeDirectory, type HostSessionRef } from '../../src/platform/host/index.js';
-import { createSandbox, type BootRef, type EnvironmentRef, type LambdaWorkerLauncher, type ReadResult, type ToolCall } from '../../src/sandbox/index.js';
+import { createSandbox, type BootRef, type EnvironmentRef, type BootWorkerLauncher, type ReadResult, type ToolCall } from '../../src/sandbox/index.js';
 import { executionClock } from '../control/budget-doubles.js';
 import type { guestFake } from '../sandbox/lambda-guest-fake.js';
-import { builderGh, daytonaWorld, executionsOf, remoteUrl, runComposedControl, tip } from './lambda-composed-fixture.js';
+import { builderGh, daytonaWorld, executionsOf, remoteUrl, runComposedControl, tip } from './composed-fixture.js';
 
-// The life of a Daytona boot the Factory did not end, and the planned swap, over the shared composed setup (`lambda-composed-fixture.ts`;
+// The life of a Daytona boot the Factory did not end, and the planned swap, over the shared composed setup (`composed-fixture.ts`;
 // the journey without either is `daytona-journey-composed.test.ts`): what the boot owner makes of each state Daytona reports for the
 // Sandbox of a working Builder, the Loss and the substitute session that continues from the Work branch, and the swap before the boot's
 // limit with the durations of the profile. Dublê não comprova fronteira substituída.
@@ -19,7 +19,7 @@ const wip = 'e'.repeat(40);
 type Guests = ReturnType<typeof guestFake>;
 type Command = Guests['world']['commands'][string];
 type Launch = { phaseId: string; boot: string; prompt: string };
-type Request = Parameters<LambdaWorkerLauncher>[0];
+type Request = Parameters<BootWorkerLauncher>[0];
 type Turn = (input: {
   launch: Launch;
   request: Request;
@@ -33,7 +33,7 @@ type Turn = (input: {
 /** The worker processes: each launch runs the turn of its phase with the tool endpoint the owner bound for it; a phase without one waits. */
 function workers(root: string, guests: Guests, turns: Record<string, Turn>) {
   const launched: Launch[] = [];
-  const launcher: LambdaWorkerLauncher = async (request, endpoint, signal) => {
+  const launcher: BootWorkerLauncher = async (request, endpoint, signal) => {
     const context = request.context;
     const launch = { phaseId: context.phaseId, boot: context.bootRef, prompt: request.prompt };
     launched.push(launch);
@@ -53,7 +53,7 @@ function workers(root: string, guests: Guests, turns: Record<string, Turn>) {
     const completed = (turns[context.phaseId] ?? waits)({ launch, request, bash, signal, swap }).then(end => ({ ...end, receipt }));
     return {
       started: Promise.resolve({ receipt, invocation: { executionId: context.executionId, invocationId: context.invocationId } }),
-      completed: completed as Awaited<ReturnType<LambdaWorkerLauncher>>['completed'],
+      completed: completed as Awaited<ReturnType<BootWorkerLauncher>>['completed'],
       deliver: async directive => {
         if ((directive as { kind?: string }).kind !== 'boot-swap') return false;
         swapped();
