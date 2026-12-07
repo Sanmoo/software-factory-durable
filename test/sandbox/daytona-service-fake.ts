@@ -1,3 +1,4 @@
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import type {
   DaytonaCpuCatalog,
   DaytonaImage,
@@ -13,6 +14,10 @@ import type {
  * organization). It models an ACCOUNT, not call scripts: tests change `account` (revoke a key, take the API down, fail a build, delete a
  * Sandbox from outside) and read `calls`. Sandbox search lags behind the account like Daytona's search index: a Sandbox appears in it, and
  * a change of its state or its deletion shows there, only `searchLagSeconds` after it happened; a direct read sees it at once.
+ *
+ * `stateFile`: the organization outlives the process, as the real one does. It is read from the file when the fake is created (if the file
+ * exists) and written back, atomically, after every service operation and on `persist()`, so a process killed with SIGKILL leaves it as
+ * its last operation did; without it the organization is in memory only.
  */
 export type FakeDaytonaAccount = {
   /** API keys of the organization by value, with their names; a key not listed is refused. */
@@ -43,7 +48,7 @@ export type FakeDaytonaAccount = {
 type FakeSearchEntry = { state: string; changedAt: number };
 export type DaytonaCall = { operation: keyof DaytonaService; apiKey: string; input?: unknown };
 
-export function daytonaAccountFake(overrides: Partial<FakeDaytonaAccount> = {}) {
+export function daytonaAccountFake(overrides: Partial<FakeDaytonaAccount> = {}, { stateFile }: { stateFile?: string } = {}) {
   const account: FakeDaytonaAccount = {
     keys: { ['dtn_' + 'test-key']: 'factory' },
     reachable: true,
@@ -72,6 +77,16 @@ export function daytonaAccountFake(overrides: Partial<FakeDaytonaAccount> = {}) 
   };
   const calls: DaytonaCall[] = [];
   let sequence = 0;
+  if (stateFile && existsSync(stateFile)) {
+    const saved = JSON.parse(readFileSync(stateFile, 'utf8')) as { account: FakeDaytonaAccount; sequence: number };
+    Object.assign(account, saved.account);
+    sequence = saved.sequence;
+  }
+  const persist = () => {
+    if (!stateFile) return;
+    writeFileSync(`${stateFile}.tmp`, JSON.stringify({ account, sequence }), { mode: 0o600 });
+    renameSync(`${stateFile}.tmp`, stateFile);
+  };
   const settle = () => {
     for (const image of account.images) if (image.status === 'building' && account.clock.now >= image.readyAt) image.status = image.error ? 'failed' : 'ready';
     for (const sandbox of account.sandboxes) {
@@ -99,7 +114,9 @@ export function daytonaAccountFake(overrides: Partial<FakeDaytonaAccount> = {}) 
         if (!account.reachable) return { ok: false, failure: { kind: 'unreachable', detail: 'connect ECONNREFUSED' } satisfies DaytonaServiceFailure };
         if (!(apiKey in account.keys)) return { ok: false, failure: { kind: 'unauthorized', detail: 'Invalid API key' } };
         settle();
-        return body(...input);
+        const result = body(...input);
+        persist();
+        return result;
       };
     const live = (id: string) => account.sandboxes.find(sandbox => sandbox.id === id && sandbox.state !== 'destroyed');
     return {
@@ -195,6 +212,7 @@ export function daytonaAccountFake(overrides: Partial<FakeDaytonaAccount> = {}) 
     account,
     calls,
     service,
+    persist,
     /** Applies what account time has made happen (a Sandbox started or deleted at its limit, a build ended). */
     settle,
     /** Moves account time. */

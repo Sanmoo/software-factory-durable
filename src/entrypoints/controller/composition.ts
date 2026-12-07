@@ -155,7 +155,7 @@ export type ProductionInput = {
 /**
  * The runtime inventory the controller owner takes after the exclusive lock and BEFORE the storage opens: the host's own runtime resources, attributed and never ignored, with the repair-free reconciliation of host Git caches a dead owner
  * left in preparation. ADR 0011: each configured adapter is inventoried by its own means and each environment names its adapter. The
- * Lambda adapter's MicroVMs come from its account, by the installation tag
+ * Lambda adapter's MicroVMs come from its account and the Daytona adapter's Sandboxes from its organization, by the installation tag or label
  * (`reconcileRuntime`): what a boot record still holds is listed, so Control stops the survivors of Executions that are
  * not alive; what it could not end or attribute is an unknown resource. An account that could not be listed makes THAT adapter's inventory
  * unknown (`unavailable`: its Slots stay closed); only when every adapter is unknown is the whole inventory (dispatch stays closed). An
@@ -166,6 +166,7 @@ export async function composeRuntimeInventory(input: {
   root: string;
   effective: { sandboxes: readonly ConfiguredSandbox[] };
   lambda?: Pick<NonNullable<ProductionInput['lambda']>, 'service' | 'clock'>;
+  daytona?: Pick<NonNullable<ProductionInput['daytona']>, 'service' | 'clock'>;
 }): Promise<{
   runtimeInventory: RuntimeInventory | 'unknown';
   unavailable?: { adapter: string; code: string; detail: string }[];
@@ -201,7 +202,15 @@ async function retiredActivity(root: string, configured: readonly string[]) {
   return undefined;
 }
 
-/** Each configured adapter's part of the inventory, by its own means (for Lambda, its account). */
+/** What stands under each adapter's inventory: its account or organization and its clock (the production ones when absent). */
+const inventoryServices = ({ lambda, daytona }: Parameters<typeof composeRuntimeInventory>[0]) => ({
+  ...(lambda?.service ? { lambdaService: lambda.service } : {}),
+  ...(lambda?.clock ? { lambdaBootClock: lambda.clock } : {}),
+  ...(daytona?.service ? { daytonaService: daytona.service } : {}),
+  ...(daytona?.clock ? { daytonaBootClock: daytona.clock } : {}),
+});
+
+/** Each configured adapter's part of the inventory, by its own means (for Lambda, its account; for Daytona, its organization). */
 async function adapterInventory(input: Parameters<typeof composeRuntimeInventory>[0]) {
   const inventory = {
     environments: [] as RuntimeInventory['environments'],
@@ -215,8 +224,7 @@ async function adapterInventory(input: Parameters<typeof composeRuntimeInventory
       adapter,
       root: input.root,
       configuration: entry.configuration,
-      ...(input.lambda?.service ? { lambdaService: input.lambda.service } : {}),
-      ...(input.lambda?.clock ? { lambdaBootClock: input.lambda.clock } : {}),
+      ...inventoryServices(input),
     });
     if (reconciled.status === 'unavailable') inventory.unavailable.push({ adapter, code: reconciled.code, detail: reconciled.detail });
     if (reconciled.status !== 'reconciled') continue;

@@ -59,8 +59,7 @@ Issue: #258.
 ## 6. Novos adapters de Sandbox
 
 **Hoje:** há o adapter `lambda` (Lambda MicroVMs na conta AWS do Operador) e o `daytona` (Sandboxes do Daytona com a API key do
-Operador; [instalação Daytona](daytona-installation.md)), este ainda sem reconciliação na partida, limpeza de imagens e relato de uso
-(#608) e sem aceite real (#612).
+Operador; [instalação Daytona](daytona-installation.md)), este ainda sem aceite real (#612).
 
 **Desejado:** o Daytona completo; depois, outros providers em nuvem quando servirem, a começar pela investigação do lizard.build. Um adapter
 Docker local está fora do escopo ([.out-of-scope/local-docker-sandbox-adapter.md](../.out-of-scope/local-docker-sandbox-adapter.md)).

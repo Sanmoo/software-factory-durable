@@ -660,11 +660,13 @@ async function endUnasked(dependencies: LambdaBootDependencies, record: BootReco
 export async function closeUnansweredLambdaStart(
   dependencies: Pick<LambdaBootDependencies, 'root' | 'clock'>,
   { environment, boot }: { environment: EnvironmentRef; boot: BootRef },
+  adapter: BootAdapter = 'lambda',
 ): Promise<boolean> {
-  const record = await readLambdaBoot(dependencies.root, environment, boot);
-  if (!record || record.phase !== 'requested' || record.microvmId) return false;
-  await rm(join(await bootDirectory(dependencies.root, environment, boot), identityName), { force: true });
-  await saveRecord(dependencies.root, ended(record, 'end', dependencies.clock, undefined, 'MICROVM_START_UNCONFIRMED'));
+  const record = await readLambdaBoot(dependencies.root, environment, boot, adapter);
+  if (!record || record.phase !== 'requested' || ('adapter' in record ? record.sandboxId : record.microvmId)) return false;
+  await rm(join(await bootDirectory(dependencies.root, environment, boot, adapter), identityName), { force: true });
+  const code = adapter === 'daytona' ? 'SANDBOX_START_UNCONFIRMED' : 'MICROVM_START_UNCONFIRMED';
+  await saveRecord(dependencies.root, ended(record, 'end', dependencies.clock, undefined, code));
   return true;
 }
 
@@ -879,10 +881,10 @@ export async function readLambdaChannelReport(
   return report;
 }
 
-/** Whether `environment` belongs to the Lambda adapter in this installation (it has a recorded image or boots). */
-export async function isLambdaEnvironment(root: string, environment: EnvironmentRef): Promise<boolean> {
+/** Whether `environment` belongs to the adapter in this installation (it has a recorded image or boots). */
+export async function isLambdaEnvironment(root: string, environment: EnvironmentRef, adapter: BootAdapter = 'lambda'): Promise<boolean> {
   if (!/^env-[a-f0-9]{64}$/.test(environment)) return false;
-  return stat(await workDirectory(root, environment)).then(
+  return stat(await workDirectory(root, environment, adapter)).then(
     () => true,
     () => false,
   );

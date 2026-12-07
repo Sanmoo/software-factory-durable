@@ -19,6 +19,7 @@ import {
   type CheckedDeclaration,
   type Verification,
 } from '../lambda/image.js';
+import { recordLambdaImageBuild } from '../lambda/image-ledger.js';
 import { installationTagKey, workTagKey } from '../lambda/installation.js';
 import { generateSessionKey } from '../lambda/transport.js';
 import type { DaytonaProfile } from './profile.js';
@@ -250,13 +251,20 @@ async function settledImage(input: ImageInput, found: DaytonaImage, builtHere: b
   const image = settling(found) ? await awaitBuild(input, found) : found;
   // An image has a `status` too: it is told from a refusal by its id.
   if (!('id' in image)) return image;
-  if (image.status === 'ready') return readyImage(input, image, builtHere);
-  if (image.status === 'failed') return failed(await failureCause(input.service, image), 'ENVIRONMENT_BUILD_FAILED');
+  if (image.status === 'ready') {
+    await ledger(input, 'created');
+    return readyImage(input, image, builtHere);
+  }
+  if (image.status === 'failed') {
+    await ledger(input, 'failed');
+    return failed(await failureCause(input.service, image), 'ENVIRONMENT_BUILD_FAILED');
+  }
   return incomplete(`The image ${input.name} is ${image.status}; Prepare again once Daytona settles it.`);
 }
 
 /** Asks for ONE build of the key. `conflict`: another Prepare requested it meanwhile, and it is then simply read. */
-async function requestBuild({ root, key, name, service, wait, context }: ImageInput): Promise<PrepareResult | null> {
+async function requestBuild(input: ImageInput): Promise<PrepareResult | null> {
+  const { root, key, name, service, wait, context } = input;
   const catalog = await service.cpuCatalog();
   if (!catalog.ok) return unreachable('reading the CPU catalog', catalog.failure);
   const region = amd64Region(catalog.value);
@@ -266,8 +274,13 @@ async function requestBuild({ root, key, name, service, wait, context }: ImageIn
   await writeRecord(await buildRecordPath(root, key), { version: 1, requestedAt: wait.now() });
   const built = await service.buildImage({ name, region, dockerfile: 'Dockerfile', context });
   if (!built.ok && built.failure.kind !== 'conflict') return unreachable('requesting the image build', built.failure);
+  if (built.ok) await ledger(input, 'requested');
   return null;
 }
+
+/** The build ledger is consumption evidence, not a step of Prepare: a line that cannot be written never fails or repeats a build. */
+const ledger = ({ root, key, name, workId, wait }: ImageInput, event: 'requested' | 'created' | 'failed') =>
+  recordLambdaImageBuild(root, { at: new Date(wait.now()).toISOString(), event, key, name, workId }, 'daytona').catch(() => {});
 
 /** When the build of the key was requested; the first sighting is recorded when this host did not request it. */
 async function buildRequestedAt(root: string, key: string, now: number): Promise<number> {

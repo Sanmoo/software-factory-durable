@@ -1683,12 +1683,6 @@
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 18."
     },
     {
-      "file": "src/sandbox/lambda/usage.ts",
-      "function": "lambdaImageBuilds",
-      "complexity": 13,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 13."
-    },
-    {
       "file": "src/sandbox/lambda/validate.ts",
       "function": "accountChecks",
       "complexity": 33,

@@ -102,8 +102,60 @@ Daytona não consegue alocar fica pendente: o adapter recusa depois de 30 min.
   cobertas pelo preservation gate e pelo Checkpoint; numa morte inesperada se perde o que não foi publicado.
 - **Registros:** `<raiz>/daytona/works/<ambiente>/boots/<boot>/boot.json`, com a mesma forma dos do Lambda.
 
-## 7. Limites desta release
+## 7. Reconciliação na partida do controller
 
-A reconciliação dos Sandboxes na partida do controller, o `image-cleanup` das imagens Daytona e o relatório de uso em
-segundos de Sandbox ainda não existem: o uso de um Trabalho no Daytona sai como não medido. Um Sandbox órfão de um host
-morto é apagado pelo próprio Daytona no limite de tempo do boot.
+Na partida, depois do lock exclusivo e antes de abrir o storage, o controller busca os Sandboxes pela label
+`software-factory-installation` da instalação. A busca do Daytona é eventualmente consistente (um Sandbox recém-apagado ainda
+aparece, um recém-criado pode faltar), então cada Sandbox achado é confirmado por uma leitura direta antes de qualquer decisão:
+
+- não encontrado ou `destroyed` na leitura direta: nada a fazer;
+- detido por um registro de boot não encerrado: listado para o Control, que para o boot de toda Execution que não está
+  viva (e só confirma quando o Daytona relata o Sandbox inexistente);
+- sem dono (um host que morreu antes de gravar o id, o Sandbox de verificação de um Preparar interrompido): apagado, com o
+  fim confirmado por uma leitura direta;
+- não verificável (a leitura direta falhou): deixado em paz e relatado como recurso desconhecido, que mantém o despacho
+  fechado.
+
+Um início sem resposta (o host não leu o id do Sandbox) só é encerrado quando nada achado ficou rodando nem sem
+verificação. Toda rodada que achou algo grava um registro em `<raiz>/daytona/reconciliations/`. Uma busca que falha (key
+ilegível, API fora) deixa o inventário do Daytona **desconhecido** (`SANDBOX_INVENTORY_UNAVAILABLE`), nunca vazio: os Slots
+dele ficam fechados. Um Sandbox de outra instalação nunca é lido nem alterado.
+
+Não provado em organização real: quanto tempo a busca leva para mostrar um Sandbox recém-criado. Um Sandbox criado
+instantes antes de um crash e ainda ausente da busca só é achado na partida seguinte, ou apagado pelo próprio Daytona no
+limite de tempo do boot.
+
+## 8. Cleanup explícito de imagens
+
+`factory cleanup-images` cobre também as imagens Daytona da instalação (com os dois adapters configurados, o relatório
+junta as respostas e cada imagem diz o seu adapter):
+
+```sh
+factory cleanup-images                  # plano: lista as imagens da instalação e o que as detém
+factory cleanup-images --yes            # apaga toda imagem removível
+factory cleanup-images <nome> --yes     # apaga uma imagem; recusa se estiver em uso
+```
+
+Só imagens com o nome `factory-<instalação>-<32 hex>` são consideradas (imagens Daytona não têm labels). Uma imagem está
+**em uso**, e nunca é apagada, enquanto o ambiente de algum Trabalho a registra, algum boot não encerrado roda dela, ou ela
+ainda está `pending` ou `building`. Pedir pelo nome uma imagem em uso é recusado com `IMAGE_IN_USE` (saída 1). Sem
+`--yes` nada muda. O comando roda ao lado do controlador, sem lock: use-o para imagens de Trabalhos encerrados.
+
+## 9. Consumo
+
+A Factory mede **Sandbox-segundos** por boot e não usa a API de gastos do Daytona: não há preço nem valor em dinheiro.
+
+- **Por boot:** do `createdAt` que o Daytona dá ao Sandbox até o instante em que a Factory confirmou o Sandbox inexistente
+  (o Daytona não guarda instante de um Sandbox apagado). É um teto: passa do real no máximo uma leitura do fim, e numa
+  Perda observada depois de o controller ficar parado, o tempo parado. Um boot sem um dos dois instantes (por exemplo, um
+  Sandbox que falhou antes de ser lido em `started`) é **desconhecido**, nunca 0; um boot que o Daytona recusou criar é
+  `not-run`.
+- **Builds:** contados por chave de ambiente em `<raiz>/daytona/image-builds.jsonl` (pedido, criado, falhou), com quantos
+  Trabalhos usam cada chave.
+
+`factory usage` mostra os dois, como no Lambda.
+
+## 10. Limites desta release
+
+Um Sandbox órfão de um host morto é apagado na partida seguinte do controller ou, antes disso, pelo próprio Daytona no
+limite de tempo do boot.

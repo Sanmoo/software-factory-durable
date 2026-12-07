@@ -12,7 +12,54 @@ import { daytonaLaunch, daytonaMachine } from './boot.js';
 import { prepareDaytonaImage, type DaytonaImageWait } from './image.js';
 import { createDaytonaSdkService } from './sdk-service.js';
 import type { DaytonaServiceFactory } from './service.js';
+import { cleanupDaytonaInstallationImages } from './image-cleanup.js';
+import { reconcileDaytonaInstallation, type DaytonaRuntimeReconciliation } from './reconciliation.js';
+import { daytonaEnvironmentUsage, daytonaImageBuilds } from './usage.js';
 import { validateDaytonaInstallation } from './validate.js';
+import type { ImageCleanupResult } from '../lambda/image-cleanup.js';
+
+/** The Operator's explicit cleanup of the installation's Daytona images (`image-cleanup.ts`); `null`: the configuration is not Daytona's. */
+export async function cleanupDaytonaImages({
+  root,
+  configuration,
+  daytonaService = createDaytonaSdkService,
+  image,
+  confirm,
+}: {
+  root: string;
+  configuration: unknown;
+  daytonaService?: DaytonaServiceFactory;
+  image?: string | undefined;
+  confirm: boolean;
+}): Promise<ImageCleanupResult | null> {
+  const selection = selectSandboxAdapter(configuration);
+  if (selection.status !== 'selected' || selection.adapter !== 'daytona') return null;
+  return cleanupDaytonaInstallationImages({ root, service: daytonaService, profile: selection.configuration, image, confirm });
+}
+
+/**
+ * The Daytona adapter's part of the controller start (`reconciliation.ts`): deletes the Sandboxes of the installation no boot record holds
+ * and lists the ones a record holds for Control to settle. `unavailable`: the inventory is UNKNOWN (never empty).
+ */
+export async function reconcileDaytonaRuntime({
+  root,
+  configuration,
+  daytonaService = createDaytonaSdkService,
+  daytonaBootClock = defaultLambdaBootClock,
+}: {
+  root: string;
+  configuration: unknown;
+  daytonaService?: DaytonaServiceFactory;
+  daytonaBootClock?: LambdaBootClock;
+}): Promise<DaytonaRuntimeReconciliation | { status: 'not-applicable' }> {
+  const selection = selectSandboxAdapter(configuration);
+  if (selection.status !== 'selected' || selection.adapter !== 'daytona') return { status: 'not-applicable' };
+  try {
+    return await reconcileDaytonaInstallation({ root, service: daytonaService, clock: daytonaBootClock }, selection.configuration);
+  } catch {
+    return { status: 'unavailable', code: 'SANDBOX_INVENTORY_UNAVAILABLE', detail: 'the inventory could not be completed or recorded' };
+  }
+}
 
 /**
  * What the Daytona adapter is composed with; `daytonaService`: how it reaches the organization of the key, the Daytona SDK by default;
@@ -78,12 +125,13 @@ export function createDaytonaSandbox({
       // No terminate hook in a Daytona Sandbox: nothing would push the marker.
       lossMarker: false,
     }),
-    // shortcut: Daytona boots are not measured yet; usage and builds are reported with the Daytona inventory and image cleanup.
-    async usage(_input: { environment: EnvironmentRef }): Promise<BootUsageReport> {
-      return { status: 'unavailable', code: 'BOOT_USAGE_NOT_MEASURED' };
+    /** What the boots of one environment consumed, in Sandbox-seconds, read from the host records of every boot of the Work. */
+    async usage({ environment }: { environment: EnvironmentRef }): Promise<BootUsageReport> {
+      return daytonaEnvironmentUsage(root, environment);
     },
+    /** Builds of the environment base per environment key, as this installation recorded them. */
     async environmentBuilds(): Promise<EnvironmentBuildReport> {
-      return { status: 'unavailable', code: 'ENVIRONMENT_BUILDS_NOT_MEASURED' };
+      return daytonaImageBuilds(root);
     },
     /** Guarantees the Daytona image of the Work's environment key; `retryEnvironmentBase`: the Operator's retry of a refused image. */
     async prepare({
