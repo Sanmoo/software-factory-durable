@@ -19,10 +19,7 @@ const status = {
   slots: {
     capacity: 3,
     held: 2,
-    adapters: [
-      { adapter: 'gondolin', capacity: 2, held: 1 },
-      { adapter: 'lambda', capacity: 1, held: 1 },
-    ],
+    adapters: [{ adapter: 'lambda', capacity: 3, held: 2 }],
   },
   queues: { normal: 5, repair: 1 },
   impediments: { works: 10, codes: { RECOVERY_BLOCKED: 4, QUESTION_PENDING: 6 } },
@@ -36,8 +33,7 @@ test('the global strip shows dispatch, the Slots of the installation and of each
   for (const shown of [
     'despacho aberto',
     'Slots <b>2/3</b>',
-    'gondolin <b>1/2</b>',
-    'lambda <b>1/1</b>',
+    'lambda <b>2/3</b>',
     '<b>5</b> normal',
     '<b>1</b> reparo',
     'Bloqueios <b>4</b>',
@@ -95,8 +91,7 @@ test('each state of the controller says so in the strip, the last good status di
     'Controlador indisponível</b> desde <b>2026-11-29 12:40:00 UTC</b>',
     'última observação, de <b>2026-11-29 12:34:56 UTC</b>',
     'Slots <b>2/3</b>',
-    'gondolin <b>1/2</b>',
-    'lambda <b>1/1</b>',
+    'lambda <b>2/3</b>',
     '<main><p>lista guardada</p>',
   ])
     assert.ok(unavailable.includes(shown), `${shown}\n${unavailable}`);

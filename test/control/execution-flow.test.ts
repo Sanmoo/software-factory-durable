@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ControlStatus, AdapterExecutionPorts, ListView, ShowView, WorkView } from '../../src/control/types.js';
-import { githubDoubles, lambdaSandbox, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { lambdaConfiguration, githubDoubles, lambdaSandbox, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow level (Q11): real Control + Pi Durable + temporary SQLite. Doubled: GitHub tracker/repository, clock, and the execution boundaries
@@ -41,7 +41,7 @@ function executionDoubles(
       {
         adapter: 'sandbox',
         capacity: 1,
-        configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
+        configuration: lambdaConfiguration,
         sandbox: {
           ...lambdaSandbox(world),
           async prepare(input) {

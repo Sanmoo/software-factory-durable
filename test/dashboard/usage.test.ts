@@ -51,32 +51,6 @@ function usageView(scope: 'installation' | 'work'): UsageView {
         time: { executions: 3, measuredMs: 125000, lowerBoundMs: 4000, unknown: 1, measurement: 'partial' },
         boots: [
           {
-            adapter: 'gondolin',
-            sandboxes: ['Gondolin'],
-            unit: 'disk-second',
-            seconds: 120,
-            measured: 1,
-            running: 0,
-            unknown: 0,
-            notRun: 0,
-            lowerBound: false,
-            measurement: 'complete',
-            code: null,
-            omitted: 0,
-            items: [
-              {
-                boot: 'boot-g',
-                begin: 'start',
-                end: 'end',
-                size: 'local',
-                startedAt: '2026-11-29T09:00:00Z',
-                endedAt: '2026-11-29T09:02:00Z',
-                seconds: 120,
-                state: 'measured',
-              },
-            ],
-          },
-          {
             adapter: 'lambda',
             sandboxes: ['Lambda Cloud'],
             unit: 'vm-second',
@@ -117,7 +91,7 @@ function usageView(scope: 'installation' | 'work'): UsageView {
     ],
     total: aggregate('partial', 7312),
     page: { cursor: 0, limit: 50, returned: 1, filtered: 1, total: 51, nextCursor: 50, fitted: false },
-    slots: { capacity: 3, held: 1, adapters: [{ adapter: 'gondolin', capacity: 3, held: 1 }] },
+    slots: { capacity: 3, held: 1, adapters: [{ adapter: 'lambda', capacity: 3, held: 1 }] },
     resources: { state: 'unavailable', code: 'ADAPTER_RESOURCE_METRICS_NOT_OBSERVED', note: 'Adapter RAM/CPU are not measured.' },
     ...(scope === 'installation'
       ? {
@@ -137,7 +111,6 @@ function usageView(scope: 'installation' | 'work'): UsageView {
                 },
               ],
             },
-            { adapter: 'gondolin', status: 'unavailable' as const, code: 'ENVIRONMENT_BUILDS_NOT_RECORDED' },
           ],
         }
       : {}),
@@ -185,19 +158,11 @@ test('the sandbox compute shows the sandboxes, a readable boot time and a table 
   assert.ok(!/USD|\$/.test(compute));
 });
 
-test('a Work that ran on two adapters shows the compute of each adapter apart, each in its own unit', async () => {
-  const { text } = await render(workUsage, '/works/work-1/usage', usageView('work'));
-  const gondolin = text.slice(text.indexOf('Computação do sandbox · gondolin'), text.indexOf('Computação do sandbox · lambda'));
-  const lambda = text.slice(text.indexOf('Computação do sandbox · lambda'), text.indexOf('Total desta página'));
-  assert.ok(gondolin.includes('disk-second') && gondolin.includes('boot-g') && !gondolin.includes('boot-1'), gondolin);
-  assert.ok(lambda.includes('vm-second') && lambda.includes('boot-1') && !lambda.includes('boot-g'), lambda);
-});
-
 test('the installation usage shows the environment base builds and pages by cursor', async () => {
   const { text, queries } = await render(installationUsage, '/usage', usageView('installation'), 'cursor=50');
   assert.deepEqual(queries, [{ kind: 'usage', cursor: 50 }]);
   assert.ok(text.includes('node-24') && text.includes('env-key-1'));
-  assert.ok(text.includes('Builds de base de ambiente · lambda') && text.includes('Builds de base de ambiente · gondolin'), 'the builds of each adapter');
+  assert.ok(text.includes('Builds de base de ambiente · lambda'), 'the builds of the adapter');
   assert.ok(text.includes('href="/usage?cursor=50"'), 'the next page follows nextCursor');
   assert.ok(text.includes('href="/usage"'), 'the first page');
 });
