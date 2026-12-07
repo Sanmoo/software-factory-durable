@@ -54,3 +54,16 @@ Funcionalidade: Perda do Sandbox e sessão substituta
     Quando os Revisores não apontam achados
     E o Builder publica a proposta num PR rascunho
     Então a CLI mostra o Trabalho como Pronto para revisão humana
+
+  Cenário: No Daytona, que não tem marcador de perda, o Sandbox do Builder morre e uma sessão substituta continua o Trabalho a partir da branch
+    Dado uma instalação com os Sandboxes no Daytona
+    E um Ticket no GitHub
+    Quando o desenvolvedor marca o Ticket como pronto para agente
+    E o Builder começa o comando "mvn deploy"
+    E o Sandbox do Builder morre
+    Então a CLI mostra a perda do Sandbox do Trabalho, sem marcador de perda
+    Quando o Builder retoma numa sessão substituta, que sabe que "mvn deploy" ficou incerto, e entrega uma proposta
+    Então a CLI mostra uma recuperação gasta
+    Quando os Revisores não apontam achados
+    E o Builder publica a proposta num PR rascunho
+    Então a CLI mostra o Trabalho como Pronto para revisão humana

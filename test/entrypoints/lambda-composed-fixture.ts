@@ -80,9 +80,9 @@ export async function lambdaWorld(t: Cleanup, input: WorldInput) {
 
 /**
  * The same world with the installation's one Sandbox adapter the `daytona` one: the in-memory Daytona organization, the key file of its
- * profile, the guests behind the preview URLs and the manual watch of the boots.
+ * profile, the guests behind the preview URLs and the manual watch of the boots. `profile` changes the boot durations of the entry.
  */
-export async function daytonaWorld(t: Cleanup, input: WorldInput) {
+export async function daytonaWorld(t: Cleanup, input: WorldInput, profile: { maxBootSeconds?: number; rotationMarginSeconds?: number } = {}) {
   const ticket = await ticketWorld(t, input);
   const met = { exitCode: 0, output: JSON.stringify({ contract: 'met', root: '/', items: [{ id: 'git', status: 'ok' }] }) };
   const fake = daytonaAccountFake({ commands: { '/opt/factory/factory-agent': met } });
@@ -96,7 +96,14 @@ export async function daytonaWorld(t: Cleanup, input: WorldInput) {
       {
         adapter: 'daytona',
         concurrency: 1,
-        configuration: { adapter: 'daytona', schemaVersion: 1, installation: 'acme', apiKeyFile: 'credentials/daytona-api-key', observationIntervalSeconds },
+        configuration: {
+          adapter: 'daytona',
+          schemaVersion: 1,
+          installation: 'acme',
+          apiKeyFile: 'credentials/daytona-api-key',
+          observationIntervalSeconds,
+          ...profile,
+        },
       },
     ],
     daytona: {

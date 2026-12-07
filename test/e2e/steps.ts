@@ -50,6 +50,8 @@ export const terms = {
     /^<!-- software-factory:reply:[0-9a-f-]+ -->\n\*\*Software Factory\*\* — repair request /.test(comment) && /: accepted\b/.test(comment),
   // The Loss the Work recorded for the Execution whose Sandbox died.
   'perda do Sandbox': (work: ListedWork, executionId: string) => work.losses?.some(loss => loss.executionId === executionId) === true,
+  'perda do Sandbox sem marcador de perda': (work: ListedWork, executionId: string) =>
+    work.losses?.some(loss => loss.executionId === executionId && loss.marker.state === 'absent') === true,
   // The factory itself saved what the Builder left uncommitted in its living Sandbox, as a commit it marks as its automatic checkpoint.
   'preservado por um checkpoint da fábrica': (work: ListedWork) => work.preservation?.checkpoint === true && !work.losses?.length,
   // The Work's counter of Recoveries.
@@ -777,6 +779,9 @@ Then('a CLI mostra que o Trabalho espera o check {string}', function (this: Fact
 Then('a CLI mostra a perda do Sandbox do Trabalho', function (this: FactoryWorld) {
   return shown(this, 'com a perda do Sandbox', work => terms['perda do Sandbox'](work, lost.get(this)!));
 });
+Then('a CLI mostra a perda do Sandbox do Trabalho, sem marcador de perda', function (this: FactoryWorld) {
+  return shown(this, 'com a perda do Sandbox, sem marcador de perda', work => terms['perda do Sandbox sem marcador de perda'](work, lost.get(this)!));
+});
 Then('a CLI mostra o trabalho preservado por um checkpoint da fábrica, sem perda do Sandbox', function (this: FactoryWorld) {
   return shown(this, 'preservado por um checkpoint da fábrica, sem perda do Sandbox', terms['preservado por um checkpoint da fábrica']);
 });
@@ -958,6 +963,9 @@ Given('um Trabalho em execução', function (this: FactoryWorld) {
 });
 Given('um Trabalho que aguarda a quota do Harness', function (this: FactoryWorld) {
   return replay(this, [...toExecuting, hitsQuota('o Builder', 19), showsQuotaWait]);
+});
+Given('uma instalação com os Sandboxes no Daytona', function (this: FactoryWorld) {
+  this.sandboxesOnDaytona();
 });
 Given('uma instalação com os Revisores no Harness Claude Code', function (this: FactoryWorld) {
   this.reviewersOnClaudeCode();

@@ -9,13 +9,14 @@ import { createJiraHttpTransport } from '../../src/issue-tracker/index.js';
 import { executionClock } from '../control/budget-doubles.js';
 import { checkRun, crossReferenced, issue, pull, type World, type WorldIssue, type WorldPull } from '../entrypoints/github-world-fixture.js';
 import { jiraHttpWorld, jiraOrigin, type HttpCard } from '../entrypoints/jira-http-world.js';
-import { effective, lambdaWorld, remoteUrl, runComposedControl, tip, type RepositoryChange } from '../entrypoints/lambda-composed-fixture.js';
+import { daytonaWorld, effective, lambdaWorld, remoteUrl, runComposedControl, tip, type RepositoryChange } from '../entrypoints/lambda-composed-fixture.js';
 import { inProcessOperator } from '../entrypoints/triage-cli-fixture.js';
 import { createInProcessInvestigationEnvironment } from '../sandbox/investigation-in-process.js';
 import { pinnedFactoryDirectory } from '../sandbox/lambda-guest-fake.js';
 import { incorporatedHead, narratedAgents, proposalHead } from './agents.js';
 
-// The world of one scenario: the production composition in this process with the `lambda` adapter, over the fake AWS account and guest,
+// The world of one scenario: the production composition in this process with the `lambda` adapter, over the fake AWS account and guest
+// (or, when a "Dado" says so, the `daytona` adapter over the fake Daytona organization and the same guest),
 // the GitHub world answering in memory, the manual polling clock, the manual clock of the Executions, and the real CLI talking to the
 // controller over its socket.
 // The default world: one configured repository (three corrections, three recoveries, no Execution timeout), `main` protected by a PR rule,
@@ -116,6 +117,8 @@ export class FactoryWorld {
   private claudeCodeBuilder = false;
   /** The installation's Reviewers run on the Claude Code Harness instead of the Pi. */
   private claudeCodeReviewers = false;
+  /** The installation's Sandboxes are on Daytona instead of Lambda. */
+  private onDaytona = false;
   /** What the scenario's repository changes from the default world's: its correction limit, its Execution timeout. */
   private readonly repository: RepositoryChange = {};
   /**
@@ -192,6 +195,12 @@ export class FactoryWorld {
     Object.assign(this.repository, change);
   }
 
+  /** The installation's one Sandbox adapter is `daytona`, before the factory starts. */
+  sandboxesOnDaytona() {
+    if (this.started) throw new Error('a instalação muda antes de a fábrica começar');
+    this.onDaytona = true;
+  }
+
   /** The installation's capacity, before the factory starts. */
   singleSlot() {
     if (this.started) throw new Error('a instalação muda antes de a fábrica começar');
@@ -232,8 +241,12 @@ export class FactoryWorld {
     return this.started;
   }
 
-  private async start() {
-    const lambda = await lambdaWorld(this, {
+  /**
+   * The world under the adapter of the scenario, with the Builder's live machine in its account (the verification machine of the image has
+   * ended by then) and how that machine dies on its own: the MicroVM ends, or the Sandbox is deleted from outside the factory.
+   */
+  private async sandboxWorld() {
+    const input = {
       body,
       labels: [],
       checks: {
@@ -242,13 +255,29 @@ export class FactoryWorld {
         statuses: { [proposalHead]: [] },
         compare: { [`${tip}...${proposalHead}`]: { status: 'ahead', ahead_by: 1, behind_by: 0 } },
       },
-    });
+    };
+    if (this.onDaytona) {
+      const daytona = await daytonaWorld(this, input);
+      const { fake } = daytona;
+      return { ...daytona, liveMachine: () => fake.account.sandboxes.find(item => item.state !== 'destroyed')?.id, machineDies: fake.deleteFromOutside };
+    }
+    const lambda = await lambdaWorld(this, input);
+    const { fake } = lambda;
+    return {
+      ...lambda,
+      liveMachine: () => fake.account.microvms.find(item => item.state !== 'TERMINATED')?.microvmId,
+      machineDies: (id: string) => fake.kill(id),
+    };
+  }
+
+  private async start() {
+    const sandboxed = await this.sandboxWorld();
     // `origin` accepts the reduced installation token the host mints for each clone.
-    lambda.guests.world.origins[remoteUrl] = {
+    sandboxed.guests.world.origins[remoteUrl] = {
       commits: [tip],
       token: token => token.startsWith('synthetic-installation-secret-'),
-      tip: lambda.branchTip,
-      advance: lambda.advance,
+      tip: sandboxed.branchTip,
+      advance: sandboxed.advance,
     };
     const jiraCard = structuredClone(card);
     if (this.cardWithoutComponent) jiraCard.components = [];
@@ -256,19 +285,19 @@ export class FactoryWorld {
     const jira = jiraHttpWorld([jiraCard, structuredClone(blockerCard)]);
     const inJira = this.tracker === 'jira';
     const agents = narratedAgents({
-      root: lambda.world.root,
-      gh: lambda.gh,
-      guests: lambda.guests,
+      root: sandboxed.world.root,
+      gh: sandboxed.gh,
+      guests: sandboxed.guests,
       updateRefs: change =>
-        lambda.world.update(state => {
+        sandboxed.world.update(state => {
           change((state.refs ??= {}));
           this.follow(state);
         }),
     });
-    const triage = await this.triagePorts(lambda, agents);
+    const triage = await this.triagePorts(sandboxed, agents);
     /** A controller over the production composition: on a new storage, or on the storage of a stopped one. */
     const compose = (storage?: string) =>
-      runComposedControl(this, lambda, {
+      runComposedControl(this, sandboxed, {
         launcher: agents.launcher,
         describe: value => value,
         sources: inJira
@@ -291,16 +320,19 @@ export class FactoryWorld {
       agents.abandonAll();
     });
     this.after(() => this.closeSocket());
-    const cli = await this.serve(lambda.world.root, run);
-    return { ...lambda, ...run, agents, cli, jira, jiraCard, compose };
+    const cli = await this.serve(sandboxed.world.root, run);
+    return { ...sandboxed, ...run, agents, cli, jira, jiraCard, compose };
   }
 
   /**
    * The Triage ports of the production composition, with the Triager narrated and the in-process Investigation Environment, whose
    * agent is the narrated Triager's call.
    */
-  private async triagePorts(lambda: Awaited<ReturnType<typeof lambdaWorld>>, agents: ReturnType<typeof narratedAgents>): Promise<TriagePorts> {
-    const root = lambda.world.root;
+  private async triagePorts(
+    sandboxed: Pick<Awaited<ReturnType<typeof lambdaWorld>>, 'world' | 'github'>,
+    agents: ReturnType<typeof narratedAgents>,
+  ): Promise<TriagePorts> {
+    const root = sandboxed.world.root;
     const composed = await composeProductionTriage({
       root,
       release: 'release-under-test',
@@ -312,7 +344,7 @@ export class FactoryWorld {
         models: { triager: effective.models.builder },
         repositories: effective.repositories,
       },
-      github: lambda.github,
+      github: sandboxed.github,
     });
     if (composed.status !== 'composed') throw new Error(`a Triagem não foi composta: ${JSON.stringify(composed)}`);
     const environmentRoot = join(root, 'investigation');
@@ -354,22 +386,25 @@ export class FactoryWorld {
     this.stopped = false;
   }
 
-  /** The Builder's Sandbox dies: its MicroVM ends in the AWS account, and the factory learns it by its usual observation. The id of the Execution it ran. */
+  /**
+   * The Builder's Sandbox dies (its MicroVM ends in the AWS account, or its Sandbox is deleted from the Daytona organization), and the
+   * factory learns it by its usual observation. The id of the Execution it ran.
+   */
   async sandboxDies(): Promise<string> {
-    const { fake, watch } = await this.factory();
+    const { liveMachine, machineDies, watch } = await this.factory();
     const executionId = (await this.works())[0]?.execution?.executionId;
-    const microvm = fake.account.microvms.find(item => item.state !== 'TERMINATED');
-    if (!executionId || !microvm) throw new Error('nenhum Builder trabalhando num Sandbox vivo');
-    fake.kill(microvm.microvmId);
+    const machine = liveMachine();
+    if (!executionId || !machine) throw new Error('nenhum Builder trabalhando num Sandbox vivo');
+    machineDies(machine);
     await watch.expire();
     return executionId;
   }
 
   /** The commit the checkout of the Builder's live Sandbox holds: the one its boot started from, until the Builder commits. */
   async builderCheckout(): Promise<string | null> {
-    const { fake, guests } = await this.factory();
-    const microvm = fake.account.microvms.find(item => item.state !== 'TERMINATED');
-    return (microvm && guests.guestOf(microvm.microvmId)?.repository?.commit) ?? null;
+    const { liveMachine, guests } = await this.factory();
+    const machine = liveMachine();
+    return (machine && guests.guestOf(machine)?.repository?.commit) ?? null;
   }
 
   /**

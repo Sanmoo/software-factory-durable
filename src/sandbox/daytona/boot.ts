@@ -22,10 +22,13 @@ export const deleteSlackSeconds = 300;
 const previewTokenMs = 15 * 60_000;
 
 const describe = (failure: DaytonaServiceFailure) => [failure.kind, failure.detail].filter(Boolean).join(': ').slice(0, 400);
-/** Daytona's states, as the boot life decides on them; any other state (`creating`, `starting`, `stopping`, ...) is in between. */
+/**
+ * Daytona's states, as the boot life decides on them; any other state (`creating`, `starting`, `stopping`, ...) is in between. `destroying`
+ * never runs again, yet still exists: like `stopped`, a loss unless a stop was asked, ended only once Daytona no longer has it.
+ */
 const conditions: Record<string, BootMachineView['condition']> = {
   started: 'running',
-  destroying: 'ending',
+  destroying: 'failed',
   destroyed: 'ended',
   stopped: 'failed',
   error: 'failed',

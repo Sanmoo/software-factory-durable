@@ -93,9 +93,9 @@ Daytona não consegue alocar fica pendente: o adapter recusa depois de 30 min.
   com um token de preview curto, restrito àquela porta, pedido ao Daytona e renovado quando recusado. O Daytona não vê
   credenciais nem o conteúdo dos comandos em claro. Revisores, credenciais do Builder, interrupção por grupo de processos e
   quedas de canal são os do Lambda.
-- **Observar** lê o Sandbox no Daytona: `started` é ativo; apagado ou não encontrado sem stop pedido é Perda; parado ou
-  em erro sem stop pedido é Perda, e a Factory o apaga e confirma o fim antes de relatar; transição ou falha da API é
-  indeterminado.
+- **Observar** lê o Sandbox no Daytona: `started` é ativo; apagado ou não encontrado sem stop pedido é Perda; parado, em
+  erro ou sendo apagado (`destroying`) sem stop pedido é Perda, e a Factory o apaga e confirma o fim antes de relatar;
+  transição ou falha da API é indeterminado.
 - **Parar** coleta evidências e artefatos pelo canal, apaga o Sandbox e só confirma quando o Daytona o relata inexistente.
   Nada do disco é guardado: a Execution seguinte parte da branch do Trabalho.
 - **Sem loss marker:** o Daytona não tem hook de término e um delete não avisa o guest. As paradas planejadas continuam
