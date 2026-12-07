@@ -470,6 +470,14 @@ test('a rebasing repair may rewrite the commits a linked own head already incorp
   assert.equal(rebasedRepairWaiver(known, branch, undefined), known);
   const checkOnly = { request: { repair: { ...repair().request.repair, reasons: [reason('REQUIRED_CHECK_FAILED', 'ci')] } } };
   assert.equal(rebasedRepairWaiver(known, branch, checkOnly), known, 'no base update, no rewrite');
+  assert.deepEqual(
+    rebasedRepairWaiver({ ...known, waived: ['7'.repeat(40)] }, branch, repair()).waived,
+    ['7'.repeat(40), '5'.repeat(40)],
+    'the SHAs waived before stay',
+  );
+  const unwaived = { ...known };
+  delete unwaived.waived;
+  assert.deepEqual(rebasedRepairWaiver(unwaived, branch, repair()).waived, ['5'.repeat(40)], 'nothing waived before');
 });
 
 test('a repair is publishable without proving any earlier commit an ancestor of its new head', () => {
