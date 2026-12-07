@@ -80,9 +80,11 @@ async function installation(t: TestContext) {
     assert.equal(started.status, 'success', JSON.stringify(started));
     return { stop: () => sandbox.stop({ environment, boot: (started as { boot: BootRef }).boot, reason: 'end' }) };
   }
-  const inventory = (sandboxes: { adapter: string; concurrency: number; configuration: object }[]) =>
-    composeRuntimeInventory({ root, effective: { sandboxes }, lambda: { service: fake.service, clock } });
-  return { fake, lambdaBoot, daytonaBoot, inventory };
+  const inventory = (
+    sandboxes: { adapter: string; concurrency: number; configuration: object }[],
+    daytona?: Parameters<typeof composeRuntimeInventory>[0]['daytona'],
+  ) => composeRuntimeInventory({ root, effective: { sandboxes }, lambda: { service: fake.service, clock }, ...(daytona ? { daytona } : {}) });
+  return { root, fake, lambdaBoot, daytonaBoot, inventory };
 }
 
 test('#464: the Lambda adapter is inventoried by its account, and each listed environment names its adapter', async t => {
@@ -125,4 +127,26 @@ test('an adapter taken out of the configuration while a boot of it lives refuses
   assert.equal((await boot.stop()).cessationConfirmed, true);
   const { runtimeInventory, refused } = await h.inventory([lambda]);
   assert.deepEqual([refused, typeof runtimeInventory === 'object' && runtimeInventory.environments], [undefined, []]);
+});
+
+test('with Lambda and Daytona configured, an unreachable Daytona organization makes only Daytona unavailable: the Lambda inventory is listed', async t => {
+  const h = await installation(t);
+  await h.lambdaBoot();
+  await mkdir(join(h.root, 'credentials'), { recursive: true, mode: 0o700 });
+  await writeFile(join(h.root, daytonaProfile.apiKeyFile), 'dtn_' + 'test-key', { mode: 0o600 });
+  const organization = daytonaAccountFake({ reachable: false });
+  const daytonaClock = { now: () => organization.account.clock.now, sleep: async (milliseconds: number) => organization.advance(milliseconds / 1000) };
+
+  const { runtimeInventory, unavailable, refused } = await h.inventory([lambda, { adapter: 'daytona', concurrency: 1, configuration: daytonaProfile }], {
+    service: organization.service,
+    clock: daytonaClock,
+  });
+  assert.equal(refused, undefined);
+  assert.deepEqual(
+    unavailable?.map(item => [item.adapter, item.code]),
+    [['daytona', 'SANDBOX_INVENTORY_UNAVAILABLE']],
+  );
+  // The inventory is listed, with what Lambda holds; Daytona is named unavailable, so Control closes only its Slots.
+  assert.ok(typeof runtimeInventory === 'object', JSON.stringify(runtimeInventory));
+  assert.deepEqual([runtimeInventory.environments, runtimeInventory.unavailable], [[{ environment, workId, adapter: 'lambda' }], ['daytona']]);
 });
