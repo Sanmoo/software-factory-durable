@@ -10,7 +10,7 @@ import {
 } from '../rules/questions.js';
 import type { QuestionView } from '../types.js';
 import type { WorkRecord } from './admission.js';
-import { readQuestions, recordInputsCursor, recordPublication } from './questions.js';
+import { fixGitHubQuestionRef, readQuestions, recordInputsCursor, recordPublication } from './questions.js';
 import { ingestComment, recordReplyPublication, type ReplyUpdate } from './feedback.js';
 import { recordClaimPublication } from './claims.js';
 import { mayOweNotices, recordNoticePublication, recordNotices } from './notices.js';
@@ -136,6 +136,8 @@ export function createQuestionDesk(deps: {
           state = next;
         }
         if (!open || !sendable(question.publication, state) || deps.stopped()) continue;
+        // The short reference is fixed before the first POST, so the published Question shows the command to copy.
+        const ref = await fixGitHubQuestionRef(session, question.questionId);
         if ((await recordPublication(session, question.questionId, { kind: 'begin' })) !== 'attempting') continue;
         const body = questionCommentBody({
           questionId: question.questionId,
@@ -143,6 +145,7 @@ export function createQuestionDesk(deps: {
           executionId: question.executionId,
           question: question.content.question,
           context: question.content.context,
+          ref,
         });
         const result = await tracker
           .postComment(

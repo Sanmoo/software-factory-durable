@@ -75,6 +75,7 @@ export function reviewRequests(input: { reviews: readonly ReviewFact[]; reviewCo
 
 export type CommentCommand =
   | { kind: 'answer'; questionId: string; text: string }
+  | { kind: 'answer-ref'; ref: string; text: string }
   | { kind: 'repair'; reason: string }
   | { kind: 'prose' }
   | { kind: 'ignored'; code: string; questionId?: string };
@@ -92,7 +93,7 @@ export function commentCommand(
   if (parsed.kind === 'invalid') return { kind: 'ignored', code: parsed.code };
   const author = authorizeCommentAuthor(comment.author, comment.authorAssociation, comment.viaApp);
   if (!author.authorized) return { kind: 'ignored', code: author.code, ...(parsed.kind === 'answer' ? { questionId: parsed.questionId } : {}) };
-  if (parsed.kind === 'answer') return parsed;
+  if (parsed.kind === 'answer' || parsed.kind === 'answer-ref') return parsed;
   // Epoch milliseconds supplied by the caller (GitHub createdAt/updatedAt, the Work's admission instant).
   if (!Number.isFinite(comment.createdAt) || !Number.isFinite(context.admittedAt) || comment.updatedAt !== comment.createdAt)
     return { kind: 'ignored', code: 'COMMENT_EDITED' };

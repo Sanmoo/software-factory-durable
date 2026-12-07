@@ -6,6 +6,7 @@ import {
   commentEligibility,
   parseFactoryCommand,
   questionCommentBody,
+  questionRefReplyBody,
   questionDestination,
   questionDiscoveryNext,
   questionNeedsDiscovery,
@@ -627,4 +628,46 @@ test('the size bound is inclusive: the context goes first, then the review state
   const withoutReview = 14500 - bytes(lines(0, noKnown));
   assert.deepEqual(lines(withoutReview, review), lines(withoutReview, noKnown));
   assert.ok(lines(0, review).includes('R'.repeat(1000)));
+});
+
+test('the short form `/factory q<n>: <answer>` names a Question by its reference; without a reference nothing answers', () => {
+  assert.deepEqual(parseFactoryCommand('/factory q17: Use docs/factory-smoke.md'), { kind: 'answer-ref', ref: 'Q-17', text: 'Use docs/factory-smoke.md' });
+  assert.deepEqual(parseFactoryCommand('/factory Q-017:line one\r\nline two\n'), { kind: 'answer-ref', ref: 'Q-17', text: 'line one\nline two' });
+  assert.deepEqual(parseFactoryCommand(`/factory answer ${qid} yes`), { kind: 'answer', questionId: qid, text: 'yes' }, 'the long form is still accepted');
+  assert.deepEqual(parseFactoryCommand('/factory q17:   '), { kind: 'invalid', code: 'ANSWER_TEXT_MISSING' });
+  assert.deepEqual(parseFactoryCommand('/factory q17 yes'), { kind: 'invalid', code: 'COMMAND_NOT_SUPPORTED' });
+  assert.deepEqual(parseFactoryCommand('/factory q: yes'), { kind: 'invalid', code: 'COMMAND_NOT_SUPPORTED' });
+  assert.deepEqual(parseFactoryCommand(`/factory q17: ${'x'.repeat(2001)}`), { kind: 'invalid', code: 'ANSWER_TOO_LONG' });
+  assert.deepEqual(parseFactoryCommand('/factory q17: bell\u0007'), { kind: 'invalid', code: 'ANSWER_TEXT_INVALID' });
+  assert.deepEqual(parseFactoryCommand('/factory yes, go ahead'), { kind: 'invalid', code: 'COMMAND_NOT_SUPPORTED' }, 'no reference: never an answer');
+  assert.deepEqual(parseFactoryCommand('I said /factory q17: yes'), { kind: 'prose' });
+});
+
+test('a Question with a short reference is published with the exact short command to copy; its own long commands read in the short form', () => {
+  const body = questionCommentBody({
+    questionId: qid,
+    workId: 'work-a',
+    executionId: 'exec-1',
+    question: `Continue? Answer \`/factory answer ${qid} continue\` or \`/factory answer ${qid} end\`.`,
+    context: '',
+    ref: 'Q-17',
+  }).split('\n');
+  const reply = body.slice(body.indexOf('Reply in a new comment that starts exactly with:'));
+  assert.deepEqual(reply.slice(0, 6), ['Reply in a new comment that starts exactly with:', '', '```', '/factory q17: <your answer>', '```', '']);
+  assert.equal(reply[6], `The long form \`/factory answer ${qid} <your answer>\` is accepted too.`);
+  assert.ok(body.includes('Continue? Answer `/factory q17: continue` or `/factory q17: end`.'), 'the fenced question shows the short form');
+  assert.equal(parseFactoryCommand(body.join('\n')).kind, 'prose');
+});
+
+test('a reference that is not a Question of the Work gets a clear reply naming the open ones, never quoting the comment', () => {
+  const source = 'https://github.com/acme/project/issues/3#issuecomment-77';
+  assert.deepEqual(questionRefReplyBody({ workId: 'work-a', source, ref: 'Q-9', open: ['Q-17', 'Q-18'] }).split('\n'), [
+    `**Software Factory** — answer ${source}`,
+    '',
+    'Work `work-a`: `Q-9` is not a question of this Ticket; nothing changed.',
+    '',
+    'Open questions of this Ticket: `/factory q17: <your answer>`, `/factory q18: <your answer>`.',
+  ]);
+  assert.deepEqual(questionRefReplyBody({ workId: 'work-a', source, ref: 'Q-9', open: [] }).split('\n').at(-1), 'Open questions of this Ticket: none.');
+  assert.equal(parseFactoryCommand(questionRefReplyBody({ workId: 'work-a', source, ref: 'Q-9', open: ['Q-1'] })).kind, 'prose');
 });

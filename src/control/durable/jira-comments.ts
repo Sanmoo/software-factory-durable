@@ -164,6 +164,16 @@ function recordFailed(current: JiraCommentEffect, result: Extract<JiraWriteNotAp
   };
 }
 
+/** Inside the caller's commit: the next installation-wide short reference of `prefix` (`Q-17`), never handed out again. */
+export async function nextSequencedRef(tx: Tx, prefix: string): Promise<string> {
+  const document = await tx.doc(jiraComments);
+  // Read back through the document: a fresh object assigned to it is recorded as it was then, so mutating it would be lost.
+  document.sequences ??= {};
+  const sequences = document.sequences;
+  sequences[prefix] = (sequences[prefix] ?? 0) + 1;
+  return `${prefix}-${sequences[prefix]}`;
+}
+
 /**
  * Records the intent of one automatic comment INSIDE the caller's commit (with whatever decided it). The logical reference is fixed here:
  * `<prefix>-<effect id prefix>`, or with `sequenced` the next installation-wide number of that prefix (`Q-17`, short enough to type).
@@ -182,13 +192,7 @@ export async function intendJiraComment(
   const document = await tx.doc(jiraComments);
   const effectId = randomUUID();
   let logicalRef = input.logicalRef ?? `${input.refPrefix}-${effectId.slice(0, 8)}`;
-  if (input.sequenced && input.logicalRef === undefined) {
-    // Read back through the document: a fresh object assigned to it is recorded as it was then, so mutating it would be lost.
-    document.sequences ??= {};
-    const sequences = document.sequences;
-    sequences[input.refPrefix] = (sequences[input.refPrefix] ?? 0) + 1;
-    logicalRef = `${input.refPrefix}-${sequences[input.refPrefix]}`;
-  }
+  if (input.sequenced && input.logicalRef === undefined) logicalRef = await nextSequencedRef(tx, input.refPrefix);
   const at = new Date().toISOString();
   const effect: JiraCommentEffect = {
     effectId,

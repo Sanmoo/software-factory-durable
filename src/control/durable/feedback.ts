@@ -1,7 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { CodeRepository, FeedbackObservation } from '../../code-repository/index.js';
-import type { ControlReceipt, ConversationCommentFact, FeedbackReply, FeedbackRequest, FeedbackView, HumanFeedback, WorkCorrection } from '../types.js';
+import type {
+  ControlReceipt,
+  ConversationCommentFact,
+  FeedbackReply,
+  FeedbackRequest,
+  FeedbackView,
+  HumanFeedback,
+  QuestionView,
+  WorkCorrection,
+} from '../types.js';
 import { ticketKey } from '../rules/admission.js';
 import { readSpacing } from '../rules/github-quota.js';
 import {
@@ -14,10 +23,10 @@ import {
   reviewRequests,
   undeliveredHuman,
 } from '../rules/feedback.js';
-import { commentEligibility } from '../rules/questions.js';
+import { commentEligibility, questionRefReplyBody } from '../rules/questions.js';
 import { requests, ticketIndex, works, type WorkRecord } from './admission.js';
 import { activeExecution } from './execution.js';
-import { acceptAnswer, readQuestion, recordIgnored } from './questions.js';
+import { acceptAnswer, questions, readQuestion, recordIgnored } from './questions.js';
 import type { Session } from './store.js';
 
 // Human feedback — a developer's CHANGES_REQUESTED review of the own PR, an explicit `repair` (local CLI or a
@@ -45,6 +54,20 @@ const headOf = (work: WorkRecord) => work.publication?.verified?.head ?? work.ch
 function tombstone(work: WorkRecord, feedbackId: string) {
   const feedback = feedbackOf(work);
   if (!(feedback.settled ?? []).includes(feedbackId)) feedback.settled = [...(feedback.settled ?? []), feedbackId].slice(-500);
+}
+/** Inside a commit: the intent of the Factory's reply to a developer's comment command, published on the Ticket by the question desk. */
+function intendReply(work: WorkRecord, input: { request_id: string; source: FeedbackReply['source']; body: string }) {
+  const record = feedbackOf(work);
+  const at = new Date().toISOString();
+  record.replies = [
+    ...(record.replies ?? []),
+    {
+      replyId: randomUUID(),
+      ...input,
+      recordedAt: at,
+      publication: { effectId: randomUUID(), state: 'intended' as const, failures: 0, comment: null, code: null, updatedAt: at },
+    },
+  ].slice(-20);
 }
 function ignore(feedback: FeedbackView, at: string, origin: string, code: string) {
   if (feedback.ignored.some(item => item.origin === origin)) return;
@@ -236,28 +259,19 @@ export async function acceptRepairRequest(
       }
     }
     // A developer's comment command is answered on the Ticket (intent here, in the SAME commit; published by the question desk).
-    if (work && input.origin.kind === 'github-comment') {
-      const record = feedbackOf(work);
-      const at = new Date().toISOString();
-      record.replies = [
-        ...(record.replies ?? []),
-        {
-          replyId: randomUUID(),
-          request_id: input.request_id,
-          source: { commentId: input.origin.comment.commentId, url: input.origin.comment.url },
-          body: repairReplyBody({
-            workId: work.work_id,
-            source: input.origin.comment.url,
-            outcome: receipt.outcome,
-            reason: receipt.reason,
-            nextStep: receipt.nextStep,
-            feedbackId: receipt.feedbackId,
-          }),
-          recordedAt: at,
-          publication: { effectId: randomUUID(), state: 'intended' as const, failures: 0, comment: null, code: null, updatedAt: at },
-        },
-      ].slice(-20);
-    }
+    if (work && input.origin.kind === 'github-comment')
+      intendReply(work, {
+        request_id: input.request_id,
+        source: { commentId: input.origin.comment.commentId, url: input.origin.comment.url },
+        body: repairReplyBody({
+          workId: work.work_id,
+          source: input.origin.comment.url,
+          outcome: receipt.outcome,
+          reason: receipt.reason,
+          nextStep: receipt.nextStep,
+          feedbackId: receipt.feedbackId,
+        }),
+      });
     request.input = ingress;
     request.receipt = receipt;
     return JSON.parse(JSON.stringify(receipt)) as RepairReceipt;
@@ -297,6 +311,47 @@ export async function ingestComment(session: Session, work: Pick<WorkRecord, 'wo
     });
     return;
   }
+  const questionId = command.kind === 'answer-ref' ? await questionOfRef(session, work.work_id, command.ref, comment) : command.questionId;
+  if (questionId) await ingestAnswer(session, work, comment, { questionId, text: command.text });
+}
+
+/**
+ * In ONE commit: the Question of the Work whose short reference the developer named. A reference of none of them is answered on the Ticket
+ * (once per comment) with the open ones; no Question changes.
+ */
+async function questionOfRef(session: Session, work_id: string, ref: string, comment: ConversationCommentFact): Promise<string | null> {
+  return session.commit(async tx => {
+    const work = (await tx.doc(works, work_id, null)).work;
+    if (!work) return null;
+    const own: QuestionView[] = [];
+    for (const id of work.questions ?? []) {
+      const question = (await tx.doc(questions, id, null)).question;
+      if (question) own.push(question);
+    }
+    const target = own.find(question => question.github?.ref === ref);
+    if (target) return target.questionId;
+    const origin = `github-comment:${comment.commentId}`;
+    const record = feedbackOf(work);
+    if (record.ignored.some(item => item.origin === origin)) return null;
+    ignore(record, new Date().toISOString(), origin, 'QUESTION_REF_UNKNOWN');
+    const open = own.filter(question => question.state === 'open' && question.github).map(question => question.github!.ref);
+    intendReply(work, {
+      request_id: `github-comment-${comment.commentId}`,
+      source: { commentId: comment.commentId, url: comment.url },
+      body: questionRefReplyBody({ workId: work.work_id, source: comment.url, ref, open }),
+    });
+    return null;
+  }, BACKGROUND_CONTEXT);
+}
+
+/** A developer's answer to one Question: its own eligibility (unedited, after the Question), then the single acceptance. */
+async function ingestAnswer(
+  session: Session,
+  work: Pick<WorkRecord, 'work_id'>,
+  comment: ConversationCommentFact,
+  command: { questionId: string; text: string },
+) {
+  const origin = `github-comment:${comment.commentId}`;
   const question = await readQuestion(session, command.questionId);
   const eligibility = question
     ? commentEligibility(

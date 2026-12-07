@@ -733,3 +733,42 @@ test('a recorded Question followed by a failed completion is withdrawn and the W
     JSON.stringify(view.work.history.slice(-6)),
   );
 });
+
+test('a developer answers with the short form `/factory q<n>:` shown on the published Question; a reference of no Question of the Ticket gets a clear reply', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const h = await harness(t, remote, [{ kind: 'ask', questionId: qid(21), question: 'Which base?' }, { kind: 'complete' }]);
+  await h.start();
+  const work = await (async () => {
+    await h.settle(async () => (await h.byNumber())[3]?.execution?.slot.held === false, 'question wait');
+    return (await h.byNumber())[3]!;
+  })();
+  await h.until(async () => (await h.show(work.work_id)).questions[0]!.publication.state === 'published', 'published');
+  const view = await h.show(work.work_id);
+  assert.deepEqual(view.questions[0]!.github, { ref: 'Q-1' });
+  assert.ok(view.work.impediments.find(item => item.code === 'QUESTION_PENDING')!.nextStep.includes('`/factory q1: <text>`'));
+  const posted = (remote.comments![3] ?? []).filter(item => item.viaApp === 1);
+  assert.equal(posted.length, 1);
+  assert.ok(posted[0]!.body.includes('```\n/factory q1: <your answer>\n```'), 'the exact short command to copy');
+  // A reference that is no Question of this Ticket: a reply that names the open one; nothing is answered.
+  const unknown = comment('/factory q99: main', operator);
+  remote.comments![3]!.push(unknown);
+  await h.settle(async () => (remote.comments![3] ?? []).some(item => item.viaApp === 1 && item.body.includes(unknown.url)), 'guidance reply');
+  const reply = remote.comments![3]!.find(item => item.viaApp === 1 && item.body.includes(unknown.url))!;
+  assert.ok(reply.body.includes('`Q-99` is not a question of this Ticket; nothing changed.'));
+  assert.ok(reply.body.includes('Open questions of this Ticket: `/factory q1: <your answer>`.'));
+  assert.ok(!reply.body.includes('main'), 'the comment text is never quoted');
+  assert.equal((await h.show(work.work_id)).questions[0]!.state, 'open');
+  // The short form answers the Question.
+  remote.comments![3]!.push(comment('/factory q1: Use main', operator));
+  await h.cycle();
+  const answered = (await h.show(work.work_id)).questions[0]!;
+  assert.deepEqual(
+    [answered.state, answered.answer!.text, answered.answer!.author],
+    ['answered', 'Use main', { kind: 'github', id: 501, login: 'Operator-One' }],
+  );
+  assert.equal(
+    (await h.show(work.work_id)).work.impediments.some(item => item.code === 'QUESTION_PENDING'),
+    false,
+  );
+  assert.equal((remote.comments![3] ?? []).filter(item => item.viaApp === 1 && item.body.includes(unknown.url)).length, 1, 'one reply only');
+});
