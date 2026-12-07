@@ -20,9 +20,12 @@ Funcionalidade: Revisões e correção de achados
     E o Revisor de Spec não aponta achados
     E o Revisor de Standards aponta o achado "O título da página é longo"
     E o Builder não adota o achado, com a justificativa "O título repete o do Ticket"
-    E o Builder publica a proposta num PR rascunho
+    E o Builder publica a proposta num PR rascunho, com os Achados dos Revisores
     Então a CLI mostra o Trabalho como Pronto para revisão humana
     E a CLI mostra o achado "O título da página é longo" não adotado, com a justificativa "O título repete o do Ticket"
+    Quando o operador abre o Painel
+    E o operador abre o Trabalho no Painel
+    Então o Painel mostra o achado "O título da página é longo" não adotado no Trabalho
 
   Cenário: Um Revisor falha e só ele é chamado de novo
     Dado um Trabalho em execução

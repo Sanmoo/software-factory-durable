@@ -132,6 +132,7 @@ import {
 import {
   attemptsOf,
   baseMergeRefs,
+  basisFindings,
   decideDiscovery,
   otherPublications,
   otherWorkBranches,
@@ -1761,6 +1762,7 @@ export function createDispatcher(deps: {
       pullRequest: request.pullRequest ?? null,
       remote: publicationRemote(work.repository.repository),
       verified: { reviewedRound: requested.verified.reviewedRound, gates: requested.verified.gates, requiredChecks: requested.verified.requiredChecks },
+      findings: basisFindings(current, requested.verified.executionId),
       recreated: prepared.recreated?.notice ?? null,
     });
     if (prompt.kind === 'too-large') return { kind: 'insufficient', reasons: ['PROMPT_TOO_LARGE'] };
@@ -2555,6 +2557,7 @@ export function createDispatcher(deps: {
         pullRequest: recorded.update ?? null,
         remote: publicationRemote(work.repository.repository),
         verified: { reviewedRound: recorded.verified.reviewedRound, gates: recorded.verified.gates, requiredChecks: recorded.verified.requiredChecks },
+        findings: basisFindings(fresh, recorded.verified.executionId),
       });
       const grant = lifecycle?.current;
       if (prompt.kind === 'too-large' || !grant) {

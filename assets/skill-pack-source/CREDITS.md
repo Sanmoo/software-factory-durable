@@ -1,4 +1,4 @@
-# Credits and licenses — factory-skills-v19
+# Credits and licenses — factory-skills-v20
 
 - `implement`, `code-review`, `pr`, `tdd` (with `tests.md`, `mocking.md`) and `codebase-design` (with `DEEPENING.md`,
   `DESIGN-IT-TWICE.md`) are copies **adapted by the Software Factory** of Matt Pocock's skills, `mattpocock-skills` 1.3.1
@@ -89,6 +89,10 @@
   the Factory controller read with the Work's first Execution) and preserves it as `ticket.md`; on GitHub it also keeps `ticket.json` from
   `gh` and may read the issue and its comments with `gh`, while a comment `read_ticket` does not return is not part of the Ticket. The pack
   no longer says the Builder has no access to a Jira Card. The prompt templates point at this version's guest paths. v1–v18 are unchanged.
+- `factory-skills-v20` (20.0.0) = `factory-skills-v19` with the section "Achados dos Revisores" in `pr`: the Builder fills it only from the
+  reviewer findings the publication request lists (round, role, id, basis, summary, the treatment mark `corrigido`, `não adotado` or
+  `sem tratamento declarado`, justification and divergences), quotes their texts as data, says how many were left out, and omits the
+  section when the request lists none. The prompt templates point at this version's guest paths. v1–v19 are unchanged.
 - This pack is distributed with the Factory and versioned as a whole; it is never synchronised with a personal profile, registry or installer.
 - `factory-skills-v2` (2.0.0) derives from `factory-skills-v1` 1.0.0: `implement` turns blockers into one durable Factory question
   (`ask_user`) and adds section 4 (resume after an answer); the prompt templates point at this version's guest paths. Same

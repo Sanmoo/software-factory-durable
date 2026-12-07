@@ -42,6 +42,27 @@ function reviews(execution: Execution): Html {
   )}`;
 }
 
+/** A detail of a finding: "desconhecido" when the verification was recorded before it existed, "nenhuma" when there is none. */
+function detailOf(treatment: Execution['treatments'][number], detail: 'basis' | 'summary' | 'justification'): string {
+  return treatment.unknown.includes(detail) ? 'desconhecido' : (treatment[detail] ?? 'nenhuma');
+}
+
+/** The findings of the Reviewers on this Execution and what the Builder did with each, with the marks of the publication request. */
+function findings(execution: Execution): Html | null {
+  if (!execution.treatments.length) return null;
+  return html`<p>Achados dos Revisores</p>
+    <ul>
+      ${execution.treatments.map(treatment => {
+        const divergences = treatment.divergences === null ? 'desconhecido' : treatment.divergences.join(', ') || 'nenhuma';
+        return html`<li>
+          ${`rodada ${treatment.round} · ${treatment.role} · `}<code>${treatment.findingId}</code>${` · base ${detailOf(treatment, 'basis')}`}
+          ${`· resumo ${detailOf(treatment, 'summary')} · `}<b>${treatment.mark}</b>
+          ${`· justificativa ${detailOf(treatment, 'justification')} · divergências ${divergences}`}
+        </li>`;
+      })}
+    </ul>`;
+}
+
 function entry(base: string, execution: Execution, usage: WorkUsage | undefined, logs: LogsView | undefined): Html {
   const captures = logs?.captures.filter(capture => capture.executionId === execution.executionId) ?? [];
   return html`<li>
@@ -52,7 +73,7 @@ function entry(base: string, execution: Execution, usage: WorkUsage | undefined,
         <span class="chip">${execution.state}</span> resultado ${execution.outcome ?? '—'} · duração ${duration(execution)} · tokens ${tokens(execution, usage)}
         · boot ${boot(execution, usage)}
       </p>
-      ${reviews(execution)}
+      ${reviews(execution)} ${findings(execution)}
       <p>
         ${captures.map(
           capture =>
@@ -99,6 +120,7 @@ const placed = new Set([
   'chain.phase.code',
   ...['executionId', 'purpose', 'mode', 'adapter', 'state', 'outcome', 'startedAt'].map(path => executionPath + path),
   ...['round', 'kind', 'attempt', 'conclusion', 'reviewers.*.role', 'reviewers.*.state', 'reviewers.*.conclusion'].map(path => reviewPath + path),
+  ...['round', 'role', 'findingId', 'mark', 'basis', 'summary', 'justification', 'divergences'].map(path => `${executionPath}treatments.*.${path}`),
   ...['questionId', 'state', 'publication.state', 'publication.comment.url', 'content.question'].map(path => `questions.*.${path}`),
   ...['history', 'previousExecutions', 'questions', 'nextSteps'].map(path => `omitted.${path}`),
 ]);

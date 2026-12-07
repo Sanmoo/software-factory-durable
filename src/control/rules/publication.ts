@@ -7,11 +7,13 @@ import type {
   FactoryAppIdentity,
   PublicationDiscovery,
   PublicationView,
+  VerificationTreatment,
 } from '../types.js';
 import { fenced } from './continuation.js';
 import { preservationClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import { closesOrLinks } from './admission.js';
 import { reconciliationInForce } from './reconciliation.js';
+import { publishedFindings, publishedFindingsLimit } from './findings.js';
 
 // Pure rules of ticket 14 (spec §2.1/§9.1): what may be published, which pull request is the Work's own, the discovery decision, the
 // shape of the description, the publication request and the next step of a Work. No I/O, clock or randomness.
@@ -850,6 +852,8 @@ export function publicationPrompt(input: {
   remote?: string;
   /** v2 ticket 08 (V2-11): the environment was recreated (no persistent disk); the prompt starts with the fixed notice and claims no preservation. */
   recreated?: RecreatedContext | null;
+  /** #645: the findings of the verified content with their treatments, for the "Achados dos Revisores" section (absent: none). */
+  findings?: readonly VerificationTreatment[];
 }): { kind: 'prompt'; prompt: string } | { kind: 'too-large'; bytes: number } {
   const lease = input.expectedRemote.state === 'absent' ? '' : input.expectedRemote.sha;
   // Ticket 18 (real run q18-v3): the remote is the CONFIGURED repository's URL, never the guest-writable checkout's `origin` (it may be
@@ -892,15 +896,35 @@ export function publicationPrompt(input: {
     'Never merge, approve, mark ready, close, push to the base or to any other branch or tag, force-push without that explicit lease, or change labels, assignees or other pull requests. ' +
       'End with a short final message (the pull request URL). The Factory discovers and verifies the publication itself; your message is not evidence.',
   ];
-  const prompt = withNotice(input.recreated, [
-    `Factory publication instruction (publish-only session, reason: ${input.reason}): Execution ${input.executionId} publishes the content verified at the end of ` +
-      `Execution ${input.previousExecutionId}. ${preservationClaim(input.recreated, `Your workspace (${input.checkout}), branch, commits and /artifacts are preserved.`)} ` +
-      `Before anything else inspect git -C ${input.checkout} log and the remote (git ls-remote ${remote}) and never repeat an earlier effect blindly.`,
-    ...facts,
-    ...steps,
-  ]).join('\n');
-  const bytes = new TextEncoder().encode(prompt).length;
-  return bytes <= publicationPromptBudgetBytes ? { kind: 'prompt', prompt } : { kind: 'too-large', bytes };
+  const prompt = (findings: string[]) =>
+    withNotice(input.recreated, [
+      `Factory publication instruction (publish-only session, reason: ${input.reason}): Execution ${input.executionId} publishes the content verified at the end of ` +
+        `Execution ${input.previousExecutionId}. ${preservationClaim(input.recreated, `Your workspace (${input.checkout}), branch, commits and /artifacts are preserved.`)} ` +
+        `Before anything else inspect git -C ${input.checkout} log and the remote (git ls-remote ${remote}) and never repeat an earlier effect blindly.`,
+      ...facts,
+      ...findings,
+      ...steps,
+    ]).join('\n');
+  return withinBudget(prompt, input.findings);
+}
+
+/** The request with the most findings listed (from the limit down to none) that fits the byte budget; the others are counted as left out. */
+function withinBudget(
+  prompt: (findings: string[]) => string,
+  findings: readonly VerificationTreatment[] = [],
+): { kind: 'prompt'; prompt: string } | { kind: 'too-large'; bytes: number } {
+  for (let listed = Math.min(findings.length, publishedFindingsLimit); ; listed--) {
+    const text = prompt(publishedFindings(findings, listed));
+    const bytes = new TextEncoder().encode(text).length;
+    if (bytes <= publicationPromptBudgetBytes) return { kind: 'prompt', prompt: text };
+    if (listed === 0) return { kind: 'too-large', bytes };
+  }
+}
+
+/** #645: the findings with their treatments the verification of the basis Execution recorded, for the publication request (none: none). */
+export function basisFindings(work: Pick<WorkFacts, 'execution' | 'previousExecutions'> | null, basisExecutionId: string): VerificationTreatment[] {
+  const basis = [work?.execution, ...(work?.previousExecutions ?? [])].find(execution => execution?.executionId === basisExecutionId);
+  return basis?.review?.verification?.treatments ?? [];
 }
 
 /** Step 2 of the publication request: no push when the remote already holds the verified commit, else one push with an explicit lease. */

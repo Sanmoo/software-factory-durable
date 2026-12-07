@@ -2979,6 +2979,8 @@ export type ChainTreatmentView = {
   role: ReviewerRole;
   findingId: string;
   outcome: VerificationTreatment['outcome'];
+  /** How the treatment reads for the human reviewer ("corrigido", "não adotado", "sem tratamento declarado"), as in the publication request. */
+  mark: string;
   basis: ReviewFinding['basis'] | null;
   summary: string | null;
   justification: string | null;

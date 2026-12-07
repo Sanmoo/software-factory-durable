@@ -100,6 +100,12 @@ export const terms = {
   // The Claim the factory could not publish, as the operator's to resolve, with the code of the failure (the GitHub that refuses the
   // factory's comments answers 403: access denied).
   'Reivindicação não publicada': (work: ListedWork) => work.unpublishedClaim?.owner === 'operator' && work.unpublishedClaim.code === 'GITHUB_ACCESS_DENIED',
+  // The page of the Work lists, under the findings of the Reviewers, the finding with the mark of what the Builder did.
+  'achado não adotado no Painel': (page: string, finding: string) =>
+    (page.split('Achados dos Revisores')[1] ?? '')
+      .split('</ul>')[0]!
+      .split('<li>')
+      .some(item => item.includes(finding) && item.includes('<b>não adotado</b>')),
   // The same on the Painel, on the list of Works or on the page of the Work.
   'Reivindicação não publicada no Painel': (page: string) => page.includes('Reivindicação não publicada <b>GITHUB_ACCESS_DENIED</b> · dono <b>operador</b>'),
   // Any Notice of the factory on the Ticket (its marker first).
@@ -468,6 +474,9 @@ When('os Revisores não apontam achados', function (this: FactoryWorld) {
 });
 When('o Builder publica a proposta num PR rascunho', function (this: FactoryWorld) {
   return builderPublishes(this);
+});
+When('o Builder publica a proposta num PR rascunho, com os Achados dos Revisores', async function (this: FactoryWorld) {
+  await (await this.factory()).agents.builderPublishes(this.until.bind(this), await workOf(this), { findings: true });
 });
 When('o Builder pergunta {string} e para', function (this: FactoryWorld, question: string) {
   return builderAsks(question)(this);
@@ -1187,6 +1196,11 @@ Then('o Painel mostra que o Trabalho aguarda a quota do Harness', function (this
 });
 Then('o Painel mostra a Pergunta {string}', function (this: FactoryWorld, question: string) {
   return onPage(this, `a página do Trabalho não mostra a Pergunta "${question}"`, page => (group(page, 'Perguntas').includes(question) ? true : undefined));
+});
+Then('o Painel mostra o achado {string} não adotado no Trabalho', function (this: FactoryWorld, finding: string) {
+  return onPage(this, `a página do Trabalho não mostra o achado "${finding}" não adotado`, page =>
+    terms['achado não adotado no Painel'](page, finding) ? true : undefined,
+  );
 });
 Then('o Painel mostra {string} no Bloqueio do Trabalho', function (this: FactoryWorld, value: string) {
   return onPage(this, `a página do Trabalho não mostra "${value}" no Bloqueio`, page => (dimension(page, 'Bloqueio') === value ? true : undefined));

@@ -749,7 +749,7 @@ test('a chained Execution carries its outcome, charge, duration, recoveries, blo
   );
 });
 
-test('a chained Execution lists each finding of its verification with its treatment, justification and divergences; an earlier record says what is unknown', () => {
+test('a chained Execution lists each finding of its verification with its treatment and its mark, justification and divergences; an earlier record says what is unknown', () => {
   const treatments = [
     {
       round: 1,
@@ -768,14 +768,15 @@ test('a chained Execution lists each finding of its verification with its treatm
   const execution = basisExecution('e-1', { review: { rounds: [], verification: { status: 'not-verified', treatments } } });
   const chain = chainOf(work({ execution }), [], { ageSeconds: () => null, timeoutSeconds: null, lastPolledAt: null });
   assert.deepEqual(chain.executions[0]!.treatments, [
-    { ...treatments[0], unknown: [] },
-    { ...treatments[1], unknown: [] },
-    { ...treatments[2], unknown: [] },
+    { ...treatments[0], mark: 'não adotado', unknown: [] },
+    { ...treatments[1], mark: 'corrigido', unknown: [] },
+    { ...treatments[2], mark: 'sem tratamento declarado', unknown: [] },
     {
       round: 1,
       role: 'spec',
       findingId: 'S2',
       outcome: 'missing',
+      mark: 'sem tratamento declarado',
       basis: null,
       summary: null,
       justification: null,

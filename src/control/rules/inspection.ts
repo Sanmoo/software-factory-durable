@@ -5,6 +5,7 @@ import { notPublishableImpediment } from './dependencies.js';
 import { budgetExhaustedCode } from './budget-continuation.js';
 import { awaitsAnswer } from './questions.js';
 import { readyForHumanReview } from './readiness.js';
+import { treatmentMarks } from './findings.js';
 import type {
   BootConsumptionView,
   ChainExecutionView,
@@ -166,6 +167,7 @@ const treatmentShown = (item: VerificationTreatment): ChainTreatmentView => ({
   role: item.role,
   findingId: item.findingId,
   outcome: item.outcome,
+  mark: treatmentMarks[item.outcome],
   basis: item.basis ?? null,
   summary: item.summary ?? null,
   justification: item.justification ?? null,

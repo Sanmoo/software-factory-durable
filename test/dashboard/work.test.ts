@@ -21,6 +21,7 @@ const execution = (executionId: string, extra: object) => ({
   charge: null,
   duration: 'measured',
   verification: null,
+  treatments: [],
   recoveries: 0,
   reviews: [],
   ...extra,
@@ -63,6 +64,32 @@ const show = {
     lastActivity: null,
     executions: [
       execution('e-1', {
+        treatments: [
+          {
+            round: 1,
+            role: 'spec',
+            findingId: 'S1',
+            outcome: 'not-adopted',
+            mark: 'não adotado',
+            basis: 'requirement',
+            summary: 'A página não cita o Ticket',
+            justification: 'O Ticket não pede a citação',
+            divergences: ['authorization-not-correlated'],
+            unknown: [],
+          },
+          {
+            round: 1,
+            role: 'standards',
+            findingId: 'H1',
+            outcome: 'missing',
+            mark: 'sem tratamento declarado',
+            basis: null,
+            summary: null,
+            justification: null,
+            divergences: null,
+            unknown: ['basis', 'summary', 'justification', 'divergences'],
+          },
+        ],
         reviews: [
           {
             round: 1,
@@ -224,6 +251,36 @@ test('each Execution has its adapter, state, result, duration, reviews, tokens, 
     assert.ok(second.includes(shown), shown);
   for (const link of ['href="/works/w-1/history"', 'href="/works/w-1/logs"', 'href="/works/w-1/usage"']) assert.ok(text.includes(link), link);
   assert.ok(text.includes('Which base?') && text.includes('q-1'), 'the Questions of the Work');
+});
+
+test('each Execution lists the findings of the Reviewers with the mark of what the Builder did, and only when it has findings', async () => {
+  const { text } = await rendered('/works/w-1', { show, usage, logs });
+  const [first, second] = text.split('Execução <b>').slice(1) as [string, string];
+  const findings = (first.split('Achados dos Revisores')[1] ?? '').split('</ul>')[0]!;
+  const items = findings.split('<li>').slice(1);
+  assert.equal(items.length, 2, findings);
+  for (const shown of [
+    'rodada 1',
+    'spec',
+    '<code>S1</code>',
+    'base requirement',
+    'A página não cita o Ticket',
+    '<b>não adotado</b>',
+    'justificativa O Ticket não pede a citação',
+    'divergências authorization-not-correlated',
+  ])
+    assert.ok(items[0]!.includes(shown), shown);
+  for (const shown of [
+    'standards',
+    '<code>H1</code>',
+    'base desconhecido',
+    'resumo desconhecido',
+    '<b>sem tratamento declarado</b>',
+    'justificativa desconhecido',
+    'divergências desconhecido',
+  ])
+    assert.ok(items[1]!.includes(shown), shown);
+  assert.ok(!second.includes('Achados dos Revisores'), 'an Execution without findings has no such list');
 });
 
 test('without usage the tokens and the boot time are unavailable, never zero', async () => {
