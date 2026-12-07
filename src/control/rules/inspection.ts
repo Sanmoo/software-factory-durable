@@ -26,6 +26,7 @@ import type {
   UsageAggregate,
   UsageMeasurement,
   UsageObservation,
+  TreatmentDetail,
   VerificationTreatment,
   WorkView,
 } from '../types.js';
@@ -154,7 +155,11 @@ const interruptionCauseOf = (execution: ExecutionView) => execution.end?.cause ?
 /** Whether a resumed Builder continued the earlier session or started a new one, and why; absent for an Execution that decided nothing. */
 const sessionOf = (execution: ExecutionView): Pick<ChainExecutionView, 'session'> =>
   execution.request.session ? { session: { mode: execution.request.session.mode, reason: execution.request.session.reason } } : {};
-const treatmentDetails = ['basis', 'summary', 'justification', 'divergences'] as const;
+// Every detail of the type, once: a detail added to the treatment item and missing here fails to compile.
+const treatmentDetails = Object.keys({ basis: true, summary: true, justification: true, divergences: true } satisfies Record<
+  TreatmentDetail,
+  true
+>) as TreatmentDetail[];
 /** A treatment item of the verification, as listed; a detail a verification recorded before it existed is unknown, never empty. */
 const treatmentShown = (item: VerificationTreatment): ChainTreatmentView => ({
   round: item.round,
