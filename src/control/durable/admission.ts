@@ -206,7 +206,7 @@ export type GitHubAdmissionEvidence = {
   label: { id: number; name: string };
   publication: { observedAt: string; limitations: string[] };
   /** The read of the `.factory/` directory at the base tip made by the polling round that admits the Work (always present there).
-   * Absent only for callers predating ticket 44 (tests); such a Work has no `environment` and is never gated by it. */
+   * Absent only for callers that read no declaration (tests); such a Work has no `environment` and is never gated by it. */
   environment?: EnvironmentDeclarationObservation;
 };
 export type AdmissionResult =

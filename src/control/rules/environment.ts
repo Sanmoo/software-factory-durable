@@ -13,7 +13,8 @@ import type { Impediment, OriginDivergenceView, WorkEnvironment } from '../types
 /** The Work-scoped impediments of the environment declaration (any of them keeps the Work from starting). */
 export const environmentImpedimentCodes = ['ENVIRONMENT_NOT_EVALUATED', 'ENVIRONMENT_NOT_DECLARED', 'ENVIRONMENT_DECLARATION_INVALID'] as const;
 
-const example = 'a Dockerfile of the development environment the Work runs in; the files it COPYs go in .factory/ too';
+/** What to put in `.factory/`, as the impediments and the Notices of the declaration say it. */
+export const factoryDirectoryGuidance = 'a Dockerfile of the development environment the Work runs in; the files it COPYs go in .factory/ too';
 
 function entryError(entry: FactoryDirectoryListing['entries'][number]): string | null {
   if (entry.type === 'symlink') return 'a symlink; only regular files are allowed';
@@ -153,7 +154,7 @@ export function environmentOutcome(
         since: context.at,
         nextStep:
           `${where} at ${observation.commit.slice(0, 12)}) has no ${factoryDockerfilePath}; every repository declares the environment its Work runs in. ` +
-          `Merge that file into ${context.base} (${example}); polling re-reads it and this Work starts with the declared environment. ` +
+          `Merge that file into ${context.base} (${factoryDirectoryGuidance}); polling re-reads it and this Work starts with the declared environment. ` +
           'There is no fallback to the generic guest.',
       }),
     };
@@ -181,7 +182,7 @@ export function environmentOutcome(
         since: context.at,
         nextStep:
           `${factoryDirectoryPath}/ of ${where} at ${observation.commit.slice(0, 12)}) is invalid: ${errors}${observation.errors.length > 8 ? '; …' : ''}. ` +
-          `Fix it on ${context.base} (${example}); polling re-reads it. There is no fallback to the generic guest.`,
+          `Fix it on ${context.base} (${factoryDirectoryGuidance}); polling re-reads it. There is no fallback to the generic guest.`,
       }),
     };
   }

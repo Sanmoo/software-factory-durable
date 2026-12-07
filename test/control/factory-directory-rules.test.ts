@@ -47,12 +47,12 @@ test('the hash of the directory is the hash of its canonical manifest: listing o
 });
 
 test('a directory without a regular Dockerfile is invalid and says what to create', () => {
-  const observation = evaluateFactoryDirectory(listed(file('environment.yaml', '1'.repeat(64))), hash);
+  const observation = evaluateFactoryDirectory(listed(file('setup.sh', '1'.repeat(64))), hash);
   assert.deepEqual(observation, {
     kind: 'invalid',
     observedAt,
     commit,
-    sha256: `H(${'1'.repeat(64)}  environment.yaml\n)`,
+    sha256: `H(${'1'.repeat(64)}  setup.sh\n)`,
     errors: [{ path: '.factory/Dockerfile', message: 'required: a regular file describing the development environment the Work runs in' }],
   });
   const linked = evaluateFactoryDirectory(listed({ path: 'Dockerfile', type: 'symlink', size: 12 }), hash);
@@ -143,7 +143,7 @@ test('without .factory/ the Work does not start: the impediment and the Notice n
     notice!.body
       .split('\n')
       .includes(
-        'Commit `.factory/Dockerfile`, a Dockerfile of the development environment the Work runs in (the files it COPYs go in `.factory/` too), to `main`. The Software Factory reads it again on each pass and starts the Work.',
+        'Commit `.factory/Dockerfile` to `main`: a Dockerfile of the development environment the Work runs in; the files it COPYs go in .factory/ too. The Software Factory reads it again on each pass and starts the Work.',
       ),
   );
 });

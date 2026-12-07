@@ -1467,8 +1467,8 @@ export type PollingView = {
 
 /**
  * The Work's environment declaration (the `.factory/` directory at the base commit). Only `pinned` lets the Work start. It is read again
- * at the base the checkout of the next Execution is built on, and a change re-pins it (ADR 0017); the other states keep an impediment and
- * are re-read.
+ * at the base the checkout of the next Execution is built on, and a change re-pins it; the other states keep an impediment and are
+ * re-read.
  */
 export type WorkEnvironment =
   | { state: 'not-evaluated'; since: string; code: string | null }

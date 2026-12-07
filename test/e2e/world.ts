@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
@@ -13,6 +12,7 @@ import { jiraHttpWorld, jiraOrigin, type HttpCard } from '../entrypoints/jira-ht
 import { effective, lambdaWorld, remoteUrl, runComposedControl, tip, type RepositoryChange } from '../entrypoints/lambda-composed-fixture.js';
 import { inProcessOperator } from '../entrypoints/triage-cli-fixture.js';
 import { createInProcessInvestigationEnvironment } from '../sandbox/investigation-in-process.js';
+import { pinnedFactoryDirectory } from '../sandbox/lambda-guest-fake.js';
 import { incorporatedHead, narratedAgents, proposalHead } from './agents.js';
 
 // The world of one scenario: the production composition in this process with the `lambda` adapter, over the fake AWS account and guest,
@@ -901,8 +901,7 @@ export class FactoryWorld {
   async mergesEnvironmentChange() {
     const { world, guests } = await this.factory();
     const dockerfile = 'FROM docker.io/library/eclipse-temurin:25-jdk\nRUN apt-get update && apt-get install -y util-linux\n';
-    const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
-    this.environmentChange = { commit: environmentBase, sha256: sha256(`${sha256(dockerfile)}  Dockerfile\n`) };
+    this.environmentChange = { commit: environmentBase, sha256: pinnedFactoryDirectory({ Dockerfile: dockerfile }).sha256 };
     guests.world.origins[remoteUrl]!.commits.push(environmentBase);
     await world.update(state => {
       state.checks!.branches!.main!.sha = environmentBase;

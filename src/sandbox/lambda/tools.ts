@@ -41,7 +41,7 @@ export const callMarker = (call: string) => `/tmp/factory-call-${call}`;
  *
  * `call` (v2 ticket 11): the program first writes its own PID to the call's marker. `sshd` runs each command as the leader of a new
  * session, and `exec` keeps that PID, so the PID is the process GROUP of everything the call starts; it is what `endCallProgram` kills
- * after a reconnection. Observed with the pinned Alpine packages (OpenSSH 10.2, bash 5.3) in a local container on 2026-11-22.
+ * after a reconnection. Observed with OpenSSH 10.2 and bash 5.3 in a local container on 2026-11-22.
  */
 export const toolScript = (argv: readonly string[], cwd = '/', call?: string) =>
   `${call === undefined ? '' : `echo $$ > ${quote(callMarker(call))} && `}cd ${quote(cwd)} && exec ${argv.map(quote).join(' ')}`;

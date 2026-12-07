@@ -52,7 +52,7 @@ test('a missing environment declaration is noticed to the developer with the com
       '',
       'Who resolves it: you, on GitHub.',
       '',
-      'Commit `.factory/Dockerfile`, a Dockerfile of the development environment the Work runs in (the files it COPYs go in `.factory/` too), to `main`. The Software Factory reads it again on each pass and starts the Work.',
+      'Commit `.factory/Dockerfile` to `main`: a Dockerfile of the development environment the Work runs in; the files it COPYs go in .factory/ too. The Software Factory reads it again on each pass and starts the Work.',
     ].join('\n'),
   });
 });

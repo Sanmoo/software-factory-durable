@@ -1,6 +1,7 @@
 import { factoryDirectoryPath, factoryDockerfilePath } from '../../contracts/index.js';
 import type { Impediment, ImpedimentOwner, StackStop, WorkView } from '../types.js';
 import { fenced } from './continuation.js';
+import { factoryDirectoryGuidance } from './environment.js';
 import { newCycleRefusalSteps } from './new-cycle.js';
 import { reevaluableReasons } from './publication.js';
 import { ticketWithdrawnRequest } from './cycles.js';
@@ -43,11 +44,10 @@ const reread = 'The Software Factory reads it again on each pass';
 function undeclared(work: NoticeFacts): Told | null {
   const { base, repository } = work.repository;
   if (work.environment?.state !== 'not-declared') return null;
-  const what = `a Dockerfile of the development environment the Work runs in (the files it COPYs go in ${quoted(`${factoryDirectoryPath}/`)} too)`;
   return {
     reasons: [],
     happened: [`This Work cannot start: ${quoted(repository)} has no ${quoted(factoryDockerfilePath)} on ${quoted(base)}.`],
-    act: `Commit ${quoted(factoryDockerfilePath)}, ${what}, to ${quoted(base)}. ${reread} and starts the Work.`,
+    act: `Commit ${quoted(factoryDockerfilePath)} to ${quoted(base)}: ${factoryDirectoryGuidance}. ${reread} and starts the Work.`,
   };
 }
 
